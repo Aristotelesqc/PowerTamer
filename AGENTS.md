@@ -101,6 +101,13 @@ See [ADR 0001](docs/adr/0001-ui-stack.md).
   (`npx -y modern-web-guidance@1.0.2 search "<query>"`, then `retrieve`). The version is pinned;
   raise it only in a pull request after reviewing the new release.
 - No Tailwind, no CSS-in-JS, no component library. Plain CSS on the project's tokens.
+- Visual and behavioural reference for every control: Microsoft's
+  [WinUI 3 Gallery](https://github.com/microsoft/WinUI-Gallery) at commit
+  [`6da9e3a`](https://github.com/microsoft/WinUI-Gallery/tree/6da9e3ab57e4bdfd00082d47b151ac96b5d7ce9a)
+  (MIT), also available as an app from the Microsoft Store. Compare each component with its
+  Gallery page in light, dark and high contrast. It is a reference to look at, not code to copy:
+  our components stay plain HTML and CSS. Colour and size values come from the WinUI 3 theme
+  resources (ADR 0002). Move the pinned commit only in a pull request.
 - No remote content in the window; keep the CSP strict.
 - No `{@html}` in Svelte templates (Trusted Types, ADR 0001).
 
