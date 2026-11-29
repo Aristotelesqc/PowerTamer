@@ -36,6 +36,15 @@ and on the [PA278QV guard prototype](../prototypes/pa278qv-guard/).
    - Documented APIs come first. Using an undocumented one needs an ADR that names the risk.
    - Every change is owned and journaled (#36), so it is reversible, and PowerTamer shows it. It
      is also visible in Windows' own tools wherever Windows exposes that setting.
+9. **Everything is optional.** PowerTamer is a power-user tool, so the user decides.
+   - Every module, feature, automatic behaviour, indicator and widget can be turned on or off on
+     its own, and nothing is imposed.
+   - Defaults are conservative. Anything that needs admin rights, writes to hardware or takes
+     over from another tool stays off until the user turns it on.
+   - A protective lock, such as the one on critical Windows processes, can be overridden after an
+     explicit warning.
+   - The ownership journal and restore-on-exit are safety mechanisms, not features, so they
+     always stay on.
 
 ## Architecture
 
