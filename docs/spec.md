@@ -22,6 +22,12 @@ and on the [PA278QV guard prototype](../prototypes/pa278qv-guard/).
 7. **Detect, never assume the machine.** Topology, devices, vendors and capabilities are read at
    runtime. Hardware named in this document comes from the reference PC and is an example or a
    measurement, never a default.
+8. **Patch what Windows already does, more granular and better.** Each feature starts from
+   something Windows already offers (keep-awake, display and sleep timeouts, power plans, Task
+   Manager's per-process settings, startup apps) and makes it finer-grained, persistent or safer.
+   It works through documented Windows mechanisms, so its changes stay visible and reversible in
+   Windows' own tools. PowerTamer does not replace a Windows subsystem with its own engine: no
+   custom scheduler, no working-set trimming, no dynamic priority engine.
 
 ## Architecture
 
