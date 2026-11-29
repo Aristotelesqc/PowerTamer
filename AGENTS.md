@@ -41,6 +41,16 @@ model wrote it, except for links.
   appears only as an example or as measured evidence, labelled as such. It is never a default, a
   constant or an assumption in code, mockups or acceptance criteria: detect topology, devices,
   vendors and capabilities at runtime, and keep model quirks as data.
+- An agent whose shell was started by a packaged (MSIX) host app, as some desktop agent apps
+  are, may run inside that package's virtualization layer, even when the shell itself reports no
+  package identity. Its writes under `HKCU` and `AppData` then go to per-package storage that
+  Explorer and other unpackaged processes never read, while its own reads return a merged view,
+  so a change looks applied when it is not. To detect it, write a probe file to `%APPDATA%` and
+  look for it under `%LOCALAPPDATA%\Packages\*\LocalCache\Roaming\`. In such a session, never
+  report an `HKCU` or `AppData` change as applied and never take a read from them as the
+  machine's state: give the owner the command to run in an unpackaged shell and confirm the result
+  from outside the package, for example in the Windows event log. Do not work around the host's
+  containment from inside the session.
 
 ## Pull requests
 
@@ -141,12 +151,3 @@ See [ADR 0001](docs/adr/0001-ui-stack.md).
 - One writer at a time for overlapping files.
 - A delegate's report is evidence, not a decision: the coordinator verifies its claims before
   anything enters an ADR or the spec.
-- An agent that runs inside a packaged (MSIX) host app, as some desktop agent apps do, may not
-  see the user's real registry. Windows redirects the writes of a packaged app and its child
-  processes under `HKCU\Software` to a private per-package hive that the rest of Windows never
-  reads, and their reads return a merged view, so the change looks applied when it is not. In such
-  a session, never report a registry change as applied and never take a registry read as evidence
-  of the machine's state. Either the owner runs the change or the check in an unpackaged shell, or
-  the agent uses a mechanism that is not virtualized, such as Task Scheduler, and then confirms the
-  result from outside its own process, for example in the platform's event log. Files under
-  `AppData` may be redirected the same way.
