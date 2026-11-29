@@ -141,3 +141,12 @@ See [ADR 0001](docs/adr/0001-ui-stack.md).
 - One writer at a time for overlapping files.
 - A delegate's report is evidence, not a decision: the coordinator verifies its claims before
   anything enters an ADR or the spec.
+- An agent that runs inside a packaged (MSIX) host app, as some desktop agent apps do, may not
+  see the user's real registry. Windows redirects the writes of a packaged app and its child
+  processes under `HKCU\Software` to a private per-package hive that the rest of Windows never
+  reads, and their reads return a merged view, so the change looks applied when it is not. In such
+  a session, never report a registry change as applied and never take a registry read as evidence
+  of the machine's state. Either the owner runs the change or the check in an unpackaged shell, or
+  the agent uses a mechanism that is not virtualized, such as Task Scheduler, and then confirms the
+  result from outside its own process, for example in the platform's event log. Files under
+  `AppData` may be redirected the same way.
