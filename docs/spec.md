@@ -22,12 +22,20 @@ and on the [PA278QV guard prototype](../prototypes/pa278qv-guard/).
 7. **Detect, never assume the machine.** Topology, devices, vendors and capabilities are read at
    runtime. Hardware named in this document comes from the reference PC and is an example or a
    measurement, never a default.
-8. **Patch what Windows already does, more granular and better.** Each feature starts from
-   something Windows already offers (keep-awake, display and sleep timeouts, power plans, Task
-   Manager's per-process settings, startup apps) and makes it finer-grained, persistent or safer.
-   It works through documented Windows mechanisms, so its changes stay visible and reversible in
-   Windows' own tools. PowerTamer does not replace a Windows subsystem with its own engine: no
-   custom scheduler, no working-set trimming, no dynamic priority engine.
+8. **Patch what Windows already does, more granular and better.** Where Windows already has a
+   control for something PowerTamer does, PowerTamer builds on it and makes it finer-grained,
+   persistent across restarts, or safer. Such controls include power requests, display timeouts,
+   power plans, Task Manager's per-process priority, affinity and efficiency mode, and the
+   startup app list. A proposal names the Windows control it builds on, the improvement it adds,
+   and how its change is restored.
+   - PowerTamer does not replace a Windows subsystem with its own engine: no custom scheduler,
+     no working-set trimming, no dynamic per-process priority engine, and no synthetic input to
+     fake activity.
+   - Where Windows has no control, as with per-monitor DDC/CI, model quirks, and vendor GPU or
+     CPU tuning, the module says so in its own ADR.
+   - Documented APIs come first. Using an undocumented one needs an ADR that names the risk.
+   - Every change is owned and journaled (#36), so it is reversible, and PowerTamer shows it. It
+     is also visible in Windows' own tools wherever Windows exposes that setting.
 
 ## Architecture
 
