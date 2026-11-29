@@ -38,3 +38,8 @@ An ASUS PA278QV on DisplayPort hot-plug loops every ~8.7 s once Windows turns th
 and each reconnect makes Explorer and DWM hold memory. Powering that one monitor off over DDC/CI
 before Windows does stops the loop. That fix, a monitor quirk handled per model on a PC that never
 sleeps, is the seed of PowerTamer.
+
+## License
+
+PowerTamer's source code is licensed under the [GNU Affero General Public License, version 3](LICENSE)
+(`AGPL-3.0-only`).
