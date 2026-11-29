@@ -32,19 +32,42 @@ and on the [PA278QV guard prototype](../prototypes/pa278qv-guard/).
      no working-set trimming, no dynamic per-process priority engine, and no synthetic input to
      fake activity.
    - Where Windows has no control, as with per-monitor DDC/CI, model quirks, and vendor GPU or
-     CPU tuning, the module says so in its own ADR.
-   - Documented APIs come first. Using an undocumented one needs an ADR that names the risk.
-   - Every change is owned and journaled (#36), so it is reversible, and PowerTamer shows it. It
-     is also visible in Windows' own tools wherever Windows exposes that setting.
-9. **Everything is optional.** PowerTamer is a power-user tool, so the user decides.
-   - Every module, feature, automatic behaviour, indicator and widget can be turned on or off on
-     its own, and nothing is imposed.
-   - Defaults are conservative. Anything that needs admin rights, writes to hardware or takes
-     over from another tool stays off until the user turns it on.
-   - A protective lock, such as the one on critical Windows processes, can be overridden after an
-     explicit warning.
-   - The ownership journal and restore-on-exit are safety mechanisms, not features, so they
-     always stay on.
+     CPU tuning, the module says so in its own ADR. That ADR also names the interface it uses and
+     how its changes are restored.
+   - Documented APIs come first. Using an undocumented API, or undocumented behaviour of a
+     documented one (such as VCP `0xD6` through `SetVCPFeature`), needs an ADR. The ADR states
+     why no documented path suffices, the risk, and the fallback when Windows or the hardware
+     refuses.
+   - Every change is owned and journaled (#36). PowerTamer shows it, restores it where that is
+     still possible, and reports what it could not restore. It is also visible in Windows' own
+     tools wherever Windows exposes that setting.
+9. **Everything is optional.** PowerTamer is a power-user tool. Within its scope (principle 8
+   and the non-goals), the user decides what runs.
+   - Every module, automatic behaviour, notification and indicator can be turned on or off on
+     its own. This includes the tray icon and any widget. The only parts that cannot be removed
+     are the core process, the on-demand settings window, and one way to open the settings and to
+     quit: with the tray icon hidden, starting PowerTamer again opens the settings, and the
+     settings window can quit the core. An option the machine or its prerequisites cannot support
+     is shown as unavailable, not as a switch that does nothing.
+   - Defaults are conservative. Anything that needs admin rights, writes to hardware (including
+     DDC/CI monitor power and model quirks), takes over from another tool or adds a permanent UI
+     surface stays off until the user turns it on. When PowerTamer detects that such a feature
+     would help, for example a DDC/CI monitor or a known quirk, it suggests turning it on.
+   - Turning a feature off stops its work and its sampling (principle 6), and restores what it
+     changed (#36). A proposal states its default, the switch that controls it, and what turning
+     it off stops and restores.
+   - PowerTamer's own guardrails can be overridden after an explicit warning. This covers hazardous
+     priorities, hardware limits, and rules on Windows system processes that are not
+     OS-protected. Such an override lasts for the session by default, and a safe start skips all
+     rules, so a mistake cannot lock the user out. Limits that Windows enforces, such as protected
+     processes, and single-owner coexistence (principle 2) cannot be overridden.
+   - Safety, recovery and security mechanisms are not features, so they always stay on:
+     - the ownership journal, restore-on-exit and crash recovery (#36);
+     - the elevated helper's caller and input checks (#47);
+     - the local channel's security (#15) and the settings window's CSP (ADR 0001);
+     - single-owner checks (principle 2);
+     - fail-safe fallbacks, such as stale or missing tier evidence resolving toward normal
+       performance.
 
 ## Architecture
 
