@@ -4,7 +4,7 @@
 - Date: 2026-11-30
 - Supersedes: Principle 6 of [docs/spec.md](../spec.md)
 - Issues: #44 (this ADR), #13 (implementation), #11 (parent); coordinates with #12, #14, #23, #25,
-  #37, #45, #46, #59, #60, #63, #75
+  #37, #45, #46, #59, #60, #63, #75, #76
 
 ## Context
 
@@ -88,7 +88,7 @@ The core receives window broadcasts and input notifications on a hidden top-leve
 | **Physical presence** | Local idle & input timestamp | `GetLastInputInfo` (`dwTime`, 32-bit wrapping tick count) + monotonic clock (`QueryPerformanceCounter` / `GetTickCount64`) | No — one-shot deadline in `Active`; `dwTime` change (`dwTime != last_seen_dwTime`) while unattended | Avoids 49.7-day wrap by comparing `dwTime != last_seen_dwTime`. Outside a live stream lease, `dwTime` advancing without matching physical raw input is `unknown_origin` (fail-safe `Active` baseline). Under a live lease, `unknown_origin` is suppressed. API error or resume resets idle to `0` |
 | **Physical presence** | Fast local-input wake while unattended | `RegisterRawInputDevices` (`RIDEV_INPUTSINK`, keyboard `0x01/0x06` + mouse `0x01/0x02`) delivering `WM_INPUT`, armed **only** in `Away`/`Drowsy` on an unlocked local console (including leased `Away`), unregistered on `Active`. Collects **no key data**; classifies origin (`probable_local`, `identified_remote_or_injected`, `unknown_origin`); mouse uses bounded cumulative displacement (`>= mouse_wake_min_counts` within `mouse_wake_window_ms`, ignoring zero deltas; clicks/wheel/keys wake immediately) | Yes (when armed) | Registration failure (log warning) or UIPI blocking falls back outside a lease to `GUID_SESSION_USER_PRESENCE`, `GUID_CONSOLE_DISPLAY_STATE`, and `dwTime` advancing (`unknown_origin`). Under a live lease, `unknown_origin` is suppressed; recovery from UIPI blocking uses leaving the elevated window or manual lease release |
 | **Display state** | Console display power | `WM_POWERBROADCAST` (`GUID_CONSOLE_DISPLAY_STATE`: `Off`, `On`, `Dimmed`), deliberately chosen over `GUID_SESSION_DISPLAY_STATUS` to track physical console monitors even over RDP | Yes (delivers initial value) | Invalidated on suspend/resume or error; unknown resolves to **On**. Never forces `Active`/`Away` alone; `On` on unlocked console checks `dwTime`. Tier entry is distinct from DDC/CI write permission: default mode (`away_idle_override_sec == None`) requires `Off`/`Dimmed` or non-`Present` before DDC/CI monitor-off |
-| **Display state** | Away inhibitors (display-required / fullscreen / presentation) | On-demand check at idle deadline: `CallNtPowerInformation(SystemExecutionState, ...)` (`ES_DISPLAY_REQUIRED`) and `SHQueryUserNotificationState` (`QUNS_RUNNING_D3D_FULL_SCREEN`, `QUNS_PRESENTATION_MODE`) *(claims to verify)* | No — checked at idle deadline (zero polling in `Active`) | API error treats as **inhibited**. When inhibited, re-arm a single one-shot deadline at `effective_away_threshold` (`>= 60 s`) alongside `GUID_CONSOLE_DISPLAY_STATE` / `GUID_SESSION_USER_PRESENCE` events (never re-arming an already-expired deadline; `<= 1` deadline per idle-timeout period) |
+| **Display state** | Away inhibitors (display-required / fullscreen / presentation) | On-demand check at idle deadline: `CallNtPowerInformation(SystemExecutionState, ...)` (`ES_DISPLAY_REQUIRED`) and `SHQueryUserNotificationState` (`QUNS_RUNNING_D3D_FULL_SCREEN`, `QUNS_PRESENTATION_MODE`) *(claims to verify)* | No — checked at idle deadline (zero polling in `Active`) | API error treats as **inhibited**. When inhibited, re-arm a single one-shot deadline at `max(effective_away_threshold, 60 s)` (`powercfg` allows Windows timeouts under 60 s) alongside `GUID_CONSOLE_DISPLAY_STATE` / `GUID_SESSION_USER_PRESENCE` events (never re-arming an already-expired deadline; `<= 1` deadline per idle-timeout period) |
 | **Compute activity** | Per-logical-CPU & aggregate load; optional `aux_compute_busy` | Off-thread PDH sampler (Section 5, `\Processor Information(*)\% Processor Time`, dropping `_Total` pseudo-instances), clamped `[0%, 100%]`, producing `max_core_util`, `total_util`, and noise-floored `busy_core_equivalents`; runs **only** while unattended. Optional `aux_compute_busy` hook for future modules (#23/#25; **not in #13**) | No — adaptive sampling (stopped in `Active` and control states) | Stale after `2 × current_interval + 2 s` (**provisional**), or invalid while starting, on partial/empty array, bad `CStatus`/non-finite value, suspend/resume, anomalous monotonic delta (`dt <= 0` or `dt > stale_bound`), counter regression, or PDH error/timeout. Invalid/unready/failed PDH or stale/true `aux_compute_busy` resolves to `Away` (no `Drowsy`, logged error, degraded UI state #46). Unknown relevant GPU load inhibits GPU restrictions |
 | **Remote & other local sessions** | Interactive RDP & Fast User Switching | Own-session `WM_WTSSESSION_CHANGE`; startup/change/resume query via `WTSGetActiveConsoleSessionId()`, `WTSEnumerateSessionsW`, `WTSQuerySessionInformationW` (`==`) | Yes (enumeration only at startup, change, resume) | Unknown/failed cross-session query resolves fail-safe to normal performance, no machine-wide restriction (#45), never wakes physical monitors |
 | **Remote sessions** | Passive virtual-only display *(post-#13 extension)* | `WM_DISPLAYCHANGE` + `QueryDisplayConfig` showing only virtual outputs (IddCx/virtual adapter) and no active physical monitor *(unverified extension)* | Yes (`WM_DISPLAYCHANGE`, zero polling) | Error/uncertain topology does not assert virtual-only mode. Never grants an indefinite lease without a defined limit and release path (`WM_DISPLAYCHANGE` physical restore, suspend/resume, or manual release) |
@@ -162,8 +162,8 @@ Ownership yields (#45) and **live-lease display yield** apply at every precedenc
 
 | From | To | Condition | Dwell | Cause code |
 |---|---|---|---|---|
-| `Active` | `Away` | Console locked (`WTS_SESSION_LOCK`), disconnected (`WTS_CONSOLE_DISCONNECT`), or remote (`WTS_REMOTE_CONNECT`), with no other active unlocked local session | `0 s` | `session_locked` / `console_disconnected` / `remote_session_connected` |
-| `Active` | `Away` | Idle time >= effective Away threshold (unlocked, threshold > 0, no Away inhibitor, no other active unlocked local session) | Effective idle threshold (one-shot) | `idle_timeout` |
+| `Active` | `Away` | Console locked (`WTS_SESSION_LOCK`), disconnected (`WTS_CONSOLE_DISCONNECT`), or remote (`WTS_REMOTE_CONNECT`), with no other active unlocked local session; under a live lease the target is `Away (Remote-stream lease)` | `0 s` | `session_locked` / `console_disconnected` / `remote_session_connected` |
+| `Active` | `Away` | Idle time >= effective Away threshold (unlocked, threshold > 0, no Away inhibitor, no other active unlocked local session, no live stream lease: the idle deadline is not armed while a lease is live) | Effective idle threshold (one-shot) | `idle_timeout` |
 | `Away` | `Drowsy` | Automatic mode, no RDP, no live stream lease (or virtual-only mode), no other active local session, PDH healthy, not in `apply_failed` cooldown/breaker, `aux_compute_busy != true` (fresh if registered), and fresh samples satisfy enter thresholds (`max_core`, `total`, `busy_core_equivalents`) | `effective_drowsy_dwell` | `low_load_dwell` |
 | `Drowsy` | `Away` | `max_core >= exit_core` OR `total >= exit_total` OR `busy_core_equivalents >= exit_busy_cores` OR `aux_compute_busy == true` for `load_exit_confirm_samples` | `(samples - 1) × 1 s` (`1 s` default) | `sustained_load` |
 | `Drowsy` | `Away` | Interactive RDP connects, sample invalid/stale/PDH unready/failed, `aux_compute_busy` stale, or cross-session unreadable | `0 s` | `remote_session_connected` / `stale_evidence` / `pdh_unavailable` |
@@ -205,8 +205,9 @@ Automatic transitions never jump directly from `Active` to `Drowsy`.
   - `PBT_APMSUSPEND`: stop sampler, disarm raw input, cancel timers, mark observations stale, clear
     manual override and in-memory leases; no slow hardware writes (transient overlays remain recorded
     via ADR 0005; see Section 9).
-  - `PBT_APMRESUMEAUTOMATIC`: discard pre-sleep counters, re-read scheme/timeouts, check WTS, wait
-    `resume_stabilize_sec` (`1 s`) before applying `Away` overlays; if `PBT_APMRESUMESUSPEND` or
+  - `PBT_APMRESUMEAUTOMATIC`: release any pre-sleep transient `Drowsy` overlay at once (never kept
+    throttled through stabilisation), discard pre-sleep counters, re-read scheme/timeouts, check WTS,
+    and wait `resume_stabilize_sec` (`1 s`) only before applying a new `Away` overlay; if `PBT_APMRESUMESUSPEND` or
     `probable_local` presence arrives during stabilisation, resolve directly to `Active` without an
     `Away -> Active` round trip.
   - `PBT_APMRESUMESUSPEND`: cancel stabilisation, discard baselines, clamp idle to
@@ -448,8 +449,8 @@ a 10-minute (`600 s`) window**.
 - #37 validates statistical p99 detection, false negatives, and watts / joules / wake-ups.
 - #46, #14, #45, #59, #60 and #75 build against the four observable concepts, lease/control APIs,
   async convergence requirements, display handoff, and structured log fields.
-- #12 owns keep-awake schedules and Modern Standby / battery keep-awake behaviour as a separate
-  dependency.
+- #12 owns Modern Standby / battery keep-awake behaviour, and #76 owns keep-awake schedules, as
+  separate dependencies.
 
 ## Claims to verify (at implementation in #13)
 
