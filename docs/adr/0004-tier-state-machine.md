@@ -47,13 +47,20 @@ Module behaviour per non-automatic control state:
   to baseline; independent non-tier modules (such as keep-awake #12) remain governed by their own
   switches (Principle 9).
 - **`Paused`:** cancels any active manual override immediately, stops tier sampling and deadlines,
-  and restores transient tier overlays to baseline; independent non-tier modules keep their own
-  switches unless a separate global-pause scope is added in #14/#46.
+  and restores transient tier overlays to baseline. Independent modules (such as keep-awake #12)
+  keep their own switches, and **only keep-awake's own switch or quitting the core releases
+  keep-awake**. In the tray menu (#14) and settings window (#46), the pause action's semantic intent
+  is pausing tiers (never a global pause of PowerTamer), and tier state and keep-awake state are
+  shown separately through localized message keys (ADR 0003).
 - **`Remote-stream lease`:** generic console-session streaming lease (covering Sunshine, Apollo,
-  Parsec, Steam Remote Play, RustDesk, or user scripts); holds `Away` with full CPU and GPU
-  compute, inhibits `Drowsy`, stops load sampling, never wakes physical monitors on remote unlock
-  (`WTS_SESSION_UNLOCK`) or injected input, and **yields display policy** (#45) so display modules
-  change no refresh rate, topology, or DDC/CI power state while leased.
+  Parsec, Steam Remote Play, RustDesk, or user scripts); supports **bound leases** (bound to a
+  host process, no timer, released by stop hook, process exit/crash, or manual release) and
+  **unbound leases** (for scripts or fallback, `30 min` default, renewable, caller-chosen lifetime
+  capped at `4 h`), plus a manual release action in the tray menu (#14) and settings window (#46).
+  Holds `Away` with full CPU and GPU compute, inhibits `Drowsy`, stops load sampling, never wakes
+  physical monitors on remote unlock (`WTS_SESSION_UNLOCK`) or injected input, and **yields display
+  policy** (#45) so display modules change no refresh rate, topology, or DDC/CI power state while
+  leased.
 - **`Passive / Yielded`:** entered when another active unlocked local session holds the console;
   stops tier sampling and touches neither physical monitors nor machine-wide CPU/GPU settings (#45).
   Session-scoped features (tray, local channel, keep-awake) keep working in this session.
@@ -89,12 +96,12 @@ has its own Windows source, event model and fail-safe staleness rule.
 | **Physical presence** | Fast local-input wake while unattended | `RegisterRawInputDevices` (`RIDEV_INPUTSINK`, keyboard `0x01/0x06` + mouse `0x01/0x02`) delivering `WM_INPUT`, armed **only** in `Away`/`Drowsy` on an unlocked local console (including while a remote-stream lease holds `Away`) and unregistered immediately on exit. Collects **no key data**; ignores injected packets (`RAWINPUTHEADER.hDevice == NULL` from `SendInput`, *claim to verify*; kernel virtual HID drivers are a known limit); mouse ignores zero deltas and requires `>= mouse_wake_min_counts` or a click/wheel event | Yes (when armed) | Outside a remote-stream lease, if registration fails (log warning) or `WM_INPUT` is blocked (e.g. UIPI), fall back to `GUID_SESSION_USER_PRESENCE`, `GUID_CONSOLE_DISPLAY_STATE`, and **`dwTime` advancing on an unlocked local console** (checked on sampler ticks and presence/display events). While a remote-stream lease is held, `dwTime` advances without matching physical `WM_INPUT` are suppressed; only physical `WM_INPUT` (`hDevice != NULL`) or a manual action returns to `Active` |
 | **Display state** | Console display power | `WM_POWERBROADCAST` (`GUID_CONSOLE_DISPLAY_STATE`: `Off`, `On`, `Dimmed`). Deliberately chosen over `GUID_SESSION_DISPLAY_STATUS` to track physical console monitors even when disconnected or over RDP | Yes (delivers initial value) | Invalidated on suspend/resume or error; unknown resolves to **On** (conservative for display/GPU actions). Never forces `Active` or `Away` on its own; `On` on an unlocked console triggers a `dwTime` check |
 | **Display state** | Away inhibitors (display-required / presentation / fullscreen) | On-demand check at idle deadline: `CallNtPowerInformation(SystemExecutionState, ...)` (`ES_DISPLAY_REQUIRED`) and `SHQueryUserNotificationState` (`QUNS_RUNNING_D3D_FULL_SCREEN`, `QUNS_PRESENTATION_MODE`) *(claims to verify)* | No — checked at idle deadline (zero polling in `Active`) | On API error, treat as **inhibited** (do not enter timeout-based `Away`). While inhibited, re-check on `GUID_CONSOLE_DISPLAY_STATE` / `GUID_SESSION_USER_PRESENCE` events or next deadline. In default mode (`away_idle_override_sec == None`), DDC/CI monitor-off also requires Windows' own evidence (`GUID_CONSOLE_DISPLAY_STATE != On` or `GUID_SESSION_USER_PRESENCE != Present`) |
-| **Compute activity** | Per-logical-processor & aggregate CPU load; optional `aux_compute_busy` | Adaptive PDH sampler (Section 5, `\Processor Information(*,*)\% Processor Time` only), producing clamped `[0%, 100%]` per-core utilization, `max_core_util`, `total_util`, and `busy_core_equivalents = Σ core_util_i`; runs **only** while unattended. Optional `aux_compute_busy` extension point for future modules (e.g. GPU compute in #23/#25; **not implemented in #13**) | No — **adaptive sampling** (stopped in `Active` and control states) | Sample stale after `2 × current_sample_interval + 2 s` (**provisional**), or invalid on suspend/resume, anomalous monotonic delta (`dt <= 0` or `dt > stale_bound`), counter regression, or PDH error. Stale/missing/failed PDH or stale/true `aux_compute_busy` resolves to **busy** (`Away`, no `Drowsy`, explicit error logged, degraded state shown in #46). While relevant load is unknown, GPU-affecting restrictions are inhibited |
+| **Compute activity** | Per-logical-processor & aggregate CPU load; optional `aux_compute_busy` | Adaptive PDH sampler (Section 5, `\Processor Information(*,*)\% Processor Time` only), producing clamped `[0%, 100%]` per-core utilization, `max_core_util`, `total_util`, and `busy_core_equivalents = Σ (core_util_i / 100)` summed only over logical processors with `core_util_i > busy_core_floor_pct` (`10%`, internal); runs **only** while unattended. Optional `aux_compute_busy` extension point for future modules (e.g. GPU compute in #23/#25; **not implemented in #13**) | No — **adaptive sampling** (stopped in `Active` and control states) | Sample stale after `2 × current_sample_interval + 2 s` (**provisional**), or invalid on suspend/resume, anomalous monotonic delta (`dt <= 0` or `dt > stale_bound`), counter regression, or PDH error. Stale/missing/failed PDH or stale/true `aux_compute_busy` resolves to **busy** (`Away`, no `Drowsy`, explicit error logged, degraded state shown in #46). While relevant load is unknown, GPU-affecting restrictions are inhibited |
 | **Remote and other local sessions** | Interactive RDP & Fast User Switching | Own-session `WM_WTSSESSION_CHANGE` (`WTS_REMOTE_CONNECT`, `WTS_REMOTE_DISCONNECT`, `WTS_CONSOLE_CONNECT`, `WTS_CONSOLE_DISCONNECT`, `WTS_SESSION_LOGON`, `WTS_SESSION_LOGOFF`); startup, session-change and resume inspection via `WTSGetActiveConsoleSessionId()`, `WTSEnumerateSessionsW` and `WTSQuerySessionInformationW` (`WTSClientProtocolType`, `WTSConnectState`, `WTSSessionInfoEx` compared with `==`) | Yes (enumeration only at startup, session change and resume) | Unknown/failed cross-session query resolves fail-safe to **normal performance and no machine-wide restriction** (no `Drowsy`, yields machine-wide writes per #45, never wakes physical monitors) |
 | **Remote sessions** | Passive virtual-only display detection *(post-#13 extension)* | `WM_DISPLAYCHANGE` + on-demand `QueryDisplayConfig` inspection showing that every active output is virtual (IddCx / virtual adapter) and no physical monitor is active *(extension; may ship after #13; all API details are claims to verify)* | Yes (`WM_DISPLAYCHANGE`, zero polling) | On `QueryDisplayConfig` error or uncertain topology, do not assert virtual-only mode (fail safe to normal automatic evaluation). When active, behaves as under a remote-stream lease until `WM_DISPLAYCHANGE` restores a physical output |
 | **Remote sessions** | SSH and non-interactive remote work (OpenSSH, WinRM, WSL, background agents) | Covered by **Compute activity** (no socket/process polling) | No (via load sampler) | Inherits compute activity staleness rule (stale/missing resolves to `Away`) |
 | **Policy** | Enabled/disabled, pause, manual debug override | Core config and runtime commands from tray (#14) or settings window (#46) | Yes (timed expiry uses one-shot deadline) | Control states only (never evidence of physical presence). Pause and manual override are in-memory only and never persisted; invalid config falls back to conservative defaults |
-| **Policy** | Remote-stream lease (console-session streaming) | Generic in-memory lease acquired, renewed, and released via ADR 0006's local control interface (#46, optionally exposed as a CLI for stream `do`/`undo` hooks); optional kernel wait on a watched process handle (no polling) and one-shot renewable maximum lifetime (`remote_stream_lease_ttl_sec`) | Yes (IPC acquire/renew/release, process-exit wait, one-shot TTL expiry) | In-memory only, never persisted; cleared on suspend/resume, watched-process exit, IPC handle drop (if handle-bound), or unrenewed TTL expiry. Acquire/renew/release/expiry logged with caller source. On release/expiry, discard stale load samples and re-evaluate conservatively (never directly to `Drowsy`) |
+| **Policy** | Remote-stream lease (console-session streaming) | Generic in-memory lease acquired, renewed, and released via ADR 0006's local control interface (#46, optionally exposed as a CLI for stream `do`/`undo` hooks), plus a manual release action in tray (#14) and settings (#46) via localized keys (ADR 0003): **bound lease** (normal case for streaming hosts: kernel wait on host process exit, no timer) or **unbound lease** (scripts / non-elevated service fallback: `remote_stream_lease_ttl_sec` `1800 s` default, renewable, caller-chosen lifetime capped at `14400 s` / `4 h`) | Yes (IPC acquire/renew/release, process-exit wait, one-shot TTL expiry, manual release) | In-memory only, never persisted; cleared on suspend/resume, host process exit/crash (bound), IPC handle drop (if handle-bound), unrenewed TTL expiry (unbound), or manual release. Acquire/renew/release/expiry logged with caller source. On end, discard stale load samples and re-evaluate conservatively (never directly to `Drowsy`) |
 | **Power context** *(supporting)* | Active power scheme, AC/DC/`PoHot` source, suspend/resume | `RegisterSuspendResumeNotification(hwnd, DEVICE_NOTIFY_WINDOW_HANDLE)` (`PBT_APMSUSPEND`, `PBT_APMRESUMESUSPEND`, `PBT_APMRESUMEAUTOMATIC`); `RegisterPowerSettingNotification` for `GUID_ACTIVE_POWERSCHEME`, `GUID_ACDC_POWER_SOURCE` (`PoAc`, `PoDc`, `PoHot` mapped to DC), `PBT_APMPOWERSTATUSCHANGE`; on-demand reads via `PowerGetActiveScheme` + `PowerReadACValueIndex` / `PowerReadDCValueIndex` (`GUID_VIDEO_SUBGROUP`, `GUID_VIDEO_POWERDOWN_TIMEOUT`) | Yes (events) + on-demand reconciliation | Unreadable timeout treated as `"never"` (`0`): no automatic idle-time entry into `Away` |
 
 #### Remote and multi-session rules
@@ -125,18 +132,29 @@ has its own Windows source, event model and fail-safe staleness rule.
   **remote-stream lease** acquired, renewed, and released over ADR 0006's local control interface
   (#46, which may also be exposed as a CLI so stream `do`/`undo` hooks can invoke it; wire syntax
   belongs in ADR 0006 and example hook configs belong in later docs):
+  - **Bound vs unbound leases:** Because `do`/`undo` hooks run only at stream start and stop, the
+    normal mode for streaming hosts is a **bound lease** tied to the host process via an
+    event-driven kernel exit wait (released by stop hook, host crash/exit, or manual release, with
+    no timer). Scripts and non-elevated service fallbacks use an **unbound lease** (`1800 s` /
+    `30 min` default, renewable, caller-chosen lifetime capped at `14400 s` / `4 h`). A manual
+    release action is exposed in the tray menu (#14) and settings window (#46) via localized
+    message keys (ADR 0003).
   - Applies RDP-like compute semantics: holds `Away` with full CPU and GPU compute, inhibits
     `Drowsy`, stops load sampling, and never wakes physical monitors on `WTS_SESSION_UNLOCK` or
     injected input (`SendInput` / `GetLastInputInfo` without physical `WM_INPUT`).
   - Yields display policy (#45): display modules change no refresh rate, topology, or DDC/CI power
     state while the lease is held.
   - Only physical-device input (`WM_INPUT` with `hDevice != NULL` passing anti-jitter) or an
-    explicit manual action returns to `Active` (while keeping display policy yielded until the lease
-    ends).
+    explicit manual action returns to `Active` while keeping display policy yielded until the lease
+    ends. When the lease ends: if already in `Active`, PowerTamer reclaims display policy for
+    `Active` passively without racing the host's own display restore; if in `Away`, it applies the
+    `Away` display policy, discards stale samples, and starts fresh load sampling and a fresh
+    `drowsy_dwell`.
   - *Known limits:* kernel virtual HID drivers (such as ViGEmBus or virtual mouse/keyboard drivers)
-    carry a non-NULL `hDevice` and are not filtered by `hDevice == NULL` alone; if an elevated
-    window blocks `WM_INPUT` via UIPI while leased, automatic physical-input wake is unavailable
-    (since `GetLastInputInfo` fallback is suppressed) and returning to `Active` requires leaving the
+    carry a non-NULL `hDevice` and are not filtered by `hDevice == NULL` alone (whether
+    `RIDI_DEVICENAME` filtering is also needed is a claim to verify); if an elevated window blocks
+    `WM_INPUT` via UIPI while leased, automatic physical-input wake is unavailable (since
+    `GetLastInputInfo` fallback is suppressed) and returning to `Active` requires leaving the
     elevated window or a manual action.
   - *Extension (post-#13):* passive virtual-only display detection (`WM_DISPLAYCHANGE` +
     `QueryDisplayConfig` seeing only active IddCx/virtual outputs) applies the same lease semantics
@@ -167,17 +185,17 @@ state is uncertain, `Away` if unattended load or remote state is uncertain).
 | `Active` | `Away` | Console session locked (`WTS_SESSION_LOCK`), no other active unlocked local session | `0 s` | `session_locked` |
 | `Active` | `Away` | Console disconnected or switched to remote (`WTS_CONSOLE_DISCONNECT` / `WTS_REMOTE_CONNECT`), no other active unlocked local session | `0 s` | `console_disconnected` / `remote_session_connected` |
 | `Active` | `Away` | Local idle time >= effective Away idle threshold (unlocked console, threshold > 0, no Away inhibitor, no other active unlocked local session) | Effective idle threshold (one-shot deadline) | `idle_timeout` |
-| `Away` | `Drowsy` | Automatic mode, no active RDP, no active remote-stream lease (or passive virtual-only mode), no other active unlocked local session, PDH healthy, not in `apply_failed` cooldown, `aux_compute_busy != true` (and fresh if registered), and fresh CPU samples satisfy `max_core_util <= drowsy_enter_core_pct` AND `total_util <= drowsy_enter_total_pct` AND `busy_core_equivalents <= drowsy_enter_busy_cores` | `effective_drowsy_dwell` (includes anti-flapping backoff) | `low_load_dwell` |
+| `Away` | `Drowsy` | Automatic mode, no active RDP, no active remote-stream lease (or passive virtual-only mode), no other active unlocked local session, PDH healthy, not in `apply_failed` cooldown or tripped circuit breaker, `aux_compute_busy != true` (and fresh if registered), and fresh CPU samples satisfy `max_core_util <= drowsy_enter_core_pct` AND `total_util <= drowsy_enter_total_pct` AND `busy_core_equivalents <= drowsy_enter_busy_cores` | `effective_drowsy_dwell` (includes anti-flapping backoff) | `low_load_dwell` |
 | `Drowsy` | `Away` | `max_core_util >= drowsy_exit_core_pct` OR `total_util >= drowsy_exit_total_pct` OR `busy_core_equivalents >= drowsy_exit_busy_cores` OR `aux_compute_busy == true` for `load_exit_confirm_samples` consecutive samples | `(load_exit_confirm_samples - 1) × 1 s` (`1 s` default) | `sustained_load` |
 | `Drowsy` | `Away` | Interactive remote session connects (`WTS_REMOTE_CONNECT`) | `0 s` | `remote_session_connected` |
 | `Drowsy` | `Away` | Load sample stale/anomalous, PDH failed, `aux_compute_busy` stale (when registered), or remote/cross-session state unreadable | `0 s` | `stale_evidence` / `pdh_unavailable` |
-| `Drowsy` | `Away` | Partial or full failure applying the `Drowsy` overlay (after rollback) | `0 s` (starts `apply_failed` cooldown) | `apply_failed` |
+| `Drowsy` | `Away` | Partial or full failure applying the `Drowsy` overlay (after rollback) | `0 s` (starts `apply_failed` cooldown; trips circuit breaker after `3` consecutive failures) | `apply_failed` |
 | `Away` or `Drowsy` | `Active` | Local input on unlocked console (`WM_INPUT` with `hDevice != NULL` passing anti-jitter, or `dwTime != last_seen_dwTime` fallback when no remote-stream lease is held) | `0 s` | `local_input` |
 | `Away` or `Drowsy` | `Active` | Console session unlocked (`WTS_SESSION_UNLOCK` on local console) and no remote-stream lease is held (while leased, arms physical-only `WM_INPUT` without waking monitors or entering `Active`) | `0 s` | `session_unlocked` |
 | `Away` or `Drowsy` | `Active` | Console reconnected while unlocked (`WTS_CONSOLE_CONNECT`) | `0 s` | `console_connected` |
 | `Active` or `Drowsy` (not `Shutdown`/`Disabled`/`Paused`/`Manual override`) | `Away (Remote-stream lease)` | Remote-stream lease acquired (or passive virtual-only display topology detected, post-#13) | `0 s` | `remote_stream_lease_acquired` / `virtual_display_only` |
 | `Away (Remote-stream lease)` | `Active` | Physical-device input (`WM_INPUT` with `hDevice != NULL` passing anti-jitter) on unlocked console, or explicit manual action (display policy stays yielded until lease ends) | `0 s` | `local_input` / `remote_stream_lease_overridden` |
-| `Away (Remote-stream lease)` | Re-evaluated (`Active`, `Passive / Yielded`, or `Away`) | Lease released, unrenewed TTL expired, watched process exited, or physical display restored on `WM_DISPLAYCHANGE`; discards stale samples, resolves conservatively (starts fresh `drowsy_dwell` if unattended) | `0 s` | `remote_stream_lease_released` / `remote_stream_lease_expired` / `remote_stream_process_exited` / `virtual_display_ended` |
+| `Away (Remote-stream lease)` | Re-evaluated (`Active`, `Passive / Yielded`, or `Away`) | Lease released (hook or manual UI/tray release), host process exited/crashed (bound), unrenewed TTL expired (unbound), or physical display restored on `WM_DISPLAYCHANGE`; if `Active`, reclaims display policy passively without racing host restore; if unattended, discards stale samples, applies `Away` display policy and starts fresh `drowsy_dwell` | `0 s` | `remote_stream_lease_released` / `remote_stream_lease_expired` / `remote_stream_process_exited` / `virtual_display_ended` |
 | Any (Automatic or Lease) | `Passive / Yielded` | Another active unlocked local session holds the console | `0 s` | `other_session_active` |
 | Any | Control state (`Active` baseline) | Policy paused, tier engine disabled, or core shutting down (cancels any manual override; does **not** imply local presence) | `0 s` | `policy_paused` / `policy_disabled` / `core_shutdown` |
 | Any (not `Shutdown`/`Disabled`/`Paused`) | `Forced Away` | Manual debug override forces `Away` (display policy held) | `0 s` | `manual_override_away` |
@@ -195,12 +213,17 @@ can do so.
   - Another active unlocked local session -> `Passive / Yielded` (`startup_other_session`).
   - Already locked, or remote/disconnected with no other active unlocked local session -> `Away`
     (`startup_initial_away`).
-  - Unlocked on console with idle time `>=` effective Away threshold and no Away inhibitor: if
-    Windows already reports `GUID_CONSOLE_DISPLAY_STATE != On` or
-    `GUID_SESSION_USER_PRESENCE != Present`, start in `Away` (`startup_initial_away`, fresh
-    `drowsy_dwell`); otherwise (display still `On`), start in `Active` (`startup_initial_active`)
-    with a one-shot `acdc_grace_sec` deadline (`15 s` provisional) that re-checks Away inhibitors
-    before entering `Away`.
+  - Unlocked on console with effective Away threshold `== 0` (`"never"`, no PowerTamer override)
+    -> always starts in `Active` (`startup_initial_active`).
+  - Unlocked on console with effective Away threshold `> 0`, idle time `>=` threshold, and no Away
+    inhibitor:
+    - if Windows reports `GUID_CONSOLE_DISPLAY_STATE == Off`, start in `Away`
+      (`startup_initial_away`, fresh `drowsy_dwell`), immediately arming `WM_INPUT`
+      (`RIDEV_INPUTSINK`, physical-only) and recording the `GetLastInputInfo().dwTime` baseline so
+      the first physical movement exits within `<= 50 ms`;
+    - if `GUID_CONSOLE_DISPLAY_STATE` is `On`, `Dimmed`, or `Unknown`, start in `Active`
+      (`startup_initial_active`) with a one-shot grace deadline equal to `acdc_grace_sec` (`15 s`)
+      that re-checks Away inhibitors before entering `Away` (no new setting).
   - Unlocked on console with idle time `<` threshold, or if any startup query fails -> `Active`
     (`startup_initial_active`).
   - Never starts directly in `Drowsy`.
@@ -239,15 +262,18 @@ can do so.
     in `Active` until the next power, session, display, presence, or settings-window event
     reconciles the timeout (if #13 verifies `GUID_VIDEO_POWERDOWN_TIMEOUT` notification delivery,
     subscribe to it directly).
-- **Anti-flapping backoff and apply-failure cooldown:**
+- **Anti-flapping backoff and apply-failure circuit breaker:**
   - If `Drowsy -> Away` (`sustained_load`) occurs within `drowsy_short_stay_sec` (provisional `30 s`)
-    of entering `Drowsy`, increment `flap_count` and set the next dwell to
-    `min(drowsy_dwell_sec × 2^flap_count, drowsy_backoff_max_sec)`. Reset `flap_count` to `0` after
-    a stable stay (`>= drowsy_stable_stay_sec`, provisional `300 s`), on exit to `Active`, or across
+    of entering `Drowsy`, increment `flap_count` and double the next dwell up to
+    `drowsy_backoff_max_sec` (`min(drowsy_dwell_sec × 2^flap_count, drowsy_backoff_max_sec)`,
+    capped at `30 min`). Reset `flap_count` to `0` after a stable `Drowsy` stay
+    (`>= drowsy_stable_stay_sec`, provisional `5 min`), on return to `Active`, or across
     suspend/resume.
   - If `Drowsy -> Away` occurs due to `apply_failed`, inhibit `Drowsy` re-entry for
-    `apply_fail_cooldown_sec` (provisional `300 s`, doubling on consecutive failures up to `1800 s`),
-    resetting on config/ownership change or exit to `Active`.
+    `apply_fail_cooldown_sec` (provisional `5 min`). After `apply_fail_breaker_threshold`
+    (`3`) consecutive `apply_failed` events, trip a **circuit breaker** that keeps `Drowsy`
+    inhibited until the profile or configuration changes or the tier returns to `Active` (logged and
+    surfaced via #46/#60).
 - **Races between events:**
   - The state machine is pure, single-threaded and driven by a monotonic clock inside the core
     event loop.
@@ -288,19 +314,68 @@ compute and expose their derived worst-case detection bound.
 | `drowsy_short_stay_sec` | `30 s` | No (internal) | `10 s – 120 s` | `Drowsy -> Away` load exit shorter than this increments `flap_count` |
 | `drowsy_backoff_max_sec` | `1800 s` (`30 min`) | No (internal) | `300 s – 7200 s` (`>= drowsy_dwell_sec`) | Cap on exponential anti-flapping dwell backoff (`×2` per short stay) |
 | `drowsy_stable_stay_sec` | `300 s` (`5 min`) | No (internal) | `60 s – 1800 s` | Stable `Drowsy` stay duration that resets `flap_count` |
-| `apply_fail_cooldown_sec` | `300 s` (`5 min`) | No (internal) | `60 s – 1800 s` | Initial `Drowsy` inhibition after `apply_failed` (backs off up to `1800 s`) |
-| `drowsy_enter_core_pct` | `25%` | Yes | `5% – 50%` | Max single logical core utilization to qualify as low load |
-| `drowsy_enter_total_pct` | `10%` | Yes | `2% – 40%` | Aggregate CPU utilization to qualify as low load |
-| `drowsy_enter_busy_cores` | `0.50` core-equivalents | Yes | `0.10 – 2.00` | Sum of per-logical-processor utilizations (`Σ core_util_i`) to qualify as low load |
-| `drowsy_exit_core_pct` | `50%` | Yes | `20% – 95%` (must be `>= drowsy_enter_core_pct + 10%`) | Single logical core utilization that triggers fast exit `Drowsy -> Away` |
-| `drowsy_exit_total_pct` | `20%` | Yes | `5% – 80%` (must be `>= drowsy_enter_total_pct + 5%`) | Aggregate CPU utilization that triggers fast exit `Drowsy -> Away` |
-| `drowsy_exit_busy_cores` | `0.90` core-equivalents | Yes | `0.30 – 4.00` (must be `>= drowsy_enter_busy_cores + 0.25`) | Sum of per-core utilizations (`Σ core_util_i`); catches migrating unpinned single threads |
+| `apply_fail_cooldown_sec` | `300 s` (`5 min`) | No (internal) | `60 s – 1800 s` | Initial cooldown after `apply_failed` before retrying (up to `apply_fail_breaker_threshold`) |
+| `apply_fail_breaker_threshold` | `3` consecutive failures | No (internal) | `2 – 5` | Trips circuit breaker after `N` consecutive `apply_failed` events; stays tripped until profile/configuration changes or tier returns to `Active` |
+| `busy_core_floor_pct` | `10%` | No (internal) | `5% – 20%` | Per-core noise floor; only logical processors strictly above this floor contribute to `busy_core_equivalents` |
+| `drowsy_enter_core_pct` | `25%` | Yes (Balanced preset) | `5% – 50%` | Max single logical core utilization to qualify as low load |
+| `drowsy_enter_total_pct` | `10%` | Yes (Balanced preset) | `2% – 40%` | Aggregate CPU utilization to qualify as low load |
+| `drowsy_enter_busy_cores` | `0.50` core-equivalents | Yes (Balanced preset) | `0.10 – 2.00` | Sum of `(core_util_i / 100)` over logical processors above `busy_core_floor_pct` (`10%`) to qualify as low load |
+| `drowsy_exit_core_pct` | `50%` | Yes (Balanced preset) | `20% – 95%` (must be `>= drowsy_enter_core_pct + 10%`) | Single logical core utilization that triggers fast exit `Drowsy -> Away` |
+| `drowsy_exit_total_pct` | `20%` | Yes (Balanced preset) | `5% – 80%` (must be `>= drowsy_enter_total_pct + 5%`) | Aggregate CPU utilization that triggers fast exit `Drowsy -> Away` |
+| `drowsy_exit_busy_cores` | `0.80` core-equivalents | Yes (Balanced preset) | `0.30 – 4.00` (must be `>= drowsy_enter_busy_cores + 0.25`) | Sum of `(core_util_i / 100)` over logical processors above `busy_core_floor_pct` (`10%`); catches migrating unpinned single threads |
 | `load_exit_confirm_samples` | `2` (trigger + `1` confirmation at `1 s`) | Yes (exposed as confirmation seconds `0 s – 10 s`) | `1 – 5` samples (`0 s – 10 s` delay; `1` sample = `0 s`) | Confirmation timer uses **no coalescing**; default `2` rejects sub-second blips within `<= 5 s` |
 | `drowsy_sample_interval_sec` | `2 s` | Derived / advanced | `1 s – 5 s` | Steady-state cadence in `Drowsy` (coalescing `0 ms` or capped `<= 100 ms`); escalates to `1 s` confirmation on crossing |
 | `away_sample_interval_sec` | `5 s` (backs off to `10 s` while busy) | Derived | `2 s – 15 s` | Steady-state cadence in `Away` (coalescing up to `1000 ms` permitted) |
 | `load_sample_stale_sec` | `2 × current_interval + 2 s` | Derived | `6 s` (`Drowsy`), `12 s` (`Away`), `22 s` (`Away` busy) | Missing/anomalous samples past this bound fail-safe to `Away` |
 | `manual_override_ttl_sec` | `1800 s` (`30 min`) | Yes | `300 s – 14400 s` | Safety auto-expiry for debug overrides |
-| `remote_stream_lease_ttl_sec` | `1800 s` (`30 min`) | No (internal cap; renewed by client) | `60 s – 14400 s` | Maximum lifetime of an unrenewed remote-stream lease; clients renew before expiry or rely on event-driven watched-process exit wait |
+| `remote_stream_lease_ttl_sec` | `1800 s` (`30 min`) for unbound leases (no timer on bound leases) | No (unbound lease default; caller-chosen lifetime capped at `14400 s` / `4 h`, renewable) | `60 s – 14400 s` | Bound host-process leases have no timer and end on stop hook, process exit/crash, or manual release; unbound script/fallback leases use renewable TTL capped at `4 h` |
+
+#### Noise floor for `busy_core_equivalents`
+
+Let `N` be the number of logical processors and `core_util_i` be the clamped `[0%, 100%]`
+utilization of logical processor `i`:
+
+```text
+busy_core_equivalents = Σ (core_util_i / 100)   for all i where core_util_i > busy_core_floor_pct
+```
+
+With `busy_core_floor_pct = 10%` (internal) and the **Balanced** defaults (`0.50` enter, `0.80`
+exit, hysteresis `0.30 >= 0.25`):
+
+- **Quiet 32- or 64-thread desktop (`2–3%` OS/background noise per logical core):** No logical
+  processor exceeds `10%`, so `busy_core_equivalents = 0.00` (`<= 0.50`). Both 32- and 64-thread
+  machines enter `Drowsy` cleanly (without the floor, `2.5% × 32 = 0.80` or `2.5% × 64 = 1.60`
+  would falsely block `Drowsy` or trigger immediate exit).
+- **Single busy thread migrating across 3 cores (`~30%` on each of 3 cores in a `2 s` window):**
+  All 3 cores exceed the `10%` floor and sum to `~0.90` core-equivalents. Setting Balanced
+  `drowsy_exit_busy_cores = 0.80` catches this migrating thread reliably with a `0.10` margin
+  (even if a brief 4th hop falls below `10%`), while `max_core_util` (`30% < 50%`) and `total_util`
+  (`2.8%` on 32 threads) would otherwise miss it.
+
+#### Two-level sensitivity settings in the UI (#46)
+
+User-configurable Drowsy thresholds are exposed in two levels through localized message keys
+(ADR 0003):
+
+1. **Simple sensitivity selector:** **Cautious**, **Balanced** *(default)*, or **Saver**, setting
+   all user-facing Drowsy load/dwell thresholds together.
+2. **Advanced section:** individual threshold overrides enforced within their validated ranges and
+   cross-constraints (`exit` always strictly above `entry`).
+
+Internal safety values (`acdc_grace_sec`, `resume_stabilize_sec`, `mouse_wake_min_counts`,
+`busy_core_floor_pct`, `drowsy_short_stay_sec`, `drowsy_backoff_max_sec`, `drowsy_stable_stay_sec`,
+`apply_fail_cooldown_sec`, `apply_fail_breaker_threshold`) are **not** user settings.
+
+| Parameter | Cautious | Balanced *(default)* | Saver |
+|---|---|---|---|
+| `drowsy_dwell_sec` | `300 s` | `120 s` | `60 s` |
+| `drowsy_enter_core_pct` | `15%` | `25%` | `35%` |
+| `drowsy_enter_total_pct` | `5%` | `10%` | `15%` |
+| `drowsy_enter_busy_cores` | `0.30` | `0.50` | `0.75` |
+| `drowsy_exit_core_pct` | `40%` | `50%` | `65%` |
+| `drowsy_exit_total_pct` | `15%` | `20%` | `30%` |
+| `drowsy_exit_busy_cores` | `0.65` | `0.80` | `1.10` |
+| `load_exit_confirm_samples` | `1` (`0 s` confirm) | `2` (`1 s` confirm) | `3` (`2 s` confirm) |
 
 ### 5. Principle 6, superseded: adaptive observation
 
@@ -316,10 +391,11 @@ Principle 6 of `docs/spec.md` is superseded by the following rule:
 #### Core compute-load sampler contract
 
 - **Purpose:** Measure clamped `[0%, 100%]` per-logical-processor utilization (`max_core_util`),
-  aggregate (`total_util`), and `busy_core_equivalents = Σ core_util_i` (plus the optional
-  `aux_compute_busy` extension point, not implemented in #13) to detect low load (`Away -> Drowsy`)
-  and single-core, migrating-thread or aggregate workload resumption (`Drowsy -> Away`), including
-  SSH and non-interactive remote work.
+  aggregate (`total_util`), and noise-floored `busy_core_equivalents = Σ (core_util_i / 100)` over
+  logical processors above `busy_core_floor_pct` (`10%`, plus the optional `aux_compute_busy`
+  extension point, not implemented in #13) to detect low load (`Away -> Drowsy`) and single-core,
+  migrating-thread or aggregate workload resumption (`Drowsy -> Away`), including SSH and
+  non-interactive remote work.
 - **Counter choice (`% Processor Time`, never `% Processor Utility`):** Load detection uses
   `\Processor Information(*,*)\% Processor Time` and **never** `% Processor Utility`. Because
   `% Processor Utility` normalizes by base clock frequency, a saturated single-core workload under a
@@ -328,18 +404,21 @@ Principle 6 of `docs/spec.md` is superseded by the following rule:
   anti-flapping backoff handles modest background tasks whose `% Processor Time` rises under
   throttled clocks.
 - **Clamping and anomaly checks:** Clamp every per-core reading strictly to `[0%, 100%]` (and guard
-  any raw subtraction with `max(0, ...)` against tick skew) before computing `max_core_util`,
-  `total_util` and `busy_core_equivalents`. Treat `NaN`/infinite readings, counter regressions, or
-  anomalous monotonic deltas (`dt <= 0` or `dt > stale_bound`) as invalid/stale (`Away`).
-- **Bound derived from response requirement and coalescing:** Under default settings (`T_drowsy = 2 s`,
-  `T_confirm = 1 s`, `load_exit_confirm_samples = 2`, **no coalescing on the `1 s` confirmation
-  timer**, and `0 ms` or `<= 100 ms` coalescing on the steady-state `Drowsy` timer):
+  any raw subtraction with `max(0, ...)` against tick skew) before applying `busy_core_floor_pct`
+  and computing `max_core_util`, `total_util` and `busy_core_equivalents`. Treat `NaN`/infinite
+  readings, counter regressions, or anomalous monotonic deltas (`dt <= 0` or `dt > stale_bound`) as
+  invalid/stale (`Away`).
+- **Bound derived from response requirement and coalescing:** Under default (**Balanced**) settings
+  (`T_drowsy = 2 s`, `T_confirm = 1 s`, `load_exit_confirm_samples = 2`, **no coalescing on the
+  `1 s` confirmation timer**, and `0 ms` or `<= 100 ms` coalescing on the steady-state `Drowsy`
+  timer):
   - At `u = 100%` (`1.0` core): worst-case initial miss `1.00 s` + trigger `2.00 s` + confirm `1.00 s`
     = `4.00 s` (`<= 4.10 s` with `100 ms` coalescing).
   - At `u = 60%`: worst-case initial miss `1.67 s` + `2.00 s` + `1.00 s` = `4.67 s` (`<= 4.77 s <= 5.0 s`).
   - At borderline `u = 51%`: `1.96 s + 2.00 s + 1.00 s = 4.96 s` (no room for confirmation
-    coalescing). This is why the confirmation timer never coalesces and the `<= 5 s` budget applies
-    to default settings and sustained load (`>= 60%` single core or `>= 1.0` core-equivalent).
+    coalescing). This is why the `1 s` confirmation timer never coalesces and the `<= 5 s` p99
+    budget applies to default (**Balanced**) thresholds under sustained load (`60–80%` or more
+    single-core, or `>= 1.0` core-equivalent).
   - In `Away`, `5 s` cadence suffices for a `120 s` dwell and backs off to `10 s` while load is
     already above exit thresholds.
 - **Measured overhead:** Must stay within Section 6's budgets; measured on Windows 11 in #13.
@@ -376,7 +455,7 @@ stricter per-sample PDH limit is specified separately.
 | Core idle wake-ups (unattended sampler active) | **`<= 30`/min** in `Drowsy` (`2 s`), **`<= 12`/min** in `Away` (`5 s`), **`<= 6`/min** in `Away` busy back-off (`10 s`) | 10-minute runs in each steady tier; verify sampler counts in `core.log` and ETW trace |
 | Core CPU (unattended sampler active, steady `Drowsy`) | **`<= 0.1%` of one logical CPU** (`<= 600 ms` process CPU time per 10 min at `2 s` cadence; averages `<= 2.0 ms` total process CPU per sample interval) | `GetProcessTimes` delta over a 10-minute `Drowsy` run with PDH |
 | Per-sample PDH CPU cost *(separate stricter limit)* | **`<= 1.0 ms` median / `<= 2.0 ms` p95** process CPU time per `PdhCollectQueryData` + array read | Measured across the 300 samples of a 10-minute `Drowsy` run on Windows 11 |
-| Sustained-load detection latency (`Drowsy -> Away`) | **`<= 5 s`** (p99 from workload start to `tier_changed` emission, **default settings only**, for sustained load `>= 60%` single-core or `>= 1.0` core-equivalent) | **CI:** virtual-clock worst-phase sweeps (pinned, migrating, bursty). **#13 integration smoke test** *(not p99 evidence)*: `>= 20` randomized-offset Windows 11 trials each for (1) pinned worker (`SetThreadAffinityMask`), (2) **unpinned worker** (migrating across hybrid P/E cores and groups), (3) **bursty workloads** (compiler/agent bursts), and (4) **I/O-bound and low-CPU/high-GPU workloads** (to map false negatives). **#37 statistical p99 validation:** `>= 300–500` independent trials per class with reported quantiles and confidence intervals |
+| Sustained-load detection latency (`Drowsy -> Away`) | **`<= 5 s`** (p99 from workload start to `tier_changed` emission, **default Balanced thresholds only**, under sustained load `>= 60–80%` single-core or `>= 1.0` core-equivalent, with **no coalescing** on the `1 s` confirmation timer) | **CI:** virtual-clock worst-phase sweeps (pinned, migrating, bursty). **#13 integration smoke test** *(not p99 evidence)*: `>= 20` randomized-offset Windows 11 trials each for (1) pinned worker (`SetThreadAffinityMask`), (2) **unpinned worker** (migrating across hybrid P/E cores and groups), (3) **bursty workloads** (compiler/agent bursts), and (4) **I/O-bound and low-CPU/high-GPU workloads** (to map false negatives). **#37 statistical p99 validation:** `>= 300–500` independent trials per class with reported quantiles and confidence intervals |
 | Exit latency to `Active` (state-machine decision) | **`<= 50 ms`** (p99 from `WM_INPUT`, `WTS_SESSION_UNLOCK`, or `UserPresence::Present` receipt to `tier_changed` emission, **outside UIPI blocking**) | Virtual-clock tests (`0 ms`), plus Windows 11 timestamp delta in `core.log`; raw-input registration and fallback wake latency under UIPI (`GUID_SESSION_USER_PRESENCE`, `GUID_CONSOLE_DISPLAY_STATE`, sampler-tick `dwTime`) measured separately |
 | End-to-end performance restoration *(informational, module-dependent)* | **`<= 250 ms`** for OS power-plan restore (excluding physical DDC/CI monitor wake-up hardware latency) | Measured for both `Drowsy -> Away` compute restore and `Active` restore once profile resolution (#59) and journal (#36/#45) connect |
 
@@ -384,8 +463,8 @@ stricter per-sample PDH limit is specified separately.
 
 - **Forced targets:** `Away` or `Drowsy`, triggered from the tray menu (#14) or the settings window
   (#46), plus an explicit **Release** action.
-- **Precedence:** `Shutdown > Disabled > Pause > Manual override > Automatic`. **Pause, Disabled,
-  Release, and Quit (Shutdown) cancel the override immediately.**
+- **Precedence:** `Shutdown > Disabled > Pause > Manual override > Remote-stream lease > Automatic`.
+  **Pause, Disabled, Release, and Quit (Shutdown) cancel the override immediately.**
 - **What it bypasses:** Holds across ordinary local input, compute load, and RDP connect/disconnect
   events so live debugging at the console (such as inspecting telemetry while forcing `Drowsy`)
   works uninterrupted. Underlying presence and session inputs continue to be tracked in the
@@ -437,8 +516,9 @@ stricter per-sample PDH limit is specified separately.
      do not revert the streaming host's display setup while leased, reporting the yield without
      blocking or corrupting the tier state machine.
   3. **Partial-failure rollback:** if applying a `Drowsy` overlay fails partially, roll back and
-     report the failure so the tier engine falls back to `Away` (`apply_failed` + cooldown) with a
-     logged error code rather than remaining half-throttled.
+     report the failure so the tier engine falls back to `Away` (`apply_failed`, starting the `5 min`
+     cooldown and tripping the circuit breaker after `3` consecutive failures) with a logged error
+     code rather than remaining half-throttled.
   4. **Startup reconciliation first:** run crash recovery for orphaned transient tier mutations
      before the tier engine applies any initial overlay.
   5. **Non-blocking exit path:** restoration triggered by leaving `Drowsy` or `Away` must never
@@ -480,17 +560,20 @@ stricter per-sample PDH limit is specified separately.
 
 - `docs/spec.md` "Tiers" section is updated to match this decision (Principle 6 already matches).
 - #13 implements the tier engine as a pure, virtual-clock state machine (separating detected context
-  from effective policy state, adding `busy_core_equivalents`, anti-flapping backoff, `apply_failed`
-  cooldown, Away inhibitors, `Passive / Yielded`, PDH-only sampling, and the `aux_compute_busy`
-  extension point) with deterministic tests before verifying the Windows 11 claims and running the
-  integration smoke tests and overhead benchmarks.
+  from effective policy state, adding noise-floored `busy_core_equivalents`, anti-flapping backoff,
+  `apply_failed` cooldown and circuit breaker, Away inhibitors, `Passive / Yielded`, PDH-only
+  sampling, bound vs unbound remote-stream leases, and the `aux_compute_busy` extension point) with
+  deterministic tests before verifying the Windows 11 claims and running the integration smoke
+  tests and overhead benchmarks.
 - #37 runs full statistical p99 validation (`>= 300–500` trials per workload class) and
   energy/responsiveness validation.
-- #46 (section contracts) exposes detected context vs effective policy state, cause codes,
-  forced-override state, remote-stream lease / display-yielded state, **sampling-suspended** state,
-  PDH degraded state, `away_idle_timeout_never`, and derived detection bounds as language-neutral
-  codes (ADR 0003); its local control interface (optionally exposed as a CLI for stream `do`/`undo`
-  hooks) carries lease acquire, renew and release requests.
+- #46 (section contracts) and #14 (tray) expose detected context vs effective policy state, separate
+  tier and keep-awake states, pause-tiers and release-stream-lease action intents (ADR 0003),
+  two-level sensitivity settings (**Cautious**, **Balanced**, **Saver**, plus **Advanced**), cause
+  codes, forced-override state, remote-stream lease / display-yielded state, **sampling-suspended**
+  state, PDH degraded state, `away_idle_timeout_never`, and derived detection bounds; #46's local
+  control interface (optionally exposed as a CLI for stream `do`/`undo` hooks) carries lease
+  acquire, renew and release requests.
 - #60 builds on the reserved `schema_version`, `seq`, and `correlation_id` fields in transition
   records.
 - #23/#25 can wire `aux_compute_busy` later; until then, GPU-affecting restrictions stay inhibited
@@ -508,15 +591,18 @@ stricter per-sample PDH limit is specified separately.
   holds focus on an unlocked desktop, measure fallback wake latency (`GUID_SESSION_USER_PRESENCE`,
   `GUID_CONSOLE_DISPLAY_STATE`, sampler-tick `dwTime`) separately from the `<= 50 ms` decision
   budget, and tune `mouse_wake_min_counts` anti-jitter on real hardware.
-- **Injected `WM_INPUT` (`RAWINPUTHEADER.hDevice == NULL`):** Verify on Windows 11 that
-  `SendInput`-injected keyboard and mouse packets arrive in `WM_INPUT` with
-  `RAWINPUTHEADER.hDevice == NULL`, while physical HID devices carry non-NULL `hDevice`. Kernel
-  virtual HID drivers (e.g. ViGEmBus, virtual mice/keyboards) carry a non-NULL `hDevice` and remain
-  a documented known limit.
-- **Non-elevated watched-process exit wait for remote-stream leases:** Verify whether
-  `OpenProcess(SYNCHRONIZE, ...)` + kernel wait succeeds from a non-elevated core when the streaming
-  host runs as the same user vs elevated or as a Windows service (`ERROR_ACCESS_DENIED`), confirming
-  clean fallback to IPC-handle lifetime and/or renewable TTL expiry with zero polling.
+- **Injected `WM_INPUT` (`RAWINPUTHEADER.hDevice == NULL`) and virtual HID drivers:** Verify on
+  Windows 11 that `SendInput`-injected keyboard and mouse packets arrive in `WM_INPUT` with
+  `RAWINPUTHEADER.hDevice == NULL`, while physical HID devices carry non-NULL `hDevice`. Also verify
+  what virtual HID drivers (such as ViGEmBus and virtual HID brokers) report in
+  `RAWINPUTHEADER.hDevice`, and whether input must also be filtered by device name
+  (`GetRawInputDeviceInfoW(..., RIDI_DEVICENAME, ...)`) so that a remote virtual keyboard or mouse
+  never counts as local presence.
+- **Non-elevated watched-process exit wait for remote-stream leases:** Verify whether the
+  non-elevated core can open the streaming host process (`OpenProcess(SYNCHRONIZE, ...)`) for an
+  exit wait when the host runs as a Windows service or elevated (`ERROR_ACCESS_DENIED`), confirming
+  that if it cannot, fallback uses an **unbound lease** with a caller-chosen lifetime (capped at
+  `4 h`) and zero polling.
 - **Passive virtual-only display detection *(post-#13 extension)*:** Verify `WM_DISPLAYCHANGE`
   delivery on virtual-display attach/detach (IddCx, SudoVDA, Parsec VDD) and verify how
   `QueryDisplayConfig` / `DisplayConfigGetDeviceInfo` reliably distinguishes virtual IddCx outputs
@@ -565,21 +651,5 @@ stricter per-sample PDH limit is specified separately.
 
 ## Open questions (for the owner)
 
-1. **New provisional defaults and budgets:** Confirm whether the added provisional starting
-   hypotheses for #13 measurement look right (`busy_core_equivalents` `0.50` enter / `0.90` exit,
-   anti-flapping `30 s` short stay / `1800 s` cap / `300 s` stable reset, `apply_failed` `300 s`
-   cooldown, `resume_stabilize_sec = 1 s`, `mouse_wake_min_counts = 6`, and normalized CPU budgets
-   `<= 60 ms / 10 min` = `0.01%` in `Active`, `<= 600 ms / 10 min` = `0.1%` in `Drowsy`,
-   `<= 1.0 ms` median per sample).
-2. **Unlocked-and-idle startup rule:** Confirm the two-branch startup rule when the unlocked
-   console is already past the idle threshold (start in `Away` if Windows already reports display
-   not `On` or presence not `Present`, else start in `Active` with `acdc_grace_sec = 15 s` and
-   Away-inhibitor check).
-3. **Tier-pause scope vs non-tier modules (#14/#46):** Confirm that pausing the tier engine restores
-   transient tier overlays and stops tier sampling while leaving independent modules (such as
-   keep-awake #12) under their own switches.
-4. **Remote-stream lease TTL and physical-input wake behaviour:** Confirm
-   `remote_stream_lease_ttl_sec = 1800 s` (`30 min`, renewable) as the provisional unrenewed cap,
-   and confirm that physical-device input while leased returns the tier to `Active` while keeping
-   display policy yielded until the lease is released, expires, or the watched process exits (rather
-   than terminating the lease immediately).
+None. All open design questions are settled; the provisional v1 thresholds, preset values, and
+budgets remain hypotheses to calibrate against real Windows 11 measurements in #13 and #37.

@@ -102,22 +102,26 @@ Physical presence, display state, compute activity, remote sessions and policy a
 inputs; detected context stays separate from effective policy state (`Pause`, `Disabled`,
 `Passive / Yielded` for another active unlocked local session, `Remote-stream lease`,
 `Manual override`), and context detection, profile resolution (#59) and journaled hardware
-application (#45) stay separate. Physical-device input or console unlock (when no remote-stream
-lease is held) goes straight back to Active, injected input (`SendInput`) never counts as local
-presence, timeout-based Away entry respects OS display-required and presentation inhibitors, and
-remote connect alone does not imply an empty local console. Interactive RDP holds Away until
-disconnect (v1); a generic in-memory remote-stream lease (and optional post-#13 passive
-virtual-only display detection) holds Away with full compute, inhibits Drowsy, yields display
-policy (#45), and never wakes physical monitors on remote unlock or injected input — only
-physical-device input or a manual action returns to Active. Sustained load (including SSH or
-background agents) moves Drowsy back to Away without powering physical monitors. Entry is slow
-(asymmetric thresholds, dwell time and anti-flapping backoff), exit is fast, leaving Drowsy removes
-only transient restrictions, and stale, missing or failed evidence (including PDH failure and unknown
-relevant load for GPU restrictions) resolves toward normal performance. A manual debug override
-holds across local input with a 30-minute expiry and holds display policy, while never bypassing
-reachability, ownership yields (#45), apply-failure fallback, or Pause/Disabled/Release/Quit. The
-full transition contract, adaptive observation rules, budgets and manual debug override are defined
-in [ADR 0004](adr/0004-tier-state-machine.md).
+application (#45) stay separate. Pausing the tiers restores transient tier overlays and stops tier
+sampling while leaving independent modules (such as keep-awake #12) under their own switches: only
+keep-awake's own switch or quitting the core releases keep-awake. Physical-device input or console
+unlock (when no remote-stream lease is held) goes straight back to Active, injected input
+(`SendInput`) never counts as local presence, timeout-based Away entry respects OS display-required
+and presentation inhibitors, and remote connect alone does not imply an empty local console.
+Interactive RDP holds Away until disconnect (v1); a generic in-memory remote-stream lease — bound to
+a host process with no timer, or unbound with a bounded renewable lifetime — (and optional post-#13
+passive virtual-only display detection) holds Away with full compute, inhibits Drowsy, yields
+display policy (#45), and never wakes physical monitors on remote unlock or injected input — only
+physical-device input or a manual action returns to Active (while keeping display policy yielded
+until the lease ends). Sustained load (including SSH or background agents) moves Drowsy back to
+Away without powering physical monitors. Entry is slow (asymmetric thresholds, dwell time and
+anti-flapping backoff), exit is fast, leaving Drowsy removes only transient restrictions, and stale,
+missing or failed evidence (including PDH failure and unknown relevant load for GPU restrictions)
+resolves toward normal performance. A manual debug override holds across local input with a
+30-minute expiry and holds display policy, while never bypassing reachability, ownership yields
+(#45), apply-failure fallback, or Pause/Disabled/Release/Quit. The full transition contract,
+adaptive observation rules, budgets and manual debug override are defined in
+[ADR 0004](adr/0004-tier-state-machine.md).
 
 ## Modules
 
