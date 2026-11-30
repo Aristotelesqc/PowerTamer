@@ -88,6 +88,12 @@ off feeds the monitor quirks table in `docs/spec.md` as detected per-model data,
 Independent input domains feed the state machine, plus supporting system power context. Every input
 has its own Windows source, event model and fail-safe staleness rule.
 
+**Notification window requirement:** The core receives window broadcasts and input notifications on a
+hidden top-level window (`WS_EX_TOOLWINDOW`, never shown) rather than a message-only
+(`HWND_MESSAGE`) window, because `HWND_MESSAGE` windows miss top-level broadcasts required by this
+ADR (`WM_DISPLAYCHANGE`, `WM_POWERBROADCAST` broadcasts, and `TaskbarCreated`; *claim to verify*). The
+core in `main` already uses a hidden top-level window.
+
 | Input | Sub-signal | Windows source | Event-driven? | Staleness / failure rule |
 |---|---|---|---|---|
 | **Physical presence** | Session lock / unlock | `WM_WTSSESSION_CHANGE` (`WTS_SESSION_LOCK`, `WTS_SESSION_UNLOCK`) via `WTSRegisterSessionNotification(..., NOTIFY_FOR_THIS_SESSION)` (own session only); startup/resume query via `WTSQuerySessionInformationW(..., WTSSessionInfoEx, ...)`, comparing `SessionFlags` strictly with `==` | Yes | Invalidated on suspend/resume or API error; unknown resolves to **unlocked / present** (`Active`) |
@@ -96,18 +102,21 @@ has its own Windows source, event model and fail-safe staleness rule.
 | **Physical presence** | Fast local-input wake while unattended | `RegisterRawInputDevices` (`RIDEV_INPUTSINK`, keyboard `0x01/0x06` + mouse `0x01/0x02`) delivering `WM_INPUT`, armed **only** in `Away`/`Drowsy` on an unlocked local console (including while a remote-stream lease holds `Away`) and unregistered immediately on exit. Collects **no key data**; ignores injected packets (`RAWINPUTHEADER.hDevice == NULL` from `SendInput`, *claim to verify*; kernel virtual HID drivers are a known limit); mouse ignores zero deltas and requires `>= mouse_wake_min_counts` or a click/wheel event | Yes (when armed) | Outside a remote-stream lease, if registration fails (log warning) or `WM_INPUT` is blocked (e.g. UIPI), fall back to `GUID_SESSION_USER_PRESENCE`, `GUID_CONSOLE_DISPLAY_STATE`, and **`dwTime` advancing on an unlocked local console** (checked on sampler ticks and presence/display events). While a remote-stream lease is held, `dwTime` advances without matching physical `WM_INPUT` are suppressed; only physical `WM_INPUT` (`hDevice != NULL`) or a manual action returns to `Active` |
 | **Display state** | Console display power | `WM_POWERBROADCAST` (`GUID_CONSOLE_DISPLAY_STATE`: `Off`, `On`, `Dimmed`). Deliberately chosen over `GUID_SESSION_DISPLAY_STATUS` to track physical console monitors even when disconnected or over RDP | Yes (delivers initial value) | Invalidated on suspend/resume or error; unknown resolves to **On** (conservative for display/GPU actions). Never forces `Active` or `Away` on its own; `On` on an unlocked console triggers a `dwTime` check |
 | **Display state** | Away inhibitors (display-required / presentation / fullscreen) | On-demand check at idle deadline: `CallNtPowerInformation(SystemExecutionState, ...)` (`ES_DISPLAY_REQUIRED`) and `SHQueryUserNotificationState` (`QUNS_RUNNING_D3D_FULL_SCREEN`, `QUNS_PRESENTATION_MODE`) *(claims to verify)* | No — checked at idle deadline (zero polling in `Active`) | On API error, treat as **inhibited** (do not enter timeout-based `Away`). While inhibited, re-check on `GUID_CONSOLE_DISPLAY_STATE` / `GUID_SESSION_USER_PRESENCE` events or next deadline. In default mode (`away_idle_override_sec == None`), DDC/CI monitor-off also requires Windows' own evidence (`GUID_CONSOLE_DISPLAY_STATE != On` or `GUID_SESSION_USER_PRESENCE != Present`) |
-| **Compute activity** | Per-logical-processor & aggregate CPU load; optional `aux_compute_busy` | Adaptive PDH sampler (Section 5, `\Processor Information(*,*)\% Processor Time` only), producing clamped `[0%, 100%]` per-core utilization, `max_core_util`, `total_util`, and `busy_core_equivalents = Σ (core_util_i / 100)` summed only over logical processors with `core_util_i > busy_core_floor_pct` (`10%`, internal); runs **only** while unattended. Optional `aux_compute_busy` extension point for future modules (e.g. GPU compute in #23/#25; **not implemented in #13**) | No — **adaptive sampling** (stopped in `Active` and control states) | Sample stale after `2 × current_sample_interval + 2 s` (**provisional**), or invalid on suspend/resume, anomalous monotonic delta (`dt <= 0` or `dt > stale_bound`), counter regression, or PDH error. Stale/missing/failed PDH or stale/true `aux_compute_busy` resolves to **busy** (`Away`, no `Drowsy`, explicit error logged, degraded state shown in #46). While relevant load is unknown, GPU-affecting restrictions are inhibited |
+| **Compute activity** | Per-logical-processor & aggregate CPU load; optional `aux_compute_busy` | Adaptive PDH sampler (Section 5, `\Processor Information(*)\% Processor Time` only, *exact path syntax is a claim to verify*), initialized off the message-loop thread with a bounded timeout, dropping pseudo-instances ending in `_Total` (`_Total`, `0,_Total`, `1,_Total`), producing clamped `[0%, 100%]` per-core utilization, `max_core_util`, `total_util`, and `busy_core_equivalents = Σ (core_util_i / 100)` summed only over logical processors with `core_util_i > busy_core_floor_pct` (`10%`, internal); runs **only** while unattended. Optional `aux_compute_busy` extension point for future modules (e.g. GPU compute in #23/#25; **not implemented in #13**) | No — **adaptive sampling** (stopped in `Active` and control states) | Sample stale after `2 × current_sample_interval + 2 s` (**provisional**), or invalid until off-thread initialization finishes or on suspend/resume, anomalous monotonic delta (`dt <= 0` or `dt > stale_bound`), counter regression, or PDH error/timeout. Unready/stale/missing/failed PDH or stale/true `aux_compute_busy` resolves to **busy** (`Away`, no `Drowsy`, explicit error logged, degraded state shown in #46). While relevant load is unknown, GPU-affecting restrictions are inhibited |
 | **Remote and other local sessions** | Interactive RDP & Fast User Switching | Own-session `WM_WTSSESSION_CHANGE` (`WTS_REMOTE_CONNECT`, `WTS_REMOTE_DISCONNECT`, `WTS_CONSOLE_CONNECT`, `WTS_CONSOLE_DISCONNECT`, `WTS_SESSION_LOGON`, `WTS_SESSION_LOGOFF`); startup, session-change and resume inspection via `WTSGetActiveConsoleSessionId()`, `WTSEnumerateSessionsW` and `WTSQuerySessionInformationW` (`WTSClientProtocolType`, `WTSConnectState`, `WTSSessionInfoEx` compared with `==`) | Yes (enumeration only at startup, session change and resume) | Unknown/failed cross-session query resolves fail-safe to **normal performance and no machine-wide restriction** (no `Drowsy`, yields machine-wide writes per #45, never wakes physical monitors) |
 | **Remote sessions** | Passive virtual-only display detection *(post-#13 extension)* | `WM_DISPLAYCHANGE` + on-demand `QueryDisplayConfig` inspection showing that every active output is virtual (IddCx / virtual adapter) and no physical monitor is active *(extension; may ship after #13; all API details are claims to verify)* | Yes (`WM_DISPLAYCHANGE`, zero polling) | On `QueryDisplayConfig` error or uncertain topology, do not assert virtual-only mode (fail safe to normal automatic evaluation). When active, behaves as under a remote-stream lease until `WM_DISPLAYCHANGE` restores a physical output |
 | **Remote sessions** | SSH and non-interactive remote work (OpenSSH, WinRM, WSL, background agents) | Covered by **Compute activity** (no socket/process polling) | No (via load sampler) | Inherits compute activity staleness rule (stale/missing resolves to `Away`) |
 | **Policy** | Enabled/disabled, pause, manual debug override | Core config and runtime commands from tray (#14) or settings window (#46) | Yes (timed expiry uses one-shot deadline) | Control states only (never evidence of physical presence). Pause and manual override are in-memory only and never persisted; invalid config falls back to conservative defaults |
 | **Policy** | Remote-stream lease (console-session streaming) | Generic in-memory lease acquired, renewed, and released via ADR 0006's local control interface (#46, optionally exposed as a CLI for stream `do`/`undo` hooks), plus a manual release action in tray (#14) and settings (#46) via localized keys (ADR 0003): **bound lease** (normal case for streaming hosts: kernel wait on host process exit, no timer) or **unbound lease** (scripts / non-elevated service fallback: `remote_stream_lease_ttl_sec` `1800 s` default, renewable, caller-chosen lifetime capped at `14400 s` / `4 h`) | Yes (IPC acquire/renew/release, process-exit wait, one-shot TTL expiry, manual release) | In-memory only, never persisted; cleared on suspend/resume, host process exit/crash (bound), IPC handle drop (if handle-bound), unrenewed TTL expiry (unbound), or manual release. Acquire/renew/release/expiry logged with caller source. On end, discard stale load samples and re-evaluate conservatively (never directly to `Drowsy`) |
-| **Power context** *(supporting)* | Active power scheme, AC/DC/`PoHot` source, suspend/resume | `RegisterSuspendResumeNotification(hwnd, DEVICE_NOTIFY_WINDOW_HANDLE)` (`PBT_APMSUSPEND`, `PBT_APMRESUMESUSPEND`, `PBT_APMRESUMEAUTOMATIC`); `RegisterPowerSettingNotification` for `GUID_ACTIVE_POWERSCHEME`, `GUID_ACDC_POWER_SOURCE` (`PoAc`, `PoDc`, `PoHot` mapped to DC), `PBT_APMPOWERSTATUSCHANGE`; on-demand reads via `PowerGetActiveScheme` + `PowerReadACValueIndex` / `PowerReadDCValueIndex` (`GUID_VIDEO_SUBGROUP`, `GUID_VIDEO_POWERDOWN_TIMEOUT`) | Yes (events) + on-demand reconciliation | Unreadable timeout treated as `"never"` (`0`): no automatic idle-time entry into `Away` |
+| **Power context** *(supporting)* | Active power scheme, effective power mode overlay, Energy Saver, AC/DC/`PoHot` source, suspend/resume, OS shutdown | `RegisterSuspendResumeNotification(hwnd, DEVICE_NOTIFY_WINDOW_HANDLE)` (`PBT_APMSUSPEND`, `PBT_APMRESUMESUSPEND`, `PBT_APMRESUMEAUTOMATIC`); `RegisterPowerSettingNotification` for `GUID_ACTIVE_POWERSCHEME`, `GUID_ACDC_POWER_SOURCE` (`PoAc`, `PoDc`, `PoHot` mapped to DC), `GUID_POWER_SAVING_STATUS` (Energy Saver, including desktop AC "Always use energy saver", *claim to verify*), `PBT_APMPOWERSTATUSCHANGE`; `WM_QUERYENDSESSION` / `WM_ENDSESSION` on the hidden top-level window for `core_shutdown`; on-demand reads via `PowerGetActiveScheme` + `PowerReadACValueIndex` / `PowerReadDCValueIndex` (`GUID_VIDEO_SUBGROUP`, `GUID_VIDEO_POWERDOWN_TIMEOUT`), plus effective overlay awareness (`PowerGetEffectiveOverlayScheme`, `PowerRegisterForEffectivePowerModeNotifications`, *claims to verify*, for #59/#45) | Yes (events) + on-demand reconciliation | Unreadable timeout treated as `"never"` (`0`): no automatic idle-time entry into `Away`. PowerTamer reads `GUID_POWER_SAVING_STATUS` without fighting it and never treats Energy Saver as evidence of low load or presence |
 
 #### Remote and multi-session rules
 
 - **Own-session subscription only:** The core subscribes with `NOTIFY_FOR_THIS_SESSION` and makes no
-  global cross-session claim until non-elevated WTS inspection is verified in #13.
+  global cross-session claim until non-elevated WTS inspection is verified in #13. If a later
+  revision ever subscribes with `NOTIFY_FOR_ALL_SESSIONS`, every `WM_WTSSESSION_CHANGE` handler must
+  filter strictly on the session ID in `lParam` (own session, active console session, and others),
+  and another session's lock or unlock never drives this session's tier.
 - **Fast User Switching and other local sessions:** On `WTS_CONSOLE_DISCONNECT`,
   `WTS_REMOTE_CONNECT`, startup, and resume, the core inspects `WTSGetActiveConsoleSessionId()` and
   that session's state. If another active unlocked local session holds the console, `Away` and
@@ -197,7 +206,7 @@ state is uncertain, `Away` if unattended load or remote state is uncertain).
 | `Away (Remote-stream lease)` | `Active` | Physical-device input (`WM_INPUT` with `hDevice != NULL` passing anti-jitter) on unlocked console, or explicit manual action (display policy stays yielded until lease ends) | `0 s` | `local_input` / `remote_stream_lease_overridden` |
 | `Away (Remote-stream lease)` | Re-evaluated (`Active`, `Passive / Yielded`, or `Away`) | Lease released (hook or manual UI/tray release), host process exited/crashed (bound), unrenewed TTL expired (unbound), or physical display restored on `WM_DISPLAYCHANGE`; if `Active`, reclaims display policy passively without racing host restore; if unattended, discards stale samples, applies `Away` display policy and starts fresh `drowsy_dwell` | `0 s` | `remote_stream_lease_released` / `remote_stream_lease_expired` / `remote_stream_process_exited` / `virtual_display_ended` |
 | Any (Automatic or Lease) | `Passive / Yielded` | Another active unlocked local session holds the console | `0 s` | `other_session_active` |
-| Any | Control state (`Active` baseline) | Policy paused, tier engine disabled, or core shutting down (cancels any manual override; does **not** imply local presence) | `0 s` | `policy_paused` / `policy_disabled` / `core_shutdown` |
+| Any | Control state (`Active` baseline) | Policy paused, tier engine disabled, or core shutting down (including OS shutdown/logoff via `WM_QUERYENDSESSION` / `WM_ENDSESSION` on the hidden top-level window; cancels any manual override; does **not** imply local presence) | `0 s` | `policy_paused` / `policy_disabled` / `core_shutdown` |
 | Any (not `Shutdown`/`Disabled`/`Paused`) | `Forced Away` | Manual debug override forces `Away` (display policy held) | `0 s` | `manual_override_away` |
 | Any (not `Shutdown`/`Disabled`/`Paused`) | `Forced Drowsy` | Manual debug override forces `Drowsy` (display policy held; ownership yields and `apply_failed` fallback still enforced) | `0 s` | `manual_override_drowsy` |
 | `Forced Away` or `Forced Drowsy` | Re-evaluated (`Active`, `Passive / Yielded`, or `Away`) | Manual debug override released or expired; discards stale samples, resolves conservatively (starts fresh `drowsy_dwell` if unattended) | `0 s` | `manual_override_released` / `manual_override_expired` |
@@ -249,13 +258,26 @@ can do so.
   the user has not set a PowerTamer Away idle override, no idle-time deadline is armed (never
   hardcode a hidden timeout, Principle 1). `Active -> Away` still triggers on lock or console
   disconnect (when no other local session is active), and #46 exposes `away_idle_timeout_never`.
-- **Power plan, AC/DC/`PoHot` changes, and bounded reconciliation:** Subscribe to
-  `GUID_ACTIVE_POWERSCHEME`, `GUID_ACDC_POWER_SOURCE` (mapping `PoHot` to DC), and
-  `PBT_APMPOWERSTATUSCHANGE`. Re-read `PowerGetActiveScheme` and the active AC or DC
-  `GUID_VIDEO_POWERDOWN_TIMEOUT` immediately on those notifications, on session/display/presence
-  transitions, on every idle-deadline wakeup, and when the settings window queries status (#46). If
-  a shorter timeout is already exceeded by current idle time, clamp the rescheduled deadline to
-  `acdc_grace_sec`.
+- **Power plan, overlays, Energy Saver, AC/DC/`PoHot` changes, and OS shutdown:** Subscribe to
+  `GUID_ACTIVE_POWERSCHEME`, `GUID_ACDC_POWER_SOURCE` (mapping `PoHot` to DC),
+  `GUID_POWER_SAVING_STATUS` (Energy Saver), and `PBT_APMPOWERSTATUSCHANGE`. Re-read
+  `PowerGetActiveScheme` and the active AC or DC `GUID_VIDEO_POWERDOWN_TIMEOUT` immediately on those
+  notifications, on session/display/presence transitions, on every idle-deadline wakeup, and when the
+  settings window queries status (#46). If a shorter timeout is already exceeded by current idle
+  time, clamp the rescheduled deadline to `acdc_grace_sec`.
+  - *Energy Saver and effective power mode overlays:* Energy Saver (`GUID_POWER_SAVING_STATUS`,
+    including Windows 11 24H2+ desktop AC "Always use energy saver", *claim to verify*) is Windows'
+    or the user's own setting: PowerTamer reads it, does not fight it, and never treats it as
+    evidence of low load or presence. Separately, when the active plan stays `Balanced` and
+    performance is driven by an effective power mode overlay (`PowerGetEffectiveOverlayScheme` /
+    `PowerRegisterForEffectivePowerModeNotifications`, *claims to verify*), `GUID_ACTIVE_POWERSCHEME`
+    alone misses overlay changes; #59 and #45 account for overlays.
+  - *OS shutdown (`WM_QUERYENDSESSION` / `WM_ENDSESSION`):* A process loading `user32.dll` does not
+    receive console `CTRL_SHUTDOWN_EVENT` or `CTRL_LOGOFF_EVENT`, and Windows allows only a few
+    seconds before termination (*claim to verify*). Bind `core_shutdown` and restoration of
+    transient `Drowsy` overlays to `WM_QUERYENDSESSION` and `WM_ENDSESSION` on the hidden top-level
+    window. (Keep-awake behaviour across Modern Standby, battery, and AC/DC resume is a separate
+    dependency handled in #12.)
   - *Documented limitation with safe behaviour:* If Windows emits no notification for an in-place
     edit to `GUID_VIDEO_POWERDOWN_TIMEOUT` within the already-active plan while the timeout is
     `"never"` (no idle deadline armed), PowerTamer adds **no** polling in `Active`; it stays safely
@@ -397,17 +419,20 @@ Principle 6 of `docs/spec.md` is superseded by the following rule:
   migrating-thread or aggregate workload resumption (`Drowsy -> Away`), including SSH and
   non-interactive remote work.
 - **Counter choice (`% Processor Time`, never `% Processor Utility`):** Load detection uses
-  `\Processor Information(*,*)\% Processor Time` and **never** `% Processor Utility`. Because
-  `% Processor Utility` normalizes by base clock frequency, a saturated single-core workload under a
-  throttled `Drowsy` clock reads far below `50%` and can fail to exit `Drowsy`. `% Processor Time`
-  measures active vs idle time at the current clock, keeping `Drowsy -> Away` exit reliable; the
-  anti-flapping backoff handles modest background tasks whose `% Processor Time` rises under
-  throttled clocks.
-- **Clamping and anomaly checks:** Clamp every per-core reading strictly to `[0%, 100%]` (and guard
-  any raw subtraction with `max(0, ...)` against tick skew) before applying `busy_core_floor_pct`
-  and computing `max_core_util`, `total_util` and `busy_core_equivalents`. Treat `NaN`/infinite
-  readings, counter regressions, or anomalous monotonic deltas (`dt <= 0` or `dt > stale_bound`) as
-  invalid/stale (`Away`).
+  `\Processor Information(*)\% Processor Time` (*exact wildcard path syntax is a claim to verify*)
+  and **never** `% Processor Utility`. Because `% Processor Utility` normalizes by base clock
+  frequency, a saturated single-core workload under a throttled `Drowsy` clock reads far below
+  `50%` and can fail to exit `Drowsy`. `% Processor Time` measures active vs idle time at the
+  current clock, keeping `Drowsy -> Away` exit reliable; the anti-flapping backoff handles modest
+  background tasks whose `% Processor Time` rises under throttled clocks.
+- **Pseudo-instance filtering, clamping, and anomaly checks:** Keep **only per-logical-processor
+  instances** (`0,0`, `0,1`, `1,0`, …) and **drop every instance name ending in `_Total`**
+  (`_Total`, `0,_Total`, `1,_Total`, …); otherwise `max_core_util` is wrong and
+  `busy_core_equivalents` is doubled or tripled. Clamp every per-core reading strictly to
+  `[0%, 100%]` (and guard any raw subtraction with `max(0, ...)` against tick skew) before
+  applying `busy_core_floor_pct` and computing `max_core_util`, `total_util` and
+  `busy_core_equivalents`. Treat `NaN`/infinite readings, counter regressions, or anomalous
+  monotonic deltas (`dt <= 0` or `dt > stale_bound`) as invalid/stale (`Away`).
 - **Bound derived from response requirement and coalescing:** Under default (**Balanced**) settings
   (`T_drowsy = 2 s`, `T_confirm = 1 s`, `load_exit_confirm_samples = 2`, **no coalescing on the
   `1 s` confirmation timer**, and `0 ms` or `<= 100 ms` coalescing on the steady-state `Drowsy`
@@ -431,14 +456,20 @@ Principle 6 of `docs/spec.md` is superseded by the following rule:
 #### Load-sampling Windows API (PDH only)
 
 - **Nominal and sole CPU load source:** PDH (`pdh.dll`: `PdhOpenQueryW` + `PdhAddEnglishCounterW`
-  on `\Processor Information(*,*)\% Processor Time` + `PdhCollectQueryData` +
-  `PdhGetFormattedCounterArrayW`), requiring no admin rights and covering all processor groups
-  natively under Principle 8 (documented APIs first). No `ntdll` path is used.
-- **Failure handling:** If PDH fails (for example because performance counters are corrupt or
-  disabled on the machine), PowerTamer never falls back to undocumented APIs and never enters
-  `Drowsy`: the machine stays at `Away` (normal compute), logs an explicit error code
-  (`pdh_unavailable` / `pdh_query_failed` with the `PDH_STATUS` code), and surfaces the degraded
-  state in the settings window (#46).
+  on `\Processor Information(*)\% Processor Time` + `PdhCollectQueryData` +
+  `PdhGetFormattedCounterArrayW`, filtering out every instance ending in `_Total`), requiring no
+  admin rights and covering all processor groups natively under Principle 8 (documented APIs first;
+  *exact path syntax is a claim to verify*). No `ntdll` path is used.
+- **Off-thread initialization:** Never initialize PDH (`PdhOpenQueryW` / `PdhAddEnglishCounterW`) on
+  the core message-loop thread, because damaged third-party performance counters can block counter
+  addition for tens of seconds *(claim to verify)*. Initialize PDH on a background worker with a
+  bounded timeout. Until PDH is ready — or if initialization times out or fails — there is no
+  `Drowsy`.
+- **Failure handling:** If PDH fails or times out (for example because performance counters are
+  corrupt or disabled on the machine), PowerTamer never falls back to `ntdll` or undocumented APIs
+  and never enters `Drowsy`: the machine stays at `Away` (normal compute), logs an explicit error
+  code (`pdh_unavailable` / `pdh_query_failed` with the `PDH_STATUS` code), and surfaces the
+  degraded state in the settings window (#46).
 
 ### 6. Footprint and latency budgets
 
@@ -514,15 +545,20 @@ stricter per-sample PDH limit is specified separately.
      per #45), and enforce **display-policy yield during a remote-stream lease** (or passive
      virtual-only mode): display modules change no refresh rate, topology, or DDC/CI power state and
      do not revert the streaming host's display setup while leased, reporting the yield without
-     blocking or corrupting the tier state machine.
+     blocking or corrupting the tier state machine. #45 and #59 also account for Windows 11
+     effective power mode overlays (`PowerGetEffectiveOverlayScheme` /
+     `PowerRegisterForEffectivePowerModeNotifications`, *claims to verify*) when reconciling
+     external power changes.
   3. **Partial-failure rollback:** if applying a `Drowsy` overlay fails partially, roll back and
      report the failure so the tier engine falls back to `Away` (`apply_failed`, starting the `5 min`
      cooldown and tripping the circuit breaker after `3` consecutive failures) with a logged error
      code rather than remaining half-throttled.
   4. **Startup reconciliation first:** run crash recovery for orphaned transient tier mutations
      before the tier engine applies any initial overlay.
-  5. **Non-blocking exit path:** restoration triggered by leaving `Drowsy` or `Away` must never
-     block the core message loop (for example while a DDC/CI monitor wakes).
+  5. **Non-blocking exit path:** restoration triggered by leaving `Drowsy` or `Away` — including
+     `core_shutdown` on `WM_QUERYENDSESSION` / `WM_ENDSESSION` — must never block the core message
+     loop (for example while a DDC/CI monitor wakes) and must finish within Windows' short shutdown
+     window.
 
 ## Rejected
 
@@ -546,8 +582,11 @@ stricter per-sample PDH limit is specified separately.
   monitors on remote load.
 - **Global low-level hooks (`SetWindowsHookEx` with `WH_KEYBOARD_LL` / `WH_MOUSE_LL`):** Intercepts
   every input event during active use/gaming, risks silent Windows hook removal on timeout, and
-  triggers antivirus heuristics. Unattended-only `RegisterRawInputDevices(RIDEV_INPUTSINK)` avoids
-  these costs and collects no key data.
+  triggers antivirus heuristics. Unattended-only `RegisterRawInputDevices(RIDEV_INPUTSINK)` reduces
+  runtime and gaming latency impact and avoids silent hook removal, though a hidden window sinking
+  global keyboard raw input remains sensitive to Windows Defender and EDR heuristics on an unsigned
+  executable. PowerTamer mitigates this by arming raw input only in `Away` and `Drowsy`, never
+  reading or storing key codes, and shipping signed binaries later.
 - **Holding `Away` whenever an SSH connection is open:** An idle SSH shell left open overnight would
   permanently block `Drowsy`; detecting compute load handles SSH, WinRM, WSL and background agents
   uniformly without admin rights or socket polling.
@@ -561,10 +600,11 @@ stricter per-sample PDH limit is specified separately.
 - `docs/spec.md` "Tiers" section is updated to match this decision (Principle 6 already matches).
 - #13 implements the tier engine as a pure, virtual-clock state machine (separating detected context
   from effective policy state, adding noise-floored `busy_core_equivalents`, anti-flapping backoff,
-  `apply_failed` cooldown and circuit breaker, Away inhibitors, `Passive / Yielded`, PDH-only
-  sampling, bound vs unbound remote-stream leases, and the `aux_compute_busy` extension point) with
-  deterministic tests before verifying the Windows 11 claims and running the integration smoke
-  tests and overhead benchmarks.
+  `apply_failed` cooldown and circuit breaker, Away inhibitors, `Passive / Yielded`, off-thread PDH
+  sampling with `_Total` pseudo-instance filtering, bound vs unbound remote-stream leases, hidden
+  top-level `WS_EX_TOOLWINDOW` broadcast handling with `WM_QUERYENDSESSION`/`WM_ENDSESSION` shutdown
+  restoration, and the `aux_compute_busy` extension point) with deterministic tests before verifying
+  the Windows 11 claims and running the integration smoke tests and overhead benchmarks.
 - #37 runs full statistical p99 validation (`>= 300–500` trials per workload class) and
   energy/responsiveness validation.
 - #46 (section contracts) and #14 (tray) expose detected context vs effective policy state, separate
@@ -582,7 +622,9 @@ stricter per-sample PDH limit is specified separately.
   as detected per-model data, never assumed.
 - Passive virtual-only display detection (`WM_DISPLAYCHANGE` + `QueryDisplayConfig`) is an
   extension that may be implemented after #13.
-- #45 (ADR 0005) and #59 (profile engine) build against Section 8's boundaries.
+- #45 (ADR 0005) and #59 (profile engine) build against Section 8's boundaries, including effective
+  power mode overlays and read-only Energy Saver context; keep-awake behaviour across Modern
+  Standby, battery, and AC/DC resume remains a separate dependency tracked in #12.
 
 ## Claims to verify (at implementation in #13)
 
@@ -637,11 +679,32 @@ stricter per-sample PDH limit is specified separately.
   UPS-backed desktops, and test whether
   `RegisterPowerSettingNotification(GUID_VIDEO_POWERDOWN_TIMEOUT)` delivers in-place edits to the
   active plan's display timeout.
-- **PDH overhead, `% Processor Time` semantics, and failure modes:** Measure `PdhCollectQueryData` +
-  `PdhGetFormattedCounterArrayW` on `\Processor Information(*,*)\% Processor Time` at `2 s` cadence
-  on Windows 11 (process CPU time per 10 min, per-sample median/p95 cost, allocations, hybrid P+E
-  core and multi-group behaviour under `Drowsy` throttling), and verify clean fail-safe degradation
-  to `Away` when PDH counters are disabled or unavailable.
+- **Precision Touchpad and touch screen raw input:** Verify on Windows 11 laptops and tablets
+  whether Precision Touchpads (HID usage page `0x0D`, usage `0x05`) and touch screens (`0x0D` /
+  `0x04`) require explicit `RegisterRawInputDevices` registration in addition to keyboard
+  (`0x01/0x06`) and mouse (`0x01/0x02`) to wake `Away` / `Drowsy` reliably.
+- **EcoQoS / process power throttling on a hidden process:** Verify on Windows 11 whether OS
+  power throttling applied to a process whose windows are all hidden (EcoQoS, E-core scheduling,
+  ignored timer resolution requests), combined with `Drowsy` CPU throttling, still keeps
+  `WM_INPUT -> tier_changed` within `<= 50 ms` p99. If not, opt the core out of
+  `PROCESS_POWER_THROTTLING_EXECUTION_SPEED` via `SetProcessInformation(ProcessPowerThrottling, ...)`
+  and re-measure against the `Active` and `Drowsy` idle CPU budgets.
+- **Hidden top-level window broadcasts and `WM_QUERYENDSESSION` / `WM_ENDSESSION` shutdown timing:**
+  Verify broadcast delivery (`WM_DISPLAYCHANGE`, `WM_POWERBROADCAST`, `TaskbarCreated`) on the
+  hidden `WS_EX_TOOLWINDOW` top-level window (confirming `HWND_MESSAGE` cannot receive them), and
+  verify that `core_shutdown` plus transient `Drowsy` overlay restoration completes within
+  Windows' short `WM_QUERYENDSESSION` / `WM_ENDSESSION` window for a `user32.dll` process.
+- **Energy Saver (`GUID_POWER_SAVING_STATUS`) and effective power mode overlays (Windows 11
+  24H2+):** Verify `GUID_POWER_SAVING_STATUS` delivery on desktops using "Always use energy saver" on
+  AC, and verify `PowerGetEffectiveOverlayScheme` / `PowerRegisterForEffectivePowerModeNotifications`
+  behaviour when the active power scheme remains `Balanced` (for #59 and #45).
+- **PDH path syntax, `_Total` filtering, off-thread init, and overhead:** Verify the exact wildcard
+  counter path syntax (`\Processor Information(*)\% Processor Time` vs `(*,*)`), confirm that
+  pseudo-instances ending in `_Total` (`_Total`, `0,_Total`, `1,_Total`) are dropped cleanly across
+  single- and multi-group topologies, test off-thread `PdhAddEnglishCounterW` timeout and
+  degradation when third-party counters are damaged, and measure `PdhCollectQueryData` +
+  `PdhGetFormattedCounterArrayW` at `2 s` cadence on Windows 11 (process CPU time per 10 min,
+  per-sample median/p95 cost, allocations, hybrid P+E core behaviour under `Drowsy` throttling).
 - **`GUID_SESSION_USER_PRESENCE` when display timeout is `"never"` (`0`):** Verify whether Windows
   still emits `Inactive`/`Absent` transitions when `GUID_VIDEO_POWERDOWN_TIMEOUT == 0`.
 - **Timer coalescing (`SetWaitableTimerEx`):** Verify whether capped tolerable delay on steady-state
