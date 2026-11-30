@@ -94,33 +94,34 @@ Rules for the UI process:
 
 | Tier | Meaning | Entered when | Intent (selects profiles/overlays from #59) |
 |---|---|---|---|
-| Active | Local presence (or baseline held under a control state) | Local physical input or console unlock (without an active remote-stream lease); normal-performance baseline is also held when policy is paused, disabled, or yielded to another active unlocked local session (`Passive / Yielded`, without implying local presence) | Normal operation; user's Active profile/baseline, no transient restrictions |
-| Away | Unattended, normal compute | Console lock, console disconnect/RDP connect, remote-stream lease (or passive virtual-only display mode, post-#13), or local idle time reaching Windows' timeout (with no OS display-required / presentation inhibitor and no other active unlocked local session); or from Drowsy on sustained load, RDP connect, apply failure, PDH failure, or stale/missing evidence; or manual debug override | Normal compute; unattended display policy (for example DDC monitors off on their timeouts when OS evidence permits; held during manual override, yielded during a remote-stream lease), keep-awake held if enabled |
-| Drowsy | Unattended, low load | Continuous low compute load while Away for the dwell period, with no active RDP session, no active remote-stream lease, no other active unlocked local session, healthy PDH and fresh evidence; or manual debug override | Transient, reversible low-load restrictions (CPU drowsy profile; optional GPU limits #23 only when enabled, supported and relevant load is known) on top of Away; display policy held during manual override; persistent per-process rules and validated hardware baselines untouched; keep-awake still held |
+| Active | Local presence (or baseline held under a control state) | Probable local input or console unlock (without a live remote-stream lease); normal-performance baseline is also held when policy is paused, disabled, or yielded to another active unlocked local session (`Passive / Yielded`, without implying positive local presence) | Normal operation; user's Active profile/baseline, no transient restrictions |
+| Away | Unattended, normal compute | Console lock, console disconnect/RDP connect, live remote-stream lease (or passive virtual-only display mode, post-#13), or local idle time reaching Windows' timeout (with no OS display-required / presentation inhibitor and no other active unlocked local session); or from Drowsy on sustained load, RDP connect, apply failure, PDH failure/unready, or stale/missing evidence; or manual debug override | Normal compute; unattended display policy (for example DDC monitors off on their timeouts when OS evidence permits; held during manual override, yielded during any live remote-stream lease), keep-awake held if enabled |
+| Drowsy | Unattended, low load | Continuous low compute load while Away for the dwell period, with no active RDP session, no live remote-stream lease, no other active unlocked local session, healthy PDH and fresh evidence; or manual debug override | Transient, reversible low-load restrictions (CPU drowsy profile; optional GPU limits #23 only when enabled, supported and relevant load is known) on top of Away; display policy held during manual override and yielded during any live lease; persistent per-process rules and validated hardware baselines untouched; keep-awake still held |
 
 Physical presence, display state, compute activity, remote sessions and policy are independent
-inputs; detected context stays separate from effective policy state (`Pause`, `Disabled`,
-`Passive / Yielded` for another active unlocked local session, `Remote-stream lease`,
-`Manual override`), and context detection, profile resolution (#59) and journaled hardware
-application (#45) stay separate. Pausing the tiers restores transient tier overlays and stops tier
-sampling while leaving independent modules (such as keep-awake #12) under their own switches: only
-keep-awake's own switch or quitting the core releases keep-awake. Physical-device input or console
-unlock (when no remote-stream lease is held) goes straight back to Active, injected input
-(`SendInput`) never counts as local presence, timeout-based Away entry respects OS display-required
-and presentation inhibitors, and remote connect alone does not imply an empty local console.
-Interactive RDP holds Away until disconnect (v1); a generic in-memory remote-stream lease — bound to
-a host process with no timer, or unbound with a bounded renewable lifetime — (and optional post-#13
-passive virtual-only display detection) holds Away with full compute, inhibits Drowsy, yields
-display policy (#45), and never wakes physical monitors on remote unlock or injected input — only
-physical-device input or a manual action returns to Active (while keeping display policy yielded
-until the lease ends). Sustained load (including SSH or background agents) moves Drowsy back to
-Away without powering physical monitors. Entry is slow (asymmetric thresholds, dwell time and
-anti-flapping backoff), exit is fast, leaving Drowsy removes only transient restrictions, and stale,
-missing or failed evidence (including PDH failure and unknown relevant load for GPU restrictions)
-resolves toward normal performance. A manual debug override holds across local input with a
-30-minute expiry and holds display policy, while never bypassing reachability, ownership yields
-(#45), apply-failure fallback, or Pause/Disabled/Release/Quit. The full transition contract,
-adaptive observation rules, budgets and manual debug override are defined in
+inputs; observed context, effective tier/control mode (`Pause`, `Disabled`, `Passive / Yielded`,
+`Remote-stream lease`, `Manual override`), resolved desired settings (#59) and verified applied
+settings (#45) remain separately observable. Pausing the tiers restores transient tier overlays and
+stops tier sampling while leaving independent modules (such as optional keep-awake #12) under their
+own switches: only keep-awake's own switch or quitting the core releases keep-awake, and PowerTamer
+never prevents explicit user sleep or hibernation (keep-awake blocks idle sleep only). Input origin is
+classified (`probable_local`, `identified_remote_or_injected`, `unknown_origin`): identified
+remote/injected input never wakes to Active; under a live stream lease, `unknown_origin` (`dwTime`
+only) advances are suppressed; outside a lease, the `GetLastInputInfo` fallback cannot guarantee
+distinction from `SendInput` and resolves fail-safe to baseline Active without asserting positive
+presence. Timeout-based Away entry respects OS display-required and presentation inhibitors, and
+remote connect alone does not imply an empty local console. Interactive RDP holds Away until
+disconnect (v1); generic in-memory remote-stream leases — bound by host process handle with no timer,
+or unbound with a bounded renewable lifetime — (and optional post-#13 passive virtual-only display
+detection) hold Away with full compute, inhibit Drowsy, and yield display policy (#45) for any live
+lease; `probable_local` input or a manual action moves to Active and stays Active until the last
+live lease ends, when PowerTamer reconciles cleanly. Sustained load (including SSH or background
+agents) moves Drowsy back to Away without powering physical monitors. Entry is slow, exit is fast,
+leaving Drowsy removes only transient restrictions, and stale, missing or failed evidence resolves
+toward normal performance. A manual debug override holds across local input (30-minute TTL) and
+holds display policy, while never bypassing reachability, ownership yields (#45), live-lease display
+yield, apply-failure fallback, or Pause/Disabled/Release/Quit. The full transition contract,
+adaptive observation rules, budgets, sleep coexistence and manual debug override are defined in
 [ADR 0004](adr/0004-tier-state-machine.md).
 
 ## Modules
