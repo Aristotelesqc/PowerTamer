@@ -15,10 +15,13 @@ and on the [PA278QV guard prototype](../prototypes/pa278qv-guard/).
 4. **No admin for the core.** Keep-awake, tiers, DDC/CI and plan switching run as the user.
    Anything that needs elevation lives in an optional module.
 5. **Lightweight native exe.** Rust. No service unless a module needs one.
-6. **No fixed-interval polling.** React to Windows notifications. Idle time sends no event, so
-   schedule the next check from the time left before the next tier instead of checking every second.
-   Under revision in ADR 0004 (#44): Windows sends no load notification, so detecting sustained
-   load needs bounded, measured, adaptive sampling.
+6. **Event-driven by default; bounded adaptive sampling only where no event exists**
+   ([ADR 0004](adr/0004-tier-state-machine.md)). React to Windows notifications for every signal
+   that emits one, and use one-shot deadlines for idle time. Where Windows emits no notification
+   (chiefly compute load), a sampler is permitted only with a documented purpose, an interval bound
+   derived from its response requirement, a measured overhead within budget, and an automatic stop
+   as soon as nothing needs it (for example, load sampling stops whenever the user is `Active` or
+   the tier engine is off).
 7. **Detect, never assume the machine.** Topology, devices, vendors and capabilities are read at
    runtime. Hardware named in this document comes from the reference PC and is an example or a
    measurement, never a default.
@@ -89,17 +92,20 @@ Rules for the UI process:
 
 ## Tiers
 
-| Tier | Meaning | Entered when | Effect (first idea) |
+| Tier | Meaning | Entered when | Intent (selects profiles/overlays from #59) |
 |---|---|---|---|
-| Active | Someone is at the PC | Local input or unlock | Nothing; the user's plan as is |
-| Away | Nobody at the PC, normal compute | Idle time or session lock; or sustained load while in Drowsy | DDC monitors off on their own timeouts; others left to Windows |
-| Drowsy | Nobody at the PC, low load | Away for a while with low load | CPU drowsy profile, GPU module limits, keep-awake still held |
+| Active | Local presence | Local input or console unlock; or policy paused/disabled | Normal operation; user's Active profile/baseline, no transient restrictions |
+| Away | Unattended, normal compute | Console lock, console disconnect/RDP connect, or local idle time reaching Windows' timeout; or from Drowsy on sustained load, RDP connect, or stale/missing evidence; or manual debug override | Normal compute; unattended display policy (for example DDC monitors off on their timeouts), keep-awake held if enabled |
+| Drowsy | Unattended, low load | Continuous low compute load while Away for the dwell period, with no active RDP session and fresh evidence; or manual debug override | Transient, reversible low-load restrictions (CPU drowsy profile, optional GPU limits) on top of Away; persistent per-process rules and validated hardware baselines untouched; keep-awake still held |
 
-Physical presence, display state, compute activity, remote sessions and policy are separate
-inputs. Local input or unlock goes straight back to Active. Sustained load (a remote agent that
-starts working) moves Drowsy back to Away: full compute, monitors still off. Entry is slow
-(thresholds, dwell time), exit is fast, and stale or missing evidence resolves toward normal
-performance. The full transition contract is ADR 0004 (#44).
+Physical presence, display state, compute activity, remote sessions and policy are independent
+inputs; context detection, profile resolution (#59) and journaled hardware application (#45) stay
+separate. Local input or console unlock goes straight back to Active. Sustained load (including SSH
+or background agents) or an interactive RDP session moves Drowsy back to Away: full compute without
+powering physical monitors. Entry is slow (asymmetric thresholds and dwell time), exit is fast,
+leaving Drowsy removes only transient restrictions, and stale or missing evidence resolves toward
+normal performance. The full transition contract, adaptive observation rules, budgets and manual
+debug override are defined in [ADR 0004](adr/0004-tier-state-machine.md).
 
 ## Modules
 
