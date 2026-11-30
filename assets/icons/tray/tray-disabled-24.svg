@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" fill="none">
+<!-- PowerTamer tray glyph: Disabled state (24 px). Active glyph crossed by a 1.5 px top-left to bottom-right diagonal slash with a 1.5 px masked gap on each side (1 dip at 150% DPI). -->
+<defs>
+  <mask id="bolt-gap-disabled-24" maskUnits="userSpaceOnUse" x="0" y="0" width="24" height="24">
+    <rect width="24" height="24" fill="white"/>
+    <polygon points="12.5,5.5 6,14 10.5,14 9.5,20.5 16,12 11.5,12" fill="black" stroke="black" stroke-width="2" stroke-linejoin="round"/>
+  </mask>
+  <mask id="slash-gap-24" maskUnits="userSpaceOnUse" x="0" y="0" width="24" height="24">
+    <rect width="24" height="24" fill="white"/>
+    <line x1="1.75" y1="1.75" x2="22.25" y2="22.25" stroke="black" stroke-width="4.5" stroke-linecap="round"/>
+  </mask>
+</defs>
+<g mask="url(#slash-gap-24)">
+  <path mask="url(#bolt-gap-disabled-24)" d="M 4.5,2.5 L 4.5,19.5 M 4.5,19.5 L 21.5,19.5 M 4.5,19.5 L 2.25,21.75" stroke="#5E626A" stroke-width="1" stroke-linecap="round"/>
+  <polygon points="12.5,5.5 6,14 10.5,14 9.5,20.5 16,12 11.5,12" fill="#60CDFF"/>
+  <polygon points="4.75,1.75 22.25,1.75 22.25,19.25 19.25,22.25 1.75,22.25 1.75,4.75" stroke="#E5E7EB" stroke-width="1.5" stroke-linejoin="round"/>
+  <path d="M 1.75,4.75 L 19.25,4.75 L 22.25,1.75 M 19.25,4.75 L 19.25,22.25" stroke="#E5E7EB" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+</g>
+<line x1="1.75" y1="1.75" x2="22.25" y2="22.25" stroke="#E5E7EB" stroke-width="1.5" stroke-linecap="round"/>
+</svg>

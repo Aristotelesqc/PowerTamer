@@ -1,0 +1,62 @@
+{
+  "app": [
+    { "size": 16, "source": "app-16.svg" },
+    { "size": 20, "source": "app-24.svg" },
+    { "size": 24, "source": "app-24.svg" },
+    { "size": 30, "source": "app-32.svg" },
+    { "size": 32, "source": "app-32.svg" },
+    { "size": 36, "source": "app-48.svg" },
+    { "size": 40, "source": "app-48.svg" },
+    { "size": 48, "source": "app-48.svg" },
+    { "size": 60, "source": "app-256.svg" },
+    { "size": 64, "source": "app-256.svg" },
+    { "size": 72, "source": "app-256.svg" },
+    { "size": 80, "source": "app-256.svg" },
+    { "size": 96, "source": "app-256.svg" },
+    { "size": 256, "source": "app-256.svg" }
+  ],
+  "rings": [
+    "tray/badge-ring-16.png",
+    "tray/badge-ring-20.png",
+    "tray/badge-ring-24.png",
+    "tray/badge-ring-32.png"
+  ],
+  "roles": [
+    "line",
+    "backEdges",
+    "accent",
+    "critical",
+    "caution",
+    "badgeSymbol"
+  ],
+  "tray": {
+    "badge-error-16": ["critical"],
+    "badge-error-20": ["critical"],
+    "badge-error-24": ["critical"],
+    "badge-error-32": ["critical"],
+    "badge-keepawake-16": ["line"],
+    "badge-keepawake-20": ["line"],
+    "badge-keepawake-24": ["line"],
+    "badge-keepawake-32": ["line"],
+    "badge-paused-16": ["line"],
+    "badge-paused-20": ["line"],
+    "badge-paused-24": ["line"],
+    "badge-paused-32": ["line"],
+    "badge-readonly-16": ["line"],
+    "badge-readonly-20": ["line"],
+    "badge-readonly-24": ["line"],
+    "badge-readonly-32": ["line"],
+    "badge-warning-16": ["caution"],
+    "badge-warning-20": ["caution"],
+    "badge-warning-24": ["caution"],
+    "badge-warning-32": ["caution"],
+    "tray-disabled-16": ["line", "accent"],
+    "tray-disabled-20": ["line", "accent"],
+    "tray-disabled-24": ["line", "backEdges", "accent"],
+    "tray-disabled-32": ["line", "backEdges", "accent"],
+    "tray-enabled-16": ["line", "accent"],
+    "tray-enabled-20": ["line", "accent"],
+    "tray-enabled-24": ["line", "backEdges", "accent"],
+    "tray-enabled-32": ["line", "backEdges", "accent"]
+  }
+}

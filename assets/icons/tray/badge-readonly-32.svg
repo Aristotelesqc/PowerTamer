@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="32" height="32" fill="none">
+<!-- PowerTamer tray badge: Read-only (32 px). Line-colored padlock in the bottom-right corner with open shackle arch and transparent cut-out keyhole. -->
+<defs>
+  <mask id="readonly-keyhole-32" maskUnits="userSpaceOnUse" x="0" y="0" width="32" height="32">
+    <rect width="32" height="32" fill="white"/>
+    <circle cx="25" cy="27" r="1.15" fill="black"/>
+    <rect x="24.3" y="27.5" width="1.4" height="2.5" rx="0.5" fill="black"/>
+  </mask>
+</defs>
+<path d="M 21,25 L 21,23 A 4,4 0 0,1 29,23 L 29,25" stroke="#E5E7EB" stroke-width="2" stroke-linecap="round"/>
+<rect x="19" y="24" width="12" height="8" rx="1.5" fill="#E5E7EB" mask="url(#readonly-keyhole-32)"/>
+</svg>

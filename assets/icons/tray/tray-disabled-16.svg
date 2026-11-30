@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16" fill="none">
+<!-- PowerTamer tray glyph: Disabled state (16 px). Active glyph crossed by a 1 px top-left to bottom-right diagonal slash with a 1 px masked gap on each side. -->
+<defs>
+  <mask id="slash-gap-16" maskUnits="userSpaceOnUse" x="0" y="0" width="16" height="16">
+    <rect width="16" height="16" fill="white"/>
+    <line x1="1.5" y1="1.5" x2="14.5" y2="14.5" stroke="black" stroke-width="3" stroke-linecap="round"/>
+  </mask>
+</defs>
+<g mask="url(#slash-gap-16)">
+  <polygon points="8.5,4 4.5,9 7,9 6.5,13 10.5,8 8,8" fill="#60CDFF"/>
+  <polygon points="3.5,1.5 14.5,1.5 14.5,12.5 12.5,14.5 1.5,14.5 1.5,3.5" stroke="#E5E7EB" stroke-width="1" stroke-linejoin="round"/>
+  <path d="M 1.5,3.5 L 12.5,3.5 L 14.5,1.5 M 12.5,3.5 L 12.5,14.5" stroke="#E5E7EB" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>
+</g>
+<line x1="1.5" y1="1.5" x2="14.5" y2="14.5" stroke="#E5E7EB" stroke-width="1" stroke-linecap="round"/>
+</svg>

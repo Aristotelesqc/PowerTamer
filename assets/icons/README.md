@@ -1,0 +1,60 @@
+# PowerTamer Icons
+
+## Layout
+
+- `app/` — Full-colour app icon SVGs (`app-<size>.svg`). Never tinted.
+- `tray/` — Tray state glyphs (`tray-enabled-<size>.svg`, `tray-disabled-<size>.svg`), badge overlays (`badge-<kind>-<size>.svg`), ring eraser masks (`badge-ring-<size>.svg`), and `themes.json`.
+- `build/` — Standalone Rust rasterizer crate (`powertamer-icon-build`).
+- `generated/` — Rendered PNGs, `app/powertamer.ico`, and `manifest.json` produced by the build tool.
+
+## Rules
+
+- Every file in `generated/` comes from `powertamer-icon-build` and is never edited by hand.
+- When you change a source SVG or `themes.json`, rerun the tool and commit the source and `generated/` changes together.
+
+## Commands
+
+Rebuild `generated/` and run the tint composition check:
+
+```sh
+cargo run --release --manifest-path assets/icons/build/Cargo.toml
+```
+
+Verify `generated/` matches the sources byte for byte (used in CI with `--locked`):
+
+```sh
+cargo run --release --locked --manifest-path assets/icons/build/Cargo.toml -- --check
+```
+
+## App ICO Sizes
+
+`generated/app/powertamer.ico` contains 14 PNG entries in ascending order. Each target size uses the matching `app-<size>.svg`, or scales down the smallest larger source SVG when no exact source exists. Adding a hand-tuned `app-<size>.svg` later picks it up automatically.
+
+| Target size (px) | Source SVG | Notes |
+| ---: | --- | --- |
+| 16 | `app-16.svg` | Hand-tuned |
+| 20 | `app-24.svg` | Scaled down, not hand-tuned yet |
+| 24 | `app-24.svg` | Hand-tuned |
+| 30 | `app-32.svg` | Scaled down, not hand-tuned yet |
+| 32 | `app-32.svg` | Hand-tuned |
+| 36 | `app-48.svg` | Scaled down, not hand-tuned yet |
+| 40 | `app-48.svg` | Scaled down, not hand-tuned yet |
+| 48 | `app-48.svg` | Hand-tuned |
+| 60 | `app-256.svg` | Scaled down, not hand-tuned yet |
+| 64 | `app-256.svg` | Scaled down, not hand-tuned yet |
+| 72 | `app-256.svg` | Scaled down, not hand-tuned yet |
+| 80 | `app-256.svg` | Scaled down, not hand-tuned yet |
+| 96 | `app-256.svg` | Scaled down, not hand-tuned yet |
+| 256 | `app-256.svg` | Master vector |
+
+## How the Core Uses the Tray Layers
+
+The core does not rasterize SVGs at runtime. Instead, it composites the pre-rendered white-alpha layers in `generated/tray/` at the target DPI size:
+
+1. Tint each role layer (`<stem>.<role>.png`) with that role's colour for the active theme, taking the `accent` colour from the Windows accent colour (issue #14).
+2. Sum the tinted layers additively (never with `"over"`), because each layer already encodes its exact occluded coverage.
+3. If a badge is active, erase `badge-ring-<size>.png` from the composed glyph using `destination-out`, then draw the composed badge on top using `"over"`.
+
+## Why `resvg`
+
+`powertamer-icon-build` depends only on `resvg` (bringing `usvg` and `tiny-skia`) because it is pure Rust, builds on the same Rust toolchain as the core, renders deterministically across machines, and requires no system graphics or SVG library.

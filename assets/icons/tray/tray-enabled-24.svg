@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" fill="none">
+<!-- PowerTamer tray glyph: Enabled state (24 px). Copied from approved final 24 px geometry using role literals; mask uses CSS keywords so literal hex replacement does not alter masking. -->
+<defs>
+  <mask id="bolt-gap-24" maskUnits="userSpaceOnUse" x="0" y="0" width="24" height="24">
+    <rect width="24" height="24" fill="white"/>
+    <polygon points="12.5,5.5 6,14 10.5,14 9.5,20.5 16,12 11.5,12" fill="black" stroke="black" stroke-width="2" stroke-linejoin="round"/>
+  </mask>
+</defs>
+<path mask="url(#bolt-gap-24)" d="M 4.5,2.5 L 4.5,19.5 M 4.5,19.5 L 21.5,19.5 M 4.5,19.5 L 2.25,21.75" stroke="#5E626A" stroke-width="1" stroke-linecap="round"/>
+<polygon points="12.5,5.5 6,14 10.5,14 9.5,20.5 16,12 11.5,12" fill="#60CDFF"/>
+<polygon points="4.75,1.75 22.25,1.75 22.25,19.25 19.25,22.25 1.75,22.25 1.75,4.75" stroke="#E5E7EB" stroke-width="1.5" stroke-linejoin="round"/>
+<path d="M 1.75,4.75 L 19.25,4.75 L 22.25,1.75 M 19.25,4.75 L 19.25,22.25" stroke="#E5E7EB" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

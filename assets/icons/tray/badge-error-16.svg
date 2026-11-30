@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16" fill="none">
+<!-- PowerTamer tray badge: Error (16 px). Critical red 7 px circle in the bottom-right corner with a transparent cut-out X so it remains legible in single-color high-contrast themes. -->
+<defs>
+  <mask id="error-cutout-16" maskUnits="userSpaceOnUse" x="0" y="0" width="16" height="16">
+    <rect width="16" height="16" fill="white"/>
+    <path d="M 11.1,11.1 L 13.9,13.9 M 13.9,11.1 L 11.1,13.9" stroke="black" stroke-width="1.2" stroke-linecap="round"/>
+  </mask>
+</defs>
+<circle cx="12.5" cy="12.5" r="3.5" fill="#FF99A4" mask="url(#error-cutout-16)"/>
+</svg>

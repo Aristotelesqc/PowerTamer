@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" width="20" height="20" fill="none">
+<!-- PowerTamer tray glyph: Enabled state (20 px). Pixel-fitted 1 px strokes on half-pixels aligned to [1, 19] with an 8 x 12 px filled bolt; inner back edges dropped for clarity at 1 px stroke weight. -->
+<polygon points="10.25,5 5,12 8.5,12 7.75,17 13,10 9.5,10" fill="#60CDFF"/>
+<polygon points="4.5,1.5 18.5,1.5 18.5,15.5 15.5,18.5 1.5,18.5 1.5,4.5" stroke="#E5E7EB" stroke-width="1" stroke-linejoin="round"/>
+<path d="M 1.5,4.5 L 15.5,4.5 L 18.5,1.5 M 15.5,4.5 L 15.5,18.5" stroke="#E5E7EB" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

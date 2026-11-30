@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="32" height="32" fill="none">
+<!-- PowerTamer tray glyph: Disabled state (32 px). Active glyph crossed by a 2 px top-left to bottom-right diagonal slash with a 2 px masked gap on each side (1 dip at 200% DPI). -->
+<defs>
+  <mask id="bolt-gap-disabled-32" maskUnits="userSpaceOnUse" x="0" y="0" width="32" height="32">
+    <rect width="32" height="32" fill="white"/>
+    <polygon points="17,8 9,18 14,18 13,26 21,16 16,16" fill="black" stroke="black" stroke-width="3" stroke-linejoin="round"/>
+  </mask>
+  <mask id="slash-gap-32" maskUnits="userSpaceOnUse" x="0" y="0" width="32" height="32">
+    <rect width="32" height="32" fill="white"/>
+    <line x1="3" y1="3" x2="29" y2="29" stroke="black" stroke-width="6" stroke-linecap="round"/>
+  </mask>
+</defs>
+<g mask="url(#slash-gap-32)">
+  <path mask="url(#bolt-gap-disabled-32)" d="M 6.5,4 L 6.5,25.5 M 6.5,25.5 L 28,25.5 M 6.5,25.5 L 3.5,28.5" stroke="#5E626A" stroke-width="1" stroke-linecap="round"/>
+  <polygon points="17,8 9,18 14,18 13,26 21,16 16,16" fill="#60CDFF"/>
+  <polygon points="7,3 29,3 29,25 25,29 3,29 3,7" stroke="#E5E7EB" stroke-width="2" stroke-linejoin="round"/>
+  <path d="M 3,7 L 25,7 L 29,3 M 25,7 L 25,29" stroke="#E5E7EB" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+</g>
+<line x1="3" y1="3" x2="29" y2="29" stroke="#E5E7EB" stroke-width="2" stroke-linecap="round"/>
+</svg>
