@@ -10,8 +10,11 @@ and on the [PA278QV guard prototype](../prototypes/pa278qv-guard/).
    the plan.
 2. **One owner per setting.** Before touching a setting, check whether another tool owns it
    (Process Lasso first). If it does, leave it alone and say so in the UI.
-3. **Reachable at every tier.** No S3, S0ix or Away Mode. Network, remote sessions and running
-   processes must keep working.
+3. **Reachable at every tier.** PowerTamer never puts the PC into S3, S0ix, hibernation or Away
+   Mode itself, and no tier relies on them: network, remote sessions and running processes keep
+   working. Staying awake against Windows' own idle sleep is the job of keep-awake (#12), which is
+   optional; explicit sleep and hibernation by the user are never blocked
+   ([ADR 0004](adr/0004-tier-state-machine.md), section 9).
 4. **No admin for the core.** Keep-awake, tiers, DDC/CI and plan switching run as the user.
    Anything that needs elevation lives in an optional module.
 5. **Lightweight native exe.** Rust. No service unless a module needs one.
@@ -103,7 +106,8 @@ inputs; observed context, effective tier/control mode (`Pause`, `Disabled`, `Pas
 `Remote-stream lease`, `Manual override`), resolved desired settings (#59) and verified applied
 settings (#45) remain separately observable. Pausing the tiers restores transient tier overlays and
 stops tier sampling while leaving independent modules (such as optional keep-awake #12) under their
-own switches: only keep-awake's own switch or quitting the core releases keep-awake, and PowerTamer
+own switches: only keep-awake's own switch, quitting the core, or the end of a keep-awake schedule window (#76,
+once implemented) releases keep-awake, and PowerTamer
 never prevents explicit user sleep or hibernation (keep-awake blocks idle sleep only). Input origin is
 classified (`probable_local`, `identified_remote_or_injected`, `unknown_origin`): identified
 remote/injected input never wakes to Active; under a live stream lease, `unknown_origin` (`dwTime`

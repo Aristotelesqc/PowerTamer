@@ -47,7 +47,8 @@ Control states (`Disabled`, `Paused`, `Shutdown`, `Manual override`, `Remote-str
   baseline; independent modules (such as keep-awake #12) keep their own switches (Principle 9).
 - **`Paused`:** cancels any manual override immediately, stops tier sampling and deadlines, and
   restores transient tier overlays to baseline. Independent modules keep their own switches: **only
-  keep-awake's own switch or quitting the core releases keep-awake**. Tray (#14) and UI (#46)
+  keep-awake's own switch, quitting the core, or the end of a keep-awake schedule window (#76, once
+  implemented) releases keep-awake**. Tray (#14) and UI (#46)
   expose the pause-tiers intent (never global pause) and show tier and keep-awake states separately
   via ADR 0003 keys.
 - **`Remote-stream lease`:** holds `Away` (full compute, `Drowsy` inhibited, sampling stopped) and
@@ -169,9 +170,10 @@ Ownership yields (#45) and **live-lease display yield** apply at every precedenc
 | `Drowsy` | `Away` | Partial/full required overlay apply failure (after rollback) | `0 s` (`apply_failed` cooldown; breaker at `3` transient failures) | `apply_failed` |
 | `Away` or `Drowsy` | `Active` | `probable_local` raw input on unlocked console; or `unknown_origin` (`dwTime` advance) when no lease is live | `0 s` | `local_input` |
 | `Away` or `Drowsy` | `Active` | `WTS_SESSION_UNLOCK` (only when no lease is live; if leased, arms physical `WM_INPUT` without waking monitors) or unlocked `WTS_CONSOLE_CONNECT` | `0 s` | `session_unlocked` / `console_connected` |
-| `Active`, `Away`, or `Drowsy` (not `Shutdown`/`Disabled`/`Paused`/`Manual override`) | `Away (Remote-stream lease)` | Stream lease acquired (or passive virtual-only topology detected, post-#13) | `0 s` | `remote_stream_lease_acquired` / `virtual_display_only` |
+| `Active` (no live lease), `Away`, or `Drowsy` (not `Shutdown`/`Disabled`/`Paused`/`Manual override`) | `Away (Remote-stream lease)` | Stream lease acquired (or passive virtual-only topology detected, post-#13) | `0 s` | `remote_stream_lease_acquired` / `virtual_display_only` |
 | `Away (Remote-stream lease)` | `Active` | `probable_local` raw input on unlocked console, or manual action; **stays `Active` until last live lease ends** (display yielded throughout) | `0 s` | `local_input` / `remote_stream_lease_overridden` |
 | `Away` or `Active` *(when last live lease ends)* | Re-evaluated (`Active`, `Passive / Yielded`, or `Away`) | Last lease released, expired, or process handle exited (or physical display restored); reconciles display after `lease_handoff_stabilize_sec`; discards stale samples and starts fresh `drowsy_dwell` if unattended | `0 s` (+ bounded display handoff) | `remote_stream_lease_released` / `remote_stream_lease_expired` / `remote_stream_process_exited` / `virtual_display_ended` |
+| `Active` held under a live lease | `Active` (unchanged) | Another lease acquired; the new lease joins the live set and never resets local presence established during the earlier lease | `0 s` | `remote_stream_lease_acquired` |
 | Any (Automatic or Lease) | `Passive / Yielded` | Another active unlocked local session holds the console | `0 s` | `other_session_active` |
 | Any | Control state (`Active` baseline) | Policy paused, disabled, or `WM_ENDSESSION(TRUE)` shutdown (cancels manual override; does **not** imply local presence) | `0 s` | `policy_paused` / `policy_disabled` / `core_shutdown` |
 | Any (not `Shutdown`/`Disabled`/`Paused`) | `Forced Away` / `Forced Drowsy` | Manual debug override (display policy held, or yielded if any stream lease is live; #45/`apply_failed` enforced) | `0 s` | `manual_override_away` / `manual_override_drowsy` |
@@ -333,7 +335,7 @@ Principle 6 of `docs/spec.md` is superseded by the following rule:
   or empty array is never low load.** Expose sampler states (`starting`, `healthy`, `suspended`,
   `stale`, `unavailable`, `failed`) in #46/#60 with bounded exponential backoff on failure (never a
   tight retry loop).
-- **Conditional nominal latency bound:** Under Balanced defaults (`2 s` steady, `1 s` confirm, no
+- **Nominal latency bound (timing model, not a measurement):** Under Balanced defaults (`2 s` steady, `1 s` confirm, no
   confirm coalescing, `0–100 ms` steady coalescing), ideal worst-phase arithmetic gives `4.00 s` at
   `100%` and `4.67 s` at `60%` (`<= 5.0 s`). This is a conditional, nominal bound omitting scheduling,
   PDH collection, dispatch, accumulated coalescing across successive intervals, and hardware restore.
@@ -354,7 +356,7 @@ a 10-minute (`600 s`) window**.
 | Sampler wake-ups (unattended) | **`<= 30`/min** (`Drowsy`), **`<= 12`/min** (`Away` `5 s`), **`<= 6`/min** (`Away` `10 s`) | 10-min runs in each steady tier (`core.log` + ETW) |
 | Core CPU (steady `Drowsy`, `2 s`) | **`<= 0.1%` of one logical CPU** (`<= 600 ms / 10 min`, `<= 2.0 ms` avg/interval) | `GetProcessTimes` delta over 10-min `Drowsy` run with PDH |
 | Per-sample PDH CPU cost | **`<= 1.0 ms` median / `<= 2.0 ms` p95** per collect + array read | 300 samples across 10-min `Drowsy` run |
-| Sustained-load detection (`Drowsy -> Away`) | **`<= 5 s`** conditional nominal p99 (Balanced defaults, sustained `>= 60–80%` core or `>= 1.0` core-eq crossing thresholds over actual windows, no confirm coalescing; custom settings show conditional nominal bound) | **CI:** virtual-clock phase sweeps + 32-CPU fixture. **#13 smoke test** *(not p99 evidence)*: `>= 20` randomized trials each for pinned, unpinned migrating, bursty, and I/O or low-CPU/high-GPU (false-negative mapping). **#37 statistical & energy validation:** `>= 300–500` trials/class; measure decision and verified restoration separately; report missed detections; measure wall/system watts, C-state residency if reliable, wake-ups and joules/task |
+| Sustained-load detection (`Drowsy -> Away`) | **Nominal bound** (timing model): `<= 5 s` under Balanced defaults, sustained `>= 60–80%` core or `>= 1.0` core-eq crossing thresholds over actual windows, no confirm coalescing; custom settings show their own nominal bound. **Measured target** (statistic): p99 `<= 5 s` over the #37 trials, reported with missed detections | **CI:** virtual-clock phase sweeps + 32-CPU fixture. **#13 smoke test** *(not p99 evidence)*: `>= 20` randomized trials each for pinned, unpinned migrating, bursty, and I/O or low-CPU/high-GPU (false-negative mapping). **#37 statistical & energy validation:** `>= 300–500` trials/class; measure decision and verified restoration separately; report missed detections; measure wall/system watts, C-state residency if reliable, wake-ups and joules/task |
 | Exit decision to `Active` | **`<= 50 ms`** p99 (receipt -> `tier_changed`, outside UIPI blocking) | Virtual clock (`0 ms`) + `core.log` delta; OS input-to-receipt and UIPI fallback measured separately |
 | End-to-end performance restore *(info)* | **`<= 250 ms`** OS power-plan restore (excludes DDC/CI monitor wake latency) | Measured for `Drowsy -> Away` and `Active` restore once #59/#36 connect |
 
