@@ -50,21 +50,13 @@
     "badge-warning-20": ["caution"],
     "badge-warning-24": ["caution"],
     "badge-warning-32": ["caution"],
-    "tray-active-16": ["line", "accent"],
-    "tray-active-20": ["line", "accent"],
-    "tray-active-24": ["line", "backEdges", "accent"],
-    "tray-active-32": ["line", "backEdges", "accent"],
-    "tray-away-16": ["line", "accent"],
-    "tray-away-20": ["line", "accent"],
-    "tray-away-24": ["line", "backEdges", "accent"],
-    "tray-away-32": ["line", "backEdges", "accent"],
     "tray-disabled-16": ["line", "accent"],
     "tray-disabled-20": ["line", "accent"],
     "tray-disabled-24": ["line", "backEdges", "accent"],
     "tray-disabled-32": ["line", "backEdges", "accent"],
-    "tray-drowsy-16": ["line", "backEdges", "accent"],
-    "tray-drowsy-20": ["line", "backEdges", "accent"],
-    "tray-drowsy-24": ["line", "backEdges", "accent"],
-    "tray-drowsy-32": ["line", "backEdges", "accent"]
+    "tray-enabled-16": ["line", "accent"],
+    "tray-enabled-20": ["line", "accent"],
+    "tray-enabled-24": ["line", "backEdges", "accent"],
+    "tray-enabled-32": ["line", "backEdges", "accent"]
   }
 }

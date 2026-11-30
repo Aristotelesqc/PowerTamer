@@ -1,6 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16" fill="none">
-<!-- PowerTamer tray glyph: Away tier (16 px). Whole-pixel hollow bolt (7 x 9 px, center 7.5, 8.5) with a 7-pixel transparent cavity so 1x rendering stays crisp and matches Active's position. -->
-<path d="M 8,4 H 9 V 7 H 11 V 8 H 10 V 9 H 9 V 11 H 8 V 12 H 7 V 13 H 6 V 10 H 4 V 9 H 5 V 8 H 6 V 6 H 7 V 5 H 8 Z M 7,6 V 8 H 6 V 9 H 7 V 11 H 8 V 9 H 9 V 8 H 8 V 6 Z" fill="#60CDFF" fill-rule="evenodd"/>
-<polygon points="3.5,1.5 14.5,1.5 14.5,12.5 12.5,14.5 1.5,14.5 1.5,3.5" stroke="#E5E7EB" stroke-width="1" stroke-linejoin="round"/>
-<path d="M 1.5,3.5 L 12.5,3.5 L 14.5,1.5 M 12.5,3.5 L 12.5,14.5" stroke="#E5E7EB" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>
-</svg>

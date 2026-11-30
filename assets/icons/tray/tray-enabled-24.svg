@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" fill="none">
-<!-- PowerTamer tray glyph: Active tier (24 px). Copied from approved final 24 px geometry using role literals; mask uses CSS keywords so literal hex replacement does not alter masking. -->
+<!-- PowerTamer tray glyph: Enabled state (24 px). Copied from approved final 24 px geometry using role literals; mask uses CSS keywords so literal hex replacement does not alter masking. -->
 <defs>
   <mask id="bolt-gap-24" maskUnits="userSpaceOnUse" x="0" y="0" width="24" height="24">
     <rect width="24" height="24" fill="white"/>
