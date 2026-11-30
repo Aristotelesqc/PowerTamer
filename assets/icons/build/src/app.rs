@@ -1,0 +1,203 @@
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use resvg::tiny_skia::{Pixmap, Transform};
+use resvg::usvg;
+
+use crate::ico;
+
+pub const APP_SIZES: &[u32] = &[16, 20, 24, 30, 32, 36, 40, 48, 60, 64, 72, 80, 96, 256];
+
+pub struct AppBuildOutput {
+    pub files: BTreeMap<String, Vec<u8>>,
+    pub manifest_entries: Vec<(u32, String)>,
+}
+
+/// Selects the exact matching source size or the smallest larger source size.
+pub fn select_source_size(target: u32, available: &[u32]) -> Option<u32> {
+    available.iter().copied().filter(|&s| s >= target).min()
+}
+
+pub fn build_app_icons(app_dir: &Path) -> Result<AppBuildOutput, String> {
+    let sources = discover_app_sources(app_dir)?;
+    if sources.is_empty() {
+        return Err(format!(
+            "{}: no app-*.svg source files found",
+            app_dir.display()
+        ));
+    }
+
+    let available: Vec<u32> = sources.keys().copied().collect();
+    let mut trees: BTreeMap<u32, usvg::Tree> = BTreeMap::new();
+    let mut files = BTreeMap::new();
+    let mut ico_pngs: Vec<(u32, Vec<u8>)> = Vec::with_capacity(APP_SIZES.len());
+    let mut manifest_entries = Vec::with_capacity(APP_SIZES.len());
+
+    for &target_size in APP_SIZES {
+        let source_size = select_source_size(target_size, &available).ok_or_else(|| {
+            format!(
+                "{}: no source SVG large enough for target size {target_size}",
+                app_dir.display()
+            )
+        })?;
+        let (source_name, source_path) = &sources[&source_size];
+        if let std::collections::btree_map::Entry::Vacant(slot) = trees.entry(source_size) {
+            slot.insert(load_svg_tree(source_path)?);
+        }
+        let tree = &trees[&source_size];
+
+        let png = render_app_png(tree, target_size, source_path)?;
+        files.insert(format!("app/app-{target_size}.png"), png.clone());
+        ico_pngs.push((target_size, png));
+        manifest_entries.push((target_size, source_name.clone()));
+    }
+
+    let ico_refs: Vec<(u32, &[u8])> = ico_pngs
+        .iter()
+        .map(|(size, bytes)| (*size, bytes.as_slice()))
+        .collect();
+    let ico_bytes = ico::build_ico(&ico_refs).map_err(|err| {
+        format!(
+            "{}: failed to build powertamer.ico: {err}",
+            app_dir.display()
+        )
+    })?;
+    files.insert("app/powertamer.ico".to_string(), ico_bytes);
+
+    Ok(AppBuildOutput {
+        files,
+        manifest_entries,
+    })
+}
+
+fn discover_app_sources(app_dir: &Path) -> Result<BTreeMap<u32, (String, PathBuf)>, String> {
+    let read_dir = fs::read_dir(app_dir)
+        .map_err(|err| format!("{}: failed to read directory: {err}", app_dir.display()))?;
+
+    let mut sources = BTreeMap::new();
+    for entry in read_dir {
+        let entry = entry.map_err(|err| {
+            format!(
+                "{}: failed to read directory entry: {err}",
+                app_dir.display()
+            )
+        })?;
+        let path = entry.path();
+        if path.extension().and_then(|ext| ext.to_str()) != Some("svg") {
+            continue;
+        }
+        let file_name = entry
+            .file_name()
+            .into_string()
+            .map_err(|_| format!("{}: non-UTF-8 SVG file name", path.display()))?;
+        let size = parse_app_svg_size(&file_name, &path)?;
+        if sources.insert(size, (file_name, path.clone())).is_some() {
+            return Err(format!(
+                "{}: duplicate app source size {size}",
+                path.display()
+            ));
+        }
+    }
+
+    Ok(sources)
+}
+
+fn parse_app_svg_size(file_name: &str, path: &Path) -> Result<u32, String> {
+    let rest = file_name
+        .strip_prefix("app-")
+        .and_then(|s| s.strip_suffix(".svg"))
+        .ok_or_else(|| format!("{}: expected app-<size>.svg", path.display()))?;
+    let size = rest
+        .parse::<u32>()
+        .map_err(|_| format!("{}: invalid size in app SVG file name", path.display()))?;
+    if size == 0 || format!("app-{size}.svg") != file_name {
+        return Err(format!(
+            "{}: non-canonical size in app SVG file name",
+            path.display()
+        ));
+    }
+    Ok(size)
+}
+
+fn load_svg_tree(path: &Path) -> Result<usvg::Tree, String> {
+    let svg = fs::read_to_string(path)
+        .map_err(|err| format!("{}: failed to read SVG: {err}", path.display()))?;
+    let tree = usvg::Tree::from_str(&svg, &usvg::Options::default())
+        .map_err(|err| format!("{}: failed to parse SVG: {err}", path.display()))?;
+    let svg_size = tree.size();
+    if svg_size.width() <= 0.0 || svg_size.height() <= 0.0 {
+        return Err(format!(
+            "{}: SVG has non-positive dimensions",
+            path.display()
+        ));
+    }
+    Ok(tree)
+}
+
+fn render_app_png(
+    tree: &usvg::Tree,
+    target_size: u32,
+    source_path: &Path,
+) -> Result<Vec<u8>, String> {
+    let mut pixmap = Pixmap::new(target_size, target_size).ok_or_else(|| {
+        format!(
+            "{}: failed to allocate {target_size}x{target_size} pixmap",
+            source_path.display()
+        )
+    })?;
+    let svg_size = tree.size();
+    let sx = target_size as f32 / svg_size.width();
+    let sy = target_size as f32 / svg_size.height();
+    resvg::render(tree, Transform::from_scale(sx, sy), &mut pixmap.as_mut());
+    pixmap.encode_png().map_err(|err| {
+        format!(
+            "{}: failed to encode {target_size}px PNG: {err}",
+            source_path.display()
+        )
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{APP_SIZES, select_source_size};
+
+    #[test]
+    fn selects_exact_or_smallest_larger_source() {
+        let base = [16, 24, 32, 48, 256];
+        let expected = [
+            (16, 16),
+            (20, 24),
+            (24, 24),
+            (30, 32),
+            (32, 32),
+            (36, 48),
+            (40, 48),
+            (48, 48),
+            (60, 256),
+            (64, 256),
+            (72, 256),
+            (80, 256),
+            (96, 256),
+            (256, 256),
+        ];
+        assert_eq!(APP_SIZES.len(), expected.len());
+        for (target, want) in expected {
+            assert_eq!(select_source_size(target, &base), Some(want));
+        }
+    }
+
+    #[test]
+    fn picks_newly_added_hand_tuned_size_automatically() {
+        let with_20 = [16, 20, 24, 32, 48, 256];
+        assert_eq!(select_source_size(20, &with_20), Some(20));
+        assert_eq!(select_source_size(24, &with_20), Some(24));
+        assert_eq!(select_source_size(30, &with_20), Some(32));
+    }
+
+    #[test]
+    fn returns_none_when_no_source_is_large_enough() {
+        assert_eq!(select_source_size(512, &[16, 24, 32, 48, 256]), None);
+        assert_eq!(select_source_size(16, &[]), None);
+    }
+}

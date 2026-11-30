@@ -3,3 +3,4 @@
 *.pdb
 *.log
 /.agy-runs/
+/assets/icons/build/target/
