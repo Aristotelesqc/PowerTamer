@@ -147,8 +147,8 @@ than `SetThreadExecutionState`, so `powercfg /requests` shows why the PC stays u
   is off over DDC. If nobody unlocks, turn it off again before the lock-screen timeout.
 - A quirks table per model, as data: for example "turn off over DDC before Windows does, or it
   hot-plug loops on DisplayPort" (seen on the reference PC's PA278QV).
-- Every power change is an owned, journaled mutation (#36); DDC writes never block the message
-  loop.
+- Every power change is an owned, journaled mutation ([ADR 0005](adr/0005-mutation-journal.md),
+  #36); DDC writes never block the message loop.
 
 ### CPU drowsy profile
 Candidate settings: `PERFBOOSTMODE`, `PERFEPP`, `CPMINCORES`, `PROCTHROTTLEMAX`, and on hybrid
