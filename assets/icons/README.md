@@ -3,7 +3,7 @@
 ## Layout
 
 - `app/` — Full-colour app icon SVGs (`app-<size>.svg`). Never tinted.
-- `tray/` — Tray tier glyphs (`tray-<tier>-<size>.svg`), badge overlays (`badge-<kind>-<size>.svg`), ring eraser masks (`badge-ring-<size>.svg`), and `themes.json`.
+- `tray/` — Tray state glyphs (`tray-enabled-<size>.svg`, `tray-disabled-<size>.svg`), badge overlays (`badge-<kind>-<size>.svg`), ring eraser masks (`badge-ring-<size>.svg`), and `themes.json`.
 - `build/` — Standalone Rust rasterizer crate (`powertamer-icon-build`).
 - `generated/` — Rendered PNGs, `app/powertamer.ico`, and `manifest.json` produced by the build tool.
 

@@ -123,12 +123,24 @@ fn parse_app_svg_size(file_name: &str, path: &Path) -> Result<u32, String> {
 fn load_svg_tree(path: &Path) -> Result<usvg::Tree, String> {
     let svg = fs::read_to_string(path)
         .map_err(|err| format!("{}: failed to read SVG: {err}", path.display()))?;
-    let tree = usvg::Tree::from_str(&svg, &usvg::Options::default())
+    parse_app_svg(&svg, path)
+}
+
+fn parse_app_svg(svg: &str, path: &Path) -> Result<usvg::Tree, String> {
+    let tree = usvg::Tree::from_str(svg, &usvg::Options::default())
         .map_err(|err| format!("{}: failed to parse SVG: {err}", path.display()))?;
     let svg_size = tree.size();
-    if svg_size.width() <= 0.0 || svg_size.height() <= 0.0 {
+    let width = svg_size.width();
+    let height = svg_size.height();
+    if width <= 0.0 || height <= 0.0 {
         return Err(format!(
             "{}: SVG has non-positive dimensions",
+            path.display()
+        ));
+    }
+    if (width - height).abs() > 1e-3 {
+        return Err(format!(
+            "{}: expected square app SVG, got {width}x{height}",
             path.display()
         ));
     }
@@ -146,10 +158,9 @@ fn render_app_png(
             source_path.display()
         )
     })?;
-    let svg_size = tree.size();
-    let sx = target_size as f32 / svg_size.width();
-    let sy = target_size as f32 / svg_size.height();
-    resvg::render(tree, Transform::from_scale(sx, sy), &mut pixmap.as_mut());
+    let scale = target_size as f32 / tree.size().width();
+    let transform = Transform::from_scale(scale, scale);
+    resvg::render(tree, transform, &mut pixmap.as_mut());
     pixmap.encode_png().map_err(|err| {
         format!(
             "{}: failed to encode {target_size}px PNG: {err}",
@@ -160,7 +171,9 @@ fn render_app_png(
 
 #[cfg(test)]
 mod tests {
-    use super::{APP_SIZES, select_source_size};
+    use std::path::Path;
+
+    use super::{APP_SIZES, parse_app_svg, select_source_size};
 
     #[test]
     fn selects_exact_or_smallest_larger_source() {
@@ -199,5 +212,17 @@ mod tests {
     fn returns_none_when_no_source_is_large_enough() {
         assert_eq!(select_source_size(512, &[16, 24, 32, 48, 256]), None);
         assert_eq!(select_source_size(16, &[]), None);
+    }
+
+    #[test]
+    fn rejects_non_square_app_svg() {
+        let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" width="48" height="24"/>"#;
+        let Err(err) = parse_app_svg(svg, Path::new("app-48.svg")) else {
+            panic!("expected non-square SVG to fail");
+        };
+        assert!(err.contains("app-48.svg"), "error was: {err}");
+
+        let square = r#"<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48"/>"#;
+        assert!(parse_app_svg(square, Path::new("app-48.svg")).is_ok());
     }
 }

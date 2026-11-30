@@ -63,27 +63,6 @@ Rendered from the owner's tuned parameters, set in the icon tuner (`tools/icon-t
 - **Bolt grid fit (max vertex delta: 0.36 px):**
   - Point-symmetric bolt around `(7.5, 8.5)` with crisp `1 px` horizontal waist on integers `y = 8` and `y = 9` (`5 × 7 px` vs raw `4.66 × 7.20 px`), leaving clean padding from every glass edge.
 
-### `tray-16-dark.svg` & `tray-16-light.svg` (16 px tray glyphs)
-
-- **Cube grid fit (max vertex delta: 0.33 px):**
-  - Flattened the `0.33 px` yaw drop onto exact `.5` centers (`1.5, 3.5, 12.5, 14.5`) with a crisp `1 px` stroke (`#E5E7EB` dark, `#1F1F1F` light), spanning `[1, 15] × [1, 15]`.
-- **Simplification & mask decision:**
-  - Dropped the `0.75 px` inner back edges (`BTL–BBL`, `BBL–BBR`, `BBL–FBL`). In the reference, `BTL–BBL` sat `0.33 px` from the bolt's left tip, `BBL–BBR` was pierced directly by the bolt's bottom tip with only a `1 px` slit above `FBL–FBR`, and the `2 px` mask reduced the inner edges to noisy 1–2 px fragments. Dropping them eliminates the noise, so no mask is needed at 16 px.
-- **Bolt grid fit (max vertex delta: 0.31 px):**
-  - Point-symmetric around `(7.5, 8.5)` at `6 × 9 px` (raw `6.16 × 9.50 px`, where `0.19 px` of the top tip was previously covered by the top-front stroke). Waist edges sit cleanly on integers `y = 8` and `y = 9`; top tip meets the bottom of the top-front stroke (`y = 4`) without bleeding through, and bottom tip clears the bottom stroke by `1 px`.
-  - Bolt fill: `#60CDFF` (dark) and `#0078D4` (light).
-
-### `tray-24-dark.svg` & `tray-24-light.svg` (24 px tray glyphs)
-
-- **Cube grid fit (max vertex delta: 0.31 px):**
-  - Flattened the `0.53 px` yaw drop onto `.75`/`.25` centers (`1.75, 4.75, 19.25, 22.25`) so the `1.5 px` outer and front strokes (`#E5E7EB` dark, `#1F1F1F` light) align cleanly to integer outer bounds `[1, 23] × [1, 23]` with 45° `±3 px` depth diagonals.
-- **Inner edges & mask decision:**
-  - Kept the three inner back edges (`#5E626A` dark, `#9498A0` light), adjusted from `1.125 px` to a crisp `1 px` stroke on half-pixels (`x = 4.5`, `y = 19.5`), terminated neatly inside the outer `1.5 px` frame so they never bleed past outer corners.
-  - Kept the `2 px` masked gap (`#bolt-gap`) around the bolt because the bolt's lower tip cleanly crosses `BBL–BBR` (`y = 19.5`) while staying `1 px` clear of `BTL–BBL` (`x = 4.5`). The mask opens a crisp halo across the floor line without breaking the left back edge.
-- **Bolt grid fit (max vertex delta: 0.34 px):**
-  - Point-symmetric around `(11, 13)` at `10 × 15 px` (raw `9.94 × 15.34 px`, where `0.58 px` of the top tip was previously occluded by the top-front stroke). Waist bars sit cleanly on integers `y = 12` and `y = 14`; top tip starts cleanly at `y = 5.5` (bottom edge of `FTL–FTR`).
-  - Bolt fill: `#60CDFF` (dark) and `#0078D4` (light).
-
 ## Contrast Ratios (WCAG 2.1 Relative Luminance)
 
 Background relative luminances:
@@ -100,14 +79,3 @@ Both gradient stops exceed the 3.0:1 minimum on all four required backgrounds:
 | --- | ---: | ---: | ---: | ---: | ---: | --- |
 | `#7D7F84` (0%, top-left) | `0.2120` | **4.01:1** | **3.61:1** | **4.07:1** | **5.24:1** | Pass (>= 3:1) |
 | `#77797E` (100%, bottom-right) | `0.1910` | **4.36:1** | **3.93:1** | **3.74:1** | **4.82:1** | Pass (>= 3:1) |
-
-### Tray Icons (Bolt and Cube Strokes)
-
-| Element | Color | Luminance (`L`) | Taskbar ground | Contrast ratio | Status |
-| --- | --- | ---: | --- | ---: | --- |
-| Dark tray bolt | `#60CDFF` | `0.5337` | `#202020` | **9.06:1** | Pass (>= 3:1) |
-| Light tray bolt | `#0078D4` | `0.1819` | `#F3F3F3` | **4.08:1** | Pass (>= 3:1) |
-| Dark tray cube stroke | `#E5E7EB` | `0.7981` | `#202020` | **13.16:1** | Pass (>= 3:1) |
-| Light tray cube stroke | `#1F1F1F` | `0.0137` | `#F3F3F3` | **14.85:1** | Pass (>= 3:1) |
-| Dark tray inner depth stroke (24 px only) | `#5E626A` | `0.1216` | `#202020` | **2.66:1** | Intentional recessed depth cue |
-| Light tray inner depth stroke (24 px only) | `#9498A0` | `0.3129` | `#F3F3F3` | **2.61:1** | Intentional recessed depth cue |

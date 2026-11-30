@@ -264,7 +264,8 @@ impl<'a> Parser<'a> {
             .checked_add(4)
             .filter(|&e| e <= self.bytes.len())
             .ok_or_else(|| format!("truncated \\u escape at byte {}", self.pos))?;
-        let slice = &self.input[self.pos..end];
+        let slice = std::str::from_utf8(&self.bytes[self.pos..end])
+            .map_err(|_| format!("invalid UTF-8 in \\u escape at byte {}", self.pos))?;
         let val = u16::from_str_radix(slice, 16).map_err(|_| {
             format!(
                 "invalid hex digits '{slice}' in \\u escape at byte {}",
@@ -325,6 +326,11 @@ mod tests {
         assert!(parse(r#"{"a": true}"#).is_err());
         assert!(parse(r#"{"a": "unclosed}"#).is_err());
         assert!(parse(r#"{} trailing"#).is_err());
+    }
+
+    #[test]
+    fn rejects_malformed_unicode_escape_with_multibyte_utf8() {
+        assert!(parse(r#""\uaéé""#).is_err());
     }
 
     #[test]
