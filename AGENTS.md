@@ -151,3 +151,15 @@ See [ADR 0001](docs/adr/0001-ui-stack.md).
 - One writer at a time for overlapping files.
 - A delegate's report is evidence, not a decision: the coordinator verifies its claims before
   anything enters an ADR or the spec.
+
+## Build and test
+
+The core (`powertamer`) is Windows-only at runtime; pure modules (event mapping, state tracking,
+logging) test on any platform.
+
+```sh
+cargo fmt --all --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+cargo build --release
+```
