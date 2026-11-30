@@ -48,6 +48,11 @@ struct LoggerInner {
     current_size: u64,
     max_bytes: u64,
     max_archives: usize,
+    rotation_enabled: bool,
+    rotation_failed: bool,
+    next_rotation_at: u64,
+    #[cfg(test)]
+    rotation_attempts: u64,
 }
 
 /// Thread-safe, bounded rotating JSON Lines logger.
@@ -59,11 +64,26 @@ pub struct Logger {
 impl Logger {
     /// Opens or creates `core.log` inside `dir` with default rotation limits (1 MiB x 4 files).
     pub fn open(dir: &Path) -> io::Result<Self> {
-        Self::open_with_limits(dir, DEFAULT_MAX_FILE_BYTES, DEFAULT_MAX_ARCHIVES)
+        Self::open_with_options(dir, DEFAULT_MAX_FILE_BYTES, DEFAULT_MAX_ARCHIVES, true)
     }
 
     /// Opens or creates `core.log` inside `dir` with explicit rotation limits.
+    #[cfg(test)]
     pub fn open_with_limits(dir: &Path, max_bytes: u64, max_archives: usize) -> io::Result<Self> {
+        Self::open_with_options(dir, max_bytes, max_archives, true)
+    }
+
+    /// Opens or creates `core.log` inside `dir` in append-only mode without ever rotating logs.
+    pub fn open_without_rotation(dir: &Path) -> io::Result<Self> {
+        Self::open_with_options(dir, DEFAULT_MAX_FILE_BYTES, DEFAULT_MAX_ARCHIVES, false)
+    }
+
+    fn open_with_options(
+        dir: &Path,
+        max_bytes: u64,
+        max_archives: usize,
+        rotation_enabled: bool,
+    ) -> io::Result<Self> {
         fs::create_dir_all(dir)?;
         let active_path = dir.join(LOG_FILE_NAME);
         let file = OpenOptions::new()
@@ -81,8 +101,21 @@ impl Logger {
                 current_size,
                 max_bytes,
                 max_archives,
+                rotation_enabled,
+                rotation_failed: false,
+                next_rotation_at: 0,
+                #[cfg(test)]
+                rotation_attempts: 0,
             }),
         })
+    }
+
+    #[cfg(test)]
+    fn rotation_attempts(&self) -> u64 {
+        self.inner
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .rotation_attempts
     }
 
     /// Logs an `info` event.
@@ -128,10 +161,17 @@ impl Logger {
 
 impl LoggerInner {
     fn write_line(&mut self, bytes: &[u8]) {
-        if self.current_size > 0
-            && self.current_size.saturating_add(bytes.len() as u64) > self.max_bytes
+        let bytes_len = bytes.len() as u64;
+        let threshold = if self.rotation_failed {
+            self.next_rotation_at
+        } else {
+            self.max_bytes
+        };
+        if self.rotation_enabled
+            && self.current_size > 0
+            && self.current_size.saturating_add(bytes_len) > threshold
         {
-            self.rotate();
+            self.rotate(bytes_len);
         }
 
         if self.file.is_none() {
@@ -141,51 +181,109 @@ impl LoggerInner {
                 .append(true)
                 .open(&active_path)
                 .ok();
-            self.current_size = self
-                .file
-                .as_ref()
-                .and_then(|f| f.metadata().ok())
-                .map(|m| m.len())
-                .unwrap_or(0);
+            self.refresh_size(&active_path);
         }
 
         if let Some(file) = self.file.as_mut()
             && file.write_all(bytes).is_ok()
         {
-            self.current_size = self.current_size.saturating_add(bytes.len() as u64);
+            self.current_size = self.current_size.saturating_add(bytes_len);
         }
     }
 
-    fn rotate(&mut self) {
+    fn rotate(&mut self, pending_bytes: u64) {
+        #[cfg(test)]
+        {
+            self.rotation_attempts = self.rotation_attempts.saturating_add(1);
+        }
+
         // Close the open handle before renaming so Windows does not reject the rename.
         self.file = None;
 
+        let active = self.dir.join(LOG_FILE_NAME);
+        if self.move_active_away(&active).is_err() {
+            // Keep existing log contents intact; retry only at the next threshold crossing.
+            self.file = OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(&active)
+                .ok();
+            self.refresh_size(&active);
+            self.mark_rotation_failed(pending_bytes);
+            return;
+        }
+
+        match OpenOptions::new()
+            .create(true)
+            .write(true)
+            .truncate(true)
+            .open(&active)
+        {
+            Ok(file) => {
+                self.file = Some(file);
+                self.current_size = 0;
+                self.rotation_failed = false;
+                self.next_rotation_at = 0;
+            }
+            Err(_) => {
+                self.file = None;
+                self.refresh_size(&active);
+                self.mark_rotation_failed(pending_bytes);
+            }
+        }
+    }
+
+    fn move_active_away(&self, active: &Path) -> io::Result<()> {
         if self.max_archives > 0 {
             let oldest = archive_path(&self.dir, self.max_archives);
-            let _ = fs::remove_file(oldest);
+            remove_if_exists(&oldest)?;
 
             for idx in (1..self.max_archives).rev() {
                 let src = archive_path(&self.dir, idx);
                 let dst = archive_path(&self.dir, idx + 1);
-                let _ = fs::rename(src, dst);
+                rename_if_exists(&src, &dst)?;
             }
 
-            let active = self.dir.join(LOG_FILE_NAME);
             let first_archive = archive_path(&self.dir, 1);
-            let _ = fs::rename(active, first_archive);
+            rename_if_exists(active, &first_archive)?;
         } else {
-            let active = self.dir.join(LOG_FILE_NAME);
-            let _ = fs::remove_file(active);
+            remove_if_exists(active)?;
         }
+        Ok(())
+    }
 
-        let active = self.dir.join(LOG_FILE_NAME);
-        self.file = OpenOptions::new()
-            .create(true)
-            .write(true)
-            .truncate(true)
-            .open(active)
-            .ok();
-        self.current_size = 0;
+    fn refresh_size(&mut self, active: &Path) {
+        self.current_size = self
+            .file
+            .as_ref()
+            .and_then(|f| f.metadata().ok())
+            .or_else(|| fs::metadata(active).ok())
+            .map(|m| m.len())
+            .unwrap_or(0);
+    }
+
+    fn mark_rotation_failed(&mut self, pending_bytes: u64) {
+        self.rotation_failed = true;
+        self.next_rotation_at = self
+            .current_size
+            .saturating_add(pending_bytes)
+            .saturating_add(self.max_bytes.max(1));
+    }
+}
+
+fn remove_if_exists(path: &Path) -> io::Result<()> {
+    match fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(err) => Err(err),
+    }
+}
+
+fn rename_if_exists(src: &Path, dst: &Path) -> io::Result<()> {
+    match fs::rename(src, dst) {
+        Ok(()) => Ok(()),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(err) => Err(err),
     }
 }
 
@@ -423,6 +521,84 @@ mod tests {
         assert!(contents.contains(r#""level":"warn","event":"warn_event""#));
         assert!(contents.contains(r#""level":"error","event":"error_event""#));
 
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn no_rotation_logger_never_rotates_past_limit() {
+        let dir = temp_test_dir("no_rotate");
+        let active_path = dir.join("core.log");
+        let initial_len = (DEFAULT_MAX_FILE_BYTES + 128) as usize;
+        let mut seed = vec![b' '; initial_len];
+        seed[initial_len - 1] = b'\n';
+        fs::write(&active_path, &seed).expect("seed active log");
+
+        let logger = Logger::open_without_rotation(&dir).expect("open no-rotation logger");
+        logger.info("already_running", &[]);
+        logger.flush();
+        assert_eq!(logger.rotation_attempts(), 0);
+        drop(logger);
+
+        assert!(!dir.join("core.1.log").exists());
+        let len = fs::metadata(&active_path).expect("active metadata").len();
+        assert!(len > initial_len as u64);
+        let contents = fs::read_to_string(&active_path).expect("read active log");
+        assert!(contents.contains(r#""event":"already_running""#));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn rotation_failure_preserves_active_log_and_retries_at_next_threshold() {
+        let dir = temp_test_dir("rotate_fail");
+        let blocking_archive = dir.join("core.3.log");
+        fs::create_dir_all(&blocking_archive).expect("create blocking directory");
+
+        // Each single-digit "tick" JSON line is ~98 bytes, so 3 lines (~294 B) cross 250 B.
+        let logger = Logger::open_with_limits(&dir, 250, 3).expect("open logger");
+
+        for idx in 0..3u64 {
+            logger.info("tick", &[("seq", FieldValue::U64(idx))]);
+        }
+        assert_eq!(logger.rotation_attempts(), 1);
+        assert!(!dir.join("core.1.log").exists());
+
+        // Subsequent writes below the next threshold (~544 B) must not retry rotation.
+        logger.info("tick", &[("seq", FieldValue::U64(3))]);
+        logger.info("tick", &[("seq", FieldValue::U64(4))]);
+        assert_eq!(
+            logger.rotation_attempts(),
+            1,
+            "rotation should not retry on every line"
+        );
+
+        let contents = fs::read_to_string(dir.join("core.log")).expect("read unrotated log");
+        for idx in 0..5u64 {
+            assert!(
+                contents.contains(&format!(r#""seq":{idx}"#)),
+                "missing seq {idx} after failed rotation"
+            );
+        }
+
+        // Line 5 (~588 B) crosses the next threshold and retries once.
+        logger.info("tick", &[("seq", FieldValue::U64(5))]);
+        assert_eq!(logger.rotation_attempts(), 2);
+        assert!(!dir.join("core.1.log").exists());
+
+        // Unblock rotation and cross the next threshold (~838 B) so rotation succeeds.
+        fs::remove_dir_all(&blocking_archive).expect("remove blocking directory");
+        for idx in 6..10u64 {
+            logger.info("tick", &[("seq", FieldValue::U64(idx))]);
+        }
+        logger.flush();
+        assert_eq!(logger.rotation_attempts(), 3);
+        assert!(dir.join("core.1.log").exists());
+        let active_len = fs::metadata(dir.join("core.log"))
+            .expect("active metadata")
+            .len();
+        assert!(active_len <= 250, "active log exceeded limit: {active_len}");
+
+        drop(logger);
         let _ = fs::remove_dir_all(&dir);
     }
 }

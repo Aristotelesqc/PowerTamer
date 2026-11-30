@@ -25,6 +25,7 @@ pub struct CoreState {
     taskbar_created_count: u64,
     observation_count: u64,
     stop_reason: Option<&'static str>,
+    stop_logged: bool,
 }
 
 impl CoreState {
@@ -219,9 +220,13 @@ impl CoreState {
                             ("logoff", FieldValue::Bool(flags.logoff)),
                         ],
                     );
-                    logger.flush();
+                    // Windows may terminate the process as soon as WM_ENDSESSION returns,
+                    // so emit and flush the terminal stop event before returning Quit.
+                    self.log_stop(logger);
+                    EventAction::Quit
+                } else {
+                    EventAction::Continue
                 }
-                EventAction::Continue
             }
             Observation::Close => {
                 logger.info("observation", &[("kind", FieldValue::Str("close"))]);
@@ -263,6 +268,33 @@ impl CoreState {
     pub const fn observation_count(&self) -> u64 {
         self.observation_count
     }
+
+    /// Logs the terminal `stop` event once for this run and flushes the log.
+    pub fn log_stop(&mut self, logger: &Logger) {
+        if self.stop_logged {
+            return;
+        }
+        self.stop_logged = true;
+        logger.info(
+            "stop",
+            &[
+                ("reason", FieldValue::Str(self.stop_reason())),
+                ("observations", FieldValue::U64(self.observation_count())),
+            ],
+        );
+        logger.flush();
+    }
+}
+
+/// Extracts a human-readable diagnostic string from a panic payload.
+pub(crate) fn panic_payload_str(payload: &(dyn std::any::Any + Send)) -> &str {
+    if let Some(s) = payload.downcast_ref::<&str>() {
+        s
+    } else if let Some(s) = payload.downcast_ref::<String>() {
+        s.as_str()
+    } else {
+        "unknown"
+    }
 }
 
 fn log_session_observation(logger: &Logger, kind: &str, session_id: u32, changed: bool) {
@@ -282,6 +314,36 @@ pub fn run(log_dir_override: Option<std::path::PathBuf>) -> std::process::ExitCo
     use crate::platform;
     use crate::singleton::{self, AcquireResult};
     use std::process::ExitCode;
+    use std::sync::Arc;
+
+    // Acquire the singleton mutex before opening the rotating logger so a second
+    // instance can never rotate or truncate the running instance's log files.
+    let guard = match singleton::acquire() {
+        Ok(AcquireResult::AlreadyRunning) => {
+            if let Ok(log_location) = paths::resolve_log_dir(log_dir_override)
+                && let Ok(logger) = Logger::open_without_rotation(log_location.path())
+            {
+                logger.info("already_running", &[]);
+                logger.flush();
+            }
+            return ExitCode::SUCCESS;
+        }
+        Ok(AcquireResult::Acquired(guard)) => guard,
+        Err(err_code) => {
+            if let Ok(log_location) = paths::resolve_log_dir(log_dir_override)
+                && let Ok(logger) = Logger::open_without_rotation(log_location.path())
+            {
+                logger.error(
+                    "singleton_failed",
+                    &[("error_code", FieldValue::U64(u64::from(err_code)))],
+                );
+                logger.flush();
+            } else {
+                eprintln!("powertamer: singleton_failed: {err_code}");
+            }
+            return ExitCode::from(1);
+        }
+    };
 
     let log_location = match paths::resolve_log_dir(log_dir_override) {
         Ok(loc) => loc,
@@ -292,29 +354,14 @@ pub fn run(log_dir_override: Option<std::path::PathBuf>) -> std::process::ExitCo
     };
 
     let logger = match Logger::open(log_location.path()) {
-        Ok(logger) => logger,
+        Ok(logger) => Arc::new(logger),
         Err(err) => {
             eprintln!("powertamer: log_open_error: {err}");
             return ExitCode::from(1);
         }
     };
 
-    let guard = match singleton::acquire() {
-        Ok(AcquireResult::AlreadyRunning) => {
-            logger.info("already_running", &[]);
-            logger.flush();
-            return ExitCode::SUCCESS;
-        }
-        Ok(AcquireResult::Acquired(guard)) => guard,
-        Err(err_code) => {
-            logger.error(
-                "singleton_failed",
-                &[("error_code", FieldValue::U64(u64::from(err_code)))],
-            );
-            logger.flush();
-            return ExitCode::from(1);
-        }
-    };
+    install_panic_hook(Arc::clone(&logger));
 
     let session_id = query_session_id(&logger);
     let remote_session = is_remote_session();
@@ -338,7 +385,8 @@ pub fn run(log_dir_override: Option<std::path::PathBuf>) -> std::process::ExitCo
 
     let mut state = CoreState::new(initial_locked, remote_session);
     let exit_code = match platform::window::run_event_loop(&logger, &mut state) {
-        Ok(()) => ExitCode::SUCCESS,
+        Ok(0) => ExitCode::SUCCESS,
+        Ok(code) => ExitCode::from(code),
         Err(err) => {
             logger.error("event_loop_failed", &[("stage", FieldValue::Str(err))]);
             state.set_stop_reason("event_loop_error");
@@ -346,17 +394,35 @@ pub fn run(log_dir_override: Option<std::path::PathBuf>) -> std::process::ExitCo
         }
     };
 
-    logger.info(
-        "stop",
-        &[
-            ("reason", FieldValue::Str(state.stop_reason())),
-            ("observations", FieldValue::U64(state.observation_count())),
-        ],
-    );
-    logger.flush();
+    state.log_stop(&logger);
     guard.release(&logger);
+    // Drop the hook's Arc<Logger> clone cleanly before exiting.
+    let _ = std::panic::take_hook();
 
     exit_code
+}
+
+#[cfg(windows)]
+fn install_panic_hook(logger: std::sync::Arc<Logger>) {
+    // Release builds compile with panic = "abort", where catch_unwind in wnd_proc
+    // cannot intercept panics. This hook records and flushes the panic before abort.
+    let prev_hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let message = panic_payload_str(info.payload());
+        let location = info
+            .location()
+            .map(|loc| format!("{}:{}:{}", loc.file(), loc.line(), loc.column()));
+        let location_str = location.as_deref().unwrap_or("unknown");
+        logger.error(
+            "panic",
+            &[
+                ("message", FieldValue::Str(message)),
+                ("location", FieldValue::Str(location_str)),
+            ],
+        );
+        logger.flush();
+        prev_hook(info);
+    }));
 }
 
 #[cfg(windows)]
@@ -531,13 +597,28 @@ mod tests {
             state.handle_observation(
                 &logger,
                 Observation::EndSession {
-                    ending: true,
+                    ending: false,
                     flags,
                 }
             ),
             EventAction::Continue
         );
+        assert_eq!(state.stop_reason(), "wm_quit");
+
+        assert_eq!(
+            state.handle_observation(
+                &logger,
+                Observation::EndSession {
+                    ending: true,
+                    flags,
+                }
+            ),
+            EventAction::Quit
+        );
         assert_eq!(state.stop_reason(), "end_session");
+
+        // Subsequent log_stop is a no-op since EndSession(true) already logged stop.
+        state.log_stop(&logger);
 
         assert_eq!(
             state.handle_observation(&logger, Observation::Close),
@@ -545,14 +626,29 @@ mod tests {
         );
         // Existing stop_reason ("end_session") is preserved.
         assert_eq!(state.stop_reason(), "end_session");
-        assert_eq!(state.observation_count(), 8);
+        assert_eq!(state.observation_count(), 9);
 
         drop(logger);
         let contents = fs::read_to_string(dir.join("core.log")).expect("read log");
         assert!(contents.contains(r#""event":"observation""#));
         assert!(contents.contains(r#""event":"end_session""#));
+        assert!(contents.contains(r#""event":"stop""#));
+        assert!(contents.contains(r#""reason":"end_session""#));
+        assert_eq!(contents.matches(r#""event":"stop""#).count(), 1);
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn extracts_panic_payload_strings() {
+        let str_payload: Box<dyn std::any::Any + Send> = Box::new("boom");
+        assert_eq!(panic_payload_str(str_payload.as_ref()), "boom");
+
+        let string_payload: Box<dyn std::any::Any + Send> = Box::new(String::from("owned boom"));
+        assert_eq!(panic_payload_str(string_payload.as_ref()), "owned boom");
+
+        let other_payload: Box<dyn std::any::Any + Send> = Box::new(42u32);
+        assert_eq!(panic_payload_str(other_payload.as_ref()), "unknown");
     }
 
     #[test]

@@ -1,11 +1,12 @@
 //! Hidden top-level Win32 message window and notification loop.
 
-use crate::core::{CoreState, EventAction};
+use crate::core::{CoreState, EventAction, panic_payload_str};
 use crate::events::{
     Observation, map_console_display_state, map_end_session_flags, map_power_broadcast,
     map_power_source, map_user_presence, map_wts_session_change,
 };
 use crate::log::{FieldValue, Logger};
+use std::cell::{Cell, RefCell};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use windows_sys::Win32::Foundation::{
     GetLastError, HINSTANCE, HWND, LPARAM, LRESULT, SetLastError, TRUE, WPARAM,
@@ -37,16 +38,16 @@ const TASKBAR_CREATED_MSG: &str = "TaskbarCreated";
 
 #[derive(Default)]
 struct Registrations {
-    wts_session: bool,
-    display_state: HPOWERNOTIFY,
-    power_source: HPOWERNOTIFY,
-    user_presence: HPOWERNOTIFY,
-    suspend_resume: HPOWERNOTIFY,
-    unregistered: bool,
+    wts_session: Cell<bool>,
+    display_state: Cell<HPOWERNOTIFY>,
+    power_source: Cell<HPOWERNOTIFY>,
+    user_presence: Cell<HPOWERNOTIFY>,
+    suspend_resume: Cell<HPOWERNOTIFY>,
+    unregistered: Cell<bool>,
 }
 
 impl Registrations {
-    fn register(&mut self, hwnd: HWND, logger: &Logger) {
+    fn register(&self, hwnd: HWND, logger: &Logger) {
         // SAFETY: hwnd is a valid window handle owned by this thread.
         if unsafe { WTSRegisterSessionNotification(hwnd, NOTIFY_FOR_THIS_SESSION) } == 0 {
             // SAFETY: GetLastError has no preconditions.
@@ -56,30 +57,30 @@ impl Registrations {
                 &[("error_code", FieldValue::U64(u64::from(err)))],
             );
         } else {
-            self.wts_session = true;
+            self.wts_session.set(true);
         }
 
-        self.display_state = register_power_setting(
+        self.display_state.set(register_power_setting(
             hwnd,
             &GUID_CONSOLE_DISPLAY_STATE,
             "console_display_state",
             false,
             logger,
-        );
-        self.power_source = register_power_setting(
+        ));
+        self.power_source.set(register_power_setting(
             hwnd,
             &GUID_ACDC_POWER_SOURCE,
             "acdc_power_source",
             false,
             logger,
-        );
-        self.user_presence = register_power_setting(
+        ));
+        self.user_presence.set(register_power_setting(
             hwnd,
             &GUID_SESSION_USER_PRESENCE,
             "user_presence",
             true,
             logger,
-        );
+        ));
 
         // SAFETY: hwnd is a valid window handle; DEVICE_NOTIFY_WINDOW_HANDLE selects HWND delivery.
         let suspend =
@@ -92,28 +93,21 @@ impl Registrations {
                 &[("error_code", FieldValue::U64(u64::from(err)))],
             );
         } else {
-            self.suspend_resume = suspend;
+            self.suspend_resume.set(suspend);
         }
     }
 
-    fn unregister_all(&mut self, hwnd: HWND, logger: &Logger) {
-        if self.unregistered {
+    fn unregister_all(&self, hwnd: HWND, logger: &Logger) {
+        if self.unregistered.replace(true) {
             return;
         }
-        self.unregistered = true;
 
-        unregister_power_notify(&mut self.suspend_resume, "suspend_resume", true, logger);
-        unregister_power_notify(&mut self.user_presence, "user_presence", false, logger);
-        unregister_power_notify(&mut self.power_source, "acdc_power_source", false, logger);
-        unregister_power_notify(
-            &mut self.display_state,
-            "console_display_state",
-            false,
-            logger,
-        );
+        unregister_power_notify(&self.suspend_resume, "suspend_resume", true, logger);
+        unregister_power_notify(&self.user_presence, "user_presence", false, logger);
+        unregister_power_notify(&self.power_source, "acdc_power_source", false, logger);
+        unregister_power_notify(&self.display_state, "console_display_state", false, logger);
 
-        if self.wts_session {
-            self.wts_session = false;
+        if self.wts_session.replace(false) {
             // SAFETY: hwnd was registered with WTSRegisterSessionNotification and is still valid.
             if unsafe { WTSUnRegisterSessionNotification(hwnd) } == 0 {
                 // SAFETY: GetLastError has no preconditions.
@@ -129,15 +123,16 @@ impl Registrations {
 
 struct WindowContext<'a> {
     logger: &'a Logger,
-    core: &'a mut CoreState,
+    core: RefCell<&'a mut CoreState>,
     taskbar_created_msg: u32,
     registrations: Registrations,
-    window_destroyed: bool,
-    quit_posted: bool,
+    window_destroyed: Cell<bool>,
+    quit_posted: Cell<bool>,
+    panicked: Cell<bool>,
 }
 
 /// Creates the hidden top-level notification window and runs the Win32 message loop until exit.
-pub fn run_event_loop(logger: &Logger, core: &mut CoreState) -> Result<(), &'static str> {
+pub fn run_event_loop(logger: &Logger, core: &mut CoreState) -> Result<u8, &'static str> {
     // SAFETY: GetModuleHandleW(null) returns the current executable's HMODULE/HINSTANCE.
     let hinstance: HINSTANCE = unsafe { GetModuleHandleW(std::ptr::null()) };
     if hinstance.is_null() {
@@ -181,18 +176,22 @@ pub fn run_event_loop(logger: &Logger, core: &mut CoreState) -> Result<(), &'sta
         return Err("register_class");
     }
 
-    let mut ctx = Box::new(WindowContext {
+    // Convert to a raw pointer before CreateWindowExW and only access it via shared
+    // references (&WindowContext) so re-entrant wnd_proc callbacks never alias &mut.
+    let ctx_ptr = Box::into_raw(Box::new(WindowContext {
         logger,
-        core,
+        core: RefCell::new(core),
         taskbar_created_msg,
         registrations: Registrations::default(),
-        window_destroyed: false,
-        quit_posted: false,
-    });
+        window_destroyed: Cell::new(false),
+        quit_posted: Cell::new(false),
+        panicked: Cell::new(false),
+    }));
 
     let empty_title = [0u16; 1];
     // Hidden top-level window (null parent, NOT HWND_MESSAGE) so broadcast messages arrive.
-    // SAFETY: class_name and empty_title are nul-terminated UTF-16 strings, and ctx outlives the window.
+    // SAFETY: class_name and empty_title are nul-terminated UTF-16 strings, and ctx_ptr outlives
+    // the window until reclaimed by Box::from_raw below.
     let hwnd = unsafe {
         CreateWindowExW(
             WS_EX_TOOLWINDOW,
@@ -206,7 +205,7 @@ pub fn run_event_loop(logger: &Logger, core: &mut CoreState) -> Result<(), &'sta
             std::ptr::null_mut(),
             std::ptr::null_mut(),
             hinstance,
-            (&mut *ctx as *mut WindowContext<'_>).cast(),
+            ctx_ptr.cast(),
         )
     };
     if hwnd.is_null() {
@@ -217,10 +216,13 @@ pub fn run_event_loop(logger: &Logger, core: &mut CoreState) -> Result<(), &'sta
             &[("error_code", FieldValue::U64(u64::from(err)))],
         );
         unregister_class(&class_name, hinstance, logger);
+        // SAFETY: CreateWindowExW failed, so no live window holds ctx_ptr; reclaim it once.
+        unsafe { drop(Box::from_raw(ctx_ptr)) };
         return Err("create_window");
     }
 
-    ctx.registrations.register(hwnd, logger);
+    // SAFETY: ctx_ptr remains valid until reclaimed below and is only accessed via shared &.
+    unsafe { &*ctx_ptr }.registrations.register(hwnd, logger);
 
     // SAFETY: MSG is a plain C struct where zeroed initialization is valid.
     let mut msg: MSG = unsafe { std::mem::zeroed() };
@@ -249,9 +251,14 @@ pub fn run_event_loop(logger: &Logger, core: &mut CoreState) -> Result<(), &'sta
         }
     }
 
-    ctx.registrations.unregister_all(hwnd, logger);
+    // SAFETY: ctx_ptr remains valid until reclaimed below and is only accessed via shared &.
+    unsafe { &*ctx_ptr }
+        .registrations
+        .unregister_all(hwnd, logger);
 
-    if !ctx.window_destroyed {
+    // SAFETY: Same as above; read the flag before calling DestroyWindow so no ref spans the call.
+    let window_destroyed = unsafe { &*ctx_ptr }.window_destroyed.get();
+    if !window_destroyed {
         // SAFETY: hwnd is still a valid window handle owned by this thread.
         if unsafe { DestroyWindow(hwnd) } == 0 {
             // SAFETY: GetLastError has no preconditions.
@@ -263,9 +270,22 @@ pub fn run_event_loop(logger: &Logger, core: &mut CoreState) -> Result<(), &'sta
         }
     }
 
+    // SAFETY: Same as above; WM_NCDESTROY cleared GWLP_USERDATA before DestroyWindow returned.
+    let panicked = unsafe { &*ctx_ptr }.panicked.get();
+    // SAFETY: DestroyWindow has returned (or WM_DESTROY already completed) and GWLP_USERDATA
+    // has been cleared, so no callback can reach ctx_ptr again; reclaim the allocation once.
+    unsafe { drop(Box::from_raw(ctx_ptr)) };
+
     unregister_class(&class_name, hinstance, logger);
-    drop(ctx);
-    loop_result
+    loop_result.map(|()| {
+        if panicked {
+            1
+        } else if msg.wParam == 0 {
+            0
+        } else {
+            u8::try_from(msg.wParam).unwrap_or(1).max(1)
+        }
+    })
 }
 
 fn unregister_class(class_name: &[u16], hinstance: HINSTANCE, logger: &Logger) {
@@ -312,16 +332,15 @@ fn register_power_setting(
 }
 
 fn unregister_power_notify(
-    handle: &mut HPOWERNOTIFY,
+    slot: &Cell<HPOWERNOTIFY>,
     name: &'static str,
     suspend_resume: bool,
     logger: &Logger,
 ) {
-    if *handle == 0 {
+    let current = slot.replace(0);
+    if current == 0 {
         return;
     }
-    let current = *handle;
-    *handle = 0;
 
     let ok = if suspend_resume {
         // SAFETY: current was returned by RegisterSuspendResumeNotification.
@@ -355,6 +374,8 @@ unsafe extern "system" fn wnd_proc(
     wparam: WPARAM,
     lparam: LPARAM,
 ) -> LRESULT {
+    // catch_unwind intercepts unwinding panics in non-abort builds (debug/test). Release builds
+    // use panic = "abort" and rely on the startup panic hook in core::run to log and flush.
     let result = catch_unwind(AssertUnwindSafe(|| {
         handle_message(hwnd, msg, wparam, lparam)
     }));
@@ -363,13 +384,25 @@ unsafe extern "system" fn wnd_proc(
         Err(payload) => {
             let message = panic_payload_str(payload.as_ref());
             // SAFETY: hwnd is a valid window handle passed by Windows.
-            let ptr = unsafe { GetWindowLongPtrW(hwnd, GWLP_USERDATA) } as *mut WindowContext<'_>;
+            let ptr = unsafe { GetWindowLongPtrW(hwnd, GWLP_USERDATA) } as *const WindowContext<'_>;
             if !ptr.is_null() {
-                // SAFETY: ptr was installed in WM_NCCREATE and outlives the message loop.
-                let ctx = unsafe { &mut *ptr };
+                // SAFETY: ptr was installed in WM_NCCREATE and outlives the message loop;
+                // only shared references (&WindowContext) are derived from it.
+                let ctx = unsafe { &*ptr };
                 ctx.logger
                     .error("panic", &[("message", FieldValue::Str(message))]);
-                ctx.core.set_stop_reason("panic");
+                ctx.logger.flush();
+                if let Ok(mut core) = ctx.core.try_borrow_mut() {
+                    core.set_stop_reason("panic");
+                }
+                ctx.panicked.set(true);
+                if !ctx.quit_posted.replace(true) {
+                    // SAFETY: PostQuitMessage(1) posts WM_QUIT with a non-zero exit code.
+                    unsafe { PostQuitMessage(1) };
+                }
+            } else {
+                // SAFETY: PostQuitMessage(1) ensures a non-zero exit even without a context.
+                unsafe { PostQuitMessage(1) };
             }
             // SAFETY: Forward to default window procedure after catching the panic.
             unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
@@ -404,17 +437,19 @@ fn handle_message(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESU
     }
 
     // SAFETY: hwnd is valid and GWLP_USERDATA was set to a WindowContext pointer or zero.
-    let ptr = unsafe { GetWindowLongPtrW(hwnd, GWLP_USERDATA) } as *mut WindowContext<'_>;
+    let ptr = unsafe { GetWindowLongPtrW(hwnd, GWLP_USERDATA) } as *const WindowContext<'_>;
     if ptr.is_null() {
         // SAFETY: No context attached yet (or already cleared in WM_NCDESTROY).
         return unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) };
     }
 
-    // SAFETY: ptr is valid until after DestroyWindow completes and the message loop exits.
-    let ctx = unsafe { &mut *ptr };
+    // SAFETY: ptr is valid until reclaimed by Box::from_raw after DestroyWindow returns,
+    // and only shared references (&WindowContext) are ever derived from it.
+    let ctx = unsafe { &*ptr };
 
     if msg == WM_NCDESTROY {
-        // SAFETY: Clear GWLP_USERDATA before the WindowContext is dropped after the loop.
+        // SAFETY: Clear GWLP_USERDATA before Box::from_raw reclaims WindowContext so no
+        // subsequent message can reach freed memory.
         unsafe {
             SetLastError(0);
             let prev = SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
@@ -433,13 +468,14 @@ fn handle_message(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESU
     }
 
     if msg == WM_DESTROY {
-        ctx.window_destroyed = true;
+        ctx.window_destroyed.set(true);
         ctx.registrations.unregister_all(hwnd, ctx.logger);
+        // Drop the RefCell borrow before PostQuitMessage so no borrow spans a Win32 call.
         let action = ctx
             .core
+            .borrow_mut()
             .handle_observation(ctx.logger, Observation::Destroy);
-        if matches!(action, EventAction::Quit) && !ctx.quit_posted {
-            ctx.quit_posted = true;
+        if matches!(action, EventAction::Quit) && !ctx.quit_posted.replace(true) {
             // SAFETY: PostQuitMessage(0) posts WM_QUIT to the current thread queue.
             unsafe { PostQuitMessage(0) };
         }
@@ -468,7 +504,9 @@ fn handle_message(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESU
         return unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) };
     };
 
-    match ctx.core.handle_observation(ctx.logger, obs) {
+    // Bind `action` first so the RefMut borrow is dropped before any Win32 call.
+    let action = ctx.core.borrow_mut().handle_observation(ctx.logger, obs);
+    match action {
         EventAction::Continue => {
             if msg == WM_POWERBROADCAST {
                 TRUE as LRESULT
@@ -478,8 +516,10 @@ fn handle_message(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESU
         }
         EventAction::AllowEndSession => TRUE as LRESULT,
         EventAction::Quit => {
-            if !ctx.quit_posted {
-                ctx.quit_posted = true;
+            // Unregistration is intentionally skipped here (including on WM_ENDSESSION with
+            // wParam TRUE) because Windows may terminate the process as soon as WM_ENDSESSION
+            // returns; if the message loop drains WM_QUIT normally, run_event_loop unregisters.
+            if !ctx.quit_posted.replace(true) {
                 // SAFETY: PostQuitMessage(0) exits the thread's GetMessageW loop with code 0.
                 unsafe { PostQuitMessage(0) };
             }
@@ -538,14 +578,4 @@ const fn bytes_eq_8(a: [u8; 8], b: [u8; 8]) -> bool {
 
 fn to_wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
-}
-
-fn panic_payload_str(payload: &(dyn std::any::Any + Send)) -> &str {
-    if let Some(s) = payload.downcast_ref::<&str>() {
-        s
-    } else if let Some(s) = payload.downcast_ref::<String>() {
-        s.as_str()
-    } else {
-        "unknown"
-    }
 }

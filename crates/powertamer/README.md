@@ -15,6 +15,9 @@ This initial slice implements the core process lifecycle only:
   input tracking.
 - Bounded rotating JSON Lines diagnostic logging.
 - Clean exit on `WM_CLOSE`, `WM_DESTROY`, and `WM_ENDSESSION`.
+- Panic diagnostics: a startup panic hook logs a `panic` event (with message and location) and
+  flushes before aborting in release builds (`panic = "abort"`), while `wnd_proc` catches
+  unwinding panics in non-abort builds, flushes, and exits with a non-zero code.
 
 ### Not included yet
 
