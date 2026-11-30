@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="32" height="32" fill="none">
+<!-- PowerTamer tray badge: Keep-awake held (32 px). Open eye outline with solid pupil in the line color inside the bottom-right badge slot. -->
+<path d="M 19,25 Q 25,16 31,25 Q 25,34 19,25 Z" stroke="#E5E7EB" stroke-width="2" stroke-linejoin="round"/>
+<circle cx="25" cy="25" r="1.9" fill="#E5E7EB"/>
+</svg>

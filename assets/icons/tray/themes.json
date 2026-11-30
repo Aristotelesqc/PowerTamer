@@ -1,0 +1,45 @@
+{
+  "source": "dark",
+  "roles": {
+    "line": "#E5E7EB",
+    "backEdges": "#5E626A",
+    "accent": "#60CDFF",
+    "critical": "#FF99A4",
+    "caution": "#FCE100",
+    "badgeSymbol": "#000000"
+  },
+  "themes": {
+    "dark": {
+      "line": "#E5E7EB",
+      "backEdges": "#5E626A",
+      "accent": "#60CDFF",
+      "critical": "#FF99A4",
+      "caution": "#FCE100",
+      "badgeSymbol": "#000000"
+    },
+    "light": {
+      "line": "#1F1F1F",
+      "backEdges": "#9498A0",
+      "accent": "#0078D4",
+      "critical": "#C42B1C",
+      "caution": "#9D5D00",
+      "badgeSymbol": "#FFFFFF"
+    },
+    "hc-white": {
+      "line": "#FFFFFF",
+      "backEdges": "#FFFFFF",
+      "accent": "#FFFFFF",
+      "critical": "#FFFFFF",
+      "caution": "#FFFFFF",
+      "badgeSymbol": "#FFFFFF"
+    },
+    "hc-black": {
+      "line": "#000000",
+      "backEdges": "#000000",
+      "accent": "#000000",
+      "critical": "#000000",
+      "caution": "#000000",
+      "badgeSymbol": "#000000"
+    }
+  }
+}

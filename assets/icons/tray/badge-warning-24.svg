@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" fill="none">
+<!-- PowerTamer tray badge: Warning (24 px). Caution amber rounded triangle in the bottom-right corner with a transparent cut-out exclamation mark. -->
+<defs>
+  <mask id="warning-cutout-24" maskUnits="userSpaceOnUse" x="0" y="0" width="24" height="24">
+    <rect width="24" height="24" fill="white"/>
+    <rect x="18.25" y="16.75" width="1.5" height="3.25" rx="0.7" fill="black"/>
+    <circle cx="19" cy="21.75" r="0.85" fill="black"/>
+  </mask>
+</defs>
+<path d="M 18.55,14.65 Q 19,13.7 19.45,14.65 L 23.6,23.1 Q 24,24 23,24 L 15,24 Q 14,24 14.4,23.1 Z" fill="#FCE100" mask="url(#warning-cutout-24)"/>
+</svg>

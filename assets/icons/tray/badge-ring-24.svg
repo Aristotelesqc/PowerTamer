@@ -1,0 +1,4 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" fill="none">
+<!-- PowerTamer tray badge ring mask (24 px). Black silhouette erased from the base tier glyph before compositing any 24 px badge (1.5 px transparent separation around the 10 px badge slot). -->
+<circle cx="19" cy="19" r="6.5" fill="black"/>
+</svg>

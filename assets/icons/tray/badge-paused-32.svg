@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="32" height="32" fill="none">
+<!-- PowerTamer tray badge: Paused (32 px). Two pixel-aligned vertical bars in the line color inside the bottom-right badge slot. -->
+<rect x="20" y="20" width="4" height="10" rx="1" fill="#E5E7EB"/>
+<rect x="26" y="20" width="4" height="10" rx="1" fill="#E5E7EB"/>
+</svg>

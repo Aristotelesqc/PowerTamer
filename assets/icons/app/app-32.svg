@@ -1,0 +1,104 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="32" height="32" fill="none">
+<!-- PowerTamer app icon (32 px, pixel-fitted). Outer 1.5 px rim aligned to [2, 30], inner 1 px lines on half-pixels, top-left ambient light, bolt glow included. -->
+<defs>
+  <clipPath id="clip">
+    <polygon points="6.5,2.75 29.25,3.25 29.25,25.5 25.5,29.25 2.75,28.75 2.75,6.5"/>
+  </clipPath>
+  <radialGradient id="glow-back" gradientUnits="userSpaceOnUse" cx="0" cy="0" r="3" gradientTransform="matrix(11.072 0.339 0 -11.072 15.184 16.761)">
+    <stop offset="0.000" stop-color="#60CDFF" stop-opacity="0.350"/>
+    <stop offset="0.083" stop-color="#60CDFF" stop-opacity="0.209"/>
+    <stop offset="0.167" stop-color="#60CDFF" stop-opacity="0.081"/>
+    <stop offset="0.250" stop-color="#60CDFF" stop-opacity="0.034"/>
+    <stop offset="0.333" stop-color="#60CDFF" stop-opacity="0.017"/>
+    <stop offset="0.417" stop-color="#60CDFF" stop-opacity="0.009"/>
+    <stop offset="0.500" stop-color="#60CDFF" stop-opacity="0.006"/>
+    <stop offset="0.583" stop-color="#60CDFF" stop-opacity="0.004"/>
+    <stop offset="0.667" stop-color="#60CDFF" stop-opacity="0.002"/>
+    <stop offset="0.750" stop-color="#60CDFF" stop-opacity="0.002"/>
+    <stop offset="0.833" stop-color="#60CDFF" stop-opacity="0.001"/>
+    <stop offset="0.917" stop-color="#60CDFF" stop-opacity="0.001"/>
+    <stop offset="1.000" stop-color="#60CDFF" stop-opacity="0.000"/>
+  </radialGradient>
+  <radialGradient id="glow-floor" gradientUnits="userSpaceOnUse" cx="0" cy="0" r="3" gradientTransform="matrix(11.072 0.339 -1.952 1.923 15.106 25.141)">
+    <stop offset="0.000" stop-color="#60CDFF" stop-opacity="0.072"/>
+    <stop offset="0.083" stop-color="#60CDFF" stop-opacity="0.067"/>
+    <stop offset="0.167" stop-color="#60CDFF" stop-opacity="0.055"/>
+    <stop offset="0.250" stop-color="#60CDFF" stop-opacity="0.041"/>
+    <stop offset="0.333" stop-color="#60CDFF" stop-opacity="0.029"/>
+    <stop offset="0.417" stop-color="#60CDFF" stop-opacity="0.021"/>
+    <stop offset="0.500" stop-color="#60CDFF" stop-opacity="0.015"/>
+    <stop offset="0.583" stop-color="#60CDFF" stop-opacity="0.011"/>
+    <stop offset="0.667" stop-color="#60CDFF" stop-opacity="0.008"/>
+    <stop offset="0.750" stop-color="#60CDFF" stop-opacity="0.006"/>
+    <stop offset="0.833" stop-color="#60CDFF" stop-opacity="0.005"/>
+    <stop offset="0.917" stop-color="#60CDFF" stop-opacity="0.004"/>
+    <stop offset="1.000" stop-color="#60CDFF" stop-opacity="0.000"/>
+  </radialGradient>
+  <radialGradient id="glow-left" gradientUnits="userSpaceOnUse" cx="0" cy="0" r="3" gradientTransform="matrix(-1.952 1.923 0 -11.072 6.803 16.583)">
+    <stop offset="0.000" stop-color="#60CDFF" stop-opacity="0.072"/>
+    <stop offset="0.083" stop-color="#60CDFF" stop-opacity="0.067"/>
+    <stop offset="0.167" stop-color="#60CDFF" stop-opacity="0.055"/>
+    <stop offset="0.250" stop-color="#60CDFF" stop-opacity="0.041"/>
+    <stop offset="0.333" stop-color="#60CDFF" stop-opacity="0.029"/>
+    <stop offset="0.417" stop-color="#60CDFF" stop-opacity="0.021"/>
+    <stop offset="0.500" stop-color="#60CDFF" stop-opacity="0.015"/>
+    <stop offset="0.583" stop-color="#60CDFF" stop-opacity="0.011"/>
+    <stop offset="0.667" stop-color="#60CDFF" stop-opacity="0.008"/>
+    <stop offset="0.750" stop-color="#60CDFF" stop-opacity="0.006"/>
+    <stop offset="0.833" stop-color="#60CDFF" stop-opacity="0.005"/>
+    <stop offset="0.917" stop-color="#60CDFF" stop-opacity="0.004"/>
+    <stop offset="1.000" stop-color="#60CDFF" stop-opacity="0.000"/>
+  </radialGradient>
+  <linearGradient id="wall-back" x1="7%" y1="25%" x2="93%" y2="75%">
+    <stop offset="0%" stop-color="#373A41"/>
+    <stop offset="100%" stop-color="#282A2F"/>
+  </linearGradient>
+  <linearGradient id="wall-left" x1="7%" y1="25%" x2="93%" y2="75%">
+    <stop offset="0%" stop-color="#2C2F35"/>
+    <stop offset="100%" stop-color="#1F2126"/>
+  </linearGradient>
+  <linearGradient id="wall-floor" x1="7%" y1="25%" x2="93%" y2="75%">
+    <stop offset="0%" stop-color="#22252A"/>
+    <stop offset="100%" stop-color="#17191D"/>
+  </linearGradient>
+  <linearGradient id="wall-right" x1="7%" y1="25%" x2="93%" y2="75%">
+    <stop offset="0%" stop-color="#33363C"/>
+    <stop offset="100%" stop-color="#26282D"/>
+  </linearGradient>
+  <linearGradient id="bolt" x1="12%" y1="18%" x2="88%" y2="82%">
+    <stop offset="0%" stop-color="#60CDFF"/>
+    <stop offset="100%" stop-color="#0078D4"/>
+  </linearGradient>
+  <linearGradient id="glass-top" x1="7%" y1="25%" x2="93%" y2="75%">
+    <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.39"/>
+    <stop offset="100%" stop-color="#D4D6DA" stop-opacity="0.148"/>
+  </linearGradient>
+  <linearGradient id="glass-front" x1="7%" y1="25%" x2="93%" y2="75%">
+    <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.2"/>
+    <stop offset="100%" stop-color="#B8BCC4" stop-opacity="0.06"/>
+  </linearGradient>
+  <linearGradient id="bevel" x1="7%" y1="25%" x2="93%" y2="75%">
+    <stop offset="0%" stop-color="#C0C3C9"/>
+    <stop offset="100%" stop-color="#9EA2A9"/>
+  </linearGradient>
+  <linearGradient id="rim" x1="7%" y1="25%" x2="93%" y2="75%">
+    <stop offset="0%" stop-color="#7D7F84"/>
+    <stop offset="100%" stop-color="#77797E"/>
+  </linearGradient>
+</defs>
+<g clip-path="url(#clip)">
+  <polygon points="6.5,2.75 29.25,3.25 29.25,25.5 6.5,25" fill="url(#wall-back)"/>
+  <polygon points="2.75,6.5 6.5,2.75 6.5,25 2.75,28.75" fill="url(#wall-left)"/>
+  <polygon points="6.5,25 29.25,25.5 25.5,29.25 2.75,28.75" fill="url(#wall-floor)"/>
+  <polygon points="25.5,7 29.25,3.25 29.25,25.5 25.5,29.25" fill="url(#wall-right)"/>
+  <path d="M 6.5,2.75 L 6.5,25 M 6.5,25 L 29.25,25.5 M 6.5,25 L 2.75,28.75" stroke="#101215" stroke-width="1" stroke-opacity="0.85" stroke-linecap="round"/>
+  <polygon points="6.5,2.75 29.25,3.25 29.25,25.5 6.5,25" fill="url(#glow-back)"/>
+  <polygon points="6.5,25 29.25,25.5 25.5,29.25 2.75,28.75" fill="url(#glow-floor)"/>
+  <polygon points="2.75,6.5 6.5,2.75 6.5,25 2.75,28.75" fill="url(#glow-left)"/>
+  <polygon points="16.5,10 10.5,18 14.5,18 13.5,24 19.5,16 15.5,16" fill="url(#bolt)"/>
+  <polygon points="6.5,2.75 29.25,3.25 25.5,7 2.75,6.5" fill="url(#glass-top)"/>
+  <polygon points="2.75,6.5 25.5,7 25.5,29.25 2.75,28.75" fill="url(#glass-front)"/>
+  <path d="M 2.75,6.5 L 25.5,7 L 29.25,3.25 M 25.5,7 L 25.5,29.25" stroke="url(#bevel)" stroke-width="1" stroke-opacity="0.85" stroke-linecap="round" stroke-linejoin="round"/>
+</g>
+<polygon points="6.5,2.75 29.25,3.25 29.25,25.5 25.5,29.25 2.75,28.75 2.75,6.5" stroke="url(#rim)" stroke-width="1.5" stroke-linejoin="round"/>
+</svg>

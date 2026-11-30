@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" fill="none">
+<!-- PowerTamer tray glyph: Drowsy tier (24 px). Outlined hollow bolt plus crescent moon in the top-left interior; inner back edges masked behind both the bolt and the moon. -->
+<defs>
+  <mask id="bolt-gap-drowsy-24" maskUnits="userSpaceOnUse" x="0" y="0" width="24" height="24">
+    <rect width="24" height="24" fill="white"/>
+    <path d="M 8.3,7.45 A 2.6,2.6 0 1,0 5.3,11.45 A 2.85,2.85 0 0,1 8.3,7.45 Z" fill="black" stroke="black" stroke-width="2" stroke-linejoin="round"/>
+    <polygon points="12.5,6.25 6.25,14 10,14 9.5,19.75 15.75,12 12,12" fill="black" stroke="black" stroke-width="2.5" stroke-linejoin="round"/>
+  </mask>
+</defs>
+<path mask="url(#bolt-gap-drowsy-24)" d="M 4.5,2.5 L 4.5,19.5 M 4.5,19.5 L 21.5,19.5 M 4.5,19.5 L 2.25,21.75" stroke="#5E626A" stroke-width="1" stroke-linecap="round"/>
+<path d="M 8.3,7.45 A 2.6,2.6 0 1,0 5.3,11.45 A 2.85,2.85 0 0,1 8.3,7.45 Z" fill="#60CDFF"/>
+<polygon points="12.5,6.25 6.25,14 10,14 9.5,19.75 15.75,12 12,12" stroke="#60CDFF" stroke-width="1.5" stroke-linejoin="round"/>
+<polygon points="4.75,1.75 22.25,1.75 22.25,19.25 19.25,22.25 1.75,22.25 1.75,4.75" stroke="#E5E7EB" stroke-width="1.5" stroke-linejoin="round"/>
+<path d="M 1.75,4.75 L 19.25,4.75 L 22.25,1.75 M 19.25,4.75 L 19.25,22.25" stroke="#E5E7EB" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>
