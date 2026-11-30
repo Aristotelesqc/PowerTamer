@@ -1,6 +1,6 @@
 # ADR 0004: Tier state machine and adaptive observation
 
-- Status: proposed
+- Status: accepted
 - Date: 2026-11-30
 - Supersedes: Principle 6 of [docs/spec.md](../spec.md)
 - Issues: #44 (this ADR), #13 (implementation), #11 (parent); coordinates with #12, #14, #23, #25,
