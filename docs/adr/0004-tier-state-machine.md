@@ -49,6 +49,11 @@ Module behaviour per non-automatic control state:
 - **`Paused`:** cancels any active manual override immediately, stops tier sampling and deadlines,
   and restores transient tier overlays to baseline; independent non-tier modules keep their own
   switches unless a separate global-pause scope is added in #14/#46.
+- **`Remote-stream lease`:** generic console-session streaming lease (covering Sunshine, Apollo,
+  Parsec, Steam Remote Play, RustDesk, or user scripts); holds `Away` with full CPU and GPU
+  compute, inhibits `Drowsy`, stops load sampling, never wakes physical monitors on remote unlock
+  (`WTS_SESSION_UNLOCK`) or injected input, and **yields display policy** (#45) so display modules
+  change no refresh rate, topology, or DDC/CI power state while leased.
 - **`Passive / Yielded`:** entered when another active unlocked local session holds the console;
   stops tier sampling and touches neither physical monitors nor machine-wide CPU/GPU settings (#45).
   Session-scoped features (tray, local channel, keep-awake) keep working in this session.
@@ -58,11 +63,18 @@ Module behaviour per non-automatic control state:
 | Tier | Meaning | May change (intent) | May not change (intent) |
 |---|---|---|---|
 | `Active` | Local presence at the console (or baseline held under a control state) | Apply the user's Active profile/baseline (by default, the active Windows plan as-is); hold keep-awake if enabled | Impose transient CPU/GPU throttling or force displays off |
-| `Away` | Unattended, normal compute | Apply the Away profile/overlay: unattended display policy (for example per-monitor DDC/CI timeouts and quirks when OS evidence permits, or optional refresh-rate reduction while displays are on; held during manual override); hold keep-awake if enabled | Throttle CPU or GPU compute below normal performance; enter S3, S0ix or Away Mode; power physical monitors on in response to remote work or compute load |
+| `Away` | Unattended, normal compute | Apply the Away profile/overlay: unattended display policy (for example per-monitor DDC/CI timeouts and quirks when OS evidence permits, or optional refresh-rate reduction while displays are on; held during manual override and yielded during a remote-stream lease); hold keep-awake if enabled | Throttle CPU or GPU compute below normal performance; enter S3, S0ix or Away Mode; power physical monitors on in response to remote work or compute load |
 | `Drowsy` | Unattended, low load | Apply the Drowsy profile/overlay on top of Away: transient, reversible low-load restrictions (for example CPU drowsy profile settings; optional GPU limits #23 only when enabled, supported and relevant load is known); keep Away display policy (held during manual override) and keep-awake | Enter S3, S0ix or Away Mode; break network or remote reachability; apply GPU-affecting restrictions while relevant load is unknown; alter persistent per-process rules or validated hardware baselines (such as voltage curves, #59); disable safety mechanisms |
 
 Modules own the concrete mechanisms; tiers only select profiles or overlays from #59. Leaving
 `Drowsy` removes only transient tier-layer restrictions.
+
+**Away display policy and HPD:** Turning a physical monitor off over DDC/CI on DisplayPort can drop
+Hot Plug Detect (HPD), which Windows treats as an unplug and which breaks DXGI Desktop Duplication
+screen capture. The recommended setup for remote streaming with physical monitors off is a virtual
+display (IddCx or dummy plug) plus a remote-stream lease, or DDC/CI on a link that preserves HPD
+(for example HDMI, or DisplayPort with deep sleep disabled). Per-model HPD behaviour under DDC/CI
+off feeds the monitor quirks table in `docs/spec.md` as detected per-model data, never assumed.
 
 ### 2. Independent inputs
 
@@ -73,14 +85,16 @@ has its own Windows source, event model and fail-safe staleness rule.
 |---|---|---|---|---|
 | **Physical presence** | Session lock / unlock | `WM_WTSSESSION_CHANGE` (`WTS_SESSION_LOCK`, `WTS_SESSION_UNLOCK`) via `WTSRegisterSessionNotification(..., NOTIFY_FOR_THIS_SESSION)` (own session only); startup/resume query via `WTSQuerySessionInformationW(..., WTSSessionInfoEx, ...)`, comparing `SessionFlags` strictly with `==` | Yes | Invalidated on suspend/resume or API error; unknown resolves to **unlocked / present** (`Active`) |
 | **Physical presence** | OS user presence | `WM_POWERBROADCAST` (`PBT_POWERSETTINGCHANGE`, `GUID_SESSION_USER_PRESENCE`) via `RegisterPowerSettingNotification` (`Present`, `Absent`, `Inactive`) | Yes (delivers initial value) | Invalidated on suspend/resume or registration error; unknown resolves to **present** |
-| **Physical presence** | Local idle duration & input change | `GetLastInputInfo` (`LASTINPUTINFO.dwTime`, 32-bit wrapping tick count) + monotonic clock (`QueryPerformanceCounter` / `GetTickCount64`) | No — **one-shot deadline** from remaining time in `Active`; `dwTime` change detection while unattended | Because `dwTime` wraps after `49.7` days, detect local input while unattended strictly by `dwTime != last_seen_dwTime`, never by comparing idle duration against a threshold. On API error or across suspend/resume, treat idle duration as `0` (`Active`) |
-| **Physical presence** | Fast local-input wake while unattended | `RegisterRawInputDevices` (`RIDEV_INPUTSINK`, keyboard `0x01/0x06` + mouse `0x01/0x02`) delivering `WM_INPUT`, armed **only** in `Away`/`Drowsy` on an unlocked local console and unregistered immediately on exit. Collects **no key data**; mouse ignores zero deltas and requires `>= mouse_wake_min_counts` or a click/wheel event | Yes (when armed) | If registration fails (log warning) or `WM_INPUT` is blocked (e.g. UIPI), fall back to `GUID_SESSION_USER_PRESENCE`, `GUID_CONSOLE_DISPLAY_STATE`, and **`dwTime` advancing on an unlocked local console** (checked on sampler ticks and presence/display events) |
+| **Physical presence** | Local idle duration & input change | `GetLastInputInfo` (`LASTINPUTINFO.dwTime`, 32-bit wrapping tick count) + monotonic clock (`QueryPerformanceCounter` / `GetTickCount64`) | No — **one-shot deadline** from remaining time in `Active`; `dwTime` change detection while unattended | Because `dwTime` wraps after `49.7` days, detect local input while unattended strictly by `dwTime != last_seen_dwTime`, never by comparing idle duration against a threshold. While a remote-stream lease is held, a `dwTime` advance with no matching physical `WM_INPUT` (`hDevice != NULL`) never wakes `Away` or `Drowsy` to `Active`. On API error or across suspend/resume, treat idle duration as `0` (`Active`) |
+| **Physical presence** | Fast local-input wake while unattended | `RegisterRawInputDevices` (`RIDEV_INPUTSINK`, keyboard `0x01/0x06` + mouse `0x01/0x02`) delivering `WM_INPUT`, armed **only** in `Away`/`Drowsy` on an unlocked local console (including while a remote-stream lease holds `Away`) and unregistered immediately on exit. Collects **no key data**; ignores injected packets (`RAWINPUTHEADER.hDevice == NULL` from `SendInput`, *claim to verify*; kernel virtual HID drivers are a known limit); mouse ignores zero deltas and requires `>= mouse_wake_min_counts` or a click/wheel event | Yes (when armed) | Outside a remote-stream lease, if registration fails (log warning) or `WM_INPUT` is blocked (e.g. UIPI), fall back to `GUID_SESSION_USER_PRESENCE`, `GUID_CONSOLE_DISPLAY_STATE`, and **`dwTime` advancing on an unlocked local console** (checked on sampler ticks and presence/display events). While a remote-stream lease is held, `dwTime` advances without matching physical `WM_INPUT` are suppressed; only physical `WM_INPUT` (`hDevice != NULL`) or a manual action returns to `Active` |
 | **Display state** | Console display power | `WM_POWERBROADCAST` (`GUID_CONSOLE_DISPLAY_STATE`: `Off`, `On`, `Dimmed`). Deliberately chosen over `GUID_SESSION_DISPLAY_STATUS` to track physical console monitors even when disconnected or over RDP | Yes (delivers initial value) | Invalidated on suspend/resume or error; unknown resolves to **On** (conservative for display/GPU actions). Never forces `Active` or `Away` on its own; `On` on an unlocked console triggers a `dwTime` check |
 | **Display state** | Away inhibitors (display-required / presentation / fullscreen) | On-demand check at idle deadline: `CallNtPowerInformation(SystemExecutionState, ...)` (`ES_DISPLAY_REQUIRED`) and `SHQueryUserNotificationState` (`QUNS_RUNNING_D3D_FULL_SCREEN`, `QUNS_PRESENTATION_MODE`) *(claims to verify)* | No — checked at idle deadline (zero polling in `Active`) | On API error, treat as **inhibited** (do not enter timeout-based `Away`). While inhibited, re-check on `GUID_CONSOLE_DISPLAY_STATE` / `GUID_SESSION_USER_PRESENCE` events or next deadline. In default mode (`away_idle_override_sec == None`), DDC/CI monitor-off also requires Windows' own evidence (`GUID_CONSOLE_DISPLAY_STATE != On` or `GUID_SESSION_USER_PRESENCE != Present`) |
 | **Compute activity** | Per-logical-processor & aggregate CPU load; optional `aux_compute_busy` | Adaptive PDH sampler (Section 5, `\Processor Information(*,*)\% Processor Time` only), producing clamped `[0%, 100%]` per-core utilization, `max_core_util`, `total_util`, and `busy_core_equivalents = Σ core_util_i`; runs **only** while unattended. Optional `aux_compute_busy` extension point for future modules (e.g. GPU compute in #23/#25; **not implemented in #13**) | No — **adaptive sampling** (stopped in `Active` and control states) | Sample stale after `2 × current_sample_interval + 2 s` (**provisional**), or invalid on suspend/resume, anomalous monotonic delta (`dt <= 0` or `dt > stale_bound`), counter regression, or PDH error. Stale/missing/failed PDH or stale/true `aux_compute_busy` resolves to **busy** (`Away`, no `Drowsy`, explicit error logged, degraded state shown in #46). While relevant load is unknown, GPU-affecting restrictions are inhibited |
 | **Remote and other local sessions** | Interactive RDP & Fast User Switching | Own-session `WM_WTSSESSION_CHANGE` (`WTS_REMOTE_CONNECT`, `WTS_REMOTE_DISCONNECT`, `WTS_CONSOLE_CONNECT`, `WTS_CONSOLE_DISCONNECT`, `WTS_SESSION_LOGON`, `WTS_SESSION_LOGOFF`); startup, session-change and resume inspection via `WTSGetActiveConsoleSessionId()`, `WTSEnumerateSessionsW` and `WTSQuerySessionInformationW` (`WTSClientProtocolType`, `WTSConnectState`, `WTSSessionInfoEx` compared with `==`) | Yes (enumeration only at startup, session change and resume) | Unknown/failed cross-session query resolves fail-safe to **normal performance and no machine-wide restriction** (no `Drowsy`, yields machine-wide writes per #45, never wakes physical monitors) |
+| **Remote sessions** | Passive virtual-only display detection *(post-#13 extension)* | `WM_DISPLAYCHANGE` + on-demand `QueryDisplayConfig` inspection showing that every active output is virtual (IddCx / virtual adapter) and no physical monitor is active *(extension; may ship after #13; all API details are claims to verify)* | Yes (`WM_DISPLAYCHANGE`, zero polling) | On `QueryDisplayConfig` error or uncertain topology, do not assert virtual-only mode (fail safe to normal automatic evaluation). When active, behaves as under a remote-stream lease until `WM_DISPLAYCHANGE` restores a physical output |
 | **Remote sessions** | SSH and non-interactive remote work (OpenSSH, WinRM, WSL, background agents) | Covered by **Compute activity** (no socket/process polling) | No (via load sampler) | Inherits compute activity staleness rule (stale/missing resolves to `Away`) |
 | **Policy** | Enabled/disabled, pause, manual debug override | Core config and runtime commands from tray (#14) or settings window (#46) | Yes (timed expiry uses one-shot deadline) | Control states only (never evidence of physical presence). Pause and manual override are in-memory only and never persisted; invalid config falls back to conservative defaults |
+| **Policy** | Remote-stream lease (console-session streaming) | Generic in-memory lease acquired, renewed, and released via ADR 0006's local control interface (#46, optionally exposed as a CLI for stream `do`/`undo` hooks); optional kernel wait on a watched process handle (no polling) and one-shot renewable maximum lifetime (`remote_stream_lease_ttl_sec`) | Yes (IPC acquire/renew/release, process-exit wait, one-shot TTL expiry) | In-memory only, never persisted; cleared on suspend/resume, watched-process exit, IPC handle drop (if handle-bound), or unrenewed TTL expiry. Acquire/renew/release/expiry logged with caller source. On release/expiry, discard stale load samples and re-evaluate conservatively (never directly to `Drowsy`) |
 | **Power context** *(supporting)* | Active power scheme, AC/DC/`PoHot` source, suspend/resume | `RegisterSuspendResumeNotification(hwnd, DEVICE_NOTIFY_WINDOW_HANDLE)` (`PBT_APMSUSPEND`, `PBT_APMRESUMESUSPEND`, `PBT_APMRESUMEAUTOMATIC`); `RegisterPowerSettingNotification` for `GUID_ACTIVE_POWERSCHEME`, `GUID_ACDC_POWER_SOURCE` (`PoAc`, `PoDc`, `PoHot` mapped to DC), `PBT_APMPOWERSTATUSCHANGE`; on-demand reads via `PowerGetActiveScheme` + `PowerReadACValueIndex` / `PowerReadDCValueIndex` (`GUID_VIDEO_SUBGROUP`, `GUID_VIDEO_POWERDOWN_TIMEOUT`) | Yes (events) + on-demand reconciliation | Unreadable timeout treated as `"never"` (`0`): no automatic idle-time entry into `Away` |
 
 #### Remote and multi-session rules
@@ -104,15 +118,45 @@ has its own Windows source, event model and fail-safe staleness rule.
   other active unlocked local session holds the console), `Drowsy` is inhibited and an existing
   `Drowsy` promotes immediately to `Away` until `WTS_REMOTE_DISCONNECT`. An optional setting to allow
   `Drowsy` during idle RDP may come after v1.
+- **Console-session remote streaming (remote-stream lease & passive virtual-only extension):**
+  Streaming hosts such as Sunshine, Apollo, Parsec, Steam Remote Play and RustDesk run inside the
+  local console session (`WTSClientProtocolType == 0`), where `SendInput` and client unlocks would
+  otherwise look like local presence. PowerTamer handles this through a generic in-memory
+  **remote-stream lease** acquired, renewed, and released over ADR 0006's local control interface
+  (#46, which may also be exposed as a CLI so stream `do`/`undo` hooks can invoke it; wire syntax
+  belongs in ADR 0006 and example hook configs belong in later docs):
+  - Applies RDP-like compute semantics: holds `Away` with full CPU and GPU compute, inhibits
+    `Drowsy`, stops load sampling, and never wakes physical monitors on `WTS_SESSION_UNLOCK` or
+    injected input (`SendInput` / `GetLastInputInfo` without physical `WM_INPUT`).
+  - Yields display policy (#45): display modules change no refresh rate, topology, or DDC/CI power
+    state while the lease is held.
+  - Only physical-device input (`WM_INPUT` with `hDevice != NULL` passing anti-jitter) or an
+    explicit manual action returns to `Active` (while keeping display policy yielded until the lease
+    ends).
+  - *Known limits:* kernel virtual HID drivers (such as ViGEmBus or virtual mouse/keyboard drivers)
+    carry a non-NULL `hDevice` and are not filtered by `hDevice == NULL` alone; if an elevated
+    window blocks `WM_INPUT` via UIPI while leased, automatic physical-input wake is unavailable
+    (since `GetLastInputInfo` fallback is suppressed) and returning to `Active` requires leaving the
+    elevated window or a manual action.
+  - *Extension (post-#13):* passive virtual-only display detection (`WM_DISPLAYCHANGE` +
+    `QueryDisplayConfig` seeing only active IddCx/virtual outputs) applies the same lease semantics
+    with zero hook configuration.
 - **SSH and non-interactive remote work:** An open idle shell does not inhibit `Drowsy`. Real
   compute load (including a single migrating thread) promotes `Drowsy -> Away` without powering
   physical monitors.
 
 ### 3. Transitions
 
-**Control precedence:** `Shutdown > Disabled > Pause > Manual override > Automatic`. Ownership
-yields (#45) apply at every level, including Manual override. Within Automatic mode, another active
-unlocked local session yields to `Passive / Yielded`.
+**Control precedence:** `Shutdown > Disabled > Pause > Manual override > Remote-stream lease > Automatic`.
+
+- Ownership yields (#45) — including Fast User Switching (`Passive / Yielded` when another active
+  unlocked local session holds the console) and external tool ownership — remain mandatory at
+  **every** level, including Manual override and Remote-stream lease.
+- While a remote-stream lease holds `Away`, physical-device input (`WM_INPUT` with
+  `hDevice != NULL` passing anti-jitter) on an unlocked console or an explicit manual action returns
+  to `Active`, overriding the lease's `Away` hold while keeping display policy yielded until the
+  lease ends; remote `WTS_SESSION_UNLOCK`, `SendInput` (`hDevice == NULL`), and `GetLastInputInfo`
+  advances without physical `WM_INPUT` never wake to `Active` while leased.
 
 Entry is slow (asymmetric thresholds and dwell time); exit is fast. Stale or missing evidence
 resolves toward normal performance (`Active` or `Passive / Yielded` if presence or other-session
@@ -123,15 +167,18 @@ state is uncertain, `Away` if unattended load or remote state is uncertain).
 | `Active` | `Away` | Console session locked (`WTS_SESSION_LOCK`), no other active unlocked local session | `0 s` | `session_locked` |
 | `Active` | `Away` | Console disconnected or switched to remote (`WTS_CONSOLE_DISCONNECT` / `WTS_REMOTE_CONNECT`), no other active unlocked local session | `0 s` | `console_disconnected` / `remote_session_connected` |
 | `Active` | `Away` | Local idle time >= effective Away idle threshold (unlocked console, threshold > 0, no Away inhibitor, no other active unlocked local session) | Effective idle threshold (one-shot deadline) | `idle_timeout` |
-| `Away` | `Drowsy` | Automatic mode, no active RDP, no other active unlocked local session, PDH healthy, not in `apply_failed` cooldown, `aux_compute_busy != true` (and fresh if registered), and fresh CPU samples satisfy `max_core_util <= drowsy_enter_core_pct` AND `total_util <= drowsy_enter_total_pct` AND `busy_core_equivalents <= drowsy_enter_busy_cores` | `effective_drowsy_dwell` (includes anti-flapping backoff) | `low_load_dwell` |
+| `Away` | `Drowsy` | Automatic mode, no active RDP, no active remote-stream lease (or passive virtual-only mode), no other active unlocked local session, PDH healthy, not in `apply_failed` cooldown, `aux_compute_busy != true` (and fresh if registered), and fresh CPU samples satisfy `max_core_util <= drowsy_enter_core_pct` AND `total_util <= drowsy_enter_total_pct` AND `busy_core_equivalents <= drowsy_enter_busy_cores` | `effective_drowsy_dwell` (includes anti-flapping backoff) | `low_load_dwell` |
 | `Drowsy` | `Away` | `max_core_util >= drowsy_exit_core_pct` OR `total_util >= drowsy_exit_total_pct` OR `busy_core_equivalents >= drowsy_exit_busy_cores` OR `aux_compute_busy == true` for `load_exit_confirm_samples` consecutive samples | `(load_exit_confirm_samples - 1) × 1 s` (`1 s` default) | `sustained_load` |
 | `Drowsy` | `Away` | Interactive remote session connects (`WTS_REMOTE_CONNECT`) | `0 s` | `remote_session_connected` |
 | `Drowsy` | `Away` | Load sample stale/anomalous, PDH failed, `aux_compute_busy` stale (when registered), or remote/cross-session state unreadable | `0 s` | `stale_evidence` / `pdh_unavailable` |
 | `Drowsy` | `Away` | Partial or full failure applying the `Drowsy` overlay (after rollback) | `0 s` (starts `apply_failed` cooldown) | `apply_failed` |
-| `Away` or `Drowsy` | `Active` | Local input on unlocked console (`WM_INPUT` passing anti-jitter, or fallback `dwTime != last_seen_dwTime` on unlocked local console) | `0 s` | `local_input` |
-| `Away` or `Drowsy` | `Active` | Console session unlocked (`WTS_SESSION_UNLOCK` on local console) | `0 s` | `session_unlocked` |
+| `Away` or `Drowsy` | `Active` | Local input on unlocked console (`WM_INPUT` with `hDevice != NULL` passing anti-jitter, or `dwTime != last_seen_dwTime` fallback when no remote-stream lease is held) | `0 s` | `local_input` |
+| `Away` or `Drowsy` | `Active` | Console session unlocked (`WTS_SESSION_UNLOCK` on local console) and no remote-stream lease is held (while leased, arms physical-only `WM_INPUT` without waking monitors or entering `Active`) | `0 s` | `session_unlocked` |
 | `Away` or `Drowsy` | `Active` | Console reconnected while unlocked (`WTS_CONSOLE_CONNECT`) | `0 s` | `console_connected` |
-| Any (Automatic) | `Passive / Yielded` | Another active unlocked local session holds the console | `0 s` | `other_session_active` |
+| `Active` or `Drowsy` (not `Shutdown`/`Disabled`/`Paused`/`Manual override`) | `Away (Remote-stream lease)` | Remote-stream lease acquired (or passive virtual-only display topology detected, post-#13) | `0 s` | `remote_stream_lease_acquired` / `virtual_display_only` |
+| `Away (Remote-stream lease)` | `Active` | Physical-device input (`WM_INPUT` with `hDevice != NULL` passing anti-jitter) on unlocked console, or explicit manual action (display policy stays yielded until lease ends) | `0 s` | `local_input` / `remote_stream_lease_overridden` |
+| `Away (Remote-stream lease)` | Re-evaluated (`Active`, `Passive / Yielded`, or `Away`) | Lease released, unrenewed TTL expired, watched process exited, or physical display restored on `WM_DISPLAYCHANGE`; discards stale samples, resolves conservatively (starts fresh `drowsy_dwell` if unattended) | `0 s` | `remote_stream_lease_released` / `remote_stream_lease_expired` / `remote_stream_process_exited` / `virtual_display_ended` |
+| Any (Automatic or Lease) | `Passive / Yielded` | Another active unlocked local session holds the console | `0 s` | `other_session_active` |
 | Any | Control state (`Active` baseline) | Policy paused, tier engine disabled, or core shutting down (cancels any manual override; does **not** imply local presence) | `0 s` | `policy_paused` / `policy_disabled` / `core_shutdown` |
 | Any (not `Shutdown`/`Disabled`/`Paused`) | `Forced Away` | Manual debug override forces `Away` (display policy held) | `0 s` | `manual_override_away` |
 | Any (not `Shutdown`/`Disabled`/`Paused`) | `Forced Drowsy` | Manual debug override forces `Drowsy` (display policy held; ownership yields and `apply_failed` fallback still enforced) | `0 s` | `manual_override_drowsy` |
@@ -142,9 +189,9 @@ can do so.
 
 #### Edge cases
 
-- **Startup:** No manual override or pause is persisted. The core queries WTS lock, remote, and
-  active-console state (`SessionFlags` compared with `==`), `GetLastInputInfo`, active power scheme,
-  AC/DC/`PoHot` source, Away inhibitors, and initial power notifications:
+- **Startup:** No manual override, pause, or remote-stream lease is persisted. The core queries WTS
+  lock, remote, and active-console state (`SessionFlags` compared with `==`), `GetLastInputInfo`,
+  active power scheme, AC/DC/`PoHot` source, Away inhibitors, and initial power notifications:
   - Another active unlocked local session -> `Passive / Yielded` (`startup_other_session`).
   - Already locked, or remote/disconnected with no other active unlocked local session -> `Away`
     (`startup_initial_away`).
@@ -161,8 +208,8 @@ can do so.
   - Subscribed via `RegisterSuspendResumeNotification(hwnd, DEVICE_NOTIFY_WINDOW_HANDLE)` so Modern
     Standby (S0ix) transitions are delivered reliably.
   - On `PBT_APMSUSPEND`: stop the load sampler, disarm raw input, cancel pending deadlines, mark
-    observations stale, and clear any active manual override (no slow hardware writes inside the
-    suspend handler).
+    observations stale, and clear any active manual override or remote-stream lease (no slow
+    hardware writes inside the suspend handler).
   - On `PBT_APMRESUMEAUTOMATIC` (unattended wake): discard all pre-sleep CPU counters and
     timestamps, re-read power scheme and timeouts, check WTS/lock state, and wait for a short
     stabilisation window (`resume_stabilize_sec`, provisional `1 s`) before applying any `Away`
@@ -217,8 +264,8 @@ can do so.
   for `schema_version`, strictly monotonic `seq`, UTC `ts` and monotonic timestamp,
   `correlation_id` (#46/#60), `detected_context`, `effective_state` (`from_tier`, `to_tier`, control
   state), language-neutral `cause` code (ADR 0003), optional error code (such as `pdh_unavailable`
-  or `apply_failed`), and `origin` (`auto`, `tray`, or `ui`) — never raw keystrokes, secrets, or
-  machine-identifying paths.
+  or `apply_failed`), `origin` (`auto`, `tray`, `ui`, or `ipc`), and optional `source` (lease
+  caller identifier) — never raw keystrokes, secrets, or machine-identifying paths.
 
 ### 4. Timing values and thresholds
 
@@ -253,6 +300,7 @@ compute and expose their derived worst-case detection bound.
 | `away_sample_interval_sec` | `5 s` (backs off to `10 s` while busy) | Derived | `2 s – 15 s` | Steady-state cadence in `Away` (coalescing up to `1000 ms` permitted) |
 | `load_sample_stale_sec` | `2 × current_interval + 2 s` | Derived | `6 s` (`Drowsy`), `12 s` (`Away`), `22 s` (`Away` busy) | Missing/anomalous samples past this bound fail-safe to `Away` |
 | `manual_override_ttl_sec` | `1800 s` (`30 min`) | Yes | `300 s – 14400 s` | Safety auto-expiry for debug overrides |
+| `remote_stream_lease_ttl_sec` | `1800 s` (`30 min`) | No (internal cap; renewed by client) | `60 s – 14400 s` | Maximum lifetime of an unrenewed remote-stream lease; clients renew before expiry or rely on event-driven watched-process exit wait |
 
 ### 5. Principle 6, superseded: adaptive observation
 
@@ -296,9 +344,10 @@ Principle 6 of `docs/spec.md` is superseded by the following rule:
     already above exit thresholds.
 - **Measured overhead:** Must stay within Section 6's budgets; measured on Windows 11 in #13.
 - **Stop condition:** Stopped immediately (`0` wake-ups) in `Active`, `Disabled`, `Paused`,
-  `Passive / Yielded`, while an interactive RDP session holds `Away`, while a manual override is
-  active, during `Suspend`, or on shutdown. While stopped, the status contract (#46) shows that
-  **sampling is suspended**, never a frozen load value.
+  `Passive / Yielded`, while an interactive RDP session or a remote-stream lease (or passive
+  virtual-only display mode) holds `Away`, while a manual override is active, during `Suspend`, or
+  on shutdown. While stopped, the status contract (#46) shows that **sampling is suspended**, never
+  a frozen load value.
 
 #### Load-sampling Windows API (PDH only)
 
@@ -383,7 +432,10 @@ stricter per-sample PDH limit is specified separately.
      transient tier mutations.
   2. **Ownership and yield reporting:** report when a module yields a machine-wide resource (for
      example Process Lasso owns the active power plan, or multiple interactive sessions are active
-     per #45) without blocking or corrupting the tier state machine.
+     per #45), and enforce **display-policy yield during a remote-stream lease** (or passive
+     virtual-only mode): display modules change no refresh rate, topology, or DDC/CI power state and
+     do not revert the streaming host's display setup while leased, reporting the yield without
+     blocking or corrupting the tier state machine.
   3. **Partial-failure rollback:** if applying a `Drowsy` overlay fails partially, roll back and
      report the failure so the tier engine falls back to `Away` (`apply_failed` + cooldown) with a
      logged error code rather than remaining half-throttled.
@@ -435,12 +487,18 @@ stricter per-sample PDH limit is specified separately.
 - #37 runs full statistical p99 validation (`>= 300–500` trials per workload class) and
   energy/responsiveness validation.
 - #46 (section contracts) exposes detected context vs effective policy state, cause codes,
-  forced-override state, **sampling-suspended** state, PDH degraded state,
-  `away_idle_timeout_never`, and derived detection bounds as language-neutral codes (ADR 0003).
+  forced-override state, remote-stream lease / display-yielded state, **sampling-suspended** state,
+  PDH degraded state, `away_idle_timeout_never`, and derived detection bounds as language-neutral
+  codes (ADR 0003); its local control interface (optionally exposed as a CLI for stream `do`/`undo`
+  hooks) carries lease acquire, renew and release requests.
 - #60 builds on the reserved `schema_version`, `seq`, and `correlation_id` fields in transition
   records.
 - #23/#25 can wire `aux_compute_busy` later; until then, GPU-affecting restrictions stay inhibited
   whenever relevant load is unknown.
+- DisplayPort HPD-loss behaviour under DDC/CI off feeds the monitor quirks table in `docs/spec.md`
+  as detected per-model data, never assumed.
+- Passive virtual-only display detection (`WM_DISPLAYCHANGE` + `QueryDisplayConfig`) is an
+  extension that may be implemented after #13.
 - #45 (ADR 0005) and #59 (profile engine) build against Section 8's boundaries.
 
 ## Claims to verify (at implementation in #13)
@@ -450,6 +508,23 @@ stricter per-sample PDH limit is specified separately.
   holds focus on an unlocked desktop, measure fallback wake latency (`GUID_SESSION_USER_PRESENCE`,
   `GUID_CONSOLE_DISPLAY_STATE`, sampler-tick `dwTime`) separately from the `<= 50 ms` decision
   budget, and tune `mouse_wake_min_counts` anti-jitter on real hardware.
+- **Injected `WM_INPUT` (`RAWINPUTHEADER.hDevice == NULL`):** Verify on Windows 11 that
+  `SendInput`-injected keyboard and mouse packets arrive in `WM_INPUT` with
+  `RAWINPUTHEADER.hDevice == NULL`, while physical HID devices carry non-NULL `hDevice`. Kernel
+  virtual HID drivers (e.g. ViGEmBus, virtual mice/keyboards) carry a non-NULL `hDevice` and remain
+  a documented known limit.
+- **Non-elevated watched-process exit wait for remote-stream leases:** Verify whether
+  `OpenProcess(SYNCHRONIZE, ...)` + kernel wait succeeds from a non-elevated core when the streaming
+  host runs as the same user vs elevated or as a Windows service (`ERROR_ACCESS_DENIED`), confirming
+  clean fallback to IPC-handle lifetime and/or renewable TTL expiry with zero polling.
+- **Passive virtual-only display detection *(post-#13 extension)*:** Verify `WM_DISPLAYCHANGE`
+  delivery on virtual-display attach/detach (IddCx, SudoVDA, Parsec VDD) and verify how
+  `QueryDisplayConfig` / `DisplayConfigGetDeviceInfo` reliably distinguishes virtual IddCx outputs
+  from physical monitors without false positives across Windows 11 builds.
+- **DisplayPort HPD drop under DDC/CI off (`VCP 0xD6 = 4/5`):** Verify per-model HPD retention vs
+  unplug behaviour and its effect on DXGI Desktop Duplication (`IDXGIOutputDuplication`), feeding
+  verified per-model entries into the monitor quirks table rather than assuming port/vendor
+  behaviour.
 - **Away inhibitors (`SystemExecutionState` and `SHQueryUserNotificationState`):** Verify on Windows
   11 whether `PowerSetRequest(PowerRequestDisplayRequired)` surfaces as `ES_DISPLAY_REQUIRED` in
   `CallNtPowerInformation(SystemExecutionState)`, and verify `SHQueryUserNotificationState`
@@ -503,3 +578,8 @@ stricter per-sample PDH limit is specified separately.
 3. **Tier-pause scope vs non-tier modules (#14/#46):** Confirm that pausing the tier engine restores
    transient tier overlays and stops tier sampling while leaving independent modules (such as
    keep-awake #12) under their own switches.
+4. **Remote-stream lease TTL and physical-input wake behaviour:** Confirm
+   `remote_stream_lease_ttl_sec = 1800 s` (`30 min`, renewable) as the provisional unrenewed cap,
+   and confirm that physical-device input while leased returns the tier to `Active` while keeping
+   display policy yielded until the lease is released, expires, or the watched process exits (rather
+   than terminating the lease immediately).

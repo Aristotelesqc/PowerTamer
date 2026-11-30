@@ -94,17 +94,22 @@ Rules for the UI process:
 
 | Tier | Meaning | Entered when | Intent (selects profiles/overlays from #59) |
 |---|---|---|---|
-| Active | Local presence (or baseline held under a control state) | Local input or console unlock; normal-performance baseline is also held when policy is paused, disabled, or yielded to another active unlocked local session (`Passive / Yielded`, without implying local presence) | Normal operation; user's Active profile/baseline, no transient restrictions |
-| Away | Unattended, normal compute | Console lock, console disconnect/RDP connect, or local idle time reaching Windows' timeout (with no OS display-required / presentation inhibitor and no other active unlocked local session); or from Drowsy on sustained load, RDP connect, apply failure, PDH failure, or stale/missing evidence; or manual debug override | Normal compute; unattended display policy (for example DDC monitors off on their timeouts when OS evidence permits; held during manual override), keep-awake held if enabled |
-| Drowsy | Unattended, low load | Continuous low compute load while Away for the dwell period, with no active RDP session, no other active unlocked local session, healthy PDH and fresh evidence; or manual debug override | Transient, reversible low-load restrictions (CPU drowsy profile; optional GPU limits #23 only when enabled, supported and relevant load is known) on top of Away; display policy held during manual override; persistent per-process rules and validated hardware baselines untouched; keep-awake still held |
+| Active | Local presence (or baseline held under a control state) | Local physical input or console unlock (without an active remote-stream lease); normal-performance baseline is also held when policy is paused, disabled, or yielded to another active unlocked local session (`Passive / Yielded`, without implying local presence) | Normal operation; user's Active profile/baseline, no transient restrictions |
+| Away | Unattended, normal compute | Console lock, console disconnect/RDP connect, remote-stream lease (or passive virtual-only display mode, post-#13), or local idle time reaching Windows' timeout (with no OS display-required / presentation inhibitor and no other active unlocked local session); or from Drowsy on sustained load, RDP connect, apply failure, PDH failure, or stale/missing evidence; or manual debug override | Normal compute; unattended display policy (for example DDC monitors off on their timeouts when OS evidence permits; held during manual override, yielded during a remote-stream lease), keep-awake held if enabled |
+| Drowsy | Unattended, low load | Continuous low compute load while Away for the dwell period, with no active RDP session, no active remote-stream lease, no other active unlocked local session, healthy PDH and fresh evidence; or manual debug override | Transient, reversible low-load restrictions (CPU drowsy profile; optional GPU limits #23 only when enabled, supported and relevant load is known) on top of Away; display policy held during manual override; persistent per-process rules and validated hardware baselines untouched; keep-awake still held |
 
 Physical presence, display state, compute activity, remote sessions and policy are independent
 inputs; detected context stays separate from effective policy state (`Pause`, `Disabled`,
-`Passive / Yielded` for another active unlocked local session, `Manual override`), and context
-detection, profile resolution (#59) and journaled hardware application (#45) stay separate. Local
-input or console unlock goes straight back to Active, timeout-based Away entry respects OS
-display-required and presentation inhibitors, and remote connect alone does not imply an empty
-local console. Interactive RDP holds Away until disconnect (v1); sustained load (including SSH or
+`Passive / Yielded` for another active unlocked local session, `Remote-stream lease`,
+`Manual override`), and context detection, profile resolution (#59) and journaled hardware
+application (#45) stay separate. Physical-device input or console unlock (when no remote-stream
+lease is held) goes straight back to Active, injected input (`SendInput`) never counts as local
+presence, timeout-based Away entry respects OS display-required and presentation inhibitors, and
+remote connect alone does not imply an empty local console. Interactive RDP holds Away until
+disconnect (v1); a generic in-memory remote-stream lease (and optional post-#13 passive
+virtual-only display detection) holds Away with full compute, inhibits Drowsy, yields display
+policy (#45), and never wakes physical monitors on remote unlock or injected input — only
+physical-device input or a manual action returns to Active. Sustained load (including SSH or
 background agents) moves Drowsy back to Away without powering physical monitors. Entry is slow
 (asymmetric thresholds, dwell time and anti-flapping backoff), exit is fast, leaving Drowsy removes
 only transient restrictions, and stale, missing or failed evidence (including PDH failure and unknown
