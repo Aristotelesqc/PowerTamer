@@ -44,17 +44,20 @@ logging and tests, not durable journal entries.
   `2`/`3`/`4`). **Constraint for #78:** a later ADR must **not** carry this usability-target rule
   over to persistent CPU or GPU settings, where exact previous values and conditional restoration
   matter.
-- **Pre-write checks (Principle 2):** Before issuing VCP `0xD6`, PowerTamer checks:
-  1. **authorization and in-core guards:** this session holds the physical console
-     (`WTSGetActiveConsoleSessionId() == own_session`, locked or unlocked — automatic DDC writes
-     come **only** from the console-holding session, failing closed if unknown); the per-user
-     monitor-mutation gate (Section 2) is held and the journal is healthy; the monitor is opted in
-     and has an unambiguous `resource_id` (never write on ambiguous identity); ADR 0004 control
-     state is not `Disabled`, `Paused`, or `Manual override` (disabling/pausing restores owned
-     monitors per `docs/spec.md` Principle 9); no live remote-stream lease holds display yield; and
-     off command `5` with HPD loss and no verified software wake path is refused by default unless a
-     separately validated and accepted model quirk (#18) permits it.
-  2. **hardware pre-check (`GetVCPFeatureAndVCPFeatureReply`, `dxva2.dll`):**
+- **Pre-write checks (Principle 2):** Guards for restoring an existing record are distinct from
+  guards for issuing a new protective Off:
+  1. **shared authorization guards (both restore and new Off):** this session holds the physical
+     console (`WTSGetActiveConsoleSessionId() == own_session`, locked or unlocked — automatic DDC
+     writes come **only** from the console-holding session, failing closed if unknown); the per-user
+     monitor-mutation gate (Section 2) is held and the journal is healthy; `resource_id` is
+     unambiguous (never write on ambiguous identity); and the monitor is not yielded to a live
+     remote-stream lease or a foreign owner (`relinquished`).
+  2. **additional guards for a new protective Off only:** the monitor is opted in; ADR 0004 control
+     state is not `Disabled`, `Paused`, or `Manual override`; and off command `5` with HPD loss and
+     no verified software wake path is refused by default unless a separately validated model quirk
+     (#18) permits it. Opt-out, `Paused`, and `Disabled` block new Off writes, **never** the
+     authorized cleanup/restore they require (`docs/spec.md`, Principle 9).
+  3. **hardware pre-check (`GetVCPFeatureAndVCPFeatureReply`, `dxva2.dll`):**
      - **Explicit user-off / external non-On:** If an unowned monitor already reports a non-On MCCS
        state (`2` Standby, `3` Suspend, `4` Off, `5` Hard Off), leave it alone and record no
        ownership.
@@ -69,9 +72,9 @@ logging and tests, not durable journal entries.
      - **External change between read and write:** DDC/CI has no compare-and-swap; PowerTamer
        narrows the window by rechecking authorization and `generation` right before `SetVCPFeature`
        (Section 5) and reflects any uncertainty through `confidence`.
-- **Relinquishing is not restoring (permanent yield):** Triggered by `external_owner`, `user_action`
-  (scoped strictly to `resource_id` after confirming `0xD6 == 1` or verified reactivation, never a
-  bare system-wide `WM_DISPLAYCHANGE`), or `Passive / Yielded`:
+- **Relinquishing is not restoring (permanent yield):** Reserved strictly for real ownership loss —
+  `external_owner`, `user_action` (scoped to `resource_id` after confirming `0xD6 == 1` or verified
+  reactivation, never a bare global `WM_DISPLAYCHANGE`), or `Passive / Yielded`:
   1. cancel queued writes, bump generation, and stop all automatic writes;
   2. if `0xD6 == 1` is confirmed, remove the record; if the off state may still be physically in
      place (including `Passive / Yielded` or an in-flight `Off` finishing after yield), retain a
@@ -92,48 +95,57 @@ logging and tests, not durable journal entries.
   While running, an empty active journal holds `{"schema_version":1,"entries":[]}` and is removed on
   clean exit if empty. Unlike `core.log` (#49), the journal **may not degrade**: if it cannot be
   opened, parsed, quarantined, or durably updated, **all DDC writes are blocked**.
-- **Per-user monitor-mutation and recovery gate:** `Local\PowerTamer.Core` is session-scoped and
-  cannot prove no core runs in another session of the same account. Because physical monitors are
-  shared across sessions, v0.1 introduces a per-user gate (proposed for #36 to verify: an exclusive
-  OS file lock on `%LOCALAPPDATA%\PowerTamer\journal\monitor.lock` via `CreateFileW` / `LockFileEx`,
-  shared by every session of the account and automatically released by Windows on process crash):
-  - held across all DDC writes and durable journal updates by the resident writer, startup
-    migration, `--restore-owned`, and uninstall recovery;
-  - fails closed (no DDC writes, no journal updates) when it cannot be acquired or when ownership or
-    session state is unknown;
-  - serializes `session-unknown.json` so multiple unknown writers can never run concurrently;
-  - never permits modifying or reconciling a live foreign session's journal.
+- **Per-user monitor-mutation and recovery gate (same-account only):** `Local\PowerTamer.Core` is
+  session-scoped and cannot prove no core runs in another session of the same account. v0.1 uses a
+  per-user gate (proposed for #36 to verify: an exclusive lock on
+  `%LOCALAPPDATA%\PowerTamer\journal\monitor.lock` via `CreateFileW` / `LockFileEx`, shared across
+  sessions of the **same account only** and released by Windows on crash):
+  - **single transaction owner & lock lifetime:** one process owns a given recovery or mutation
+    transaction and holds the gate continuously through all DDC writes and durable updates (never
+    recursive acquisition across parent and child processes). Never delete or recreate `monitor.lock`
+    while a live handle may protect it;
+  - fails closed (no DDC writes, no journal updates) when unacquired or when ownership/session state
+    is unknown; serializes `session-unknown.json`; never touches a live foreign session's journal;
+  - **residual cross-user handoff limit:** this gate is **not** machine-wide DDC mutual exclusion
+    (different Windows accounts have separate `%LOCALAPPDATA%` directories). An in-flight native DDC
+    call started by User A can finish after Fast User Switching hands the console to User B. #36 and
+    #17 must test this delayed-completion handoff; if it shows an unsafe overlap, resolve it with a
+    minimal cross-user exclusion or disable automatic writes in that scenario (full machine-wide
+    arbitration remains in #78).
 - **Single serialized journal writer:** Within a process, one writer (actor or mutex) owns the
   in-memory entry map and serializes all writes, `FlushFileBuffers` (`File::sync_all()`), and
   `MoveFileExW(..., MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)` replacements of
   `session-<id>.json.tmp -> session-<id>.json`. Per-monitor workers never touch the file directly.
 - **Schema (`"schema_version": 1`):** Each entry in `"entries"` holds:
+  - `record_id`: stable unique mutation/lineage ID generated when an off mutation starts and
+    preserved across updates and migrations;
   - `resource_id`: device-interface path from `EnumDisplayDevicesW(...,
     EDD_GET_DEVICE_INTERFACE_NAME)` (never a display index or `\\.\DISPLAYn` alone; #17);
   - `kind`: `"monitor_ddc_power"`; `policy_layer`: `"tier_policy"`;
   - `operation`: `"off"` | `"restore"`; `command_sent`: VCP `0xD6` command (`1`, `4`, or `5`);
   - `value_before` (`u32` or `null`, pre-write evidence) and `observed_state` (`u32` or `null`, last
     read-back);
-  - `phase`: `"intent"` | `"applied"` | `"verified"` | `"failed"` | `"relinquished"`;
+  - `phase`: `"intent"` | `"applied"` | `"verified"` | `"failed"` | `"recovery_only"` |
+    `"restore_unverified"` | `"relinquished"`;
   - `confidence`: `"confirmed"` | `"presumed"` | `"uncertain"`;
-  - `generation`: monotonic `u64` per `resource_id` (seeded on startup to `persisted_generation +
-    1`, or `1` if none);
+  - `generation`: monotonic `u64` per `record_id` lineage (seeded on startup to
+    `persisted_generation + 1`, or `1` if none);
   - `updated_at_utc` (UTC RFC 3339), `missing_since_utc` (`null` or UTC RFC 3339), and
     `unseen_startups` (`u32`, default `0`).
 - **Write-ahead sequence (intent -> recheck -> hardware write -> outcome):**
-  1. Persist `operation`, `command_sent`, `phase = "intent"`, `confidence = "uncertain"` durably
-     **before** `SetVCPFeature` (preserving `value_before` during restore — never overwriting an
-     unresolved record in a way that loses prior evidence). Persistence failure aborts with no
-     hardware write.
+  1. Persist `record_id`, `operation`, `command_sent`, `phase = "intent"`, `confidence = "uncertain"`
+     durably **before** `SetVCPFeature` (preserving `record_id` and `value_before` during restore —
+     never losing prior evidence). Persistence failure aborts with no hardware write.
   2. Recheck authorization and `generation` immediately before calling `SetVCPFeature` (Section 5).
   3. Execute `SetVCPFeature` (`dxva2.dll`) on the monitor's worker (bounded retries per #17).
   4. Verify semantically (Section 7) and persist outcome durably:
      - **`off` succeeded:** semantic match -> `verified` (`confirmed`); read-back unavailable ->
        `applied` (`presumed`); contradiction -> `failed` (`uncertain`), retained.
      - **`restore` (`0xD6 = 1`) succeeded:** semantic match (`On`) -> remove entry; **read-back
-       unavailable** -> log explicit `restore_applied_unverified` and remove active ownership so it
-       does not retry endlessly (never labeled `verified`); **contradiction** -> keep unresolved
-       (`phase = "failed"`, `confidence = "uncertain"`) and report failure.
+       unavailable** -> log `restore_applied_unverified` and retain a minimal non-authorizing
+       `phase = "restore_unverified"` (`presumed`) record with no endless retry (resolved and
+       removed on a later reliable `On` observation, or explicit `--forget`); **contradiction** ->
+       keep unresolved (`phase = "failed"`, `confidence = "uncertain"`) and report failure.
      - **`off` failed:** read-back confirms `On` (`1`) -> remove entry; else keep `failed`
        (`uncertain`).
      - **`restore` failed:** keep `failed` (`uncertain`).
@@ -146,27 +158,33 @@ logging and tests, not durable journal entries.
   notifications and receives the initial `GUID_CONSOLE_DISPLAY_STATE` callback (or defaults to `On`
   per ADR 0004 on registration failure/timeout), **before** arming any display policy, and only
   while holding the per-user gate and verified console-session authorization.
-- **Idempotent dead-session migration:** Under the per-user gate, startup reconciles own
-  `session-<id>.json` plus confirmed-inactive `session-*.json` files (via `WTSEnumerateSessionsW`;
-  never touch live foreign-session journals; on WTS failure reconcile only own file with warning).
-  Live startup reconciles `session-unknown.json` only if `ProcessIdToSessionId` also failed in this
-  run (guarded by the per-user gate). If both destination and source contain entries for the same
-  `resource_id` (e.g., crash between destination flush and source deletion), deduplicate by highest
-  `generation` while preserving unresolved evidence, flush `session-<current>.json` **first**, then
-  delete `session-<old>.json` (and empty dead-session files).
-- **Config changed while stopped:** If a monitor is no longer opted in, its quirk was removed, or
-  the monitors feature is now disabled, **do not silently re-adopt it as active policy**. Treat its
-  entry as **recovery-only**: restore when authorized and safe, or retain as pending recovery-only
-  (`relinquished`, no automatic off writes) when lock/display/ownership prohibits waking it.
-- **Exhaustive startup matrix (active, non-`relinquished` entries; evaluated top-to-bottom):**
-  DDC/CI off is protective; waking an owned monitor while locked or displays-off would re-trigger
-  the DisplayPort hot-plug loop. `relinquished` entries are never auto-acted on or re-adopted.
+- **Idempotent dead-session migration (by lineage):** Under the per-user gate, startup reconciles
+  own `session-<id>.json` plus confirmed-inactive `session-*.json` files (via
+  `WTSEnumerateSessionsW`; never touch live foreign journals; on WTS failure reconcile only own file
+  with warning; reconcile `session-unknown.json` only if `ProcessIdToSessionId` also failed).
+  Compare `generation` **only within the same `record_id` lineage**:
+  - **same `record_id`** (interrupted migration between destination flush and source delete):
+    deduplicate by highest `generation`, flush `session-<current>.json` **first**, then delete
+    `session-<old>.json`;
+  - **distinct `record_id` for the same `resource_id`** (independent histories): never discard one
+    solely for a smaller generation or timestamp; retain unresolved evidence and reconcile
+    conservatively under verified identity and authorization.
+- **Recovery-only pending vs. `relinquished`:** When a monitor is opted out, its quirk is removed,
+  or the monitors feature is `Disabled` or `Paused`, do **not** re-adopt it as active policy and do
+  **not** mark it `relinquished`: use **`recovery_only`**. `recovery_only` retains the restore
+  obligation when waking is temporarily inappropriate (locked or displays-off), permits a later
+  authorized automatic restore, and never permits a new automatic Off (transitioning to
+  `relinquished` only if ownership is actually lost). `relinquished` and `restore_unverified` never
+  authorize automatic writes (a later reliable `On` observation resolves `restore_unverified`).
+- **Exhaustive startup matrix (active and `recovery_only` entries; evaluated top-to-bottom):**
+  DDC/CI off is protective; waking a monitor while locked or displays-off would re-trigger the
+  DisplayPort hot-plug loop.
 
 | Startup state | Action | Reason |
 |---|---|---|
-| `Passive / Yielded` (another active unlocked local session holds the console, or `WTSGetActiveConsoleSessionId() != own_session` / unreadable foreign session) | Stop writing; mark own unresolved entries `relinquished` (leave live foreign journals untouched) | Never fight an active local console or pretend yield was restoration |
-| Locked (`WTS_SESSIONSTATE_LOCK`), remote/disconnected, or `GUID_CONSOLE_DISPLAY_STATE == Off` | Semantic read of `0xD6`; if `On` (`1`), remove entry; else if opted-in, **re-adopt** (`operation = "off"`, `generation = persisted + 1`, preserving `confidence`); if opted-out/disabled, retain as recovery-only (`relinquished`) | Keeps protective off state without re-triggering hot-plug loop, falsely adopting an on panel, or re-enabling disabled policy |
-| All other states: `Unlocked` (`WTS_SESSIONSTATE_UNLOCK`) or `Unknown` lock on authorized local console with `GUID_CONSOLE_DISPLAY_STATE != Off` (regardless of `GUID_SESSION_USER_PRESENCE`) | Semantic read of `0xD6`; if `On` (`1`), remove entry; else **restore** (`0xD6 = 1`), logging best-effort usability recovery for `presumed`/`uncertain` records | Unlocked/uncertain local console with displays not off resolves fail-safe to usable screens |
+| `Passive / Yielded` (another active unlocked local session holds the console, or `WTSGetActiveConsoleSessionId() != own_session` / unreadable foreign session) | Stop writing; mark own unresolved entries `relinquished` (leave live foreign journals untouched) | Real ownership loss; never fight an active console or pretend yield was restoration |
+| Locked (`WTS_SESSIONSTATE_LOCK`), remote/disconnected, or `GUID_CONSOLE_DISPLAY_STATE == Off` | Semantic read of `0xD6`; if `On` (`1`), remove entry; else if opted-in and enabled, **re-adopt** (`operation = "off"`, `generation = persisted + 1`, preserving `record_id` and `confidence`); if opted-out/disabled/paused, retain **`recovery_only`** | Keeps protective off state without re-triggering hot-plug loop, re-enabling disabled policy, or losing the later restore obligation |
+| All other states: `Unlocked` (`WTS_SESSIONSTATE_UNLOCK`) or `Unknown` lock on authorized local console with `GUID_CONSOLE_DISPLAY_STATE != Off` (regardless of `GUID_SESSION_USER_PRESENCE`) | Semantic read of `0xD6`; if `On` (`1`), remove entry; else **restore** (`0xD6 = 1`), logging best-effort usability recovery for `presumed`/`uncertain` records | Unlocked/uncertain local console with displays not off restores active and `recovery_only` monitors to usable screens |
 
 Edge cases:
 
@@ -258,16 +276,20 @@ Aligned with ADR 0004 sections 3 and 9:
 
 ### 6. Uninstall (#56)
 
-After stopping any running core, the uninstaller acquires the per-user gate and runs `powertamer
---restore-owned`. Uninstall distinguishes **complete** from **incomplete** restoration:
+After stopping any running core, the uninstaller invokes `powertamer --restore-owned` — which alone
+acquires and holds the per-user gate through all DDC writes and durable updates, then releases it on
+exit (no recursive gate acquisition; `monitor.lock` is never deleted while held). Uninstall
+distinguishes three outcomes before deleting `%LOCALAPPDATA%\PowerTamer\`:
 
-- **Complete:** all owned monitors restored cleanly -> delete `%LOCALAPPDATA%\PowerTamer\` leaving
-  no residue.
-- **Incomplete:** any monitor could not be restored (missing, contradicting read-back, firmware
-  ignoring DDC/CI, or foreign session) -> preserve or export a minimal unresolved-recovery report
-  before deleting anything, inform the user what remains and why, and allow explicit discard if the
-  user still wants a clean wipe. The physical power button or AC cycle is documented as a
-  best-effort fallback, not a guarantee.
+- **Verified complete:** every owned monitor verified `On` -> delete `%LOCALAPPDATA%\PowerTamer\`
+  leaving no residue.
+- **Restored, unverified:** every restore call succeeded, but one or more ended `restore_unverified`
+  (read-back unavailable) -> report **"restored, unverified"** (never "verified"), let the user
+  preserve/export the minimal unverified report or explicitly discard it and wipe user data.
+- **Incomplete:** any monitor failed, contradicted `On`, was missing, or belonged to a foreign
+  session -> preserve or export a minimal unresolved-recovery report before deleting anything, tell
+  the user what remains and why, and allow explicit discard. The physical power button or AC cycle
+  is documented as a best-effort fallback, not a guarantee.
 
 ### 7. Semantic `0xD6` verification and status
 
@@ -281,15 +303,16 @@ After stopping any running core, the uninstaller acquires the per-user gate and 
   1. **Match:** observed state is in the acceptable semantic set -> `verified` (`confirmed`); for
      restore, removes entry.
   2. **Unavailable:** read-back unsupported or fails -> `applied` (`presumed`, "applied,
-     unverified"); for restore, logs `restore_applied_unverified` and finishes without endless retry
-     (never labeled `verified`).
+     unverified"); for restore, logs `restore_applied_unverified` and persists non-authorizing
+     `restore_unverified` with no endless retry (resolved on a later reliable `On` observation; never
+     labeled `verified`).
   3. **Contradiction:** read-back succeeds with an incompatible state (e.g., restore reads back
      non-On) -> `failed` (`uncertain`), retains unresolved entry and reports failure.
 - **Structured log states (v0.1, [ADR 0003](0003-interface-language.md)):** `core.log` emits
-  language-neutral state codes (`pending`, `applied`, `verified`, `failed`, `relinquished`,
-  `degraded`), `confidence` (`confirmed`, `presumed`, `uncertain`), yield causes (`external_owner`,
-  `user_action`, `stream_lease`, `other_session_active`), and recovery outcomes. UI comes later
-  (#46).
+  language-neutral state codes (`pending`, `applied`, `verified`, `failed`, `recovery_only`,
+  `restore_unverified`, `relinquished`, `degraded`), `confidence` (`confirmed`, `presumed`,
+  `uncertain`), yield causes (`external_owner`, `user_action`, `stream_lease`,
+  `other_session_active`), and recovery outcomes. UI comes later (#46).
 
 ### Deterministic failure-injection matrix (#36 / #17)
 
@@ -307,22 +330,24 @@ Tested deterministically with fake DDC and journal adapters before hardware inte
 | DDC Off causes HPD loss | No write to another monitor; pending recovery retained |
 | Two identical monitors configured differently | Independent instance identity; no index/model fallback |
 | Off command 5 followed by valid state 4 | Semantic verification per tested model capability |
-| Restore API success, read-back unavailable | Explicit `restore_applied_unverified` outcome; no endless retry |
+| Restore API success, read-back unavailable | Minimal non-authorizing `restore_unverified` durable record retained; no endless retry; resolved by later reliable `On` |
 | Restore API success, read-back contradicts On | Retain unresolved `failed` recovery state |
 | Native DDC call blocks | No duplicate in-flight worker or unbounded thread growth |
 | Corrupt/unknown journal version or failed quarantine | No blind replay; safe fail-closed degradation (no DDC writes) |
-| Interrupted dead-session migration | Idempotent recovery; no lost or duplicate records |
-| CLI/core start concurrently or across sessions | Per-user gate excludes concurrent journal/device mutation |
-| Feature disabled or monitor opt-out before restart | Recovery-only handling; no silent active policy re-adoption |
+| Interrupted single-record migration (same `record_id`) | Idempotent deduplication by generation within lineage; no lost or duplicate writes |
+| Two independent histories for same monitor with inverted generations (distinct `record_id`) | Generations not compared across lineages; unresolved evidence retained and reconciled conservatively |
+| CLI/core start concurrently or across sessions (same account) | Per-user gate excludes concurrent journal/device mutation; single transaction owner |
+| Cross-user Fast User Switching handoff with delayed native completion | Residual race tested; if unsafe overlap occurs, add minimal cross-user exclusion or disable automatic writes there |
+| Feature/monitor disabled while stopped, restart locked/displays-off, then return to authorized local console | Retains `recovery_only` while unsuitable; restores automatically once authorized without re-enabling management or manual CLI |
 | Shutdown deadline with unfinished restore/flush | Bounded `<= 1500 ms` loop-independent wait; durable unresolved record survives |
-| Uninstall with inaccessible monitor | Explicit incomplete restoration; unresolved report kept/exported unless user discards |
+| Uninstall with unverified or inaccessible monitor | Reports "restored, unverified" or incomplete; preserves/exports report unless user discards |
 
 ### Alignment with ADR 0004 section 8
 
 | ADR 0004 section 8 requirement | v0.1 status |
 |---|---|
 | 1. Policy-layer tagging (`tier_policy`, `hardware_baseline`, `per_process_policy`) | `policy_layer: "tier_policy"` recorded on every entry; other layers deferred (#78) |
-| 2. Async convergence (serialization, generations, late-completion reconciliation, yield invalidation, states, delayed mocks) | Satisfied for DDC/CI with single journal writer, pre-call recheck, and 19-case matrix (Sections 2, 5, 7; #36); UI deferred (#46) |
+| 2. Async convergence (serialization, generations, late-completion reconciliation, yield invalidation, states, delayed mocks) | Satisfied for DDC/CI with single journal writer, pre-call recheck, and 21-case matrix (Sections 2, 5, 7; #36); UI deferred (#46) |
 | 3. Ownership, yield & effective power mode overlays | Console-only write guard, per-user gate, `relinquished` vs. `stream_lease` yield satisfied for DDC/CI (Sections 1–2); machine-wide arbitration, Lasso/OEM detection, power mode overlays deferred (#78) |
 | 4. Failure isolation & whole-tier rollback | Per-monitor failure isolation satisfied; multi-resource and whole-tier rollback deferred (#78) |
 | 5. Startup reconciliation & bounded `WM_ENDSESSION(TRUE)` cleanup | Satisfied with exhaustive startup matrix, fresh-observation resume, and whole-path `<= 1500 ms` loop-independent wait (Sections 3–4) |
@@ -373,7 +398,7 @@ non-monitor persistent mutation lands:
 - #36 implements the per-user gate, single serialized journal writer, atomic replace, per-monitor
   workers with bounded global concurrency and pre-call recheck, startup/resume reconciliation,
   whole-path `<= 1500 ms` `WM_ENDSESSION(TRUE)` wait, offline `--restore-owned` / `--forget`, and
-  the 19-case deterministic failure-injection matrix.
+  the 21-case deterministic failure-injection matrix.
 - #17 and #18 implement DDC/CI discovery, semantic quirk capability fields, and power control on top
   of this contract.
 - Non-monitor persistent mutations wait for the expansion ADR tracked in #78.
@@ -394,8 +419,9 @@ non-monitor persistent mutation lands:
   `PHYSICAL_MONITOR` carries no interface path; verify mapping (e.g., `QueryDisplayConfig` /
   `DisplayConfigGetDeviceInfo`) before acting on multi-monitor `HMONITOR`s.
 - **Per-user monitor-mutation gate (`CreateFileW` / `LockFileEx` on
-  `%LOCALAPPDATA%\PowerTamer\journal\monitor.lock`):** Verify cross-session mutual exclusion for the
-  same account, ACLs, automatic lock release on process crash, and fail-closed behavior.
+  `%LOCALAPPDATA%\PowerTamer\journal\monitor.lock`):** Verify same-account cross-session exclusion,
+  ACLs, automatic release on crash, fail-closed behavior, and whether delayed native DDC completions
+  during cross-user Fast User Switching create an unsafe overlap.
 - **Atomic file replacement (`FlushFileBuffers` + `MoveFileExW(..., MOVEFILE_REPLACE_EXISTING |
   MOVEFILE_WRITE_THROUGH)`):** Verify NTFS durability under failure injection and bounded retry on
   transient `ERROR_SHARING_VIOLATION` (antivirus/indexer scans).
