@@ -3,7 +3,11 @@
 use std::path::{Path, PathBuf};
 
 /// Redacted log path label used when logs live at the default `%LOCALAPPDATA%` location.
-pub const DEFAULT_LOG_DIR_LABEL: &str = "%LOCALAPPDATA%\\PowerTamer\\logs";
+pub const DEFAULT_LOG_DIR_LABEL: &str = "%LOCALAPPDATA%\\PowerTamer\\logs\\session-<id>";
+
+/// Folder name used when the WTS session ID cannot be queried.
+#[cfg(any(windows, test))]
+const UNKNOWN_SESSION_FOLDER: &str = "session-unknown";
 
 /// Resolved log directory and whether it is the default `%LOCALAPPDATA%` location.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -76,15 +80,32 @@ pub fn default_data_dir() -> Result<PathBuf, String> {
     Ok(PathBuf::from(local_app_data).join("PowerTamer"))
 }
 
-/// Resolves and creates the log directory, honoring an optional CLI override.
+/// Returns the per-session log directory (`<base_dir>\session-<id>`) so concurrent sessions
+/// of the same account never write to or rotate the same `core.log`.
+#[cfg(any(windows, test))]
+pub fn session_log_dir(base_dir: &Path, session_id: Option<u32>) -> PathBuf {
+    match session_id {
+        Some(id) => base_dir.join(format!("session-{id}")),
+        None => base_dir.join(UNKNOWN_SESSION_FOLDER),
+    }
+}
+
+/// Resolves the per-session log directory, honoring an optional CLI override.
+///
+/// Does not fail if the directory cannot be created yet; the logger opens in degraded mode
+/// and retries later so diagnostic log unavailability never blocks core startup.
 #[cfg(windows)]
-pub fn resolve_log_dir(override_dir: Option<PathBuf>) -> Result<LogLocation, String> {
+pub fn resolve_log_dir(
+    override_dir: Option<PathBuf>,
+    session_id: Option<u32>,
+) -> Result<LogLocation, String> {
     let location = match override_dir {
-        Some(dir) => LogLocation::Custom(dir),
-        None => LogLocation::Default(default_data_dir()?.join("logs")),
+        Some(dir) => LogLocation::Custom(session_log_dir(&dir, session_id)),
+        None => LogLocation::Default(session_log_dir(
+            &default_data_dir()?.join("logs"),
+            session_id,
+        )),
     };
-    std::fs::create_dir_all(location.path())
-        .map_err(|err| format!("create_dir_all failed: {err}"))?;
     Ok(location)
 }
 
@@ -95,11 +116,19 @@ mod tests {
     #[test]
     fn redacted_label_hides_user_paths() {
         let default = LogLocation::Default(PathBuf::from(
-            r"C:\Users\example\AppData\Local\PowerTamer\logs",
+            r"C:\Users\example\AppData\Local\PowerTamer\logs\session-1",
         ));
         assert_eq!(default.redacted_label(), DEFAULT_LOG_DIR_LABEL);
 
-        let custom = LogLocation::Custom(PathBuf::from(r"C:\Users\example\tmp"));
+        let custom = LogLocation::Custom(PathBuf::from(r"C:\Users\example\tmp\session-1"));
         assert_eq!(custom.redacted_label(), "custom");
+    }
+
+    #[test]
+    fn session_log_dir_uses_session_namespace() {
+        let base = PathBuf::from("logs");
+        assert_eq!(session_log_dir(&base, Some(1)), base.join("session-1"));
+        assert_eq!(session_log_dir(&base, Some(2)), base.join("session-2"));
+        assert_eq!(session_log_dir(&base, None), base.join("session-unknown"));
     }
 }

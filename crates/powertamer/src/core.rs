@@ -286,15 +286,41 @@ impl CoreState {
     }
 }
 
-/// Extracts a human-readable diagnostic string from a panic payload.
+/// Maximum byte length logged for a panic payload message.
+pub(crate) const MAX_PANIC_MESSAGE_BYTES: usize = 256;
+
+/// Extracts a bounded diagnostic string from a panic payload.
 pub(crate) fn panic_payload_str(payload: &(dyn std::any::Any + Send)) -> &str {
-    if let Some(s) = payload.downcast_ref::<&str>() {
+    let raw = if let Some(s) = payload.downcast_ref::<&str>() {
         s
     } else if let Some(s) = payload.downcast_ref::<String>() {
         s.as_str()
     } else {
         "unknown"
+    };
+    truncate_utf8(raw, MAX_PANIC_MESSAGE_BYTES)
+}
+
+fn truncate_utf8(s: &str, max_bytes: usize) -> &str {
+    if s.len() <= max_bytes {
+        return s;
     }
+    let mut end = max_bytes;
+    while end > 0 && !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    &s[..end]
+}
+
+/// Formats a panic source location as `<file_name>:<line>` without exposing full paths.
+#[cfg(any(windows, test))]
+pub(crate) fn format_panic_location(file: &str, line: u32) -> String {
+    let file_name = file
+        .rsplit(['/', '\\'])
+        .next()
+        .filter(|s| !s.is_empty())
+        .unwrap_or("unknown");
+    format!("{file_name}:{line}")
 }
 
 fn log_session_observation(logger: &Logger, kind: &str, session_id: u32, changed: bool) {
@@ -316,12 +342,15 @@ pub fn run(log_dir_override: Option<std::path::PathBuf>) -> std::process::ExitCo
     use std::process::ExitCode;
     use std::sync::Arc;
 
+    let session_result = query_session_id();
+    let session_id = session_result.ok();
+
     // Acquire the singleton mutex before opening the rotating logger so a second
     // instance can never rotate or truncate the running instance's log files.
     let guard = match singleton::acquire() {
         Ok(AcquireResult::AlreadyRunning) => {
-            if let Ok(log_location) = paths::resolve_log_dir(log_dir_override)
-                && let Ok(logger) = Logger::open_without_rotation(log_location.path())
+            if let Ok(log_location) = paths::resolve_log_dir(log_dir_override, session_id)
+                && let Ok(logger) = Logger::open_duplicate(log_location.path())
             {
                 logger.info("already_running", &[]);
                 logger.flush();
@@ -330,8 +359,8 @@ pub fn run(log_dir_override: Option<std::path::PathBuf>) -> std::process::ExitCo
         }
         Ok(AcquireResult::Acquired(guard)) => guard,
         Err(err_code) => {
-            if let Ok(log_location) = paths::resolve_log_dir(log_dir_override)
-                && let Ok(logger) = Logger::open_without_rotation(log_location.path())
+            if let Ok(log_location) = paths::resolve_log_dir(log_dir_override, session_id)
+                && let Ok(logger) = Logger::open_duplicate(log_location.path())
             {
                 logger.error(
                     "singleton_failed",
@@ -345,25 +374,22 @@ pub fn run(log_dir_override: Option<std::path::PathBuf>) -> std::process::ExitCo
         }
     };
 
-    let log_location = match paths::resolve_log_dir(log_dir_override) {
-        Ok(loc) => loc,
-        Err(err) => {
-            eprintln!("powertamer: log_dir_error: {err}");
-            return ExitCode::from(1);
-        }
-    };
-
-    let logger = match Logger::open(log_location.path()) {
-        Ok(logger) => Arc::new(logger),
-        Err(err) => {
-            eprintln!("powertamer: log_open_error: {err}");
-            return ExitCode::from(1);
-        }
+    let (log_dir_label, logger) = match paths::resolve_log_dir(log_dir_override, session_id) {
+        Ok(loc) => (
+            loc.redacted_label(),
+            Arc::new(Logger::open_or_degraded(Some(loc.path()))),
+        ),
+        Err(_) => ("unavailable", Arc::new(Logger::open_or_degraded(None))),
     };
 
     install_panic_hook(Arc::clone(&logger));
 
-    let session_id = query_session_id(&logger);
+    if let Err(err) = session_result {
+        logger.warn(
+            "session_id_unavailable",
+            &[("error_code", FieldValue::U64(u64::from(err)))],
+        );
+    }
     let remote_session = is_remote_session();
     let initial_locked = query_initial_lock_state(&logger);
     let lock_state_str = match initial_locked {
@@ -376,7 +402,7 @@ pub fn run(log_dir_override: Option<std::path::PathBuf>) -> std::process::ExitCo
         ("version", FieldValue::Str(env!("CARGO_PKG_VERSION"))),
         ("remote_session", FieldValue::Bool(remote_session)),
         ("lock_state", FieldValue::Str(lock_state_str)),
-        ("log_dir", FieldValue::Str(log_location.redacted_label())),
+        ("log_dir", FieldValue::Str(log_dir_label)),
     ];
     if let Some(sid) = session_id {
         start_fields.push(("session_id", FieldValue::U64(u64::from(sid))));
@@ -411,7 +437,7 @@ fn install_panic_hook(logger: std::sync::Arc<Logger>) {
         let message = panic_payload_str(info.payload());
         let location = info
             .location()
-            .map(|loc| format!("{}:{}:{}", loc.file(), loc.line(), loc.column()));
+            .map(|loc| format_panic_location(loc.file(), loc.line()));
         let location_str = location.as_deref().unwrap_or("unknown");
         logger.error(
             "panic",
@@ -426,7 +452,7 @@ fn install_panic_hook(logger: std::sync::Arc<Logger>) {
 }
 
 #[cfg(windows)]
-fn query_session_id(logger: &Logger) -> Option<u32> {
+fn query_session_id() -> Result<u32, u32> {
     use windows_sys::Win32::Foundation::GetLastError;
     use windows_sys::Win32::System::RemoteDesktop::ProcessIdToSessionId;
 
@@ -435,14 +461,9 @@ fn query_session_id(logger: &Logger) -> Option<u32> {
     let ok = unsafe { ProcessIdToSessionId(std::process::id(), &mut session_id) };
     if ok == 0 {
         // SAFETY: GetLastError has no preconditions.
-        let err = unsafe { GetLastError() };
-        logger.warn(
-            "session_id_unavailable",
-            &[("error_code", FieldValue::U64(u64::from(err)))],
-        );
-        return None;
+        return Err(unsafe { GetLastError() });
     }
-    Some(session_id)
+    Ok(session_id)
 }
 
 #[cfg(windows)]
@@ -640,7 +661,7 @@ mod tests {
     }
 
     #[test]
-    fn extracts_panic_payload_strings() {
+    fn extracts_and_caps_panic_payload_strings() {
         let str_payload: Box<dyn std::any::Any + Send> = Box::new("boom");
         assert_eq!(panic_payload_str(str_payload.as_ref()), "boom");
 
@@ -649,6 +670,35 @@ mod tests {
 
         let other_payload: Box<dyn std::any::Any + Send> = Box::new(42u32);
         assert_eq!(panic_payload_str(other_payload.as_ref()), "unknown");
+
+        let long_ascii = "a".repeat(MAX_PANIC_MESSAGE_BYTES + 64);
+        let long_payload: Box<dyn std::any::Any + Send> = Box::new(long_ascii);
+        assert_eq!(
+            panic_payload_str(long_payload.as_ref()).len(),
+            MAX_PANIC_MESSAGE_BYTES
+        );
+
+        // Ensure multi-byte UTF-8 truncation steps back to a valid char boundary.
+        let mut utf8_msg = "a".repeat(MAX_PANIC_MESSAGE_BYTES - 1);
+        utf8_msg.push('é'); // 2-byte UTF-8 char straddling MAX_PANIC_MESSAGE_BYTES.
+        let utf8_payload: Box<dyn std::any::Any + Send> = Box::new(utf8_msg);
+        let capped = panic_payload_str(utf8_payload.as_ref());
+        assert_eq!(capped.len(), MAX_PANIC_MESSAGE_BYTES - 1);
+        assert!(capped.chars().all(|c| c == 'a'));
+    }
+
+    #[test]
+    fn formats_panic_location_as_basename_and_line() {
+        assert_eq!(
+            format_panic_location(r"C:\Users\example\repo\crates\powertamer\src\core.rs", 42),
+            "core.rs:42"
+        );
+        assert_eq!(
+            format_panic_location("crates/powertamer/src/window.rs", 17),
+            "window.rs:17"
+        );
+        assert_eq!(format_panic_location("main.rs", 9), "main.rs:9");
+        assert_eq!(format_panic_location("", 3), "unknown:3");
     }
 
     #[test]

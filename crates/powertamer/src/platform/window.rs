@@ -258,25 +258,30 @@ pub fn run_event_loop(logger: &Logger, core: &mut CoreState) -> Result<u8, &'sta
 
     // SAFETY: Same as above; read the flag before calling DestroyWindow so no ref spans the call.
     let window_destroyed = unsafe { &*ctx_ptr }.window_destroyed.get();
+    let mut destroy_ok = true;
     if !window_destroyed {
         // SAFETY: hwnd is still a valid window handle owned by this thread.
         if unsafe { DestroyWindow(hwnd) } == 0 {
             // SAFETY: GetLastError has no preconditions.
             let err = unsafe { GetLastError() };
-            logger.warn(
+            logger.error(
                 "destroy_window_failed",
                 &[("error_code", FieldValue::U64(u64::from(err)))],
             );
+            destroy_ok = false;
         }
     }
 
-    // SAFETY: Same as above; WM_NCDESTROY cleared GWLP_USERDATA before DestroyWindow returned.
+    // SAFETY: Same as above; WM_NCDESTROY cleared GWLP_USERDATA when DestroyWindow succeeded.
     let panicked = unsafe { &*ctx_ptr }.panicked.get();
-    // SAFETY: DestroyWindow has returned (or WM_DESTROY already completed) and GWLP_USERDATA
-    // has been cleared, so no callback can reach ctx_ptr again; reclaim the allocation once.
-    unsafe { drop(Box::from_raw(ctx_ptr)) };
-
-    unregister_class(&class_name, hinstance, logger);
+    if destroy_ok {
+        // SAFETY: DestroyWindow succeeded (or WM_DESTROY already completed) and GWLP_USERDATA
+        // has been cleared, so no callback can reach ctx_ptr again; reclaim the allocation once.
+        unsafe { drop(Box::from_raw(ctx_ptr)) };
+        unregister_class(&class_name, hinstance, logger);
+    }
+    // If DestroyWindow failed, the HWND may still be live with GWLP_USERDATA pointing to
+    // ctx_ptr, so leak the WindowContext box on purpose rather than risking use-after-free.
     loop_result.map(|()| {
         if panicked {
             1
@@ -412,23 +417,28 @@ unsafe extern "system" fn wnd_proc(
 
 fn handle_message(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     if msg == WM_NCCREATE {
-        if lparam != 0 {
-            // SAFETY: During WM_NCCREATE, lparam points to a valid CREATESTRUCTW.
-            let cs = unsafe { &*(lparam as *const CREATESTRUCTW) };
-            // SAFETY: SetLastError / SetWindowLongPtrW / GetLastError are valid on hwnd.
-            unsafe {
-                SetLastError(0);
-                let prev = SetWindowLongPtrW(hwnd, GWLP_USERDATA, cs.lpCreateParams as isize);
-                if prev == 0 {
-                    let err = GetLastError();
-                    if err != 0 && !cs.lpCreateParams.is_null() {
-                        // SAFETY: lpCreateParams points to the live WindowContext passed to CreateWindowExW.
-                        let ctx = &*(cs.lpCreateParams as *const WindowContext<'_>);
-                        ctx.logger.warn(
-                            "set_window_data_failed",
-                            &[("error_code", FieldValue::U64(u64::from(err)))],
-                        );
-                    }
+        if lparam == 0 {
+            return 0;
+        }
+        // SAFETY: During WM_NCCREATE, lparam points to a valid CREATESTRUCTW.
+        let cs = unsafe { &*(lparam as *const CREATESTRUCTW) };
+        if cs.lpCreateParams.is_null() {
+            return 0;
+        }
+        // SAFETY: SetLastError / SetWindowLongPtrW / GetLastError are valid on hwnd.
+        unsafe {
+            SetLastError(0);
+            let prev = SetWindowLongPtrW(hwnd, GWLP_USERDATA, cs.lpCreateParams as isize);
+            if prev == 0 {
+                let err = GetLastError();
+                if err != 0 {
+                    // SAFETY: lpCreateParams points to the live WindowContext passed to CreateWindowExW.
+                    let ctx = &*(cs.lpCreateParams as *const WindowContext<'_>);
+                    ctx.logger.error(
+                        "set_window_data_failed",
+                        &[("error_code", FieldValue::U64(u64::from(err)))],
+                    );
+                    return 0;
                 }
             }
         }
