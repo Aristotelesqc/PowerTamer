@@ -5,10 +5,16 @@ on:
     paths:
       - assets/icons/**
       - .github/workflows/icons.yml
+      - rust-toolchain.toml
   pull_request:
     paths:
       - assets/icons/**
       - .github/workflows/icons.yml
+      - rust-toolchain.toml
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
