@@ -1,6 +1,6 @@
 # ADR 0005: System mutation ownership, journal and crash recovery
 
-- Status: proposed
+- Status: accepted
 - Date: 2026-11-30
 - Scope: minimal (v0.1); to be expanded by a later ADR
 - Builds on: [ADR 0004](0004-tier-state-machine.md) (sections 3, 8 and 9)
