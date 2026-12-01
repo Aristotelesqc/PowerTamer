@@ -1,0 +1,4225 @@
+<!DOCTYPE html>
+<html lang="fr" dir="ltr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>PowerTamer</title>
+  <link rel="icon" type="image/png" href="../../assets/icons/generated/app/app-32.png">
+  <style>
+    /* Single cascade layer declaration per ADR 0002 */
+    @layer reset, tokens, base, components, views, utilities;
+
+    @layer reset {
+      html,
+      body,
+      header,
+      nav,
+      main,
+      section,
+      article,
+      aside,
+      div,
+      span,
+      h1,
+      h2,
+      h3,
+      p,
+      ul,
+      li,
+      dl,
+      dt,
+      dd,
+      table,
+      thead,
+      tbody,
+      tr,
+      th,
+      td,
+      dialog,
+      details,
+      summary,
+      label,
+      button,
+      input,
+      select,
+      img,
+      svg {
+        box-sizing: border-box;
+      }
+
+      body {
+        margin: 0;
+      }
+
+      h1,
+      h2,
+      h3,
+      p,
+      ul,
+      dl,
+      dd {
+        margin: 0;
+      }
+
+      ul {
+        padding-inline-start: 1.25rem;
+      }
+
+      button,
+      input,
+      select {
+        font: inherit;
+        color: inherit;
+      }
+    }
+
+    @layer tokens {
+      :root {
+        color-scheme: light dark;
+
+        /* Typography ramp (DESIGN-DRAFT.md §3) */
+        --font-family-text: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+        --font-family-display: "Segoe UI Variable Display", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+        --font-family-mono: "Cascadia Mono", "Consolas", ui-monospace, monospace;
+        --font-size-caption: 0.75rem;
+        --font-size-body: 0.875rem;
+        --font-size-subtitle: 1.25rem;
+        --font-size-title: 1.75rem;
+        --line-height-caption: 1.333;
+        --line-height-body: 1.429;
+        --line-height-subtitle: 1.4;
+        --line-height-title: 1.286;
+
+        /* 4 px spacing grid in rem */
+        --space-1: 0.25rem;
+        --space-2: 0.5rem;
+        --space-3: 0.75rem;
+        --space-4: 1rem;
+        --space-5: 1.25rem;
+        --space-6: 1.5rem;
+        --space-9: 2.25rem;
+
+        /* Radii (WinUI 3) */
+        --radius-control: 0.25rem;
+        --radius-card: 0.25rem;
+        --radius-dialog: 0.5rem;
+        --radius-pill: 9999px;
+
+        /* Surfaces (Mica fallback & WinUI 3 CardBackgroundFill) */
+        --surface-mica-base: light-dark(#F3F3F3, #202020);
+        --surface-mica-tint: light-dark(rgb(0 0 0 / 0.015), rgb(255 255 255 / 0.015));
+        --surface-card: light-dark(rgb(255 255 255 / 0.70), rgb(255 255 255 / 0.0512));
+        --surface-card-secondary: light-dark(rgb(246 246 246 / 0.50), rgb(255 255 255 / 0.0326));
+        --surface-card-hover: light-dark(rgb(255 255 255 / 0.88), rgb(255 255 255 / 0.075));
+        --surface-dialog: light-dark(#FFFFFF, #2B2B2B);
+        --surface-drawer: light-dark(#F3F3F3, #272727);
+        --surface-mockup-strip: light-dark(#E9E9E9, #171717);
+
+        /* Strokes & subtle fills */
+        --stroke-card: light-dark(rgb(0 0 0 / 0.0578), rgb(0 0 0 / 0.22));
+        --stroke-divider: light-dark(rgb(0 0 0 / 0.0803), rgb(255 255 255 / 0.0837));
+        --stroke-control: light-dark(rgb(0 0 0 / 0.0578), rgb(255 255 255 / 0.0698));
+        --stroke-control-elevation: light-dark(rgb(0 0 0 / 0.1622), rgb(255 255 255 / 0.093));
+        --stroke-control-strong: light-dark(rgb(0 0 0 / 0.4458), rgb(255 255 255 / 0.5442));
+
+        --control-fill-default: light-dark(rgb(255 255 255 / 0.70), rgb(255 255 255 / 0.0605));
+        --control-fill-hover: light-dark(rgb(249 249 249 / 0.50), rgb(255 255 255 / 0.0837));
+        --control-fill-active: light-dark(rgb(249 249 249 / 0.30), rgb(255 255 255 / 0.0326));
+        --control-fill-disabled: light-dark(rgb(249 249 249 / 0.30), rgb(255 255 255 / 0.0419));
+        --control-alt-fill: light-dark(rgb(0 0 0 / 0.0241), rgb(255 255 255 / 0.0419));
+        --control-subtle-hover: light-dark(rgb(0 0 0 / 0.0373), rgb(255 255 255 / 0.0605));
+        --control-subtle-active: light-dark(rgb(0 0 0 / 0.0241), rgb(255 255 255 / 0.0419));
+
+        /* Text */
+        --text-primary: light-dark(rgb(0 0 0 / 0.8956), #FFFFFF);
+        --text-secondary: light-dark(rgb(0 0 0 / 0.6063), rgb(255 255 255 / 0.786));
+        --text-tertiary: light-dark(rgb(0 0 0 / 0.4458), rgb(255 255 255 / 0.5442));
+        --text-disabled: light-dark(rgb(0 0 0 / 0.3614), rgb(255 255 255 / 0.3628));
+
+        /* Accent (mockup default; runtime reads Windows UISettings) */
+        --accent-fill-default: light-dark(#0078D4, #60CDFF);
+        --accent-fill-hover: light-dark(color-mix(in srgb, #0078D4 90%, #000000), color-mix(in srgb, #60CDFF 90%, #000000));
+        --accent-fill-active: light-dark(color-mix(in srgb, #0078D4 80%, #000000), color-mix(in srgb, #60CDFF 80%, #000000));
+        --accent-text: light-dark(#005A9E, #99EBFF);
+        --text-on-accent: light-dark(#FFFFFF, #000000);
+
+        /* WinUI 3 signal colours (fg for icons/short tags, InfoBar body always --text-primary) */
+        --status-caution-fg: light-dark(#9D5D00, #FCE100);
+        --status-caution-bg: light-dark(#FFF4CE, #433519);
+        --status-critical-fg: light-dark(#C42B1C, #FF99A4);
+        --status-critical-bg: light-dark(#FDE7E9, #442726);
+        --status-success-fg: light-dark(#0F7B0F, #6CCB5F);
+        --status-success-bg: light-dark(#DFF6DD, #393D1B);
+        --status-info-fg: light-dark(#005FB8, #60CDFF);
+        --status-info-bg: light-dark(rgb(0 120 212 / 0.08), rgb(96 205 255 / 0.12));
+
+        /* Focus */
+        --focus-outer: light-dark(#000000, #FFFFFF);
+
+        /* Motion */
+        --motion-fast: 120ms;
+        --motion-curve: cubic-bezier(0.2, 0.9, 0.3, 1);
+      }
+
+      :root[data-theme="light"] {
+        color-scheme: light;
+      }
+
+      :root[data-theme="dark"] {
+        color-scheme: dark;
+      }
+
+      @media (forced-colors: active) {
+        :root {
+          --surface-mica-base: Canvas;
+          --surface-mica-tint: Canvas;
+          --surface-card: Canvas;
+          --surface-card-secondary: Canvas;
+          --surface-card-hover: Canvas;
+          --surface-dialog: Canvas;
+          --surface-drawer: Canvas;
+          --surface-mockup-strip: Canvas;
+          --stroke-card: CanvasText;
+          --stroke-divider: CanvasText;
+          --stroke-control: ButtonText;
+          --stroke-control-elevation: ButtonText;
+          --stroke-control-strong: ButtonText;
+          --control-fill-default: ButtonFace;
+          --control-fill-hover: ButtonFace;
+          --control-fill-active: ButtonFace;
+          --control-fill-disabled: Canvas;
+          --control-alt-fill: Canvas;
+          --control-subtle-hover: Canvas;
+          --control-subtle-active: Canvas;
+          --text-primary: CanvasText;
+          --text-secondary: CanvasText;
+          --text-tertiary: CanvasText;
+          --text-disabled: GrayText;
+          --accent-fill-default: Highlight;
+          --accent-fill-hover: Highlight;
+          --accent-fill-active: Highlight;
+          --accent-text: Highlight;
+          --text-on-accent: HighlightText;
+          --status-caution-fg: CanvasText;
+          --status-caution-bg: Canvas;
+          --status-critical-fg: CanvasText;
+          --status-critical-bg: Canvas;
+          --status-success-fg: CanvasText;
+          --status-success-bg: Canvas;
+          --status-info-fg: CanvasText;
+          --status-info-bg: Canvas;
+          --focus-outer: Highlight;
+        }
+      }
+    }
+
+    @layer base {
+      body {
+        font-family: var(--font-family-text);
+        font-size: var(--font-size-body);
+        line-height: var(--line-height-body);
+        color: var(--text-primary);
+        background-color: var(--surface-mica-base);
+        background-image: linear-gradient(160deg, var(--surface-mica-tint), transparent 65%);
+        min-block-size: 100dvh;
+        display: flex;
+        flex-direction: column;
+      }
+
+      h1 {
+        font-family: var(--font-family-display);
+        font-size: var(--font-size-title);
+        line-height: var(--line-height-title);
+        font-weight: 600;
+        letter-spacing: -0.01em;
+      }
+
+      h2 {
+        font-family: var(--font-family-text);
+        font-size: var(--font-size-body);
+        line-height: var(--line-height-body);
+        font-weight: 600;
+      }
+
+      h3 {
+        font-family: var(--font-family-text);
+        font-size: var(--font-size-body);
+        line-height: var(--line-height-body);
+        font-weight: 600;
+      }
+
+      code {
+        font-family: var(--font-family-mono);
+        font-size: var(--font-size-caption);
+      }
+
+      :where(a, button, input, select, summary, [tabindex]):focus-visible {
+        outline: 2px solid var(--focus-outer);
+        outline-offset: 2px;
+      }
+    }
+
+    @layer components {
+      /* Skip link: visually hidden until focused, clearly visible on first Tab */
+      .pt-skip-link {
+        position: fixed;
+        inset-block-start: -4rem;
+        inset-inline-start: var(--space-2);
+        z-index: 100;
+        padding-inline: var(--space-3);
+        padding-block: var(--space-2);
+        border-radius: var(--radius-control);
+        background-color: var(--surface-dialog);
+        color: var(--text-primary);
+        border: 2px solid var(--focus-outer);
+        font-weight: 600;
+        text-decoration: none;
+      }
+
+      .pt-skip-link:focus-visible {
+        inset-block-start: var(--space-2);
+      }
+
+      /* Separate mockup-only utility strip (not part of the WinUI window) */
+      .pt-mockup-strip {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: var(--space-2);
+        padding-inline: var(--space-4);
+        padding-block: var(--space-1);
+        background-color: var(--surface-mockup-strip);
+        border-block-end: 1px solid var(--stroke-divider);
+        font-size: var(--font-size-caption);
+        color: var(--text-secondary);
+      }
+
+      .pt-segmented {
+        display: inline-flex;
+        gap: 2px;
+        padding: 2px;
+        border-radius: var(--radius-control);
+        background-color: var(--control-alt-fill);
+        border: 1px solid var(--stroke-control);
+      }
+
+      .pt-segmented-btn {
+        border: 1px solid transparent;
+        background: transparent;
+        color: var(--text-secondary);
+        padding-inline: var(--space-2);
+        padding-block: 0.125rem;
+        border-radius: calc(var(--radius-control) - 1px);
+        font-size: var(--font-size-caption);
+        cursor: pointer;
+      }
+
+      .pt-segmented-btn:hover {
+        background-color: var(--control-subtle-hover);
+        color: var(--text-primary);
+      }
+
+      .pt-segmented-btn[aria-pressed="true"] {
+        background-color: var(--control-fill-default);
+        border-color: var(--stroke-control-elevation);
+        color: var(--text-primary);
+        font-weight: 600;
+      }
+
+      @media (forced-colors: active) {
+        .pt-segmented-btn[aria-pressed="true"] {
+          forced-color-adjust: none;
+          background-color: Highlight;
+          color: HighlightText;
+          border-color: Highlight;
+        }
+      }
+
+      /* App identity header inside nav pane (and narrow top bar) */
+      .pt-app-identity {
+        display: flex;
+        align-items: center;
+        gap: var(--space-3);
+        min-block-size: 2.5rem;
+        padding-inline: var(--space-3);
+        font-weight: 600;
+      }
+
+      .pt-app-icon {
+        inline-size: 1.25rem;
+        block-size: 1.25rem;
+        flex-shrink: 0;
+      }
+
+      /* Hamburger button (shown < 760 px) */
+      .pt-hamburger {
+        display: none;
+        align-items: center;
+        justify-content: center;
+        inline-size: 2.5rem;
+        block-size: 2.5rem;
+        padding: 0;
+        border: 1px solid transparent;
+        border-radius: var(--radius-control);
+        background: transparent;
+        color: var(--text-primary);
+        cursor: pointer;
+        flex-shrink: 0;
+      }
+
+      .pt-hamburger:hover {
+        background-color: var(--control-subtle-hover);
+      }
+
+      .pt-hamburger:active {
+        background-color: var(--control-subtle-active);
+      }
+
+      .pt-nav-scrim {
+        display: none;
+      }
+
+      /* Navigation pane & items (WinUI 3 NavigationView) */
+      .pt-nav-pane {
+        display: flex;
+        flex-direction: column;
+        gap: var(--space-2);
+        padding: var(--space-3);
+      }
+
+      .pt-nav-list {
+        display: flex;
+        flex-direction: column;
+        gap: var(--space-1);
+      }
+
+      .pt-nav-item {
+        position: relative;
+        display: flex;
+        align-items: center;
+        gap: var(--space-3);
+        inline-size: 100%;
+        min-block-size: 2.5rem;
+        padding-inline: var(--space-3);
+        padding-block: var(--space-2);
+        border: 1px solid transparent;
+        border-radius: var(--radius-control);
+        background: transparent;
+        color: var(--text-primary);
+        font-weight: 400;
+        text-align: start;
+        cursor: pointer;
+      }
+
+      .pt-nav-item:hover {
+        background-color: var(--control-subtle-hover);
+      }
+
+      .pt-nav-item:active {
+        background-color: var(--control-subtle-active);
+        color: var(--text-secondary);
+      }
+
+      .pt-nav-item[aria-current="page"] {
+        background-color: var(--control-subtle-hover);
+        font-weight: 400;
+      }
+
+      .pt-nav-item[aria-current="page"]::before {
+        content: "";
+        position: absolute;
+        inset-inline-start: 0;
+        inset-block-start: 50%;
+        inline-size: 0.1875rem;
+        block-size: 1rem;
+        transform: translateY(-50%);
+        border-radius: var(--radius-pill);
+        background-color: var(--accent-fill-default);
+      }
+
+      .pt-nav-icon {
+        inline-size: 1rem;
+        block-size: 1rem;
+        flex-shrink: 0;
+        color: var(--text-primary);
+      }
+
+      @media (forced-colors: active) {
+        .pt-nav-item[aria-current="page"] {
+          forced-color-adjust: none;
+          border-color: Highlight;
+          background-color: Highlight;
+          color: HighlightText;
+        }
+        .pt-nav-item[aria-current="page"] .pt-nav-icon {
+          color: HighlightText;
+        }
+        .pt-nav-item[aria-current="page"]::before {
+          background-color: HighlightText;
+        }
+      }
+
+      /* WinUI 3 SettingsCard */
+      .pt-card {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: var(--space-4);
+        min-block-size: 4.25rem;
+        padding-inline: var(--space-5);
+        padding-block: var(--space-4);
+        border-radius: var(--radius-card);
+        border: 1px solid var(--stroke-card);
+        background-color: var(--surface-card);
+      }
+
+      .pt-card-lead {
+        display: flex;
+        align-items: center;
+        gap: var(--space-4);
+        min-inline-size: 0;
+        flex: 1 1 auto;
+      }
+
+      .pt-card-icon {
+        inline-size: 1.25rem;
+        block-size: 1.25rem;
+        flex-shrink: 0;
+        color: var(--text-primary);
+      }
+
+      .pt-card-text {
+        display: flex;
+        flex-direction: column;
+        gap: 0.125rem;
+        min-inline-size: 0;
+        flex: 1 1 auto;
+      }
+
+      .pt-card-title {
+        font-size: var(--font-size-body);
+        font-weight: 400;
+        line-height: var(--line-height-body);
+        color: var(--text-primary);
+      }
+
+      .pt-card-desc {
+        font-size: var(--font-size-caption);
+        line-height: var(--line-height-caption);
+        color: var(--text-secondary);
+      }
+
+      .pt-card-control {
+        display: flex;
+        align-items: center;
+        gap: var(--space-3);
+        flex-shrink: 0;
+      }
+
+      .pt-card-block {
+        display: flex;
+        flex-direction: column;
+        gap: var(--space-3);
+        padding-inline: var(--space-5);
+        padding-block: var(--space-4);
+        border-radius: var(--radius-card);
+        border: 1px solid var(--stroke-card);
+        background-color: var(--surface-card);
+      }
+
+      /* WinUI 3 SettingsExpander (<details>) */
+      .pt-expander {
+        border-radius: var(--radius-card);
+        border: 1px solid var(--stroke-card);
+        background-color: var(--surface-card);
+        overflow: hidden;
+      }
+
+      .pt-expander-summary {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: var(--space-4);
+        flex: 1 1 auto;
+        min-inline-size: 0;
+        min-block-size: 4.25rem;
+        padding-inline: var(--space-5);
+        padding-block: var(--space-4);
+        cursor: pointer;
+        list-style: none;
+      }
+
+      .pt-expander-summary::-webkit-details-marker {
+        display: none;
+      }
+
+      .pt-expander-summary:hover {
+        background-color: var(--control-subtle-hover);
+      }
+
+      .pt-expander-right {
+        display: flex;
+        align-items: center;
+        gap: var(--space-3);
+        flex-shrink: 0;
+      }
+
+      .pt-expander-meta {
+        font-size: var(--font-size-caption);
+        color: var(--text-secondary);
+      }
+
+      .pt-chevron {
+        inline-size: 0.75rem;
+        block-size: 0.75rem;
+        flex-shrink: 0;
+        color: var(--text-secondary);
+      }
+
+      .pt-expander[open] > .pt-expander-summary .pt-chevron,
+      .pt-inline-details[open] > summary .pt-chevron {
+        transform: rotate(180deg);
+      }
+
+      @media (prefers-reduced-motion: no-preference) {
+        .pt-chevron {
+          transition-property: transform;
+          transition-duration: var(--motion-fast);
+          transition-timing-function: var(--motion-curve);
+        }
+      }
+
+      .pt-expander-body {
+        display: flex;
+        flex-direction: column;
+        background-color: var(--surface-card-secondary);
+        border-block-start: 1px solid var(--stroke-divider);
+      }
+
+      .pt-expander-row {
+        display: flex;
+        flex-direction: column;
+        gap: var(--space-3);
+        padding-inline: var(--space-5);
+        padding-block: var(--space-4);
+      }
+
+      .pt-expander-row + .pt-expander-row {
+        border-block-start: 1px solid var(--stroke-divider);
+      }
+
+      .pt-expander-row-inline {
+        flex-direction: row;
+        align-items: center;
+        justify-content: space-between;
+        gap: var(--space-4);
+      }
+
+      /* Inline disclosure ("Learn more" / "Technical details") */
+      .pt-inline-details > summary {
+        display: inline-flex;
+        align-items: center;
+        gap: var(--space-2);
+        min-block-size: 2rem;
+        color: var(--accent-text);
+        font-size: var(--font-size-body);
+        cursor: pointer;
+        list-style: none;
+      }
+
+      .pt-inline-details > summary::-webkit-details-marker {
+        display: none;
+      }
+
+      .pt-inline-details > summary:hover {
+        text-decoration: underline;
+      }
+
+      .pt-detail-list {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
+        gap: var(--space-3) var(--space-5);
+        margin-block-start: var(--space-2);
+        padding-block: var(--space-3);
+        padding-inline: var(--space-4);
+        border-radius: var(--radius-control);
+        border: 1px solid var(--stroke-divider);
+        background-color: var(--surface-card);
+        font-size: var(--font-size-caption);
+      }
+
+      .pt-detail-list dt {
+        font-weight: 600;
+        color: var(--text-primary);
+      }
+
+      .pt-detail-list dd {
+        color: var(--text-secondary);
+      }
+
+      /* ToggleSwitch */
+      .pt-switch-wrap {
+        display: inline-flex;
+        align-items: center;
+        gap: var(--space-3);
+      }
+
+      .pt-switch-state {
+        font-size: var(--font-size-body);
+        color: var(--text-primary);
+      }
+
+      .pt-switch {
+        appearance: none;
+        position: relative;
+        inline-size: 2.5rem;
+        block-size: 1.25rem;
+        margin: 0;
+        border-radius: var(--radius-pill);
+        border: 1px solid var(--stroke-control-strong);
+        background-color: var(--control-alt-fill);
+        cursor: pointer;
+        flex-shrink: 0;
+      }
+
+      .pt-switch::before {
+        content: "";
+        position: absolute;
+        inset-block-start: 50%;
+        inset-inline-start: 0.1875rem;
+        inline-size: 0.75rem;
+        block-size: 0.75rem;
+        border-radius: var(--radius-pill);
+        background-color: var(--stroke-control-strong);
+        transform: translateY(-50%);
+      }
+
+      .pt-switch:hover:not(:disabled)::before {
+        inline-size: 0.875rem;
+        block-size: 0.875rem;
+      }
+
+      .pt-switch:active:not(:disabled)::before {
+        inline-size: 1.0625rem;
+        block-size: 0.875rem;
+      }
+
+      .pt-switch:checked {
+        background-color: var(--accent-fill-default);
+        border-color: transparent;
+      }
+
+      .pt-switch:checked::before {
+        inset-inline-start: calc(100% - 0.9375rem);
+        background-color: var(--text-on-accent);
+      }
+
+      .pt-switch:checked:hover:not(:disabled) {
+        background-color: var(--accent-fill-hover);
+      }
+
+      .pt-switch:checked:hover:not(:disabled)::before {
+        inset-inline-start: calc(100% - 1.0625rem);
+      }
+
+      .pt-switch:checked:active:not(:disabled)::before {
+        inset-inline-start: calc(100% - 1.25rem);
+      }
+
+      .pt-switch:disabled {
+        opacity: 0.45;
+        cursor: not-allowed;
+      }
+
+      @media (prefers-reduced-motion: no-preference) {
+        .pt-switch,
+        .pt-switch::before {
+          transition-property: background-color, border-color, inset-inline-start, inline-size, block-size;
+          transition-duration: var(--motion-fast);
+          transition-timing-function: var(--motion-curve);
+        }
+      }
+
+      @media (forced-colors: active) {
+        .pt-switch {
+          forced-color-adjust: none;
+          border-color: ButtonText;
+          background-color: Canvas;
+        }
+        .pt-switch::before {
+          background-color: ButtonText;
+        }
+        .pt-switch:checked {
+          background-color: Highlight;
+          border-color: Highlight;
+        }
+        .pt-switch:checked::before {
+          background-color: HighlightText;
+        }
+      }
+
+      /* Buttons */
+      .pt-button {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: var(--space-2);
+        min-block-size: 2rem;
+        padding-inline: var(--space-3);
+        padding-block: var(--space-1);
+        border-radius: var(--radius-control);
+        border: 1px solid var(--stroke-control);
+        border-block-end-color: var(--stroke-control-elevation);
+        background-color: var(--control-fill-default);
+        color: var(--text-primary);
+        font-weight: 400;
+        white-space: nowrap;
+        flex-shrink: 0;
+        cursor: pointer;
+      }
+
+      .pt-button:hover:not(:disabled) {
+        background-color: var(--control-fill-hover);
+      }
+
+      .pt-button:active:not(:disabled) {
+        background-color: var(--control-fill-active);
+        color: var(--text-secondary);
+      }
+
+      .pt-button:disabled {
+        background-color: var(--control-fill-disabled);
+        color: var(--text-disabled);
+        border-color: var(--stroke-control);
+        cursor: not-allowed;
+      }
+
+      .pt-button[data-variant="accent"] {
+        background-color: var(--accent-fill-default);
+        color: var(--text-on-accent);
+        border-color: transparent;
+      }
+
+      .pt-button[data-variant="accent"]:hover:not(:disabled) {
+        background-color: var(--accent-fill-hover);
+      }
+
+      .pt-button[data-variant="accent"]:active:not(:disabled) {
+        background-color: var(--accent-fill-active);
+      }
+
+      .pt-button[data-variant="subtle"] {
+        background-color: transparent;
+        border-color: transparent;
+        color: var(--accent-text);
+      }
+
+      .pt-button[data-variant="subtle"]:hover:not(:disabled) {
+        background-color: var(--control-subtle-hover);
+      }
+
+      @media (forced-colors: active) {
+        .pt-button {
+          forced-color-adjust: none;
+          background-color: ButtonFace;
+          color: ButtonText;
+          border-color: ButtonText;
+        }
+        .pt-button[data-variant="accent"] {
+          forced-color-adjust: none;
+          background-color: Highlight;
+          color: HighlightText;
+          border-color: Highlight;
+        }
+        .pt-button:disabled {
+          background-color: Canvas;
+          color: GrayText;
+          border-color: GrayText;
+        }
+      }
+
+      /* ComboBox (<select> with appearance: base-select per ADR 0001) */
+      .pt-select {
+        min-block-size: 2rem;
+        padding-inline: var(--space-3);
+        padding-block: var(--space-1);
+        border-radius: var(--radius-control);
+        border: 1px solid var(--stroke-control);
+        border-block-end-color: var(--stroke-control-elevation);
+        background-color: var(--control-fill-default);
+        color: var(--text-primary);
+        cursor: pointer;
+      }
+
+      @supports (appearance: base-select) {
+        .pt-select,
+        .pt-select::picker(select) {
+          appearance: base-select;
+        }
+
+        .pt-select {
+          display: inline-flex;
+          align-items: center;
+          gap: var(--space-3);
+          min-inline-size: 8.5rem;
+        }
+
+        .pt-select::picker-icon {
+          color: var(--text-secondary);
+        }
+
+        .pt-select::picker(select) {
+          border-radius: var(--radius-dialog);
+          border: 1px solid var(--stroke-card);
+          background-color: var(--surface-dialog);
+          padding: var(--space-1);
+          box-shadow: 0 8px 24px rgb(0 0 0 / 0.18);
+        }
+
+        .pt-select option {
+          padding-inline: var(--space-3);
+          padding-block: var(--space-2);
+          border-radius: var(--radius-control);
+        }
+
+        .pt-select option:checked {
+          background-color: var(--control-subtle-hover);
+        }
+      }
+
+      .pt-select:hover:not(:disabled) {
+        background-color: var(--control-fill-hover);
+      }
+
+      .pt-input {
+        min-block-size: 2rem;
+        padding-inline: var(--space-3);
+        padding-block: var(--space-1);
+        border-radius: var(--radius-control);
+        border: 1px solid var(--stroke-control);
+        background-color: var(--control-fill-default);
+        color: var(--text-primary);
+      }
+
+      /* Plain WinUI 3 RadioButton rows (never tiles) */
+      .pt-radio-list {
+        display: flex;
+        flex-direction: column;
+        gap: var(--space-1);
+      }
+
+      .pt-radio-row {
+        display: flex;
+        align-items: flex-start;
+        gap: var(--space-3);
+        min-block-size: 2.25rem;
+        padding-block: 0.375rem;
+        cursor: pointer;
+      }
+
+      .pt-radio-row:has(input:disabled) {
+        cursor: not-allowed;
+      }
+
+      .pt-radio {
+        appearance: none;
+        position: relative;
+        inline-size: 1.25rem;
+        block-size: 1.25rem;
+        margin: 0.0625rem 0 0 0;
+        border-radius: var(--radius-pill);
+        border: 1px solid var(--stroke-control-strong);
+        background-color: var(--control-alt-fill);
+        flex-shrink: 0;
+        cursor: pointer;
+      }
+
+      .pt-radio:hover:not(:disabled) {
+        background-color: var(--control-subtle-hover);
+      }
+
+      .pt-radio:checked {
+        border-color: var(--accent-fill-default);
+        background-color: var(--accent-fill-default);
+      }
+
+      .pt-radio:checked::after {
+        content: "";
+        position: absolute;
+        inset-block-start: 50%;
+        inset-inline-start: 50%;
+        inline-size: 0.5rem;
+        block-size: 0.5rem;
+        border-radius: var(--radius-pill);
+        background-color: var(--text-on-accent);
+        transform: translate(-50%, -50%);
+      }
+
+      .pt-radio:disabled {
+        opacity: 0.45;
+        cursor: not-allowed;
+      }
+
+      .pt-radio-content {
+        display: flex;
+        flex-direction: column;
+        gap: 0.125rem;
+        min-inline-size: 0;
+      }
+
+      .pt-radio-row:has(input:disabled) .pt-card-title {
+        color: var(--text-disabled);
+      }
+
+      .pt-radio-rec {
+        color: var(--accent-text);
+        font-size: var(--font-size-caption);
+        margin-inline-start: var(--space-2);
+      }
+
+      .pt-reason-line {
+        font-size: var(--font-size-caption);
+        color: var(--text-secondary);
+      }
+
+      /* Plain WinUI 3 CheckBox rows (20 x 20 px, 4 px radius) */
+      .pt-check-list {
+        display: flex;
+        flex-wrap: wrap;
+        gap: var(--space-3) var(--space-5);
+      }
+
+      .pt-check-item {
+        display: inline-flex;
+        align-items: center;
+        gap: var(--space-2);
+        min-block-size: 2rem;
+        cursor: pointer;
+      }
+
+      .pt-checkbox {
+        appearance: none;
+        position: relative;
+        inline-size: 1.25rem;
+        block-size: 1.25rem;
+        margin: 0;
+        border-radius: var(--radius-control);
+        border: 1px solid var(--stroke-control-strong);
+        background-color: var(--control-alt-fill);
+        flex-shrink: 0;
+        cursor: pointer;
+      }
+
+      .pt-checkbox:hover:not(:disabled) {
+        background-color: var(--control-subtle-hover);
+      }
+
+      .pt-checkbox:checked {
+        background-color: var(--accent-fill-default);
+        border-color: var(--accent-fill-default);
+      }
+
+      .pt-checkbox:checked::after {
+        content: "";
+        position: absolute;
+        inset-block-start: 0.22rem;
+        inset-inline-start: 0.4rem;
+        inline-size: 0.35rem;
+        block-size: 0.65rem;
+        border-inline-end: 2px solid var(--text-on-accent);
+        border-block-end: 2px solid var(--text-on-accent);
+        transform: rotate(40deg);
+      }
+
+      .pt-checkbox:disabled {
+        opacity: 0.45;
+        cursor: not-allowed;
+      }
+
+      @media (forced-colors: active) {
+        .pt-radio,
+        .pt-checkbox {
+          forced-color-adjust: none;
+          border-color: ButtonText;
+          background-color: Canvas;
+        }
+        .pt-radio:checked,
+        .pt-checkbox:checked {
+          border-color: Highlight;
+          background-color: Highlight;
+        }
+        .pt-radio:checked::after {
+          background-color: HighlightText;
+        }
+        .pt-checkbox:checked::after {
+          border-color: HighlightText;
+        }
+      }
+
+      /* Range slider */
+      .pt-slider {
+        appearance: none;
+        inline-size: 100%;
+        min-inline-size: 8rem;
+        block-size: 1.5rem;
+        margin: 0;
+        background: transparent;
+        cursor: pointer;
+      }
+
+      .pt-slider::-webkit-slider-runnable-track {
+        block-size: 0.25rem;
+        border-radius: var(--radius-pill);
+        background-color: var(--stroke-control-strong);
+      }
+
+      .pt-slider::-webkit-slider-thumb {
+        appearance: none;
+        inline-size: 1.125rem;
+        block-size: 1.125rem;
+        margin-block-start: -0.4375rem;
+        border-radius: var(--radius-pill);
+        background-color: var(--accent-fill-default);
+        border: 3px solid var(--surface-card);
+        box-shadow: 0 0 0 1px var(--stroke-control-strong);
+      }
+
+      .pt-slider::-moz-range-track {
+        block-size: 0.25rem;
+        border-radius: var(--radius-pill);
+        background-color: var(--stroke-control-strong);
+      }
+
+      .pt-slider::-moz-range-thumb {
+        inline-size: 1.125rem;
+        block-size: 1.125rem;
+        border-radius: var(--radius-pill);
+        background-color: var(--accent-fill-default);
+        border: 3px solid var(--surface-card);
+      }
+
+      @media (forced-colors: active) {
+        .pt-slider {
+          forced-color-adjust: none;
+        }
+        .pt-slider::-webkit-slider-runnable-track,
+        .pt-slider::-moz-range-track {
+          background-color: ButtonText;
+        }
+        .pt-slider::-webkit-slider-thumb,
+        .pt-slider::-moz-range-thumb {
+          background-color: Highlight;
+          border-color: Canvas;
+          box-shadow: 0 0 0 1px Highlight;
+        }
+      }
+
+      /* WinUI 3 InfoBar (body text always --text-primary) */
+      .pt-infobar {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: var(--space-3);
+        min-block-size: 3rem;
+        padding-inline: var(--space-4);
+        padding-block: var(--space-3);
+        border-radius: var(--radius-card);
+        border: 1px solid var(--stroke-card);
+        background-color: var(--status-info-bg);
+      }
+
+      .pt-infobar[data-tone="caution"] {
+        background-color: var(--status-caution-bg);
+      }
+
+      .pt-infobar[data-tone="critical"] {
+        background-color: var(--status-critical-bg);
+      }
+
+      .pt-infobar[data-tone="success"] {
+        background-color: var(--status-success-bg);
+      }
+
+      .pt-infobar-lead {
+        display: flex;
+        align-items: flex-start;
+        gap: var(--space-3);
+        flex: 1 1 16rem;
+        min-inline-size: 0;
+      }
+
+      .pt-infobar-icon {
+        inline-size: 1rem;
+        block-size: 1rem;
+        flex-shrink: 0;
+        margin-block-start: 0.1875rem;
+        color: var(--status-info-fg);
+      }
+
+      .pt-infobar[data-tone="caution"] .pt-infobar-icon {
+        color: var(--status-caution-fg);
+      }
+
+      .pt-infobar[data-tone="critical"] .pt-infobar-icon {
+        color: var(--status-critical-fg);
+      }
+
+      .pt-infobar[data-tone="success"] .pt-infobar-icon {
+        color: var(--status-success-fg);
+      }
+
+      .pt-infobar-title {
+        font-weight: 600;
+        color: var(--text-primary);
+      }
+
+      .pt-infobar-body {
+        color: var(--text-primary);
+      }
+
+      .pt-infobar-actions {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: var(--space-2);
+        flex-shrink: 0;
+      }
+
+      /* Rare short text tag (never carries whole-page hierarchy) */
+      .pt-tag {
+        display: inline-flex;
+        align-items: center;
+        padding-inline: var(--space-2);
+        padding-block: 0.125rem;
+        border-radius: var(--radius-control);
+        border: 1px solid var(--stroke-divider);
+        background-color: var(--control-alt-fill);
+        color: var(--text-secondary);
+        font-size: var(--font-size-caption);
+      }
+
+      /* WinUI ContentDialog (<dialog>) */
+      .pt-dialog {
+        max-inline-size: min(34.25rem, calc(100vw - 2rem));
+        inline-size: 100%;
+        max-block-size: calc(100dvh - 2rem);
+        padding: 0;
+        border-radius: var(--radius-dialog);
+        border: 1px solid var(--stroke-card);
+        background-color: var(--surface-dialog);
+        color: var(--text-primary);
+        box-shadow: 0 24px 48px rgb(0 0 0 / 0.28);
+      }
+
+      .pt-dialog[data-size="wide"] {
+        max-inline-size: min(48rem, calc(100vw - 2rem));
+      }
+
+      .pt-dialog::backdrop {
+        background-color: rgb(0 0 0 / 0.45);
+      }
+
+      .pt-dialog-shell {
+        display: flex;
+        flex-direction: column;
+        max-block-size: calc(100dvh - 2rem);
+      }
+
+      .pt-dialog-header {
+        padding-inline: var(--space-6);
+        padding-block: var(--space-5) var(--space-3);
+      }
+
+      .pt-dialog-title {
+        font-family: var(--font-family-display);
+        font-size: var(--font-size-subtitle);
+        line-height: var(--line-height-subtitle);
+        font-weight: 600;
+      }
+
+      .pt-dialog-body {
+        padding-inline: var(--space-6);
+        padding-block: 0 var(--space-5);
+        overflow-y: auto;
+        flex: 1 1 auto;
+        min-block-size: 0;
+      }
+
+      .pt-dialog-footer {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: flex-end;
+        gap: var(--space-2);
+        padding-inline: var(--space-6);
+        padding-block: var(--space-4);
+        border-block-start: 1px solid var(--stroke-divider);
+        background-color: var(--surface-card-secondary);
+      }
+
+      /* Table inside wide comparison dialog */
+      .pt-table {
+        inline-size: 100%;
+        border-collapse: collapse;
+        font-size: var(--font-size-caption);
+      }
+
+      .pt-table th,
+      .pt-table td {
+        padding-inline: var(--space-3);
+        padding-block: var(--space-2);
+        text-align: start;
+        vertical-align: top;
+        border-block-end: 1px solid var(--stroke-divider);
+      }
+
+      .pt-table thead th {
+        font-weight: 600;
+        background-color: var(--surface-card-secondary);
+      }
+
+      .pt-table tbody th {
+        font-weight: 600;
+      }
+
+      .pt-table tbody tr:last-child th,
+      .pt-table tbody tr:last-child td {
+        border-block-end: 0;
+      }
+
+      .pt-compare-cards {
+        display: none;
+      }
+
+      .pt-log-pre {
+        margin: 0;
+        padding: var(--space-3);
+        border-radius: var(--radius-control);
+        border: 1px solid var(--stroke-divider);
+        background-color: var(--surface-card-secondary);
+        font-family: var(--font-family-mono);
+        font-size: var(--font-size-caption);
+        overflow-x: auto;
+        white-space: pre;
+      }
+    }
+
+    @layer views {
+      .pt-app-window {
+        display: grid;
+        grid-template-columns: 17.5rem minmax(0, 1fr);
+        flex: 1 1 auto;
+        min-block-size: 0;
+      }
+
+      .pt-narrow-bar {
+        display: none;
+      }
+
+      .pt-main {
+        padding-inline: var(--space-9);
+        padding-block: var(--space-6) var(--space-9);
+      }
+
+      .pt-page-container {
+        max-inline-size: 62.5rem;
+      }
+
+      .pt-page-header {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: var(--space-3);
+      }
+
+      .pt-section-heading {
+        margin-block: var(--space-4) var(--space-2);
+        font-size: var(--font-size-body);
+        font-weight: 600;
+        color: var(--text-primary);
+      }
+
+      .pt-slider-row {
+        display: grid;
+        grid-template-columns: minmax(11rem, 1fr) minmax(8rem, 13rem) auto;
+        align-items: center;
+        gap: var(--space-3);
+        padding-block: var(--space-2);
+      }
+
+      .pt-slider-row + .pt-slider-row {
+        border-block-start: 1px solid var(--stroke-divider);
+      }
+
+      .pt-slider-readout {
+        min-inline-size: 6rem;
+        text-align: end;
+        font-size: var(--font-size-caption);
+        color: var(--text-secondary);
+      }
+
+      /* Strictly under 760 px usable width: hamburger drawer, never a horizontal tab bar */
+      @media (width < 760px) {
+        .pt-app-window {
+          grid-template-columns: minmax(0, 1fr);
+          grid-template-rows: auto minmax(0, 1fr);
+        }
+
+        .pt-narrow-bar {
+          display: flex;
+          align-items: center;
+          gap: var(--space-2);
+          padding-inline: var(--space-3);
+          padding-block: var(--space-2);
+        }
+
+        .pt-hamburger {
+          display: inline-flex;
+        }
+
+        .pt-nav-pane {
+          display: none;
+        }
+
+        .pt-nav-pane[data-open="true"] {
+          display: flex;
+          position: fixed;
+          inset-block: 0;
+          inset-inline-start: 0;
+          inline-size: min(17.5rem, calc(100vw - 3rem));
+          z-index: 60;
+          background-color: var(--surface-drawer);
+          border-inline-end: 1px solid var(--stroke-card);
+          box-shadow: 0 12px 32px rgb(0 0 0 / 0.24);
+          overflow-y: auto;
+        }
+
+        .pt-nav-scrim[data-open="true"] {
+          display: block;
+          position: fixed;
+          inset: 0;
+          z-index: 50;
+          background-color: rgb(0 0 0 / 0.35);
+        }
+
+        .pt-main {
+          padding-inline: var(--space-4);
+          padding-block: var(--space-4) var(--space-6);
+        }
+
+        .pt-card,
+        .pt-expander-row-inline {
+          flex-wrap: wrap;
+        }
+
+        .pt-expander-summary {
+          flex-wrap: wrap;
+        }
+
+        .pt-slider-row {
+          grid-template-columns: minmax(0, 1fr);
+        }
+
+        .pt-slider-readout {
+          text-align: start;
+        }
+
+        /* Comparison dialog switches from table to stacked cards below 760 px */
+        .pt-compare-table-wrap {
+          display: none;
+        }
+
+        .pt-compare-cards {
+          display: flex;
+          flex-direction: column;
+          gap: var(--space-3);
+        }
+      }
+    }
+
+    @layer utilities {
+      /* Exactly the six ADR 0002 utilities */
+      .u-stack {
+        display: flex;
+        flex-direction: column;
+        gap: var(--space-1);
+      }
+
+      .u-cluster {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: var(--space-2);
+      }
+
+      .u-sr-only {
+        position: absolute !important;
+        inline-size: 1px !important;
+        block-size: 1px !important;
+        padding: 0 !important;
+        margin: -1px !important;
+        overflow: hidden !important;
+        clip-path: inset(50%) !important;
+        white-space: nowrap !important;
+        border: 0 !important;
+      }
+
+      .u-tabular {
+        font-variant-numeric: tabular-nums;
+      }
+
+      .u-truncate {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+
+      .u-scroll-region {
+        overflow-y: auto;
+        min-block-size: 0;
+      }
+    }
+  </style>
+</head>
+<body>
+  <a class="pt-skip-link" href="#main-content" id="skip-link">Aller au contenu principal</a>
+
+  <!-- Separate mockup-only control strip (outside the WinUI application surface) -->
+  <aside class="pt-mockup-strip" id="mockup-strip" aria-label="Outils de maquette">
+    <span id="mockup-strip-note">Maquette — données simulées (aucun effet réel)</span>
+    <div class="u-cluster">
+      <div class="pt-segmented" role="group" id="strip-lang-group" aria-label="Langue">
+        <button type="button" class="pt-segmented-btn" data-lang="fr" aria-pressed="true">FR</button>
+        <button type="button" class="pt-segmented-btn" data-lang="en" aria-pressed="false">EN</button>
+      </div>
+      <div class="pt-segmented" role="group" id="strip-theme-group" aria-label="Thème">
+        <button type="button" class="pt-segmented-btn" data-theme="auto" aria-pressed="true" id="strip-theme-auto">Auto</button>
+        <button type="button" class="pt-segmented-btn" data-theme="light" aria-pressed="false" id="strip-theme-light">Clair</button>
+        <button type="button" class="pt-segmented-btn" data-theme="dark" aria-pressed="false" id="strip-theme-dark">Sombre</button>
+      </div>
+    </div>
+  </aside>
+
+  <div class="pt-app-window">
+    <!-- Narrow-window top bar with 40 x 40 px hamburger button -->
+    <div class="pt-narrow-bar">
+      <button type="button" class="pt-hamburger" id="hamburger-btn" aria-expanded="false" aria-controls="nav-pane" aria-label="Ouvrir le menu">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true">
+          <path d="M2 3.5h12v1H2v-1Zm0 4h12v1H2v-1Zm0 4h12v1H2v-1Z"/>
+        </svg>
+      </button>
+      <div class="pt-app-identity">
+        <img class="pt-app-icon" src="../../assets/icons/generated/app/app-32.png" alt="">
+        <span>PowerTamer</span>
+      </div>
+    </div>
+
+    <div class="pt-nav-scrim" id="nav-scrim" data-open="false"></div>
+
+    <!-- Left navigation pane (mounted once, updated in-place to preserve focus) -->
+    <aside class="pt-nav-pane" id="nav-pane" data-open="false">
+      <div class="pt-app-identity">
+        <img class="pt-app-icon" src="../../assets/icons/generated/app/app-32.png" alt="">
+        <span>PowerTamer</span>
+      </div>
+      <nav class="pt-nav-list" id="main-nav" aria-label="Sections des paramètres">
+        <button type="button" class="pt-nav-item" data-nav="status" aria-current="page">
+          <svg class="pt-nav-icon" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 1.5a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13ZM2.5 8a5.5 5.5 0 1 1 11 0 5.5 5.5 0 0 1-11 0Zm5.5-3.25a.5.5 0 0 1 .5.5v2.9l1.95 1.13a.5.5 0 1 1-.5.86L7.75 8.88A.5.5 0 0 1 7.5 8.45V5.25a.5.5 0 0 1 .5-.5Z"/></svg>
+          <span data-nav-label="status">État</span>
+        </button>
+        <button type="button" class="pt-nav-item" data-nav="monitors">
+          <svg class="pt-nav-icon" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M3 2.5A1.5 1.5 0 0 0 1.5 4v6.5A1.5 1.5 0 0 0 3 12h4.5v1.5H5.25a.5.5 0 0 0 0 1h5.5a.5.5 0 0 0 0-1H8.5V12H13a1.5 1.5 0 0 0 1.5-1.5V4A1.5 1.5 0 0 0 13 2.5H3Zm-.5 1.5a.5.5 0 0 1 .5-.5h10a.5.5 0 0 1 .5.5v6.5a.5.5 0 0 1-.5.5H3a.5.5 0 0 1-.5-.5V4Z"/></svg>
+          <span data-nav-label="monitors">Écrans</span>
+        </button>
+        <button type="button" class="pt-nav-item" data-nav="tiers">
+          <svg class="pt-nav-icon" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M12.5 2a1.5 1.5 0 0 1 1.5 1.5v9a1.5 1.5 0 0 1-1.5 1.5h-1A1.5 1.5 0 0 1 10 12.5v-9A1.5 1.5 0 0 1 11.5 2h1Zm-4 3A1.5 1.5 0 0 1 10 6.5v6A1.5 1.5 0 0 1 8.5 14h-1A1.5 1.5 0 0 1 6 12.5v-6A1.5 1.5 0 0 1 7.5 5h1Zm-4 3A1.5 1.5 0 0 1 6 9.5v3A1.5 1.5 0 0 1 4.5 14h-1A1.5 1.5 0 0 1 2 12.5v-3A1.5 1.5 0 0 1 3.5 8h1Z"/></svg>
+          <span data-nav-label="tiers">Paliers</span>
+        </button>
+        <button type="button" class="pt-nav-item" data-nav="keepAwake">
+          <svg class="pt-nav-icon" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M9.38 1.52a.5.5 0 0 1 .18.58L8.18 6h3.32a.5.5 0 0 1 .4.8l-5 6.5a.5.5 0 0 1-.87-.46L7.32 9H4.5a.5.5 0 0 1-.4-.8l4.5-6.5a.5.5 0 0 1 .78-.18ZM5.52 8H8a.5.5 0 0 1 .48.64l-.65 2.34L10.48 7H7.5a.5.5 0 0 1-.47-.66l.97-2.8L5.52 8Z"/></svg>
+          <span data-nav-label="keepAwake">Maintien éveillé</span>
+        </button>
+        <button type="button" class="pt-nav-item" data-nav="general">
+          <svg class="pt-nav-icon" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M7.07 1.65a1 1 0 0 1 1.86 0l.38.94a1 1 0 0 0 1.25.56l.95-.35a1 1 0 0 1 1.31 1.31l-.35.95a1 1 0 0 0 .56 1.25l.94.38a1 1 0 0 1 0 1.86l-.94.38a1 1 0 0 0-.56 1.25l.35.95a1 1 0 0 1-1.31 1.31l-.95-.35a1 1 0 0 0-1.25.56l-.38.94a1 1 0 0 1-1.86 0l-.38-.94a1 1 0 0 0-1.25-.56l-.95.35a1 1 0 0 1-1.31-1.31l.35-.95a1 1 0 0 0-.56-1.25l-.94-.38a1 1 0 0 1 0-1.86l.94-.38a1 1 0 0 0 .56-1.25l-.35-.95a1 1 0 0 1 1.31-1.31l.95.35a1 1 0 0 0 1.25-.56l.38-.94ZM8 6a2 2 0 1 0 0 4 2 2 0 0 0 0-4Z"/></svg>
+          <span data-nav-label="general">Général</span>
+        </button>
+      </nav>
+    </aside>
+
+    <main id="main-content" class="pt-main u-scroll-region" tabindex="-1">
+      <div class="pt-page-container" id="page-root"></div>
+    </main>
+  </div>
+
+  <!-- Native dialogs (WinUI ContentDialog) -->
+  <dialog class="pt-dialog" data-size="wide" id="dialog-compare" aria-labelledby="dialog-compare-title"></dialog>
+  <dialog class="pt-dialog" id="dialog-guided-test" aria-labelledby="dialog-guided-test-title"></dialog>
+  <dialog class="pt-dialog" data-size="wide" id="dialog-logs" aria-labelledby="dialog-logs-title"></dialog>
+  <dialog class="pt-dialog" id="dialog-quit" aria-labelledby="dialog-quit-title"></dialog>
+
+  <div class="u-sr-only" aria-live="polite" id="live-announcer"></div>
+
+  <script>
+    "use strict";
+
+    // =========================================================================
+    // 1. Translations (ADR 0003 spirit: exact FR/EN key parity, French NBSP)
+    // =========================================================================
+    const NBSP = "\u00A0";
+
+    const MESSAGES = {
+      fr: {
+        "app.title": "PowerTamer — Paramètres",
+        "common.skipToContent": "Aller au contenu principal",
+        "common.on": "Activé",
+        "common.off": "Désactivé",
+        "common.close": "Fermer",
+        "common.cancel": "Annuler",
+        "common.confirm": "Confirmer",
+        "common.back": "Retour",
+        "common.recommended": "Recommandé",
+        "common.default": "Par défaut",
+        "common.learnMore": "En savoir plus sur ce mode",
+        "common.technicalDetails": "Détails techniques",
+        "common.langGroup": "Langue",
+        "common.themeGroup": "Thème",
+        "common.theme.auto": "Auto",
+        "common.theme.light": "Clair",
+        "common.theme.dark": "Sombre",
+        "common.menuOpen": "Ouvrir le menu",
+        "common.menuClose": "Fermer le menu",
+
+        "mockup.stripAria": "Outils de maquette",
+        "mockup.note": "Maquette — données simulées (aucun effet réel sur Windows)",
+        "mockup.stoppedTitle": "Noyau PowerTamer arrêté (simulation)",
+        "mockup.stoppedBody": "La simulation a restauré les écrans possédés dont l'extinction était gérée, libéré la requête d'alimentation et arrêté l'arrière-plan.",
+        "mockup.restart": "Relancer la simulation",
+
+        "nav.aria": "Sections des paramètres",
+        "nav.status": "État",
+        "nav.monitors": "Écrans",
+        "nav.tiers": "Paliers",
+        "nav.keepAwake": "Maintien éveillé",
+        "nav.general": "Général",
+
+        "status.title": "État",
+        "status.section.summary": "Fonctionnement actuel",
+        "status.tierCard.title": "Palier effectif",
+        "status.tier.active": "Actif",
+        "status.tier.away": "Absent",
+        "status.tier.drowsy": "Somnolent",
+        "status.tier.forcedTag": "Forcé",
+        "status.tier.causeLine": "Cause\u00A0: {cause}",
+        "status.tier.samplerLine": "Observation\u00A0: {sampler}",
+        "status.tier.sampler.stopped": "Arrêtée (zéro réveil périodique)",
+        "status.tier.sampler.suspended": "Suspendue (forçage manuel)",
+        "status.cause.local_input": "Présence locale probable à la console",
+        "status.cause.policy_paused": "Paliers mis en pause (base Actif maintenue)",
+        "status.cause.manual_override_away": "Forçage manuel vers Absent (expire dans {min}\u00A0min)",
+        "status.cause.manual_override_drowsy": "Forçage manuel vers Somnolent (expire dans {min}\u00A0min)",
+        "status.overrideRelease": "Libérer",
+        "status.streamThrottle.title": "Diffusion à distance ralentie",
+        "status.streamThrottle.body": "Un bail de diffusion à distance est actif, mais le palier Somnolent est forcé manuellement. Libérez le forçage pour retrouver des performances normales.",
+        "status.keepAwakeCard.title": "Maintien éveillé",
+        "status.keepAwakeCard.descActive": "Empêche la mise en veille automatique d'inactivité (indépendant des paliers).",
+        "status.keepAwakeCard.descInactive": "Inactif — la mise en veille Windows reste libre (indépendant des paliers).",
+
+        "status.section.monitors": "Écrans détectés",
+        "status.monitors.line": "{mode} · {hw} · {ownership}",
+        "status.monitors.hwOff": "Éteint",
+        "status.monitors.hwOn": "Allumé",
+        "status.monitors.ownedApplied": "géré et éteint par PowerTamer (confiance présumée)",
+        "status.monitors.ownedAppliedYielded": "géré et éteint avant la diffusion (confiance présumée, politique d'écran cédée au bail)",
+        "status.monitors.ownedRestored": "géré, rallumé (retour non vérifié par lecture)",
+        "status.monitors.managedOn": "géré par PowerTamer",
+        "status.monitors.unmanaged": "laissé à Windows",
+
+        "status.section.leases": "Baux de diffusion à distance",
+        "status.leases.note": "Tant qu'un bail est actif, le palier automatique évite Somnolent et cède la politique d'écran (un forçage manuel de débogage reste possible).",
+        "status.leases.empty": "Aucun bail de diffusion actif.",
+        "status.leases.releaseAll": "Tout libérer",
+        "status.leases.releaseOne": "Libérer",
+        "status.leases.releaseAria": "Libérer le bail de {owner}",
+        "status.leases.bound": "Âge\u00A0: {age}\u00A0min · lié au processus hôte",
+        "status.leases.unbound": "Âge\u00A0: {age}\u00A0min · expire dans {ttl}\u00A0min",
+
+        "status.section.events": "Événements récents",
+        "status.events.empty": "Aucun événement récent.",
+        "event.lease_active": "Bail de diffusion acquis ({owner}) — politique d'écran cédée",
+        "event.lease_released_still_active": "Bail libéré ({owner}) — un autre bail reste actif",
+        "event.lease_last_released": "Dernier bail libéré ({owner}) — réconciliation d'écran après courte stabilisation",
+        "event.leases_all_released": "Tous les baux de diffusion libérés — réconciliation d'écran",
+        "event.monitor_off": "{model} ({port}) éteint par PowerTamer",
+        "event.monitor_woken": "{model} ({port}) rallumé manuellement",
+        "event.monitors_restored": "{n, plural, one {# écran possédé rallumé} other {# écrans possédés rallumés}}",
+        "event.mode_changed": "Mode d'arrêt de {model} ({port}) réglé sur «\u00A0{mode}\u00A0»",
+        "event.hub_changed": "Hub USB mis à jour pour {model} ({port})",
+        "event.guided_test_done": "Test guidé enregistré pour {model} ({port})",
+        "event.tiers_paused": "Paliers mis en pause (maintien éveillé inchangé)",
+        "event.tiers_resumed": "Paliers repris",
+        "event.override_set": "Forçage manuel activé vers {tier} ({min}\u00A0min)",
+        "event.override_released": "Forçage manuel libéré",
+        "event.preset_changed": "Profil de sensibilité réglé sur «\u00A0{preset}\u00A0»",
+        "event.away_idle_changed": "Délai d'inactivité Absent mis à jour",
+        "event.keep_awake_on": "Maintien éveillé activé",
+        "event.keep_awake_off": "Maintien éveillé désactivé",
+        "event.setting_changed": "Paramètre modifié\u00A0: {name}",
+        "event.core_stopped": "Noyau arrêté (simulation)",
+
+        "monitors.title": "Écrans",
+        "monitors.actions.compare": "Comparer les modes",
+        "monitors.actions.restoreOwned": "Restaurer les écrans possédés",
+        "monitors.actions.wakeNow": "Allumer maintenant",
+        "monitors.actions.wakeAria": "Allumer {model} ({port}) maintenant",
+        "monitors.windowsTimeoutNote": "Délai Windows lu sur le profil actif\u00A0: {winTimeout}\u00A0min (écran verrouillé\u00A0: {lockTimeout}\u00A0min). Deux écrans identiques sont réglés séparément.",
+        "monitors.card.title": "{model} — {port}",
+        "monitors.card.summary": "{mode} · {hw}",
+        "monitors.card.summaryUntested": "Non testé · laissé à Windows",
+        "monitors.unknown.title": "Modèle non testé",
+        "monitors.unknown.body": "Cet écran reste sur «\u00A0Ne rien faire\u00A0» tant que son comportement réel n'a pas été vérifié.",
+        "monitors.unknown.cta": "Lancer le test guidé",
+        "monitors.unknown.ctaAria": "Lancer le test guidé pour {model} ({port})",
+        "monitors.retestCta": "Relancer le test guidé",
+        "monitors.retestAria": "Relancer le test guidé pour {model} ({port})",
+
+        "monitors.hub.heading": "Périphériques sur le hub USB de cet écran",
+        "monitors.hub.desc": "PowerTamer désactive les modes qui coupent le hub si votre caméra ou vos entrées en dépendent.",
+        "monitors.hub.webcam": "Webcam Windows Hello",
+        "monitors.hub.keyboard": "Clavier",
+        "monitors.hub.mouse": "Souris",
+        "monitors.hub.otherInput": "Un autre clavier ou une autre souris utilisable est branché ailleurs sur ce PC",
+
+        "monitors.conflict.title": "Le mode actuel ne convient plus à ce hub",
+        "monitors.conflict.bodyWebcam": "Une webcam Windows Hello est déclarée sur ce hub. Le mode «\u00A0{from}\u00A0» coupe le hub et risque de bloquer la reconnaissance faciale. Choisissez un mode compatible\u00A0:",
+        "monitors.conflict.bodyInput": "Un clavier ou une souris dépend de ce hub sans autre périphérique d'entrée sur le PC. Le mode «\u00A0{from}\u00A0» coupe le hub et vous empêcherait de réveiller l'écran. Choisissez un mode compatible\u00A0:",
+        "monitors.conflict.applyRec": "Choisir «\u00A0{mode}\u00A0»",
+        "monitors.conflict.chooseSafe": "Choisir «\u00A0Ne rien faire\u00A0»",
+
+        "monitors.coexistence.title": "Choix requis pour les autres écrans",
+        "monitors.coexistence.body": "Le mode «\u00A0{mode}\u00A0» empêche Windows d'éteindre automatiquement les écrans. {n, plural, one {# autre écran est} other {# autres écrans sont}} actuellement sur «\u00A0Ne rien faire\u00A0» et resteront donc allumés indéfiniment.",
+        "monitors.coexistence.confirm": "Appliquer quand même",
+
+        "monitors.mode.heading": "Mode d'arrêt",
+        "monitors.mode.off.title": "Éteindre complètement l'écran",
+        "monitors.mode.off.short": "Écran totalement noir et économie maximale.",
+        "monitors.mode.standby.title": "Mettre en veille",
+        "monitors.mode.standby.short": "Écran noir, proche de l'arrêt ; garde parfois le hub USB alimenté.",
+        "monitors.mode.cutSignal.title": "Couper le signal vidéo",
+        "monitors.mode.cutSignal.short": "Détache cet écran du bureau Windows pour qu'il passe en veille «\u00A0Aucun signal\u00A0».",
+        "monitors.mode.dimOnly.title": "Baisser la luminosité au minimum",
+        "monitors.mode.dimOnly.short": "Garde la dalle faiblement allumée pour conserver le hub USB actif en permanence.",
+        "monitors.mode.doNothing.title": "Ne rien faire",
+        "monitors.mode.doNothing.short": "Laisse Windows gérer cet écran selon son délai global.",
+
+        "monitors.disabled.noControl": "Indisponible\u00A0: cet écran ne répond pas aux commandes d'alimentation sur cette prise.",
+        "monitors.disabled.unknownUntested": "Verrouillé\u00A0: lancez d'abord le test guidé pour vérifier cet écran.",
+        "monitors.disabled.standbyUnsupported": "Incompatible\u00A0: sur ce modèle, la veille simple ne reste pas stable avec le signal actif.",
+        "monitors.disabled.hubWebcam": "Désactivé\u00A0: coupe le hub USB alors qu'une webcam Windows Hello y est branchée.",
+        "monitors.disabled.hubInput": "Désactivé\u00A0: coupe le hub USB alors que votre seul clavier ou souris y est branché.",
+
+        "monitors.learn.title": "Détails pour «\u00A0{mode}\u00A0»",
+        "monitors.learn.openCompare": "Comparer tous les modes",
+        "monitors.detail.screen": "Écran",
+        "monitors.detail.usb": "Périphériques USB",
+        "monitors.detail.hello": "Windows Hello",
+        "monitors.detail.windows": "Fenêtres ouvertes",
+        "monitors.detail.power": "Économie d'énergie",
+        "monitors.detail.recovery": "En cas de blocage",
+
+        "monitors.mode.off.detail.screen": "Dalle totalement éteinte avant le délai Windows.",
+        "monitors.mode.off.detail.usb": "Le hub USB est coupé sur la plupart des modèles.",
+        "monitors.mode.off.detail.hello": "Échoue si la webcam est sur le hub (délai de reconnexion trop long).",
+        "monitors.mode.off.detail.windows": "Les fenêtres peuvent bouger au réveil si la prise perd la détection d'écran.",
+        "monitors.mode.off.detail.power": "Économie maximale (près de 0\u00A0W sur l'écran).",
+        "monitors.mode.off.detail.recovery": "Bouton d'alimentation de l'écran, autre clavier ou restauration en ligne de commande.",
+
+        "monitors.mode.standby.detail.screen": "Dalle noire en veille matérielle.",
+        "monitors.mode.standby.detail.usb": "Selon le modèle mesuré, le hub peut rester alimenté.",
+        "monitors.mode.standby.detail.hello": "Fonctionne immédiatement si le hub reste alimenté.",
+        "monitors.mode.standby.detail.windows": "Préserve souvent la disposition des fenêtres.",
+        "monitors.mode.standby.detail.power": "Très faible consommation (~0,5 à 1\u00A0W).",
+        "monitors.mode.standby.detail.recovery": "Clavier du hub s'il reste alimenté, sinon bouton de l'écran.",
+
+        "monitors.mode.cutSignal.detail.screen": "Noir via la veille «\u00A0Aucun signal\u00A0» propre à l'écran.",
+        "monitors.mode.cutSignal.detail.usb": "Dépend du modèle et des réglages d'économie de l'écran.",
+        "monitors.mode.cutSignal.detail.hello": "Fonctionne si le hub reste alimenté sans signal vidéo.",
+        "monitors.mode.cutSignal.detail.windows": "Windows déplace les fenêtres vers les autres écrans puis les remet au réveil.",
+        "monitors.mode.cutSignal.detail.power": "Faible en veille «\u00A0Aucun signal\u00A0», mais maintient les écrans non gérés allumés.",
+        "monitors.mode.cutSignal.detail.recovery": "Réattachement automatique au déverrouillage.",
+
+        "monitors.mode.dimOnly.detail.screen": "Reste allumé au rétroéclairage minimal ; légère lueur visible.",
+        "monitors.mode.dimOnly.detail.usb": "Hub USB garanti alimenté en permanence.",
+        "monitors.mode.dimOnly.detail.hello": "Reconnaissance faciale immédiate au déverrouillage.",
+        "monitors.mode.dimOnly.detail.windows": "Aucun déplacement de fenêtres.",
+        "monitors.mode.dimOnly.detail.power": "Économie la plus faible et maintient les écrans non gérés allumés.",
+        "monitors.mode.dimOnly.detail.recovery": "Luminosité précédente rétablie automatiquement au réveil.",
+
+        "monitors.mode.doNothing.detail.screen": "Windows applique son délai global d'extinction.",
+        "monitors.mode.doNothing.detail.usb": "Géré par Windows selon la mise en veille de l'écran.",
+        "monitors.mode.doNothing.detail.hello": "Comportement Windows habituel.",
+        "monitors.mode.doNothing.detail.windows": "Peut provoquer des déconnexions répétées sur certains modèles DisplayPort.",
+        "monitors.mode.doNothing.detail.power": "Suit le délai Windows (ou reste allumé si un autre écran bloque la veille écran).",
+        "monitors.mode.doNothing.detail.recovery": "Aucune action de PowerTamer.",
+
+        "monitors.tech.edid": "Identifiant modèle (EDID)",
+        "monitors.tech.instance": "Identifiant d'instance simulé",
+        "monitors.tech.ddc": "Commande matérielle (DDC/CI)",
+        "monitors.tech.ddcYes": "Prise en charge (VCP 0xD6 / 0x10)",
+        "monitors.tech.ddcNo": "Non détectée sur cette prise",
+        "monitors.tech.quirk": "Fiche modèle",
+        "monitors.tech.quirkProtectiveActive": "Quirk protecteur actif (-{lead}\u00A0s avant le délai Windows, VCP 0xD6 = 5) contre la boucle DisplayPort",
+        "monitors.tech.quirkProtectiveIdle": "Quirk protecteur présent en fiche modèle (inactif dans le mode actuel)",
+        "monitors.tech.quirkTested": "Capacités mesurées par le test guidé (simulation)",
+        "monitors.tech.quirkUnknown": "Aucune fiche vérifiée pour ce modèle",
+        "monitors.tech.journal": "Journal de mutation",
+        "monitors.tech.journalApplied": "Phase\u00A0: applied · confiance\u00A0: presumed",
+        "monitors.tech.journalRestoreUnverified": "Phase\u00A0: restore_unverified · confiance\u00A0: presumed",
+        "monitors.tech.journalNone": "Aucune écriture en attente",
+        "monitors.tech.cli": "Récupération hors interface\u00A0: powertamer --restore-owned",
+
+        "compare.title": "Comparaison des modes d'arrêt",
+        "compare.intro": "Compromis mesurés et documentés, classés du plus sombre au repli Windows.",
+        "compare.col.mode": "Mode",
+        "compare.col.screen": "Écran",
+        "compare.col.usb": "Hub USB",
+        "compare.col.hello": "Windows Hello",
+        "compare.col.windows": "Fenêtres",
+        "compare.col.power": "Économie",
+
+        "guided.title": "Test guidé — {model} ({port})",
+        "guided.simNote": "Simulation interactive\u00A0: aucun signal matériel réel n'est envoyé.",
+        "guided.stepLabel": "Étape {current} sur {total}",
+        "guided.step1.title": "Préparation du test",
+        "guided.step1.bodyDdc": "PowerTamer vérifie le contrôle matériel de l'écran et relève vos réglages Windows avant d'essayer chaque mode brièvement.",
+        "guided.step1.bodyNoDdc": "Aucun contrôle matériel direct n'est détecté sur cette prise. Le test ignore donc les commandes directes et vérifie uniquement la coupure du signal vidéo.",
+        "guided.step2.title": "Observations simulées par mode",
+        "guided.step2.body": "Cochez ou ajustez les observations simulées ci-dessous pour vérifier comment les recommandations s'adaptent\u00A0:",
+        "guided.probe.offWorks": "Éteindre complètement\u00A0: l'écran s'éteint et se rallume correctement",
+        "guided.probe.offCutsHub": "Éteindre complètement\u00A0: le hub USB perd son alimentation",
+        "guided.probe.standbyStable": "Mettre en veille\u00A0: reste noir sans boucle de reconnexion",
+        "guided.probe.standbyKeepsHub": "Mettre en veille\u00A0: garde le hub USB alimenté",
+        "guided.probe.cutSignalWorks": "Couper le signal vidéo\u00A0: passe en veille sans erreur",
+        "guided.probe.cutSignalCutsHub": "Couper le signal vidéo\u00A0: le hub USB perd son alimentation",
+        "guided.step3.title": "Résultats simulés et choix",
+        "guided.step3.recLine": "Mode recommandé d'après ces résultats (simulation)\u00A0: «\u00A0{mode}\u00A0».",
+        "guided.step3.protectiveNote": "Le quirk protecteur connu pour ce modèle est conservé.",
+        "guided.next": "Suivant",
+        "guided.applyRec": "Appliquer «\u00A0{mode}\u00A0»",
+        "guided.saveOnly": "Enregistrer les mesures seulement",
+
+        "tiers.title": "Paliers",
+        "tiers.section.explain": "Fonctionnement des trois paliers",
+        "tiers.explain.active": "Présence locale détectée\u00A0: profil Windows normal inchangé, aucune mesure CPU périodique.",
+        "tiers.explain.away": "Session verrouillée, distante ou inactive\u00A0: politique d'écran appliquée, puissance normale conservée (baux de diffusion et tâches distantes préservés).",
+        "tiers.explain.drowsy": "Inoccupé avec charge CPU faible et continue pendant le délai de calme\u00A0: restrictions légères et réversibles ; sort rapidement dès qu'une charge soutenue reprend.",
+        "tiers.section.controls": "Contrôle et débogage",
+        "tiers.pause.title": "Mettre les paliers en pause",
+        "tiers.pause.desc": "Maintient le comportement normal (Actif) et arrête l'observation. Ne coupe pas le maintien éveillé.",
+        "tiers.awayIdle.title": "Délai d'inactivité avant Absent",
+        "tiers.awayIdle.desc": "Suit par défaut le délai d'extinction d'écran Windows ({winMin}\u00A0min), ou un délai personnalisé si Windows est sur «\u00A0Jamais\u00A0».",
+        "tiers.awayIdle.followWin": "Suivre Windows ({winMin}\u00A0min)",
+        "tiers.awayIdle.custom": "Délai personnalisé",
+        "tiers.awayIdle.sliderLabel": "Délai personnalisé vers Absent (60\u00A0s – 7\u00A0200\u00A0s)",
+        "tiers.override.title": "Forçage manuel de débogage",
+        "tiers.override.desc": "Force Absent ou Somnolent avec expiration automatique. N'est jamais conservé après redémarrage.",
+        "tiers.override.ttlLabel": "Durée (min)",
+        "tiers.override.forceAway": "Forcer Absent",
+        "tiers.override.forceDrowsy": "Forcer Somnolent",
+        "tiers.override.release": "Libérer",
+        "tiers.override.streamNote": "Un bail de diffusion à distance est actif\u00A0: forcer Somnolent ralentira la diffusion.",
+        "tiers.section.presets": "Sensibilité",
+        "tiers.presets.legend": "Profil de sensibilité vers Somnolent",
+        "tiers.preset.cautious.title": "Prudent",
+        "tiers.preset.cautious.desc": "Attend 300\u00A0s de calme avant Somnolent et sort immédiatement au premier relevé de charge.",
+        "tiers.preset.balanced.title": "Équilibré (défaut)",
+        "tiers.preset.balanced.desc": "Entre après 120\u00A0s de calme, confirme sur 2 relevés (1\u00A0s).",
+        "tiers.preset.saver.title": "Économe",
+        "tiers.preset.saver.desc": "Entre plus tôt (60\u00A0s) avec des seuils plus larges. Ralentir un calcul peut toutefois parfois augmenter l'énergie totale consommée.",
+        "tiers.preset.custom": "Personnalisé",
+        "tiers.advanced.title": "Réglages avancés des seuils",
+        "tiers.advanced.desc": "Ajuster manuellement chaque seuil de charge et de temporisation.",
+        "tiers.advanced.dwell": "Délai de calme Absent → Somnolent (30\u00A0s – 3\u00A0600\u00A0s)",
+        "tiers.advanced.enterCore": "Entrée — cœur le plus chargé (5\u00A0% – 50\u00A0%)",
+        "tiers.advanced.enterTotal": "Entrée — processeur global (2\u00A0% – 40\u00A0%)",
+        "tiers.advanced.enterBusy": "Entrée — cœurs actifs > 10\u00A0% (0,10 – 2,00)",
+        "tiers.advanced.exitCore": "Sortie — cœur le plus chargé (≥ entrée + 10\u00A0%)",
+        "tiers.advanced.exitTotal": "Sortie — processeur global (≥ entrée + 5\u00A0%)",
+        "tiers.advanced.exitBusy": "Sortie — cœurs actifs (≥ entrée + 0,25)",
+        "tiers.advanced.confirm": "Sortie — relevés de confirmation à 1\u00A0s (1 – 5)",
+        "tiers.advanced.reset": "Rétablir le profil Équilibré",
+        "tiers.val.seconds": "{v}\u00A0s",
+        "tiers.val.percent": "{v}\u00A0%",
+        "tiers.val.busyCores": "{v} cœurs actifs",
+        "tiers.val.samples": "{v} ({sec}\u00A0s)",
+
+        "keepAwake.title": "Maintien éveillé",
+        "keepAwake.section.main": "Comportement",
+        "keepAwake.toggle.title": "Empêcher la veille automatique d'inactivité",
+        "keepAwake.toggle.desc": "La mise en veille manuelle et l'hibernation depuis Windows restent toujours possibles.",
+        "keepAwake.reason.title": "Motif déclaré à Windows",
+        "keepAwake.reason.active": "Maintien éveillé PowerTamer actif (préférence utilisateur)",
+        "keepAwake.reason.inactive": "Aucune requête active",
+        "keepAwake.modernStandby.title": "Veille moderne sur batterie",
+        "keepAwake.modernStandby.body": "Sur un PC en veille moderne fonctionnant sur batterie, Windows peut interrompre les requêtes de maintien éveillé. Le maintien permanent n'est fiable que sur secteur.",
+        "keepAwake.schedule.title": "Horaire hebdomadaire (prévu plus tard)",
+        "keepAwake.schedule.desc": "En dehors des plages choisies, Windows retrouvera sa veille normale.",
+        "keepAwake.schedule.notReady": "Aperçu non actif dans cette version — la logique horaire viendra séparément.",
+        "keepAwake.schedule.enable": "Activer l'horaire (aperçu)",
+        "keepAwake.schedule.days": "Jours actifs",
+        "keepAwake.schedule.from": "Début",
+        "keepAwake.schedule.to": "Fin",
+        "keepAwake.schedule.stateOff": "Horaire désactivé — le bouton principal ci-dessus décide seul.",
+        "keepAwake.schedule.stateKaOff": "Maintien éveillé désactivé — aucune requête tenue, quel que soit l'horaire.",
+        "keepAwake.schedule.stateNoDays": "Aucun jour sélectionné — la veille Windows reste autorisée toute la semaine.",
+        "keepAwake.schedule.stateActive": "Dans la plage prévue (heure simulée {now}) — maintien actif jusqu'à {end}.",
+        "keepAwake.schedule.stateInactive": "Hors plage prévue (heure simulée {now}) — veille Windows autorisée jusqu'à {start}.",
+        "keepAwake.day.0": "Lun",
+        "keepAwake.day.1": "Mar",
+        "keepAwake.day.2": "Mer",
+        "keepAwake.day.3": "Jeu",
+        "keepAwake.day.4": "Ven",
+        "keepAwake.day.5": "Sam",
+        "keepAwake.day.6": "Dim",
+        "keepAwake.tech.api": "Mécanisme Windows\u00A0: PowerCreateRequest + PowerSetRequest (visible dans powercfg /requests).",
+
+        "general.title": "Général",
+        "general.section.app": "Application et comportement",
+        "general.language.title": "Langue de l'interface",
+        "general.language.desc": "Appliquée immédiatement à cette fenêtre, au menu de notification et au motif système.",
+        "general.language.fr": "Français",
+        "general.language.en": "English",
+        "general.appearance.title": "Apparence",
+        "general.appearance.desc": "Suit le thème de Windows par défaut.",
+        "general.startup.title": "Démarrer avec Windows",
+        "general.startup.desc": "Lance PowerTamer en arrière-plan à l'ouverture de session sans droits administrateur.",
+        "general.tray.title": "Icône dans la zone de notification",
+        "general.tray.desc": "Affiche l'état actif ou en pause près de l'horloge.",
+        "general.tray.hiddenNote": "Si l'icône est masquée, relancer PowerTamer ouvrira cette fenêtre et vous pourrez quitter l'application ici.",
+        "general.section.diagnostics": "Diagnostics et contrôle",
+        "general.logs.title": "Journaux de diagnostic",
+        "general.logs.descPrefix": "Emplacement\u00A0:",
+        "general.logs.open": "Afficher un aperçu",
+        "general.quit.title": "Processus d'arrière-plan",
+        "general.quit.desc": "Rétablit les écrans gérés et libère les requêtes avant de fermer.",
+        "general.quit.cta": "Quitter PowerTamer",
+        "general.logsDialog.title": "Journaux de diagnostic (simulés)",
+        "general.logsDialog.note": "Extrait factice sans chemin personnel ni numéro de série réel.",
+        "general.quitDialog.title": "Quitter PowerTamer\u00A0?",
+        "general.quitDialog.body": "Dans l'application réelle, les écrans gérés éteints sont rétablis (sauf cession à un bail actif ou autre session), les requêtes d'alimentation sont libérées et le noyau s'arrête."
+      },
+      en: {
+        "app.title": "PowerTamer — Settings",
+        "common.skipToContent": "Skip to main content",
+        "common.on": "On",
+        "common.off": "Off",
+        "common.close": "Close",
+        "common.cancel": "Cancel",
+        "common.confirm": "Confirm",
+        "common.back": "Back",
+        "common.recommended": "Recommended",
+        "common.default": "Default",
+        "common.learnMore": "Learn more about this mode",
+        "common.technicalDetails": "Technical details",
+        "common.langGroup": "Language",
+        "common.themeGroup": "Theme",
+        "common.theme.auto": "Auto",
+        "common.theme.light": "Light",
+        "common.theme.dark": "Dark",
+        "common.menuOpen": "Open navigation menu",
+        "common.menuClose": "Close navigation menu",
+
+        "mockup.stripAria": "Mockup controls",
+        "mockup.note": "Mockup — simulated data (no real Windows effect)",
+        "mockup.stoppedTitle": "PowerTamer core stopped (simulation)",
+        "mockup.stoppedBody": "The simulation restored owned monitors that were turned off, released power requests, and stopped the background process.",
+        "mockup.restart": "Restart simulation",
+
+        "nav.aria": "Settings sections",
+        "nav.status": "Status",
+        "nav.monitors": "Monitors",
+        "nav.tiers": "Tiers",
+        "nav.keepAwake": "Keep-awake",
+        "nav.general": "General",
+
+        "status.title": "Status",
+        "status.section.summary": "Current operation",
+        "status.tierCard.title": "Effective tier",
+        "status.tier.active": "Active",
+        "status.tier.away": "Away",
+        "status.tier.drowsy": "Drowsy",
+        "status.tier.forcedTag": "Forced",
+        "status.tier.causeLine": "Cause: {cause}",
+        "status.tier.samplerLine": "Observation: {sampler}",
+        "status.tier.sampler.stopped": "Stopped (zero periodic wake-ups)",
+        "status.tier.sampler.suspended": "Suspended (manual override)",
+        "status.cause.local_input": "Probable local console presence",
+        "status.cause.policy_paused": "Tiers paused (Active baseline held)",
+        "status.cause.manual_override_away": "Forced manually to Away (expires in {min}\u00A0min)",
+        "status.cause.manual_override_drowsy": "Forced manually to Drowsy (expires in {min}\u00A0min)",
+        "status.overrideRelease": "Release",
+        "status.streamThrottle.title": "Remote stream throttled",
+        "status.streamThrottle.body": "A remote-stream lease is live, but Drowsy is forced manually. Release the override to restore full stream performance.",
+        "status.keepAwakeCard.title": "Keep-awake",
+        "status.keepAwakeCard.descActive": "Prevents automatic idle sleep (independent from tiers).",
+        "status.keepAwakeCard.descInactive": "Off — Windows idle sleep works normally (independent from tiers).",
+
+        "status.section.monitors": "Detected monitors",
+        "status.monitors.line": "{mode} · {hw} · {ownership}",
+        "status.monitors.hwOff": "Off",
+        "status.monitors.hwOn": "On",
+        "status.monitors.ownedApplied": "managed and turned off by PowerTamer (presumed confidence)",
+        "status.monitors.ownedAppliedYielded": "managed and turned off before stream (presumed confidence, display policy yielded to lease)",
+        "status.monitors.ownedRestored": "managed, turned back on (wake unverified by read-back)",
+        "status.monitors.managedOn": "managed by PowerTamer",
+        "status.monitors.unmanaged": "left to Windows",
+
+        "status.section.leases": "Remote-stream leases",
+        "status.leases.note": "While a lease is live, automatic tiers avoid Drowsy and yield display policy (manual debug overrides remain permitted).",
+        "status.leases.empty": "No active remote-stream leases.",
+        "status.leases.releaseAll": "Release all",
+        "status.leases.releaseOne": "Release",
+        "status.leases.releaseAria": "Release {owner} lease",
+        "status.leases.bound": "Age: {age}\u00A0min · bound to host process",
+        "status.leases.unbound": "Age: {age}\u00A0min · expires in {ttl}\u00A0min",
+
+        "status.section.events": "Recent events",
+        "status.events.empty": "No recent events.",
+        "event.lease_active": "Remote-stream lease acquired ({owner}) — display policy yielded",
+        "event.lease_released_still_active": "Lease released ({owner}) — another lease remains active",
+        "event.lease_last_released": "Last lease released ({owner}) — display reconciled after brief stabilization",
+        "event.leases_all_released": "All remote-stream leases released — display reconciled",
+        "event.monitor_off": "{model} ({port}) turned off by PowerTamer",
+        "event.monitor_woken": "{model} ({port}) turned on manually",
+        "event.monitors_restored": "{n, plural, one {# owned monitor restored} other {# owned monitors restored}}",
+        "event.mode_changed": "Off mode for {model} ({port}) set to \"{mode}\"",
+        "event.hub_changed": "USB hub setup updated for {model} ({port})",
+        "event.guided_test_done": "Guided test saved for {model} ({port})",
+        "event.tiers_paused": "Tiers paused (keep-awake unchanged)",
+        "event.tiers_resumed": "Tiers resumed",
+        "event.override_set": "Manual debug override forced to {tier} ({min}\u00A0min)",
+        "event.override_released": "Manual debug override released",
+        "event.preset_changed": "Sensitivity preset set to \"{preset}\"",
+        "event.away_idle_changed": "Away idle timeout updated",
+        "event.keep_awake_on": "Keep-awake enabled",
+        "event.keep_awake_off": "Keep-awake disabled",
+        "event.setting_changed": "Setting changed: {name}",
+        "event.core_stopped": "Core stopped (simulation)",
+
+        "monitors.title": "Monitors",
+        "monitors.actions.compare": "Compare modes",
+        "monitors.actions.restoreOwned": "Restore owned monitors",
+        "monitors.actions.wakeNow": "Turn on now",
+        "monitors.actions.wakeAria": "Turn on {model} ({port}) now",
+        "monitors.windowsTimeoutNote": "Windows timeout read from active plan: {winTimeout}\u00A0min (lock screen: {lockTimeout}\u00A0min). Identical monitors are configured separately.",
+        "monitors.card.title": "{model} — {port}",
+        "monitors.card.summary": "{mode} · {hw}",
+        "monitors.card.summaryUntested": "Not tested yet · left to Windows",
+        "monitors.unknown.title": "Model not tested yet",
+        "monitors.unknown.body": "This monitor stays on \"Do nothing\" until its real hardware behaviour is checked.",
+        "monitors.unknown.cta": "Run guided test",
+        "monitors.unknown.ctaAria": "Run guided test for {model} ({port})",
+        "monitors.retestCta": "Re-run guided test",
+        "monitors.retestAria": "Re-run guided test for {model} ({port})",
+
+        "monitors.hub.heading": "Devices on this monitor's USB hub",
+        "monitors.hub.desc": "PowerTamer disables modes that cut hub power when your camera or input devices depend on it.",
+        "monitors.hub.webcam": "Windows Hello webcam",
+        "monitors.hub.keyboard": "Keyboard",
+        "monitors.hub.mouse": "Mouse",
+        "monitors.hub.otherInput": "Another usable keyboard or mouse is connected elsewhere on this PC",
+
+        "monitors.conflict.title": "Current mode no longer fits this hub",
+        "monitors.conflict.bodyWebcam": "A Windows Hello webcam is declared on this hub. \"{from}\" cuts hub power and can block face sign-in. Choose a compatible mode:",
+        "monitors.conflict.bodyInput": "A keyboard or mouse depends on this hub with no other input device on the PC. \"{from}\" cuts hub power and would prevent waking the screen. Choose a compatible mode:",
+        "monitors.conflict.applyRec": "Choose \"{mode}\"",
+        "monitors.conflict.chooseSafe": "Choose \"Do nothing\"",
+
+        "monitors.coexistence.title": "Choice required for other monitors",
+        "monitors.coexistence.body": "\"{mode}\" prevents Windows from turning displays off globally. {n, plural, one {# other monitor is} other {# other monitors are}} currently on \"Do nothing\" and will stay on indefinitely.",
+        "monitors.coexistence.confirm": "Apply anyway",
+
+        "monitors.mode.heading": "Off mode",
+        "monitors.mode.off.title": "Turn monitor completely off",
+        "monitors.mode.off.short": "Darkest panel and maximum power savings.",
+        "monitors.mode.standby.title": "Standby",
+        "monitors.mode.standby.short": "Dark panel, close to power off; keeps the USB hub powered on some models.",
+        "monitors.mode.cutSignal.title": "Cut the video signal",
+        "monitors.mode.cutSignal.short": "Detaches this screen from the Windows desktop so it enters \"No signal\" standby.",
+        "monitors.mode.dimOnly.title": "Dim brightness to minimum",
+        "monitors.mode.dimOnly.short": "Keeps the panel faintly lit so its USB hub stays powered at all times.",
+        "monitors.mode.doNothing.title": "Do nothing",
+        "monitors.mode.doNothing.short": "Leaves this monitor to Windows' global display timeout.",
+
+        "monitors.disabled.noControl": "Unavailable: this monitor does not accept power commands on this connection.",
+        "monitors.disabled.unknownUntested": "Locked: run the guided test first to verify this monitor.",
+        "monitors.disabled.standbyUnsupported": "Incompatible: on this model, simple standby does not stay stable while a video signal is present.",
+        "monitors.disabled.hubWebcam": "Disabled: cuts USB hub power while a Windows Hello webcam is connected to it.",
+        "monitors.disabled.hubInput": "Disabled: cuts USB hub power while your only keyboard or mouse is connected to it.",
+
+        "monitors.learn.title": "Details for \"{mode}\"",
+        "monitors.learn.openCompare": "Compare all modes",
+        "monitors.detail.screen": "Screen",
+        "monitors.detail.usb": "USB devices",
+        "monitors.detail.hello": "Windows Hello",
+        "monitors.detail.windows": "Open windows",
+        "monitors.detail.power": "Power savings",
+        "monitors.detail.recovery": "If stuck",
+
+        "monitors.mode.off.detail.screen": "Panel powered completely dark before Windows' display timeout.",
+        "monitors.mode.off.detail.usb": "USB hub loses power on most models.",
+        "monitors.mode.off.detail.hello": "Fails when the webcam is on the hub (re-enumeration misses the face sign-in window).",
+        "monitors.mode.off.detail.windows": "Windows may move open windows on wake if the connection drops display detection.",
+        "monitors.mode.off.detail.power": "Maximum savings (near 0\u00A0W at the monitor).",
+        "monitors.mode.off.detail.recovery": "Monitor power button, another keyboard, or command-line restore.",
+
+        "monitors.mode.standby.detail.screen": "Dark panel in hardware standby.",
+        "monitors.mode.standby.detail.usb": "Model-dependent: measured hubs may stay powered.",
+        "monitors.mode.standby.detail.hello": "Works immediately if the hub stays powered.",
+        "monitors.mode.standby.detail.windows": "Often preserves open window positions.",
+        "monitors.mode.standby.detail.power": "Very low draw (~0.5 to 1\u00A0W).",
+        "monitors.mode.standby.detail.recovery": "Hub keyboard if still powered, otherwise the monitor button.",
+
+        "monitors.mode.cutSignal.detail.screen": "Dark via the monitor's own \"No signal\" standby.",
+        "monitors.mode.cutSignal.detail.usb": "Depends on the monitor model and deep-sleep setting.",
+        "monitors.mode.cutSignal.detail.hello": "Works if the hub stays powered without video signal.",
+        "monitors.mode.cutSignal.detail.windows": "Windows moves open windows to other screens and restores them on wake.",
+        "monitors.mode.cutSignal.detail.power": "Low in no-signal standby, but keeps unmanaged monitors on.",
+        "monitors.mode.cutSignal.detail.recovery": "Re-attached automatically on unlock.",
+
+        "monitors.mode.dimOnly.detail.screen": "Panel stays on at minimum backlight; faint glow remains visible.",
+        "monitors.mode.dimOnly.detail.usb": "USB hub guaranteed powered at all times.",
+        "monitors.mode.dimOnly.detail.hello": "Instant face sign-in at unlock.",
+        "monitors.mode.dimOnly.detail.windows": "Zero window movement.",
+        "monitors.mode.dimOnly.detail.power": "Lowest savings, and keeps unmanaged monitors on.",
+        "monitors.mode.dimOnly.detail.recovery": "Previous brightness restored automatically on wake.",
+
+        "monitors.mode.doNothing.detail.screen": "Windows applies its global display-off timeout.",
+        "monitors.mode.doNothing.detail.usb": "Managed by Windows alongside display sleep.",
+        "monitors.mode.doNothing.detail.hello": "Default Windows behaviour.",
+        "monitors.mode.doNothing.detail.windows": "May cause repeated disconnect loops on affected DisplayPort models.",
+        "monitors.mode.doNothing.detail.power": "Follows Windows timeout (or stays on if another monitor blocks display sleep).",
+        "monitors.mode.doNothing.detail.recovery": "No PowerTamer intervention.",
+
+        "monitors.tech.edid": "Model ID (EDID)",
+        "monitors.tech.instance": "Simulated instance ID",
+        "monitors.tech.ddc": "Hardware control (DDC/CI)",
+        "monitors.tech.ddcYes": "Supported (VCP 0xD6 / 0x10)",
+        "monitors.tech.ddcNo": "Not detected on this port",
+        "monitors.tech.quirk": "Model quirk",
+        "monitors.tech.quirkProtectiveActive": "Protective quirk active (-{lead}\u00A0s before Windows timeout, VCP 0xD6 = 5) to stop DisplayPort loop",
+        "monitors.tech.quirkProtectiveIdle": "Protective quirk on file (inactive under current mode)",
+        "monitors.tech.quirkTested": "Capabilities measured via guided test (simulation)",
+        "monitors.tech.quirkUnknown": "No verified quirk record for this model",
+        "monitors.tech.journal": "Mutation journal",
+        "monitors.tech.journalApplied": "Phase: applied · confidence: presumed",
+        "monitors.tech.journalRestoreUnverified": "Phase: restore_unverified · confidence: presumed",
+        "monitors.tech.journalNone": "No pending record",
+        "monitors.tech.cli": "Offline recovery: powertamer --restore-owned",
+
+        "compare.title": "Compare off modes",
+        "compare.intro": "Documented trade-offs ordered from darkest screen to Windows fallback.",
+        "compare.col.mode": "Mode",
+        "compare.col.screen": "Screen",
+        "compare.col.usb": "USB hub",
+        "compare.col.hello": "Windows Hello",
+        "compare.col.windows": "Windows",
+        "compare.col.power": "Savings",
+
+        "guided.title": "Guided test — {model} ({port})",
+        "guided.simNote": "Interactive simulation: no real hardware signal is sent.",
+        "guided.stepLabel": "Step {current} of {total}",
+        "guided.step1.title": "Test preparation",
+        "guided.step1.bodyDdc": "PowerTamer checks hardware power control on this monitor and saves your Windows display timeout before briefly testing each mode.",
+        "guided.step1.bodyNoDdc": "Direct hardware control was not detected on this connection. The test skips hardware commands and checks video-signal cut only.",
+        "guided.step2.title": "Simulated per-mode observations",
+        "guided.step2.body": "Review or toggle the simulated findings below to see how the recommendation updates:",
+        "guided.probe.offWorks": "Turn completely off: panel turns off and wakes cleanly",
+        "guided.probe.offCutsHub": "Turn completely off: USB hub loses power",
+        "guided.probe.standbyStable": "Standby: stays dark without reconnect loops",
+        "guided.probe.standbyKeepsHub": "Standby: keeps USB hub powered",
+        "guided.probe.cutSignalWorks": "Cut video signal: enters no-signal standby cleanly",
+        "guided.probe.cutSignalCutsHub": "Cut video signal: USB hub loses power",
+        "guided.step3.title": "Simulated results and choice",
+        "guided.step3.recLine": "Recommended mode from these results (simulated): \"{mode}\".",
+        "guided.step3.protectiveNote": "The known protective quirk for this model is preserved.",
+        "guided.next": "Next",
+        "guided.applyRec": "Apply \"{mode}\"",
+        "guided.saveOnly": "Save measurements only",
+
+        "tiers.title": "Tiers",
+        "tiers.section.explain": "How the three tiers work",
+        "tiers.explain.active": "Local presence detected: normal Windows plan untouched, zero periodic CPU sampling.",
+        "tiers.explain.away": "Locked, remote, or idle: unattended display policy applied, full compute kept (stream leases and remote tasks stay fast).",
+        "tiers.explain.drowsy": "Unattended with sustained low CPU load across the dwell window: light reversible caps; exits promptly when sustained load returns.",
+        "tiers.section.controls": "Control and debug",
+        "tiers.pause.title": "Pause tiers",
+        "tiers.pause.desc": "Holds the normal Active baseline and stops load sampling. Does not release keep-awake.",
+        "tiers.awayIdle.title": "Idle timeout before Away",
+        "tiers.awayIdle.desc": "Follows Windows' display timeout ({winMin}\u00A0min) by default, or uses a custom timeout when Windows is set to Never.",
+        "tiers.awayIdle.followWin": "Follow Windows ({winMin}\u00A0min)",
+        "tiers.awayIdle.custom": "Custom timeout",
+        "tiers.awayIdle.sliderLabel": "Custom Away idle timeout (60\u00A0s – 7,200\u00A0s)",
+        "tiers.override.title": "Debug override",
+        "tiers.override.desc": "Force Away or Drowsy with auto-expiry. Never persisted across restarts.",
+        "tiers.override.ttlLabel": "Duration (min)",
+        "tiers.override.forceAway": "Force Away",
+        "tiers.override.forceDrowsy": "Force Drowsy",
+        "tiers.override.release": "Release",
+        "tiers.override.streamNote": "A remote-stream lease is live: forcing Drowsy will throttle the stream.",
+        "tiers.section.presets": "Sensitivity",
+        "tiers.presets.legend": "Drowsy sensitivity preset",
+        "tiers.preset.cautious.title": "Cautious",
+        "tiers.preset.cautious.desc": "Waits 300\u00A0s quiet before Drowsy and exits immediately on the first load sample.",
+        "tiers.preset.balanced.title": "Balanced (default)",
+        "tiers.preset.balanced.desc": "Enters after 120\u00A0s quiet, confirms over 2 samples (1\u00A0s).",
+        "tiers.preset.saver.title": "Saver",
+        "tiers.preset.saver.desc": "Enters earlier (60\u00A0s) with higher thresholds. Slowing a task can sometimes increase total energy used.",
+        "tiers.preset.custom": "Custom",
+        "tiers.advanced.title": "Advanced thresholds",
+        "tiers.advanced.desc": "Adjust each load and dwell threshold manually.",
+        "tiers.advanced.dwell": "Low-load dwell Away → Drowsy (30\u00A0s – 3,600\u00A0s)",
+        "tiers.advanced.enterCore": "Enter — max single core (5% – 50%)",
+        "tiers.advanced.enterTotal": "Enter — total CPU (2% – 40%)",
+        "tiers.advanced.enterBusy": "Enter — busy cores > 10% (0.10 – 2.00)",
+        "tiers.advanced.exitCore": "Exit — max single core (≥ enter + 10%)",
+        "tiers.advanced.exitTotal": "Exit — total CPU (≥ enter + 5%)",
+        "tiers.advanced.exitBusy": "Exit — busy cores (≥ enter + 0.25)",
+        "tiers.advanced.confirm": "Exit — confirmation samples at 1\u00A0s (1 – 5)",
+        "tiers.advanced.reset": "Reset to Balanced defaults",
+        "tiers.val.seconds": "{v}\u00A0s",
+        "tiers.val.percent": "{v}\u00A0%",
+        "tiers.val.busyCores": "{v} busy cores",
+        "tiers.val.samples": "{v} ({sec}\u00A0s)",
+
+        "keepAwake.title": "Keep-awake",
+        "keepAwake.section.main": "Behaviour",
+        "keepAwake.toggle.title": "Prevent automatic idle sleep",
+        "keepAwake.toggle.desc": "Manual sleep and hibernation from Windows always remain available.",
+        "keepAwake.reason.title": "Reason reported to Windows",
+        "keepAwake.reason.active": "PowerTamer keep-awake active (user preference)",
+        "keepAwake.reason.inactive": "No active power request",
+        "keepAwake.modernStandby.title": "Modern Standby on battery",
+        "keepAwake.modernStandby.body": "On Modern Standby devices running on battery, Windows may end keep-awake requests. Permanent keep-awake is only reliable on AC power.",
+        "keepAwake.schedule.title": "Weekly schedule (planned later)",
+        "keepAwake.schedule.desc": "Outside scheduled windows, Windows sleeps on its normal timeout.",
+        "keepAwake.schedule.notReady": "Inactive preview in this build — schedule logic lands separately.",
+        "keepAwake.schedule.enable": "Enable timetable (preview)",
+        "keepAwake.schedule.days": "Active days",
+        "keepAwake.schedule.from": "Start",
+        "keepAwake.schedule.to": "End",
+        "keepAwake.schedule.stateOff": "Schedule off — the main switch above controls keep-awake alone.",
+        "keepAwake.schedule.stateKaOff": "Keep-awake is off — no request is held regardless of the schedule.",
+        "keepAwake.schedule.stateNoDays": "No active days selected — Windows sleep remains allowed all week.",
+        "keepAwake.schedule.stateActive": "Inside preview window (simulated time {now}) — held until {end}.",
+        "keepAwake.schedule.stateInactive": "Outside preview window (simulated time {now}) — Windows sleep allowed until {start}.",
+        "keepAwake.day.0": "Mon",
+        "keepAwake.day.1": "Tue",
+        "keepAwake.day.2": "Wed",
+        "keepAwake.day.3": "Thu",
+        "keepAwake.day.4": "Fri",
+        "keepAwake.day.5": "Sat",
+        "keepAwake.day.6": "Sun",
+        "keepAwake.tech.api": "Windows mechanism: PowerCreateRequest + PowerSetRequest (visible in powercfg /requests).",
+
+        "general.title": "General",
+        "general.section.app": "Application and behaviour",
+        "general.language.title": "Interface language",
+        "general.language.desc": "Applied immediately to this window, the tray menu, and the system reason.",
+        "general.language.fr": "Français",
+        "general.language.en": "English",
+        "general.appearance.title": "Appearance",
+        "general.appearance.desc": "Follows Windows theme by default.",
+        "general.startup.title": "Start with Windows",
+        "general.startup.desc": "Launches PowerTamer in the background at sign-in without admin rights.",
+        "general.tray.title": "Notification area icon",
+        "general.tray.desc": "Shows active or paused status near the clock.",
+        "general.tray.hiddenNote": "When hidden, launching PowerTamer again opens this window directly, and you can quit below.",
+        "general.section.diagnostics": "Diagnostics and control",
+        "general.logs.title": "Diagnostic logs",
+        "general.logs.descPrefix": "Location:",
+        "general.logs.open": "View log excerpt",
+        "general.quit.title": "Background process",
+        "general.quit.desc": "Restores owned monitors and releases power requests before exiting.",
+        "general.quit.cta": "Quit PowerTamer",
+        "general.logsDialog.title": "Diagnostic logs (simulated)",
+        "general.logsDialog.note": "Simulated excerpt with no personal paths or real hardware serials.",
+        "general.quitDialog.title": "Quit PowerTamer?",
+        "general.quitDialog.body": "In the real app, owned monitors that were turned off are restored (unless yielded to a live stream lease or another session), power requests are released, and the background process exits."
+      }
+    };
+
+    // =========================================================================
+    // 2. Presets, Modes & Fluent 20px / 16px SVG Paths
+    // =========================================================================
+    const PRESETS = {
+      cautious: {
+        drowsyDwellSec: 300,
+        drowsyEnterCorePct: 15,
+        drowsyEnterTotalPct: 5,
+        drowsyEnterBusyCores: 0.30,
+        drowsyExitCorePct: 40,
+        drowsyExitTotalPct: 15,
+        drowsyExitBusyCores: 0.65,
+        loadExitConfirmSamples: 1
+      },
+      balanced: {
+        drowsyDwellSec: 120,
+        drowsyEnterCorePct: 25,
+        drowsyEnterTotalPct: 10,
+        drowsyEnterBusyCores: 0.50,
+        drowsyExitCorePct: 50,
+        drowsyExitTotalPct: 20,
+        drowsyExitBusyCores: 0.80,
+        loadExitConfirmSamples: 2
+      },
+      saver: {
+        drowsyDwellSec: 60,
+        drowsyEnterCorePct: 35,
+        drowsyEnterTotalPct: 15,
+        drowsyEnterBusyCores: 0.75,
+        drowsyExitCorePct: 65,
+        drowsyExitTotalPct: 30,
+        drowsyExitBusyCores: 1.10,
+        loadExitConfirmSamples: 3
+      }
+    };
+
+    // Strict #80 mode ordering
+    const MODE_ORDER = ["off", "standby", "cutSignal", "dimOnly", "doNothing"];
+    const DDC_MODES = new Set(["off", "standby", "dimOnly"]);
+
+    const CARD_ICONS = {
+      tier: '<svg class="pt-card-icon" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path d="M15.5 3A1.5 1.5 0 0 1 17 4.5v11a1.5 1.5 0 0 1-1.5 1.5h-1A1.5 1.5 0 0 1 13 15.5v-11A1.5 1.5 0 0 1 14.5 3h1Zm-5 4A1.5 1.5 0 0 1 12 8.5v7a1.5 1.5 0 0 1-1.5 1.5h-1A1.5 1.5 0 0 1 8 15.5v-7A1.5 1.5 0 0 1 9.5 7h1Zm-5 4A1.5 1.5 0 0 1 7 12.5v3A1.5 1.5 0 0 1 5.5 17h-1A1.5 1.5 0 0 1 3 15.5v-3A1.5 1.5 0 0 1 4.5 11h1Z"/></svg>',
+      flash: '<svg class="pt-card-icon" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path d="M11.6 2.1a.6.6 0 0 1 .26.67L10.35 8h4.05a.6.6 0 0 1 .48.96l-6.3 8.4a.6.6 0 0 1-1.06-.52L9.03 11H5.6a.6.6 0 0 1-.48-.96l5.7-7.7a.6.6 0 0 1 .78-.24ZM6.82 9.8h2.98a.6.6 0 0 1 .58.75l-.9 3.43L13.18 9.2h-3.6a.6.6 0 0 1-.57-.78l1.15-3.63L6.82 9.8Z"/></svg>',
+      monitor: '<svg class="pt-card-icon" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path d="M3.5 3A1.5 1.5 0 0 0 2 4.5v9A1.5 1.5 0 0 0 3.5 15h6v1.8H6.6a.6.6 0 0 0 0 1.2h6.8a.6.6 0 0 0 0-1.2H10.5V15h6a1.5 1.5 0 0 0 1.5-1.5v-9A1.5 1.5 0 0 0 16.5 3h-13ZM3.2 4.5a.3.3 0 0 1 .3-.3h13a.3.3 0 0 1 .3.3v9a.3.3 0 0 1-.3.3h-13a.3.3 0 0 1-.3-.3v-9Z"/></svg>',
+      stream: '<svg class="pt-card-icon" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path d="M4.3 5.3a.6.6 0 0 1 .85 0 .6.6 0 0 1 0 .85 5.45 5.45 0 0 0 0 7.7.6.6 0 1 1-.85.85 6.65 6.65 0 0 1 0-9.4Zm11.4 0a6.65 6.65 0 0 1 0 9.4.6.6 0 1 1-.85-.85 5.45 5.45 0 0 0 0-7.7.6.6 0 0 1 .85-.85Zm-8.85 2.4a.6.6 0 0 1 .85 0 .6.6 0 0 1 0 .85 2.05 2.05 0 0 0 0 2.9.6.6 0 1 1-.85.85 3.25 3.25 0 0 1 0-4.6Zm6.3 0a3.25 3.25 0 0 1 0 4.6.6.6 0 1 1-.85-.85 2.05 2.05 0 0 0 0-2.9.6.6 0 0 1 .85-.85ZM10 8.5a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3Z"/></svg>',
+      clock: '<svg class="pt-card-icon" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path d="M10 2a8 8 0 1 0 0 16 8 8 0 0 0 0-16Zm-6.8 8a6.8 6.8 0 1 1 13.6 0 6.8 6.8 0 0 1-13.6 0Zm6.8-4.2a.6.6 0 0 1 .6.6v3.4l2.45 1.42a.6.6 0 0 1-.6 1.04l-2.75-1.6A.6.6 0 0 1 9.4 10V6.4a.6.6 0 0 1 .6-.6Z"/></svg>',
+      pause: '<svg class="pt-card-icon" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path d="M6.5 4A1.5 1.5 0 0 0 5 5.5v9A1.5 1.5 0 0 0 6.5 16h1A1.5 1.5 0 0 0 9 14.5v-9A1.5 1.5 0 0 0 7.5 4h-1Zm6 0A1.5 1.5 0 0 0 11 5.5v9a1.5 1.5 0 0 0 1.5 1.5h1a1.5 1.5 0 0 0 1.5-1.5v-9A1.5 1.5 0 0 0 13.5 4h-1Z"/></svg>',
+      sliders: '<svg class="pt-card-icon" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path d="M3 5.6h6.1a1.9 1.9 0 0 1 3.8 0H17a.6.6 0 0 1 0 1.2h-4.1a1.9 1.9 0 0 1-3.8 0H3a.6.6 0 0 1 0-1.2Zm8 0a.7.7 0 1 0 0 .01V5.6Zm-8 8.2h2.1a1.9 1.9 0 0 1 3.8 0H17a.6.6 0 0 1 0 1.2H8.9a1.9 1.9 0 0 1-3.8 0H3a.6.6 0 0 1 0-1.2Zm4 0a.7.7 0 1 0 0 .01v-.01Z"/></svg>',
+      language: '<svg class="pt-card-icon" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path d="M10 2a8 8 0 1 0 0 16 8 8 0 0 0 0-16Zm5.6 4.8h-2.54a10.4 10.4 0 0 0-1.38-3.44A6.83 6.83 0 0 1 15.6 6.8ZM10 3.24c.84.88 1.48 2.13 1.84 3.56H8.16c.36-1.43 1-2.68 1.84-3.56ZM8.32 3.36A10.4 10.4 0 0 0 6.94 6.8H4.4a6.83 6.83 0 0 1 3.92-3.44ZM3.8 8h2.9c-.1.64-.16 1.31-.16 2s.06 1.36.16 2H3.8a6.8 6.8 0 0 1 0-4Zm.6 5.2h2.54c.3 1.27.77 2.44 1.38 3.44A6.83 6.83 0 0 1 4.4 13.2Zm5.6 3.56c-.84-.88-1.48-2.13-1.84-3.56h3.68c-.36 1.43-1 2.68-1.84 3.56ZM12.1 12H7.9c-.1-.64-.16-1.31-.16-2s.06-1.36.16-2h4.2c.1.64.16 1.31.16 2s-.06 1.36-.16 2Zm-.42 4.64a10.4 10.4 0 0 0 1.38-3.44h2.54a6.83 6.83 0 0 1-3.92 3.44ZM13.3 12c.1-.64.16-1.31.16-2s-.06-1.36-.16-2h2.9a6.8 6.8 0 0 1 0 4h-2.9Z"/></svg>',
+      settings: '<svg class="pt-card-icon" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path d="M8.85 2.06a1.25 1.25 0 0 1 2.3 0l.47 1.16c.22.54.82.83 1.38.64l1.18-.4a1.25 1.25 0 0 1 1.6 1.6l-.4 1.18c-.19.56.1 1.16.64 1.38l1.16.47a1.25 1.25 0 0 1 0 2.3l-1.16.47a1.2 1.2 0 0 0-.64 1.38l.4 1.18a1.25 1.25 0 0 1-1.6 1.6l-1.18-.4a1.2 1.2 0 0 0-1.38.64l-.47 1.16a1.25 1.25 0 0 1-2.3 0l-.47-1.16a1.2 1.2 0 0 0-1.38-.64l-1.18.4a1.25 1.25 0 0 1-1.6-1.6l.4-1.18a1.2 1.2 0 0 0-.64-1.38l-1.16-.47a1.25 1.25 0 0 1 0-2.3l1.16-.47c.54-.22.83-.82.64-1.38l-.4-1.18a1.25 1.25 0 0 1 1.6-1.6l1.18.4c.56.19 1.16-.1 1.38-.64l.47-1.16ZM10 7.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5Z"/></svg>',
+      log: '<svg class="pt-card-icon" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path d="M5.5 3A1.5 1.5 0 0 0 4 4.5v11A1.5 1.5 0 0 0 5.5 17h9a1.5 1.5 0 0 0 1.5-1.5v-11A1.5 1.5 0 0 0 14.5 3h-9Zm-.3 1.5a.3.3 0 0 1 .3-.3h9a.3.3 0 0 1 .3.3v11a.3.3 0 0 1-.3.3h-9a.3.3 0 0 1-.3-.3v-11Zm1.8 2a.6.6 0 0 0 0 1.2h6a.6.6 0 0 0 0-1.2H7Zm0 3a.6.6 0 0 0 0 1.2h6a.6.6 0 0 0 0-1.2H7Zm0 3a.6.6 0 0 0 0 1.2h4a.6.6 0 0 0 0-1.2H7Z"/></svg>',
+      power: '<svg class="pt-card-icon" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path d="M10 2.6a.6.6 0 0 1 .6.6v5.8a.6.6 0 0 1-1.2 0V3.2a.6.6 0 0 1 .6-.6ZM6.35 4.8a.6.6 0 0 1 .18.83 5.8 5.8 0 1 0 6.94 0 .6.6 0 1 1 .7-1 7 7 0 1 1-8.35 0 .6.6 0 0 1 .83.17Z"/></svg>'
+    };
+
+    const CHEVRON_SVG = '<svg class="pt-chevron" viewBox="0 0 12 12" fill="currentColor" aria-hidden="true"><path d="M2.22 4.22a.75.75 0 0 1 1.06 0L6 6.94l2.72-2.72a.75.75 0 1 1 1.06 1.06L6.53 8.53a.75.75 0 0 1-1.06 0L2.22 5.28a.75.75 0 0 1 0-1.06Z"/></svg>';
+    const INFO_SVG = '<svg class="pt-infobar-icon" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 1.5a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13Zm0 3a.85.85 0 1 1 0 1.7.85.85 0 0 1 0-1.7Zm-.7 3h1.4v4.3H7.3V7.5Z"/></svg>';
+    const CAUTION_SVG = '<svg class="pt-infobar-icon" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8.65 2.1a.75.75 0 0 0-1.3 0l-5.7 9.9a.75.75 0 0 0 .65 1.12h11.4a.75.75 0 0 0 .65-1.12l-5.7-9.9ZM7.3 5.8h1.4v3.6H7.3V5.8Zm.7 4.7a.85.85 0 1 1 0 1.7.85.85 0 0 1 0-1.7Z"/></svg>';
+    const CRITICAL_SVG = '<svg class="pt-infobar-icon" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 1.5a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13Zm2.47 4.03a.6.6 0 0 1 0 .85L8.85 8l1.62 1.62a.6.6 0 1 1-.85.85L8 8.85l-1.62 1.62a.6.6 0 1 1-.85-.85L7.15 8 5.53 6.38a.6.6 0 0 1 .85-.85L8 7.15l1.62-1.62a.6.6 0 0 1 .85 0Z"/></svg>';
+
+    // =========================================================================
+    // 3. Simulated Application State (No pre-translated strings stored!)
+    // =========================================================================
+    const state = {
+      page: "status",
+      lang: "fr",
+      theme: "auto",
+      coreStopped: false,
+      tiersPaused: false,
+      awayIdleOverrideEnabled: false,
+      awayIdleOverrideSec: 600,
+      debugOverride: null, // null | { target: "away" | "drowsy", remainingMin: number }
+      debugOverrideTtlMin: 30,
+      preset: "balanced",
+      thresholds: { ...PRESETS.balanced },
+      // Spec Principle 9: keep-awake & unimplemented schedule preview off by default
+      keepAwake: false,
+      schedule: {
+        enabled: false,
+        days: [true, true, true, true, true, false, false],
+        startHour: 8,
+        startMin: 0,
+        endHour: 23,
+        endMin: 0
+      },
+      general: {
+        startWithWindows: true,
+        showTrayIcon: true
+      },
+      windowsDisplayTimeoutMin: 10,
+      windowsLockTimeoutMin: 1,
+      simClockHour: 9,
+      simClockMin: 35,
+      leases: [
+        { id: "lease-01", owner: "Sunshine", kind: "bound", ageMin: 14, ttlRemainingMin: null },
+        { id: "lease-02", owner: "apollo-hook.cmd", kind: "unbound", ageMin: 6, ttlRemainingMin: 24 }
+      ],
+      openDisclosures: {
+        "mon-1": true
+      },
+      monitors: [
+        {
+          id: "mon-1",
+          model: "ASUS PA278QV",
+          edid: "AUS2700",
+          port: "DisplayPort 1",
+          instanceId: "DISPLAY#AUS2700#SIM_DP1_01",
+          ddcSupported: true,
+          quirkStatus: "protective",
+          leadTimeSec: 10,
+          managed: true,
+          hwOff: true,
+          journalState: "applied",
+          selectedMode: "off",
+          activeInfoMode: "off",
+          hub: { webcam: false, keyboard: false, mouse: false, hasOtherInput: false },
+          pendingConflict: null, // null | { fromMode, reasonType: "webcam" | "input", suggestedMode }
+          pendingCoexistence: null, // null | { targetMode }
+          capabilities: {
+            off: { supported: true, cutsHub: true },
+            standby: { supported: false, cutsHub: false, reasonKey: "standbyUnsupported" },
+            cutSignal: { supported: true, cutsHub: true },
+            dimOnly: { supported: true, cutsHub: false },
+            doNothing: { supported: true, cutsHub: false }
+          }
+        },
+        {
+          id: "mon-2",
+          model: "Dell U2723QE",
+          edid: "DEL2722",
+          port: "DisplayPort 2",
+          instanceId: "DISPLAY#DEL2722#SIM_DP2_02",
+          ddcSupported: true,
+          quirkStatus: "unknown",
+          leadTimeSec: null,
+          managed: false,
+          hwOff: false,
+          journalState: "none",
+          selectedMode: "doNothing",
+          activeInfoMode: "doNothing",
+          hub: { webcam: false, keyboard: false, mouse: false, hasOtherInput: false },
+          pendingConflict: null,
+          pendingCoexistence: null,
+          // Unknown monitors start with unmeasured capabilities (null)
+          capabilities: null
+        },
+        {
+          id: "mon-3",
+          model: "Dell U2723QE",
+          edid: "DEL2722",
+          port: "HDMI 1",
+          instanceId: "DISPLAY#DEL2722#SIM_HDMI1_03",
+          ddcSupported: false,
+          quirkStatus: "unknown",
+          leadTimeSec: null,
+          managed: false,
+          hwOff: false,
+          journalState: "none",
+          selectedMode: "doNothing",
+          activeInfoMode: "doNothing",
+          hub: { webcam: false, keyboard: false, mouse: false, hasOtherInput: false },
+          pendingConflict: null,
+          pendingCoexistence: null,
+          capabilities: null
+        }
+      ],
+      guidedTest: {
+        monitorId: null,
+        step: 1,
+        probes: {
+          offWorks: true,
+          offCutsHub: true,
+          standbyStable: true,
+          standbyKeepsHub: true,
+          cutSignalWorks: true,
+          cutSignalCutsHub: false
+        }
+      },
+      events: [
+        { hour: 9, min: 34, sec: 12, key: "event.lease_active", params: { owner: "Sunshine" } },
+        { hour: 9, min: 20, sec: 4, key: "event.monitor_off", params: { model: "ASUS PA278QV", port: "DisplayPort 1" } }
+      ]
+    };
+
+    // =========================================================================
+    // 4. Localization & Formatting Helpers (ADR 0003)
+    // =========================================================================
+    function formatNum(value, decimals = 0) {
+      return new Intl.NumberFormat(state.lang, {
+        minimumFractionDigits: decimals,
+        maximumFractionDigits: decimals
+      }).format(value);
+    }
+
+    function formatTime(hour, min, sec = null) {
+      const d = new Date(2026, 0, 1, hour, min, sec ?? 0);
+      const opts = sec === null
+        ? { hour: "2-digit", minute: "2-digit" }
+        : { hour: "2-digit", minute: "2-digit", second: "2-digit" };
+      return new Intl.DateTimeFormat(state.lang, opts).format(d);
+    }
+
+    // Resolves message keys and recursively resolves { i18nKey } params at render time
+    function t(key, params = {}) {
+      const dict = MESSAGES[state.lang] || MESSAGES.en;
+      let raw = dict[key] ?? MESSAGES.en[key] ?? key;
+
+      const resolved = {};
+      for (const [k, v] of Object.entries(params)) {
+        if (v && typeof v === "object" && v.i18nKey) {
+          resolved[k] = t(v.i18nKey, v.params || {});
+        } else {
+          resolved[k] = v;
+        }
+      }
+
+      raw = raw.replace(/\{(\w+),\s*plural,\s*one\s*\{([^}]*)\}\s*other\s*\{([^}]*)\}\}/g, (_, name, oneForm, otherForm) => {
+        const count = Number(resolved[name] ?? 0);
+        const chosen = count === 1 ? oneForm : otherForm;
+        return chosen.replace(/#/g, formatNum(count));
+      });
+
+      raw = raw.replace(/\{(\w+)\}/g, (_, name) => {
+        return resolved[name] !== undefined ? String(resolved[name]) : `{${name}}`;
+      });
+
+      return raw;
+    }
+
+    function addEvent(key, params = {}) {
+      const now = new Date();
+      state.events.unshift({
+        hour: now.getHours(),
+        min: now.getMinutes(),
+        sec: now.getSeconds(),
+        key,
+        params
+      });
+      if (state.events.length > 6) {
+        state.events.pop();
+      }
+    }
+
+    function escapeHtml(text) {
+      return String(text)
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+    }
+
+    // =========================================================================
+    // 5. Domain Logic (ADR 0004, ADR 0005, #80)
+    // =========================================================================
+    function computeEffectiveTier() {
+      if (state.tiersPaused) {
+        return {
+          tier: "active",
+          causeKey: "status.cause.policy_paused",
+          causeParams: {},
+          samplerKey: "status.tier.sampler.stopped",
+          forced: false,
+          streamThrottleWarn: false
+        };
+      }
+      if (state.debugOverride) {
+        const isDrowsy = state.debugOverride.target === "drowsy";
+        return {
+          tier: state.debugOverride.target,
+          causeKey: isDrowsy ? "status.cause.manual_override_drowsy" : "status.cause.manual_override_away",
+          causeParams: { min: formatNum(state.debugOverride.remainingMin) },
+          samplerKey: "status.tier.sampler.suspended",
+          forced: true,
+          streamThrottleWarn: isDrowsy && state.leases.length > 0
+        };
+      }
+      return {
+        tier: "active",
+        causeKey: "status.cause.local_input",
+        causeParams: {},
+        samplerKey: "status.tier.sampler.stopped",
+        forced: false,
+        streamThrottleWarn: false
+      };
+    }
+
+    function evaluateMonitorModes(monitor) {
+      const hasInputLockout = (monitor.hub.keyboard || monitor.hub.mouse) && !monitor.hub.hasOtherInput;
+      const hasWebcam = monitor.hub.webcam;
+      const otherUnmanagedCount = state.monitors.filter(
+        (m) => m.id !== monitor.id && m.selectedMode === "doNothing"
+      ).length;
+
+      const options = MODE_ORDER.map((mode) => {
+        let disabledReasonKey = null;
+
+        if (mode !== "doNothing") {
+          if (DDC_MODES.has(mode) && !monitor.ddcSupported) {
+            disabledReasonKey = "monitors.disabled.noControl";
+          } else if (monitor.quirkStatus === "unknown" || !monitor.capabilities) {
+            disabledReasonKey = "monitors.disabled.unknownUntested";
+          } else {
+            const cap = monitor.capabilities[mode];
+            if (!cap || !cap.supported) {
+              disabledReasonKey = `monitors.disabled.${cap?.reasonKey || "noControl"}`;
+            } else if (hasWebcam && cap.cutsHub) {
+              // #80: Windows Hello webcam excludes hub-cutting modes
+              disabledReasonKey = "monitors.disabled.hubWebcam";
+            } else if (hasInputLockout && cap.cutsHub) {
+              // #80: Keyboard/mouse without other input excludes hub-cutting modes
+              disabledReasonKey = "monitors.disabled.hubInput";
+            }
+          }
+        }
+
+        const disabled = disabledReasonKey !== null;
+        const needsCoexistenceChoice = (mode === "dimOnly" || mode === "cutSignal") && otherUnmanagedCount > 0;
+
+        return {
+          mode,
+          disabled,
+          disabledReasonKey,
+          needsCoexistenceChoice,
+          otherUnmanagedCount
+        };
+      });
+
+      const knownModel = monitor.quirkStatus !== "unknown" && monitor.capabilities !== null;
+      const recommended = knownModel
+        ? (options.find((opt) => !opt.disabled)?.mode || "doNothing")
+        : "doNothing";
+
+      return {
+        options,
+        knownModel,
+        recommended,
+        hasInputLockout,
+        hasWebcam,
+        otherUnmanagedCount
+      };
+    }
+
+    // Reconciles hub declarations without silently applying a risky coexistence mode
+    function checkMonitorHubConflict(monitor) {
+      const evalRes = evaluateMonitorModes(monitor);
+      const currentOpt = evalRes.options.find((o) => o.mode === monitor.selectedMode);
+      if (currentOpt && currentOpt.disabled) {
+        const reasonType = evalRes.hasWebcam ? "webcam" : "input";
+        monitor.pendingConflict = {
+          fromMode: monitor.selectedMode,
+          reasonType,
+          suggestedMode: evalRes.recommended
+        };
+        monitor.pendingCoexistence = null;
+      } else {
+        monitor.pendingConflict = null;
+      }
+    }
+
+    function applyMonitorMode(monitor, targetMode, bypassCoexistence = false) {
+      const evalRes = evaluateMonitorModes(monitor);
+      const opt = evalRes.options.find((o) => o.mode === targetMode);
+      if (!opt || opt.disabled) return;
+
+      if (opt.needsCoexistenceChoice && !bypassCoexistence) {
+        monitor.pendingCoexistence = { targetMode };
+        return;
+      }
+
+      monitor.selectedMode = targetMode;
+      monitor.activeInfoMode = targetMode;
+      monitor.managed = targetMode !== "doNothing";
+      monitor.pendingConflict = null;
+      monitor.pendingCoexistence = null;
+
+      addEvent("event.mode_changed", {
+        model: monitor.model,
+        port: monitor.port,
+        mode: { i18nKey: `monitors.mode.${targetMode}.title` }
+      });
+    }
+
+    // =========================================================================
+    // 6. Shell & Persistent Navigation Update (never drops nav focus)
+    // =========================================================================
+    function updateShell() {
+      document.documentElement.lang = state.lang;
+      document.documentElement.dir = "ltr";
+      document.title = t("app.title");
+
+      if (state.theme === "auto") {
+        document.documentElement.removeAttribute("data-theme");
+      } else {
+        document.documentElement.setAttribute("data-theme", state.theme);
+      }
+
+      document.getElementById("skip-link").textContent = t("common.skipToContent");
+      document.getElementById("mockup-strip").setAttribute("aria-label", t("mockup.stripAria"));
+      document.getElementById("mockup-strip-note").textContent = t("mockup.note");
+      document.getElementById("strip-lang-group").setAttribute("aria-label", t("common.langGroup"));
+      document.getElementById("strip-theme-group").setAttribute("aria-label", t("common.themeGroup"));
+      document.getElementById("strip-theme-auto").textContent = t("common.theme.auto");
+      document.getElementById("strip-theme-light").textContent = t("common.theme.light");
+      document.getElementById("strip-theme-dark").textContent = t("common.theme.dark");
+
+      document.querySelectorAll("[data-lang]").forEach((btn) => {
+        btn.setAttribute("aria-pressed", String(btn.dataset.lang === state.lang));
+      });
+      document.querySelectorAll("[data-theme]").forEach((btn) => {
+        btn.setAttribute("aria-pressed", String(btn.dataset.theme === state.theme));
+      });
+
+      const nav = document.getElementById("main-nav");
+      nav.setAttribute("aria-label", t("nav.aria"));
+      nav.querySelectorAll("[data-nav]").forEach((btn) => {
+        const id = btn.dataset.nav;
+        if (state.page === id) {
+          btn.setAttribute("aria-current", "page");
+        } else {
+          btn.removeAttribute("aria-current");
+        }
+        const label = btn.querySelector("[data-nav-label]");
+        if (label) label.textContent = t(`nav.${id}`);
+      });
+
+      const hamBtn = document.getElementById("hamburger-btn");
+      const isDrawerOpen = document.getElementById("nav-pane").dataset.open === "true";
+      hamBtn.setAttribute("aria-label", isDrawerOpen ? t("common.menuClose") : t("common.menuOpen"));
+    }
+
+    function setDrawerOpen(open, returnFocus = false) {
+      const val = open ? "true" : "false";
+      document.getElementById("nav-pane").dataset.open = val;
+      document.getElementById("nav-scrim").dataset.open = val;
+      const hamBtn = document.getElementById("hamburger-btn");
+      hamBtn.setAttribute("aria-expanded", val);
+      hamBtn.setAttribute("aria-label", open ? t("common.menuClose") : t("common.menuOpen"));
+
+      if (open) {
+        const activeNav = document.querySelector('#main-nav [aria-current="page"]') || document.querySelector("#main-nav [data-nav]");
+        if (activeNav) activeNav.focus();
+      } else if (returnFocus) {
+        hamBtn.focus();
+      }
+    }
+
+    // =========================================================================
+    // 7. Page Renderers
+    // =========================================================================
+    function renderToggleSwitch({ id, titleId, checked, action, extraAttrs = "" }) {
+      return `
+        <div class="pt-switch-wrap">
+          <span class="pt-switch-state" aria-hidden="true">${escapeHtml(checked ? t("common.on") : t("common.off"))}</span>
+          <input type="checkbox" role="switch" class="pt-switch" id="${id}" aria-labelledby="${titleId}" data-action="${action}" ${extraAttrs} ${checked ? "checked" : ""}>
+        </div>
+      `;
+    }
+
+    function renderStatusPage() {
+      const eff = computeEffectiveTier();
+      const tierLabel = t(`status.tier.${eff.tier}`);
+
+      const monitorsHtml = state.monitors
+        .map((m) => {
+          const hwText = m.hwOff ? t("status.monitors.hwOff") : t("status.monitors.hwOn");
+          const modeText = t(`monitors.mode.${m.selectedMode}.title`);
+          let ownText;
+          if (!m.managed) {
+            ownText = t("status.monitors.unmanaged");
+          } else if (m.journalState === "applied") {
+            ownText = state.leases.length > 0
+              ? t("status.monitors.ownedAppliedYielded")
+              : t("status.monitors.ownedApplied");
+          } else if (m.journalState === "restore_unverified") {
+            ownText = t("status.monitors.ownedRestored");
+          } else {
+            ownText = t("status.monitors.managedOn");
+          }
+          return `
+            <div class="pt-card">
+              <div class="pt-card-lead">
+                ${CARD_ICONS.monitor}
+                <div class="pt-card-text">
+                  <span class="pt-card-title">${escapeHtml(t("monitors.card.title", { model: m.model, port: m.port }))}</span>
+                  <span class="pt-card-desc">${escapeHtml(t("status.monitors.line", { mode: modeText, hw: hwText, ownership: ownText }))}</span>
+                </div>
+              </div>
+            </div>
+          `;
+        })
+        .join("");
+
+      const leasesHtml = state.leases.length
+        ? state.leases
+            .map((l) => {
+              const desc = l.kind === "bound"
+                ? t("status.leases.bound", { age: formatNum(l.ageMin) })
+                : t("status.leases.unbound", { age: formatNum(l.ageMin), ttl: formatNum(l.ttlRemainingMin) });
+              return `
+                <div class="pt-card">
+                  <div class="pt-card-lead">
+                    ${CARD_ICONS.stream}
+                    <div class="pt-card-text">
+                      <span class="pt-card-title">${escapeHtml(l.owner)}</span>
+                      <span class="pt-card-desc u-tabular">${escapeHtml(desc)}</span>
+                    </div>
+                  </div>
+                  <div class="pt-card-control">
+                    <button type="button" class="pt-button" data-action="release-lease" data-lease-id="${l.id}" aria-label="${escapeHtml(t("status.leases.releaseAria", { owner: l.owner }))}">${escapeHtml(t("status.leases.releaseOne"))}</button>
+                  </div>
+                </div>
+              `;
+            })
+            .join("")
+        : `<div class="pt-card"><div class="pt-card-lead">${CARD_ICONS.stream}<div class="pt-card-text"><span class="pt-card-desc">${escapeHtml(t("status.leases.empty"))}</span></div></div></div>`;
+
+      const eventsHtml = state.events.length
+        ? state.events
+            .map(
+              (ev) => `
+                <div class="pt-expander-row pt-expander-row-inline">
+                  <span class="pt-card-desc" style="color: var(--text-primary);">${escapeHtml(t(ev.key, ev.params))}</span>
+                  <span class="pt-card-desc u-tabular">${escapeHtml(formatTime(ev.hour, ev.min, ev.sec))}</span>
+                </div>
+              `
+            )
+            .join("")
+        : `<div class="pt-expander-row"><span class="pt-card-desc">${escapeHtml(t("status.events.empty"))}</span></div>`;
+
+      return `
+        <header class="pt-page-header">
+          <h1 tabindex="-1">${escapeHtml(t("status.title"))}</h1>
+        </header>
+
+        ${
+          eff.streamThrottleWarn
+            ? `
+              <div class="pt-infobar" data-tone="caution" role="alert" style="margin-block-start: var(--space-4);">
+                <div class="pt-infobar-lead">
+                  ${CAUTION_SVG}
+                  <div>
+                    <div class="pt-infobar-title">${escapeHtml(t("status.streamThrottle.title"))}</div>
+                    <div class="pt-infobar-body">${escapeHtml(t("status.streamThrottle.body"))}</div>
+                  </div>
+                </div>
+                <div class="pt-infobar-actions">
+                  <button type="button" class="pt-button" data-action="release-override">${escapeHtml(t("status.overrideRelease"))}</button>
+                </div>
+              </div>
+            `
+            : ""
+        }
+
+        <h2 class="pt-section-heading">${escapeHtml(t("status.section.summary"))}</h2>
+        <div class="u-stack">
+          <div class="pt-card">
+            <div class="pt-card-lead">
+              ${CARD_ICONS.tier}
+              <div class="pt-card-text">
+                <span class="pt-card-title">
+                  ${escapeHtml(t("status.tierCard.title"))}\u00A0: <strong>${escapeHtml(tierLabel)}</strong>
+                  ${eff.forced ? `<span class="pt-tag" style="margin-inline-start: var(--space-2);">${escapeHtml(t("status.tier.forcedTag"))}</span>` : ""}
+                </span>
+                <span class="pt-card-desc">${escapeHtml(t("status.tier.causeLine", { cause: t(eff.causeKey, eff.causeParams) }))}</span>
+                <span class="pt-card-desc">${escapeHtml(t("status.tier.samplerLine", { sampler: t(eff.samplerKey) }))}</span>
+              </div>
+            </div>
+            ${
+              eff.forced
+                ? `<div class="pt-card-control"><button type="button" class="pt-button" data-action="release-override">${escapeHtml(t("status.overrideRelease"))}</button></div>`
+                : ""
+            }
+          </div>
+
+          <div class="pt-card">
+            <div class="pt-card-lead">
+              ${CARD_ICONS.flash}
+              <div class="pt-card-text">
+                <span class="pt-card-title" id="status-ka-title">${escapeHtml(t("status.keepAwakeCard.title"))}</span>
+                <span class="pt-card-desc">${escapeHtml(state.keepAwake ? t("status.keepAwakeCard.descActive") : t("status.keepAwakeCard.descInactive"))}</span>
+              </div>
+            </div>
+            <div class="pt-card-control">
+              ${renderToggleSwitch({
+                id: "status-ka-switch",
+                titleId: "status-ka-title",
+                checked: state.keepAwake,
+                action: "toggle-keep-awake"
+              })}
+            </div>
+          </div>
+        </div>
+
+        <h2 class="pt-section-heading">${escapeHtml(t("status.section.monitors"))}</h2>
+        <div class="u-stack">${monitorsHtml}</div>
+
+        <div class="pt-page-header" style="margin-block: var(--space-4) var(--space-2);">
+          <h2 class="pt-section-heading" id="status-leases-heading" tabindex="-1" style="margin: 0;">${escapeHtml(t("status.section.leases"))}</h2>
+          ${
+            state.leases.length > 0
+              ? `<button type="button" class="pt-button" data-action="release-all-leases">${escapeHtml(t("status.leases.releaseAll"))}</button>`
+              : ""
+          }
+        </div>
+        <p class="pt-card-desc" style="margin-block-end: var(--space-2);">${escapeHtml(t("status.leases.note"))}</p>
+        <div class="u-stack">${leasesHtml}</div>
+
+        <h2 class="pt-section-heading">${escapeHtml(t("status.section.events"))}</h2>
+        <div class="pt-card-block" style="padding: 0;">
+          ${eventsHtml}
+        </div>
+      `;
+    }
+
+    function renderMonitorsPage() {
+      const anyOwnedOff = state.monitors.some((m) => m.managed && m.hwOff);
+
+      const cardsHtml = state.monitors
+        .map((m) => {
+          const evalRes = evaluateMonitorModes(m);
+          const isOpen = Boolean(state.openDisclosures[m.id]);
+          const summaryMode = evalRes.knownModel
+            ? t("monitors.card.summary", {
+                mode: t(`monitors.mode.${m.selectedMode}.title`),
+                hw: m.hwOff ? t("status.monitors.hwOff") : t("status.monitors.hwOn")
+              })
+            : t("monitors.card.summaryUntested");
+
+          const infoMode = m.activeInfoMode || m.selectedMode;
+          const detailKeys = ["screen", "usb", "hello", "windows", "power", "recovery"];
+          const learnItems = detailKeys
+            .map(
+              (dk) => `
+                <div>
+                  <dt>${escapeHtml(t(`monitors.detail.${dk}`))}</dt>
+                  <dd>${escapeHtml(t(`monitors.mode.${infoMode}.detail.${dk}`))}</dd>
+                </div>
+              `
+            )
+            .join("");
+
+          const radioRows = evalRes.options
+            .map((opt) => {
+              const mode = opt.mode;
+              const checked = m.selectedMode === mode ? "checked" : "";
+              const disabled = opt.disabled ? "disabled" : "";
+              const reasonId = `reason-${m.id}-${mode}`;
+              const isRec = evalRes.knownModel && evalRes.recommended === mode;
+              const isUnknownDefault = !evalRes.knownModel && mode === "doNothing";
+              const tagLabel = isRec
+                ? `<span class="pt-radio-rec">${escapeHtml(t("common.recommended"))}</span>`
+                : isUnknownDefault
+                  ? `<span class="pt-radio-rec">${escapeHtml(t("common.default"))}</span>`
+                  : "";
+
+              return `
+                <label class="pt-radio-row">
+                  <input type="radio" class="pt-radio" name="mode-${m.id}" value="${mode}" data-action="select-monitor-mode" data-monitor-id="${m.id}" ${checked} ${disabled} ${opt.disabledReasonKey ? `aria-describedby="${reasonId}"` : ""}>
+                  <span class="pt-radio-content">
+                    <span class="pt-card-title">${escapeHtml(t(`monitors.mode.${mode}.title`))}${tagLabel}</span>
+                    <span class="pt-card-desc">${escapeHtml(t(`monitors.mode.${mode}.short`))}</span>
+                    ${
+                      opt.disabledReasonKey
+                        ? `<span class="pt-reason-line" id="${reasonId}">${escapeHtml(t(opt.disabledReasonKey))}</span>`
+                        : ""
+                    }
+                  </span>
+                </label>
+              `;
+            })
+            .join("");
+
+          const quirkTechLine = m.quirkStatus === "protective"
+            ? (m.selectedMode === "off"
+                ? t("monitors.tech.quirkProtectiveActive", { lead: formatNum(m.leadTimeSec) })
+                : t("monitors.tech.quirkProtectiveIdle"))
+            : m.quirkStatus === "tested"
+              ? t("monitors.tech.quirkTested")
+              : t("monitors.tech.quirkUnknown");
+
+          const journalTechLine = m.journalState === "applied"
+            ? t("monitors.tech.journalApplied")
+            : m.journalState === "restore_unverified"
+              ? t("monitors.tech.journalRestoreUnverified")
+              : t("monitors.tech.journalNone");
+
+          const hwStatusRow = m.managed && m.hwOff
+            ? `
+              <div class="pt-expander-row pt-expander-row-inline">
+                <div class="pt-card-text">
+                  <span class="pt-card-title">${escapeHtml(t("status.monitors.hwOff"))}</span>
+                  <span class="pt-card-desc">${escapeHtml(
+                    state.leases.length > 0
+                      ? t("status.monitors.ownedAppliedYielded")
+                      : t("status.monitors.ownedApplied")
+                  )}</span>
+                </div>
+                <button type="button" class="pt-button" data-variant="accent" data-action="wake-monitor" data-monitor-id="${m.id}" aria-label="${escapeHtml(t("monitors.actions.wakeAria", { model: m.model, port: m.port }))}">${escapeHtml(t("monitors.actions.wakeNow"))}</button>
+              </div>
+            `
+            : "";
+
+          return `
+            <details class="pt-expander" data-disclosure-id="${m.id}" ${isOpen ? "open" : ""}>
+              <summary class="pt-expander-summary">
+                <span class="pt-card-lead">
+                  ${CARD_ICONS.monitor}
+                  <span class="pt-card-text">
+                    <span class="pt-card-title">${escapeHtml(t("monitors.card.title", { model: m.model, port: m.port }))}</span>
+                    <span class="pt-card-desc">${escapeHtml(summaryMode)}</span>
+                  </span>
+                </span>
+                <span class="pt-expander-right">
+                  ${CHEVRON_SVG}
+                </span>
+              </summary>
+
+              <div class="pt-expander-body">
+                ${hwStatusRow}
+                ${
+                  !evalRes.knownModel
+                    ? `
+                      <div class="pt-expander-row">
+                        <div class="pt-infobar" data-tone="caution">
+                          <div class="pt-infobar-lead">
+                            ${CAUTION_SVG}
+                            <div>
+                              <div class="pt-infobar-title">${escapeHtml(t("monitors.unknown.title"))}</div>
+                              <div class="pt-infobar-body">${escapeHtml(t("monitors.unknown.body"))}</div>
+                            </div>
+                          </div>
+                          <div class="pt-infobar-actions">
+                            <button type="button" class="pt-button" data-variant="accent" data-action="open-guided-test" data-monitor-id="${m.id}" aria-label="${escapeHtml(t("monitors.unknown.ctaAria", { model: m.model, port: m.port }))}">${escapeHtml(t("monitors.unknown.cta"))}</button>
+                          </div>
+                        </div>
+                      </div>
+                    `
+                    : ""
+                }
+
+                <!-- Hub declarations (plain group, no <fieldset> border strikethrough) -->
+                <div class="pt-expander-row" role="group" aria-labelledby="hub-heading-${m.id}">
+                  <div class="pt-card-text">
+                    <span class="pt-card-title" id="hub-heading-${m.id}" style="font-weight: 600;">${escapeHtml(t("monitors.hub.heading"))}</span>
+                    <span class="pt-card-desc">${escapeHtml(t("monitors.hub.desc"))}</span>
+                  </div>
+                  <div class="pt-check-list">
+                    <label class="pt-check-item">
+                      <input type="checkbox" class="pt-checkbox" data-action="toggle-hub" data-monitor-id="${m.id}" data-hub="webcam" ${m.hub.webcam ? "checked" : ""}>
+                      <span>${escapeHtml(t("monitors.hub.webcam"))}</span>
+                    </label>
+                    <label class="pt-check-item">
+                      <input type="checkbox" class="pt-checkbox" data-action="toggle-hub" data-monitor-id="${m.id}" data-hub="keyboard" ${m.hub.keyboard ? "checked" : ""}>
+                      <span>${escapeHtml(t("monitors.hub.keyboard"))}</span>
+                    </label>
+                    <label class="pt-check-item">
+                      <input type="checkbox" class="pt-checkbox" data-action="toggle-hub" data-monitor-id="${m.id}" data-hub="mouse" ${m.hub.mouse ? "checked" : ""}>
+                      <span>${escapeHtml(t("monitors.hub.mouse"))}</span>
+                    </label>
+                  </div>
+                  ${
+                    m.hub.keyboard || m.hub.mouse
+                      ? `
+                        <label class="pt-check-item">
+                          <input type="checkbox" class="pt-checkbox" data-action="toggle-hub" data-monitor-id="${m.id}" data-hub="hasOtherInput" ${m.hub.hasOtherInput ? "checked" : ""}>
+                          <span>${escapeHtml(t("monitors.hub.otherInput"))}</span>
+                        </label>
+                      `
+                      : ""
+                  }
+                </div>
+
+                ${
+                  m.pendingConflict
+                    ? `
+                      <div class="pt-expander-row">
+                        <div class="pt-infobar" data-tone="caution" role="alert">
+                          <div class="pt-infobar-lead">
+                            ${CAUTION_SVG}
+                            <div>
+                              <div class="pt-infobar-title">${escapeHtml(t("monitors.conflict.title"))}</div>
+                              <div class="pt-infobar-body">${escapeHtml(
+                                t(
+                                  m.pendingConflict.reasonType === "webcam"
+                                    ? "monitors.conflict.bodyWebcam"
+                                    : "monitors.conflict.bodyInput",
+                                  { from: t(`monitors.mode.${m.pendingConflict.fromMode}.title`) }
+                                )
+                              )}</div>
+                            </div>
+                          </div>
+                          <div class="pt-infobar-actions">
+                            <button type="button" class="pt-button" data-variant="accent" data-action="resolve-conflict" data-monitor-id="${m.id}" data-target-mode="${m.pendingConflict.suggestedMode}">${escapeHtml(
+                              t("monitors.conflict.applyRec", { mode: t(`monitors.mode.${m.pendingConflict.suggestedMode}.title`) })
+                            )}</button>
+                            <button type="button" class="pt-button" data-action="resolve-conflict" data-monitor-id="${m.id}" data-target-mode="doNothing">${escapeHtml(t("monitors.conflict.chooseSafe"))}</button>
+                          </div>
+                        </div>
+                      </div>
+                    `
+                    : ""
+                }
+
+                ${
+                  m.pendingCoexistence
+                    ? `
+                      <div class="pt-expander-row">
+                        <div class="pt-infobar" data-tone="caution" role="alert">
+                          <div class="pt-infobar-lead">
+                            ${CAUTION_SVG}
+                            <div>
+                              <div class="pt-infobar-title">${escapeHtml(t("monitors.coexistence.title"))}</div>
+                              <div class="pt-infobar-body">${escapeHtml(
+                                t("monitors.coexistence.body", {
+                                  mode: t(`monitors.mode.${m.pendingCoexistence.targetMode}.title`),
+                                  n: evalRes.otherUnmanagedCount
+                                })
+                              )}</div>
+                            </div>
+                          </div>
+                          <div class="pt-infobar-actions">
+                            <button type="button" class="pt-button" data-variant="accent" data-action="confirm-coexistence" data-monitor-id="${m.id}">${escapeHtml(t("monitors.coexistence.confirm"))}</button>
+                            <button type="button" class="pt-button" data-action="cancel-coexistence" data-monitor-id="${m.id}">${escapeHtml(t("common.cancel"))}</button>
+                          </div>
+                        </div>
+                      </div>
+                    `
+                    : ""
+                }
+
+                <!-- Off mode plain radio list + contextual Learn more -->
+                <div class="pt-expander-row" role="radiogroup" aria-labelledby="mode-heading-${m.id}">
+                  <span class="pt-card-title" id="mode-heading-${m.id}" style="font-weight: 600;">${escapeHtml(t("monitors.mode.heading"))}</span>
+                  <div class="pt-radio-list">${radioRows}</div>
+
+                  <div class="u-cluster" style="justify-content: space-between; margin-block-start: var(--space-1);">
+                    <details class="pt-inline-details" data-disclosure-id="learn-${m.id}" ${state.openDisclosures[`learn-${m.id}`] ? "open" : ""}>
+                      <summary>${escapeHtml(t("monitors.learn.title", { mode: t(`monitors.mode.${infoMode}.title`) }))} ${CHEVRON_SVG}</summary>
+                      <dl class="pt-detail-list">${learnItems}</dl>
+                    </details>
+                    <button type="button" class="pt-button" data-variant="subtle" data-action="open-compare">${escapeHtml(t("monitors.learn.openCompare"))}</button>
+                  </div>
+                </div>
+
+                <!-- Technical details & re-test action -->
+                <div class="pt-expander-row pt-expander-row-inline">
+                  <details class="pt-inline-details" data-disclosure-id="tech-${m.id}" ${state.openDisclosures[`tech-${m.id}`] ? "open" : ""}>
+                    <summary>${escapeHtml(t("common.technicalDetails"))} ${CHEVRON_SVG}</summary>
+                    <dl class="pt-detail-list">
+                      <div><dt>${escapeHtml(t("monitors.tech.edid"))}</dt><dd><code>${escapeHtml(m.edid)}</code></dd></div>
+                      <div><dt>${escapeHtml(t("monitors.tech.instance"))}</dt><dd><code>${escapeHtml(m.instanceId)}</code></dd></div>
+                      <div><dt>${escapeHtml(t("monitors.tech.ddc"))}</dt><dd>${escapeHtml(m.ddcSupported ? t("monitors.tech.ddcYes") : t("monitors.tech.ddcNo"))}</dd></div>
+                      <div><dt>${escapeHtml(t("monitors.tech.quirk"))}</dt><dd>${escapeHtml(quirkTechLine)}</dd></div>
+                      <div><dt>${escapeHtml(t("monitors.tech.journal"))}</dt><dd>${escapeHtml(journalTechLine)}</dd></div>
+                      <div><dt>${escapeHtml(t("monitors.detail.recovery"))}</dt><dd><code>${escapeHtml(t("monitors.tech.cli"))}</code></dd></div>
+                    </dl>
+                  </details>
+                  ${
+                    evalRes.knownModel
+                      ? `<button type="button" class="pt-button" data-action="open-guided-test" data-monitor-id="${m.id}" aria-label="${escapeHtml(t("monitors.retestAria", { model: m.model, port: m.port }))}">${escapeHtml(t("monitors.retestCta"))}</button>`
+                      : ""
+                  }
+                </div>
+              </div>
+            </details>
+          `;
+        })
+        .join("");
+
+      return `
+        <header class="pt-page-header">
+          <h1 tabindex="-1">${escapeHtml(t("monitors.title"))}</h1>
+          <div class="u-cluster">
+            <button type="button" class="pt-button" data-action="open-compare">${escapeHtml(t("monitors.actions.compare"))}</button>
+            <button type="button" class="pt-button" data-action="restore-all-monitors" ${anyOwnedOff ? "" : "disabled"}>${escapeHtml(t("monitors.actions.restoreOwned"))}</button>
+          </div>
+        </header>
+        <p class="pt-card-desc" style="margin-block: var(--space-2) var(--space-4);">${escapeHtml(
+          t("monitors.windowsTimeoutNote", {
+            winTimeout: formatNum(state.windowsDisplayTimeoutMin),
+            lockTimeout: formatNum(state.windowsLockTimeoutMin)
+          })
+        )}</p>
+        <div class="u-stack">${cardsHtml}</div>
+      `;
+    }
+
+    function renderTiersPage() {
+      const th = state.thresholds;
+      const eff = computeEffectiveTier();
+      const presetRows = ["cautious", "balanced", "saver"]
+        .map((id) => {
+          const checked = state.preset === id ? "checked" : "";
+          return `
+            <label class="pt-radio-row">
+              <input type="radio" class="pt-radio" name="tier-preset" value="${id}" data-action="select-preset" ${checked}>
+              <span class="pt-radio-content">
+                <span class="pt-card-title">${escapeHtml(t(`tiers.preset.${id}.title`))}</span>
+                <span class="pt-card-desc">${escapeHtml(t(`tiers.preset.${id}.desc`))}</span>
+              </span>
+            </label>
+          `;
+        })
+        .join("");
+
+      const sliders = [
+        { key: "drowsyDwellSec", label: t("tiers.advanced.dwell"), min: 30, max: 3600, step: 10, val: th.drowsyDwellSec },
+        { key: "drowsyEnterCorePct", label: t("tiers.advanced.enterCore"), min: 5, max: 50, step: 1, val: th.drowsyEnterCorePct },
+        { key: "drowsyEnterTotalPct", label: t("tiers.advanced.enterTotal"), min: 2, max: 40, step: 1, val: th.drowsyEnterTotalPct },
+        { key: "drowsyEnterBusyCores", label: t("tiers.advanced.enterBusy"), min: 0.10, max: 2.00, step: 0.05, val: th.drowsyEnterBusyCores },
+        { key: "drowsyExitCorePct", label: t("tiers.advanced.exitCore"), min: Math.min(95, th.drowsyEnterCorePct + 10), max: 95, step: 1, val: th.drowsyExitCorePct },
+        { key: "drowsyExitTotalPct", label: t("tiers.advanced.exitTotal"), min: Math.min(80, th.drowsyEnterTotalPct + 5), max: 80, step: 1, val: th.drowsyExitTotalPct },
+        { key: "drowsyExitBusyCores", label: t("tiers.advanced.exitBusy"), min: Math.min(4.00, Number((th.drowsyEnterBusyCores + 0.25).toFixed(2))), max: 4.00, step: 0.05, val: th.drowsyExitBusyCores },
+        { key: "loadExitConfirmSamples", label: t("tiers.advanced.confirm"), min: 1, max: 5, step: 1, val: th.loadExitConfirmSamples }
+      ];
+
+      return `
+        <header class="pt-page-header">
+          <h1 tabindex="-1">${escapeHtml(t("tiers.title"))}</h1>
+        </header>
+
+        <h2 class="pt-section-heading">${escapeHtml(t("tiers.section.explain"))}</h2>
+        <div class="u-stack">
+          <div class="pt-card"><div class="pt-card-lead">${CARD_ICONS.tier}<div class="pt-card-text"><span class="pt-card-title">${escapeHtml(t("status.tier.active"))}</span><span class="pt-card-desc">${escapeHtml(t("tiers.explain.active"))}</span></div></div></div>
+          <div class="pt-card"><div class="pt-card-lead">${CARD_ICONS.tier}<div class="pt-card-text"><span class="pt-card-title">${escapeHtml(t("status.tier.away"))}</span><span class="pt-card-desc">${escapeHtml(t("tiers.explain.away"))}</span></div></div></div>
+          <div class="pt-card"><div class="pt-card-lead">${CARD_ICONS.tier}<div class="pt-card-text"><span class="pt-card-title">${escapeHtml(t("status.tier.drowsy"))}</span><span class="pt-card-desc">${escapeHtml(t("tiers.explain.drowsy"))}</span></div></div></div>
+        </div>
+
+        <h2 class="pt-section-heading">${escapeHtml(t("tiers.section.controls"))}</h2>
+        <div class="u-stack">
+          <div class="pt-card">
+            <div class="pt-card-lead">
+              ${CARD_ICONS.pause}
+              <div class="pt-card-text">
+                <span class="pt-card-title" id="tiers-pause-title">${escapeHtml(t("tiers.pause.title"))}</span>
+                <span class="pt-card-desc">${escapeHtml(t("tiers.pause.desc"))}</span>
+              </div>
+            </div>
+            <div class="pt-card-control">
+              ${renderToggleSwitch({
+                id: "tiers-pause-switch",
+                titleId: "tiers-pause-title",
+                checked: state.tiersPaused,
+                action: "toggle-pause-tiers"
+              })}
+            </div>
+          </div>
+
+          <details class="pt-expander" data-disclosure-id="tiers-away-idle" ${state.openDisclosures["tiers-away-idle"] ? "open" : ""}>
+            <summary class="pt-expander-summary">
+              <span class="pt-card-lead">
+                ${CARD_ICONS.clock}
+                <span class="pt-card-text">
+                  <span class="pt-card-title">${escapeHtml(t("tiers.awayIdle.title"))}</span>
+                  <span class="pt-card-desc">${escapeHtml(t("tiers.awayIdle.desc", { winMin: formatNum(state.windowsDisplayTimeoutMin) }))}</span>
+                </span>
+              </span>
+              <span class="pt-expander-right">
+                <span class="pt-expander-meta u-tabular">${escapeHtml(
+                  state.awayIdleOverrideEnabled
+                    ? formatThresholdText("awayIdleOverrideSec", state.awayIdleOverrideSec)
+                    : t("tiers.awayIdle.followWin", { winMin: formatNum(state.windowsDisplayTimeoutMin) })
+                )}</span>
+                ${CHEVRON_SVG}
+              </span>
+            </summary>
+            <div class="pt-expander-body">
+              <div class="pt-expander-row" role="radiogroup" aria-label="${escapeHtml(t("tiers.awayIdle.title"))}">
+                <label class="pt-radio-row">
+                  <input type="radio" class="pt-radio" name="away-idle-mode" value="follow" data-action="away-idle-mode" ${!state.awayIdleOverrideEnabled ? "checked" : ""}>
+                  <span class="pt-radio-content"><span class="pt-card-title">${escapeHtml(t("tiers.awayIdle.followWin", { winMin: formatNum(state.windowsDisplayTimeoutMin) }))}</span></span>
+                </label>
+                <label class="pt-radio-row">
+                  <input type="radio" class="pt-radio" name="away-idle-mode" value="custom" data-action="away-idle-mode" ${state.awayIdleOverrideEnabled ? "checked" : ""}>
+                  <span class="pt-radio-content"><span class="pt-card-title">${escapeHtml(t("tiers.awayIdle.custom"))}</span></span>
+                </label>
+              </div>
+              ${
+                state.awayIdleOverrideEnabled
+                  ? `
+                    <div class="pt-expander-row">
+                      <div class="pt-slider-row">
+                        <label for="slider-awayIdleOverrideSec">${escapeHtml(t("tiers.awayIdle.sliderLabel"))}</label>
+                        <input type="range" class="pt-slider" id="slider-awayIdleOverrideSec" min="60" max="7200" step="30" value="${state.awayIdleOverrideSec}" aria-valuetext="${escapeHtml(formatThresholdText("awayIdleOverrideSec", state.awayIdleOverrideSec))}" data-action="away-idle-slider">
+                        <span class="pt-slider-readout u-tabular" id="slider-val-awayIdleOverrideSec">${escapeHtml(formatThresholdText("awayIdleOverrideSec", state.awayIdleOverrideSec))}</span>
+                      </div>
+                    </div>
+                  `
+                  : ""
+              }
+            </div>
+          </details>
+
+          <div class="pt-card">
+            <div class="pt-card-lead">
+              ${CARD_ICONS.sliders}
+              <div class="pt-card-text">
+                <span class="pt-card-title">${escapeHtml(t("tiers.override.title"))}</span>
+                <span class="pt-card-desc">${escapeHtml(t("tiers.override.desc"))}</span>
+              </div>
+            </div>
+            <div class="pt-card-control u-cluster">
+              <label class="u-cluster">
+                <span class="pt-card-desc">${escapeHtml(t("tiers.override.ttlLabel"))}</span>
+                <select class="pt-select u-tabular" data-action="override-ttl" ${state.tiersPaused ? "disabled" : ""}>
+                  ${[5, 15, 30, 60, 120, 240]
+                    .map((m) => `<option value="${m}" ${state.debugOverrideTtlMin === m ? "selected" : ""}>${formatNum(m)}</option>`)
+                    .join("")}
+                </select>
+              </label>
+              <button type="button" class="pt-button" data-action="force-tier" data-target="away" ${state.tiersPaused ? "disabled" : ""}>${escapeHtml(t("tiers.override.forceAway"))}</button>
+              <button type="button" class="pt-button" data-action="force-tier" data-target="drowsy" ${state.tiersPaused ? "disabled" : ""}>${escapeHtml(t("tiers.override.forceDrowsy"))}</button>
+              ${
+                state.debugOverride
+                  ? `<button type="button" class="pt-button" data-variant="accent" data-action="release-override">${escapeHtml(t("tiers.override.release"))}</button>`
+                  : ""
+              }
+            </div>
+          </div>
+
+          ${
+            state.leases.length > 0
+              ? `
+                <div class="pt-infobar" data-tone="caution">
+                  <div class="pt-infobar-lead">
+                    ${CAUTION_SVG}
+                    <div class="pt-infobar-body">${escapeHtml(eff.streamThrottleWarn ? t("status.streamThrottle.body") : t("tiers.override.streamNote"))}</div>
+                  </div>
+                </div>
+              `
+              : ""
+          }
+        </div>
+
+        <h2 class="pt-section-heading">${escapeHtml(t("tiers.section.presets"))}</h2>
+        <div class="u-stack">
+          <div class="pt-card-block" role="radiogroup" aria-labelledby="tiers-presets-legend">
+            <div class="u-cluster" style="justify-content: space-between;">
+              <span class="pt-card-title" id="tiers-presets-legend" style="font-weight: 600;">${escapeHtml(t("tiers.presets.legend"))}</span>
+              ${state.preset === "custom" ? `<span class="pt-tag" id="tiers-custom-tag">${escapeHtml(t("tiers.preset.custom"))}</span>` : ""}
+            </div>
+            <div class="pt-radio-list">${presetRows}</div>
+          </div>
+
+          <details class="pt-expander" data-disclosure-id="tiers-advanced" ${state.openDisclosures["tiers-advanced"] ? "open" : ""}>
+            <summary class="pt-expander-summary">
+              <span class="pt-card-lead">
+                ${CARD_ICONS.sliders}
+                <span class="pt-card-text">
+                  <span class="pt-card-title">${escapeHtml(t("tiers.advanced.title"))}</span>
+                  <span class="pt-card-desc">${escapeHtml(t("tiers.advanced.desc"))}</span>
+                </span>
+              </span>
+              <span class="pt-expander-right">${CHEVRON_SVG}</span>
+            </summary>
+            <div class="pt-expander-body">
+              <div class="pt-expander-row">
+                ${sliders
+                  .map((s) => {
+                    const text = formatThresholdText(s.key, s.val);
+                    return `
+                      <div class="pt-slider-row">
+                        <label for="slider-${s.key}">${escapeHtml(s.label)}</label>
+                        <input type="range" class="pt-slider" id="slider-${s.key}" min="${s.min}" max="${s.max}" step="${s.step}" value="${s.val}" aria-valuetext="${escapeHtml(text)}" data-action="threshold-slider" data-key="${s.key}">
+                        <span class="pt-slider-readout u-tabular" id="slider-val-${s.key}">${escapeHtml(text)}</span>
+                      </div>
+                    `;
+                  })
+                  .join("")}
+                <div>
+                  <button type="button" class="pt-button" data-action="reset-balanced">${escapeHtml(t("tiers.advanced.reset"))}</button>
+                </div>
+              </div>
+            </div>
+          </details>
+        </div>
+      `;
+    }
+
+    function computeScheduleStatusText() {
+      if (!state.keepAwake) return t("keepAwake.schedule.stateKaOff");
+      if (!state.schedule.enabled) return t("keepAwake.schedule.stateOff");
+      if (!state.schedule.days.some(Boolean)) return t("keepAwake.schedule.stateNoDays");
+
+      const nowStr = formatTime(state.simClockHour, state.simClockMin);
+      const startStr = formatTime(state.schedule.startHour, state.schedule.startMin);
+      const endStr = formatTime(state.schedule.endHour, state.schedule.endMin);
+      const nowMins = state.simClockHour * 60 + state.simClockMin;
+      const startMins = state.schedule.startHour * 60 + state.schedule.startMin;
+      const endMins = state.schedule.endHour * 60 + state.schedule.endMin;
+      const inWindow = nowMins >= startMins && nowMins < endMins && state.schedule.days[1];
+      return inWindow
+        ? t("keepAwake.schedule.stateActive", { now: nowStr, end: endStr })
+        : t("keepAwake.schedule.stateInactive", { now: nowStr, start: startStr });
+    }
+
+    function toTimeInputValue(h, m) {
+      return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`;
+    }
+
+    function renderKeepAwakePage() {
+      const daysHtml = [0, 1, 2, 3, 4, 5, 6]
+        .map((idx) => `
+          <label class="pt-check-item">
+            <input type="checkbox" class="pt-checkbox" data-action="schedule-day" data-day="${idx}" ${state.schedule.days[idx] ? "checked" : ""} ${state.schedule.enabled ? "" : "disabled"}>
+            <span>${escapeHtml(t(`keepAwake.day.${idx}`))}</span>
+          </label>
+        `)
+        .join("");
+
+      return `
+        <header class="pt-page-header">
+          <h1 tabindex="-1">${escapeHtml(t("keepAwake.title"))}</h1>
+        </header>
+
+        <h2 class="pt-section-heading">${escapeHtml(t("keepAwake.section.main"))}</h2>
+        <div class="u-stack">
+          <div class="pt-card">
+            <div class="pt-card-lead">
+              ${CARD_ICONS.flash}
+              <div class="pt-card-text">
+                <span class="pt-card-title" id="ka-main-title">${escapeHtml(t("keepAwake.toggle.title"))}</span>
+                <span class="pt-card-desc">${escapeHtml(t("keepAwake.toggle.desc"))}</span>
+              </div>
+            </div>
+            <div class="pt-card-control">
+              ${renderToggleSwitch({
+                id: "ka-main-switch",
+                titleId: "ka-main-title",
+                checked: state.keepAwake,
+                action: "toggle-keep-awake"
+              })}
+            </div>
+          </div>
+
+          <div class="pt-card">
+            <div class="pt-card-lead">
+              ${CARD_ICONS.log}
+              <div class="pt-card-text">
+                <span class="pt-card-title">${escapeHtml(t("keepAwake.reason.title"))}</span>
+                <span class="pt-card-desc">${escapeHtml(state.keepAwake ? t("keepAwake.reason.active") : t("keepAwake.reason.inactive"))}</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="pt-infobar" data-tone="caution" style="margin-block: var(--space-2);">
+            <div class="pt-infobar-lead">
+              ${CAUTION_SVG}
+              <div>
+                <div class="pt-infobar-title">${escapeHtml(t("keepAwake.modernStandby.title"))}</div>
+                <div class="pt-infobar-body">${escapeHtml(t("keepAwake.modernStandby.body"))}</div>
+              </div>
+            </div>
+          </div>
+
+          <details class="pt-expander" data-disclosure-id="ka-schedule" ${state.openDisclosures["ka-schedule"] ? "open" : ""}>
+            <summary class="pt-expander-summary">
+              <span class="pt-card-lead">
+                ${CARD_ICONS.clock}
+                <span class="pt-card-text">
+                  <span class="pt-card-title">${escapeHtml(t("keepAwake.schedule.title"))}</span>
+                  <span class="pt-card-desc">${escapeHtml(t("keepAwake.schedule.desc"))}</span>
+                </span>
+              </span>
+              <span class="pt-expander-right">${CHEVRON_SVG}</span>
+            </summary>
+            <div class="pt-expander-body">
+              <div class="pt-expander-row pt-expander-row-inline">
+                <div class="pt-card-text">
+                  <span class="pt-card-title" id="ka-sched-title">${escapeHtml(t("keepAwake.schedule.enable"))}</span>
+                  <span class="pt-card-desc">${escapeHtml(t("keepAwake.schedule.notReady"))}</span>
+                </div>
+                ${renderToggleSwitch({
+                  id: "ka-sched-switch",
+                  titleId: "ka-sched-title",
+                  checked: state.schedule.enabled,
+                  action: "toggle-schedule"
+                })}
+              </div>
+              <div class="pt-expander-row">
+                <span class="pt-card-title" style="font-weight: 600;">${escapeHtml(t("keepAwake.schedule.days"))}</span>
+                <div class="pt-check-list">${daysHtml}</div>
+                <div class="u-cluster">
+                  <label class="u-cluster">
+                    <span>${escapeHtml(t("keepAwake.schedule.from"))}</span>
+                    <input type="time" class="pt-input u-tabular" value="${toTimeInputValue(state.schedule.startHour, state.schedule.startMin)}" data-action="schedule-time" data-field="start" ${state.schedule.enabled ? "" : "disabled"}>
+                  </label>
+                  <label class="u-cluster">
+                    <span>${escapeHtml(t("keepAwake.schedule.to"))}</span>
+                    <input type="time" class="pt-input u-tabular" value="${toTimeInputValue(state.schedule.endHour, state.schedule.endMin)}" data-action="schedule-time" data-field="end" ${state.schedule.enabled ? "" : "disabled"}>
+                  </label>
+                </div>
+                <span class="pt-card-desc">${escapeHtml(computeScheduleStatusText())}</span>
+              </div>
+            </div>
+          </details>
+
+          <div style="margin-block-start: var(--space-2);">
+            <details class="pt-inline-details" data-disclosure-id="ka-tech" ${state.openDisclosures["ka-tech"] ? "open" : ""}>
+              <summary>${escapeHtml(t("common.technicalDetails"))} ${CHEVRON_SVG}</summary>
+              <div class="pt-card-block" style="margin-block-start: var(--space-2);">
+                <span class="pt-card-desc">${escapeHtml(t("keepAwake.tech.api"))}</span>
+              </div>
+            </details>
+          </div>
+        </div>
+      `;
+    }
+
+    function renderGeneralPage() {
+      return `
+        <header class="pt-page-header">
+          <h1 tabindex="-1">${escapeHtml(t("general.title"))}</h1>
+        </header>
+
+        <h2 class="pt-section-heading">${escapeHtml(t("general.section.app"))}</h2>
+        <div class="u-stack">
+          <div class="pt-card">
+            <div class="pt-card-lead">
+              ${CARD_ICONS.language}
+              <div class="pt-card-text">
+                <label class="pt-card-title" for="general-lang-select">${escapeHtml(t("general.language.title"))}</label>
+                <span class="pt-card-desc">${escapeHtml(t("general.language.desc"))}</span>
+              </div>
+            </div>
+            <div class="pt-card-control">
+              <select id="general-lang-select" class="pt-select" data-action="select-lang">
+                <option value="fr" ${state.lang === "fr" ? "selected" : ""}>${escapeHtml(t("general.language.fr"))}</option>
+                <option value="en" ${state.lang === "en" ? "selected" : ""}>${escapeHtml(t("general.language.en"))}</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="pt-card">
+            <div class="pt-card-lead">
+              ${CARD_ICONS.monitor}
+              <div class="pt-card-text">
+                <label class="pt-card-title" for="general-theme-select">${escapeHtml(t("general.appearance.title"))}</label>
+                <span class="pt-card-desc">${escapeHtml(t("general.appearance.desc"))}</span>
+              </div>
+            </div>
+            <div class="pt-card-control">
+              <select id="general-theme-select" class="pt-select" data-action="select-theme">
+                <option value="auto" ${state.theme === "auto" ? "selected" : ""}>${escapeHtml(t("common.theme.auto"))}</option>
+                <option value="light" ${state.theme === "light" ? "selected" : ""}>${escapeHtml(t("common.theme.light"))}</option>
+                <option value="dark" ${state.theme === "dark" ? "selected" : ""}>${escapeHtml(t("common.theme.dark"))}</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="pt-card">
+            <div class="pt-card-lead">
+              ${CARD_ICONS.settings}
+              <div class="pt-card-text">
+                <span class="pt-card-title" id="gen-startup-title">${escapeHtml(t("general.startup.title"))}</span>
+                <span class="pt-card-desc">${escapeHtml(t("general.startup.desc"))}</span>
+              </div>
+            </div>
+            <div class="pt-card-control">
+              ${renderToggleSwitch({
+                id: "gen-startup-switch",
+                titleId: "gen-startup-title",
+                checked: state.general.startWithWindows,
+                action: "toggle-startup"
+              })}
+            </div>
+          </div>
+
+          <div class="pt-card">
+            <div class="pt-card-lead">
+              ${CARD_ICONS.flash}
+              <div class="pt-card-text">
+                <span class="pt-card-title" id="gen-tray-title">${escapeHtml(t("general.tray.title"))}</span>
+                <span class="pt-card-desc">${escapeHtml(t("general.tray.desc"))}</span>
+                ${
+                  !state.general.showTrayIcon
+                    ? `<span class="pt-card-desc" style="color: var(--text-primary);">${escapeHtml(t("general.tray.hiddenNote"))}</span>`
+                    : ""
+                }
+              </div>
+            </div>
+            <div class="pt-card-control">
+              ${renderToggleSwitch({
+                id: "gen-tray-switch",
+                titleId: "gen-tray-title",
+                checked: state.general.showTrayIcon,
+                action: "toggle-tray"
+              })}
+            </div>
+          </div>
+        </div>
+
+        <h2 class="pt-section-heading">${escapeHtml(t("general.section.diagnostics"))}</h2>
+        <div class="u-stack">
+          <div class="pt-card">
+            <div class="pt-card-lead">
+              ${CARD_ICONS.log}
+              <div class="pt-card-text">
+                <span class="pt-card-title">${escapeHtml(t("general.logs.title"))}</span>
+                <span class="pt-card-desc">${escapeHtml(t("general.logs.descPrefix"))} <code>%LOCALAPPDATA%\PowerTamer\logs\session-sim\core.log</code></span>
+              </div>
+            </div>
+            <div class="pt-card-control">
+              <button type="button" class="pt-button" data-action="open-logs">${escapeHtml(t("general.logs.open"))}</button>
+            </div>
+          </div>
+
+          <div class="pt-card">
+            <div class="pt-card-lead">
+              ${CARD_ICONS.power}
+              <div class="pt-card-text">
+                <span class="pt-card-title">${escapeHtml(t("general.quit.title"))}</span>
+                <span class="pt-card-desc">${escapeHtml(t("general.quit.desc"))}</span>
+              </div>
+            </div>
+            <div class="pt-card-control">
+              <button type="button" class="pt-button" data-action="open-quit">${escapeHtml(t("general.quit.cta"))}</button>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    function renderStoppedView() {
+      return `
+        <header class="pt-page-header">
+          <h1 tabindex="-1">${escapeHtml(t("mockup.stoppedTitle"))}</h1>
+        </header>
+        <div class="pt-infobar" data-tone="info" style="margin-block-start: var(--space-4);">
+          <div class="pt-infobar-lead">
+            ${INFO_SVG}
+            <div class="pt-infobar-body">${escapeHtml(t("mockup.stoppedBody"))}</div>
+          </div>
+          <div class="pt-infobar-actions">
+            <button type="button" class="pt-button" data-variant="accent" data-action="restart-sim">${escapeHtml(t("mockup.restart"))}</button>
+          </div>
+        </div>
+      `;
+    }
+
+    // =========================================================================
+    // 8. Dialogs (ContentDialog: footer actions only, single scroll, responsive)
+    // =========================================================================
+    function openCompareDialog() {
+      const dlg = document.getElementById("dialog-compare");
+      const rows = MODE_ORDER.map(
+        (mode) => `
+          <tr>
+            <th>${escapeHtml(t(`monitors.mode.${mode}.title`))}</th>
+            <td>${escapeHtml(t(`monitors.mode.${mode}.detail.screen`))}</td>
+            <td>${escapeHtml(t(`monitors.mode.${mode}.detail.usb`))}</td>
+            <td>${escapeHtml(t(`monitors.mode.${mode}.detail.hello`))}</td>
+            <td>${escapeHtml(t(`monitors.mode.${mode}.detail.windows`))}</td>
+            <td>${escapeHtml(t(`monitors.mode.${mode}.detail.power`))}</td>
+          </tr>
+        `
+      ).join("");
+
+      const mobileCards = MODE_ORDER.map(
+        (mode) => `
+          <article class="pt-card-block">
+            <h3>${escapeHtml(t(`monitors.mode.${mode}.title`))}</h3>
+            <dl class="pt-detail-list" style="margin: 0; border: 0; padding: 0;">
+              <div><dt>${escapeHtml(t("compare.col.screen"))}</dt><dd>${escapeHtml(t(`monitors.mode.${mode}.detail.screen`))}</dd></div>
+              <div><dt>${escapeHtml(t("compare.col.usb"))}</dt><dd>${escapeHtml(t(`monitors.mode.${mode}.detail.usb`))}</dd></div>
+              <div><dt>${escapeHtml(t("compare.col.hello"))}</dt><dd>${escapeHtml(t(`monitors.mode.${mode}.detail.hello`))}</dd></div>
+              <div><dt>${escapeHtml(t("compare.col.windows"))}</dt><dd>${escapeHtml(t(`monitors.mode.${mode}.detail.windows`))}</dd></div>
+              <div><dt>${escapeHtml(t("compare.col.power"))}</dt><dd>${escapeHtml(t(`monitors.mode.${mode}.detail.power`))}</dd></div>
+            </dl>
+          </article>
+        `
+      ).join("");
+
+      dlg.innerHTML = `
+        <div class="pt-dialog-shell">
+          <div class="pt-dialog-header">
+            <h2 class="pt-dialog-title" id="dialog-compare-title">${escapeHtml(t("compare.title"))}</h2>
+          </div>
+          <div class="pt-dialog-body u-stack" style="gap: var(--space-3);">
+            <p class="pt-card-desc">${escapeHtml(t("compare.intro"))}</p>
+            <div class="pt-compare-table-wrap">
+              <table class="pt-table">
+                <thead>
+                  <tr>
+                    <th>${escapeHtml(t("compare.col.mode"))}</th>
+                    <th>${escapeHtml(t("compare.col.screen"))}</th>
+                    <th>${escapeHtml(t("compare.col.usb"))}</th>
+                    <th>${escapeHtml(t("compare.col.hello"))}</th>
+                    <th>${escapeHtml(t("compare.col.windows"))}</th>
+                    <th>${escapeHtml(t("compare.col.power"))}</th>
+                  </tr>
+                </thead>
+                <tbody>${rows}</tbody>
+              </table>
+            </div>
+            <div class="pt-compare-cards">${mobileCards}</div>
+          </div>
+          <div class="pt-dialog-footer">
+            <button type="button" class="pt-button" data-variant="accent" data-close-dialog="dialog-compare">${escapeHtml(t("common.close"))}</button>
+          </div>
+        </div>
+      `;
+      dlg.showModal();
+    }
+
+    function applyProbesToTempCapabilities(monitor, probes) {
+      return {
+        off: { supported: monitor.ddcSupported && probes.offWorks, cutsHub: probes.offCutsHub },
+        standby: {
+          supported: monitor.ddcSupported && probes.standbyStable,
+          cutsHub: !probes.standbyKeepsHub,
+          reasonKey: "standbyUnsupported"
+        },
+        cutSignal: { supported: probes.cutSignalWorks, cutsHub: probes.cutSignalCutsHub },
+        dimOnly: { supported: monitor.ddcSupported, cutsHub: false },
+        doNothing: { supported: true, cutsHub: false }
+      };
+    }
+
+    function computeGuidedRecommendation(monitor, probes) {
+      const tempMonitor = {
+        ...monitor,
+        quirkStatus: monitor.quirkStatus === "protective" ? "protective" : "tested",
+        capabilities: applyProbesToTempCapabilities(monitor, probes)
+      };
+      return evaluateMonitorModes(tempMonitor).recommended;
+    }
+
+    function buildGuidedDialogDom(dlg) {
+      dlg.innerHTML = `
+        <div class="pt-dialog-shell">
+          <div class="pt-dialog-header">
+            <h2 class="pt-dialog-title" id="dialog-guided-test-title"></h2>
+          </div>
+          <div class="pt-dialog-body u-stack" style="gap: var(--space-3);" id="guided-body"></div>
+          <div class="pt-dialog-footer" id="guided-footer"></div>
+        </div>
+      `;
+    }
+
+    function updateGuidedTestDialog(focusTarget = null) {
+      const dlg = document.getElementById("dialog-guided-test");
+      if (!dlg.querySelector("#guided-body")) {
+        buildGuidedDialogDom(dlg);
+      }
+      const m = state.monitors.find((x) => x.id === state.guidedTest.monitorId);
+      if (!m) return;
+
+      const step = state.guidedTest.step;
+      const probes = state.guidedTest.probes;
+      const recMode = computeGuidedRecommendation(m, probes);
+
+      document.getElementById("dialog-guided-test-title").textContent = t("guided.title", {
+        model: m.model,
+        port: m.port
+      });
+
+      const body = document.getElementById("guided-body");
+      let stepHtml = "";
+
+      if (step === 1) {
+        stepHtml = `
+          <h3 id="guided-step-heading" tabindex="-1">${escapeHtml(t("guided.step1.title"))}</h3>
+          <p>${escapeHtml(m.ddcSupported ? t("guided.step1.bodyDdc") : t("guided.step1.bodyNoDdc"))}</p>
+        `;
+      } else if (step === 2) {
+        const probeChecks = [];
+        if (m.ddcSupported) {
+          probeChecks.push("offWorks", "offCutsHub", "standbyStable", "standbyKeepsHub");
+        }
+        probeChecks.push("cutSignalWorks", "cutSignalCutsHub");
+        stepHtml = `
+          <h3 id="guided-step-heading" tabindex="-1">${escapeHtml(t("guided.step2.title"))}</h3>
+          <p>${escapeHtml(t("guided.step2.body"))}</p>
+          <div class="u-stack" style="gap: var(--space-2);">
+            ${probeChecks
+              .map(
+                (pk) => `
+                  <label class="pt-check-item">
+                    <input type="checkbox" class="pt-checkbox" data-action="guided-probe" data-probe="${pk}" ${probes[pk] ? "checked" : ""}>
+                    <span>${escapeHtml(t(`guided.probe.${pk}`))}</span>
+                  </label>
+                `
+              )
+              .join("")}
+          </div>
+        `;
+      } else {
+        stepHtml = `
+          <h3 id="guided-step-heading" tabindex="-1">${escapeHtml(t("guided.step3.title"))}</h3>
+          <p>${escapeHtml(t("guided.step3.recLine", { mode: t(`monitors.mode.${recMode}.title`) }))}</p>
+          ${m.quirkStatus === "protective" ? `<p class="pt-card-desc">${escapeHtml(t("guided.step3.protectiveNote"))}</p>` : ""}
+        `;
+      }
+
+      body.innerHTML = `
+        <div class="pt-infobar" data-tone="info">
+          <div class="pt-infobar-lead">
+            ${INFO_SVG}
+            <div class="pt-infobar-body">${escapeHtml(t("guided.simNote"))}</div>
+          </div>
+          <span class="pt-tag">${escapeHtml(t("guided.stepLabel", { current: formatNum(step), total: formatNum(3) }))}</span>
+        </div>
+        ${stepHtml}
+      `;
+
+      const footer = document.getElementById("guided-footer");
+      footer.innerHTML = `
+        <button type="button" class="pt-button" data-close-dialog="dialog-guided-test">${escapeHtml(t("common.cancel"))}</button>
+        ${step > 1 ? `<button type="button" class="pt-button" data-action="guided-prev">${escapeHtml(t("common.back"))}</button>` : ""}
+        ${
+          step < 3
+            ? `<button type="button" class="pt-button" data-variant="accent" data-action="guided-next">${escapeHtml(t("guided.next"))}</button>`
+            : `
+              <button type="button" class="pt-button" data-action="guided-save-only">${escapeHtml(t("guided.saveOnly"))}</button>
+              <button type="button" class="pt-button" data-variant="accent" data-action="guided-apply-rec">${escapeHtml(
+                t("guided.applyRec", { mode: t(`monitors.mode.${recMode}.title`) })
+              )}</button>
+            `
+        }
+      `;
+
+      if (focusTarget === "step") {
+        document.getElementById("guided-step-heading")?.focus();
+      }
+    }
+
+    function openLogsDialog() {
+      const dlg = document.getElementById("dialog-logs");
+      const sampleLog = [
+        '{"schema_version":1,"seq":41,"ts":"2026-12-01T09:01:00Z","detected_context":"active","effective_state":"active","cause":"local_input","origin":"core"}',
+        '{"schema_version":1,"seq":42,"ts":"2026-12-01T09:20:04Z","detected_context":"session_locked","effective_state":"away","cause":"ddc_protective_off","resource_id":"DISPLAY#AUS2700#SIM_DP1_01","phase":"applied","confidence":"presumed"}',
+        '{"schema_version":1,"seq":43,"ts":"2026-12-01T09:34:12Z","detected_context":"remote_stream_lease","effective_state":"away","cause":"remote_stream_lease_acquired","owner":"Sunshine","display_yield":true}'
+      ].join("\n");
+
+      dlg.innerHTML = `
+        <div class="pt-dialog-shell">
+          <div class="pt-dialog-header">
+            <h2 class="pt-dialog-title" id="dialog-logs-title">${escapeHtml(t("general.logsDialog.title"))}</h2>
+          </div>
+          <div class="pt-dialog-body u-stack" style="gap: var(--space-3);">
+            <p class="pt-card-desc">${escapeHtml(t("general.logsDialog.note"))}</p>
+            <pre class="pt-log-pre">${escapeHtml(sampleLog)}</pre>
+          </div>
+          <div class="pt-dialog-footer">
+            <button type="button" class="pt-button" data-variant="accent" data-close-dialog="dialog-logs">${escapeHtml(t("common.close"))}</button>
+          </div>
+        </div>
+      `;
+      dlg.showModal();
+    }
+
+    function openQuitDialog() {
+      const dlg = document.getElementById("dialog-quit");
+      dlg.innerHTML = `
+        <div class="pt-dialog-shell">
+          <div class="pt-dialog-header">
+            <h2 class="pt-dialog-title" id="dialog-quit-title">${escapeHtml(t("general.quitDialog.title"))}</h2>
+          </div>
+          <div class="pt-dialog-body">
+            <p>${escapeHtml(t("general.quitDialog.body"))}</p>
+          </div>
+          <div class="pt-dialog-footer">
+            <button type="button" class="pt-button" data-close-dialog="dialog-quit">${escapeHtml(t("common.cancel"))}</button>
+            <button type="button" class="pt-button" data-variant="accent" data-action="confirm-quit">${escapeHtml(t("common.confirm"))}</button>
+          </div>
+        </div>
+      `;
+      dlg.showModal();
+    }
+
+    // =========================================================================
+    // 9. Formatters & Render Coordinator (Preserves focus and disclosure state)
+    // =========================================================================
+    function formatThresholdText(key, val) {
+      if (key === "drowsyDwellSec" || key === "awayIdleOverrideSec") {
+        return t("tiers.val.seconds", { v: formatNum(val) });
+      }
+      if (key === "drowsyEnterBusyCores" || key === "drowsyExitBusyCores") {
+        return t("tiers.val.busyCores", { v: formatNum(val, 2) });
+      }
+      if (key === "loadExitConfirmSamples") {
+        return t("tiers.val.samples", { v: formatNum(val), sec: formatNum(val - 1) });
+      }
+      return t("tiers.val.percent", { v: formatNum(val) });
+    }
+
+    function renderPage(focusSelectors = null) {
+      updateShell();
+      const root = document.getElementById("page-root");
+
+      if (state.coreStopped) {
+        root.innerHTML = renderStoppedView();
+      } else if (state.page === "status") {
+        root.innerHTML = renderStatusPage();
+      } else if (state.page === "monitors") {
+        root.innerHTML = renderMonitorsPage();
+      } else if (state.page === "tiers") {
+        root.innerHTML = renderTiersPage();
+      } else if (state.page === "keepAwake") {
+        root.innerHTML = renderKeepAwakePage();
+      } else {
+        root.innerHTML = renderGeneralPage();
+      }
+
+      if (focusSelectors) {
+        const list = Array.isArray(focusSelectors) ? focusSelectors : [focusSelectors];
+        for (const sel of list) {
+          const el = root.querySelector(sel);
+          if (el && !el.disabled) {
+            el.focus();
+            break;
+          }
+        }
+      }
+    }
+
+    // =========================================================================
+    // 10. Event Listeners
+    // =========================================================================
+    // Track <details> open/closed state reliably across re-renders
+    document.addEventListener(
+      "toggle",
+      (ev) => {
+        const id = ev.target?.dataset?.disclosureId;
+        if (id) {
+          state.openDisclosures[id] = ev.target.open;
+        }
+      },
+      true
+    );
+
+    // Update contextual "Learn more" text when moving focus across monitor radios
+    document.addEventListener("focusin", (ev) => {
+      const radio = ev.target.closest?.('input[type="radio"][data-action="select-monitor-mode"]');
+      if (!radio) return;
+      const mon = state.monitors.find((m) => m.id === radio.dataset.monitorId);
+      if (!mon || mon.activeInfoMode === radio.value) return;
+      mon.activeInfoMode = radio.value;
+      const details = radio.closest(".pt-expander-row")?.querySelector(".pt-inline-details");
+      if (details) {
+        const sum = details.querySelector("summary");
+        if (sum) {
+          sum.innerHTML = `${escapeHtml(t("monitors.learn.title", { mode: t(`monitors.mode.${mon.activeInfoMode}.title`) }))} ${CHEVRON_SVG}`;
+        }
+        const dl = details.querySelector(".pt-detail-list");
+        if (dl) {
+          dl.innerHTML = ["screen", "usb", "hello", "windows", "power", "recovery"]
+            .map(
+              (dk) => `<div><dt>${escapeHtml(t(`monitors.detail.${dk}`))}</dt><dd>${escapeHtml(t(`monitors.mode.${mon.activeInfoMode}.detail.${dk}`))}</dd></div>`
+            )
+            .join("");
+        }
+      }
+    });
+
+    document.addEventListener("keydown", (ev) => {
+      if (ev.key === "Escape" && document.getElementById("nav-pane").dataset.open === "true") {
+        setDrawerOpen(false, true);
+      }
+    });
+
+    document.addEventListener("click", (ev) => {
+      if (ev.target.id === "nav-scrim") {
+        setDrawerOpen(false, true);
+        return;
+      }
+
+      if (ev.target.closest("#hamburger-btn")) {
+        const isOpen = document.getElementById("nav-pane").dataset.open === "true";
+        setDrawerOpen(!isOpen, isOpen);
+        return;
+      }
+
+      const langBtn = ev.target.closest("[data-lang]");
+      if (langBtn) {
+        state.lang = langBtn.dataset.lang;
+        renderPage();
+        return;
+      }
+
+      const themeBtn = ev.target.closest("[data-theme]");
+      if (themeBtn) {
+        state.theme = themeBtn.dataset.theme;
+        renderPage();
+        return;
+      }
+
+      // Navigation stays mounted, so desktop nav buttons keep focus natively
+      const navBtn = ev.target.closest("[data-nav]");
+      if (navBtn) {
+        const wasDrawer = document.getElementById("nav-pane").dataset.open === "true";
+        state.page = navBtn.dataset.nav;
+        if (wasDrawer) {
+          setDrawerOpen(false, false);
+          renderPage(["h1"]);
+        } else {
+          renderPage();
+        }
+        document.getElementById("main-content").scrollTop = 0;
+        return;
+      }
+
+      const closeDlg = ev.target.closest("[data-close-dialog]");
+      if (closeDlg) {
+        document.getElementById(closeDlg.dataset.closeDialog).close();
+        return;
+      }
+
+      const btn = ev.target.closest("button[data-action]");
+      if (!btn) return;
+      const action = btn.dataset.action;
+
+      if (action === "release-lease") {
+        const idx = state.leases.findIndex((l) => l.id === btn.dataset.leaseId);
+        if (idx >= 0) {
+          const removed = state.leases.splice(idx, 1)[0];
+          const evKey = state.leases.length === 0 ? "event.lease_last_released" : "event.lease_released_still_active";
+          addEvent(evKey, { owner: removed.owner });
+          const nextLease = state.leases[idx] || state.leases[idx - 1];
+          renderPage(nextLease ? [`[data-lease-id="${nextLease.id}"]`] : ["#status-leases-heading"]);
+        }
+      } else if (action === "release-all-leases") {
+        state.leases = [];
+        addEvent("event.leases_all_released");
+        renderPage(["#status-leases-heading"]);
+      } else if (action === "force-tier") {
+        const target = btn.dataset.target;
+        state.debugOverride = { target, remainingMin: state.debugOverrideTtlMin };
+        addEvent("event.override_set", {
+          tier: { i18nKey: `status.tier.${target}` },
+          min: formatNum(state.debugOverrideTtlMin)
+        });
+        renderPage(['[data-action="release-override"]', `[data-action="force-tier"][data-target="${target}"]`]);
+      } else if (action === "release-override") {
+        state.debugOverride = null;
+        addEvent("event.override_released");
+        renderPage(['[data-action="force-tier"][data-target="away"]', "h1"]);
+      } else if (action === "reset-balanced") {
+        state.preset = "balanced";
+        state.thresholds = { ...PRESETS.balanced };
+        addEvent("event.preset_changed", { preset: { i18nKey: "tiers.preset.balanced.title" } });
+        renderPage(['[data-action="reset-balanced"]']);
+      } else if (action === "wake-monitor") {
+        const mon = state.monitors.find((m) => m.id === btn.dataset.monitorId);
+        if (mon) {
+          mon.hwOff = false;
+          // Per ADR 0005: keep managed status, record unverified restore until confirmed
+          mon.journalState = "restore_unverified";
+          addEvent("event.monitor_woken", { model: mon.model, port: mon.port });
+          renderPage([`[data-disclosure-id="${mon.id}"] > summary`]);
+        }
+      } else if (action === "restore-all-monitors") {
+        let count = 0;
+        state.monitors.forEach((m) => {
+          if (m.managed && m.hwOff) {
+            m.hwOff = false;
+            m.journalState = "restore_unverified";
+            count += 1;
+          }
+        });
+        if (count > 0) {
+          addEvent("event.monitors_restored", { n: count });
+        }
+        renderPage(['[data-action="open-compare"]']);
+      } else if (action === "resolve-conflict") {
+        const mon = state.monitors.find((m) => m.id === btn.dataset.monitorId);
+        if (mon) {
+          applyMonitorMode(mon, btn.dataset.targetMode);
+          renderPage([`input[name="mode-${mon.id}"][value="${mon.selectedMode}"]`, `[data-disclosure-id="${mon.id}"] > summary`]);
+        }
+      } else if (action === "confirm-coexistence") {
+        const mon = state.monitors.find((m) => m.id === btn.dataset.monitorId);
+        if (mon && mon.pendingCoexistence) {
+          applyMonitorMode(mon, mon.pendingCoexistence.targetMode, true);
+          renderPage([`input[name="mode-${mon.id}"][value="${mon.selectedMode}"]`]);
+        }
+      } else if (action === "cancel-coexistence") {
+        const mon = state.monitors.find((m) => m.id === btn.dataset.monitorId);
+        if (mon) {
+          mon.pendingCoexistence = null;
+          renderPage([`input[name="mode-${mon.id}"][value="${mon.selectedMode}"]`]);
+        }
+      } else if (action === "open-compare") {
+        openCompareDialog();
+      } else if (action === "open-guided-test") {
+        const mon = state.monitors.find((m) => m.id === btn.dataset.monitorId);
+        if (mon) {
+          state.guidedTest.monitorId = mon.id;
+          state.guidedTest.step = 1;
+          state.guidedTest.probes = {
+            offWorks: mon.ddcSupported,
+            offCutsHub: true,
+            standbyStable: mon.quirkStatus === "protective" ? false : mon.ddcSupported,
+            standbyKeepsHub: mon.quirkStatus !== "protective",
+            cutSignalWorks: true,
+            cutSignalCutsHub: mon.id === "mon-1"
+          };
+          updateGuidedTestDialog();
+          document.getElementById("dialog-guided-test").showModal();
+        }
+      } else if (action === "guided-prev") {
+        state.guidedTest.step = Math.max(1, state.guidedTest.step - 1);
+        updateGuidedTestDialog("step");
+      } else if (action === "guided-next") {
+        state.guidedTest.step = Math.min(3, state.guidedTest.step + 1);
+        updateGuidedTestDialog("step");
+      } else if (action === "guided-save-only" || action === "guided-apply-rec") {
+        const mon = state.monitors.find((m) => m.id === state.guidedTest.monitorId);
+        if (mon) {
+          // Never erase protective quirk on re-test
+          if (mon.quirkStatus === "unknown") {
+            mon.quirkStatus = "tested";
+          }
+          mon.capabilities = applyProbesToTempCapabilities(mon, state.guidedTest.probes);
+          if (action === "guided-apply-rec") {
+            const rec = evaluateMonitorModes(mon).recommended;
+            applyMonitorMode(mon, rec);
+          }
+          addEvent("event.guided_test_done", { model: mon.model, port: mon.port });
+        }
+        document.getElementById("dialog-guided-test").close();
+        renderPage(mon ? [`[data-disclosure-id="${mon.id}"] > summary`] : null);
+      } else if (action === "open-logs") {
+        openLogsDialog();
+      } else if (action === "open-quit") {
+        openQuitDialog();
+      } else if (action === "confirm-quit") {
+        state.coreStopped = true;
+        state.keepAwake = false;
+        state.monitors.forEach((m) => {
+          if (m.managed && m.hwOff && state.leases.length === 0) {
+            m.hwOff = false;
+            m.journalState = "restore_unverified";
+          }
+        });
+        addEvent("event.core_stopped");
+        document.getElementById("dialog-quit").close();
+        renderPage(["h1"]);
+      } else if (action === "restart-sim") {
+        state.coreStopped = false;
+        state.page = "status";
+        renderPage(["h1"]);
+      }
+    });
+
+    document.addEventListener("change", (ev) => {
+      const el = ev.target;
+      const action = el.dataset?.action;
+      if (!action) return;
+
+      if (action === "toggle-keep-awake") {
+        state.keepAwake = el.checked;
+        addEvent(state.keepAwake ? "event.keep_awake_on" : "event.keep_awake_off");
+        renderPage([`#${el.id}`]);
+      } else if (action === "toggle-pause-tiers") {
+        state.tiersPaused = el.checked;
+        if (state.tiersPaused) state.debugOverride = null;
+        addEvent(state.tiersPaused ? "event.tiers_paused" : "event.tiers_resumed");
+        renderPage([`#${el.id}`]);
+      } else if (action === "away-idle-mode") {
+        state.awayIdleOverrideEnabled = el.value === "custom";
+        addEvent("event.away_idle_changed");
+        renderPage([`input[name="away-idle-mode"][value="${el.value}"]`]);
+      } else if (action === "override-ttl") {
+        // Applies to subsequent overrides without silently changing an already-active override
+        state.debugOverrideTtlMin = Number(el.value);
+        renderPage(['[data-action="override-ttl"]']);
+      } else if (action === "select-preset") {
+        state.preset = el.value;
+        state.thresholds = { ...PRESETS[el.value] };
+        addEvent("event.preset_changed", { preset: { i18nKey: `tiers.preset.${el.value}.title` } });
+        renderPage([`input[name="tier-preset"][value="${el.value}"]`]);
+      } else if (action === "toggle-hub") {
+        const mon = state.monitors.find((m) => m.id === el.dataset.monitorId);
+        if (mon) {
+          mon.hub[el.dataset.hub] = el.checked;
+          checkMonitorHubConflict(mon);
+          addEvent("event.hub_changed", { model: mon.model, port: mon.port });
+          renderPage([`input[data-action="toggle-hub"][data-monitor-id="${mon.id}"][data-hub="${el.dataset.hub}"]`]);
+        }
+      } else if (action === "select-monitor-mode") {
+        const mon = state.monitors.find((m) => m.id === el.dataset.monitorId);
+        if (mon) {
+          applyMonitorMode(mon, el.value);
+          renderPage([`input[name="mode-${mon.id}"][value="${mon.selectedMode}"]`]);
+        }
+      } else if (action === "guided-probe") {
+        state.guidedTest.probes[el.dataset.probe] = el.checked;
+      } else if (action === "toggle-schedule") {
+        state.schedule.enabled = el.checked;
+        renderPage([`#${el.id}`]);
+      } else if (action === "schedule-day") {
+        state.schedule.days[Number(el.dataset.day)] = el.checked;
+        renderPage([`input[data-action="schedule-day"][data-day="${el.dataset.day}"]`]);
+      } else if (action === "schedule-time") {
+        const [hh, mm] = el.value.split(":").map(Number);
+        if (el.dataset.field === "start") {
+          state.schedule.startHour = hh;
+          state.schedule.startMin = mm;
+        } else {
+          state.schedule.endHour = hh;
+          state.schedule.endMin = mm;
+        }
+        renderPage([`input[data-action="schedule-time"][data-field="${el.dataset.field}"]`]);
+      } else if (action === "select-lang") {
+        state.lang = el.value;
+        renderPage(["#general-lang-select"]);
+      } else if (action === "select-theme") {
+        state.theme = el.value;
+        renderPage(["#general-theme-select"]);
+      } else if (action === "toggle-startup") {
+        state.general.startWithWindows = el.checked;
+        addEvent("event.setting_changed", { name: { i18nKey: "general.startup.title" } });
+        renderPage([`#${el.id}`]);
+      } else if (action === "toggle-tray") {
+        state.general.showTrayIcon = el.checked;
+        addEvent("event.setting_changed", { name: { i18nKey: "general.tray.title" } });
+        renderPage([`#${el.id}`]);
+      } else if (action === "threshold-slider" || action === "away-idle-slider") {
+        renderPage([`#${el.id}`]);
+      }
+    });
+
+    // In-place slider updates preserve continuous pointer drag and keyboard focus
+    document.addEventListener("input", (ev) => {
+      const el = ev.target;
+      const action = el.dataset?.action;
+      if (action === "away-idle-slider") {
+        const val = Number(el.value);
+        state.awayIdleOverrideSec = val;
+        const text = formatThresholdText("awayIdleOverrideSec", val);
+        el.setAttribute("aria-valuetext", text);
+        const readout = document.getElementById("slider-val-awayIdleOverrideSec");
+        if (readout) readout.textContent = text;
+        return;
+      }
+
+      if (action !== "threshold-slider") return;
+      const key = el.dataset.key;
+      const val = Number(el.value);
+      state.preset = "custom";
+      state.thresholds[key] = val;
+
+      const text = formatThresholdText(key, val);
+      el.setAttribute("aria-valuetext", text);
+      const readout = document.getElementById(`slider-val-${key}`);
+      if (readout) readout.textContent = text;
+
+      const syncExit = (exitKey, minVal, maxVal) => {
+        const exitSlider = document.getElementById(`slider-${exitKey}`);
+        if (exitSlider) exitSlider.min = String(Math.min(maxVal, minVal));
+        if (state.thresholds[exitKey] < minVal) {
+          const clamped = Math.min(maxVal, minVal);
+          state.thresholds[exitKey] = clamped;
+          const exitText = formatThresholdText(exitKey, clamped);
+          if (exitSlider) {
+            exitSlider.value = String(clamped);
+            exitSlider.setAttribute("aria-valuetext", exitText);
+          }
+          const exitReadout = document.getElementById(`slider-val-${exitKey}`);
+          if (exitReadout) exitReadout.textContent = exitText;
+        }
+      };
+
+      if (key === "drowsyEnterCorePct") syncExit("drowsyExitCorePct", val + 10, 95);
+      if (key === "drowsyEnterTotalPct") syncExit("drowsyExitTotalPct", val + 5, 80);
+      if (key === "drowsyEnterBusyCores") syncExit("drowsyExitBusyCores", Number((val + 0.25).toFixed(2)), 4.00);
+    });
+
+    renderPage();
+  </script>
+</body>
+</html>
