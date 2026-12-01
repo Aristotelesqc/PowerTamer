@@ -17,9 +17,46 @@ use crate::monitors::quirks::{
 use crate::monitors::{VCP_POWER_MODE, VCP_POWER_ON};
 use crate::workers::NORMAL_DDC_MAX_ATTEMPTS;
 use std::collections::HashSet;
+use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
+
+/// Returns `true` when `err` indicates a closed stdout/stderr pipe (`BrokenPipe` or Win32
+/// `ERROR_NO_DATA` = 232 / `ERROR_BROKEN_PIPE` = 109 / `ERROR_INVALID_HANDLE` = 6).
+pub fn is_closed_pipe_error(err: &io::Error) -> bool {
+    err.kind() == io::ErrorKind::BrokenPipe || matches!(err.raw_os_error(), Some(232 | 109 | 6))
+}
+
+/// Writes `lines` using `writeln!`, treating closed-pipe errors as a clean no-op.
+pub fn write_lines_to<W: io::Write>(writer: &mut W, lines: &[String]) -> io::Result<()> {
+    for line in lines {
+        if let Err(err) = writeln!(writer, "{line}") {
+            if is_closed_pipe_error(&err) {
+                return Ok(());
+            }
+            return Err(err);
+        }
+    }
+    if let Err(err) = writer.flush()
+        && !is_closed_pipe_error(&err)
+    {
+        return Err(err);
+    }
+    Ok(())
+}
+
+/// Writes lines to stdout without panicking if stdout is closed (`os error 232`, etc.).
+pub fn write_stdout_lines(lines: &[String]) {
+    let mut out = io::stdout().lock();
+    let _ = write_lines_to(&mut out, lines);
+}
+
+/// Writes a single line to stderr without panicking if stderr is closed.
+pub fn write_stderr_line(line: &str) {
+    let mut err = io::stderr().lock();
+    let _ = writeln!(err, "{line}");
+}
 
 /// Formats discovered and ambiguous monitors as language-neutral `key=value` lines (ADR 0003).
 #[cfg(any(windows, test))]
@@ -500,13 +537,14 @@ pub fn run_list_monitors() -> ExitCode {
 
     match Win32Discovery.enumerate() {
         Ok(snapshot) => {
-            for line in format_list_monitors(&snapshot) {
-                println!("{line}");
-            }
+            let lines = format_list_monitors(&snapshot);
+            write_stdout_lines(&lines);
             ExitCode::SUCCESS
         }
         Err(code) => {
-            eprintln!("status=failed reason=discovery_failed error_code={code}");
+            write_stderr_line(&format!(
+                "status=failed reason=discovery_failed error_code={code}"
+            ));
             ExitCode::from(1)
         }
     }
@@ -514,7 +552,7 @@ pub fn run_list_monitors() -> ExitCode {
 
 #[cfg(not(windows))]
 pub fn run_list_monitors() -> ExitCode {
-    eprintln!("status=failed reason=windows_required");
+    write_stderr_line("status=failed reason=windows_required");
     ExitCode::from(1)
 }
 
@@ -532,7 +570,7 @@ pub fn run_restore_owned(journal_dir_override: Option<PathBuf>) -> ExitCode {
     let journal_dir = match resolve_journal_dir(journal_dir_override) {
         Ok(dir) => dir,
         Err(_) => {
-            eprintln!("status=refused reason=journal_dir_unavailable");
+            write_stderr_line("status=refused reason=journal_dir_unavailable");
             return ExitCode::from(5);
         }
     };
@@ -558,15 +596,13 @@ pub fn run_restore_owned(journal_dir_override: Option<PathBuf>) -> ExitCode {
         clock,
         &logger,
     );
-    for line in lines {
-        println!("{line}");
-    }
+    write_stdout_lines(&lines);
     ExitCode::from(outcome.exit_code())
 }
 
 #[cfg(not(windows))]
 pub fn run_restore_owned(_journal_dir_override: Option<PathBuf>) -> ExitCode {
-    eprintln!("status=failed reason=windows_required");
+    write_stderr_line("status=failed reason=windows_required");
     ExitCode::from(1)
 }
 
@@ -582,7 +618,7 @@ pub fn run_forget(target: ForgetTarget, journal_dir_override: Option<PathBuf>) -
     let journal_dir = match resolve_journal_dir(journal_dir_override) {
         Ok(dir) => dir,
         Err(_) => {
-            eprintln!("status=refused reason=journal_dir_unavailable");
+            write_stderr_line("status=refused reason=journal_dir_unavailable");
             return ExitCode::from(5);
         }
     };
@@ -604,15 +640,13 @@ pub fn run_forget(target: ForgetTarget, journal_dir_override: Option<PathBuf>) -
         clock,
         &logger,
     );
-    for line in lines {
-        println!("{line}");
-    }
+    write_stdout_lines(&lines);
     ExitCode::from(code)
 }
 
 #[cfg(not(windows))]
 pub fn run_forget(_target: ForgetTarget, _journal_dir_override: Option<PathBuf>) -> ExitCode {
-    eprintln!("status=failed reason=windows_required");
+    write_stderr_line("status=failed reason=windows_required");
     ExitCode::from(1)
 }
 
@@ -829,5 +863,30 @@ mod tests {
 
         drop(logger);
         let _ = std::fs::remove_dir_all(&log_dir);
+    }
+
+    #[test]
+    fn closed_stdout_pipe_does_not_panic() {
+        struct ClosedPipeWriter {
+            code: i32,
+        }
+
+        impl io::Write for ClosedPipeWriter {
+            fn write(&mut self, _buf: &[u8]) -> io::Result<usize> {
+                Err(io::Error::from_raw_os_error(self.code))
+            }
+
+            fn flush(&mut self) -> io::Result<()> {
+                Err(io::Error::from_raw_os_error(self.code))
+            }
+        }
+
+        let lines = vec!["monitor model=AUS2700".to_string()];
+        // Win32 ERROR_NO_DATA (232) and ERROR_BROKEN_PIPE (109) must return Ok(()) cleanly.
+        let mut w232 = ClosedPipeWriter { code: 232 };
+        assert!(write_lines_to(&mut w232, &lines).is_ok());
+
+        let mut w109 = ClosedPipeWriter { code: 109 };
+        assert!(write_lines_to(&mut w109, &lines).is_ok());
     }
 }

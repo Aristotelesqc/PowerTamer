@@ -17,6 +17,14 @@ impl DdcError {
             Self::ApiError { .. } => "win32_api_error",
         }
     }
+
+    /// Returns the underlying Win32 error code when available (`0` otherwise).
+    pub const fn error_code(&self) -> u32 {
+        match self {
+            Self::ApiError { code, .. } => *code,
+            Self::DeviceNotFound | Self::AmbiguousIdentity => 0,
+        }
+    }
 }
 
 /// Hardware abstraction for DDC/CI VCP operations keyed by `resource_id`.

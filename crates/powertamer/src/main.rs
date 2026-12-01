@@ -138,7 +138,7 @@ fn set_mode(slot: &mut Option<RequestedMode>, next: RequestedMode) -> Result<(),
 fn main() -> ExitCode {
     match parse_args(std::env::args()) {
         Ok(CliAction::Version) => {
-            println!("powertamer {}", env!("CARGO_PKG_VERSION"));
+            cli::write_stdout_lines(&[format!("powertamer {}", env!("CARGO_PKG_VERSION"))]);
             ExitCode::SUCCESS
         }
         Ok(CliAction::ListMonitors) => cli::run_list_monitors(),
@@ -152,23 +152,23 @@ fn main() -> ExitCode {
             journal_dir,
         }) => run_platform(log_dir, journal_dir),
         Err(CliError::MissingLogDir) => {
-            eprintln!("powertamer: missing_arg: --log-dir");
+            cli::write_stderr_line("powertamer: missing_arg: --log-dir");
             ExitCode::from(2)
         }
         Err(CliError::MissingJournalDir) => {
-            eprintln!("powertamer: missing_arg: --journal-dir");
+            cli::write_stderr_line("powertamer: missing_arg: --journal-dir");
             ExitCode::from(2)
         }
         Err(CliError::MissingForgetTarget) => {
-            eprintln!("powertamer: missing_arg: --forget");
+            cli::write_stderr_line("powertamer: missing_arg: --forget");
             ExitCode::from(2)
         }
         Err(CliError::ConflictingActions) => {
-            eprintln!("powertamer: conflicting_args");
+            cli::write_stderr_line("powertamer: conflicting_args");
             ExitCode::from(2)
         }
         Err(CliError::UnknownArg(arg)) => {
-            eprintln!("powertamer: unknown_arg: {arg}");
+            cli::write_stderr_line(&format!("powertamer: unknown_arg: {arg}"));
             ExitCode::from(2)
         }
     }
@@ -181,7 +181,7 @@ fn run_platform(log_dir: Option<PathBuf>, journal_dir: Option<PathBuf>) -> ExitC
 
 #[cfg(not(windows))]
 fn run_platform(_log_dir: Option<PathBuf>, _journal_dir: Option<PathBuf>) -> ExitCode {
-    eprintln!("powertamer requires Windows");
+    cli::write_stderr_line("powertamer requires Windows");
     ExitCode::from(1)
 }
 

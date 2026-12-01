@@ -382,6 +382,7 @@ enum CoordinatorJob {
     StartupReconcile {
         locked: Option<bool>,
         display_state: DisplayState,
+        notifier: crate::platform::window::WindowNotifier,
     },
     ResumeReconcile {
         is_system_resume: bool,
@@ -408,9 +409,12 @@ struct MonitorRuntime {
     pool: std::sync::Arc<crate::workers::MonitorWorkerPool>,
     tx: std::sync::mpsc::Sender<CoordinatorJob>,
     handle: Option<std::thread::JoinHandle<()>>,
+    notifier: Option<crate::platform::window::WindowNotifier>,
+    logger: std::sync::Arc<Logger>,
     initial_locked: Option<bool>,
     startup_reconciled: bool,
     cached_display_state: Option<DisplayState>,
+    lock_timer_armed: bool,
 }
 
 #[cfg(windows)]
@@ -423,22 +427,71 @@ impl MonitorRuntime {
     ) -> Self {
         let (tx, rx) = std::sync::mpsc::channel::<CoordinatorJob>();
         let worker_pool = std::sync::Arc::clone(&pool);
+        let coord_logger = std::sync::Arc::clone(&logger);
         let handle = std::thread::Builder::new()
             .name("powertamer-coord".to_string())
-            .spawn(move || coordinator_loop(worker_pool, own_session_id, &logger, rx))
+            .spawn(move || coordinator_loop(worker_pool, own_session_id, &coord_logger, rx))
             .ok();
         Self {
             pool,
             tx,
             handle,
+            notifier: None,
+            logger,
             initial_locked,
             startup_reconciled: false,
             cached_display_state: None,
+            lock_timer_armed: false,
         }
     }
 
     fn send(&self, job: CoordinatorJob) {
         let _ = self.tx.send(job);
+    }
+
+    fn cancel_lock_timer(
+        &mut self,
+        logger: &Logger,
+        reason: &'static str,
+        always_log: bool,
+    ) -> Option<crate::platform::window::WindowCommand> {
+        use crate::platform::window::{TIMER_ID_LOCK_DEADLINE, WindowCommand};
+
+        let was_armed = self.lock_timer_armed;
+        self.lock_timer_armed = false;
+        if was_armed || always_log {
+            logger.info(
+                "lock_timer_cancelled",
+                &[
+                    ("reason", FieldValue::Str(reason)),
+                    ("was_armed", FieldValue::Bool(was_armed)),
+                ],
+            );
+        }
+        if was_armed || always_log {
+            Some(WindowCommand::CancelTimer {
+                id: TIMER_ID_LOCK_DEADLINE,
+            })
+        } else {
+            None
+        }
+    }
+
+    fn maybe_arm_lock_timer(
+        &mut self,
+        logger: &Logger,
+        power_source: Option<PowerSource>,
+    ) -> Option<crate::platform::window::WindowCommand> {
+        if !self.pool.has_managed_monitor_to_turn_off() {
+            let reason = if self.pool.has_any_owned_off_record() {
+                "already_owned_off"
+            } else {
+                "no_managed_monitors"
+            };
+            logger.info("lock_timer_skipped", &[("reason", FieldValue::Str(reason))]);
+            return self.cancel_lock_timer(logger, reason, false);
+        }
+        Some(self.build_lock_timer_command(logger, power_source))
     }
 
     fn build_lock_timer_command(
@@ -456,6 +509,7 @@ impl MonitorRuntime {
             EffectiveLockTimeout::Seconds { seconds, source } => {
                 let delay_sec = compute_protective_delay_sec(u64::from(seconds), lead_time_sec);
                 let delay_ms = u32::try_from(delay_sec.saturating_mul(1_000)).unwrap_or(u32::MAX);
+                self.lock_timer_armed = true;
                 logger.info(
                     "lock_timer_armed",
                     &[
@@ -470,12 +524,14 @@ impl MonitorRuntime {
                 }
             }
             EffectiveLockTimeout::Never => {
+                self.lock_timer_armed = false;
                 logger.info("lock_timeout_never", &[]);
                 WindowCommand::CancelTimer {
                     id: TIMER_ID_LOCK_DEADLINE,
                 }
             }
             EffectiveLockTimeout::Unreadable { error_code, source } => {
+                self.lock_timer_armed = false;
                 logger.warn(
                     "lock_timeout_unreadable",
                     &[
@@ -516,11 +572,14 @@ fn coordinator_loop(
             CoordinatorJob::StartupReconcile {
                 locked,
                 display_state,
+                notifier,
             } => {
                 let live = wts::enumerate_live_sessions(logger);
                 pool.refresh_discovery_and_reconcile(locked, display_state, true, live.as_ref());
                 if display_state == DisplayState::Off {
                     pool.request_off_managed(OffTrigger::DisplayOff);
+                } else if locked == Some(true) {
+                    notifier.notify_sync_lock_timer(logger);
                 }
             }
             CoordinatorJob::ResumeReconcile {
@@ -544,7 +603,7 @@ fn coordinator_loop(
                 locked,
                 display_state,
             } => {
-                pool.refresh_discovery_and_reconcile(locked, display_state, false, None);
+                pool.on_display_change(locked, display_state);
             }
             CoordinatorJob::RefreshAuth {
                 remote_or_disconnected,
@@ -569,8 +628,17 @@ impl crate::platform::window::WindowObserver for MonitorRuntime {
         &mut self,
         logger: &Logger,
         display_state_registered: bool,
+        notifier: crate::platform::window::WindowNotifier,
     ) -> Vec<crate::platform::window::WindowCommand> {
         use crate::platform::window::{TIMER_ID_STARTUP_RECONCILE, WindowCommand};
+
+        self.notifier = Some(notifier.clone());
+        let cb_notifier = notifier.clone();
+        let cb_logger = std::sync::Arc::clone(&self.logger);
+        self.pool
+            .set_on_restore_succeeded(std::sync::Arc::new(move || {
+                cb_notifier.notify_sync_lock_timer(&cb_logger);
+            }));
 
         if display_state_registered {
             // Wait for initial GUID_CONSOLE_DISPLAY_STATE callback, bounded by a 1 s fallback.
@@ -583,9 +651,12 @@ impl crate::platform::window::WindowObserver for MonitorRuntime {
             self.send(CoordinatorJob::StartupReconcile {
                 locked: self.initial_locked,
                 display_state: DisplayState::On,
+                notifier,
             });
             if self.initial_locked == Some(true) {
-                vec![self.build_lock_timer_command(logger, None)]
+                self.maybe_arm_lock_timer(logger, None)
+                    .into_iter()
+                    .collect()
             } else {
                 Vec::new()
             }
@@ -599,9 +670,7 @@ impl crate::platform::window::WindowObserver for MonitorRuntime {
         obs: Observation,
     ) -> Vec<crate::platform::window::WindowCommand> {
         use crate::monitors::policy::OffTrigger;
-        use crate::platform::window::{
-            TIMER_ID_LOCK_DEADLINE, TIMER_ID_STARTUP_RECONCILE, WindowCommand,
-        };
+        use crate::platform::window::{TIMER_ID_STARTUP_RECONCILE, WindowCommand};
 
         let mut cmds = Vec::new();
         match obs {
@@ -612,21 +681,21 @@ impl crate::platform::window::WindowObserver for MonitorRuntime {
                     cmds.push(WindowCommand::CancelTimer {
                         id: TIMER_ID_STARTUP_RECONCILE,
                     });
-                    self.send(CoordinatorJob::StartupReconcile {
-                        locked: state.locked(),
-                        display_state: ds,
-                    });
-                    if ds != DisplayState::Off && state.locked() == Some(true) {
-                        cmds.push(self.build_lock_timer_command(logger, state.power_source()));
+                    if let Some(notifier) = self.notifier.clone() {
+                        self.send(CoordinatorJob::StartupReconcile {
+                            locked: state.locked(),
+                            display_state: ds,
+                            notifier,
+                        });
                     }
                     return cmds;
                 }
 
                 match ds {
                     DisplayState::Off => {
-                        cmds.push(WindowCommand::CancelTimer {
-                            id: TIMER_ID_LOCK_DEADLINE,
-                        });
+                        if let Some(cmd) = self.cancel_lock_timer(logger, "display_off", false) {
+                            cmds.push(cmd);
+                        }
                         self.send(CoordinatorJob::RequestOff {
                             trigger: OffTrigger::DisplayOff,
                         });
@@ -637,7 +706,13 @@ impl crate::platform::window::WindowObserver for MonitorRuntime {
                             at_lock_screen: at_lock,
                         });
                         if at_lock {
-                            cmds.push(self.build_lock_timer_command(logger, state.power_source()));
+                            // Arm now only if a managed monitor is active; if owned off, wait
+                            // for restore success (on_sync_lock_timer) instead of arming early.
+                            if let Some(cmd) =
+                                self.maybe_arm_lock_timer(logger, state.power_source())
+                            {
+                                cmds.push(cmd);
+                            }
                         }
                     }
                     DisplayState::Dimmed => {}
@@ -647,21 +722,25 @@ impl crate::platform::window::WindowObserver for MonitorRuntime {
                 if !self.startup_reconciled {
                     self.startup_reconciled = true;
                     let ds = self.cached_display_state.unwrap_or(DisplayState::On);
-                    self.send(CoordinatorJob::StartupReconcile {
-                        locked: state.locked(),
-                        display_state: ds,
-                    });
-                    if ds != DisplayState::Off && state.locked() == Some(true) {
-                        cmds.push(self.build_lock_timer_command(logger, state.power_source()));
+                    if let Some(notifier) = self.notifier.clone() {
+                        self.send(CoordinatorJob::StartupReconcile {
+                            locked: state.locked(),
+                            display_state: ds,
+                            notifier,
+                        });
                     }
                 }
             }
             Observation::SessionLock { .. } => {
-                if self.startup_reconciled && self.cached_display_state != Some(DisplayState::Off) {
-                    cmds.push(self.build_lock_timer_command(logger, state.power_source()));
+                if self.startup_reconciled
+                    && self.cached_display_state != Some(DisplayState::Off)
+                    && let Some(cmd) = self.maybe_arm_lock_timer(logger, state.power_source())
+                {
+                    cmds.push(cmd);
                 }
             }
             Observation::LockDeadline => {
+                self.lock_timer_armed = false;
                 if state.locked() == Some(true) {
                     self.send(CoordinatorJob::RequestOff {
                         trigger: OffTrigger::LockDeadline,
@@ -669,9 +748,9 @@ impl crate::platform::window::WindowObserver for MonitorRuntime {
                 }
             }
             Observation::SessionUnlock { .. } => {
-                cmds.push(WindowCommand::CancelTimer {
-                    id: TIMER_ID_LOCK_DEADLINE,
-                });
+                if let Some(cmd) = self.cancel_lock_timer(logger, "session_unlock", true) {
+                    cmds.push(cmd);
+                }
                 self.send(CoordinatorJob::RequestRestore {
                     at_lock_screen: false,
                 });
@@ -680,8 +759,9 @@ impl crate::platform::window::WindowObserver for MonitorRuntime {
                 if self.startup_reconciled
                     && state.locked() == Some(true)
                     && self.cached_display_state != Some(DisplayState::Off)
+                    && let Some(cmd) = self.maybe_arm_lock_timer(logger, state.power_source())
                 {
-                    cmds.push(self.build_lock_timer_command(logger, state.power_source()));
+                    cmds.push(cmd);
                 }
             }
             Observation::DisplayChange => {
@@ -703,9 +783,9 @@ impl crate::platform::window::WindowObserver for MonitorRuntime {
             }
             Observation::Suspend => {
                 self.cached_display_state = None;
-                cmds.push(WindowCommand::CancelTimer {
-                    id: TIMER_ID_LOCK_DEADLINE,
-                });
+                if let Some(cmd) = self.cancel_lock_timer(logger, "suspend", false) {
+                    cmds.push(cmd);
+                }
                 self.pool.cancel_queued_writes();
                 self.pool.set_display_yield(false);
             }
@@ -734,6 +814,25 @@ impl crate::platform::window::WindowObserver for MonitorRuntime {
             _ => {}
         }
         cmds
+    }
+
+    fn on_sync_lock_timer(
+        &mut self,
+        logger: &Logger,
+        state: &CoreState,
+    ) -> Vec<crate::platform::window::WindowCommand> {
+        if self.startup_reconciled
+            && state.locked() == Some(true)
+            && self.cached_display_state != Some(DisplayState::Off)
+            && !self.lock_timer_armed
+            && self.pool.has_managed_monitor_to_turn_off()
+        {
+            return self
+                .maybe_arm_lock_timer(logger, state.power_source())
+                .into_iter()
+                .collect();
+        }
+        Vec::new()
     }
 
     fn on_end_session_true(&mut self, _logger: &Logger) {
@@ -790,7 +889,7 @@ pub fn run(
                 );
                 logger.flush();
             } else {
-                eprintln!("powertamer: singleton_failed: {err_code}");
+                crate::cli::write_stderr_line(&format!("powertamer: singleton_failed: {err_code}"));
             }
             return ExitCode::from(1);
         }

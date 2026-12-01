@@ -8,6 +8,8 @@ use crate::events::{
 use crate::log::{FieldValue, Logger};
 use std::cell::{Cell, RefCell};
 use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use windows_sys::Win32::Foundation::{
     GetLastError, HINSTANCE, HWND, LPARAM, LRESULT, SetLastError, TRUE, WPARAM,
 };
@@ -26,21 +28,57 @@ use windows_sys::Win32::System::SystemServices::{
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CREATESTRUCTW, CreateWindowExW, DEVICE_NOTIFY_WINDOW_HANDLE, DefWindowProcW, DestroyWindow,
     DispatchMessageW, GWLP_USERDATA, GetMessageW, GetWindowLongPtrW, KillTimer, MSG,
-    PBT_POWERSETTINGCHANGE, PostQuitMessage, RegisterClassExW, RegisterWindowMessageW, SetTimer,
-    SetWindowLongPtrW, TranslateMessage, UnregisterClassW, WM_CLOSE, WM_DESTROY, WM_DISPLAYCHANGE,
-    WM_ENDSESSION, WM_NCCREATE, WM_NCDESTROY, WM_POWERBROADCAST, WM_QUERYENDSESSION, WM_TIMER,
-    WM_WTSSESSION_CHANGE, WNDCLASSEXW, WS_EX_TOOLWINDOW, WS_OVERLAPPED,
+    PBT_POWERSETTINGCHANGE, PostMessageW, PostQuitMessage, RegisterClassExW,
+    RegisterWindowMessageW, SetTimer, SetWindowLongPtrW, TranslateMessage, UnregisterClassW,
+    WM_APP, WM_CLOSE, WM_DESTROY, WM_DISPLAYCHANGE, WM_ENDSESSION, WM_NCCREATE, WM_NCDESTROY,
+    WM_POWERBROADCAST, WM_QUERYENDSESSION, WM_TIMER, WM_WTSSESSION_CHANGE, WNDCLASSEXW,
+    WS_EX_TOOLWINDOW, WS_OVERLAPPED,
 };
 use windows_sys::core::GUID;
 
 const WINDOW_CLASS_NAME: &str = "PowerTamerCoreWindow";
 const TASKBAR_CREATED_MSG: &str = "TaskbarCreated";
+const WM_APP_SYNC_LOCK_TIMER: u32 = WM_APP + 1;
 
 /// Win32 one-shot timer IDs owned by the hidden core window.
 pub const TIMER_ID_LOCK_DEADLINE: usize = 1;
 pub const TIMER_ID_STARTUP_RECONCILE: usize = 2;
 #[allow(dead_code)]
 pub const TIMER_ID_LEASE_STABILIZE: usize = 3;
+
+/// Thread-safe handle for posting wakeups back to the hidden window thread.
+#[derive(Clone, Default)]
+pub struct WindowNotifier {
+    hwnd: Arc<AtomicUsize>,
+}
+
+impl WindowNotifier {
+    fn set_hwnd(&self, hwnd: HWND) {
+        self.hwnd.store(hwnd as usize, Ordering::Release);
+    }
+
+    fn clear(&self) {
+        self.hwnd.store(0, Ordering::Release);
+    }
+
+    /// Posts `WM_APP_SYNC_LOCK_TIMER` so the window thread can synchronize the lock timer.
+    pub fn notify_sync_lock_timer(&self, logger: &Logger) {
+        let raw = self.hwnd.load(Ordering::Acquire);
+        if raw == 0 {
+            return;
+        }
+        let hwnd = raw as HWND;
+        // SAFETY: `hwnd` is a live top-level window handle until cleared before DestroyWindow.
+        if unsafe { PostMessageW(hwnd, WM_APP_SYNC_LOCK_TIMER, 0, 0) } == 0 {
+            // SAFETY: GetLastError has no preconditions.
+            let err = unsafe { GetLastError() };
+            logger.warn(
+                "post_message_failed",
+                &[("error_code", FieldValue::U64(u64::from(err)))],
+            );
+        }
+    }
+}
 
 /// Window-thread timer action requested by [`WindowObserver`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -56,6 +94,7 @@ pub trait WindowObserver {
         &mut self,
         logger: &Logger,
         display_state_registered: bool,
+        notifier: WindowNotifier,
     ) -> Vec<WindowCommand>;
 
     /// Called after `CoreState` processes an observation.
@@ -65,6 +104,9 @@ pub trait WindowObserver {
         state: &CoreState,
         obs: Observation,
     ) -> Vec<WindowCommand>;
+
+    /// Called on the window thread when background work finishes and lock-timer state may change.
+    fn on_sync_lock_timer(&mut self, logger: &Logger, state: &CoreState) -> Vec<WindowCommand>;
 
     /// Called on `WM_ENDSESSION(TRUE)` for bounded synchronous cleanup (`<= 1500 ms`).
     fn on_end_session_true(&mut self, logger: &Logger);
@@ -162,6 +204,7 @@ struct WindowContext<'a> {
     logger: &'a Logger,
     core: RefCell<&'a mut CoreState>,
     observer: RefCell<&'a mut dyn WindowObserver>,
+    notifier: WindowNotifier,
     taskbar_created_msg: u32,
     registrations: Registrations,
     window_destroyed: Cell<bool>,
@@ -218,12 +261,14 @@ pub fn run_event_loop(
         return Err("register_class");
     }
 
+    let notifier = WindowNotifier::default();
     // Convert to a raw pointer before CreateWindowExW and only access it via shared
     // references (&WindowContext) so re-entrant wnd_proc callbacks never alias &mut.
     let ctx_ptr = Box::into_raw(Box::new(WindowContext {
         logger,
         core: RefCell::new(core),
         observer: RefCell::new(observer),
+        notifier: notifier.clone(),
         taskbar_created_msg,
         registrations: Registrations::default(),
         window_destroyed: Cell::new(false),
@@ -264,14 +309,16 @@ pub fn run_event_loop(
         return Err("create_window");
     }
 
+    notifier.set_hwnd(hwnd);
     // SAFETY: ctx_ptr remains valid until reclaimed below and is only accessed via shared &.
     let ctx_ref = unsafe { &*ctx_ptr };
     ctx_ref.registrations.register(hwnd, logger);
     let display_registered = ctx_ref.registrations.display_state.get() != 0;
-    let init_cmds = ctx_ref
-        .observer
-        .borrow_mut()
-        .on_window_ready(logger, display_registered);
+    let init_cmds =
+        ctx_ref
+            .observer
+            .borrow_mut()
+            .on_window_ready(logger, display_registered, notifier.clone());
     apply_window_commands(hwnd, logger, &init_cmds);
 
     // SAFETY: MSG is a plain C struct where zeroed initialization is valid.
@@ -301,6 +348,7 @@ pub fn run_event_loop(
         }
     }
 
+    notifier.clear();
     // SAFETY: ctx_ptr remains valid until reclaimed below and is only accessed via shared &.
     unsafe { &*ctx_ptr }
         .registrations
@@ -535,6 +583,7 @@ fn handle_message(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESU
     let ctx = unsafe { &*ptr };
 
     if msg == WM_NCDESTROY {
+        ctx.notifier.clear();
         // SAFETY: Clear GWLP_USERDATA before Box::from_raw reclaims WindowContext so no
         // subsequent message can reach freed memory.
         unsafe {
@@ -555,6 +604,7 @@ fn handle_message(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESU
     }
 
     if msg == WM_DESTROY {
+        ctx.notifier.clear();
         ctx.window_destroyed.set(true);
         ctx.registrations.unregister_all(hwnd, ctx.logger);
         // Drop the RefCell borrow before PostQuitMessage so no borrow spans a Win32 call.
@@ -566,6 +616,17 @@ fn handle_message(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESU
             // SAFETY: PostQuitMessage(0) posts WM_QUIT to the current thread queue.
             unsafe { PostQuitMessage(0) };
         }
+        return 0;
+    }
+
+    if msg == WM_APP_SYNC_LOCK_TIMER {
+        let cmds = {
+            let core = ctx.core.borrow();
+            ctx.observer
+                .borrow_mut()
+                .on_sync_lock_timer(ctx.logger, &core)
+        };
+        apply_window_commands(hwnd, ctx.logger, &cmds);
         return 0;
     }
 

@@ -45,6 +45,8 @@ pub struct MonitorQuirk {
     pub protective_lead_time_sec: Option<u64>,
     /// Whether a DPMS state (`2`/`3`/`4`) may be upgraded to `off_command` on DisplayOff.
     pub allow_dpms_upgrade_on_display_off: bool,
+    /// Recommended default for waking at the lock screen (for example USB hub webcam power).
+    pub default_wake_at_lock_screen: bool,
 }
 
 /// Result of semantic `0xD6` verification against model capability.
@@ -79,6 +81,7 @@ pub const QUIRKS_TABLE: &[MonitorQuirk] = &[
         ddc_wake_works: Capability::Yes,
         protective_lead_time_sec: Some(10),
         allow_dpms_upgrade_on_display_off: true,
+        default_wake_at_lock_screen: true,
     },
 ];
 
@@ -170,6 +173,7 @@ mod tests {
         assert_eq!(quirk.hpd_retained, Capability::Unknown);
         assert_eq!(quirk.ddc_wake_works, Capability::Yes);
         assert_eq!(quirk.protective_lead_time_sec, Some(10));
+        assert!(quirk.default_wake_at_lock_screen);
         assert!(allows_protective_off(quirk));
 
         assert!(lookup_quirk("UNKNOWN99").is_none());
@@ -190,6 +194,7 @@ mod tests {
             ddc_wake_works: Capability::Unknown,
             protective_lead_time_sec: Some(10),
             allow_dpms_upgrade_on_display_off: false,
+            default_wake_at_lock_screen: true,
         };
         assert!(!allows_protective_off(&unsafe_quirk));
     }
@@ -209,6 +214,7 @@ mod tests {
             ddc_wake_works: Capability::Yes,
             protective_lead_time_sec: Some(10),
             allow_dpms_upgrade_on_display_off: true,
+            default_wake_at_lock_screen: true,
         };
 
         assert_eq!(
