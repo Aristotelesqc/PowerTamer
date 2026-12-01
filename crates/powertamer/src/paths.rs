@@ -18,6 +18,7 @@ pub enum LogLocation {
 
 impl LogLocation {
     /// Returns the filesystem path to the log directory.
+    #[cfg(any(windows, test))]
     pub fn path(&self) -> &Path {
         match self {
             Self::Default(path) | Self::Custom(path) => path,

@@ -4,7 +4,7 @@ use std::fmt::Write as _;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Mutex, TryLockError};
 
 /// Diagnostic log JSON schema version emitted on every line.
 pub const LOG_SCHEMA_VERSION: u64 = 1;
@@ -236,12 +236,29 @@ impl Logger {
 
     /// Formats and writes one JSON Lines record, rotating if the active file would exceed the cap.
     pub fn log(&self, level: Level, event: &str, fields: &[(&str, FieldValue<'_>)]) {
-        let ts = format_utc_rfc3339_ms(now_unix_ms());
         let mut inner = self
             .inner
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let ts = format_utc_rfc3339_ms(now_unix_ms());
         inner.log_event(&self.run_id, &ts, level, event, fields);
+    }
+
+    /// Best-effort non-blocking error log + flush for panic hooks so a panic while the
+    /// logger lock is already held on the same thread cannot deadlock.
+    #[cfg(any(windows, test))]
+    pub fn try_error_and_flush(&self, event: &str, fields: &[(&str, FieldValue<'_>)]) {
+        let mut inner = match self.inner.try_lock() {
+            Ok(guard) => guard,
+            Err(TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
+            Err(TryLockError::WouldBlock) => return,
+        };
+        let ts = format_utc_rfc3339_ms(now_unix_ms());
+        inner.log_event(&self.run_id, &ts, Level::Error, event, fields);
+        if let Some(file) = inner.file.as_mut() {
+            let _ = file.flush();
+            let _ = file.sync_data();
+        }
     }
 
     /// Flushes and syncs the active log file to disk.
@@ -272,7 +289,7 @@ impl LoggerInner {
             return;
         }
 
-        if self.degraded {
+        if self.degraded && self.dropped_lines > 0 {
             let mut recovery = format_json_line(
                 ts,
                 Level::Warn,
@@ -296,6 +313,7 @@ impl LoggerInner {
         line.push('\n');
         if self.try_write_bytes(line.as_bytes()) {
             self.next_seq = self.next_seq.saturating_add(1);
+            self.degraded = false;
         } else {
             self.degraded = true;
             self.dropped_lines = self.dropped_lines.saturating_add(1);
@@ -426,17 +444,38 @@ impl LoggerInner {
 
     fn move_active_away(&self, dir: &Path, active: &Path) -> io::Result<()> {
         if self.max_archives > 0 {
-            let oldest = archive_path(dir, self.max_archives);
-            remove_if_exists(&oldest)?;
+            // Move the active file to a staging path before touching existing archives so a
+            // locked active log never deletes or shifts older archives for nothing.
+            let staging = dir.join(format!("{}.rotating", self.file_name));
+            let staged = match fs::rename(active, &staging) {
+                Ok(()) => true,
+                Err(err) if err.kind() == io::ErrorKind::NotFound => false,
+                Err(err) => return Err(err),
+            };
 
-            for idx in (1..self.max_archives).rev() {
-                let src = archive_path(dir, idx);
-                let dst = archive_path(dir, idx + 1);
-                rename_if_exists(&src, &dst)?;
+            let shift_result = (|| -> io::Result<()> {
+                let oldest = archive_path(dir, self.max_archives);
+                remove_if_exists(&oldest)?;
+
+                for idx in (1..self.max_archives).rev() {
+                    let src = archive_path(dir, idx);
+                    let dst = archive_path(dir, idx + 1);
+                    rename_if_exists(&src, &dst)?;
+                }
+
+                if staged {
+                    let first_archive = archive_path(dir, 1);
+                    fs::rename(&staging, &first_archive)?;
+                }
+                Ok(())
+            })();
+
+            if let Err(err) = shift_result {
+                if staged {
+                    let _ = fs::rename(&staging, active);
+                }
+                return Err(err);
             }
-
-            let first_archive = archive_path(dir, 1);
-            rename_if_exists(active, &first_archive)?;
         } else {
             remove_if_exists(active)?;
         }
@@ -1014,5 +1053,87 @@ mod tests {
         logger.warn("warn", &[]);
         assert!(logger.is_degraded());
         assert_eq!(logger.dropped_lines(), 2);
+    }
+
+    #[test]
+    fn startup_degraded_recovers_without_spurious_log_degraded_when_zero_dropped() {
+        let dir = temp_test_dir("startup_degraded_zero");
+        let blocker = dir.join("not_a_dir");
+        fs::write(&blocker, b"blocking-file").expect("create blocking file");
+
+        let log_dir = blocker.join("session-1");
+        let logger = Logger::open_or_degraded(Some(&log_dir));
+        assert!(logger.is_degraded());
+        assert_eq!(logger.dropped_lines(), 0);
+
+        // Unblock before any failed write occurs; recovery must not emit dropped_lines: 0.
+        fs::remove_file(&blocker).expect("remove blocking file");
+        logger.info("first_event", &[]);
+        logger.flush();
+
+        assert!(!logger.is_degraded());
+        assert_eq!(logger.dropped_lines(), 0);
+
+        drop(logger);
+        let contents = fs::read_to_string(log_dir.join("core.log")).expect("read log");
+        let lines: Vec<&str> = contents.lines().collect();
+        assert_eq!(lines.len(), 1);
+        assert!(lines[0].contains(r#""event":"first_event""#));
+        assert!(lines[0].contains(r#""seq":1"#));
+        assert!(!contents.contains("log_degraded"));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn failed_active_rename_preserves_existing_archives() {
+        let dir = temp_test_dir("preserve_archives");
+        fs::write(dir.join("core.1.log"), "archive-1\n").expect("seed archive 1");
+        fs::write(dir.join("core.2.log"), "archive-2\n").expect("seed archive 2");
+        fs::write(dir.join("core.3.log"), "archive-3\n").expect("seed archive 3");
+        // A directory at the staging path blocks moving core.log away before touching archives.
+        fs::create_dir_all(dir.join("core.log.rotating")).expect("create staging blocker");
+
+        let logger = Logger::open_with_limits(&dir, 120, 3).expect("open logger");
+        logger.info("tick", &[("index", FieldValue::U64(0))]);
+        logger.info("tick", &[("index", FieldValue::U64(1))]);
+        assert_eq!(logger.rotation_attempts(), 1);
+
+        assert_eq!(
+            fs::read_to_string(dir.join("core.1.log")).expect("read archive 1"),
+            "archive-1\n"
+        );
+        assert_eq!(
+            fs::read_to_string(dir.join("core.2.log")).expect("read archive 2"),
+            "archive-2\n"
+        );
+        assert_eq!(
+            fs::read_to_string(dir.join("core.3.log")).expect("read archive 3"),
+            "archive-3\n"
+        );
+
+        drop(logger);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn try_error_and_flush_skips_instead_of_deadlocking_when_locked() {
+        let dir = temp_test_dir("try_error");
+        let logger = Logger::open(&dir).expect("open logger");
+
+        {
+            let _held = logger.inner.lock().expect("lock inner");
+            logger.try_error_and_flush("panic", &[("message", FieldValue::Str("would_block"))]);
+        }
+
+        logger.try_error_and_flush("panic", &[("message", FieldValue::Str("written"))]);
+        drop(logger);
+
+        let contents = fs::read_to_string(dir.join("core.log")).expect("read log");
+        assert!(!contents.contains("would_block"));
+        assert!(contents.contains(r#""event":"panic""#));
+        assert!(contents.contains(r#""message":"written""#));
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }
