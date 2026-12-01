@@ -5,6 +5,10 @@ use std::path::{Path, PathBuf};
 /// Redacted log path label used when logs live at the default `%LOCALAPPDATA%` location.
 pub const DEFAULT_LOG_DIR_LABEL: &str = "%LOCALAPPDATA%\\PowerTamer\\logs\\session-<id>";
 
+/// Redacted journal directory label used when journals live under `%LOCALAPPDATA%`.
+#[cfg(any(windows, test))]
+pub const DEFAULT_JOURNAL_DIR_LABEL: &str = "%LOCALAPPDATA%\\PowerTamer\\journal";
+
 /// Folder name used when the WTS session ID cannot be queried.
 #[cfg(any(windows, test))]
 const UNKNOWN_SESSION_FOLDER: &str = "session-unknown";
@@ -109,6 +113,34 @@ pub fn resolve_log_dir(
     Ok(location)
 }
 
+/// Returns the filename for a session's mutation journal (`session-<id>.json` or `session-unknown.json`).
+pub fn session_journal_filename(session_id: Option<u32>) -> String {
+    match session_id {
+        Some(id) => format!("session-{id}.json"),
+        None => "session-unknown.json".to_string(),
+    }
+}
+
+/// Returns the path to a session's mutation journal inside `journal_dir`.
+pub fn session_journal_path(journal_dir: &Path, session_id: Option<u32>) -> PathBuf {
+    journal_dir.join(session_journal_filename(session_id))
+}
+
+/// Returns the path to the per-user monitor-mutation lock file inside `journal_dir`.
+#[cfg(any(windows, test))]
+pub fn lock_file_path(journal_dir: &Path) -> PathBuf {
+    journal_dir.join("monitor.lock")
+}
+
+/// Resolves the per-user mutation journal directory, honoring an optional CLI override.
+#[cfg(windows)]
+pub fn resolve_journal_dir(override_dir: Option<PathBuf>) -> Result<PathBuf, String> {
+    match override_dir {
+        Some(dir) => Ok(dir),
+        None => Ok(default_data_dir()?.join("journal")),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -130,5 +162,21 @@ mod tests {
         assert_eq!(session_log_dir(&base, Some(1)), base.join("session-1"));
         assert_eq!(session_log_dir(&base, Some(2)), base.join("session-2"));
         assert_eq!(session_log_dir(&base, None), base.join("session-unknown"));
+    }
+
+    #[test]
+    fn journal_paths_follow_session_convention() {
+        let base = PathBuf::from("journal");
+        assert_eq!(session_journal_filename(Some(4)), "session-4.json");
+        assert_eq!(session_journal_filename(None), "session-unknown.json");
+        assert_eq!(
+            session_journal_path(&base, Some(4)),
+            base.join("session-4.json")
+        );
+        assert_eq!(
+            session_journal_path(&base, None),
+            base.join("session-unknown.json")
+        );
+        assert_eq!(lock_file_path(&base), base.join("monitor.lock"));
     }
 }

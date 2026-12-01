@@ -2,11 +2,12 @@
 
 use crate::log::{FieldValue, Logger};
 use windows_sys::Win32::Foundation::{
-    CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HANDLE, TRUE,
+    CloseHandle, ERROR_ALREADY_EXISTS, ERROR_FILE_NOT_FOUND, GetLastError, HANDLE, TRUE,
 };
-use windows_sys::Win32::System::Threading::CreateMutexW;
+use windows_sys::Win32::System::Threading::{CreateMutexW, OpenMutexW};
 
 const MUTEX_NAME: &str = "Local\\PowerTamer.Core";
+const MUTEX_SYNCHRONIZE_ACCESS: u32 = 0x0010_0000;
 
 /// Owns the session-local singleton mutex handle for the lifetime of the process.
 pub struct InstanceGuard {
@@ -81,4 +82,33 @@ pub fn acquire() -> Result<AcquireResult, u32> {
     }
 
     Ok(AcquireResult::Acquired(InstanceGuard { handle }))
+}
+
+/// Checks whether the session-local `Local\PowerTamer.Core` mutex already exists.
+///
+/// Fails closed by returning `Err(error_code)` on unexpected Win32 errors.
+pub fn is_running() -> Result<bool, u32> {
+    let wide_name: Vec<u16> = MUTEX_NAME
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .collect();
+    // SAFETY: wide_name is nul-terminated UTF-16.
+    let handle = unsafe { OpenMutexW(MUTEX_SYNCHRONIZE_ACCESS, 0, wide_name.as_ptr()) };
+    if !handle.is_null() {
+        // SAFETY: handle was returned by OpenMutexW and must be closed immediately.
+        let ok = unsafe { CloseHandle(handle) };
+        if ok == 0 {
+            // SAFETY: GetLastError has no preconditions.
+            let _close_err = unsafe { GetLastError() };
+        }
+        return Ok(true);
+    }
+
+    // SAFETY: GetLastError reads the failure code set by OpenMutexW.
+    let err = unsafe { GetLastError() };
+    if err == ERROR_FILE_NOT_FOUND {
+        Ok(false)
+    } else {
+        Err(err)
+    }
 }

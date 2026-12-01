@@ -1,0 +1,833 @@
+//! Offline recovery (`--restore-owned`, `--forget`) and diagnostic (`--list-monitors`) CLI.
+
+use crate::clock::Clock;
+use crate::gate::{GateError, MutationGate};
+use crate::journal::codec::parse_journal;
+use crate::journal::model::{Confidence, EntryPhase, JournalEntry, Operation, resource_hash};
+use crate::journal::reconcile::migrate_inactive_sessions;
+use crate::journal::store::{JournalFs, JournalWriter};
+use crate::log::Logger;
+use crate::monitors::ddc::DdcBackend;
+use crate::monitors::discovery::MonitorDiscovery;
+use crate::monitors::identity::{DiscoverySnapshot, MonitorPresence};
+use crate::monitors::policy::SessionAuth;
+use crate::monitors::quirks::{
+    VerificationOutcome, allows_protective_off, lookup_quirk, verify_restore_readback,
+};
+use crate::monitors::{VCP_POWER_MODE, VCP_POWER_ON};
+use crate::workers::NORMAL_DDC_MAX_ATTEMPTS;
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+use std::sync::Arc;
+
+/// Formats discovered and ambiguous monitors as language-neutral `key=value` lines (ADR 0003).
+#[cfg(any(windows, test))]
+pub fn format_list_monitors(snapshot: &DiscoverySnapshot) -> Vec<String> {
+    let mut lines = Vec::new();
+    for mon in &snapshot.monitors {
+        let model = mon.edid_model_id.as_deref().unwrap_or("unknown");
+        let managed = mon
+            .edid_model_id
+            .as_deref()
+            .and_then(lookup_quirk)
+            .is_some_and(allows_protective_off);
+        lines.push(format!(
+            "monitor resource_id={} resource_hash={} display={} model={} managed={} state_flags={} physical_count={}",
+            mon.resource_id,
+            resource_hash(&mon.resource_id),
+            mon.display_name,
+            model,
+            managed,
+            mon.state_flags,
+            mon.physical_monitor_count,
+        ));
+    }
+    for amb in &snapshot.ambiguous {
+        lines.push(format!(
+            "ambiguous display={} reason={} physical_count={} interfaces={}",
+            amb.display_name,
+            amb.reason,
+            amb.physical_monitor_count,
+            amb.interface_ids.len(),
+        ));
+    }
+    if lines.is_empty() {
+        lines.push("monitors count=0".to_string());
+    }
+    lines
+}
+
+/// Overall classification of an offline `--restore-owned` run (ADR 0005 section 6).
+#[cfg(any(windows, test))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RestoreOwnedOutcome {
+    VerifiedComplete,
+    RestoredUnverified,
+    Incomplete,
+    Refused(&'static str),
+}
+
+#[cfg(any(windows, test))]
+impl RestoreOwnedOutcome {
+    /// Returns the process exit code corresponding to this outcome.
+    pub const fn exit_code(self) -> u8 {
+        match self {
+            Self::VerifiedComplete => 0,
+            Self::RestoredUnverified => 3,
+            Self::Incomplete => 4,
+            Self::Refused(_) => 5,
+        }
+    }
+
+    /// Returns a snake_case status code for stdout output.
+    pub const fn status_code(self) -> &'static str {
+        match self {
+            Self::VerifiedComplete => "verified_complete",
+            Self::RestoredUnverified => "restored_unverified",
+            Self::Incomplete => "incomplete",
+            Self::Refused(_) => "refused",
+        }
+    }
+}
+
+/// Target for `--forget`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ForgetTarget {
+    All,
+    RecordId(String),
+}
+
+impl ForgetTarget {
+    /// Parses `--forget` argument value (`"all"` or a specific `record_id`).
+    pub fn parse(raw: &str) -> Self {
+        if raw == "all" {
+            Self::All
+        } else {
+            Self::RecordId(raw.to_string())
+        }
+    }
+}
+
+/// Executes offline `--restore-owned` against injected adapters for deterministic testing and Win32 use.
+#[cfg(any(windows, test))]
+#[allow(clippy::too_many_arguments)]
+pub fn run_restore_owned_with(
+    journal_dir: PathBuf,
+    own_session_id: Option<u32>,
+    core_running: Result<bool, u32>,
+    auth: SessionAuth,
+    live_sessions: Option<&HashSet<u32>>,
+    gate: &dyn MutationGate,
+    fs: Arc<dyn JournalFs>,
+    discovery: &dyn MonitorDiscovery,
+    ddc: &dyn DdcBackend,
+    clock: Arc<dyn Clock>,
+    logger: &Logger,
+) -> (RestoreOwnedOutcome, Vec<String>) {
+    let mut lines = Vec::new();
+
+    match core_running {
+        Ok(true) => {
+            lines.push("status=refused reason=core_running".to_string());
+            return (RestoreOwnedOutcome::Refused("core_running"), lines);
+        }
+        Ok(false) => {}
+        Err(code) => {
+            lines.push(format!(
+                "status=refused reason=core_check_failed error_code={code}"
+            ));
+            return (RestoreOwnedOutcome::Refused("core_check_failed"), lines);
+        }
+    }
+
+    let _lease = match gate.try_acquire() {
+        Ok(lease) => lease,
+        Err(GateError::AlreadyHeld) => {
+            lines.push("status=refused reason=gate_held".to_string());
+            return (RestoreOwnedOutcome::Refused("gate_held"), lines);
+        }
+        Err(GateError::IoError { code }) => {
+            lines.push(format!(
+                "status=refused reason=gate_io_error error_code={code}"
+            ));
+            return (RestoreOwnedOutcome::Refused("gate_io_error"), lines);
+        }
+    };
+
+    if !auth.holds_physical_console() {
+        lines.push("status=refused reason=not_console_session".to_string());
+        return (RestoreOwnedOutcome::Refused("not_console_session"), lines);
+    }
+
+    let writer = JournalWriter::open(
+        journal_dir.clone(),
+        own_session_id,
+        fs.clone(),
+        clock.clone(),
+        logger,
+    );
+    if writer.is_degraded() {
+        lines.push("status=incomplete reason=journal_degraded".to_string());
+        return (RestoreOwnedOutcome::Incomplete, lines);
+    }
+
+    // Reconcile inactive session files (including session-unknown.json) into own journal.
+    let _migrated = migrate_inactive_sessions(&writer, own_session_id, live_sessions, true, logger);
+    if writer.is_degraded() {
+        lines.push("status=incomplete reason=journal_migration_degraded".to_string());
+        return (RestoreOwnedOutcome::Incomplete, lines);
+    }
+
+    let foreign_live_entries =
+        count_live_foreign_entries(&*fs, &journal_dir, own_session_id, live_sessions);
+
+    let snapshot = match discovery.enumerate() {
+        Ok(s) => s,
+        Err(code) => {
+            lines.push(format!(
+                "status=incomplete reason=discovery_failed error_code={code}"
+            ));
+            return (RestoreOwnedOutcome::Incomplete, lines);
+        }
+    };
+
+    let entries = writer.entries();
+    let mut unverified_count = 0usize;
+    let mut incomplete_count = foreign_live_entries;
+
+    for entry in entries {
+        if entry.phase == EntryPhase::RestoreUnverified {
+            // Check if a reliable On observation now resolves it.
+            let on_now = matches!(
+                snapshot.find_monitor(&entry.resource_id),
+                MonitorPresence::Present(_)
+            ) && ddc.get_vcp(&entry.resource_id, VCP_POWER_MODE).ok()
+                == Some(VCP_POWER_ON);
+            if on_now {
+                if writer.remove_record(&entry.record_id, logger).is_err() {
+                    incomplete_count += 1;
+                } else {
+                    lines.push(format!(
+                        "record id={} resource_hash={} outcome=verified_on",
+                        entry.record_id,
+                        resource_hash(&entry.resource_id),
+                    ));
+                }
+            } else {
+                unverified_count += 1;
+                lines.push(format!(
+                    "record id={} resource_hash={} outcome=restore_unverified",
+                    entry.record_id,
+                    resource_hash(&entry.resource_id),
+                ));
+            }
+            continue;
+        }
+
+        match snapshot.find_monitor(&entry.resource_id) {
+            MonitorPresence::Missing => {
+                incomplete_count += 1;
+                lines.push(format!(
+                    "record id={} resource_hash={} outcome=device_missing",
+                    entry.record_id,
+                    resource_hash(&entry.resource_id),
+                ));
+                continue;
+            }
+            MonitorPresence::Ambiguous => {
+                incomplete_count += 1;
+                lines.push(format!(
+                    "record id={} resource_hash={} outcome=ambiguous_identity",
+                    entry.record_id,
+                    resource_hash(&entry.resource_id),
+                ));
+                continue;
+            }
+            MonitorPresence::Present(_) => {}
+        }
+
+        let current_read = ddc.get_vcp(&entry.resource_id, VCP_POWER_MODE).ok();
+        if current_read == Some(VCP_POWER_ON) {
+            if writer.remove_record(&entry.record_id, logger).is_err() {
+                incomplete_count += 1;
+            } else {
+                lines.push(format!(
+                    "record id={} resource_hash={} outcome=already_on",
+                    entry.record_id,
+                    resource_hash(&entry.resource_id),
+                ));
+            }
+            continue;
+        }
+
+        // Write-ahead intent before hardware call (preserving record_id and value_before).
+        let next_gen = entry.generation.saturating_add(1);
+        let intent = JournalEntry {
+            operation: Operation::Restore,
+            command_sent: VCP_POWER_ON,
+            phase: EntryPhase::Intent,
+            confidence: Confidence::Uncertain,
+            generation: next_gen,
+            updated_at_utc: clock.now_utc_rfc3339(),
+            ..entry.clone()
+        };
+        if writer.persist_intent(intent.clone(), logger).is_err() {
+            incomplete_count += 1;
+            lines.push(format!(
+                "record id={} resource_hash={} outcome=intent_persist_failed",
+                entry.record_id,
+                resource_hash(&entry.resource_id),
+            ));
+            continue;
+        }
+
+        let mut write_err = None;
+        for _attempt in 0..NORMAL_DDC_MAX_ATTEMPTS {
+            match ddc.set_vcp(&entry.resource_id, VCP_POWER_MODE, VCP_POWER_ON) {
+                Ok(()) => {
+                    write_err = None;
+                    break;
+                }
+                Err(err) => {
+                    write_err = Some(err);
+                }
+            }
+        }
+
+        let post_read = ddc.get_vcp(&entry.resource_id, VCP_POWER_MODE).ok();
+        if let Some(err) = write_err {
+            incomplete_count += 1;
+            let failed = JournalEntry {
+                observed_state: post_read,
+                phase: EntryPhase::Failed,
+                confidence: Confidence::Uncertain,
+                updated_at_utc: clock.now_utc_rfc3339(),
+                ..intent
+            };
+            let _ = writer.persist_outcome(failed, logger);
+            lines.push(format!(
+                "record id={} resource_hash={} outcome=write_failed error={}",
+                entry.record_id,
+                resource_hash(&entry.resource_id),
+                err.as_str(),
+            ));
+            continue;
+        }
+
+        match verify_restore_readback(post_read) {
+            VerificationOutcome::Match(_) => {
+                if writer.remove_record(&entry.record_id, logger).is_err() {
+                    incomplete_count += 1;
+                } else {
+                    lines.push(format!(
+                        "record id={} resource_hash={} outcome=verified_on",
+                        entry.record_id,
+                        resource_hash(&entry.resource_id),
+                    ));
+                }
+            }
+            VerificationOutcome::Unavailable(_) => {
+                unverified_count += 1;
+                let unverified = JournalEntry {
+                    observed_state: post_read,
+                    phase: EntryPhase::RestoreUnverified,
+                    confidence: Confidence::Presumed,
+                    updated_at_utc: clock.now_utc_rfc3339(),
+                    ..intent
+                };
+                if writer.persist_outcome(unverified, logger).is_err() {
+                    incomplete_count += 1;
+                }
+                lines.push(format!(
+                    "record id={} resource_hash={} outcome=restore_unverified",
+                    entry.record_id,
+                    resource_hash(&entry.resource_id),
+                ));
+            }
+            VerificationOutcome::Contradiction(obs) => {
+                incomplete_count += 1;
+                let failed = JournalEntry {
+                    observed_state: Some(obs),
+                    phase: EntryPhase::Failed,
+                    confidence: Confidence::Uncertain,
+                    updated_at_utc: clock.now_utc_rfc3339(),
+                    ..intent
+                };
+                let _ = writer.persist_outcome(failed, logger);
+                lines.push(format!(
+                    "record id={} resource_hash={} outcome=contradiction observed={obs}",
+                    entry.record_id,
+                    resource_hash(&entry.resource_id),
+                ));
+            }
+        }
+    }
+
+    writer.close_clean(logger);
+
+    let outcome = if incomplete_count > 0 || writer.is_degraded() {
+        RestoreOwnedOutcome::Incomplete
+    } else if unverified_count > 0 {
+        RestoreOwnedOutcome::RestoredUnverified
+    } else {
+        RestoreOwnedOutcome::VerifiedComplete
+    };
+
+    lines.push(format!(
+        "status={} unverified={} incomplete={} foreign_live={}",
+        outcome.status_code(),
+        unverified_count,
+        incomplete_count,
+        foreign_live_entries,
+    ));
+    (outcome, lines)
+}
+
+#[cfg(any(windows, test))]
+fn count_live_foreign_entries(
+    fs: &dyn JournalFs,
+    journal_dir: &Path,
+    own_session_id: Option<u32>,
+    live_sessions: Option<&HashSet<u32>>,
+) -> usize {
+    let Ok(files) = fs.list_session_files(journal_dir) else {
+        return 1;
+    };
+    let mut foreign = 0usize;
+    for file in files {
+        if file.is_temp {
+            continue;
+        }
+        let is_own = match (own_session_id, file.session_id, file.is_unknown_session) {
+            (Some(own), Some(sid), false) => own == sid,
+            (None, None, true) => true,
+            _ => false,
+        };
+        if is_own {
+            continue;
+        }
+        let is_live = match (file.session_id, live_sessions) {
+            (Some(sid), Some(live)) => live.contains(&sid),
+            (Some(_), None) => true,
+            _ => false,
+        };
+        if is_live {
+            let count = fs
+                .read_to_string(&file.path)
+                .ok()
+                .flatten()
+                .and_then(|txt| parse_journal(&txt).ok())
+                .map(|doc| doc.entries.len())
+                .unwrap_or(1);
+            foreign += count;
+        }
+    }
+    foreign
+}
+
+/// Discards unresolved journal records via `--forget` while holding the per-user gate.
+#[cfg(any(windows, test))]
+#[allow(clippy::too_many_arguments)]
+pub fn run_forget_with(
+    target: &ForgetTarget,
+    journal_dir: PathBuf,
+    own_session_id: Option<u32>,
+    core_running: Result<bool, u32>,
+    live_sessions: Option<&HashSet<u32>>,
+    gate: &dyn MutationGate,
+    fs: Arc<dyn JournalFs>,
+    clock: Arc<dyn Clock>,
+    logger: &Logger,
+) -> (u8, Vec<String>) {
+    let mut lines = Vec::new();
+    match core_running {
+        Ok(true) => {
+            lines.push("status=refused reason=core_running".to_string());
+            return (5, lines);
+        }
+        Ok(false) => {}
+        Err(code) => {
+            lines.push(format!(
+                "status=refused reason=core_check_failed error_code={code}"
+            ));
+            return (5, lines);
+        }
+    }
+
+    let _lease = match gate.try_acquire() {
+        Ok(lease) => lease,
+        Err(err) => {
+            lines.push(format!("status=refused reason={}", err.as_str()));
+            return (5, lines);
+        }
+    };
+
+    let writer = JournalWriter::open(journal_dir, own_session_id, fs, clock, logger);
+    if writer.is_degraded() {
+        lines.push("status=failed reason=journal_degraded".to_string());
+        return (4, lines);
+    }
+
+    let _ = migrate_inactive_sessions(&writer, own_session_id, live_sessions, true, logger);
+
+    let mut removed = 0usize;
+    let res = writer.mutate_batch(
+        |entries| {
+            let before = entries.len();
+            match target {
+                ForgetTarget::All => entries.clear(),
+                ForgetTarget::RecordId(id) => entries.retain(|e| e.record_id != *id),
+            }
+            removed = before.saturating_sub(entries.len());
+            removed > 0
+        },
+        logger,
+    );
+    if res.is_err() {
+        lines.push("status=failed reason=journal_write_failed".to_string());
+        return (4, lines);
+    }
+    writer.close_clean(logger);
+    lines.push(format!("status=ok removed={removed}"));
+    (0, lines)
+}
+
+#[cfg(windows)]
+pub fn run_list_monitors() -> ExitCode {
+    use crate::monitors::discovery::MonitorDiscovery as _;
+    use crate::monitors::discovery::win32::Win32Discovery;
+
+    match Win32Discovery.enumerate() {
+        Ok(snapshot) => {
+            for line in format_list_monitors(&snapshot) {
+                println!("{line}");
+            }
+            ExitCode::SUCCESS
+        }
+        Err(code) => {
+            eprintln!("status=failed reason=discovery_failed error_code={code}");
+            ExitCode::from(1)
+        }
+    }
+}
+
+#[cfg(not(windows))]
+pub fn run_list_monitors() -> ExitCode {
+    eprintln!("status=failed reason=windows_required");
+    ExitCode::from(1)
+}
+
+#[cfg(windows)]
+pub fn run_restore_owned(journal_dir_override: Option<PathBuf>) -> ExitCode {
+    use crate::clock::SystemClock;
+    use crate::gate::win32::Win32FileGate;
+    use crate::journal::store::RealJournalFs;
+    use crate::monitors::ddc::win32::Win32DdcBackend;
+    use crate::monitors::discovery::win32::Win32Discovery;
+    use crate::paths::{lock_file_path, resolve_journal_dir};
+    use crate::platform::wts;
+    use crate::singleton;
+
+    let journal_dir = match resolve_journal_dir(journal_dir_override) {
+        Ok(dir) => dir,
+        Err(_) => {
+            eprintln!("status=refused reason=journal_dir_unavailable");
+            return ExitCode::from(5);
+        }
+    };
+    let own_sid = wts::query_session_id().ok();
+    let remote = wts::is_remote_session();
+    let auth = wts::query_session_auth(own_sid, remote);
+    let logger = Logger::open_or_degraded(None);
+    let live_sessions = wts::enumerate_live_sessions(&logger);
+    let gate = Win32FileGate::new(lock_file_path(&journal_dir));
+    let fs = Arc::new(RealJournalFs);
+    let clock = Arc::new(SystemClock::new());
+
+    let (outcome, lines) = run_restore_owned_with(
+        journal_dir,
+        own_sid,
+        singleton::is_running(),
+        auth,
+        live_sessions.as_ref(),
+        &gate,
+        fs,
+        &Win32Discovery,
+        &Win32DdcBackend,
+        clock,
+        &logger,
+    );
+    for line in lines {
+        println!("{line}");
+    }
+    ExitCode::from(outcome.exit_code())
+}
+
+#[cfg(not(windows))]
+pub fn run_restore_owned(_journal_dir_override: Option<PathBuf>) -> ExitCode {
+    eprintln!("status=failed reason=windows_required");
+    ExitCode::from(1)
+}
+
+#[cfg(windows)]
+pub fn run_forget(target: ForgetTarget, journal_dir_override: Option<PathBuf>) -> ExitCode {
+    use crate::clock::SystemClock;
+    use crate::gate::win32::Win32FileGate;
+    use crate::journal::store::RealJournalFs;
+    use crate::paths::{lock_file_path, resolve_journal_dir};
+    use crate::platform::wts;
+    use crate::singleton;
+
+    let journal_dir = match resolve_journal_dir(journal_dir_override) {
+        Ok(dir) => dir,
+        Err(_) => {
+            eprintln!("status=refused reason=journal_dir_unavailable");
+            return ExitCode::from(5);
+        }
+    };
+    let own_sid = wts::query_session_id().ok();
+    let logger = Logger::open_or_degraded(None);
+    let live_sessions = wts::enumerate_live_sessions(&logger);
+    let gate = Win32FileGate::new(lock_file_path(&journal_dir));
+    let fs = Arc::new(RealJournalFs);
+    let clock = Arc::new(SystemClock::new());
+
+    let (code, lines) = run_forget_with(
+        &target,
+        journal_dir,
+        own_sid,
+        singleton::is_running(),
+        live_sessions.as_ref(),
+        &gate,
+        fs,
+        clock,
+        &logger,
+    );
+    for line in lines {
+        println!("{line}");
+    }
+    ExitCode::from(code)
+}
+
+#[cfg(not(windows))]
+pub fn run_forget(_target: ForgetTarget, _journal_dir_override: Option<PathBuf>) -> ExitCode {
+    eprintln!("status=failed reason=windows_required");
+    ExitCode::from(1)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::clock::test_support::FakeClock;
+    use crate::gate::test_support::FakeGate;
+    use crate::journal::codec::serialize_journal;
+    use crate::journal::model::{JournalFile, MutationKind, PolicyLayer};
+    use crate::journal::store::test_support::FakeJournalFs;
+    use crate::monitors::ddc::DdcError;
+    use crate::monitors::ddc::test_support::{FakeDdcBackend, FakeMonitorBehavior};
+    use crate::monitors::discovery::test_support::FakeDiscovery;
+
+    const MON_A: &str =
+        r"\\?\DISPLAY#AUS2700#5&00000001&0&UID0001#{e6f07b5f-ee97-4a90-b076-33f57bf4eaa7}";
+
+    fn seed_off_entry(record_id: &str, resource_id: &str, phase: EntryPhase) -> JournalEntry {
+        JournalEntry {
+            record_id: record_id.to_string(),
+            resource_id: resource_id.to_string(),
+            kind: MutationKind::MonitorDdcPower,
+            policy_layer: PolicyLayer::TierPolicy,
+            operation: Operation::Off,
+            command_sent: 5,
+            value_before: Some(1),
+            observed_state: Some(4),
+            phase,
+            confidence: Confidence::Presumed,
+            generation: 2,
+            updated_at_utc: "2024-02-29T12:00:00.000Z".to_string(),
+            missing_since_utc: None,
+            unseen_startups: 0,
+        }
+    }
+
+    fn auth_ok() -> SessionAuth {
+        SessionAuth {
+            own_session_id: Some(1),
+            active_console_session_id: Some(1),
+            remote_or_disconnected: false,
+            foreign_console_unreadable: false,
+        }
+    }
+
+    #[test]
+    fn list_monitors_emits_codes_and_data_only() {
+        let snap = DiscoverySnapshot {
+            monitors: vec![FakeDiscovery::make_monitor(r"\\.\DISPLAY1", MON_A)],
+            ambiguous: Vec::new(),
+        };
+        let lines = format_list_monitors(&snap);
+        assert_eq!(lines.len(), 1);
+        assert!(lines[0].contains("model=AUS2700"));
+        assert!(lines[0].contains("managed=true"));
+    }
+
+    #[test]
+    fn case_17_and_21_restore_owned_refusal_and_uninstall_outcomes() {
+        let log_dir =
+            std::env::temp_dir().join(format!("powertamer-cli-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&log_dir);
+        let logger = Logger::open(&log_dir).expect("logger");
+        let fs = Arc::new(FakeJournalFs::new());
+        let clock = Arc::new(FakeClock::new(1_709_210_096_789));
+        let gate = FakeGate::new();
+        let ddc = FakeDdcBackend::new();
+        ddc.set_monitor(
+            MON_A,
+            FakeMonitorBehavior {
+                vcp_0xd6: 5,
+                ..FakeMonitorBehavior::default()
+            },
+        );
+        let disc = FakeDiscovery::new(DiscoverySnapshot {
+            monitors: vec![FakeDiscovery::make_monitor(r"\\.\DISPLAY1", MON_A)],
+            ambiguous: Vec::new(),
+        });
+        let jdir = PathBuf::from("journal");
+
+        fs.seed_file(
+            &jdir.join("session-1.json"),
+            &serialize_journal(&JournalFile {
+                schema_version: 1,
+                entries: vec![seed_off_entry("rec-1", MON_A, EntryPhase::Applied)],
+            }),
+        );
+
+        // 1. Refused if core mutex is held.
+        let (out_mutex, _) = run_restore_owned_with(
+            jdir.clone(),
+            Some(1),
+            Ok(true),
+            auth_ok(),
+            None,
+            &gate,
+            fs.clone(),
+            &disc,
+            &ddc,
+            clock.clone(),
+            &logger,
+        );
+        assert_eq!(out_mutex, RestoreOwnedOutcome::Refused("core_running"));
+        assert_eq!(ddc.write_count(), 0);
+
+        // 2. Refused if per-user gate is already held.
+        let held_lease = gate.try_acquire().expect("hold gate");
+        let (out_gate, _) = run_restore_owned_with(
+            jdir.clone(),
+            Some(1),
+            Ok(false),
+            auth_ok(),
+            None,
+            &gate,
+            fs.clone(),
+            &disc,
+            &ddc,
+            clock.clone(),
+            &logger,
+        );
+        assert_eq!(out_gate, RestoreOwnedOutcome::Refused("gate_held"));
+        assert_eq!(ddc.write_count(), 0);
+        drop(held_lease);
+
+        // 3. Restored, unverified when read-back unavailable.
+        ddc.set_monitor(
+            MON_A,
+            FakeMonitorBehavior {
+                vcp_0xd6: 5,
+                post_write_readback_override: Some(Err(DdcError::ApiError {
+                    op: "GetVCPFeatureAndVCPFeatureReply",
+                    code: 31,
+                })),
+                ..FakeMonitorBehavior::default()
+            },
+        );
+        let (out_unv, _) = run_restore_owned_with(
+            jdir.clone(),
+            Some(1),
+            Ok(false),
+            auth_ok(),
+            None,
+            &gate,
+            fs.clone(),
+            &disc,
+            &ddc,
+            clock.clone(),
+            &logger,
+        );
+        assert_eq!(out_unv, RestoreOwnedOutcome::RestoredUnverified);
+        assert!(!gate.is_held());
+
+        // 4. Verified complete once reliable On is observed.
+        ddc.set_monitor(
+            MON_A,
+            FakeMonitorBehavior {
+                vcp_0xd6: 1,
+                ..FakeMonitorBehavior::default()
+            },
+        );
+        let (out_ok, _) = run_restore_owned_with(
+            jdir.clone(),
+            Some(1),
+            Ok(false),
+            auth_ok(),
+            None,
+            &gate,
+            fs.clone(),
+            &disc,
+            &ddc,
+            clock.clone(),
+            &logger,
+        );
+        assert_eq!(out_ok, RestoreOwnedOutcome::VerifiedComplete);
+
+        // 5. Incomplete when a monitor fails or is missing, and --forget clears it.
+        fs.seed_file(
+            &jdir.join("session-1.json"),
+            &serialize_journal(&JournalFile {
+                schema_version: 1,
+                entries: vec![seed_off_entry("rec-2", MON_A, EntryPhase::Relinquished)],
+            }),
+        );
+        disc.set_snapshot(DiscoverySnapshot::default());
+        let (out_inc, _) = run_restore_owned_with(
+            jdir.clone(),
+            Some(1),
+            Ok(false),
+            auth_ok(),
+            None,
+            &gate,
+            fs.clone(),
+            &disc,
+            &ddc,
+            clock.clone(),
+            &logger,
+        );
+        assert_eq!(out_inc, RestoreOwnedOutcome::Incomplete);
+
+        let (forget_code, _) = run_forget_with(
+            &ForgetTarget::RecordId("rec-2".to_string()),
+            jdir.clone(),
+            Some(1),
+            Ok(false),
+            None,
+            &gate,
+            fs.clone(),
+            clock,
+            &logger,
+        );
+        assert_eq!(forget_code, 0);
+        assert!(!fs.all_paths().contains(&jdir.join("session-1.json")));
+
+        drop(logger);
+        let _ = std::fs::remove_dir_all(&log_dir);
+    }
+}

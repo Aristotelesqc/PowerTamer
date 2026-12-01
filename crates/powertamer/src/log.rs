@@ -605,12 +605,12 @@ fn now_100ns_ticks() -> u64 {
 }
 
 #[cfg(windows)]
-fn now_unix_ms() -> u64 {
+pub(crate) fn now_unix_ms() -> u64 {
     filetime_ticks_to_unix_ms(now_100ns_ticks())
 }
 
 #[cfg(not(windows))]
-fn now_unix_ms() -> u64 {
+pub(crate) fn now_unix_ms() -> u64 {
     use std::time::{SystemTime, UNIX_EPOCH};
 
     SystemTime::now()
