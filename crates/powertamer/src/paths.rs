@@ -119,9 +119,14 @@ mod tests {
         let default = LogLocation::Default(PathBuf::from(
             r"C:\Users\example\AppData\Local\PowerTamer\logs\session-1",
         ));
+        assert_eq!(
+            default.path(),
+            Path::new(r"C:\Users\example\AppData\Local\PowerTamer\logs\session-1")
+        );
         assert_eq!(default.redacted_label(), DEFAULT_LOG_DIR_LABEL);
 
         let custom = LogLocation::Custom(PathBuf::from(r"C:\Users\example\tmp\session-1"));
+        assert_eq!(custom.path(), Path::new(r"C:\Users\example\tmp\session-1"));
         assert_eq!(custom.redacted_label(), "custom");
     }
 

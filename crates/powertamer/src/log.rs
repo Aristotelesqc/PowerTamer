@@ -445,13 +445,13 @@ impl LoggerInner {
     fn move_active_away(&self, dir: &Path, active: &Path) -> io::Result<()> {
         if self.max_archives > 0 {
             // Move the active file to a staging path before touching existing archives so a
-            // locked active log never deletes or shifts older archives for nothing.
+            // locked or missing active log never deletes or shifts older archives for nothing.
             let staging = dir.join(format!("{}.rotating", self.file_name));
-            let staged = match fs::rename(active, &staging) {
-                Ok(()) => true,
-                Err(err) if err.kind() == io::ErrorKind::NotFound => false,
+            match fs::rename(active, &staging) {
+                Ok(()) => {}
+                Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(()),
                 Err(err) => return Err(err),
-            };
+            }
 
             let shift_result = (|| -> io::Result<()> {
                 let oldest = archive_path(dir, self.max_archives);
@@ -463,17 +463,13 @@ impl LoggerInner {
                     rename_if_exists(&src, &dst)?;
                 }
 
-                if staged {
-                    let first_archive = archive_path(dir, 1);
-                    fs::rename(&staging, &first_archive)?;
-                }
+                let first_archive = archive_path(dir, 1);
+                fs::rename(&staging, &first_archive)?;
                 Ok(())
             })();
 
             if let Err(err) = shift_result {
-                if staged {
-                    let _ = fs::rename(&staging, active);
-                }
+                let _ = fs::rename(&staging, active);
                 return Err(err);
             }
         } else {

@@ -294,7 +294,7 @@ impl CoreState {
 pub(crate) const MAX_PANIC_MESSAGE_BYTES: usize = 256;
 
 /// Extracts a bounded diagnostic string from a panic payload.
-pub(crate) fn panic_payload_str(payload: &(dyn std::any::Any + Send)) -> &str {
+fn panic_payload_str(payload: &(dyn std::any::Any + Send)) -> &str {
     let raw = if let Some(s) = payload.downcast_ref::<&str>() {
         s
     } else if let Some(s) = payload.downcast_ref::<String>() {
