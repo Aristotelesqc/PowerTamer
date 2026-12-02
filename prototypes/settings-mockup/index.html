@@ -225,8 +225,6 @@
          * authentic WinUI 3 depth cue cleanly without theme-specific selectors.
          */
         --stroke-card: light-dark(#0000000F, #00000019);
-        /* CardStrokeColorDefaultSolid for the dark Settings expander seam. */
-        --stroke-expander-separator: light-dark(var(--stroke-card), #1C1C1C);
         --stroke-divider: light-dark(#0000000F, #FFFFFF15);
         --stroke-control: light-dark(rgb(0 0 0 / 0.0578), rgb(255 255 255 / 0.0698));
         --stroke-control-elevation-top: light-dark(rgb(0 0 0 / 0.0578), rgb(255 255 255 / 0.093));
@@ -329,7 +327,6 @@
           --surface-drawer: Canvas;
           --surface-mockup-strip: Canvas;
           --stroke-card: CanvasText;
-          --stroke-expander-separator: CanvasText;
           --stroke-divider: CanvasText;
           --stroke-control: ButtonText;
           --stroke-control-elevation-top: ButtonText;
@@ -816,6 +813,7 @@
         cursor: default;
         list-style: none;
         background-color: var(--surface-card);
+        background-clip: padding-box;
         transition-property: background-color, border-color, color;
         transition-duration: var(--motion-duration-fast);
         transition-timing-function: var(--motion-ease-standard);
@@ -832,6 +830,12 @@
       .pt-expander-summary:focus-visible {
         outline-offset: -2px;
         border-radius: var(--radius-card);
+      }
+
+      /* SettingsExpander keeps a 1 DIP header border and a 1 DIP top border on
+         each SettingsCard, including the first row. Both use CardStrokeColorDefault. */
+      .pt-expander[open] > .pt-expander-summary {
+        border-block-end: 1px solid var(--stroke-card);
       }
 
       .pt-expander-summary::-webkit-details-marker {
@@ -914,8 +918,6 @@
       .pt-expander-body {
         display: flex;
         flex-direction: column;
-        background-color: var(--surface-expander-body);
-        border-block-start: 1px solid var(--stroke-expander-separator);
       }
 
       .pt-expander-row {
@@ -928,6 +930,12 @@
 
       .pt-expander-row + .pt-expander-row {
         border-block-start: 1px solid var(--stroke-divider);
+      }
+
+      .pt-expander-body > .pt-expander-row {
+        background-color: var(--surface-expander-body);
+        background-clip: padding-box;
+        border-block-start: 1px solid var(--stroke-card);
       }
 
       .pt-expander-row-inline {
