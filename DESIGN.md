@@ -20,8 +20,8 @@ colors:
   control-alt-fill: "#EDEDED"
   control-subtle-hover: "#EAEAEA"
   control-subtle-active: "#EDEDED"
-  text-primary: "#1A1A1A"
-  text-secondary: "#636363"
+  text-primary: "#1B1B1B"
+  text-secondary: "#5F5F5F"
   status-caution-fg: "#9D5D00"
   status-caution-bg: "#FFF4CE"
   status-critical-fg: "#C42B1C"
@@ -285,8 +285,8 @@ This table maps `@google/design.md` front-matter keys to [ADR 0002](docs/adr/000
 | `colors.control-alt-fill` | `--control-alt-fill` | `#EDEDED` (over `#F3F3F3`) |
 | `colors.control-subtle-hover` | `--control-subtle-hover` | `#EAEAEA` (over `#F3F3F3`) |
 | `colors.control-subtle-active` | `--control-subtle-active` | `#EDEDED` (over `#F3F3F3`) |
-| `colors.text-primary` | `--text-primary` | `#1A1A1A` (over `#FBFBFB`) |
-| `colors.text-secondary` | `--text-secondary` | `#636363` (over `#FBFBFB`) |
+| `colors.text-primary` | `--text-primary` | `#1B1B1B` (over `#FBFBFB`) |
+| `colors.text-secondary` | `--text-secondary` | `#5F5F5F` (over `#FBFBFB`) |
 | `colors.status-caution-fg` / `-bg` | `--status-caution-fg` / `--status-caution-bg` | `#9D5D00` / `#FFF4CE` (opaque) |
 | `colors.status-critical-fg` / `-bg` | `--status-critical-fg` / `--status-critical-bg` | `#C42B1C` / `#FDE7E9` (opaque) |
 | `colors.status-success-fg` / `-bg` | `--status-success-fg` / `--status-success-bg` | `#0F7B0F` / `#DFF6DD` (opaque) |
@@ -297,41 +297,41 @@ This table maps `@google/design.md` front-matter keys to [ADR 0002](docs/adr/000
 
 ### Surfaces, Fills and Strokes
 
-Items marked **to verify against WinUI Gallery `6da9e3a`** must be confirmed directly against WinUI 3 `Common_themeresources_any.xaml` at the pinned commit before freezing `tokens.css`.
+Values below are verified against our pinned local WinUI 3 XAML subset in `docs/references/winui3/` (`microsoft-ui-xaml` `1ebb3b1b`, `Common_themeresources_any.xaml`, `ContentDialog_themeresources.xaml`, and `CommunityToolkit/Windows` `a43f66a8`).
 
 | CSS Token | WinUI 3 Resource | Light | Dark | Forced Colors (`active`) | Usage |
 |---|---|---|---|---|---|
 | `--surface-window` | `SolidBackgroundFillColorBase` | `transparent` (`#F3F3F3` when `[data-backdrop="solid"]`) | `transparent` (`#202020` when `[data-backdrop="solid"]`) | `Canvas` | Window backdrop and `:root[data-backdrop="solid"]` fallback |
-| `--surface-card` | `CardBackgroundFillColorDefault` | `rgb(255 255 255 / 0.70)` *(sRGB `#FBFBFB` over `#F3F3F3`)* | `rgb(255 255 255 / 0.0512)` *(sRGB `#2B2B2B` over `#202020`)* | `Canvas` | `SettingsCard`, `SettingsExpander` header *(alpha to verify against WinUI Gallery `6da9e3a`)* |
-| `--surface-card-secondary` | `CardBackgroundFillColorSecondary` | `rgb(246 246 246 / 0.50)` *(sRGB `#F5F5F5` over `#F3F3F3`)* | `rgb(255 255 255 / 0.0326)` *(sRGB `#272727` over `#202020`)* | `Canvas` | Nested rows inside expanded `SettingsExpander` *(alpha to verify against WinUI Gallery `6da9e3a`)* |
-| `--surface-dialog` | `ContentDialogBackground` *(key to verify against WinUI Gallery `6da9e3a`)* | `#FFFFFF` | `#2B2B2B` *(to verify against WinUI Gallery `6da9e3a`)* | `Canvas` | `ContentDialog` surface and `::picker(select)` popup |
-| `--stroke-card` | `CardStrokeColorDefault` | `rgb(0 0 0 / 0.0578)` | `rgb(0 0 0 / 0.18)` *(to verify against WinUI Gallery `6da9e3a`)* | `CanvasText` | `1px` card perimeter border |
-| `--stroke-divider` | `DividerStrokeColorDefault` | `rgb(0 0 0 / 0.0803)` | `rgb(255 255 255 / 0.0837)` | `CanvasText` | `1px` horizontal divider inside `SettingsExpander` *(alpha to verify against WinUI Gallery `6da9e3a`)* |
-| `--control-fill-default` | `ControlFillColorDefault` | `rgb(255 255 255 / 0.70)` *(sRGB `#FBFBFB` over `#F3F3F3`)* | `rgb(255 255 255 / 0.0605)` *(sRGB `#2E2E2E` over `#202020`)* | `ButtonFace` | Standard button and `ComboBox` rest fill *(alpha to verify against WinUI Gallery `6da9e3a`)* |
-| `--control-fill-hover` | `ControlFillColorSecondary` | `rgb(249 249 249 / 0.50)` *(sRGB `#F6F6F6` over `#F3F3F3`)* | `rgb(255 255 255 / 0.0837)` *(sRGB `#333333` over `#202020`)* | `ButtonFace` | Standard button and `ComboBox` hover fill *(alpha to verify against WinUI Gallery `6da9e3a`)* |
-| `--control-fill-active` | `ControlFillColorTertiary` | `rgb(249 249 249 / 0.30)` *(sRGB `#F5F5F5` over `#F3F3F3`)* | `rgb(255 255 255 / 0.0326)` *(sRGB `#272727` over `#202020`)* | `ButtonFace` | Standard button and `ComboBox` pressed fill *(alpha to verify against WinUI Gallery `6da9e3a`)* |
-| `--control-fill-disabled` | `ControlFillColorDisabled` | `rgb(249 249 249 / 0.30)` | `rgb(255 255 255 / 0.0419)` | `Canvas` | Disabled button and `ComboBox` fill *(alpha to verify against WinUI Gallery `6da9e3a`)* |
-| `--control-alt-fill` | `ControlAltFillColorSecondary` | `rgb(0 0 0 / 0.0241)` *(sRGB `#EDEDED` over `#F3F3F3`)* | `rgb(255 255 255 / 0.0419)` *(sRGB `#292929` over `#202020`)* | `Canvas` | Off-state toggle track, checkbox and radio rest fill *(alpha to verify against WinUI Gallery `6da9e3a`)* |
-| `--control-subtle-hover` | `SubtleFillColorSecondary` | `rgb(0 0 0 / 0.0373)` *(sRGB `#EAEAEA` over `#F3F3F3`)* | `rgb(255 255 255 / 0.0605)` *(sRGB `#2E2E2E` over `#202020`)* | `Highlight` / `Canvas` | Selected nav item, hovered subtle button, hovered row *(alpha to verify against WinUI Gallery `6da9e3a`)* |
-| `--control-subtle-active` | `SubtleFillColorTertiary` | `rgb(0 0 0 / 0.0241)` *(sRGB `#EDEDED` over `#F3F3F3`)* | `rgb(255 255 255 / 0.0419)` *(sRGB `#292929` over `#202020`)* | `Canvas` | Pressed nav item and pressed subtle button *(alpha to verify against WinUI Gallery `6da9e3a`)* |
-| `--stroke-control` | `ControlStrokeColorDefault` | `rgb(0 0 0 / 0.0578)` | `rgb(255 255 255 / 0.0698)` | `ButtonText` | Control perimeter stroke *(alpha to verify against WinUI Gallery `6da9e3a`)* |
-| `--stroke-control-elevation` | `ControlElevationBorderBrush` | `rgb(0 0 0 / 0.1622)` | `rgb(255 255 255 / 0.093)` | `ButtonText` | Bottom edge in light mode, top edge in dark mode *(exact XAML opacities to verify against WinUI Gallery `6da9e3a`)* |
-| `--stroke-control-strong` | `ControlStrongStrokeColorDefault` | `rgb(0 0 0 / 0.4458)` | `rgb(255 255 255 / 0.5442)` | `ButtonText` | Off-state switch border, radio ring, slider track *(alpha to verify against WinUI Gallery `6da9e3a`)* |
+| `--surface-card` | `CardBackgroundFillColorDefault` | `rgb(255 255 255 / 0.702)` *(sRGB `#FBFBFB` over `#F3F3F3`)* | `rgb(255 255 255 / 0.051)` *(sRGB `#2B2B2B` over `#202020`)* | `Canvas` | `SettingsCard`, `SettingsExpander` header |
+| `--surface-card-secondary` | `CardBackgroundFillColorSecondary` | `rgb(246 246 246 / 0.502)` *(sRGB `#F5F5F5` over `#F3F3F3`)* | `rgb(255 255 255 / 0.0314)` *(sRGB `#272727` over `#202020`)* | `Canvas` | Nested rows inside expanded `SettingsExpander` |
+| `--surface-dialog` | `LayerFillColorAlt` (`ContentDialogTopOverlay`) / `ContentDialogBackground` (`SolidBackgroundFillColorBase`) | `#FFFFFF` body (`#F3F3F3` command footer) | `rgb(255 255 255 / 0.051)` *(sRGB `#2B2B2B` over `#202020`)* body (`#202020` command footer) | `Canvas` | `ContentDialog` surface and `::picker(select)` popup |
+| `--stroke-card` | `CardStrokeColorDefault` | `rgb(0 0 0 / 0.0588)` | `rgb(0 0 0 / 0.098)` | `CanvasText` | `1px` card perimeter border |
+| `--stroke-divider` | `DividerStrokeColorDefault` | `rgb(0 0 0 / 0.0588)` | `rgb(255 255 255 / 0.0824)` | `CanvasText` | `1px` horizontal divider inside `SettingsExpander` |
+| `--control-fill-default` | `ControlFillColorDefault` | `rgb(255 255 255 / 0.702)` *(sRGB `#FBFBFB` over `#F3F3F3`)* | `rgb(255 255 255 / 0.0588)` *(sRGB `#2E2E2E` over `#202020`)* | `ButtonFace` | Standard button and `ComboBox` rest fill |
+| `--control-fill-hover` | `ControlFillColorSecondary` | `rgb(249 249 249 / 0.502)` *(sRGB `#F6F6F6` over `#F3F3F3`)* | `rgb(255 255 255 / 0.0824)` *(sRGB `#323232` over `#202020`)* | `ButtonFace` | Standard button and `ComboBox` hover fill |
+| `--control-fill-active` | `ControlFillColorTertiary` | `rgb(249 249 249 / 0.302)` *(sRGB `#F5F5F5` over `#F3F3F3`)* | `rgb(255 255 255 / 0.0314)` *(sRGB `#272727` over `#202020`)* | `ButtonFace` | Standard button and `ComboBox` pressed fill |
+| `--control-fill-disabled` | `ControlFillColorDisabled` | `rgb(249 249 249 / 0.302)` | `rgb(255 255 255 / 0.0431)` | `Canvas` | Disabled button and `ComboBox` fill |
+| `--control-alt-fill` | `ControlAltFillColorSecondary` | `rgb(0 0 0 / 0.0235)` *(sRGB `#EDEDED` over `#F3F3F3`)* | `rgb(0 0 0 / 0.098)` *(sRGB `#1D1D1D` over `#202020`)* | `Canvas` | Off-state toggle track, checkbox and radio rest fill |
+| `--control-subtle-hover` | `SubtleFillColorSecondary` | `rgb(0 0 0 / 0.0353)` *(sRGB `#EAEAEA` over `#F3F3F3`)* | `rgb(255 255 255 / 0.0588)` *(sRGB `#2E2E2E` over `#202020`)* | `Highlight` / `Canvas` | Selected nav item, hovered subtle button, hovered row |
+| `--control-subtle-active` | `SubtleFillColorTertiary` | `rgb(0 0 0 / 0.0235)` *(sRGB `#EDEDED` over `#F3F3F3`)* | `rgb(255 255 255 / 0.0392)` *(sRGB `#292929` over `#202020`)* | `Canvas` | Pressed nav item and pressed subtle button |
+| `--stroke-control` | `ControlStrokeColorDefault` | `rgb(0 0 0 / 0.0588)` | `rgb(255 255 255 / 0.0706)` | `ButtonText` | Control perimeter stroke |
+| `--stroke-control-elevation` | `ControlElevationBorderBrush` | `rgb(0 0 0 / 0.1608)` *(33% stop to `0.0588`)* | `rgb(255 255 255 / 0.0941)` *(33% stop to `0.0706`)* | `ButtonText` | Bottom edge in light mode, top edge in dark mode |
+| `--stroke-control-strong` | `ControlStrongStrokeColorDefault` | `rgb(0 0 0 / 0.4471)` | `rgb(255 255 255 / 0.5451)` | `ButtonText` | Off-state switch border, radio ring, slider track |
 
 ### Text
 
 | CSS Token | WinUI 3 Resource | Light | Dark | Forced Colors (`active`) | Usage |
 |---|---|---|---|---|---|
-| `--text-primary` | `TextFillColorPrimary` | `rgb(0 0 0 / 0.8956)` *(sRGB `#1A1A1A` over `#FBFBFB`)* | `#FFFFFF` | `CanvasText` | Page titles, card titles, `InfoBar` body text, nav labels *(light alpha to verify against WinUI Gallery `6da9e3a`)* |
-| `--text-secondary` | `TextFillColorSecondary` | `rgb(0 0 0 / 0.6063)` *(sRGB `#636363` over `#FBFBFB`)* | `rgb(255 255 255 / 0.786)` *(sRGB `#D2D2D2` over `#2B2B2B`)* | `CanvasText` | Card descriptions, metadata, non-critical captions *(alpha to verify against WinUI Gallery `6da9e3a`)* |
-| `--text-tertiary` | `TextFillColorTertiary` | `rgb(0 0 0 / 0.4458)` | `rgb(255 255 255 / 0.5442)` | `CanvasText` | Subtle helper annotations, timestamps *(alpha to verify against WinUI Gallery `6da9e3a`)* |
-| `--text-disabled` | `TextFillColorDisabled` | `rgb(0 0 0 / 0.3614)` | `rgb(255 255 255 / 0.3628)` | `GrayText` | Disabled controls and unavailable option labels *(alpha to verify against WinUI Gallery `6da9e3a`)* |
+| `--text-primary` | `TextFillColorPrimary` | `rgb(0 0 0 / 0.8941)` *(sRGB `#1B1B1B` over `#FBFBFB`)* | `#FFFFFF` | `CanvasText` | Page titles, card titles, `InfoBar` body text, nav labels |
+| `--text-secondary` | `TextFillColorSecondary` | `rgb(0 0 0 / 0.6196)` *(sRGB `#5F5F5F` over `#FBFBFB`)* | `rgb(255 255 255 / 0.7725)` *(sRGB `#CFCFCF` over `#2B2B2B`)* | `CanvasText` | Card descriptions, metadata, non-critical captions |
+| `--text-tertiary` | `TextFillColorTertiary` | `rgb(0 0 0 / 0.4471)` | `rgb(255 255 255 / 0.5294)` | `CanvasText` | Subtle helper annotations, timestamps |
+| `--text-disabled` | `TextFillColorDisabled` | `rgb(0 0 0 / 0.3608)` | `rgb(255 255 255 / 0.3647)` | `GrayText` | Disabled controls and unavailable option labels |
 
 ### Accent, Signal Colors and Focus
 
 | CSS Token | WinUI 3 Resource | Light | Dark | Forced Colors (`active`) | Usage |
 |---|---|---|---|---|---|
-| `--accent-fill-default` | `AccentFillColorDefault` | `#005FB8` *(runtime `--win-accent-dark-1` fallback; verify `SystemAccentColorDark1` value against WinUI Gallery `6da9e3a`)* | `#60CDFF` *(runtime `--win-accent-light-2`)* | `Highlight` | Accent buttons, checked switches, nav selection pill |
+| `--accent-fill-default` | `AccentFillColorDefault` | `#005FB8` *(runtime `--win-accent-dark-1` / `SystemAccentColorDark1`)* | `#60CDFF` *(runtime `--win-accent-light-2` / `SystemAccentColorLight2`)* | `Highlight` | Accent buttons, checked switches, nav selection pill |
 | `--accent-fill-hover` | `AccentFillColorSecondary` | `color-mix(in srgb, var(--accent-fill-default) 90%, transparent)` *(sRGB `#186EBE` over `#F3F3F3`)* | `color-mix(in srgb, var(--accent-fill-default) 90%, transparent)` *(sRGB `#5ABCE9` over `#202020`)* | `Highlight` | Hover on accent controls |
 | `--accent-fill-active` | `AccentFillColorTertiary` | `color-mix(in srgb, var(--accent-fill-default) 85%, transparent)` *(sRGB `#2475C1` over `#F3F3F3`, `#2676C2` over `#FBFBFB`; raised from WinUI `0.8` alpha for WCAG AA `>= 4.5:1`)* | `color-mix(in srgb, var(--accent-fill-default) 85%, transparent)` *(sRGB `#56B3DE` over `#202020`, `#58B5DF` over `#2B2B2B`)* | `Highlight` | Pressed on accent controls |
 | `--text-on-accent-primary` | `TextOnAccentFillColorPrimary` | `#FFFFFF` | `#000000` | `HighlightText` | Label on accent buttons, toggle thumb when checked |
@@ -343,9 +343,9 @@ Items marked **to verify against WinUI Gallery `6da9e3a`** must be confirmed dir
 | `--status-success-fg` | `SystemFillColorSuccess` | `#0F7B0F` | `#6CCB5F` | `CanvasText` | Success `InfoBar` icon |
 | `--status-success-bg` | `SystemFillColorSuccessBackground` | `#DFF6DD` | `#393D1B` | `Canvas` | Success `InfoBar` background |
 | `--status-info-fg` | `SystemFillColorAttention` | `#005FB8` | `#60CDFF` | `CanvasText` | Informational `InfoBar` icon |
-| `--status-info-bg` | `SystemFillColorAttentionBackground` | `rgb(0 120 212 / 0.08)` *(sRGB `#E0E9F1` over `#F3F3F3`; to verify against WinUI Gallery `6da9e3a`)* | `rgb(96 205 255 / 0.12)` *(sRGB `#28353B` over `#202020`; to verify against WinUI Gallery `6da9e3a`)* | `Canvas` | Informational `InfoBar` background |
-| `--focus-outer` | `FocusStrokeColorOuter` | `#000000` | `#FFFFFF` | `Highlight` | `:focus-visible` `2px solid` outline (`outline-offset: 2px`) |
-| `--focus-inner` | `FocusStrokeColorInner` | `#FFFFFF` | `#000000` | `Canvas` | Inner focus separation where needed |
+| `--status-info-bg` | `SystemFillColorAttentionBackground` *(intentional accent tint over neutral `#80F6F6F6` / `#08FFFFFF`)* | `rgb(0 120 212 / 0.08)` *(sRGB `#E0E9F1` over `#F3F3F3`)* | `rgb(96 205 255 / 0.12)` *(sRGB `#28353B` over `#202020`)* | `Canvas` | Informational `InfoBar` background |
+| `--focus-outer` | `FocusStrokeColorOuter` | `rgb(0 0 0 / 0.8941)` *(`#E4000000`)* | `#FFFFFF` | `Highlight` | `:focus-visible` `2px solid` outline (`outline-offset: 2px`) |
+| `--focus-inner` | `FocusStrokeColorInner` | `rgb(255 255 255 / 0.702)` *(`#B3FFFFFF`)* | `rgb(0 0 0 / 0.702)` *(`#B3000000`)* | `Canvas` | Inner focus separation where needed |
 
 ### Forced Colors (High Contrast)
 
@@ -432,31 +432,31 @@ Hierarchy comes from **Mica backdrop translucency**, **tonal surface layering**,
 
 ### Motion
 
-Keep motion fast, subtle, and purely functional, aligned with WinUI 3 theme resources and Microsoft Learn *Timing and easing*. Exact durations and cubic-bezier curves below are **to verify against WinUI Gallery `6da9e3a`** before freezing `tokens.css`.
+Keep motion fast, subtle, and purely functional, aligned with `docs/references/winui3/` (`Common_themeresources_any.xaml`, `ToggleSwitch_themeresources.xaml`, `ContentDialog_themeresources.xaml`, `SettingsExpander.xaml`, `ComboBox_themeresources.xaml`, and `windows-design-docs/motion/timing-and-easing.md`).
 
 #### Motion Tokens
 
 | CSS Token | Value | WinUI 3 / Fluent Reference | Usage |
 |---|---|---|---|
-| `--motion-duration-fast` | `83ms` | `ControlFasterAnimationDuration` | Color micro-states (hover/active), fast `ComboBox` exit, reduced-motion overlay fade |
-| `--motion-duration-normal` | `167ms` | `ControlFastAnimationDuration` | `ToggleSwitch` travel and stretch, chevron rotation, `ComboBox` open, `SettingsExpander` / `ContentDialog` / drawer close, `RadioButton` dot |
-| `--motion-duration-slow` | `250ms` | `ControlNormalAnimationDuration` | `ContentDialog` open, narrow navigation drawer open, page-switch entrance |
-| `--motion-duration-expand` | `333ms` | `Expander` open | `SettingsExpander` and inline `<details>` expansion |
-| `--motion-ease-decelerate` | `cubic-bezier(0, 0, 0, 1)` | `ControlFastOutSlowInKeySpline` | Entrances, openings, and expansions |
-| `--motion-ease-accelerate` | `cubic-bezier(1, 0, 1, 1)` | Fluent Direct Exit | Exits, closings, and collapses |
-| `--motion-ease-standard` | `cubic-bezier(0.55, 0.55, 0, 1)` | Fluent Point-to-Point | Point-to-point motion of visible elements (`ToggleSwitch` thumb, chevron, nav indicator, color micro-states) |
+| `--motion-duration-fast` | `83ms` | `ControlFasterAnimationDuration` | Color micro-states (hover/active), `ToggleSwitch` thumb resize (`12 -> 14 -> 17 × 14 px`), `ContentDialog` opacity fade, fast `ComboBox` exit, reduced-motion overlay fade |
+| `--motion-duration-normal` | `167ms` | `ControlFastAnimationDuration` | `ToggleSwitch` track/travel, chevron rotation, `ComboBox` open (`167ms` fast variant of XAML `250ms`), `SettingsExpander` / `ContentDialog` / drawer close, `RadioButton` dot |
+| `--motion-duration-slow` | `250ms` | `ControlNormalAnimationDuration` | `ContentDialog` open (`scale(1.05) -> 1`), narrow navigation drawer open, page-switch entrance |
+| `--motion-duration-expand` | `333ms` | `SettingsExpander` (`0:0:0.333`) | `SettingsExpander` and inline `<details>` expansion |
+| `--motion-ease-decelerate` | `cubic-bezier(0, 0, 0, 1)` | `ControlFastOutSlowInKeySpline` (`0,0,0,1`) | Entrances, openings, and expansions |
+| `--motion-ease-accelerate` | `cubic-bezier(1, 0, 1, 1)` | `windows-design-docs/motion/timing-and-easing.md` | Exits, closings, and collapses |
+| `--motion-ease-standard` | `cubic-bezier(0.55, 0.55, 0, 1)` | Fluent Point-to-Point | Point-to-point motion of visible elements (`ToggleSwitch` track/travel, chevron, nav indicator, color micro-states) |
 
 #### Per-Control Motion Rules
 
 | Control / Surface | Animated Properties | Timing (Open / Close or State) | Reduced-Motion Behavior (`prefers-reduced-motion: reduce`) |
 |---|---|---|---|
 | Color micro-states (`.pt-button`, `.pt-nav-item`, `.pt-select`, `.pt-hamburger`, `.pt-expander-summary`, `.pt-radio`, `.pt-checkbox`) | `background-color`, `border-color`, `color` | `83ms` (`--motion-ease-standard`) | Remains active (non-spatial) |
-| `ToggleSwitch` (`.pt-switch`) | Thumb `inset-inline-start`, `inline-size`, `block-size` (`12 px` rest -> `14 px` hover -> `17 × 14 px` active); track `background-color`, `border-color` | `167ms` (`--motion-ease-standard`) | Spatial thumb travel/resize disabled; color transition remains |
+| `ToggleSwitch` (`.pt-switch`) | Thumb `inline-size`, `block-size` (`12 px` rest -> `14 px` hover -> `17 × 14 px` active) in `83ms` decelerate; thumb `inset-inline-start` & track `background-color`, `border-color` in `167ms` standard | Thumb resize `83ms` decelerate; travel/track `167ms` standard | Spatial thumb travel/resize disabled; color transition remains |
 | `SettingsExpander` & inline `<details>` (`.pt-expander`, `.pt-inline-details`) | `:root` `interpolate-size: allow-keywords`; `::details-content` (`overflow: clip; contain: layout`) transitions `block-size`, `opacity`, `content-visibility`, `display` with separate `transition-behavior: allow-discrete`; chevron `180deg` rotation | Open `333ms` decelerate; close `167ms` accelerate; chevron `167ms` standard | Spatial expansion and chevron rotation disabled (instant open/close) |
 | `ComboBox` (`.pt-select`, `::picker(select)`, `::picker-icon`) | `@starting-style` + `display`, `overlay`, `opacity`, `transform` (`translateY(-0.375rem) -> 0`, `transform-origin: top`) with separate `transition-behavior: allow-discrete`; never set `overflow: hidden` on `::picker(select)`; `:open::picker-icon` rotates `180deg` | Open `167ms` decelerate; close `83ms` accelerate; icon `167ms` standard | `transform` and icon rotation disabled; keeps `83ms` opacity fade |
-| `ContentDialog` (`.pt-dialog`, `::backdrop`) | `@starting-style` + `display`, `overlay`, `opacity`, `transform` (`scale(1.04) -> 1`) with separate `transition-behavior: allow-discrete`; coordinated `::backdrop` `background-color` transition | Open `250ms` decelerate; close `167ms` accelerate | `scale` disabled; opacity and `::backdrop` fade shortened to `83ms` |
+| `ContentDialog` (`.pt-dialog`, `::backdrop`) | `@starting-style` + `display`, `overlay`, `opacity`, `transform` (`scale(1.05) -> 1`) with separate `transition-behavior: allow-discrete`; coordinated `::backdrop` `background-color` transition | Open `250ms` decelerate (opacity `83ms`); close `167ms` accelerate | `scale` disabled; opacity and `::backdrop` fade shortened to `83ms` |
 | `NavigationView` & pages (`.pt-nav-item[aria-current="page"]::before`, page container, narrow `< 760px` drawer & scrim) | Selection pill `scaleY(0.4) -> 1`; page entrance on section switch only (`translateY(0.75rem) -> 0` + `opacity`); narrow drawer `translateX(-100%) -> 0` + scrim fade via `@starting-style` + `transition-behavior: allow-discrete` | Pill `167ms` standard; page switch `250ms` decelerate; drawer `250ms` decelerate open / `167ms` accelerate close | Spatial pill, page slide, and drawer slide disabled; drawer/scrim keeps `83ms` opacity fade |
-| `RadioButton`, `CheckBox`, `Slider` (`.pt-radio`, `.pt-checkbox`, `.pt-slider`) | Radio dot `scale(0) -> 1` (and hover/active scale); checkbox checkmark `opacity` + `scale(0.6) -> 1`; slider thumb hover/active scale | Radio `167ms` decelerate; checkbox `83ms` decelerate; slider thumb `83ms` standard | Spatial scales disabled; color/opacity micro-states remain |
+| `RadioButton`, `CheckBox`, `Slider` (`.pt-radio`, `.pt-checkbox`, `.pt-slider`) | Radio dot `12 px` rest (`14 px` hover, `10 px` pressed) + `scale(0) -> 1`; checkbox checkmark `opacity` + `scale(0.6) -> 1`; slider thumb hover/active scale | Radio `167ms` decelerate; checkbox `83ms` decelerate; slider thumb `83ms` standard | Spatial scales disabled; color/opacity micro-states remain |
 
 #### Reduced-Motion and CSS Guardrails
 
@@ -477,7 +477,7 @@ Shapes follow Fluent 2's restrained geometry: crisp rectangular containers with 
 | `rounded.overlay` | `0.5rem` (`8 px`) | `OverlayCornerRadius` | `ContentDialog` (`<dialog>`) and floating `ComboBox` picker (`::picker(select)`) |
 | `rounded.full` | `9999px` | — | `ToggleSwitch` track and thumb, `RadioButton` circle, `3 × 16 px` navigation selection pill |
 
-- **Settings card radius decision:** Controls use WinUI's `ControlCornerRadius` (`4 px`) and dialogs/flyouts use `OverlayCornerRadius` (`8 px`). `SettingsCard` and `SettingsExpander` follow the Settings card radius (`0.25rem` / `4 px` default). **Verification item:** verify `4 px` vs `6 px` / `8 px` on Windows 11 Settings cards during the native side-by-side check against Windows 11 Settings and WinUI Gallery `6da9e3a`.
+- **Settings card radius decision:** Controls, `SettingsCard` (`SettingsCard.xaml`), and `SettingsExpander` (`SettingsExpander.xaml`) all use WinUI's `ControlCornerRadius` (`0.25rem` / `4 px`), while floating dialogs and pickers use `OverlayCornerRadius` (`0.5rem` / `8 px`).
 
 ### Iconography
 
@@ -519,7 +519,7 @@ The settings window uses 10–12 in-house Svelte 5 components built on native HT
 - **Accessibility:** The `"On"` / `"Off"` text carries `aria-hidden="true"`. The switch is named by its parent card title via `aria-labelledby`.
 - **States:**
   - Off rest: `1px solid var(--stroke-control-strong)`, `--control-alt-fill`, `0.75rem` (`12 px`) circular thumb at `inset-inline-start: 0.1875rem`.
-  - Off hover / active: `14 px` thumb on hover; `17 × 14 px` stretched pill on active *(thumb hover/active stretch dimensions to verify against WinUI Gallery `6da9e3a`)*.
+  - Off hover / active: `14 px` thumb on hover; `17 × 14 px` stretched pill on active (verified against `ToggleSwitch_themeresources.xaml`).
   - Checked: `--accent-fill-default` fill, transparent border, `--text-on-accent-primary` thumb (`12 px` rest, `14 px` hover, `17 × 14 px` active).
   - Forced colors: `forced-color-adjust: none`; off uses `Canvas` fill with `ButtonText` border and thumb; checked uses `Highlight` fill with `HighlightText` thumb.
 
@@ -533,7 +533,7 @@ The settings window uses 10–12 in-house Svelte 5 components built on native HT
 
 ### Radio Buttons, Checkboxes and Sliders (`.pt-radio`, `.pt-checkbox`, `.pt-slider`)
 
-- **Radio buttons (`.pt-radio`):** Plain vertical rows (`min-block-size: 2.25rem` / `36 px`, `padding-block: 0.375rem`), **never** bordered tile boxes. Each row has a `1.25rem` (`20 px`) circular control (`2px` border, `0.625rem` / `10 px` inner accent dot when checked), `Body` label, optional muted `"Recommended"` label (`--accent-text` or `--text-secondary`, never a pill), one-line `Caption` description, and when unavailable on the machine, a disabled state with a single-line plain-words reason linked via `aria-describedby`.
+- **Radio buttons (`.pt-radio`):** Plain vertical rows (`min-block-size: 2.25rem` / `36 px`, `padding-block: 0.375rem`), **never** bordered tile boxes. Each row has a `1.25rem` (`20 px`) circular control (`2px` border, `0.75rem` / `12 px` inner accent dot when checked, `14 px` hover, `10 px` pressed per `RadioButton_themeresources.xaml`), `Body` label, optional muted `"Recommended"` label (`--accent-text` or `--text-secondary`, never a pill), one-line `Caption` description, and when unavailable on the machine, a disabled state with a single-line plain-words reason linked via `aria-describedby`.
 - **Checkboxes (`.pt-checkbox`):** `1.25rem × 1.25rem` (`20 × 20 px`), `0.25rem` (`4 px`) radius, crisp SVG checkmark when checked, inline `Body` label — never chip boxes or bordered strikethroughs.
 - **Sliders (`.pt-slider`):** Native `<input type="range">` with `--stroke-control-strong` track, `--accent-fill-default` active fill and thumb, tabular numeric readout (`.u-tabular`), and localized `aria-valuetext` with units. Slider track, readout, and bounds adapt via `@container` inline-size queries so they wrap or stack cleanly without clipping at narrow container widths (`760 px` or `501 px`).
 
@@ -617,8 +617,8 @@ The settings window renders language-neutral state and authorization data from t
 
 ### Verification Items Before Freezing `tokens.css`
 
-- Confirm `SettingsCard` corner radius (`4 px` `ControlCornerRadius` vs `6–8 px`) in a side-by-side check against native Windows 11 Settings and WinUI 3 Gallery `6da9e3a`.
-- Confirm every token flagged **to verify against WinUI Gallery `6da9e3a`** in `## Colors` (`ContentDialogBackground` key and dark hex, `CardStrokeColorDefault` dark opacity, `ControlElevationBorderBrush` opacities, `AccentFillColorDefault` `SystemAccentColorDark1` light value, `AccentFillColorTertiary` vs our `85%` pressed override for `>= 4.5:1` WCAG AA contrast against `#FFFFFF` on both `#F3F3F3` base and `#FBFBFB` card surfaces, `SystemFillColorAttentionBackground`, and translucent alpha values).
+All static XAML colors, opacities, corner radii, thumb sizes, and animation timings have been verified against `docs/references/winui3/`. Only runtime/OS checks remain before freezing `tokens.css`:
+
 - Confirm in `#30` and `#51` that custom runtime Windows accent ramps and card-composited surfaces (`#FBFBFB` / `#2B2B2B`) pass WCAG AA contrast, and that `#30`'s `check-tokens-sync` validates resolved sRGB-composited values rather than raw strings alongside separate CSS/runtime checks for runtime accent, dark theme, and `forced-colors`.
-- Confirm `ToggleSwitch` hover/active thumb dimensions, floating overlay shadows, and WinUI motion tokens (`--motion-duration-*`, `--motion-ease-*`) and per-control timings against WinUI Gallery `6da9e3a`.
+- Confirm floating overlay shadow blur/spread/opacity and side-by-side layout parity in a live Windows 11 Settings / WinUI 3 Gallery `6da9e3a` check.
 - Confirm `forced-colors` rendering of `ToggleSwitch` and accent buttons across all four Windows 11 contrast themes.
