@@ -190,6 +190,31 @@ impl CoreState {
                 );
                 EventAction::Continue
             }
+            Observation::DisplayChange => {
+                logger.info(
+                    "observation",
+                    &[("kind", FieldValue::Str("display_change"))],
+                );
+                EventAction::Continue
+            }
+            Observation::LockDeadline => {
+                logger.info("observation", &[("kind", FieldValue::Str("lock_deadline"))]);
+                EventAction::Continue
+            }
+            Observation::StartupReconcileTimeout => {
+                logger.info(
+                    "observation",
+                    &[("kind", FieldValue::Str("startup_reconcile_timeout"))],
+                );
+                EventAction::Continue
+            }
+            Observation::LeaseStabilizeTimeout => {
+                logger.info(
+                    "observation",
+                    &[("kind", FieldValue::Str("lease_stabilize_timeout"))],
+                );
+                EventAction::Continue
+            }
             Observation::QueryEndSession { flags } => {
                 logger.info(
                     "observation",
@@ -273,6 +298,24 @@ impl CoreState {
         self.observation_count
     }
 
+    /// Returns the last observed lock state, if known.
+    #[cfg(windows)]
+    pub const fn locked(&self) -> Option<bool> {
+        self.locked
+    }
+
+    /// Returns the last observed power source, if known.
+    #[cfg(windows)]
+    pub const fn power_source(&self) -> Option<PowerSource> {
+        self.power_source
+    }
+
+    /// Returns whether the session is currently remote or console-disconnected.
+    #[cfg(windows)]
+    pub const fn is_remote_or_disconnected(&self) -> bool {
+        matches!(self.remote_connected, Some(true)) || matches!(self.console_connected, Some(false))
+    }
+
     /// Logs the terminal `stop` event once for this run and flushes the log.
     pub fn log_stop(&mut self, logger: &Logger) {
         if self.stop_logged {
@@ -339,14 +382,542 @@ fn log_session_observation(logger: &Logger, kind: &str, session_id: u32, changed
 }
 
 #[cfg(windows)]
-pub fn run(log_dir_override: Option<std::path::PathBuf>) -> std::process::ExitCode {
-    use crate::paths;
+type LockTimeoutReader =
+    Box<dyn Fn(Option<PowerSource>, &Logger) -> crate::monitors::policy::EffectiveLockTimeout>;
+
+#[cfg(windows)]
+enum CoordinatorJob {
+    StartupReconcile {
+        locked: Option<bool>,
+        display_state: DisplayState,
+        notifier: crate::platform::window::WindowNotifier,
+    },
+    ResumeReconcile {
+        is_system_resume: bool,
+        display_state: Option<DisplayState>,
+    },
+    DisplayChangeReconcile {
+        locked: Option<bool>,
+        display_state: DisplayState,
+    },
+    RefreshAuth {
+        remote_or_disconnected: bool,
+    },
+    RequestOff {
+        trigger: crate::monitors::policy::OffTrigger,
+    },
+    RequestRestore {
+        at_lock_screen: bool,
+    },
+    Shutdown,
+}
+
+#[cfg(windows)]
+struct MonitorRuntime {
+    pool: std::sync::Arc<crate::workers::MonitorWorkerPool>,
+    tx: std::sync::mpsc::Sender<CoordinatorJob>,
+    handle: Option<std::thread::JoinHandle<()>>,
+    notifier: Option<crate::platform::window::WindowNotifier>,
+    logger: std::sync::Arc<Logger>,
+    clock: std::sync::Arc<dyn crate::clock::Clock>,
+    initial_locked: Option<bool>,
+    startup_reconciled: bool,
+    cached_display_state: Option<DisplayState>,
+    lock_timer_armed: bool,
+    lock_started_at_ms: Option<u64>,
+    lock_timeout_reader: LockTimeoutReader,
+}
+
+#[cfg(windows)]
+impl MonitorRuntime {
+    fn new(
+        pool: std::sync::Arc<crate::workers::MonitorWorkerPool>,
+        own_session_id: Option<u32>,
+        initial_locked: Option<bool>,
+        clock: std::sync::Arc<dyn crate::clock::Clock>,
+        logger: std::sync::Arc<Logger>,
+    ) -> Self {
+        let (tx, rx) = std::sync::mpsc::channel::<CoordinatorJob>();
+        let worker_pool = std::sync::Arc::clone(&pool);
+        let coord_logger = std::sync::Arc::clone(&logger);
+        let handle = std::thread::Builder::new()
+            .name("powertamer-coord".to_string())
+            .spawn(move || coordinator_loop(worker_pool, own_session_id, &coord_logger, rx))
+            .ok();
+        Self {
+            pool,
+            tx,
+            handle,
+            notifier: None,
+            logger,
+            clock,
+            initial_locked,
+            startup_reconciled: false,
+            cached_display_state: None,
+            lock_timer_armed: false,
+            lock_started_at_ms: None,
+            lock_timeout_reader: Box::new(crate::platform::power_plan::read_lock_display_timeout),
+        }
+    }
+
+    #[cfg(test)]
+    fn with_test_channel(
+        pool: std::sync::Arc<crate::workers::MonitorWorkerPool>,
+        tx: std::sync::mpsc::Sender<CoordinatorJob>,
+        clock: std::sync::Arc<dyn crate::clock::Clock>,
+        initial_locked: Option<bool>,
+        logger: std::sync::Arc<Logger>,
+        lock_timeout_reader: LockTimeoutReader,
+    ) -> Self {
+        Self {
+            pool,
+            tx,
+            handle: None,
+            notifier: None,
+            logger,
+            clock,
+            initial_locked,
+            startup_reconciled: true,
+            cached_display_state: Some(DisplayState::On),
+            lock_timer_armed: false,
+            lock_started_at_ms: None,
+            lock_timeout_reader,
+        }
+    }
+
+    fn send(&self, job: CoordinatorJob) {
+        let _ = self.tx.send(job);
+    }
+
+    fn cancel_lock_timer(
+        &mut self,
+        logger: &Logger,
+        reason: &'static str,
+        always_log: bool,
+    ) -> Option<crate::platform::window::WindowCommand> {
+        use crate::platform::window::{TIMER_ID_LOCK_DEADLINE, WindowCommand};
+
+        let was_armed = self.lock_timer_armed;
+        self.lock_timer_armed = false;
+        self.lock_started_at_ms = None;
+        if was_armed || always_log {
+            logger.info(
+                "lock_timer_cancelled",
+                &[
+                    ("reason", FieldValue::Str(reason)),
+                    ("was_armed", FieldValue::Bool(was_armed)),
+                ],
+            );
+        }
+        if was_armed || always_log {
+            Some(WindowCommand::CancelTimer {
+                id: TIMER_ID_LOCK_DEADLINE,
+            })
+        } else {
+            None
+        }
+    }
+
+    fn maybe_arm_lock_timer(
+        &mut self,
+        logger: &Logger,
+        power_source: Option<PowerSource>,
+    ) -> Option<crate::platform::window::WindowCommand> {
+        if !self.pool.has_managed_monitor_to_turn_off() {
+            let reason = if self.pool.has_any_owned_off_record() {
+                "already_owned_off"
+            } else {
+                "no_managed_monitors"
+            };
+            logger.info("lock_timer_skipped", &[("reason", FieldValue::Str(reason))]);
+            return self.cancel_lock_timer(logger, reason, false);
+        }
+        Some(self.build_lock_timer_command(logger, power_source))
+    }
+
+    fn build_lock_timer_command(
+        &mut self,
+        logger: &Logger,
+        power_source: Option<PowerSource>,
+    ) -> crate::platform::window::WindowCommand {
+        use crate::monitors::policy::EffectiveLockTimeout;
+        use crate::monitors::quirks::compute_protective_delay_sec;
+        use crate::platform::window::{TIMER_ID_LOCK_DEADLINE, WindowCommand};
+
+        let now_ms = self.clock.now_monotonic_ms();
+        let started_at_ms = *self.lock_started_at_ms.get_or_insert(now_ms);
+        let elapsed_ms = now_ms.saturating_sub(started_at_ms);
+
+        let lead_time_sec = self.pool.min_protective_lead_time_sec();
+        match (self.lock_timeout_reader)(power_source, logger) {
+            EffectiveLockTimeout::Seconds { seconds, source } => {
+                let delay_sec = compute_protective_delay_sec(u64::from(seconds), lead_time_sec);
+                let full_delay_ms = delay_sec.saturating_mul(1_000);
+                let remaining_ms = full_delay_ms.saturating_sub(elapsed_ms);
+                let delay_ms = u32::try_from(remaining_ms).unwrap_or(u32::MAX);
+                self.lock_timer_armed = true;
+                logger.info(
+                    "lock_timer_armed",
+                    &[
+                        ("source", FieldValue::Str(source.as_str())),
+                        ("timeout_sec", FieldValue::U64(u64::from(seconds))),
+                        ("delay_sec", FieldValue::U64(delay_sec)),
+                        ("remaining_ms", FieldValue::U64(remaining_ms)),
+                    ],
+                );
+                WindowCommand::ArmTimer {
+                    id: TIMER_ID_LOCK_DEADLINE,
+                    delay_ms,
+                }
+            }
+            EffectiveLockTimeout::Never => {
+                self.lock_timer_armed = false;
+                logger.info("lock_timeout_never", &[]);
+                WindowCommand::CancelTimer {
+                    id: TIMER_ID_LOCK_DEADLINE,
+                }
+            }
+            EffectiveLockTimeout::Unreadable { error_code, source } => {
+                self.lock_timer_armed = false;
+                logger.warn(
+                    "lock_timeout_unreadable",
+                    &[
+                        ("source", FieldValue::Str(source.as_str())),
+                        ("error_code", FieldValue::U64(u64::from(error_code))),
+                    ],
+                );
+                WindowCommand::CancelTimer {
+                    id: TIMER_ID_LOCK_DEADLINE,
+                }
+            }
+        }
+    }
+}
+
+#[cfg(windows)]
+impl Drop for MonitorRuntime {
+    fn drop(&mut self) {
+        let _ = self.tx.send(CoordinatorJob::Shutdown);
+        if let Some(handle) = self.handle.take() {
+            let _ = handle.join();
+        }
+    }
+}
+
+#[cfg(windows)]
+fn coordinator_loop(
+    pool: std::sync::Arc<crate::workers::MonitorWorkerPool>,
+    own_session_id: Option<u32>,
+    logger: &Logger,
+    rx: std::sync::mpsc::Receiver<CoordinatorJob>,
+) {
+    use crate::monitors::policy::OffTrigger;
+    use crate::platform::wts;
+
+    while let Ok(job) = rx.recv() {
+        match job {
+            CoordinatorJob::StartupReconcile {
+                locked,
+                display_state,
+                notifier,
+            } => {
+                let live = wts::enumerate_live_sessions(logger);
+                pool.refresh_discovery_and_reconcile(
+                    locked,
+                    Some(display_state),
+                    true,
+                    live.as_ref(),
+                );
+                if display_state == DisplayState::Off {
+                    pool.request_off_managed(OffTrigger::DisplayOff);
+                } else if locked == Some(true) {
+                    notifier.notify_sync_lock_timer(logger);
+                }
+            }
+            CoordinatorJob::ResumeReconcile {
+                is_system_resume,
+                display_state,
+            } => {
+                let remote = wts::is_remote_session();
+                let auth = wts::query_session_auth(own_session_id, remote);
+                pool.update_auth(auth);
+                let locked = wts::query_lock_state(logger);
+                pool.refresh_discovery_and_reconcile(locked, display_state, false, None);
+                if is_system_resume
+                    && locked != Some(true)
+                    && !remote
+                    && display_state != Some(DisplayState::Off)
+                {
+                    pool.request_restore_owned(false);
+                }
+            }
+            CoordinatorJob::DisplayChangeReconcile {
+                locked,
+                display_state,
+            } => {
+                pool.on_display_change(locked, display_state);
+            }
+            CoordinatorJob::RefreshAuth {
+                remote_or_disconnected,
+            } => {
+                let auth = wts::query_session_auth(own_session_id, remote_or_disconnected);
+                pool.update_auth(auth);
+            }
+            CoordinatorJob::RequestOff { trigger } => {
+                pool.request_off_managed(trigger);
+            }
+            CoordinatorJob::RequestRestore { at_lock_screen } => {
+                pool.request_restore_owned(at_lock_screen);
+            }
+            CoordinatorJob::Shutdown => break,
+        }
+    }
+}
+
+#[cfg(windows)]
+impl crate::platform::window::WindowObserver for MonitorRuntime {
+    fn on_window_ready(
+        &mut self,
+        logger: &Logger,
+        display_state_registered: bool,
+        notifier: crate::platform::window::WindowNotifier,
+    ) -> Vec<crate::platform::window::WindowCommand> {
+        use crate::platform::window::{TIMER_ID_STARTUP_RECONCILE, WindowCommand};
+
+        self.notifier = Some(notifier.clone());
+        let cb_notifier = notifier.clone();
+        let cb_logger = std::sync::Arc::clone(&self.logger);
+        self.pool
+            .set_on_restore_succeeded(std::sync::Arc::new(move || {
+                cb_notifier.notify_sync_lock_timer(&cb_logger);
+            }));
+
+        if display_state_registered {
+            // Wait for initial GUID_CONSOLE_DISPLAY_STATE callback, bounded by a 1 s fallback.
+            vec![WindowCommand::ArmTimer {
+                id: TIMER_ID_STARTUP_RECONCILE,
+                delay_ms: 1_000,
+            }]
+        } else {
+            self.startup_reconciled = true;
+            self.send(CoordinatorJob::StartupReconcile {
+                locked: self.initial_locked,
+                display_state: DisplayState::On,
+                notifier,
+            });
+            if self.initial_locked == Some(true) {
+                self.maybe_arm_lock_timer(logger, None)
+                    .into_iter()
+                    .collect()
+            } else {
+                Vec::new()
+            }
+        }
+    }
+
+    fn on_observation(
+        &mut self,
+        logger: &Logger,
+        state: &CoreState,
+        obs: Observation,
+    ) -> Vec<crate::platform::window::WindowCommand> {
+        use crate::monitors::policy::OffTrigger;
+        use crate::platform::window::{TIMER_ID_STARTUP_RECONCILE, WindowCommand};
+
+        let mut cmds = Vec::new();
+        match obs {
+            Observation::DisplayState(ds) => {
+                self.cached_display_state = Some(ds);
+                if !self.startup_reconciled {
+                    self.startup_reconciled = true;
+                    cmds.push(WindowCommand::CancelTimer {
+                        id: TIMER_ID_STARTUP_RECONCILE,
+                    });
+                    if let Some(notifier) = self.notifier.clone() {
+                        self.send(CoordinatorJob::StartupReconcile {
+                            locked: state.locked(),
+                            display_state: ds,
+                            notifier,
+                        });
+                    }
+                    return cmds;
+                }
+
+                match ds {
+                    DisplayState::Off => {
+                        if let Some(cmd) = self.cancel_lock_timer(logger, "display_off", false) {
+                            cmds.push(cmd);
+                        }
+                        self.send(CoordinatorJob::RequestOff {
+                            trigger: OffTrigger::DisplayOff,
+                        });
+                    }
+                    DisplayState::On => {
+                        let at_lock = state.locked() == Some(true);
+                        self.send(CoordinatorJob::RequestRestore {
+                            at_lock_screen: at_lock,
+                        });
+                        if at_lock {
+                            // Arm now only if a managed monitor is active; if owned off, wait
+                            // for restore success (on_sync_lock_timer) instead of arming early.
+                            if let Some(cmd) =
+                                self.maybe_arm_lock_timer(logger, state.power_source())
+                            {
+                                cmds.push(cmd);
+                            }
+                        }
+                    }
+                    DisplayState::Dimmed => {}
+                }
+            }
+            Observation::StartupReconcileTimeout => {
+                if !self.startup_reconciled {
+                    self.startup_reconciled = true;
+                    let ds = self.cached_display_state.unwrap_or(DisplayState::On);
+                    if let Some(notifier) = self.notifier.clone() {
+                        self.send(CoordinatorJob::StartupReconcile {
+                            locked: state.locked(),
+                            display_state: ds,
+                            notifier,
+                        });
+                    }
+                }
+            }
+            Observation::SessionLock { .. } => {
+                if self.startup_reconciled
+                    && self.cached_display_state != Some(DisplayState::Off)
+                    && let Some(cmd) = self.maybe_arm_lock_timer(logger, state.power_source())
+                {
+                    cmds.push(cmd);
+                }
+            }
+            Observation::LockDeadline => {
+                self.lock_timer_armed = false;
+                self.lock_started_at_ms = None;
+                if state.locked() == Some(true) {
+                    self.send(CoordinatorJob::RequestOff {
+                        trigger: OffTrigger::LockDeadline,
+                    });
+                }
+            }
+            Observation::SessionUnlock { .. } => {
+                if let Some(cmd) = self.cancel_lock_timer(logger, "session_unlock", true) {
+                    cmds.push(cmd);
+                }
+                self.send(CoordinatorJob::RequestRestore {
+                    at_lock_screen: false,
+                });
+            }
+            Observation::PowerSource(_) | Observation::PowerStatusChange => {
+                if self.startup_reconciled
+                    && state.locked() == Some(true)
+                    && self.cached_display_state != Some(DisplayState::Off)
+                    && let Some(cmd) = self.maybe_arm_lock_timer(logger, state.power_source())
+                {
+                    cmds.push(cmd);
+                }
+            }
+            Observation::DisplayChange => {
+                if self.startup_reconciled {
+                    let ds = self.cached_display_state.unwrap_or(DisplayState::On);
+                    self.send(CoordinatorJob::DisplayChangeReconcile {
+                        locked: state.locked(),
+                        display_state: ds,
+                    });
+                }
+            }
+            Observation::ConsoleConnect { .. }
+            | Observation::ConsoleDisconnect { .. }
+            | Observation::RemoteConnect { .. }
+            | Observation::RemoteDisconnect { .. } => {
+                self.send(CoordinatorJob::RefreshAuth {
+                    remote_or_disconnected: state.is_remote_or_disconnected(),
+                });
+            }
+            Observation::Suspend => {
+                self.cached_display_state = None;
+                if let Some(cmd) = self.cancel_lock_timer(logger, "suspend", false) {
+                    cmds.push(cmd);
+                }
+                self.pool.cancel_queued_writes();
+                self.pool.set_display_yield(false);
+            }
+            Observation::ResumeAutomatic => {
+                // Keep display_state conservative/unknown (None) until GUID_CONSOLE_DISPLAY_STATE
+                // arrives so an unattended wake never wakes physical monitors.
+                self.send(CoordinatorJob::ResumeReconcile {
+                    is_system_resume: false,
+                    display_state: self.cached_display_state,
+                });
+            }
+            Observation::ResumeSystem => {
+                let ds = self.cached_display_state.unwrap_or(DisplayState::On);
+                self.send(CoordinatorJob::ResumeReconcile {
+                    is_system_resume: true,
+                    display_state: Some(ds),
+                });
+            }
+            Observation::EndSession { ending: false, .. } => {
+                self.pool.cancel_shutdown();
+                let ds = self.cached_display_state.unwrap_or(DisplayState::On);
+                self.send(CoordinatorJob::ResumeReconcile {
+                    is_system_resume: false,
+                    display_state: Some(ds),
+                });
+            }
+            _ => {}
+        }
+        cmds
+    }
+
+    fn on_sync_lock_timer(
+        &mut self,
+        logger: &Logger,
+        state: &CoreState,
+    ) -> Vec<crate::platform::window::WindowCommand> {
+        if self.startup_reconciled
+            && state.locked() == Some(true)
+            && self.cached_display_state != Some(DisplayState::Off)
+            && !self.lock_timer_armed
+            && self.pool.has_managed_monitor_to_turn_off()
+        {
+            return self
+                .maybe_arm_lock_timer(logger, state.power_source())
+                .into_iter()
+                .collect();
+        }
+        Vec::new()
+    }
+
+    fn on_end_session_true(&mut self, _logger: &Logger) {
+        self.pool
+            .shutdown_restore_bounded(crate::workers::END_SESSION_BUDGET_MS);
+    }
+
+    fn on_explicit_quit(&mut self, _logger: &Logger) {
+        self.pool.quit_restore();
+    }
+}
+
+#[cfg(windows)]
+pub fn run(
+    log_dir_override: Option<std::path::PathBuf>,
+    journal_dir_override: Option<std::path::PathBuf>,
+) -> std::process::ExitCode {
+    use crate::clock::SystemClock;
+    use crate::gate::{GateError, MutationGate, win32::Win32FileGate};
+    use crate::journal::store::{JournalWriter, RealJournalFs};
+    use crate::monitors::ddc::win32::Win32DdcBackend;
+    use crate::monitors::discovery::win32::Win32Discovery;
+    use crate::paths::{self, DEFAULT_JOURNAL_DIR_LABEL};
     use crate::platform;
+    use crate::platform::wts;
     use crate::singleton::{self, AcquireResult};
+    use crate::workers::MonitorWorkerPool;
     use std::process::ExitCode;
     use std::sync::Arc;
 
-    let session_result = query_session_id();
+    let session_result = wts::query_session_id();
     let session_id = session_result.ok();
 
     // Acquire the singleton mutex before opening the rotating logger so a second
@@ -372,7 +943,7 @@ pub fn run(log_dir_override: Option<std::path::PathBuf>) -> std::process::ExitCo
                 );
                 logger.flush();
             } else {
-                eprintln!("powertamer: singleton_failed: {err_code}");
+                crate::cli::write_stderr_line(&format!("powertamer: singleton_failed: {err_code}"));
             }
             return ExitCode::from(1);
         }
@@ -394,19 +965,90 @@ pub fn run(log_dir_override: Option<std::path::PathBuf>) -> std::process::ExitCo
             &[("error_code", FieldValue::U64(u64::from(err)))],
         );
     }
-    let remote_session = is_remote_session();
-    let initial_locked = query_initial_lock_state(&logger);
+    let remote_session = wts::is_remote_session();
+    let initial_locked = wts::query_lock_state(&logger);
     let lock_state_str = match initial_locked {
         Some(true) => "locked",
         Some(false) => "unlocked",
         None => "unknown",
     };
 
+    let clock: Arc<dyn crate::clock::Clock> = Arc::new(SystemClock::new());
+    let fs = Arc::new(RealJournalFs);
+    let journal_custom = journal_dir_override.is_some();
+    let (journal_label, gate_lease, journal) =
+        match paths::resolve_journal_dir(journal_dir_override) {
+            Ok(journal_dir) => {
+                let label = if journal_custom {
+                    "custom"
+                } else {
+                    DEFAULT_JOURNAL_DIR_LABEL
+                };
+                let gate = Win32FileGate::new(paths::lock_file_path(&journal_dir));
+                let lease = match gate.try_acquire() {
+                    Ok(lease) => Some(lease),
+                    Err(GateError::AlreadyHeld) => {
+                        logger.error(
+                            "monitor_gate_unavailable",
+                            &[("reason", FieldValue::Str("gate_held"))],
+                        );
+                        None
+                    }
+                    Err(GateError::IoError { code }) => {
+                        logger.error(
+                            "monitor_gate_unavailable",
+                            &[
+                                ("reason", FieldValue::Str("gate_io_error")),
+                                ("error_code", FieldValue::U64(u64::from(code))),
+                            ],
+                        );
+                        None
+                    }
+                };
+                let writer = Arc::new(JournalWriter::open(
+                    journal_dir,
+                    session_id,
+                    fs,
+                    clock.clone(),
+                    &logger,
+                ));
+                (label, lease, writer)
+            }
+            Err(_) => {
+                logger.error("journal_dir_unavailable", &[]);
+                (
+                    "unavailable",
+                    None,
+                    Arc::new(JournalWriter::open_unavailable(
+                        session_id,
+                        fs,
+                        clock.clone(),
+                    )),
+                )
+            }
+        };
+    if journal.is_degraded() {
+        logger.error("monitor_journal_degraded", &[]);
+    }
+
+    let auth = wts::query_session_auth(session_id, remote_session);
+    let pool = Arc::new(MonitorWorkerPool::new(
+        gate_lease,
+        auth,
+        Arc::clone(&journal),
+        Arc::new(Win32DdcBackend),
+        Arc::new(Win32Discovery),
+        Arc::clone(&clock),
+        Arc::clone(&logger),
+    ));
+
     let mut start_fields = vec![
         ("version", FieldValue::Str(env!("CARGO_PKG_VERSION"))),
         ("remote_session", FieldValue::Bool(remote_session)),
         ("lock_state", FieldValue::Str(lock_state_str)),
         ("log_dir", FieldValue::Str(log_dir_label)),
+        ("journal_dir", FieldValue::Str(journal_label)),
+        ("journal_degraded", FieldValue::Bool(journal.is_degraded())),
     ];
     if let Some(sid) = session_id {
         start_fields.push(("session_id", FieldValue::U64(u64::from(sid))));
@@ -414,7 +1056,14 @@ pub fn run(log_dir_override: Option<std::path::PathBuf>) -> std::process::ExitCo
     logger.info("start", &start_fields);
 
     let mut state = CoreState::new(initial_locked, remote_session);
-    let exit_code = match platform::window::run_event_loop(&logger, &mut state) {
+    let mut runtime = MonitorRuntime::new(
+        Arc::clone(&pool),
+        session_id,
+        initial_locked,
+        clock,
+        Arc::clone(&logger),
+    );
+    let exit_code = match platform::window::run_event_loop(&logger, &mut state, &mut runtime) {
         Ok(0) => ExitCode::SUCCESS,
         Ok(code) => ExitCode::from(code),
         Err(err) => {
@@ -424,6 +1073,8 @@ pub fn run(log_dir_override: Option<std::path::PathBuf>) -> std::process::ExitCo
         }
     };
 
+    drop(runtime);
+    journal.close_clean(&logger);
     state.log_stop(&logger);
     guard.release(&logger);
     // Drop the hook's Arc<Logger> clone cleanly before exiting.
@@ -452,107 +1103,6 @@ fn install_panic_hook(logger: std::sync::Arc<Logger>) {
         );
         prev_hook(info);
     }));
-}
-
-#[cfg(windows)]
-fn query_session_id() -> Result<u32, u32> {
-    use windows_sys::Win32::Foundation::GetLastError;
-    use windows_sys::Win32::System::RemoteDesktop::ProcessIdToSessionId;
-
-    let mut session_id: u32 = 0;
-    // SAFETY: session_id is a valid writable u32 out-pointer.
-    let ok = unsafe { ProcessIdToSessionId(std::process::id(), &mut session_id) };
-    if ok == 0 {
-        // SAFETY: GetLastError has no preconditions.
-        return Err(unsafe { GetLastError() });
-    }
-    Ok(session_id)
-}
-
-#[cfg(windows)]
-fn is_remote_session() -> bool {
-    use windows_sys::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_REMOTESESSION};
-
-    // SAFETY: GetSystemMetrics(SM_REMOTESESSION) has no pointer arguments or side effects.
-    unsafe { GetSystemMetrics(SM_REMOTESESSION) != 0 }
-}
-
-#[cfg(windows)]
-fn query_initial_lock_state(logger: &Logger) -> Option<bool> {
-    use windows_sys::Win32::Foundation::GetLastError;
-    use windows_sys::Win32::System::RemoteDesktop::{
-        WTS_CURRENT_SERVER_HANDLE, WTS_CURRENT_SESSION, WTS_SESSIONSTATE_LOCK,
-        WTS_SESSIONSTATE_UNLOCK, WTSFreeMemory, WTSINFOEXW, WTSQuerySessionInformationW,
-        WTSSessionInfoEx,
-    };
-    use windows_sys::core::PWSTR;
-
-    struct WtsBuf(*mut core::ffi::c_void);
-    impl Drop for WtsBuf {
-        fn drop(&mut self) {
-            if !self.0.is_null() {
-                // SAFETY: self.0 was allocated by WTSQuerySessionInformationW.
-                unsafe { WTSFreeMemory(self.0) };
-            }
-        }
-    }
-
-    let mut buffer: PWSTR = std::ptr::null_mut();
-    let mut bytes_returned: u32 = 0;
-    // SAFETY: WTS_CURRENT_SERVER_HANDLE and WTS_CURRENT_SESSION are valid sentinel values,
-    // and buffer/bytes_returned are valid out-pointers.
-    let ok = unsafe {
-        WTSQuerySessionInformationW(
-            WTS_CURRENT_SERVER_HANDLE,
-            WTS_CURRENT_SESSION,
-            WTSSessionInfoEx,
-            &mut buffer,
-            &mut bytes_returned,
-        )
-    };
-    if ok == 0 {
-        // SAFETY: GetLastError has no preconditions.
-        let err = unsafe { GetLastError() };
-        logger.warn(
-            "lock_state_unknown",
-            &[("error_code", FieldValue::U64(u64::from(err)))],
-        );
-        return None;
-    }
-
-    let _guard = WtsBuf(buffer.cast());
-
-    if buffer.is_null() || (bytes_returned as usize) < std::mem::size_of::<WTSINFOEXW>() {
-        logger.warn(
-            "lock_state_unknown",
-            &[("reason", FieldValue::Str("short_buffer"))],
-        );
-        return None;
-    }
-
-    // SAFETY: buffer is non-null and holds at least size_of::<WTSINFOEXW>() bytes.
-    let info = unsafe { std::ptr::read_unaligned(buffer.cast::<WTSINFOEXW>()) };
-    if info.Level != 1 {
-        logger.warn(
-            "lock_state_unknown",
-            &[("level", FieldValue::U64(u64::from(info.Level)))],
-        );
-        return None;
-    }
-
-    // SAFETY: info.Level == 1 selects WTSInfoExLevel1 in the WTSINFOEX_LEVEL union.
-    let flags = unsafe { info.Data.WTSInfoExLevel1.SessionFlags };
-    if i64::from(flags) == i64::from(WTS_SESSIONSTATE_LOCK) {
-        Some(true)
-    } else if i64::from(flags) == i64::from(WTS_SESSIONSTATE_UNLOCK) {
-        Some(false)
-    } else {
-        logger.warn(
-            "lock_state_unknown",
-            &[("session_flags", FieldValue::I64(i64::from(flags)))],
-        );
-        None
-    }
 }
 
 #[cfg(test)]
@@ -752,6 +1302,263 @@ mod tests {
         assert!(lines[2].contains(r#""event":"stop""#));
         assert!(!contents.contains(r#""kind":"destroy""#));
 
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(windows)]
+    fn make_test_pool(
+        dir: &std::path::Path,
+        clock: std::sync::Arc<crate::clock::test_support::FakeClock>,
+        logger: std::sync::Arc<Logger>,
+    ) -> (
+        std::sync::Arc<crate::workers::MonitorWorkerPool>,
+        std::sync::Arc<crate::journal::store::JournalWriter>,
+        std::sync::Arc<crate::monitors::ddc::test_support::FakeDdcBackend>,
+        crate::gate::test_support::FakeGate,
+    ) {
+        use crate::gate::MutationGate;
+        use crate::gate::test_support::FakeGate;
+        use crate::journal::store::JournalWriter;
+        use crate::journal::store::test_support::FakeJournalFs;
+        use crate::monitors::ddc::test_support::{FakeDdcBackend, FakeMonitorBehavior};
+        use crate::monitors::discovery::test_support::FakeDiscovery;
+        use crate::monitors::identity::DiscoverySnapshot;
+        use crate::monitors::policy::SessionAuth;
+        use crate::monitors::quirks::QUIRKS_TABLE;
+        use crate::workers::{DEFAULT_MAX_CONCURRENT_DDC, MonitorWorkerPool};
+        use std::sync::Arc;
+
+        const MON_A: &str =
+            r"\\?\DISPLAY#AUS2700#5&00000001&0&UID0001#{e6f07b5f-ee97-4a90-b076-33f57bf4eaa7}";
+
+        let fs = Arc::new(FakeJournalFs::new());
+        let gate = FakeGate::new();
+        let lease = gate.try_acquire().expect("acquire fake gate");
+        let journal = Arc::new(JournalWriter::open(
+            dir.join("journal"),
+            Some(1),
+            fs,
+            clock.clone(),
+            &logger,
+        ));
+        let ddc = Arc::new(FakeDdcBackend::new());
+        ddc.set_monitor(MON_A, FakeMonitorBehavior::default());
+        let discovery = Arc::new(FakeDiscovery::new(DiscoverySnapshot {
+            monitors: vec![FakeDiscovery::make_monitor(r"\\.\DISPLAY1", MON_A)],
+            ambiguous: Vec::new(),
+        }));
+        let auth = SessionAuth {
+            own_session_id: Some(1),
+            active_console_session_id: Some(1),
+            remote_or_disconnected: false,
+            foreign_console_unreadable: false,
+        };
+        let pool = Arc::new(MonitorWorkerPool::with_options(
+            Some(lease),
+            auth,
+            Arc::clone(&journal),
+            Arc::clone(&ddc) as Arc<dyn crate::monitors::ddc::DdcBackend>,
+            discovery,
+            clock,
+            logger,
+            DEFAULT_MAX_CONCURRENT_DDC,
+            QUIRKS_TABLE,
+            0,
+        ));
+        let _ = pool.refresh_discovery_only();
+        (pool, journal, ddc, gate)
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn suspend_then_resume_automatic_without_display_state_does_not_wake_monitors() {
+        use crate::clock::test_support::FakeClock;
+        use crate::journal::model::{
+            Confidence, EntryPhase, JournalEntry, MutationKind, Operation, PolicyLayer,
+        };
+        use crate::monitors::policy::{EffectiveLockTimeout, TimeoutSource};
+        use crate::platform::window::WindowObserver;
+        use std::sync::Arc;
+
+        const MON_A: &str =
+            r"\\?\DISPLAY#AUS2700#5&00000001&0&UID0001#{e6f07b5f-ee97-4a90-b076-33f57bf4eaa7}";
+
+        let dir = temp_test_dir("resume_auto_unknown_ds");
+        let logger = Arc::new(Logger::open(&dir).expect("open logger"));
+        let clock = Arc::new(FakeClock::new(1_709_210_096_789));
+        let (pool, journal, ddc, _gate) =
+            make_test_pool(&dir, Arc::clone(&clock), Arc::clone(&logger));
+
+        journal
+            .persist_intent(
+                JournalEntry {
+                    record_id: "rec-suspend-1".to_string(),
+                    resource_id: MON_A.to_string(),
+                    kind: MutationKind::MonitorDdcPower,
+                    policy_layer: PolicyLayer::TierPolicy,
+                    operation: Operation::Off,
+                    command_sent: 5,
+                    value_before: Some(1),
+                    observed_state: Some(4),
+                    phase: EntryPhase::Applied,
+                    confidence: Confidence::Presumed,
+                    generation: 2,
+                    updated_at_utc: "2024-02-29T12:00:00.000Z".to_string(),
+                    missing_since_utc: None,
+                    unseen_startups: 0,
+                },
+                &logger,
+            )
+            .expect("seed journal");
+
+        let (tx, rx) = std::sync::mpsc::channel();
+        let mut core = CoreState::new(Some(false), false);
+        let mut runtime = MonitorRuntime::with_test_channel(
+            Arc::clone(&pool),
+            tx,
+            clock,
+            Some(false),
+            Arc::clone(&logger),
+            Box::new(|_, _| EffectiveLockTimeout::Seconds {
+                seconds: 60,
+                source: TimeoutSource::ConsoleLock,
+            }),
+        );
+
+        core.handle_observation(&logger, Observation::Suspend);
+        runtime.on_observation(&logger, &core, Observation::Suspend);
+        assert_eq!(runtime.cached_display_state, None);
+
+        core.handle_observation(&logger, Observation::ResumeAutomatic);
+        runtime.on_observation(&logger, &core, Observation::ResumeAutomatic);
+
+        match rx.try_recv().expect("ResumeReconcile job") {
+            CoordinatorJob::ResumeReconcile {
+                is_system_resume,
+                display_state,
+            } => {
+                assert!(!is_system_resume);
+                assert_eq!(display_state, None);
+                pool.refresh_discovery_and_reconcile(Some(false), display_state, false, None);
+                pool.wait_idle_for_test();
+                assert_eq!(ddc.write_count(), 0);
+            }
+            _ => panic!("expected ResumeReconcile"),
+        }
+
+        // ResumeSystem without DisplayState callback still restores unlocked monitors.
+        core.handle_observation(&logger, Observation::ResumeSystem);
+        runtime.on_observation(&logger, &core, Observation::ResumeSystem);
+        match rx.try_recv().expect("ResumeSystem job") {
+            CoordinatorJob::ResumeReconcile {
+                is_system_resume,
+                display_state,
+            } => {
+                assert!(is_system_resume);
+                assert_eq!(display_state, Some(DisplayState::On));
+            }
+            _ => panic!("expected ResumeReconcile"),
+        }
+
+        drop(runtime);
+        drop(logger);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn ac_dc_change_while_locked_rearms_lock_timer_with_remaining_delay() {
+        use crate::clock::test_support::FakeClock;
+        use crate::monitors::policy::{EffectiveLockTimeout, TimeoutSource};
+        use crate::platform::window::{TIMER_ID_LOCK_DEADLINE, WindowCommand, WindowObserver};
+        use std::sync::Arc;
+
+        let dir = temp_test_dir("acdc_lock_timer");
+        let logger = Arc::new(Logger::open(&dir).expect("open logger"));
+        let clock = Arc::new(FakeClock::new(1_709_210_096_789));
+        clock.advance_ms(1_000);
+        let (pool, _journal, _ddc, _gate) =
+            make_test_pool(&dir, Arc::clone(&clock), Arc::clone(&logger));
+
+        let (tx, _rx) = std::sync::mpsc::channel();
+        let mut core = CoreState::new(Some(false), false);
+        core.handle_observation(&logger, Observation::PowerSource(PowerSource::Ac));
+
+        let mut runtime = MonitorRuntime::with_test_channel(
+            pool,
+            tx,
+            Arc::clone(&clock) as Arc<dyn crate::clock::Clock>,
+            Some(false),
+            Arc::clone(&logger),
+            Box::new(|ps, _| match ps {
+                Some(PowerSource::Dc | PowerSource::ShortTerm) => EffectiveLockTimeout::Seconds {
+                    seconds: 45,
+                    source: TimeoutSource::ConsoleLock,
+                },
+                _ => EffectiveLockTimeout::Seconds {
+                    seconds: 60,
+                    source: TimeoutSource::ConsoleLock,
+                },
+            }),
+        );
+
+        // Lock on AC: timeout=60s, lead=10s -> full delay=50_000 ms.
+        core.handle_observation(&logger, Observation::SessionLock { session_id: 1 });
+        let cmds =
+            runtime.on_observation(&logger, &core, Observation::SessionLock { session_id: 1 });
+        assert_eq!(
+            cmds,
+            vec![WindowCommand::ArmTimer {
+                id: TIMER_ID_LOCK_DEADLINE,
+                delay_ms: 50_000,
+            }]
+        );
+
+        // 20 seconds elapse while locked, then power switches to DC (timeout=45s, delay=35_000 ms).
+        // Remaining delay must be 35_000 - 20_000 = 15_000 ms (not restarted at 35_000 ms).
+        clock.advance_ms(20_000);
+        core.handle_observation(&logger, Observation::PowerSource(PowerSource::Dc));
+        let dc_cmds =
+            runtime.on_observation(&logger, &core, Observation::PowerSource(PowerSource::Dc));
+        assert_eq!(
+            dc_cmds,
+            vec![WindowCommand::ArmTimer {
+                id: TIMER_ID_LOCK_DEADLINE,
+                delay_ms: 15_000,
+            }]
+        );
+
+        // 20 more seconds elapse (total elapsed=40_000 ms) and power switches back to AC (delay=50_000 ms).
+        // Remaining delay must be 50_000 - 40_000 = 10_000 ms.
+        clock.advance_ms(20_000);
+        core.handle_observation(&logger, Observation::PowerSource(PowerSource::Ac));
+        let ac_cmds =
+            runtime.on_observation(&logger, &core, Observation::PowerSource(PowerSource::Ac));
+        assert_eq!(
+            ac_cmds,
+            vec![WindowCommand::ArmTimer {
+                id: TIMER_ID_LOCK_DEADLINE,
+                delay_ms: 10_000,
+            }]
+        );
+
+        // Unlock clears lock timestamp, so a subsequent lock arms the full 50_000 ms again.
+        core.handle_observation(&logger, Observation::SessionUnlock { session_id: 1 });
+        runtime.on_observation(&logger, &core, Observation::SessionUnlock { session_id: 1 });
+        clock.advance_ms(5_000);
+        core.handle_observation(&logger, Observation::SessionLock { session_id: 1 });
+        let relock_cmds =
+            runtime.on_observation(&logger, &core, Observation::SessionLock { session_id: 1 });
+        assert_eq!(
+            relock_cmds,
+            vec![WindowCommand::ArmTimer {
+                id: TIMER_ID_LOCK_DEADLINE,
+                delay_ms: 50_000,
+            }]
+        );
+
+        drop(runtime);
+        drop(logger);
         let _ = fs::remove_dir_all(&dir);
     }
 }

@@ -9,4 +9,4 @@ publish = false
 [workspace]
 
 [dependencies]
-resvg = { version = "0.50", default-features = false }
+resvg = { version = "0.50", default-features = false, features = ["text"] }

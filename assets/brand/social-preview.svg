@@ -1,0 +1,71 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 640" width="1280" height="640" fill="none">
+<!-- PowerTamer GitHub social preview (dark theme). -->
+<defs>
+  <linearGradient id="sb1-bg-mica" x1="0%" y1="0%" x2="100%" y2="100%">
+    <stop offset="0%" stop-color="#23282E"/>
+    <stop offset="52%" stop-color="#202020"/>
+    <stop offset="100%" stop-color="#1D1F22"/>
+  </linearGradient>
+  <!-- Ambient spill derived from the icon's #60CDFF glow stops and #0078D4 bolt base -->
+  <radialGradient id="sb1-bg-spill-outer" gradientUnits="userSpaceOnUse" cx="198" cy="322" r="320">
+    <stop offset="0.000" stop-color="#0078D4" stop-opacity="0.240"/>
+    <stop offset="0.167" stop-color="#0078D4" stop-opacity="0.145"/>
+    <stop offset="0.333" stop-color="#0078D4" stop-opacity="0.072"/>
+    <stop offset="0.500" stop-color="#0078D4" stop-opacity="0.028"/>
+    <stop offset="0.667" stop-color="#0078D4" stop-opacity="0.010"/>
+    <stop offset="0.833" stop-color="#0078D4" stop-opacity="0.002"/>
+    <stop offset="1.000" stop-color="#0078D4" stop-opacity="0.000"/>
+  </radialGradient>
+  <radialGradient id="sb1-bg-spill-core" gradientUnits="userSpaceOnUse" cx="196" cy="326" r="230">
+    <stop offset="0.000" stop-color="#60CDFF" stop-opacity="0.300"/>
+    <stop offset="0.083" stop-color="#60CDFF" stop-opacity="0.195"/>
+    <stop offset="0.167" stop-color="#60CDFF" stop-opacity="0.110"/>
+    <stop offset="0.250" stop-color="#60CDFF" stop-opacity="0.058"/>
+    <stop offset="0.333" stop-color="#60CDFF" stop-opacity="0.030"/>
+    <stop offset="0.500" stop-color="#60CDFF" stop-opacity="0.011"/>
+    <stop offset="0.667" stop-color="#60CDFF" stop-opacity="0.004"/>
+    <stop offset="0.833" stop-color="#60CDFF" stop-opacity="0.001"/>
+    <stop offset="1.000" stop-color="#60CDFF" stop-opacity="0.000"/>
+  </radialGradient>
+  <radialGradient id="sb1-bg-floor-light" cx="50%" cy="50%" r="50%">
+    <stop offset="0%" stop-color="#60CDFF" stop-opacity="0.22"/>
+    <stop offset="40%" stop-color="#0078D4" stop-opacity="0.09"/>
+    <stop offset="76%" stop-color="#0078D4" stop-opacity="0.02"/>
+    <stop offset="100%" stop-color="#0078D4" stop-opacity="0"/>
+  </radialGradient>
+  <!-- Soft-edged solid scrim behind text block (92% background color across text region) -->
+  <linearGradient id="sb1-bg-scrim" gradientUnits="userSpaceOnUse" x1="296" y1="0" x2="412" y2="0">
+    <stop offset="0%" stop-color="#202020" stop-opacity="0.00"/>
+    <stop offset="42%" stop-color="#202020" stop-opacity="0.48"/>
+    <stop offset="84%" stop-color="#202020" stop-opacity="0.88"/>
+    <stop offset="100%" stop-color="#202020" stop-opacity="0.92"/>
+  </linearGradient>
+  <radialGradient id="sb1-bg-shadow" cx="50%" cy="50%" r="50%">
+    <stop offset="0%" stop-color="#000000" stop-opacity="0.32"/>
+    <stop offset="100%" stop-color="#000000" stop-opacity="0"/>
+  </radialGradient>
+</defs>
+
+<!-- Full-bleed dark Mica backdrop, cube light spill, and soft-edged text scrim -->
+<rect width="1280" height="640" fill="url(#sb1-bg-mica)"/>
+<rect width="1280" height="640" fill="url(#sb1-bg-spill-outer)"/>
+<rect width="1280" height="640" fill="url(#sb1-bg-spill-core)"/>
+<ellipse cx="192" cy="436" rx="205" ry="54" fill="url(#sb1-bg-floor-light)"/>
+<rect x="296" y="0" width="984" height="640" fill="url(#sb1-bg-scrim)"/>
+
+<!-- Grounding shadow and app icon placeholder (inside 40 px safe margin; injected from assets/icons/app/app-256.svg at build time) -->
+<ellipse cx="203" cy="438" rx="88" ry="14" fill="url(#sb1-bg-shadow)"/>
+<g id="pt-app-icon" transform="translate(80, 197) scale(0.96)"/>
+
+<!-- Architectural hairline divider -->
+<line x1="356" y1="192" x2="356" y2="448" stroke="#FFFFFF" stroke-opacity="0.10" stroke-width="1"/>
+
+<!-- Typography stack -->
+<text x="404" y="254" font-family="Selawik, sans-serif" font-size="76" font-weight="700" letter-spacing="-0.025em" fill="#FFFFFF">PowerTamer</text>
+<text x="404" y="316" font-family="Selawik, sans-serif" font-size="34" font-weight="600" fill="#FFFFFF">Power management with a brain</text>
+<rect x="404" y="344" width="56" height="4" rx="2" fill="#60CDFF"/>
+<text x="404" y="398" font-family="Selawik, sans-serif" font-size="26" font-weight="400" fill="#D2D2D2">
+  <tspan x="404" dy="0">Deterministic control of power, heat,</tspan>
+  <tspan x="404" dy="38">displays, CPU and GPU for Windows PCs.</tspan>
+</text>
+</svg>
