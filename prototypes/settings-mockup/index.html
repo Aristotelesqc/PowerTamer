@@ -76,6 +76,7 @@
     @layer tokens {
       :root {
         color-scheme: light dark;
+        interpolate-size: allow-keywords;
 
         /* Typography ramp (DESIGN-DRAFT.md §3) */
         --font-family-text: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
@@ -156,9 +157,14 @@
         /* Focus */
         --focus-outer: light-dark(#000000, #FFFFFF);
 
-        /* Motion */
-        --motion-fast: 120ms;
-        --motion-curve: cubic-bezier(0.2, 0.9, 0.3, 1);
+        /* Motion (WinUI 3 / Fluent 2) */
+        --motion-duration-fast: 83ms;
+        --motion-duration-normal: 167ms;
+        --motion-duration-slow: 250ms;
+        --motion-duration-expand: 333ms;
+        --motion-ease-decelerate: cubic-bezier(0, 0, 0, 1);
+        --motion-ease-accelerate: cubic-bezier(1, 0, 1, 1);
+        --motion-ease-standard: cubic-bezier(0.55, 0.55, 0, 1);
       }
 
       :root[data-theme="light"] {
@@ -313,6 +319,9 @@
         border-radius: calc(var(--radius-control) - 1px);
         font-size: var(--font-size-caption);
         cursor: pointer;
+        transition-property: background-color, border-color, color;
+        transition-duration: var(--motion-duration-fast);
+        transition-timing-function: var(--motion-ease-standard);
       }
 
       .pt-segmented-btn:hover {
@@ -366,6 +375,9 @@
         color: var(--text-primary);
         cursor: pointer;
         flex-shrink: 0;
+        transition-property: background-color, border-color, color;
+        transition-duration: var(--motion-duration-fast);
+        transition-timing-function: var(--motion-ease-standard);
       }
 
       .pt-hamburger:hover {
@@ -410,6 +422,9 @@
         font-weight: 400;
         text-align: start;
         cursor: pointer;
+        transition-property: background-color, border-color, color;
+        transition-duration: var(--motion-duration-fast);
+        transition-timing-function: var(--motion-ease-standard);
       }
 
       .pt-nav-item:hover {
@@ -436,6 +451,23 @@
         transform: translateY(-50%);
         border-radius: var(--radius-pill);
         background-color: var(--accent-fill-default);
+      }
+
+      @keyframes pt-nav-pill-in {
+        from {
+          transform: translateY(-50%) scaleY(0.4);
+          opacity: 0;
+        }
+        to {
+          transform: translateY(-50%) scaleY(1);
+          opacity: 1;
+        }
+      }
+
+      @media (prefers-reduced-motion: no-preference) {
+        .pt-nav-item[aria-current="page"]::before {
+          animation: pt-nav-pill-in var(--motion-duration-normal) var(--motion-ease-standard);
+        }
       }
 
       .pt-nav-icon {
@@ -548,6 +580,9 @@
         padding-block: var(--space-4);
         cursor: pointer;
         list-style: none;
+        transition-property: background-color, border-color, color;
+        transition-duration: var(--motion-duration-fast);
+        transition-timing-function: var(--motion-ease-standard);
       }
 
       .pt-expander-summary::-webkit-details-marker {
@@ -582,11 +617,43 @@
         transform: rotate(180deg);
       }
 
+      .pt-expander::details-content,
+      .pt-inline-details::details-content {
+        overflow: clip;
+        contain: layout;
+      }
+
+      .pt-expander:not([open])::details-content,
+      .pt-inline-details:not([open])::details-content {
+        block-size: 0;
+        opacity: 0;
+      }
+
+      .pt-expander[open]::details-content,
+      .pt-inline-details[open]::details-content {
+        block-size: auto;
+        opacity: 1;
+      }
+
       @media (prefers-reduced-motion: no-preference) {
         .pt-chevron {
           transition-property: transform;
-          transition-duration: var(--motion-fast);
-          transition-timing-function: var(--motion-curve);
+          transition-duration: var(--motion-duration-normal);
+          transition-timing-function: var(--motion-ease-standard);
+        }
+
+        .pt-expander::details-content,
+        .pt-inline-details::details-content {
+          transition-property: block-size, opacity, content-visibility, display;
+          transition-duration: var(--motion-duration-normal);
+          transition-timing-function: var(--motion-ease-accelerate);
+          transition-behavior: allow-discrete;
+        }
+
+        .pt-expander[open]::details-content,
+        .pt-inline-details[open]::details-content {
+          transition-duration: var(--motion-duration-expand);
+          transition-timing-function: var(--motion-ease-decelerate);
         }
       }
 
@@ -681,6 +748,9 @@
         background-color: var(--control-alt-fill);
         cursor: pointer;
         flex-shrink: 0;
+        transition-property: background-color, border-color;
+        transition-duration: var(--motion-duration-normal);
+        transition-timing-function: var(--motion-ease-standard);
       }
 
       .pt-switch::before {
@@ -733,11 +803,10 @@
       }
 
       @media (prefers-reduced-motion: no-preference) {
-        .pt-switch,
         .pt-switch::before {
-          transition-property: background-color, border-color, inset-inline-start, inline-size, block-size;
-          transition-duration: var(--motion-fast);
-          transition-timing-function: var(--motion-curve);
+          transition-property: inset-inline-start, inline-size, block-size, background-color;
+          transition-duration: var(--motion-duration-normal);
+          transition-timing-function: var(--motion-ease-standard);
         }
       }
 
@@ -777,6 +846,9 @@
         white-space: nowrap;
         flex-shrink: 0;
         cursor: pointer;
+        transition-property: background-color, border-color, color;
+        transition-duration: var(--motion-duration-fast);
+        transition-timing-function: var(--motion-ease-standard);
       }
 
       .pt-button:hover:not(:disabled) {
@@ -850,6 +922,9 @@
         background-color: var(--control-fill-default);
         color: var(--text-primary);
         cursor: pointer;
+        transition-property: background-color, border-color, color;
+        transition-duration: var(--motion-duration-fast);
+        transition-timing-function: var(--motion-ease-standard);
       }
 
       @supports (appearance: base-select) {
@@ -869,18 +944,71 @@
           color: var(--text-secondary);
         }
 
+        .pt-select:open::picker-icon {
+          transform: rotate(180deg);
+        }
+
         .pt-select::picker(select) {
           border-radius: var(--radius-dialog);
           border: 1px solid var(--stroke-card);
           background-color: var(--surface-dialog);
           padding: var(--space-1);
           box-shadow: 0 8px 24px rgb(0 0 0 / 0.18);
+          opacity: 0;
+          transition-property: opacity, transform, display, overlay;
+          transition-duration: var(--motion-duration-fast);
+          transition-timing-function: var(--motion-ease-accelerate);
+          transition-behavior: allow-discrete;
+        }
+
+        .pt-select:open::picker(select) {
+          opacity: 1;
+          transition-duration: var(--motion-duration-normal);
+          transition-timing-function: var(--motion-ease-decelerate);
+        }
+
+        @starting-style {
+          .pt-select:open::picker(select) {
+            opacity: 0;
+          }
+        }
+
+        @media (prefers-reduced-motion: no-preference) {
+          .pt-select::picker-icon {
+            transition-property: transform;
+            transition-duration: var(--motion-duration-normal);
+            transition-timing-function: var(--motion-ease-standard);
+          }
+
+          .pt-select::picker(select) {
+            transform: translateY(-0.375rem);
+            transform-origin: top;
+          }
+
+          .pt-select:open::picker(select) {
+            transform: translateY(0);
+          }
+
+          @starting-style {
+            .pt-select:open::picker(select) {
+              transform: translateY(-0.375rem);
+            }
+          }
+        }
+
+        @media (prefers-reduced-motion: reduce) {
+          .pt-select:open::picker(select) {
+            transition-duration: var(--motion-duration-fast);
+          }
         }
 
         .pt-select option {
           padding-inline: var(--space-3);
           padding-block: var(--space-2);
           border-radius: var(--radius-control);
+          transition-property: background-color, color;
+          transition-duration: var(--motion-duration-fast);
+          transition-timing-function: var(--motion-ease-standard);
         }
 
         .pt-select option:checked {
@@ -933,6 +1061,9 @@
         background-color: var(--control-alt-fill);
         flex-shrink: 0;
         cursor: pointer;
+        transition-property: background-color, border-color;
+        transition-duration: var(--motion-duration-fast);
+        transition-timing-function: var(--motion-ease-standard);
       }
 
       .pt-radio:hover:not(:disabled) {
@@ -944,7 +1075,7 @@
         background-color: var(--accent-fill-default);
       }
 
-      .pt-radio:checked::after {
+      .pt-radio::after {
         content: "";
         position: absolute;
         inset-block-start: 50%;
@@ -953,7 +1084,29 @@
         block-size: 0.5rem;
         border-radius: var(--radius-pill);
         background-color: var(--text-on-accent);
-        transform: translate(-50%, -50%);
+        opacity: 0;
+        transform: translate(-50%, -50%) scale(0);
+      }
+
+      .pt-radio:checked::after {
+        opacity: 1;
+        transform: translate(-50%, -50%) scale(1);
+      }
+
+      @media (prefers-reduced-motion: no-preference) {
+        .pt-radio::after {
+          transition-property: opacity, transform;
+          transition-duration: var(--motion-duration-normal);
+          transition-timing-function: var(--motion-ease-decelerate);
+        }
+
+        .pt-radio:checked:hover:not(:disabled)::after {
+          transform: translate(-50%, -50%) scale(1.15);
+        }
+
+        .pt-radio:checked:active:not(:disabled)::after {
+          transform: translate(-50%, -50%) scale(0.85);
+        }
       }
 
       .pt-radio:disabled {
@@ -1009,6 +1162,9 @@
         background-color: var(--control-alt-fill);
         flex-shrink: 0;
         cursor: pointer;
+        transition-property: background-color, border-color;
+        transition-duration: var(--motion-duration-fast);
+        transition-timing-function: var(--motion-ease-standard);
       }
 
       .pt-checkbox:hover:not(:disabled) {
@@ -1020,7 +1176,7 @@
         border-color: var(--accent-fill-default);
       }
 
-      .pt-checkbox:checked::after {
+      .pt-checkbox::after {
         content: "";
         position: absolute;
         inset-block-start: 0.22rem;
@@ -1029,7 +1185,21 @@
         block-size: 0.65rem;
         border-inline-end: 2px solid var(--text-on-accent);
         border-block-end: 2px solid var(--text-on-accent);
-        transform: rotate(40deg);
+        opacity: 0;
+        transform: rotate(40deg) scale(0.6);
+      }
+
+      .pt-checkbox:checked::after {
+        opacity: 1;
+        transform: rotate(40deg) scale(1);
+      }
+
+      @media (prefers-reduced-motion: no-preference) {
+        .pt-checkbox::after {
+          transition-property: opacity, transform;
+          transition-duration: var(--motion-duration-fast);
+          transition-timing-function: var(--motion-ease-decelerate);
+        }
       }
 
       .pt-checkbox:disabled {
@@ -1043,6 +1213,12 @@
           forced-color-adjust: none;
           border-color: ButtonText;
           background-color: Canvas;
+        }
+        .pt-radio::after {
+          background-color: transparent;
+        }
+        .pt-checkbox::after {
+          border-color: transparent;
         }
         .pt-radio:checked,
         .pt-checkbox:checked {
@@ -1097,6 +1273,25 @@
         border-radius: var(--radius-pill);
         background-color: var(--accent-fill-default);
         border: 3px solid var(--surface-card);
+      }
+
+      @media (prefers-reduced-motion: no-preference) {
+        .pt-slider::-webkit-slider-thumb,
+        .pt-slider::-moz-range-thumb {
+          transition-property: transform, background-color;
+          transition-duration: var(--motion-duration-fast);
+          transition-timing-function: var(--motion-ease-standard);
+        }
+
+        .pt-slider:hover:not(:disabled)::-webkit-slider-thumb,
+        .pt-slider:hover:not(:disabled)::-moz-range-thumb {
+          transform: scale(1.12);
+        }
+
+        .pt-slider:active:not(:disabled)::-webkit-slider-thumb,
+        .pt-slider:active:not(:disabled)::-moz-range-thumb {
+          transform: scale(0.92);
+        }
       }
 
       @media (forced-colors: active) {
@@ -1211,14 +1406,72 @@
         background-color: var(--surface-dialog);
         color: var(--text-primary);
         box-shadow: 0 24px 48px rgb(0 0 0 / 0.28);
+        opacity: 0;
+        transition-property: opacity, transform, display, overlay;
+        transition-duration: var(--motion-duration-normal);
+        transition-timing-function: var(--motion-ease-accelerate);
+        transition-behavior: allow-discrete;
       }
 
       .pt-dialog[data-size="wide"] {
         max-inline-size: min(48rem, calc(100vw - 2rem));
       }
 
+      .pt-dialog[open] {
+        opacity: 1;
+        transition-duration: var(--motion-duration-slow);
+        transition-timing-function: var(--motion-ease-decelerate);
+      }
+
+      @starting-style {
+        .pt-dialog[open] {
+          opacity: 0;
+        }
+      }
+
       .pt-dialog::backdrop {
+        background-color: rgb(0 0 0 / 0);
+        transition-property: background-color, display, overlay;
+        transition-duration: var(--motion-duration-normal);
+        transition-timing-function: var(--motion-ease-accelerate);
+        transition-behavior: allow-discrete;
+      }
+
+      .pt-dialog[open]::backdrop {
         background-color: rgb(0 0 0 / 0.45);
+        transition-duration: var(--motion-duration-slow);
+        transition-timing-function: var(--motion-ease-decelerate);
+      }
+
+      @starting-style {
+        .pt-dialog[open]::backdrop {
+          background-color: rgb(0 0 0 / 0);
+        }
+      }
+
+      @media (prefers-reduced-motion: no-preference) {
+        .pt-dialog {
+          transform: scale(1.04);
+        }
+
+        .pt-dialog[open] {
+          transform: scale(1);
+        }
+
+        @starting-style {
+          .pt-dialog[open] {
+            transform: scale(1.04);
+          }
+        }
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        .pt-dialog,
+        .pt-dialog[open],
+        .pt-dialog::backdrop,
+        .pt-dialog[open]::backdrop {
+          transition-duration: var(--motion-duration-fast);
+        }
       }
 
       .pt-dialog-shell {
@@ -1326,6 +1579,23 @@
         max-inline-size: 62.5rem;
       }
 
+      @keyframes pt-page-enter {
+        from {
+          opacity: 0;
+          transform: translateY(0.75rem);
+        }
+        to {
+          opacity: 1;
+          transform: translateY(0);
+        }
+      }
+
+      @media (prefers-reduced-motion: no-preference) {
+        .pt-page-container[data-entering="true"] {
+          animation: pt-page-enter var(--motion-duration-slow) var(--motion-ease-decelerate);
+        }
+      }
+
       .pt-page-header {
         display: flex;
         flex-wrap: wrap;
@@ -1381,10 +1651,6 @@
 
         .pt-nav-pane {
           display: none;
-        }
-
-        .pt-nav-pane[data-open="true"] {
-          display: flex;
           position: fixed;
           inset-block: 0;
           inset-inline-start: 0;
@@ -1394,14 +1660,74 @@
           border-inline-end: 1px solid var(--stroke-card);
           box-shadow: 0 12px 32px rgb(0 0 0 / 0.24);
           overflow-y: auto;
+          opacity: 0;
+          transition-property: opacity, transform, display;
+          transition-duration: var(--motion-duration-normal);
+          transition-timing-function: var(--motion-ease-accelerate);
+          transition-behavior: allow-discrete;
+        }
+
+        .pt-nav-pane[data-open="true"] {
+          display: flex;
+          opacity: 1;
+          transition-duration: var(--motion-duration-slow);
+          transition-timing-function: var(--motion-ease-decelerate);
+        }
+
+        @starting-style {
+          .pt-nav-pane[data-open="true"] {
+            opacity: 0;
+          }
+        }
+
+        .pt-nav-scrim {
+          display: none;
+          position: fixed;
+          inset: 0;
+          z-index: 50;
+          background-color: rgb(0 0 0 / 0);
+          transition-property: background-color, display;
+          transition-duration: var(--motion-duration-normal);
+          transition-timing-function: var(--motion-ease-accelerate);
+          transition-behavior: allow-discrete;
         }
 
         .pt-nav-scrim[data-open="true"] {
           display: block;
-          position: fixed;
-          inset: 0;
-          z-index: 50;
           background-color: rgb(0 0 0 / 0.35);
+          transition-duration: var(--motion-duration-slow);
+          transition-timing-function: var(--motion-ease-decelerate);
+        }
+
+        @starting-style {
+          .pt-nav-scrim[data-open="true"] {
+            background-color: rgb(0 0 0 / 0);
+          }
+        }
+
+        @media (prefers-reduced-motion: no-preference) {
+          .pt-nav-pane {
+            transform: translateX(-100%);
+          }
+
+          .pt-nav-pane[data-open="true"] {
+            transform: translateX(0);
+          }
+
+          @starting-style {
+            .pt-nav-pane[data-open="true"] {
+              transform: translateX(-100%);
+            }
+          }
+        }
+
+        @media (prefers-reduced-motion: reduce) {
+          .pt-nav-pane,
+          .pt-nav-pane[data-open="true"],
+          .pt-nav-scrim,
+          .pt-nav-scrim[data-open="true"] {
+            transition-duration: var(--motion-duration-fast);
+          }
         }
 
         .pt-main {
@@ -2654,10 +2980,10 @@
       document.getElementById("strip-theme-light").textContent = t("common.theme.light");
       document.getElementById("strip-theme-dark").textContent = t("common.theme.dark");
 
-      document.querySelectorAll("[data-lang]").forEach((btn) => {
+      document.querySelectorAll("button[data-lang]").forEach((btn) => {
         btn.setAttribute("aria-pressed", String(btn.dataset.lang === state.lang));
       });
-      document.querySelectorAll("[data-theme]").forEach((btn) => {
+      document.querySelectorAll("button[data-theme]").forEach((btn) => {
         btn.setAttribute("aria-pressed", String(btn.dataset.theme === state.theme));
       });
 
@@ -3836,9 +4162,46 @@
       return t("tiers.val.percent", { v: formatNum(val) });
     }
 
+    let pendingRenderSeq = 0;
+    let lastRenderedPage = null;
+
+    function syncSwitchStateLabel(el) {
+      const label = el?.closest(".pt-switch-wrap")?.querySelector(".pt-switch-state");
+      if (label) {
+        label.textContent = el.checked ? t("common.on") : t("common.off");
+      }
+    }
+
+    function scheduleRenderAfterAnimations(el, focusSelectors = null, fallbackMs = 190) {
+      if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+        renderPage(focusSelectors);
+        return;
+      }
+      const seq = ++pendingRenderSeq;
+      requestAnimationFrame(() => {
+        if (seq !== pendingRenderSeq) return;
+        const anims = el && el.isConnected ? el.getAnimations({ subtree: true }) : [];
+        if (anims.length === 0) {
+          renderPage(focusSelectors);
+          return;
+        }
+        Promise.race([
+          Promise.allSettled(anims.map((a) => a.finished)),
+          new Promise((resolve) => setTimeout(resolve, fallbackMs))
+        ]).then(() => {
+          if (seq === pendingRenderSeq) {
+            renderPage(focusSelectors);
+          }
+        });
+      });
+    }
+
     function renderPage(focusSelectors = null) {
+      pendingRenderSeq += 1;
       updateShell();
       const root = document.getElementById("page-root");
+      const pageChanged = lastRenderedPage !== null && lastRenderedPage !== state.page;
+      lastRenderedPage = state.page;
 
       if (state.coreStopped) {
         root.innerHTML = renderStoppedView();
@@ -3852,6 +4215,21 @@
         root.innerHTML = renderKeepAwakePage();
       } else {
         root.innerHTML = renderGeneralPage();
+      }
+
+      if (pageChanged && !window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+        root.removeAttribute("data-entering");
+        void root.offsetWidth;
+        root.setAttribute("data-entering", "true");
+        root.addEventListener(
+          "animationend",
+          () => {
+            root.removeAttribute("data-entering");
+          },
+          { once: true }
+        );
+      } else {
+        root.removeAttribute("data-entering");
       }
 
       if (focusSelectors) {
@@ -3923,17 +4301,19 @@
         return;
       }
 
-      const langBtn = ev.target.closest("[data-lang]");
+      const langBtn = ev.target.closest("button[data-lang]");
       if (langBtn) {
         state.lang = langBtn.dataset.lang;
         renderPage();
         return;
       }
 
-      const themeBtn = ev.target.closest("[data-theme]");
+      const themeBtn = ev.target.closest("button[data-theme]");
       if (themeBtn) {
         state.theme = themeBtn.dataset.theme;
-        renderPage();
+        const themeSel = document.getElementById("general-theme-select");
+        if (themeSel) themeSel.value = state.theme;
+        updateShell();
         return;
       }
 
@@ -4102,48 +4482,49 @@
 
       if (action === "toggle-keep-awake") {
         state.keepAwake = el.checked;
+        syncSwitchStateLabel(el);
         addEvent(state.keepAwake ? "event.keep_awake_on" : "event.keep_awake_off");
-        renderPage([`#${el.id}`]);
+        scheduleRenderAfterAnimations(el, [`#${el.id}`]);
       } else if (action === "toggle-pause-tiers") {
         state.tiersPaused = el.checked;
         if (state.tiersPaused) state.debugOverride = null;
+        syncSwitchStateLabel(el);
         addEvent(state.tiersPaused ? "event.tiers_paused" : "event.tiers_resumed");
-        renderPage([`#${el.id}`]);
+        scheduleRenderAfterAnimations(el, [`#${el.id}`]);
       } else if (action === "away-idle-mode") {
         state.awayIdleOverrideEnabled = el.value === "custom";
         addEvent("event.away_idle_changed");
-        renderPage([`input[name="away-idle-mode"][value="${el.value}"]`]);
+        scheduleRenderAfterAnimations(el, [`input[name="away-idle-mode"][value="${el.value}"]`]);
       } else if (action === "override-ttl") {
         // Applies to subsequent overrides without silently changing an already-active override
         state.debugOverrideTtlMin = Number(el.value);
-        renderPage(['[data-action="override-ttl"]']);
       } else if (action === "select-preset") {
         state.preset = el.value;
         state.thresholds = { ...PRESETS[el.value] };
         addEvent("event.preset_changed", { preset: { i18nKey: `tiers.preset.${el.value}.title` } });
-        renderPage([`input[name="tier-preset"][value="${el.value}"]`]);
+        scheduleRenderAfterAnimations(el, [`input[name="tier-preset"][value="${el.value}"]`]);
       } else if (action === "toggle-hub") {
         const mon = state.monitors.find((m) => m.id === el.dataset.monitorId);
         if (mon) {
           mon.hub[el.dataset.hub] = el.checked;
           checkMonitorHubConflict(mon);
           addEvent("event.hub_changed", { model: mon.model, port: mon.port });
-          renderPage([`input[data-action="toggle-hub"][data-monitor-id="${mon.id}"][data-hub="${el.dataset.hub}"]`]);
+          scheduleRenderAfterAnimations(el, [`input[data-action="toggle-hub"][data-monitor-id="${mon.id}"][data-hub="${el.dataset.hub}"]`]);
         }
       } else if (action === "select-monitor-mode") {
         const mon = state.monitors.find((m) => m.id === el.dataset.monitorId);
         if (mon) {
           applyMonitorMode(mon, el.value);
-          renderPage([`input[name="mode-${mon.id}"][value="${mon.selectedMode}"]`]);
+          scheduleRenderAfterAnimations(el, [`input[name="mode-${mon.id}"][value="${mon.selectedMode}"]`]);
         }
       } else if (action === "guided-probe") {
         state.guidedTest.probes[el.dataset.probe] = el.checked;
       } else if (action === "toggle-schedule") {
         state.schedule.enabled = el.checked;
-        renderPage([`#${el.id}`]);
+        syncSwitchStateLabel(el);
+        scheduleRenderAfterAnimations(el, [`#${el.id}`]);
       } else if (action === "schedule-day") {
         state.schedule.days[Number(el.dataset.day)] = el.checked;
-        renderPage([`input[data-action="schedule-day"][data-day="${el.dataset.day}"]`]);
       } else if (action === "schedule-time") {
         const [hh, mm] = el.value.split(":").map(Number);
         if (el.dataset.field === "start") {
@@ -4156,18 +4537,19 @@
         renderPage([`input[data-action="schedule-time"][data-field="${el.dataset.field}"]`]);
       } else if (action === "select-lang") {
         state.lang = el.value;
-        renderPage(["#general-lang-select"]);
+        scheduleRenderAfterAnimations(el, ["#general-lang-select"], 110);
       } else if (action === "select-theme") {
         state.theme = el.value;
-        renderPage(["#general-theme-select"]);
+        updateShell();
       } else if (action === "toggle-startup") {
         state.general.startWithWindows = el.checked;
+        syncSwitchStateLabel(el);
         addEvent("event.setting_changed", { name: { i18nKey: "general.startup.title" } });
-        renderPage([`#${el.id}`]);
       } else if (action === "toggle-tray") {
         state.general.showTrayIcon = el.checked;
+        syncSwitchStateLabel(el);
         addEvent("event.setting_changed", { name: { i18nKey: "general.tray.title" } });
-        renderPage([`#${el.id}`]);
+        scheduleRenderAfterAnimations(el, [`#${el.id}`]);
       } else if (action === "threshold-slider" || action === "away-idle-slider") {
         renderPage([`#${el.id}`]);
       }
