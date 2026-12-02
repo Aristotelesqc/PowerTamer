@@ -238,6 +238,15 @@
         --control-subtle-hover: light-dark(rgb(0 0 0 / 0.0373), rgb(255 255 255 / 0.0605));
         --control-subtle-active: light-dark(rgb(0 0 0 / 0.0241), rgb(255 255 255 / 0.0419));
 
+        /* Use WinUI alternative fills in light mode and the observed Windows Settings fills in dark mode. */
+        --checkbox-fill: light-dark(#00000006, #272727);
+        --checkbox-fill-hover: light-dark(#0000000F, #343434);
+        --checkbox-fill-active: light-dark(#00000018, #3A3A3A);
+        --checkbox-stroke-active: light-dark(#00000037, #FFFFFF28);
+        --checkbox-accent-hover: color-mix(in srgb, var(--accent-fill-default) 90%, transparent);
+        --checkbox-accent-active: color-mix(in srgb, var(--accent-fill-default) 80%, transparent);
+        --checkbox-mark-delay: 40ms;
+
         /* Text (exact WinUI 3 TextFillColor alpha ramps) */
         --text-primary: light-dark(rgb(0 0 0 / 0.8956), #FFFFFF);
         --text-secondary: light-dark(rgb(0 0 0 / 0.6063), rgb(255 255 255 / 0.786));
@@ -323,6 +332,12 @@
           --control-fill-active: ButtonFace;
           --control-fill-disabled: Canvas;
           --control-alt-fill: Canvas;
+          --checkbox-fill: Canvas;
+          --checkbox-fill-hover: Canvas;
+          --checkbox-fill-active: Canvas;
+          --checkbox-stroke-active: Highlight;
+          --checkbox-accent-hover: Highlight;
+          --checkbox-accent-active: Highlight;
           --control-subtle-hover: Canvas;
           --control-subtle-active: Canvas;
           --text-primary: CanvasText;
@@ -1464,21 +1479,33 @@
         margin: 0;
         border-radius: var(--radius-control);
         border: 1px solid var(--stroke-control-strong);
-        background-color: var(--control-alt-fill);
+        background-color: var(--checkbox-fill);
         flex-shrink: 0;
         cursor: default;
-        transition-property: background-color, border-color;
-        transition-duration: var(--motion-duration-fast);
-        transition-timing-function: var(--motion-ease-standard);
       }
 
-      .pt-checkbox:hover:not(:disabled) {
-        background-color: var(--control-subtle-hover);
+      .pt-check-item:hover > .pt-checkbox:enabled:not(:checked) {
+        background-color: var(--checkbox-fill-hover);
+      }
+
+      .pt-check-item:active > .pt-checkbox:enabled:not(:checked) {
+        background-color: var(--checkbox-fill-active);
+        border-color: var(--checkbox-stroke-active);
       }
 
       .pt-checkbox:checked {
         background-color: var(--accent-fill-default);
         border-color: var(--accent-fill-default);
+      }
+
+      .pt-check-item:hover > .pt-checkbox:enabled:checked {
+        background-color: var(--checkbox-accent-hover);
+        border-color: transparent;
+      }
+
+      .pt-check-item:active > .pt-checkbox:enabled:checked {
+        background-color: var(--checkbox-accent-active);
+        border-color: transparent;
       }
 
       .pt-checkmark {
@@ -1489,19 +1516,23 @@
         color: var(--text-on-accent);
         pointer-events: none;
         opacity: 0;
-        transform: scale(0.6);
       }
 
       .pt-checkbox:checked + .pt-checkmark {
         opacity: 1;
-        transform: scale(1);
       }
 
+      /* Apply the accent fill immediately, then draw the check from the
+         start of the path. A normalized path length keeps it size-independent. */
       @media (prefers-reduced-motion: no-preference) {
-        .pt-checkmark {
-          transition-property: opacity, transform;
-          transition-duration: var(--motion-duration-fast);
-          transition-timing-function: var(--motion-ease-decelerate);
+        .pt-checkmark path {
+          stroke-dasharray: 1 2;
+          stroke-dashoffset: 1.05;
+        }
+
+        .pt-checkbox:checked + .pt-checkmark path {
+          stroke-dashoffset: 0;
+          transition: stroke-dashoffset var(--motion-duration-normal) var(--motion-ease-decelerate) var(--checkbox-mark-delay);
         }
       }
 
@@ -1523,6 +1554,9 @@
         }
         .pt-radio::after {
           background-color: transparent;
+        }
+        .pt-check-item:hover > .pt-checkbox:enabled:not(:checked) {
+          border-color: Highlight;
         }
         .pt-checkmark {
           forced-color-adjust: none;
@@ -2981,7 +3015,7 @@
     // =========================================================================
     // 2. Presets, Modes & Fluent 20px / 16px SVG Paths
     // =========================================================================
-    const CHECKBOX_MARK = '<svg class="pt-checkmark" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M2.25 6.25 4.75 8.75 9.75 3.5"/></svg>';
+    const CHECKBOX_MARK = '<svg class="pt-checkmark" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path pathLength="1" d="M1.5 6.25 4.5 9 10.5 3"/></svg>';
     // MIGRATION NOTE (Rust + Svelte 5):
     //   `PRESETS` and `MODE_ORDER` should come from the Rust core (or a shared
     //   schema) so the UI cannot drift from the real tier hysteresis engine.
@@ -5090,7 +5124,8 @@
           mon.hub[el.dataset.hub] = el.checked;
           checkMonitorHubConflict(mon);
           addEvent("event.hub_changed", { model: mon.model, port: mon.port });
-          scheduleRenderAfterAnimations(el, [`input[data-action="toggle-hub"][data-monitor-id="${mon.id}"][data-hub="${el.dataset.hub}"]`]);
+          // Let the delayed check stroke finish before rebuilding the monitor card.
+          scheduleRenderAfterAnimations(el, [`input[data-action="toggle-hub"][data-monitor-id="${mon.id}"][data-hub="${el.dataset.hub}"]`], 240);
         }
       } else if (action === "select-monitor-mode") {
         const mon = state.monitors.find((m) => m.id === el.dataset.monitorId);
