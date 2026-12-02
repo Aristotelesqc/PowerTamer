@@ -416,7 +416,7 @@ Use **Segoe UI Variable** optical families. Never set `font-size` on `html` or `
 - `.u-sr-only` — visually hidden, screen-reader accessible text (the only rule permitted to use `!important`)
 - `.u-tabular` — tabular numerals (`font-variant-numeric: tabular-nums`)
 - `.u-truncate` — single-line ellipsis truncation
-- `.u-scroll-region` — bounded scroll container (never `scrollbar-width: thin`)
+- `.u-scroll-region` — bounded scroll container with `scrollbar-gutter: stable` to prevent width jumps when content expands (never `scrollbar-width: thin`)
 
 Adding any other utility requires the owner's approval, a new ADR superseding that part of ADR 0002, and an update to this file.
 
