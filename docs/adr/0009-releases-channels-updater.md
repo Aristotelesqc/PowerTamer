@@ -62,9 +62,10 @@ Every build computes a machine-readable SemVer string and a human-readable displ
    `MINOR` version (`0.2.0` after `v0.1.0`), both `dev` rolling builds and PRs targeting `dev` derive
    `<next-version>` / `<base-version>` directly from `dev`'s `Cargo.toml` without arithmetic
    guessing;
-2. `<merges>`: first-parent merge count (`git rev-list --first-parent --count HEAD`), requiring full
-   git history (`fetch-depth: 0` in CI so shallow clones never undercount); `<merges4>` is `<merges>`
-   zero-padded to at least four digits (e.g. `0042`);
+2. `<merges>`: first-parent commit count (`git rev-list --first-parent --count HEAD`), counting
+   **all** commits along the first-parent chain (both direct commits and merge commits, not only
+   merge commits), requiring full git history (`fetch-depth: 0` in CI so shallow clones never
+   undercount); `<merges4>` is `<merges>` zero-padded to at least four digits (e.g. `0042`);
 3. `<sha7>`: 7-character lowercase abbreviated commit hash (`git rev-parse --short=7 HEAD`);
 4. `<code-name>`: deterministic `<adjective>-<noun>` code name indexed solely from commit SHA bytes
    via a clean, curated static adjective/noun wordlist table compiled into `build.rs` / a shared
@@ -84,9 +85,10 @@ Every build computes a machine-readable SemVer string and a human-readable displ
   released `main` version and strictly below the upcoming `<next-version>` `main` release under
   SemVer 2.0.0 precedence.
 - A build script (`build.rs`) backed by the shared version/wordlist table embeds the resolved fields
-  (`semver`, `label`, `channel`, `commit_sha7`, `merge_count`, `dirty`) into both `powertamer` and
-  `powertamer-ui` at compile time from CI environment inputs (falling back to `<version>-local` and
-  local git dirty inspection when built locally without CI release metadata).
+  (`semver`, `label`, `channel`, `commit_sha7`, `merge_count` — preserving the field name for the
+  first-parent commit count — and `dirty`) into both `powertamer` and `powertamer-ui` at compile
+  time from CI environment inputs (falling back to `<version>-local` and local git dirty inspection
+  when built locally without CI release metadata).
 
 #### Surfacing build identity
 
@@ -130,7 +132,7 @@ permanent `canary` branch is explicitly deferred (see Rejected below).
 | Ref | Purpose | Version / tag rule | Published output |
 |---|---|---|---|
 | `main` | Stable releases | **Release PRs** (`dev -> main` promotion or hotfix carrying a `Cargo.toml` bump) MUST use a merge commit (never squashed) and raise `Cargo.toml` version strictly above the **highest SemVer `v*` tag reachable on `main`** (enforced on release publication / release PRs). **Non-release governance/docs PRs** to `main` (e.g. `AGENTS.md`, ADRs) and pre-`v0.1.0` PRs do NOT require a version bump and do NOT publish a release | On a release bump / tag on `main`: GitHub Release `v<version>` containing per-user portable archive `powertamer-v<version>-windows-x64.zip`, `SHA256SUMS.txt`, `stable.json` + detached Minisign signature `stable.json.minisig`, and GitHub Build Provenance Attestation (`actions/attest-build-provenance`) |
-| `dev` | Rolling integration | Default PR target after `v0.1.0`; carries `<next-version>` in `Cargo.toml` and builds as `<next-version>-dev.<merges>+<sha7>` | Replaces rolling GitHub pre-release **`dev-channel`** containing `powertamer-dev-windows-x64.zip`, `SHA256SUMS.txt`, and `dev.json` + detached Minisign signature `dev.json.minisig` |
+| `dev` | Rolling integration | Default PR target after `v0.1.0`; carries `<next-version>` in `Cargo.toml` and builds as `<next-version>-dev.<merges>+<sha7>` | Updates rolling GitHub pre-release **`dev-channel`** by uploading immutable version/commit-identified archive `powertamer-<semver>-windows-x64.zip` and `SHA256SUMS.txt` before promoting `dev.json` + detached Minisign signature `dev.json.minisig` (preserving the prior archive until promotion completes) |
 | Pull request `<n>` | Pre-merge validation | `<base-version>-pr.<n>.<merges>+<sha7>` from target branch `Cargo.toml` | CI workflow artifacts only (never public releases or channel manifests) |
 
 - **Release vs. non-release `main` PR separation:**
@@ -147,11 +149,26 @@ permanent `canary` branch is explicitly deferred (see Rejected below).
   - Hotfixes merged to `main` (bumping `PATCH` and publishing `vX.Y.Z`) MUST be merged back down
     (`main -> dev`) via a reviewed merge-commit pull request so `dev` remains descended from `main`
     and never loses hotfixes (keeping `dev`'s higher `MINOR` version in `Cargo.toml`).
-- **Atomic rolling `dev-channel` updates:** When a push to `dev` updates the rolling `dev-channel`
-  pre-release, CI uploads `powertamer-dev-windows-x64.zip` and `SHA256SUMS.txt` **before** updating
-  `dev.json` and `dev.json.minisig` so an updater polling `dev.json` never observes a manifest
-  pointing to an unuploaded or mismatched archive or a mismatched signature.
-- **CI release prerequisites:** Release jobs run with `fetch-depth: 0` (exact first-parent merge
+- **Fail-closed, recoverable rolling `dev-channel` promotion:** GitHub Releases asset replacement
+  updates multiple assets sequentially rather than as a single-step multi-asset atomic commit;
+  therefore `dev-channel` publication provides **fail-closed integrity and recoverable promotion**,
+  never single-step multi-asset atomicity:
+  - **Immutable archive upload before metadata promotion:** CI publishes immutable
+    version/commit-identified archive filenames (`powertamer-<semver>-windows-x64.zip`, paired with
+    `SHA256SUMS.txt`), uploads and verifies them on `dev-channel` **before** promoting `dev.json`
+    and `dev.json.minisig`, preserves the previously referenced archive while promotion runs, and
+    deletes superseded old archives only **after** `dev.json` and `dev.json.minisig` promotion
+    succeeds.
+  - **Serialized publication & tip/high-water check:** The `dev-channel` release workflow runs under
+    a serialized workflow `concurrency` group without mid-promotion cancellation
+    (`cancel-in-progress: false`) and verifies immediately before promoting `dev.json` that the
+    built commit is still the current `dev` branch tip and strictly above the currently published
+    `dev` high-water mark, so slower older workflows can never overwrite newer metadata.
+  - **Bounded client retries:** Because `dev.json` and `dev.json.minisig` are replaced as separate
+    assets, an updater encountering a transiently mismatched `dev.json` / `dev.json.minisig` pair
+    performs bounded retries with short backoff and fails closed with `update_signature_invalid` if
+    the mismatch persists.
+- **CI release prerequisites:** Release jobs run with `fetch-depth: 0` (exact first-parent commit
   count), locked builds (`--locked`), full test/lint gates, and least-privilege GitHub permissions
   (`contents: write`, `id-token: write`, `attestations: write` scoped strictly to release workflows
   on protected branches, never to PR workflows).
@@ -226,16 +243,28 @@ permanent `canary` branch is explicitly deferred (see Rejected below).
    (accessible only to `main` and `dev` release workflows, never to pull-request builds). An
    offline encrypted backup copy of the signing private key is held outside GitHub Actions under
    owner custody for disaster recovery and planned key rotation.
-3. **Key rotation and revocation:**
-   - **Planned rotation:** Ships cleanly in two releases using `[active_key, next_key]` — first a
-     bridge release signed with `active_key` whose binary already trusts both `active_key` and
-     `next_key`, followed by switching `POWERTAMER_UPDATE_SIGNING_KEY` to `next_key` and retiring
-     the old key in a subsequent release once clients have passed the bridge version (enforced via
-     `min_supported_upgrade_from`).
-   - **Compromise / revocation:** Because there is no remote key-revocation server, any key that
-     must be revoked out-of-band **fails closed**: automatic updates signed by the revoked key are
-     blocked, and users recover by verifying and manually installing a fresh signed release
-     (`actions/attest-build-provenance` + `SHA256SUMS.txt` + updated public key set).
+3. **Threat model, planned key rotation (`[active_key, next_key]`), and emergency revocation:**
+   - **Planned rotation (bridge release):** `[active_key, next_key]` supports **planned** key
+     rotation across a signed bridge release, not autonomous out-of-band revocation of a
+     compromised key:
+     - *Before the bridge release:* installed binaries pin `[K1]` and accept only manifests signed
+       by `K1`;
+     - *During the bridge release:* CI signs the bridge release with `K1`, while the bridge binary
+       already pins `[K1, K2]` and accepts manifests signed by either `K1` or `K2`;
+     - *After the bridge release:* `POWERTAMER_UPDATE_SIGNING_KEY` switches to `K2` and subsequent
+       releases pin `[K2]` (retiring `K1`), with `min_supported_upgrade_from` set to at least the
+       bridge version so older builds are not offered a `K2`-only manifest they cannot verify.
+       Clients that miss the bridge release cannot auto-update across the key-retirement boundary
+       and must update manually from an independently verified GitHub Release.
+   - **Emergency revocation (compromised signing key):** Because there is no online key-revocation
+     server, an already-installed binary pinning a compromised key **cannot** automatically detect
+     that the key was compromised or revoke that key on its own (`min_supported_upgrade_from` inside
+     a manifest signed by a compromised key cannot revoke that key, because an attacker holding
+     that key can sign a higher version). Emergency revocation therefore requires an explicit
+     **manual recovery path**: users verify a clean release independently via GitHub Build
+     Provenance Attestation (`gh attestation verify` against `actions/attest-build-provenance`),
+     `SHA256SUMS.txt`, and the official release announcement, and manually install a new binary
+     carrying a fresh pinned public key set (removing the compromised key).
 4. **Signed manifest (`stable.json` + `stable.json.minisig` / `dev.json` + `dev.json.minisig`):**
    Each channel publishes a JSON manifest accompanied by a **detached Minisign signature**
    (`stable.json.minisig`, `dev.json.minisig`), verifiable both by standard `minisign` tooling and
@@ -262,17 +291,24 @@ permanent `canary` branch is explicitly deferred (see Rejected below).
      `arch == "x64"` (matching the compiled target architecture), verify `running_version >=
      min_supported_upgrade_from`, and verify that the archive download URL resolves to GitHub
      Releases (allowing only verified `302` redirects to GitHub CDN hosts);
-   - **Anti-replay / freeze policy (remote manifests):** Reject any manifest whose SemVer is older
-     than the running build or older than the persisted per-channel high-water mark
-     (`highest_accepted_version` for that channel), or whose `published_at_utc` regresses relative
-     to the persisted per-channel monotonic `highest_published_at_utc`. When the user explicitly
-     confirms a `Dev -> Stable` channel switch, waive **only** the `>= running_build` check —
-     **never** waive the `stable` per-channel high-water mark, monotonic `stable`
-     `published_at_utc`, compiled-in `stable_base_floor`, or `schema_ceilings` — and display the
-     target `Stable` `version`, `label`, and `published_at_utc` in the confirmation prompt. *(This
-     anti-replay/freeze policy is strictly separate from the local known-good `.prev` startup
-     rollback defined below, which restores only the immediately preceding healthy local install if
-     a newly swapped build crashes before readiness.)*
+   - **Rollback / replay protection vs. freeze detection (remote manifests):**
+     - *Rollback / replay protection:* Reject any manifest whose SemVer is older than the running
+       build or older than the persisted per-channel high-water mark (`highest_accepted_version` for
+       that channel), or whose `published_at_utc` regresses relative to the persisted per-channel
+       monotonic `highest_published_at_utc`. When the user explicitly confirms a `Dev -> Stable`
+       channel switch, waive **only** the `>= running_build` check — **never** waive the `stable`
+       per-channel high-water mark, monotonic `stable` `published_at_utc`, compiled-in
+       `stable_base_floor`, or `schema_ceilings` — and display the target `Stable` `version`,
+       `label`, and `published_at_utc` in the confirmation prompt. *(This remote rollback/replay
+       guard is strictly separate from the local known-good `.prev` startup rollback defined below,
+       which restores only the immediately preceding healthy local install if a newly swapped build
+       crashes before readiness.)*
+     - *Freeze-detection boundary:* High-water marks and monotonic `published_at_utc` reject
+       older or replayed manifests relative to locally observed state, **not** indefinite
+       withholding of newer updates (freeze attacks) by a compromised mirror, CDN, or signing key.
+       Detecting freeze attacks requires an external freshness policy or trusted out-of-band source
+       (such as checking GitHub Releases directly or a future time-bounded metadata contract) and is
+       explicitly not promised by high-water marks alone.
    - Download the archive into a controlled staging path under `%LOCALAPPDATA%\PowerTamer\updates\`,
      enforce `size_bytes`, verify the streaming `SHA-256` digest matches the signed manifest (and
      `SHA256SUMS.txt` when present), reject path-traversal entries (`..`, rooted paths, ADS) during
@@ -314,53 +350,105 @@ a monitor off, drop a streaming host's display yield, or collide across same-acc
      `update_other_session_active` rather than colliding on `.prev` file locks or leaving stale
      in-memory code running).
 - **Authorized swap triggers:**
-  - **Explicit user confirmation ("Restart to update"):** Refuses with `update_other_session_active`
-    if another same-account session holds the install directory, and warns/refuses if a live
-    `Remote-stream lease` is active rather than breaking the stream yield. Otherwise runs normal
-    clean shutdown restoration (same bounded restore semantics as `core.quit` / `WM_CLOSE` in
-    [ADR 0005](0005-mutation-journal.md) section 4).
+  - **Explicit user confirmation ("Restart to update"):**
+    - *Permitted* only when zero live leases exist, no peer same-account session holds the install,
+      and clean shutdown restoration completes (`verified` restoration or a compatible
+      [ADR 0005](0005-mutation-journal.md) journal handoff with zero active in-flight DDC workers
+      and zero live leases).
+    - *Refused* (leaving installed binaries untouched with a language-neutral reason code) when
+      another same-account session holds the install (`update_other_session_active`) or peer session
+      state is unknown, any `Remote-stream lease` is active (never breaking a stream yield), any
+      native DDC worker remains in flight at the shutdown deadline, or restore failed or timed out
+      leaving an unresolved in-flight mutation (`intent` / `failed`). PowerTamer MUST NEVER
+      conflate `SetVCPFeature` / restore API return, verified restoration (`0xD6 == 1`), and
+      timeout, and MUST NEVER discard [ADR 0005](0005-mutation-journal.md) evidence to force an
+      update.
   - **Opt-in automatic apply:** Permitted **only** when in a clean `Active` baseline passing all five
     hard safety gates above (zero live leases, zero active DDC/CI jobs, `passive_yielded == false`,
     no `degraded` / owned-off / `restore_unverified` journal state, and no peer same-account
     session).
-- **Clean handoff, pre-swap draining, keep-awake continuity, and known-good rollback supervisor:**
-  1. **Staging lock & `updating_draining` gate:** Acquire an exclusive
-     `%LOCALAPPDATA%\PowerTamer\updates\update.lock` handle (separate from `monitor.lock`) and verify
-     no peer same-account session holds `powertamer` or `powertamer-ui`. Enter an explicit
-     **`updating_draining`** state that rejects new `lease.acquire` requests
-     (`action_unavailable` / `update_in_progress`), blocks new automatic DDC/CI Off writes and new
-     `powertamer-ui` launches, and drains only in-flight bounded restores.
-  2. **Stage and verify:** Verify detached Minisign signature + `SHA-256` + `files[]` completeness
-     and extract the new files into `%LOCALAPPDATA%\PowerTamer\updates\staged\<version>\`.
-  3. **Keep-awake (`#12`) continuity & clean core shutdown:** If keep-awake (`#12`) is enabled, hand
-     off keep-awake continuity to the known-good supervisor (which holds a bounded temporary
-     `PowerRequestSystemRequired` across the brief swap window until the new core signals healthy
-     startup and re-arms its own request), preventing an unintended idle-sleep drop during swap.
-     Signal `WM_CLOSE` / bounded shutdown cleanup — restore eligible owned monitors, remove the
-     native tray icon (`Shell_NotifyIcon(NIM_DELETE)`), close named-pipe listeners
-     (`\\.\pipe\PowerTamer.Core.v1.s<session_id>`), close `powertamer-ui` (awaiting
-     `powertamer-ui.exe` exit via its tracked process handle or `GetNamedPipeClientProcessId` +
-     `OpenProcess`), and release `monitor.lock` and `Local\PowerTamer.Core`.
-  4. **Known-good rollback supervisor & atomic swap:** **Never** execute an untested newly
-     extracted/staged binary as the rollback supervisor. Instead, the **known-good old binary** (via
-     a renamed `.prev` self-copy or separate already-verified swapper from the known-good install)
-     waits on the old `powertamer.exe` (and `powertamer-ui.exe`) process handle exit within a
-     bounded timeout (confirming `Local\PowerTamer.Core` is released), moves the current install set
-     to `.prev` backups (`powertamer.exe.prev`, `powertamer-ui.exe.prev`, plus every manifest-listed
-     `files[]` entry) with bounded retry for transient `ERROR_SHARING_VIOLATION`, and moves the
-     verified staged files into `%LOCALAPPDATA%\PowerTamer\bin\`.
-  5. **Relaunch and health-checked commit / explicitly authorized `.prev` rollback:** The known-good
-     supervisor launches the new `powertamer.exe` with a post-update verification marker and monitors
-     startup up to a bounded health deadline. Once the new `powertamer.exe` initializes its hidden
-     window, completes [ADR 0005](0005-mutation-journal.md) startup reconciliation, opens its named
-     pipe, re-arms `#12` keep-awake if enabled, and enters its healthy event loop, it signals
-     healthy startup, releases the supervisor's temporary power request, commits the update state,
-     and removes `.prev` backups (after confirmation). Distinct from the anti-replay / freeze policy
-     for remote manifests, the supervisor is **explicitly authorized** to roll back locally to the
-     immediately preceding healthy `.prev` installation if the newly swapped binary crashes or fails
-     to reach healthy startup within the deadline: it restores the `.prev` backup files, relaunches
-     the previous healthy version, logs `update_rollback_triggered`, and records the failed target
-     version so auto-apply does not crash-loop endlessly into the broken build.
+- **Global `update.lock` & lock ordering (`%LOCALAPPDATA%\PowerTamer\updates\update.lock`):**
+  - **Honored by every launch touching `bin\`:** Every ordinary `powertamer`, `powertamer-ui`, CLI,
+    and installer launch touching `%LOCALAPPDATA%\PowerTamer\bin\` MUST acquire a **shared read
+    lock** on `%LOCALAPPDATA%\PowerTamer\updates\update.lock` before loading/executing or mutating
+    installed files and hold it while active; update swaps, `.prev` rollbacks, `update-tx.json`
+    recovery, and installer replacements require an **exclusive lock** on `update.lock` (failing
+    closed when held or when peer session state is unknown, closing the check-then-act launch race
+    after peer inspection).
+  - **Deterministic lock ordering:** Processes acquiring multiple locks MUST acquire them strictly
+    in the order `update.lock` -> `monitor.lock` -> `monitors.lock` / singleton
+    (`Local\PowerTamer.Core`), never in reverse.
+  - **Unprotected-gap-free handoff:** When spawning the known-good supervisor, the core MUST NOT
+    release `update.lock` and let the supervisor re-acquire it later; instead it transfers the
+    exclusive `update.lock` handle across process creation (via handle inheritance / duplication
+    before closing the core's handle) so `update.lock` remains held without any unprotected gap.
+- **Clean handoff, durable transaction record, post-swap validation, and known-good rollback
+  supervisor:**
+  1. **Exclusive lock & `updating_draining` gate:** Acquire the exclusive `update.lock` handle (and
+     verify no peer same-account session holds `powertamer` or `powertamer-ui`, failing closed if
+     session state is unknown). Enter **`updating_draining`**, rejecting new `lease.acquire`
+     requests (`action_unavailable` / `update_in_progress`), blocking new automatic DDC/CI Off
+     writes and new `powertamer-ui` launches, and draining only in-flight bounded restores.
+  2. **Stage and verify (`staging`):** Verify detached Minisign signature + `SHA-256` + `files[]`
+     completeness, validate `schema_ceilings` against local config and
+     [ADR 0005](0005-mutation-journal.md) journal versions, and extract the new files into
+     `%LOCALAPPDATA%\PowerTamer\updates\staged\<version>\`.
+  3. **Keep-awake (`#12`) continuity & clean core shutdown:** Only if `#12` keep-awake is already
+     enabled and authorized, hand off a bounded temporary `PowerRequestSystemRequired` hold to the
+     known-good supervisor; that hold is strictly bounded to the swap/health deadline (released
+     immediately on commit, rollback, or deadline expiry) and respects explicit user sleep/shutdown
+     and existing `#12` authorization. Signal `WM_CLOSE` / bounded shutdown cleanup — restore
+     eligible owned monitors (aborting the update if restoration fails/times out or any DDC worker
+     remains in flight), remove the native tray icon (`Shell_NotifyIcon(NIM_DELETE)`), close
+     named-pipe listeners (`\\.\pipe\PowerTamer.Core.v1.s<session_id>`), close `powertamer-ui`
+     (awaiting `powertamer-ui.exe` exit via its tracked process handle or
+     `GetNamedPipeClientProcessId` + `OpenProcess`), and release `monitor.lock` and
+     `Local\PowerTamer.Core` while keeping `update.lock` held continuously across supervisor spawn.
+  4. **Durable update transaction record (`update-tx.json`) & known-good swap (`backing_up` ->
+     `swapping`):** **Never** execute an untested newly extracted/staged binary as the rollback
+     supervisor. Preserve a copy of the **last known healthy supervisor** outside `bin\` under
+     `%LOCALAPPDATA%\PowerTamer\updates\` until `phase == "committed"`. The supervisor owns
+     `%LOCALAPPDATA%\PowerTamer\updates\update-tx.json` (written atomically via `FlushFileBuffers` +
+     `MoveFileExW(..., MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)`), recording
+     `schema_version`, `tx_id`, `channel`, `from_version`, `to_version`, `old_files[]` and
+     `new_files[]` with verified `sha256` hashes, `supervisor_path`, `config_backup_path`,
+     `phase` (`"staging"`, `"backing_up"`, `"swapping"`, `"verifying"`, `"rolling_back"`,
+     `"committed"`), and `recovery_disposition`. The supervisor waits on the old `powertamer.exe`
+     (and `powertamer-ui.exe`) process handle exit within a bounded timeout, snapshots any
+     pre-migration config backup, moves the current install set to `.prev` backups (`backing_up`),
+     and moves the verified staged files into `%LOCALAPPDATA%\PowerTamer\bin\` (`swapping`) with
+     bounded retry for transient `ERROR_SHARING_VIOLATION`.
+  5. **Post-swap validation startup phase & readiness commit point (`verifying` -> `committed` /
+     `rolling_back`):** The supervisor transitions `update-tx.json` to `phase = "verifying"` and
+     launches the new `powertamer.exe` with a post-update verification marker, monitoring startup up
+     to a bounded health deadline:
+     - *Validation phase restrictions:* When launched with the post-update verification marker, the
+       new `powertamer.exe` **MUST NOT** issue any new persistent hardware mutations
+       ([ADR 0005](0005-mutation-journal.md)) and **MUST NOT** commit irreversible config or journal
+       schema migrations until startup readiness and compatibility are established.
+     - *Readiness commit point:* Once the new `powertamer.exe` verifies helper/schema compatibility,
+       initializes its hidden window, opens its named pipe, re-arms `#12` keep-awake if enabled,
+       and confirms [ADR 0005](0005-mutation-journal.md) journal readability/compatibility, it
+       signals healthy startup to the supervisor. The supervisor releases the temporary power request
+       and durably writes `update-tx.json` `phase = "committed"` — the exact **readiness commit
+       point** after which automatic `.prev` rollback stops permanently for that update. Only after
+       `committed` does the new `powertamer.exe` commit any staged config migration, enter its
+       normal event loop, and run [ADR 0005](0005-mutation-journal.md) startup reconciliation; `.prev`
+       backups, the pre-migration config backup, and the preserved supervisor copy are cleaned up
+       only post-commit.
+     - *`.prev` rollback on failed readiness:* Distinct from the remote rollback/replay guard, if the
+       newly swapped binary crashes or misses the health deadline before `committed`, the supervisor
+       transitions `update-tx.json` to `phase = "rolling_back"`, restores `.prev` files and the
+       pre-migration config backup (after checking target schema compatibility, and **never**
+       overwriting a current [ADR 0005](0005-mutation-journal.md) journal), relaunches the previous
+       healthy version, logs `update_rollback_triggered`, and records the failed target version so
+       auto-apply does not crash-loop endlessly into the broken build.
+  6. **Ordinary startup inspection of `update-tx.json`:** Every ordinary `powertamer.exe` launch
+     MUST inspect `update-tx.json` (under `update.lock`) **before** initializing normal runtime,
+     UI, or hardware policies. If `update-tx.json` records any incomplete phase (`backing_up`,
+     `swapping`, `verifying`, or `rolling_back`), ordinary startup MUST NOT execute a potentially
+     half-swapped binary set; it resumes or rolls back via the preserved known-good supervisor
+     according to `recovery_disposition` and verified `sha256` sets.
 
 #### Elevated helper trust boundary (`#47` / ADR 0007)
 
@@ -381,7 +469,7 @@ a monitor off, drop a streaming host's display yield, or collide across same-acc
   language-neutral status / `unavailable_reason` (`elevation_helper_version_mismatch` /
   `helper_update_required`) until the user completes the elevated update.
 
-#### Policy preservation, channel-switch data, and schema safety (`Dev -> Stable`)
+#### Policy preservation, staged schema transitions, and channel-switch safety
 
 - **Never alter user-configured policies on update:** Updates and channel switches **never** silently
   alter, reset, or re-enable user-configured policies — including `#12` keep-awake state, monitor
@@ -389,18 +477,30 @@ a monitor off, drop a streaming host's display yield, or collide across same-acc
   `Paused`/`Disabled` states, and update policy/channel preferences. User configuration and
   [ADR 0005](0005-mutation-journal.md) journal files stay outside `%LOCALAPPDATA%\PowerTamer\bin\`
   and remain intact across binary swaps and `.prev` rollbacks.
-- Core configuration and [ADR 0005](0005-mutation-journal.md)'s recovery journal
-  (`"schema_version": 1`) carry explicit schema versions.
-- `Stable -> Dev` upgrades run forward-only migrations cleanly.
-- Switching `Dev -> Stable` can cross a schema boundary where `Dev` already wrote a higher config or
-  journal `schema_version` than the older `Stable` release supports.
-- **Safe refusal on incompatible downgrade:**
-  1. Before initiating a `Dev -> Stable` downgrade, `powertamer` checks local configuration and
-     journal schema versions against the target `Stable` manifest's `schema_ceilings.config` and
-     `schema_ceilings.journal` (and `Stable` enforces its own startup ceiling per
-     [ADR 0005](0005-mutation-journal.md) section 3's `.unsupported-v<N>-<utc_ts>` quarantine rule);
-  2. If local state carries a schema version higher than `Stable` supports, PowerTamer warns the
-     user and **refuses automatic silent downgrade**;
+- **Explicit schema versions & separated rollback rules:** Core configuration and
+  [ADR 0005](0005-mutation-journal.md)'s recovery journal (`"schema_version": 1`) carry explicit
+  schema versions:
+  - *Configuration rollback:* Forward-only config migrations are either deferred until the readiness
+    commit point (`update-tx.json` `phase == "committed"`) or paired with a pre-migration config
+    backup snapshot retained until post-commit so a failed startup restores the prior config cleanly.
+  - *ADR 0005 journal preservation:* PowerTamer **MUST NEVER** overwrite or replace a current
+    [ADR 0005](0005-mutation-journal.md) recovery journal with an earlier pre-update snapshot after
+    any real hardware mutation has occurred. Because new persistent hardware mutations and
+    irreversible schema migrations are forbidden during the post-swap validation startup phase
+    before `committed`, a `.prev` rollback preserves current [ADR 0005](0005-mutation-journal.md)
+    recovery evidence intact.
+- **Universal schema compatibility checks:** Config and [ADR 0005](0005-mutation-journal.md) journal
+  schema compatibility checks (`schema_ceilings.config`, `schema_ceilings.journal`, and each
+  binary's own startup schema ceiling per [ADR 0005](0005-mutation-journal.md) section 3's
+  `.unsupported-v<N>-<utc_ts>` quarantine rule) MUST be enforced across **all** upgrade and
+  rollback paths (`Stable -> Dev`, `Dev -> Dev`, `Dev -> Stable`, and `.prev` crash rollback), not
+  only explicit `Dev -> Stable` channel switches.
+- **Safe refusal on incompatible downgrade (`Dev -> Stable` or rollback boundary):**
+  1. Before initiating an update, channel switch, or `.prev` rollback, `powertamer` (or the
+     known-good supervisor) checks local configuration and journal schema versions against the target
+     manifest/binary's `schema_ceilings.config` and `schema_ceilings.journal`;
+  2. If local state carries a schema version higher than the target build supports, PowerTamer warns
+     the user and **refuses automatic silent downgrade**;
   3. The user is offered explicit recovery choices (stay on `Dev`, export/back up local settings and
      recovery reports first, or explicitly reset incompatible state after any owned monitors are
      restored) — never silently discarding user configuration or misparsing newer schemas, and never
@@ -429,12 +529,14 @@ a monitor off, drop a streaming host's display yield, or collide across same-acc
 - **`#57` (packaging, signing, auto-updater):** Implements deterministic build-identity embedding
   (`build.rs` + shared curated static adjective-noun wordlist crate, plus
   `tauri.conf.json`/`package.json` version sync), GitHub Release automation (`v<version>` portable
-  ZIP under `%LOCALAPPDATA%\PowerTamer\bin\` on `main` + `actions/attest-build-provenance`, rolling
-  `dev-channel` pre-release on `dev`, without Authenticode signing during `0.x`), detached Minisign
-  manifest signing (`stable.json.minisig`, `dev.json.minisig`) via `POWERTAMER_UPDATE_SIGNING_KEY`
-  with offline encrypted key custody outside GitHub Actions, `[active_key, next_key]` key-rotation
-  support, and the Rust-side native updater (`WinHTTP` + `BCrypt` baseline, `download_and_prompt`
-  default, `update.lock`, `updating_draining`, known-good supervisor, and `.prev` rollback).
+  ZIP under `%LOCALAPPDATA%\PowerTamer\bin\` on `main` + `actions/attest-build-provenance`, and
+  fail-closed, recoverable rolling `dev-channel` promotion with `powertamer-<semver>-windows-x64.zip`
+  on `dev`, without Authenticode signing during `0.x`), detached Minisign manifest signing
+  (`stable.json.minisig`, `dev.json.minisig`) via `POWERTAMER_UPDATE_SIGNING_KEY` with offline
+  encrypted key custody outside GitHub Actions, `[active_key, next_key]` planned bridge rotation,
+  and the Rust-side native updater (`WinHTTP` + `BCrypt` baseline, `download_and_prompt` default,
+  global `update.lock`, `updating_draining`, `update-tx.json`, post-swap validation, known-good
+  supervisor, and `.prev` rollback).
 - **`#14` and `#50`–`#54` (`general` section & tray):** Finalize exact `general` `section.patch`
   fields and `updates.*` `action_id`s on top of [ADR 0006](0006-contracts-protocol-mock.md),
   surface build identity, `Stable`/`Dev` channel switching, and update controls through
@@ -458,11 +560,12 @@ a monitor off, drop a streaming host's display yield, or collide across same-acc
 
 ## Claims to verify (at implementation in `#57`)
 
-- **Deterministic first-parent merge count and code-name stability in CI:** Verify
-  `git rev-list --first-parent --count HEAD` with `fetch-depth: 0` across `dev -> main` merge
-  commits, `main -> dev` hotfix back-merges, and PR merge refs (`refs/pull/<n>/merge` vs head
-  commit), highest-SemVer `v*` tag detection on `main`, and identical `<code-name>` derivation from
-  the shared curated static wordlist across `powertamer` and `powertamer-ui`.
+- **Deterministic first-parent commit count and code-name stability in CI:** Verify
+  `git rev-list --first-parent --count HEAD` (counting all first-parent commits, not only merge
+  commits) with `fetch-depth: 0` across `dev -> main` merge commits, `main -> dev` hotfix
+  back-merges, and PR merge refs (`refs/pull/<n>/merge` vs head commit), highest-SemVer `v*` tag
+  detection on `main`, and identical `<code-name>` derivation from the shared curated static
+  wordlist across `powertamer` and `powertamer-ui`.
 - **Native WinHTTP (`Win32_Networking_WinHttp`) & BCrypt (`Win32_Security_Cryptography`) baseline:**
   Verify HTTPS manifest/archive fetching (including `302` redirects to GitHub CDN hosts), TLS 1.2+
   validation, streaming `SHA-256` verification using Windows APIs first, and justify any minimal
@@ -476,32 +579,55 @@ a monitor off, drop a streaming host's display yield, or collide across same-acc
      `channel`, archive `size_bytes` / `sha256` mismatch, `files[]` missing/extra/mixed-version
      core+UI archive rejection, and Zip Slip / ADS path-traversal rejection — all failing closed with
      installed binaries untouched;
-  2. **Interrupted download / swap (at every stage):** Crash or power/process interruption during
-     download, during extraction/staging, after staging before swap, mid-swap while moving files to
-     `.prev` or into `bin\`, and after swap before health commit — confirming clean recovery or
-     `.prev` restoration without half-swapped binaries;
-  3. **Incompatible schema (`Dev -> Stable`):** Refusal when `schema_ceilings.config` or
-     `schema_ceilings.journal` is lower than local state, preserving user config, policies, and any
-     unresolved [ADR 0005](0005-mutation-journal.md) journal intact;
-  4. **Disk full:** Simulated `ERROR_DISK_FULL` during download, extraction, or `.prev` backup —
+  2. **Rolling `dev-channel` promotion & race fixtures:**
+     - interruption after each asset upload (`powertamer-<semver>-windows-x64.zip`, `SHA256SUMS.txt`,
+       `dev.json`, `dev.json.minisig`), confirming the prior archive remains intact and promotion is
+       recoverable;
+     - transient old/new `dev.json` vs `dev.json.minisig` mismatch triggering bounded client retries
+       and failing closed if the mismatch persists;
+     - out-of-order concurrent `dev` builds, confirming serialized workflow `concurrency` plus the
+       pre-promotion branch-tip and high-water checks prevent slower older workflows from overwriting
+       newer metadata;
+  3. **Interrupted download / swap & transaction boundaries (at every stage):** Crash or power/process
+     interruption during download, during `staging`, after staging before swap, and at each
+     `update-tx.json` / supervisor rename and commit boundary (`backing_up`, `swapping`,
+     `verifying`, `rolling_back`, `committed`), plus ordinary `powertamer` startup encountering an
+     incomplete `update-tx.json` — confirming recovery or `.prev` restoration via the preserved
+     known-good supervisor without running half-swapped binaries;
+  4. **Staged schema transitions & crash after migration before commit:** Config/journal schema
+     upgrade followed by failed post-swap readiness, crash after staged config preparation/migration
+     before `phase == "committed"`, and universal refusal when `schema_ceilings.config` or
+     `schema_ceilings.journal` is incompatible on upgrade or rollback — preserving prior config
+     snapshots, user policies, and any unresolved [ADR 0005](0005-mutation-journal.md) journal
+     intact without issuing hardware mutations before commit;
+  5. **Disk full:** Simulated `ERROR_DISK_FULL` during download, extraction, or `.prev` backup —
      failing closed, cleaning temporary partial staging files, and leaving installed binaries intact;
-  5. **Locked binaries:** Transient `ERROR_SHARING_VIOLATION` retries during `.prev` backup/restore
+  6. **Locked binaries:** Transient `ERROR_SHARING_VIOLATION` retries during `.prev` backup/restore
      and bounded fail-closed handling when an external handle keeps a binary or sidecar locked;
-  6. **Crash-loop / failed readiness rollback:** Newly swapped binary crashing, exiting early, or
+  7. **Crash-loop / failed readiness rollback:** Newly swapped binary crashing, exiting early, or
      missing the startup health deadline — triggering known-good supervisor restoration of `.prev`,
      relaunch of the previous healthy version, `update_rollback_triggered` logging, and suppression
      of endless retry loops into the failed build;
-  7. **Concurrent session refusal:** `update_other_session_active` refusal when a second
-     same-account Windows session runs `powertamer` or `powertamer-ui` against
-     `%LOCALAPPDATA%\PowerTamer\bin\`;
-  8. **`Dev -> Stable` channel switch:** Confirming explicit user confirmation waives only
+  8. **Concurrent session, `update.lock` races, & manual gate refusals:**
+     - `update_other_session_active` refusal when a second same-account Windows session holds
+       `update.lock` or peer session state is unknown;
+     - concurrent `powertamer`, `powertamer-ui`, CLI, or installer launch immediately after the peer
+       check (blocked by exclusive `update.lock` with deterministic
+       `update.lock -> monitor.lock -> monitors.lock / singleton` order and zero-gap handle handoff);
+     - supervisor exiting or crashing while holding `update.lock` (OS releases lock cleanly, bounded
+       `#12` keep-awake expires, and next launch recovers from `update-tx.json`);
+     - manual `"Restart to update"` refusal when a `Remote-stream lease` is active, a native DDC
+       worker remains in flight at the shutdown deadline, or restore fails/times out leaving an
+       unresolved mutation;
+  9. **`Dev -> Stable` channel switch:** Confirming explicit user confirmation waives only
      `>= running_build` while strictly enforcing `stable` high-water mark, monotonic
      `published_at_utc`, `stable_base_floor`, and `schema_ceilings`, and never altering
      user-configured policies (keep-awake, monitor opt-ins, schedules, tiers);
-  9. **ADR 0005 recovery under the previous version after rollback:** Confirming that after a
-     failed update rolls back to `.prev`, the restored previous `powertamer.exe` cleanly reads and
-     reconciles any existing [ADR 0005](0005-mutation-journal.md) journal and preserves `#12`
-     keep-awake continuity without lost monitor recovery.
+  10. **Rollback with unresolved ADR 0005 recovery evidence:** Confirming that after a failed update
+      rolls back to `.prev`, the current [ADR 0005](0005-mutation-journal.md) journal was never
+      overwritten by an older snapshot and the restored previous `powertamer.exe` cleanly reads and
+      reconciles any unresolved [ADR 0005](0005-mutation-journal.md) recovery evidence while
+      preserving `#12` keep-awake continuity without lost monitor recovery.
 
 ## Open questions (for the owner)
 
