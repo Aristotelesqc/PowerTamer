@@ -124,6 +124,10 @@ pub enum Observation {
     ResumeAutomatic,
     PowerStatusChange,
     TaskbarCreated,
+    DisplayChange,
+    LockDeadline,
+    StartupReconcileTimeout,
+    LeaseStabilizeTimeout,
     QueryEndSession {
         flags: EndSessionFlags,
     },
