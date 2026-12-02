@@ -1,11 +1,11 @@
 # ADR 0006: Section contracts, local protocol and mock boundary
 
-- Status: proposed
+- Status: accepted
 - Date: 2026-12-02
 - Builds on: [ADR 0001](0001-ui-stack.md), [ADR 0003](0003-interface-language.md),
   [ADR 0004](0004-tier-state-machine.md), [ADR 0005](0005-mutation-journal.md)
 - Issues: #46 (this ADR), #15 (pipe implementation), #14 (tray contract), #11 (parent); coordinates
-  with #29, #36, #38, #44, #45, #47, #49, #50-#54, #59, #60, #63
+  with #12, #29, #36, #38, #44, #45, #47, #49, #50-#54, #59, #60, #63
 
 ## Context
 
@@ -70,10 +70,15 @@ four separately observable layers from ADR 0004 (section 1):
 
 1. **`observed_context`:** Raw and normalized OS/sensor evidence plus cause codes (`presence`,
    `input_origin`, `display_state`, `away_inhibitors`, `pdh_sampler_state`, `cpu_metrics`,
-   `power_source`, `energy_saver`, `active_scheme`, `external_owners`, monitor EDID/capabilities).
-   Unknown evidence never reports positive local presence. When load sampling is stopped (ADR 0004
-   section 5), `observed_context` explicitly reports `sampling_suspended: true` rather than a
-   stale numeric reading.
+   `power_source`, `energy_saver`, `active_scheme`, `external_owners`, monitor EDID/capabilities,
+   and `competing_keep_awake`). Unknown evidence never reports positive local presence. When load
+   sampling is stopped (ADR 0004 section 5), `observed_context` explicitly reports
+   `sampling_suspended: true` rather than a stale numeric reading. For `keepAwake` (#12),
+   `observed_context.competing_keep_awake` reports read-only passive detections (`{ "tool_id":
+   "powertoys_awake" | "process_lasso_keep_awake" | "caffeine" | ..., "detection_source":
+   "process" | "config_file" | "process_and_config", "active": bool }`), refreshed on demand
+   (startup, section read, and keep-awake toggle — zero polling); per Principle 2, PowerTamer warns
+   and offers guided navigation rather than silently mutating third-party configuration files.
 2. **`effective_tier_and_control`:**
    - `effective_tier`: `"active" | "away" | "drowsy"`;
    - `control_mode`: `"automatic" | "disabled" | "paused" | "manual_override" | "remote_stream_lease" | "shutdown"`;
@@ -570,10 +575,11 @@ breaking existing log parsing or conflating diagnostics with recovery:
    | Emitting source | `run` + `fields` (`source`) | `source` (`"core" \| "mock_core" \| "ui_bridge" \| "cli"`) | Component identifier (plus `run` in `core.log`) |
    | Context / state / cause | via `fields` | `detected_context`, `effective_state`, `cause`, `error_code` | Language-neutral codes only; never raw key data or machine-identifying paths |
 
-2. **Schema evolution in `#60`:** Existing `log.rs` `"schema": 1` lines remain valid; `#60` either
-   emits the additional standardized keys inside `fields` on `"schema": 1` (extending `FieldValue`
-   or omitting null keys / flattening structured context) or bumps `LOG_SCHEMA_VERSION` to `2` in
-   its own pull request if promoted to fixed top-level keys with `Null`/structured values.
+2. **Schema evolution in `#60`:** `LOG_SCHEMA_VERSION` remains `1` in `crates/powertamer/src/log.rs`
+   for v0.1 (`"schema": 1`), and bumps cleanly to `schema_version: 2` when `#60` promotes
+   `mono_ms`, `correlation_id`, `origin`, and `source` (with `Null`/structured context fields) to
+   fixed top-level JSON keys in its own pull request. Existing `"schema": 1` lines remain valid for
+   v0.1 parsers.
 3. **Strict separation from ADR 0005's journal:** `core.log` and pipe `event` streams are rotating,
    best-effort, non-authoritative observability streams that may degrade or drop samples under load.
    `%LOCALAPPDATA%\PowerTamer\journal\session-<id>.json` (`schema_version: 1`, ADR 0005) remains the
@@ -695,6 +701,4 @@ non-destructive / adapter-backed real core instance in `#15` and `#38`. Required
 
 ## Open questions (for the owner)
 
-- **For `#60` (`crates/powertamer/src/log.rs`):** When `#60` adds `mono_ms`, `correlation_id`,
-  `origin`, and `source` to `core.log`, should `LOG_SCHEMA_VERSION` bump from `1` to `2` with those
-  as fixed top-level JSON keys, or remain `"schema": 1` emitting them inside `fields`?
+None.
