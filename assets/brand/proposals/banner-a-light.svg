@@ -1,0 +1,142 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 320" width="1280" height="320" fill="none">
+<!-- PowerTamer README banner proposal A (Quiet Fluent, light theme). -->
+<defs>
+  <clipPath id="bal-bg-clip">
+    <rect x="0.5" y="0.5" width="1279" height="319" rx="12"/>
+  </clipPath>
+  <linearGradient id="bal-bg-mica" x1="0%" y1="0%" x2="100%" y2="100%">
+    <stop offset="0%" stop-color="#F7F9FB"/>
+    <stop offset="52%" stop-color="#F3F3F3"/>
+    <stop offset="100%" stop-color="#EDF1F6"/>
+  </linearGradient>
+  <radialGradient id="bal-bg-sheen-tl" cx="16%" cy="14%" r="48%">
+    <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.50"/>
+    <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
+  </radialGradient>
+  <radialGradient id="bal-bg-sheen-tr" cx="88%" cy="22%" r="42%">
+    <stop offset="0%" stop-color="#0078D4" stop-opacity="0.035"/>
+    <stop offset="100%" stop-color="#0078D4" stop-opacity="0"/>
+  </radialGradient>
+  <!-- Embedded PowerTamer app icon definitions (unchanged geometry from app-256.svg). -->
+  <clipPath id="bal-clip">
+    <path d="M 56.27,21.37 L 230.97,26.72 Q 232.19,26.76 232.19,27.98 L 232.19,202.68 Q 232.19,203.91 231.32,204.76 L 201.83,233.81 Q 200.96,234.67 199.73,234.63 L 25.03,229.28 Q 23.81,229.24 23.81,228.02 L 23.81,53.32 Q 23.81,52.09 24.68,51.24 L 54.17,22.19 Q 55.04,21.33 56.27,21.37 Z"/>
+  </clipPath>
+  <radialGradient id="bal-glow-back" gradientUnits="userSpaceOnUse" cx="0" cy="0" r="3" gradientTransform="matrix(88.574 2.712 0 -88.574 121.474 134.085)">
+    <stop offset="0.000" stop-color="#60CDFF" stop-opacity="0.350"/>
+    <stop offset="0.083" stop-color="#60CDFF" stop-opacity="0.209"/>
+    <stop offset="0.167" stop-color="#60CDFF" stop-opacity="0.081"/>
+    <stop offset="0.250" stop-color="#60CDFF" stop-opacity="0.034"/>
+    <stop offset="0.333" stop-color="#60CDFF" stop-opacity="0.017"/>
+    <stop offset="0.417" stop-color="#60CDFF" stop-opacity="0.009"/>
+    <stop offset="0.500" stop-color="#60CDFF" stop-opacity="0.006"/>
+    <stop offset="0.583" stop-color="#60CDFF" stop-opacity="0.004"/>
+    <stop offset="0.667" stop-color="#60CDFF" stop-opacity="0.002"/>
+    <stop offset="0.750" stop-color="#60CDFF" stop-opacity="0.002"/>
+    <stop offset="0.833" stop-color="#60CDFF" stop-opacity="0.001"/>
+    <stop offset="0.917" stop-color="#60CDFF" stop-opacity="0.001"/>
+    <stop offset="1.000" stop-color="#60CDFF" stop-opacity="0.000"/>
+  </radialGradient>
+  <radialGradient id="bal-glow-floor" gradientUnits="userSpaceOnUse" cx="0" cy="0" r="3" gradientTransform="matrix(88.574 2.712 -15.618 15.381 120.850 201.130)">
+    <stop offset="0.000" stop-color="#60CDFF" stop-opacity="0.072"/>
+    <stop offset="0.083" stop-color="#60CDFF" stop-opacity="0.067"/>
+    <stop offset="0.167" stop-color="#60CDFF" stop-opacity="0.055"/>
+    <stop offset="0.250" stop-color="#60CDFF" stop-opacity="0.041"/>
+    <stop offset="0.333" stop-color="#60CDFF" stop-opacity="0.029"/>
+    <stop offset="0.417" stop-color="#60CDFF" stop-opacity="0.021"/>
+    <stop offset="0.500" stop-color="#60CDFF" stop-opacity="0.015"/>
+    <stop offset="0.583" stop-color="#60CDFF" stop-opacity="0.011"/>
+    <stop offset="0.667" stop-color="#60CDFF" stop-opacity="0.008"/>
+    <stop offset="0.750" stop-color="#60CDFF" stop-opacity="0.006"/>
+    <stop offset="0.833" stop-color="#60CDFF" stop-opacity="0.005"/>
+    <stop offset="0.917" stop-color="#60CDFF" stop-opacity="0.004"/>
+    <stop offset="1.000" stop-color="#60CDFF" stop-opacity="0.000"/>
+  </radialGradient>
+  <radialGradient id="bal-glow-left" gradientUnits="userSpaceOnUse" cx="0" cy="0" r="3" gradientTransform="matrix(-15.618 15.381 0 -88.574 54.419 132.666)">
+    <stop offset="0.000" stop-color="#60CDFF" stop-opacity="0.072"/>
+    <stop offset="0.083" stop-color="#60CDFF" stop-opacity="0.067"/>
+    <stop offset="0.167" stop-color="#60CDFF" stop-opacity="0.055"/>
+    <stop offset="0.250" stop-color="#60CDFF" stop-opacity="0.041"/>
+    <stop offset="0.333" stop-color="#60CDFF" stop-opacity="0.029"/>
+    <stop offset="0.417" stop-color="#60CDFF" stop-opacity="0.021"/>
+    <stop offset="0.500" stop-color="#60CDFF" stop-opacity="0.015"/>
+    <stop offset="0.583" stop-color="#60CDFF" stop-opacity="0.011"/>
+    <stop offset="0.667" stop-color="#60CDFF" stop-opacity="0.008"/>
+    <stop offset="0.750" stop-color="#60CDFF" stop-opacity="0.006"/>
+    <stop offset="0.833" stop-color="#60CDFF" stop-opacity="0.005"/>
+    <stop offset="0.917" stop-color="#60CDFF" stop-opacity="0.004"/>
+    <stop offset="1.000" stop-color="#60CDFF" stop-opacity="0.000"/>
+  </radialGradient>
+  <linearGradient id="bal-wall-back" x1="7%" y1="25%" x2="93%" y2="75%">
+    <stop offset="0%" stop-color="#373A41"/>
+    <stop offset="100%" stop-color="#282A2F"/>
+  </linearGradient>
+  <linearGradient id="bal-wall-left" x1="7%" y1="25%" x2="93%" y2="75%">
+    <stop offset="0%" stop-color="#2C2F35"/>
+    <stop offset="100%" stop-color="#1F2126"/>
+  </linearGradient>
+  <linearGradient id="bal-wall-floor" x1="7%" y1="25%" x2="93%" y2="75%">
+    <stop offset="0%" stop-color="#22252A"/>
+    <stop offset="100%" stop-color="#17191D"/>
+  </linearGradient>
+  <linearGradient id="bal-wall-right" x1="7%" y1="25%" x2="93%" y2="75%">
+    <stop offset="0%" stop-color="#33363C"/>
+    <stop offset="100%" stop-color="#26282D"/>
+  </linearGradient>
+  <linearGradient id="bal-bolt" x1="12%" y1="18%" x2="88%" y2="82%">
+    <stop offset="0%" stop-color="#60CDFF"/>
+    <stop offset="100%" stop-color="#0078D4"/>
+  </linearGradient>
+  <linearGradient id="bal-glass-top" x1="7%" y1="25%" x2="93%" y2="75%">
+    <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.39"/>
+    <stop offset="100%" stop-color="#D4D6DA" stop-opacity="0.148"/>
+  </linearGradient>
+  <linearGradient id="bal-glass-front" x1="7%" y1="25%" x2="93%" y2="75%">
+    <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.2"/>
+    <stop offset="100%" stop-color="#B8BCC4" stop-opacity="0.06"/>
+  </linearGradient>
+  <linearGradient id="bal-bevel" x1="7%" y1="25%" x2="93%" y2="75%">
+    <stop offset="0%" stop-color="#C0C3C9"/>
+    <stop offset="100%" stop-color="#9EA2A9"/>
+  </linearGradient>
+  <linearGradient id="bal-rim" x1="7%" y1="25%" x2="93%" y2="75%">
+    <stop offset="0%" stop-color="#7D7F84"/>
+    <stop offset="100%" stop-color="#77797E"/>
+  </linearGradient>
+</defs>
+
+<!-- Clipped Mica backdrop -->
+<g clip-path="url(#bal-bg-clip)">
+  <rect width="1280" height="320" fill="url(#bal-bg-mica)"/>
+  <rect width="1280" height="320" fill="url(#bal-bg-sheen-tl)"/>
+  <rect width="1280" height="320" fill="url(#bal-bg-sheen-tr)"/>
+</g>
+<rect x="0.5" y="0.5" width="1279" height="319" rx="12" stroke="#000000" stroke-opacity="0.06" stroke-width="1"/>
+
+<!-- Fluent card tile holding the app icon -->
+<rect x="64" y="64" width="192" height="192" rx="16" fill="#FBFBFB" fill-opacity="0.82" stroke="#000000" stroke-opacity="0.06" stroke-width="1"/>
+<g transform="translate(80, 80) scale(0.625)" fill="none">
+  <g clip-path="url(#bal-clip)">
+    <polygon points="55.04,21.33 232.19,26.76 232.19,203.91 55.04,198.48" fill="url(#bal-wall-back)"/>
+    <polygon points="23.81,52.09 55.04,21.33 55.04,198.48 23.81,229.24" fill="url(#bal-wall-left)"/>
+    <polygon points="55.04,198.48 232.19,203.91 200.96,234.67 23.81,229.24" fill="url(#bal-wall-floor)"/>
+    <polygon points="200.96,57.52 232.19,26.76 232.19,203.91 200.96,234.67" fill="url(#bal-wall-right)"/>
+    <path d="M 55.04,21.33 L 55.04,198.48 M 55.04,198.48 L 232.19,203.91 M 55.04,198.48 L 23.81,229.24" stroke="#101215" stroke-width="6.11" stroke-linecap="round"/>
+    <polygon points="55.04,21.33 232.19,26.76 232.19,203.91 55.04,198.48" fill="url(#bal-glow-back)"/>
+    <polygon points="55.04,198.48 232.19,203.91 200.96,234.67 23.81,229.24" fill="url(#bal-glow-floor)"/>
+    <polygon points="23.81,52.09 55.04,21.33 55.04,198.48 23.81,229.24" fill="url(#bal-glow-left)"/>
+    <polygon points="131.96,77.13 83.54,140.4 116.07,140.4 109.74,192.27 158.16,129 125.63,129" fill="url(#bal-bolt)"/>
+    <polygon points="55.04,21.33 232.19,26.76 200.96,57.52 23.81,52.09" fill="url(#bal-glass-top)"/>
+    <polygon points="23.81,52.09 200.96,57.52 200.96,234.67 23.81,229.24" fill="url(#bal-glass-front)"/>
+    <path d="M 23.81,52.09 L 200.96,57.52 L 232.19,26.76 M 200.96,57.52 L 200.96,234.67" stroke="url(#bal-bevel)" stroke-width="6.11" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+  <path d="M 56.27,21.37 L 230.97,26.72 Q 232.19,26.76 232.19,27.98 L 232.19,202.68 Q 232.19,203.91 231.32,204.76 L 201.83,233.81 Q 200.96,234.67 199.73,234.63 L 25.03,229.28 Q 23.81,229.24 23.81,228.02 L 23.81,53.32 Q 23.81,52.09 24.68,51.24 L 54.17,22.19 Q 55.04,21.33 56.27,21.37 Z" stroke="url(#bal-rim)" stroke-width="10.93" stroke-linejoin="round"/>
+</g>
+
+<!-- Fluent navigation-style accent indicator pill -->
+<rect x="296" y="102" width="4" height="34" rx="2" fill="#0078D4"/>
+
+<!-- Typography stack -->
+<text x="316" y="138" font-family="Segoe UI Variable Display, Segoe UI Variable Text, Segoe UI, Selawik, sans-serif" font-size="56" font-weight="600" letter-spacing="-0.02em" fill="#1A1A1A">PowerTamer</text>
+<text x="316" y="182" font-family="Segoe UI Variable Display, Segoe UI Variable Text, Segoe UI, Selawik, sans-serif" font-size="28" font-weight="500" fill="#005A9E">Power management with a brain</text>
+<text x="316" y="226" font-family="Segoe UI Variable Display, Segoe UI Variable Text, Segoe UI, Selawik, sans-serif" font-size="20" font-weight="400" fill="#636363">Deterministic control of power, heat, displays, CPU and GPU for always-on Windows PCs.</text>
+</svg>
