@@ -1421,10 +1421,9 @@
 
       /*
        * Plain WinUI 3 CheckBox rows (exact 20 x 20px box, 4px radius).
-       * Uses an inline SVG `mask` for the checkmark glyph instead of rotated CSS
-       * borders so the glyph renders razor-sharp across fractional Windows DPI
-       * scaling factors (125%, 150%, 175%) and remains dead-centred inside the
-       * 20px box via `inset: 0; margin: auto`.
+       * The native input and the centred inline SVG share a grid cell. Keep
+       * the mark in the document so a copied HTML file still shows checked
+       * state, and animate it without changing the label layout.
        */
       .pt-check-list {
         display: flex;
@@ -1433,7 +1432,8 @@
       }
 
       .pt-check-item {
-        display: inline-flex;
+        display: inline-grid;
+        grid-template-columns: 1.25rem minmax(0, 1fr);
         align-items: center;
         gap: var(--space-2);
         min-block-size: 2rem;
@@ -1446,7 +1446,7 @@
 
       .pt-checkbox {
         appearance: none;
-        position: relative;
+        grid-area: 1 / 1;
         inline-size: 1.25rem;
         block-size: 1.25rem;
         margin: 0;
@@ -1469,26 +1469,24 @@
         border-color: var(--accent-fill-default);
       }
 
-      .pt-checkbox::after {
-        content: "";
-        position: absolute;
-        inset: 0;
-        margin: auto;
+      .pt-checkmark {
+        grid-area: 1 / 1;
+        place-self: center;
         inline-size: .75rem;
         block-size: .75rem;
-        background-color: var(--text-on-accent);
-        mask: url("./checkmark.svg") center / contain no-repeat;
+        color: var(--text-on-accent);
+        pointer-events: none;
         opacity: 0;
         transform: scale(0.6);
       }
 
-      .pt-checkbox:checked::after {
+      .pt-checkbox:checked + .pt-checkmark {
         opacity: 1;
         transform: scale(1);
       }
 
       @media (prefers-reduced-motion: no-preference) {
-        .pt-checkbox::after {
+        .pt-checkmark {
           transition-property: opacity, transform;
           transition-duration: var(--motion-duration-fast);
           transition-timing-function: var(--motion-ease-decelerate);
@@ -1500,6 +1498,10 @@
         cursor: not-allowed;
       }
 
+      .pt-checkbox:disabled + .pt-checkmark {
+        color: var(--text-disabled);
+      }
+
       @media (forced-colors: active) {
         .pt-radio,
         .pt-checkbox {
@@ -1507,18 +1509,23 @@
           border-color: ButtonText;
           background-color: Canvas;
         }
-        .pt-radio::after,
-        .pt-checkbox::after {
+        .pt-radio::after {
           background-color: transparent;
+        }
+        .pt-checkmark {
+          forced-color-adjust: none;
+          color: HighlightText;
         }
         .pt-radio:checked,
         .pt-checkbox:checked {
           border-color: Highlight;
           background-color: Highlight;
         }
-        .pt-radio:checked::after,
-        .pt-checkbox:checked::after {
+        .pt-radio:checked::after {
           background-color: HighlightText;
+        }
+        .pt-checkbox:disabled + .pt-checkmark {
+          color: HighlightText;
         }
       }
 
@@ -2962,6 +2969,7 @@
     // =========================================================================
     // 2. Presets, Modes & Fluent 20px / 16px SVG Paths
     // =========================================================================
+    const CHECKBOX_MARK = '<svg class="pt-checkmark" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M2.25 6.25 4.75 8.75 9.75 3.5"/></svg>';
     // MIGRATION NOTE (Rust + Svelte 5):
     //   `PRESETS` and `MODE_ORDER` should come from the Rust core (or a shared
     //   schema) so the UI cannot drift from the real tier hysteresis engine.
@@ -3806,14 +3814,17 @@
                   <div class="pt-check-list">
                     <label class="pt-check-item">
                       <input type="checkbox" class="pt-checkbox" data-action="toggle-hub" data-monitor-id="${m.id}" data-hub="webcam" ${m.hub.webcam ? "checked" : ""}>
+                      ${CHECKBOX_MARK}
                       <span>${escapeHtml(t("monitors.hub.webcam"))}</span>
                     </label>
                     <label class="pt-check-item">
                       <input type="checkbox" class="pt-checkbox" data-action="toggle-hub" data-monitor-id="${m.id}" data-hub="keyboard" ${m.hub.keyboard ? "checked" : ""}>
+                      ${CHECKBOX_MARK}
                       <span>${escapeHtml(t("monitors.hub.keyboard"))}</span>
                     </label>
                     <label class="pt-check-item">
                       <input type="checkbox" class="pt-checkbox" data-action="toggle-hub" data-monitor-id="${m.id}" data-hub="mouse" ${m.hub.mouse ? "checked" : ""}>
+                      ${CHECKBOX_MARK}
                       <span>${escapeHtml(t("monitors.hub.mouse"))}</span>
                     </label>
                   </div>
@@ -3822,6 +3833,7 @@
                       ? `
                         <label class="pt-check-item">
                           <input type="checkbox" class="pt-checkbox" data-action="toggle-hub" data-monitor-id="${m.id}" data-hub="hasOtherInput" ${m.hub.hasOtherInput ? "checked" : ""}>
+                          ${CHECKBOX_MARK}
                           <span>${escapeHtml(t("monitors.hub.otherInput"))}</span>
                         </label>
                       `
@@ -4165,6 +4177,7 @@
         .map((idx) => `
           <label class="pt-check-item">
             <input type="checkbox" class="pt-checkbox" data-action="schedule-day" data-day="${idx}" ${state.schedule.days[idx] ? "checked" : ""} ${state.schedule.enabled ? "" : "disabled"}>
+            ${CHECKBOX_MARK}
             <span>${escapeHtml(t(`keepAwake.day.${idx}`))}</span>
           </label>
         `)
@@ -4540,6 +4553,7 @@
                 (pk) => `
                   <label class="pt-check-item">
                     <input type="checkbox" class="pt-checkbox" data-action="guided-probe" data-probe="${pk}" ${probes[pk] ? "checked" : ""}>
+                    ${CHECKBOX_MARK}
                     <span>${escapeHtml(t(`guided.probe.${pk}`))}</span>
                   </label>
                 `
@@ -4670,26 +4684,48 @@
       }
     }
 
+    function currentPageFocusSelector() {
+      const el = document.activeElement;
+      if (!document.getElementById("page-root").contains(el)) return null;
+      if (el.id) return `#${CSS.escape(el.id)}`;
+      if (el.localName === "h1") return "h1";
+      const disclosure = el.parentElement?.dataset.disclosureId;
+      if (el.localName === "summary" && disclosure) {
+        return `[data-disclosure-id="${CSS.escape(disclosure)}"] > summary`;
+      }
+      if (!el.dataset.action) return null;
+      const attributes = Array.from(el.attributes).filter(({ name }) =>
+        name.startsWith("data-") || (el.type === "radio" && name === "value")
+      );
+      return el.localName + attributes.map(({ name, value }) =>
+        `[${name}="${CSS.escape(value)}"]`
+      ).join("");
+    }
+
     function scheduleRenderAfterAnimations(el, focusSelectors = null, fallbackMs = 190) {
+      // A click or Tab can move focus before an animation finishes. Preserve
+      // that newer target rather than giving focus back to the old control.
+      const render = () => renderPage(
+        document.activeElement === el ? focusSelectors : currentPageFocusSelector()
+      );
       if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
-        renderPage(focusSelectors);
+        render();
         return;
       }
       const seq = ++pendingRenderSeq;
       requestAnimationFrame(() => {
         if (seq !== pendingRenderSeq) return;
-        const anims = el && el.isConnected ? el.getAnimations({ subtree: true }) : [];
+        const animated = el.closest(".pt-check-item") ?? el;
+        const anims = animated.isConnected ? animated.getAnimations({ subtree: true }) : [];
         if (anims.length === 0) {
-          renderPage(focusSelectors);
+          render();
           return;
         }
         Promise.race([
           Promise.allSettled(anims.map((a) => a.finished)),
           new Promise((resolve) => setTimeout(resolve, fallbackMs))
         ]).then(() => {
-          if (seq === pendingRenderSeq) {
-            renderPage(focusSelectors);
-          }
+          if (seq === pendingRenderSeq) render();
         });
       });
     }
