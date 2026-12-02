@@ -14,6 +14,7 @@ ADRs added or superseded (in their own pull request first), or "No decision chan
 ## Test plan
 
 - [ ] Checks for the touched area
+- [ ] UI changes only: WinUI 3 parity verified against `DESIGN.md` and `docs/references/winui3/` (light, dark, high contrast, motion); any intentional deviation noted
 - [ ] Other evidence (run on Windows, monitor behaviour, screenshots): what was run, and what is
       still missing
 

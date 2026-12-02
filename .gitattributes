@@ -3,3 +3,6 @@
 
 # Generated icon files are compared byte for byte by the icon build check.
 /assets/icons/generated/** -text
+
+# Vendored WinUI 3 XAML and Windows design guidance (excluded from GitHub language stats).
+/docs/references/winui3/** linguist-vendored
