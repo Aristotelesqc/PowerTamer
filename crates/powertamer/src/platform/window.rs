@@ -1,6 +1,6 @@
 //! Hidden top-level Win32 message window and notification loop.
 
-use crate::core::{CoreState, EventAction, panic_payload_str};
+use crate::core::{CoreState, EventAction};
 use crate::events::{
     Observation, map_console_display_state, map_end_session_flags, map_power_broadcast,
     map_power_source, map_user_presence, map_wts_session_change,
@@ -511,17 +511,15 @@ unsafe extern "system" fn wnd_proc(
     }));
     match result {
         Ok(lresult) => lresult,
-        Err(payload) => {
-            let message = panic_payload_str(payload.as_ref());
+        Err(_payload) => {
+            // install_panic_hook already logs and flushes the panic payload and source location
+            // before unwinding reaches catch_unwind, so do not emit a duplicate panic record here.
             // SAFETY: hwnd is a valid window handle passed by Windows.
             let ptr = unsafe { GetWindowLongPtrW(hwnd, GWLP_USERDATA) } as *const WindowContext<'_>;
             if !ptr.is_null() {
                 // SAFETY: ptr was installed in WM_NCCREATE and outlives the message loop;
                 // only shared references (&WindowContext) are derived from it.
                 let ctx = unsafe { &*ptr };
-                ctx.logger
-                    .error("panic", &[("message", FieldValue::Str(message))]);
-                ctx.logger.flush();
                 if let Ok(mut core) = ctx.core.try_borrow_mut() {
                     core.set_stop_reason("panic");
                 }
@@ -717,25 +715,29 @@ fn decode_power_broadcast(event: u32, lparam: LPARAM) -> Option<Observation> {
         return None;
     }
 
-    // SAFETY: For PBT_POWERSETTINGCHANGE, Windows passes a valid POWERBROADCAST_SETTING pointer.
-    let setting = unsafe { &*(lparam as *const POWERBROADCAST_SETTING) };
-    if setting.DataLength < 4 {
+    // SAFETY: For PBT_POWERSETTINGCHANGE, Windows passes a valid POWERBROADCAST_SETTING header
+    // and Data buffer of DataLength bytes. Read fields via raw pointers so no reference claims
+    // size_of::<POWERBROADCAST_SETTING>() when DataLength < 4 or reads past the [u8; 1] field.
+    let setting_ptr = lparam as *const POWERBROADCAST_SETTING;
+    let data_length = unsafe { std::ptr::addr_of!((*setting_ptr).DataLength).read_unaligned() };
+    if data_length < 4 {
         return None;
     }
 
+    let power_setting = unsafe { std::ptr::addr_of!((*setting_ptr).PowerSetting).read_unaligned() };
     let mut raw_bytes = [0u8; 4];
-    let data_ptr = std::ptr::addr_of!(setting.Data).cast::<u8>();
-    // SAFETY: DataLength >= 4 guarantees 4 readable bytes starting at setting.Data.
+    let data_ptr = unsafe { std::ptr::addr_of!((*setting_ptr).Data) }.cast::<u8>();
+    // SAFETY: data_length >= 4 guarantees 4 readable bytes starting at (*setting_ptr).Data.
     unsafe {
         std::ptr::copy_nonoverlapping(data_ptr, raw_bytes.as_mut_ptr(), 4);
     }
     let value = u32::from_ne_bytes(raw_bytes);
 
-    if guid_eq(&setting.PowerSetting, &GUID_CONSOLE_DISPLAY_STATE) {
+    if guid_eq(&power_setting, &GUID_CONSOLE_DISPLAY_STATE) {
         Some(map_console_display_state(value))
-    } else if guid_eq(&setting.PowerSetting, &GUID_ACDC_POWER_SOURCE) {
+    } else if guid_eq(&power_setting, &GUID_ACDC_POWER_SOURCE) {
         Some(map_power_source(value))
-    } else if guid_eq(&setting.PowerSetting, &GUID_SESSION_USER_PRESENCE) {
+    } else if guid_eq(&power_setting, &GUID_SESSION_USER_PRESENCE) {
         Some(map_user_presence(value))
     } else {
         None

@@ -2,7 +2,7 @@
 
 use crate::log::{FieldValue, Logger};
 use windows_sys::Win32::Foundation::{
-    CloseHandle, ERROR_ALREADY_EXISTS, ERROR_FILE_NOT_FOUND, GetLastError, HANDLE, TRUE,
+    CloseHandle, ERROR_ALREADY_EXISTS, ERROR_FILE_NOT_FOUND, FALSE, GetLastError, HANDLE,
 };
 use windows_sys::Win32::System::Threading::{CreateMutexW, OpenMutexW};
 
@@ -30,6 +30,7 @@ impl InstanceGuard {
                         ("error_code", FieldValue::U64(u64::from(err))),
                     ],
                 );
+                logger.flush();
             }
             self.handle = std::ptr::null_mut();
         }
@@ -63,7 +64,7 @@ pub fn acquire() -> Result<AcquireResult, u32> {
         .chain(std::iter::once(0))
         .collect();
     // SAFETY: wide_name is nul-terminated UTF-16 and security attributes are optional.
-    let handle = unsafe { CreateMutexW(std::ptr::null(), TRUE, wide_name.as_ptr()) };
+    let handle = unsafe { CreateMutexW(std::ptr::null(), FALSE, wide_name.as_ptr()) };
     if handle.is_null() {
         // SAFETY: GetLastError has no preconditions.
         return Err(unsafe { GetLastError() });

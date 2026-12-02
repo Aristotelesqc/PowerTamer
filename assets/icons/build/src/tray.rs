@@ -185,7 +185,7 @@ fn find_object<'a>(
 
 fn parse_hex_rgb(s: &str) -> Result<Rgb, String> {
     let bytes = s.as_bytes();
-    if bytes.len() != 7 || bytes[0] != b'#' {
+    if bytes.len() != 7 || bytes[0] != b'#' || !bytes[1..].iter().all(u8::is_ascii_hexdigit) {
         return Err(format!("expected #RRGGBB hex color, got \"{s}\""));
     }
     let r = u8::from_str_radix(&s[1..3], 16)
@@ -498,7 +498,7 @@ fn render_native_svg(svg: &str, path: &Path) -> Result<Pixmap, String> {
 mod tests {
     use std::path::Path;
 
-    use super::{Rgb, apply_role_map, parse_themes_json, tokenize_roles};
+    use super::{Rgb, apply_role_map, parse_hex_rgb, parse_themes_json, tokenize_roles};
 
     const SAMPLE_THEMES: &str = r##"{
       "source": "dark",
@@ -585,5 +585,12 @@ mod tests {
             isolated_symbol,
             r##"<svg><rect fill="white"/><rect fill="black"/><path stroke="#000000" fill="#FFFFFF"/></svg>"##
         );
+    }
+
+    #[test]
+    fn rejects_non_ascii_seven_byte_hex_without_panicking() {
+        let input = "#aééa";
+        assert_eq!(input.len(), 7);
+        assert!(parse_hex_rgb(input).is_err());
     }
 }
