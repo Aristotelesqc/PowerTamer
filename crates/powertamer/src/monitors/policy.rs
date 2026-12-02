@@ -155,20 +155,11 @@ impl SessionAuth {
     }
 }
 
-/// Per-instance monitor settings keyed by `resource_id`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// Per-instance monitor settings keyed by `resource_id` (defaults to opted out).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct MonitorInstanceSettings {
     pub opted_in: bool,
     pub wake_at_lock_screen: bool,
-}
-
-impl Default for MonitorInstanceSettings {
-    fn default() -> Self {
-        Self {
-            opted_in: true,
-            wake_at_lock_screen: true,
-        }
-    }
 }
 
 /// Outcome of the pre-write `0xD6` hardware check (ADR 0005 Section 1).
@@ -403,5 +394,16 @@ mod tests {
             Err("manual_override")
         );
         assert!(can_authorize_new_off(true, ControlMode::Active, true, false).is_ok());
+    }
+
+    #[test]
+    fn monitor_instance_settings_default_to_opted_out_and_no_lock_wake() {
+        assert_eq!(
+            MonitorInstanceSettings::default(),
+            MonitorInstanceSettings {
+                opted_in: false,
+                wake_at_lock_screen: false,
+            }
+        );
     }
 }

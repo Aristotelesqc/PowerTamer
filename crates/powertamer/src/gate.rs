@@ -26,6 +26,80 @@ pub trait MutationGate: Send + Sync {
     fn try_acquire(&self) -> Result<Box<dyn GateLease>, GateError>;
 }
 
+/// Acquires a primary canonical gate first and an optional secondary gate second.
+///
+/// Automatically releases the primary lease if secondary acquisition fails, and drops the
+/// secondary lease before the primary lease on release.
+pub struct CompositeGate {
+    primary: Box<dyn MutationGate>,
+    secondary: Option<Box<dyn MutationGate>>,
+}
+
+impl CompositeGate {
+    /// Creates a composite gate with a required `primary` gate and an optional `secondary` gate.
+    pub fn new(primary: Box<dyn MutationGate>, secondary: Option<Box<dyn MutationGate>>) -> Self {
+        Self { primary, secondary }
+    }
+}
+
+struct CompositeGateLease {
+    _secondary: Option<Box<dyn GateLease>>,
+    _primary: Box<dyn GateLease>,
+}
+
+impl GateLease for CompositeGateLease {}
+
+impl MutationGate for CompositeGate {
+    fn try_acquire(&self) -> Result<Box<dyn GateLease>, GateError> {
+        let primary = self.primary.try_acquire()?;
+        let secondary = match &self.secondary {
+            Some(sec) => Some(sec.try_acquire()?),
+            None => None,
+        };
+        Ok(Box::new(CompositeGateLease {
+            _secondary: secondary,
+            _primary: primary,
+        }))
+    }
+}
+
+#[cfg(windows)]
+fn paths_refer_to_same_dir(a: &std::path::Path, b: &std::path::Path) -> bool {
+    if let (Ok(ca), Ok(cb)) = (std::fs::canonicalize(a), std::fs::canonicalize(b)) {
+        return ca == cb;
+    }
+    let normalize = |p: &std::path::Path| -> String {
+        p.to_string_lossy()
+            .replace('/', "\\")
+            .trim_end_matches('\\')
+            .to_ascii_uppercase()
+    };
+    normalize(a) == normalize(b)
+}
+
+/// Builds the per-user monitor-mutation gate anchored at `%LOCALAPPDATA%\PowerTamer\journal\monitor.lock`.
+///
+/// When `journal_dir` differs from the default journal directory, also acquires
+/// `<journal_dir>\monitor.lock` as a secondary gate inside a [`CompositeGate`].
+#[cfg(windows)]
+pub fn build_journal_gate(journal_dir: &std::path::Path) -> Result<CompositeGate, ()> {
+    let default_data_dir = crate::paths::default_data_dir().map_err(|_| ())?;
+    let canonical_dir = default_data_dir.join("journal");
+    let primary = Box::new(win32::Win32FileGate::new(crate::paths::lock_file_path(
+        &canonical_dir,
+    )));
+    let secondary = if paths_refer_to_same_dir(&canonical_dir, journal_dir) {
+        None
+    } else {
+        Some(
+            Box::new(win32::Win32FileGate::new(crate::paths::lock_file_path(
+                journal_dir,
+            ))) as Box<dyn MutationGate>,
+        )
+    };
+    Ok(CompositeGate::new(primary, secondary))
+}
+
 /// Win32 `CreateFileW` + `LockFileEx` exclusive gate on `monitor.lock`.
 #[cfg(windows)]
 pub mod win32 {
@@ -274,5 +348,40 @@ mod tests {
         assert!(gate_b.try_acquire().is_ok());
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn composite_gate_acquires_primary_then_secondary_and_rolls_back_primary_on_failure() {
+        let primary = FakeGate::new();
+        let secondary = FakeGate::new();
+
+        // Hold secondary first so CompositeGate must acquire primary, fail on secondary, and
+        // immediately roll back (release) primary.
+        let held_sec = secondary.try_acquire().expect("hold secondary");
+        let comp = CompositeGate::new(Box::new(primary.clone()), Some(Box::new(secondary.clone())));
+        assert_eq!(comp.try_acquire().err(), Some(GateError::AlreadyHeld));
+        assert!(!primary.is_held());
+        assert!(secondary.is_held());
+
+        drop(held_sec);
+        let lease = comp.try_acquire().expect("acquire both");
+        assert!(primary.is_held());
+        assert!(secondary.is_held());
+        drop(lease);
+        assert!(!primary.is_held());
+        assert!(!secondary.is_held());
+    }
+
+    #[test]
+    fn composite_gate_blocks_secondary_after_primary_is_held() {
+        let primary = FakeGate::new();
+        let secondary = FakeGate::new();
+        let comp = CompositeGate::new(Box::new(primary.clone()), Some(Box::new(secondary.clone())));
+
+        let held_primary = primary.try_acquire().expect("hold primary");
+        assert_eq!(comp.try_acquire().err(), Some(GateError::AlreadyHeld));
+        assert!(primary.is_held());
+        assert!(!secondary.is_held());
+        drop(held_primary);
     }
 }

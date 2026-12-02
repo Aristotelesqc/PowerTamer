@@ -9,6 +9,10 @@ pub const DEFAULT_LOG_DIR_LABEL: &str = "%LOCALAPPDATA%\\PowerTamer\\logs\\sessi
 #[cfg(any(windows, test))]
 pub const DEFAULT_JOURNAL_DIR_LABEL: &str = "%LOCALAPPDATA%\\PowerTamer\\journal";
 
+/// Redacted configuration directory label used when config lives under `%LOCALAPPDATA%`.
+#[cfg(any(windows, test))]
+pub const DEFAULT_CONFIG_DIR_LABEL: &str = "%LOCALAPPDATA%\\PowerTamer\\config";
+
 /// Folder name used when the WTS session ID cannot be queried.
 #[cfg(any(windows, test))]
 const UNKNOWN_SESSION_FOLDER: &str = "session-unknown";
@@ -142,6 +146,20 @@ pub fn resolve_journal_dir(override_dir: Option<PathBuf>) -> Result<PathBuf, Str
     }
 }
 
+/// Returns the path to the per-instance monitor opt-in configuration file inside `config_dir`.
+pub fn monitors_config_path(config_dir: &Path) -> PathBuf {
+    config_dir.join("monitors.json")
+}
+
+/// Resolves the per-user configuration directory, honoring an optional CLI override.
+#[cfg(windows)]
+pub fn resolve_config_dir(override_dir: Option<PathBuf>) -> Result<PathBuf, String> {
+    match override_dir {
+        Some(dir) => Ok(dir),
+        None => Ok(default_data_dir()?.join("config")),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -184,5 +202,9 @@ mod tests {
             base.join("session-unknown.json")
         );
         assert_eq!(lock_file_path(&base), base.join("monitor.lock"));
+        assert_eq!(
+            monitors_config_path(Path::new("config")),
+            Path::new("config").join("monitors.json")
+        );
     }
 }

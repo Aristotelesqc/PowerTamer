@@ -155,7 +155,7 @@ pub fn migrate_inactive_sessions(
     include_unknown_even_if_own_known: bool,
     logger: &Logger,
 ) -> usize {
-    if writer.is_degraded() {
+    if !writer.holds_gate() || writer.is_degraded() {
         return 0;
     }
 
@@ -324,6 +324,8 @@ pub fn log_recovery_device_missing(logger: &Logger, entry: &JournalEntry) {
 mod tests {
     use super::*;
     use crate::clock::test_support::FakeClock;
+    use crate::gate::MutationGate;
+    use crate::gate::test_support::FakeGate;
     use crate::journal::codec::serialize_journal;
     use crate::journal::model::{JournalFile, MutationKind, Operation, PolicyLayer};
     use crate::journal::store::test_support::FakeJournalFs;
@@ -393,7 +395,9 @@ mod tests {
             }),
         );
 
-        let writer = JournalWriter::open(jdir.clone(), Some(10), fs.clone(), clock, &logger);
+        let gate = FakeGate::new();
+        let lease = gate.try_acquire().expect("acquire fake gate");
+        let writer = JournalWriter::open(lease, jdir.clone(), Some(10), fs.clone(), clock, &logger);
         let live: HashSet<u32> = [7, 10].into_iter().collect();
         let migrated = migrate_inactive_sessions(&writer, Some(10), Some(&live), false, &logger);
 

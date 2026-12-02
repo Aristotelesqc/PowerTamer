@@ -903,13 +903,15 @@ impl crate::platform::window::WindowObserver for MonitorRuntime {
 pub fn run(
     log_dir_override: Option<std::path::PathBuf>,
     journal_dir_override: Option<std::path::PathBuf>,
+    config_dir_override: Option<std::path::PathBuf>,
 ) -> std::process::ExitCode {
     use crate::clock::SystemClock;
-    use crate::gate::{GateError, MutationGate, win32::Win32FileGate};
+    use crate::gate::{GateError, MutationGate, build_journal_gate};
     use crate::journal::store::{JournalWriter, RealJournalFs};
+    use crate::monitors::config::MonitorsConfig;
     use crate::monitors::ddc::win32::Win32DdcBackend;
     use crate::monitors::discovery::win32::Win32Discovery;
-    use crate::paths::{self, DEFAULT_JOURNAL_DIR_LABEL};
+    use crate::paths::{self, DEFAULT_CONFIG_DIR_LABEL, DEFAULT_JOURNAL_DIR_LABEL};
     use crate::platform;
     use crate::platform::wts;
     use crate::singleton::{self, AcquireResult};
@@ -976,23 +978,33 @@ pub fn run(
     let clock: Arc<dyn crate::clock::Clock> = Arc::new(SystemClock::new());
     let fs = Arc::new(RealJournalFs);
     let journal_custom = journal_dir_override.is_some();
-    let (journal_label, gate_lease, journal) =
-        match paths::resolve_journal_dir(journal_dir_override) {
-            Ok(journal_dir) => {
-                let label = if journal_custom {
-                    "custom"
-                } else {
-                    DEFAULT_JOURNAL_DIR_LABEL
-                };
-                let gate = Win32FileGate::new(paths::lock_file_path(&journal_dir));
-                let lease = match gate.try_acquire() {
-                    Ok(lease) => Some(lease),
+    let (journal_label, journal) = match paths::resolve_journal_dir(journal_dir_override) {
+        Ok(journal_dir) => {
+            let label = if journal_custom {
+                "custom"
+            } else {
+                DEFAULT_JOURNAL_DIR_LABEL
+            };
+            let writer = match build_journal_gate(&journal_dir) {
+                Ok(gate) => match gate.try_acquire() {
+                    Ok(lease) => Arc::new(JournalWriter::open(
+                        lease,
+                        journal_dir,
+                        session_id,
+                        fs,
+                        clock.clone(),
+                        &logger,
+                    )),
                     Err(GateError::AlreadyHeld) => {
                         logger.error(
                             "monitor_gate_unavailable",
                             &[("reason", FieldValue::Str("gate_held"))],
                         );
-                        None
+                        Arc::new(JournalWriter::open_unavailable(
+                            session_id,
+                            fs,
+                            clock.clone(),
+                        ))
                     }
                     Err(GateError::IoError { code }) => {
                         logger.error(
@@ -1002,38 +1014,65 @@ pub fn run(
                                 ("error_code", FieldValue::U64(u64::from(code))),
                             ],
                         );
-                        None
+                        Arc::new(JournalWriter::open_unavailable(
+                            session_id,
+                            fs,
+                            clock.clone(),
+                        ))
                     }
-                };
-                let writer = Arc::new(JournalWriter::open(
-                    journal_dir,
-                    session_id,
-                    fs,
-                    clock.clone(),
-                    &logger,
-                ));
-                (label, lease, writer)
-            }
-            Err(_) => {
-                logger.error("journal_dir_unavailable", &[]);
-                (
-                    "unavailable",
-                    None,
+                },
+                Err(()) => {
+                    logger.error(
+                        "monitor_gate_unavailable",
+                        &[("reason", FieldValue::Str("canonical_gate_dir_unavailable"))],
+                    );
                     Arc::new(JournalWriter::open_unavailable(
                         session_id,
                         fs,
                         clock.clone(),
-                    )),
-                )
-            }
-        };
+                    ))
+                }
+            };
+            (label, writer)
+        }
+        Err(_) => {
+            logger.error("journal_dir_unavailable", &[]);
+            (
+                "unavailable",
+                Arc::new(JournalWriter::open_unavailable(
+                    session_id,
+                    fs,
+                    clock.clone(),
+                )),
+            )
+        }
+    };
     if journal.is_degraded() {
         logger.error("monitor_journal_degraded", &[]);
     }
 
+    let config_custom = config_dir_override.is_some();
+    let (config_label, monitors_config) = match paths::resolve_config_dir(config_dir_override) {
+        Ok(config_dir) => {
+            let label = if config_custom {
+                "custom"
+            } else {
+                DEFAULT_CONFIG_DIR_LABEL
+            };
+            let path = paths::monitors_config_path(&config_dir);
+            (
+                label,
+                MonitorsConfig::load_fail_closed(&path, Some(&logger)),
+            )
+        }
+        Err(_) => {
+            logger.error("monitor_config_dir_unavailable", &[]);
+            ("unavailable", MonitorsConfig::default())
+        }
+    };
+
     let auth = wts::query_session_auth(session_id, remote_session);
     let pool = Arc::new(MonitorWorkerPool::new(
-        gate_lease,
         auth,
         Arc::clone(&journal),
         Arc::new(Win32DdcBackend),
@@ -1041,6 +1080,9 @@ pub fn run(
         Arc::clone(&clock),
         Arc::clone(&logger),
     ));
+    for (resource_id, settings) in monitors_config.iter() {
+        pool.set_instance_settings(resource_id, settings);
+    }
 
     let mut start_fields = vec![
         ("version", FieldValue::Str(env!("CARGO_PKG_VERSION"))),
@@ -1048,6 +1090,7 @@ pub fn run(
         ("lock_state", FieldValue::Str(lock_state_str)),
         ("log_dir", FieldValue::Str(log_dir_label)),
         ("journal_dir", FieldValue::Str(journal_label)),
+        ("config_dir", FieldValue::Str(config_label)),
         ("journal_degraded", FieldValue::Bool(journal.is_degraded())),
     ];
     if let Some(sid) = session_id {
@@ -1323,7 +1366,7 @@ mod tests {
         use crate::monitors::ddc::test_support::{FakeDdcBackend, FakeMonitorBehavior};
         use crate::monitors::discovery::test_support::FakeDiscovery;
         use crate::monitors::identity::DiscoverySnapshot;
-        use crate::monitors::policy::SessionAuth;
+        use crate::monitors::policy::{MonitorInstanceSettings, SessionAuth};
         use crate::monitors::quirks::QUIRKS_TABLE;
         use crate::workers::{DEFAULT_MAX_CONCURRENT_DDC, MonitorWorkerPool};
         use std::sync::Arc;
@@ -1335,6 +1378,7 @@ mod tests {
         let gate = FakeGate::new();
         let lease = gate.try_acquire().expect("acquire fake gate");
         let journal = Arc::new(JournalWriter::open(
+            lease,
             dir.join("journal"),
             Some(1),
             fs,
@@ -1354,7 +1398,6 @@ mod tests {
             foreign_console_unreadable: false,
         };
         let pool = Arc::new(MonitorWorkerPool::with_options(
-            Some(lease),
             auth,
             Arc::clone(&journal),
             Arc::clone(&ddc) as Arc<dyn crate::monitors::ddc::DdcBackend>,
@@ -1365,6 +1408,13 @@ mod tests {
             QUIRKS_TABLE,
             0,
         ));
+        pool.set_instance_settings(
+            MON_A,
+            MonitorInstanceSettings {
+                opted_in: true,
+                wake_at_lock_screen: true,
+            },
+        );
         let _ = pool.refresh_discovery_only();
         (pool, journal, ddc, gate)
     }

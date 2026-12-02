@@ -24,9 +24,22 @@ enum CliAction {
     Run {
         log_dir: Option<PathBuf>,
         journal_dir: Option<PathBuf>,
+        config_dir: Option<PathBuf>,
     },
     Version,
-    ListMonitors,
+    ListMonitors {
+        config_dir: Option<PathBuf>,
+    },
+    OptIn {
+        resource_id: String,
+        wake_at_lock: Option<bool>,
+        config_dir: Option<PathBuf>,
+    },
+    OptOut {
+        resource_id: String,
+        wake_at_lock: Option<bool>,
+        config_dir: Option<PathBuf>,
+    },
     RestoreOwned {
         journal_dir: Option<PathBuf>,
     },
@@ -40,7 +53,12 @@ enum CliAction {
 enum CliError {
     MissingLogDir,
     MissingJournalDir,
+    MissingConfigDir,
     MissingForgetTarget,
+    MissingOptInTarget,
+    MissingOptOutTarget,
+    MissingWakeAtLock,
+    InvalidWakeAtLock(String),
     ConflictingActions,
     UnknownArg(String),
 }
@@ -50,8 +68,18 @@ enum RequestedMode {
     Run,
     Version,
     ListMonitors,
+    OptIn(String),
+    OptOut(String),
     RestoreOwned,
     Forget(ForgetTarget),
+}
+
+fn parse_bool_flag(raw: &str) -> Result<bool, CliError> {
+    match raw {
+        "true" => Ok(true),
+        "false" => Ok(false),
+        other => Err(CliError::InvalidWakeAtLock(other.to_string())),
+    }
 }
 
 fn parse_args<I>(args: I) -> Result<CliAction, CliError>
@@ -62,6 +90,8 @@ where
     let _program = iter.next();
     let mut log_dir = None;
     let mut journal_dir = None;
+    let mut config_dir = None;
+    let mut wake_at_lock = None;
     let mut mode: Option<RequestedMode> = None;
 
     while let Some(arg) = iter.next() {
@@ -71,6 +101,39 @@ where
             set_mode(&mut mode, RequestedMode::ListMonitors)?;
         } else if arg == "--restore-owned" {
             set_mode(&mut mode, RequestedMode::RestoreOwned)?;
+        } else if arg == "--opt-in" {
+            let value = iter.next().ok_or(CliError::MissingOptInTarget)?;
+            if value.is_empty() {
+                return Err(CliError::MissingOptInTarget);
+            }
+            set_mode(&mut mode, RequestedMode::OptIn(value))?;
+        } else if let Some(value) = arg.strip_prefix("--opt-in=") {
+            if value.is_empty() {
+                return Err(CliError::MissingOptInTarget);
+            }
+            set_mode(&mut mode, RequestedMode::OptIn(value.to_string()))?;
+        } else if arg == "--opt-out" {
+            let value = iter.next().ok_or(CliError::MissingOptOutTarget)?;
+            if value.is_empty() {
+                return Err(CliError::MissingOptOutTarget);
+            }
+            set_mode(&mut mode, RequestedMode::OptOut(value))?;
+        } else if let Some(value) = arg.strip_prefix("--opt-out=") {
+            if value.is_empty() {
+                return Err(CliError::MissingOptOutTarget);
+            }
+            set_mode(&mut mode, RequestedMode::OptOut(value.to_string()))?;
+        } else if arg == "--wake-at-lock" {
+            let value = iter.next().ok_or(CliError::MissingWakeAtLock)?;
+            if value.is_empty() {
+                return Err(CliError::MissingWakeAtLock);
+            }
+            wake_at_lock = Some(parse_bool_flag(&value)?);
+        } else if let Some(value) = arg.strip_prefix("--wake-at-lock=") {
+            if value.is_empty() {
+                return Err(CliError::MissingWakeAtLock);
+            }
+            wake_at_lock = Some(parse_bool_flag(value)?);
         } else if arg == "--forget" {
             let value = iter.next().ok_or(CliError::MissingForgetTarget)?;
             if value.is_empty() {
@@ -107,18 +170,58 @@ where
                 return Err(CliError::MissingJournalDir);
             }
             journal_dir = Some(PathBuf::from(value));
+        } else if arg == "--config-dir" {
+            let value = iter.next().ok_or(CliError::MissingConfigDir)?;
+            if value.is_empty() {
+                return Err(CliError::MissingConfigDir);
+            }
+            config_dir = Some(PathBuf::from(value));
+        } else if let Some(value) = arg.strip_prefix("--config-dir=") {
+            if value.is_empty() {
+                return Err(CliError::MissingConfigDir);
+            }
+            config_dir = Some(PathBuf::from(value));
         } else {
             return Err(CliError::UnknownArg(arg));
         }
     }
 
-    match mode.unwrap_or(RequestedMode::Run) {
+    let chosen = mode.unwrap_or(RequestedMode::Run);
+    if wake_at_lock.is_some()
+        && !matches!(chosen, RequestedMode::OptIn(_) | RequestedMode::OptOut(_))
+    {
+        return Err(CliError::ConflictingActions);
+    }
+    if config_dir.is_some()
+        && !matches!(
+            chosen,
+            RequestedMode::Run
+                | RequestedMode::ListMonitors
+                | RequestedMode::OptIn(_)
+                | RequestedMode::OptOut(_)
+        )
+    {
+        return Err(CliError::ConflictingActions);
+    }
+
+    match chosen {
         RequestedMode::Run => Ok(CliAction::Run {
             log_dir,
             journal_dir,
+            config_dir,
         }),
         RequestedMode::Version => Ok(CliAction::Version),
-        RequestedMode::ListMonitors => Ok(CliAction::ListMonitors),
+        RequestedMode::ListMonitors => Ok(CliAction::ListMonitors { config_dir }),
+        RequestedMode::OptIn(resource_id) => Ok(CliAction::OptIn {
+            resource_id,
+            wake_at_lock,
+            config_dir,
+        }),
+        RequestedMode::OptOut(resource_id) => Ok(CliAction::OptOut {
+            resource_id,
+            wake_at_lock,
+            config_dir,
+        }),
         RequestedMode::RestoreOwned => Ok(CliAction::RestoreOwned { journal_dir }),
         RequestedMode::Forget(target) => Ok(CliAction::Forget {
             target,
@@ -140,7 +243,8 @@ fn main() -> ExitCode {
         Ok(CliAction::Run {
             log_dir,
             journal_dir,
-        }) => run_platform(log_dir, journal_dir),
+            config_dir,
+        }) => run_platform(log_dir, journal_dir, config_dir),
         other => {
             attach_parent_console();
             match other {
@@ -148,7 +252,17 @@ fn main() -> ExitCode {
                     cli::write_stdout_lines(&[format!("powertamer {}", env!("CARGO_PKG_VERSION"))]);
                     ExitCode::SUCCESS
                 }
-                Ok(CliAction::ListMonitors) => cli::run_list_monitors(),
+                Ok(CliAction::ListMonitors { config_dir }) => cli::run_list_monitors(config_dir),
+                Ok(CliAction::OptIn {
+                    resource_id,
+                    wake_at_lock,
+                    config_dir,
+                }) => cli::run_opt_in(resource_id, wake_at_lock, config_dir),
+                Ok(CliAction::OptOut {
+                    resource_id,
+                    wake_at_lock,
+                    config_dir,
+                }) => cli::run_opt_out(resource_id, wake_at_lock, config_dir),
                 Ok(CliAction::RestoreOwned { journal_dir }) => cli::run_restore_owned(journal_dir),
                 Ok(CliAction::Forget {
                     target,
@@ -163,8 +277,30 @@ fn main() -> ExitCode {
                     cli::write_stderr_line("powertamer: missing_arg: --journal-dir");
                     ExitCode::from(2)
                 }
+                Err(CliError::MissingConfigDir) => {
+                    cli::write_stderr_line("powertamer: missing_arg: --config-dir");
+                    ExitCode::from(2)
+                }
                 Err(CliError::MissingForgetTarget) => {
                     cli::write_stderr_line("powertamer: missing_arg: --forget");
+                    ExitCode::from(2)
+                }
+                Err(CliError::MissingOptInTarget) => {
+                    cli::write_stderr_line("powertamer: missing_arg: --opt-in");
+                    ExitCode::from(2)
+                }
+                Err(CliError::MissingOptOutTarget) => {
+                    cli::write_stderr_line("powertamer: missing_arg: --opt-out");
+                    ExitCode::from(2)
+                }
+                Err(CliError::MissingWakeAtLock) => {
+                    cli::write_stderr_line("powertamer: missing_arg: --wake-at-lock");
+                    ExitCode::from(2)
+                }
+                Err(CliError::InvalidWakeAtLock(val)) => {
+                    cli::write_stderr_line(&format!(
+                        "powertamer: invalid_arg: --wake-at-lock={val}"
+                    ));
                     ExitCode::from(2)
                 }
                 Err(CliError::ConflictingActions) => {
@@ -193,12 +329,20 @@ fn attach_parent_console() {
 fn attach_parent_console() {}
 
 #[cfg(windows)]
-fn run_platform(log_dir: Option<PathBuf>, journal_dir: Option<PathBuf>) -> ExitCode {
-    core::run(log_dir, journal_dir)
+fn run_platform(
+    log_dir: Option<PathBuf>,
+    journal_dir: Option<PathBuf>,
+    config_dir: Option<PathBuf>,
+) -> ExitCode {
+    core::run(log_dir, journal_dir, config_dir)
 }
 
 #[cfg(not(windows))]
-fn run_platform(_log_dir: Option<PathBuf>, _journal_dir: Option<PathBuf>) -> ExitCode {
+fn run_platform(
+    _log_dir: Option<PathBuf>,
+    _journal_dir: Option<PathBuf>,
+    _config_dir: Option<PathBuf>,
+) -> ExitCode {
     cli::write_stderr_line("powertamer requires Windows");
     ExitCode::from(1)
 }
@@ -218,6 +362,7 @@ mod tests {
             Ok(CliAction::Run {
                 log_dir: None,
                 journal_dir: None,
+                config_dir: None,
             })
         );
     }
@@ -231,17 +376,19 @@ mod tests {
     }
 
     #[test]
-    fn parses_log_and_journal_dir_variants() {
+    fn parses_log_journal_and_config_dir_variants() {
         assert_eq!(
             parse_args(args(&[
                 "powertamer",
                 "--log-dir",
                 "logs",
-                "--journal-dir=journal"
+                "--journal-dir=journal",
+                "--config-dir=cfg"
             ])),
             Ok(CliAction::Run {
                 log_dir: Some(PathBuf::from("logs")),
                 journal_dir: Some(PathBuf::from("journal")),
+                config_dir: Some(PathBuf::from("cfg")),
             })
         );
         assert_eq!(
@@ -249,15 +396,50 @@ mod tests {
             Ok(CliAction::Run {
                 log_dir: Some(PathBuf::from("logs")),
                 journal_dir: None,
+                config_dir: None,
             })
         );
     }
 
     #[test]
-    fn parses_monitor_and_recovery_flags() {
+    fn parses_monitor_opt_and_recovery_flags() {
         assert_eq!(
-            parse_args(args(&["powertamer", "--list-monitors"])),
-            Ok(CliAction::ListMonitors)
+            parse_args(args(&[
+                "powertamer",
+                "--list-monitors",
+                "--config-dir",
+                "cfg"
+            ])),
+            Ok(CliAction::ListMonitors {
+                config_dir: Some(PathBuf::from("cfg")),
+            })
+        );
+        assert_eq!(
+            parse_args(args(&[
+                "powertamer",
+                "--opt-in",
+                "mon-1",
+                "--wake-at-lock",
+                "false",
+                "--config-dir=cfg"
+            ])),
+            Ok(CliAction::OptIn {
+                resource_id: "mon-1".to_string(),
+                wake_at_lock: Some(false),
+                config_dir: Some(PathBuf::from("cfg")),
+            })
+        );
+        assert_eq!(
+            parse_args(args(&[
+                "powertamer",
+                "--opt-out=mon-2",
+                "--wake-at-lock=true"
+            ])),
+            Ok(CliAction::OptOut {
+                resource_id: "mon-2".to_string(),
+                wake_at_lock: Some(true),
+                config_dir: None,
+            })
         );
         assert_eq!(
             parse_args(args(&[
@@ -301,8 +483,36 @@ mod tests {
             Err(CliError::MissingJournalDir)
         );
         assert_eq!(
+            parse_args(args(&["powertamer", "--config-dir"])),
+            Err(CliError::MissingConfigDir)
+        );
+        assert_eq!(
             parse_args(args(&["powertamer", "--forget"])),
             Err(CliError::MissingForgetTarget)
+        );
+        assert_eq!(
+            parse_args(args(&["powertamer", "--opt-in"])),
+            Err(CliError::MissingOptInTarget)
+        );
+        assert_eq!(
+            parse_args(args(&["powertamer", "--opt-out="])),
+            Err(CliError::MissingOptOutTarget)
+        );
+        assert_eq!(
+            parse_args(args(&[
+                "powertamer",
+                "--opt-in=mon",
+                "--wake-at-lock=maybe"
+            ])),
+            Err(CliError::InvalidWakeAtLock("maybe".to_string()))
+        );
+        assert_eq!(
+            parse_args(args(&["powertamer", "--wake-at-lock=true"])),
+            Err(CliError::ConflictingActions)
+        );
+        assert_eq!(
+            parse_args(args(&["powertamer", "--version", "--config-dir=cfg"])),
+            Err(CliError::ConflictingActions)
         );
         assert_eq!(
             parse_args(args(&["powertamer", "--list-monitors", "--restore-owned"])),

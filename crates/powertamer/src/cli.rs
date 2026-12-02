@@ -7,10 +7,11 @@ use crate::journal::model::{Confidence, EntryPhase, JournalEntry, Operation, res
 use crate::journal::reconcile::migrate_inactive_sessions;
 use crate::journal::store::{JournalFs, JournalWriter};
 use crate::log::Logger;
+use crate::monitors::config::MonitorsConfig;
 use crate::monitors::ddc::DdcBackend;
 use crate::monitors::discovery::MonitorDiscovery;
-use crate::monitors::identity::{DiscoverySnapshot, MonitorPresence};
-use crate::monitors::policy::SessionAuth;
+use crate::monitors::identity::{DiscoverySnapshot, MonitorPresence, extract_edid_model_id};
+use crate::monitors::policy::{MonitorInstanceSettings, SessionAuth};
 use crate::monitors::quirks::{
     VerificationOutcome, allows_protective_off, lookup_quirk, verify_restore_readback,
 };
@@ -60,7 +61,7 @@ pub fn write_stderr_line(line: &str) {
 
 /// Formats discovered and ambiguous monitors as language-neutral `key=value` lines (ADR 0003).
 #[cfg(any(windows, test))]
-pub fn format_list_monitors(snapshot: &DiscoverySnapshot) -> Vec<String> {
+pub fn format_list_monitors(snapshot: &DiscoverySnapshot, config: &MonitorsConfig) -> Vec<String> {
     let mut lines = Vec::new();
     for mon in &snapshot.monitors {
         let model = mon.edid_model_id.as_deref().unwrap_or("unknown");
@@ -69,13 +70,16 @@ pub fn format_list_monitors(snapshot: &DiscoverySnapshot) -> Vec<String> {
             .as_deref()
             .and_then(lookup_quirk)
             .is_some_and(allows_protective_off);
+        let settings = config.settings_or_default(&mon.resource_id);
         lines.push(format!(
-            "monitor resource_id={} resource_hash={} display={} model={} managed={} state_flags={} physical_count={}",
+            "monitor resource_id={} resource_hash={} display={} model={} managed={} opted_in={} wake_at_lock={} state_flags={} physical_count={}",
             mon.resource_id,
             resource_hash(&mon.resource_id),
             mon.display_name,
             model,
             managed,
+            settings.opted_in,
+            settings.wake_at_lock_screen,
             mon.state_flags,
             mon.physical_monitor_count,
         ));
@@ -178,7 +182,7 @@ pub fn run_restore_owned_with(
         }
     }
 
-    let _lease = match gate.try_acquire() {
+    let lease = match gate.try_acquire() {
         Ok(lease) => lease,
         Err(GateError::AlreadyHeld) => {
             lines.push("status=refused reason=gate_held".to_string());
@@ -198,6 +202,7 @@ pub fn run_restore_owned_with(
     }
 
     let writer = JournalWriter::open(
+        lease,
         journal_dir.clone(),
         own_session_id,
         fs.clone(),
@@ -492,7 +497,7 @@ pub fn run_forget_with(
         }
     }
 
-    let _lease = match gate.try_acquire() {
+    let lease = match gate.try_acquire() {
         Ok(lease) => lease,
         Err(err) => {
             lines.push(format!("status=refused reason={}", err.as_str()));
@@ -500,7 +505,7 @@ pub fn run_forget_with(
         }
     };
 
-    let writer = JournalWriter::open(journal_dir, own_session_id, fs, clock, logger);
+    let writer = JournalWriter::open(lease, journal_dir, own_session_id, fs, clock, logger);
     if writer.is_degraded() {
         lines.push("status=failed reason=journal_degraded".to_string());
         return (4, lines);
@@ -530,14 +535,158 @@ pub fn run_forget_with(
     (0, lines)
 }
 
+/// Persists `--opt-in` for `resource_id` into `config_path` without touching any journal files.
+#[cfg(test)]
+pub fn run_opt_in_with(
+    config_path: &Path,
+    resource_id: &str,
+    wake_at_lock: Option<bool>,
+) -> (u8, Vec<String>) {
+    update_opt_state_with(config_path, resource_id, true, wake_at_lock)
+}
+
+/// Persists `--opt-out` for `resource_id` into `config_path` without touching any journal files.
+#[cfg(test)]
+pub fn run_opt_out_with(
+    config_path: &Path,
+    resource_id: &str,
+    wake_at_lock: Option<bool>,
+) -> (u8, Vec<String>) {
+    update_opt_state_with(config_path, resource_id, false, wake_at_lock)
+}
+
+fn update_opt_state_with(
+    config_path: &Path,
+    resource_id: &str,
+    opted_in: bool,
+    wake_at_lock: Option<bool>,
+) -> (u8, Vec<String>) {
+    let mut config = match MonitorsConfig::load_strict(config_path) {
+        Ok(cfg) => cfg,
+        Err(err) => {
+            return (
+                4,
+                vec![format!("status=failed reason={}", err.reason_code())],
+            );
+        }
+    };
+
+    let wake_at_lock_screen = wake_at_lock.unwrap_or_else(|| {
+        if opted_in {
+            extract_edid_model_id(resource_id)
+                .as_deref()
+                .and_then(lookup_quirk)
+                .is_some_and(|q| q.default_wake_at_lock_screen)
+        } else {
+            config
+                .get(resource_id)
+                .map(|s| s.wake_at_lock_screen)
+                .unwrap_or(false)
+        }
+    });
+
+    config.set(
+        resource_id,
+        MonitorInstanceSettings {
+            opted_in,
+            wake_at_lock_screen,
+        },
+    );
+
+    if let Err(err) = config.save(config_path) {
+        return (
+            4,
+            vec![format!(
+                "status=failed reason=config_write_failed os_error={}",
+                err.raw_os_error().unwrap_or(-1)
+            )],
+        );
+    }
+
+    let action = if opted_in { "opt_in" } else { "opt_out" };
+    (
+        0,
+        vec![format!(
+            "status=ok action={action} resource_id={resource_id} resource_hash={} opted_in={opted_in} wake_at_lock={wake_at_lock_screen}",
+            resource_hash(resource_id),
+        )],
+    )
+}
+
 #[cfg(windows)]
-pub fn run_list_monitors() -> ExitCode {
+pub fn run_opt_in(
+    resource_id: String,
+    wake_at_lock: Option<bool>,
+    config_dir_override: Option<PathBuf>,
+) -> ExitCode {
+    run_opt_command(&resource_id, true, wake_at_lock, config_dir_override)
+}
+
+#[cfg(not(windows))]
+pub fn run_opt_in(
+    _resource_id: String,
+    _wake_at_lock: Option<bool>,
+    _config_dir_override: Option<PathBuf>,
+) -> ExitCode {
+    write_stderr_line("status=failed reason=windows_required");
+    ExitCode::from(1)
+}
+
+#[cfg(windows)]
+pub fn run_opt_out(
+    resource_id: String,
+    wake_at_lock: Option<bool>,
+    config_dir_override: Option<PathBuf>,
+) -> ExitCode {
+    run_opt_command(&resource_id, false, wake_at_lock, config_dir_override)
+}
+
+#[cfg(not(windows))]
+pub fn run_opt_out(
+    _resource_id: String,
+    _wake_at_lock: Option<bool>,
+    _config_dir_override: Option<PathBuf>,
+) -> ExitCode {
+    write_stderr_line("status=failed reason=windows_required");
+    ExitCode::from(1)
+}
+
+#[cfg(windows)]
+fn run_opt_command(
+    resource_id: &str,
+    opted_in: bool,
+    wake_at_lock: Option<bool>,
+    config_dir_override: Option<PathBuf>,
+) -> ExitCode {
+    use crate::paths::{monitors_config_path, resolve_config_dir};
+
+    let config_dir = match resolve_config_dir(config_dir_override) {
+        Ok(dir) => dir,
+        Err(_) => {
+            write_stderr_line("status=failed reason=config_dir_unavailable");
+            return ExitCode::from(4);
+        }
+    };
+    let config_path = monitors_config_path(&config_dir);
+    let (code, lines) = update_opt_state_with(&config_path, resource_id, opted_in, wake_at_lock);
+    write_stdout_lines(&lines);
+    ExitCode::from(code)
+}
+
+#[cfg(windows)]
+pub fn run_list_monitors(config_dir_override: Option<PathBuf>) -> ExitCode {
     use crate::monitors::discovery::MonitorDiscovery as _;
     use crate::monitors::discovery::win32::Win32Discovery;
+    use crate::paths::{monitors_config_path, resolve_config_dir};
+
+    let config = match resolve_config_dir(config_dir_override) {
+        Ok(dir) => MonitorsConfig::load_fail_closed(&monitors_config_path(&dir), None),
+        Err(_) => MonitorsConfig::default(),
+    };
 
     match Win32Discovery.enumerate() {
         Ok(snapshot) => {
-            let lines = format_list_monitors(&snapshot);
+            let lines = format_list_monitors(&snapshot, &config);
             write_stdout_lines(&lines);
             ExitCode::SUCCESS
         }
@@ -551,7 +700,7 @@ pub fn run_list_monitors() -> ExitCode {
 }
 
 #[cfg(not(windows))]
-pub fn run_list_monitors() -> ExitCode {
+pub fn run_list_monitors(_config_dir_override: Option<PathBuf>) -> ExitCode {
     write_stderr_line("status=failed reason=windows_required");
     ExitCode::from(1)
 }
@@ -559,11 +708,11 @@ pub fn run_list_monitors() -> ExitCode {
 #[cfg(windows)]
 pub fn run_restore_owned(journal_dir_override: Option<PathBuf>) -> ExitCode {
     use crate::clock::SystemClock;
-    use crate::gate::win32::Win32FileGate;
+    use crate::gate::build_journal_gate;
     use crate::journal::store::RealJournalFs;
     use crate::monitors::ddc::win32::Win32DdcBackend;
     use crate::monitors::discovery::win32::Win32Discovery;
-    use crate::paths::{lock_file_path, resolve_journal_dir};
+    use crate::paths::resolve_journal_dir;
     use crate::platform::wts;
     use crate::singleton;
 
@@ -574,12 +723,18 @@ pub fn run_restore_owned(journal_dir_override: Option<PathBuf>) -> ExitCode {
             return ExitCode::from(5);
         }
     };
+    let gate = match build_journal_gate(&journal_dir) {
+        Ok(g) => g,
+        Err(()) => {
+            write_stderr_line("status=refused reason=canonical_gate_dir_unavailable");
+            return ExitCode::from(5);
+        }
+    };
     let own_sid = wts::query_session_id().ok();
     let remote = wts::is_remote_session();
     let auth = wts::query_session_auth(own_sid, remote);
     let logger = Logger::open_or_degraded(None);
     let live_sessions = wts::enumerate_live_sessions(&logger);
-    let gate = Win32FileGate::new(lock_file_path(&journal_dir));
     let fs = Arc::new(RealJournalFs);
     let clock = Arc::new(SystemClock::new());
 
@@ -609,9 +764,9 @@ pub fn run_restore_owned(_journal_dir_override: Option<PathBuf>) -> ExitCode {
 #[cfg(windows)]
 pub fn run_forget(target: ForgetTarget, journal_dir_override: Option<PathBuf>) -> ExitCode {
     use crate::clock::SystemClock;
-    use crate::gate::win32::Win32FileGate;
+    use crate::gate::build_journal_gate;
     use crate::journal::store::RealJournalFs;
-    use crate::paths::{lock_file_path, resolve_journal_dir};
+    use crate::paths::resolve_journal_dir;
     use crate::platform::wts;
     use crate::singleton;
 
@@ -622,10 +777,16 @@ pub fn run_forget(target: ForgetTarget, journal_dir_override: Option<PathBuf>) -
             return ExitCode::from(5);
         }
     };
+    let gate = match build_journal_gate(&journal_dir) {
+        Ok(g) => g,
+        Err(()) => {
+            write_stderr_line("status=refused reason=canonical_gate_dir_unavailable");
+            return ExitCode::from(5);
+        }
+    };
     let own_sid = wts::query_session_id().ok();
     let logger = Logger::open_or_degraded(None);
     let live_sessions = wts::enumerate_live_sessions(&logger);
-    let gate = Win32FileGate::new(lock_file_path(&journal_dir));
     let fs = Arc::new(RealJournalFs);
     let clock = Arc::new(SystemClock::new());
 
@@ -699,10 +860,84 @@ mod tests {
             monitors: vec![FakeDiscovery::make_monitor(r"\\.\DISPLAY1", MON_A)],
             ambiguous: Vec::new(),
         };
-        let lines = format_list_monitors(&snap);
+        let empty = MonitorsConfig::default();
+        let lines = format_list_monitors(&snap, &empty);
         assert_eq!(lines.len(), 1);
         assert!(lines[0].contains("model=AUS2700"));
         assert!(lines[0].contains("managed=true"));
+        assert!(lines[0].contains("opted_in=false"));
+        assert!(lines[0].contains("wake_at_lock=false"));
+
+        let mut configured = MonitorsConfig::default();
+        configured.set(
+            MON_A,
+            MonitorInstanceSettings {
+                opted_in: true,
+                wake_at_lock_screen: true,
+            },
+        );
+        let lines_cfg = format_list_monitors(&snap, &configured);
+        assert!(lines_cfg[0].contains("opted_in=true"));
+        assert!(lines_cfg[0].contains("wake_at_lock=true"));
+    }
+
+    #[test]
+    fn opt_in_and_opt_out_persist_per_instance_settings_without_touching_journal() {
+        let base = std::env::temp_dir().join(format!("powertamer-cli-opt-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let config_path = base.join("config").join("monitors.json");
+        let journal_dir = base.join("journal");
+        std::fs::create_dir_all(&journal_dir).expect("create journal dir");
+        let sentinel_journal = journal_dir.join("session-1.json");
+        std::fs::write(&sentinel_journal, "untouched-journal").expect("seed journal");
+
+        // 1. --opt-in without --wake-at-lock on AUS2700 uses quirk default (true).
+        let (code_in, out_in) = run_opt_in_with(&config_path, MON_A, None);
+        assert_eq!(code_in, 0);
+        assert_eq!(out_in.len(), 1);
+        assert!(out_in[0].contains("status=ok action=opt_in"));
+        assert!(out_in[0].contains("opted_in=true wake_at_lock=true"));
+
+        // 2. --opt-out without --wake-at-lock preserves existing wake_at_lock_screen and does
+        //    NOT touch any journal files.
+        let (code_out, out_out) = run_opt_out_with(&config_path, MON_A, None);
+        assert_eq!(code_out, 0);
+        assert!(out_out[0].contains("status=ok action=opt_out"));
+        assert!(out_out[0].contains("opted_in=false wake_at_lock=true"));
+        assert_eq!(
+            std::fs::read_to_string(&sentinel_journal).expect("read sentinel"),
+            "untouched-journal"
+        );
+
+        // 3. Explicit --wake-at-lock=false overrides quirk default on --opt-in.
+        let (code_ov, out_ov) = run_opt_in_with(&config_path, MON_A, Some(false));
+        assert_eq!(code_ov, 0);
+        assert!(out_ov[0].contains("opted_in=true wake_at_lock=false"));
+
+        // 4. Unknown EDID model defaults wake_at_lock_screen to false when omitted.
+        let unknown_mon =
+            r"\\?\DISPLAY#UNK9999#5&00000001&0&UID0009#{e6f07b5f-ee97-4a90-b076-33f57bf4eaa7}";
+        let (code_unk, out_unk) = run_opt_in_with(&config_path, unknown_mon, None);
+        assert_eq!(code_unk, 0);
+        assert!(out_unk[0].contains("opted_in=true wake_at_lock=false"));
+
+        let loaded = MonitorsConfig::load_fail_closed(&config_path, None);
+        assert_eq!(
+            loaded.settings_or_default(MON_A),
+            MonitorInstanceSettings {
+                opted_in: true,
+                wake_at_lock_screen: false,
+            }
+        );
+        assert_eq!(
+            loaded.settings_or_default(unknown_mon),
+            MonitorInstanceSettings {
+                opted_in: true,
+                wake_at_lock_screen: false,
+            }
+        );
+
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]
