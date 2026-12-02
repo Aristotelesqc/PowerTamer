@@ -1,6 +1,6 @@
 # ADR 0009: Versions, branches, release channels and signed auto-updates
 
-- Status: proposed
+- Status: accepted
 - Date: 2026-12-02
 - Builds on: [ADR 0001](0001-ui-stack.md), [ADR 0003](0003-interface-language.md), [ADR 0004](0004-tier-state-machine.md), [ADR 0005](0005-mutation-journal.md), [ADR 0006](0006-contracts-protocol-mock.md)
 - Issues: #90 (this ADR), #57 (packaging/signing/updates), #39 (parent), #14 (tray controls); coordinates with #12, #47, #49, #56
