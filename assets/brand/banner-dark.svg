@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 320" width="1280" height="320" fill="none">
-<!-- PowerTamer README banner proposal B1 (The cube's light, dark theme). -->
+<!-- PowerTamer README banner (dark theme). -->
 <defs>
   <clipPath id="bb1d-bg-clip">
     <rect x="0.5" y="0.5" width="1279" height="319" rx="12"/>
@@ -168,8 +168,8 @@
 <line x1="284" y1="88" x2="284" y2="232" stroke="#FFFFFF" stroke-opacity="0.084" stroke-width="1"/>
 
 <!-- Typography stack -->
-<text x="320" y="132" font-family="Segoe UI Variable Display, Segoe UI Variable Text, Segoe UI, Selawik, sans-serif" font-size="56" font-weight="600" letter-spacing="-0.02em" fill="#FFFFFF">PowerTamer</text>
-<text x="320" y="176" font-family="Segoe UI Variable Display, Segoe UI Variable Text, Segoe UI, Selawik, sans-serif" font-size="28" font-weight="500" fill="#FFFFFF">Power management with a brain</text>
+<text x="320" y="132" font-family="Segoe UI Variable Display, Segoe UI Variable Text, Segoe UI, Selawik, sans-serif" font-size="56" font-weight="700" letter-spacing="-0.02em" fill="#FFFFFF">PowerTamer</text>
+<text x="320" y="176" font-family="Segoe UI Variable Display, Segoe UI Variable Text, Segoe UI, Selawik, sans-serif" font-size="28" font-weight="600" fill="#FFFFFF">Power management with a brain</text>
 <rect x="320" y="194" width="44" height="3" rx="1.5" fill="#60CDFF"/>
 <text x="320" y="232" font-family="Segoe UI Variable Display, Segoe UI Variable Text, Segoe UI, Selawik, sans-serif" font-size="20" font-weight="400" fill="#D2D2D2">Deterministic control of power, heat, displays, CPU and GPU for Windows PCs.</text>
 </svg>

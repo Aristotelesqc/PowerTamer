@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 640" width="1280" height="640" fill="none">
-<!-- PowerTamer GitHub social preview proposal B1 (The cube's light, dark theme). -->
+<!-- PowerTamer GitHub social preview (dark theme). -->
 <defs>
   <linearGradient id="sb1-bg-mica" x1="0%" y1="0%" x2="100%" y2="100%">
     <stop offset="0%" stop-color="#23282E"/>
@@ -162,8 +162,8 @@
 <line x1="356" y1="192" x2="356" y2="448" stroke="#FFFFFF" stroke-opacity="0.10" stroke-width="1"/>
 
 <!-- Typography stack -->
-<text x="404" y="254" font-family="Segoe UI Variable Display, Segoe UI Variable Text, Segoe UI, Selawik, sans-serif" font-size="76" font-weight="600" letter-spacing="-0.025em" fill="#FFFFFF">PowerTamer</text>
-<text x="404" y="316" font-family="Segoe UI Variable Display, Segoe UI Variable Text, Segoe UI, Selawik, sans-serif" font-size="34" font-weight="500" fill="#FFFFFF">Power management with a brain</text>
+<text x="404" y="254" font-family="Segoe UI Variable Display, Segoe UI Variable Text, Segoe UI, Selawik, sans-serif" font-size="76" font-weight="700" letter-spacing="-0.025em" fill="#FFFFFF">PowerTamer</text>
+<text x="404" y="316" font-family="Segoe UI Variable Display, Segoe UI Variable Text, Segoe UI, Selawik, sans-serif" font-size="34" font-weight="600" fill="#FFFFFF">Power management with a brain</text>
 <rect x="404" y="344" width="56" height="4" rx="2" fill="#60CDFF"/>
 <text x="404" y="398" font-family="Segoe UI Variable Display, Segoe UI Variable Text, Segoe UI, Selawik, sans-serif" font-size="26" font-weight="400" fill="#D2D2D2">
   <tspan x="404" dy="0">Deterministic control of power, heat,</tspan>

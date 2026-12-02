@@ -1,6 +1,13 @@
-# PowerTamer
+<a id="powertamer"></a>
+<h1 align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/icons/generated/brand/banner-dark.png 1x, assets/icons/generated/brand/banner-dark@2x.png 2x">
+    <source media="(prefers-color-scheme: light)" srcset="assets/icons/generated/brand/banner-light.png 1x, assets/icons/generated/brand/banner-light@2x.png 2x">
+    <img src="assets/icons/generated/brand/banner-light.png" alt="PowerTamer: Power management with a brain. Deterministic control of power, heat, displays, CPU and GPU for Windows PCs." width="100%">
+  </picture>
+</h1>
 
-A tiered power manager for Windows 11 desktops that must stay reachable 24/7.
+PowerTamer lowers the power draw, and with it the heat, of Windows PCs, including those that stay on around the clock. It puts displays and other devices to sleep without ever putting the PC to sleep, and tunes CPU and GPU use when nobody is there. Its engine is deterministic: every decision follows written rules and logs its cause.
 
 Windows offers two real states: awake, or asleep. Sleep cuts remote sessions, so a PC that hosts
 remote work (coding agents, SSH, remote desktop) ends up fully awake all night, with only the
