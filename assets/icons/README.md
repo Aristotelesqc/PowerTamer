@@ -57,8 +57,8 @@ The core does not rasterize SVGs at runtime. Instead, it composites the pre-rend
 
 ## Brand Outputs
 
-`powertamer-icon-build` also renders the README banners (`generated/brand/banner-light.png`, `banner-light@2x.png`, `banner-dark.png`, `banner-dark@2x.png`) and the GitHub social preview (`generated/brand/social-preview.png`) from [`../brand/`](../brand/) using the bundled Selawik fonts, and records them in `generated/manifest.json` and `--check`. See [`../brand/README.md`](../brand/README.md) for details.
+`powertamer-icon-build` also renders the README banners (`generated/brand/banner-light.png`, `banner-light@2x.png`, `banner-dark.png`, `banner-dark@2x.png`) and the GitHub social preview (`generated/brand/social-preview.png`) from [`../brand/`](../brand/) by injecting `app/app-256.svg` into each brand SVG's icon placeholder and using only the bundled Selawik fonts, recording them in `generated/manifest.json` and `--check`. See [`../brand/README.md`](../brand/README.md) for details.
 
 ## Why `resvg`
 
-`powertamer-icon-build` depends only on `resvg` (bringing `usvg` and `tiny-skia`) because it is pure Rust, builds on the same Rust toolchain as the core, renders deterministically across machines, and requires no system graphics or SVG library.
+`powertamer-icon-build` depends only on `resvg` (bringing `usvg` and `tiny-skia`) because it is pure Rust, builds on the same Rust toolchain as the core, produces byte-identical outputs on the tested Windows build and Windows CI environment (cross-platform byte identity across other operating systems or architectures is not yet tested), and requires no system graphics or SVG library.

@@ -49,7 +49,7 @@ fn run() -> Result<(), String> {
     let generated_dir = icons_dir.join("generated");
 
     let app_out = app::build_app_icons(&app_dir)?;
-    let brand_out = brand::build_brand_assets(&brand_dir)?;
+    let brand_out = brand::build_brand_assets(&brand_dir, &app_dir.join("app-256.svg"))?;
     let tray_out = tray::build_tray_icons(&tray_dir)?;
 
     let summary = &tray_out.tint_summary;

@@ -7,11 +7,9 @@
   </picture>
 </h1>
 
-PowerTamer lowers the power draw, and with it the heat, of Windows PCs, including those that stay on around the clock. It puts displays and other devices to sleep without ever putting the PC to sleep, and tunes CPU and GPU use when nobody is there. Its engine is deterministic: every decision follows written rules and logs its cause.
+PowerTamer intelligently manages the power consumption and heat output of Windows PCs, including those that stay on around the clock. It is designed to adapt display, CPU and GPU policies to local presence, system activity and remote workloads, preserving performance and availability when needed.
 
-Windows offers two real states: awake, or asleep. Sleep cuts remote sessions, so a PC that hosts
-remote work (coding agents, SSH, remote desktop) ends up fully awake all night, with only the
-monitors turned off. PowerTamer adds the states in between.
+Its engine follows explicit, deterministic rules, with traceable causes, reversible changes and respect for settings managed by Windows or other tools.
 
 **Status:** early implementation stage (core lifecycle skeleton, icon pipeline, and architecture decisions on `main`; nothing packaged to install yet).
 
