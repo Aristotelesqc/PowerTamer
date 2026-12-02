@@ -6,7 +6,7 @@ Windows offers two real states: awake, or asleep. Sleep cuts remote sessions, so
 remote work (coding agents, SSH, remote desktop) ends up fully awake all night, with only the
 monitors turned off. PowerTamer adds the states in between.
 
-**Status:** design stage. Nothing to install yet.
+**Status:** early implementation stage (core lifecycle skeleton, icon pipeline, and architecture decisions on `main`; nothing packaged to install yet).
 
 ## What it will do
 
@@ -14,8 +14,8 @@ monitors turned off. PowerTamer adds the states in between.
 - **Tiers between awake and asleep.** Active → away → drowsy, driven by idle time, session lock,
   input, sustained load and remote connections. Drowsy stays reachable but draws as little as
   possible, and wakes fast when load or input returns.
-- **Per-monitor handling.** Turns off the monitors that support DDC/CI (VCP `0xD6`) on their own
-  timeouts, leaves the others to Windows standby, and applies per-model quirk rules.
+- **Per-monitor handling.** Opt-in DDC/CI handling (VCP `0xD6`) on per-monitor timeouts for
+  capable displays with per-model quirk rules, leaving unconfigured displays to Windows standby.
 - **CPU limits when idle.** A drowsy processor profile (boost off, EPP towards efficiency, E-core
   preference) that still lets cores wake on demand.
 - **Optional GPU module.** NVIDIA idle limits and refresh-rate lowering, through an elevated helper
@@ -27,10 +27,13 @@ monitors turned off. PowerTamer adds the states in between.
 | Path | Content |
 |---|---|
 | [`AGENTS.md`](AGENTS.md) | Rules for contributors and agents: sources of truth, pull requests, issues |
+| [`crates/powertamer/`](crates/powertamer/) | Rust core executable: lifecycle skeleton, Win32 event loop, rotating JSONL logger |
+| [`assets/icons/`](assets/icons/) | App and tray SVG sources, icon builder crate, and generated assets |
+| [`tools/icon-tuner/`](tools/icon-tuner/) | Browser-based geometry explorer for tuning icon sources |
 | [`docs/spec.md`](docs/spec.md) | Design notes: tiers, modules, coexistence rules |
-| [`docs/adr/`](docs/adr/) | Architecture decisions (settings window stack, CSS architecture, interface language) |
+| [`docs/adr/`](docs/adr/) | Architecture decisions (UI stack, CSS architecture, interface language, tier state machine, mutation journal) |
 | [`docs/research/`](docs/research/) | Research inputs (in French) with their prompts: market, UI stack, CSS architecture |
-| [`prototypes/pa278qv-guard/`](prototypes/pa278qv-guard/) | The working prototype that started the project |
+| [`prototypes/pa278qv-guard/`](prototypes/pa278qv-guard/) | The frozen prototype that started the project |
 
 ## Origin
 
