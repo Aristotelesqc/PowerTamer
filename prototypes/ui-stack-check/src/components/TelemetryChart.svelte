@@ -15,6 +15,7 @@
 
   let hostEl: HTMLDivElement | undefined = $state();
   let themeVersion = $state(0);
+  let chartReady = $state(0);
   let chart: uPlot | undefined;
   let currentWidth = 0;
 
@@ -109,6 +110,7 @@
     };
 
     chart = new uPlot(opts, buildData(untrack(() => samples)), hostEl);
+    chartReady += 1;
   }
 
   onMount(() => {
@@ -162,8 +164,10 @@
   });
 
   $effect(() => {
+    const data = buildData(samples);
+    void chartReady;
     if (!chart) return;
-    chart.setData(buildData(samples));
+    chart.setData(data);
   });
 </script>
 

@@ -40,6 +40,9 @@ accent-swatch-dark2 = Sombre 2
 accent-swatch-dark3 = Sombre 3
 
 telemetry-heading = Flux de télémétrie simulée (~1 Hz via Tauri Channel)
+telemetry-error-badge = Erreur de flux
+telemetry-error-heading = Mises à jour en direct indisponibles
+telemetry-error-subscribe = Impossible de s’abonner aux mises à jour en direct : { $detail }
 telemetry-figure-caption = Données d’onde de test simulées (CPU et GPU en W, palier) — pas de télémétrie matérielle réelle
 telemetry-pause = Mettre en pause
 telemetry-resume = Reprendre le flux

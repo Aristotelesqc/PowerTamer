@@ -28,6 +28,14 @@ struct TelemetryControl {
     generation: u64,
 }
 
+/// Isolated prototype telemetry stream controller.
+///
+/// Each stream gets a monotonic generation `subscription_id` so a late stop
+/// request for a superseded subscription cannot terminate a newer stream.
+/// Because `run_worker` releases the mutex before invoking `emit`, a single
+/// in-flight sample released just before `set_paused(true)` or `stop_stream*`
+/// can still finish emitting in this isolated prototype; production uses
+/// ADR 0006's subscription IDs and strict demand-driven lifetime.
 pub struct TelemetryState {
     control: Arc<(Mutex<TelemetryControl>, Condvar)>,
 }
@@ -141,13 +149,30 @@ impl TelemetryState {
         cvar.notify_all();
     }
 
-    pub fn start_stream(&self, channel: Channel<TelemetrySample>) {
-        self.spawn_stream(Duration::from_secs(1), move |sample| {
-            channel.send(sample).is_ok()
-        });
+    /// Stops the active stream only if it still matches `subscription_id`.
+    ///
+    /// Returns `false` when a newer stream has already superseded `subscription_id`
+    /// or when the stream was already stopped.
+    pub fn stop_stream_if_current(&self, subscription_id: u64) -> bool {
+        let (lock, cvar) = &*self.control;
+        let mut ctrl = lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        if ctrl.generation == subscription_id {
+            ctrl.generation = ctrl.generation.wrapping_add(1);
+            cvar.notify_all();
+            true
+        } else {
+            false
+        }
     }
 
-    fn spawn_stream<F>(&self, interval: Duration, emit: F) -> JoinHandle<()>
+    pub fn start_stream(&self, channel: Channel<TelemetrySample>) -> u64 {
+        let (subscription_id, _handle) = self.spawn_stream(Duration::from_secs(1), move |sample| {
+            channel.send(sample).is_ok()
+        });
+        subscription_id
+    }
+
+    fn spawn_stream<F>(&self, interval: Duration, emit: F) -> (u64, JoinHandle<()>)
     where
         F: FnMut(TelemetrySample) -> bool + Send + 'static,
     {
@@ -159,7 +184,8 @@ impl TelemetryState {
             ctrl.generation
         };
         let control = Arc::clone(&self.control);
-        std::thread::spawn(move || run_worker(control, my_gen, interval, emit))
+        let handle = std::thread::spawn(move || run_worker(control, my_gen, interval, emit));
+        (my_gen, handle)
     }
 }
 
@@ -174,7 +200,7 @@ mod tests {
         state.set_paused(true);
 
         let (tx, rx) = mpsc::channel();
-        let handle = state.spawn_stream(Duration::from_millis(15), move |sample| {
+        let (_, handle) = state.spawn_stream(Duration::from_millis(15), move |sample| {
             tx.send(sample).is_ok()
         });
 
@@ -210,7 +236,7 @@ mod tests {
 
         let (tx, rx) = mpsc::channel();
         // Large interval ensures only immediate Condvar wakeups produce a sample during the test.
-        let handle = state.spawn_stream(Duration::from_secs(60), move |sample| {
+        let (_, handle) = state.spawn_stream(Duration::from_secs(60), move |sample| {
             tx.send(sample).is_ok()
         });
 
@@ -242,7 +268,7 @@ mod tests {
         let state = TelemetryState::new();
 
         let (tx1, rx1) = mpsc::channel();
-        let active_handle = state.spawn_stream(Duration::from_secs(60), move |sample| {
+        let (_, active_handle) = state.spawn_stream(Duration::from_secs(60), move |sample| {
             tx1.send(sample).is_ok()
         });
         rx1.recv_timeout(Duration::from_millis(500))
@@ -252,7 +278,7 @@ mod tests {
 
         state.set_paused(true);
         let (tx2, _rx2) = mpsc::channel();
-        let paused_handle = state.spawn_stream(Duration::from_secs(60), move |sample| {
+        let (_, paused_handle) = state.spawn_stream(Duration::from_secs(60), move |sample| {
             tx2.send(sample).is_ok()
         });
         std::thread::sleep(Duration::from_millis(20));
@@ -262,14 +288,14 @@ mod tests {
         // Starting a new stream also supersedes and stops the previous worker.
         state.set_paused(false);
         let (tx3, rx3) = mpsc::channel();
-        let first_handle = state.spawn_stream(Duration::from_secs(60), move |sample| {
+        let (_, first_handle) = state.spawn_stream(Duration::from_secs(60), move |sample| {
             tx3.send(sample).is_ok()
         });
         rx3.recv_timeout(Duration::from_millis(500))
             .expect("first stream emits");
 
         let (tx4, rx4) = mpsc::channel();
-        let second_handle = state.spawn_stream(Duration::from_secs(60), move |sample| {
+        let (_, second_handle) = state.spawn_stream(Duration::from_secs(60), move |sample| {
             tx4.send(sample).is_ok()
         });
         first_handle
@@ -282,5 +308,51 @@ mod tests {
         second_handle
             .join()
             .expect("replacement worker exits on stop");
+    }
+
+    #[test]
+    fn late_stop_for_previous_subscription_does_not_stop_newer_stream() {
+        let state = TelemetryState::new();
+
+        let (tx1, rx1) = mpsc::channel();
+        let (id_1, handle_1) = state.spawn_stream(Duration::from_millis(20), move |sample| {
+            tx1.send(sample).is_ok()
+        });
+        rx1.recv_timeout(Duration::from_millis(500))
+            .expect("first subscription emits");
+
+        let (tx2, rx2) = mpsc::channel();
+        let (id_2, handle_2) = state.spawn_stream(Duration::from_millis(20), move |sample| {
+            tx2.send(sample).is_ok()
+        });
+        assert_ne!(id_1, id_2);
+        handle_1.join().expect("first worker exits when superseded");
+
+        let first_from_2 = rx2
+            .recv_timeout(Duration::from_millis(500))
+            .expect("second subscription emits");
+        assert_eq!(first_from_2.seq, 1);
+
+        assert!(
+            !state.stop_stream_if_current(id_1),
+            "stale subscription stop must return false"
+        );
+
+        let next_from_2 = rx2
+            .recv_timeout(Duration::from_millis(500))
+            .expect("newer subscription keeps streaming after stale stop");
+        assert!(next_from_2.seq >= 2);
+
+        assert!(
+            state.stop_stream_if_current(id_2),
+            "current subscription stop must return true"
+        );
+        handle_2
+            .join()
+            .expect("second worker exits on matching stop");
+        assert!(
+            !state.stop_stream_if_current(id_2),
+            "repeated stop for already-stopped subscription returns false"
+        );
     }
 }

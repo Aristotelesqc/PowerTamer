@@ -122,10 +122,10 @@ export async function subscribeTelemetry(
 
   const channel = new Channel<TelemetrySample>();
   channel.onmessage = onSample;
-  await invoke('subscribe_telemetry', { onEvent: channel });
+  const subscriptionId = await invoke<number>('subscribe_telemetry', { onEvent: channel });
   return () => {
     channel.onmessage = () => {};
-    void invoke('stop_telemetry').catch((err) => {
+    void invoke('stop_telemetry', { subscriptionId }).catch((err) => {
       console.error('Failed to stop telemetry stream:', err);
     });
   };
@@ -145,4 +145,9 @@ export async function listenAccentChanges(
 export async function showMainWindow(): Promise<void> {
   if (!isTauri()) return;
   await getCurrentWindow().show();
+}
+
+export async function exitOnShowFailure(): Promise<void> {
+  if (!isTauri()) return;
+  await invoke('exit_on_show_failure');
 }

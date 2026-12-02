@@ -4,6 +4,7 @@
   import {
     applyAccentRamp,
     applyBackdrop,
+    exitOnShowFailure,
     getBootstrapState,
     getRustStatus,
     listenAccentChanges,
@@ -16,10 +17,13 @@
   import MainView from './views/MainView.svelte';
 
   const BOOTSTRAP_TIMEOUT_MS = 5000;
+  const SHOW_WINDOW_TIMEOUT_MS = 3000;
 
   let bootstrap: BootstrapState | null = $state(null);
   let bootstrapError: string | null = $state(null);
+  let telemetryError: string | null = $state(null);
   let retrying = $state(false);
+  let retryingTelemetry = $state(false);
   let rustStatus = $state('');
   let samples: TelemetrySample[] = $state([]);
   let paused = $state(false);
@@ -29,10 +33,14 @@
   let destroyed = false;
   let attemptId = 0;
 
-  function withTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T> {
+  function withTimeout<T>(
+    promise: Promise<T>,
+    timeoutMs: number,
+    timeoutCode = 'BOOTSTRAP_TIMEOUT',
+  ): Promise<T> {
     return new Promise<T>((resolve, reject) => {
       const timer = window.setTimeout(() => {
-        reject(new Error('BOOTSTRAP_TIMEOUT'));
+        reject(new Error(timeoutCode));
       }, timeoutMs);
       promise.then(
         (value) => {
@@ -54,11 +62,18 @@
     stopAccent = undefined;
   }
 
-  async function revealWindowSafely(): Promise<void> {
+  async function revealWindowSafely(): Promise<boolean> {
     try {
-      await showMainWindow();
+      await withTimeout(showMainWindow(), SHOW_WINDOW_TIMEOUT_MS, 'SHOW_WINDOW_TIMEOUT');
+      return true;
     } catch (err) {
       console.error('Failed to show main window:', err);
+      try {
+        await exitOnShowFailure();
+      } catch (exitErr) {
+        console.error('Failed to exit after window reveal failure:', exitErr);
+      }
+      return false;
     }
   }
 
@@ -84,10 +99,48 @@
     await refreshRustStatus(next, samples.length);
   }
 
+  async function startLiveSubscriptions(myAttempt: number): Promise<void> {
+    cleanupSubscriptions();
+    telemetryError = null;
+
+    try {
+      const unlistenAccent = await listenAccentChanges((ramp) => {
+        applyAccentRamp(ramp);
+        if (bootstrap) {
+          bootstrap = { ...bootstrap, accent: ramp };
+        }
+      });
+      if (destroyed || myAttempt !== attemptId) {
+        unlistenAccent();
+        return;
+      }
+      stopAccent = unlistenAccent;
+
+      const unsubTelemetry = await subscribeTelemetry((sample) => {
+        telemetryError = null;
+        const next = [...samples, sample].slice(-60);
+        samples = next;
+        void refreshRustStatus(getLocale(), next.length);
+      });
+      if (destroyed || myAttempt !== attemptId) {
+        unsubTelemetry();
+        return;
+      }
+      stopTelemetry = unsubTelemetry;
+      telemetryError = null;
+    } catch (subErr) {
+      if (destroyed || myAttempt !== attemptId) return;
+      console.error('Failed to subscribe to live updates:', subErr);
+      const detail = subErr instanceof Error ? subErr.message : String(subErr);
+      telemetryError = t('telemetry-error-subscribe', { detail });
+    }
+  }
+
   async function runBootstrap(): Promise<void> {
     const myAttempt = ++attemptId;
     cleanupSubscriptions();
     bootstrapError = null;
+    telemetryError = null;
 
     const initialLocale = getLocale();
     setLocale(initialLocale);
@@ -106,35 +159,10 @@
 
       await tick();
       if (destroyed || myAttempt !== attemptId) return;
-      await revealWindowSafely();
-      if (destroyed || myAttempt !== attemptId) return;
+      const shown = await revealWindowSafely();
+      if (!shown || destroyed || myAttempt !== attemptId) return;
 
-      try {
-        const unlistenAccent = await listenAccentChanges((ramp) => {
-          applyAccentRamp(ramp);
-          if (bootstrap) {
-            bootstrap = { ...bootstrap, accent: ramp };
-          }
-        });
-        if (destroyed || myAttempt !== attemptId) {
-          unlistenAccent();
-          return;
-        }
-        stopAccent = unlistenAccent;
-
-        const unsubTelemetry = await subscribeTelemetry((sample) => {
-          const next = [...samples, sample].slice(-60);
-          samples = next;
-          void refreshRustStatus(getLocale(), next.length);
-        });
-        if (destroyed || myAttempt !== attemptId) {
-          unsubTelemetry();
-          return;
-        }
-        stopTelemetry = unsubTelemetry;
-      } catch (subErr) {
-        console.error('Failed to subscribe to live updates:', subErr);
-      }
+      await startLiveSubscriptions(myAttempt);
     } catch (err) {
       if (destroyed || myAttempt !== attemptId) return;
       bootstrap = null;
@@ -165,6 +193,23 @@
     void runBootstrap();
   }
 
+  async function retryLiveSubscriptions(): Promise<void> {
+    if (retryingTelemetry || !bootstrap) return;
+    const myAttempt = ++attemptId;
+    retryingTelemetry = true;
+    try {
+      await startLiveSubscriptions(myAttempt);
+    } finally {
+      if (!destroyed && myAttempt === attemptId) {
+        retryingTelemetry = false;
+      }
+    }
+  }
+
+  function handleRetryTelemetry(): void {
+    void retryLiveSubscriptions();
+  }
+
   onMount(() => {
     destroyed = false;
     void runBootstrap();
@@ -178,6 +223,28 @@
 </script>
 
 {#if bootstrap}
+  {#if telemetryError}
+    <aside class="telemetry-alert-shell" aria-label={t('telemetry-error-heading')}>
+      <article class="pt-card telemetry-alert" role="alert">
+        <div class="u-cluster">
+          <span class="pt-badge" data-tone="error">{t('telemetry-error-badge')}</span>
+        </div>
+        <h2 class="pt-card-title">{t('telemetry-error-heading')}</h2>
+        <p class="alert-message">{telemetryError}</p>
+        <div class="u-cluster">
+          <button
+            type="button"
+            class="pt-button"
+            data-variant="accent"
+            disabled={retryingTelemetry}
+            onclick={handleRetryTelemetry}
+          >
+            {retryingTelemetry ? t('bootstrap-retrying') : t('bootstrap-retry')}
+          </button>
+        </div>
+      </article>
+    </aside>
+  {/if}
   <MainView
     {bootstrap}
     {rustStatus}
@@ -193,7 +260,7 @@
         <span class="pt-badge" data-tone="error">{t('bootstrap-error-badge')}</span>
       </div>
       <h1 class="pt-card-title">{t('bootstrap-error-heading')}</h1>
-      <p class="bootstrap-message">{bootstrapError}</p>
+      <p class="alert-message">{bootstrapError}</p>
       <div class="u-cluster">
         <button
           type="button"
@@ -217,8 +284,20 @@
     gap: var(--space-4);
   }
 
-  .bootstrap-message {
-    color: var(--text-secondary);
+  .telemetry-alert-shell {
+    inline-size: 100%;
+    max-inline-size: 62.5rem;
+    margin-inline: auto;
+    margin-block-end: var(--space-4);
+  }
+
+  .telemetry-alert {
+    border-color: var(--status-error-fg);
+    background-color: var(--status-error-bg);
+  }
+
+  .alert-message {
+    color: var(--text-primary);
     font-size: var(--text-size-body);
     line-height: var(--leading-body);
   }

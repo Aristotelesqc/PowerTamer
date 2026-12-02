@@ -40,6 +40,9 @@ accent-swatch-dark2 = Dark 2
 accent-swatch-dark3 = Dark 3
 
 telemetry-heading = Simulated Telemetry Stream (~1 Hz via Tauri Channel)
+telemetry-error-badge = Stream error
+telemetry-error-heading = Live updates unavailable
+telemetry-error-subscribe = Could not subscribe to live updates: { $detail }
 telemetry-figure-caption = Simulated test waveform data (CPU & GPU W, power tier) — not real hardware telemetry
 telemetry-pause = Pause stream
 telemetry-resume = Resume stream

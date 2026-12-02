@@ -53,8 +53,11 @@ fn get_rust_status(locale: String, sample_count: u64, state: State<'_, AppState>
 }
 
 #[tauri::command]
-fn subscribe_telemetry(on_event: Channel<TelemetrySample>, telemetry: State<'_, TelemetryState>) {
-    telemetry.start_stream(on_event);
+fn subscribe_telemetry(
+    on_event: Channel<TelemetrySample>,
+    telemetry: State<'_, TelemetryState>,
+) -> u64 {
+    telemetry.start_stream(on_event)
 }
 
 #[tauri::command]
@@ -63,8 +66,13 @@ fn set_telemetry_paused(paused: bool, telemetry: State<'_, TelemetryState>) {
 }
 
 #[tauri::command]
-fn stop_telemetry(telemetry: State<'_, TelemetryState>) {
-    telemetry.stop_stream();
+fn stop_telemetry(subscription_id: u64, telemetry: State<'_, TelemetryState>) -> bool {
+    telemetry.stop_stream_if_current(subscription_id)
+}
+
+#[tauri::command]
+fn exit_on_show_failure(app: tauri::AppHandle) {
+    app.exit(1);
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -103,6 +111,7 @@ pub fn run() {
             subscribe_telemetry,
             set_telemetry_paused,
             stop_telemetry,
+            exit_on_show_failure,
         ])
         .run(tauri::generate_context!())
         .expect("error while running powertamer-ui-stack-check");
