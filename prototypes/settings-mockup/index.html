@@ -1444,6 +1444,18 @@
         cursor: not-allowed;
       }
 
+      /* Windows Settings draws one keyboard focus ring around the case and
+       * its caption. Keep focus on the input so Space and Tab stay native. */
+      .pt-check-item:has(> .pt-checkbox:focus-visible) {
+        border-radius: var(--radius-control);
+        outline: 2px solid var(--focus-outer);
+        outline-offset: 2px;
+      }
+
+      .pt-check-item > .pt-checkbox:focus-visible {
+        outline-color: transparent;
+      }
+
       .pt-checkbox {
         appearance: none;
         grid-area: 1 / 1;
