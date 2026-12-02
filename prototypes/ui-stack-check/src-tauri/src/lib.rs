@@ -8,7 +8,6 @@ use fluent_bundle::FluentArgs;
 use i18n::I18nCatalogs;
 use serde::Serialize;
 use std::sync::Mutex;
-use std::sync::atomic::Ordering;
 use tauri::ipc::Channel;
 use tauri::{Manager, State};
 use telemetry::{TelemetrySample, TelemetryState};
@@ -49,25 +48,23 @@ fn get_bootstrap_state(locale: Option<String>, state: State<'_, AppState>) -> Bo
 }
 
 #[tauri::command]
-fn get_rust_status(
-    locale: String,
-    sample_count: u64,
-    state: State<'_, AppState>,
-) -> String {
+fn get_rust_status(locale: String, sample_count: u64, state: State<'_, AppState>) -> String {
     format_rust_banner(&state.catalogs, Some(&locale), sample_count)
 }
 
 #[tauri::command]
-fn subscribe_telemetry(
-    on_event: Channel<TelemetrySample>,
-    telemetry: State<'_, TelemetryState>,
-) {
+fn subscribe_telemetry(on_event: Channel<TelemetrySample>, telemetry: State<'_, TelemetryState>) {
     telemetry.start_stream(on_event);
 }
 
 #[tauri::command]
 fn set_telemetry_paused(paused: bool, telemetry: State<'_, TelemetryState>) {
-    telemetry.paused.store(paused, Ordering::Relaxed);
+    telemetry.set_paused(paused);
+}
+
+#[tauri::command]
+fn stop_telemetry(telemetry: State<'_, TelemetryState>) {
+    telemetry.stop_stream();
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -105,6 +102,7 @@ pub fn run() {
             get_rust_status,
             subscribe_telemetry,
             set_telemetry_paused,
+            stop_telemetry,
         ])
         .run(tauri::generate_context!())
         .expect("error while running powertamer-ui-stack-check");

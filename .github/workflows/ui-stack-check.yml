@@ -1,0 +1,57 @@
+name: UI Stack Check
+
+on:
+  push:
+    paths:
+      - prototypes/ui-stack-check/**
+      - .github/workflows/ui-stack-check.yml
+      - rust-toolchain.toml
+  pull_request:
+    paths:
+      - prototypes/ui-stack-check/**
+      - .github/workflows/ui-stack-check.yml
+      - rust-toolchain.toml
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+permissions:
+  contents: read
+
+jobs:
+  ui-stack-check:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: prototypes/ui-stack-check/pnpm-lock.yaml
+      - name: Install Rust toolchain
+        run: rustup show
+      - name: Install frontend dependencies
+        working-directory: prototypes/ui-stack-check
+        run: pnpm install --frozen-lockfile
+      - name: Lint CSS and Svelte styles
+        working-directory: prototypes/ui-stack-check
+        run: pnpm run lint
+      - name: Typecheck Svelte and TypeScript
+        working-directory: prototypes/ui-stack-check
+        run: pnpm run check
+      - name: Build frontend bundle
+        working-directory: prototypes/ui-stack-check
+        run: pnpm run build
+      - name: Check Rust formatting
+        working-directory: prototypes/ui-stack-check/src-tauri
+        run: cargo fmt --check
+      - name: Lint Rust with Clippy
+        working-directory: prototypes/ui-stack-check/src-tauri
+        run: cargo clippy --all-targets --locked -- -D warnings
+      - name: Run Rust tests
+        working-directory: prototypes/ui-stack-check/src-tauri
+        run: cargo test --locked

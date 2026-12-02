@@ -38,7 +38,11 @@ impl I18nCatalogs {
 
     pub fn format(&self, locale: Option<&str>, key: &str, args: Option<&FluentArgs<'_>>) -> String {
         let normalized = Self::normalize_locale(locale);
-        let primary = if normalized == "fr" { &self.fr } else { &self.en };
+        let primary = if normalized == "fr" {
+            &self.fr
+        } else {
+            &self.en
+        };
 
         if let Some(formatted) = Self::format_with_bundle(primary, key, args) {
             return formatted;

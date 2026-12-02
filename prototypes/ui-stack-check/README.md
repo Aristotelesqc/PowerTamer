@@ -35,10 +35,11 @@ under [ADR 0001](../../docs/adr/0001-ui-stack.md),
 Run from the repository root:
 
 ```sh
-pnpm --dir prototypes/ui-stack-check install
+pnpm --dir prototypes/ui-stack-check install --frozen-lockfile
+pnpm --dir prototypes/ui-stack-check run lint
 pnpm --dir prototypes/ui-stack-check run check
-pnpm --dir prototypes/ui-stack-check run lint:css
 pnpm --dir prototypes/ui-stack-check run build
+cargo fmt --manifest-path prototypes/ui-stack-check/src-tauri/Cargo.toml --check
 cargo clippy --manifest-path prototypes/ui-stack-check/src-tauri/Cargo.toml --all-targets --locked -- -D warnings
 cargo test --manifest-path prototypes/ui-stack-check/src-tauri/Cargo.toml --locked
 pnpm --dir prototypes/ui-stack-check exec tauri build --no-bundle
@@ -75,4 +76,5 @@ pnpm --dir prototypes/ui-stack-check exec tauri dev
 - **Vite 8 minifier**: Vite `8.4.0` removes bundled `esbuild`; `build.minify: 'esbuild'` fails without an explicit `esbuild` dependency. Using `build.minify: !process.env.TAURI_ENV_DEBUG` selects Vite 8's built-in `oxc` minifier cleanly.
 - **Stylelint 18 + `@property`**: Adding `src/styles/properties.css` alongside `src/styles/tokens.css` in `referenceFiles` lets core `no-unknown-custom-properties` validate `@property` custom properties without extra plugins.
 - **Svelte `<figcaption>` rule**: Svelte 5 `a11y_figcaption_parent` requires `<figcaption>` to be a direct child of `<figure>`, so caption layout cannot wrap `<figcaption>` in a flex header `<div>`.
-- **Fluent key naming**: Fluent `.ftl` identifiers only allow `[a-zA-Z0-9_-]` (`.` denotes message attributes), so namespaced keys use `section-name` (e.g. `common-window-title`, `telemetry-pause`).
+- **Simulated telemetry scope**: The telemetry stream in this prototype emits simulated test waveform data (`cpuWatts`, `gpuWatts`, `tier`) to verify the `tauri::ipc::Channel` pipeline and uPlot rendering — never real hardware telemetry.
+- **Physical Fluent ID mapping (`section-key` <-> ADR 0003 logical `section.key`)**: [ADR 0003](../../docs/adr/0003-interface-language.md) names translation namespaces logically with dots (`section.key`, e.g. `common.window-title`, `telemetry.pause`, `status.rust-banner`). In Fluent `.ftl` syntax, `.` denotes a message attribute (`message-id.attribute-id`), and message identifiers only permit `[a-zA-Z0-9_-]`. Physical keys in `locales/{en,fr}/proto.ftl` therefore map the logical `section.key` namespace to hyphen-separated IDs `section-key` (for example `common-window-title`, `bootstrap-error-timeout`, `telemetry-pause`).

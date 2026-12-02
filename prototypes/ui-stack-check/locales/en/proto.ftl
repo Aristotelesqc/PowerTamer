@@ -5,6 +5,13 @@ common-language-label = Interface language
 common-language-en = English
 common-language-fr = Français
 
+bootstrap-error-heading = Startup check failed
+bootstrap-error-badge = Bootstrap error
+bootstrap-error-timeout = Timed out after { $seconds } s while waiting for the Rust backend to respond.
+bootstrap-error-failed = Could not initialize the prototype state: { $detail }
+bootstrap-retry = Retry
+bootstrap-retrying = Retrying…
+
 status-rust-banner =
     Rust core ({ $locale }): { $count ->
         [one] { $count } telemetry sample streamed
@@ -32,8 +39,8 @@ accent-swatch-dark1 = Dark 1
 accent-swatch-dark2 = Dark 2
 accent-swatch-dark3 = Dark 3
 
-telemetry-heading = Synthetic Telemetry Stream (~1 Hz via Tauri Channel)
-telemetry-figure-caption = Real-time CPU & GPU power draw (W) with active power tier
+telemetry-heading = Simulated Telemetry Stream (~1 Hz via Tauri Channel)
+telemetry-figure-caption = Simulated test waveform data (CPU & GPU W, power tier) — not real hardware telemetry
 telemetry-pause = Pause stream
 telemetry-resume = Resume stream
 telemetry-status-streaming = Streaming
@@ -44,7 +51,7 @@ telemetry-samples-count =
        *[other] { $count } samples received
     }
 telemetry-latest-reading = Latest: CPU { $cpu } W, GPU { $gpu } W ({ $tier })
-telemetry-table-summary = Recent telemetry samples (accessible table)
+telemetry-table-summary = Recent simulated telemetry samples (accessible table)
 telemetry-col-time = Time
 telemetry-col-cpu = CPU (W)
 telemetry-col-gpu = GPU (W)

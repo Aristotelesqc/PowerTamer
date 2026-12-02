@@ -152,7 +152,7 @@
 
   <section class="pt-card">
     <h2 class="pt-card-title">{t('telemetry-heading')}</h2>
-    <TelemetryChart {samples} {paused} {onTogglePause} />
+    <TelemetryChart {samples} {paused} accent={bootstrap.accent} {onTogglePause} />
   </section>
 </main>
 

@@ -8,6 +8,7 @@
     "build": "vite build",
     "preview": "vite preview",
     "check": "svelte-check --tsconfig ./tsconfig.json --fail-on-warnings",
+    "lint": "pnpm run lint:css",
     "lint:css": "stylelint \"src/**/*.{css,svelte}\"",
     "tauri": "tauri"
   },

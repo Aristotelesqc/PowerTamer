@@ -89,8 +89,13 @@ export async function getRustStatus(locale: string, sampleCount: number): Promis
   return invoke<string>('get_rust_status', { locale, sampleCount });
 }
 
+let previewPaused = false;
+
 export async function setTelemetryPaused(paused: boolean): Promise<void> {
-  if (!isTauri()) return;
+  if (!isTauri()) {
+    previewPaused = paused;
+    return;
+  }
   await invoke('set_telemetry_paused', { paused });
 }
 
@@ -100,6 +105,7 @@ export async function subscribeTelemetry(
   if (!isTauri()) {
     let seq = 0;
     const timer = window.setInterval(() => {
+      if (previewPaused) return;
       seq += 1;
       const tiers: TelemetryTier[] = ['active', 'away', 'drowsy'];
       const tier = tiers[Math.floor(seq / 8) % tiers.length] ?? 'active';
@@ -119,6 +125,9 @@ export async function subscribeTelemetry(
   await invoke('subscribe_telemetry', { onEvent: channel });
   return () => {
     channel.onmessage = () => {};
+    void invoke('stop_telemetry').catch((err) => {
+      console.error('Failed to stop telemetry stream:', err);
+    });
   };
 }
 

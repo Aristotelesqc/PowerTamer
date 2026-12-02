@@ -1,19 +1,22 @@
 <script lang="ts">
   import uPlot from 'uplot';
-  import { onMount } from 'svelte';
+  import { onMount, tick, untrack } from 'svelte';
   import { getLocale, t } from '../lib/i18n.svelte';
-  import type { TelemetrySample, TelemetryTier } from '../lib/tauri';
+  import type { AccentRamp, TelemetrySample, TelemetryTier } from '../lib/tauri';
 
   interface Props {
     samples: TelemetrySample[];
     paused: boolean;
+    accent: AccentRamp;
     onTogglePause: () => void;
   }
 
-  let { samples, paused, onTogglePause }: Props = $props();
+  let { samples, paused, accent, onTogglePause }: Props = $props();
 
   let hostEl: HTMLDivElement | undefined = $state();
+  let themeVersion = $state(0);
   let chart: uPlot | undefined;
+  let currentWidth = 0;
 
   const latest = $derived(samples.at(-1));
   const recentRows = $derived(samples.slice(-10).reverse());
@@ -31,8 +34,25 @@
   }
 
   function readTokenColor(token: string, fallback: string): string {
-    const value = getComputedStyle(document.documentElement).getPropertyValue(token).trim();
-    return value || fallback;
+    const raw = getComputedStyle(document.documentElement).getPropertyValue(token).trim();
+    if (!hostEl) {
+      return raw || fallback;
+    }
+
+    const probe = document.createElement('span');
+    probe.hidden = true;
+    probe.style.forcedColorAdjust = 'none';
+    probe.style.color = `var(${token})`;
+    hostEl.append(probe);
+    try {
+      const resolved = getComputedStyle(probe).color.trim();
+      if (resolved && resolved !== `var(${token})`) {
+        return resolved;
+      }
+    } finally {
+      probe.remove();
+    }
+    return raw || fallback;
   }
 
   function buildData(list: TelemetrySample[]): uPlot.AlignedData {
@@ -47,8 +67,14 @@
     return [xs, cpu, gpu];
   }
 
-  onMount(() => {
+  function createChart(): void {
     if (!hostEl) return;
+
+    chart?.destroy();
+    chart = undefined;
+
+    const width = currentWidth > 0 ? currentWidth : Math.max(hostEl.clientWidth - 16, 320);
+    currentWidth = width;
 
     const cpuStroke = readTokenColor('--chart-series-cpu', '#0067c0');
     const gpuStroke = readTokenColor('--chart-series-gpu', '#0f7b0f');
@@ -56,7 +82,7 @@
     const axisStroke = readTokenColor('--chart-axis', '#666666');
 
     const opts: uPlot.Options = {
-      width: Math.max(hostEl.clientWidth - 16, 320),
+      width,
       height: 180,
       scales: {
         x: { time: true },
@@ -82,18 +108,54 @@
       ],
     };
 
-    chart = new uPlot(opts, buildData(samples), hostEl);
+    chart = new uPlot(opts, buildData(untrack(() => samples)), hostEl);
+  }
+
+  onMount(() => {
+    if (!hostEl) return;
 
     const observer = new ResizeObserver((entries) => {
       const entry = entries[0];
-      if (!entry || !chart) return;
+      if (!entry) return;
       const nextWidth = Math.max(Math.floor(entry.contentRect.width) - 16, 280);
-      chart.setSize({ width: nextWidth, height: 180 });
+      currentWidth = nextWidth;
+      chart?.setSize({ width: nextWidth, height: 180 });
     });
     observer.observe(hostEl);
 
+    const darkQuery = window.matchMedia('(prefers-color-scheme: dark)');
+    const forcedQuery = window.matchMedia('(forced-colors: active)');
+    const handleMediaChange = () => {
+      themeVersion += 1;
+    };
+    darkQuery.addEventListener('change', handleMediaChange);
+    forcedQuery.addEventListener('change', handleMediaChange);
+
     return () => {
       observer.disconnect();
+      darkQuery.removeEventListener('change', handleMediaChange);
+      forcedQuery.removeEventListener('change', handleMediaChange);
+      chart?.destroy();
+      chart = undefined;
+    };
+  });
+
+  $effect(() => {
+    if (!hostEl) return;
+    void accent.accent;
+    void accent.light2;
+    void accent.dark1;
+    void getLocale();
+    void themeVersion;
+
+    let cancelled = false;
+    void tick().then(() => {
+      if (cancelled || !hostEl) return;
+      createChart();
+    });
+
+    return () => {
+      cancelled = true;
       chart?.destroy();
       chart = undefined;
     };

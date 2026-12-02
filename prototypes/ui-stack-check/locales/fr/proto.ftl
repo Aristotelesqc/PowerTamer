@@ -5,6 +5,13 @@ common-language-label = Langue de l’interface
 common-language-en = English
 common-language-fr = Français
 
+bootstrap-error-heading = Échec de la vérification au démarrage
+bootstrap-error-badge = Erreur d’initialisation
+bootstrap-error-timeout = Délai d’attente dépassé après { $seconds } s en attendant la réponse du backend Rust.
+bootstrap-error-failed = Impossible d’initialiser l’état du prototype : { $detail }
+bootstrap-retry = Réessayer
+bootstrap-retrying = Nouvelle tentative…
+
 status-rust-banner =
     Cœur Rust ({ $locale }) : { $count ->
         [one] { $count } échantillon de télémétrie diffusé
@@ -32,8 +39,8 @@ accent-swatch-dark1 = Sombre 1
 accent-swatch-dark2 = Sombre 2
 accent-swatch-dark3 = Sombre 3
 
-telemetry-heading = Flux de télémétrie synthétique (~1 Hz via Tauri Channel)
-telemetry-figure-caption = Consommation CPU et GPU en temps réel (W) et palier actif
+telemetry-heading = Flux de télémétrie simulée (~1 Hz via Tauri Channel)
+telemetry-figure-caption = Données d’onde de test simulées (CPU et GPU en W, palier) — pas de télémétrie matérielle réelle
 telemetry-pause = Mettre en pause
 telemetry-resume = Reprendre le flux
 telemetry-status-streaming = En direct
@@ -44,7 +51,7 @@ telemetry-samples-count =
        *[other] { $count } échantillons reçus
     }
 telemetry-latest-reading = Dernière mesure : CPU { $cpu } W, GPU { $gpu } W ({ $tier })
-telemetry-table-summary = Échantillons récents de télémétrie (tableau accessible)
+telemetry-table-summary = Échantillons récents de télémétrie simulée (tableau accessible)
 telemetry-col-time = Heure
 telemetry-col-cpu = CPU (W)
 telemetry-col-gpu = GPU (W)
