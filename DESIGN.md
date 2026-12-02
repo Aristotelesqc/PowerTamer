@@ -432,7 +432,37 @@ Hierarchy comes from **Mica backdrop translucency**, **tonal surface layering**,
 
 ### Motion
 
-Keep motion fast, subtle, and purely functional. Wrap all spatial transitions (switch thumb travel and stretch, expander chevron `180deg` rotation, narrow navigation drawer slide) inside `@media (prefers-reduced-motion: no-preference)`. Never use `transition: all`. Exact WinUI durations and easing curves (`ControlFastAnimationDuration` / `ControlNormalAnimationDuration`) are **to verify against WinUI Gallery `6da9e3a`**.
+Keep motion fast, subtle, and purely functional, aligned with WinUI 3 theme resources and Microsoft Learn *Timing and easing*. Exact durations and cubic-bezier curves below are **to verify against WinUI Gallery `6da9e3a`** before freezing `tokens.css`.
+
+#### Motion Tokens
+
+| CSS Token | Value | WinUI 3 / Fluent Reference | Usage |
+|---|---|---|---|
+| `--motion-duration-fast` | `83ms` | `ControlFasterAnimationDuration` | Color micro-states (hover/active), fast `ComboBox` exit, reduced-motion overlay fade |
+| `--motion-duration-normal` | `167ms` | `ControlFastAnimationDuration` | `ToggleSwitch` travel and stretch, chevron rotation, `ComboBox` open, `SettingsExpander` / `ContentDialog` / drawer close, `RadioButton` dot |
+| `--motion-duration-slow` | `250ms` | `ControlNormalAnimationDuration` | `ContentDialog` open, narrow navigation drawer open, page-switch entrance |
+| `--motion-duration-expand` | `333ms` | `Expander` open | `SettingsExpander` and inline `<details>` expansion |
+| `--motion-ease-decelerate` | `cubic-bezier(0, 0, 0, 1)` | `ControlFastOutSlowInKeySpline` | Entrances, openings, and expansions |
+| `--motion-ease-accelerate` | `cubic-bezier(1, 0, 1, 1)` | Fluent Direct Exit | Exits, closings, and collapses |
+| `--motion-ease-standard` | `cubic-bezier(0.55, 0.55, 0, 1)` | Fluent Point-to-Point | Point-to-point motion of visible elements (`ToggleSwitch` thumb, chevron, nav indicator, color micro-states) |
+
+#### Per-Control Motion Rules
+
+| Control / Surface | Animated Properties | Timing (Open / Close or State) | Reduced-Motion Behavior (`prefers-reduced-motion: reduce`) |
+|---|---|---|---|
+| Color micro-states (`.pt-button`, `.pt-nav-item`, `.pt-select`, `.pt-hamburger`, `.pt-expander-summary`, `.pt-radio`, `.pt-checkbox`) | `background-color`, `border-color`, `color` | `83ms` (`--motion-ease-standard`) | Remains active (non-spatial) |
+| `ToggleSwitch` (`.pt-switch`) | Thumb `inset-inline-start`, `inline-size`, `block-size` (`12 px` rest -> `14 px` hover -> `17 × 14 px` active); track `background-color`, `border-color` | `167ms` (`--motion-ease-standard`) | Spatial thumb travel/resize disabled; color transition remains |
+| `SettingsExpander` & inline `<details>` (`.pt-expander`, `.pt-inline-details`) | `:root` `interpolate-size: allow-keywords`; `::details-content` (`overflow: clip; contain: layout`) transitions `block-size`, `opacity`, `content-visibility`, `display` with separate `transition-behavior: allow-discrete`; chevron `180deg` rotation | Open `333ms` decelerate; close `167ms` accelerate; chevron `167ms` standard | Spatial expansion and chevron rotation disabled (instant open/close) |
+| `ComboBox` (`.pt-select`, `::picker(select)`, `::picker-icon`) | `@starting-style` + `display`, `overlay`, `opacity`, `transform` (`translateY(-0.375rem) -> 0`, `transform-origin: top`) with separate `transition-behavior: allow-discrete`; never set `overflow: hidden` on `::picker(select)`; `:open::picker-icon` rotates `180deg` | Open `167ms` decelerate; close `83ms` accelerate; icon `167ms` standard | `transform` and icon rotation disabled; keeps `83ms` opacity fade |
+| `ContentDialog` (`.pt-dialog`, `::backdrop`) | `@starting-style` + `display`, `overlay`, `opacity`, `transform` (`scale(1.04) -> 1`) with separate `transition-behavior: allow-discrete`; coordinated `::backdrop` `background-color` transition | Open `250ms` decelerate; close `167ms` accelerate | `scale` disabled; opacity and `::backdrop` fade shortened to `83ms` |
+| `NavigationView` & pages (`.pt-nav-item[aria-current="page"]::before`, page container, narrow `< 760px` drawer & scrim) | Selection pill `scaleY(0.4) -> 1`; page entrance on section switch only (`translateY(0.75rem) -> 0` + `opacity`); narrow drawer `translateX(-100%) -> 0` + scrim fade via `@starting-style` + `transition-behavior: allow-discrete` | Pill `167ms` standard; page switch `250ms` decelerate; drawer `250ms` decelerate open / `167ms` accelerate close | Spatial pill, page slide, and drawer slide disabled; drawer/scrim keeps `83ms` opacity fade |
+| `RadioButton`, `CheckBox`, `Slider` (`.pt-radio`, `.pt-checkbox`, `.pt-slider`) | Radio dot `scale(0) -> 1` (and hover/active scale); checkbox checkmark `opacity` + `scale(0.6) -> 1`; slider thumb hover/active scale | Radio `167ms` decelerate; checkbox `83ms` decelerate; slider thumb `83ms` standard | Spatial scales disabled; color/opacity micro-states remain |
+
+#### Reduced-Motion and CSS Guardrails
+
+- Wrap all spatial motion (`transform`, `block-size`, switch thumb travel/stretch, chevron rotation, drawer slide) inside `@media (prefers-reduced-motion: no-preference)`.
+- Keep non-spatial color transitions (`83ms`) and brief overlay opacity fades (`83ms`) active under `@media (prefers-reduced-motion: reduce)` so overlays never snap out invisibly or get stuck at `opacity: 0`.
+- Never use `transition: all`, never place `allow-discrete` inside a `transition` shorthand (always declare `transition-behavior: allow-discrete` separately), and never set `overflow: hidden` on `::picker(select)`.
 
 ## Shapes
 
@@ -590,5 +620,5 @@ The settings window renders language-neutral state and authorization data from t
 - Confirm `SettingsCard` corner radius (`4 px` `ControlCornerRadius` vs `6–8 px`) in a side-by-side check against native Windows 11 Settings and WinUI 3 Gallery `6da9e3a`.
 - Confirm every token flagged **to verify against WinUI Gallery `6da9e3a`** in `## Colors` (`ContentDialogBackground` key and dark hex, `CardStrokeColorDefault` dark opacity, `ControlElevationBorderBrush` opacities, `AccentFillColorDefault` `SystemAccentColorDark1` light value, `AccentFillColorTertiary` vs our `85%` pressed override for `>= 4.5:1` WCAG AA contrast against `#FFFFFF` on both `#F3F3F3` base and `#FBFBFB` card surfaces, `SystemFillColorAttentionBackground`, and translucent alpha values).
 - Confirm in `#30` and `#51` that custom runtime Windows accent ramps and card-composited surfaces (`#FBFBFB` / `#2B2B2B`) pass WCAG AA contrast, and that `#30`'s `check-tokens-sync` validates resolved sRGB-composited values rather than raw strings alongside separate CSS/runtime checks for runtime accent, dark theme, and `forced-colors`.
-- Confirm `ToggleSwitch` hover/active thumb dimensions, floating overlay shadows, and WinUI motion durations/easing curves against WinUI Gallery `6da9e3a`.
+- Confirm `ToggleSwitch` hover/active thumb dimensions, floating overlay shadows, and WinUI motion tokens (`--motion-duration-*`, `--motion-ease-*`) and per-control timings against WinUI Gallery `6da9e3a`.
 - Confirm `forced-colors` rendering of `ToggleSwitch` and accent buttons across all four Windows 11 contrast themes.
