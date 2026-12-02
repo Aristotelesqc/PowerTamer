@@ -200,6 +200,7 @@
         --surface-mica-tint: light-dark(rgb(0 0 0 / 0.015), transparent);
         --surface-card: light-dark(#FFFFFFB3, #FFFFFF0D);
         --surface-card-secondary: light-dark(#F6F6F680, #FFFFFF08);
+        --surface-expander-body: light-dark(var(--surface-card-secondary), var(--surface-card));
         /*
          * WinUI 3 ControlSolidFillColorDefault: an OPAQUE fill required for
          * controls like the Slider thumb ring, where using a translucent surface
@@ -224,6 +225,8 @@
          * authentic WinUI 3 depth cue cleanly without theme-specific selectors.
          */
         --stroke-card: light-dark(#0000000F, #00000019);
+        /* CardStrokeColorDefaultSolid for the dark Settings expander seam. */
+        --stroke-expander-separator: light-dark(var(--stroke-card), #1C1C1C);
         --stroke-divider: light-dark(#0000000F, #FFFFFF15);
         --stroke-control: light-dark(rgb(0 0 0 / 0.0578), rgb(255 255 255 / 0.0698));
         --stroke-control-elevation-top: light-dark(rgb(0 0 0 / 0.0578), rgb(255 255 255 / 0.093));
@@ -317,6 +320,7 @@
           --surface-mica-tint: Canvas;
           --surface-card: Canvas;
           --surface-card-secondary: Canvas;
+          --surface-expander-body: Canvas;
           --surface-control-solid: Canvas;
           --surface-flyout: Canvas;
           --surface-dialog: Canvas;
@@ -325,6 +329,7 @@
           --surface-drawer: Canvas;
           --surface-mockup-strip: Canvas;
           --stroke-card: CanvasText;
+          --stroke-expander-separator: CanvasText;
           --stroke-divider: CanvasText;
           --stroke-control: ButtonText;
           --stroke-control-elevation-top: ButtonText;
@@ -791,7 +796,7 @@
        * `<details bind:open>` — completely eliminating the manual
        * `state.openDisclosures` toggle tracking required by vanilla innerHTML.
        */
-      /* Paint the header and content on the canvas independently, as in WinUI. */
+      /* Paint the header and content independently to avoid stacking translucent fills. */
       .pt-expander {
         border-radius: var(--radius-card);
         border: 1px solid var(--stroke-card);
@@ -909,8 +914,8 @@
       .pt-expander-body {
         display: flex;
         flex-direction: column;
-        background-color: var(--surface-card-secondary);
-        border-block-start: 1px solid var(--stroke-card);
+        background-color: var(--surface-expander-body);
+        border-block-start: 1px solid var(--stroke-expander-separator);
       }
 
       .pt-expander-row {
