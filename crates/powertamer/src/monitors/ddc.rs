@@ -43,8 +43,9 @@ pub mod win32 {
     use crate::monitors::discovery::win32::{enumerate_raw_outputs, utf16_z_to_string};
     use crate::monitors::identity::{DiscoverySnapshot, MonitorPresence};
     use windows_sys::Win32::Devices::Display::{
-        DestroyPhysicalMonitors, GetPhysicalMonitorsFromHMONITOR, GetVCPFeatureAndVCPFeatureReply,
-        PHYSICAL_MONITOR, SetVCPFeature,
+        DestroyPhysicalMonitors, GetNumberOfPhysicalMonitorsFromHMONITOR,
+        GetPhysicalMonitorsFromHMONITOR, GetVCPFeatureAndVCPFeatureReply, PHYSICAL_MONITOR,
+        SetVCPFeature,
     };
     use windows_sys::Win32::Foundation::{GetLastError, LPARAM, RECT, TRUE};
     use windows_sys::Win32::Graphics::Gdi::{
@@ -135,9 +136,28 @@ pub mod win32 {
         };
 
         let hmon = find_hmonitor_for_display_name(&target.display_name, &target.resource_id)?;
+        let mut physical_count: u32 = 0;
+        // SAFETY: `hmon` is a valid HMONITOR and `physical_count` is a valid out-pointer.
+        let ok_count =
+            unsafe { GetNumberOfPhysicalMonitorsFromHMONITOR(hmon, &mut physical_count) };
+        if ok_count == 0 {
+            // SAFETY: GetLastError has no preconditions.
+            let code = unsafe { GetLastError() };
+            return Err(DdcError::ApiError {
+                op: "GetNumberOfPhysicalMonitorsFromHMONITOR",
+                code,
+            });
+        }
+        if physical_count == 0 {
+            return Err(DdcError::DeviceNotFound);
+        }
+        if physical_count != 1 {
+            return Err(DdcError::AmbiguousIdentity);
+        }
+
         // SAFETY: PHYSICAL_MONITOR is a plain Win32 struct where zeroed initialization is valid.
         let mut arr = vec![unsafe { std::mem::zeroed::<PHYSICAL_MONITOR>() }];
-        // SAFETY: `hmon` is valid and verified to have `physical_monitor_count == 1`.
+        // SAFETY: `hmon` is valid and verified to have `physical_count == 1`.
         let ok = unsafe { GetPhysicalMonitorsFromHMONITOR(hmon, 1, arr.as_mut_ptr()) };
         if ok == 0 {
             // SAFETY: GetLastError has no preconditions.

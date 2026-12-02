@@ -15,7 +15,7 @@ use std::collections::{HashMap, HashSet};
 pub struct ReconcileContext<'a> {
     pub auth: &'a SessionAuth,
     pub locked: Option<bool>,
-    pub display_state: DisplayState,
+    pub display_state: Option<DisplayState>,
     pub control_mode: ControlMode,
     pub display_yielded: bool,
     pub monitor_presence: &'a MonitorPresence,
@@ -81,7 +81,10 @@ pub fn plan_reconciliation_action(
 
     let unsuitable_for_wake = ctx.locked == Some(true)
         || ctx.auth.remote_or_disconnected
-        || ctx.display_state == DisplayState::Off;
+        || !matches!(
+            ctx.display_state,
+            Some(DisplayState::On | DisplayState::Dimmed)
+        );
 
     if unsuitable_for_wake {
         if ctx.readback_0xd6 == Some(VCP_POWER_ON) {
@@ -458,7 +461,7 @@ mod tests {
         let locked_disabled = ReconcileContext {
             auth: &auth_ok,
             locked: Some(true),
-            display_state: DisplayState::On,
+            display_state: Some(DisplayState::On),
             control_mode: ControlMode::Disabled,
             display_yielded: false,
             monitor_presence: &present,
@@ -473,12 +476,28 @@ mod tests {
             }
         );
 
+        // Unknown display_state (None) while unlocked must not wake physical monitors.
+        let unknown_display = ReconcileContext {
+            locked: Some(false),
+            display_state: None,
+            control_mode: ControlMode::Active,
+            is_opted_in: true,
+            is_startup: false,
+            ..locked_disabled
+        };
+        assert_eq!(
+            plan_reconciliation_action(&entry, &unknown_display),
+            ReconcileAction::ReAdopt {
+                observed_state: None
+            }
+        );
+
         let mut rec_only = entry.clone();
         rec_only.phase = EntryPhase::RecoveryOnly;
         let unlocked_disabled = ReconcileContext {
             auth: &auth_ok,
             locked: Some(false),
-            display_state: DisplayState::On,
+            display_state: Some(DisplayState::On),
             control_mode: ControlMode::Disabled,
             display_yielded: false,
             monitor_presence: &present,

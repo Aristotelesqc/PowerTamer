@@ -66,8 +66,8 @@ pub enum VerificationOutcome {
 pub const QUIRKS_TABLE: &[MonitorQuirk] = &[
     // Measured evidence from the owner's reference PC (ASUS PA278QV, DisplayPort):
     // DDC/CI 0xD6 = 5 stops the DisplayPort hot-plug loop when sent before Windows turns displays
-    // off, and 0xD6 = 1 wakes it back up. Read-back behavior while off, settle delay, and HPD
-    // retention remain unknown until verified systematically.
+    // off, HPD drops while off (hpd_retained: No), and 0xD6 = 1 wakes it back up. Read-back
+    // behavior while off and settle delay remain unknown until verified systematically.
     MonitorQuirk {
         edid_model_id: "AUS2700",
         evidence_label: "reference_pc_measured_evidence",
@@ -77,7 +77,7 @@ pub const QUIRKS_TABLE: &[MonitorQuirk] = &[
         acceptable_off_readback: &[],
         readback_while_off: Capability::Unknown,
         settle_delay_ms: None,
-        hpd_retained: Capability::Unknown,
+        hpd_retained: Capability::No,
         ddc_wake_works: Capability::Yes,
         protective_lead_time_sec: Some(10),
         allow_dpms_upgrade_on_display_off: true,
@@ -170,7 +170,7 @@ mod tests {
         assert!(quirk.acceptable_off_readback.is_empty());
         assert_eq!(quirk.readback_while_off, Capability::Unknown);
         assert_eq!(quirk.settle_delay_ms, None);
-        assert_eq!(quirk.hpd_retained, Capability::Unknown);
+        assert_eq!(quirk.hpd_retained, Capability::No);
         assert_eq!(quirk.ddc_wake_works, Capability::Yes);
         assert_eq!(quirk.protective_lead_time_sec, Some(10));
         assert!(quirk.default_wake_at_lock_screen);

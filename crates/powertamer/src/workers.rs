@@ -529,7 +529,7 @@ impl MonitorWorkerPool {
     pub fn refresh_discovery_and_reconcile(
         &self,
         locked: Option<bool>,
-        display_state: DisplayState,
+        display_state: Option<DisplayState>,
         is_startup: bool,
         live_sessions: Option<&HashSet<u32>>,
     ) {
@@ -555,6 +555,23 @@ impl MonitorWorkerPool {
             }
         };
 
+        self.reconcile_with_snapshot(
+            &snapshot,
+            locked,
+            display_state,
+            is_startup,
+            &HashSet::new(),
+        );
+    }
+
+    fn reconcile_with_snapshot(
+        &self,
+        snapshot: &DiscoverySnapshot,
+        locked: Option<bool>,
+        display_state: Option<DisplayState>,
+        is_startup: bool,
+        skip_keys: &HashSet<String>,
+    ) {
         let entries = self.shared.journal.entries();
         if entries.is_empty() {
             return;
@@ -577,21 +594,27 @@ impl MonitorWorkerPool {
             }
         }
 
-        let (auth, gate_held, control_mode, display_yielded, instance_settings) = {
+        let (auth, gate_held, control_mode, display_yielded, shutting_down, instance_settings) = {
             let state = self.shared.state.lock().unwrap_or_else(|p| p.into_inner());
             (
                 state.auth,
                 state.gate_lease.is_some(),
                 state.control_mode,
                 state.display_yielded,
+                state.shutting_down,
                 state.instance_settings.clone(),
             )
         };
 
         let mut to_restore: Vec<String> = Vec::new();
+        let mut to_restore_keys: HashSet<String> = HashSet::new();
         let now_utc = self.shared.clock.now_utc_rfc3339();
 
         for entry in entries {
+            let key = Self::key(&entry.resource_id);
+            if skip_keys.contains(&key) {
+                continue;
+            }
             let presence = snapshot.find_monitor(&entry.resource_id);
             let is_opted_in =
                 Self::instance_settings_from_map(&instance_settings, &entry.resource_id).opted_in
@@ -646,6 +669,7 @@ impl MonitorWorkerPool {
                             ("cause", FieldValue::Str(cause.as_str())),
                         ],
                     );
+                    let mut relinquished_in_journal = false;
                     let _ = self.shared.journal.mutate_batch(
                         |list| {
                             if let Some(target) =
@@ -654,18 +678,20 @@ impl MonitorWorkerPool {
                                 target.phase = EntryPhase::Relinquished;
                                 target.generation = target.generation.saturating_add(1);
                                 target.updated_at_utc = now_utc.clone();
-                                let mut s =
-                                    self.shared.state.lock().unwrap_or_else(|p| p.into_inner());
-                                s.slots
-                                    .entry(Self::key(&entry.resource_id))
-                                    .or_default()
-                                    .relinquished = true;
+                                relinquished_in_journal = true;
                                 return true;
                             }
                             false
                         },
                         &self.shared.logger,
                     );
+                    if relinquished_in_journal {
+                        let mut s = self.shared.state.lock().unwrap_or_else(|p| p.into_inner());
+                        s.slots
+                            .entry(Self::key(&entry.resource_id))
+                            .or_default()
+                            .relinquished = true;
+                    }
                 }
                 ReconcileAction::KeepAmbiguous => {
                     let rhash = resource_hash(&entry.resource_id);
@@ -788,12 +814,14 @@ impl MonitorWorkerPool {
                             ),
                         ],
                     );
-                    to_restore.push(entry.resource_id);
+                    if to_restore_keys.insert(key) {
+                        to_restore.push(entry.resource_id);
+                    }
                 }
             }
         }
 
-        if gate_held && !self.shared.journal.is_degraded() && !display_yielded {
+        if gate_held && !self.shared.journal.is_degraded() && !display_yielded && !shutting_down {
             for resource_id in to_restore {
                 self.enqueue_restore(&resource_id, NORMAL_DDC_MAX_ATTEMPTS, None);
             }
@@ -973,14 +1001,15 @@ impl MonitorWorkerPool {
             }
         }
 
-        if pending_restore_resources.is_empty() {
-            // No active restore waiting on topology; run standard non-startup reconciliation.
-            self.refresh_discovery_and_reconcile(locked, display_state, false, None);
-        } else {
-            for resource_id in pending_restore_resources {
-                self.enqueue_restore(&resource_id, NORMAL_DDC_MAX_ATTEMPTS, None);
-            }
+        let pending_keys: HashSet<String> = pending_restore_resources
+            .iter()
+            .map(|id| Self::key(id))
+            .collect();
+        for resource_id in pending_restore_resources {
+            self.enqueue_restore(&resource_id, NORMAL_DDC_MAX_ATTEMPTS, None);
         }
+        // Reconcile any remaining records (such as missing startup records with latest_intent == None).
+        self.reconcile_with_snapshot(&snapshot, locked, Some(display_state), false, &pending_keys);
     }
 
     /// Requests protective Off on all managed, opted-in, unambiguous monitors.
@@ -1113,9 +1142,6 @@ impl MonitorWorkerPool {
         let mut seen = HashSet::new();
         for entry in entries {
             let key = Self::key(&entry.resource_id);
-            if !seen.insert(key.clone()) {
-                continue;
-            }
             let rhash = resource_hash(&entry.resource_id);
             if !entry.phase.authorizes_automatic_restore() {
                 self.shared.logger.info(
@@ -1126,6 +1152,9 @@ impl MonitorWorkerPool {
                         ("reason", FieldValue::Str(entry.phase.as_str())),
                     ],
                 );
+                continue;
+            }
+            if !seen.insert(key.clone()) {
                 continue;
             }
 
@@ -1844,9 +1873,16 @@ fn check_restore_preconditions(
 
 fn execute_restore_command(shared: &PoolShared, key: &str, resource_id: &str, cmd: &WorkerCommand) {
     let rhash = resource_hash(resource_id);
-    let Some(prior_entry) = shared.journal.entries().into_iter().find(|e| {
-        e.resource_id.eq_ignore_ascii_case(resource_id) && e.phase.authorizes_automatic_restore()
-    }) else {
+    let prior_entries: Vec<JournalEntry> = shared
+        .journal
+        .entries()
+        .into_iter()
+        .filter(|e| {
+            e.resource_id.eq_ignore_ascii_case(resource_id)
+                && e.phase.authorizes_automatic_restore()
+        })
+        .collect();
+    if prior_entries.is_empty() {
         shared.logger.info(
             "ddc_restore_skipped",
             &[
@@ -1855,7 +1891,8 @@ fn execute_restore_command(shared: &PoolShared, key: &str, resource_id: &str, cm
             ],
         );
         return;
-    };
+    }
+    let primary_record_id = prior_entries[0].record_id.as_str();
 
     // 1. Authorization & generation check (never filtered on stale snapshot or missing_since_utc).
     let pre_res = {
@@ -1863,19 +1900,21 @@ fn execute_restore_command(shared: &PoolShared, key: &str, resource_id: &str, cm
         check_restore_preconditions(shared, &state, key, cmd.generation, cmd.deadline_ms)
     };
     if let Err(reason) = pre_res {
-        shared.logger.info(
-            "ddc_restore_skipped",
-            &[
-                ("record_id", FieldValue::Str(&prior_entry.record_id)),
-                ("resource_hash", FieldValue::Str(&rhash)),
-                ("reason", FieldValue::Str(reason)),
-            ],
-        );
+        for entry in &prior_entries {
+            shared.logger.info(
+                "ddc_restore_skipped",
+                &[
+                    ("record_id", FieldValue::Str(&entry.record_id)),
+                    ("resource_hash", FieldValue::Str(&rhash)),
+                    ("reason", FieldValue::Str(reason)),
+                ],
+            );
+        }
         return;
     }
 
     let max_attempts = cmd.max_attempts.max(1);
-    let mut restore_intent: Option<JournalEntry> = None;
+    let mut restore_intents: Option<Vec<JournalEntry>> = None;
     let mut hardware_attempted = false;
     let mut write_err: Option<DdcError> = None;
     let mut saw_missing = false;
@@ -1890,14 +1929,16 @@ fn execute_restore_command(shared: &PoolShared, key: &str, resource_id: &str, cm
                 check_restore_preconditions(shared, &state, key, cmd.generation, cmd.deadline_ms)
             };
             if let Err(reason) = recheck {
-                shared.logger.info(
-                    "ddc_restore_skipped",
-                    &[
-                        ("record_id", FieldValue::Str(&prior_entry.record_id)),
-                        ("resource_hash", FieldValue::Str(&rhash)),
-                        ("reason", FieldValue::Str(reason)),
-                    ],
-                );
+                for entry in &prior_entries {
+                    shared.logger.info(
+                        "ddc_restore_skipped",
+                        &[
+                            ("record_id", FieldValue::Str(&entry.record_id)),
+                            ("resource_hash", FieldValue::Str(&rhash)),
+                            ("reason", FieldValue::Str(reason)),
+                        ],
+                    );
+                }
                 if hardware_attempted {
                     break;
                 }
@@ -1928,7 +1969,7 @@ fn execute_restore_command(shared: &PoolShared, key: &str, resource_id: &str, cm
                 shared.logger.warn(
                     "ddc_restore_attempt",
                     &[
-                        ("record_id", FieldValue::Str(&prior_entry.record_id)),
+                        ("record_id", FieldValue::Str(primary_record_id)),
                         ("resource_hash", FieldValue::Str(&rhash)),
                         ("attempt", FieldValue::U64(u64::from(attempt))),
                         ("max_attempts", FieldValue::U64(u64::from(max_attempts))),
@@ -1946,7 +1987,7 @@ fn execute_restore_command(shared: &PoolShared, key: &str, resource_id: &str, cm
                 shared.logger.info(
                     "ddc_restore_attempt",
                     &[
-                        ("record_id", FieldValue::Str(&prior_entry.record_id)),
+                        ("record_id", FieldValue::Str(primary_record_id)),
                         ("resource_hash", FieldValue::Str(&rhash)),
                         ("attempt", FieldValue::U64(u64::from(attempt))),
                         ("max_attempts", FieldValue::U64(u64::from(max_attempts))),
@@ -1960,7 +2001,7 @@ fn execute_restore_command(shared: &PoolShared, key: &str, resource_id: &str, cm
                 shared.logger.warn(
                     "ddc_restore_attempt",
                     &[
-                        ("record_id", FieldValue::Str(&prior_entry.record_id)),
+                        ("record_id", FieldValue::Str(primary_record_id)),
                         ("resource_hash", FieldValue::Str(&rhash)),
                         ("attempt", FieldValue::U64(u64::from(attempt))),
                         ("max_attempts", FieldValue::U64(u64::from(max_attempts))),
@@ -1968,58 +2009,70 @@ fn execute_restore_command(shared: &PoolShared, key: &str, resource_id: &str, cm
                         ("error_code", FieldValue::U64(0)),
                     ],
                 );
-                shared.logger.warn(
-                    "ddc_restore_skipped",
-                    &[
-                        ("record_id", FieldValue::Str(&prior_entry.record_id)),
-                        ("resource_hash", FieldValue::Str(&rhash)),
-                        ("reason", FieldValue::Str("ambiguous_identity")),
-                    ],
-                );
+                for entry in &prior_entries {
+                    shared.logger.warn(
+                        "ddc_restore_skipped",
+                        &[
+                            ("record_id", FieldValue::Str(&entry.record_id)),
+                            ("resource_hash", FieldValue::Str(&rhash)),
+                            ("reason", FieldValue::Str("ambiguous_identity")),
+                        ],
+                    );
+                }
                 return;
             }
             MonitorPresence::Present(_) => {
-                if prior_entry.missing_since_utc.is_some() && !logged_found {
+                if !logged_found {
                     logged_found = true;
-                    shared.logger.info(
-                        "recovery_device_found",
-                        &[
-                            ("record_id", FieldValue::Str(&prior_entry.record_id)),
-                            ("resource_hash", FieldValue::Str(&rhash)),
-                        ],
-                    );
+                    for entry in &prior_entries {
+                        if entry.missing_since_utc.is_some() {
+                            shared.logger.info(
+                                "recovery_device_found",
+                                &[
+                                    ("record_id", FieldValue::Str(&entry.record_id)),
+                                    ("resource_hash", FieldValue::Str(&rhash)),
+                                ],
+                            );
+                        }
+                    }
                 }
             }
         }
 
-        // Persist write-ahead `intent` once the device is enumerable (clearing missing_since_utc).
-        if restore_intent.is_none() {
-            let intent = JournalEntry {
-                operation: Operation::Restore,
-                command_sent: VCP_POWER_ON,
-                phase: EntryPhase::Intent,
-                confidence: Confidence::Uncertain,
-                generation: cmd.generation,
-                updated_at_utc: shared.clock.now_utc_rfc3339(),
-                missing_since_utc: None,
-                ..prior_entry.clone()
-            };
+        // Persist write-ahead `intent` for all matching lineages once the device is enumerable.
+        if restore_intents.is_none() {
+            let now_utc = shared.clock.now_utc_rfc3339();
+            let intents: Vec<JournalEntry> = prior_entries
+                .iter()
+                .map(|prior| JournalEntry {
+                    operation: Operation::Restore,
+                    command_sent: VCP_POWER_ON,
+                    phase: EntryPhase::Intent,
+                    confidence: Confidence::Uncertain,
+                    generation: cmd.generation,
+                    updated_at_utc: now_utc.clone(),
+                    missing_since_utc: None,
+                    ..prior.clone()
+                })
+                .collect();
             if shared
                 .journal
-                .persist_intent(intent.clone(), &shared.logger)
+                .persist_intents(&intents, &shared.logger)
                 .is_err()
             {
-                shared.logger.warn(
-                    "ddc_restore_skipped",
-                    &[
-                        ("record_id", FieldValue::Str(&prior_entry.record_id)),
-                        ("resource_hash", FieldValue::Str(&rhash)),
-                        ("reason", FieldValue::Str("intent_persist_failed")),
-                    ],
-                );
+                for entry in &prior_entries {
+                    shared.logger.warn(
+                        "ddc_restore_skipped",
+                        &[
+                            ("record_id", FieldValue::Str(&entry.record_id)),
+                            ("resource_hash", FieldValue::Str(&rhash)),
+                            ("reason", FieldValue::Str("intent_persist_failed")),
+                        ],
+                    );
+                }
                 return;
             }
-            restore_intent = Some(intent);
+            restore_intents = Some(intents);
         }
 
         // Pre-call recheck immediately before touching hardware.
@@ -2044,21 +2097,30 @@ fn execute_restore_command(shared: &PoolShared, key: &str, resource_id: &str, cm
                         Some(DesiredIntent::YieldLoss { .. })
                     )
                 };
-                let mut reverted = prior_entry.clone();
-                reverted.missing_since_utc = None;
-                if is_yield_loss {
-                    reverted.phase = EntryPhase::Relinquished;
+                let now_utc = shared.clock.now_utc_rfc3339();
+                let reverted: Vec<JournalEntry> = prior_entries
+                    .iter()
+                    .map(|prior| {
+                        let mut entry = prior.clone();
+                        entry.missing_since_utc = None;
+                        if is_yield_loss {
+                            entry.phase = EntryPhase::Relinquished;
+                        }
+                        entry.updated_at_utc = now_utc.clone();
+                        entry
+                    })
+                    .collect();
+                let _ = shared.journal.persist_outcomes(&reverted, &shared.logger);
+                for entry in &prior_entries {
+                    shared.logger.info(
+                        "ddc_restore_skipped",
+                        &[
+                            ("record_id", FieldValue::Str(&entry.record_id)),
+                            ("resource_hash", FieldValue::Str(&rhash)),
+                            ("reason", FieldValue::Str(reason)),
+                        ],
+                    );
                 }
-                reverted.updated_at_utc = shared.clock.now_utc_rfc3339();
-                let _ = shared.journal.persist_outcome(reverted, &shared.logger);
-                shared.logger.info(
-                    "ddc_restore_skipped",
-                    &[
-                        ("record_id", FieldValue::Str(&prior_entry.record_id)),
-                        ("resource_hash", FieldValue::Str(&rhash)),
-                        ("reason", FieldValue::Str(reason)),
-                    ],
-                );
                 return;
             }
             break;
@@ -2092,7 +2154,7 @@ fn execute_restore_command(shared: &PoolShared, key: &str, resource_id: &str, cm
                 shared.logger.info(
                     "ddc_restore_attempt",
                     &[
-                        ("record_id", FieldValue::Str(&prior_entry.record_id)),
+                        ("record_id", FieldValue::Str(primary_record_id)),
                         ("resource_hash", FieldValue::Str(&rhash)),
                         ("attempt", FieldValue::U64(u64::from(attempt))),
                         ("max_attempts", FieldValue::U64(u64::from(max_attempts))),
@@ -2107,7 +2169,7 @@ fn execute_restore_command(shared: &PoolShared, key: &str, resource_id: &str, cm
                 shared.logger.warn(
                     "ddc_restore_attempt",
                     &[
-                        ("record_id", FieldValue::Str(&prior_entry.record_id)),
+                        ("record_id", FieldValue::Str(primary_record_id)),
                         ("resource_hash", FieldValue::Str(&rhash)),
                         ("attempt", FieldValue::U64(u64::from(attempt))),
                         ("max_attempts", FieldValue::U64(u64::from(max_attempts))),
@@ -2121,22 +2183,28 @@ fn execute_restore_command(shared: &PoolShared, key: &str, resource_id: &str, cm
     }
 
     if !hardware_attempted {
-        // Every attempt saw missing/unenumerable hardware; preserve owned-off record for
+        // Every attempt saw missing/unenumerable hardware; preserve owned-off records for
         // WM_DISPLAYCHANGE retries or subsequent unlock/startup recovery.
-        if saw_missing && prior_entry.missing_since_utc.is_none() {
+        let missing_ids: HashSet<&str> = prior_entries
+            .iter()
+            .filter(|e| e.missing_since_utc.is_none())
+            .map(|e| e.record_id.as_str())
+            .collect();
+        if saw_missing && !missing_ids.is_empty() {
             let now_utc = shared.clock.now_utc_rfc3339();
             let _ = shared.journal.mutate_batch(
                 |list| {
-                    if let Some(target) = list
-                        .iter_mut()
-                        .find(|e| e.record_id == prior_entry.record_id)
-                        && target.missing_since_utc.is_none()
-                    {
-                        target.missing_since_utc = Some(now_utc.clone());
-                        target.updated_at_utc = now_utc.clone();
-                        return true;
+                    let mut changed = false;
+                    for target in list.iter_mut() {
+                        if missing_ids.contains(target.record_id.as_str())
+                            && target.missing_since_utc.is_none()
+                        {
+                            target.missing_since_utc = Some(now_utc.clone());
+                            target.updated_at_utc = now_utc.clone();
+                            changed = true;
+                        }
                     }
-                    false
+                    changed
                 },
                 &shared.logger,
             );
@@ -2148,15 +2216,17 @@ fn execute_restore_command(shared: &PoolShared, key: &str, resource_id: &str, cm
         } else {
             "discovery_failed"
         };
-        shared.logger.warn(
-            "ddc_restore_skipped",
-            &[
-                ("record_id", FieldValue::Str(&prior_entry.record_id)),
-                ("resource_hash", FieldValue::Str(&rhash)),
-                ("reason", FieldValue::Str(reason)),
-                ("attempts", FieldValue::U64(u64::from(attempts_made))),
-            ],
-        );
+        for entry in &prior_entries {
+            shared.logger.warn(
+                "ddc_restore_skipped",
+                &[
+                    ("record_id", FieldValue::Str(&entry.record_id)),
+                    ("resource_hash", FieldValue::Str(&rhash)),
+                    ("reason", FieldValue::Str(reason)),
+                    ("attempts", FieldValue::U64(u64::from(attempts_made))),
+                ],
+            );
+        }
         let mut state = shared.state.lock().unwrap_or_else(|p| p.into_inner());
         if let Some(slot) = state.slots.get_mut(key) {
             slot.in_flight = false;
@@ -2164,7 +2234,7 @@ fn execute_restore_command(shared: &PoolShared, key: &str, resource_id: &str, cm
         return;
     }
 
-    let Some(restore_intent) = restore_intent else {
+    let Some(restore_intents) = restore_intents else {
         return;
     };
 
@@ -2190,18 +2260,31 @@ fn execute_restore_command(shared: &PoolShared, key: &str, resource_id: &str, cm
         (slot.generation, slot.latest_intent.clone())
     };
 
+    let record_ids: Vec<&str> = restore_intents
+        .iter()
+        .map(|e| e.record_id.as_str())
+        .collect();
+
     if matches!(latest_intent, Some(DesiredIntent::YieldLoss { .. })) {
         if post_read == Some(VCP_POWER_ON) {
-            let _ = shared
-                .journal
-                .remove_record(&restore_intent.record_id, &shared.logger);
+            let _ = shared.journal.remove_records(&record_ids, &shared.logger);
         } else {
-            let mut rel = restore_intent;
-            rel.phase = EntryPhase::Relinquished;
-            rel.observed_state = post_read;
-            rel.generation = latest_gen;
-            rel.updated_at_utc = shared.clock.now_utc_rfc3339();
-            if shared.journal.persist_outcome(rel, &shared.logger).is_err() {
+            let now_utc = shared.clock.now_utc_rfc3339();
+            let rel: Vec<JournalEntry> = restore_intents
+                .into_iter()
+                .map(|mut entry| {
+                    entry.phase = EntryPhase::Relinquished;
+                    entry.observed_state = post_read;
+                    entry.generation = latest_gen;
+                    entry.updated_at_utc = now_utc.clone();
+                    entry
+                })
+                .collect();
+            if shared
+                .journal
+                .persist_outcomes(&rel, &shared.logger)
+                .is_err()
+            {
                 mark_slot_degraded(shared, key);
             }
         }
@@ -2214,115 +2297,135 @@ fn execute_restore_command(shared: &PoolShared, key: &str, resource_id: &str, cm
             VerificationOutcome::Match(obs) => {
                 if shared
                     .journal
-                    .remove_record(&restore_intent.record_id, &shared.logger)
+                    .remove_records(&record_ids, &shared.logger)
                     .is_err()
                 {
                     mark_slot_degraded(shared, key);
                     return;
                 }
-                shared.logger.info(
-                    "ddc_restore_outcome",
-                    &[
-                        ("record_id", FieldValue::Str(&restore_intent.record_id)),
-                        ("resource_hash", FieldValue::Str(&rhash)),
-                        ("outcome", FieldValue::Str("verified_on")),
-                        ("observed", FieldValue::U64(u64::from(obs))),
-                    ],
-                );
+                for id in &record_ids {
+                    shared.logger.info(
+                        "ddc_restore_outcome",
+                        &[
+                            ("record_id", FieldValue::Str(id)),
+                            ("resource_hash", FieldValue::Str(&rhash)),
+                            ("outcome", FieldValue::Str("verified_on")),
+                            ("observed", FieldValue::U64(u64::from(obs))),
+                        ],
+                    );
+                }
                 restored_ok = true;
             }
             VerificationOutcome::Unavailable(_) => {
-                shared.logger.warn(
-                    "restore_applied_unverified",
-                    &[
-                        ("record_id", FieldValue::Str(&restore_intent.record_id)),
-                        ("resource_hash", FieldValue::Str(&rhash)),
-                    ],
-                );
-                let unverified = JournalEntry {
-                    observed_state: post_read,
-                    phase: EntryPhase::RestoreUnverified,
-                    confidence: Confidence::Presumed,
-                    updated_at_utc: shared.clock.now_utc_rfc3339(),
-                    ..restore_intent.clone()
-                };
+                let now_utc = shared.clock.now_utc_rfc3339();
+                let unverified: Vec<JournalEntry> = restore_intents
+                    .into_iter()
+                    .map(|entry| JournalEntry {
+                        observed_state: post_read,
+                        phase: EntryPhase::RestoreUnverified,
+                        confidence: Confidence::Presumed,
+                        updated_at_utc: now_utc.clone(),
+                        ..entry
+                    })
+                    .collect();
                 if shared
                     .journal
-                    .persist_outcome(unverified, &shared.logger)
+                    .persist_outcomes(&unverified, &shared.logger)
                     .is_err()
                 {
                     mark_slot_degraded(shared, key);
                     return;
                 }
-                shared.logger.info(
-                    "ddc_restore_outcome",
-                    &[
-                        ("record_id", FieldValue::Str(&restore_intent.record_id)),
-                        ("resource_hash", FieldValue::Str(&rhash)),
-                        ("outcome", FieldValue::Str("restore_unverified")),
-                    ],
-                );
+                for entry in &unverified {
+                    shared.logger.warn(
+                        "restore_applied_unverified",
+                        &[
+                            ("record_id", FieldValue::Str(&entry.record_id)),
+                            ("resource_hash", FieldValue::Str(&rhash)),
+                        ],
+                    );
+                    shared.logger.info(
+                        "ddc_restore_outcome",
+                        &[
+                            ("record_id", FieldValue::Str(&entry.record_id)),
+                            ("resource_hash", FieldValue::Str(&rhash)),
+                            ("outcome", FieldValue::Str("restore_unverified")),
+                        ],
+                    );
+                }
                 restored_ok = true;
             }
             VerificationOutcome::Contradiction(obs) => {
-                shared.logger.error(
-                    "restore_contradiction",
-                    &[
-                        ("record_id", FieldValue::Str(&restore_intent.record_id)),
-                        ("resource_hash", FieldValue::Str(&rhash)),
-                        ("observed", FieldValue::U64(u64::from(obs))),
-                    ],
-                );
-                let failed = JournalEntry {
-                    observed_state: Some(obs),
-                    phase: EntryPhase::Failed,
-                    confidence: Confidence::Uncertain,
-                    updated_at_utc: shared.clock.now_utc_rfc3339(),
-                    ..restore_intent.clone()
-                };
+                let now_utc = shared.clock.now_utc_rfc3339();
+                let failed: Vec<JournalEntry> = restore_intents
+                    .into_iter()
+                    .map(|entry| JournalEntry {
+                        observed_state: Some(obs),
+                        phase: EntryPhase::Failed,
+                        confidence: Confidence::Uncertain,
+                        updated_at_utc: now_utc.clone(),
+                        ..entry
+                    })
+                    .collect();
                 if shared
                     .journal
-                    .persist_outcome(failed, &shared.logger)
+                    .persist_outcomes(&failed, &shared.logger)
                     .is_err()
                 {
                     mark_slot_degraded(shared, key);
                     return;
                 }
-                shared.logger.warn(
-                    "ddc_restore_outcome",
-                    &[
-                        ("record_id", FieldValue::Str(&restore_intent.record_id)),
-                        ("resource_hash", FieldValue::Str(&rhash)),
-                        ("outcome", FieldValue::Str("contradiction")),
-                        ("observed", FieldValue::U64(u64::from(obs))),
-                    ],
-                );
+                for entry in &failed {
+                    shared.logger.error(
+                        "restore_contradiction",
+                        &[
+                            ("record_id", FieldValue::Str(&entry.record_id)),
+                            ("resource_hash", FieldValue::Str(&rhash)),
+                            ("observed", FieldValue::U64(u64::from(obs))),
+                        ],
+                    );
+                    shared.logger.warn(
+                        "ddc_restore_outcome",
+                        &[
+                            ("record_id", FieldValue::Str(&entry.record_id)),
+                            ("resource_hash", FieldValue::Str(&rhash)),
+                            ("outcome", FieldValue::Str("contradiction")),
+                            ("observed", FieldValue::U64(u64::from(obs))),
+                        ],
+                    );
+                }
             }
         },
         Some(err) => {
-            shared.logger.warn(
-                "ddc_restore_failed",
-                &[
-                    ("record_id", FieldValue::Str(&restore_intent.record_id)),
-                    ("resource_hash", FieldValue::Str(&rhash)),
-                    ("error", FieldValue::Str(err.as_str())),
-                    ("error_code", FieldValue::U64(u64::from(err.error_code()))),
-                ],
-            );
-            let failed = JournalEntry {
-                observed_state: post_read,
-                phase: EntryPhase::Failed,
-                confidence: Confidence::Uncertain,
-                updated_at_utc: shared.clock.now_utc_rfc3339(),
-                ..restore_intent
-            };
+            let now_utc = shared.clock.now_utc_rfc3339();
+            let failed: Vec<JournalEntry> = restore_intents
+                .into_iter()
+                .map(|entry| JournalEntry {
+                    observed_state: post_read,
+                    phase: EntryPhase::Failed,
+                    confidence: Confidence::Uncertain,
+                    updated_at_utc: now_utc.clone(),
+                    ..entry
+                })
+                .collect();
             if shared
                 .journal
-                .persist_outcome(failed, &shared.logger)
+                .persist_outcomes(&failed, &shared.logger)
                 .is_err()
             {
                 mark_slot_degraded(shared, key);
                 return;
+            }
+            for entry in &failed {
+                shared.logger.warn(
+                    "ddc_restore_failed",
+                    &[
+                        ("record_id", FieldValue::Str(&entry.record_id)),
+                        ("resource_hash", FieldValue::Str(&rhash)),
+                        ("error", FieldValue::Str(err.as_str())),
+                        ("error_code", FieldValue::U64(u64::from(err.error_code()))),
+                    ],
+                );
             }
         }
     }
@@ -2514,7 +2617,7 @@ mod tests {
             .expect("seed intent");
         // Hardware is still 1 (On); startup unlocked drops it with zero writes.
         h.pool
-            .refresh_discovery_and_reconcile(Some(false), DisplayState::On, true, None);
+            .refresh_discovery_and_reconcile(Some(false), Some(DisplayState::On), true, None);
         assert!(h.journal.entries().is_empty());
         assert_eq!(h.ddc.write_count(), 0);
 
@@ -2548,14 +2651,14 @@ mod tests {
             .expect("seed intent");
         // Locked startup re-adopts without waking!
         h2.pool
-            .refresh_discovery_and_reconcile(Some(true), DisplayState::On, true, None);
+            .refresh_discovery_and_reconcile(Some(true), Some(DisplayState::On), true, None);
         assert_eq!(h2.ddc.write_count(), 0);
         assert_eq!(h2.journal.entries().len(), 1);
         assert_eq!(h2.journal.entries()[0].generation, 2);
 
         // Unlocked startup restores to On (1) and removes record.
         h2.pool
-            .refresh_discovery_and_reconcile(Some(false), DisplayState::On, false, None);
+            .refresh_discovery_and_reconcile(Some(false), Some(DisplayState::On), false, None);
         h2.pool.wait_idle_for_test();
         assert_eq!(h2.ddc.current_vcp_0xd6(MON_A), Some(1));
         assert!(h2.journal.entries().is_empty());
@@ -2637,7 +2740,7 @@ mod tests {
         // After lease ends, fresh reconciliation restores monitor.
         h.pool.set_display_yield(false);
         h.pool
-            .refresh_discovery_and_reconcile(Some(false), DisplayState::On, false, None);
+            .refresh_discovery_and_reconcile(Some(false), Some(DisplayState::On), false, None);
         h.pool.wait_idle_for_test();
         assert_eq!(h.ddc.current_vcp_0xd6(MON_A), Some(1));
         assert!(h.journal.entries().is_empty());
@@ -2727,7 +2830,7 @@ mod tests {
 
         // Reconcile while missing marks missing_since_utc and increments unseen_startups.
         h.pool
-            .refresh_discovery_and_reconcile(Some(false), DisplayState::On, true, None);
+            .refresh_discovery_and_reconcile(Some(false), Some(DisplayState::On), true, None);
         let missing_entry = &h.journal.entries()[0];
         assert!(missing_entry.missing_since_utc.is_some());
         assert_eq!(missing_entry.unseen_startups, 1);
@@ -2750,7 +2853,7 @@ mod tests {
             },
         );
         h.pool
-            .refresh_discovery_and_reconcile(Some(false), DisplayState::On, false, None);
+            .refresh_discovery_and_reconcile(Some(false), Some(DisplayState::On), false, None);
         h.pool.wait_idle_for_test();
         assert_eq!(h.ddc.current_vcp_0xd6(MON_A), Some(1));
         assert!(h.journal.entries().is_empty());
@@ -2866,7 +2969,7 @@ mod tests {
             },
         );
         h.pool
-            .refresh_discovery_and_reconcile(Some(false), DisplayState::On, false, None);
+            .refresh_discovery_and_reconcile(Some(false), Some(DisplayState::On), false, None);
         assert!(h.journal.entries().is_empty());
 
         // Case 12: Restore succeeds, read-back contradicts On -> failed / uncertain retained.
@@ -3144,5 +3247,134 @@ mod tests {
         assert!(log_contents.contains(r#""reason":"missing_after_retries""#));
         assert!(log_contents.contains(r#""event":"ddc_restore_failed""#));
         assert!(log_contents.contains(r#""error_code":31"#));
+    }
+
+    #[test]
+    fn multi_record_same_monitor_restore_resolves_all_lineages() {
+        let h = make_harness(
+            "multi_lineage_restore",
+            &[(r"\\.\DISPLAY1", MON_A)],
+            QUIRKS_TABLE,
+        );
+        h.ddc.set_monitor(
+            MON_A,
+            FakeMonitorBehavior {
+                vcp_0xd6: 5,
+                ..FakeMonitorBehavior::default()
+            },
+        );
+        let entry_a = JournalEntry {
+            record_id: "rec-lineage-a".to_string(),
+            resource_id: MON_A.to_string(),
+            kind: MutationKind::MonitorDdcPower,
+            policy_layer: PolicyLayer::TierPolicy,
+            operation: Operation::Off,
+            command_sent: 5,
+            value_before: Some(1),
+            observed_state: Some(4),
+            phase: EntryPhase::Applied,
+            confidence: Confidence::Presumed,
+            generation: 2,
+            updated_at_utc: "2024-02-29T12:00:00.000Z".to_string(),
+            missing_since_utc: None,
+            unseen_startups: 0,
+        };
+        let entry_b = JournalEntry {
+            record_id: "rec-lineage-b".to_string(),
+            generation: 4,
+            phase: EntryPhase::Failed,
+            confidence: Confidence::Uncertain,
+            ..entry_a.clone()
+        };
+        h.journal
+            .persist_intent(entry_a, &h.logger)
+            .expect("seed entry_a");
+        h.journal
+            .persist_intent(entry_b, &h.logger)
+            .expect("seed entry_b");
+        assert_eq!(h.journal.entries().len(), 2);
+
+        h.pool.request_restore_owned(false);
+        h.pool.wait_idle_for_test();
+
+        assert_eq!(h.ddc.current_vcp_0xd6(MON_A), Some(1));
+        assert!(h.journal.entries().is_empty());
+    }
+
+    #[test]
+    fn on_display_change_reconciles_missing_startup_record_alongside_pending_restore() {
+        let h = make_harness(
+            "display_change_missing_startup",
+            &[(r"\\.\DISPLAY1", MON_A), (r"\\.\DISPLAY2", MON_B)],
+            QUIRKS_TABLE,
+        );
+
+        // MON_A has an active pending On intent (e.g., missed earlier restore while unplugged).
+        h.pool.request_off_managed(OffTrigger::DisplayOff);
+        h.pool.wait_idle_for_test();
+        h.discovery.set_snapshot(DiscoverySnapshot::default());
+        h.ddc.set_monitor(
+            MON_A,
+            FakeMonitorBehavior {
+                vcp_0xd6: 5,
+                missing: true,
+                ..FakeMonitorBehavior::default()
+            },
+        );
+        h.pool.request_restore_owned(false);
+        h.pool.wait_idle_for_test();
+
+        // MON_B is seeded as a missing startup record (latest_intent == None for MON_B).
+        let mon_b_startup = JournalEntry {
+            record_id: "rec-startup-b".to_string(),
+            resource_id: MON_B.to_string(),
+            kind: MutationKind::MonitorDdcPower,
+            policy_layer: PolicyLayer::TierPolicy,
+            operation: Operation::Off,
+            command_sent: 5,
+            value_before: Some(1),
+            observed_state: Some(4),
+            phase: EntryPhase::Applied,
+            confidence: Confidence::Presumed,
+            generation: 1,
+            updated_at_utc: "2024-02-29T12:00:00.000Z".to_string(),
+            missing_since_utc: Some("2024-02-29T12:01:00.000Z".to_string()),
+            unseen_startups: 1,
+        };
+        h.journal
+            .persist_intent(mon_b_startup, &h.logger)
+            .expect("seed MON_B");
+
+        // Both MON_A and MON_B reappear on WM_DISPLAYCHANGE while unlocked and DisplayState::On.
+        h.discovery.set_snapshot(DiscoverySnapshot {
+            monitors: vec![
+                FakeDiscovery::make_monitor(r"\\.\DISPLAY1", MON_A),
+                FakeDiscovery::make_monitor(r"\\.\DISPLAY2", MON_B),
+            ],
+            ambiguous: Vec::new(),
+        });
+        h.ddc.set_monitor(
+            MON_A,
+            FakeMonitorBehavior {
+                vcp_0xd6: 5,
+                missing: false,
+                ..FakeMonitorBehavior::default()
+            },
+        );
+        h.ddc.set_monitor(
+            MON_B,
+            FakeMonitorBehavior {
+                vcp_0xd6: 5,
+                missing: false,
+                ..FakeMonitorBehavior::default()
+            },
+        );
+
+        h.pool.on_display_change(Some(false), DisplayState::On);
+        h.pool.wait_idle_for_test();
+
+        assert_eq!(h.ddc.current_vcp_0xd6(MON_A), Some(1));
+        assert_eq!(h.ddc.current_vcp_0xd6(MON_B), Some(1));
+        assert!(h.journal.entries().is_empty());
     }
 }

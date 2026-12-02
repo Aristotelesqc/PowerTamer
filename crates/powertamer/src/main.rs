@@ -137,42 +137,60 @@ fn set_mode(slot: &mut Option<RequestedMode>, next: RequestedMode) -> Result<(),
 
 fn main() -> ExitCode {
     match parse_args(std::env::args()) {
-        Ok(CliAction::Version) => {
-            cli::write_stdout_lines(&[format!("powertamer {}", env!("CARGO_PKG_VERSION"))]);
-            ExitCode::SUCCESS
-        }
-        Ok(CliAction::ListMonitors) => cli::run_list_monitors(),
-        Ok(CliAction::RestoreOwned { journal_dir }) => cli::run_restore_owned(journal_dir),
-        Ok(CliAction::Forget {
-            target,
-            journal_dir,
-        }) => cli::run_forget(target, journal_dir),
         Ok(CliAction::Run {
             log_dir,
             journal_dir,
         }) => run_platform(log_dir, journal_dir),
-        Err(CliError::MissingLogDir) => {
-            cli::write_stderr_line("powertamer: missing_arg: --log-dir");
-            ExitCode::from(2)
-        }
-        Err(CliError::MissingJournalDir) => {
-            cli::write_stderr_line("powertamer: missing_arg: --journal-dir");
-            ExitCode::from(2)
-        }
-        Err(CliError::MissingForgetTarget) => {
-            cli::write_stderr_line("powertamer: missing_arg: --forget");
-            ExitCode::from(2)
-        }
-        Err(CliError::ConflictingActions) => {
-            cli::write_stderr_line("powertamer: conflicting_args");
-            ExitCode::from(2)
-        }
-        Err(CliError::UnknownArg(arg)) => {
-            cli::write_stderr_line(&format!("powertamer: unknown_arg: {arg}"));
-            ExitCode::from(2)
+        other => {
+            attach_parent_console();
+            match other {
+                Ok(CliAction::Version) => {
+                    cli::write_stdout_lines(&[format!("powertamer {}", env!("CARGO_PKG_VERSION"))]);
+                    ExitCode::SUCCESS
+                }
+                Ok(CliAction::ListMonitors) => cli::run_list_monitors(),
+                Ok(CliAction::RestoreOwned { journal_dir }) => cli::run_restore_owned(journal_dir),
+                Ok(CliAction::Forget {
+                    target,
+                    journal_dir,
+                }) => cli::run_forget(target, journal_dir),
+                Ok(CliAction::Run { .. }) => unreachable!(),
+                Err(CliError::MissingLogDir) => {
+                    cli::write_stderr_line("powertamer: missing_arg: --log-dir");
+                    ExitCode::from(2)
+                }
+                Err(CliError::MissingJournalDir) => {
+                    cli::write_stderr_line("powertamer: missing_arg: --journal-dir");
+                    ExitCode::from(2)
+                }
+                Err(CliError::MissingForgetTarget) => {
+                    cli::write_stderr_line("powertamer: missing_arg: --forget");
+                    ExitCode::from(2)
+                }
+                Err(CliError::ConflictingActions) => {
+                    cli::write_stderr_line("powertamer: conflicting_args");
+                    ExitCode::from(2)
+                }
+                Err(CliError::UnknownArg(arg)) => {
+                    cli::write_stderr_line(&format!("powertamer: unknown_arg: {arg}"));
+                    ExitCode::from(2)
+                }
+            }
         }
     }
 }
+
+#[cfg(windows)]
+fn attach_parent_console() {
+    use windows_sys::Win32::System::Console::{ATTACH_PARENT_PROCESS, AttachConsole};
+
+    // SAFETY: Attaching to the parent process's console has no preconditions; failure when
+    // no parent console exists (e.g., launched from Explorer or a service) is ignored.
+    let _ = unsafe { AttachConsole(ATTACH_PARENT_PROCESS) };
+}
+
+#[cfg(not(windows))]
+fn attach_parent_console() {}
 
 #[cfg(windows)]
 fn run_platform(log_dir: Option<PathBuf>, journal_dir: Option<PathBuf>) -> ExitCode {

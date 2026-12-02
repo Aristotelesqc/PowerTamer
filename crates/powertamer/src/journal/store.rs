@@ -461,17 +461,33 @@ impl JournalWriter {
         entry: JournalEntry,
         logger: &Logger,
     ) -> Result<(), JournalWriteError> {
+        self.persist_intents(std::slice::from_ref(&entry), logger)
+    }
+
+    /// Durably writes a batch of `intent` entries **before** calling `SetVCPFeature`.
+    ///
+    /// If writing fails, rolls back the in-memory map without marking the journal degraded.
+    pub fn persist_intents(
+        &self,
+        entries: &[JournalEntry],
+        logger: &Logger,
+    ) -> Result<(), JournalWriteError> {
+        if entries.is_empty() {
+            return Ok(());
+        }
         let mut inner = self.inner.lock().unwrap_or_else(|p| p.into_inner());
         if inner.degraded {
             return Err(JournalWriteError::Degraded);
         }
         let snapshot = inner.entries.clone();
-        upsert_entry(&mut inner.entries, entry.clone());
+        for entry in entries {
+            upsert_entry(&mut inner.entries, entry.clone());
+        }
         match persist_entries(&*self.fs, &self.path, &self.tmp_path, &inner.entries) {
             Ok(()) => Ok(()),
             Err(err) => {
                 inner.entries = snapshot;
-                let rhash = resource_hash(&entry.resource_id);
+                let rhash = resource_hash(&entries[0].resource_id);
                 logger.error(
                     "journal_intent_persist_failed",
                     &[
@@ -496,20 +512,37 @@ impl JournalWriter {
         entry: JournalEntry,
         logger: &Logger,
     ) -> Result<(), JournalWriteError> {
+        self.persist_outcomes(std::slice::from_ref(&entry), logger)
+    }
+
+    /// Durably writes a batch of post-hardware outcomes.
+    ///
+    /// On failure, marks the writer `degraded = true` while keeping the last committed `intent`
+    /// intact on disk.
+    pub fn persist_outcomes(
+        &self,
+        entries: &[JournalEntry],
+        logger: &Logger,
+    ) -> Result<(), JournalWriteError> {
+        if entries.is_empty() {
+            return Ok(());
+        }
         let mut inner = self.inner.lock().unwrap_or_else(|p| p.into_inner());
         let snapshot = inner.entries.clone();
-        upsert_entry(&mut inner.entries, entry.clone());
+        for entry in entries {
+            upsert_entry(&mut inner.entries, entry.clone());
+        }
         match persist_entries(&*self.fs, &self.path, &self.tmp_path, &inner.entries) {
             Ok(()) => Ok(()),
             Err(err) => {
                 inner.entries = snapshot;
                 inner.degraded = true;
-                let rhash = resource_hash(&entry.resource_id);
+                let rhash = resource_hash(&entries[0].resource_id);
                 logger.error(
                     "journal_outcome_persist_failed",
                     &[
                         ("resource_hash", FieldValue::Str(&rhash)),
-                        ("record_id", FieldValue::Str(&entry.record_id)),
+                        ("record_id", FieldValue::Str(&entries[0].record_id)),
                         (
                             "os_error",
                             FieldValue::I64(i64::from(err.raw_os_error().unwrap_or(-1))),
@@ -523,10 +556,24 @@ impl JournalWriter {
 
     /// Removes `record_id` from the journal durably (e.g., after verified `On` restore).
     pub fn remove_record(&self, record_id: &str, logger: &Logger) -> Result<(), JournalWriteError> {
+        self.remove_records(&[record_id], logger)
+    }
+
+    /// Removes all matching `record_ids` from the journal durably in one atomic write.
+    pub fn remove_records<S: AsRef<str>>(
+        &self,
+        record_ids: &[S],
+        logger: &Logger,
+    ) -> Result<(), JournalWriteError> {
+        if record_ids.is_empty() {
+            return Ok(());
+        }
         let mut inner = self.inner.lock().unwrap_or_else(|p| p.into_inner());
         let before_len = inner.entries.len();
         let snapshot = inner.entries.clone();
-        inner.entries.retain(|e| e.record_id != record_id);
+        inner
+            .entries
+            .retain(|e| !record_ids.iter().any(|id| id.as_ref() == e.record_id));
         if inner.entries.len() == before_len {
             return Ok(());
         }
@@ -538,7 +585,7 @@ impl JournalWriter {
                 logger.error(
                     "journal_remove_persist_failed",
                     &[
-                        ("record_id", FieldValue::Str(record_id)),
+                        ("record_id", FieldValue::Str(record_ids[0].as_ref())),
                         (
                             "os_error",
                             FieldValue::I64(i64::from(err.raw_os_error().unwrap_or(-1))),
