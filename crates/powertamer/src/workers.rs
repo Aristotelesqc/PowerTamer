@@ -1373,14 +1373,22 @@ impl MonitorWorkerPool {
     }
 
     /// Explicit quit (`WM_CLOSE`): restores eligible owned monitors with normal bounded retries
-    /// (`10_000 ms` budget) and cleans up an empty healthy journal file if all workers quiesced.
+    /// and calls [`Self::quit_restore_with_budget`] with a `10_000 ms` wait budget.
+    ///
+    /// The 10-second timeout bounds software waiting on worker completion (it is not an OS
+    /// real-time scheduling guarantee and excludes brief peripheral work before or after the wait).
     #[cfg(any(windows, test))]
     pub fn quit_restore(&self) {
         self.quit_restore_with_budget(10_000);
     }
 
-    /// Bounded explicit quit (`WM_CLOSE`): restores eligible owned monitors, waits up to `wait_ms`,
-    /// and only calls `close_clean` when all workers quiesced before the budget expired.
+    /// Bounded explicit quit (`WM_CLOSE`): restores eligible owned monitors, waits up to `wait_ms`
+    /// for workers to complete, and only calls `close_clean` when all workers quiesced before the
+    /// wait expired.
+    ///
+    /// `wait_ms` bounds software waiting on worker completion (distinct from OS real-time
+    /// scheduling guarantees and peripheral work before or after the wait, such as
+    /// `request_restore_owned`, logging on timeout, or `close_clean`).
     #[cfg(any(windows, test))]
     pub fn quit_restore_with_budget(&self, wait_ms: u64) {
         if !self.shared.journal.holds_gate() {

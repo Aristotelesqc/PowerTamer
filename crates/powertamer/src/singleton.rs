@@ -15,39 +15,45 @@ pub struct InstanceGuard {
 }
 
 impl InstanceGuard {
+    fn close_handle_inner(&mut self) -> Option<u32> {
+        if self.handle.is_null() {
+            return None;
+        }
+        // SAFETY: self.handle is a valid mutex handle owned by this guard.
+        let ok = unsafe { CloseHandle(self.handle) };
+        let err = if ok == 0 {
+            // SAFETY: GetLastError has no preconditions.
+            Some(unsafe { GetLastError() })
+        } else {
+            None
+        };
+        self.handle = std::ptr::null_mut();
+        err
+    }
+
     /// Releases the mutex handle explicitly and logs if `CloseHandle` fails.
     pub fn release(mut self, logger: &Logger) {
-        if !self.handle.is_null() {
-            // SAFETY: self.handle is a valid mutex handle owned by this guard.
-            let ok = unsafe { CloseHandle(self.handle) };
-            if ok == 0 {
-                // SAFETY: GetLastError has no preconditions.
-                let err = unsafe { GetLastError() };
-                logger.warn(
-                    "close_handle_failed",
-                    &[
-                        ("resource", FieldValue::Str("singleton_mutex")),
-                        ("error_code", FieldValue::U64(u64::from(err))),
-                    ],
-                );
-                logger.flush();
-            }
-            self.handle = std::ptr::null_mut();
+        if let Some(err) = self.close_handle_inner() {
+            logger.warn(
+                "close_handle_failed",
+                &[
+                    ("resource", FieldValue::Str("singleton_mutex")),
+                    ("error_code", FieldValue::U64(u64::from(err))),
+                ],
+            );
+            logger.flush();
         }
+    }
+
+    /// Releases the mutex handle cleanly without performing any diagnostic logging.
+    pub fn release_quiet(mut self) {
+        let _ = self.close_handle_inner();
     }
 }
 
 impl Drop for InstanceGuard {
     fn drop(&mut self) {
-        if !self.handle.is_null() {
-            // SAFETY: self.handle is a valid mutex handle owned by this guard.
-            let ok = unsafe { CloseHandle(self.handle) };
-            if ok == 0 {
-                // SAFETY: GetLastError has no preconditions.
-                let _err = unsafe { GetLastError() };
-            }
-            self.handle = std::ptr::null_mut();
-        }
+        let _ = self.close_handle_inner();
     }
 }
 
