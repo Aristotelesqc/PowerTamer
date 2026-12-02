@@ -129,5 +129,5 @@
 <!-- Centered typography stack -->
 <text x="640" y="192" text-anchor="middle" font-family="Segoe UI Variable Display, Segoe UI Variable Text, Segoe UI, Selawik, sans-serif" font-size="44" font-weight="600" letter-spacing="-0.02em" fill="#FFFFFF">PowerTamer</text>
 <text x="640" y="230" text-anchor="middle" font-family="Segoe UI Variable Display, Segoe UI Variable Text, Segoe UI, Selawik, sans-serif" font-size="24" font-weight="500" fill="#99EBFF">Power management with a brain</text>
-<text x="640" y="270" text-anchor="middle" font-family="Segoe UI Variable Display, Segoe UI Variable Text, Segoe UI, Selawik, sans-serif" font-size="20" font-weight="400" fill="#D2D2D2">Deterministic control of power, heat, displays, CPU and GPU for always-on Windows PCs.</text>
+<text x="640" y="270" text-anchor="middle" font-family="Segoe UI Variable Display, Segoe UI Variable Text, Segoe UI, Selawik, sans-serif" font-size="20" font-weight="400" fill="#D2D2D2">Deterministic control of power, heat, displays, CPU and GPU for Windows PCs.</text>
 </svg>

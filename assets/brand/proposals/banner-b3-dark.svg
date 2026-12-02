@@ -1,0 +1,183 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 320" width="1280" height="320" fill="none">
+<!-- PowerTamer README banner proposal B3 (The contained curve, dark theme). -->
+<defs>
+  <clipPath id="bb3d-bg-clip">
+    <rect x="0.5" y="0.5" width="1279" height="319" rx="12"/>
+  </clipPath>
+  <linearGradient id="bb3d-bg-mica" x1="0%" y1="0%" x2="100%" y2="100%">
+    <stop offset="0%" stop-color="#24282E"/>
+    <stop offset="55%" stop-color="#202020"/>
+    <stop offset="100%" stop-color="#1D1F23"/>
+  </linearGradient>
+  <!-- Horizontal fade-out gradients keeping the curve strictly behind the icon -->
+  <linearGradient id="bb3d-bg-grid-fade" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="316" y2="0">
+    <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.065"/>
+    <stop offset="68%" stop-color="#FFFFFF" stop-opacity="0.05"/>
+    <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0.00"/>
+  </linearGradient>
+  <linearGradient id="bb3d-bg-curve-stroke" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="316" y2="0">
+    <stop offset="0%" stop-color="#60CDFF" stop-opacity="0.36"/>
+    <stop offset="68%" stop-color="#60CDFF" stop-opacity="0.30"/>
+    <stop offset="92%" stop-color="#60CDFF" stop-opacity="0.08"/>
+    <stop offset="100%" stop-color="#60CDFF" stop-opacity="0.00"/>
+  </linearGradient>
+  <linearGradient id="bb3d-bg-curve-soft" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="316" y2="0">
+    <stop offset="0%" stop-color="#60CDFF" stop-opacity="0.16"/>
+    <stop offset="65%" stop-color="#60CDFF" stop-opacity="0.13"/>
+    <stop offset="92%" stop-color="#60CDFF" stop-opacity="0.03"/>
+    <stop offset="100%" stop-color="#60CDFF" stop-opacity="0.00"/>
+  </linearGradient>
+  <linearGradient id="bb3d-bg-area-fill" gradientUnits="userSpaceOnUse" x1="20" y1="74" x2="296" y2="300">
+    <stop offset="0%" stop-color="#60CDFF" stop-opacity="0.13"/>
+    <stop offset="48%" stop-color="#60CDFF" stop-opacity="0.06"/>
+    <stop offset="84%" stop-color="#60CDFF" stop-opacity="0.015"/>
+    <stop offset="100%" stop-color="#60CDFF" stop-opacity="0.00"/>
+  </linearGradient>
+  <!-- Soft-edged solid scrim behind text block (92% background color across text region) -->
+  <linearGradient id="bb3d-bg-scrim" gradientUnits="userSpaceOnUse" x1="232" y1="0" x2="332" y2="0">
+    <stop offset="0%" stop-color="#202020" stop-opacity="0.00"/>
+    <stop offset="42%" stop-color="#202020" stop-opacity="0.48"/>
+    <stop offset="84%" stop-color="#202020" stop-opacity="0.88"/>
+    <stop offset="100%" stop-color="#202020" stop-opacity="0.92"/>
+  </linearGradient>
+  <radialGradient id="bb3d-bg-shadow" cx="50%" cy="50%" r="50%">
+    <stop offset="0%" stop-color="#000000" stop-opacity="0.28"/>
+    <stop offset="100%" stop-color="#000000" stop-opacity="0"/>
+  </radialGradient>
+  <!-- Embedded PowerTamer app icon definitions (unchanged geometry from app-256.svg). -->
+  <clipPath id="bb3d-clip">
+    <path d="M 56.27,21.37 L 230.97,26.72 Q 232.19,26.76 232.19,27.98 L 232.19,202.68 Q 232.19,203.91 231.32,204.76 L 201.83,233.81 Q 200.96,234.67 199.73,234.63 L 25.03,229.28 Q 23.81,229.24 23.81,228.02 L 23.81,53.32 Q 23.81,52.09 24.68,51.24 L 54.17,22.19 Q 55.04,21.33 56.27,21.37 Z"/>
+  </clipPath>
+  <radialGradient id="bb3d-glow-back" gradientUnits="userSpaceOnUse" cx="0" cy="0" r="3" gradientTransform="matrix(88.574 2.712 0 -88.574 121.474 134.085)">
+    <stop offset="0.000" stop-color="#60CDFF" stop-opacity="0.350"/>
+    <stop offset="0.083" stop-color="#60CDFF" stop-opacity="0.209"/>
+    <stop offset="0.167" stop-color="#60CDFF" stop-opacity="0.081"/>
+    <stop offset="0.250" stop-color="#60CDFF" stop-opacity="0.034"/>
+    <stop offset="0.333" stop-color="#60CDFF" stop-opacity="0.017"/>
+    <stop offset="0.417" stop-color="#60CDFF" stop-opacity="0.009"/>
+    <stop offset="0.500" stop-color="#60CDFF" stop-opacity="0.006"/>
+    <stop offset="0.583" stop-color="#60CDFF" stop-opacity="0.004"/>
+    <stop offset="0.667" stop-color="#60CDFF" stop-opacity="0.002"/>
+    <stop offset="0.750" stop-color="#60CDFF" stop-opacity="0.002"/>
+    <stop offset="0.833" stop-color="#60CDFF" stop-opacity="0.001"/>
+    <stop offset="0.917" stop-color="#60CDFF" stop-opacity="0.001"/>
+    <stop offset="1.000" stop-color="#60CDFF" stop-opacity="0.000"/>
+  </radialGradient>
+  <radialGradient id="bb3d-glow-floor" gradientUnits="userSpaceOnUse" cx="0" cy="0" r="3" gradientTransform="matrix(88.574 2.712 -15.618 15.381 120.850 201.130)">
+    <stop offset="0.000" stop-color="#60CDFF" stop-opacity="0.072"/>
+    <stop offset="0.083" stop-color="#60CDFF" stop-opacity="0.067"/>
+    <stop offset="0.167" stop-color="#60CDFF" stop-opacity="0.055"/>
+    <stop offset="0.250" stop-color="#60CDFF" stop-opacity="0.041"/>
+    <stop offset="0.333" stop-color="#60CDFF" stop-opacity="0.029"/>
+    <stop offset="0.417" stop-color="#60CDFF" stop-opacity="0.021"/>
+    <stop offset="0.500" stop-color="#60CDFF" stop-opacity="0.015"/>
+    <stop offset="0.583" stop-color="#60CDFF" stop-opacity="0.011"/>
+    <stop offset="0.667" stop-color="#60CDFF" stop-opacity="0.008"/>
+    <stop offset="0.750" stop-color="#60CDFF" stop-opacity="0.006"/>
+    <stop offset="0.833" stop-color="#60CDFF" stop-opacity="0.005"/>
+    <stop offset="0.917" stop-color="#60CDFF" stop-opacity="0.004"/>
+    <stop offset="1.000" stop-color="#60CDFF" stop-opacity="0.000"/>
+  </radialGradient>
+  <radialGradient id="bb3d-glow-left" gradientUnits="userSpaceOnUse" cx="0" cy="0" r="3" gradientTransform="matrix(-15.618 15.381 0 -88.574 54.419 132.666)">
+    <stop offset="0.000" stop-color="#60CDFF" stop-opacity="0.072"/>
+    <stop offset="0.083" stop-color="#60CDFF" stop-opacity="0.067"/>
+    <stop offset="0.167" stop-color="#60CDFF" stop-opacity="0.055"/>
+    <stop offset="0.250" stop-color="#60CDFF" stop-opacity="0.041"/>
+    <stop offset="0.333" stop-color="#60CDFF" stop-opacity="0.029"/>
+    <stop offset="0.417" stop-color="#60CDFF" stop-opacity="0.021"/>
+    <stop offset="0.500" stop-color="#60CDFF" stop-opacity="0.015"/>
+    <stop offset="0.583" stop-color="#60CDFF" stop-opacity="0.011"/>
+    <stop offset="0.667" stop-color="#60CDFF" stop-opacity="0.008"/>
+    <stop offset="0.750" stop-color="#60CDFF" stop-opacity="0.006"/>
+    <stop offset="0.833" stop-color="#60CDFF" stop-opacity="0.005"/>
+    <stop offset="0.917" stop-color="#60CDFF" stop-opacity="0.004"/>
+    <stop offset="1.000" stop-color="#60CDFF" stop-opacity="0.000"/>
+  </radialGradient>
+  <linearGradient id="bb3d-wall-back" x1="7%" y1="25%" x2="93%" y2="75%">
+    <stop offset="0%" stop-color="#373A41"/>
+    <stop offset="100%" stop-color="#282A2F"/>
+  </linearGradient>
+  <linearGradient id="bb3d-wall-left" x1="7%" y1="25%" x2="93%" y2="75%">
+    <stop offset="0%" stop-color="#2C2F35"/>
+    <stop offset="100%" stop-color="#1F2126"/>
+  </linearGradient>
+  <linearGradient id="bb3d-wall-floor" x1="7%" y1="25%" x2="93%" y2="75%">
+    <stop offset="0%" stop-color="#22252A"/>
+    <stop offset="100%" stop-color="#17191D"/>
+  </linearGradient>
+  <linearGradient id="bb3d-wall-right" x1="7%" y1="25%" x2="93%" y2="75%">
+    <stop offset="0%" stop-color="#33363C"/>
+    <stop offset="100%" stop-color="#26282D"/>
+  </linearGradient>
+  <linearGradient id="bb3d-bolt" x1="12%" y1="18%" x2="88%" y2="82%">
+    <stop offset="0%" stop-color="#60CDFF"/>
+    <stop offset="100%" stop-color="#0078D4"/>
+  </linearGradient>
+  <linearGradient id="bb3d-glass-top" x1="7%" y1="25%" x2="93%" y2="75%">
+    <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.39"/>
+    <stop offset="100%" stop-color="#D4D6DA" stop-opacity="0.148"/>
+  </linearGradient>
+  <linearGradient id="bb3d-glass-front" x1="7%" y1="25%" x2="93%" y2="75%">
+    <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.2"/>
+    <stop offset="100%" stop-color="#B8BCC4" stop-opacity="0.06"/>
+  </linearGradient>
+  <linearGradient id="bb3d-bevel" x1="7%" y1="25%" x2="93%" y2="75%">
+    <stop offset="0%" stop-color="#C0C3C9"/>
+    <stop offset="100%" stop-color="#9EA2A9"/>
+  </linearGradient>
+  <linearGradient id="bb3d-rim" x1="7%" y1="25%" x2="93%" y2="75%">
+    <stop offset="0%" stop-color="#7D7F84"/>
+    <stop offset="100%" stop-color="#77797E"/>
+  </linearGradient>
+</defs>
+
+<!-- Clipped Mica backdrop, contained stepped power curve, and soft-edged text scrim -->
+<g clip-path="url(#bb3d-bg-clip)">
+  <rect width="1280" height="320" fill="url(#bb3d-bg-mica)"/>
+  <!-- Horizontal tier reference hairlines fading out before text -->
+  <line x1="0" y1="76" x2="316" y2="76" stroke="url(#bb3d-bg-grid-fade)" stroke-width="1"/>
+  <line x1="0" y1="162" x2="316" y2="162" stroke="url(#bb3d-bg-grid-fade)" stroke-width="1"/>
+  <line x1="0" y1="246" x2="316" y2="246" stroke="url(#bb3d-bg-grid-fade)" stroke-width="1"/>
+  <!-- Falling stepped power-tier area and curves contained around icon -->
+  <path d="M 0,76 L 94,76 C 134,76 146,162 186,162 L 214,162 C 246,162 256,246 290,246 L 316,246 L 316,320 L 0,320 Z" fill="url(#bb3d-bg-area-fill)"/>
+  <path d="M 0,94 L 84,94 C 128,94 150,178 192,178 L 212,178 C 244,178 260,260 294,260 L 316,260" stroke="url(#bb3d-bg-curve-soft)" stroke-width="1.5"/>
+  <path d="M 0,76 L 94,76 C 134,76 146,162 186,162 L 214,162 C 246,162 256,246 290,246 L 316,246" stroke="url(#bb3d-bg-curve-stroke)" stroke-width="2"/>
+  <!-- Quiet plateau markers strictly left of the text block -->
+  <circle cx="94" cy="76" r="7" fill="#60CDFF" fill-opacity="0.11"/>
+  <circle cx="94" cy="76" r="3.5" fill="#60CDFF" fill-opacity="0.40"/>
+  <circle cx="200" cy="162" r="7" fill="#60CDFF" fill-opacity="0.09"/>
+  <circle cx="200" cy="162" r="3.5" fill="#60CDFF" fill-opacity="0.32"/>
+  <circle cx="280" cy="246" r="3" fill="#60CDFF" fill-opacity="0.15"/>
+  <rect x="232" y="0" width="1048" height="320" fill="url(#bb3d-bg-scrim)"/>
+</g>
+<rect x="0.5" y="0.5" width="1279" height="319" rx="12" stroke="#FFFFFF" stroke-opacity="0.084" stroke-width="1"/>
+
+<!-- Grounding shadow and floating app icon -->
+<ellipse cx="164" cy="248" rx="68" ry="11" fill="url(#bb3d-bg-shadow)"/>
+<g transform="translate(68, 64) scale(0.75)" fill="none">
+  <g clip-path="url(#bb3d-clip)">
+    <polygon points="55.04,21.33 232.19,26.76 232.19,203.91 55.04,198.48" fill="url(#bb3d-wall-back)"/>
+    <polygon points="23.81,52.09 55.04,21.33 55.04,198.48 23.81,229.24" fill="url(#bb3d-wall-left)"/>
+    <polygon points="55.04,198.48 232.19,203.91 200.96,234.67 23.81,229.24" fill="url(#bb3d-wall-floor)"/>
+    <polygon points="200.96,57.52 232.19,26.76 232.19,203.91 200.96,234.67" fill="url(#bb3d-wall-right)"/>
+    <path d="M 55.04,21.33 L 55.04,198.48 M 55.04,198.48 L 232.19,203.91 M 55.04,198.48 L 23.81,229.24" stroke="#101215" stroke-width="6.11" stroke-linecap="round"/>
+    <polygon points="55.04,21.33 232.19,26.76 232.19,203.91 55.04,198.48" fill="url(#bb3d-glow-back)"/>
+    <polygon points="55.04,198.48 232.19,203.91 200.96,234.67 23.81,229.24" fill="url(#bb3d-glow-floor)"/>
+    <polygon points="23.81,52.09 55.04,21.33 55.04,198.48 23.81,229.24" fill="url(#bb3d-glow-left)"/>
+    <polygon points="131.96,77.13 83.54,140.4 116.07,140.4 109.74,192.27 158.16,129 125.63,129" fill="url(#bb3d-bolt)"/>
+    <polygon points="55.04,21.33 232.19,26.76 200.96,57.52 23.81,52.09" fill="url(#bb3d-glass-top)"/>
+    <polygon points="23.81,52.09 200.96,57.52 200.96,234.67 23.81,229.24" fill="url(#bb3d-glass-front)"/>
+    <path d="M 23.81,52.09 L 200.96,57.52 L 232.19,26.76 M 200.96,57.52 L 200.96,234.67" stroke="url(#bb3d-bevel)" stroke-width="6.11" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+  <path d="M 56.27,21.37 L 230.97,26.72 Q 232.19,26.76 232.19,27.98 L 232.19,202.68 Q 232.19,203.91 231.32,204.76 L 201.83,233.81 Q 200.96,234.67 199.73,234.63 L 25.03,229.28 Q 23.81,229.24 23.81,228.02 L 23.81,53.32 Q 23.81,52.09 24.68,51.24 L 54.17,22.19 Q 55.04,21.33 56.27,21.37 Z" stroke="url(#bb3d-rim)" stroke-width="10.93" stroke-linejoin="round"/>
+</g>
+
+<!-- Architectural hairline divider -->
+<line x1="284" y1="88" x2="284" y2="232" stroke="#FFFFFF" stroke-opacity="0.084" stroke-width="1"/>
+
+<!-- Typography stack -->
+<text x="320" y="132" font-family="Segoe UI Variable Display, Segoe UI Variable Text, Segoe UI, Selawik, sans-serif" font-size="56" font-weight="600" letter-spacing="-0.02em" fill="#FFFFFF">PowerTamer</text>
+<text x="320" y="176" font-family="Segoe UI Variable Display, Segoe UI Variable Text, Segoe UI, Selawik, sans-serif" font-size="28" font-weight="500" fill="#FFFFFF">Power management with a brain</text>
+<rect x="320" y="194" width="44" height="3" rx="1.5" fill="#60CDFF"/>
+<text x="320" y="232" font-family="Segoe UI Variable Display, Segoe UI Variable Text, Segoe UI, Selawik, sans-serif" font-size="20" font-weight="400" fill="#D2D2D2">Deterministic control of power, heat, displays, CPU and GPU for Windows PCs.</text>
+</svg>

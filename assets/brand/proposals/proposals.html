@@ -24,7 +24,7 @@
       margin: 0 auto;
     }
     header {
-      margin-bottom: 24px;
+      margin-bottom: 28px;
     }
     h1 {
       margin: 0 0 6px;
@@ -36,6 +36,24 @@
     .lead {
       margin: 0;
       font-size: 14px;
+      color: #636363;
+    }
+    .round {
+      margin-bottom: 40px;
+    }
+    .round-head {
+      margin-bottom: 16px;
+    }
+    .round-head h2 {
+      margin: 0 0 4px;
+      font-family: "Segoe UI Variable Display", "Segoe UI Variable Text", "Segoe UI", Selawik, system-ui, sans-serif;
+      font-size: 20px;
+      font-weight: 600;
+      line-height: 1.4;
+    }
+    .round-head p {
+      margin: 0;
+      font-size: 13px;
       color: #636363;
     }
     .grid {
@@ -58,12 +76,12 @@
       flex-direction: column;
       gap: 16px;
     }
-    .proposal-head h2 {
+    .proposal-head h3 {
       margin: 0 0 4px;
       font-family: "Segoe UI Variable Display", "Segoe UI Variable Text", "Segoe UI", Selawik, system-ui, sans-serif;
-      font-size: 20px;
+      font-size: 18px;
       font-weight: 600;
-      line-height: 1.4;
+      line-height: 1.35;
     }
     .proposal-head p {
       margin: 0;
@@ -118,7 +136,7 @@
       border: 1px solid rgba(0, 0, 0, 0.08);
     }
     details.fullscale {
-      margin-top: 28px;
+      margin-top: 20px;
       background-color: #fbfbfb;
       border: 1px solid rgba(0, 0, 0, 0.06);
       border-radius: 8px;
@@ -151,115 +169,236 @@
   <div class="page">
     <header>
       <h1>PowerTamer — Banner &amp; Social Preview Proposals</h1>
-      <p class="lead">Nine pure-vector SVG proposals across three Fluent directions: light banners on <code>#ffffff</code>, dark banners on <code>#0d1117</code>, and social previews at thumbnail scale (~400 px wide).</p>
+      <p class="lead">Pure-vector SVG proposals with light banners on <code>#ffffff</code>, dark banners on <code>#0d1117</code>, and social previews at thumbnail scale (~400 px wide).</p>
     </header>
 
-    <main class="grid">
-      <section class="proposal" aria-labelledby="dir-a">
-        <div class="proposal-head">
-          <h2 id="dir-a">a. Quiet Fluent</h2>
-          <p>Neutral Windows 11 Mica surface with a framed Fluent tile on the left and DESIGN.md typography on the right.</p>
-        </div>
-        <div class="slot">
-          <div class="slot-label"><span>Light banner (#ffffff)</span><code>banner-a-light.svg</code></div>
-          <div class="canvas canvas-light">
-            <img src="banner-a-light.svg" alt="Proposal A light banner for PowerTamer">
-          </div>
-        </div>
-        <div class="slot">
-          <div class="slot-label"><span>Dark banner (#0d1117)</span><code>banner-a-dark.svg</code></div>
-          <div class="canvas canvas-dark">
-            <img src="banner-a-dark.svg" alt="Proposal A dark banner for PowerTamer">
-          </div>
-        </div>
-        <div class="slot">
-          <div class="slot-label"><span>Social preview (~400 px thumbnail)</span><code>social-a.svg</code></div>
-          <div class="canvas canvas-social">
-            <img src="social-a.svg" alt="Proposal A social preview for PowerTamer">
-          </div>
-        </div>
-      </section>
-
-      <section class="proposal" aria-labelledby="dir-b">
-        <div class="proposal-head">
-          <h2 id="dir-b">b. Calm energy</h2>
-          <p>Same left-to-right hierarchy over a low-contrast stepped power curve evoking calm active-to-drowsy transitions.</p>
-        </div>
-        <div class="slot">
-          <div class="slot-label"><span>Light banner (#ffffff)</span><code>banner-b-light.svg</code></div>
-          <div class="canvas canvas-light">
-            <img src="banner-b-light.svg" alt="Proposal B light banner for PowerTamer">
-          </div>
-        </div>
-        <div class="slot">
-          <div class="slot-label"><span>Dark banner (#0d1117)</span><code>banner-b-dark.svg</code></div>
-          <div class="canvas canvas-dark">
-            <img src="banner-b-dark.svg" alt="Proposal B dark banner for PowerTamer">
-          </div>
-        </div>
-        <div class="slot">
-          <div class="slot-label"><span>Social preview (~400 px thumbnail)</span><code>social-b.svg</code></div>
-          <div class="canvas canvas-social">
-            <img src="social-b.svg" alt="Proposal B social preview for PowerTamer">
-          </div>
-        </div>
-      </section>
-
-      <section class="proposal" aria-labelledby="dir-c">
-        <div class="proposal-head">
-          <h2 id="dir-c">c. Centered mark</h2>
-          <p>Balanced symmetrical stack placing the app icon above centered typography on a soft Mica backdrop.</p>
-        </div>
-        <div class="slot">
-          <div class="slot-label"><span>Light banner (#ffffff)</span><code>banner-c-light.svg</code></div>
-          <div class="canvas canvas-light">
-            <img src="banner-c-light.svg" alt="Proposal C light banner for PowerTamer">
-          </div>
-        </div>
-        <div class="slot">
-          <div class="slot-label"><span>Dark banner (#0d1117)</span><code>banner-c-dark.svg</code></div>
-          <div class="canvas canvas-dark">
-            <img src="banner-c-dark.svg" alt="Proposal C dark banner for PowerTamer">
-          </div>
-        </div>
-        <div class="slot">
-          <div class="slot-label"><span>Social preview (~400 px thumbnail)</span><code>social-c.svg</code></div>
-          <div class="canvas canvas-social">
-            <img src="social-c.svg" alt="Proposal C social preview for PowerTamer">
-          </div>
-        </div>
-      </section>
-    </main>
-
-    <details class="fullscale">
-      <summary>Inspect README banners at desktop GitHub column width (~896 px)</summary>
-      <div class="fullscale-list">
-        <div class="fullscale-item">
-          <div class="slot-label"><span>a. Quiet Fluent — Light</span><code>banner-a-light.svg</code></div>
-          <div class="canvas canvas-light"><img src="banner-a-light.svg" alt="Proposal A light banner at README width"></div>
-        </div>
-        <div class="fullscale-item">
-          <div class="slot-label"><span>a. Quiet Fluent — Dark</span><code>banner-a-dark.svg</code></div>
-          <div class="canvas canvas-dark"><img src="banner-a-dark.svg" alt="Proposal A dark banner at README width"></div>
-        </div>
-        <div class="fullscale-item">
-          <div class="slot-label"><span>b. Calm energy — Light</span><code>banner-b-light.svg</code></div>
-          <div class="canvas canvas-light"><img src="banner-b-light.svg" alt="Proposal B light banner at README width"></div>
-        </div>
-        <div class="fullscale-item">
-          <div class="slot-label"><span>b. Calm energy — Dark</span><code>banner-b-dark.svg</code></div>
-          <div class="canvas canvas-dark"><img src="banner-b-dark.svg" alt="Proposal B dark banner at README width"></div>
-        </div>
-        <div class="fullscale-item">
-          <div class="slot-label"><span>c. Centered mark — Light</span><code>banner-c-light.svg</code></div>
-          <div class="canvas canvas-light"><img src="banner-c-light.svg" alt="Proposal C light banner at README width"></div>
-        </div>
-        <div class="fullscale-item">
-          <div class="slot-label"><span>c. Centered mark — Dark</span><code>banner-c-dark.svg</code></div>
-          <div class="canvas canvas-dark"><img src="banner-c-dark.svg" alt="Proposal C dark banner at README width"></div>
-        </div>
+    <section class="round" aria-labelledby="round-2">
+      <div class="round-head">
+        <h2 id="round-2">Round 2 — Richer background around the icon, clean text scrim</h2>
+        <p>Three refinements of direction b keeping decoration concentrated around the icon behind a 92% soft-edged text scrim.</p>
       </div>
-    </details>
+
+      <div class="grid">
+        <section class="proposal" aria-labelledby="dir-b1">
+          <div class="proposal-head">
+            <h3 id="dir-b1">b1. The cube's light</h3>
+            <p>Ambient blue light derived from the icon's own glow stops spills softly around the cube and fades before the text scrim.</p>
+          </div>
+          <div class="slot">
+            <div class="slot-label"><span>Light banner (#ffffff)</span><code>banner-b1-light.svg</code></div>
+            <div class="canvas canvas-light">
+              <img src="banner-b1-light.svg" alt="Proposal B1 light banner for PowerTamer">
+            </div>
+          </div>
+          <div class="slot">
+            <div class="slot-label"><span>Dark banner (#0d1117)</span><code>banner-b1-dark.svg</code></div>
+            <div class="canvas canvas-dark">
+              <img src="banner-b1-dark.svg" alt="Proposal B1 dark banner for PowerTamer">
+            </div>
+          </div>
+          <div class="slot">
+            <div class="slot-label"><span>Social preview (~400 px thumbnail)</span><code>social-b1.svg</code></div>
+            <div class="canvas canvas-social">
+              <img src="social-b1.svg" alt="Proposal B1 social preview for PowerTamer">
+            </div>
+          </div>
+        </section>
+
+        <section class="proposal" aria-labelledby="dir-b2">
+          <div class="proposal-head">
+            <h3 id="dir-b2">b2. Windows 11 Bloom feel</h3>
+            <p>Soft overlapping Fluent-blue ribbons and clouds evoke Windows 11 Bloom behind the icon while leaving the text clean.</p>
+          </div>
+          <div class="slot">
+            <div class="slot-label"><span>Light banner (#ffffff)</span><code>banner-b2-light.svg</code></div>
+            <div class="canvas canvas-light">
+              <img src="banner-b2-light.svg" alt="Proposal B2 light banner for PowerTamer">
+            </div>
+          </div>
+          <div class="slot">
+            <div class="slot-label"><span>Dark banner (#0d1117)</span><code>banner-b2-dark.svg</code></div>
+            <div class="canvas canvas-dark">
+              <img src="banner-b2-dark.svg" alt="Proposal B2 dark banner for PowerTamer">
+            </div>
+          </div>
+          <div class="slot">
+            <div class="slot-label"><span>Social preview (~400 px thumbnail)</span><code>social-b2.svg</code></div>
+            <div class="canvas canvas-social">
+              <img src="social-b2.svg" alt="Proposal B2 social preview for PowerTamer">
+            </div>
+          </div>
+        </section>
+
+        <section class="proposal" aria-labelledby="dir-b3">
+          <div class="proposal-head">
+            <h3 id="dir-b3">b3. The contained curve</h3>
+            <p>The stepped active-to-drowsy load curve sits strictly behind the icon and fades completely before reaching the divider.</p>
+          </div>
+          <div class="slot">
+            <div class="slot-label"><span>Light banner (#ffffff)</span><code>banner-b3-light.svg</code></div>
+            <div class="canvas canvas-light">
+              <img src="banner-b3-light.svg" alt="Proposal B3 light banner for PowerTamer">
+            </div>
+          </div>
+          <div class="slot">
+            <div class="slot-label"><span>Dark banner (#0d1117)</span><code>banner-b3-dark.svg</code></div>
+            <div class="canvas canvas-dark">
+              <img src="banner-b3-dark.svg" alt="Proposal B3 dark banner for PowerTamer">
+            </div>
+          </div>
+          <div class="slot">
+            <div class="slot-label"><span>Social preview (~400 px thumbnail)</span><code>social-b3.svg</code></div>
+            <div class="canvas canvas-social">
+              <img src="social-b3.svg" alt="Proposal B3 social preview for PowerTamer">
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <details class="fullscale">
+        <summary>Inspect Round 2 banners at desktop GitHub column width (~896 px)</summary>
+        <div class="fullscale-list">
+          <div class="fullscale-item">
+            <div class="slot-label"><span>b1. The cube's light — Light</span><code>banner-b1-light.svg</code></div>
+            <div class="canvas canvas-light"><img src="banner-b1-light.svg" alt="Proposal B1 light banner at README width"></div>
+          </div>
+          <div class="fullscale-item">
+            <div class="slot-label"><span>b1. The cube's light — Dark</span><code>banner-b1-dark.svg</code></div>
+            <div class="canvas canvas-dark"><img src="banner-b1-dark.svg" alt="Proposal B1 dark banner at README width"></div>
+          </div>
+          <div class="fullscale-item">
+            <div class="slot-label"><span>b2. Windows 11 Bloom feel — Light</span><code>banner-b2-light.svg</code></div>
+            <div class="canvas canvas-light"><img src="banner-b2-light.svg" alt="Proposal B2 light banner at README width"></div>
+          </div>
+          <div class="fullscale-item">
+            <div class="slot-label"><span>b2. Windows 11 Bloom feel — Dark</span><code>banner-b2-dark.svg</code></div>
+            <div class="canvas canvas-dark"><img src="banner-b2-dark.svg" alt="Proposal B2 dark banner at README width"></div>
+          </div>
+          <div class="fullscale-item">
+            <div class="slot-label"><span>b3. The contained curve — Light</span><code>banner-b3-light.svg</code></div>
+            <div class="canvas canvas-light"><img src="banner-b3-light.svg" alt="Proposal B3 light banner at README width"></div>
+          </div>
+          <div class="fullscale-item">
+            <div class="slot-label"><span>b3. The contained curve — Dark</span><code>banner-b3-dark.svg</code></div>
+            <div class="canvas canvas-dark"><img src="banner-b3-dark.svg" alt="Proposal B3 dark banner at README width"></div>
+          </div>
+        </div>
+      </details>
+    </section>
+
+    <section class="round" aria-labelledby="round-1">
+      <div class="round-head">
+        <h2 id="round-1">Round 1 — Initial directions (updated copy)</h2>
+        <p>Original three explorations updated with the revised secondary line.</p>
+      </div>
+
+      <div class="grid">
+        <section class="proposal" aria-labelledby="dir-a">
+          <div class="proposal-head">
+            <h3 id="dir-a">a. Quiet Fluent</h3>
+            <p>Neutral Windows 11 Mica surface with a framed Fluent tile on the left and DESIGN.md typography on the right.</p>
+          </div>
+          <div class="slot">
+            <div class="slot-label"><span>Light banner (#ffffff)</span><code>banner-a-light.svg</code></div>
+            <div class="canvas canvas-light">
+              <img src="banner-a-light.svg" alt="Proposal A light banner for PowerTamer">
+            </div>
+          </div>
+          <div class="slot">
+            <div class="slot-label"><span>Dark banner (#0d1117)</span><code>banner-a-dark.svg</code></div>
+            <div class="canvas canvas-dark">
+              <img src="banner-a-dark.svg" alt="Proposal A dark banner for PowerTamer">
+            </div>
+          </div>
+          <div class="slot">
+            <div class="slot-label"><span>Social preview (~400 px thumbnail)</span><code>social-a.svg</code></div>
+            <div class="canvas canvas-social">
+              <img src="social-a.svg" alt="Proposal A social preview for PowerTamer">
+            </div>
+          </div>
+        </section>
+
+        <section class="proposal" aria-labelledby="dir-b">
+          <div class="proposal-head">
+            <h3 id="dir-b">b. Calm energy</h3>
+            <p>Same left-to-right hierarchy over a low-contrast stepped power curve evoking calm active-to-drowsy transitions.</p>
+          </div>
+          <div class="slot">
+            <div class="slot-label"><span>Light banner (#ffffff)</span><code>banner-b-light.svg</code></div>
+            <div class="canvas canvas-light">
+              <img src="banner-b-light.svg" alt="Proposal B light banner for PowerTamer">
+            </div>
+          </div>
+          <div class="slot">
+            <div class="slot-label"><span>Dark banner (#0d1117)</span><code>banner-b-dark.svg</code></div>
+            <div class="canvas canvas-dark">
+              <img src="banner-b-dark.svg" alt="Proposal B dark banner for PowerTamer">
+            </div>
+          </div>
+          <div class="slot">
+            <div class="slot-label"><span>Social preview (~400 px thumbnail)</span><code>social-b.svg</code></div>
+            <div class="canvas canvas-social">
+              <img src="social-b.svg" alt="Proposal B social preview for PowerTamer">
+            </div>
+          </div>
+        </section>
+
+        <section class="proposal" aria-labelledby="dir-c">
+          <div class="proposal-head">
+            <h3 id="dir-c">c. Centered mark</h3>
+            <p>Balanced symmetrical stack placing the app icon above centered typography on a soft Mica backdrop.</p>
+          </div>
+          <div class="slot">
+            <div class="slot-label"><span>Light banner (#ffffff)</span><code>banner-c-light.svg</code></div>
+            <div class="canvas canvas-light">
+              <img src="banner-c-light.svg" alt="Proposal C light banner for PowerTamer">
+            </div>
+          </div>
+          <div class="slot">
+            <div class="slot-label"><span>Dark banner (#0d1117)</span><code>banner-c-dark.svg</code></div>
+            <div class="canvas canvas-dark">
+              <img src="banner-c-dark.svg" alt="Proposal C dark banner for PowerTamer">
+            </div>
+          </div>
+          <div class="slot">
+            <div class="slot-label"><span>Social preview (~400 px thumbnail)</span><code>social-c.svg</code></div>
+            <div class="canvas canvas-social">
+              <img src="social-c.svg" alt="Proposal C social preview for PowerTamer">
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <details class="fullscale">
+        <summary>Inspect Round 1 banners at desktop GitHub column width (~896 px)</summary>
+        <div class="fullscale-list">
+          <div class="fullscale-item">
+            <div class="slot-label"><span>a. Quiet Fluent — Light</span><code>banner-a-light.svg</code></div>
+            <div class="canvas canvas-light"><img src="banner-a-light.svg" alt="Proposal A light banner at README width"></div>
+          </div>
+          <div class="fullscale-item">
+            <div class="slot-label"><span>a. Quiet Fluent — Dark</span><code>banner-a-dark.svg</code></div>
+            <div class="canvas canvas-dark"><img src="banner-a-dark.svg" alt="Proposal A dark banner at README width"></div>
+          </div>
+          <div class="fullscale-item">
+            <div class="slot-label"><span>b. Calm energy — Light</span><code>banner-b-light.svg</code></div>
+            <div class="canvas canvas-light"><img src="banner-b-light.svg" alt="Proposal B light banner at README width"></div>
+          </div>
+          <div class="fullscale-item">
+            <div class="slot-label"><span>b. Calm energy — Dark</span><code>banner-b-dark.svg</code></div>
+            <div class="canvas canvas-dark"><img src="banner-b-dark.svg" alt="Proposal B dark banner at README width"></div>
+          </div>
+          <div class="fullscale-item">
+            <div class="slot-label"><span>c. Centered mark — Light</span><code>banner-c-light.svg</code></div>
+            <div class="canvas canvas-light"><img src="banner-c-light.svg" alt="Proposal C light banner at README width"></div>
+          </div>
+          <div class="fullscale-item">
+            <div class="slot-label"><span>c. Centered mark — Dark</span><code>banner-c-dark.svg</code></div>
+            <div class="canvas canvas-dark"><img src="banner-c-dark.svg" alt="Proposal C dark banner at README width"></div>
+          </div>
+        </div>
+      </details>
+    </section>
   </div>
 </body>
 </html>

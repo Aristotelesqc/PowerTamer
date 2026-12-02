@@ -136,7 +136,7 @@
 <text x="434" y="262" font-family="Segoe UI Variable Display, Segoe UI Variable Text, Segoe UI, Selawik, sans-serif" font-size="76" font-weight="600" letter-spacing="-0.025em" fill="#1A1A1A">PowerTamer</text>
 <text x="434" y="324" font-family="Segoe UI Variable Display, Segoe UI Variable Text, Segoe UI, Selawik, sans-serif" font-size="34" font-weight="500" fill="#005A9E">Power management with a brain</text>
 <text x="434" y="390" font-family="Segoe UI Variable Display, Segoe UI Variable Text, Segoe UI, Selawik, sans-serif" font-size="26" font-weight="400" fill="#636363">
-  <tspan x="434" dy="0">Deterministic control of power, heat, displays,</tspan>
-  <tspan x="434" dy="38">CPU and GPU for always-on Windows PCs.</tspan>
+  <tspan x="434" dy="0">Deterministic control of power, heat,</tspan>
+  <tspan x="434" dy="38">displays, CPU and GPU for Windows PCs.</tspan>
 </text>
 </svg>

@@ -150,7 +150,7 @@
 <text x="404" y="316" font-family="Segoe UI Variable Display, Segoe UI Variable Text, Segoe UI, Selawik, sans-serif" font-size="34" font-weight="500" fill="#FFFFFF">Power management with a brain</text>
 <rect x="404" y="344" width="56" height="4" rx="2" fill="#60CDFF"/>
 <text x="404" y="398" font-family="Segoe UI Variable Display, Segoe UI Variable Text, Segoe UI, Selawik, sans-serif" font-size="26" font-weight="400" fill="#D2D2D2">
-  <tspan x="404" dy="0">Deterministic control of power, heat, displays,</tspan>
-  <tspan x="404" dy="38">CPU and GPU for always-on Windows PCs.</tspan>
+  <tspan x="404" dy="0">Deterministic control of power, heat,</tspan>
+  <tspan x="404" dy="38">displays, CPU and GPU for Windows PCs.</tspan>
 </text>
 </svg>
