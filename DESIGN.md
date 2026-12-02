@@ -7,7 +7,7 @@ description: >-
 colors:
   primary: "#005FB8"
   primary-hover: "#186EBE"
-  primary-active: "#317DC4"
+  primary-active: "#2475C1"
   on-primary: "#FFFFFF"
   accent-text: "#005A9E"
   surface-base: "#F3F3F3"
@@ -150,6 +150,7 @@ components:
     textColor: "{colors.on-primary}"
   button-accent-active:
     backgroundColor: "{colors.primary-active}"
+    textColor: "{colors.on-primary}"
   button-subtle:
     backgroundColor: "{colors.surface-base}"
     textColor: "{colors.accent-text}"
@@ -246,7 +247,7 @@ PowerTamer is a serious Windows 11 system utility. Its settings window (`powerta
 - **Stance:** Calm, neutral, and legible in both light and dark themes. Never a gamer PC tuner: no neon glow, no RGB gradients, no speedometer gauges, no aggressive angles, no "boost" language, and never dark-only. Deviate from a Windows convention only deliberately and with a reason.
 - **Native integration:** The window runs in Tauri 2 on evergreen WebView2 (Windows 11 only) with a native title bar (`decorations: true`, preserving Windows 11 Snap Layouts), a Mica backdrop, Segoe UI Variable, the live Windows accent ramp, and high-contrast support. See [ADR 0001](docs/adr/0001-ui-stack.md).
 - **Visual and behavioural reference:** Compare every control in light, dark, and high contrast against Microsoft's [WinUI 3 Gallery](https://github.com/microsoft/WinUI-Gallery/tree/6da9e3ab57e4bdfd00082d47b151ac96b5d7ce9a) at commit `6da9e3a` and the Windows 11 Settings app. Use the Gallery as a reference, not code to copy: components stay plain HTML and modern CSS.
-- **Relationship to `tokens.css`:** `src/styles/tokens.css` is the executable source of CSS values ([ADR 0002](docs/adr/0002-css-architecture.md)), kept in sync with this file by an automated check. Because the `@google/design.md` 0.4.0 front-matter schema holds a single color per token and eight component properties, the YAML front matter stores the light-theme sRGB baseline for component-referenced colors, the type ramp, radii, spacing, and component dimensions. Light/dark `light-dark()` pairs, exact WinUI translucent alpha formulas, the runtime Windows accent ramp, stroke/focus/disabled tokens, and `@media (forced-colors: active)` mappings live in the prose below.
+- **Relationship to `tokens.css`:** `src/styles/tokens.css` is the executable source of CSS values ([ADR 0002](docs/adr/0002-css-architecture.md)), kept in sync with this file by an automated check (`#30`). Because the `@google/design.md` 0.4.0 front-matter schema holds a single color per token and eight component properties, the YAML front matter stores the light-theme sRGB baseline for component-referenced colors, the type ramp, radii, spacing, and component dimensions. Light/dark `light-dark()` pairs, exact WinUI translucent alpha formulas, the runtime Windows accent ramp, stroke/focus/disabled tokens, and `@media (forced-colors: active)` mappings live in the prose below. Therefore, `#30`'s token-sync check must validate resolved semantic values (including sRGB alpha compositing against each token's declared reference surface), not merely string equality against `tokens.css`, and must verify runtime accent injection, dark theme, and `@media (forced-colors: active)` in separate CSS/runtime checks.
 
 ## Colors
 
@@ -256,7 +257,7 @@ The palette is mostly neutral. Color is reserved for the active Windows accent o
 
 - **Dual-theme tokens:** Every semantic token in `tokens.css` pairs light and dark values using CSS `light-dark(light, dark)`.
 - **Runtime system accent:** At runtime, the UI's Rust side reads the Windows accent ramp from WinRT `UISettings` and injects `--win-accent`, `--win-accent-light-1..3`, and `--win-accent-dark-1..3` onto `:root`. CSS defines Windows default blue fallbacks (`--win-accent: #0078D4`, `--win-accent-dark-1: #005FB8`, `--win-accent-light-2: #60CDFF`), so `--accent-fill-default` resolves to `var(--win-accent-dark-1)` (`#005FB8`) in light mode and `var(--win-accent-light-2)` (`#60CDFF`) in dark mode.
-- **Derived accent states ([ADR 0002](docs/adr/0002-css-architecture.md)):** Hover and pressed accent fills always derive via `color-mix(in srgb, var(--accent-fill-default) 90%, transparent)` (`--accent-fill-hover`) and `color-mix(in srgb, var(--accent-fill-default) 80%, transparent)` (`--accent-fill-active`); never mix with `#000000` and never use `color-mix(in oklch, …)`. On the `#F3F3F3` light baseline, `80%` of `#005FB8` composites to `#317DC4` (`4.32:1` against `#FFFFFF` on the transient `:active` pressed state; `button-accent-active` omits `textColor` in YAML per `@google/design.md` state-variant convention while preserving `#FFFFFF` in CSS, flagged for WinUI Gallery `6da9e3a` verification).
+- **Derived accent states ([ADR 0002](docs/adr/0002-css-architecture.md)):** Hover and pressed accent fills always derive via `color-mix(in srgb, var(--accent-fill-default) 90%, transparent)` (`--accent-fill-hover`) and `color-mix(in srgb, var(--accent-fill-default) 85%, transparent)` (`--accent-fill-active`); never mix with `#000000` and never use `color-mix(in oklch, …)`. Using `85%` replaces WinUI's `0.8` (`80%`) alpha—whose `#005FB8` composites drop below WCAG AA 4.5:1 (`#317DC4` at `4.32:1` over `#F3F3F3` base and `#327EC5` at `4.26:1` over `#FBFBFB` card against `#FFFFFF`)—to achieve WCAG AA `>= 4.5:1` for normal-size text on both surfaces (`#2475C1` at `4.78:1` over `#F3F3F3` and `#2676C2` at `4.72:1` over `#FBFBFB` against `#FFFFFF`) while preserving ADR 0002's `color-mix(in srgb, …, transparent)` formula. In dark mode, `85%` of `#60CDFF` composites to `#56B3DE` over `#202020` (`8.90:1` vs `#000000`) and `#58B5DF` over `#2B2B2B` (`9.09:1` vs `#000000`). Both `#30` and `#51` must also validate custom runtime Windows accent ramps and card-composited contrast.
 - **Signal foreground rule:** `--status-*-fg` tokens are for icons and compact status glyphs only, never multi-line paragraphs. `InfoBar` body text always uses `--text-primary`.
 - **Front-matter sRGB baseline and compositing surface:** Where WinUI 3 uses translucent overlays (`rgb(... / alpha)`) or `color-mix(..., transparent)`, the YAML front matter records the sRGB hex rounded half-up (`Math.round(fg * alpha + bg * (1 - alpha))`) so automated WCAG contrast checks evaluate the rendered appearance:
   - **Composited over `#F3F3F3` (`surface-base` light) / `#202020` (dark):** `surface-card`, `surface-card-secondary`, `control-fill-default`, `control-fill-hover`, `control-fill-active`, `control-alt-fill`, `control-subtle-hover`, `control-subtle-active`, `primary-hover`, `primary-active`, `status-info-bg`.
@@ -265,13 +266,13 @@ The palette is mostly neutral. Color is reserved for the active Windows accent o
 
 ### YAML-to-CSS Key Mapping
 
-This table maps `@google/design.md` front-matter keys to [ADR 0002](docs/adr/0002-css-architecture.md) CSS custom properties in `src/styles/tokens.css` for the automated token-sync check (`check-tokens-sync`). CSS-only tokens (`--stroke-*`, `--focus-*`, `--text-tertiary`, `--text-disabled`, `--control-fill-disabled`) live outside the YAML schema and are verified directly in `tokens.css`.
+This table maps `@google/design.md` front-matter keys to [ADR 0002](docs/adr/0002-css-architecture.md) CSS custom properties in `src/styles/tokens.css` for the automated token-sync check (`check-tokens-sync`, `#30`). Because `tokens.css` holds `light-dark()`, `rgb(... / alpha)`, and `color-mix(in srgb, …, transparent)` formulas while the YAML front matter holds resolved light-theme sRGB baselines, `#30`'s token-sync check must validate resolved semantic values (including sRGB alpha compositing against each token's declared reference surface), not merely string equality. Runtime Windows accent injection, dark-theme contrast, card-composited contrast, and `@media (forced-colors: active)` mappings must be tested in separate CSS/runtime checks (`#30` / `#51`). CSS-only tokens (`--stroke-*`, `--focus-*`, `--text-tertiary`, `--text-disabled`, `--control-fill-disabled`) live outside the YAML schema and are verified directly in `tokens.css`.
 
 | YAML Key | ADR 0002 CSS Custom Property | Light Baseline / Reference Surface |
 |---|---|---|
 | `colors.primary` | `--accent-fill-default` | `#005FB8` (`var(--win-accent-dark-1)` fallback) |
-| `colors.primary-hover` | `--accent-fill-hover` | `#186EBE` (`90%` `#005FB8` over `#F3F3F3`) |
-| `colors.primary-active` | `--accent-fill-active` | `#317DC4` (`80%` `#005FB8` over `#F3F3F3`) |
+| `colors.primary-hover` | `--accent-fill-hover` | `#186EBE` (`90%` `#005FB8` over `#F3F3F3`; `#196FBF` over `#FBFBFB`) |
+| `colors.primary-active` | `--accent-fill-active` | `#2475C1` (`85%` `#005FB8` over `#F3F3F3`; `#2676C2` over `#FBFBFB`) |
 | `colors.on-primary` | `--text-on-accent-primary` | `#FFFFFF` (opaque) |
 | `colors.accent-text` | `--accent-text` | `#005A9E` (opaque) |
 | `colors.surface-base` | `--surface-window` | `#F3F3F3` (`:root[data-backdrop="solid"]` fallback; `transparent` on Mica) |
@@ -332,7 +333,7 @@ Items marked **to verify against WinUI Gallery `6da9e3a`** must be confirmed dir
 |---|---|---|---|---|---|
 | `--accent-fill-default` | `AccentFillColorDefault` | `#005FB8` *(runtime `--win-accent-dark-1` fallback; verify `SystemAccentColorDark1` value against WinUI Gallery `6da9e3a`)* | `#60CDFF` *(runtime `--win-accent-light-2`)* | `Highlight` | Accent buttons, checked switches, nav selection pill |
 | `--accent-fill-hover` | `AccentFillColorSecondary` | `color-mix(in srgb, var(--accent-fill-default) 90%, transparent)` *(sRGB `#186EBE` over `#F3F3F3`)* | `color-mix(in srgb, var(--accent-fill-default) 90%, transparent)` *(sRGB `#5ABCE9` over `#202020`)* | `Highlight` | Hover on accent controls |
-| `--accent-fill-active` | `AccentFillColorTertiary` | `color-mix(in srgb, var(--accent-fill-default) 80%, transparent)` *(sRGB `#317DC4` over `#F3F3F3`)* | `color-mix(in srgb, var(--accent-fill-default) 80%, transparent)` *(sRGB `#53AAD2` over `#202020`)* | `Highlight` | Pressed on accent controls |
+| `--accent-fill-active` | `AccentFillColorTertiary` | `color-mix(in srgb, var(--accent-fill-default) 85%, transparent)` *(sRGB `#2475C1` over `#F3F3F3`, `#2676C2` over `#FBFBFB`; raised from WinUI `0.8` alpha for WCAG AA `>= 4.5:1`)* | `color-mix(in srgb, var(--accent-fill-default) 85%, transparent)` *(sRGB `#56B3DE` over `#202020`, `#58B5DF` over `#2B2B2B`)* | `Highlight` | Pressed on accent controls |
 | `--text-on-accent-primary` | `TextOnAccentFillColorPrimary` | `#FFFFFF` | `#000000` | `HighlightText` | Label on accent buttons, toggle thumb when checked |
 | `--accent-text` | `AccentTextFillColorPrimary` | `#005A9E` | `#99EBFF` | `Highlight` | Subtle text actions and hyperlink buttons |
 | `--status-caution-fg` | `SystemFillColorCaution` | `#9D5D00` | `#FCE100` | `CanvasText` | Caution `InfoBar` icon |
@@ -587,6 +588,7 @@ The settings window renders language-neutral state and authorization data from t
 ### Verification Items Before Freezing `tokens.css`
 
 - Confirm `SettingsCard` corner radius (`4 px` `ControlCornerRadius` vs `6–8 px`) in a side-by-side check against native Windows 11 Settings and WinUI 3 Gallery `6da9e3a`.
-- Confirm every token flagged **to verify against WinUI Gallery `6da9e3a`** in `## Colors` (`ContentDialogBackground` key and dark hex, `CardStrokeColorDefault` dark opacity, `ControlElevationBorderBrush` opacities, `AccentFillColorDefault` `SystemAccentColorDark1` light value and `80%` pressed contrast against `#FFFFFF`, `SystemFillColorAttentionBackground`, and translucent alpha values).
+- Confirm every token flagged **to verify against WinUI Gallery `6da9e3a`** in `## Colors` (`ContentDialogBackground` key and dark hex, `CardStrokeColorDefault` dark opacity, `ControlElevationBorderBrush` opacities, `AccentFillColorDefault` `SystemAccentColorDark1` light value, `AccentFillColorTertiary` vs our `85%` pressed override for `>= 4.5:1` WCAG AA contrast against `#FFFFFF` on both `#F3F3F3` base and `#FBFBFB` card surfaces, `SystemFillColorAttentionBackground`, and translucent alpha values).
+- Confirm in `#30` and `#51` that custom runtime Windows accent ramps and card-composited surfaces (`#FBFBFB` / `#2B2B2B`) pass WCAG AA contrast, and that `#30`'s `check-tokens-sync` validates resolved sRGB-composited values rather than raw strings alongside separate CSS/runtime checks for runtime accent, dark theme, and `forced-colors`.
 - Confirm `ToggleSwitch` hover/active thumb dimensions, floating overlay shadows, and WinUI motion durations/easing curves against WinUI Gallery `6da9e3a`.
 - Confirm `forced-colors` rendering of `ToggleSwitch` and accent buttons across all four Windows 11 contrast themes.
