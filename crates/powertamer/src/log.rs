@@ -228,7 +228,7 @@ impl Logger {
     }
 
     #[cfg(test)]
-    fn dropped_lines(&self) -> u64 {
+    pub(crate) fn dropped_lines(&self) -> u64 {
         let inner_drops = self
             .inner
             .lock()
@@ -272,15 +272,18 @@ impl Logger {
     }
 
     /// Best-effort non-blocking `info` log for bounded shutdown paths (`try_lock()`).
+    #[cfg(test)]
     pub fn try_info(&self, event: &str, fields: &[(&str, FieldValue<'_>)]) {
         self.try_log(Level::Info, event, fields);
     }
 
     /// Best-effort non-blocking `warn` log for bounded shutdown paths (`try_lock()`).
+    #[cfg(test)]
     pub fn try_warn(&self, event: &str, fields: &[(&str, FieldValue<'_>)]) {
         self.try_log(Level::Warn, event, fields);
     }
 
+    #[cfg(test)]
     fn try_log(&self, level: Level, event: &str, fields: &[(&str, FieldValue<'_>)]) {
         let mut inner = match self.inner.try_lock() {
             Ok(guard) => guard,

@@ -144,6 +144,9 @@ impl MonitorsConfig {
     }
 
     /// Persists `monitors.json` atomically (`<path>.tmp` + `sync_all` + durable replace).
+    ///
+    /// Callers performing read-modify-write updates hold the exclusive `ConfigLock` (`monitors.lock`)
+    /// across `load_strict`, mutation, and `save` so concurrent edits never clobber one another.
     pub fn save(&self, path: &Path) -> io::Result<()> {
         if let Some(parent) = path.parent()
             && !parent.as_os_str().is_empty()

@@ -899,6 +899,58 @@ impl crate::platform::window::WindowObserver for MonitorRuntime {
     }
 }
 
+/// Acquires a shared `ConfigLock` with bounded backoff (`10 ms` steps up to `max_wait_ms`) and
+/// loads `monitors.json` fail-closed.
+///
+/// If the exclusive lock remains held past `max_wait_ms` or an I/O error occurs, logs
+/// `monitor_config_lock_unavailable` at `error` and fails closed to an empty `MonitorsConfig`
+/// (`opted_in: false` for all instances) without reading potentially concurrent uncommitted state.
+#[cfg(any(windows, test))]
+pub(crate) fn load_monitors_config_shared_locked(
+    config_lock: &dyn crate::gate::ConfigLock,
+    config_path: &std::path::Path,
+    max_wait_ms: u64,
+    logger: &Logger,
+) -> (
+    Option<Box<dyn crate::gate::ConfigLockLease>>,
+    crate::monitors::config::MonitorsConfig,
+) {
+    let start = std::time::Instant::now();
+    let budget = std::time::Duration::from_millis(max_wait_ms);
+    loop {
+        match config_lock.try_acquire_shared() {
+            Ok(lease) => {
+                let cfg = crate::monitors::config::MonitorsConfig::load_fail_closed(
+                    config_path,
+                    Some(logger),
+                );
+                return (Some(lease), cfg);
+            }
+            Err(crate::gate::GateError::AlreadyHeld) => {
+                let elapsed = start.elapsed();
+                if elapsed >= budget {
+                    logger.error(
+                        "monitor_config_lock_unavailable",
+                        &[("reason", FieldValue::Str("config_locked"))],
+                    );
+                    return (None, crate::monitors::config::MonitorsConfig::default());
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10).min(budget - elapsed));
+            }
+            Err(crate::gate::GateError::IoError { code }) => {
+                logger.error(
+                    "monitor_config_lock_unavailable",
+                    &[
+                        ("reason", FieldValue::Str("config_lock_io_error")),
+                        ("error_code", FieldValue::U64(u64::from(code))),
+                    ],
+                );
+                return (None, crate::monitors::config::MonitorsConfig::default());
+            }
+        }
+    }
+}
+
 #[cfg(windows)]
 pub fn run(
     log_dir_override: Option<std::path::PathBuf>,
@@ -1052,24 +1104,26 @@ pub fn run(
     }
 
     let config_custom = config_dir_override.is_some();
-    let (config_label, monitors_config) = match paths::resolve_config_dir(config_dir_override) {
-        Ok(config_dir) => {
-            let label = if config_custom {
-                "custom"
-            } else {
-                DEFAULT_CONFIG_DIR_LABEL
-            };
-            let path = paths::monitors_config_path(&config_dir);
-            (
-                label,
-                MonitorsConfig::load_fail_closed(&path, Some(&logger)),
-            )
-        }
-        Err(_) => {
-            logger.error("monitor_config_dir_unavailable", &[]);
-            ("unavailable", MonitorsConfig::default())
-        }
-    };
+    let (config_label, _config_lock_lease, monitors_config) =
+        match paths::resolve_config_dir(config_dir_override) {
+            Ok(config_dir) => {
+                let label = if config_custom {
+                    "custom"
+                } else {
+                    DEFAULT_CONFIG_DIR_LABEL
+                };
+                let path = paths::monitors_config_path(&config_dir);
+                let lock_path = paths::monitors_config_lock_path(&config_dir);
+                let config_lock = crate::gate::win32::Win32ConfigLock::new(lock_path);
+                let (lease, cfg) =
+                    load_monitors_config_shared_locked(&config_lock, &path, 200, &logger);
+                (label, lease, cfg)
+            }
+            Err(_) => {
+                logger.error("monitor_config_dir_unavailable", &[]);
+                ("unavailable", None, MonitorsConfig::default())
+            }
+        };
 
     let auth = wts::query_session_auth(session_id, remote_session);
     let pool = Arc::new(MonitorWorkerPool::new(
@@ -1117,7 +1171,10 @@ pub fn run(
     };
 
     drop(runtime);
+    drop(pool);
     journal.close_clean(&logger);
+    drop(_config_lock_lease);
+    drop(journal);
     state.log_stop(&logger);
     guard.release(&logger);
     // Drop the hook's Arc<Logger> clone cleanly before exiting.
@@ -1608,6 +1665,221 @@ mod tests {
         );
 
         drop(runtime);
+        drop(logger);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn issue17_core_startup_waits_for_cli_config_lock_or_fails_closed() {
+        use crate::gate::ConfigLock as _;
+        use crate::gate::test_support::FakeConfigLock;
+        use crate::monitors::config::MonitorsConfig;
+        use crate::monitors::policy::MonitorInstanceSettings;
+
+        const MON_A: &str =
+            r"\\?\DISPLAY#AUS2700#5&00000001&0&UID0001#{e6f07b5f-ee97-4a90-b076-33f57bf4eaa7}";
+
+        let dir = temp_test_dir("config_lock_startup");
+        let config_path = dir.join("monitors.json");
+        let logger = Logger::open(&dir).expect("open logger");
+        let lock = FakeConfigLock::new();
+
+        // 1. CLI holds exclusive lock briefly while updating config, then releases it within budget.
+        let exclusive = lock.try_acquire_exclusive().expect("cli exclusive lock");
+        let path_bg = config_path.clone();
+        let writer_thread = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(35));
+            let mut cfg = MonitorsConfig::default();
+            cfg.set(
+                MON_A,
+                MonitorInstanceSettings {
+                    opted_in: true,
+                    wake_at_lock_screen: true,
+                },
+            );
+            cfg.save(&path_bg).expect("save post-edit config");
+            drop(exclusive);
+        });
+
+        let (lease, cfg) = load_monitors_config_shared_locked(&lock, &config_path, 500, &logger);
+        writer_thread.join().expect("join cli writer");
+        assert!(lease.is_some());
+        assert!(cfg.settings_or_default(MON_A).opted_in);
+        assert_eq!(lock.shared_count(), 1);
+        assert!(lock.try_acquire_exclusive().is_err());
+        drop(lease);
+        assert_eq!(lock.shared_count(), 0);
+
+        // 2. If exclusive lock remains held past budget, core fails closed to opted_in: false and
+        //    logs monitor_config_lock_unavailable at error without reading monitors.json.
+        let held_forever = lock.try_acquire_exclusive().expect("hold exclusive lock");
+        let (lease_fail, cfg_fail) =
+            load_monitors_config_shared_locked(&lock, &config_path, 30, &logger);
+        assert!(lease_fail.is_none());
+        assert!(!cfg_fail.settings_or_default(MON_A).opted_in);
+        drop(held_forever);
+
+        logger.flush();
+        drop(logger);
+        let log_txt = fs::read_to_string(dir.join("core.log")).expect("read log");
+        assert!(log_txt.contains(r#""event":"monitor_config_lock_unavailable""#));
+        assert!(log_txt.contains(r#""level":"error""#));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn issue17_opt_out_and_restart_with_owned_off_retains_recovery_only_and_restores_without_new_off()
+     {
+        use crate::cli::update_opt_state_locked;
+        use crate::clock::test_support::FakeClock;
+        use crate::events::DisplayState;
+        use crate::gate::MutationGate as _;
+        use crate::gate::test_support::{FakeConfigLock, FakeGate};
+        use crate::journal::model::EntryPhase;
+        use crate::journal::store::JournalWriter;
+        use crate::journal::store::test_support::FakeJournalFs;
+        use crate::monitors::ddc::test_support::{FakeDdcBackend, FakeMonitorBehavior};
+        use crate::monitors::discovery::test_support::FakeDiscovery;
+        use crate::monitors::identity::DiscoverySnapshot;
+        use crate::monitors::policy::{OffTrigger, SessionAuth};
+        use crate::monitors::quirks::QUIRKS_TABLE;
+        use crate::workers::{DEFAULT_MAX_CONCURRENT_DDC, MonitorWorkerPool};
+        use std::sync::Arc;
+
+        const MON_A: &str =
+            r"\\?\DISPLAY#AUS2700#5&00000001&0&UID0001#{e6f07b5f-ee97-4a90-b076-33f57bf4eaa7}";
+
+        let dir = temp_test_dir("opt_out_restart_recovery");
+        let config_path = dir.join("config").join("monitors.json");
+        let config_lock = FakeConfigLock::new();
+        let logger = Arc::new(Logger::open(&dir).expect("open logger"));
+        let clock = Arc::new(FakeClock::new(1_709_210_096_789));
+        let jfs = Arc::new(FakeJournalFs::new());
+        let gate = FakeGate::new();
+        let ddc = Arc::new(FakeDdcBackend::new());
+        ddc.set_monitor(MON_A, FakeMonitorBehavior::default());
+        let discovery = Arc::new(FakeDiscovery::new(DiscoverySnapshot {
+            monitors: vec![FakeDiscovery::make_monitor(r"\\.\DISPLAY1", MON_A)],
+            ambiguous: Vec::new(),
+        }));
+        let auth = SessionAuth {
+            own_session_id: Some(1),
+            active_console_session_id: Some(1),
+            remote_or_disconnected: false,
+            foreign_console_unreadable: false,
+        };
+        let jdir = dir.join("journal");
+
+        // Offline --opt-in before Run 1.
+        let (code_in, _) = update_opt_state_locked(
+            Ok(false),
+            &config_lock,
+            &config_path,
+            MON_A,
+            true,
+            Some(true),
+            100,
+        );
+        assert_eq!(code_in, 0);
+
+        // Run 1: loads config under shared lock and turns MON_A off.
+        {
+            let gate_lease = gate.try_acquire().expect("gate 1");
+            let journal1 = Arc::new(JournalWriter::open(
+                gate_lease,
+                jdir.clone(),
+                Some(1),
+                jfs.clone(),
+                clock.clone(),
+                &logger,
+            ));
+            let (cfg_lease, cfg) =
+                load_monitors_config_shared_locked(&config_lock, &config_path, 100, &logger);
+            assert!(cfg_lease.is_some());
+            let pool1 = MonitorWorkerPool::with_options(
+                auth,
+                journal1.clone(),
+                ddc.clone(),
+                discovery.clone(),
+                clock.clone(),
+                logger.clone(),
+                DEFAULT_MAX_CONCURRENT_DDC,
+                QUIRKS_TABLE,
+                0,
+            );
+            for (rid, settings) in cfg.iter() {
+                pool1.set_instance_settings(rid, settings);
+            }
+            let _ = pool1.refresh_discovery_only();
+            pool1.request_off_managed(OffTrigger::DisplayOff);
+            pool1.wait_idle_for_test();
+            assert_eq!(ddc.current_vcp_0xd6(MON_A), Some(5));
+            assert_eq!(journal1.entries().len(), 1);
+            drop(cfg_lease);
+        }
+
+        // Offline --opt-out before Run 2.
+        let (code_out, _) = update_opt_state_locked(
+            Ok(false),
+            &config_lock,
+            &config_path,
+            MON_A,
+            false,
+            None,
+            100,
+        );
+        assert_eq!(code_out, 0);
+
+        // Run 2: loads opted_in=false under shared lock; preexisting Off becomes recovery_only
+        // while locked, restores to On on unlock, and never issues a new Off.
+        {
+            let gate_lease = gate.try_acquire().expect("gate 2");
+            let journal2 = Arc::new(JournalWriter::open(
+                gate_lease,
+                jdir,
+                Some(1),
+                jfs,
+                clock.clone(),
+                &logger,
+            ));
+            let (cfg_lease, cfg) =
+                load_monitors_config_shared_locked(&config_lock, &config_path, 100, &logger);
+            assert!(cfg_lease.is_some());
+            assert!(!cfg.settings_or_default(MON_A).opted_in);
+            let pool2 = MonitorWorkerPool::with_options(
+                auth,
+                journal2.clone(),
+                ddc.clone(),
+                discovery,
+                clock,
+                logger.clone(),
+                DEFAULT_MAX_CONCURRENT_DDC,
+                QUIRKS_TABLE,
+                0,
+            );
+            for (rid, settings) in cfg.iter() {
+                pool2.set_instance_settings(rid, settings);
+            }
+            let writes_before = ddc.write_count();
+            pool2.refresh_discovery_and_reconcile(Some(true), Some(DisplayState::Off), true, None);
+            assert_eq!(ddc.write_count(), writes_before);
+            assert_eq!(journal2.entries()[0].phase, EntryPhase::RecoveryOnly);
+
+            pool2.refresh_discovery_and_reconcile(Some(false), Some(DisplayState::On), false, None);
+            pool2.wait_idle_for_test();
+            assert_eq!(ddc.current_vcp_0xd6(MON_A), Some(1));
+            assert!(journal2.entries().is_empty());
+
+            // Subsequent DisplayOff with opted_in=false performs zero new Off writes.
+            let writes_after_restore = ddc.write_count();
+            pool2.request_off_managed(OffTrigger::DisplayOff);
+            pool2.wait_idle_for_test();
+            assert_eq!(ddc.write_count(), writes_after_restore);
+            drop(cfg_lease);
+        }
+
         drop(logger);
         let _ = fs::remove_dir_all(&dir);
     }

@@ -151,6 +151,11 @@ pub fn monitors_config_path(config_dir: &Path) -> PathBuf {
     config_dir.join("monitors.json")
 }
 
+/// Returns the path to the shared/exclusive lock file protecting `monitors.json` inside `config_dir`.
+pub fn monitors_config_lock_path(config_dir: &Path) -> PathBuf {
+    config_dir.join("monitors.lock")
+}
+
 /// Resolves the per-user configuration directory, honoring an optional CLI override.
 #[cfg(windows)]
 pub fn resolve_config_dir(override_dir: Option<PathBuf>) -> Result<PathBuf, String> {
@@ -205,6 +210,10 @@ mod tests {
         assert_eq!(
             monitors_config_path(Path::new("config")),
             Path::new("config").join("monitors.json")
+        );
+        assert_eq!(
+            monitors_config_lock_path(Path::new("config")),
+            Path::new("config").join("monitors.lock")
         );
     }
 }

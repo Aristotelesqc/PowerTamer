@@ -714,11 +714,18 @@ impl JournalWriter {
     }
 
     /// Removes `session-<id>.json` on clean exit if the gate is held and the journal is healthy and empty.
+    ///
+    /// Uses `try_lock()` on `io_lock` so a stalled background write never blocks shutdown; if I/O is
+    /// currently busy, skips deletion and preserves the journal file cleanly on disk.
     pub fn close_clean(&self, logger: &Logger) {
         if self.lease.is_none() {
             return;
         }
-        let _io = self.io_lock.lock().unwrap_or_else(|p| p.into_inner());
+        let _io = match self.io_lock.try_lock() {
+            Ok(guard) => guard,
+            Err(std::sync::TryLockError::Poisoned(p)) => p.into_inner(),
+            Err(std::sync::TryLockError::WouldBlock) => return,
+        };
         let should_remove = {
             let state = self.state.lock().unwrap_or_else(|p| p.into_inner());
             !state.degraded && state.entries.is_empty()
@@ -1250,6 +1257,127 @@ mod tests {
         handle.join().expect("join writer thread");
         assert_eq!(writer.entries().len(), 1);
         drop(logger_bg);
+        let _ = std::fs::remove_dir_all(&log_dir);
+    }
+
+    #[test]
+    fn close_clean_returns_immediately_and_preserves_journal_when_io_lock_is_held() {
+        use std::sync::Barrier;
+        use std::time::{Duration, Instant};
+
+        struct StallingCloseFs {
+            inner: FakeJournalFs,
+            entered: Barrier,
+            release: Barrier,
+        }
+
+        impl JournalFs for StallingCloseFs {
+            fn ensure_dir(&self, dir: &Path) -> io::Result<()> {
+                self.inner.ensure_dir(dir)
+            }
+
+            fn read_to_string(&self, path: &Path) -> io::Result<Option<String>> {
+                self.inner.read_to_string(path)
+            }
+
+            fn list_session_files(&self, dir: &Path) -> io::Result<Vec<SessionFileEntry>> {
+                self.inner.list_session_files(dir)
+            }
+
+            fn write_atomic_replace(
+                &self,
+                target: &Path,
+                tmp: &Path,
+                contents: &[u8],
+            ) -> io::Result<()> {
+                if !self.inner.ops().is_empty() {
+                    self.entered.wait();
+                    self.release.wait();
+                }
+                self.inner.write_atomic_replace(target, tmp, contents)
+            }
+
+            fn quarantine_file(&self, src: &Path, dst: &Path) -> io::Result<()> {
+                self.inner.quarantine_file(src, dst)
+            }
+
+            fn remove_file_if_exists(&self, path: &Path) -> io::Result<()> {
+                self.inner.remove_file_if_exists(path)
+            }
+        }
+
+        let (logger, log_dir) = test_logger("close_clean_nonblocking");
+        let logger = Arc::new(logger);
+        let fs = Arc::new(StallingCloseFs {
+            inner: FakeJournalFs::new(),
+            entered: Barrier::new(2),
+            release: Barrier::new(2),
+        });
+        let clock = Arc::new(FakeClock::new(1_709_210_096_789));
+        let jdir = PathBuf::from("journal");
+
+        let (_g, lease) = fake_lease();
+        let writer = Arc::new(JournalWriter::open(
+            lease,
+            jdir.clone(),
+            Some(1),
+            fs.clone(),
+            clock,
+            &logger,
+        ));
+        assert!(fs.inner.read_raw(&jdir.join("session-1.json")).is_some());
+
+        let entry = JournalEntry {
+            record_id: "rec-stall-close".to_string(),
+            resource_id:
+                r"\\?\DISPLAY#AUS2700#5&00000001&0&UID0001#{e6f07b5f-ee97-4a90-b076-33f57bf4eaa7}"
+                    .to_string(),
+            kind: MutationKind::MonitorDdcPower,
+            policy_layer: PolicyLayer::TierPolicy,
+            operation: Operation::Off,
+            command_sent: 5,
+            value_before: Some(1),
+            observed_state: None,
+            phase: EntryPhase::Intent,
+            confidence: Confidence::Uncertain,
+            generation: 1,
+            updated_at_utc: "2024-02-29T12:34:56.789Z".to_string(),
+            missing_since_utc: None,
+            unseen_startups: 0,
+        };
+
+        let writer_bg = Arc::clone(&writer);
+        let logger_bg = Arc::clone(&logger);
+        let handle = std::thread::spawn(move || {
+            writer_bg
+                .persist_intent(entry, &logger_bg)
+                .expect("persist after release");
+        });
+
+        fs.entered.wait();
+
+        let t0 = Instant::now();
+        writer.close_clean(&logger);
+        assert!(
+            t0.elapsed() < Duration::from_millis(100),
+            "close_clean blocked on io_lock: {:?}",
+            t0.elapsed()
+        );
+        // Journal file was NOT deleted while io_lock was held.
+        assert!(fs.inner.read_raw(&jdir.join("session-1.json")).is_some());
+
+        fs.release.wait();
+        handle.join().expect("join writer thread");
+        let on_disk = fs
+            .inner
+            .read_raw(&jdir.join("session-1.json"))
+            .expect("journal preserved");
+        assert_eq!(
+            parse_journal(&on_disk).expect("valid json").entries.len(),
+            1
+        );
+
+        drop(logger);
         let _ = std::fs::remove_dir_all(&log_dir);
     }
 }

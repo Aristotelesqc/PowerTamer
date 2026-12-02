@@ -1,7 +1,8 @@
-//! Offline recovery (`--restore-owned`, `--forget`) and diagnostic (`--list-monitors`) CLI.
+//! Offline recovery (`--restore-owned`, `--forget`), offline monitor configuration (`--opt-in`,
+//! `--opt-out`), and persisted-config diagnostic (`--list-monitors`) CLI.
 
 use crate::clock::Clock;
-use crate::gate::{GateError, MutationGate};
+use crate::gate::{ConfigLock, GateError, MutationGate};
 use crate::journal::codec::parse_journal;
 use crate::journal::model::{Confidence, EntryPhase, JournalEntry, Operation, resource_hash};
 use crate::journal::reconcile::migrate_inactive_sessions;
@@ -59,7 +60,11 @@ pub fn write_stderr_line(line: &str) {
     let _ = writeln!(err, "{line}");
 }
 
-/// Formats discovered and ambiguous monitors as language-neutral `key=value` lines (ADR 0003).
+/// Formats discovered and ambiguous monitors alongside their persisted `monitors.json`
+/// configuration as language-neutral `key=value` lines (ADR 0003).
+///
+/// Reports persisted configuration from `monitors.json` (not live in-memory settings of a
+/// running core process).
 #[cfg(any(windows, test))]
 pub fn format_list_monitors(snapshot: &DiscoverySnapshot, config: &MonitorsConfig) -> Vec<String> {
     let mut lines = Vec::new();
@@ -535,26 +540,136 @@ pub fn run_forget_with(
     (0, lines)
 }
 
-/// Persists `--opt-in` for `resource_id` into `config_path` without touching any journal files.
+/// Persists `--opt-in` for `resource_id` into `config_path` offline without touching any journal files.
 #[cfg(test)]
 pub fn run_opt_in_with(
     config_path: &Path,
     resource_id: &str,
     wake_at_lock: Option<bool>,
 ) -> (u8, Vec<String>) {
-    update_opt_state_with(config_path, resource_id, true, wake_at_lock)
+    let lock = crate::gate::test_support::FakeConfigLock::new();
+    update_opt_state_locked(
+        Ok(false),
+        &lock,
+        config_path,
+        resource_id,
+        true,
+        wake_at_lock,
+        500,
+    )
 }
 
-/// Persists `--opt-out` for `resource_id` into `config_path` without touching any journal files.
+/// Persists `--opt-out` for `resource_id` into `config_path` offline without touching any journal files.
 #[cfg(test)]
 pub fn run_opt_out_with(
     config_path: &Path,
     resource_id: &str,
     wake_at_lock: Option<bool>,
 ) -> (u8, Vec<String>) {
-    update_opt_state_with(config_path, resource_id, false, wake_at_lock)
+    let lock = crate::gate::test_support::FakeConfigLock::new();
+    update_opt_state_locked(
+        Ok(false),
+        &lock,
+        config_path,
+        resource_id,
+        false,
+        wake_at_lock,
+        500,
+    )
 }
 
+/// Offline-only, lock-serialized `--opt-in` / `--opt-out` update of `monitors.json`.
+///
+/// Refuses immediately with exit code `5` if a core process is running (`core_running != Ok(false)`)
+/// or if `config_lock` cannot be exclusively acquired within `max_lock_wait_ms` (e.g., another
+/// session or custom `--config-dir` core holds the shared lock).
+#[cfg(any(windows, test))]
+#[allow(dead_code)]
+pub fn update_opt_state_locked(
+    core_running: Result<bool, u32>,
+    config_lock: &dyn ConfigLock,
+    config_path: &Path,
+    resource_id: &str,
+    opted_in: bool,
+    wake_at_lock: Option<bool>,
+    max_lock_wait_ms: u64,
+) -> (u8, Vec<String>) {
+    update_opt_state_locked_with_probe(
+        || core_running,
+        config_lock,
+        config_path,
+        resource_id,
+        opted_in,
+        wake_at_lock,
+        max_lock_wait_ms,
+    )
+}
+
+#[cfg(any(windows, test))]
+fn check_core_offline(core_running: Result<bool, u32>) -> Option<(u8, Vec<String>)> {
+    match core_running {
+        Ok(true) => Some((5, vec!["status=refused reason=core_running".to_string()])),
+        Ok(false) => None,
+        Err(code) => Some((
+            5,
+            vec![format!(
+                "status=refused reason=core_check_failed error_code={code}"
+            )],
+        )),
+    }
+}
+
+#[cfg(any(windows, test))]
+fn update_opt_state_locked_with_probe<F>(
+    mut probe_core_running: F,
+    config_lock: &dyn ConfigLock,
+    config_path: &Path,
+    resource_id: &str,
+    opted_in: bool,
+    wake_at_lock: Option<bool>,
+    max_lock_wait_ms: u64,
+) -> (u8, Vec<String>)
+where
+    F: FnMut() -> Result<bool, u32>,
+{
+    if let Some(refused) = check_core_offline(probe_core_running()) {
+        return refused;
+    }
+
+    let start = std::time::Instant::now();
+    let budget = std::time::Duration::from_millis(max_lock_wait_ms);
+    let _lease = loop {
+        match config_lock.try_acquire_exclusive() {
+            Ok(lease) => break lease,
+            Err(GateError::IoError { code }) => {
+                return (
+                    5,
+                    vec![format!(
+                        "status=refused reason=config_lock_io_error error_code={code}"
+                    )],
+                );
+            }
+            Err(GateError::AlreadyHeld) => {
+                let elapsed = start.elapsed();
+                if elapsed >= budget {
+                    return (5, vec!["status=refused reason=config_locked".to_string()]);
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10).min(budget - elapsed));
+                if let Some(refused) = check_core_offline(probe_core_running()) {
+                    return refused;
+                }
+            }
+        }
+    };
+
+    if let Some(refused) = check_core_offline(probe_core_running()) {
+        return refused;
+    }
+
+    update_opt_state_with(config_path, resource_id, opted_in, wake_at_lock)
+}
+
+#[cfg(any(windows, test))]
 fn update_opt_state_with(
     config_path: &Path,
     resource_id: &str,
@@ -658,7 +773,9 @@ fn run_opt_command(
     wake_at_lock: Option<bool>,
     config_dir_override: Option<PathBuf>,
 ) -> ExitCode {
-    use crate::paths::{monitors_config_path, resolve_config_dir};
+    use crate::gate::win32::Win32ConfigLock;
+    use crate::paths::{monitors_config_lock_path, monitors_config_path, resolve_config_dir};
+    use crate::singleton;
 
     let config_dir = match resolve_config_dir(config_dir_override) {
         Ok(dir) => dir,
@@ -668,11 +785,21 @@ fn run_opt_command(
         }
     };
     let config_path = monitors_config_path(&config_dir);
-    let (code, lines) = update_opt_state_with(&config_path, resource_id, opted_in, wake_at_lock);
+    let config_lock = Win32ConfigLock::new(monitors_config_lock_path(&config_dir));
+    let (code, lines) = update_opt_state_locked_with_probe(
+        singleton::is_running,
+        &config_lock,
+        &config_path,
+        resource_id,
+        opted_in,
+        wake_at_lock,
+        500,
+    );
     write_stdout_lines(&lines);
     ExitCode::from(code)
 }
 
+/// Reports live discovered monitor topology alongside persisted configuration from `monitors.json`.
 #[cfg(windows)]
 pub fn run_list_monitors(config_dir_override: Option<PathBuf>) -> ExitCode {
     use crate::monitors::discovery::MonitorDiscovery as _;
@@ -1123,5 +1250,219 @@ mod tests {
 
         let mut w109 = ClosedPipeWriter { code: 109 };
         assert!(write_lines_to(&mut w109, &lines).is_ok());
+    }
+
+    #[test]
+    fn issue17_opt_out_refused_offline_when_core_running_or_shared_lock_held() {
+        use crate::gate::test_support::FakeConfigLock;
+
+        let base =
+            std::env::temp_dir().join(format!("powertamer-cli-opt-refused-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let config_path = base.join("config").join("monitors.json");
+        let lock = FakeConfigLock::new();
+
+        // Seed MON_A as opted in offline.
+        let (seed_code, _) =
+            update_opt_state_locked(Ok(false), &lock, &config_path, MON_A, true, Some(true), 100);
+        assert_eq!(seed_code, 0);
+        let original_bytes = std::fs::read(&config_path).expect("read seeded config");
+
+        // 1. Refused when local core singleton is running.
+        let (code_running, out_running) =
+            update_opt_state_locked(Ok(true), &lock, &config_path, MON_A, false, None, 100);
+        assert_eq!(code_running, 5);
+        assert_eq!(out_running, vec!["status=refused reason=core_running"]);
+        assert_eq!(
+            std::fs::read(&config_path).expect("unchanged on core_running"),
+            original_bytes
+        );
+
+        // 2. Refused when core_running check fails.
+        let (code_err, out_err) =
+            update_opt_state_locked(Err(5), &lock, &config_path, MON_A, false, None, 100);
+        assert_eq!(code_err, 5);
+        assert_eq!(
+            out_err,
+            vec!["status=refused reason=core_check_failed error_code=5"]
+        );
+        assert_eq!(
+            std::fs::read(&config_path).expect("unchanged on core_check_failed"),
+            original_bytes
+        );
+
+        // 3. Refused when another session / custom --config-dir core holds shared ConfigLock
+        //    even if local singleton reports Ok(false).
+        let shared_lease = lock.try_acquire_shared().expect("acquire shared lock");
+        let (code_locked, out_locked) =
+            update_opt_state_locked(Ok(false), &lock, &config_path, MON_A, false, None, 30);
+        assert_eq!(code_locked, 5);
+        assert_eq!(out_locked, vec!["status=refused reason=config_locked"]);
+        assert_eq!(
+            std::fs::read(&config_path).expect("unchanged on config_locked"),
+            original_bytes
+        );
+        drop(shared_lease);
+
+        // 4. Refused on lock I/O error with zero disk writes.
+        lock.set_fail_io(true);
+        let (code_io, out_io) =
+            update_opt_state_locked(Ok(false), &lock, &config_path, MON_A, false, None, 30);
+        assert_eq!(code_io, 5);
+        assert_eq!(
+            out_io,
+            vec!["status=refused reason=config_lock_io_error error_code=5"]
+        );
+        assert_eq!(
+            std::fs::read(&config_path).expect("unchanged on lock io error"),
+            original_bytes
+        );
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn issue17_concurrent_opt_in_edits_to_distinct_monitors_preserve_both_without_lost_updates() {
+        use crate::gate::test_support::FakeConfigLock;
+        use std::sync::Barrier;
+
+        const MON_B: &str =
+            r"\\?\DISPLAY#AUS2700#5&00000001&0&UID0002#{e6f07b5f-ee97-4a90-b076-33f57bf4eaa7}";
+
+        let base = std::env::temp_dir().join(format!(
+            "powertamer-cli-concurrent-distinct-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&base);
+        let config_path = Arc::new(base.join("config").join("monitors.json"));
+        let lock = Arc::new(FakeConfigLock::new());
+        let barrier = Arc::new(Barrier::new(2));
+
+        let path_a = Arc::clone(&config_path);
+        let lock_a = Arc::clone(&lock);
+        let bar_a = Arc::clone(&barrier);
+        let t_a = std::thread::spawn(move || {
+            bar_a.wait();
+            update_opt_state_locked(Ok(false), &*lock_a, &path_a, MON_A, true, Some(true), 2_000)
+        });
+
+        let path_b = Arc::clone(&config_path);
+        let lock_b = Arc::clone(&lock);
+        let bar_b = Arc::clone(&barrier);
+        let t_b = std::thread::spawn(move || {
+            bar_b.wait();
+            update_opt_state_locked(
+                Ok(false),
+                &*lock_b,
+                &path_b,
+                MON_B,
+                true,
+                Some(false),
+                2_000,
+            )
+        });
+
+        let (code_a, _) = t_a.join().expect("join thread A");
+        let (code_b, _) = t_b.join().expect("join thread B");
+        assert_eq!(code_a, 0);
+        assert_eq!(code_b, 0);
+
+        let loaded = MonitorsConfig::load_strict(&config_path).expect("valid config");
+        assert_eq!(
+            loaded.settings_or_default(MON_A),
+            MonitorInstanceSettings {
+                opted_in: true,
+                wake_at_lock_screen: true,
+            }
+        );
+        assert_eq!(
+            loaded.settings_or_default(MON_B),
+            MonitorInstanceSettings {
+                opted_in: true,
+                wake_at_lock_screen: false,
+            }
+        );
+        assert!(!crate::journal::store::temp_path_for(&config_path).exists());
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn issue17_concurrent_conflicting_edits_on_same_monitor_serialize_with_no_tmp_leftover() {
+        use crate::gate::test_support::FakeConfigLock;
+        use std::sync::Barrier;
+
+        let base = std::env::temp_dir().join(format!(
+            "powertamer-cli-concurrent-same-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&base);
+        let config_path = Arc::new(base.join("config").join("monitors.json"));
+        let lock = Arc::new(FakeConfigLock::new());
+        let barrier = Arc::new(Barrier::new(4));
+
+        let mut handles = Vec::new();
+        for idx in 0..4 {
+            let p = Arc::clone(&config_path);
+            let l = Arc::clone(&lock);
+            let b = Arc::clone(&barrier);
+            let opted_in = idx % 2 == 0;
+            handles.push(std::thread::spawn(move || {
+                b.wait();
+                update_opt_state_locked(Ok(false), &*l, &p, MON_A, opted_in, Some(true), 2_000)
+            }));
+        }
+
+        for h in handles {
+            let (code, _) = h.join().expect("join editor");
+            assert_eq!(code, 0);
+        }
+
+        let loaded = MonitorsConfig::load_strict(&config_path).expect("valid serialized json");
+        assert!(loaded.get(MON_A).is_some());
+        assert!(!crate::journal::store::temp_path_for(&config_path).exists());
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn issue17_corrupt_and_unsupported_monitors_json_fail_strictly_without_overwriting() {
+        use crate::gate::test_support::FakeConfigLock;
+
+        let base = std::env::temp_dir().join(format!(
+            "powertamer-cli-corrupt-config-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).expect("create dir");
+        let lock = FakeConfigLock::new();
+
+        // 1. Corrupt JSON.
+        let corrupt_path = base.join("corrupt.json");
+        let corrupt_raw = "{corrupt_json";
+        std::fs::write(&corrupt_path, corrupt_raw).expect("seed corrupt");
+        let (code_corrupt, out_corrupt) =
+            update_opt_state_locked(Ok(false), &lock, &corrupt_path, MON_A, true, None, 100);
+        assert_eq!(code_corrupt, 4);
+        assert_eq!(out_corrupt, vec!["status=failed reason=config_corrupt"]);
+        assert_eq!(
+            std::fs::read_to_string(&corrupt_path).expect("read corrupt"),
+            corrupt_raw
+        );
+
+        // 2. Unsupported schema version.
+        let unsupported_path = base.join("unsupported.json");
+        let unsupported_raw = r#"{"schema_version":99,"instances":[]}"#;
+        std::fs::write(&unsupported_path, unsupported_raw).expect("seed unsupported");
+        let (code_unsup, out_unsup) =
+            update_opt_state_locked(Ok(false), &lock, &unsupported_path, MON_A, false, None, 100);
+        assert_eq!(code_unsup, 4);
+        assert_eq!(out_unsup, vec!["status=failed reason=config_corrupt"]);
+        assert_eq!(
+            std::fs::read_to_string(&unsupported_path).expect("read unsupported"),
+            unsupported_raw
+        );
+
+        let _ = std::fs::remove_dir_all(&base);
     }
 }
