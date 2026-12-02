@@ -3,10 +3,52 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="text-scale" content="scale">
   <title>PowerTamer</title>
   <link rel="icon" type="image/png" href="../../assets/icons/generated/app/app-32.png">
+  <!--
+    ===========================================================================
+    MIGRATION BLUEPRINT: HTML MOCKUP -> TAURI 2 + SVELTE 5 (WINDOWS 11 / WINUI 3)
+    ===========================================================================
+    This standalone HTML file acts as both an interactive design prototype and
+    a living specification for the real Tauri 2 + Svelte 5 desktop application.
+
+    Recommended target structure during migration:
+      src/
+        styles/
+          index.css        -> Single @layer order declaration and layered imports
+          properties.css   -> All @property registrations
+          reset.css        -> @layer reset
+          tokens.css       -> @layer tokens (WinUI 3 colours, motion, type ramp, spacing)
+          base.css         -> @layer base (desktop viewport lock, typography, focus rings)
+          utilities.css    -> @layer utilities (ADR 0002's six utility classes)
+        lib/
+          ipc/             -> Typed wrappers around @tauri-apps/api/core invoke() & event listen()
+          i18n/            -> Message catalog + Intl formatters (see ADR 0003)
+          stores/          -> Svelte 5 rune modules (*.svelte.ts) backed by Rust core snapshots
+          components/      -> Reusable WinUI 3 primitives (SettingsCard, SettingsExpander,
+                              ToggleSwitch, InfoBar, ContentDialog, NavPane, etc.)
+          views/           -> StatusView, MonitorsView, TiersView, KeepAwakeView, GeneralView
+
+    SVELTE 5 CASCADE LAYERS (ADR 0002):
+      Unlayered CSS takes precedence over normal layered declarations. Keep
+      reusable primitives in styles/components/*.css; component Svelte files
+      have no <style> block. The preprocessor places view-local layout in
+      @layer views. Only styles/index.css declares the layer order and imports.
+
+    WINDOWS SCALING:
+      Use rem for typography, spacing, and control dimensions. Keep thin borders
+      and outline widths in px. The text-scale opt-in leaves the root font size
+      to the browser. Verify Windows Text size, DPI, and reflow in packaged
+      WebView2 before treating them as covered by this Chrome mockup.
+
+    ===========================================================================
+  -->
   <style>
-    /* Single cascade layer declaration per ADR 0002 */
+    /*
+     * Single cascade layer declaration per ADR 0002.
+     * In the product, this declaration belongs in src/styles/index.css.
+     */
     @layer reset, tokens, base, components, views, utilities;
 
     @layer reset {
@@ -75,53 +117,118 @@
 
     @layer tokens {
       :root {
+        /*
+         * Enables native CSS `light-dark()` resolution AND styles built-in
+         * WebView2 scrollbars / form primitives to match the active theme.
+         * MIGRATION NOTE (Tauri 2): Sync `data-theme` with the Tauri window
+         * theme (`getCurrentWindow().setTheme('light' | 'dark' | null)`) so the
+         * native titlebar / window frame matches the user's in-app selection.
+         */
         color-scheme: light dark;
+
+        /*
+         * Allows smooth CSS height/block-size transitions to `auto` on native
+         * `<details>::details-content`. Supported natively in Evergreen WebView2
+         * on Windows 11 (Chromium 129+).
+         */
         interpolate-size: allow-keywords;
 
-        /* Typography ramp (DESIGN-DRAFT.md §3) */
+        /*
+         * Typography ramp (DESIGN-DRAFT.md §3 — Fluent 2 / WinUI 3 Windows ramp).
+         * Kept in `rem` (base 16px = 1rem) for clean scaling and browser preview
+         * accessibility: 12px caption, 14px body, 20px subtitle, 28px title.
+         * Windows 11 ships the three optical variants of Segoe UI Variable
+         * (Small, Text, Display) natively; WebView2 resolves them directly.
+         */
+        --font-family-small: "Segoe UI Variable Small", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
         --font-family-text: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
         --font-family-display: "Segoe UI Variable Display", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
         --font-family-mono: "Cascadia Mono", "Consolas", ui-monospace, monospace;
-        --font-size-caption: 0.75rem;
-        --font-size-body: 0.875rem;
-        --font-size-subtitle: 1.25rem;
-        --font-size-title: 1.75rem;
-        --line-height-caption: 1.333;
-        --line-height-body: 1.429;
-        --line-height-subtitle: 1.4;
-        --line-height-title: 1.286;
+        --font-size-caption: 0.75rem;   /* 12px */
+        --font-size-body: 0.875rem;     /* 14px — WinUI 3 default body size */
+        --font-size-subtitle: 1.25rem;  /* 20px */
+        --font-size-title: 1.75rem;     /* 28px */
+        --line-height-caption: 1.333;   /* 16px */
+        --line-height-body: 1.429;      /* 20px */
+        --line-height-subtitle: 1.4;    /* 28px */
+        --line-height-title: 1.286;     /* 36px */
 
-        /* 4 px spacing grid in rem */
-        --space-1: 0.25rem;
-        --space-2: 0.5rem;
-        --space-3: 0.75rem;
-        --space-4: 1rem;
-        --space-5: 1.25rem;
-        --space-6: 1.5rem;
-        --space-9: 2.25rem;
+        /*
+         * 4px spacing grid expressed in rem (1rem = 16px default in WebView2).
+         * Keeping layout spacing in rem keeps vertical rhythm proportional if
+         * an optional text/density scale is ever applied on :root.
+         */
+        --space-1: 0.25rem;  /* 4px */
+        --space-2: 0.5rem;   /* 8px */
+        --space-3: 0.75rem;  /* 12px */
+        --space-4: 1rem;     /* 16px */
+        --space-5: 1.25rem;  /* 20px */
+        --space-6: 1.5rem;   /* 24px */
+        --space-9: 2.25rem;  /* 36px */
 
-        /* Radii (WinUI 3) */
-        --radius-control: 0.25rem;
-        --radius-card: 0.25rem;
-        --radius-dialog: 0.5rem;
+        /*
+         * Corner radii (WinUI 3 ControlCornerRadius = 4px, OverlayCornerRadius = 8px).
+         * Locked in `px` so nested inner radii (`calc(var(--radius-control) - 1px)`)
+         * and crisp 1px borders stay aligned on physical pixel boundaries.
+         * Note: SettingsCard and SettingsExpander intentionally use 4px in WinUI 3,
+         * while dialogs and picker flyouts use 8px.
+         */
+        --radius-control: .25rem;
+        --radius-card: .25rem;
+        --radius-dialog: .5rem;
         --radius-pill: 9999px;
 
-        /* Surfaces (Mica fallback & WinUI 3 CardBackgroundFill) */
+        /*
+         * Surfaces (Mica fallback & exact WinUI 3 CardBackgroundFillColor tokens).
+         * MIGRATION NOTE (Tauri 2 Mica Backdrop):
+         *   When the Rust side successfully activates native Windows 11 Mica via
+         *   `tauri::window::EffectsBuilder` (Effect::Mica / Effect::MicaDark /
+         *   Effect::MicaLight) AND the window is focused with Windows transparency
+         *   effects enabled, add a class such as `data-mica="active"` on `:root`
+         *   and override:
+         *     :root[data-mica="active"] {
+         *       --surface-mica-base: transparent;
+         *       --surface-mica-tint: transparent;
+         *     }
+         *   Also set `"transparent": true` on the Tauri window config in
+         *   `tauri.conf.json`. When Mica is unavailable (Windows 10, Transparency
+         *   Effects turned off, or unfocused fallback if desired), simply remove
+         *   `data-mica="active"` and these solid Mica fallback colours take over
+         *   automatically without changing any component styles.
+         */
         --surface-mica-base: light-dark(#F3F3F3, #202020);
         --surface-mica-tint: light-dark(rgb(0 0 0 / 0.015), rgb(255 255 255 / 0.015));
         --surface-card: light-dark(rgb(255 255 255 / 0.70), rgb(255 255 255 / 0.0512));
         --surface-card-secondary: light-dark(rgb(246 246 246 / 0.50), rgb(255 255 255 / 0.0326));
         --surface-card-hover: light-dark(rgb(255 255 255 / 0.88), rgb(255 255 255 / 0.075));
+        /*
+         * WinUI 3 ControlSolidFillColorDefault: an OPAQUE fill required for
+         * controls like the Slider thumb ring, where using a translucent surface
+         * (--surface-card at 5.12% alpha in dark mode) would let the underlying
+         * track bleed through and make the outer ring disappear.
+         */
+        --surface-control-solid: light-dark(#FFFFFF, #454545);
         --surface-dialog: light-dark(#FFFFFF, #2B2B2B);
         --surface-drawer: light-dark(#F3F3F3, #272727);
+        /* MOCKUP-ONLY: Delete this token when the mockup utility strip is removed. */
         --surface-mockup-strip: light-dark(#E9E9E9, #171717);
 
-        /* Strokes & subtle fills */
+        /*
+         * Strokes & directional elevation borders (WinUI 3 ControlElevationBorderBrush).
+         * In WinUI 3, light direction flips between themes:
+         *   - Light theme: subtle dark shadow edge along the BOTTOM border.
+         *   - Dark theme: subtle bright specular rim along the TOP border.
+         * Splitting elevation into `-top` and `-bottom` tokens reproduces this
+         * authentic WinUI 3 depth cue cleanly without theme-specific selectors.
+         */
         --stroke-card: light-dark(rgb(0 0 0 / 0.0578), rgb(0 0 0 / 0.22));
         --stroke-divider: light-dark(rgb(0 0 0 / 0.0803), rgb(255 255 255 / 0.0837));
         --stroke-control: light-dark(rgb(0 0 0 / 0.0578), rgb(255 255 255 / 0.0698));
-        --stroke-control-elevation: light-dark(rgb(0 0 0 / 0.1622), rgb(255 255 255 / 0.093));
+        --stroke-control-elevation-top: light-dark(rgb(0 0 0 / 0.0578), rgb(255 255 255 / 0.093));
+        --stroke-control-elevation-bottom: light-dark(rgb(0 0 0 / 0.1622), rgb(255 255 255 / 0.0698));
         --stroke-control-strong: light-dark(rgb(0 0 0 / 0.4458), rgb(255 255 255 / 0.5442));
+        --stroke-accent-elevation-top: rgb(255 255 255 / 0.08);
+        --stroke-accent-elevation-bottom: light-dark(rgb(0 0 0 / 0.40), rgb(0 0 0 / 0.14));
 
         --control-fill-default: light-dark(rgb(255 255 255 / 0.70), rgb(255 255 255 / 0.0605));
         --control-fill-hover: light-dark(rgb(249 249 249 / 0.50), rgb(255 255 255 / 0.0837));
@@ -131,16 +238,27 @@
         --control-subtle-hover: light-dark(rgb(0 0 0 / 0.0373), rgb(255 255 255 / 0.0605));
         --control-subtle-active: light-dark(rgb(0 0 0 / 0.0241), rgb(255 255 255 / 0.0419));
 
-        /* Text */
+        /* Text (exact WinUI 3 TextFillColor alpha ramps) */
         --text-primary: light-dark(rgb(0 0 0 / 0.8956), #FFFFFF);
         --text-secondary: light-dark(rgb(0 0 0 / 0.6063), rgb(255 255 255 / 0.786));
         --text-tertiary: light-dark(rgb(0 0 0 / 0.4458), rgb(255 255 255 / 0.5442));
         --text-disabled: light-dark(rgb(0 0 0 / 0.3614), rgb(255 255 255 / 0.3628));
 
-        /* Accent (mockup default; runtime reads Windows UISettings) */
-        --accent-fill-default: light-dark(#0078D4, #60CDFF);
-        --accent-fill-hover: light-dark(color-mix(in srgb, #0078D4 90%, #000000), color-mix(in srgb, #60CDFF 90%, #000000));
-        --accent-fill-active: light-dark(color-mix(in srgb, #0078D4 80%, #000000), color-mix(in srgb, #60CDFF 80%, #000000));
+        /*
+         * System Accent Palette (default Windows 11 blue fallback for mockup).
+         * MIGRATION NOTE (Tauri 2 Runtime Accent Sync):
+         *   In Rust, query `windows::UI::ViewManagement::UISettings::GetColorValue`
+         *   for `AccentDark1` (light default), `AccentLight2` (dark default),
+         *   `AccentDark2` (light text), and `AccentLight3` (dark text), plus listen
+         *   to `UISettings::ColorValuesChanged` (or WM_DWMCOLORIZATIONCOLORCHANGED).
+         *   Push the resolved light/dark pairs to the WebView and set ONLY the
+         *   base `--accent-light` / `--accent-dark` tokens on `:root` (or directly
+         *   update `--accent-fill-default`, `--accent-text`, and `--text-on-accent`
+         *   with WCAG contrast check for light vs dark text on accent).
+         */
+        --accent-fill-default: light-dark(#005FB8, #60CDFF);
+        --accent-fill-hover: color-mix(in srgb, var(--accent-fill-default) 95%, transparent);
+        --accent-fill-active: color-mix(in srgb, var(--accent-fill-default) 90%, transparent);
         --accent-text: light-dark(#005A9E, #99EBFF);
         --text-on-accent: light-dark(#FFFFFF, #000000);
 
@@ -157,7 +275,7 @@
         /* Focus */
         --focus-outer: light-dark(#000000, #FFFFFF);
 
-        /* Motion (WinUI 3 / Fluent 2) */
+        /* Motion (exact WinUI 3 / Fluent 2 timings and easing curves) */
         --motion-duration-fast: 83ms;
         --motion-duration-normal: 167ms;
         --motion-duration-slow: 250ms;
@@ -175,6 +293,12 @@
         color-scheme: dark;
       }
 
+      /*
+       * Windows High Contrast / Contrast Themes support.
+       * WebView2 honours Windows Contrast Themes via `forced-colors: active`.
+       * Mapping every semantic token to CSS System Colors ensures zero lost
+       * borders, states, or focus indicators without per-component hacks.
+       */
       @media (forced-colors: active) {
         :root {
           --surface-mica-base: Canvas;
@@ -182,14 +306,18 @@
           --surface-card: Canvas;
           --surface-card-secondary: Canvas;
           --surface-card-hover: Canvas;
+          --surface-control-solid: Canvas;
           --surface-dialog: Canvas;
           --surface-drawer: Canvas;
           --surface-mockup-strip: Canvas;
           --stroke-card: CanvasText;
           --stroke-divider: CanvasText;
           --stroke-control: ButtonText;
-          --stroke-control-elevation: ButtonText;
+          --stroke-control-elevation-top: ButtonText;
+          --stroke-control-elevation-bottom: ButtonText;
           --stroke-control-strong: ButtonText;
+          --stroke-accent-elevation-top: Highlight;
+          --stroke-accent-elevation-bottom: Highlight;
           --control-fill-default: ButtonFace;
           --control-fill-hover: ButtonFace;
           --control-fill-active: ButtonFace;
@@ -220,10 +348,20 @@
     }
 
     @layer base {
-      html {
-        scrollbar-gutter: stable;
-      }
-
+      /*
+       * Desktop window viewport lock:
+       * Locking `body` to `block-size: 100dvh; overflow: hidden;` prevents the
+       * root document from scrolling, so `.pt-nav-pane` stays pinned on the left
+       * (and `.pt-narrow-bar` stays pinned on top in narrow layouts) while ONLY
+       * `<main class="pt-main u-scroll-region">` scrolls independently — exactly
+       * matching Windows 11 Settings (WinUI 3 NavigationView).
+       *
+       * Notice `scrollbar-gutter: stable` is intentionally NOT placed on `html`
+       * (only on `.u-scroll-region`) to avoid reserving a phantom outer gutter.
+       *
+       * Keep the native Tauri title bar (ADR 0001). The simulation toolbar is
+       * outside the scrolling content and is omitted from the product window.
+       */
       body {
         font-family: var(--font-family-text);
         font-size: var(--font-size-body);
@@ -231,9 +369,16 @@
         color: var(--text-primary);
         background-color: var(--surface-mica-base);
         background-image: linear-gradient(160deg, var(--surface-mica-tint), transparent 65%);
-        min-block-size: 100dvh;
+        block-size: 100dvh;
+        overflow: hidden;
         display: flex;
         flex-direction: column;
+        cursor: default;
+      }
+
+      /* Keep keyboard help, monitor reasons, and diagnostic text copyable. */
+      :where(button, summary, .pt-app-identity) {
+        user-select: none;
       }
 
       h1 {
@@ -261,6 +406,14 @@
       code {
         font-family: var(--font-family-mono);
         font-size: var(--font-size-caption);
+        /* Allow users to highlight & copy EDIDs, CLI recovery commands, and log paths. */
+        user-select: text;
+        cursor: text;
+      }
+
+      input:not([type="checkbox"]):not([type="radio"]):not([type="range"]) {
+        user-select: text;
+        cursor: text;
       }
 
       :where(a, button, input, select, summary, [tabindex]):focus-visible {
@@ -270,6 +423,20 @@
     }
 
     @layer components {
+      /*
+       * MIGRATION NOTE (Svelte 5):
+       *   Each component group below maps cleanly to a standalone Svelte 5 file
+       *   under `src/components/`. Put primitive CSS in
+       *   `src/styles/components/*.css`, imported into the components layer
+       *   by `src/styles/index.css`. Component Svelte files contain no style blocks.
+       *
+       * CURSOR CONVENTION NOTE (WinUI 3 Desktop vs Web):
+       *   Native WinUI 3 buttons, switches, checkboxes, radios, combos, sliders,
+       *   and nav items intentionally use `cursor: default` (standard Windows
+       *   arrow), reserving `cursor: pointer` for hyperlink-style disclosures
+       *   and subtle text links (e.g. "Learn more", "Compare all modes").
+       */
+
       /* Skip link: visually hidden until focused, clearly visible on first Tab */
       .pt-skip-link {
         position: fixed;
@@ -284,23 +451,31 @@
         border: 2px solid var(--focus-outer);
         font-weight: 600;
         text-decoration: none;
+        cursor: pointer;
       }
 
       .pt-skip-link:focus-visible {
         inset-block-start: var(--space-2);
       }
 
-      /* Separate mockup-only utility strip (not part of the WinUI window) */
+      /*
+       * MOCKUP-ONLY SCAFFOLDING:
+       * Delete `.pt-mockup-strip`, `.pt-segmented`, and `.pt-segmented-btn`
+       * when migrating into Tauri 2 + Svelte 5 (language & theme live on the
+       * General page and follow Windows defaults automatically).
+       */
       .pt-mockup-strip {
         display: flex;
         flex-wrap: wrap;
         align-items: center;
         justify-content: space-between;
         gap: var(--space-2);
+        flex-shrink: 0;
         padding-inline: var(--space-4);
         padding-block: var(--space-1);
         background-color: var(--surface-mockup-strip);
         border-block-end: 1px solid var(--stroke-divider);
+        font-family: var(--font-family-small);
         font-size: var(--font-size-caption);
         color: var(--text-secondary);
       }
@@ -319,10 +494,11 @@
         background: transparent;
         color: var(--text-secondary);
         padding-inline: var(--space-2);
-        padding-block: 0.125rem;
+        padding-block: 2px;
         border-radius: calc(var(--radius-control) - 1px);
+        font-family: var(--font-family-small);
         font-size: var(--font-size-caption);
-        cursor: pointer;
+        cursor: default;
         transition-property: background-color, border-color, color;
         transition-duration: var(--motion-duration-fast);
         transition-timing-function: var(--motion-ease-standard);
@@ -335,7 +511,9 @@
 
       .pt-segmented-btn[aria-pressed="true"] {
         background-color: var(--control-fill-default);
-        border-color: var(--stroke-control-elevation);
+        border-color: var(--stroke-control);
+        border-block-start-color: var(--stroke-control-elevation-top);
+        border-block-end-color: var(--stroke-control-elevation-bottom);
         color: var(--text-primary);
         font-weight: 600;
       }
@@ -365,7 +543,7 @@
         flex-shrink: 0;
       }
 
-      /* Hamburger button (shown < 760 px) */
+      /* Hamburger button (shown < 760px; 40 x 40px WinUI NavigationView target) */
       .pt-hamburger {
         display: none;
         align-items: center;
@@ -377,7 +555,7 @@
         border-radius: var(--radius-control);
         background: transparent;
         color: var(--text-primary);
-        cursor: pointer;
+        cursor: default;
         flex-shrink: 0;
         transition-property: background-color, border-color, color;
         transition-duration: var(--motion-duration-fast);
@@ -396,12 +574,21 @@
         display: none;
       }
 
-      /* Navigation pane & items (WinUI 3 NavigationView) */
+      /*
+       * Navigation pane & items (WinUI 3 NavigationView).
+       * MIGRATION NOTE (Svelte 5): Move into `src/lib/components/NavPane.svelte`
+       * mounted once inside the root layout (`App.svelte` / `+layout.svelte`) so
+       * keyboard focus and drawer state persist naturally across view switches.
+       */
       .pt-nav-pane {
         display: flex;
         flex-direction: column;
         gap: var(--space-2);
         padding: var(--space-3);
+        /* Independent scroll safety if the Tauri window is resized very short. */
+        overflow-y: auto;
+        min-block-size: 0;
+
       }
 
       .pt-nav-list {
@@ -425,7 +612,7 @@
         color: var(--text-primary);
         font-weight: 400;
         text-align: start;
-        cursor: pointer;
+        cursor: default;
         transition-property: background-color, border-color, color;
         transition-duration: var(--motion-duration-fast);
         transition-timing-function: var(--motion-ease-standard);
@@ -445,12 +632,13 @@
         font-weight: 400;
       }
 
+      /* WinUI 3 active navigation selection indicator pill (exact 3 x 16px) */
       .pt-nav-item[aria-current="page"]::before {
         content: "";
         position: absolute;
         inset-inline-start: 0;
         inset-block-start: 50%;
-        inline-size: 0.1875rem;
+        inline-size: .1875rem;
         block-size: 1rem;
         transform: translateY(-50%);
         border-radius: var(--radius-pill);
@@ -496,7 +684,12 @@
         }
       }
 
-      /* WinUI 3 SettingsCard */
+      /*
+       * WinUI 3 SettingsCard.
+       * MIGRATION NOTE (Svelte 5): Convert to `SettingsCard.svelte` using
+       * Svelte 5 snippets (`{#snippet icon()}`, `{#snippet control()}`) instead
+       * of string concatenation.
+       */
       .pt-card {
         display: flex;
         align-items: center;
@@ -528,7 +721,7 @@
       .pt-card-text {
         display: flex;
         flex-direction: column;
-        gap: 0.125rem;
+        gap: 2px;
         min-inline-size: 0;
         flex: 1 1 auto;
       }
@@ -541,6 +734,7 @@
       }
 
       .pt-card-desc {
+        font-family: var(--font-family-small);
         font-size: var(--font-size-caption);
         line-height: var(--line-height-caption);
         color: var(--text-secondary);
@@ -564,7 +758,13 @@
         background-color: var(--surface-card);
       }
 
-      /* WinUI 3 SettingsExpander (<details>) */
+      /*
+       * WinUI 3 SettingsExpander (<details>).
+       * MIGRATION NOTE (Svelte 5): Convert to `SettingsExpander.svelte` with
+       * `let { open = $bindable(false), header, children } = $props();` and
+       * `<details bind:open>` — completely eliminating the manual
+       * `state.openDisclosures` toggle tracking required by vanilla innerHTML.
+       */
       .pt-expander {
         border-radius: var(--radius-card);
         border: 1px solid var(--stroke-card);
@@ -582,11 +782,24 @@
         min-block-size: 4.25rem;
         padding-inline: var(--space-5);
         padding-block: var(--space-4);
-        cursor: pointer;
+        cursor: default;
         list-style: none;
         transition-property: background-color, border-color, color;
         transition-duration: var(--motion-duration-fast);
         transition-timing-function: var(--motion-ease-standard);
+      }
+
+      /*
+       * CRITICAL ACCESSIBILITY FIX:
+       * Because `.pt-expander` sets `overflow: hidden` to clip expanding child
+       * corners, an outward `outline-offset: +2px` on `<summary>` gets clipped
+       * along the top, left, and right edges. Pulling the focus ring inward
+       * (`outline-offset: -2px`) keeps all four sides completely visible during
+       * keyboard navigation, matching native WinUI 3 expander focus visuals.
+       */
+      .pt-expander-summary:focus-visible {
+        outline-offset: -2px;
+        border-radius: var(--radius-card);
       }
 
       .pt-expander-summary::-webkit-details-marker {
@@ -605,13 +818,14 @@
       }
 
       .pt-expander-meta {
+        font-family: var(--font-family-small);
         font-size: var(--font-size-caption);
         color: var(--text-secondary);
       }
 
       .pt-chevron {
-        inline-size: 0.75rem;
-        block-size: 0.75rem;
+        inline-size: .75rem;
+        block-size: .75rem;
         flex-shrink: 0;
         color: var(--text-secondary);
       }
@@ -691,7 +905,7 @@
         align-items: flex-start;
       }
 
-      /* Inline disclosure ("Learn more" / "Technical details") */
+      /* Inline disclosure ("Learn more" / "Technical details") — hyperlink style */
       .pt-inline-details {
         flex: 1 1 18rem;
         min-inline-size: 0;
@@ -704,6 +918,7 @@
         min-block-size: 2rem;
         color: var(--accent-text);
         font-size: var(--font-size-body);
+        /* Hyperlink-style disclosures legitimately keep the pointer cursor in WinUI 3. */
         cursor: pointer;
         list-style: none;
       }
@@ -726,6 +941,7 @@
         border-radius: var(--radius-control);
         border: 1px solid var(--stroke-divider);
         background-color: var(--surface-card);
+        font-family: var(--font-family-small);
         font-size: var(--font-size-caption);
       }
 
@@ -740,7 +956,17 @@
         overflow-wrap: anywhere;
       }
 
-      /* ToggleSwitch */
+      /*
+       * WinUI 3 ToggleSwitch.
+       * Internal track and knob geometry is locked strictly in `px` so the 1px
+       * track border and 12px/14px/17px thumb expansion states maintain exact
+       * 3px (rest) and 2px (hover/active) symmetry without fractional rem math.
+       *
+       * MIGRATION NOTE (Svelte 5): Convert to `ToggleSwitch.svelte` with
+       * `let { checked = $bindable(false), labelId, onchange } = $props();`.
+       * Fine-grained DOM updates mean the CSS thumb transition will never be
+       * interrupted by parent re-renders (delete `scheduleRenderAfterAnimations`).
+       */
       .pt-switch-wrap {
         display: inline-flex;
         align-items: center;
@@ -761,7 +987,7 @@
         border-radius: var(--radius-pill);
         border: 1px solid var(--stroke-control-strong);
         background-color: var(--control-alt-fill);
-        cursor: pointer;
+        cursor: default;
         flex-shrink: 0;
         transition-property: background-color, border-color;
         transition-duration: var(--motion-duration-normal);
@@ -772,22 +998,26 @@
         content: "";
         position: absolute;
         inset-block-start: 50%;
-        inset-inline-start: 0.1875rem;
-        inline-size: 0.75rem;
-        block-size: 0.75rem;
+        inset-inline-start: .1875rem;
+        inline-size: .75rem;
+        block-size: .75rem;
         border-radius: var(--radius-pill);
         background-color: var(--stroke-control-strong);
         transform: translateY(-50%);
       }
 
+      /* WinUI 3 thumb grows symmetrically around its centre on hover (12 -> 14px) */
       .pt-switch:hover:not(:disabled)::before {
-        inline-size: 0.875rem;
-        block-size: 0.875rem;
+        inset-inline-start: 2px;
+        inline-size: .875rem;
+        block-size: .875rem;
       }
 
+      /* WinUI 3 thumb stretches inward into a 17px pill on pointer press */
       .pt-switch:active:not(:disabled)::before {
+        inset-inline-start: 2px;
         inline-size: 1.0625rem;
-        block-size: 0.875rem;
+        block-size: .875rem;
       }
 
       .pt-switch:checked {
@@ -795,8 +1025,9 @@
         border-color: transparent;
       }
 
+      /* Inside 38px inner box: 38 - 15 = 23px start, 23 + 12 = 35px -> 3px right gap */
       .pt-switch:checked::before {
-        inset-inline-start: calc(100% - 0.9375rem);
+        inset-inline-start: calc(100% - 15px);
         background-color: var(--text-on-accent);
       }
 
@@ -804,12 +1035,14 @@
         background-color: var(--accent-fill-hover);
       }
 
+      /* 38 - 16 = 22px start, 22 + 14 = 36px -> 2px symmetric right gap */
       .pt-switch:checked:hover:not(:disabled)::before {
-        inset-inline-start: calc(100% - 1.0625rem);
+        inset-inline-start: calc(100% - 16px);
       }
 
+      /* 38 - 19 = 19px start, 19 + 17 = 36px -> 2px right gap, stretches inward left */
       .pt-switch:checked:active:not(:disabled)::before {
-        inset-inline-start: calc(100% - 1.25rem);
+        inset-inline-start: calc(100% - 19px);
       }
 
       .pt-switch:disabled {
@@ -843,7 +1076,7 @@
         }
       }
 
-      /* Buttons */
+      /* WinUI 3 Buttons (Standard, Accent, Subtle) */
       .pt-button {
         display: inline-flex;
         align-items: center;
@@ -854,13 +1087,14 @@
         padding-block: var(--space-1);
         border-radius: var(--radius-control);
         border: 1px solid var(--stroke-control);
-        border-block-end-color: var(--stroke-control-elevation);
+        border-block-start-color: var(--stroke-control-elevation-top);
+        border-block-end-color: var(--stroke-control-elevation-bottom);
         background-color: var(--control-fill-default);
         color: var(--text-primary);
         font-weight: 400;
         white-space: nowrap;
         flex-shrink: 0;
-        cursor: pointer;
+        cursor: default;
         transition-property: background-color, border-color, color;
         transition-duration: var(--motion-duration-fast);
         transition-timing-function: var(--motion-ease-standard);
@@ -872,6 +1106,7 @@
 
       .pt-button:active:not(:disabled) {
         background-color: var(--control-fill-active);
+        border-color: var(--stroke-control);
         color: var(--text-secondary);
       }
 
@@ -886,6 +1121,8 @@
         background-color: var(--accent-fill-default);
         color: var(--text-on-accent);
         border-color: transparent;
+        border-block-start-color: var(--stroke-accent-elevation-top);
+        border-block-end-color: var(--stroke-accent-elevation-bottom);
       }
 
       .pt-button[data-variant="accent"]:hover:not(:disabled) {
@@ -894,12 +1131,14 @@
 
       .pt-button[data-variant="accent"]:active:not(:disabled) {
         background-color: var(--accent-fill-active);
+        border-color: transparent;
       }
 
       .pt-button[data-variant="subtle"] {
         background-color: transparent;
         border-color: transparent;
         color: var(--accent-text);
+        cursor: pointer;
       }
 
       .pt-button[data-variant="subtle"]:hover:not(:disabled) {
@@ -926,17 +1165,23 @@
         }
       }
 
-      /* ComboBox (<select> with appearance: base-select per ADR 0001) */
+      /*
+       * WinUI 3 ComboBox (<select> with `appearance: base-select` per ADR 0001).
+       * Evergreen WebView2 on Windows 11 supports customizable `<select>` via
+       * `appearance: base-select`, giving native keyboard/screen-reader semantics
+       * and WinUI flyout visuals without a custom JS listbox library.
+       */
       .pt-select {
         min-block-size: 2rem;
         padding-inline: var(--space-3);
         padding-block: var(--space-1);
         border-radius: var(--radius-control);
         border: 1px solid var(--stroke-control);
-        border-block-end-color: var(--stroke-control-elevation);
+        border-block-start-color: var(--stroke-control-elevation-top);
+        border-block-end-color: var(--stroke-control-elevation-bottom);
         background-color: var(--control-fill-default);
         color: var(--text-primary);
-        cursor: pointer;
+        cursor: default;
         transition-property: background-color, border-color, color;
         transition-duration: var(--motion-duration-fast);
         transition-timing-function: var(--motion-ease-standard);
@@ -967,6 +1212,7 @@
           border-radius: var(--radius-dialog);
           border: 1px solid var(--stroke-card);
           background-color: var(--surface-dialog);
+          color: var(--text-primary);
           padding: var(--space-1);
           box-shadow: 0 8px 24px rgb(0 0 0 / 0.18);
           opacity: 0;
@@ -996,7 +1242,7 @@
           }
 
           .pt-select::picker(select) {
-            transform: translateY(-0.375rem);
+            transform: translateY(-6px);
             transform-origin: top;
           }
 
@@ -1006,7 +1252,7 @@
 
           @starting-style {
             .pt-select:open::picker(select) {
-              transform: translateY(-0.375rem);
+              transform: translateY(-6px);
             }
           }
         }
@@ -1021,9 +1267,14 @@
           padding-inline: var(--space-3);
           padding-block: var(--space-2);
           border-radius: var(--radius-control);
+          cursor: default;
           transition-property: background-color, color;
           transition-duration: var(--motion-duration-fast);
           transition-timing-function: var(--motion-ease-standard);
+        }
+
+        .pt-select option:hover {
+          background-color: var(--control-subtle-hover);
         }
 
         .pt-select option:checked {
@@ -1035,14 +1286,29 @@
         background-color: var(--control-fill-hover);
       }
 
+      .pt-select:disabled {
+        opacity: 0.55;
+        cursor: not-allowed;
+      }
+
       .pt-input {
         min-block-size: 2rem;
         padding-inline: var(--space-3);
         padding-block: var(--space-1);
         border-radius: var(--radius-control);
         border: 1px solid var(--stroke-control);
+        border-block-end-color: var(--stroke-control-strong);
         background-color: var(--control-fill-default);
         color: var(--text-primary);
+      }
+
+      .pt-input:focus {
+        border-block-end-color: var(--accent-fill-default);
+      }
+
+      .pt-input:disabled {
+        opacity: 0.55;
+        cursor: not-allowed;
       }
 
       /* Plain WinUI 3 RadioButton rows (never tiles) */
@@ -1056,9 +1322,9 @@
         display: flex;
         align-items: flex-start;
         gap: var(--space-3);
-        min-block-size: 2.25rem;
-        padding-block: 0.375rem;
-        cursor: pointer;
+        min-block-size: 36px;
+        padding-block: 6px;
+        cursor: default;
       }
 
       .pt-radio-row:has(input:disabled) {
@@ -1070,12 +1336,12 @@
         position: relative;
         inline-size: 1.25rem;
         block-size: 1.25rem;
-        margin: 0.0625rem 0 0 0;
+        margin: 1px 0 0 0;
         border-radius: var(--radius-pill);
         border: 1px solid var(--stroke-control-strong);
         background-color: var(--control-alt-fill);
         flex-shrink: 0;
-        cursor: pointer;
+        cursor: default;
         transition-property: background-color, border-color;
         transition-duration: var(--motion-duration-fast);
         transition-timing-function: var(--motion-ease-standard);
@@ -1095,8 +1361,8 @@
         position: absolute;
         inset-block-start: 50%;
         inset-inline-start: 50%;
-        inline-size: 0.5rem;
-        block-size: 0.5rem;
+        inline-size: .5rem;
+        block-size: .5rem;
         border-radius: var(--radius-pill);
         background-color: var(--text-on-accent);
         opacity: 0;
@@ -1132,7 +1398,7 @@
       .pt-radio-content {
         display: flex;
         flex-direction: column;
-        gap: 0.125rem;
+        gap: 2px;
         min-inline-size: 0;
       }
 
@@ -1142,16 +1408,24 @@
 
       .pt-radio-rec {
         color: var(--accent-text);
+        font-family: var(--font-family-small);
         font-size: var(--font-size-caption);
         margin-inline-start: var(--space-2);
       }
 
       .pt-reason-line {
+        font-family: var(--font-family-small);
         font-size: var(--font-size-caption);
         color: var(--text-secondary);
       }
 
-      /* Plain WinUI 3 CheckBox rows (20 x 20 px, 4 px radius) */
+      /*
+       * Plain WinUI 3 CheckBox rows (exact 20 x 20px box, 4px radius).
+       * Uses an inline SVG `mask` for the checkmark glyph instead of rotated CSS
+       * borders so the glyph renders razor-sharp across fractional Windows DPI
+       * scaling factors (125%, 150%, 175%) and remains dead-centred inside the
+       * 20px box via `inset: 0; margin: auto`.
+       */
       .pt-check-list {
         display: flex;
         flex-wrap: wrap;
@@ -1163,7 +1437,11 @@
         align-items: center;
         gap: var(--space-2);
         min-block-size: 2rem;
-        cursor: pointer;
+        cursor: default;
+      }
+
+      .pt-check-item:has(input:disabled) {
+        cursor: not-allowed;
       }
 
       .pt-checkbox {
@@ -1176,7 +1454,7 @@
         border: 1px solid var(--stroke-control-strong);
         background-color: var(--control-alt-fill);
         flex-shrink: 0;
-        cursor: pointer;
+        cursor: default;
         transition-property: background-color, border-color;
         transition-duration: var(--motion-duration-fast);
         transition-timing-function: var(--motion-ease-standard);
@@ -1194,19 +1472,19 @@
       .pt-checkbox::after {
         content: "";
         position: absolute;
-        inset-block-start: 0.22rem;
-        inset-inline-start: 0.4rem;
-        inline-size: 0.35rem;
-        block-size: 0.65rem;
-        border-inline-end: 2px solid var(--text-on-accent);
-        border-block-end: 2px solid var(--text-on-accent);
+        inset: 0;
+        margin: auto;
+        inline-size: .75rem;
+        block-size: .75rem;
+        background-color: var(--text-on-accent);
+        mask: url("./checkmark.svg") center / contain no-repeat;
         opacity: 0;
-        transform: rotate(40deg) scale(0.6);
+        transform: scale(0.6);
       }
 
       .pt-checkbox:checked::after {
         opacity: 1;
-        transform: rotate(40deg) scale(1);
+        transform: scale(1);
       }
 
       @media (prefers-reduced-motion: no-preference) {
@@ -1229,26 +1507,34 @@
           border-color: ButtonText;
           background-color: Canvas;
         }
-        .pt-radio::after {
-          background-color: transparent;
-        }
+        .pt-radio::after,
         .pt-checkbox::after {
-          border-color: transparent;
+          background-color: transparent;
         }
         .pt-radio:checked,
         .pt-checkbox:checked {
           border-color: Highlight;
           background-color: Highlight;
         }
-        .pt-radio:checked::after {
-          background-color: HighlightText;
-        }
+        .pt-radio:checked::after,
         .pt-checkbox:checked::after {
-          border-color: HighlightText;
+          background-color: HighlightText;
         }
       }
 
-      /* Range slider */
+      /*
+       * WinUI 3 Range Slider.
+       * - Filled track portion is driven by `--slider-progress` (0%..100%).
+       *   Note: `to right` assumes LTR (`dir="ltr"`); add a `:dir(rtl)` override
+       *   with `to left` if an RTL locale is introduced in the future.
+       * - Thumb ring uses the OPAQUE `--surface-control-solid` token so it stays
+       *   clearly visible in dark mode instead of turning translucent over the track.
+       * - Vertical centering in WebKit/WebView2: (4px track - 18px thumb) / 2 = -7px.
+       *
+       * MIGRATION NOTE (Svelte 5): Wrap in `Slider.svelte` where
+       * `const progress = $derived(((value - min) / (max - min)) * 100);`
+       * binds directly to `style:--slider-progress="{progress}%"`.
+       */
       .pt-slider {
         appearance: none;
         inline-size: 100%;
@@ -1256,13 +1542,17 @@
         block-size: 1.5rem;
         margin: 0;
         background: transparent;
-        cursor: pointer;
+        cursor: default;
       }
 
       .pt-slider::-webkit-slider-runnable-track {
-        block-size: 0.25rem;
+        block-size: .25rem;
         border-radius: var(--radius-pill);
-        background-color: var(--stroke-control-strong);
+        background: linear-gradient(
+          to right,
+          var(--accent-fill-default) var(--slider-progress, 0%),
+          var(--stroke-control-strong) var(--slider-progress, 0%)
+        );
       }
 
       .pt-slider::-webkit-slider-thumb {
@@ -1272,39 +1562,20 @@
         margin-block-start: -0.4375rem;
         border-radius: var(--radius-pill);
         background-color: var(--accent-fill-default);
-        border: 3px solid var(--surface-card);
+        border: 3px solid var(--surface-control-solid);
         box-shadow: 0 0 0 1px var(--stroke-control-strong);
       }
 
-      .pt-slider::-moz-range-track {
-        block-size: 0.25rem;
-        border-radius: var(--radius-pill);
-        background-color: var(--stroke-control-strong);
-      }
-
-      .pt-slider::-moz-range-thumb {
-        inline-size: 1.125rem;
-        block-size: 1.125rem;
-        border-radius: var(--radius-pill);
-        background-color: var(--accent-fill-default);
-        border: 3px solid var(--surface-card);
-      }
-
       @media (prefers-reduced-motion: no-preference) {
-        .pt-slider::-webkit-slider-thumb,
-        .pt-slider::-moz-range-thumb {
+        .pt-slider::-webkit-slider-thumb {
           transition-property: transform, background-color;
           transition-duration: var(--motion-duration-fast);
           transition-timing-function: var(--motion-ease-standard);
         }
-
-        .pt-slider:hover:not(:disabled)::-webkit-slider-thumb,
-        .pt-slider:hover:not(:disabled)::-moz-range-thumb {
+        .pt-slider:hover:not(:disabled)::-webkit-slider-thumb {
           transform: scale(1.12);
         }
-
-        .pt-slider:active:not(:disabled)::-webkit-slider-thumb,
-        .pt-slider:active:not(:disabled)::-moz-range-thumb {
+        .pt-slider:active:not(:disabled)::-webkit-slider-thumb {
           transform: scale(0.92);
         }
       }
@@ -1313,19 +1584,21 @@
         .pt-slider {
           forced-color-adjust: none;
         }
-        .pt-slider::-webkit-slider-runnable-track,
-        .pt-slider::-moz-range-track {
-          background-color: ButtonText;
+        .pt-slider::-webkit-slider-runnable-track {
+          background: linear-gradient(
+            to right,
+            Highlight var(--slider-progress, 0%),
+            ButtonText var(--slider-progress, 0%)
+          );
         }
-        .pt-slider::-webkit-slider-thumb,
-        .pt-slider::-moz-range-thumb {
+        .pt-slider::-webkit-slider-thumb {
           background-color: Highlight;
           border-color: Canvas;
           box-shadow: 0 0 0 1px Highlight;
         }
       }
 
-      /* WinUI 3 InfoBar (body text always --text-primary) */
+      /* WinUI 3 InfoBar (body text always --text-primary for contrast compliance) */
       .pt-infobar {
         display: flex;
         flex-wrap: wrap;
@@ -1364,7 +1637,7 @@
         inline-size: 1rem;
         block-size: 1rem;
         flex-shrink: 0;
-        margin-block-start: 0.1875rem;
+        margin-block-start: 2px;
         color: var(--status-info-fg);
       }
 
@@ -1402,19 +1675,27 @@
         display: inline-flex;
         align-items: center;
         padding-inline: var(--space-2);
-        padding-block: 0.125rem;
+        padding-block: 2px;
         border-radius: var(--radius-control);
         border: 1px solid var(--stroke-divider);
         background-color: var(--control-alt-fill);
         color: var(--text-secondary);
+        font-family: var(--font-family-small);
         font-size: var(--font-size-caption);
       }
 
-      /* WinUI ContentDialog (<dialog>) */
+      /*
+       * WinUI 3 ContentDialog (<dialog>).
+       * MIGRATION NOTE (Svelte 5): Wrap in `ContentDialog.svelte` accepting
+       * `open`, `size`, `title`, `children`, and `footer` snippets, calling
+       * `dialogEl.showModal()` / `dialogEl.close()` inside a `$effect`. Native
+       * `<dialog>` handles top-layer stacking, Escape-to-close, focus trapping,
+       * and return-focus automatically inside WebView2.
+       */
       .pt-dialog {
-        max-inline-size: min(34.25rem, calc(100vw - 2rem));
+        max-inline-size: min(548px, calc(100vw - 32px));
         inline-size: 100%;
-        max-block-size: calc(100dvh - 2rem);
+        max-block-size: calc(100dvh - 32px);
         padding: 0;
         border-radius: var(--radius-dialog);
         border: 1px solid var(--stroke-card);
@@ -1429,7 +1710,7 @@
       }
 
       .pt-dialog[data-size="wide"] {
-        max-inline-size: min(48rem, calc(100vw - 2rem));
+        max-inline-size: min(768px, calc(100vw - 32px));
       }
 
       .pt-dialog[open] {
@@ -1492,7 +1773,7 @@
       .pt-dialog-shell {
         display: flex;
         flex-direction: column;
-        max-block-size: calc(100dvh - 2rem);
+        max-block-size: calc(100dvh - 32px);
       }
 
       .pt-dialog-header {
@@ -1509,10 +1790,16 @@
 
       .pt-dialog-body {
         padding-inline: var(--space-6);
-        padding-block: 0 var(--space-5);
+        /*
+         * Top 4px breathing room prevents programmatic focus rings on first
+         * elements (e.g. #guided-step-heading) from clipping against the scroll
+         * container's upper edge.
+         */
+        padding-block: var(--space-1) var(--space-5);
         overflow-y: auto;
         flex: 1 1 auto;
         min-block-size: 0;
+
       }
 
       .pt-dialog-footer {
@@ -1530,6 +1817,7 @@
       .pt-table {
         inline-size: 100%;
         border-collapse: collapse;
+        font-family: var(--font-family-small);
         font-size: var(--font-size-caption);
       }
 
@@ -1570,10 +1858,17 @@
         font-size: var(--font-size-caption);
         overflow-x: auto;
         white-space: pre;
+        /* Diagnostic log excerpts must remain selectable for issue reports. */
+        user-select: text;
+        cursor: text;
       }
     }
 
     @layer views {
+      /*
+       * Main desktop shell grid: fixed 280px WinUI NavigationView pane on the
+       * left, flexible scrolling content canvas on the right.
+       */
       .pt-app-window {
         display: grid;
         grid-template-columns: 17.5rem minmax(0, 1fr);
@@ -1592,12 +1887,13 @@
 
       .pt-page-container {
         max-inline-size: 62.5rem;
+        container-type: inline-size;
       }
 
       @keyframes pt-page-enter {
         from {
           opacity: 0;
-          transform: translateY(0.75rem);
+          transform: translateY(12px);
         }
         to {
           opacity: 1;
@@ -1605,6 +1901,13 @@
         }
       }
 
+      /*
+       * MIGRATION NOTE (Svelte 5):
+       *   Replace `data-entering="true"` + forced reflow (`void root.offsetWidth`)
+       *   with a keyed Svelte block (`{#key currentPage}`) using either this
+       *   CSS animation or a tiny Svelte `fly`/`fade` transition respecting
+       *   `prefers-reduced-motion`.
+       */
       @media (prefers-reduced-motion: no-preference) {
         .pt-page-container[data-entering="true"] {
           animation: pt-page-enter var(--motion-duration-slow) var(--motion-ease-decelerate);
@@ -1641,11 +1944,42 @@
       .pt-slider-readout {
         min-inline-size: 6rem;
         text-align: end;
+        font-family: var(--font-family-small);
         font-size: var(--font-size-caption);
         color: var(--text-secondary);
       }
 
-      /* Strictly under 760 px usable width: hamburger drawer, never a horizontal tab bar */
+      /* The desktop sidebar can leave a narrow content track above 760px. */
+      @container (inline-size < 36rem) {
+        .pt-card,
+        .pt-expander-row-inline,
+        .pt-expander-summary {
+          flex-wrap: wrap;
+        }
+        .pt-card-control {
+          flex: 0 1 auto;
+          max-inline-size: 100%;
+          flex-wrap: wrap;
+        }
+        .pt-card-control .pt-button {
+          white-space: normal;
+        }
+        .pt-slider-row {
+          grid-template-columns: minmax(0, 1fr);
+        }
+        .pt-slider-readout {
+          text-align: start;
+        }
+      }
+
+      /*
+       * Strictly under 760px usable window width: collapse left pane into an
+       * overlay hamburger drawer (never a horizontal tab bar, matching WinUI 3
+       * NavigationView Minimal mode).
+       * MIGRATION NOTE (Tauri 2): Set `minWidth: 460` / `minHeight: 520` in
+       * `tauri.conf.json` so narrow snapped Windows 11 half-screen layouts
+       * trigger this drawer cleanly without cramped cards.
+       */
       @media (width < 760px) {
         .pt-app-window {
           grid-template-columns: minmax(0, 1fr);
@@ -1767,7 +2101,7 @@
           text-align: start;
         }
 
-        /* Comparison dialog switches from table to stacked cards below 760 px */
+        /* Comparison dialog switches from table to stacked cards below 760px */
         .pt-compare-table-wrap {
           display: none;
         }
@@ -1781,7 +2115,11 @@
     }
 
     @layer utilities {
-      /* Exactly the six ADR 0002 utilities */
+      /*
+       * Exactly the six ADR 0002 utilities.
+       * Kept in the final cascade layer so they override layered component
+       * and view defaults.
+       */
       .u-stack {
         display: flex;
         flex-direction: column;
@@ -1821,6 +2159,7 @@
         overflow-y: auto;
         min-block-size: 0;
         scrollbar-gutter: stable;
+
       }
     }
   </style>
@@ -1828,7 +2167,12 @@
 <body>
   <a class="pt-skip-link" href="#main-content" id="skip-link">Aller au contenu principal</a>
 
-  <!-- Separate mockup-only control strip (outside the WinUI application surface) -->
+  <!--
+    MOCKUP-ONLY UTILITY STRIP:
+    Remove this entire <aside> element when creating the real Tauri 2 + Svelte 5
+    root shell (`App.svelte`). Language and Appearance are controlled from the
+    General page (and system defaults) in the real desktop application.
+  -->
   <aside class="pt-mockup-strip" id="mockup-strip" aria-label="Outils de maquette">
     <span id="mockup-strip-note">Maquette — données simulées (aucun effet réel)</span>
     <div class="u-cluster">
@@ -1844,8 +2188,14 @@
     </div>
   </aside>
 
+  <!--
+    MIGRATION NOTE (Svelte 5 App Shell):
+    `.pt-app-window` maps directly to `src/App.svelte` (or `+layout.svelte`).
+    Keep `<NavPane>` mounted permanently alongside `<main>` so navigation focus
+    and animations remain uninterrupted while the right-hand view switches.
+  -->
   <div class="pt-app-window">
-    <!-- Narrow-window top bar with 40 x 40 px hamburger button -->
+    <!-- Narrow-window top bar with 40 x 40px hamburger button -->
     <div class="pt-narrow-bar">
       <button type="button" class="pt-hamburger" id="hamburger-btn" aria-expanded="false" aria-controls="nav-pane" aria-label="Ouvrir le menu">
         <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true">
@@ -1895,7 +2245,13 @@
     </main>
   </div>
 
-  <!-- Native dialogs (WinUI ContentDialog) -->
+  <!--
+    Native dialogs (WinUI ContentDialog).
+    MIGRATION NOTE (Svelte 5): Move each dialog into its own declarative
+    component (`CompareModesDialog.svelte`, `GuidedTestDialog.svelte`,
+    `LogsDialog.svelte`, `QuitDialog.svelte`) composing a shared
+    `ContentDialog.svelte` shell.
+  -->
   <dialog class="pt-dialog" data-size="wide" id="dialog-compare" aria-labelledby="dialog-compare-title"></dialog>
   <dialog class="pt-dialog" id="dialog-guided-test" aria-labelledby="dialog-guided-test-title"></dialog>
   <dialog class="pt-dialog" data-size="wide" id="dialog-logs" aria-labelledby="dialog-logs-title"></dialog>
@@ -1909,6 +2265,11 @@
     // =========================================================================
     // 1. Translations (ADR 0003 spirit: exact FR/EN key parity, French NBSP)
     // =========================================================================
+    // MIGRATION NOTE (Svelte 5 + Rust i18n):
+    //   Extract `MESSAGES` into JSON/fluent/Paraglide locale files shared with
+    //   (or mirrored by) the Rust backend so tray menus, PowerCreateRequest
+    //   reason strings, and WebView UI switch language atomically when the user
+    //   changes `general.language`.
     const NBSP = "\u00A0";
 
     const MESSAGES = {
@@ -2038,6 +2399,9 @@
         "monitors.conflict.bodyInput": "Un clavier ou une souris dépend de ce hub sans autre périphérique d'entrée sur le PC. Le mode «\u00A0{from}\u00A0» coupe le hub et vous empêcherait de réveiller l'écran. Choisissez un mode compatible\u00A0:",
         "monitors.conflict.applyRec": "Choisir «\u00A0{mode}\u00A0»",
         "monitors.conflict.chooseSafe": "Choisir «\u00A0Ne rien faire\u00A0»",
+        "monitors.conflict.bodyUnsupported": "Le mode «\u00A0{from}\u00A0» n’est plus disponible pour cet écran. Choisissez un mode compatible\u00A0:",
+        "monitors.mode.suspended": "Mode suspendu — choix requis",
+        "monitors.restore.lease": "La restauration est suspendue pendant une diffusion à distance.",
 
         "monitors.coexistence.title": "Choix requis pour les autres écrans",
         "monitors.coexistence.body": "Le mode «\u00A0{mode}\u00A0» empêche Windows d'éteindre automatiquement les écrans. {n, plural, one {# autre écran est} other {# autres écrans sont}} actuellement sur «\u00A0Ne rien faire\u00A0» et resteront donc allumés indéfiniment.",
@@ -2377,6 +2741,9 @@
         "monitors.conflict.bodyInput": "A keyboard or mouse depends on this hub with no other input device on the PC. \"{from}\" cuts hub power and would prevent waking the screen. Choose a compatible mode:",
         "monitors.conflict.applyRec": "Choose \"{mode}\"",
         "monitors.conflict.chooseSafe": "Choose \"Do nothing\"",
+        "monitors.conflict.bodyUnsupported": "The mode \"{from}\" is no longer available for this monitor. Choose a compatible mode:",
+        "monitors.mode.suspended": "Mode suspended — choice required",
+        "monitors.restore.lease": "Restore is unavailable during a remote stream.",
 
         "monitors.coexistence.title": "Choice required for other monitors",
         "monitors.coexistence.body": "\"{mode}\" prevents Windows from turning displays off globally. {n, plural, one {# other monitor is} other {# other monitors are}} currently on \"Do nothing\" and will stay on indefinitely.",
@@ -2595,6 +2962,10 @@
     // =========================================================================
     // 2. Presets, Modes & Fluent 20px / 16px SVG Paths
     // =========================================================================
+    // MIGRATION NOTE (Rust + Svelte 5):
+    //   `PRESETS` and `MODE_ORDER` should come from the Rust core (or a shared
+    //   schema) so the UI cannot drift from the real tier hysteresis engine.
+    //   `CARD_ICONS` become tiny stateless SVG components in `src/lib/icons/`.
     const PRESETS = {
       cautious: {
         drowsyDwellSec: 300,
@@ -2654,6 +3025,18 @@
     // =========================================================================
     // 3. Simulated Application State (No pre-translated strings stored!)
     // =========================================================================
+    // MIGRATION NOTE (Svelte 5 Runes + Tauri 2 IPC):
+    //   Split this monolithic `state` object into two clean layers:
+    //   1. Core-owned snapshot (`src/lib/stores/core.svelte.ts`) populated once
+    //      via `invoke("get_state_snapshot")` on window mount and kept live via
+    //      `listen("powertamer://state-changed", ...)` events emitted by Rust:
+    //      - effectiveTier, leases, monitors, events, windowsDisplayTimeoutMin,
+    //        windowsLockTimeoutMin, persisted settings.
+    //   2. Pure UI-ephemeral Svelte 5 `$state` (`src/lib/stores/ui.svelte.ts`):
+    //      - active page, drawer open state, active dialog, guided-test wizard
+    //        step, per-monitor pendingConflict / pendingCoexistence prompts.
+    //   Note: `openDisclosures` disappears completely once `<details bind:open>`
+    //   lives inside each Svelte component instance.
     const state = {
       page: "status",
       lang: "fr",
@@ -2707,7 +3090,7 @@
           selectedMode: "off",
           activeInfoMode: "off",
           hub: { webcam: false, keyboard: false, mouse: false, hasOtherInput: false },
-          pendingConflict: null, // null | { fromMode, reasonType: "webcam" | "input", suggestedMode }
+          pendingConflict: null, // null | { fromMode, reasonKey, suggestedMode }
           pendingCoexistence: null, // null | { targetMode }
           capabilities: {
             off: { supported: true, cutsHub: true },
@@ -2834,6 +3217,8 @@
       }
     }
 
+    // MIGRATION NOTE (Svelte 5): Delete `escapeHtml` — Svelte templates escape
+    // text interpolations (`{expr}`) automatically at compile time.
     function escapeHtml(text) {
       return String(text)
         .replace(/&/g, "&amp;")
@@ -2842,9 +3227,25 @@
         .replace(/"/g, "&quot;");
     }
 
+    // Computes percentage string for WinUI 3 slider accent track fill (--slider-progress)
+    function sliderProgressPct(val, min, max) {
+      const span = max - min;
+      if (span <= 0) return "0%";
+      const clamped = Math.min(max, Math.max(min, Number(val)));
+      return `${(((clamped - min) / span) * 100).toFixed(2)}%`;
+    }
+
     // =========================================================================
     // 5. Domain Logic (ADR 0004, ADR 0005, #80)
     // =========================================================================
+    // MIGRATION NOTE (Rust Core Authoritative Boundary):
+    //   In the real Tauri 2 application, `computeEffectiveTier`,
+    //   `evaluateMonitorModes`, `applyMonitorMode`, and guided-test probe
+    //   evaluation belong in the Rust core (so CLI, tray, and UI enforce the
+    //   exact same safety invariants — Windows Hello webcam lockouts, single
+    //   keyboard/mouse hub lockouts, DisplayPort protective quirks, and
+    //   multi-monitor coexistence rules). The Svelte UI renders the evaluated
+    //   capabilities/reasons returned by Rust and invokes commands for mutations.
     function computeEffectiveTier() {
       if (state.tiersPaused) {
         return {
@@ -2877,12 +3278,41 @@
       };
     }
 
+    // Compare consent against the affected monitor IDs, not just their count.
+    function coexistenceScope(monitor) {
+      return state.monitors
+        .filter((other) => other.id !== monitor.id &&
+          (other.selectedMode === "doNothing" || other.pendingConflict))
+        .map((other) => other.id)
+        .sort()
+        .join(",");
+    }
+
+    function holdsDisplayRequest(mode) {
+      return mode === "dimOnly" || mode === "cutSignal";
+    }
+
+    function needsCoexistenceReview(monitor) {
+      if (monitor.pendingConflict || !holdsDisplayRequest(monitor.selectedMode)) return false;
+      const scope = coexistenceScope(monitor);
+      return Boolean(scope && scope !== monitor.acceptedCoexistenceScope);
+    }
+
+    function monitorModeLabel(monitor) {
+      return monitor.pendingConflict || needsCoexistenceReview(monitor)
+        ? t("monitors.mode.suspended")
+        : t(`monitors.mode.${monitor.selectedMode}.title`);
+    }
+
+    function isOwnedOff(monitor) {
+      return monitor.hwOff && monitor.journalState === "applied";
+    }
+
     function evaluateMonitorModes(monitor) {
       const hasInputLockout = (monitor.hub.keyboard || monitor.hub.mouse) && !monitor.hub.hasOtherInput;
       const hasWebcam = monitor.hub.webcam;
-      const otherUnmanagedCount = state.monitors.filter(
-        (m) => m.id !== monitor.id && m.selectedMode === "doNothing"
-      ).length;
+      const scope = coexistenceScope(monitor);
+      const otherUnmanagedCount = scope ? scope.split(",").length : 0;
 
       const options = MODE_ORDER.map((mode) => {
         let disabledReasonKey = null;
@@ -2907,7 +3337,7 @@
         }
 
         const disabled = disabledReasonKey !== null;
-        const needsCoexistenceChoice = (mode === "dimOnly" || mode === "cutSignal") && otherUnmanagedCount > 0;
+        const needsCoexistenceChoice = holdsDisplayRequest(mode) && otherUnmanagedCount > 0;
 
         return {
           mode,
@@ -2938,10 +3368,13 @@
       const evalRes = evaluateMonitorModes(monitor);
       const currentOpt = evalRes.options.find((o) => o.mode === monitor.selectedMode);
       if (currentOpt && currentOpt.disabled) {
-        const reasonType = evalRes.hasWebcam ? "webcam" : "input";
         monitor.pendingConflict = {
           fromMode: monitor.selectedMode,
-          reasonType,
+          reasonKey: currentOpt.disabledReasonKey === "monitors.disabled.hubWebcam"
+            ? "monitors.conflict.bodyWebcam"
+            : currentOpt.disabledReasonKey === "monitors.disabled.hubInput"
+              ? "monitors.conflict.bodyInput"
+              : "monitors.conflict.bodyUnsupported",
           suggestedMode: evalRes.recommended
         };
         monitor.pendingCoexistence = null;
@@ -2950,16 +3383,18 @@
       }
     }
 
-    function applyMonitorMode(monitor, targetMode, bypassCoexistence = false) {
+    function applyMonitorMode(monitor, targetMode, confirmedScope = null) {
       const evalRes = evaluateMonitorModes(monitor);
       const opt = evalRes.options.find((o) => o.mode === targetMode);
       if (!opt || opt.disabled) return;
 
-      if (opt.needsCoexistenceChoice && !bypassCoexistence) {
+      const scope = coexistenceScope(monitor);
+      if (opt.needsCoexistenceChoice && scope !== confirmedScope) {
         monitor.pendingCoexistence = { targetMode };
         return;
       }
 
+      monitor.acceptedCoexistenceScope = holdsDisplayRequest(targetMode) ? scope : null;
       monitor.selectedMode = targetMode;
       monitor.activeInfoMode = targetMode;
       monitor.managed = targetMode !== "doNothing";
@@ -2976,6 +3411,10 @@
     // =========================================================================
     // 6. Shell & Persistent Navigation Update (never drops nav focus)
     // =========================================================================
+    // MIGRATION NOTE (Svelte 5):
+    //   Imperative DOM patching in `updateShell()` is replaced by reactive
+    //   Svelte templates and a single `$effect()` syncing `document.documentElement.lang`,
+    //   `document.title`, `data-theme`, and `getCurrentWindow().setTheme(...)`.
     function updateShell() {
       document.documentElement.lang = state.lang;
       document.documentElement.dir = "ltr";
@@ -3021,6 +3460,14 @@
       hamBtn.setAttribute("aria-label", isDrawerOpen ? t("common.menuClose") : t("common.menuOpen"));
     }
 
+    const narrowShell = matchMedia("(width < 760px)");
+
+    narrowShell.addEventListener("change", (event) => {
+      if (!event.matches && document.getElementById("nav-pane").dataset.open === "true") {
+        setDrawerOpen(false);
+      }
+    });
+
     function setDrawerOpen(open, returnFocus = false) {
       const val = open ? "true" : "false";
       document.getElementById("nav-pane").dataset.open = val;
@@ -3028,6 +3475,11 @@
       const hamBtn = document.getElementById("hamburger-btn");
       hamBtn.setAttribute("aria-expanded", val);
       hamBtn.setAttribute("aria-label", open ? t("common.menuClose") : t("common.menuOpen"));
+
+      // The scrim blocks pointers; inert removes the same background from Tab order.
+      for (const selector of [".pt-narrow-bar", "#main-content", "#mockup-strip", "#skip-link"]) {
+        document.querySelector(selector).inert = open;
+      }
 
       if (open) {
         const activeNav = document.querySelector('#main-nav [aria-current="page"]') || document.querySelector("#main-nav [data-nav]");
@@ -3040,6 +3492,15 @@
     // =========================================================================
     // 7. Page Renderers
     // =========================================================================
+    // MIGRATION NOTE (Svelte 5):
+    //   Each renderer function below maps 1:1 to a Svelte 5 view file:
+    //     renderStatusPage()    -> src/lib/views/StatusView.svelte
+    //     renderMonitorsPage()  -> src/lib/views/MonitorsView.svelte
+    //     renderTiersPage()     -> src/lib/views/TiersView.svelte
+    //     renderKeepAwakePage() -> src/lib/views/KeepAwakeView.svelte
+    //     renderGeneralPage()   -> src/lib/views/GeneralView.svelte
+    //   `renderStoppedView()` is mockup-only (in Tauri, confirming Quit exits
+    //   the background core and closes the window cleanly).
     function renderToggleSwitch({ id, titleId, checked, action, extraAttrs = "" }) {
       return `
         <div class="pt-switch-wrap">
@@ -3056,9 +3517,9 @@
       const monitorsHtml = state.monitors
         .map((m) => {
           const hwText = m.hwOff ? t("status.monitors.hwOff") : t("status.monitors.hwOn");
-          const modeText = t(`monitors.mode.${m.selectedMode}.title`);
+          const modeText = monitorModeLabel(m);
           let ownText;
-          if (!m.managed) {
+          if (!m.managed && !isOwnedOff(m) && m.journalState !== "restore_unverified") {
             ownText = t("status.monitors.unmanaged");
           } else if (m.journalState === "applied") {
             ownText = state.leases.length > 0
@@ -3206,15 +3667,20 @@
     }
 
     function renderMonitorsPage() {
-      const anyOwnedOff = state.monitors.some((m) => m.managed && m.hwOff);
+      const anyOwnedOff = state.monitors.some(isOwnedOff);
+      const streamYield = state.leases.length > 0;
 
       const cardsHtml = state.monitors
         .map((m) => {
           const evalRes = evaluateMonitorModes(m);
+          const awaitingCoexistence = needsCoexistenceReview(m);
+          const pendingChoice = m.pendingCoexistence ?? (awaitingCoexistence
+            ? { targetMode: m.selectedMode }
+            : null);
           const isOpen = Boolean(state.openDisclosures[m.id]);
           const summaryMode = evalRes.knownModel
             ? t("monitors.card.summary", {
-                mode: t(`monitors.mode.${m.selectedMode}.title`),
+                mode: monitorModeLabel(m),
                 hw: m.hwOff ? t("status.monitors.hwOff") : t("status.monitors.hwOn")
               })
             : t("monitors.card.summaryUntested");
@@ -3235,7 +3701,7 @@
           const radioRows = evalRes.options
             .map((opt) => {
               const mode = opt.mode;
-              const checked = m.selectedMode === mode ? "checked" : "";
+              const checked = m.selectedMode === mode && !m.pendingConflict && !awaitingCoexistence ? "checked" : "";
               const disabled = opt.disabled ? "disabled" : "";
               const reasonId = `reason-${m.id}-${mode}`;
               const isRec = evalRes.knownModel && evalRes.recommended === mode;
@@ -3277,18 +3743,18 @@
               ? t("monitors.tech.journalRestoreUnverified")
               : t("monitors.tech.journalNone");
 
-          const hwStatusRow = m.managed && m.hwOff
+          const hwStatusRow = isOwnedOff(m)
             ? `
               <div class="pt-expander-row pt-expander-row-inline">
                 <div class="pt-card-text">
                   <span class="pt-card-title">${escapeHtml(t("status.monitors.hwOff"))}</span>
-                  <span class="pt-card-desc">${escapeHtml(
-                    state.leases.length > 0
+                  <span class="pt-card-desc" id="monitor-wake-reason-${m.id}">${escapeHtml(
+                    streamYield
                       ? t("status.monitors.ownedAppliedYielded")
                       : t("status.monitors.ownedApplied")
                   )}</span>
                 </div>
-                <button type="button" class="pt-button" data-variant="accent" data-action="wake-monitor" data-monitor-id="${m.id}" aria-label="${escapeHtml(t("monitors.actions.wakeAria", { model: m.model, port: m.port }))}">${escapeHtml(t("monitors.actions.wakeNow"))}</button>
+                <button type="button" class="pt-button" data-variant="accent" data-action="wake-monitor" data-monitor-id="${m.id}" ${streamYield ? `disabled aria-describedby="monitor-wake-reason-${m.id}"` : ""} aria-label="${escapeHtml(t("monitors.actions.wakeAria", { model: m.model, port: m.port }))}">${escapeHtml(t("monitors.actions.wakeNow"))}</button>
               </div>
             `
             : "";
@@ -3374,9 +3840,7 @@
                               <div class="pt-infobar-title">${escapeHtml(t("monitors.conflict.title"))}</div>
                               <div class="pt-infobar-body">${escapeHtml(
                                 t(
-                                  m.pendingConflict.reasonType === "webcam"
-                                    ? "monitors.conflict.bodyWebcam"
-                                    : "monitors.conflict.bodyInput",
+                                  m.pendingConflict.reasonKey,
                                   { from: t(`monitors.mode.${m.pendingConflict.fromMode}.title`) }
                                 )
                               )}</div>
@@ -3395,7 +3859,7 @@
                 }
 
                 ${
-                  m.pendingCoexistence
+                  pendingChoice
                     ? `
                       <div class="pt-expander-row">
                         <div class="pt-infobar" data-tone="caution" role="alert">
@@ -3405,15 +3869,18 @@
                               <div class="pt-infobar-title">${escapeHtml(t("monitors.coexistence.title"))}</div>
                               <div class="pt-infobar-body">${escapeHtml(
                                 t("monitors.coexistence.body", {
-                                  mode: t(`monitors.mode.${m.pendingCoexistence.targetMode}.title`),
+                                  mode: t(`monitors.mode.${pendingChoice.targetMode}.title`),
                                   n: evalRes.otherUnmanagedCount
                                 })
                               )}</div>
                             </div>
                           </div>
                           <div class="pt-infobar-actions">
-                            <button type="button" class="pt-button" data-variant="accent" data-action="confirm-coexistence" data-monitor-id="${m.id}">${escapeHtml(t("monitors.coexistence.confirm"))}</button>
-                            <button type="button" class="pt-button" data-action="cancel-coexistence" data-monitor-id="${m.id}">${escapeHtml(t("common.cancel"))}</button>
+                            <button type="button" class="pt-button" data-variant="accent" data-action="confirm-coexistence" data-monitor-id="${m.id}" data-mode="${pendingChoice.targetMode}" data-scope="${escapeHtml(coexistenceScope(m))}">${escapeHtml(t("monitors.coexistence.confirm"))}</button>
+                            ${m.pendingCoexistence
+                              ? `<button type="button" class="pt-button" data-action="cancel-coexistence" data-monitor-id="${m.id}">${escapeHtml(t("common.cancel"))}</button>`
+                              : `<button type="button" class="pt-button" data-action="resolve-conflict" data-monitor-id="${m.id}" data-target-mode="doNothing">${escapeHtml(t("monitors.conflict.chooseSafe"))}</button>`
+                            }
                           </div>
                         </div>
                       </div>
@@ -3465,9 +3932,10 @@
           <h1 tabindex="-1">${escapeHtml(t("monitors.title"))}</h1>
           <div class="u-cluster">
             <button type="button" class="pt-button" data-action="open-compare">${escapeHtml(t("monitors.actions.compare"))}</button>
-            <button type="button" class="pt-button" data-action="restore-all-monitors" ${anyOwnedOff ? "" : "disabled"}>${escapeHtml(t("monitors.actions.restoreOwned"))}</button>
+            <button type="button" class="pt-button" data-action="restore-all-monitors" ${anyOwnedOff && !streamYield ? "" : "disabled"} ${anyOwnedOff && streamYield ? 'aria-describedby="restore-lease-reason"' : ""}>${escapeHtml(t("monitors.actions.restoreOwned"))}</button>
           </div>
         </header>
+        ${anyOwnedOff && streamYield ? `<p class="pt-card-desc" id="restore-lease-reason">${escapeHtml(t("monitors.restore.lease"))}</p>` : ""}
         <p class="pt-card-desc" style="margin-block: var(--space-2) var(--space-4);">${escapeHtml(
           t("monitors.windowsTimeoutNote", {
             winTimeout: formatNum(state.windowsDisplayTimeoutMin),
@@ -3574,7 +4042,7 @@
                     <div class="pt-expander-row">
                       <div class="pt-slider-row">
                         <label for="slider-awayIdleOverrideSec">${escapeHtml(t("tiers.awayIdle.sliderLabel"))}</label>
-                        <input type="range" class="pt-slider" id="slider-awayIdleOverrideSec" min="60" max="7200" step="30" value="${state.awayIdleOverrideSec}" aria-valuetext="${escapeHtml(formatThresholdText("awayIdleOverrideSec", state.awayIdleOverrideSec))}" data-action="away-idle-slider">
+                        <input type="range" class="pt-slider" id="slider-awayIdleOverrideSec" min="60" max="7200" step="30" value="${state.awayIdleOverrideSec}" style="--slider-progress: ${sliderProgressPct(state.awayIdleOverrideSec, 60, 7200)};" aria-valuetext="${escapeHtml(formatThresholdText("awayIdleOverrideSec", state.awayIdleOverrideSec))}" data-action="away-idle-slider">
                         <span class="pt-slider-readout u-tabular" id="slider-val-awayIdleOverrideSec">${escapeHtml(formatThresholdText("awayIdleOverrideSec", state.awayIdleOverrideSec))}</span>
                       </div>
                     </div>
@@ -3651,10 +4119,11 @@
                 ${sliders
                   .map((s) => {
                     const text = formatThresholdText(s.key, s.val);
+                    const pct = sliderProgressPct(s.val, s.min, s.max);
                     return `
                       <div class="pt-slider-row">
                         <label for="slider-${s.key}">${escapeHtml(s.label)}</label>
-                        <input type="range" class="pt-slider" id="slider-${s.key}" min="${s.min}" max="${s.max}" step="${s.step}" value="${s.val}" aria-valuetext="${escapeHtml(text)}" data-action="threshold-slider" data-key="${s.key}">
+                        <input type="range" class="pt-slider" id="slider-${s.key}" min="${s.min}" max="${s.max}" step="${s.step}" value="${s.val}" style="--slider-progress: ${pct};" aria-valuetext="${escapeHtml(text)}" data-action="threshold-slider" data-key="${s.key}">
                         <span class="pt-slider-readout u-tabular" id="slider-val-${s.key}">${escapeHtml(text)}</span>
                       </div>
                     `;
@@ -4165,6 +4634,19 @@
     // =========================================================================
     // 9. Formatters & Render Coordinator (Preserves focus and disclosure state)
     // =========================================================================
+    // MIGRATION NOTE (Svelte 5 — DELETE THIS ENTIRE SECTION EXCEPT `formatThresholdText`):
+    //   `pendingRenderSeq`, `lastRenderedPage`, `syncSwitchStateLabel`,
+    //   `scheduleRenderAfterAnimations`, and `renderPage(focusSelectors)` exist
+    //   SOLELY to work around destructive `root.innerHTML = ...` re-renders in
+    //   a zero-build vanilla HTML mockup (which would otherwise abort active
+    //   ToggleSwitch/Radio CSS transitions and drop keyboard focus).
+    //
+    //   In Svelte 5, fine-grained signal reactivity (`$state`, `$derived`)
+    //   updates only the exact text node or DOM attribute that changed while
+    //   keeping every `<input>`, `<details>`, and CSS animation untouched!
+    //   Only retain explicit programmatic focus calls when a focused element
+    //   is legitimately unmounted (e.g. releasing the last lease button moves
+    //   focus to `#status-leases-heading`, or closing the narrow nav drawer).
     function formatThresholdText(key, val) {
       if (key === "drowsyDwellSec" || key === "awayIdleOverrideSec") {
         return t("tiers.val.seconds", { v: formatNum(val) });
@@ -4210,6 +4692,18 @@
           }
         });
       });
+    }
+
+    function monitorModeFocusTargets(monitor) {
+      const id = monitor.id;
+      const followUp = monitor.pendingCoexistence || needsCoexistenceReview(monitor)
+        ? "confirm-coexistence"
+        : monitor.pendingConflict ? "resolve-conflict" : null;
+      return [
+        ...(followUp ? [`[data-action="${followUp}"][data-monitor-id="${id}"]`] : []),
+        `input[name="mode-${id}"]:checked`,
+        `[data-disclosure-id="${id}"] > summary`
+      ];
     }
 
     function renderPage(focusSelectors = null) {
@@ -4261,9 +4755,20 @@
     }
 
     // =========================================================================
-    // 10. Event Listeners
+    // 10. Event Listeners (Delegated Mockup Action Router)
     // =========================================================================
-    // Track <details> open/closed state reliably across re-renders
+    // MIGRATION NOTE (Svelte 5 + Tauri 2 IPC):
+    //   Replace global delegated `click`/`change`/`input` switches with direct
+    //   Svelte 5 component event handlers (`onclick`, `onchange`, `oninput`)
+    //   calling the Tauri bridge for ADR 0006's typed section protocol.
+    //   Persistent settings use section.patch; actions such as releasing a
+    //   lease, waking a monitor, and quitting use section.action. Render the
+    //   core's action availability, and let it recheck before executing.
+    //   Note on sliders: keep live drag updates local in Svelte `$state` during
+    //   `oninput` and commit to Rust on `onchange` (or debounced) to avoid
+    //   flooding IPC / config persistence on every pointer pixel.
+
+    // Track <details> open/closed state reliably across vanilla innerHTML re-renders
     document.addEventListener(
       "toggle",
       (ev) => {
@@ -4300,8 +4805,23 @@
     });
 
     document.addEventListener("keydown", (ev) => {
-      if (ev.key === "Escape" && document.getElementById("nav-pane").dataset.open === "true") {
+      const pane = document.getElementById("nav-pane");
+      if (pane.dataset.open !== "true") return;
+
+      if (ev.key === "Escape") {
+        ev.preventDefault();
         setDrawerOpen(false, true);
+      } else if (ev.key === "Tab") {
+        const items = pane.querySelectorAll("[data-nav]");
+        const first = items[0];
+        const last = items[items.length - 1];
+        if (ev.shiftKey && document.activeElement === first) {
+          ev.preventDefault();
+          last.focus();
+        } else if (!ev.shiftKey && document.activeElement === last) {
+          ev.preventDefault();
+          first.focus();
+        }
       }
     });
 
@@ -4389,8 +4909,9 @@
         addEvent("event.preset_changed", { preset: { i18nKey: "tiers.preset.balanced.title" } });
         renderPage(['[data-action="reset-balanced"]']);
       } else if (action === "wake-monitor") {
+        if (state.leases.length > 0) return;
         const mon = state.monitors.find((m) => m.id === btn.dataset.monitorId);
-        if (mon) {
+        if (mon && isOwnedOff(mon)) {
           mon.hwOff = false;
           // Per ADR 0005: keep managed status, record unverified restore until confirmed
           mon.journalState = "restore_unverified";
@@ -4398,9 +4919,10 @@
           renderPage([`[data-disclosure-id="${mon.id}"] > summary`]);
         }
       } else if (action === "restore-all-monitors") {
+        if (state.leases.length > 0) return;
         let count = 0;
         state.monitors.forEach((m) => {
-          if (m.managed && m.hwOff) {
+          if (isOwnedOff(m)) {
             m.hwOff = false;
             m.journalState = "restore_unverified";
             count += 1;
@@ -4410,23 +4932,17 @@
           addEvent("event.monitors_restored", { n: count });
         }
         renderPage(['[data-action="open-compare"]']);
-      } else if (action === "resolve-conflict") {
+      } else if (action === "resolve-conflict" || action === "confirm-coexistence" || action === "cancel-coexistence") {
         const mon = state.monitors.find((m) => m.id === btn.dataset.monitorId);
         if (mon) {
-          applyMonitorMode(mon, btn.dataset.targetMode);
-          renderPage([`input[name="mode-${mon.id}"][value="${mon.selectedMode}"]`, `[data-disclosure-id="${mon.id}"] > summary`]);
-        }
-      } else if (action === "confirm-coexistence") {
-        const mon = state.monitors.find((m) => m.id === btn.dataset.monitorId);
-        if (mon && mon.pendingCoexistence) {
-          applyMonitorMode(mon, mon.pendingCoexistence.targetMode, true);
-          renderPage([`input[name="mode-${mon.id}"][value="${mon.selectedMode}"]`]);
-        }
-      } else if (action === "cancel-coexistence") {
-        const mon = state.monitors.find((m) => m.id === btn.dataset.monitorId);
-        if (mon) {
-          mon.pendingCoexistence = null;
-          renderPage([`input[name="mode-${mon.id}"][value="${mon.selectedMode}"]`]);
+          if (action === "cancel-coexistence") {
+            mon.pendingCoexistence = null;
+          } else if (action === "confirm-coexistence") {
+            applyMonitorMode(mon, btn.dataset.mode, btn.dataset.scope);
+          } else {
+            applyMonitorMode(mon, btn.dataset.targetMode);
+          }
+          renderPage(monitorModeFocusTargets(mon));
         }
       } else if (action === "open-compare") {
         openCompareDialog();
@@ -4460,6 +4976,7 @@
             mon.quirkStatus = "tested";
           }
           mon.capabilities = applyProbesToTempCapabilities(mon, state.guidedTest.probes);
+          checkMonitorHubConflict(mon);
           if (action === "guided-apply-rec") {
             const rec = evaluateMonitorModes(mon).recommended;
             applyMonitorMode(mon, rec);
@@ -4476,7 +4993,7 @@
         state.coreStopped = true;
         state.keepAwake = false;
         state.monitors.forEach((m) => {
-          if (m.managed && m.hwOff && state.leases.length === 0) {
+          if (isOwnedOff(m) && state.leases.length === 0) {
             m.hwOff = false;
             m.journalState = "restore_unverified";
           }
@@ -4531,7 +5048,7 @@
         const mon = state.monitors.find((m) => m.id === el.dataset.monitorId);
         if (mon) {
           applyMonitorMode(mon, el.value);
-          scheduleRenderAfterAnimations(el, [`input[name="mode-${mon.id}"][value="${mon.selectedMode}"]`]);
+          scheduleRenderAfterAnimations(el, monitorModeFocusTargets(mon));
         }
       } else if (action === "guided-probe") {
         state.guidedTest.probes[el.dataset.probe] = el.checked;
@@ -4571,13 +5088,15 @@
       }
     });
 
-    // In-place slider updates preserve continuous pointer drag and keyboard focus
+    // In-place slider updates preserve continuous pointer drag, keyboard focus,
+    // and live WinUI 3 accent track fill (--slider-progress).
     document.addEventListener("input", (ev) => {
       const el = ev.target;
       const action = el.dataset?.action;
       if (action === "away-idle-slider") {
         const val = Number(el.value);
         state.awayIdleOverrideSec = val;
+        el.style.setProperty("--slider-progress", sliderProgressPct(val, Number(el.min), Number(el.max)));
         const text = formatThresholdText("awayIdleOverrideSec", val);
         el.setAttribute("aria-valuetext", text);
         const readout = document.getElementById("slider-val-awayIdleOverrideSec");
@@ -4590,6 +5109,7 @@
       const val = Number(el.value);
       state.preset = "custom";
       state.thresholds[key] = val;
+      el.style.setProperty("--slider-progress", sliderProgressPct(val, Number(el.min), Number(el.max)));
 
       const text = formatThresholdText(key, val);
       el.setAttribute("aria-valuetext", text);
@@ -4598,7 +5118,8 @@
 
       const syncExit = (exitKey, minVal, maxVal) => {
         const exitSlider = document.getElementById(`slider-${exitKey}`);
-        if (exitSlider) exitSlider.min = String(Math.min(maxVal, minVal));
+        const nextMin = Math.min(maxVal, minVal);
+        if (exitSlider) exitSlider.min = String(nextMin);
         if (state.thresholds[exitKey] < minVal) {
           const clamped = Math.min(maxVal, minVal);
           state.thresholds[exitKey] = clamped;
@@ -4609,6 +5130,13 @@
           }
           const exitReadout = document.getElementById(`slider-val-${exitKey}`);
           if (exitReadout) exitReadout.textContent = exitText;
+        }
+        // Keep the dependent exit slider's accent track fill synced when its `min` shifts.
+        if (exitSlider) {
+          exitSlider.style.setProperty(
+            "--slider-progress",
+            sliderProgressPct(Number(exitSlider.value), Number(exitSlider.min), Number(exitSlider.max))
+          );
         }
       };
 
