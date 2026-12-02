@@ -1,0 +1,126 @@
+:root {
+  color-scheme: light dark;
+
+  /* Runtime Windows accent ramp defaults (overwritten from Rust UISettings) */
+  --win-accent: #0078d4;
+  --win-accent-light-1: #0091f8;
+  --win-accent-light-2: #4cc2ff;
+  --win-accent-light-3: #99ebff;
+  --win-accent-dark-1: #0067c0;
+  --win-accent-dark-2: #003e92;
+  --win-accent-dark-3: #001a68;
+
+  /* WinUI 3 surface and text tokens */
+  --surface-canvas: transparent;
+  --surface-layer: light-dark(rgb(255 255 255 / 50%), rgb(58 58 58 / 30%));
+  --surface-card: light-dark(rgb(255 255 255 / 70%), rgb(255 255 255 / 5%));
+  --surface-card-secondary: light-dark(rgb(246 246 246 / 50%), rgb(255 255 255 / 3%));
+  --control-fill-default: light-dark(rgb(255 255 255 / 70%), rgb(255 255 255 / 6%));
+  --control-fill-hover: light-dark(rgb(249 249 249 / 50%), rgb(255 255 255 / 8%));
+  --control-fill-pressed: light-dark(rgb(249 249 249 / 30%), rgb(255 255 255 / 3%));
+  --control-fill-disabled: light-dark(rgb(249 249 249 / 30%), rgb(255 255 255 / 4%));
+  --accent-fill-default: light-dark(var(--win-accent-dark-1), var(--win-accent-light-2));
+  --accent-fill-hover: light-dark(
+    color-mix(in srgb, var(--win-accent-dark-1) 90%, transparent),
+    color-mix(in srgb, var(--win-accent-light-2) 90%, transparent)
+  );
+  --accent-fill-pressed: light-dark(
+    color-mix(in srgb, var(--win-accent-dark-1) 80%, transparent),
+    color-mix(in srgb, var(--win-accent-light-2) 80%, transparent)
+  );
+  --text-primary: light-dark(rgb(0 0 0 / 89.56%), #fff);
+  --text-secondary: light-dark(rgb(0 0 0 / 60.63%), rgb(255 255 255 / 78.6%));
+  --text-disabled: light-dark(rgb(0 0 0 / 36.14%), rgb(255 255 255 / 36.28%));
+  --text-on-accent: light-dark(#fff, #000);
+  --stroke-card: light-dark(rgb(0 0 0 / 5.78%), rgb(0 0 0 / 10%));
+  --stroke-control: light-dark(rgb(0 0 0 / 5.78%), rgb(255 255 255 / 6.98%));
+  --stroke-divider: light-dark(rgb(0 0 0 / 8.03%), rgb(255 255 255 / 8.37%));
+  --focus-stroke-outer: light-dark(rgb(0 0 0 / 89.56%), #fff);
+  --focus-width: 0.125rem;
+  --focus-offset: 0.125rem;
+  --status-ok-bg: light-dark(#dff6dd, #393d1b);
+  --status-ok-fg: light-dark(#0f7b0f, #6ccb5f);
+  --status-warn-bg: light-dark(#fff4ce, #433519);
+  --status-warn-fg: light-dark(#9d5d00, #fce100);
+  --status-error-bg: light-dark(#fde7e9, #442726);
+  --status-error-fg: light-dark(#c42b1c, #ff99a4);
+
+  /* Chart series tokens */
+  --chart-series-cpu: light-dark(var(--win-accent-dark-1), var(--win-accent-light-2));
+  --chart-series-gpu: light-dark(#0f7b0f, #6ccb5f);
+  --chart-grid: light-dark(rgb(0 0 0 / 8%), rgb(255 255 255 / 10%));
+  --chart-axis: light-dark(rgb(0 0 0 / 60%), rgb(255 255 255 / 70%));
+
+  /* Spacing scale (4px grid in rem) */
+  --space-1: 0.25rem;
+  --space-2: 0.5rem;
+  --space-3: 0.75rem;
+  --space-4: 1rem;
+  --space-5: 1.25rem;
+  --space-6: 1.5rem;
+
+  /* Radii & borders */
+  --radius-control: 0.25rem;
+  --radius-card: 0.5rem;
+  --radius-pill: 9999px;
+  --border-width: 0.0625rem;
+
+  /* Typography */
+  --font-display: "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
+  --font-body: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  --font-caption: "Segoe UI Variable Small", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "Cascadia Mono", "Consolas", ui-monospace, monospace;
+  --text-size-title: 1.5rem;
+  --text-size-subtitle: 1.125rem;
+  --text-size-body: 0.875rem;
+  --text-size-caption: 0.75rem;
+  --leading-title: 1.25;
+  --leading-subtitle: 1.3;
+  --leading-body: 1.43;
+  --leading-caption: 1.33;
+  --weight-regular: 400;
+  --weight-semibold: 600;
+
+  /* Motion */
+  --duration-fast: 83ms;
+  --duration-pulse: 1800ms;
+  --ease-standard: cubic-bezier(0.2, 0, 0, 1);
+}
+
+:root[data-backdrop="solid"] {
+  --surface-canvas: light-dark(#f3f3f3, #202020);
+}
+
+@media (forced-colors: active) {
+  :root {
+    --surface-canvas: Canvas;
+    --surface-layer: Canvas;
+    --surface-card: Canvas;
+    --surface-card-secondary: Canvas;
+    --control-fill-default: ButtonFace;
+    --control-fill-hover: ButtonFace;
+    --control-fill-pressed: ButtonFace;
+    --control-fill-disabled: Canvas;
+    --accent-fill-default: Highlight;
+    --accent-fill-hover: Highlight;
+    --accent-fill-pressed: Highlight;
+    --text-primary: CanvasText;
+    --text-secondary: CanvasText;
+    --text-disabled: GrayText;
+    --text-on-accent: HighlightText;
+    --stroke-card: ButtonBorder;
+    --stroke-control: ButtonBorder;
+    --stroke-divider: ButtonBorder;
+    --focus-stroke-outer: Highlight;
+    --status-ok-bg: Canvas;
+    --status-ok-fg: CanvasText;
+    --status-warn-bg: Canvas;
+    --status-warn-fg: CanvasText;
+    --status-error-bg: Canvas;
+    --status-error-fg: CanvasText;
+    --chart-series-cpu: Highlight;
+    --chart-series-gpu: CanvasText;
+    --chart-grid: ButtonBorder;
+    --chart-axis: CanvasText;
+  }
+}

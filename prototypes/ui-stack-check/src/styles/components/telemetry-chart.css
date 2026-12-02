@@ -1,0 +1,92 @@
+.pt-chart-figure {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.pt-chart-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: safe center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.pt-chart-caption {
+  color: var(--text-secondary);
+  font-family: var(--font-body);
+  font-size: var(--text-size-body);
+  line-height: var(--leading-body);
+}
+
+.pt-chart-reading {
+  color: var(--text-primary);
+  font-family: var(--font-caption);
+  font-size: var(--text-size-caption);
+  line-height: var(--leading-caption);
+}
+
+.pt-chart-canvas {
+  inline-size: 100%;
+  min-block-size: 13.75rem;
+  padding-block: var(--space-2);
+  padding-inline: var(--space-2);
+  border: var(--border-width) solid var(--stroke-divider);
+  border-radius: var(--radius-control);
+  background-color: var(--surface-card-secondary);
+}
+
+.pt-chart-details {
+  border-block-start: var(--border-width) solid var(--stroke-divider);
+  padding-block-start: var(--space-2);
+}
+
+.pt-chart-summary {
+  display: inline-flex;
+  align-items: safe center;
+  min-block-size: 1.75rem;
+  padding-inline: var(--space-1);
+  border-radius: var(--radius-control);
+  color: var(--text-primary);
+  font-weight: var(--weight-semibold);
+  cursor: pointer;
+
+  &:hover {
+    background-color: var(--control-fill-hover);
+  }
+
+  &:focus-visible {
+    outline: var(--focus-width) solid var(--focus-stroke-outer);
+    outline-offset: var(--focus-offset);
+  }
+
+  @media (forced-colors: active) {
+    color: LinkText;
+  }
+}
+
+.pt-chart-table-wrap {
+  margin-block-start: var(--space-2);
+  max-block-size: 12rem;
+}
+
+.pt-chart-table {
+  inline-size: 100%;
+  border-collapse: collapse;
+  font-family: var(--font-caption);
+  font-size: var(--text-size-caption);
+  line-height: var(--leading-caption);
+
+  & th,
+  & td {
+    padding-block: var(--space-1);
+    padding-inline: var(--space-2);
+    border-block-end: var(--border-width) solid var(--stroke-divider);
+    text-align: start;
+  }
+
+  & th {
+    color: var(--text-secondary);
+    font-weight: var(--weight-semibold);
+  }
+}
