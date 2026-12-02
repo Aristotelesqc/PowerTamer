@@ -41,6 +41,10 @@ impl CoreState {
 
     /// Records `obs`, logs it with typed fields, and returns the required window-loop action.
     pub fn handle_observation(&mut self, logger: &Logger, obs: Observation) -> EventAction {
+        if matches!(obs, Observation::Destroy) && self.stop_logged {
+            return EventAction::Quit;
+        }
+
         self.observation_count = self.observation_count.saturating_add(1);
 
         match obs {
@@ -290,7 +294,7 @@ impl CoreState {
 pub(crate) const MAX_PANIC_MESSAGE_BYTES: usize = 256;
 
 /// Extracts a bounded diagnostic string from a panic payload.
-pub(crate) fn panic_payload_str(payload: &(dyn std::any::Any + Send)) -> &str {
+fn panic_payload_str(payload: &(dyn std::any::Any + Send)) -> &str {
     let raw = if let Some(s) = payload.downcast_ref::<&str>() {
         s
     } else if let Some(s) = payload.downcast_ref::<String>() {
@@ -439,14 +443,13 @@ fn install_panic_hook(logger: std::sync::Arc<Logger>) {
             .location()
             .map(|loc| format_panic_location(loc.file(), loc.line()));
         let location_str = location.as_deref().unwrap_or("unknown");
-        logger.error(
+        logger.try_error_and_flush(
             "panic",
             &[
                 ("message", FieldValue::Str(message)),
                 ("location", FieldValue::Str(location_str)),
             ],
         );
-        logger.flush();
         prev_hook(info);
     }));
 }
@@ -714,6 +717,41 @@ mod tests {
         assert_eq!(state.stop_reason(), "wm_close");
 
         drop(logger);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn destroy_after_end_session_does_not_log_post_stop_observation() {
+        let dir = temp_test_dir("destroy_after_stop");
+        let logger = Logger::open(&dir).expect("open logger");
+        let mut state = CoreState::new(Some(false), false);
+
+        let flags = map_end_session_flags(0);
+        assert_eq!(
+            state.handle_observation(
+                &logger,
+                Observation::EndSession {
+                    ending: true,
+                    flags,
+                }
+            ),
+            EventAction::Quit
+        );
+        assert_eq!(state.observation_count(), 1);
+        assert_eq!(
+            state.handle_observation(&logger, Observation::Destroy),
+            EventAction::Quit
+        );
+        assert_eq!(state.observation_count(), 1);
+        assert_eq!(state.stop_reason(), "end_session");
+
+        drop(logger);
+        let contents = fs::read_to_string(dir.join("core.log")).expect("read log");
+        let lines: Vec<&str> = contents.lines().collect();
+        assert_eq!(lines.len(), 3);
+        assert!(lines[2].contains(r#""event":"stop""#));
+        assert!(!contents.contains(r#""kind":"destroy""#));
+
         let _ = fs::remove_dir_all(&dir);
     }
 }

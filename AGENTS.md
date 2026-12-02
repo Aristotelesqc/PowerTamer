@@ -30,7 +30,7 @@ model wrote it, except for links.
   French catalog with the same keys and placeholders, both changed in the same pull request. The
   core sends codes and data to the window, never sentences.
 - No new dependency without a demonstrated need, named in the pull request.
-- No fixed-interval polling in the core: react to Windows notifications (spec, principle 6).
+- Event-driven by default; bounded adaptive sampling only where Windows emits no notification ([ADR 0004](docs/adr/0004-tier-state-machine.md), spec principle 6).
 - Read settings from Windows at the moment they matter; never hardcode a timeout or a device.
 - The core runs without admin rights. Anything that needs elevation lives in the optional
   elevated helper.
