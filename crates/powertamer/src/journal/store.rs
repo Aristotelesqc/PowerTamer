@@ -1,0 +1,963 @@
+//! Single serialized journal writer with atomic replace, flush, and quarantine.
+
+use crate::clock::Clock;
+use crate::journal::codec::{CodecError, parse_journal, serialize_journal};
+use crate::journal::model::{JournalEntry, JournalFile, resource_hash};
+use crate::log::{FieldValue, Logger};
+use crate::paths::session_journal_path;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+
+/// Session journal filename metadata discovered in the journal directory.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SessionFileEntry {
+    pub file_name: String,
+    pub path: PathBuf,
+    pub session_id: Option<u32>,
+    pub is_unknown_session: bool,
+    pub is_temp: bool,
+}
+
+/// Filesystem abstraction enabling deterministic journal durability and failure-injection tests.
+pub trait JournalFs: Send + Sync {
+    /// Ensures the journal directory exists.
+    fn ensure_dir(&self, dir: &Path) -> io::Result<()>;
+
+    /// Reads a file to UTF-8 string, returning `Ok(None)` if it does not exist.
+    fn read_to_string(&self, path: &Path) -> io::Result<Option<String>>;
+
+    /// Lists `session-*.json` and `session-*.json.tmp` files inside `dir`.
+    fn list_session_files(&self, dir: &Path) -> io::Result<Vec<SessionFileEntry>>;
+
+    /// Writes `contents` to `tmp`, flushes to disk, and atomically replaces `target`.
+    fn write_atomic_replace(&self, target: &Path, tmp: &Path, contents: &[u8]) -> io::Result<()>;
+
+    /// Moves a corrupt or unsupported file `src` to quarantine path `dst`.
+    fn quarantine_file(&self, src: &Path, dst: &Path) -> io::Result<()>;
+
+    /// Removes `path` if it exists; succeeds if already absent.
+    fn remove_file_if_exists(&self, path: &Path) -> io::Result<()>;
+}
+
+/// Real OS-backed journal filesystem using `sync_all()` (`FlushFileBuffers`) and `MoveFileExW`.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct RealJournalFs;
+
+impl JournalFs for RealJournalFs {
+    fn ensure_dir(&self, dir: &Path) -> io::Result<()> {
+        std::fs::create_dir_all(dir)
+    }
+
+    fn read_to_string(&self, path: &Path) -> io::Result<Option<String>> {
+        match std::fs::read_to_string(path) {
+            Ok(text) => Ok(Some(text)),
+            Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(err) => Err(err),
+        }
+    }
+
+    fn list_session_files(&self, dir: &Path) -> io::Result<Vec<SessionFileEntry>> {
+        let mut out = Vec::new();
+        let entries = match std::fs::read_dir(dir) {
+            Ok(iter) => iter,
+            Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(out),
+            Err(err) => return Err(err),
+        };
+        for item in entries {
+            let entry = item?;
+            let file_name = entry.file_name().to_string_lossy().into_owned();
+            if let Some(parsed) = parse_session_filename(&file_name, entry.path()) {
+                out.push(parsed);
+            }
+        }
+        Ok(out)
+    }
+
+    fn write_atomic_replace(&self, target: &Path, tmp: &Path, contents: &[u8]) -> io::Result<()> {
+        {
+            use std::io::Write as _;
+            let mut file = std::fs::OpenOptions::new()
+                .create(true)
+                .write(true)
+                .truncate(true)
+                .open(tmp)?;
+            file.write_all(contents)?;
+            file.sync_all()?;
+        }
+        replace_file_durably(tmp, target, true)
+    }
+
+    fn quarantine_file(&self, src: &Path, dst: &Path) -> io::Result<()> {
+        replace_file_durably(src, dst, false)
+    }
+
+    fn remove_file_if_exists(&self, path: &Path) -> io::Result<()> {
+        match std::fs::remove_file(path) {
+            Ok(()) => Ok(()),
+            Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(()),
+            Err(err) => Err(err),
+        }
+    }
+}
+
+pub(crate) fn parse_session_filename(file_name: &str, path: PathBuf) -> Option<SessionFileEntry> {
+    let (stem, is_temp) = if let Some(s) = file_name.strip_suffix(".json.tmp") {
+        (s, true)
+    } else {
+        let s = file_name.strip_suffix(".json")?;
+        (s, false)
+    };
+
+    let suffix = stem.strip_prefix("session-")?;
+    if suffix == "unknown" {
+        return Some(SessionFileEntry {
+            file_name: file_name.to_string(),
+            path,
+            session_id: None,
+            is_unknown_session: true,
+            is_temp,
+        });
+    }
+    if suffix.is_empty() || !suffix.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let id = suffix.parse::<u32>().ok()?;
+    Some(SessionFileEntry {
+        file_name: file_name.to_string(),
+        path,
+        session_id: Some(id),
+        is_unknown_session: false,
+        is_temp,
+    })
+}
+
+#[cfg(windows)]
+fn replace_file_durably(src: &Path, dst: &Path, allow_replace: bool) -> io::Result<()> {
+    use windows_sys::Win32::Foundation::{ERROR_SHARING_VIOLATION, GetLastError};
+    use windows_sys::Win32::Storage::FileSystem::{
+        MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH, MoveFileExW,
+    };
+
+    let src_w: Vec<u16> = src
+        .as_os_str()
+        .to_string_lossy()
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .collect();
+    let dst_w: Vec<u16> = dst
+        .as_os_str()
+        .to_string_lossy()
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .collect();
+
+    let flags = if allow_replace {
+        MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH
+    } else {
+        MOVEFILE_WRITE_THROUGH
+    };
+
+    const MAX_ATTEMPTS: u32 = 5;
+    for attempt in 0..MAX_ATTEMPTS {
+        // SAFETY: src_w and dst_w are valid nul-terminated UTF-16 strings.
+        let ok = unsafe { MoveFileExW(src_w.as_ptr(), dst_w.as_ptr(), flags) };
+        if ok != 0 {
+            return Ok(());
+        }
+        // SAFETY: GetLastError reads the MoveFileExW failure status.
+        let err = unsafe { GetLastError() };
+        if err == ERROR_SHARING_VIOLATION && attempt + 1 < MAX_ATTEMPTS {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            continue;
+        }
+        return Err(io::Error::from_raw_os_error(
+            i32::try_from(err).unwrap_or(i32::MAX),
+        ));
+    }
+    Err(io::Error::other("move_file_retry_exhausted"))
+}
+
+#[cfg(not(windows))]
+fn replace_file_durably(src: &Path, dst: &Path, _allow_replace: bool) -> io::Result<()> {
+    std::fs::rename(src, dst)
+}
+
+/// Error returned when a journal mutation cannot be persisted durably.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum JournalWriteError {
+    Degraded,
+    IoFailed,
+}
+
+struct JournalWriterInner {
+    entries: Vec<JournalEntry>,
+    degraded: bool,
+    next_record_seq: u64,
+}
+
+/// Single serialized owner of a session's write-ahead mutation journal.
+pub struct JournalWriter {
+    journal_dir: PathBuf,
+    session_id: Option<u32>,
+    path: PathBuf,
+    tmp_path: PathBuf,
+    fs: Arc<dyn JournalFs>,
+    clock: Arc<dyn Clock>,
+    inner: Mutex<JournalWriterInner>,
+}
+
+impl JournalWriter {
+    /// Opens (or initializes / quarantines) the journal for `session_id` inside `journal_dir`.
+    ///
+    /// Fails closed on any I/O, parse-after-quarantine, or quarantine error by marking the
+    /// returned writer `degraded` (`is_degraded() == true`), which blocks all DDC writes.
+    pub fn open(
+        journal_dir: PathBuf,
+        session_id: Option<u32>,
+        fs: Arc<dyn JournalFs>,
+        clock: Arc<dyn Clock>,
+        logger: &Logger,
+    ) -> Self {
+        let path = session_journal_path(&journal_dir, session_id);
+        let tmp_path = temp_path_for(&path);
+
+        if let Err(err) = fs.ensure_dir(&journal_dir) {
+            logger.error(
+                "journal_open_failed",
+                &[
+                    ("stage", FieldValue::Str("ensure_dir")),
+                    (
+                        "os_error",
+                        FieldValue::I64(i64::from(err.raw_os_error().unwrap_or(-1))),
+                    ),
+                ],
+            );
+            return Self::new_degraded(journal_dir, session_id, path, tmp_path, fs, clock);
+        }
+
+        let mut entries = Vec::new();
+        let mut degraded = false;
+
+        match fs.read_to_string(&path) {
+            Ok(None) => {
+                if let Err(err) = persist_entries(&*fs, &path, &tmp_path, &entries) {
+                    logger.error(
+                        "journal_init_failed",
+                        &[(
+                            "os_error",
+                            FieldValue::I64(i64::from(err.raw_os_error().unwrap_or(-1))),
+                        )],
+                    );
+                    degraded = true;
+                }
+            }
+            Ok(Some(text)) => match parse_journal(&text) {
+                Ok(parsed) => {
+                    entries = parsed.entries;
+                }
+                Err(codec_err) => {
+                    let ts = clock.now_utc_compact();
+                    let quarantine_path = quarantine_path_for(&path, &codec_err, &ts);
+                    match fs.quarantine_file(&path, &quarantine_path) {
+                        Ok(()) => {
+                            logger.error(
+                                "journal_quarantined",
+                                &[
+                                    ("reason", FieldValue::Str(codec_err.as_str())),
+                                    ("session_unknown", FieldValue::Bool(session_id.is_none())),
+                                ],
+                            );
+                            if let Err(err) = persist_entries(&*fs, &path, &tmp_path, &entries) {
+                                logger.error(
+                                    "journal_reinit_failed",
+                                    &[(
+                                        "os_error",
+                                        FieldValue::I64(i64::from(
+                                            err.raw_os_error().unwrap_or(-1),
+                                        )),
+                                    )],
+                                );
+                                degraded = true;
+                            }
+                        }
+                        Err(q_err) => {
+                            logger.error(
+                                "journal_quarantine_failed",
+                                &[
+                                    ("reason", FieldValue::Str(codec_err.as_str())),
+                                    (
+                                        "os_error",
+                                        FieldValue::I64(i64::from(
+                                            q_err.raw_os_error().unwrap_or(-1),
+                                        )),
+                                    ),
+                                ],
+                            );
+                            degraded = true;
+                        }
+                    }
+                }
+            },
+            Err(err) => {
+                logger.error(
+                    "journal_open_failed",
+                    &[
+                        ("stage", FieldValue::Str("read")),
+                        (
+                            "os_error",
+                            FieldValue::I64(i64::from(err.raw_os_error().unwrap_or(-1))),
+                        ),
+                    ],
+                );
+                degraded = true;
+            }
+        }
+
+        // Remove any leftover orphan .tmp file for this session.
+        if let Ok(Some(_)) = fs.read_to_string(&tmp_path) {
+            match fs.remove_file_if_exists(&tmp_path) {
+                Ok(()) => logger.warn("orphan_temp_removed", &[]),
+                Err(err) => {
+                    logger.error(
+                        "orphan_temp_remove_failed",
+                        &[(
+                            "os_error",
+                            FieldValue::I64(i64::from(err.raw_os_error().unwrap_or(-1))),
+                        )],
+                    );
+                    degraded = true;
+                }
+            }
+        }
+
+        Self {
+            journal_dir,
+            session_id,
+            path,
+            tmp_path,
+            fs,
+            clock,
+            inner: Mutex::new(JournalWriterInner {
+                entries,
+                degraded,
+                next_record_seq: 1,
+            }),
+        }
+    }
+
+    /// Creates an inert, degraded writer when the journal directory itself cannot be resolved.
+    #[cfg(windows)]
+    pub fn open_unavailable(
+        session_id: Option<u32>,
+        fs: Arc<dyn JournalFs>,
+        clock: Arc<dyn Clock>,
+    ) -> Self {
+        Self::new_degraded(
+            PathBuf::new(),
+            session_id,
+            PathBuf::new(),
+            PathBuf::new(),
+            fs,
+            clock,
+        )
+    }
+
+    fn new_degraded(
+        journal_dir: PathBuf,
+        session_id: Option<u32>,
+        path: PathBuf,
+        tmp_path: PathBuf,
+        fs: Arc<dyn JournalFs>,
+        clock: Arc<dyn Clock>,
+    ) -> Self {
+        Self {
+            journal_dir,
+            session_id,
+            path,
+            tmp_path,
+            fs,
+            clock,
+            inner: Mutex::new(JournalWriterInner {
+                entries: Vec::new(),
+                degraded: true,
+                next_record_seq: 1,
+            }),
+        }
+    }
+
+    /// Returns the journal directory path.
+    pub fn journal_dir(&self) -> &Path {
+        &self.journal_dir
+    }
+
+    /// Returns the session ID associated with this writer (`None` for `session-unknown.json`).
+    pub const fn session_id(&self) -> Option<u32> {
+        self.session_id
+    }
+
+    /// Returns the backing filesystem adapter.
+    pub fn fs(&self) -> &Arc<dyn JournalFs> {
+        &self.fs
+    }
+
+    /// Returns the backing clock adapter.
+    pub fn clock(&self) -> &Arc<dyn Clock> {
+        &self.clock
+    }
+
+    /// Returns whether the journal is degraded (failing closed and blocking DDC writes).
+    pub fn is_degraded(&self) -> bool {
+        self.inner
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .degraded
+    }
+
+    /// Marks the journal degraded (used when quarantine/migration encounters an unrecoverable error).
+    pub fn mark_degraded(&self) {
+        self.inner
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .degraded = true;
+    }
+
+    /// Returns a snapshot of all entries currently in the active session journal.
+    pub fn entries(&self) -> Vec<JournalEntry> {
+        self.inner
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .entries
+            .clone()
+    }
+
+    /// Generates a unique, machine-agnostic `record_id` for a new off mutation lineage.
+    pub fn next_record_id(&self) -> String {
+        let mut inner = self.inner.lock().unwrap_or_else(|p| p.into_inner());
+        let seq = inner.next_record_seq;
+        inner.next_record_seq = inner.next_record_seq.saturating_add(1);
+        let now_ms = self.clock.now_utc_ms();
+        format!("rec-{now_ms:013x}-{seq:04x}")
+    }
+
+    /// Returns the highest persisted `generation` among entries for `resource_id`, or `0` if none.
+    pub fn max_generation_for_resource(&self, resource_id: &str) -> u64 {
+        let inner = self.inner.lock().unwrap_or_else(|p| p.into_inner());
+        inner
+            .entries
+            .iter()
+            .filter(|e| e.resource_id.eq_ignore_ascii_case(resource_id))
+            .map(|e| e.generation)
+            .max()
+            .unwrap_or(0)
+    }
+
+    /// Durably writes `intent` **before** calling `SetVCPFeature`.
+    ///
+    /// If writing fails, rolls back the in-memory map so the unexecuted intent is not retained
+    /// and returns `Err(JournalWriteError::IoFailed)` (caller must NOT touch hardware).
+    pub fn persist_intent(
+        &self,
+        entry: JournalEntry,
+        logger: &Logger,
+    ) -> Result<(), JournalWriteError> {
+        self.persist_intents(std::slice::from_ref(&entry), logger)
+    }
+
+    /// Durably writes a batch of `intent` entries **before** calling `SetVCPFeature`.
+    ///
+    /// If writing fails, rolls back the in-memory map without marking the journal degraded.
+    pub fn persist_intents(
+        &self,
+        entries: &[JournalEntry],
+        logger: &Logger,
+    ) -> Result<(), JournalWriteError> {
+        if entries.is_empty() {
+            return Ok(());
+        }
+        let mut inner = self.inner.lock().unwrap_or_else(|p| p.into_inner());
+        if inner.degraded {
+            return Err(JournalWriteError::Degraded);
+        }
+        let snapshot = inner.entries.clone();
+        for entry in entries {
+            upsert_entry(&mut inner.entries, entry.clone());
+        }
+        match persist_entries(&*self.fs, &self.path, &self.tmp_path, &inner.entries) {
+            Ok(()) => Ok(()),
+            Err(err) => {
+                inner.entries = snapshot;
+                let rhash = resource_hash(&entries[0].resource_id);
+                logger.error(
+                    "journal_intent_persist_failed",
+                    &[
+                        ("resource_hash", FieldValue::Str(&rhash)),
+                        (
+                            "os_error",
+                            FieldValue::I64(i64::from(err.raw_os_error().unwrap_or(-1))),
+                        ),
+                    ],
+                );
+                Err(JournalWriteError::IoFailed)
+            }
+        }
+    }
+
+    /// Durably writes a post-hardware outcome.
+    ///
+    /// On failure, marks the writer `degraded = true` while keeping the last committed `intent`
+    /// intact on disk so recovery remains safe and conflicting writes are blocked.
+    pub fn persist_outcome(
+        &self,
+        entry: JournalEntry,
+        logger: &Logger,
+    ) -> Result<(), JournalWriteError> {
+        self.persist_outcomes(std::slice::from_ref(&entry), logger)
+    }
+
+    /// Durably writes a batch of post-hardware outcomes.
+    ///
+    /// On failure, marks the writer `degraded = true` while keeping the last committed `intent`
+    /// intact on disk.
+    pub fn persist_outcomes(
+        &self,
+        entries: &[JournalEntry],
+        logger: &Logger,
+    ) -> Result<(), JournalWriteError> {
+        if entries.is_empty() {
+            return Ok(());
+        }
+        let mut inner = self.inner.lock().unwrap_or_else(|p| p.into_inner());
+        let snapshot = inner.entries.clone();
+        for entry in entries {
+            upsert_entry(&mut inner.entries, entry.clone());
+        }
+        match persist_entries(&*self.fs, &self.path, &self.tmp_path, &inner.entries) {
+            Ok(()) => Ok(()),
+            Err(err) => {
+                inner.entries = snapshot;
+                inner.degraded = true;
+                let rhash = resource_hash(&entries[0].resource_id);
+                logger.error(
+                    "journal_outcome_persist_failed",
+                    &[
+                        ("resource_hash", FieldValue::Str(&rhash)),
+                        ("record_id", FieldValue::Str(&entries[0].record_id)),
+                        (
+                            "os_error",
+                            FieldValue::I64(i64::from(err.raw_os_error().unwrap_or(-1))),
+                        ),
+                    ],
+                );
+                Err(JournalWriteError::IoFailed)
+            }
+        }
+    }
+
+    /// Removes `record_id` from the journal durably (e.g., after verified `On` restore).
+    pub fn remove_record(&self, record_id: &str, logger: &Logger) -> Result<(), JournalWriteError> {
+        self.remove_records(&[record_id], logger)
+    }
+
+    /// Removes all matching `record_ids` from the journal durably in one atomic write.
+    pub fn remove_records<S: AsRef<str>>(
+        &self,
+        record_ids: &[S],
+        logger: &Logger,
+    ) -> Result<(), JournalWriteError> {
+        if record_ids.is_empty() {
+            return Ok(());
+        }
+        let mut inner = self.inner.lock().unwrap_or_else(|p| p.into_inner());
+        let before_len = inner.entries.len();
+        let snapshot = inner.entries.clone();
+        inner
+            .entries
+            .retain(|e| !record_ids.iter().any(|id| id.as_ref() == e.record_id));
+        if inner.entries.len() == before_len {
+            return Ok(());
+        }
+        match persist_entries(&*self.fs, &self.path, &self.tmp_path, &inner.entries) {
+            Ok(()) => Ok(()),
+            Err(err) => {
+                inner.entries = snapshot;
+                inner.degraded = true;
+                logger.error(
+                    "journal_remove_persist_failed",
+                    &[
+                        ("record_id", FieldValue::Str(record_ids[0].as_ref())),
+                        (
+                            "os_error",
+                            FieldValue::I64(i64::from(err.raw_os_error().unwrap_or(-1))),
+                        ),
+                    ],
+                );
+                Err(JournalWriteError::IoFailed)
+            }
+        }
+    }
+
+    /// Applies an atomic batch mutation to the journal entries and persists if modified.
+    pub fn mutate_batch<F>(&self, mutator: F, logger: &Logger) -> Result<(), JournalWriteError>
+    where
+        F: FnOnce(&mut Vec<JournalEntry>) -> bool,
+    {
+        let mut inner = self.inner.lock().unwrap_or_else(|p| p.into_inner());
+        if inner.degraded {
+            return Err(JournalWriteError::Degraded);
+        }
+        let snapshot = inner.entries.clone();
+        if !mutator(&mut inner.entries) {
+            return Ok(());
+        }
+        match persist_entries(&*self.fs, &self.path, &self.tmp_path, &inner.entries) {
+            Ok(()) => Ok(()),
+            Err(err) => {
+                inner.entries = snapshot;
+                inner.degraded = true;
+                logger.error(
+                    "journal_batch_persist_failed",
+                    &[(
+                        "os_error",
+                        FieldValue::I64(i64::from(err.raw_os_error().unwrap_or(-1))),
+                    )],
+                );
+                Err(JournalWriteError::IoFailed)
+            }
+        }
+    }
+
+    /// Removes `session-<id>.json` on clean exit if the journal is healthy and empty.
+    pub fn close_clean(&self, logger: &Logger) {
+        let inner = self.inner.lock().unwrap_or_else(|p| p.into_inner());
+        if inner.degraded || !inner.entries.is_empty() {
+            return;
+        }
+        if let Err(err) = self.fs.remove_file_if_exists(&self.path) {
+            logger.warn(
+                "journal_cleanup_failed",
+                &[(
+                    "os_error",
+                    FieldValue::I64(i64::from(err.raw_os_error().unwrap_or(-1))),
+                )],
+            );
+        }
+    }
+}
+
+pub(crate) fn temp_path_for(path: &Path) -> PathBuf {
+    let mut os = path.as_os_str().to_os_string();
+    os.push(".tmp");
+    PathBuf::from(os)
+}
+
+pub(crate) fn quarantine_path_for(path: &Path, err: &CodecError, utc_compact: &str) -> PathBuf {
+    let mut os = path.as_os_str().to_os_string();
+    match err {
+        CodecError::Corrupt(_) => os.push(format!(".corrupt-{utc_compact}")),
+        CodecError::UnsupportedVersion(v) => os.push(format!(".unsupported-v{v}-{utc_compact}")),
+    }
+    PathBuf::from(os)
+}
+
+fn upsert_entry(entries: &mut Vec<JournalEntry>, entry: JournalEntry) {
+    if let Some(existing) = entries.iter_mut().find(|e| e.record_id == entry.record_id) {
+        *existing = entry;
+    } else {
+        entries.push(entry);
+    }
+}
+
+fn persist_entries(
+    fs: &dyn JournalFs,
+    target: &Path,
+    tmp: &Path,
+    entries: &[JournalEntry],
+) -> io::Result<()> {
+    let doc = JournalFile {
+        schema_version: 1,
+        entries: entries.to_vec(),
+    };
+    let encoded = serialize_journal(&doc);
+    fs.write_atomic_replace(target, tmp, encoded.as_bytes())
+}
+
+/// Deterministic in-memory filesystem fake for journal failure-injection tests.
+#[cfg(test)]
+pub mod test_support {
+    use super::{JournalFs, SessionFileEntry, parse_session_filename};
+    use std::collections::{HashMap, VecDeque};
+    use std::io;
+    use std::path::{Path, PathBuf};
+    use std::sync::Mutex;
+
+    #[derive(Default)]
+    struct FakeFsState {
+        files: HashMap<PathBuf, Vec<u8>>,
+        fail_writes: VecDeque<bool>,
+        fail_all_writes: bool,
+        fail_quarantine: bool,
+        fail_reads: bool,
+        ops: Vec<String>,
+    }
+
+    /// Controllable in-memory `JournalFs`.
+    #[derive(Default)]
+    pub struct FakeJournalFs {
+        state: Mutex<FakeFsState>,
+    }
+
+    impl FakeJournalFs {
+        /// Creates an empty in-memory filesystem.
+        pub fn new() -> Self {
+            Self::default()
+        }
+
+        /// Seeds a file at `path` with UTF-8 `contents`.
+        pub fn seed_file(&self, path: &Path, contents: &str) {
+            self.state
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .files
+                .insert(path.to_path_buf(), contents.as_bytes().to_vec());
+        }
+
+        /// Reads a file from the in-memory filesystem as UTF-8.
+        pub fn read_raw(&self, path: &Path) -> Option<String> {
+            self.state
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .files
+                .get(path)
+                .map(|b| String::from_utf8_lossy(b).into_owned())
+        }
+
+        /// Lists all file paths currently present in the in-memory filesystem.
+        pub fn all_paths(&self) -> Vec<PathBuf> {
+            self.state
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .files
+                .keys()
+                .cloned()
+                .collect()
+        }
+
+        /// Queues the next write attempt outcomes (`true` = fail, `false` = succeed).
+        pub fn queue_write_failures(&self, outcomes: &[bool]) {
+            let mut state = self.state.lock().unwrap_or_else(|p| p.into_inner());
+            for &fail in outcomes {
+                state.fail_writes.push_back(fail);
+            }
+        }
+
+        /// Forces all subsequent atomic writes to fail (or succeed).
+        pub fn set_fail_all_writes(&self, fail: bool) {
+            self.state
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .fail_all_writes = fail;
+        }
+
+        /// Forces quarantine moves to fail.
+        pub fn set_fail_quarantine(&self, fail: bool) {
+            self.state
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .fail_quarantine = fail;
+        }
+
+        /// Returns recorded filesystem operations in order (for verifying flush-before-delete).
+        pub fn ops(&self) -> Vec<String> {
+            self.state
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .ops
+                .clone()
+        }
+    }
+
+    impl JournalFs for FakeJournalFs {
+        fn ensure_dir(&self, _dir: &Path) -> io::Result<()> {
+            Ok(())
+        }
+
+        fn read_to_string(&self, path: &Path) -> io::Result<Option<String>> {
+            let state = self.state.lock().unwrap_or_else(|p| p.into_inner());
+            if state.fail_reads {
+                return Err(io::Error::other("injected_read_error"));
+            }
+            Ok(state
+                .files
+                .get(path)
+                .map(|bytes| String::from_utf8_lossy(bytes).into_owned()))
+        }
+
+        fn list_session_files(&self, dir: &Path) -> io::Result<Vec<SessionFileEntry>> {
+            let state = self.state.lock().unwrap_or_else(|p| p.into_inner());
+            let mut out = Vec::new();
+            for path in state.files.keys() {
+                if path.parent() == Some(dir)
+                    && let Some(name) = path.file_name().and_then(|n| n.to_str())
+                    && let Some(parsed) = parse_session_filename(name, path.clone())
+                {
+                    out.push(parsed);
+                }
+            }
+            out.sort_by(|a, b| a.file_name.cmp(&b.file_name));
+            Ok(out)
+        }
+
+        fn write_atomic_replace(
+            &self,
+            target: &Path,
+            _tmp: &Path,
+            contents: &[u8],
+        ) -> io::Result<()> {
+            let mut state = self.state.lock().unwrap_or_else(|p| p.into_inner());
+            let queued_fail = state.fail_writes.pop_front().unwrap_or(false);
+            if state.fail_all_writes || queued_fail {
+                state.ops.push(format!("write_fail:{}", target.display()));
+                return Err(io::Error::other("injected_write_error"));
+            }
+            state.files.insert(target.to_path_buf(), contents.to_vec());
+            state.ops.push(format!("write_ok:{}", target.display()));
+            Ok(())
+        }
+
+        fn quarantine_file(&self, src: &Path, dst: &Path) -> io::Result<()> {
+            let mut state = self.state.lock().unwrap_or_else(|p| p.into_inner());
+            if state.fail_quarantine {
+                return Err(io::Error::other("injected_quarantine_error"));
+            }
+            let bytes = state
+                .files
+                .remove(src)
+                .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "missing"))?;
+            state.files.insert(dst.to_path_buf(), bytes);
+            state.ops.push(format!("quarantine:{}", dst.display()));
+            Ok(())
+        }
+
+        fn remove_file_if_exists(&self, path: &Path) -> io::Result<()> {
+            let mut state = self.state.lock().unwrap_or_else(|p| p.into_inner());
+            state.files.remove(path);
+            state.ops.push(format!("remove:{}", path.display()));
+            Ok(())
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::clock::test_support::FakeClock;
+    use crate::journal::model::{Confidence, EntryPhase, MutationKind, Operation, PolicyLayer};
+    use test_support::FakeJournalFs;
+
+    fn test_logger(name: &str) -> (Logger, PathBuf) {
+        let dir = std::env::temp_dir().join(format!(
+            "powertamer-journal-store-{name}-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let logger = Logger::open(&dir).expect("open test logger");
+        (logger, dir)
+    }
+
+    #[test]
+    fn quarantines_corrupt_and_unsupported_journals_and_removes_orphan_tmp() {
+        let (logger, log_dir) = test_logger("quarantine");
+        let fs = Arc::new(FakeJournalFs::new());
+        let clock = Arc::new(FakeClock::new(1_709_210_096_789));
+        let jdir = PathBuf::from("journal");
+
+        fs.seed_file(&jdir.join("session-1.json"), "{corrupt_json");
+        fs.seed_file(&jdir.join("session-1.json.tmp"), "partial");
+
+        let writer = JournalWriter::open(jdir.clone(), Some(1), fs.clone(), clock.clone(), &logger);
+        assert!(!writer.is_degraded());
+        assert!(writer.entries().is_empty());
+        assert!(
+            fs.all_paths()
+                .iter()
+                .any(|p| p.to_string_lossy().contains(".corrupt-20240229T123456Z"))
+        );
+        assert!(!fs.all_paths().contains(&jdir.join("session-1.json.tmp")));
+
+        // Unsupported version is also quarantined cleanly.
+        fs.seed_file(
+            &jdir.join("session-2.json"),
+            r#"{"schema_version":99,"entries":[]}"#,
+        );
+        let writer2 =
+            JournalWriter::open(jdir.clone(), Some(2), fs.clone(), clock.clone(), &logger);
+        assert!(!writer2.is_degraded());
+        assert!(
+            fs.all_paths()
+                .iter()
+                .any(|p| p.to_string_lossy().contains(".unsupported-v99-"))
+        );
+
+        // Failed quarantine fails closed (`degraded == true`).
+        let fs_fail = Arc::new(FakeJournalFs::new());
+        fs_fail.seed_file(&jdir.join("session-3.json"), "{broken");
+        fs_fail.set_fail_quarantine(true);
+        let writer3 = JournalWriter::open(jdir, Some(3), fs_fail, clock, &logger);
+        assert!(writer3.is_degraded());
+
+        drop(logger);
+        let _ = std::fs::remove_dir_all(&log_dir);
+    }
+
+    #[test]
+    fn outcome_persist_failure_keeps_committed_intent_and_marks_degraded() {
+        let (logger, log_dir) = test_logger("outcome_fail");
+        let fs = Arc::new(FakeJournalFs::new());
+        let clock = Arc::new(FakeClock::new(1_709_210_096_789));
+        let jdir = PathBuf::from("journal");
+
+        let writer = JournalWriter::open(jdir.clone(), Some(1), fs.clone(), clock, &logger);
+        let intent = JournalEntry {
+            record_id: "rec-1".to_string(),
+            resource_id:
+                r"\\?\DISPLAY#AUS2700#5&00000001&0&UID0001#{e6f07b5f-ee97-4a90-b076-33f57bf4eaa7}"
+                    .to_string(),
+            kind: MutationKind::MonitorDdcPower,
+            policy_layer: PolicyLayer::TierPolicy,
+            operation: Operation::Off,
+            command_sent: 5,
+            value_before: Some(1),
+            observed_state: None,
+            phase: EntryPhase::Intent,
+            confidence: Confidence::Uncertain,
+            generation: 1,
+            updated_at_utc: "2024-02-29T12:34:56.789Z".to_string(),
+            missing_since_utc: None,
+            unseen_startups: 0,
+        };
+        writer
+            .persist_intent(intent.clone(), &logger)
+            .expect("intent ok");
+
+        // Now fail outcome persistence.
+        fs.set_fail_all_writes(true);
+        let mut applied = intent;
+        applied.phase = EntryPhase::Applied;
+        applied.confidence = Confidence::Presumed;
+        assert_eq!(
+            writer.persist_outcome(applied, &logger),
+            Err(JournalWriteError::IoFailed)
+        );
+        assert!(writer.is_degraded());
+
+        // On-disk file still holds the last committed intent!
+        let on_disk = fs.read_raw(&jdir.join("session-1.json")).expect("on disk");
+        let parsed = parse_journal(&on_disk).expect("valid json");
+        assert_eq!(parsed.entries.len(), 1);
+        assert_eq!(parsed.entries[0].phase, EntryPhase::Intent);
+
+        drop(logger);
+        let _ = std::fs::remove_dir_all(&log_dir);
+    }
+}

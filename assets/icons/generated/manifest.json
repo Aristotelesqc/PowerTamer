@@ -15,6 +15,13 @@
     { "size": 96, "source": "app-256.svg" },
     { "size": 256, "source": "app-256.svg" }
   ],
+  "brand": [
+    { "output": "brand/banner-dark.png", "width": 1280, "height": 320, "source": "banner-dark.svg" },
+    { "output": "brand/banner-dark@2x.png", "width": 2560, "height": 640, "source": "banner-dark.svg" },
+    { "output": "brand/banner-light.png", "width": 1280, "height": 320, "source": "banner-light.svg" },
+    { "output": "brand/banner-light@2x.png", "width": 2560, "height": 640, "source": "banner-light.svg" },
+    { "output": "brand/social-preview.png", "width": 1280, "height": 640, "source": "social-preview.svg" }
+  ],
   "rings": [
     "tray/badge-ring-16.png",
     "tray/badge-ring-20.png",

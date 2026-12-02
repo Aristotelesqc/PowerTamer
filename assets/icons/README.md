@@ -5,12 +5,12 @@
 - `app/` — Full-colour app icon SVGs (`app-<size>.svg`). Never tinted.
 - `tray/` — Tray state glyphs (`tray-enabled-<size>.svg`, `tray-disabled-<size>.svg`), badge overlays (`badge-<kind>-<size>.svg`), ring eraser masks (`badge-ring-<size>.svg`), and `themes.json`.
 - `build/` — Standalone Rust rasterizer crate (`powertamer-icon-build`).
-- `generated/` — Rendered PNGs, `app/powertamer.ico`, and `manifest.json` produced by the build tool.
+- `generated/` — Rendered app and tray PNGs, `app/powertamer.ico`, `brand/` banner and social preview PNGs, and `manifest.json` produced by the build tool.
 
 ## Rules
 
 - Every file in `generated/` comes from `powertamer-icon-build` and is never edited by hand.
-- When you change a source SVG or `themes.json`, rerun the tool and commit the source and `generated/` changes together.
+- When you change a source SVG, `themes.json`, or a source under [`../brand/`](../brand/), rerun the tool and commit the source and `generated/` changes together.
 
 ## Commands
 
@@ -55,6 +55,10 @@ The core does not rasterize SVGs at runtime. Instead, it composites the pre-rend
 2. Sum the tinted layers additively (never with `"over"`), because each layer already encodes its exact occluded coverage.
 3. If a badge is active, erase `badge-ring-<size>.png` from the composed glyph using `destination-out`, then draw the composed badge on top using `"over"`.
 
+## Brand Outputs
+
+`powertamer-icon-build` also renders the README banners (`generated/brand/banner-light.png`, `banner-light@2x.png`, `banner-dark.png`, `banner-dark@2x.png`) and the GitHub social preview (`generated/brand/social-preview.png`) from [`../brand/`](../brand/) by injecting `app/app-256.svg` into each brand SVG's icon placeholder and using only the bundled Selawik fonts, recording them in `generated/manifest.json` and `--check`. See [`../brand/README.md`](../brand/README.md) for details.
+
 ## Why `resvg`
 
-`powertamer-icon-build` depends only on `resvg` (bringing `usvg` and `tiny-skia`) because it is pure Rust, builds on the same Rust toolchain as the core, renders deterministically across machines, and requires no system graphics or SVG library.
+`powertamer-icon-build` depends only on `resvg` (bringing `usvg` and `tiny-skia`) because it is pure Rust, builds on the same Rust toolchain as the core, produces byte-identical outputs on the tested Windows build and Windows CI environment (cross-platform byte identity across other operating systems or architectures is not yet tested), and requires no system graphics or SVG library.

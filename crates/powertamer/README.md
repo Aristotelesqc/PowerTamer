@@ -2,66 +2,91 @@
 
 Always-on core process for PowerTamer.
 
-## Current slice
+## Current slice (v0.1 monitors)
 
-This initial slice implements the core process lifecycle only:
+This slice builds on the core lifecycle window and adds headless v0.1 DDC/CI monitor management
+and write-ahead crash recovery (ADR 0005), replacing `prototypes/pa278qv-guard/`:
 
-- Single-instance guard per Windows session via the named mutex `Local\PowerTamer.Core`.
-- Hidden top-level window (never shown, not `HWND_MESSAGE`) listening for Windows lifecycle
-  notifications: session lock/unlock, console/remote connect/disconnect, logon/logoff, console
-  display state, AC/DC power source, user presence, suspend/resume, `TaskbarCreated`, and
-  `WM_QUERYENDSESSION` / `WM_ENDSESSION`.
-- Pure translation from Win32 message payloads into typed `Observation` values and last-known
-  input tracking.
-- Bounded rotating JSON Lines diagnostic logging.
-- Clean exit on `WM_CLOSE`, `WM_DESTROY`, and `WM_ENDSESSION`.
-- Panic diagnostics: a startup panic hook logs a `panic` event (with a capped message and
-  basename-only `file:line` location) and flushes before aborting in release builds
-  (`panic = "abort"`), while `wnd_proc` catches unwinding panics in non-abort builds, flushes, and
-  exits with a non-zero code.
+- **Singleton & hidden window:** Per-session `Local\PowerTamer.Core` mutex and hidden top-level
+  window (`WS_EX_TOOLWINDOW`, never `HWND_MESSAGE`) listening for lock/unlock, console/remote
+  connect/disconnect, display power state, AC/DC power source, user presence, suspend/resume,
+  `WM_DISPLAYCHANGE`, `TaskbarCreated`, and two-phase `WM_QUERYENDSESSION` / `WM_ENDSESSION`.
+- **Runtime discovery & instance identity:** Enumerates displays via `EnumDisplayMonitors`,
+  `EnumDisplayDevicesW(..., EDD_GET_DEVICE_INTERFACE_NAME)` (without filtering on
+  `DISPLAY_DEVICE_ACTIVE`), and `GetPhysicalMonitorsFromHMONITOR`. Separate identical monitors
+  keep distinct `resource_id`s; clone-mode / multi-monitor `HMONITOR`s with unverified mapping are
+  reported as ambiguous and skipped.
+- **Data-driven quirks table:** Embedded table keyed by EDID model ID (`AUS2700` from reference-PC
+  measured evidence: `0xD6 = 5` protective off before Windows' display timeout, `0xD6 = 1` wake,
+  10 s lead time; unknown read-back and HPD retention fields remain marked unknown). Monitors not
+  matching a protective quirk are left untouched.
+- **Protective policy & one-shot timers:**
+  - On session lock: reads `GUID_VIDEO_CONSOLE_LOCK_TIMEOUT` (falling back to
+    `GUID_VIDEO_POWERDOWN_TIMEOUT` only when `0`) for the active AC/DC source and arms a single
+    one-shot `SetTimer` deadline at `timeout - lead_time` (or `max(1, timeout / 2)` for short
+    timeouts). Distinguishes `"never"` (`0`) from unreadable values.
+  - On `GUID_CONSOLE_DISPLAY_STATE == Off`: turns managed monitors off (`0xD6 = 5`).
+  - On `GUID_CONSOLE_DISPLAY_STATE == On` or session unlock: restores owned monitors (`0xD6 = 1`),
+    respecting per-instance `wake_at_lock_screen` when locked.
+  - On `PBT_APMSUSPEND`: cancels queued writes and keeps journal entries on disk; on
+    `PBT_APMRESUMEAUTOMATIC` / `PBT_APMRESUMESUSPEND`: reconciles using fresh post-resume WTS and
+    display observations.
+  - On `WM_ENDSESSION(TRUE)`: runs a bounded synchronous `<= 1500 ms` loop-independent restore
+    budget across eligible owned monitors, preserving any unfinished records for startup recovery.
+- **Write-ahead journal, gate & serial workers:**
+  - Per-user lock-file gate (`monitor.lock` via `CreateFileW` / `LockFileEx`), held continuously
+    across writes and journal updates, failing closed if unavailable.
+  - Single serialized journal writer performing atomic replace (`sync_all` + `MoveFileExW` with
+    `MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH`).
+  - One serial worker per `resource_id`, bounded global DDC concurrency (`2`), monotonic
+    generations, pre-call recheck immediately before `SetVCPFeature`, late-completion convergence,
+    and semantic `0xD6` verification (`verified`/`confirmed`, `applied`/`presumed`, `failed`/`uncertain`,
+    `recovery_only`, `restore_unverified`, `relinquished`).
+  - Startup reconciliation runs after initial `GUID_CONSOLE_DISPLAY_STATE` (or a 1 s fallback),
+    migrating confirmed-inactive foreign journals by `record_id` lineage before arming policy.
 
 ### Not included yet
 
-- Tier engine (`Active` / `Away` / `Drowsy`) and adaptive sampling.
-- Keep-awake (`PowerCreateRequest`) and the tray icon (`Shell_NotifyIcon`), which require
-  localized strings.
-- System mutations (DDC/CI monitor power, power plans, CPU/GPU tuning) and the mutation journal.
-
-This slice makes no changes to the machine.
+- Tier engine (`Active` / `Away` / `Drowsy`) and adaptive CPU load sampling (#13).
+- Remote-stream leases (`stream_lease`, #75): an internal `display_yield` hook is wired into the
+  worker pool (`set_display_yield`) so leases can plug in cleanly later without changing the
+  mutation engine.
+- Keep-awake (`PowerCreateRequest`, #12), tray icon (`Shell_NotifyIcon`, #14), and settings UI (#46).
+- Per-monitor configurable idle timeouts (#19) and CPU/GPU mutations (#78).
 
 ## CLI options
 
+All CLI output uses language-neutral `key=value` codes and data (ADR 0003).
+
 - `--version`: print the package version and exit.
-- `--log-dir <path>`: override the default base log directory (logs still use
-  `session-<id>\core.log` inside `<path>`; useful for tests and diagnostics).
+- `--log-dir <path>`: override the base log directory (logs use `session-<id>\core.log` inside
+  `<path>`).
+- `--journal-dir <path>`: override the journal directory (contains `session-<id>.json` and
+  `monitor.lock`).
+- `--list-monitors`: enumerate monitors at runtime and print `resource_id`, `resource_hash`,
+  `display`, `model`, `managed`, `state_flags`, and `physical_count` (plus any `ambiguous` outputs).
+- `--restore-owned`: offline one-shot recovery. Refuses without changes if `Local\PowerTamer.Core`
+  or `monitor.lock` is held or if the session does not hold the physical console. Otherwise
+  acquires `monitor.lock`, reconciles inactive journals, attempts `0xD6 = 1`, and exits with `0`
+  (`verified_complete`), `3` (`restored_unverified`), `4` (`incomplete`), or `5` (`refused`).
+- `--forget <record_id|all>`: offline command (requires stopped core and `monitor.lock`) that
+  discards permanently unrecoverable journal records.
 
-## Diagnostic log
+## Journal and diagnostic log locations
 
-### Location
+### Mutation journal
 
-By default, logs are written under `%LOCALAPPDATA%\PowerTamer\logs\session-<id>\core.log`,
-resolved via `SHGetKnownFolderPath(FOLDERID_LocalAppData)` and `ProcessIdToSessionId` (or
-`session-unknown` if the session ID cannot be queried).
+- Default directory: `%LOCALAPPDATA%\PowerTamer\journal\` (via `SHGetKnownFolderPath(FOLDERID_LocalAppData)`).
+- Per-session file: `session-<id>.json` (or `session-unknown.json` when `ProcessIdToSessionId`
+  fails), with `{"schema_version":1,"entries":[]}` while active and removed on clean exit when
+  empty.
+- Per-user lock file: `monitor.lock`.
+- Corrupt or unsupported journals are quarantined to `session-<id>.json.corrupt-<utc>` or
+  `.unsupported-v<N>-<utc>` and never blindly replayed; if opening, parsing, quarantining, or
+  updating fails, all DDC writes are blocked (fail closed).
 
-Only the session's `Local\PowerTamer.Core` mutex owner writes to or rotates `core.log`, keeping
-`core.log` plus up to three rotated archives (`core.1.log` through `core.3.log`) at 1 MiB per
-file (about 4 MiB total). A duplicate instance truncates `duplicate.log` in the same session
-folder and writes a single `already_running` line without rotating.
+### Diagnostic log
 
-If rotation repeatedly fails, writing stops at a hard ceiling of 2 MiB (twice the 1 MiB file
-limit). When the diagnostic log is unavailable (at startup or on write/ceiling failures), the
-core keeps running in degraded mode, counts dropped lines, and emits a `log_degraded` warning with
-`dropped_lines` once writing works again.
-
-### Format
-
-Each line is a JSON object (JSON Lines) with:
-
-- `schema`: integer log format version (`1`).
-- `ts`: UTC timestamp in RFC 3339 with milliseconds (from `GetSystemTimePreciseAsFileTime`).
-- `level`: `"info"`, `"warn"`, or `"error"`.
-- `event`: `snake_case` diagnostic event code (no user-facing sentences).
-- `run`: 16-character hex correlation ID unique to the process run.
-- `seq`: per-run monotonic sequence number starting at `1`.
-- Additional typed event fields (for example `kind`, `state`, `source`, `session_id`, `changed`,
-  `dropped_lines`).
+- Default location: `%LOCALAPPDATA%\PowerTamer\logs\session-<id>\core.log` (`1 MiB` x `4` files
+  rotating JSON Lines, `schema: 1`, `snake_case` event codes). Non-owner instances log
+  `already_running` to `duplicate.log`.
