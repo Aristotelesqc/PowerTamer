@@ -22,12 +22,12 @@
           tokens.css       -> @layer tokens (WinUI 3 colours, motion, type ramp, spacing)
           base.css         -> @layer base (desktop viewport lock, typography, focus rings)
           utilities.css    -> @layer utilities (ADR 0002's six utility classes)
-        lib/
-          ipc/             -> Typed wrappers around @tauri-apps/api/core invoke() & event listen()
-          i18n/            -> Message catalog + Intl formatters (see ADR 0003)
-          stores/          -> Svelte 5 rune modules (*.svelte.ts) backed by Rust core snapshots
+          lib/
+            ipc/           -> Typed wrappers around @tauri-apps/api/core invoke() & event listen()
+            i18n/          -> Message catalog + Intl formatters (see ADR 0003)
+            stores/        -> Svelte 5 rune modules (*.svelte.ts) backed by Rust core snapshots
           components/      -> Reusable WinUI 3 primitives (SettingsCard, SettingsExpander,
-                              ToggleSwitch, InfoBar, ContentDialog, NavPane, etc.)
+                              ToggleSwitch, InfoBar, ContentDialog, NavPane, etc.; no <style> blocks)
           views/           -> StatusView, MonitorsView, TiersView, KeepAwakeView, GeneralView
 
     SVELTE 5 CASCADE LAYERS (ADR 0002):
@@ -134,24 +134,24 @@
         interpolate-size: allow-keywords;
 
         /*
-         * Typography ramp (DESIGN-DRAFT.md §3 — Fluent 2 / WinUI 3 Windows ramp).
+         * Typography ramp (DESIGN.md — Fluent 2 / WinUI 3 Windows ramp).
          * Kept in `rem` (base 16px = 1rem) for clean scaling and browser preview
          * accessibility: 12px caption, 14px body, 20px subtitle, 28px title.
          * Windows 11 ships the three optical variants of Segoe UI Variable
          * (Small, Text, Display) natively; WebView2 resolves them directly.
          */
-        --font-family-small: "Segoe UI Variable Small", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
-        --font-family-text: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
-        --font-family-display: "Segoe UI Variable Display", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
-        --font-family-mono: "Cascadia Mono", "Consolas", ui-monospace, monospace;
-        --font-size-caption: 0.75rem;   /* 12px */
-        --font-size-body: 0.875rem;     /* 14px — WinUI 3 default body size */
-        --font-size-subtitle: 1.25rem;  /* 20px */
-        --font-size-title: 1.75rem;     /* 28px */
-        --line-height-caption: 1.333;   /* 16px */
-        --line-height-body: 1.429;      /* 20px */
-        --line-height-subtitle: 1.4;    /* 28px */
-        --line-height-title: 1.286;     /* 36px */
+        --font-small: "Segoe UI Variable Small", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+        --font-text: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+        --font-display: "Segoe UI Variable Display", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+        --font-mono: "Cascadia Mono", "Consolas", ui-monospace, monospace;
+        --text-size-caption: 0.75rem;   /* 12px */
+        --text-size-body: 0.875rem;     /* 14px — WinUI 3 default body size */
+        --text-size-subtitle: 1.25rem;  /* 20px */
+        --text-size-title: 1.75rem;     /* 28px */
+        --leading-caption: 1.333;   /* 16px */
+        --leading-body: 1.429;      /* 20px */
+        --leading-subtitle: 1.4;    /* 28px */
+        --leading-title: 1.286;     /* 36px */
 
         /*
          * 4px spacing grid expressed in rem (1rem = 16px default in WebView2).
@@ -168,39 +168,25 @@
 
         /*
          * Corner radii (WinUI 3 ControlCornerRadius = 4px, OverlayCornerRadius = 8px).
-         * Locked in `px` so nested inner radii (`calc(var(--radius-control) - 1px)`)
-         * and crisp 1px borders stay aligned on physical pixel boundaries.
          * Note: SettingsCard and SettingsExpander intentionally use 4px in WinUI 3,
          * while dialogs and picker flyouts use 8px.
          */
-        --radius-control: .25rem;
-        --radius-card: .25rem;
-        --radius-dialog: .5rem;
-        --radius-pill: 9999px;
+        --radius-control: 0.25rem;
+        --radius-overlay: 0.5rem;
+        --radius-full: 9999px;
 
         /*
-         * Surfaces (WinUI Common_themeresources_any.xaml, including the solid Mica fallback).
-         * MIGRATION NOTE (Tauri 2 Mica Backdrop):
-         *   When the Rust side successfully activates native Windows 11 Mica via
-         *   `tauri::window::EffectsBuilder` (Effect::Mica / Effect::MicaDark /
-         *   Effect::MicaLight) AND the window is focused with Windows transparency
-         *   effects enabled, add a class such as `data-mica="active"` on `:root`
-         *   and override:
-         *     :root[data-mica="active"] {
-         *       --surface-mica-base: transparent;
-         *       --surface-mica-tint: transparent;
-         *     }
-         *   Also set `"transparent": true` on the Tauri window config in
-         *   `tauri.conf.json`. When Mica is unavailable (Windows 10, Transparency
-         *   Effects turned off, or unfocused fallback if desired), simply remove
-         *   `data-mica="active"` and these solid Mica fallback colours take over
-         *   automatically without changing any component styles.
+         * Surfaces (WinUI Common_themeresources_any.xaml, including the solid fallback).
+         * MIGRATION NOTE (Tauri 2 Mica Backdrop, ADR 0002):
+         *   When Rust enables native Windows 11 Mica via `tauri::window::EffectsBuilder`,
+         *   keep `--surface-window: transparent` on `:root` (`"transparent": true` in
+         *   `tauri.conf.json`) and apply `:root[data-backdrop="solid"]` when Mica is
+         *   unavailable so the opaque `light-dark(#F3F3F3, #202020)` fallback takes over.
          */
-        --surface-mica-base: light-dark(#F3F3F3, #202020);
+        --surface-window: light-dark(#F3F3F3, #202020);
         --surface-mica-tint: light-dark(rgb(0 0 0 / 0.015), transparent);
         --surface-card: light-dark(#FFFFFFB3, #FFFFFF0D);
         --surface-card-secondary: light-dark(#F6F6F680, #FFFFFF08);
-        --surface-expander-body: light-dark(var(--surface-card-secondary), var(--surface-card));
         /*
          * WinUI 3 ControlSolidFillColorDefault: an OPAQUE fill required for
          * controls like the Slider thumb ring, where using a translucent surface
@@ -209,10 +195,15 @@
          */
         --surface-control-solid: light-dark(#FFFFFF, #454545);
         --surface-flyout: light-dark(#FFFFFF, #2B2B2B);
-        --surface-dialog: var(--surface-mica-base);
+        --surface-dialog: var(--surface-window);
         --surface-dialog-content: light-dark(#FFFFFF, #FFFFFF0D);
         --surface-smoke: #0000004D;
+        --surface-scrim-transparent: rgb(0 0 0 / 0);
+        --surface-drawer-scrim: rgb(0 0 0 / 0.35);
         --surface-drawer: light-dark(#F3F3F3, #272727);
+        --shadow-flyout: 0 8px 24px rgb(0 0 0 / 0.18);
+        --shadow-dialog: 0 24px 48px rgb(0 0 0 / 0.28);
+        --shadow-drawer: 0 12px 32px rgb(0 0 0 / 0.24);
         /* MOCKUP-ONLY: Delete this token when the mockup utility strip is removed. */
         --surface-mockup-strip: light-dark(#E9E9E9, #171717);
 
@@ -226,9 +217,9 @@
          */
         --stroke-card: light-dark(#0000000F, #00000019);
         --stroke-divider: light-dark(#0000000F, #FFFFFF15);
-        --stroke-control: light-dark(rgb(0 0 0 / 0.0578), rgb(255 255 255 / 0.0698));
-        --stroke-control-elevation-top: light-dark(rgb(0 0 0 / 0.0578), rgb(255 255 255 / 0.093));
-        --stroke-control-elevation-bottom: light-dark(rgb(0 0 0 / 0.1622), rgb(255 255 255 / 0.0698));
+        --stroke-control: light-dark(rgb(0 0 0 / 0.0588), rgb(255 255 255 / 0.0706));
+        --stroke-control-elevation-top: light-dark(rgb(0 0 0 / 0.0588), rgb(255 255 255 / 0.0941));
+        --stroke-control-elevation-bottom: light-dark(rgb(0 0 0 / 0.1608), rgb(255 255 255 / 0.0706));
         --stroke-control-strong: light-dark(#00000072, #FFFFFF8B);
         --stroke-control-strong-muted: light-dark(#00000037, #FFFFFF28);
         --stroke-dialog: #75757566;
@@ -243,10 +234,9 @@
         --control-subtle-active: light-dark(#00000006, #FFFFFF0A);
 
         /* ControlAltFillColorSecondary, Tertiary and Quarternary are shared by off/unchecked controls. */
-        --control-choice-fill: light-dark(#00000006, #00000019);
-        --control-choice-fill-hover: light-dark(#0000000F, #FFFFFF0B);
-        --control-choice-fill-active: light-dark(#00000018, #FFFFFF12);
-        --checkbox-mark-delay: 40ms;
+        --control-alt-fill: light-dark(#00000006, #00000019);
+        --control-alt-fill-hover: light-dark(#0000000F, #FFFFFF0B);
+        --control-alt-fill-active: light-dark(#00000018, #FFFFFF12);
 
         /* Text (exact WinUI 3 TextFillColor alpha ramps) */
         --text-primary: light-dark(#000000E4, #FFFFFF);
@@ -258,22 +248,22 @@
          * System Accent Palette (default Windows 11 blue fallback for mockup).
          * MIGRATION NOTE (Tauri 2 Runtime Accent Sync):
          *   In Rust, query `windows::UI::ViewManagement::UISettings::GetColorValue`
-         *   for `AccentDark1` (light default), `AccentLight2` (dark default),
-         *   `AccentDark2` (light text), and `AccentLight3` (dark text), plus listen
-         *   to `UISettings::ColorValuesChanged` (or WM_DWMCOLORIZATIONCOLORCHANGED).
-         *   Push the resolved ramp to the four --win-accent-* inputs on :root.
-         *   Keep semantic tokens mapped to the corresponding WinUI brushes and
-         *   check foreground contrast against the resolved accent.
+         *   for the full accent ramp (`--win-accent`, `--win-accent-light-1..3`,
+         *   `--win-accent-dark-1..3`), plus listen to `UISettings::ColorValuesChanged`
+         *   (or WM_DWMCOLORIZATIONCOLORCHANGED) and push the resolved colors to `:root`.
          */
-        --win-accent-dark-1: #005FB8;
-        --win-accent-dark-2: #005A9E;
+        --win-accent: #0078D4;
+        --win-accent-light-1: #0091F8;
         --win-accent-light-2: #60CDFF;
         --win-accent-light-3: #99EBFF;
+        --win-accent-dark-1: #005FB8;
+        --win-accent-dark-2: #005A9E;
+        --win-accent-dark-3: #004C87;
         --accent-fill-default: light-dark(var(--win-accent-dark-1), var(--win-accent-light-2));
         --accent-fill-hover: color-mix(in srgb, var(--accent-fill-default) 90%, transparent);
         --accent-fill-active: color-mix(in srgb, var(--accent-fill-default) 80%, transparent);
         --accent-text: light-dark(var(--win-accent-dark-2), var(--win-accent-light-3));
-        --text-on-accent: light-dark(#FFFFFF, #000000);
+        --text-on-accent-primary: light-dark(#FFFFFF, #000000);
 
         /* WinUI 3 signal colours (fg for icons/short tags, InfoBar body always --text-primary) */
         --status-caution-fg: light-dark(#9D5D00, #FCE100);
@@ -285,8 +275,9 @@
         --status-info-fg: var(--accent-fill-default);
         --status-info-bg: light-dark(#F6F6F680, #FFFFFF08);
 
-        /* Focus */
-        --focus-outer: light-dark(#000000, #FFFFFF);
+        /* Focus (WinUI FocusStrokeColorOuter & FocusStrokeColorInner) */
+        --focus-outer: light-dark(#000000E4, #FFFFFF);
+        --focus-inner: light-dark(#FFFFFFB3, #000000B3);
 
         /* Motion (exact WinUI 3 / Fluent 2 timings and easing curves) */
         --motion-duration-fast: 83ms;
@@ -314,17 +305,21 @@
        */
       @media (forced-colors: active) {
         :root {
-          --surface-mica-base: Canvas;
+          --surface-window: Canvas;
           --surface-mica-tint: Canvas;
           --surface-card: Canvas;
           --surface-card-secondary: Canvas;
-          --surface-expander-body: Canvas;
           --surface-control-solid: Canvas;
           --surface-flyout: Canvas;
           --surface-dialog: Canvas;
           --surface-dialog-content: Canvas;
           --surface-smoke: transparent;
+          --surface-scrim-transparent: transparent;
+          --surface-drawer-scrim: transparent;
           --surface-drawer: Canvas;
+          --shadow-flyout: none;
+          --shadow-dialog: none;
+          --shadow-drawer: none;
           --surface-mockup-strip: Canvas;
           --stroke-card: CanvasText;
           --stroke-divider: CanvasText;
@@ -340,9 +335,9 @@
           --control-fill-hover: ButtonFace;
           --control-fill-active: ButtonFace;
           --control-fill-disabled: Canvas;
-          --control-choice-fill: Canvas;
-          --control-choice-fill-hover: Canvas;
-          --control-choice-fill-active: Canvas;
+          --control-alt-fill: Canvas;
+          --control-alt-fill-hover: Canvas;
+          --control-alt-fill-active: Canvas;
           --control-subtle-hover: Canvas;
           --control-subtle-active: Canvas;
           --text-primary: CanvasText;
@@ -353,7 +348,7 @@
           --accent-fill-hover: Highlight;
           --accent-fill-active: Highlight;
           --accent-text: Highlight;
-          --text-on-accent: HighlightText;
+          --text-on-accent-primary: HighlightText;
           --status-caution-fg: CanvasText;
           --status-caution-bg: Canvas;
           --status-critical-fg: CanvasText;
@@ -363,6 +358,7 @@
           --status-info-fg: CanvasText;
           --status-info-bg: Canvas;
           --focus-outer: Highlight;
+          --focus-inner: Canvas;
         }
       }
     }
@@ -383,11 +379,11 @@
        * outside the scrolling content and is omitted from the product window.
        */
       body {
-        font-family: var(--font-family-text);
-        font-size: var(--font-size-body);
-        line-height: var(--line-height-body);
+        font-family: var(--font-text);
+        font-size: var(--text-size-body);
+        line-height: var(--leading-body);
         color: var(--text-primary);
-        background-color: var(--surface-mica-base);
+        background-color: var(--surface-window);
         background-image: linear-gradient(160deg, var(--surface-mica-tint), transparent 65%);
         block-size: 100dvh;
         overflow: hidden;
@@ -402,30 +398,30 @@
       }
 
       h1 {
-        font-family: var(--font-family-display);
-        font-size: var(--font-size-title);
-        line-height: var(--line-height-title);
+        font-family: var(--font-display);
+        font-size: var(--text-size-title);
+        line-height: var(--leading-title);
         font-weight: 600;
         letter-spacing: -0.01em;
       }
 
       h2 {
-        font-family: var(--font-family-text);
-        font-size: var(--font-size-body);
-        line-height: var(--line-height-body);
+        font-family: var(--font-text);
+        font-size: var(--text-size-body);
+        line-height: var(--leading-body);
         font-weight: 600;
       }
 
       h3 {
-        font-family: var(--font-family-text);
-        font-size: var(--font-size-body);
-        line-height: var(--line-height-body);
+        font-family: var(--font-text);
+        font-size: var(--text-size-body);
+        line-height: var(--leading-body);
         font-weight: 600;
       }
 
       code {
-        font-family: var(--font-family-mono);
-        font-size: var(--font-size-caption);
+        font-family: var(--font-mono);
+        font-size: var(--text-size-caption);
         /* Allow users to highlight & copy EDIDs, CLI recovery commands, and log paths. */
         user-select: text;
         cursor: text;
@@ -495,8 +491,8 @@
         padding-block: var(--space-1);
         background-color: var(--surface-mockup-strip);
         border-block-end: 1px solid var(--stroke-divider);
-        font-family: var(--font-family-small);
-        font-size: var(--font-size-caption);
+        font-family: var(--font-small);
+        font-size: var(--text-size-caption);
         color: var(--text-secondary);
       }
 
@@ -516,8 +512,8 @@
         padding-inline: var(--space-2);
         padding-block: 2px;
         border-radius: calc(var(--radius-control) - 1px);
-        font-family: var(--font-family-small);
-        font-size: var(--font-size-caption);
+        font-family: var(--font-small);
+        font-size: var(--text-size-caption);
         cursor: default;
         transition-property: background-color, border-color, color;
         transition-duration: var(--motion-duration-fast);
@@ -669,7 +665,7 @@
         inline-size: .1875rem;
         block-size: 1rem;
         transform: translateY(-50%);
-        border-radius: var(--radius-pill);
+        border-radius: var(--radius-full);
         background-color: var(--accent-fill-default);
       }
 
@@ -726,7 +722,7 @@
         min-block-size: 4.25rem;
         padding-inline: var(--space-5);
         padding-block: var(--space-4);
-        border-radius: var(--radius-card);
+        border-radius: var(--radius-control);
         border: 1px solid var(--stroke-card);
         background-color: var(--surface-card);
       }
@@ -755,17 +751,25 @@
       }
 
       .pt-card-title {
-        font-size: var(--font-size-body);
+        font-size: var(--text-size-body);
         font-weight: 400;
-        line-height: var(--line-height-body);
+        line-height: var(--leading-body);
         color: var(--text-primary);
       }
 
+      .pt-card-title-strong {
+        font-weight: 600;
+      }
+
       .pt-card-desc {
-        font-family: var(--font-family-small);
-        font-size: var(--font-size-caption);
-        line-height: var(--line-height-caption);
+        font-family: var(--font-small);
+        font-size: var(--text-size-caption);
+        line-height: var(--leading-caption);
         color: var(--text-secondary);
+      }
+
+      .pt-card-desc-primary {
+        color: var(--text-primary);
       }
 
       .pt-card-control {
@@ -781,9 +785,14 @@
         gap: var(--space-3);
         padding-inline: var(--space-5);
         padding-block: var(--space-4);
-        border-radius: var(--radius-card);
+        border-radius: var(--radius-control);
         border: 1px solid var(--stroke-card);
         background-color: var(--surface-card);
+      }
+
+      .pt-card-block-flush {
+        gap: 0;
+        padding: 0;
       }
 
       /*
@@ -793,9 +802,9 @@
        * `<details bind:open>` — completely eliminating the manual
        * `state.openDisclosures` toggle tracking required by vanilla innerHTML.
        */
-      /* Paint the header and content independently to avoid stacking translucent fills. */
+      /* Paint the header and rows independently with a single 1px CardStrokeColorDefault seam. */
       .pt-expander {
-        border-radius: var(--radius-card);
+        border-radius: var(--radius-control);
         border: 1px solid var(--stroke-card);
         overflow: hidden;
       }
@@ -829,13 +838,7 @@
        */
       .pt-expander-summary:focus-visible {
         outline-offset: -2px;
-        border-radius: var(--radius-card);
-      }
-
-      /* SettingsExpander keeps a 1 DIP header border and a 1 DIP top border on
-         each SettingsCard, including the first row. Both use CardStrokeColorDefault. */
-      .pt-expander[open] > .pt-expander-summary {
-        border-block-end: 1px solid var(--stroke-card);
+        border-radius: var(--radius-control);
       }
 
       .pt-expander-summary::-webkit-details-marker {
@@ -858,8 +861,8 @@
       }
 
       .pt-expander-meta {
-        font-family: var(--font-family-small);
-        font-size: var(--font-size-caption);
+        font-family: var(--font-small);
+        font-size: var(--text-size-caption);
         color: var(--text-secondary);
       }
 
@@ -928,12 +931,12 @@
         padding-block: var(--space-4);
       }
 
-      .pt-expander-row + .pt-expander-row {
+      .pt-card-block > .pt-expander-row + .pt-expander-row {
         border-block-start: 1px solid var(--stroke-divider);
       }
 
       .pt-expander-body > .pt-expander-row {
-        background-color: var(--surface-expander-body);
+        background-color: var(--surface-card);
         background-clip: padding-box;
         border-block-start: 1px solid var(--stroke-card);
       }
@@ -961,7 +964,7 @@
         gap: var(--space-2);
         min-block-size: 2rem;
         color: var(--accent-text);
-        font-size: var(--font-size-body);
+        font-size: var(--text-size-body);
         /* Hyperlink-style disclosures legitimately keep the pointer cursor in WinUI 3. */
         cursor: pointer;
         list-style: none;
@@ -985,8 +988,15 @@
         border-radius: var(--radius-control);
         border: 1px solid var(--stroke-divider);
         background-color: var(--surface-card);
-        font-family: var(--font-family-small);
-        font-size: var(--font-size-caption);
+        font-family: var(--font-small);
+        font-size: var(--text-size-caption);
+      }
+
+      .pt-detail-list-plain {
+        margin-block-start: 0;
+        padding: 0;
+        border: 0;
+        background-color: transparent;
       }
 
       .pt-detail-list dt {
@@ -1018,7 +1028,7 @@
       }
 
       .pt-switch-state {
-        font-size: var(--font-size-body);
+        font-size: var(--text-size-body);
         color: var(--text-primary);
       }
 
@@ -1028,9 +1038,9 @@
         inline-size: 2.5rem;
         block-size: 1.25rem;
         margin: 0;
-        border-radius: var(--radius-pill);
+        border-radius: var(--radius-full);
         border: 1px solid var(--stroke-control-strong);
-        background-color: var(--control-choice-fill);
+        background-color: var(--control-alt-fill);
         cursor: default;
         flex-shrink: 0;
         transition-property: background-color, border-color;
@@ -1042,34 +1052,34 @@
         content: "";
         position: absolute;
         inset-block-start: 50%;
-        inset-inline-start: .1875rem;
-        inline-size: .75rem;
-        block-size: .75rem;
-        border-radius: var(--radius-pill);
+        inset-inline-start: 0.1875rem;
+        inline-size: 0.75rem;
+        block-size: 0.75rem;
+        border-radius: var(--radius-full);
         background-color: var(--text-secondary);
         transform: translateY(-50%);
       }
 
       /* WinUI 3 thumb grows symmetrically around its centre on hover (12 -> 14px) */
       .pt-switch:hover:not(:disabled)::before {
-        inset-inline-start: 2px;
-        inline-size: .875rem;
-        block-size: .875rem;
+        inset-inline-start: 0.125rem;
+        inline-size: 0.875rem;
+        block-size: 0.875rem;
       }
 
       /* WinUI 3 thumb stretches inward into a 17px pill on pointer press */
       .pt-switch:active:not(:disabled)::before {
-        inset-inline-start: 2px;
+        inset-inline-start: 0.125rem;
         inline-size: 1.0625rem;
-        block-size: .875rem;
+        block-size: 0.875rem;
       }
 
       .pt-switch:enabled:not(:checked):hover {
-        background-color: var(--control-choice-fill-hover);
+        background-color: var(--control-alt-fill-hover);
       }
 
       .pt-switch:enabled:not(:checked):active {
-        background-color: var(--control-choice-fill-active);
+        background-color: var(--control-alt-fill-active);
       }
 
       .pt-switch:checked {
@@ -1077,10 +1087,10 @@
         border-color: transparent;
       }
 
-      /* Inside 38px inner box: 38 - 15 = 23px start, 23 + 12 = 35px -> 3px right gap */
+      /* Inside 38px inner box: 3px right gap at rest, 2px on hover/active */
       .pt-switch:checked::before {
-        inset-inline-start: calc(100% - 15px);
-        background-color: var(--text-on-accent);
+        inset-inline-start: calc(100% - 0.9375rem);
+        background-color: var(--text-on-accent-primary);
       }
 
       .pt-switch:checked:hover:not(:disabled) {
@@ -1091,14 +1101,12 @@
         background-color: var(--accent-fill-active);
       }
 
-      /* 38 - 16 = 22px start, 22 + 14 = 36px -> 2px symmetric right gap */
       .pt-switch:checked:hover:not(:disabled)::before {
-        inset-inline-start: calc(100% - 16px);
+        inset-inline-start: calc(100% - 1rem);
       }
 
-      /* 38 - 19 = 19px start, 19 + 17 = 36px -> 2px right gap, stretches inward left */
       .pt-switch:checked:active:not(:disabled)::before {
-        inset-inline-start: calc(100% - 19px);
+        inset-inline-start: calc(100% - 1.1875rem);
       }
 
       .pt-switch:disabled {
@@ -1108,9 +1116,9 @@
 
       @media (prefers-reduced-motion: no-preference) {
         .pt-switch::before {
-          transition-property: inset-inline-start, inline-size, block-size, background-color;
-          transition-duration: var(--motion-duration-normal);
-          transition-timing-function: var(--motion-ease-standard);
+          transition-property: inset-inline-start, background-color, inline-size, block-size;
+          transition-duration: var(--motion-duration-normal), var(--motion-duration-normal), var(--motion-duration-fast), var(--motion-duration-fast);
+          transition-timing-function: var(--motion-ease-standard), var(--motion-ease-standard), var(--motion-ease-decelerate), var(--motion-ease-decelerate);
         }
       }
 
@@ -1175,7 +1183,7 @@
 
       .pt-button[data-variant="accent"] {
         background-color: var(--accent-fill-default);
-        color: var(--text-on-accent);
+        color: var(--text-on-accent-primary);
         border-color: transparent;
         border-block-start-color: var(--stroke-accent-elevation-top);
         border-block-end-color: var(--stroke-accent-elevation-bottom);
@@ -1265,12 +1273,12 @@
         }
 
         .pt-select::picker(select) {
-          border-radius: var(--radius-dialog);
+          border-radius: var(--radius-overlay);
           border: 1px solid var(--stroke-card);
           background-color: var(--surface-flyout);
           color: var(--text-primary);
           padding: var(--space-1);
-          box-shadow: 0 8px 24px rgb(0 0 0 / 0.18);
+          box-shadow: var(--shadow-flyout);
           opacity: 0;
           transition-property: opacity, transform, display, overlay;
           transition-duration: var(--motion-duration-fast);
@@ -1378,8 +1386,8 @@
         display: flex;
         align-items: flex-start;
         gap: var(--space-3);
-        min-block-size: 36px;
-        padding-block: 6px;
+        min-block-size: 2.25rem;
+        padding-block: 0.375rem;
         cursor: default;
       }
 
@@ -1393,9 +1401,9 @@
         inline-size: 1.25rem;
         block-size: 1.25rem;
         margin: 1px 0 0 0;
-        border-radius: var(--radius-pill);
+        border-radius: var(--radius-full);
         border: 1px solid var(--stroke-control-strong);
-        background-color: var(--control-choice-fill);
+        background-color: var(--control-alt-fill);
         flex-shrink: 0;
         cursor: default;
         transition-property: background-color, border-color;
@@ -1404,11 +1412,11 @@
       }
 
       .pt-radio-row:hover > .pt-radio:enabled:not(:checked) {
-        background-color: var(--control-choice-fill-hover);
+        background-color: var(--control-alt-fill-hover);
       }
 
       .pt-radio-row:active > .pt-radio:enabled:not(:checked) {
-        background-color: var(--control-choice-fill-active);
+        background-color: var(--control-alt-fill-active);
         border-color: var(--stroke-control-strong-muted);
       }
 
@@ -1432,10 +1440,10 @@
         position: absolute;
         inset-block-start: 50%;
         inset-inline-start: 50%;
-        inline-size: .5rem;
-        block-size: .5rem;
-        border-radius: var(--radius-pill);
-        background-color: var(--text-on-accent);
+        inline-size: 0.75rem;
+        block-size: 0.75rem;
+        border-radius: var(--radius-full);
+        background-color: var(--text-on-accent-primary);
         opacity: 0;
         transform: translate(-50%, -50%) scale(0);
       }
@@ -1452,12 +1460,12 @@
           transition-timing-function: var(--motion-ease-decelerate);
         }
 
-        .pt-radio:checked:hover:not(:disabled)::after {
-          transform: translate(-50%, -50%) scale(1.15);
+        .pt-radio-row:hover > .pt-radio:enabled:checked::after {
+          transform: translate(-50%, -50%) scale(1.167);
         }
 
-        .pt-radio:checked:active:not(:disabled)::after {
-          transform: translate(-50%, -50%) scale(0.85);
+        .pt-radio-row:active > .pt-radio:enabled:checked::after {
+          transform: translate(-50%, -50%) scale(0.833);
         }
       }
 
@@ -1479,14 +1487,14 @@
 
       .pt-radio-rec {
         color: var(--accent-text);
-        font-family: var(--font-family-small);
-        font-size: var(--font-size-caption);
+        font-family: var(--font-small);
+        font-size: var(--text-size-caption);
         margin-inline-start: var(--space-2);
       }
 
       .pt-reason-line {
-        font-family: var(--font-family-small);
-        font-size: var(--font-size-caption);
+        font-family: var(--font-small);
+        font-size: var(--text-size-caption);
         color: var(--text-secondary);
       }
 
@@ -1535,17 +1543,17 @@
         margin: 0;
         border-radius: var(--radius-control);
         border: 1px solid var(--stroke-control-strong);
-        background-color: var(--control-choice-fill);
+        background-color: var(--control-alt-fill);
         flex-shrink: 0;
         cursor: default;
       }
 
       .pt-check-item:hover > .pt-checkbox:enabled:not(:checked) {
-        background-color: var(--control-choice-fill-hover);
+        background-color: var(--control-alt-fill-hover);
       }
 
       .pt-check-item:active > .pt-checkbox:enabled:not(:checked) {
-        background-color: var(--control-choice-fill-active);
+        background-color: var(--control-alt-fill-active);
         border-color: var(--stroke-control-strong-muted);
       }
 
@@ -1565,11 +1573,12 @@
       }
 
       .pt-checkmark {
+        --_mark-delay: 40ms;
         grid-area: 1 / 1;
         place-self: center;
         inline-size: .75rem;
         block-size: .75rem;
-        color: var(--text-on-accent);
+        color: var(--text-on-accent-primary);
         pointer-events: none;
         opacity: 0;
       }
@@ -1588,7 +1597,7 @@
 
         .pt-checkbox:checked + .pt-checkmark path {
           stroke-dashoffset: 0;
-          transition: stroke-dashoffset var(--motion-duration-normal) var(--motion-ease-decelerate) var(--checkbox-mark-delay);
+          transition: stroke-dashoffset var(--motion-duration-normal) var(--motion-ease-decelerate) var(--_mark-delay);
         }
       }
 
@@ -1657,7 +1666,7 @@
 
       .pt-slider::-webkit-slider-runnable-track {
         block-size: .25rem;
-        border-radius: var(--radius-pill);
+        border-radius: var(--radius-full);
         background: linear-gradient(
           to right,
           var(--accent-fill-default) var(--slider-progress, 0%),
@@ -1670,7 +1679,7 @@
         inline-size: 1.125rem;
         block-size: 1.125rem;
         margin-block-start: -0.4375rem;
-        border-radius: var(--radius-pill);
+        border-radius: var(--radius-full);
         background-color: var(--accent-fill-default);
         border: 3px solid var(--surface-control-solid);
         box-shadow: 0 0 0 1px var(--stroke-control-strong);
@@ -1718,9 +1727,17 @@
         min-block-size: 3rem;
         padding-inline: var(--space-4);
         padding-block: var(--space-3);
-        border-radius: var(--radius-card);
+        border-radius: var(--radius-control);
         border: 1px solid var(--stroke-card);
         background-color: var(--status-info-bg);
+      }
+
+      .pt-infobar-top {
+        margin-block-start: var(--space-4);
+      }
+
+      .pt-infobar-spaced {
+        margin-block: var(--space-2);
       }
 
       .pt-infobar[data-tone="caution"] {
@@ -1790,8 +1807,12 @@
         border: 1px solid var(--stroke-divider);
         background-color: var(--control-subtle-active);
         color: var(--text-secondary);
-        font-family: var(--font-family-small);
-        font-size: var(--font-size-caption);
+        font-family: var(--font-small);
+        font-size: var(--text-size-caption);
+      }
+
+      .pt-tag-inline {
+        margin-inline-start: var(--space-2);
       }
 
       /*
@@ -1803,15 +1824,15 @@
        * and return-focus automatically inside WebView2.
        */
       .pt-dialog {
-        max-inline-size: min(548px, calc(100vw - 32px));
+        max-inline-size: min(34.25rem, calc(100vw - 2rem));
         inline-size: 100%;
-        max-block-size: calc(100dvh - 32px);
+        max-block-size: calc(100dvh - 2rem);
         padding: 0;
-        border-radius: var(--radius-dialog);
+        border-radius: var(--radius-overlay);
         border: 1px solid var(--stroke-dialog);
         background-color: var(--surface-dialog);
         color: var(--text-primary);
-        box-shadow: 0 24px 48px rgb(0 0 0 / 0.28);
+        box-shadow: var(--shadow-dialog);
         opacity: 0;
         transition-property: opacity, transform, display, overlay;
         transition-duration: var(--motion-duration-normal);
@@ -1820,12 +1841,12 @@
       }
 
       .pt-dialog[data-size="wide"] {
-        max-inline-size: min(768px, calc(100vw - 32px));
+        max-inline-size: min(48rem, calc(100vw - 2rem));
       }
 
       .pt-dialog[open] {
         opacity: 1;
-        transition-duration: var(--motion-duration-slow);
+        transition-duration: var(--motion-duration-fast), var(--motion-duration-slow), var(--motion-duration-slow), var(--motion-duration-slow);
         transition-timing-function: var(--motion-ease-decelerate);
       }
 
@@ -1836,7 +1857,7 @@
       }
 
       .pt-dialog::backdrop {
-        background-color: rgb(0 0 0 / 0);
+        background-color: var(--surface-scrim-transparent);
         transition-property: background-color, display, overlay;
         transition-duration: var(--motion-duration-normal);
         transition-timing-function: var(--motion-ease-accelerate);
@@ -1851,13 +1872,13 @@
 
       @starting-style {
         .pt-dialog[open]::backdrop {
-          background-color: rgb(0 0 0 / 0);
+          background-color: var(--surface-scrim-transparent);
         }
       }
 
       @media (prefers-reduced-motion: no-preference) {
         .pt-dialog {
-          transform: scale(1.04);
+          transform: scale(1.05);
         }
 
         .pt-dialog[open] {
@@ -1866,7 +1887,7 @@
 
         @starting-style {
           .pt-dialog[open] {
-            transform: scale(1.04);
+            transform: scale(1.05);
           }
         }
       }
@@ -1883,7 +1904,7 @@
       .pt-dialog-shell {
         display: flex;
         flex-direction: column;
-        max-block-size: calc(100dvh - 32px);
+        max-block-size: calc(100dvh - 2rem);
       }
 
       .pt-dialog-header,
@@ -1897,13 +1918,14 @@
       }
 
       .pt-dialog-title {
-        font-family: var(--font-family-display);
-        font-size: var(--font-size-subtitle);
-        line-height: var(--line-height-subtitle);
+        font-family: var(--font-display);
+        font-size: var(--text-size-subtitle);
+        line-height: var(--leading-subtitle);
         font-weight: 600;
       }
 
       .pt-dialog-body {
+        container-type: inline-size;
         padding-inline: var(--space-6);
         /*
          * Top 4px breathing room prevents programmatic focus rings on first
@@ -1914,7 +1936,14 @@
         overflow-y: auto;
         flex: 1 1 auto;
         min-block-size: 0;
+      }
 
+      .pt-dialog-body-stack {
+        gap: var(--space-3);
+      }
+
+      .pt-probe-list {
+        gap: var(--space-2);
       }
 
       .pt-dialog-footer {
@@ -1931,8 +1960,8 @@
       .pt-table {
         inline-size: 100%;
         border-collapse: collapse;
-        font-family: var(--font-family-small);
-        font-size: var(--font-size-caption);
+        font-family: var(--font-small);
+        font-size: var(--text-size-caption);
       }
 
       .pt-table th,
@@ -1962,14 +1991,26 @@
         display: none;
       }
 
+      @container (inline-size < 40rem) {
+        .pt-compare-table-wrap {
+          display: none;
+        }
+
+        .pt-compare-cards {
+          display: flex;
+          flex-direction: column;
+          gap: var(--space-3);
+        }
+      }
+
       .pt-log-pre {
         margin: 0;
         padding: var(--space-3);
         border-radius: var(--radius-control);
         border: 1px solid var(--stroke-divider);
         background-color: var(--surface-card-secondary);
-        font-family: var(--font-family-mono);
-        font-size: var(--font-size-caption);
+        font-family: var(--font-mono);
+        font-size: var(--text-size-caption);
         overflow-x: auto;
         white-space: pre;
         /* Diagnostic log excerpts must remain selectable for issue reports. */
@@ -2038,9 +2079,39 @@
 
       .pt-section-heading {
         margin-block: var(--space-4) var(--space-2);
-        font-size: var(--font-size-body);
+        font-size: var(--text-size-body);
         font-weight: 600;
         color: var(--text-primary);
+      }
+
+      .pt-section-header-row {
+        margin-block: var(--space-4) var(--space-2);
+      }
+
+      .pt-section-header-row > .pt-section-heading {
+        margin: 0;
+      }
+
+      .pt-section-note {
+        margin-block-end: var(--space-2);
+      }
+
+      .pt-page-note {
+        margin-block: var(--space-2) var(--space-4);
+      }
+
+      .pt-row-between {
+        justify-content: space-between;
+      }
+
+      .pt-mode-footer {
+        justify-content: space-between;
+        align-items: flex-start;
+        margin-block-start: var(--space-1);
+      }
+
+      .pt-inline-disclosure-wrap {
+        margin-block-start: var(--space-2);
       }
 
       .pt-slider-row {
@@ -2058,8 +2129,8 @@
       .pt-slider-readout {
         min-inline-size: 6rem;
         text-align: end;
-        font-family: var(--font-family-small);
-        font-size: var(--font-size-caption);
+        font-family: var(--font-small);
+        font-size: var(--text-size-caption);
         color: var(--text-secondary);
       }
 
@@ -2121,7 +2192,7 @@
           z-index: 60;
           background-color: var(--surface-drawer);
           border-inline-end: 1px solid var(--stroke-card);
-          box-shadow: 0 12px 32px rgb(0 0 0 / 0.24);
+          box-shadow: var(--shadow-drawer);
           overflow-y: auto;
           opacity: 0;
           transition-property: opacity, transform, display;
@@ -2148,7 +2219,7 @@
           position: fixed;
           inset: 0;
           z-index: 50;
-          background-color: rgb(0 0 0 / 0);
+          background-color: var(--surface-scrim-transparent);
           transition-property: background-color, display;
           transition-duration: var(--motion-duration-normal);
           transition-timing-function: var(--motion-ease-accelerate);
@@ -2157,14 +2228,14 @@
 
         .pt-nav-scrim[data-open="true"] {
           display: block;
-          background-color: rgb(0 0 0 / 0.35);
+          background-color: var(--surface-drawer-scrim);
           transition-duration: var(--motion-duration-slow);
           transition-timing-function: var(--motion-ease-decelerate);
         }
 
         @starting-style {
           .pt-nav-scrim[data-open="true"] {
-            background-color: rgb(0 0 0 / 0);
+            background-color: var(--surface-scrim-transparent);
           }
         }
 
@@ -2196,34 +2267,6 @@
         .pt-main {
           padding-inline: var(--space-4);
           padding-block: var(--space-4) var(--space-6);
-        }
-
-        .pt-card,
-        .pt-expander-row-inline {
-          flex-wrap: wrap;
-        }
-
-        .pt-expander-summary {
-          flex-wrap: wrap;
-        }
-
-        .pt-slider-row {
-          grid-template-columns: minmax(0, 1fr);
-        }
-
-        .pt-slider-readout {
-          text-align: start;
-        }
-
-        /* Comparison dialog switches from table to stacked cards below 760px */
-        .pt-compare-table-wrap {
-          display: none;
-        }
-
-        .pt-compare-cards {
-          display: flex;
-          flex-direction: column;
-          gap: var(--space-3);
         }
       }
     }
@@ -2424,6 +2467,7 @@
         "status.title": "État",
         "status.section.summary": "Fonctionnement actuel",
         "status.tierCard.title": "Palier effectif",
+        "status.tierCard.label": "Palier effectif\u00A0:",
         "status.tier.active": "Actif",
         "status.tier.away": "Absent",
         "status.tier.drowsy": "Somnolent",
@@ -2525,7 +2569,7 @@
         "monitors.mode.off.title": "Éteindre complètement l'écran",
         "monitors.mode.off.short": "Écran totalement noir et économie maximale.",
         "monitors.mode.standby.title": "Mettre en veille",
-        "monitors.mode.standby.short": "Écran noir, proche de l'arrêt ; garde parfois le hub USB alimenté.",
+        "monitors.mode.standby.short": "Écran noir, proche de l'arrêt\u00A0; garde parfois le hub USB alimenté.",
         "monitors.mode.cutSignal.title": "Couper le signal vidéo",
         "monitors.mode.cutSignal.short": "Détache cet écran du bureau Windows pour qu'il passe en veille «\u00A0Aucun signal\u00A0».",
         "monitors.mode.dimOnly.title": "Baisser la luminosité au minimum",
@@ -2569,7 +2613,7 @@
         "monitors.mode.cutSignal.detail.power": "Faible en veille «\u00A0Aucun signal\u00A0», mais maintient les écrans non gérés allumés.",
         "monitors.mode.cutSignal.detail.recovery": "Réattachement automatique au déverrouillage.",
 
-        "monitors.mode.dimOnly.detail.screen": "Reste allumé au rétroéclairage minimal ; légère lueur visible.",
+        "monitors.mode.dimOnly.detail.screen": "Reste allumé au rétroéclairage minimal\u00A0; légère lueur visible.",
         "monitors.mode.dimOnly.detail.usb": "Hub USB garanti alimenté en permanence.",
         "monitors.mode.dimOnly.detail.hello": "Reconnaissance faciale immédiate au déverrouillage.",
         "monitors.mode.dimOnly.detail.windows": "Aucun déplacement de fenêtres.",
@@ -2633,7 +2677,7 @@
         "tiers.section.explain": "Fonctionnement des trois paliers",
         "tiers.explain.active": "Présence locale détectée\u00A0: profil Windows normal inchangé, aucune mesure CPU périodique.",
         "tiers.explain.away": "Session verrouillée, distante ou inactive\u00A0: politique d'écran appliquée, puissance normale conservée (baux de diffusion et tâches distantes préservés).",
-        "tiers.explain.drowsy": "Inoccupé avec charge CPU faible et continue pendant le délai de calme\u00A0: restrictions légères et réversibles ; sort rapidement dès qu'une charge soutenue reprend.",
+        "tiers.explain.drowsy": "Inoccupé avec charge CPU faible et continue pendant le délai de calme\u00A0: restrictions légères et réversibles\u00A0; sort rapidement dès qu'une charge soutenue reprend.",
         "tiers.section.controls": "Contrôle et débogage",
         "tiers.pause.title": "Mettre les paliers en pause",
         "tiers.pause.desc": "Maintient le comportement normal (Actif) et arrête l'observation. Ne coupe pas le maintien éveillé.",
@@ -2766,6 +2810,7 @@
         "status.title": "Status",
         "status.section.summary": "Current operation",
         "status.tierCard.title": "Effective tier",
+        "status.tierCard.label": "Effective tier:",
         "status.tier.active": "Active",
         "status.tier.away": "Away",
         "status.tier.drowsy": "Drowsy",
@@ -3688,7 +3733,7 @@
             .map(
               (ev) => `
                 <div class="pt-expander-row pt-expander-row-inline">
-                  <span class="pt-card-desc" style="color: var(--text-primary);">${escapeHtml(t(ev.key, ev.params))}</span>
+                  <span class="pt-card-desc pt-card-desc-primary">${escapeHtml(t(ev.key, ev.params))}</span>
                   <span class="pt-card-desc u-tabular">${escapeHtml(formatTime(ev.hour, ev.min, ev.sec))}</span>
                 </div>
               `
@@ -3704,7 +3749,7 @@
         ${
           eff.streamThrottleWarn
             ? `
-              <div class="pt-infobar" data-tone="caution" role="alert" style="margin-block-start: var(--space-4);">
+              <div class="pt-infobar pt-infobar-top" data-tone="caution" role="alert">
                 <div class="pt-infobar-lead">
                   ${CAUTION_SVG}
                   <div>
@@ -3727,8 +3772,8 @@
               ${CARD_ICONS.tier}
               <div class="pt-card-text">
                 <span class="pt-card-title">
-                  ${escapeHtml(t("status.tierCard.title"))}\u00A0: <strong>${escapeHtml(tierLabel)}</strong>
-                  ${eff.forced ? `<span class="pt-tag" style="margin-inline-start: var(--space-2);">${escapeHtml(t("status.tier.forcedTag"))}</span>` : ""}
+                  ${escapeHtml(t("status.tierCard.label"))} <strong>${escapeHtml(tierLabel)}</strong>
+                  ${eff.forced ? `<span class="pt-tag pt-tag-inline">${escapeHtml(t("status.tier.forcedTag"))}</span>` : ""}
                 </span>
                 <span class="pt-card-desc">${escapeHtml(t("status.tier.causeLine", { cause: t(eff.causeKey, eff.causeParams) }))}</span>
                 <span class="pt-card-desc">${escapeHtml(t("status.tier.samplerLine", { sampler: t(eff.samplerKey) }))}</span>
@@ -3763,19 +3808,19 @@
         <h2 class="pt-section-heading">${escapeHtml(t("status.section.monitors"))}</h2>
         <div class="u-stack">${monitorsHtml}</div>
 
-        <div class="pt-page-header" style="margin-block: var(--space-4) var(--space-2);">
-          <h2 class="pt-section-heading" id="status-leases-heading" tabindex="-1" style="margin: 0;">${escapeHtml(t("status.section.leases"))}</h2>
+        <div class="pt-page-header pt-section-header-row">
+          <h2 class="pt-section-heading" id="status-leases-heading" tabindex="-1">${escapeHtml(t("status.section.leases"))}</h2>
           ${
             state.leases.length > 0
               ? `<button type="button" class="pt-button" data-action="release-all-leases">${escapeHtml(t("status.leases.releaseAll"))}</button>`
               : ""
           }
         </div>
-        <p class="pt-card-desc" style="margin-block-end: var(--space-2);">${escapeHtml(t("status.leases.note"))}</p>
+        <p class="pt-card-desc pt-section-note">${escapeHtml(t("status.leases.note"))}</p>
         <div class="u-stack">${leasesHtml}</div>
 
         <h2 class="pt-section-heading">${escapeHtml(t("status.section.events"))}</h2>
-        <div class="pt-card-block" style="padding: 0;">
+        <div class="pt-card-block pt-card-block-flush">
           ${eventsHtml}
         </div>
       `;
@@ -3915,7 +3960,7 @@
                 <!-- Hub declarations (plain group, no <fieldset> border strikethrough) -->
                 <div class="pt-expander-row" role="group" aria-labelledby="hub-heading-${m.id}">
                   <div class="pt-card-text">
-                    <span class="pt-card-title" id="hub-heading-${m.id}" style="font-weight: 600;">${escapeHtml(t("monitors.hub.heading"))}</span>
+                    <span class="pt-card-title pt-card-title-strong" id="hub-heading-${m.id}">${escapeHtml(t("monitors.hub.heading"))}</span>
                     <span class="pt-card-desc">${escapeHtml(t("monitors.hub.desc"))}</span>
                   </div>
                   <div class="pt-check-list">
@@ -4009,10 +4054,10 @@
 
                 <!-- Off mode plain radio list + contextual Learn more -->
                 <div class="pt-expander-row" role="radiogroup" aria-labelledby="mode-heading-${m.id}">
-                  <span class="pt-card-title" id="mode-heading-${m.id}" style="font-weight: 600;">${escapeHtml(t("monitors.mode.heading"))}</span>
+                  <span class="pt-card-title pt-card-title-strong" id="mode-heading-${m.id}">${escapeHtml(t("monitors.mode.heading"))}</span>
                   <div class="pt-radio-list">${radioRows}</div>
 
-                  <div class="u-cluster" style="justify-content: space-between; align-items: flex-start; margin-block-start: var(--space-1);">
+                  <div class="u-cluster pt-mode-footer">
                     <details class="pt-inline-details" data-disclosure-id="learn-${m.id}" ${state.openDisclosures[`learn-${m.id}`] ? "open" : ""}>
                       <summary>${escapeHtml(t("monitors.learn.title", { mode: t(`monitors.mode.${infoMode}.title`) }))} ${CHEVRON_SVG}</summary>
                       <dl class="pt-detail-list">${learnItems}</dl>
@@ -4055,7 +4100,7 @@
           </div>
         </header>
         ${anyOwnedOff && streamYield ? `<p class="pt-card-desc" id="restore-lease-reason">${escapeHtml(t("monitors.restore.lease"))}</p>` : ""}
-        <p class="pt-card-desc" style="margin-block: var(--space-2) var(--space-4);">${escapeHtml(
+        <p class="pt-card-desc pt-page-note">${escapeHtml(
           t("monitors.windowsTimeoutNote", {
             winTimeout: formatNum(state.windowsDisplayTimeoutMin),
             lockTimeout: formatNum(state.windowsLockTimeoutMin)
@@ -4215,8 +4260,8 @@
         <h2 class="pt-section-heading">${escapeHtml(t("tiers.section.presets"))}</h2>
         <div class="u-stack">
           <div class="pt-card-block" role="radiogroup" aria-labelledby="tiers-presets-legend">
-            <div class="u-cluster" style="justify-content: space-between;">
-              <span class="pt-card-title" id="tiers-presets-legend" style="font-weight: 600;">${escapeHtml(t("tiers.presets.legend"))}</span>
+            <div class="u-cluster pt-row-between">
+              <span class="pt-card-title pt-card-title-strong" id="tiers-presets-legend">${escapeHtml(t("tiers.presets.legend"))}</span>
               ${state.preset === "custom" ? `<span class="pt-tag" id="tiers-custom-tag">${escapeHtml(t("tiers.preset.custom"))}</span>` : ""}
             </div>
             <div class="pt-radio-list">${presetRows}</div>
@@ -4325,7 +4370,7 @@
             </div>
           </div>
 
-          <div class="pt-infobar" data-tone="caution" style="margin-block: var(--space-2);">
+          <div class="pt-infobar pt-infobar-spaced" data-tone="caution">
             <div class="pt-infobar-lead">
               ${CAUTION_SVG}
               <div>
@@ -4360,7 +4405,7 @@
                 })}
               </div>
               <div class="pt-expander-row">
-                <span class="pt-card-title" style="font-weight: 600;">${escapeHtml(t("keepAwake.schedule.days"))}</span>
+                <span class="pt-card-title pt-card-title-strong">${escapeHtml(t("keepAwake.schedule.days"))}</span>
                 <div class="pt-check-list">${daysHtml}</div>
                 <div class="u-cluster">
                   <label class="u-cluster">
@@ -4377,10 +4422,10 @@
             </div>
           </details>
 
-          <div style="margin-block-start: var(--space-2);">
+          <div class="pt-inline-disclosure-wrap">
             <details class="pt-inline-details" data-disclosure-id="ka-tech" ${state.openDisclosures["ka-tech"] ? "open" : ""}>
               <summary>${escapeHtml(t("common.technicalDetails"))} ${CHEVRON_SVG}</summary>
-              <div class="pt-card-block" style="margin-block-start: var(--space-2);">
+              <div class="pt-card-block pt-inline-disclosure-wrap">
                 <span class="pt-card-desc">${escapeHtml(t("keepAwake.tech.api"))}</span>
               </div>
             </details>
@@ -4456,7 +4501,7 @@
                 <span class="pt-card-desc">${escapeHtml(t("general.tray.desc"))}</span>
                 ${
                   !state.general.showTrayIcon
-                    ? `<span class="pt-card-desc" style="color: var(--text-primary);">${escapeHtml(t("general.tray.hiddenNote"))}</span>`
+                    ? `<span class="pt-card-desc pt-card-desc-primary">${escapeHtml(t("general.tray.hiddenNote"))}</span>`
                     : ""
                 }
               </div>
@@ -4508,7 +4553,7 @@
         <header class="pt-page-header">
           <h1 tabindex="-1">${escapeHtml(t("mockup.stoppedTitle"))}</h1>
         </header>
-        <div class="pt-infobar" data-tone="info" style="margin-block-start: var(--space-4);">
+        <div class="pt-infobar pt-infobar-top" data-tone="info">
           <div class="pt-infobar-lead">
             ${INFO_SVG}
             <div class="pt-infobar-body">${escapeHtml(t("mockup.stoppedBody"))}</div>
@@ -4542,7 +4587,7 @@
         (mode) => `
           <article class="pt-card-block">
             <h3>${escapeHtml(t(`monitors.mode.${mode}.title`))}</h3>
-            <dl class="pt-detail-list" style="margin: 0; border: 0; padding: 0;">
+            <dl class="pt-detail-list pt-detail-list-plain">
               <div><dt>${escapeHtml(t("compare.col.screen"))}</dt><dd>${escapeHtml(t(`monitors.mode.${mode}.detail.screen`))}</dd></div>
               <div><dt>${escapeHtml(t("compare.col.usb"))}</dt><dd>${escapeHtml(t(`monitors.mode.${mode}.detail.usb`))}</dd></div>
               <div><dt>${escapeHtml(t("compare.col.hello"))}</dt><dd>${escapeHtml(t(`monitors.mode.${mode}.detail.hello`))}</dd></div>
@@ -4558,7 +4603,7 @@
           <div class="pt-dialog-header">
             <h2 class="pt-dialog-title" id="dialog-compare-title">${escapeHtml(t("compare.title"))}</h2>
           </div>
-          <div class="pt-dialog-body u-stack" style="gap: var(--space-3);">
+          <div class="pt-dialog-body u-stack pt-dialog-body-stack">
             <p class="pt-card-desc">${escapeHtml(t("compare.intro"))}</p>
             <div class="pt-compare-table-wrap">
               <table class="pt-table">
@@ -4614,7 +4659,7 @@
           <div class="pt-dialog-header">
             <h2 class="pt-dialog-title" id="dialog-guided-test-title"></h2>
           </div>
-          <div class="pt-dialog-body u-stack" style="gap: var(--space-3);" id="guided-body"></div>
+          <div class="pt-dialog-body u-stack pt-dialog-body-stack" id="guided-body"></div>
           <div class="pt-dialog-footer" id="guided-footer"></div>
         </div>
       `;
@@ -4654,7 +4699,7 @@
         stepHtml = `
           <h3 id="guided-step-heading" tabindex="-1">${escapeHtml(t("guided.step2.title"))}</h3>
           <p>${escapeHtml(t("guided.step2.body"))}</p>
-          <div class="u-stack" style="gap: var(--space-2);">
+          <div class="u-stack pt-probe-list">
             ${probeChecks
               .map(
                 (pk) => `
@@ -4721,7 +4766,7 @@
           <div class="pt-dialog-header">
             <h2 class="pt-dialog-title" id="dialog-logs-title">${escapeHtml(t("general.logsDialog.title"))}</h2>
           </div>
-          <div class="pt-dialog-body u-stack" style="gap: var(--space-3);">
+          <div class="pt-dialog-body u-stack pt-dialog-body-stack">
             <p class="pt-card-desc">${escapeHtml(t("general.logsDialog.note"))}</p>
             <pre class="pt-log-pre">${escapeHtml(sampleLog)}</pre>
           </div>
