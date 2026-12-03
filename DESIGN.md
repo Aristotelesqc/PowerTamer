@@ -8,7 +8,7 @@ colors:
   primary: "#005FB8"
   primary-hover: "#186EBE"
   on-primary: "#FFFFFF"
-  accent-text: "#005A9E"
+  accent-text: "#003E92"
   surface-base: "#F3F3F3"
   surface-card: "#FBFBFB"
   surface-card-secondary: "#F5F5F5"
@@ -27,7 +27,7 @@ colors:
   status-critical-bg: "#FDE7E9"
   status-success-fg: "#0F7B0F"
   status-success-bg: "#DFF6DD"
-  status-info-fg: "#005FB8"
+  status-info-fg: "#0078D4"
   status-info-bg: "#F5F5F5"
 typography:
   caption:
@@ -99,7 +99,7 @@ components:
     typography: "{typography.body}"
     rounded: "{rounded.control}"
     padding: "{spacing.space-3}"
-    height: 2.5rem
+    height: 2.25rem
   nav-item-selected:
     backgroundColor: "{colors.control-subtle-hover}"
     textColor: "{colors.text-primary}"
@@ -129,7 +129,7 @@ components:
     textColor: "{colors.text-primary}"
     typography: "{typography.body}"
     rounded: "{rounded.control}"
-    padding: "{spacing.space-3}"
+    padding: 0.6875rem
     height: 2rem
   button-standard-hover:
     backgroundColor: "{colors.control-fill-hover}"
@@ -142,7 +142,7 @@ components:
     textColor: "{colors.on-primary}"
     typography: "{typography.body}"
     rounded: "{rounded.control}"
-    padding: "{spacing.space-3}"
+    padding: 0.6875rem
     height: 2rem
   button-accent-hover:
     backgroundColor: "{colors.primary-hover}"
@@ -152,7 +152,7 @@ components:
     textColor: "{colors.accent-text}"
     typography: "{typography.body}"
     rounded: "{rounded.control}"
-    padding: "{spacing.space-3}"
+    padding: 0.6875rem
     height: 2rem
   button-subtle-hover:
     backgroundColor: "{colors.control-subtle-hover}"
@@ -169,7 +169,7 @@ components:
     textColor: "{colors.text-primary}"
     typography: "{typography.body}"
     rounded: "{rounded.overlay}"
-    padding: "{spacing.space-1}"
+    padding: 0px
   radio-row:
     backgroundColor: "{colors.surface-card}"
     textColor: "{colors.text-primary}"
@@ -273,7 +273,7 @@ This table maps `@google/design.md` front-matter keys to [ADR 0002](docs/adr/000
 | `colors.primary` | `--accent-fill-default` | `#005FB8` (`var(--win-accent-dark-1)` fallback) |
 | `colors.primary-hover` | `--accent-fill-hover` | `#186EBE` (`90%` `#005FB8` over `#F3F3F3`; `#196FBF` over `#FBFBFB`) |
 | `colors.on-primary` | `--text-on-accent-primary` | `#FFFFFF` (opaque) |
-| `colors.accent-text` | `--accent-text` | `#005A9E` (opaque) |
+| `colors.accent-text` | `--accent-text` | `#003E92` (`var(--win-accent-dark-2)` fallback) |
 | `colors.surface-base` | `--surface-window` | `#F3F3F3` (`:root[data-backdrop="solid"]` fallback; `transparent` on Mica) |
 | `colors.surface-card` | `--surface-card` | `#FBFBFB` (over `#F3F3F3`) |
 | `colors.surface-card-secondary` | `--surface-card-secondary` | `#F5F5F5` (over `#F3F3F3`) |
@@ -289,7 +289,7 @@ This table maps `@google/design.md` front-matter keys to [ADR 0002](docs/adr/000
 | `colors.status-caution-fg` / `-bg` | `--status-caution-fg` / `--status-caution-bg` | `#9D5D00` / `#FFF4CE` (opaque) |
 | `colors.status-critical-fg` / `-bg` | `--status-critical-fg` / `--status-critical-bg` | `#C42B1C` / `#FDE7E9` (opaque) |
 | `colors.status-success-fg` / `-bg` | `--status-success-fg` / `--status-success-bg` | `#0F7B0F` / `#DFF6DD` (opaque) |
-| `colors.status-info-fg` / `-bg` | `--status-info-fg` / `--status-info-bg` | `#005FB8` (opaque) / `#F5F5F5` (over `#F3F3F3`) |
+| `colors.status-info-fg` / `-bg` | `--status-info-fg` / `--status-info-bg` | `#0078D4` (`var(--win-accent)` fallback) / `#F5F5F5` (over `#F3F3F3`) |
 | `typography.<role>` | `--font-text` / `--font-display`, `--text-size-<role>`, `--weight-regular` / `--weight-semibold`, `--leading-<role>` | Exact ramp match (`caption`, `body`, `body-strong`, `subtitle`, `title`) |
 | `rounded.<level>` | `--radius-<level>` | Exact match (`none`, `control`, `overlay`, `full`) |
 | `spacing.space-1..10`, `nav-width`, `content-max` | `--space-1..10`, `--nav-width`, `--content-max` | Exact `rem` match |
@@ -332,16 +332,16 @@ Values below are verified against our pinned local WinUI 3 XAML subset in `docs/
 |---|---|---|---|---|---|
 | `--accent-fill-default` | `AccentFillColorDefault` | `#005FB8` *(runtime `--win-accent-dark-1` / `SystemAccentColorDark1`)* | `#60CDFF` *(runtime `--win-accent-light-2` / `SystemAccentColorLight2`)* | `Highlight` | Accent buttons, checked switches, nav selection pill |
 | `--accent-fill-hover` | `AccentFillColorSecondary` | `color-mix(in srgb, var(--accent-fill-default) 90%, transparent)` *(sRGB `#186EBE` over `#F3F3F3`)* | `color-mix(in srgb, var(--accent-fill-default) 90%, transparent)` *(sRGB `#5ABCE9` over `#202020`)* | `Highlight` | Hover on accent controls |
-| `--accent-fill-active` | `AccentFillColorTertiary` | `color-mix(in srgb, var(--accent-fill-default) 80%, transparent)` *(sRGB `#317DC4` over `#F3F3F3`, `#327EC5` over `#FBFBFB`)* | `color-mix(in srgb, var(--accent-fill-default) 80%, transparent)` *(sRGB `#52A9D3` over `#202020`, `#55ABD5` over `#2B2B2B`)* | `Highlight` | Pressed on accent controls (transient `:active`) |
+| `--accent-fill-active` | `AccentFillColorTertiary` | `color-mix(in srgb, var(--accent-fill-default) 80%, transparent)` *(sRGB `#317DC4` over `#F3F3F3`, `#327EC5` over `#FBFBFB`)* | `color-mix(in srgb, var(--accent-fill-default) 80%, transparent)` *(sRGB `#52A9D3` over `#202020`, `#55ADD5` over `#2B2B2B`)* | `Highlight` | Pressed on accent controls (transient `:active`) |
 | `--text-on-accent-primary` | `TextOnAccentFillColorPrimary` | `#FFFFFF` | `#000000` | `HighlightText` | Label on accent buttons, toggle thumb when checked |
-| `--accent-text` | `AccentTextFillColorPrimary` | `#005A9E` | `#99EBFF` | `Highlight` | Subtle text actions and hyperlink buttons |
+| `--accent-text` | `AccentTextFillColorPrimaryBrush` | `#003E92` *(runtime `--win-accent-dark-2` / `SystemAccentColorDark2`)* | `#99EBFF` *(runtime `--win-accent-light-3` / `SystemAccentColorLight3`)* | `Highlight` | Subtle text actions and hyperlink buttons |
 | `--status-caution-fg` | `SystemFillColorCaution` | `#9D5D00` | `#FCE100` | `CanvasText` | Caution `InfoBar` icon |
 | `--status-caution-bg` | `SystemFillColorCautionBackground` | `#FFF4CE` | `#433519` | `Canvas` | Caution `InfoBar` background |
 | `--status-critical-fg` | `SystemFillColorCritical` | `#C42B1C` | `#FF99A4` | `CanvasText` | Critical `InfoBar` icon, single-line unavailable or error note |
 | `--status-critical-bg` | `SystemFillColorCriticalBackground` | `#FDE7E9` | `#442726` | `Canvas` | Critical `InfoBar` background |
 | `--status-success-fg` | `SystemFillColorSuccess` | `#0F7B0F` | `#6CCB5F` | `CanvasText` | Success `InfoBar` icon |
 | `--status-success-bg` | `SystemFillColorSuccessBackground` | `#DFF6DD` | `#393D1B` | `Canvas` | Success `InfoBar` background |
-| `--status-info-fg` | `SystemFillColorAttention` | `#005FB8` | `#60CDFF` | `CanvasText` | Informational `InfoBar` icon |
+| `--status-info-fg` | `SystemFillColorAttentionBrush` | `#0078D4` *(runtime `--win-accent` / `SystemAccentColor`)* | `#60CDFF` *(runtime `--win-accent-light-2` / `SystemAccentColorLight2`)* | `CanvasText` | Informational `InfoBar` icon |
 | `--status-info-bg` | `SystemFillColorAttentionBackground` (`InfoBarInformationalSeverityBackgroundBrush`) | `rgb(246 246 246 / 0.502)` *(`#80F6F6F6`, sRGB `#F5F5F5` over `#F3F3F3`)* | `rgb(255 255 255 / 0.0314)` *(`#08FFFFFF`, sRGB `#272727` over `#202020`)* | `Canvas` | Informational `InfoBar` background |
 | `--focus-outer` | `FocusStrokeColorOuter` | `rgb(0 0 0 / 0.8941)` *(`#E4000000`)* | `#FFFFFF` | `Highlight` | `:focus-visible` `2px solid` outline (`outline-offset: 2px`) |
 | `--focus-inner` | `FocusStrokeColorInner` | `rgb(255 255 255 / 0.702)` *(`#B3FFFFFF`)* | `rgb(0 0 0 / 0.702)` *(`#B3000000`)* | `Canvas` | Inner focus separation where needed |
@@ -387,7 +387,7 @@ Use **Segoe UI Variable** optical families. Never set `font-size` on `html` or `
 
 ### Shell Geometry and Container Adaptation
 
-- **Navigation pane (`>= 760 px`):** Fixed width `17.5rem` (`280 px`). Top header shows a `1.25rem` (`20 px`) app icon and `"PowerTamer"` in `Body Strong`. Navigation rows have `min-block-size: 2.5rem` (`40 px`), `padding-inline: 0.75rem`, `0.25rem` (`4 px`) radius, and a `0.75rem` (`12 px`) gap between the `1rem` (`16 px`) Fluent icon and label.
+- **Navigation pane (`>= 760 px`):** Fixed width `17.5rem` (`280 px`). Top header shows a `1.25rem` (`20 px`) app icon and `"PowerTamer"` in `Body Strong`. Navigation rows have `min-block-size: 2.25rem` (`36 px`, `NavigationViewItemOnLeftMinHeight`), `padding-inline: 0.75rem`, `0.25rem` (`4 px`) radius, and a `0.75rem` (`12 px`) gap between the `1rem` (`16 px`) Fluent icon and label.
 - **Narrow navigation (`< 760 px`):** The persistent pane hides. A compact top bar displays a `2.5rem × 2.5rem` (`40 × 40 px`) subtle hamburger button, the app icon, and `"PowerTamer"`. Activating the button opens a `17.5rem` (`280 px`) inline-start overlay drawer with the identical vertical navigation rows and `3 × 16 px` accent pill. Never replace the drawer with a horizontal tab strip.
 - **Content column:** Left-aligned inside the remaining track with `max-inline-size: 62.5rem` (`1000 px`). Padding is `padding-inline: 2.25rem` (`36 px`) and `padding-block: 1.5rem 2.5rem` at `>= 760 px`, dropping to `padding-inline: 1rem` (`16 px`) below `760 px`.
 - **Responsive component adaptation (`@container`):** Card control slots, `.pt-expander` headers, `.pt-infobar` actions, `.pt-slider` rows, action button groups (`.u-cluster`), and comparison tables declare `container-type: inline-size` on their enclosing region and adapt via `@container` inline-size queries—never viewport breakpoints—so controls wrap or stack cleanly beneath text columns without clipping or horizontal overflow at `760 px` (where the sidebar leaves a `480 px` track), `501 px`, or narrower split panes.
@@ -397,14 +397,14 @@ Use **Segoe UI Variable** optical families. Never set `font-size` on `html` or `
 
 | Token | Value | px (100%) | Primary Usage |
 |---|---|---|---|
-| `space-1` | `0.25rem` | `4 px` | Gap between independent `SettingsCard`s in a group, picker padding |
+| `space-1` | `0.25rem` | `4 px` | Gap between independent `SettingsCard`s in a group |
 | `space-2` | `0.5rem` | `8 px` | Section heading bottom margin, compact inline gaps |
-| `space-3` | `0.75rem` | `12 px` | Button and `ComboBox` inline padding, nav icon-to-label gap, switch label gap |
-| `space-4` | `1rem` | `16 px` | Card block padding, card icon-to-text gap, `InfoBar` inline padding, narrow page inline padding |
-| `space-5` | `1.25rem` | `20 px` | Card inline padding, section heading top margin |
+| `space-3` | `0.75rem` | `12 px` | `ComboBox` inline padding, nav icon-to-label gap, switch label gap |
+| `space-4` | `1rem` | `16 px` | Card padding, card icon-to-text gap, `InfoBar` inline padding, narrow page inline padding |
+| `space-5` | `1.25rem` | `20 px` | Section heading top margin |
 | `space-6` | `1.5rem` | `24 px` | Page top padding, `ContentDialog` padding |
 | `space-9` | `2.25rem` | `36 px` | Desktop page inline padding |
-| `space-10` | `2.5rem` | `40 px` | Page bottom padding, nav row minimum height |
+| `space-10` | `2.5rem` | `40 px` | Page bottom padding |
 
 ### Allowed Utilities ([ADR 0002](docs/adr/0002-css-architecture.md))
 
@@ -495,7 +495,7 @@ The settings window uses 10–12 in-house Svelte 5 components built on native HT
 
 ### Settings Card (`.pt-card`)
 
-- **Anatomy:** Horizontal row (`min-block-size: 4.25rem` / `68 px`, `padding-block: 1rem`, `padding-inline: 1.25rem`, `border-radius: 0.25rem`, `1px solid var(--stroke-card)`, `background: var(--surface-card)`):
+- **Anatomy:** Horizontal row (`min-block-size: 4.25rem` / `68 px`, `padding: 1rem` per `SettingsCardPadding`, `border-radius: 0.25rem`, `1px solid var(--stroke-card)`, `background: var(--surface-card)`):
   1. Inline-start icon slot: `1.25rem` (`20 px`) Fluent icon in `--text-primary`, `1rem` (`16 px`) gap to text.
   2. Text column (`flex: 1 1 auto; min-inline-size: 0`): `Body` (`14 px` Regular `400`) title plus optional `Caption` (`12 px`, `--text-secondary`) description.
   3. Inline-end control slot (`flex-shrink: 0`): `ToggleSwitch`, `ComboBox`, `Button`, or concise status value. Adapts via `@container` inline-size queries so the control slot wraps cleanly underneath the text column without clipping or horizontal overflow at narrow container widths (such as `760 px` with the `280 px` sidebar open, or `501 px`).
@@ -524,11 +524,11 @@ The settings window uses 10–12 in-house Svelte 5 components built on native HT
 
 ### Button and ComboBox (`.pt-button`, `.pt-select`)
 
-- **Button (`.pt-button`):** `min-block-size: 2rem` (`32 px`), `padding-inline: 0.75rem`, `0.25rem` (`4 px`) radius, `Body` (`font-weight: 400`), `white-space: nowrap`. Multi-button action groups wrap via `.u-cluster` and `@container` inline-size rules so actions never clip at `760 px` or `501 px`.
+- **Button (`.pt-button`):** `min-block-size: 2rem` (`32 px`), `padding-inline: 0.6875rem` (`11 px` from `ButtonPadding`), `0.25rem` (`4 px`) radius, `Body` (`font-weight: 400`), `white-space: nowrap`. Multi-button action groups wrap via `.u-cluster` and `@container` inline-size rules so actions never clip at `760 px` or `501 px`.
   - Standard (default): `--control-fill-default`, `1px solid var(--stroke-control)`, directional `--stroke-control-elevation` (`border-block-end-color` in light, `border-block-start-color` in dark).
   - Accent (`data-variant="accent"`): `--accent-fill-default` fill, `--text-on-accent-primary` text. In `forced-colors: active`, apply `forced-color-adjust: none; background-color: Highlight; color: HighlightText; border: 1px solid Highlight` so backplates never obscure the label.
   - Subtle (`data-variant="subtle"`): transparent background, `--accent-text` foreground, `--control-subtle-hover` on hover.
-- **ComboBox (`.pt-select`):** Native `<select>` styled with `appearance: base-select`, `min-block-size: 2rem` (`32 px`), `0.25rem` (`4 px`) radius, directional elevation border, and a `12 px` Fluent chevron indicator. Its `::picker(select)` uses `0.5rem` (`8 px`) radius, `--surface-dialog`, and `1px solid var(--stroke-card)`.
+- **ComboBox (`.pt-select`):** Native `<select>` styled with `appearance: base-select`, `min-block-size: 2rem` (`32 px`), `0.25rem` (`4 px`) radius, directional elevation border, and a `12 px` Fluent chevron indicator. Its `::picker(select)` uses `0.5rem` (`8 px`) radius, zero padding per `ComboBoxDropdownBorderPadding`, `--surface-dialog`, and `1px solid var(--stroke-card)`.
 
 ### Radio Buttons, Checkboxes and Sliders (`.pt-radio`, `.pt-checkbox`, `.pt-slider`)
 

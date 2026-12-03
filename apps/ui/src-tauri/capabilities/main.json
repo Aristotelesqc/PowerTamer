@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "main-capability",
-  "description": "Read shell state and show the settings window after mount",
+  "description": "Read shell state, listen for accent changes, and show the settings window after mount",
   "windows": ["main"],
-  "permissions": ["allow-get-shell-state", "core:window:allow-show"]
+  "permissions": ["allow-get-shell-state", "core:event:allow-listen", "core:window:allow-show"]
 }

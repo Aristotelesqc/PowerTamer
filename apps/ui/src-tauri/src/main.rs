@@ -1,23 +1,45 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod accent;
 mod i18n;
 mod webview;
 
+use accent::{AccentRamp, AccentSettings};
 use std::io;
 use std::process::ExitCode;
 
 use serde::Serialize;
 use tauri::{Manager, State};
 
-#[derive(Clone, Serialize)]
+struct Shell {
+    language: String,
+    mica: bool,
+    accent: Option<AccentSettings>,
+}
+
+#[derive(Serialize)]
 struct ShellState {
     language: String,
     mica: bool,
+    accent: Option<AccentRamp>,
 }
 
 #[tauri::command]
-fn get_shell_state(state: State<'_, ShellState>) -> ShellState {
-    state.inner().clone()
+fn get_shell_state(shell: State<'_, Shell>) -> ShellState {
+    ShellState {
+        language: shell.language.clone(),
+        mica: shell.mica,
+        accent: shell
+            .accent
+            .as_ref()
+            .and_then(|settings| match settings.read() {
+                Ok(ramp) => Some(ramp),
+                Err(error) => {
+                    eprintln!("UI_ACCENT_READ_FAILED: {error}");
+                    None
+                }
+            }),
+    }
 }
 
 fn main() -> ExitCode {
@@ -44,7 +66,18 @@ fn main() -> ExitCode {
                 .ok_or_else(|| io::Error::other("main window missing from Tauri configuration"))?;
             window.set_title(&title)?;
             let mica = window_vibrancy::apply_mica(&window, None).is_ok();
-            app.manage(ShellState { language, mica });
+            let accent = match AccentSettings::new(app.handle().clone()) {
+                Ok(settings) => Some(settings),
+                Err(error) => {
+                    eprintln!("UI_ACCENT_SETTINGS_UNAVAILABLE: {error}");
+                    None
+                }
+            };
+            app.manage(Shell {
+                language,
+                mica,
+                accent,
+            });
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![get_shell_state])

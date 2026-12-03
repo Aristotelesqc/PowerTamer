@@ -8,13 +8,16 @@
     "dev": "vite",
     "build": "vite build",
     "check": "svelte-check --tsconfig ./tsconfig.json --fail-on-warnings",
-    "lint": "stylelint \"src/**/*.{css,svelte}\""
+    "lint": "stylelint \"src/**/*.{css,svelte}\"",
+    "check:architecture": "node scripts/check-css-architecture.mjs",
+    "lint:design": "designmd lint ../../DESIGN.md"
   },
   "dependencies": {
     "@fluent/bundle": "0.19.1",
     "@tauri-apps/api": "2.13.0"
   },
   "devDependencies": {
+    "@google/design.md": "0.4.0",
     "@sveltejs/vite-plugin-svelte": "7.3.2",
     "@tauri-apps/cli": "2.13.0",
     "stylelint": "18.1.0",

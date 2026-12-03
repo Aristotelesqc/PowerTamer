@@ -17,4 +17,5 @@ fluent-bundle = "=0.16.0"
 serde = { version = "=1.0.229", features = ["derive"] }
 tauri = { version = "=2.13.0", features = [] }
 window-vibrancy = "=0.6.0"
+windows = { version = "=0.62.2", features = ["Foundation", "UI_ViewManagement"] }
 windows-sys = { version = "=0.61.2", features = ["Win32_Globalization", "Win32_UI_WindowsAndMessaging"] }

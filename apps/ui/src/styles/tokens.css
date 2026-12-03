@@ -1,1 +1,245 @@
-/* Design tokens belong here. */
+:root {
+  /* Common_themeresources_any.xaml references these OS resources by key.
+     Hex fallbacks come from DESIGN.md and the UI stack prototype. */
+  /* SystemAccentColor */
+  --win-accent: #0078d4;
+  /* SystemAccentColorLight1 */
+  --win-accent-light-1: #0091f8;
+  /* SystemAccentColorLight2 */
+  --win-accent-light-2: #60cdff;
+  /* SystemAccentColorLight3 */
+  --win-accent-light-3: #99ebff;
+  /* SystemAccentColorDark1 */
+  --win-accent-dark-1: #005fb8;
+  /* SystemAccentColorDark2 */
+  --win-accent-dark-2: #003e92;
+  /* SystemAccentColorDark3 (WinRT accent slot; no literal in the XAML) */
+  --win-accent-dark-3: #001a68;
+
+  /* TextBlock_themeresources.xaml: BaseTextBlockStyle uses XamlAutoFontFamily.
+     Windows typography.md supplies line metrics; DESIGN.md selects the CSS optical stacks. */
+  --font-text: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  --font-display: "Segoe UI Variable Display", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  /* CaptionTextBlockStyle and BodyTextBlockStyle: Normal */
+  --weight-regular: 400;
+  /* BaseTextBlockStyle: SemiBold */
+  --weight-semibold: 600;
+  /* CaptionTextBlockFontSize; Windows type ramp 12/16 */
+  --text-size-caption: 0.75rem;
+  --leading-caption: 1.333;
+  /* BodyTextBlockFontSize; Windows type ramp 14/20 */
+  --text-size-body: 0.875rem;
+  --leading-body: 1.429;
+  /* BodyStrongTextBlockStyle inherits BodyTextBlockFontSize and the 14/20 metrics. */
+  --text-size-body-strong: var(--text-size-body);
+  --leading-body-strong: var(--leading-body);
+  /* SubtitleTextBlockFontSize; Windows type ramp 20/28 */
+  --text-size-subtitle: 1.25rem;
+  --leading-subtitle: 1.4;
+  /* TitleTextBlockFontSize; Windows type ramp 28/36 */
+  --text-size-title: 1.75rem;
+  --leading-title: 1.286;
+
+  /* ToggleSwitch_themeresources.xaml: ToggleSwitchTopHeaderMargin, block-end */
+  --space-1: 0.25rem;
+  /* SettingsCard.xaml: SettingsCardVerticalHeaderContentSpacing */
+  --space-2: 0.5rem;
+  /* ComboBox_themeresources.xaml: ComboBoxPadding, inline-start */
+  --space-3: 0.75rem;
+  /* SettingsCard.xaml: SettingsCardPadding */
+  --space-4: 1rem;
+  /* DESIGN.md spacing grid; 20 epx also used by SettingsCardHeaderIconMaxSize in SettingsCard.xaml. */
+  --space-5: 1.25rem;
+  /* ContentDialog_themeresources.xaml: ContentDialogPadding */
+  --space-6: 1.5rem;
+  /* DESIGN.md shell spacing; 36 epx also used by NavigationViewItemOnLeftMinHeight in NavigationView_themeresources.xaml. */
+  --space-9: 2.25rem;
+  /* DESIGN.md shell spacing; 40 epx also used by TopNavigationViewSettingsButtonHeight in NavigationView_themeresources.xaml. */
+  --space-10: 2.5rem;
+  /* DESIGN.md shell geometry: Settings-style pane, independent of the NavigationView default. */
+  --nav-width: 17.5rem;
+  /* Windows guidelines-for-app-settings.md recommends a 1000–1100 epx content column. */
+  --content-max: 62.5rem;
+  /* DESIGN.md flush edge and CSS pill. XAML uses geometry-specific radii,
+     e.g. ToggleSwitch_themeresources.xaml OuterBorder RadiusX/RadiusY. */
+  --radius-none: 0;
+  --radius-full: 9999px;
+  /* CornerRadius_themeresources.xaml: ControlCornerRadius and OverlayCornerRadius */
+  --radius-control: 0.25rem;
+  --radius-overlay: 0.5rem;
+
+  /* SettingsCard.xaml: SettingsCardMinHeight */
+  --settings-card-min-block-size: 4.25rem;
+  /* NavigationView_themeresources.xaml: NavigationViewItemOnLeftMinHeight */
+  --nav-item-min-block-size: var(--space-9);
+  /* NavigationView_themeresources.xaml: NavigationViewSelectionIndicatorWidth / Height */
+  --nav-indicator-inline-size: 0.1875rem;
+  --nav-indicator-block-size: 1rem;
+  /* ToggleSwitch_themeresources.xaml: OuterBorder Width / Height */
+  --switch-inline-size: 2.5rem;
+  --switch-block-size: 1.25rem;
+  /* ComboBox_themeresources.xaml: ComboBoxMinHeight; DESIGN.md uses the same size for buttons. */
+  --control-min-block-size: 2rem;
+  /* Button_themeresources.xaml: ButtonPadding, left and right edges */
+  --button-padding-inline: 0.6875rem;
+  /* DESIGN.md radio row height; the XAML RadioButton layout sizes the glyph separately. */
+  --radio-row-min-block-size: var(--space-9);
+  /* CheckBox_themeresources.xaml: CheckBoxSize */
+  --checkbox-size: 1.25rem;
+  /* InfoBar_themeresources.xaml: InfoBarMinHeight and InfoBarIconFontSize */
+  --infobar-min-block-size: 3rem;
+  --infobar-icon-size: 1rem;
+  /* ContentDialog_themeresources.xaml: ContentDialogMaxWidth */
+  --dialog-max-inline-size: 34.25rem;
+  /* SettingsExpander.xaml: SettingsExpanderItemBorderThickness */
+  --stroke-width: 0.0625rem;
+  /* DESIGN.md CSS focus ring; Windows keyboard-accessibility.md describes the two-tone visual. */
+  --focus-width: 0.125rem;
+  --focus-offset: 0.125rem;
+
+  /* Common_themeresources_any.xaml: ControlFaster/Fast/NormalAnimationDuration */
+  --motion-duration-fast: 83ms;
+  --motion-duration-normal: 167ms;
+  --motion-duration-slow: 250ms;
+  /* SettingsExpander.xaml: ContentPresenter expansion SplineDoubleKeyFrame KeyTime */
+  --motion-duration-expand: 333ms;
+  /* Common_themeresources_any.xaml: ControlFastOutSlowInKeySpline */
+  --motion-ease-decelerate: cubic-bezier(0, 0, 0, 1);
+  /* Windows timing-and-easing.md: Accelerate easing */
+  --motion-ease-accelerate: cubic-bezier(1, 0, 1, 1);
+  /* Windows signature-experiences/motion.md: Point to Point */
+  --motion-ease-standard: cubic-bezier(0.55, 0.55, 0, 1);
+
+  /* Theme keys below are in Common_themeresources_any.xaml (Light, Default).
+     CSS hex alpha transposes XAML #AARRGGBB to #RRGGBBAA. */
+  /* SolidBackgroundFillColorBase supplies the opaque fallback below. */
+  --surface-window: transparent;
+  /* CardBackgroundFillColorDefault */
+  --surface-card: light-dark(#ffffffb3, #ffffff0d);
+  /* CardBackgroundFillColorSecondary */
+  --surface-card-secondary: light-dark(#f6f6f680, #ffffff08);
+  /* ContentDialog_themeresources.xaml: ContentDialogTopOverlay → LayerFillColorAltBrush */
+  --surface-dialog: light-dark(#fff, #ffffff0d);
+  /* ContentDialog_themeresources.xaml: ContentDialogBackground → SolidBackgroundFillColorBaseBrush */
+  --surface-dialog-footer: light-dark(#f3f3f3, #202020);
+  /* ContentDialog_themeresources.xaml: ContentDialogSmokeFill → SmokeFillColorDefaultBrush */
+  --surface-scrim: #0000004d;
+
+  /* CardStrokeColorDefault */
+  --stroke-card: light-dark(#0000000f, #00000019);
+  /* DividerStrokeColorDefault */
+  --stroke-divider: light-dark(#0000000f, #ffffff15);
+  /* ControlStrokeColorDefault */
+  --stroke-control: light-dark(#0000000f, #ffffff12);
+  /* ControlElevationBorderBrush at its 0.33 stop → ControlStrokeColorSecondary */
+  --stroke-control-elevation: light-dark(#00000029, #ffffff18);
+  /* ControlStrongStrokeColorDefault */
+  --stroke-control-strong: light-dark(#00000072, #ffffff8b);
+
+  /* ControlFillColorDefault */
+  --control-fill-default: light-dark(#ffffffb3, #ffffff0f);
+  /* ControlFillColorSecondary */
+  --control-fill-hover: light-dark(#f9f9f980, #ffffff15);
+  /* ControlFillColorTertiary */
+  --control-fill-active: light-dark(#f9f9f94d, #ffffff08);
+  /* ControlFillColorDisabled */
+  --control-fill-disabled: light-dark(#f9f9f94d, #ffffff0b);
+  /* ControlAltFillColorSecondary */
+  --control-alt-fill: light-dark(#00000006, #00000019);
+  /* ControlAltFillColorTertiary */
+  --control-alt-fill-hover: light-dark(#0000000f, #ffffff0b);
+  /* ControlAltFillColorQuarternary */
+  --control-alt-fill-active: light-dark(#00000018, #ffffff12);
+  /* SubtleFillColorSecondary */
+  --control-subtle-hover: light-dark(#00000009, #ffffff0f);
+  /* SubtleFillColorTertiary */
+  --control-subtle-active: light-dark(#00000006, #ffffff0a);
+
+  /* TextFillColorPrimary */
+  --text-primary: light-dark(#000000e4, #fff);
+  /* TextFillColorSecondary */
+  --text-secondary: light-dark(#0000009e, #ffffffc5);
+  /* TextFillColorTertiary */
+  --text-tertiary: light-dark(#00000072, #ffffff87);
+  /* TextFillColorDisabled */
+  --text-disabled: light-dark(#0000005c, #ffffff5d);
+  /* TextOnAccentFillColorPrimary */
+  --text-on-accent-primary: light-dark(#fff, #000);
+  /* AccentTextFillColorPrimaryBrush: SystemAccentColorDark2 / Light3 */
+  --accent-text: light-dark(var(--win-accent-dark-2), var(--win-accent-light-3));
+  /* AccentFillColorDefaultBrush: SystemAccentColorDark1 / Light2 */
+  --accent-fill-default: light-dark(var(--win-accent-dark-1), var(--win-accent-light-2));
+  /* AccentFillColorSecondaryBrush: Opacity="0.9" */
+  --accent-fill-hover: color-mix(in srgb, var(--accent-fill-default) 90%, transparent);
+  /* AccentFillColorTertiaryBrush: Opacity="0.8" */
+  --accent-fill-active: color-mix(in srgb, var(--accent-fill-default) 80%, transparent);
+  /* FocusStrokeColorOuter / FocusStrokeColorInner */
+  --focus-outer: light-dark(#000000e4, #fff);
+  --focus-inner: light-dark(#ffffffb3, #000000b3);
+
+  /* SystemFillColorAttentionBrush: SystemAccentColor / SystemAccentColorLight2 */
+  --status-info-fg: light-dark(var(--win-accent), var(--win-accent-light-2));
+  /* SystemFillColorAttentionBackground */
+  --status-info-bg: light-dark(#f6f6f680, #ffffff08);
+  /* SystemFillColorSuccess / SystemFillColorSuccessBackground */
+  --status-success-fg: light-dark(#0f7b0f, #6ccb5f);
+  --status-success-bg: light-dark(#dff6dd, #393d1b);
+  /* SystemFillColorCaution / SystemFillColorCautionBackground */
+  --status-caution-fg: light-dark(#9d5d00, #fce100);
+  --status-caution-bg: light-dark(#fff4ce, #433519);
+  /* SystemFillColorCritical / SystemFillColorCriticalBackground */
+  --status-critical-fg: light-dark(#c42b1c, #ff99a4);
+  --status-critical-bg: light-dark(#fde7e9, #442726);
+}
+
+:root:where([data-backdrop="solid"]) {
+  /* Common_themeresources_any.xaml: SolidBackgroundFillColorBase */
+  --surface-window: light-dark(#f3f3f3, #202020);
+}
+
+/* DESIGN.md maps the tokens above to the browser's forced-colors palette. */
+@media (forced-colors: active) {
+  :root {
+    --surface-window: Canvas;
+    --surface-card: Canvas;
+    --surface-card-secondary: Canvas;
+    --surface-dialog: Canvas;
+    --surface-dialog-footer: Canvas;
+    /* ContentDialog_themeresources.xaml: HighContrast ContentDialogSmokeFill opacity. */
+    --surface-scrim: color-mix(in srgb, Canvas 80%, transparent);
+    --stroke-card: CanvasText;
+    --stroke-divider: CanvasText;
+    --stroke-control: ButtonText;
+    --stroke-control-elevation: ButtonText;
+    --stroke-control-strong: ButtonText;
+    --control-fill-default: ButtonFace;
+    --control-fill-hover: ButtonFace;
+    --control-fill-active: ButtonFace;
+    --control-fill-disabled: Canvas;
+    --control-alt-fill: Canvas;
+    --control-alt-fill-hover: Canvas;
+    --control-alt-fill-active: Canvas;
+    /* Selected components pair Highlight with HighlightText in their own rules. */
+    --control-subtle-hover: Canvas;
+    --control-subtle-active: Canvas;
+    --text-primary: CanvasText;
+    --text-secondary: CanvasText;
+    --text-tertiary: CanvasText;
+    --text-disabled: GrayText;
+    --text-on-accent-primary: HighlightText;
+    --accent-text: Highlight;
+    --accent-fill-default: Highlight;
+    --accent-fill-hover: Highlight;
+    --accent-fill-active: Highlight;
+    --focus-outer: Highlight;
+    --focus-inner: Canvas;
+    --status-info-fg: CanvasText;
+    --status-info-bg: Canvas;
+    --status-success-fg: CanvasText;
+    --status-success-bg: Canvas;
+    --status-caution-fg: CanvasText;
+    --status-caution-bg: Canvas;
+    --status-critical-fg: CanvasText;
+    --status-critical-bg: Canvas;
+  }
+}
