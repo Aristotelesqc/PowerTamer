@@ -8,4 +8,5 @@ tray-status-paused = Paused
 tray-keep-awake = &Keep the PC awake
 tray-restore-monitors = &Turn monitors back on
 tray-open-logs = &Open the log folder
+tray-autostart = &Start with Windows
 tray-quit = &Quit

@@ -1,5 +1,6 @@
 //! Language-neutral tray state and presentation lifecycle.
 
+use crate::autostart::{self, Action, Status};
 use crate::events::Observation;
 use crate::journal::model::EntryPhase;
 use crate::log::{FieldValue, Logger};
@@ -142,14 +143,16 @@ pub enum MenuAction {
     ToggleKeepAwake,
     RestoreMonitors,
     OpenLogs,
+    ToggleAutostart,
     Quit,
 }
 
 impl MenuAction {
-    pub const ALL: [Self; 4] = [
+    pub const ALL: [Self; 5] = [
         Self::ToggleKeepAwake,
         Self::RestoreMonitors,
         Self::OpenLogs,
+        Self::ToggleAutostart,
         Self::Quit,
     ];
 
@@ -158,6 +161,7 @@ impl MenuAction {
             Self::ToggleKeepAwake => "tray-keep-awake",
             Self::RestoreMonitors => "tray-restore-monitors",
             Self::OpenLogs => "tray-open-logs",
+            Self::ToggleAutostart => "tray-autostart",
             Self::Quit => "tray-quit",
         }
     }
@@ -167,6 +171,7 @@ impl MenuAction {
             Self::ToggleKeepAwake => "toggle_keep_awake",
             Self::RestoreMonitors => "restore_monitors",
             Self::OpenLogs => "open_logs",
+            Self::ToggleAutostart => "toggle_autostart",
             Self::Quit => "quit",
         }
     }
@@ -182,6 +187,26 @@ impl MenuAction {
         match self {
             Self::Quit => Some(Observation::Close),
             _ => None,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct AutostartItem(Option<Status>);
+
+impl AutostartItem {
+    pub fn on_menu_open(read: impl FnOnce() -> Result<Status, autostart::Failure>) -> Self {
+        Self(read().ok())
+    }
+
+    pub fn checked(self) -> bool {
+        self.0 == Some(Status::On)
+    }
+
+    pub fn action(self) -> Option<Action> {
+        match self.0? {
+            Status::On => Some(Action::Off),
+            Status::Off | Status::PointsElsewhere => Some(Action::On),
         }
     }
 }

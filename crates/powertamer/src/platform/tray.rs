@@ -4,7 +4,7 @@ mod image;
 
 use crate::log::{FieldValue, Logger};
 use crate::tray::render::{Palette, Rgb, icon_size};
-use crate::tray::{Failure, MenuAction, Shell, TrayState};
+use crate::tray::{AutostartItem, Failure, MenuAction, Shell, TrayState};
 use std::os::windows::ffi::OsStrExt;
 use std::path::Path;
 use std::ptr::{null, null_mut};
@@ -82,6 +82,7 @@ impl<'a> Adapter<'a> {
         wparam: WPARAM,
         lparam: LPARAM,
         has_logs_path: bool,
+        autostart: AutostartItem,
     ) -> Result<Option<MenuAction>, Failure> {
         let locale = crate::i18n::windows_ui_language();
         let text = |key| self.text(key, locale.as_deref());
@@ -110,6 +111,8 @@ impl<'a> Adapter<'a> {
                 }
                 MenuAction::RestoreMonitors if !state.can_restore => MF_GRAYED,
                 MenuAction::OpenLogs if !has_logs_path => MF_GRAYED,
+                MenuAction::ToggleAutostart if autostart.action().is_none() => MF_GRAYED,
+                MenuAction::ToggleAutostart if autostart.checked() => MF_CHECKED,
                 _ => 0,
             };
             menu.append(MF_STRING | flags, index + 1, &text(item.key()))?;

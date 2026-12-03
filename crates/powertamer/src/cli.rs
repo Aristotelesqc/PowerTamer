@@ -872,27 +872,40 @@ pub fn run_list_monitors(_config_dir_override: Option<PathBuf>) -> ExitCode {
 
 #[cfg(windows)]
 pub fn run_restore_owned(journal_dir_override: Option<PathBuf>) -> ExitCode {
-    use crate::clock::SystemClock;
-    use crate::gate::build_journal_gate;
-    use crate::journal::store::RealJournalFs;
-    use crate::monitors::ddc::win32::Win32DdcBackend;
-    use crate::monitors::discovery::win32::Win32Discovery;
-    use crate::paths::resolve_journal_dir;
-    use crate::platform::wts;
-    use crate::singleton;
-
-    let journal_dir = match resolve_journal_dir(journal_dir_override) {
+    let journal_dir = match crate::paths::resolve_journal_dir(journal_dir_override) {
         Ok(dir) => dir,
         Err(_) => {
             write_stderr_line("status=refused reason=journal_dir_unavailable");
             return ExitCode::from(5);
         }
     };
+    let (outcome, lines) = restore_owned(journal_dir, crate::singleton::is_running);
+    if outcome == RestoreOwnedOutcome::Refused("canonical_gate_dir_unavailable") {
+        write_stderr_line(&lines[0]);
+    } else {
+        write_stdout_lines(&lines);
+    }
+    ExitCode::from(outcome.exit_code())
+}
+
+#[cfg(windows)]
+fn restore_owned(
+    journal_dir: PathBuf,
+    probe_core_running: impl FnOnce() -> Result<bool, u32>,
+) -> (RestoreOwnedOutcome, Vec<String>) {
+    use crate::clock::SystemClock;
+    use crate::gate::build_journal_gate;
+    use crate::journal::store::RealJournalFs;
+    use crate::monitors::ddc::win32::Win32DdcBackend;
+    use crate::monitors::discovery::win32::Win32Discovery;
+    use crate::platform::wts;
     let gate = match build_journal_gate(&journal_dir) {
         Ok(g) => g,
         Err(()) => {
-            write_stderr_line("status=refused reason=canonical_gate_dir_unavailable");
-            return ExitCode::from(5);
+            return (
+                RestoreOwnedOutcome::Refused("canonical_gate_dir_unavailable"),
+                vec!["status=refused reason=canonical_gate_dir_unavailable".to_owned()],
+            );
         }
     };
     let own_sid = wts::query_session_id().ok();
@@ -903,10 +916,10 @@ pub fn run_restore_owned(journal_dir_override: Option<PathBuf>) -> ExitCode {
     let fs = Arc::new(RealJournalFs);
     let clock = Arc::new(SystemClock::new());
 
-    let (outcome, lines) = run_restore_owned_with(
+    run_restore_owned_with(
         journal_dir,
         own_sid,
-        singleton::is_running(),
+        probe_core_running(),
         auth,
         live_sessions.as_ref(),
         &gate,
@@ -915,13 +928,159 @@ pub fn run_restore_owned(journal_dir_override: Option<PathBuf>) -> ExitCode {
         &Win32DdcBackend,
         clock,
         &logger,
-    );
-    write_stdout_lines(&lines);
-    ExitCode::from(outcome.exit_code())
+    )
 }
 
 #[cfg(not(windows))]
 pub fn run_restore_owned(_journal_dir_override: Option<PathBuf>) -> ExitCode {
+    write_stderr_line("status=failed reason=windows_required");
+    ExitCode::from(1)
+}
+
+#[cfg(windows)]
+fn autostart_logger() -> Logger {
+    // CLI invocations can run beside the core. Keep their rotation separate from core.log.
+    let directory = crate::paths::default_data_dir()
+        .ok()
+        .map(|root| root.join("logs").join("autostart"));
+    Logger::open_or_degraded(directory.as_deref())
+}
+
+#[cfg(windows)]
+pub fn run_autostart(action: crate::autostart::Action) -> ExitCode {
+    let logger = autostart_logger();
+    match crate::platform::autostart::run(action, &logger) {
+        Ok(status) => {
+            write_stdout_lines(&[status.code().to_owned()]);
+            ExitCode::SUCCESS
+        }
+        Err(failure) => {
+            write_stderr_line(&failure.line());
+            ExitCode::from(6)
+        }
+    }
+}
+
+#[cfg(not(windows))]
+pub fn run_autostart(_action: crate::autostart::Action) -> ExitCode {
+    write_stderr_line("status=failed reason=windows_required");
+    ExitCode::from(1)
+}
+
+#[cfg(any(windows, test))]
+fn uninstall_with(
+    restore: impl FnOnce() -> (RestoreOwnedOutcome, Vec<String>),
+    remove_task: impl FnOnce() -> Result<crate::autostart::Status, crate::autostart::Failure>,
+    paths: &[(&str, &Path)],
+) -> (u8, Vec<String>) {
+    let (outcome, mut lines) = restore();
+    if matches!(outcome, RestoreOwnedOutcome::Refused(_)) {
+        return (outcome.exit_code(), lines);
+    }
+    // Preserve recovery evidence for every outcome. Removing the logon task also prevents
+    // automatic starts while the user decides what to do with unresolved recovery records.
+    let code = match remove_task() {
+        Ok(status) => {
+            lines.push(format!("autostart={}", status.code()));
+            outcome.exit_code()
+        }
+        Err(failure) => {
+            lines.push(failure.line());
+            match outcome {
+                RestoreOwnedOutcome::VerifiedComplete => 6,
+                RestoreOwnedOutcome::RestoredUnverified => 7,
+                RestoreOwnedOutcome::Incomplete => 8,
+                RestoreOwnedOutcome::Refused(_) => unreachable!(),
+            }
+        }
+    };
+    for (label, path) in paths {
+        lines.push(format!("{label}={}", path.display()));
+    }
+    (code, lines)
+}
+
+#[cfg(windows)]
+pub fn run_uninstall(journal_dir_override: Option<PathBuf>) -> ExitCode {
+    use crate::singleton::{self, AcquireResult};
+
+    // Reserve the same-session singleton through recovery and task removal. The exclusive
+    // configuration lock checks for cores in other sessions using the standard configuration.
+    let guard = singleton::acquire().map(|result| match result {
+        AcquireResult::Acquired(guard) => Some(guard),
+        AcquireResult::AlreadyRunning => None,
+    });
+    let (code, lines) =
+        uninstall_when_stopped(guard, || uninstall_while_stopped(journal_dir_override));
+    write_stdout_lines(&lines);
+    ExitCode::from(code)
+}
+
+#[cfg(any(windows, test))]
+fn uninstall_when_stopped<G>(
+    guard: Result<Option<G>, u32>,
+    uninstall: impl FnOnce() -> (u8, Vec<String>),
+) -> (u8, Vec<String>) {
+    let running = guard.as_ref().map(Option::is_none).map_err(|&code| code);
+    if let Some(refused) = check_core_offline(running) {
+        return refused;
+    }
+    uninstall()
+}
+
+#[cfg(windows)]
+fn uninstall_while_stopped(journal_dir_override: Option<PathBuf>) -> (u8, Vec<String>) {
+    use crate::gate::win32::Win32ConfigLock;
+    use crate::paths::{default_data_dir, monitors_config_lock_path};
+
+    let Ok(data_dir) = default_data_dir() else {
+        return (
+            9,
+            vec!["status=failed reason=data_dir_unavailable".to_owned()],
+        );
+    };
+    let executable = match std::env::current_exe() {
+        Ok(path) if path.parent().is_some() => path,
+        _ => {
+            return (
+                9,
+                vec!["status=failed reason=install_dir_unavailable".to_owned()],
+            );
+        }
+    };
+    let install_dir = executable
+        .parent()
+        .expect("current executable has a parent");
+    let config_dir = data_dir.join("config");
+    let logs_dir = data_dir.join("logs");
+    let journal_dir = journal_dir_override.unwrap_or_else(|| data_dir.join("journal"));
+    let config_lock = Win32ConfigLock::new(monitors_config_lock_path(&config_dir));
+    edit_config_offline(
+        || Ok(false),
+        &config_lock,
+        500,
+        || {
+            uninstall_with(
+                || restore_owned(journal_dir.clone(), || Ok(false)),
+                || {
+                    crate::platform::autostart::run(
+                        crate::autostart::Action::Off,
+                        &autostart_logger(),
+                    )
+                },
+                &[
+                    ("install_dir", install_dir),
+                    ("config_dir", &config_dir),
+                    ("logs_dir", &logs_dir),
+                    ("journal_dir", &journal_dir),
+                ],
+            )
+        },
+    )
+}
+
+#[cfg(not(windows))]
+pub fn run_uninstall(_journal_dir_override: Option<PathBuf>) -> ExitCode {
     write_stderr_line("status=failed reason=windows_required");
     ExitCode::from(1)
 }
@@ -978,6 +1137,95 @@ pub fn run_forget(_target: ForgetTarget, _journal_dir_override: Option<PathBuf>)
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn uninstall_restores_before_removing_the_task_and_lists_leftovers() {
+        use crate::autostart::test_support::FakeScheduler;
+        use crate::autostart::{Action, Task};
+        use std::cell::Cell;
+
+        let fake = FakeScheduler::default();
+        let task = Task::new("S-1-5-21-100-200-300-1001");
+        let exe = || Ok(r"C:\Example\bin\powertamer.exe".to_owned());
+        task.execute(&fake, Action::On, exe).unwrap();
+        let restored = Cell::new(false);
+        let (code, lines) = uninstall_when_stopped(Ok(Some(())), || {
+            uninstall_with(
+                || {
+                    assert_eq!(fake.removals.get(), 0);
+                    restored.set(true);
+                    (
+                        RestoreOwnedOutcome::VerifiedComplete,
+                        vec!["status=verified_complete".into()],
+                    )
+                },
+                || {
+                    assert!(restored.get());
+                    task.execute(&fake, Action::Off, exe)
+                        .map(|(status, _)| status)
+                },
+                &[
+                    ("install_dir", Path::new(r"C:\Example\bin")),
+                    ("config_dir", Path::new(r"C:\Example\config")),
+                    ("logs_dir", Path::new(r"C:\Example\logs")),
+                    ("journal_dir", Path::new(r"C:\Example\journal")),
+                ],
+            )
+        });
+        assert_eq!(code, 0);
+        assert!(fake.tasks.borrow().is_empty());
+        assert_eq!(
+            lines,
+            [
+                "status=verified_complete",
+                "autostart=off",
+                r"install_dir=C:\Example\bin",
+                r"config_dir=C:\Example\config",
+                r"logs_dir=C:\Example\logs",
+                r"journal_dir=C:\Example\journal",
+            ]
+        );
+    }
+
+    #[test]
+    fn uninstall_refuses_before_restoration_or_task_removal_if_core_is_running() {
+        let (code, lines) =
+            uninstall_when_stopped::<()>(Ok(None), || panic!("uninstall must be offline"));
+        assert_eq!(code, 5);
+        assert_eq!(lines, ["status=refused reason=core_running"]);
+        let (code, _) =
+            uninstall_when_stopped::<()>(Err(5), || panic!("unknown core state must fail closed"));
+        assert_eq!(code, 5);
+        let (code, _) = uninstall_with(
+            || (RestoreOwnedOutcome::Refused("gate_held"), Vec::new()),
+            || panic!("must leave the task after a refusal"),
+            &[],
+        );
+        assert_eq!(code, 5);
+    }
+
+    #[test]
+    fn uninstall_preserves_the_outcome_of_recovery_and_task_removal() {
+        use crate::autostart::{Failure, Status};
+
+        for (outcome, removal_ok, removal_failed) in [
+            (RestoreOwnedOutcome::VerifiedComplete, 0, 6),
+            (RestoreOwnedOutcome::RestoredUnverified, 3, 7),
+            (RestoreOwnedOutcome::Incomplete, 4, 8),
+        ] {
+            let restore = || (outcome, vec![format!("status={}", outcome.status_code())]);
+            let (code, lines) = uninstall_with(restore, || Ok(Status::Off), &[]);
+            assert_eq!(code, removal_ok);
+            assert_eq!(lines[1], "autostart=off");
+            let (code, lines) =
+                uninstall_with(restore, || Err(Failure::schtasks("delete_task", 5)), &[]);
+            assert_eq!(code, removal_failed);
+            assert_eq!(
+                lines[1],
+                "status=failed reason=delete_task schtasks_exit_code=5"
+            );
+        }
+    }
+
     use super::*;
     use crate::clock::test_support::FakeClock;
     use crate::gate::test_support::FakeGate;

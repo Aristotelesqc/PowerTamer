@@ -1,5 +1,6 @@
 //! Hidden top-level Win32 message window and notification loop.
 
+use crate::autostart::{self, Action};
 use crate::core::{CoreState, EventAction};
 use crate::events::{
     Observation, map_console_display_state, map_end_session_flags, map_power_broadcast,
@@ -7,12 +8,13 @@ use crate::events::{
 };
 use crate::log::{FieldValue, Logger};
 use crate::platform::tray::{Adapter, WM_TRAY_CALLBACK, opens_menu};
-use crate::tray::{MenuAction, MonitorStatus, Presentation, Refresh, TrayState};
+use crate::tray::{AutostartItem, MenuAction, MonitorStatus, Presentation, Refresh, TrayState};
 use std::cell::{Cell, RefCell};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::mpsc::{self, Receiver};
 use windows_sys::Win32::Foundation::{
     GetLastError, HINSTANCE, HWND, LPARAM, LRESULT, SetLastError, TRUE, WPARAM,
 };
@@ -48,6 +50,7 @@ const TASKBAR_CREATED_MSG: &str = "TaskbarCreated";
 const WM_APP_SYNC_LOCK_TIMER: u32 = WM_APP + 1;
 const WM_APP_TRAY_STATUS: u32 = WM_APP + 3;
 const WM_APP_TRAY_APPEARANCE: u32 = WM_APP + 4;
+const WM_APP_TRAY_MENU_READY: u32 = WM_APP + 5;
 
 /// Win32 one-shot timer IDs owned by the hidden core window.
 pub const TIMER_ID_LOCK_DEADLINE: usize = 1;
@@ -236,8 +239,14 @@ impl Registrations {
     }
 }
 
+struct PendingTrayMenu {
+    wparam: WPARAM,
+    lparam: LPARAM,
+    autostart: Receiver<AutostartItem>,
+}
+
 struct WindowContext<'a> {
-    logger: &'a Logger,
+    logger: &'a Arc<Logger>,
     core: RefCell<&'a mut CoreState>,
     observer: RefCell<&'a mut dyn WindowObserver>,
     notifier: WindowNotifier,
@@ -249,6 +258,7 @@ struct WindowContext<'a> {
     tray: Presentation,
     tray_appearance_pending: Cell<bool>,
     tray_menu_open: Cell<bool>,
+    pending_tray_menu: RefCell<Option<PendingTrayMenu>>,
     log_path: Option<&'a Path>,
 }
 
@@ -269,13 +279,62 @@ impl WindowContext<'_> {
         }
     }
 
-    fn tray_menu(&self, hwnd: HWND, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    fn request_tray_menu(&self, hwnd: HWND, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+        if self.quit_posted.get()
+            || self.tray_menu_open.get()
+            || self.pending_tray_menu.borrow().is_some()
+        {
+            return 0;
+        }
+        let logger = Arc::clone(self.logger);
+        let notifier = self.notifier.clone();
+        let (send, autostart) = mpsc::channel();
+        // Query the scheduler off the message thread so power and session events still dispatch.
+        match std::thread::Builder::new().spawn(move || {
+            let item =
+                AutostartItem::on_menu_open(|| super::autostart::run(Action::Status, &logger));
+            if send.send(item).is_ok() {
+                notifier.post(WM_APP_TRAY_MENU_READY, &logger);
+            }
+        }) {
+            Ok(_) => {
+                self.pending_tray_menu.replace(Some(PendingTrayMenu {
+                    wparam,
+                    lparam,
+                    autostart,
+                }));
+                0
+            }
+            Err(err) => {
+                self.log_autostart_worker_error(Action::Status, &err);
+                self.tray_menu(hwnd, wparam, lparam, AutostartItem::default())
+            }
+        }
+    }
+
+    fn log_autostart_worker_error(&self, action: Action, err: &std::io::Error) {
+        use windows_sys::Win32::Foundation::ERROR_GEN_FAILURE;
+        let code = err
+            .raw_os_error()
+            .map_or(ERROR_GEN_FAILURE, |code| code as u32);
+        let _ = autostart::logged(action, self.logger, || {
+            Err(autostart::Failure::os("tray_worker", code))
+        });
+    }
+
+    fn tray_menu(
+        &self,
+        hwnd: HWND,
+        wparam: WPARAM,
+        lparam: LPARAM,
+        autostart: AutostartItem,
+    ) -> LRESULT {
         if self.quit_posted.get() || self.tray_menu_open.replace(true) {
             return 0;
         }
         let shell = Adapter::new(hwnd, self.logger);
         let state = self.tray_state();
-        let selected = shell.show_menu(state, wparam, lparam, self.log_path.is_some());
+        let selected = shell.show_menu(state, wparam, lparam, self.log_path.is_some(), autostart);
         self.tray_menu_open.set(false);
         if self.quit_posted.get() || self.window_destroyed.get() {
             return 0;
@@ -307,6 +366,16 @@ impl WindowContext<'_> {
                     failure.log(self.logger);
                 }
             }
+            MenuAction::ToggleAutostart => {
+                if let Some(action) = autostart.action() {
+                    let logger = Arc::clone(self.logger);
+                    if let Err(err) = std::thread::Builder::new().spawn(move || {
+                        let _ = super::autostart::run(action, &logger);
+                    }) {
+                        self.log_autostart_worker_error(action, &err);
+                    }
+                }
+            }
             _ => {}
         }
         0
@@ -315,7 +384,7 @@ impl WindowContext<'_> {
 
 /// Creates the hidden top-level notification window and runs the Win32 message loop until exit.
 pub fn run_event_loop(
-    logger: &Logger,
+    logger: &Arc<Logger>,
     core: &mut CoreState,
     observer: &mut dyn WindowObserver,
     log_path: Option<&Path>,
@@ -379,6 +448,7 @@ pub fn run_event_loop(
         tray: Presentation::default(),
         tray_appearance_pending: Cell::new(false),
         tray_menu_open: Cell::new(false),
+        pending_tray_menu: RefCell::new(None),
         log_path,
     }));
 
@@ -748,11 +818,19 @@ fn handle_message(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESU
 
     if msg == WM_TRAY_CALLBACK {
         return if opens_menu(lparam) {
-            ctx.tray_menu(hwnd, wparam, lparam)
+            ctx.request_tray_menu(hwnd, wparam, lparam)
         } else {
             0
         };
     }
+    if msg == WM_APP_TRAY_MENU_READY {
+        let pending = ctx.pending_tray_menu.take();
+        return pending.map_or(0, |menu| {
+            let autostart = menu.autostart.try_recv().unwrap_or_default();
+            ctx.tray_menu(hwnd, menu.wparam, menu.lparam, autostart)
+        });
+    }
+
     if msg == WM_APP_TRAY_STATUS {
         ctx.notifier
             .tray_status_pending

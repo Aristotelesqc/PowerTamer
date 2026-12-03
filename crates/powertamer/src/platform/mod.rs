@@ -1,5 +1,6 @@
 //! Windows platform integrations.
 
+pub mod autostart;
 pub mod keep_awake;
 pub mod power_plan;
 pub mod tray;
