@@ -23,6 +23,12 @@ Keep-awake power requests (#12, `PowerCreateRequest` + `PowerSetRequest`) are ti
 handle that Windows releases automatically when the process exits or crashes; they require lifecycle
 logging and tests, not durable journal entries.
 
+*Amended by proposed [ADR 0011](0011-monitor-capabilities.md#supersedes): its replacement
+retires the model data in Context, the model-based hard-off and DPMS exceptions in section 1,
+and quirk removal as the section 3 recovery-only trigger. It replaces the section 7 model
+fields and corresponding matrix, implementation and hardware verification clauses with
+per-instance evidence. The journal remains authoritative for recovery.*
+
 ## Decision
 
 ### 1. Ownership confidence, pre-write checks and yield

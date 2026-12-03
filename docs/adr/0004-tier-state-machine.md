@@ -74,6 +74,10 @@ dummy plug) plus a remote-stream lease, or DDC/CI on a link that keeps HPD (e.g.
 deep sleep disabled). Per-model HPD retention feeds the monitor quirks table in `docs/spec.md` as
 detected data, never assumed.
 
+*Amended by proposed [ADR 0011](0011-monitor-capabilities.md#supersedes): its replacement
+uses per-instance HPD observations for the Away display policy and the HPD verification claim
+below. The tier and remote-stream rules still apply.*
+
 ### 2. Independent inputs
 
 The core receives window broadcasts and input notifications on a hidden top-level window

@@ -35,12 +35,15 @@ model wrote it, except for links.
 - The core runs without admin rights. Anything that needs elevation lives in the optional
   elevated helper.
 - Keep machine-specific data out of the repository: no user names, local paths, serial numbers,
-  monitor instance IDs or logs from a real machine. Model hardware IDs (EDID like `AUS2700`) in a
-  quirks table are fine.
+  monitor instance IDs or raw machine logs. Model hardware IDs are fine for discovery and redacted
+  evidence. Diagnostic exports for a public issue follow the redaction in
+  [ADR 0011](docs/adr/0011-monitor-capabilities.md#storage-and-privacy).
 - The owner's reference PC (its CPU, GPU, monitors and tools such as Process Lasso or Afterburner)
   appears only as an example or as measured evidence, labelled as such. It is never a default, a
   constant or an assumption in code, mockups or acceptance criteria: detect topology, devices,
-  vendors and capabilities at runtime, and keep model quirks as data.
+  vendors and capabilities at runtime. [ADR 0011](docs/adr/0011-monitor-capabilities.md) proposes
+  replacing the v0.1 model table with local, instance-scoped evidence. A model ID alone grants
+  no permission to act.
 - An agent whose shell was started by a packaged (MSIX) host app, as some desktop agent apps
   are, may run inside that package's virtualization layer, even when the shell itself reports no
   package identity. Its writes under `HKCU` and `AppData` then go to per-package storage that

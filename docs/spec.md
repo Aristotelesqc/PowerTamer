@@ -27,7 +27,8 @@ and on the [PA278QV guard prototype](../prototypes/pa278qv-guard/).
    the tier engine is off).
 7. **Detect, never assume the machine.** Topology, devices, vendors and capabilities are read at
    runtime. Hardware named in this document comes from the reference PC and is an example or a
-   measurement, never a default.
+   measurement, never a default. [Proposed ADR 0011](adr/0011-monitor-capabilities.md) uses
+   locally learned monitor behaviour in place of a shared model table.
 8. **Patch what Windows already does, more granular and better.** Where Windows already has a
    control for something PowerTamer does, PowerTamer builds on it and makes it finer-grained,
    persistent across restarts, or safer. Such controls include power requests, display timeouts,
@@ -135,9 +136,10 @@ adaptive observation rules, budgets, sleep coexistence and manual debug override
 than `SetThreadExecutionState`, so `powercfg /requests` shows why the PC stays up.
 
 ### Monitors
-- Identify each monitor through `EnumDisplayDevices(..., EDD_GET_DEVICE_INTERFACE_NAME)`, not by
-  display index. The instance identity keys per-monitor settings, so two identical monitors are
-  configured separately. Capability observations are scoped to the instance and transport.
+- Use the Windows monitor device-interface identity for settings and write authorization. Two
+  identical monitors are configured separately. [Proposed ADR 0011](adr/0011-monitor-capabilities.md)
+  uses EDID, connection and transport to attribute local evidence. A model match cannot authorize
+  a write.
 - Power over DDC/CI with VCP `0xD6` (1 = on, 4 = standby, 5 = off); retry, and don't filter on
   `DISPLAY_DEVICE_ACTIVE` (a monitor turned off over DDC must still be found to turn it back on).
 - Events, no polling: `WTSRegisterSessionNotification` (lock/unlock) and
@@ -145,11 +147,12 @@ than `SetThreadExecutionState`, so `powercfg /requests` shows why the PC stays u
 - Waking at the lock screen is a per-monitor option, not a global behaviour: for example when a
   Windows Hello webcam is plugged into the monitor's USB hub, which has no power while the monitor
   is off over DDC. If nobody unlocks, turn it off again before the lock-screen timeout.
-- Discover advertised DDC/CI capabilities and transport at runtime. Use observed behaviour to
-  choose safe modes for opted-in monitors. Turning a monitor off before Windows at lock is a
-  per-monitor option. See [ADR 0011](adr/0011-monitor-capabilities.md).
+- Discover advertised DDC/CI capabilities and transport at runtime. The proposed design keeps
+  observations and consent separate. It detects loops when outputs go dark, including after
+  display reconfiguration. Pre-timeout Off requires a verified per-monitor wake path to protect
+  users during the gap before Windows turns all displays off.
 - Every power change is an owned, journaled mutation ([ADR 0005](adr/0005-mutation-journal.md),
-  #36); DDC writes never block the message loop.
+  #36). Learned evidence never gates authorized recovery. DDC writes never block the message loop.
 
 ### CPU drowsy profile
 Candidate settings: `PERFBOOSTMODE`, `PERFEPP`, `CPMINCORES`, `PROCTHROTTLEMAX`, and on hybrid
