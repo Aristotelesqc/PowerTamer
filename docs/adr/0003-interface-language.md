@@ -69,6 +69,7 @@ process names, power plan names), and developer logs.
 
 ## Open, settled at the prototype (#29)
 
+Settled by [ADR 0010](0010-message-catalogs.md).
 The library and catalog format. Criteria:
 
 - keys checked at build time (a missing key fails the build) and placeholders checkable;
