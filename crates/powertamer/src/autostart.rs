@@ -16,8 +16,11 @@ mod task {
     use crate::log::{FieldValue, Logger};
     use std::borrow::Cow;
 
+    pub const PATH_CONTAINS_PERCENT: &str = "executable_path_contains_percent";
+    const ERROR_INVALID_NAME: u32 = 123;
+
     impl Action {
-        const fn code(self) -> &'static str {
+        pub const fn code(self) -> &'static str {
             match self {
                 Self::On => "on",
                 Self::Off => "off",
@@ -31,6 +34,7 @@ mod task {
         On,
         Off,
         PointsElsewhere,
+        Modified,
     }
 
     impl Status {
@@ -38,7 +42,8 @@ mod task {
             match self {
                 Self::On => "on",
                 Self::Off => "off",
-                Self::PointsElsewhere => "points elsewhere",
+                Self::PointsElsewhere => "points_elsewhere",
+                Self::Modified => "modified",
             }
         }
     }
@@ -103,15 +108,36 @@ mod task {
         ) -> Result<(Status, u32), Failure> {
             match action {
                 Action::On => {
-                    let xml = task_xml(self.sid, &executable()?);
+                    let executable = executable()?;
+                    if executable.contains('%') {
+                        return Err(Failure::os(PATH_CONTAINS_PERCENT, ERROR_INVALID_NAME));
+                    }
+                    let xml = task_xml(self.sid, &executable);
                     scheduler.create_or_replace(&self.name, &xml)?;
+                    if self.status(scheduler, || Ok(executable))? != Status::On {
+                        return Err(Failure::schtasks("verify_task_enabled", 0));
+                    }
                     Ok((Status::On, 0))
                 }
-                Action::Off => scheduler.remove(&self.name).map(|code| (Status::Off, code)),
-                Action::Status => match scheduler.query(&self.name)? {
-                    Some(xml) => read_status(&xml, &executable()?).map(|status| (status, 0)),
-                    None => Ok((Status::Off, 0)),
-                },
+                Action::Off => {
+                    let code = scheduler.remove(&self.name)?;
+                    if scheduler.query(&self.name)?.is_some() {
+                        return Err(Failure::schtasks("verify_task_absent", code));
+                    }
+                    Ok((Status::Off, code))
+                }
+                Action::Status => self.status(scheduler, executable).map(|status| (status, 0)),
+            }
+        }
+
+        fn status(
+            &self,
+            scheduler: &impl Scheduler,
+            executable: impl FnOnce() -> Result<String, Failure>,
+        ) -> Result<Status, Failure> {
+            match scheduler.query(&self.name)? {
+                Some(xml) => read_status(&xml, self.sid, &executable()?),
+                None => Ok(Status::Off),
             }
         }
     }
@@ -192,19 +218,43 @@ mod task {
     // schtasks exports a Task Scheduler-serialized document. Read only the elements used
     // for status, accepting absent default settings and both forms of an empty element.
     fn element<'a>(xml: &'a str, tag: &str) -> Option<&'a str> {
+        find_element(xml, tag).map(|(_, body, _)| body)
+    }
+
+    fn find_element<'a>(xml: &'a str, tag: &str) -> Option<(&'a str, &'a str, &'a str)> {
         let opener = format!("<{tag}");
+        xml.match_indices(&opener)
+            .find_map(|(index, _)| take_element(&xml[index..], tag))
+    }
+
+    fn take_element<'a>(xml: &'a str, tag: &str) -> Option<(&'a str, &'a str, &'a str)> {
+        let after_name = xml.trim_start().strip_prefix('<')?.strip_prefix(tag)?;
+        if !after_name.starts_with(|c: char| c.is_ascii_whitespace() || matches!(c, '>' | '/')) {
+            return None;
+        }
+        let (attributes, body) = after_name.split_once('>')?;
+        if let Some(attributes) = attributes.strip_suffix('/') {
+            return Some((attributes, "", body));
+        }
         let closer = format!("</{tag}>");
-        for (index, _) in xml.match_indices(&opener) {
-            let after_name = &xml[index + opener.len()..];
-            if !after_name.starts_with(|c: char| c.is_ascii_whitespace() || matches!(c, '>' | '/'))
-            {
-                continue;
+        let (body, rest) = body.split_once(closer.as_str())?;
+        Some((attributes, body, rest))
+    }
+
+    fn only_child<'a>(xml: &'a str, tag: &str) -> Option<(&'a str, &'a str)> {
+        let (attributes, body, rest) = take_element(xml, tag)?;
+        rest.trim().is_empty().then_some((attributes, body))
+    }
+
+    fn attribute<'a>(mut attributes: &'a str, name: &str) -> Option<&'a str> {
+        while let Some((key, rest)) = attributes.split_once('=') {
+            let value = rest.trim_start();
+            let quote = value.chars().next().filter(|c| matches!(c, '\'' | '"'))?;
+            let (value, remaining) = value[1..].split_once(quote)?;
+            if key.trim() == name {
+                return Some(value);
             }
-            let (attributes, body) = after_name.split_once('>')?;
-            if attributes.ends_with('/') {
-                return Some("");
-            }
-            return body.split_once(closer.as_str()).map(|(value, _)| value);
+            attributes = remaining;
         }
         None
     }
@@ -239,30 +289,95 @@ mod task {
         Some(Cow::Owned(decoded))
     }
 
-    fn read_status(xml: &str, executable: &str) -> Result<Status, Failure> {
+    fn read_status(xml: &str, sid: &str, executable: &str) -> Result<Status, Failure> {
         let invalid = || Failure::schtasks("task_xml_invalid", 0);
         let task = element(xml, "Task").ok_or_else(invalid)?;
-        let trigger =
-            element(task, "Triggers").and_then(|triggers| element(triggers, "LogonTrigger"));
-        let disabled =
-            |body| matches!(element(body, "Enabled").map(str::trim), Some("false" | "0"));
-        if element(task, "Settings").is_some_and(disabled) || trigger.is_none_or(disabled) {
+        let field = |body, tag| element(body, tag).map(str::trim);
+        let disabled = |body| matches!(field(body, "Enabled"), Some("false" | "0"));
+        if element(task, "Settings").is_some_and(disabled) {
             return Ok(Status::Off);
         }
-        let command = element(task, "Actions")
-            .and_then(|actions| element(actions, "Exec"))
-            .and_then(|exec| element(exec, "Command"))
-            .and_then(|command| unescape_xml(command.trim()))
-            .ok_or_else(invalid)?;
+        let Some((_, trigger)) =
+            element(task, "Triggers").and_then(|triggers| only_child(triggers, "LogonTrigger"))
+        else {
+            return Ok(Status::Modified);
+        };
+        if disabled(trigger) {
+            return Ok(Status::Off);
+        }
+        let Some((actions, exec)) =
+            find_element(task, "Actions").and_then(|(attributes, actions, _)| {
+                only_child(actions, "Exec").map(|(_, exec)| (attributes, exec))
+            })
+        else {
+            return Ok(Status::Modified);
+        };
+        let Some(command) = field(exec, "Command") else {
+            return Ok(Status::Modified);
+        };
+        let command = unescape_xml(command).ok_or_else(invalid)?;
         let path = command
             .strip_prefix('"')
             .and_then(|path| path.strip_suffix('"'))
             .unwrap_or(&command);
-        Ok(if path == executable {
-            Status::On
-        } else {
-            Status::PointsElsewhere
-        })
+        let principal =
+            element(task, "Principals").and_then(|principals| only_child(principals, "Principal"));
+        let expected_principal = principal.is_some_and(|(attributes, principal)| {
+            field(principal, "UserId") == Some(sid)
+                && field(principal, "GroupId").is_none()
+                && field(principal, "LogonType") == Some("InteractiveToken")
+                && field(principal, "RunLevel").is_none_or(|level| level == "LeastPrivilege")
+                && attribute(actions, "Context")
+                    .is_none_or(|context| attribute(attributes, "id") == Some(context))
+        });
+        let expected_trigger = field(trigger, "UserId") == Some(sid)
+            && field(trigger, "Delay").is_none_or(|delay| delay == "PT0S")
+            && ["Repetition", "StartBoundary", "EndBoundary"]
+                .iter()
+                .all(|tag| element(trigger, tag).is_none());
+        let has_extra_exec_fields = ["Arguments", "WorkingDirectory"].iter().any(|tag| {
+            field(exec, tag).is_some_and(|value| {
+                unescape_xml(value).is_none_or(|value| !value.trim().is_empty())
+            })
+        });
+        Ok(
+            if !expected_principal
+                || !expected_trigger
+                || has_extra_exec_fields
+                || path.contains('%')
+            {
+                Status::Modified
+            } else if same_executable(path, executable) {
+                Status::On
+            } else {
+                Status::PointsElsewhere
+            },
+        )
+    }
+
+    #[cfg(windows)]
+    fn same_executable(left: &str, right: &str) -> bool {
+        use windows_sys::Win32::Foundation::TRUE;
+        use windows_sys::Win32::Globalization::{CSTR_EQUAL, CompareStringOrdinal};
+
+        let left: Vec<_> = left.encode_utf16().collect();
+        let right: Vec<_> = right.encode_utf16().collect();
+        // SAFETY: Both slices remain live and their lengths are bounded by Windows path
+        // length and the scheduler XML capture limit.
+        unsafe {
+            CompareStringOrdinal(
+                left.as_ptr(),
+                left.len() as i32,
+                right.as_ptr(),
+                right.len() as i32,
+                TRUE,
+            ) == CSTR_EQUAL
+        }
+    }
+
+    #[cfg(not(windows))]
+    fn same_executable(left: &str, right: &str) -> bool {
+        left.to_lowercase() == right.to_lowercase()
     }
 }
 
@@ -395,8 +510,10 @@ mod tests {
         let fake = FakeScheduler::default();
         let task = Task::new(SID);
         let status = || task.execute(&fake, Action::Status, || Ok(EXE.to_owned()));
-        let definition = r"<Task><Triggers><LogonTrigger /></Triggers><Actions Context='User'><Exec><Command>C:\Example &#38; co\D&#xE9;marrage\PowerTamer.exe</Command></Exec></Actions></Task>";
-        fake.create_or_replace(NAME, definition).unwrap();
+        let definition = format!(
+            r"<Task><Triggers><LogonTrigger><UserId>{SID}</UserId></LogonTrigger></Triggers><Principals><Principal id='User'><UserId>{SID}</UserId><LogonType>InteractiveToken</LogonType></Principal></Principals><Actions Context='User'><Exec><Command>C:\Example &#38; co\D&#xE9;marrage\PowerTamer.exe</Command><Arguments /></Exec></Actions></Task>"
+        );
+        fake.create_or_replace(NAME, &definition).unwrap();
         assert_eq!(status(), Ok((Status::On, 0)));
         fake.create_or_replace(
             NAME,
@@ -409,10 +526,7 @@ mod tests {
         assert_eq!(status(), Ok((Status::Off, 0)));
         fake.create_or_replace(
             NAME,
-            &definition.replace(
-                "<LogonTrigger />",
-                "<LogonTrigger><Enabled>0</Enabled></LogonTrigger>",
-            ),
+            &definition.replace("<LogonTrigger>", "<LogonTrigger><Enabled>0</Enabled>"),
         )
         .unwrap();
         assert_eq!(status(), Ok((Status::Off, 0)));
@@ -445,7 +559,7 @@ mod tests {
         assert!(!moved.checked());
         execute(moved.action().unwrap()).unwrap();
         assert!(open().checked());
-        assert_eq!(fake.queries.get(), 4);
+        assert_eq!(fake.queries.get(), 7);
 
         let failure = AutostartItem::on_menu_open(|| Err(Failure::os("query_task", 5)));
         assert!(!failure.checked());
@@ -461,5 +575,114 @@ mod tests {
             failure.line(),
             "status=failed reason=create_task schtasks_exit_code=2147942405"
         );
+    }
+
+    #[test]
+    fn status_reports_case_insensitive_paths_and_stable_codes() {
+        let fake = FakeScheduler::default();
+        let task = Task::new(SID);
+        task.execute(&fake, Action::On, || Ok(EXE.to_owned()))
+            .unwrap();
+        for (executable, code) in [
+            (r"c:\example & CO\DÉMARRAGE\powertamer.EXE", "on"),
+            (MOVED, "points_elsewhere"),
+        ] {
+            let (status, _) = task
+                .execute(&fake, Action::Status, || Ok(executable.to_owned()))
+                .unwrap();
+            assert_eq!(status.code(), code);
+        }
+    }
+
+    #[test]
+    fn status_marks_changes_to_the_principal_trigger_or_action_as_modified() {
+        let fake = FakeScheduler::default();
+        let task = Task::new(SID);
+        let executable = || Ok(EXE.to_owned());
+        task.execute(&fake, Action::On, executable).unwrap();
+        let definition = fake.tasks.borrow()[NAME].clone();
+        for (field, replacement) in [
+            ("LeastPrivilege", "HighestAvailable"),
+            ("InteractiveToken", "Password"),
+            ("<Principal id=\"User\">", "<Principal id=\"Other\">"),
+            ("</LogonTrigger>", "</LogonTrigger><BootTrigger />"),
+            ("<LogonTrigger>", "<LogonTrigger><Delay>PT2M</Delay>"),
+            (
+                "</Exec>",
+                "</Exec><Exec><Command>other.exe</Command></Exec>",
+            ),
+            ("</Exec>", "<Arguments>--uninstall</Arguments></Exec>"),
+        ] {
+            let edited = definition.replace(field, replacement);
+            fake.create_or_replace(NAME, &edited).unwrap();
+            let (status, _) = task.execute(&fake, Action::Status, executable).unwrap();
+            assert_eq!(status.code(), "modified", "{field}");
+            let item = AutostartItem::on_menu_open(|| Ok(status));
+            assert!(!item.checked());
+            assert_eq!(item.action(), Some(Action::On));
+            assert_eq!(item.status_key(), Some("tray-status-autostart-modified"));
+        }
+        let other_sid = "S-1-5-21-100-200-300-1002";
+        for from_trigger in [true, false] {
+            let edited = if from_trigger {
+                definition.replacen(SID, other_sid, 1)
+            } else {
+                definition.replace(
+                    &format!("<Principal id=\"User\">\n      <UserId>{SID}"),
+                    &format!("<Principal id=\"User\">\n      <UserId>{other_sid}"),
+                )
+            };
+            assert_ne!(edited, definition);
+            fake.create_or_replace(NAME, &edited).unwrap();
+            assert_eq!(
+                task.execute(&fake, Action::Status, executable),
+                Ok((Status::Modified, 0))
+            );
+        }
+    }
+
+    #[test]
+    fn registration_refuses_percent_paths_before_contacting_the_scheduler() {
+        let fake = FakeScheduler::default();
+        let result = Task::new(SID).execute(&fake, Action::On, || {
+            Ok(r"C:\Example\%USERNAME%\powertamer.exe".to_owned())
+        });
+        assert_eq!(result.unwrap_err().stage, PATH_CONTAINS_PERCENT);
+        assert!(fake.tasks.borrow().is_empty());
+        assert_eq!(fake.queries.get(), 0);
+    }
+
+    #[test]
+    fn task_changes_fail_when_readback_does_not_match_the_write() {
+        #[derive(Default)]
+        struct IgnoredWrites(FakeScheduler);
+
+        impl Scheduler for IgnoredWrites {
+            fn query(&self, name: &str) -> Result<Option<String>, Failure> {
+                self.0.query(name)
+            }
+
+            fn create_or_replace(&self, _name: &str, _xml: &str) -> Result<(), Failure> {
+                Ok(())
+            }
+
+            fn remove(&self, _name: &str) -> Result<u32, Failure> {
+                Ok(0)
+            }
+        }
+
+        let scheduler = IgnoredWrites::default();
+        let task = Task::new(SID);
+        let executable = || Ok(EXE.to_owned());
+        assert_eq!(
+            task.execute(&scheduler, Action::On, executable),
+            Err(Failure::schtasks("verify_task_enabled", 0))
+        );
+        task.execute(&scheduler.0, Action::On, executable).unwrap();
+        assert_eq!(
+            task.execute(&scheduler, Action::Off, executable),
+            Err(Failure::schtasks("verify_task_absent", 0))
+        );
+        assert_eq!(scheduler.0.queries.get(), 3);
     }
 }

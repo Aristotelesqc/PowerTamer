@@ -132,14 +132,39 @@ pub fn windows_ui_language() -> Option<String> {
     if ok == 0 || count == 0 {
         return None;
     }
-    let first_end = languages.iter().position(|&unit| unit == 0)?;
-    String::from_utf16(&languages[..first_end]).ok()
+    preferred_supported_language(languages.get(..len as usize)?)
+}
+
+#[cfg(any(windows, test))]
+fn preferred_supported_language(languages: &[u16]) -> Option<String> {
+    languages
+        .split(|&unit| unit == 0)
+        .take_while(|language| !language.is_empty())
+        .filter_map(|language| String::from_utf16(language).ok())
+        .find(|tag| {
+            tag.parse::<LanguageIdentifier>()
+                .is_ok_and(|locale| matches!(locale.language.as_str(), "en" | "fr"))
+        })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use fluent_syntax::ast::{Entry, PatternElement};
+
+    #[test]
+    fn windows_preferences_use_the_first_supported_base_language() {
+        for (list, expected) in [
+            ("de-DE\0fr-CA\0en-US\0\0", Some("fr-CA")),
+            ("de-DE\0en-GB\0fr-FR\0\0", Some("en-GB")),
+            ("invalid!\0FR-Latn-CA\0\0", Some("FR-Latn-CA")),
+            ("de-DE\0ja-JP\0\0", None),
+            ("de-DE\0\0fr-FR\0", None),
+        ] {
+            let wide: Vec<_> = list.encode_utf16().collect();
+            assert_eq!(preferred_supported_language(&wide).as_deref(), expected);
+        }
+    }
 
     /// Native keys have a value, zero attributes and an empty argument signature.
     /// Reject any placeable in this contract, including nested expressions and references.
@@ -202,7 +227,19 @@ mod tests {
             "tray-status-readonly",
             "tray-status-paused",
         ];
+        keys.extend([
+            "tray-status-keep-awake-toggle-failed",
+            "tray-status-keep-awake-inactive",
+            "tray-status-keep-awake-release-pending",
+            "tray-status-autostart-unknown",
+            "tray-status-autostart-modified",
+            "tray-status-autostart-pending",
+            "tray-status-autostart-failed",
+            "tray-status-autostart-path-percent",
+        ]);
+        let status_count = keys.len();
         keys.extend(MenuAction::ALL.map(MenuAction::key));
+        keys.push("tray-restore-monitors-journal-degraded");
         for catalog in [Catalog::English, Catalog::French] {
             let tag = catalog.tag();
             assert_eq!(
@@ -211,7 +248,7 @@ mod tests {
                 "locales/{tag}/tray.ftl"
             );
             let mut mnemonics = HashSet::new();
-            for key in keys.iter().take(7) {
+            for key in keys.iter().take(status_count) {
                 let text = tray_text(key, Some(tag), |locale, code| panic!("{locale}: {code}"));
                 assert!(!text.contains(['&', '\n']));
             }
@@ -224,6 +261,14 @@ mod tests {
                 assert!(access_key.is_ascii_alphabetic());
                 assert!(mnemonics.insert(access_key.to_ascii_lowercase()));
             }
+            let text = |key| tray_text(key, Some(tag), |locale, code| panic!("{locale}: {code}"));
+            let unavailable = text("tray-restore-monitors-journal-degraded");
+            assert_eq!(unavailable.matches('&').count(), 1, "{tag}: {unavailable}");
+            let ordinary = text(MenuAction::RestoreMonitors.key());
+            assert_eq!(
+                unavailable.split_once('&').unwrap().1.chars().next(),
+                ordinary.split_once('&').unwrap().1.chars().next(),
+            );
         }
     }
 

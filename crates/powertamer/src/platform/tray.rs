@@ -3,15 +3,17 @@
 mod image;
 
 use crate::log::{FieldValue, Logger};
+use crate::platform::messages::WM_TRAY_CALLBACK;
 use crate::tray::render::{Palette, Rgb, icon_size};
 use crate::tray::{AutostartItem, Failure, MenuAction, Shell, TrayState};
 use std::os::windows::ffi::OsStrExt;
 use std::path::Path;
 use std::ptr::{null, null_mut};
-use windows_sys::Win32::Foundation::{
-    GetLastError, HWND, LPARAM, POINT, RECT, SetLastError, WPARAM,
+use windows_sys::Win32::Foundation::{GetLastError, HWND, LPARAM, POINT, SetLastError, WPARAM};
+use windows_sys::Win32::Graphics::Gdi::{
+    COLOR_WINDOWTEXT, GetMonitorInfoW, GetSysColor, MONITOR_DEFAULTTONEAREST, MONITORINFO,
+    MonitorFromPoint,
 };
-use windows_sys::Win32::Graphics::Gdi::{COLOR_WINDOWTEXT, GetSysColor};
 use windows_sys::Win32::System::Com::{
     COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx, CoUninitialize,
 };
@@ -23,17 +25,16 @@ use windows_sys::Win32::UI::HiDpi::{GetDpiForSystem, GetDpiForWindow};
 use windows_sys::Win32::UI::Shell::{
     NIF_ICON, NIF_MESSAGE, NIF_SHOWTIP, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY, NIM_SETFOCUS,
     NIM_SETVERSION, NIN_SELECT, NOTIFY_ICON_MESSAGE, NOTIFYICON_VERSION_4, NOTIFYICONDATAW,
-    NOTIFYICONIDENTIFIER, Shell_NotifyIconGetRect, Shell_NotifyIconW, ShellExecuteW,
+    Shell_NotifyIconW, ShellExecuteW,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    AppendMenuW, CreatePopupMenu, DestroyMenu, FindWindowW, GetCursorPos, HMENU, MF_CHECKED,
-    MF_GRAYED, MF_STRING, PostMessageW, SPI_GETHIGHCONTRAST, SW_SHOWNORMAL, SetForegroundWindow,
-    SystemParametersInfoW, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu, WM_APP, WM_CONTEXTMENU,
-    WM_NULL,
+    AppendMenuW, CreatePopupMenu, DestroyMenu, FindWindowW, HMENU, MF_CHECKED, MF_GRAYED,
+    MF_STRING, PostMessageW, SPI_GETHIGHCONTRAST, SW_SHOWNORMAL, SetForegroundWindow,
+    SystemParametersInfoW, TPM_BOTTOMALIGN, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu,
+    WM_CONTEXTMENU, WM_NULL,
 };
 use windows_sys::w;
 
-pub const WM_TRAY_CALLBACK: u32 = WM_APP + 2;
 const ICON_ID: u16 = 1;
 const NIN_KEYSELECT: u32 = NIN_SELECT | 1;
 
@@ -42,9 +43,37 @@ pub fn opens_menu(lparam: LPARAM) -> bool {
         && matches!(u32::from(lparam as u16), WM_CONTEXTMENU | NIN_KEYSELECT)
 }
 
+fn callback_point(wparam: WPARAM) -> POINT {
+    // The v4 callback carries signed screen coordinates in the two words.
+    POINT {
+        x: i32::from(wparam as i16),
+        y: i32::from((wparam >> 16) as i16),
+    }
+}
+
+fn vertical_menu_alignment(anchor: POINT) -> u32 {
+    let mut info = MONITORINFO {
+        cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: The monitor is selected for the screen point, and info has the required size.
+    let ok = unsafe {
+        GetMonitorInfoW(
+            MonitorFromPoint(anchor, MONITOR_DEFAULTTONEAREST),
+            &mut info,
+        )
+    };
+    if ok != 0 && anchor.y >= info.rcWork.bottom {
+        TPM_BOTTOMALIGN
+    } else {
+        0 // TPM_TOPALIGN
+    }
+}
+
 pub struct Adapter<'a> {
     hwnd: HWND,
     logger: &'a Logger,
+    autostart_notice: Option<&'static str>,
 }
 
 pub struct RenderedIcon {
@@ -54,7 +83,16 @@ pub struct RenderedIcon {
 
 impl<'a> Adapter<'a> {
     pub fn new(hwnd: HWND, logger: &'a Logger) -> Self {
-        Self { hwnd, logger }
+        Self {
+            hwnd,
+            logger,
+            autostart_notice: None,
+        }
+    }
+
+    pub fn with_autostart_notice(mut self, notice: Option<&'static str>) -> Self {
+        self.autostart_notice = notice;
+        self
     }
 
     fn data(&self) -> NOTIFYICONDATAW {
@@ -80,7 +118,6 @@ impl<'a> Adapter<'a> {
         &self,
         state: TrayState,
         wparam: WPARAM,
-        lparam: LPARAM,
         has_logs_path: bool,
         autostart: AutostartItem,
     ) -> Result<Option<MenuAction>, Failure> {
@@ -95,7 +132,16 @@ impl<'a> Adapter<'a> {
             return Err(last_failure("create_menu"));
         }
         let menu = Menu(menu);
-        menu.append(MF_STRING | MF_GRAYED, 0, &text(state.status_key()))?;
+        for key in state.status_keys().into_iter().flatten() {
+            menu.append(MF_STRING | MF_GRAYED, 0, &text(key))?;
+        }
+        for key in self.autostart_notice.into_iter().chain(
+            autostart
+                .status_key()
+                .filter(|_| self.autostart_notice != Some("tray-status-autostart-pending")),
+        ) {
+            menu.append(MF_STRING | MF_GRAYED, 0, &text(key))?;
+        }
         for (index, item) in MenuAction::ALL.into_iter().enumerate() {
             let flags = match item {
                 MenuAction::ToggleKeepAwake => {
@@ -115,10 +161,16 @@ impl<'a> Adapter<'a> {
                 MenuAction::ToggleAutostart if autostart.checked() => MF_CHECKED,
                 _ => 0,
             };
-            menu.append(MF_STRING | flags, index + 1, &text(item.key()))?;
+            let key = if item == MenuAction::RestoreMonitors {
+                state.restore_item_key()
+            } else {
+                item.key()
+            };
+            menu.append(MF_STRING | flags, index + 1, &text(key))?;
         }
 
-        let anchor = self.anchor(wparam, lparam);
+        let anchor = callback_point(wparam);
+        let alignment = vertical_menu_alignment(anchor);
         // SAFETY: hwnd belongs to this thread and the menu lives through the modal loop.
         // The caller holds no mutable borrow of core state during that loop.
         let (command, error) = unsafe {
@@ -126,7 +178,7 @@ impl<'a> Adapter<'a> {
             SetLastError(0);
             let command = TrackPopupMenu(
                 menu.0,
-                TPM_RETURNCMD | TPM_RIGHTBUTTON,
+                TPM_RETURNCMD | TPM_RIGHTBUTTON | alignment,
                 anchor.x,
                 anchor.y,
                 0,
@@ -152,33 +204,6 @@ impl<'a> Adapter<'a> {
             };
         }
         Ok(MenuAction::ALL.get(command as usize - 1).copied())
-    }
-
-    fn anchor(&self, wparam: WPARAM, lparam: LPARAM) -> POINT {
-        if u32::from(lparam as u16) == NIN_KEYSELECT {
-            return POINT {
-                x: i32::from(wparam as i16),
-                y: i32::from((wparam >> 16) as i16),
-            };
-        }
-        let id = NOTIFYICONIDENTIFIER {
-            cbSize: std::mem::size_of::<NOTIFYICONIDENTIFIER>() as u32,
-            hWnd: self.hwnd,
-            uID: u32::from(ICON_ID),
-            ..Default::default()
-        };
-        let mut rect = RECT::default();
-        // SAFETY: The identifier describes our icon and rect is writable.
-        if unsafe { Shell_NotifyIconGetRect(&id, &mut rect) } == 0 {
-            return POINT {
-                x: rect.left,
-                y: rect.top,
-            };
-        }
-        let mut point = POINT::default();
-        // SAFETY: point is writable; the cursor position is a fallback if the icon moved.
-        unsafe { GetCursorPos(&mut point) };
-        point
     }
 
     fn text(&self, key: &str, locale: Option<&str>) -> String {
@@ -225,7 +250,12 @@ impl Shell for Adapter<'_> {
 
     fn render(&self, state: TrayState) -> Result<RenderedIcon, Failure> {
         let locale = crate::i18n::windows_ui_language();
-        let tooltip = state.tooltip(|key| self.text(key, locale.as_deref()));
+        let text = |key: &str| self.text(key, locale.as_deref());
+        let tooltip = if self.autostart_notice.is_some() {
+            state.tooltip_with_notice(text, self.autostart_notice)
+        } else {
+            state.tooltip(text)
+        };
         let icon = image::render(state, icon_size(taskbar_dpi()), read_palette())?;
         Ok(RenderedIcon { icon, tooltip })
     }
@@ -401,5 +431,30 @@ mod tests {
         assert!(opens_menu(event(ICON_ID, NIN_KEYSELECT)));
         assert!(!opens_menu(event(ICON_ID, WM_RBUTTONUP)));
         assert!(!opens_menu(event(ICON_ID + 1, WM_CONTEXTMENU)));
+    }
+
+    #[test]
+    fn version_four_menu_anchor_uses_signed_screen_coordinates() {
+        let coordinates = (usize::from((-250i16) as u16) << 16) | usize::from((-1600i16) as u16);
+        let point = callback_point(coordinates);
+        assert_eq!((point.x, point.y), (-1600, -250));
+    }
+
+    #[cfg(target_env = "msvc")]
+    #[test]
+    fn manifest_selects_per_monitor_v2_at_process_start() {
+        use windows_sys::Win32::UI::HiDpi::{
+            AreDpiAwarenessContextsEqual, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
+            GetThreadDpiAwarenessContext,
+        };
+
+        // SAFETY: The current thread's context and the predefined context are valid.
+        let per_monitor_v2 = unsafe {
+            AreDpiAwarenessContextsEqual(
+                GetThreadDpiAwarenessContext(),
+                DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
+            )
+        };
+        assert_ne!(per_monitor_v2, 0);
     }
 }

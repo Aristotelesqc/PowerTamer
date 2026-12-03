@@ -272,7 +272,7 @@ impl Logger {
     }
 
     /// Best-effort non-blocking `info` log for bounded shutdown paths (`try_lock()`).
-    #[cfg(test)]
+    #[cfg(any(windows, test))]
     pub fn try_info(&self, event: &str, fields: &[(&str, FieldValue<'_>)]) {
         self.try_log(Level::Info, event, fields);
     }

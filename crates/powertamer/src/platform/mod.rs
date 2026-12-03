@@ -2,6 +2,7 @@
 
 pub mod autostart;
 pub mod keep_awake;
+mod messages;
 pub mod power_plan;
 pub mod tray;
 pub mod window;

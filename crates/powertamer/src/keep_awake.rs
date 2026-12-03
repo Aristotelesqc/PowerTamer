@@ -23,11 +23,17 @@ pub struct PowerFailure {
 pub struct KeepAwake<A: PowerRequests> {
     api: A,
     reason: String,
+    reason_pending: bool,
     enabled: bool,
     source: Option<PowerSource>,
-    handle: Option<A::Handle>,
+    handle: Option<RequestHandle<A::Handle>>,
+    retiring: Option<RequestHandle<A::Handle>>,
+}
+
+#[derive(Debug)]
+struct RequestHandle<H> {
+    raw: H,
     needs_clear: bool,
-    active: bool,
 }
 
 impl<A: PowerRequests> KeepAwake<A> {
@@ -35,32 +41,64 @@ impl<A: PowerRequests> KeepAwake<A> {
         Self {
             api,
             reason,
+            reason_pending: false,
             enabled: false,
             source,
             handle: None,
-            needs_clear: false,
-            active: false,
+            retiring: None,
         }
     }
 
-    /// Windows accepted the latest activation on this handle.
+    /// A system-required request may still be held, including after failed cleanup.
     pub const fn active(&self) -> bool {
-        self.active
+        self.request_may_be_held()
     }
 
     /// A failed clear and close can leave an earlier request masking external holders.
     pub const fn request_may_be_held(&self) -> bool {
-        self.needs_clear
+        matches!(
+            self.handle,
+            Some(RequestHandle {
+                needs_clear: true,
+                ..
+            })
+        ) || matches!(
+            self.retiring,
+            Some(RequestHandle {
+                needs_clear: true,
+                ..
+            })
+        )
     }
 
     pub fn set_enabled(&mut self, enabled: bool, mut report: impl FnMut(PowerFailure)) {
-        self.enabled = enabled;
+        let was_enabled = std::mem::replace(&mut self.enabled, enabled);
         if enabled {
-            if !self.active {
-                self.refresh(&mut report, || {});
+            if !was_enabled
+                || self.reason_pending
+                || self.retiring.is_some()
+                || !matches!(
+                    self.handle,
+                    Some(RequestHandle {
+                        needs_clear: true,
+                        ..
+                    })
+                )
+            {
+                self.refresh(&mut report);
             }
         } else {
             self.release(&mut report);
+        }
+    }
+
+    pub fn set_reason(&mut self, reason: String, mut report: impl FnMut(PowerFailure)) {
+        if self.reason != reason {
+            self.reason = reason;
+            self.reason_pending = true;
+        }
+        if self.enabled && self.reason_pending {
+            self.refresh(&mut report);
         }
     }
 
@@ -75,32 +113,31 @@ impl<A: PowerRequests> KeepAwake<A> {
         mut report: impl FnMut(PowerFailure),
         after_release: impl FnOnce(),
     ) {
-        if !self.enabled {
-            return;
-        }
-
         match observation {
             Observation::ResumeAutomatic | Observation::ResumeSystem
             // Legacy PBT_APMRESUMECRITICAL, left as raw evidence for the monitor runtime.
             | Observation::Unknown { source: UnknownSource::PowerBroadcast, raw: 0x0006 } => {
-                self.refresh(&mut report, after_release);
             }
             Observation::PowerSource(source) if self.source != Some(source) => {
                 self.source = Some(source);
-                self.refresh(&mut report, after_release);
             }
-            _ => {}
+            _ => return,
         }
-    }
-
-    fn refresh(&mut self, report: &mut impl FnMut(PowerFailure), after_release: impl FnOnce()) {
         let was_held = self.request_may_be_held();
-        self.release(report);
+        if self.enabled {
+            self.refresh(&mut report);
+        } else {
+            self.release(&mut report);
+        }
         if was_held && !self.request_may_be_held() {
             after_release();
         }
-        if self.handle.is_some() {
-            // Retry the outstanding close at the next lifecycle event instead of leaking handles.
+    }
+
+    fn refresh(&mut self, report: &mut impl FnMut(PowerFailure)) {
+        Self::release_handle(&mut self.api, &mut self.retiring, report);
+        if self.retiring.is_some() {
+            // Keep at most one outstanding cleanup alongside the primary request.
             return;
         }
         let handle = match self.api.create(&self.reason) {
@@ -113,47 +150,59 @@ impl<A: PowerRequests> KeepAwake<A> {
                 return;
             }
         };
-        let result = self.api.set_system_required(&handle);
-        self.handle = Some(handle);
-        match result {
-            Ok(()) => {
-                self.needs_clear = true;
-                self.active = true;
-            }
-            Err(error_code) => {
-                report(PowerFailure {
-                    code: "power_set_request_failed",
-                    error_code,
-                });
-                self.release(report);
-            }
+        let candidate = self.retiring.insert(RequestHandle {
+            raw: handle,
+            needs_clear: false,
+        });
+        if let Err(error_code) = self.api.set_system_required(&candidate.raw) {
+            report(PowerFailure {
+                code: "power_set_request_failed",
+                error_code,
+            });
+            Self::release_handle(&mut self.api, &mut self.retiring, report);
+            return;
         }
+        candidate.needs_clear = true;
+        self.reason_pending = false;
+        std::mem::swap(&mut self.handle, &mut self.retiring);
+        Self::release_handle(&mut self.api, &mut self.retiring, report);
     }
 
     fn release(&mut self, report: &mut impl FnMut(PowerFailure)) {
-        self.active = false;
-        let Some(handle) = self.handle.as_ref() else {
+        Self::release_handle(&mut self.api, &mut self.handle, report);
+        Self::release_handle(&mut self.api, &mut self.retiring, report);
+    }
+
+    fn release_handle(
+        api: &mut A,
+        slot: &mut Option<RequestHandle<A::Handle>>,
+        report: &mut impl FnMut(PowerFailure),
+    ) {
+        let Some(handle) = slot.as_mut() else {
             return;
         };
-        if self.needs_clear {
-            match self.api.clear_system_required(handle) {
-                Ok(()) => self.needs_clear = false,
+        if handle.needs_clear {
+            match api.clear_system_required(&handle.raw) {
+                Ok(()) => handle.needs_clear = false,
                 Err(error_code) => report(PowerFailure {
                     code: "power_clear_request_failed",
                     error_code,
                 }),
             }
         }
-        match self.api.close(handle) {
-            Ok(()) => {
-                self.handle = None;
-                self.needs_clear = false;
-            }
+        match api.close(&handle.raw) {
+            Ok(()) => *slot = None,
             Err(error_code) => report(PowerFailure {
                 code: "power_close_request_failed",
                 error_code,
             }),
         }
+    }
+}
+
+impl<A: PowerRequests> Drop for KeepAwake<A> {
+    fn drop(&mut self) {
+        self.release(&mut |_| {});
     }
 }
 
@@ -233,94 +282,145 @@ pub enum SettingsFile {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct CompetingKeepAwake {
-    pub tool_id: &'static str,
-    pub detection_source: &'static str,
-    pub setting: &'static str,
-    pub process_running: Option<bool>,
-    pub keep_display_on: Option<bool>,
-    pub per_process_pc: Option<bool>,
-    pub per_process_display: Option<bool>,
-    pub system_keep_awake: Option<&'static str>,
+pub enum Freshness {
+    Pending,
+    Unavailable,
+    ObservedAt(u64),
 }
 
-#[derive(Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Evidence<T> {
+    pub value: T,
+    pub source: &'static str,
+    pub freshness: Freshness,
+    pub confidence: &'static str,
+}
+
+pub type ExecutionObservation = Evidence<SystemExecutionState>;
+
+impl ExecutionObservation {
+    pub fn execution(state: SystemExecutionState) -> Self {
+        Self {
+            value: state,
+            source: "CallNtPowerInformation",
+            freshness: Freshness::ObservedAt(crate::log::now_unix_ms()),
+            confidence: if matches!(state, SystemExecutionState::Sampled(_)) {
+                "system_aggregate_only"
+            } else {
+                "unknown"
+            },
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SavedSetting {
+    Unknown,
+    PowerToys {
+        mode: &'static str,
+        keep_display_on: Option<bool>,
+    },
+    ProcessLasso {
+        per_process_pc: Option<bool>,
+        per_process_display: Option<bool>,
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CompetingKeepAwake {
+    pub tool_id: &'static str,
+    /// Only snapshot presence. A running executable's effect is always unknown here.
+    pub process: Evidence<Option<bool>>,
+    /// The persisted preference, with an unknown value when it could not be read.
+    pub setting: Option<Evidence<SavedSetting>>,
+}
+
+#[derive(Clone, Debug)]
 pub struct ObservedContext {
     pub competing_keep_awake: Vec<CompetingKeepAwake>,
-    pub system_execution_state: SystemExecutionState,
+    pub system_execution_state: ExecutionObservation,
 }
 
 impl ObservedContext {
+    pub fn unobserved(execution: ExecutionObservation, freshness: Freshness) -> Self {
+        let competing_keep_awake = TOOLS
+            .iter()
+            .map(|&(tool_id, _)| CompetingKeepAwake {
+                tool_id,
+                process: Evidence {
+                    value: None,
+                    source: "process",
+                    freshness,
+                    confidence: "unknown",
+                },
+                setting: match tool_id {
+                    "powertoys_awake" => Some("powertoys_awake_settings_json"),
+                    "process_lasso_keep_awake" => Some("process_lasso_prolasso_ini"),
+                    _ => None,
+                }
+                .map(|source| Evidence {
+                    value: SavedSetting::Unknown,
+                    source,
+                    freshness,
+                    confidence: "unknown",
+                }),
+            })
+            .collect();
+        Self {
+            competing_keep_awake,
+            system_execution_state: execution,
+        }
+    }
+
     pub fn read(
         system_execution_state: SystemExecutionState,
         read_processes: impl FnOnce() -> Option<Vec<String>>,
         mut read_settings: impl FnMut(SettingsFile) -> Option<String>,
     ) -> Self {
+        let mut context = Self::unobserved(
+            ExecutionObservation::execution(system_execution_state),
+            Freshness::Pending,
+        );
         let processes = read_processes().map(detect_competitors);
-        let awake = read_settings(SettingsFile::PowerToysAwake)
-            .as_deref()
-            .and_then(parse_awake_settings);
-        let lasso = read_settings(SettingsFile::ProcessLasso)
-            .as_deref()
-            .and_then(parse_lasso_rules);
-        let competing_keep_awake = TOOLS
-            .iter()
-            .map(|&(tool_id, _)| {
-                let evidence = processes
-                    .as_ref()
-                    .and_then(|items| items.iter().find(|item| item.tool_id == tool_id));
-                let process_running = processes
-                    .as_ref()
-                    .map(|_| evidence.is_some_and(|item| item.active));
-                let mut entry = CompetingKeepAwake {
-                    tool_id,
-                    detection_source: evidence.map_or("process", |item| item.detection_source),
-                    setting: "unknown",
-                    process_running,
-                    keep_display_on: None,
-                    per_process_pc: None,
-                    per_process_display: None,
-                    system_keep_awake: None,
-                };
-                match tool_id {
-                    "powertoys_awake" => {
-                        if let Some((mode, keep_display_on)) = awake {
-                            entry.detection_source = if processes.is_some() {
-                                "process_and_config"
-                            } else {
-                                "config_file"
-                            };
-                            entry.setting = mode;
-                            entry.keep_display_on = keep_display_on;
-                        }
-                    }
-                    "process_lasso_keep_awake" => {
-                        // Bitsum documents the per-process lists. The temporary system toggle
-                        // has no documented persisted setting.
-                        entry.system_keep_awake = Some("unknown");
-                        if let Some((pc, display)) = lasso {
-                            entry.detection_source = if processes.is_some() {
-                                "process_and_config"
-                            } else {
-                                "config_file"
-                            };
-                            entry.per_process_pc = pc;
-                            entry.per_process_display = display;
-                            if pc == Some(true) || display == Some(true) {
-                                entry.setting = "enabled";
-                            }
-                        }
-                    }
-                    "caffeine" => entry.setting = "not_readable",
-                    _ => {}
+        let snapshot_freshness = Freshness::ObservedAt(crate::log::now_unix_ms());
+        for entry in &mut context.competing_keep_awake {
+            entry.process.freshness = snapshot_freshness;
+            if let Some(processes) = &processes {
+                let evidence = processes.iter().find(|item| item.tool_id == entry.tool_id);
+                if let Some(evidence) = evidence {
+                    entry.process.source = evidence.detection_source;
                 }
-                entry
-            })
-            .collect();
-        Self {
-            competing_keep_awake,
-            system_execution_state,
+                entry.process.value = Some(evidence.is_some_and(|item| item.active));
+                entry.process.confidence = "process_presence_only";
+            }
+            if let Some(setting) = &mut entry.setting {
+                let value = match entry.tool_id {
+                    "powertoys_awake" => read_settings(SettingsFile::PowerToysAwake)
+                        .as_deref()
+                        .and_then(parse_awake_settings)
+                        .map(|(mode, keep_display_on)| SavedSetting::PowerToys {
+                            mode,
+                            keep_display_on,
+                        }),
+                    "process_lasso_keep_awake" => read_settings(SettingsFile::ProcessLasso)
+                        .as_deref()
+                        .and_then(parse_lasso_rules)
+                        .map(
+                            |(per_process_pc, per_process_display)| SavedSetting::ProcessLasso {
+                                per_process_pc,
+                                per_process_display,
+                            },
+                        ),
+                    _ => None,
+                };
+                setting.freshness = Freshness::ObservedAt(crate::log::now_unix_ms());
+                if let Some(value) = value {
+                    setting.value = value;
+                    setting.confidence = "persisted_setting_only";
+                }
+            }
         }
+        context
     }
 }
 
@@ -442,7 +542,7 @@ mod tests {
             },
         );
         assert_eq!(
-            observed.system_execution_state,
+            observed.system_execution_state.value,
             SystemExecutionState::Sampled(EXTERNAL_FLAGS)
         );
         assert_eq!(
@@ -452,19 +552,30 @@ mod tests {
         let [awake, caffeine, lasso] = observed.competing_keep_awake.as_slice() else {
             panic!("expected three known tools");
         };
-        assert_eq!(awake.setting, "passive");
-        assert_eq!(awake.detection_source, "process_and_config");
-        assert_eq!(caffeine.setting, "not_readable");
-        assert_eq!(caffeine.detection_source, "process");
-        assert_eq!(lasso.setting, "enabled");
-        assert_eq!(lasso.per_process_pc, Some(true));
-        assert_eq!(lasso.per_process_display, Some(false));
-        assert_eq!(lasso.system_keep_awake, Some("unknown"));
+        let awake_setting = awake.setting.unwrap();
+        assert_eq!(
+            awake_setting.value,
+            SavedSetting::PowerToys {
+                mode: "passive",
+                keep_display_on: None
+            }
+        );
+        assert_eq!(awake_setting.source, "powertoys_awake_settings_json");
+        assert_eq!(awake.process.source, "process");
+        assert!(caffeine.setting.is_none());
+        assert_eq!(caffeine.process.source, "process");
+        assert_eq!(
+            lasso.setting.unwrap().value,
+            SavedSetting::ProcessLasso {
+                per_process_pc: Some(true),
+                per_process_display: Some(false),
+            }
+        );
         assert!(
             observed
                 .competing_keep_awake
                 .iter()
-                .all(|entry| entry.process_running == Some(true))
+                .all(|entry| entry.process.value == Some(true))
         );
         assert_eq!(
             snapshot,
@@ -499,14 +610,17 @@ mod tests {
                     }
                 },
             );
-            assert_eq!(observed.competing_keep_awake[0].process_running, Some(true));
-            assert_eq!(observed.competing_keep_awake[0].setting, "unknown");
+            assert_eq!(observed.competing_keep_awake[0].process.value, Some(true));
             assert_eq!(
-                observed.competing_keep_awake[1].process_running,
-                Some(false)
+                observed.competing_keep_awake[0].setting.unwrap().value,
+                SavedSetting::Unknown
             );
-            assert_eq!(observed.competing_keep_awake[2].process_running, Some(true));
-            assert_eq!(observed.competing_keep_awake[2].setting, "unknown");
+            assert_eq!(observed.competing_keep_awake[1].process.value, Some(false));
+            assert_eq!(observed.competing_keep_awake[2].process.value, Some(true));
+            assert_eq!(
+                observed.competing_keep_awake[2].setting.unwrap().value,
+                SavedSetting::Unknown
+            );
         }
         let unavailable =
             ObservedContext::read(SystemExecutionState::Unavailable(-1), || None, |_| None);
@@ -514,7 +628,7 @@ mod tests {
             unavailable
                 .competing_keep_awake
                 .iter()
-                .all(|entry| entry.process_running.is_none())
+                .all(|entry| entry.process.value.is_none())
         );
         assert_eq!(
             parse_lasso_rules("[PowerManagement]\nDisplay=renderer.exe\n[GUI]\nPC="),
@@ -527,33 +641,79 @@ mod tests {
     }
 
     #[test]
+    fn reports_freshness_and_confidence_for_each_source_independently() {
+        let masked = SystemExecutionState::UnknownWhileOursActive;
+        let pending = ObservedContext::unobserved(
+            ExecutionObservation::execution(masked),
+            Freshness::Pending,
+        );
+        assert_eq!(pending.system_execution_state.value, masked);
+        assert_eq!(pending.system_execution_state.confidence, "unknown");
+        assert!(pending.competing_keep_awake.iter().all(|entry| {
+            entry.process.freshness == Freshness::Pending && entry.process.value.is_none()
+        }));
+
+        let observed = ObservedContext::read(
+            masked,
+            || None,
+            |file| {
+                match file {
+            SettingsFile::PowerToysAwake => Some(
+                r#"{"name":"Awake","version":"1.0","properties":{"mode":2,"keepDisplayOn":false}}"#
+                    .to_owned(),
+            ),
+            SettingsFile::ProcessLasso => None,
+        }
+            },
+        );
+        let awake = observed.competing_keep_awake[0];
+        assert_eq!(awake.process.value, None);
+        assert_eq!(awake.process.confidence, "unknown");
+        assert!(matches!(awake.process.freshness, Freshness::ObservedAt(_)));
+        let setting = awake.setting.unwrap();
+        assert_eq!(setting.confidence, "persisted_setting_only");
+        assert_eq!(
+            setting.value,
+            SavedSetting::PowerToys {
+                mode: "timed",
+                keep_display_on: Some(false)
+            }
+        );
+        assert!(matches!(setting.freshness, Freshness::ObservedAt(_)));
+        let unreadable = observed.competing_keep_awake[2].setting.unwrap();
+        assert_eq!(unreadable.confidence, "unknown");
+        assert_eq!(unreadable.value, SavedSetting::Unknown);
+        assert!(matches!(unreadable.freshness, Freshness::ObservedAt(_)));
+    }
+
+    #[test]
     fn samples_at_startup_and_release_but_never_while_a_request_may_be_held() {
         use std::cell::Cell;
 
-        struct TrackedRequest<'a>(&'a Cell<bool>);
+        struct TrackedRequest<'a>(&'a Cell<u32>);
         impl PowerRequests for TrackedRequest<'_> {
             type Handle = ();
             fn create(&mut self, _reason: &str) -> Result<(), u32> {
                 Ok(())
             }
             fn set_system_required(&mut self, (): &()) -> Result<(), u32> {
-                self.0.set(true);
+                self.0.set(self.0.get() + 1);
                 Ok(())
             }
             fn clear_system_required(&mut self, (): &()) -> Result<(), u32> {
-                self.0.set(false);
+                self.0.set(self.0.get() - 1);
                 Ok(())
             }
             fn close(&mut self, (): &()) -> Result<(), u32> {
-                assert!(!self.0.get());
+                assert!(self.0.get() <= 1);
                 Ok(())
             }
         }
 
-        let held = Cell::new(false);
+        let held = Cell::new(0);
         let calls = Cell::new(0);
         let read = || {
-            assert!(!held.get());
+            assert_eq!(held.get(), 0);
             calls.set(calls.get() + 1);
             Ok(EXTERNAL_FLAGS)
         };
@@ -572,16 +732,16 @@ mod tests {
         assert_eq!(calls.get(), 1);
 
         request.on_observation_with_release(Observation::ResumeAutomatic, unexpected, || {
-            assert_eq!(sample_execution_state(false, read), sample);
+            panic!("refresh must never release all requests");
         });
-        assert!(held.get());
-        assert_eq!(calls.get(), 2);
+        assert_eq!(held.get(), 1);
+        assert_eq!(calls.get(), 1);
         request.set_enabled(false, unexpected);
         assert_eq!(
             sample_execution_state(request.request_may_be_held(), read),
             sample
         );
-        assert_eq!(calls.get(), 3);
+        assert_eq!(calls.get(), 2);
     }
 
     #[test]
@@ -596,7 +756,7 @@ mod tests {
                 panic!("request may still be held");
             },
         );
-        assert!(!request.active());
+        assert!(request.active());
         assert_eq!(
             sample_execution_state(request.request_may_be_held(), || panic!("masked read")),
             SystemExecutionState::UnknownWhileOursActive,
@@ -608,12 +768,23 @@ mod tests {
         );
     }
 
+    type PowerCalls = Vec<(&'static str, u32)>;
+
     #[derive(Default)]
     struct FakePowerRequests {
-        calls: Vec<(&'static str, u32)>,
+        calls: PowerCalls,
         failures: Vec<(&'static str, u32)>,
         reasons: Vec<String>,
         next_handle: u32,
+        drop_calls: Option<std::rc::Rc<std::cell::RefCell<PowerCalls>>>,
+    }
+
+    impl Drop for FakePowerRequests {
+        fn drop(&mut self) {
+            if let Some(calls) = &self.drop_calls {
+                *calls.borrow_mut() = std::mem::take(&mut self.calls);
+            }
+        }
     }
 
     impl FakePowerRequests {
@@ -720,10 +891,10 @@ mod tests {
             request.on_observation(observation, unexpected);
             assert!(request.active());
             assert!(request.api.calls.ends_with(&[
-                ("clear", old),
-                ("close", old),
                 ("create", old + 1),
                 ("set", old + 1),
+                ("clear", old),
+                ("close", old),
             ]));
         }
 
@@ -732,7 +903,7 @@ mod tests {
         request.on_observation(Observation::ResumeAutomatic, |failure| {
             failures.push(failure)
         });
-        assert!(!request.active());
+        assert!(request.active());
         assert!(
             request
                 .api
@@ -749,7 +920,12 @@ mod tests {
 
         request.on_observation(Observation::ResumeSystem, unexpected);
         assert!(request.active());
-        assert!(request.api.calls.ends_with(&[("create", 8), ("set", 8)]));
+        assert!(request.api.calls.ends_with(&[
+            ("create", 8),
+            ("set", 8),
+            ("clear", 6),
+            ("close", 6)
+        ]));
     }
 
     #[test]
@@ -764,7 +940,7 @@ mod tests {
         request.set_enabled(true, unexpected);
         request.api.failures.extend([("clear", 87), ("close", 6)]);
         request.set_enabled(false, |failure| failures.push(failure));
-        assert!(!request.active());
+        assert!(request.active());
         assert_eq!(
             failures,
             [
@@ -791,6 +967,77 @@ mod tests {
             ("close", 2),
             ("clear", 2),
             ("close", 2)
+        ]));
+    }
+
+    #[test]
+    fn refresh_creation_failure_preserves_the_previous_request() {
+        let mut request = request();
+        request.set_enabled(true, unexpected);
+        request.api.failures.push(("create", 5));
+        request.on_observation(Observation::PowerSource(PowerSource::Dc), |failure| {
+            assert_eq!(failure.code, "power_create_request_failed");
+        });
+        assert!(request.active());
+        assert_eq!(
+            request.api.calls,
+            [("create", 1), ("set", 1), ("create", 2)]
+        );
+        request.set_enabled(false, unexpected);
+        assert!(request.api.calls.ends_with(&[("clear", 1), ("close", 1)]));
+    }
+
+    #[test]
+    fn reason_change_retries_failed_activation_and_skips_an_unchanged_reason() {
+        let mut request = request();
+        request.set_reason("first reason".to_owned(), unexpected);
+        assert!(request.api.calls.is_empty());
+        request.set_enabled(true, unexpected);
+        request.set_reason("first reason".to_owned(), unexpected);
+        assert_eq!(request.api.calls, [("create", 1), ("set", 1)]);
+
+        request.api.failures.push(("set", 5));
+        request.set_reason("new reason".to_owned(), |failure| {
+            assert_eq!(failure.code, "power_set_request_failed");
+        });
+        assert!(request.active());
+        assert!(
+            request
+                .api
+                .calls
+                .ends_with(&[("create", 2), ("set", 2), ("close", 2)])
+        );
+        request.set_reason("new reason".to_owned(), unexpected);
+        assert_eq!(
+            request.api.reasons,
+            ["first reason", "new reason", "new reason"]
+        );
+        assert!(request.api.calls.ends_with(&[
+            ("create", 3),
+            ("set", 3),
+            ("clear", 1),
+            ("close", 1)
+        ]));
+    }
+
+    #[test]
+    fn repeated_cleanup_failure_bounds_replacements_and_drop_releases_both_handles() {
+        let calls = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let mut request = request();
+        request.api.drop_calls = Some(calls.clone());
+        request.set_enabled(true, unexpected);
+        for _ in 0..3 {
+            request.api.failures.extend([("clear", 5), ("close", 6)]);
+            request.on_observation(Observation::ResumeAutomatic, |_| {});
+            assert!(request.active());
+            assert_eq!(request.api.next_handle, 2);
+        }
+        drop(request);
+        assert!(calls.borrow().ends_with(&[
+            ("clear", 2),
+            ("close", 2),
+            ("clear", 1),
+            ("close", 1)
         ]));
     }
 

@@ -50,17 +50,21 @@ and write-ahead crash recovery (ADR 0005), replacing `prototypes/pa278qv-guard/`
 Keep-awake is off by default. When enabled, the core holds a Windows
 `PowerRequestSystemRequired` request to prevent automatic idle sleep under supported
 conditions. The display can still power down and Windows honors explicit sleep or hibernation.
-The request is released on quit and confirmed session end. The core makes a fresh request on
-resume and AC/DC changes and checks whether Windows accepts it. The tray contract's
-`keep_awake_active` reports that acceptance. Windows policy and power-request overrides can
+The core releases the request on quit and confirmed session end. On resume, AC/DC changes, and
+changes to the localized reason, it activates a new request before releasing the old one and
+retains the old request if activation fails. The tray contract's `keep_awake_active` reports
+whether a request may still be held, including after failed cleanup. Windows policy and power-request overrides can
 still affect idle sleep. [Windows power request semantics](https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-powersetrequest)
 
 The offline `--keep-awake on|off` command saves `keep-awake.json` alongside `monitors.json` under
-the same `monitors.lock`. Start the core after an offline edit to use the new setting. Missing,
-unreadable or invalid preferences start with keep-awake off.
+the same `monitors.lock`. Start the core after an offline edit to use the new setting. A missing,
+unreadable, or invalid preference or an unavailable config lock starts keep-awake off.
+An offline edit backs up corrupt or UTF-8 BOM-prefixed content to
+`keep-awake.json.corrupt-<UTC timestamp>` before replacement and reports the suffix in its output.
+An unsupported schema version requires a compatible writer.
 
 The core samples `CallNtPowerInformation(SystemExecutionState, …)` before acquiring its request
-at startup, immediately after release, and on demand while its request is off. The
+at startup, after release, and on demand while its request is off. The
 `system_execution_state` diagnostic reports the system-required, display-required and
 away-mode bits. While PowerTamer's own request may still be held, the state is
 `unknown_while_ours_active`. A sample covers the whole system, including unrecognized holders.
@@ -68,13 +72,18 @@ It supplies no holder identity. Tools that simulate input can reset the idle tim
 observable request bit. Verify how Windows reports `PowerSetRequest`,
 `SetThreadExecutionState` and away mode on supported Windows builds. [Windows API reference](https://learn.microsoft.com/en-us/windows/win32/api/powerbase/nf-powerbase-callntpowerinformation)
 
-The `competing_keep_awake` context combines a process snapshot with documented settings on
-startup, keep-awake state changes and an on-demand section read. The core only reads these
-sources and uses no polling. The section-read hook is available for the settings transport.
+One background worker reads a process snapshot and documented settings at startup, on resume or
+power-source notifications, and on demand. It keeps only the latest queued read. The section-read
+hook reports pending evidence as unknown until a read completes. The core starts and quits
+without waiting for the worker. Each fact records its source, the time it was observed when
+available, and whether it describes a saved setting, executable presence, or the system aggregate.
+The observation time records when the core read the source. A saved preference can differ from the
+running application's behaviour.
 
 - **PowerToys Awake** reads `%LOCALAPPDATA%\Microsoft\PowerToys\Awake\settings.json` and checks
   `name`, `version`, `properties.mode` and `properties.keepDisplayOn`. It reports passive,
-  indefinite, timed or expirable alongside `PowerToys.Awake.exe` presence. Verify the documented
+  indefinite, timed or expirable as the saved mode. The process snapshot separately reports
+  `PowerToys.Awake.exe` presence. Verify the documented
   `1.0` schema on installed versions. Standalone command-line modes can differ from the saved
   setting. [Microsoft Awake documentation](https://learn.microsoft.com/en-us/windows/powertoys/awake#custom-settings)
 - **Process Lasso** looks for `ProcessGovernor.exe` and reads the default per-user
@@ -84,12 +93,14 @@ sources and uses no polling. The section-read hook is available for the settings
   rule matches separately for customized paths, profiles, or services.
   [Bitsum INI reference](https://bitsum.com/apps/process-lasso/docs/reference/ini-config/#powermanagement)
   [Bitsum config paths](https://bitsum.com/apps/process-lasso/docs/reference/config-paths/)
-- **Caffeine** reports executable presence with state `not_readable`. Its paused and active
+- **Caffeine** reports executable presence with effect `unknown`. Its paused and active
   modes can run under the same name. [Zhorn Software documentation](https://www.zhornsoftware.co.uk/caffeine/index.html)
 
 The reason shown by `powercfg /requests` comes from the embedded English and French Fluent
-catalogs in [`locales/`](../../locales/). The Windows user UI language selects the catalog
-(`fr-CA` uses French). Resolution failures fall back to English and then the stable key.
+catalogs in [`locales/`](../../locales/). The core looks through the Windows user's UI language
+preferences in order and selects the first supported base language (`fr-CA` uses French).
+It checks the preferences again on `WM_SETTINGCHANGE`. Catalog selection defaults to English,
+and resolution failures fall back to English and then the stable key.
 Workspace tests check syntax, IDs and the reason's argument and attribute signature.
 
 **Modern Standby (S0ix).** Microsoft documents that on battery, system and execution power
@@ -160,15 +171,18 @@ ring, and overlays one badge. The glyph is redrawn on relevant Windows messages.
 
 Autostart is off by default. Enable it from the tray or run `powertamer --autostart on`.
 `powertamer --autostart off` removes the task and `powertamer --autostart status` prints `on`,
-`off` or `points elsewhere`. These commands also work while the core is running. Run `on` from
-the new executable after moving the ZIP contents.
+`off`, `points_elsewhere`, or `modified`. These commands also work while the core is running.
+Run `on` from the new executable after moving the ZIP contents or to repair a modified task.
+The executable path must be free of `%` because Task Scheduler expands it.
 
 The task lives under `\PowerTamer` in Task Scheduler and includes the current user's SID in its
 name. It uses that user's logon trigger and least-privilege interactive token. It can start and
 keep running on battery, has no execution time limit, ignores a new launch while the task's
 instance is running, and retries up to three times at one-minute intervals after a failure.
 The CLI records task changes and errors under `%LOCALAPPDATA%\PowerTamer\logs\autostart`.
-Tray actions are recorded in the running core's log. A scheduler error returns CLI exit code `6`.
+Tray actions are recorded in the running core's log. The tray shows when a change is pending or
+failed. If the task status is unavailable, the other tray commands remain available. CLI task
+errors return exit code `6`, including when another autostart operation holds the lock.
 
 ### Uninstall the portable ZIP
 
@@ -178,25 +192,23 @@ Quit PowerTamer from the tray. In the local physical console session, run
 If PowerTamer used a custom `--journal-dir`, pass the same path to uninstall.
 
 Uninstall uses the offline `--restore-owned` path, then removes the per-user autostart task. The
-command prints the executable's folder and the paths to the standard config and logs folders and
-the recovery journal. In `0.x` removal of the portable binaries and user data is manual. Remove
-PowerTamer's files from the printed install directory after exit code `0`. Remove the printed
-config, logs and journal directories when you no longer need their contents. If you supplied
-custom config or log paths when running the core, its files in those directories are also yours
-to remove. Keep the executable and recovery journal if restoration was unverified or incomplete.
+command prints the exact `executable` path. After exit code `0`, you can remove that file and any
+other files you extracted from the ZIP. The `install_dir`, `config_dir`, `logs_dir`, and
+`journal_dir` lines identify locations. Review individual files separately if you want to clean
+up PowerTamer settings or logs. Keep the executable and recovery journal after a nonzero exit.
 
 | Exit code | Result |
 | --- | --- |
 | `0` | Recovery verified complete and the task is absent |
 | `3` | Restored, unverified, and the task is absent |
 | `4` | Recovery incomplete and the task is absent |
-| `5` | Uninstall refused, for example because the core is running or recovery is unavailable in this session |
+| `5` | Uninstall refused, for example because the core is running, another autostart operation is in progress, or recovery is unavailable in this session |
 | `6` | Recovery verified complete, task removal failed |
 | `7` | Restored, unverified, and task removal failed |
 | `8` | Recovery incomplete and task removal failed |
 | `9` | Install or user data path could not be resolved |
 
-If task removal failed, retry `powertamer --autostart off` before removing the executable.
+If task removal failed, retry `powertamer --autostart off`, then rerun uninstall.
 
 ### Not included yet
 
@@ -221,8 +233,8 @@ The CLI reports stable codes and data (ADR 0003).
   it exits with code `5` while the core is running or the config lock is unavailable.
 - `--autostart on|off|status` configures or reads the current user's logon task. It can run
   alongside the core.
-- `--uninstall` runs offline recovery, removes the current user's logon task and lists the
-  paths left for manual removal. It accepts `--journal-dir <path>` for a custom journal.
+- `--uninstall` runs offline recovery, removes the current user's logon task and prints the
+  exact executable path and data locations. It accepts `--journal-dir <path>` for a custom journal.
 - `--list-monitors`: enumerate monitors at runtime and print `resource_id`, `resource_hash`,
   `display`, `model`, `managed`, `state_flags`, and `physical_count` (plus any `ambiguous` outputs).
 - `--restore-owned`: offline one-shot recovery. Refuses without changes if `Local\PowerTamer.Core`

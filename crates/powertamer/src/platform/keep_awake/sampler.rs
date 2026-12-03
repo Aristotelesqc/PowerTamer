@@ -1,0 +1,291 @@
+//! Single event-driven worker for competitor probes and keep-awake diagnostics.
+
+use super::{log_competitors, log_execution_state, log_failure, read_competitors};
+use crate::keep_awake::{ExecutionObservation, ObservedContext, PowerFailure};
+use crate::log::{FieldValue, Logger};
+use std::collections::VecDeque;
+use std::io;
+use std::sync::{Arc, Condvar, Mutex};
+
+const MAX_DIAGNOSTICS: usize = 32;
+
+#[derive(Clone, Copy)]
+pub(super) struct Sample {
+    pub execution: ExecutionObservation,
+    pub point: &'static str,
+}
+
+pub(super) enum Diagnostic {
+    Failure(PowerFailure),
+    Execution(Sample),
+    MessageFallback { catalog: String, code: String },
+}
+
+#[derive(Default)]
+struct Work {
+    generation: u64,
+    in_progress: bool,
+    pending: Option<Sample>,
+    completed: Option<ObservedContext>,
+    diagnostics: VecDeque<Diagnostic>,
+    dropped_diagnostics: u64,
+    closed: bool,
+}
+
+impl Work {
+    fn schedule(&mut self, sample: Sample) {
+        self.generation = self.generation.wrapping_add(1);
+        self.in_progress = true;
+        self.pending = Some(sample);
+        self.completed = None;
+    }
+}
+
+#[derive(Default)]
+struct Shared {
+    work: Mutex<Work>,
+    wake: Condvar,
+}
+
+impl Shared {
+    fn run(
+        &self,
+        mut read: impl FnMut(Sample) -> ObservedContext,
+        mut publish: impl FnMut(Sample, &ObservedContext),
+        mut report: impl FnMut(VecDeque<Diagnostic>, u64),
+    ) {
+        loop {
+            let (sample, generation, diagnostics, dropped) = {
+                let mut work = self
+                    .wake
+                    .wait_while(self.work.lock().unwrap(), |work| {
+                        !work.closed && work.pending.is_none() && work.diagnostics.is_empty()
+                    })
+                    .unwrap();
+                let sample = work.pending.take();
+                let diagnostics = std::mem::take(&mut work.diagnostics);
+                if work.closed && diagnostics.is_empty() {
+                    return;
+                }
+                (
+                    sample,
+                    work.generation,
+                    diagnostics,
+                    std::mem::take(&mut work.dropped_diagnostics),
+                )
+            };
+            report(diagnostics, dropped);
+            if let Some(sample) = sample {
+                {
+                    let work = self.work.lock().unwrap();
+                    if work.closed || work.generation != generation {
+                        continue;
+                    }
+                }
+                let result = read(sample);
+                {
+                    let mut work = self.work.lock().unwrap();
+                    if work.closed || work.generation != generation {
+                        continue;
+                    }
+                    work.in_progress = false;
+                    work.completed = Some(result.clone());
+                }
+                publish(sample, &result);
+            }
+        }
+    }
+}
+
+pub(super) struct Sampler(Arc<Shared>);
+
+impl Sampler {
+    pub(super) fn start(logger: Arc<Logger>) -> io::Result<Self> {
+        Self::spawn(move |shared| {
+            shared.run(
+                |sample| {
+                    log_execution_state(&logger, sample);
+                    read_competitors(sample.execution, &logger)
+                },
+                |sample, context| log_competitors(&logger, context, sample.point),
+                |diagnostics, dropped| {
+                    if dropped != 0 {
+                        logger.warn(
+                            "keep_awake_diagnostics_dropped",
+                            &[("count", FieldValue::U64(dropped))],
+                        );
+                    }
+                    for diagnostic in diagnostics {
+                        match diagnostic {
+                            Diagnostic::Failure(failure) => log_failure(&logger, failure),
+                            Diagnostic::Execution(sample) => log_execution_state(&logger, sample),
+                            Diagnostic::MessageFallback { catalog, code } => logger.warn(
+                                "message_fallback",
+                                &[
+                                    ("locale", FieldValue::Str(&catalog)),
+                                    ("reason", FieldValue::Str(&code)),
+                                ],
+                            ),
+                        }
+                    }
+                },
+            );
+        })
+    }
+
+    fn spawn(run: impl FnOnce(Arc<Shared>) + Send + 'static) -> io::Result<Self> {
+        let shared = Arc::new(Shared::default());
+        let worker = Arc::clone(&shared);
+        std::thread::Builder::new()
+            .name("keep-awake-sampler".into())
+            .spawn(move || run(worker))?;
+        Ok(Self(shared))
+    }
+
+    pub(super) fn schedule(&self, sample: Sample) {
+        self.0.work.lock().unwrap().schedule(sample);
+        self.0.wake.notify_one();
+    }
+
+    /// Return a new result once, or request a sample if no probe is outstanding.
+    pub(super) fn read_or_schedule(&self, sample: Sample) -> Option<ObservedContext> {
+        let mut work = self.0.work.lock().unwrap();
+        if let Some(result) = work.completed.take() {
+            return Some(result);
+        }
+        if !work.in_progress {
+            work.schedule(sample);
+            self.0.wake.notify_one();
+        }
+        None
+    }
+
+    pub(super) fn cancel_sample(&self) {
+        let mut work = self.0.work.lock().unwrap();
+        work.generation = work.generation.wrapping_add(1);
+        work.in_progress = false;
+        work.pending = None;
+        work.completed = None;
+    }
+
+    pub(super) fn report(&self, diagnostic: Diagnostic) {
+        let mut work = self.0.work.lock().unwrap();
+        if work.diagnostics.len() == MAX_DIAGNOSTICS {
+            work.diagnostics.pop_front();
+            work.dropped_diagnostics = work.dropped_diagnostics.saturating_add(1);
+        }
+        work.diagnostics.push_back(diagnostic);
+        self.0.wake.notify_one();
+    }
+}
+
+impl Drop for Sampler {
+    fn drop(&mut self) {
+        let mut work = self.0.work.lock().unwrap();
+        work.closed = true;
+        work.pending = None;
+        work.completed = None;
+        self.0.wake.notify_one();
+        // A redirected profile can stall a file read. Leave the worker detached.
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::keep_awake::{Freshness, SystemExecutionState};
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    const DEADLINE: Duration = Duration::from_secs(3);
+
+    fn sample(point: &'static str, status: i32) -> Sample {
+        Sample {
+            execution: ExecutionObservation::execution(SystemExecutionState::Unavailable(status)),
+            point,
+        }
+    }
+
+    #[test]
+    fn sampler_coalesces_and_discards_superseded_results_while_a_read_is_blocked() {
+        let (started_tx, started_rx) = mpsc::channel();
+        let (release_tx, release_rx) = mpsc::channel();
+        let (published_tx, published_rx) = mpsc::channel();
+        let sampler = Sampler::spawn(move |shared| {
+            shared.run(
+                |sample| {
+                    started_tx.send(sample.point).unwrap();
+                    if sample.point == "first" {
+                        release_rx.recv_timeout(DEADLINE).unwrap();
+                    }
+                    ObservedContext::unobserved(sample.execution, Freshness::Unavailable)
+                },
+                |sample, _| published_tx.send(sample.point).unwrap(),
+                |_, _| {},
+            );
+        })
+        .unwrap();
+
+        sampler.schedule(sample("first", -1));
+        assert_eq!(started_rx.recv_timeout(DEADLINE).unwrap(), "first");
+        sampler.schedule(sample("superseded", -2));
+        sampler.schedule(sample("latest", -3));
+        assert!(
+            sampler
+                .read_or_schedule(sample("section_read", -4))
+                .is_none()
+        );
+        release_tx.send(()).unwrap();
+
+        assert_eq!(started_rx.recv_timeout(DEADLINE).unwrap(), "latest");
+        assert_eq!(published_rx.recv_timeout(DEADLINE).unwrap(), "latest");
+        let latest = sampler
+            .read_or_schedule(sample("section_read", -4))
+            .unwrap();
+        assert_eq!(
+            latest.system_execution_state.value,
+            SystemExecutionState::Unavailable(-3)
+        );
+        assert!(
+            sampler
+                .read_or_schedule(sample("section_read", -4))
+                .is_none()
+        );
+        assert_eq!(started_rx.recv_timeout(DEADLINE).unwrap(), "section_read");
+        assert_eq!(published_rx.recv_timeout(DEADLINE).unwrap(), "section_read");
+    }
+
+    #[test]
+    fn sampler_drop_returns_without_waiting_and_discards_queued_reads() {
+        let (started_tx, started_rx) = mpsc::channel();
+        let (release_tx, release_rx) = mpsc::channel();
+        let (dropped_tx, dropped_rx) = mpsc::channel();
+        let (finished_tx, finished_rx) = mpsc::channel();
+        let sampler = Sampler::spawn(move |shared| {
+            shared.run(
+                |sample| {
+                    started_tx.send(sample.point).unwrap();
+                    release_rx.recv_timeout(DEADLINE).unwrap();
+                    ObservedContext::unobserved(sample.execution, Freshness::Unavailable)
+                },
+                |_, _| panic!("closed sampler published a result"),
+                |_, _| {},
+            );
+            finished_tx.send(()).unwrap();
+        })
+        .unwrap();
+        sampler.schedule(sample("blocked", -1));
+        assert_eq!(started_rx.recv_timeout(DEADLINE).unwrap(), "blocked");
+        sampler.schedule(sample("queued", -2));
+        let dropping = std::thread::spawn(move || {
+            drop(sampler);
+            dropped_tx.send(()).unwrap();
+        });
+        let dropped = dropped_rx.recv_timeout(DEADLINE);
+        let _ = release_tx.send(());
+        dropping.join().unwrap();
+        dropped.unwrap();
+        finished_rx.recv_timeout(DEADLINE).unwrap();
+        assert!(started_rx.try_recv().is_err());
+    }
+}

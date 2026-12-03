@@ -40,24 +40,27 @@ pub struct MonitorStatus {
     pub failed: bool,
     pub restore_unverified: bool,
     pub can_restore: bool,
+    pub readonly: bool,
 }
 
 impl MonitorStatus {
     pub fn from_journal(
-        phases: impl IntoIterator<Item = EntryPhase>,
+        phases: impl IntoIterator<Item = (EntryPhase, bool)>,
         journal_degraded: bool,
-        opted_in: bool,
+        yielded: bool,
     ) -> Self {
         let mut status = Self {
             journal_degraded,
-            can_restore: opted_in,
+            readonly: yielded,
             ..Self::default()
         };
-        for phase in phases {
+        for (phase, authorized) in phases {
+            status.readonly |= phase == EntryPhase::Relinquished;
             status.failed |= phase == EntryPhase::Failed;
             status.restore_unverified |= phase == EntryPhase::RestoreUnverified;
-            status.can_restore |=
-                phase.authorizes_automatic_restore() || phase == EntryPhase::RestoreUnverified;
+            status.can_restore |= !journal_degraded
+                && authorized
+                && (phase.authorizes_automatic_restore() || phase == EntryPhase::RestoreUnverified);
         }
         status
     }
@@ -70,6 +73,7 @@ pub struct TrayState {
     pub keep_awake_active: bool,
     pub keep_awake_enabled: bool,
     pub can_toggle_keep_awake: bool,
+    pub keep_awake_toggle_failed: bool,
     pub can_restore: bool,
     journal_degraded: bool,
 }
@@ -86,13 +90,14 @@ impl TrayState {
             badge: Badge::choose(
                 monitors.failed || monitors.journal_degraded,
                 monitors.restore_unverified,
-                false,
+                monitors.readonly,
                 false,
                 keep_awake_active,
             ),
             keep_awake_active,
             keep_awake_enabled,
             can_toggle_keep_awake,
+            keep_awake_toggle_failed: false,
             can_restore: monitors.can_restore,
             journal_degraded: monitors.journal_degraded,
         }
@@ -104,23 +109,62 @@ impl TrayState {
             Badge::Error | Badge::Warning => "tray-status-monitor-attention",
             Badge::Readonly => "tray-status-readonly",
             Badge::Paused => "tray-status-paused",
+            Badge::KeepAwake if !self.keep_awake_enabled => {
+                "tray-status-keep-awake-release-pending"
+            }
             Badge::KeepAwake => "tray-status-keep-awake",
             Badge::None => "tray-status-ready",
         }
     }
 
+    pub fn restore_item_key(self) -> &'static str {
+        if self.journal_degraded {
+            "tray-restore-monitors-journal-degraded"
+        } else {
+            MenuAction::RestoreMonitors.key()
+        }
+    }
+
     pub fn tooltip(self, text: impl Fn(&str) -> String) -> [u16; 128] {
-        tooltip_utf16(&format!(
-            "{}\n{}",
-            text("tray-product"),
-            text(self.status_key())
-        ))
+        self.tooltip_with_notice(text, None)
+    }
+
+    pub fn tooltip_with_notice(
+        self,
+        text: impl Fn(&str) -> String,
+        notice: Option<&str>,
+    ) -> [u16; 128] {
+        let mut tip = text("tray-product");
+        for key in notice
+            .into_iter()
+            .chain(self.status_keys().into_iter().flatten())
+        {
+            tip.push('\n');
+            tip.push_str(&text(key));
+        }
+        tooltip_utf16(&tip)
+    }
+
+    pub fn status_keys(self) -> [Option<&'static str>; 3] {
+        let primary = self.status_key();
+        let keep_awake = match (self.keep_awake_enabled, self.keep_awake_active) {
+            (true, true) => Some("tray-status-keep-awake"),
+            (true, false) => Some("tray-status-keep-awake-inactive"),
+            (false, true) => Some("tray-status-keep-awake-release-pending"),
+            (false, false) => None,
+        };
+        [
+            Some(primary),
+            self.keep_awake_toggle_failed
+                .then_some("tray-status-keep-awake-toggle-failed"),
+            keep_awake.filter(|&key| key != primary),
+        ]
     }
 
     fn same_icon_and_tooltip(self, other: Self) -> bool {
         self.tiers_enabled == other.tiers_enabled
             && self.badge == other.badge
-            && self.status_key() == other.status_key()
+            && self.status_keys() == other.status_keys()
     }
 }
 
@@ -177,7 +221,7 @@ impl MenuAction {
     }
 
     pub fn log(self, logger: &Logger) {
-        logger.info(
+        logger.try_info(
             "tray_menu_action",
             &[("action", FieldValue::Str(self.code()))],
         );
@@ -203,10 +247,18 @@ impl AutostartItem {
         self.0 == Some(Status::On)
     }
 
+    pub fn status_key(self) -> Option<&'static str> {
+        match self.0 {
+            None => Some("tray-status-autostart-unknown"),
+            Some(Status::Modified) => Some("tray-status-autostart-modified"),
+            _ => None,
+        }
+    }
+
     pub fn action(self) -> Option<Action> {
         match self.0? {
             Status::On => Some(Action::Off),
-            Status::Off | Status::PointsElsewhere => Some(Action::On),
+            Status::Off | Status::PointsElsewhere | Status::Modified => Some(Action::On),
         }
     }
 }
@@ -279,13 +331,12 @@ impl Presentation {
 
             match shell.add(&icon) {
                 Ok(()) => logger.info("tray_icon_added", &[("error_code", FieldValue::U64(0))]),
-                Err(failure) if cause == Refresh::TaskbarCreated => {
-                    // Explorer can broadcast TaskbarCreated on a primary DPI change
-                    // with the icon still registered.
+                Err(failure) => {
+                    // The shell can report failure after registering the icon, or
+                    // retain it across a TaskbarCreated broadcast on a DPI change.
                     failure.log(logger);
                     shell.modify(&icon)?;
                 }
-                Err(failure) => return Err(failure),
             }
             if let Err(failure) = shell.set_version() {
                 if let Err(cleanup) = shell.remove() {
@@ -335,16 +386,16 @@ mod tests {
 
     #[test]
     fn derives_tray_state_from_monitor_phases_and_live_request() {
-        for (phases, degraded, opted_in, restore_enabled, expected) in [
+        for (phases, degraded, yielded, restore_enabled, expected) in [
             (&[][..], false, false, false, Badge::KeepAwake),
             (&[][..], true, false, false, Badge::Error),
-            (&[][..], false, true, true, Badge::KeepAwake),
+            (&[][..], false, true, false, Badge::Readonly),
             (
                 &[EntryPhase::Relinquished][..],
                 false,
                 false,
                 false,
-                Badge::KeepAwake,
+                Badge::Readonly,
             ),
             (
                 &[EntryPhase::RecoveryOnly][..],
@@ -368,7 +419,11 @@ mod tests {
                 Badge::Error,
             ),
         ] {
-            let monitors = MonitorStatus::from_journal(phases.iter().copied(), degraded, opted_in);
+            let monitors = MonitorStatus::from_journal(
+                phases.iter().map(|&phase| (phase, true)),
+                degraded,
+                yielded,
+            );
             let state = TrayState::from_core(monitors, true, true, true);
             assert!(state.tiers_enabled);
             assert_eq!(state.badge, expected);
@@ -397,9 +452,50 @@ mod tests {
         assert_eq!(tooltip_utf16("x\0hidden"), tooltip_utf16("x"));
     }
 
+    #[test]
+    fn tooltip_distinguishes_preference_request_and_save_failure() {
+        let mut state = TrayState::from_core(MonitorStatus::default(), false, true, true);
+        assert_eq!(state.badge, Badge::None);
+        assert!(
+            state
+                .status_keys()
+                .contains(&Some("tray-status-keep-awake-inactive"))
+        );
+
+        let degraded = MonitorStatus {
+            journal_degraded: true,
+            ..MonitorStatus::default()
+        };
+        state = TrayState::from_core(degraded, true, false, true);
+        state.keep_awake_toggle_failed = true;
+        assert_eq!(state.badge, Badge::Error);
+        assert_eq!(
+            state.status_keys(),
+            [
+                Some("tray-status-journal-degraded"),
+                Some("tray-status-keep-awake-toggle-failed"),
+                Some("tray-status-keep-awake-release-pending"),
+            ]
+        );
+        for locale in ["en", "fr"] {
+            let text =
+                |key: &str| crate::i18n::tray_text(key, Some(locale), |_, code| panic!("{code}"));
+            let expected = std::iter::once("tray-product")
+                .chain(state.status_keys().into_iter().flatten())
+                .map(text)
+                .collect::<Vec<_>>()
+                .join("\n");
+            let tip = state.tooltip(text);
+            let end = tip.iter().position(|&unit| unit == 0).unwrap();
+            assert_eq!(String::from_utf16(&tip[..end]).unwrap(), expected);
+        }
+    }
+
     #[derive(Default)]
     struct FakeShell {
         calls: RefCell<Vec<&'static str>>,
+        add_fails: Cell<bool>,
+        modify_fails: Cell<bool>,
     }
 
     impl Shell for FakeShell {
@@ -412,11 +508,23 @@ mod tests {
 
         fn add(&self, _icon: &TrayState) -> Result<(), Failure> {
             self.calls.borrow_mut().push("add");
+            if self.add_fails.get() {
+                return Err(Failure {
+                    stage: "icon_add",
+                    error_code: 0,
+                });
+            }
             Ok(())
         }
 
         fn modify(&self, _icon: &TrayState) -> Result<(), Failure> {
             self.calls.borrow_mut().push("modify");
+            if self.modify_fails.get() {
+                return Err(Failure {
+                    stage: "icon_modify",
+                    error_code: 0,
+                });
+            }
             Ok(())
         }
 
@@ -450,6 +558,27 @@ mod tests {
                 "render", "add", "version", "render", "modify", "render", "add", "version",
                 "delete"
             ]
+        );
+    }
+
+    #[test]
+    fn failed_initial_add_tries_modify_once_and_retries_on_the_next_event() {
+        let logger = Logger::open_or_degraded(None);
+        let shell = FakeShell::default();
+        let presenter = Presentation::default();
+        let state = TrayState::from_core(MonitorStatus::default(), false, false, true);
+        shell.add_fails.set(true);
+        shell.modify_fails.set(true);
+
+        presenter.refresh(&shell, &logger, state, Refresh::StateChanged);
+        assert_eq!(*shell.calls.borrow(), ["render", "add", "modify"]);
+        shell.calls.borrow_mut().clear();
+        shell.modify_fails.set(false);
+        presenter.refresh(&shell, &logger, state, Refresh::StateChanged);
+        presenter.refresh(&shell, &logger, state, Refresh::StateChanged);
+        assert_eq!(
+            shell.calls.into_inner(),
+            ["render", "add", "modify", "version"]
         );
     }
 }

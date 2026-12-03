@@ -1,20 +1,80 @@
 //! Offline keep-awake preference stored under the core config lock.
 
+use crate::clock::{Clock, SystemClock};
 use crate::journal::codec::{CodecError, JsonValue, parse_json_document, req_bool, req_u64};
-use crate::journal::store::{temp_path_for, write_atomic_replace_file};
-use std::io;
+use crate::journal::store::{quarantine_path_for, temp_path_for, write_atomic_replace_file};
+use std::io::{self, Write as _};
 use std::path::Path;
 
 const SCHEMA_VERSION: u64 = 1;
+const UTF8_BOM: &[u8] = &[0xef, 0xbb, 0xbf];
 
 pub fn load(path: &Path) -> io::Result<bool> {
-    match std::fs::read_to_string(path) {
-        Ok(text) => {
-            parse(&text).map_err(|err| io::Error::new(io::ErrorKind::InvalidData, err.as_str()))
-        }
+    match std::fs::read(path) {
+        Ok(bytes) => parse_bytes(&bytes)
+            .map_err(|err| io::Error::new(io::ErrorKind::InvalidData, err.as_str())),
         Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(false),
         Err(err) => Err(err),
     }
+}
+
+fn parse_bytes(bytes: &[u8]) -> Result<bool, CodecError> {
+    let text = std::str::from_utf8(bytes.strip_prefix(UTF8_BOM).unwrap_or(bytes))
+        .map_err(|_| CodecError::Corrupt("invalid_utf8"))?;
+    parse(text)
+}
+
+pub(crate) enum PrepareEditError {
+    Read,
+    UnsupportedVersion,
+    Backup(io::Error),
+}
+
+/// Called with the exclusive config lock. Preserve the original bytes before any replacement.
+pub(crate) fn backup_before_edit(path: &Path) -> Result<Option<String>, PrepareEditError> {
+    let bytes = match std::fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(_) => return Err(PrepareEditError::Read),
+    };
+    match parse_bytes(&bytes) {
+        Ok(_) if !bytes.starts_with(UTF8_BOM) => return Ok(None),
+        Err(CodecError::UnsupportedVersion(_)) => return Err(PrepareEditError::UnsupportedVersion),
+        _ => {}
+    }
+    write_backup(path, &bytes, &SystemClock::new().now_utc_compact())
+        .map(Some)
+        .map_err(PrepareEditError::Backup)
+}
+
+fn write_backup(path: &Path, bytes: &[u8], timestamp: &str) -> io::Result<String> {
+    for index in 0..128 {
+        let suffix = if index == 0 {
+            timestamp.to_owned()
+        } else {
+            format!("{timestamp}-{index}")
+        };
+        let backup = quarantine_path_for(path, &CodecError::Corrupt("offline_repair"), &suffix);
+        let mut file = match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&backup)
+        {
+            Ok(file) => file,
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(error) => return Err(error),
+        };
+        if let Err(error) = file.write_all(bytes).and_then(|()| file.sync_all()) {
+            drop(file);
+            let _ = std::fs::remove_file(&backup);
+            return Err(error);
+        }
+        return Ok(suffix);
+    }
+    Err(io::Error::new(
+        io::ErrorKind::AlreadyExists,
+        "backup_name_exhausted",
+    ))
 }
 
 fn parse(text: &str) -> Result<bool, CodecError> {
@@ -40,17 +100,12 @@ pub fn save(path: &Path, enabled: bool) -> io::Result<()> {
 
 /// The running core holds its shared config lease. This second lock serializes
 /// read/modify/write among running sessions that share a configuration directory.
-pub fn toggle_live(
-    path: &Path,
-    lock: &dyn crate::gate::ConfigLock,
-    current: bool,
-) -> io::Result<bool> {
+pub fn toggle_live(path: &Path, lock: &dyn crate::gate::ConfigLock) -> io::Result<bool> {
     let _lease = lock.try_acquire_exclusive().map_err(|error| match error {
         crate::gate::GateError::AlreadyHeld => io::Error::from(io::ErrorKind::WouldBlock),
         crate::gate::GateError::IoError { code } => io::Error::from_raw_os_error(code as i32),
     })?;
-    load(path)?;
-    let enabled = !current;
+    let enabled = !load(path)?;
     save(path, enabled)?;
     Ok(enabled)
 }

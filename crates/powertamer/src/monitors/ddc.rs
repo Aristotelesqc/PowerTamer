@@ -259,6 +259,7 @@ pub mod test_support {
     #[derive(Debug, Clone)]
     pub struct FakeMonitorBehavior {
         pub vcp_0xd6: u32,
+        pub next_read_result: Option<Result<u32, DdcError>>,
         pub read_result_override: Option<Result<u32, DdcError>>,
         pub write_error: Option<DdcError>,
         pub post_write_readback_override: Option<Result<u32, DdcError>>,
@@ -271,6 +272,7 @@ pub mod test_support {
         fn default() -> Self {
             Self {
                 vcp_0xd6: VCP_POWER_ON,
+                next_read_result: None,
                 read_result_override: None,
                 write_error: None,
                 post_write_readback_override: None,
@@ -442,12 +444,14 @@ pub mod test_support {
                 });
 
             let result = {
-                let map = self.monitors.lock().unwrap_or_else(|p| p.into_inner());
-                match map.get(&key) {
+                let mut map = self.monitors.lock().unwrap_or_else(|p| p.into_inner());
+                match map.get_mut(&key) {
                     None => Err(DdcError::DeviceNotFound),
                     Some(m) if m.missing => Err(DdcError::DeviceNotFound),
                     Some(m) => {
-                        if let Some(ref ov) = m.read_result_override {
+                        if let Some(result) = m.next_read_result.take() {
+                            result
+                        } else if let Some(ref ov) = m.read_result_override {
                             ov.clone()
                         } else if vcp_code == VCP_POWER_MODE {
                             Ok(m.vcp_0xd6)
