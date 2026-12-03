@@ -151,7 +151,12 @@ pub fn monitors_config_path(config_dir: &Path) -> PathBuf {
     config_dir.join("monitors.json")
 }
 
-/// Returns the path to the shared/exclusive lock file protecting `monitors.json` inside `config_dir`.
+#[cfg(any(windows, test))]
+pub fn keep_awake_config_path(config_dir: &Path) -> PathBuf {
+    config_dir.join("keep-awake.json")
+}
+
+/// Returns the path to the shared/exclusive lock file protecting offline configuration.
 pub fn monitors_config_lock_path(config_dir: &Path) -> PathBuf {
     config_dir.join("monitors.lock")
 }

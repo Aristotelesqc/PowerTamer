@@ -2,7 +2,7 @@
 
 Always-on core process for PowerTamer.
 
-## Current slice (v0.1 monitors)
+## Core features
 
 This slice builds on the core lifecycle window and adds headless v0.1 DDC/CI monitor management
 and write-ahead crash recovery (ADR 0005), replacing `prototypes/pa278qv-guard/`:
@@ -45,13 +45,43 @@ and write-ahead crash recovery (ADR 0005), replacing `prototypes/pa278qv-guard/`
   - Startup reconciliation runs after initial `GUID_CONSOLE_DISPLAY_STATE` (or a 1 s fallback),
     migrating confirmed-inactive foreign journals by `record_id` lineage before arming policy.
 
+### Keep-awake
+
+Keep-awake is off by default. When enabled, the core holds a Windows
+`PowerRequestSystemRequired` request to prevent automatic idle sleep under supported
+conditions. The display can still power down and Windows honors explicit sleep or hibernation.
+The request is released on quit and confirmed session end. The core makes a fresh request on
+resume and AC/DC changes and checks whether Windows accepts it. The tray contract's
+`keep_awake_active` reports that acceptance. Windows policy and power-request overrides can
+still affect idle sleep. [Windows power request semantics](https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-powersetrequest)
+
+The offline `--keep-awake on|off` command saves `keep-awake.json` alongside `monitors.json` under
+the same `monitors.lock`. Start the core after an offline edit to use the new setting. Missing,
+unreadable or invalid preferences start with keep-awake off.
+
+On startup and keep-awake state changes during the run, the core checks a read-only process
+snapshot for PowerToys Awake, Caffeine and Process Lasso's governor. The `competing_keep_awake`
+warning records the detected tool and process evidence. Process presence indicates a possible
+conflict, since these tools can run with their keep-awake mode inactive.
+
+The reason shown by `powercfg /requests` comes from the embedded English and French Fluent
+catalogs in [`locales/`](../../locales/). The Windows user UI language selects the catalog
+(`fr-CA` uses French). Resolution failures fall back to English and then the stable key.
+Workspace tests check syntax, IDs and the reason's argument and attribute signature.
+
+**Modern Standby (S0ix).** Microsoft documents that on battery, system and execution power
+requests end five minutes after the sleep timeout expires. Use AC for continuous keep-awake on
+Modern Standby and verify the result on the target machine. Whether a system-required request
+is sufficient with the display off, and how an execution-required request affects S0ix versus S3,
+remain hardware checks for #12. [Windows power request semantics](https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-powersetrequest)
+
 ### Not included yet
 
 - Tier engine (`Active` / `Away` / `Drowsy`) and adaptive CPU load sampling (#13).
 - Remote-stream leases (`stream_lease`, #75): an internal `display_yield` hook is wired into the
   worker pool (`set_display_yield`) so leases can plug in cleanly later without changing the
   mutation engine.
-- Keep-awake (`PowerCreateRequest`, #12), tray icon (`Shell_NotifyIcon`, #14), and settings UI (#46).
+- Tray icon (`Shell_NotifyIcon`, #14) and settings UI (#46).
 - Per-monitor configurable idle timeouts (#19) and CPU/GPU mutations (#78).
 
 ## CLI options
@@ -63,6 +93,9 @@ All CLI output uses language-neutral `key=value` codes and data (ADR 0003).
   `<path>`).
 - `--journal-dir <path>`: override the journal directory (contains `session-<id>.json` and
   `monitor.lock`).
+- `--keep-awake on|off` saves the preference for the next core start. It uses the default
+  `%LOCALAPPDATA%\PowerTamer\config\` or an explicit `--config-dir <path>`. Like `--opt-in`,
+  it exits with code `5` while the core is running or the config lock is unavailable.
 - `--list-monitors`: enumerate monitors at runtime and print `resource_id`, `resource_hash`,
   `display`, `model`, `managed`, `state_flags`, and `physical_count` (plus any `ambiguous` outputs).
 - `--restore-owned`: offline one-shot recovery. Refuses without changes if `Local\PowerTamer.Core`

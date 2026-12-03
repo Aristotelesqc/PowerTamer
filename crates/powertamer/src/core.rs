@@ -27,6 +27,8 @@ pub struct CoreState {
     stop_reason: Option<&'static str>,
     stop_logged: bool,
     end_session_ending: bool,
+    #[cfg(windows)]
+    keep_awake: Option<crate::platform::keep_awake::Runtime>,
 }
 
 impl CoreState {
@@ -47,6 +49,14 @@ impl CoreState {
         }
 
         self.observation_count = self.observation_count.saturating_add(1);
+
+        #[cfg(windows)]
+        if let Some(keep_awake) = &mut self.keep_awake {
+            match obs {
+                Observation::Destroy => keep_awake.stop(false),
+                _ => keep_awake.on_observation(obs),
+            }
+        }
 
         match obs {
             Observation::SessionLock { session_id } => {
@@ -298,6 +308,14 @@ impl CoreState {
         self.end_session_ending
     }
 
+    /// Reports whether Windows accepted the current keep-awake request.
+    #[cfg(windows)]
+    pub fn keep_awake_active(&self) -> bool {
+        self.keep_awake
+            .as_ref()
+            .is_some_and(crate::platform::keep_awake::Runtime::active)
+    }
+
     /// Returns the last observed lock state, if known.
     #[cfg(windows)]
     pub const fn locked(&self) -> Option<bool> {
@@ -343,9 +361,15 @@ pub(crate) fn dispatch_observation(
     obs: Observation,
 ) -> (EventAction, Vec<crate::platform::window::WindowCommand>) {
     if matches!(obs, Observation::EndSession { ending: true, .. }) {
+        if let Some(keep_awake) = &mut core.keep_awake {
+            keep_awake.stop(true);
+        }
         // Run the bounded <= 1500 ms loop-independent cleanup BEFORE returning Quit.
         observer.on_end_session_true(logger);
     } else if matches!(obs, Observation::Close) {
+        if let Some(keep_awake) = &mut core.keep_awake {
+            keep_awake.stop(false);
+        }
         observer.on_explicit_quit(logger);
     }
 
@@ -1129,7 +1153,7 @@ pub fn run(
     }
 
     let config_custom = config_dir_override.is_some();
-    let (config_label, _config_lock_lease, monitors_config) =
+    let (config_label, _config_lock_lease, monitors_config, keep_awake_enabled) =
         match paths::resolve_config_dir(config_dir_override) {
             Ok(config_dir) => {
                 let label = if config_custom {
@@ -1142,11 +1166,13 @@ pub fn run(
                 let config_lock = crate::gate::win32::Win32ConfigLock::new(lock_path);
                 let (lease, cfg) =
                     load_monitors_config_shared_locked(&config_lock, &path, 200, &logger);
-                (label, lease, cfg)
+                let keep_awake_enabled =
+                    lease.is_some() && load_keep_awake_enabled(&config_dir, &logger);
+                (label, lease, cfg, keep_awake_enabled)
             }
             Err(_) => {
                 logger.error("monitor_config_dir_unavailable", &[]);
-                ("unavailable", None, MonitorsConfig::default())
+                ("unavailable", None, MonitorsConfig::default(), false)
             }
         };
 
@@ -1178,6 +1204,20 @@ pub fn run(
     logger.info("start", &start_fields);
 
     let mut state = CoreState::new(initial_locked, remote_session);
+    state.keep_awake = Some(platform::keep_awake::Runtime::start(
+        keep_awake_enabled,
+        Arc::clone(&logger),
+    ));
+    logger.info(
+        "keep_awake_start",
+        &[
+            ("enabled", FieldValue::Bool(keep_awake_enabled)),
+            (
+                "keep_awake_active",
+                FieldValue::Bool(state.keep_awake_active()),
+            ),
+        ],
+    );
     let mut runtime = MonitorRuntime::new(
         Arc::clone(&pool),
         session_id,
@@ -1195,9 +1235,14 @@ pub fn run(
         }
     };
 
+    let ending_session = state.is_end_session_ending();
+    if !ending_session && let Some(keep_awake) = &mut state.keep_awake {
+        // Also cover a bare WM_QUIT or message-loop failure.
+        keep_awake.stop(false);
+    }
     drop(runtime);
     drop(pool);
-    if state.is_end_session_ending() {
+    if ending_session {
         // Post-WM_ENDSESSION(TRUE) teardown performs zero blocking diagnostic or cleanup I/O.
         drop(_config_lock_lease);
         drop(journal);
@@ -1213,6 +1258,28 @@ pub fn run(
     let _ = std::panic::take_hook();
 
     exit_code
+}
+
+#[cfg(windows)]
+fn load_keep_awake_enabled(config_dir: &std::path::Path, logger: &Logger) -> bool {
+    let path = crate::paths::keep_awake_config_path(config_dir);
+    match crate::keep_awake::config::load(&path) {
+        Ok(enabled) => enabled,
+        Err(error) => {
+            if error.kind() == std::io::ErrorKind::InvalidData {
+                logger.error("keep_awake_config_corrupt", &[]);
+            } else {
+                logger.error(
+                    "keep_awake_config_load_failed",
+                    &[(
+                        "os_error",
+                        FieldValue::I64(i64::from(error.raw_os_error().unwrap_or(-1))),
+                    )],
+                );
+            }
+            false
+        }
+    }
 }
 
 #[cfg(windows)]
