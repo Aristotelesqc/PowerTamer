@@ -1,0 +1,623 @@
+---
+version: alpha
+name: PowerTamer Settings
+description: >-
+  Fluent 2 visual language and design tokens for the PowerTamer Windows 11
+  settings window (powertamer-ui), aligned with Windows 11 Settings and WinUI 3.
+colors:
+  primary: "#005FB8"
+  primary-hover: "#186EBE"
+  on-primary: "#FFFFFF"
+  accent-text: "#005A9E"
+  surface-base: "#F3F3F3"
+  surface-card: "#FBFBFB"
+  surface-card-secondary: "#F5F5F5"
+  surface-dialog: "#FFFFFF"
+  control-fill-default: "#FBFBFB"
+  control-fill-hover: "#F6F6F6"
+  control-fill-active: "#F5F5F5"
+  control-alt-fill: "#EDEDED"
+  control-subtle-hover: "#EAEAEA"
+  control-subtle-active: "#EDEDED"
+  text-primary: "#1B1B1B"
+  text-secondary: "#5F5F5F"
+  status-caution-fg: "#9D5D00"
+  status-caution-bg: "#FFF4CE"
+  status-critical-fg: "#C42B1C"
+  status-critical-bg: "#FDE7E9"
+  status-success-fg: "#0F7B0F"
+  status-success-bg: "#DFF6DD"
+  status-info-fg: "#005FB8"
+  status-info-bg: "#F5F5F5"
+typography:
+  caption:
+    fontFamily: "Segoe UI Variable Text"
+    fontSize: 0.75rem
+    fontWeight: 400
+    lineHeight: 1.333
+  body:
+    fontFamily: "Segoe UI Variable Text"
+    fontSize: 0.875rem
+    fontWeight: 400
+    lineHeight: 1.429
+  body-strong:
+    fontFamily: "Segoe UI Variable Text"
+    fontSize: 0.875rem
+    fontWeight: 600
+    lineHeight: 1.429
+  subtitle:
+    fontFamily: "Segoe UI Variable Display"
+    fontSize: 1.25rem
+    fontWeight: 600
+    lineHeight: 1.4
+  title:
+    fontFamily: "Segoe UI Variable Display"
+    fontSize: 1.75rem
+    fontWeight: 600
+    lineHeight: 1.286
+rounded:
+  none: 0px
+  control: 0.25rem
+  overlay: 0.5rem
+  full: 9999px
+spacing:
+  space-1: 0.25rem
+  space-2: 0.5rem
+  space-3: 0.75rem
+  space-4: 1rem
+  space-5: 1.25rem
+  space-6: 1.5rem
+  space-9: 2.25rem
+  space-10: 2.5rem
+  nav-width: 17.5rem
+  content-max: 62.5rem
+components:
+  page-canvas:
+    backgroundColor: "{colors.surface-base}"
+    textColor: "{colors.text-primary}"
+    typography: "{typography.body}"
+    padding: "{spacing.space-9}"
+  settings-card:
+    backgroundColor: "{colors.surface-card}"
+    textColor: "{colors.text-primary}"
+    typography: "{typography.body}"
+    rounded: "{rounded.control}"
+    padding: "{spacing.space-4}"
+    height: 4.25rem
+  settings-card-description:
+    backgroundColor: "{colors.surface-card}"
+    textColor: "{colors.text-secondary}"
+    typography: "{typography.caption}"
+  settings-expander-body:
+    backgroundColor: "{colors.surface-card}"
+    textColor: "{colors.text-primary}"
+    typography: "{typography.body}"
+    padding: "{spacing.space-4}"
+  nav-item:
+    backgroundColor: "{colors.surface-base}"
+    textColor: "{colors.text-primary}"
+    typography: "{typography.body}"
+    rounded: "{rounded.control}"
+    padding: "{spacing.space-3}"
+    height: 2.5rem
+  nav-item-selected:
+    backgroundColor: "{colors.control-subtle-hover}"
+    textColor: "{colors.text-primary}"
+    typography: "{typography.body}"
+    rounded: "{rounded.control}"
+  nav-item-active:
+    backgroundColor: "{colors.control-subtle-active}"
+    textColor: "{colors.text-primary}"
+  nav-indicator:
+    backgroundColor: "{colors.primary}"
+    rounded: "{rounded.full}"
+    width: 0.1875rem
+    height: 1rem
+  toggle-switch:
+    backgroundColor: "{colors.control-alt-fill}"
+    textColor: "{colors.text-primary}"
+    typography: "{typography.body}"
+    rounded: "{rounded.full}"
+    width: 2.5rem
+    height: 1.25rem
+  toggle-switch-checked:
+    backgroundColor: "{colors.primary}"
+    textColor: "{colors.on-primary}"
+    rounded: "{rounded.full}"
+  button-standard:
+    backgroundColor: "{colors.control-fill-default}"
+    textColor: "{colors.text-primary}"
+    typography: "{typography.body}"
+    rounded: "{rounded.control}"
+    padding: "{spacing.space-3}"
+    height: 2rem
+  button-standard-hover:
+    backgroundColor: "{colors.control-fill-hover}"
+    textColor: "{colors.text-primary}"
+  button-standard-active:
+    backgroundColor: "{colors.control-fill-active}"
+    textColor: "{colors.text-primary}"
+  button-accent:
+    backgroundColor: "{colors.primary}"
+    textColor: "{colors.on-primary}"
+    typography: "{typography.body}"
+    rounded: "{rounded.control}"
+    padding: "{spacing.space-3}"
+    height: 2rem
+  button-accent-hover:
+    backgroundColor: "{colors.primary-hover}"
+    textColor: "{colors.on-primary}"
+  button-subtle:
+    backgroundColor: "{colors.surface-base}"
+    textColor: "{colors.accent-text}"
+    typography: "{typography.body}"
+    rounded: "{rounded.control}"
+    padding: "{spacing.space-3}"
+    height: 2rem
+  button-subtle-hover:
+    backgroundColor: "{colors.control-subtle-hover}"
+    textColor: "{colors.accent-text}"
+  combobox:
+    backgroundColor: "{colors.control-fill-default}"
+    textColor: "{colors.text-primary}"
+    typography: "{typography.body}"
+    rounded: "{rounded.control}"
+    padding: "{spacing.space-3}"
+    height: 2rem
+  combobox-picker:
+    backgroundColor: "{colors.surface-dialog}"
+    textColor: "{colors.text-primary}"
+    typography: "{typography.body}"
+    rounded: "{rounded.overlay}"
+    padding: "{spacing.space-1}"
+  radio-row:
+    backgroundColor: "{colors.surface-card}"
+    textColor: "{colors.text-primary}"
+    typography: "{typography.body}"
+    height: 2.25rem
+  checkbox:
+    backgroundColor: "{colors.surface-card}"
+    textColor: "{colors.text-primary}"
+    typography: "{typography.body}"
+    rounded: "{rounded.control}"
+    size: 1.25rem
+  infobar-caution:
+    backgroundColor: "{colors.status-caution-bg}"
+    textColor: "{colors.text-primary}"
+    typography: "{typography.body}"
+    rounded: "{rounded.control}"
+    padding: "{spacing.space-4}"
+    height: 3rem
+  infobar-caution-icon:
+    backgroundColor: "{colors.status-caution-bg}"
+    textColor: "{colors.status-caution-fg}"
+    size: 1rem
+  infobar-critical:
+    backgroundColor: "{colors.status-critical-bg}"
+    textColor: "{colors.text-primary}"
+    typography: "{typography.body}"
+    rounded: "{rounded.control}"
+    padding: "{spacing.space-4}"
+    height: 3rem
+  infobar-critical-icon:
+    backgroundColor: "{colors.status-critical-bg}"
+    textColor: "{colors.status-critical-fg}"
+    size: 1rem
+  infobar-success:
+    backgroundColor: "{colors.status-success-bg}"
+    textColor: "{colors.text-primary}"
+    typography: "{typography.body}"
+    rounded: "{rounded.control}"
+    padding: "{spacing.space-4}"
+    height: 3rem
+  infobar-success-icon:
+    backgroundColor: "{colors.status-success-bg}"
+    textColor: "{colors.status-success-fg}"
+    size: 1rem
+  infobar-info:
+    backgroundColor: "{colors.status-info-bg}"
+    textColor: "{colors.text-primary}"
+    typography: "{typography.body}"
+    rounded: "{rounded.control}"
+    padding: "{spacing.space-4}"
+    height: 3rem
+  infobar-info-icon:
+    backgroundColor: "{colors.status-info-bg}"
+    textColor: "{colors.status-info-fg}"
+    size: 1rem
+  content-dialog:
+    backgroundColor: "{colors.surface-dialog}"
+    textColor: "{colors.text-primary}"
+    typography: "{typography.body}"
+    rounded: "{rounded.overlay}"
+    padding: "{spacing.space-6}"
+    width: 34.25rem
+  table-header:
+    backgroundColor: "{colors.surface-card-secondary}"
+    textColor: "{colors.text-primary}"
+    typography: "{typography.caption}"
+---
+
+# PowerTamer Settings Window
+
+## Overview
+
+PowerTamer is a serious Windows 11 system utility. Its settings window (`powertamer-ui`) follows Fluent 2 as implemented in Windows 11 Settings (`ms-settings:`) and WinUI 3, while keeping PowerTamer's own identity.
+
+- **Stance:** Calm, neutral, and legible in both light and dark themes. Never a gamer PC tuner: no neon glow, no RGB gradients, no speedometer gauges, no aggressive angles, no "boost" language, and never dark-only. Deviate from a Windows convention only deliberately and with a reason.
+- **Native integration:** The window runs in Tauri 2 on evergreen WebView2 (Windows 11 only) with a native title bar (`decorations: true`, preserving Windows 11 Snap Layouts), a Mica backdrop, Segoe UI Variable, the live Windows accent ramp, and high-contrast support. See [ADR 0001](docs/adr/0001-ui-stack.md).
+- **Visual and behavioural reference:** Compare every control in light, dark, and high contrast against Microsoft's [WinUI 3 Gallery](https://github.com/microsoft/WinUI-Gallery/tree/6da9e3ab57e4bdfd00082d47b151ac96b5d7ce9a) at commit `6da9e3a` and the Windows 11 Settings app. Use the Gallery as a reference, not code to copy: components stay plain HTML and modern CSS.
+- **Relationship to `tokens.css`:** `src/styles/tokens.css` is the executable source of CSS values ([ADR 0002](docs/adr/0002-css-architecture.md)), kept in sync with this file by an automated check (`#30`). Because the `@google/design.md` 0.4.0 front-matter schema holds a single color per token and eight component properties, the YAML front matter stores the light-theme sRGB baseline for component-referenced colors, the type ramp, radii, spacing, and component dimensions. Light/dark `light-dark()` pairs, exact WinUI translucent alpha formulas, the runtime Windows accent ramp, stroke/focus/disabled tokens, and `@media (forced-colors: active)` mappings live in the prose below. Therefore, `#30`'s token-sync check must validate resolved semantic values (including sRGB alpha compositing against each token's declared reference surface), not merely string equality against `tokens.css`, and must verify runtime accent injection, dark theme, and `@media (forced-colors: active)` in separate CSS/runtime checks.
+
+## Colors
+
+The palette is mostly neutral. Color is reserved for the active Windows accent on primary actions, checked toggles, and the navigation selection pill, plus compact semantic icons and tinted surfaces in `InfoBar` notices. Coloured badges are avoided.
+
+### Runtime Accent and Theme Pairing
+
+- **Dual-theme tokens:** Every semantic token in `tokens.css` pairs light and dark values using CSS `light-dark(light, dark)`.
+- **Runtime system accent:** At runtime, the UI's Rust side reads the Windows accent ramp from WinRT `UISettings` and injects `--win-accent`, `--win-accent-light-1..3`, and `--win-accent-dark-1..3` onto `:root`. CSS defines Windows default blue fallbacks (`--win-accent: #0078D4`, `--win-accent-dark-1: #005FB8`, `--win-accent-light-2: #60CDFF`), so `--accent-fill-default` resolves to `var(--win-accent-dark-1)` (`#005FB8`) in light mode and `var(--win-accent-light-2)` (`#60CDFF`) in dark mode.
+- **Derived accent states ([ADR 0002](docs/adr/0002-css-architecture.md)):** Hover and pressed accent fills always derive via WinUI 3's exact `color-mix(in srgb, var(--accent-fill-default) 90%, transparent)` (`--accent-fill-hover`, `AccentFillColorSecondaryBrush` `Opacity="0.9"`) and `color-mix(in srgb, var(--accent-fill-default) 80%, transparent)` (`--accent-fill-active`, `AccentFillColorTertiaryBrush` `Opacity="0.8"`); never mix with `#000000` and never use `color-mix(in oklch, …)`. Resting (`#005FB8`, `6.50:1`), hover (`#186EBE`, `5.30:1`), and High Contrast (`forced-colors: active`) all exceed WCAG AA `4.5:1`. In light mode, WinUI 3's transient mouse-down `:active` fill composites to `#317DC4` (`4.32:1` over `#F3F3F3`) / `#327EC5` (`4.26:1` over `#FBFBFB`) against `#FFFFFF` (and `#52A9D3`, `8.04:1` vs `#000000` in dark mode). Rather than altering Windows 11's pressed appearance, PowerTamer preserves WinUI 3's exact `80%` active fill and excludes the transient `:active` accent state from static YAML component contrast checks. Both `#30` and `#51` must still validate resting/hover runtime Windows accent ramps and card-composited contrast.
+- **Signal foreground rule:** `--status-*-fg` tokens are for icons and compact status glyphs only, never multi-line paragraphs. `InfoBar` body text always uses `--text-primary`.
+- **Front-matter sRGB baseline and compositing surface:** Where WinUI 3 uses translucent overlays (`rgb(... / alpha)`) or `color-mix(..., transparent)`, the YAML front matter records the sRGB hex rounded half-up (`Math.round(fg * alpha + bg * (1 - alpha))`) so automated WCAG contrast checks evaluate the rendered appearance:
+  - **Composited over `#F3F3F3` (`surface-base` light) / `#202020` (dark):** `surface-card`, `surface-card-secondary`, `control-fill-default`, `control-fill-hover`, `control-fill-active`, `control-alt-fill`, `control-subtle-hover`, `control-subtle-active`, `primary-hover`, `status-info-bg`.
+  - **Composited over `#FBFBFB` (`surface-card` light) / `#2B2B2B` (dark):** `text-primary`, `text-secondary`.
+  - **Subtle-button / nav-item YAML contrast fixture:** In CSS (`tokens.css` and component styles), resting `button-subtle` and `nav-item` backgrounds are `transparent`. Because `@google/design.md` lint checks `contrast-ratio` literally against a component's declared `backgroundColor` (warning on `transparent`), the YAML front matter sets `backgroundColor: "{colors.surface-base}"` (`#F3F3F3`) as a contrast-test fixture; `tokens.css` remains the executable source of truth.
+
+### YAML-to-CSS Key Mapping
+
+This table maps `@google/design.md` front-matter keys to [ADR 0002](docs/adr/0002-css-architecture.md) CSS custom properties in `src/styles/tokens.css` for the automated token-sync check (`check-tokens-sync`, `#30`). Because `tokens.css` holds `light-dark()`, `rgb(... / alpha)`, and `color-mix(in srgb, …, transparent)` formulas while the YAML front matter holds resolved light-theme sRGB baselines, `#30`'s token-sync check must validate resolved semantic values (including sRGB alpha compositing against each token's declared reference surface), not merely string equality. Runtime Windows accent injection, dark-theme contrast, card-composited contrast, and `@media (forced-colors: active)` mappings must be tested in separate CSS/runtime checks (`#30` / `#51`). CSS-only tokens (`--accent-fill-active`, `--stroke-*`, `--focus-*`, `--text-tertiary`, `--text-disabled`, `--control-fill-disabled`) live outside the YAML schema and are verified directly in `tokens.css`.
+
+| YAML Key | ADR 0002 CSS Custom Property | Light Baseline / Reference Surface |
+|---|---|---|
+| `colors.primary` | `--accent-fill-default` | `#005FB8` (`var(--win-accent-dark-1)` fallback) |
+| `colors.primary-hover` | `--accent-fill-hover` | `#186EBE` (`90%` `#005FB8` over `#F3F3F3`; `#196FBF` over `#FBFBFB`) |
+| `colors.on-primary` | `--text-on-accent-primary` | `#FFFFFF` (opaque) |
+| `colors.accent-text` | `--accent-text` | `#005A9E` (opaque) |
+| `colors.surface-base` | `--surface-window` | `#F3F3F3` (`:root[data-backdrop="solid"]` fallback; `transparent` on Mica) |
+| `colors.surface-card` | `--surface-card` | `#FBFBFB` (over `#F3F3F3`) |
+| `colors.surface-card-secondary` | `--surface-card-secondary` | `#F5F5F5` (over `#F3F3F3`) |
+| `colors.surface-dialog` | `--surface-dialog` | `#FFFFFF` (opaque) |
+| `colors.control-fill-default` | `--control-fill-default` | `#FBFBFB` (over `#F3F3F3`) |
+| `colors.control-fill-hover` | `--control-fill-hover` | `#F6F6F6` (over `#F3F3F3`) |
+| `colors.control-fill-active` | `--control-fill-active` | `#F5F5F5` (over `#F3F3F3`) |
+| `colors.control-alt-fill` | `--control-alt-fill` | `#EDEDED` (over `#F3F3F3`) |
+| `colors.control-subtle-hover` | `--control-subtle-hover` | `#EAEAEA` (over `#F3F3F3`) |
+| `colors.control-subtle-active` | `--control-subtle-active` | `#EDEDED` (over `#F3F3F3`) |
+| `colors.text-primary` | `--text-primary` | `#1B1B1B` (over `#FBFBFB`) |
+| `colors.text-secondary` | `--text-secondary` | `#5F5F5F` (over `#FBFBFB`) |
+| `colors.status-caution-fg` / `-bg` | `--status-caution-fg` / `--status-caution-bg` | `#9D5D00` / `#FFF4CE` (opaque) |
+| `colors.status-critical-fg` / `-bg` | `--status-critical-fg` / `--status-critical-bg` | `#C42B1C` / `#FDE7E9` (opaque) |
+| `colors.status-success-fg` / `-bg` | `--status-success-fg` / `--status-success-bg` | `#0F7B0F` / `#DFF6DD` (opaque) |
+| `colors.status-info-fg` / `-bg` | `--status-info-fg` / `--status-info-bg` | `#005FB8` (opaque) / `#F5F5F5` (over `#F3F3F3`) |
+| `typography.<role>` | `--font-text` / `--font-display`, `--text-size-<role>`, `--weight-regular` / `--weight-semibold`, `--leading-<role>` | Exact ramp match (`caption`, `body`, `body-strong`, `subtitle`, `title`) |
+| `rounded.<level>` | `--radius-<level>` | Exact match (`none`, `control`, `overlay`, `full`) |
+| `spacing.space-1..10`, `nav-width`, `content-max` | `--space-1..10`, `--nav-width`, `--content-max` | Exact `rem` match |
+
+### Surfaces, Fills and Strokes
+
+Values below are verified against our pinned local WinUI 3 XAML subset in `docs/references/winui3/` (`microsoft-ui-xaml` `1ebb3b1b`, `Common_themeresources_any.xaml`, `ContentDialog_themeresources.xaml`, and `CommunityToolkit/Windows` `a43f66a8`).
+
+| CSS Token | WinUI 3 Resource | Light | Dark | Forced Colors (`active`) | Usage |
+|---|---|---|---|---|---|
+| `--surface-window` | `SolidBackgroundFillColorBase` | `transparent` (`#F3F3F3` when `[data-backdrop="solid"]`) | `transparent` (`#202020` when `[data-backdrop="solid"]`) | `Canvas` | Window backdrop and `:root[data-backdrop="solid"]` fallback |
+| `--surface-card` | `CardBackgroundFillColorDefault` | `rgb(255 255 255 / 0.702)` *(sRGB `#FBFBFB` over `#F3F3F3`)* | `rgb(255 255 255 / 0.051)` *(sRGB `#2B2B2B` over `#202020`)* | `Canvas` | `SettingsCard`, `SettingsExpander` header and nested `SettingsExpander` item rows (`DefaultSettingsExpanderItemStyle`) |
+| `--surface-card-secondary` | `CardBackgroundFillColorSecondary` | `rgb(246 246 246 / 0.502)` *(sRGB `#F5F5F5` over `#F3F3F3`)* | `rgb(255 255 255 / 0.0314)` *(sRGB `#272727` over `#202020`)* | `Canvas` | Raw `Expander` content areas, comparison table headers (`thead th`), inset log/detail blocks |
+| `--surface-dialog` | `LayerFillColorAlt` (`ContentDialogTopOverlay`) / `ContentDialogBackground` (`SolidBackgroundFillColorBase`) | `#FFFFFF` body (`#F3F3F3` command footer) | `rgb(255 255 255 / 0.051)` *(sRGB `#2B2B2B` over `#202020`)* body (`#202020` command footer) | `Canvas` | `ContentDialog` surface and `::picker(select)` popup |
+| `--stroke-card` | `CardStrokeColorDefault` | `rgb(0 0 0 / 0.0588)` | `rgb(0 0 0 / 0.098)` | `CanvasText` | `1px` card perimeter border and single `1px` top border on `SettingsExpander` item rows (`SettingsExpanderItemBorderThickness`: `0,1,0,0`) |
+| `--stroke-divider` | `DividerStrokeColorDefault` | `rgb(0 0 0 / 0.0588)` | `rgb(255 255 255 / 0.0824)` | `CanvasText` | `1px` horizontal divider inside blocks (slider rows, tables, inset detail lists) |
+| `--control-fill-default` | `ControlFillColorDefault` | `rgb(255 255 255 / 0.702)` *(sRGB `#FBFBFB` over `#F3F3F3`)* | `rgb(255 255 255 / 0.0588)` *(sRGB `#2E2E2E` over `#202020`)* | `ButtonFace` | Standard button and `ComboBox` rest fill |
+| `--control-fill-hover` | `ControlFillColorSecondary` | `rgb(249 249 249 / 0.502)` *(sRGB `#F6F6F6` over `#F3F3F3`)* | `rgb(255 255 255 / 0.0824)` *(sRGB `#323232` over `#202020`)* | `ButtonFace` | Standard button and `ComboBox` hover fill |
+| `--control-fill-active` | `ControlFillColorTertiary` | `rgb(249 249 249 / 0.302)` *(sRGB `#F5F5F5` over `#F3F3F3`)* | `rgb(255 255 255 / 0.0314)` *(sRGB `#272727` over `#202020`)* | `ButtonFace` | Standard button and `ComboBox` pressed fill |
+| `--control-fill-disabled` | `ControlFillColorDisabled` | `rgb(249 249 249 / 0.302)` | `rgb(255 255 255 / 0.0431)` | `Canvas` | Disabled button and `ComboBox` fill |
+| `--control-alt-fill` / `-hover` / `-active` | `ControlAltFillColorSecondary` / `Tertiary` / `Quarternary` | `rgb(0 0 0 / 0.0235)` / `0.0588` / `0.0941` *(rest sRGB `#EDEDED` over `#F3F3F3`)* | `rgb(0 0 0 / 0.098)` / `rgb(255 255 255 / 0.0431)` / `0.0706` *(rest sRGB `#1D1D1D` over `#202020`)* | `Canvas` | Off/unchecked toggle track, checkbox, and radio rest/hover/pressed fill |
+| `--control-subtle-hover` | `SubtleFillColorSecondary` | `rgb(0 0 0 / 0.0353)` *(sRGB `#EAEAEA` over `#F3F3F3`)* | `rgb(255 255 255 / 0.0588)` *(sRGB `#2E2E2E` over `#202020`)* | `Highlight` / `Canvas` | Selected nav item, hovered subtle button, hovered row |
+| `--control-subtle-active` | `SubtleFillColorTertiary` | `rgb(0 0 0 / 0.0235)` *(sRGB `#EDEDED` over `#F3F3F3`)* | `rgb(255 255 255 / 0.0392)` *(sRGB `#292929` over `#202020`)* | `Canvas` | Pressed nav item and pressed subtle button |
+| `--stroke-control` | `ControlStrokeColorDefault` | `rgb(0 0 0 / 0.0588)` | `rgb(255 255 255 / 0.0706)` | `ButtonText` | Control perimeter stroke |
+| `--stroke-control-elevation` | `ControlElevationBorderBrush` | `rgb(0 0 0 / 0.1608)` *(33% stop to `0.0588`)* | `rgb(255 255 255 / 0.0941)` *(33% stop to `0.0706`)* | `ButtonText` | Bottom edge in light mode, top edge in dark mode |
+| `--stroke-control-strong` | `ControlStrongStrokeColorDefault` | `rgb(0 0 0 / 0.4471)` | `rgb(255 255 255 / 0.5451)` | `ButtonText` | Off-state switch border, radio ring, slider track |
+
+### Text
+
+| CSS Token | WinUI 3 Resource | Light | Dark | Forced Colors (`active`) | Usage |
+|---|---|---|---|---|---|
+| `--text-primary` | `TextFillColorPrimary` | `rgb(0 0 0 / 0.8941)` *(sRGB `#1B1B1B` over `#FBFBFB`)* | `#FFFFFF` | `CanvasText` | Page titles, card titles, `InfoBar` body text, nav labels |
+| `--text-secondary` | `TextFillColorSecondary` | `rgb(0 0 0 / 0.6196)` *(sRGB `#5F5F5F` over `#FBFBFB`)* | `rgb(255 255 255 / 0.7725)` *(sRGB `#CFCFCF` over `#2B2B2B`)* | `CanvasText` | Card descriptions, metadata, non-critical captions |
+| `--text-tertiary` | `TextFillColorTertiary` | `rgb(0 0 0 / 0.4471)` | `rgb(255 255 255 / 0.5294)` | `CanvasText` | Subtle helper annotations, timestamps |
+| `--text-disabled` | `TextFillColorDisabled` | `rgb(0 0 0 / 0.3608)` | `rgb(255 255 255 / 0.3647)` | `GrayText` | Disabled controls and unavailable option labels |
+
+### Accent, Signal Colors and Focus
+
+| CSS Token | WinUI 3 Resource | Light | Dark | Forced Colors (`active`) | Usage |
+|---|---|---|---|---|---|
+| `--accent-fill-default` | `AccentFillColorDefault` | `#005FB8` *(runtime `--win-accent-dark-1` / `SystemAccentColorDark1`)* | `#60CDFF` *(runtime `--win-accent-light-2` / `SystemAccentColorLight2`)* | `Highlight` | Accent buttons, checked switches, nav selection pill |
+| `--accent-fill-hover` | `AccentFillColorSecondary` | `color-mix(in srgb, var(--accent-fill-default) 90%, transparent)` *(sRGB `#186EBE` over `#F3F3F3`)* | `color-mix(in srgb, var(--accent-fill-default) 90%, transparent)` *(sRGB `#5ABCE9` over `#202020`)* | `Highlight` | Hover on accent controls |
+| `--accent-fill-active` | `AccentFillColorTertiary` | `color-mix(in srgb, var(--accent-fill-default) 80%, transparent)` *(sRGB `#317DC4` over `#F3F3F3`, `#327EC5` over `#FBFBFB`)* | `color-mix(in srgb, var(--accent-fill-default) 80%, transparent)` *(sRGB `#52A9D3` over `#202020`, `#55ABD5` over `#2B2B2B`)* | `Highlight` | Pressed on accent controls (transient `:active`) |
+| `--text-on-accent-primary` | `TextOnAccentFillColorPrimary` | `#FFFFFF` | `#000000` | `HighlightText` | Label on accent buttons, toggle thumb when checked |
+| `--accent-text` | `AccentTextFillColorPrimary` | `#005A9E` | `#99EBFF` | `Highlight` | Subtle text actions and hyperlink buttons |
+| `--status-caution-fg` | `SystemFillColorCaution` | `#9D5D00` | `#FCE100` | `CanvasText` | Caution `InfoBar` icon |
+| `--status-caution-bg` | `SystemFillColorCautionBackground` | `#FFF4CE` | `#433519` | `Canvas` | Caution `InfoBar` background |
+| `--status-critical-fg` | `SystemFillColorCritical` | `#C42B1C` | `#FF99A4` | `CanvasText` | Critical `InfoBar` icon, single-line unavailable or error note |
+| `--status-critical-bg` | `SystemFillColorCriticalBackground` | `#FDE7E9` | `#442726` | `Canvas` | Critical `InfoBar` background |
+| `--status-success-fg` | `SystemFillColorSuccess` | `#0F7B0F` | `#6CCB5F` | `CanvasText` | Success `InfoBar` icon |
+| `--status-success-bg` | `SystemFillColorSuccessBackground` | `#DFF6DD` | `#393D1B` | `Canvas` | Success `InfoBar` background |
+| `--status-info-fg` | `SystemFillColorAttention` | `#005FB8` | `#60CDFF` | `CanvasText` | Informational `InfoBar` icon |
+| `--status-info-bg` | `SystemFillColorAttentionBackground` (`InfoBarInformationalSeverityBackgroundBrush`) | `rgb(246 246 246 / 0.502)` *(`#80F6F6F6`, sRGB `#F5F5F5` over `#F3F3F3`)* | `rgb(255 255 255 / 0.0314)` *(`#08FFFFFF`, sRGB `#272727` over `#202020`)* | `Canvas` | Informational `InfoBar` background |
+| `--focus-outer` | `FocusStrokeColorOuter` | `rgb(0 0 0 / 0.8941)` *(`#E4000000`)* | `#FFFFFF` | `Highlight` | `:focus-visible` `2px solid` outline (`outline-offset: 2px`) |
+| `--focus-inner` | `FocusStrokeColorInner` | `rgb(255 255 255 / 0.702)` *(`#B3FFFFFF`)* | `rgb(0 0 0 / 0.702)` *(`#B3000000`)* | `Canvas` | Inner focus separation where needed |
+
+### Forced Colors (High Contrast)
+
+One `@media (forced-colors: active)` block in `tokens.css` remaps semantic tokens to CSS system colors (`Canvas`, `CanvasText`, `Highlight`, `HighlightText`, `ButtonFace`, `ButtonText`, `GrayText`). Every custom-painted component (`ToggleSwitch`, accent button, selected nav item, radio, checkbox, slider, `InfoBar`) sets explicit `1px` borders and uses `forced-color-adjust: none` where custom fills would otherwise be stripped or hidden behind text backplates. Verify `ToggleSwitch` and accent button rendering across all four Windows 11 contrast themes ([ADR 0002](docs/adr/0002-css-architecture.md)).
+
+## Typography
+
+Use **Segoe UI Variable** optical families. Never set `font-size` on `html` or `:root` ([ADR 0002](docs/adr/0002-css-architecture.md)). Express all font sizes in `rem` (`1rem = 16 px` at 100% scale) and all `line-height` values as unitless multipliers. Use `min-block-size` rather than a fixed `height` on every text container.
+
+### Font Stacks
+
+- **Text optical family** (`caption`, `body`, `body-strong`): `"Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif`
+- **Display optical family** (`subtitle`, `title`): `"Segoe UI Variable Display", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif`
+
+### Type Ramp
+
+| Token | Role | Optical Family | Size | Weight | Line Height | Usage |
+|---|---|---|---|---|---|---|
+| `caption` | Caption | Text | `0.75rem` (`12 px`) | `400` | `1.333` (`16 px`) | `SettingsCard` descriptions, secondary metadata, unavailable reason lines, slider bounds |
+| `body` | Body | Text | `0.875rem` (`14 px`) | `400` | `1.429` (`20 px`) | `SettingsCard` titles, navigation items (including selected), buttons, combo boxes, radio and checkbox labels, `InfoBar` body |
+| `body-strong` | Body Strong | Text | `0.875rem` (`14 px`) | `600` | `1.429` (`20 px`) | Section headers above card groups, app title in navigation pane, `InfoBar` titles |
+| `subtitle` | Subtitle | Display | `1.25rem` (`20 px`) | `600` | `1.4` (`28 px`) | `ContentDialog` titles |
+| `title` | Title | Display | `1.75rem` (`28 px`) | `600` | `1.286` (`36 px`) | Page `<h1>` (always first at the top of the content column) |
+
+### Typographic Rules
+
+- **Hierarchy through tone, not weight bloat:** `SettingsCard` titles and selected navigation rows stay Regular (`400`). Secondary lines use `--text-secondary`, never a smaller size alone.
+- **Tabular numerals:** Apply `.u-tabular` (`font-variant-numeric: tabular-nums`) to live telemetry numbers, counters, timestamps, and slider readouts so digits stay aligned during updates.
+### Localization ([ADR 0003](docs/adr/0003-interface-language.md))
+
+- **Catalogs and key parity:** English is the source language and French is the first translation, with message keys namespaced by section (`common.*`, `status.*`, `tiers.*`, `keepAwake.*`, `monitors.*`, `cpu.*`, `gpu.*`, `general.*`, `tray.*`). Plurals and select variants live inside a single key (never `_one` / `_other` suffixes). Both English and French catalogs are updated together in the same PR with matching key sets and identical placeholder names and types.
+- **User-facing scope:** Every visible or spoken string resolves from message keys at render time—text nodes, window title, page `<h1>` titles, `<figcaption>`, table headers, `.u-sr-only` text, TypeScript UI errors and chart labels, and accessibility attributes (`aria-label`, `aria-description`, `aria-valuetext`, `title`, `placeholder`, `alt`). System/user identifiers (EDID monitor models, process names, Windows power plan names) and developer logs stay untranslated.
+- **Locale resolution and core ownership:** Resolution follows `user preference -> Windows display language -> English` via BCP 47 matching (`fr-CA -> fr -> en`), falling back at runtime to English then the key itself. The core owns and persists the language preference; changing it on the General page updates `lang` and `dir` on `<html>` and re-renders the window immediately without restart, while the core rebuilds its tray menu and keep-awake reason.
+- **Language-neutral core wire contract:** The core sends only language-neutral codes, identifiers, and numeric/unit values over IPC—never pre-formatted sentences—and the window maps codes to localized strings at render time.
+- **Formatting and French typography:** Format numbers, units, durations, and dates via `Intl.NumberFormat` and `Intl.DateTimeFormat`. In French, always insert a non-breaking space (`\u00A0`) before `:`, `;`, `?`, `!`, and before units (`10\u00A0min`, `1\u00A0s`, `25\u00A0%`).
+
+## Layout
+
+`@media (width < 760px)` is strictly the **shell breakpoint** switching between the two-column desktop layout (`>= 760 px`) and the single-column layout with an overlay navigation drawer (`< 760 px`). At exactly `760 px`, the `280 px` sidebar remains open alongside a `480 px` content track (before padding). Use logical CSS properties (`inline-start`, `inline-end`, `block-start`, `block-end`, `min-block-size`, `max-inline-size`) everywhere.
+
+### Shell Geometry and Container Adaptation
+
+- **Navigation pane (`>= 760 px`):** Fixed width `17.5rem` (`280 px`). Top header shows a `1.25rem` (`20 px`) app icon and `"PowerTamer"` in `Body Strong`. Navigation rows have `min-block-size: 2.5rem` (`40 px`), `padding-inline: 0.75rem`, `0.25rem` (`4 px`) radius, and a `0.75rem` (`12 px`) gap between the `1rem` (`16 px`) Fluent icon and label.
+- **Narrow navigation (`< 760 px`):** The persistent pane hides. A compact top bar displays a `2.5rem × 2.5rem` (`40 × 40 px`) subtle hamburger button, the app icon, and `"PowerTamer"`. Activating the button opens a `17.5rem` (`280 px`) inline-start overlay drawer with the identical vertical navigation rows and `3 × 16 px` accent pill. Never replace the drawer with a horizontal tab strip.
+- **Content column:** Left-aligned inside the remaining track with `max-inline-size: 62.5rem` (`1000 px`). Padding is `padding-inline: 2.25rem` (`36 px`) and `padding-block: 1.5rem 2.5rem` at `>= 760 px`, dropping to `padding-inline: 1rem` (`16 px`) below `760 px`.
+- **Responsive component adaptation (`@container`):** Card control slots, `.pt-expander` headers, `.pt-infobar` actions, `.pt-slider` rows, action button groups (`.u-cluster`), and comparison tables declare `container-type: inline-size` on their enclosing region and adapt via `@container` inline-size queries—never viewport breakpoints—so controls wrap or stack cleanly beneath text columns without clipping or horizontal overflow at `760 px` (where the sidebar leaves a `480 px` track), `501 px`, or narrower split panes.
+- **Page header:** The `<h1>` (`Title`) always comes first at the top of the content column (`tabindex="-1"` so drawer navigation can focus it). Do not place a descriptive subtitle paragraph under `<h1>`. Place essential page-level actions inline with or directly below `<h1>`, and essential warnings in an `InfoBar` below `<h1>`.
+
+### Spacing Scale (4 px Grid)
+
+| Token | Value | px (100%) | Primary Usage |
+|---|---|---|---|
+| `space-1` | `0.25rem` | `4 px` | Gap between independent `SettingsCard`s in a group, picker padding |
+| `space-2` | `0.5rem` | `8 px` | Section heading bottom margin, compact inline gaps |
+| `space-3` | `0.75rem` | `12 px` | Button and `ComboBox` inline padding, nav icon-to-label gap, switch label gap |
+| `space-4` | `1rem` | `16 px` | Card block padding, card icon-to-text gap, `InfoBar` inline padding, narrow page inline padding |
+| `space-5` | `1.25rem` | `20 px` | Card inline padding, section heading top margin |
+| `space-6` | `1.5rem` | `24 px` | Page top padding, `ContentDialog` padding |
+| `space-9` | `2.25rem` | `36 px` | Desktop page inline padding |
+| `space-10` | `2.5rem` | `40 px` | Page bottom padding, nav row minimum height |
+
+### Allowed Utilities ([ADR 0002](docs/adr/0002-css-architecture.md))
+
+`src/styles/utilities.css` defines exactly six layout, accessibility, and typography utilities:
+
+- `.u-stack` — vertical flex/grid rhythm
+- `.u-cluster` — horizontal wrapping group
+- `.u-sr-only` — visually hidden, screen-reader accessible text (the only rule permitted to use `!important`)
+- `.u-tabular` — tabular numerals (`font-variant-numeric: tabular-nums`)
+- `.u-truncate` — single-line ellipsis truncation
+- `.u-scroll-region` — bounded scroll container with `scrollbar-gutter: stable` to prevent width jumps when content expands (never `scrollbar-width: thin`)
+
+Adding any other utility requires the owner's approval, a new ADR superseding that part of ADR 0002, and an update to this file.
+
+## Elevation & Depth
+
+Hierarchy comes from **Mica backdrop translucency**, **tonal surface layering**, and **`1px` hairline strokes** — never heavy drop shadows on settings cards.
+
+1. **Window canvas:** Mica backdrop (`--surface-window: transparent`) with no visible inner border around the content area. When Mica is unavailable, `:root[data-backdrop="solid"]` sets `--surface-window` to opaque `light-dark(#F3F3F3, #202020)`.
+2. **Primary card layer:** `--surface-card` framed by `1px solid var(--stroke-card)`.
+3. **Expander and inset layers:** Nested `SettingsExpander` item rows use `--surface-card` separated by a single `1px solid var(--stroke-card)` top border (`SettingsExpander.xaml`), with no doubled `2px` seam beneath `<summary>`. Raw `Expander` content areas, table headers, and inset log/detail surfaces use `--surface-card-secondary`; internal list dividers use `1px solid var(--stroke-divider)`.
+4. **Interactive controls:** `--control-fill-default` framed by `1px solid var(--stroke-control)` plus a `1px` directional `--stroke-control-elevation` edge (`border-block-end-color` in light mode, `border-block-start-color` in dark mode) to match WinUI 3's subtle bevel.
+5. **Floating overlays:** `ContentDialog` (`<dialog>`) and `::picker(select)` rest on `--surface-dialog` with `1px solid var(--stroke-card)`, a translucent `::backdrop` scrim for modals, and subtle WinUI elevation shadow *(exact shadow blur, spread, and opacity to verify against WinUI Gallery `6da9e3a`)*.
+
+### Motion
+
+Keep motion fast, subtle, and purely functional, aligned with `docs/references/winui3/` (`Common_themeresources_any.xaml`, `ToggleSwitch_themeresources.xaml`, `ContentDialog_themeresources.xaml`, `SettingsExpander.xaml`, `ComboBox_themeresources.xaml`, and `windows-design-docs/motion/timing-and-easing.md`).
+
+#### Motion Tokens
+
+| CSS Token | Value | WinUI 3 / Fluent Reference | Usage |
+|---|---|---|---|
+| `--motion-duration-fast` | `83ms` | `ControlFasterAnimationDuration` | Color micro-states (hover/active), `ToggleSwitch` thumb resize (`12 -> 14 -> 17 × 14 px`), `ContentDialog` opacity fade, fast `ComboBox` exit, reduced-motion overlay fade |
+| `--motion-duration-normal` | `167ms` | `ControlFastAnimationDuration` | `ToggleSwitch` track/travel, chevron rotation, `ComboBox` open (`167ms` fast variant of XAML `250ms`), `SettingsExpander` / `ContentDialog` / drawer close, `RadioButton` dot |
+| `--motion-duration-slow` | `250ms` | `ControlNormalAnimationDuration` | `ContentDialog` open (`scale(1.05) -> 1`), narrow navigation drawer open, page-switch entrance |
+| `--motion-duration-expand` | `333ms` | `SettingsExpander` (`0:0:0.333`) | `SettingsExpander` and inline `<details>` expansion |
+| `--motion-ease-decelerate` | `cubic-bezier(0, 0, 0, 1)` | `ControlFastOutSlowInKeySpline` (`0,0,0,1`) | Entrances, openings, and expansions |
+| `--motion-ease-accelerate` | `cubic-bezier(1, 0, 1, 1)` | `windows-design-docs/motion/timing-and-easing.md` | Exits, closings, and collapses |
+| `--motion-ease-standard` | `cubic-bezier(0.55, 0.55, 0, 1)` | Fluent Point-to-Point | Point-to-point motion of visible elements (`ToggleSwitch` track/travel, chevron, nav indicator, color micro-states) |
+
+#### Per-Control Motion Rules
+
+| Control / Surface | Animated Properties | Timing (Open / Close or State) | Reduced-Motion Behavior (`prefers-reduced-motion: reduce`) |
+|---|---|---|---|
+| Color micro-states (`.pt-button`, `.pt-nav-item`, `.pt-select`, `.pt-hamburger`, `.pt-expander-summary`, `.pt-radio`, `.pt-checkbox`) | `background-color`, `border-color`, `color` | `83ms` (`--motion-ease-standard`) | Remains active (non-spatial) |
+| `ToggleSwitch` (`.pt-switch`) | Thumb `inline-size`, `block-size` (`12 px` rest -> `14 px` hover -> `17 × 14 px` active) in `83ms` decelerate; thumb `inset-inline-start` & track `background-color`, `border-color` in `167ms` standard | Thumb resize `83ms` decelerate; travel/track `167ms` standard | Spatial thumb travel/resize disabled; color transition remains |
+| `SettingsExpander` & inline `<details>` (`.pt-expander`, `.pt-inline-details`) | `:root` `interpolate-size: allow-keywords`; `::details-content` (`overflow: clip; contain: layout`) transitions `block-size`, `opacity`, `content-visibility`, `display` with separate `transition-behavior: allow-discrete`; chevron `180deg` rotation | Open `333ms` decelerate; close `167ms` accelerate; chevron `167ms` standard | Spatial expansion and chevron rotation disabled (instant open/close) |
+| `ComboBox` (`.pt-select`, `::picker(select)`, `::picker-icon`) | `@starting-style` + `display`, `overlay`, `opacity`, `transform` (`translateY(-0.375rem) -> 0`, `transform-origin: top`) with separate `transition-behavior: allow-discrete`; never set `overflow: hidden` on `::picker(select)`; `:open::picker-icon` rotates `180deg` | Open `167ms` decelerate; close `83ms` accelerate; icon `167ms` standard | `transform` and icon rotation disabled; keeps `83ms` opacity fade |
+| `ContentDialog` (`.pt-dialog`, `::backdrop`) | `@starting-style` + `display`, `overlay`, `opacity`, `transform` (`scale(1.05) -> 1`) with separate `transition-behavior: allow-discrete`; coordinated `::backdrop` `background-color` transition | Open `250ms` decelerate (opacity `83ms`); close `167ms` accelerate | `scale` disabled; opacity and `::backdrop` fade shortened to `83ms` |
+| `NavigationView` & pages (`.pt-nav-item[aria-current="page"]::before`, page container, narrow `< 760px` drawer & scrim) | Selection pill `scaleY(0.4) -> 1`; page entrance on section switch only (`translateY(0.75rem) -> 0` + `opacity`); narrow drawer `translateX(-100%) -> 0` + scrim fade via `@starting-style` + `transition-behavior: allow-discrete` | Pill `167ms` standard; page switch `250ms` decelerate; drawer `250ms` decelerate open / `167ms` accelerate close | Spatial pill, page slide, and drawer slide disabled; drawer/scrim keeps `83ms` opacity fade |
+| `RadioButton`, `CheckBox`, `Slider` (`.pt-radio`, `.pt-checkbox`, `.pt-slider`) | Radio dot `12 px` rest (`14 px` hover, `10 px` pressed) + `scale(0) -> 1`; checkbox SVG checkmark stroke-dashoffset draw (component-private `--_mark-delay: 40ms`, `pathLength="1"`); slider thumb hover/active scale | Radio `167ms` decelerate; checkbox stroke `167ms` decelerate after `40ms` delay; slider thumb `83ms` standard | Spatial scales and stroke animation disabled (instant checkmark reveal); color/opacity micro-states remain |
+
+#### Reduced-Motion and CSS Guardrails
+
+- Wrap all spatial motion (`transform`, `block-size`, switch thumb travel/stretch, chevron rotation, drawer slide) inside `@media (prefers-reduced-motion: no-preference)`.
+- Keep non-spatial color transitions (`83ms`) and brief overlay opacity fades (`83ms`) active under `@media (prefers-reduced-motion: reduce)` so overlays never snap out invisibly or get stuck at `opacity: 0`.
+- Never use `transition: all`, never place `allow-discrete` inside a `transition` shorthand (always declare `transition-behavior: allow-discrete` separately), and never set `overflow: hidden` on `::picker(select)`.
+
+## Shapes
+
+Shapes follow Fluent 2's restrained geometry: crisp rectangular containers with small corner radii, and full pills reserved strictly for switches, radios, and selection indicators.
+
+### Corner Radii
+
+| Token | Value | WinUI 3 Resource | Usage |
+|---|---|---|---|
+| `rounded.none` | `0px` | — | Flush edges (drawer anchor edge, internal dividers) |
+| `rounded.control` | `0.25rem` (`4 px`) | `ControlCornerRadius` | Buttons, `ComboBox` triggers, `CheckBox`, navigation rows, `InfoBar`, `SettingsCard`, and `SettingsExpander` |
+| `rounded.overlay` | `0.5rem` (`8 px`) | `OverlayCornerRadius` | `ContentDialog` (`<dialog>`) and floating `ComboBox` picker (`::picker(select)`) |
+| `rounded.full` | `9999px` | — | `ToggleSwitch` track and thumb, `RadioButton` circle, `3 × 16 px` navigation selection pill |
+
+- **Settings card radius decision:** Controls, `SettingsCard` (`SettingsCard.xaml`), and `SettingsExpander` (`SettingsExpander.xaml`) all use WinUI's `ControlCornerRadius` (`0.25rem` / `4 px`), while floating dialogs and pickers use `OverlayCornerRadius` (`0.5rem` / `8 px`).
+
+### Iconography
+
+- Use **Fluent UI System Icons**, bundling only the SVGs actually referenced ([ADR 0001](docs/adr/0001-ui-stack.md)).
+- Render icons through `.pt-icon` (`components/icon.css`) as `currentColor` masks driven by custom properties (`--icon`) declared in `src/styles/icons.css` ([ADR 0002](docs/adr/0002-css-architecture.md)).
+- Standard sizes: `1rem` (`16 px`) in navigation rows and `InfoBar`s, `1.25rem` (`20 px`) in `SettingsCard`s and the pane header, and `0.75rem` (`12 px`) for expander and combo-box chevrons.
+- Navigation icons stay `--text-primary` even when the row is selected. Never inject decorative Unicode glyphs (`▾`, `▸`) via CSS `content`; use `aria-hidden="true"` SVGs.
+
+## Components
+
+The settings window uses 10–12 in-house Svelte 5 components built on native HTML elements ([ADR 0001](docs/adr/0001-ui-stack.md)). Primitive CSS rules live in `src/styles/components/<name>.css` under `@layer components`, using flat `.pt-<component>` and `.pt-<component>-<part>` class names. Components in `src/components/*.svelte` never contain `<style>` blocks ([ADR 0002](docs/adr/0002-css-architecture.md)).
+
+- **Variants and states:** Use `data-variant`, `data-tone`, and `data-size` for variants. Style states with native pseudo-classes (`:hover:not(:disabled)`, `:active:not(:disabled)`, `:focus-visible`, `:disabled`, `:checked`, `:user-invalid`, `:open`, `:popover-open`, `:modal`), ARIA attribute selectors (`[aria-expanded="true"]`, `[aria-current="page"]`), and `:has()`. Never use BEM or state classes (`.is-open`, `.active`).
+- **Required states:** Every interactive control styles rest, hover, active, disabled, `:focus-visible` (`2px solid var(--focus-outer)`, `outline-offset: 2px`, minimum 3:1 contrast), and `@media (forced-colors: active)`.
+- **Front-matter dimensions:** In the YAML front matter, `height` on text-bearing components (`settings-card`, `nav-item`, `button-*`, `combobox`, `radio-row`, `infobar-*`) represents `min-block-size` in CSS, never a fixed `height`. Fixed geometric controls (`toggle-switch`, `checkbox`, `nav-indicator`) use exact dimensions.
+
+### Settings Card (`.pt-card`)
+
+- **Anatomy:** Horizontal row (`min-block-size: 4.25rem` / `68 px`, `padding-block: 1rem`, `padding-inline: 1.25rem`, `border-radius: 0.25rem`, `1px solid var(--stroke-card)`, `background: var(--surface-card)`):
+  1. Inline-start icon slot: `1.25rem` (`20 px`) Fluent icon in `--text-primary`, `1rem` (`16 px`) gap to text.
+  2. Text column (`flex: 1 1 auto; min-inline-size: 0`): `Body` (`14 px` Regular `400`) title plus optional `Caption` (`12 px`, `--text-secondary`) description.
+  3. Inline-end control slot (`flex-shrink: 0`): `ToggleSwitch`, `ComboBox`, `Button`, or concise status value. Adapts via `@container` inline-size queries so the control slot wraps cleanly underneath the text column without clipping or horizontal overflow at narrow container widths (such as `760 px` with the `280 px` sidebar open, or `501 px`).
+- **Usage:** Any standalone setting or status item.
+
+### Settings Group (`.pt-group`)
+
+- **Anatomy:** A `Body Strong` (`14 px` Semibold `600`) section heading (`margin-block: 1.25rem 0.5rem`) followed by a vertical stack of independent `.pt-card` rows separated by `0.25rem` (`4 px`) gaps.
+- **Rule:** Never merge independent top-level settings into a single divider-separated box.
+
+### Expander Card (`.pt-expander`)
+
+- **Anatomy:** Native `<details>` with a `68 px` card-styled `<summary>` header (leading `20 px` icon, `Body` title, `Caption` subtitle, optional concise summary value or single quick action outside `<summary>`, and a trailing `0.75rem` / `12 px` Fluent chevron SVG that rotates `180deg` when `[open]`).
+- **Body:** Nested rows on `--surface-card` (`CardBackgroundFillColorDefault`), each separated by a single `1px solid var(--stroke-card)` top border (`SettingsExpanderItemBorderThickness`: `0,1,0,0` in `SettingsExpander.xaml`) with no doubled `2px` seam between `<summary>` and the first row.
+- **State persistence:** Track `<details>` open state by stable ID via `toggle` events so live data updates never collapse an open panel.
+
+### Toggle Switch (`.pt-switch`)
+
+- **Anatomy:** `<input type="checkbox" role="switch">` (`2.5rem × 1.25rem` / `40 × 20 px`, pill radius) with its `"On"` / `"Off"` state text to its **inline-start (left)** separated by `0.75rem` (`12 px`).
+- **Accessibility:** The `"On"` / `"Off"` text carries `aria-hidden="true"`. The switch is named by its parent card title via `aria-labelledby`.
+- **States:**
+  - Off rest: `1px solid var(--stroke-control-strong)`, `--control-alt-fill`, `0.75rem` (`12 px`) circular thumb at `inset-inline-start: 0.1875rem`.
+  - Off hover / active: `14 px` thumb on hover; `17 × 14 px` stretched pill on active (verified against `ToggleSwitch_themeresources.xaml`).
+  - Checked: `--accent-fill-default` fill, transparent border, `--text-on-accent-primary` thumb (`12 px` rest, `14 px` hover, `17 × 14 px` active).
+  - Forced colors: `forced-color-adjust: none`; off uses `Canvas` fill with `ButtonText` border and thumb; checked uses `Highlight` fill with `HighlightText` thumb.
+
+### Button and ComboBox (`.pt-button`, `.pt-select`)
+
+- **Button (`.pt-button`):** `min-block-size: 2rem` (`32 px`), `padding-inline: 0.75rem`, `0.25rem` (`4 px`) radius, `Body` (`font-weight: 400`), `white-space: nowrap`. Multi-button action groups wrap via `.u-cluster` and `@container` inline-size rules so actions never clip at `760 px` or `501 px`.
+  - Standard (default): `--control-fill-default`, `1px solid var(--stroke-control)`, directional `--stroke-control-elevation` (`border-block-end-color` in light, `border-block-start-color` in dark).
+  - Accent (`data-variant="accent"`): `--accent-fill-default` fill, `--text-on-accent-primary` text. In `forced-colors: active`, apply `forced-color-adjust: none; background-color: Highlight; color: HighlightText; border: 1px solid Highlight` so backplates never obscure the label.
+  - Subtle (`data-variant="subtle"`): transparent background, `--accent-text` foreground, `--control-subtle-hover` on hover.
+- **ComboBox (`.pt-select`):** Native `<select>` styled with `appearance: base-select`, `min-block-size: 2rem` (`32 px`), `0.25rem` (`4 px`) radius, directional elevation border, and a `12 px` Fluent chevron indicator. Its `::picker(select)` uses `0.5rem` (`8 px`) radius, `--surface-dialog`, and `1px solid var(--stroke-card)`.
+
+### Radio Buttons, Checkboxes and Sliders (`.pt-radio`, `.pt-checkbox`, `.pt-slider`)
+
+- **Radio buttons (`.pt-radio`):** Plain vertical rows (`min-block-size: 2.25rem` / `36 px`, `padding-block: 0.375rem`), **never** bordered tile boxes. Each row has a `1.25rem` (`20 px`) circular control (`1px` border per `RadioButtonBorderThemeThickness`, `0.75rem` / `12 px` inner accent dot when checked, `14 px` hover, `10 px` pressed per `RadioButton_themeresources.xaml`), `Body` label, optional muted `"Recommended"` label (`--accent-text` or `--text-secondary`, never a pill), one-line `Caption` description, and when unavailable on the machine, a disabled state with a single-line plain-words reason linked via `aria-describedby`.
+- **Checkboxes (`.pt-checkbox`):** `1.25rem × 1.25rem` (`20 × 20 px`), `0.25rem` (`4 px`) radius, `1px` border, `ControlAltFillColorSecondary/Tertiary/Quarternary` unchecked rest/hover/pressed fills, `AnimatedIcon`-style SVG checkmark stroke draw when checked, inline `Body` label, and a shared Windows Settings row focus ring (`.pt-check-item:has(> .pt-checkbox:focus-visible)` matching `CheckBoxFocusVisualMargin`) — never chip boxes or bordered strikethroughs.
+- **Sliders (`.pt-slider`):** Native `<input type="range">` with `--stroke-control-strong` track, `--accent-fill-default` active fill and thumb, tabular numeric readout (`.u-tabular`), and localized `aria-valuetext` with units. Slider track, readout, and bounds adapt via `@container` inline-size queries so they wrap or stack cleanly without clipping at narrow container widths (`760 px` or `501 px`).
+
+### InfoBar (`.pt-infobar`)
+
+- **Anatomy:** `min-block-size: 3rem` (`48 px`), `padding-block: 0.75rem`, `padding-inline: 1rem`, `0.25rem` (`4 px`) radius, `1px solid var(--stroke-card)`, semantic background (`--status-*-bg` via `data-tone="info" | "success" | "caution" | "critical"`), `1rem` (`16 px`) semantic icon (`--status-*-fg`), `Body Strong` title, `Body` `--text-primary` message, optional inline-end action button (`white-space: nowrap`), and optional dismiss `×` button on non-blocking notices.
+- **Usage:** Reserved strictly for notices that require user attention or action (limitations, conflicts, active overrides, or errors). Never use as a decorative page header or summary banner.
+
+### ContentDialog (`.pt-dialog`)
+
+- **Geometry:** Native `<dialog>`, `max-inline-size: 34.25rem` (`548 px`) for standard confirmations and guided flows, `48rem` (`768 px`) for comparison tables, `0.5rem` (`8 px`) radius, `--surface-dialog`, `1px solid var(--stroke-card)`.
+- **Structure and scrolling:** Header holds the `Subtitle` (`20 px` Semibold) title only — never place a duplicate close button in the header when the footer provides Close or Cancel. The body is the single scroll region (`max-block-size: min(65dvh, 36rem)`). The footer holds 1–2 wrapped action buttons with the primary action visibly styled as `data-variant="accent"`.
+- **Responsive comparison tables:** Adapt via `@container` inline-size inside `.pt-dialog`—rendering a table when container inline-size permits (shading `thead th` only; `tbody th` stays plain row labels) and switching to stacked cards at narrow container widths so modals never scroll horizontally.
+
+### Navigation Pane and Narrow Drawer (`.pt-nav`)
+
+- **Desktop (`>= 760 px`):** Persistent `17.5rem` (`280 px`) pane. Selected item uses `[aria-current="page"]`, `--control-subtle-hover`, Regular (`400`) weight, `--text-primary` icon, and a `0.1875rem × 1rem` (`3 × 16 px`) centered inline-start `--accent-fill-default` pill.
+- **Narrow (`< 760 px`):** `2.5rem × 2.5rem` (`40 × 40 px`) subtle hamburger button (`aria-expanded`, `aria-controls`) opens a `17.5rem` (`280 px`) inline-start overlay drawer over a translucent scrim. While open, background shell and main content carry `inert` so keyboard `Tab` traversal stays inside the drawer. Pressing `Escape` or clicking the scrim closes the drawer, clears `inert`, and returns focus to the hamburger button. Selecting a navigation item closes the drawer, clears `inert`, updates `[aria-current="page"]`, and moves focus to the destination page's `<h1>` heading (`tabindex="-1"`).
+
+### Telemetry Chart (`.pt-telemetry-chart`)
+
+- Built on uPlot ([ADR 0001](docs/adr/0001-ui-stack.md)), wrapped in `<figure>` with a `<figcaption>`, an accessible text table alternative, `.u-tabular` readouts, and a pause control.
+- uPlot's stylesheet is imported in `index.css` into `@layer components` before `components/telemetry-chart.css` ([ADR 0002](docs/adr/0002-css-architecture.md)).
+
+### Skip Link (`.pt-skip-link`)
+
+- Visually hidden at rest and revealed on `:focus-visible` as a high-contrast floating control at `inset-block-start: 0.5rem; inset-inline-start: 0.5rem`.
+
+### Core State Presentation and Action Availability
+
+The settings window renders language-neutral state and authorization data from the core ([ADR 0004](docs/adr/0004-tier-state-machine.md), [ADR 0005](docs/adr/0005-mutation-journal.md)) without inventing client-side claims:
+
+- **Command success vs. physical observation:** Never present tier intent, queued dispatch (`pending`), unverified write completion (`applied` / `restore_unverified`), or ownership yield (`relinquished`) as physically verified (`verified`).
+- **Core-authorized action availability:** Action enabled/disabled state comes strictly from core authorization metadata, never inferred from UI state alone. When blocked (e.g., `Passive / Yielded`, active `stream_lease`, journal fault, unsupported hardware, or higher-precedence control state), the control renders disabled with a concise single-line plain-words unavailable reason linked via `aria-describedby`.
+
+| Core State | Meaning (ADR 0004 / ADR 0005) | UI Presentation | Action / Label Rule |
+|---|---|---|---|
+| `pending` | Intent persisted or hardware call queued/in flight | Neutral muted status (`Caption`, `--text-secondary`) | Never label as applied or verified; disable conflicting mutations |
+| `applied` | Write succeeded; read-back unavailable (`presumed`) | Plain status distinguishing `"applied (unverified)"` | Never label `verified`; explain limited read-back in `Caption` if shown |
+| `verified` | Write succeeded and semantic read-back matched (`confirmed`) | Plain confirmed status in card metadata | Nominal state; no alert banner or coloured pill badge |
+| `failed` | Write failed, read-back contradicted, or apply breaker tripped (`uncertain`) | Critical `InfoBar` (`data-tone="critical"`) or single-line `--status-critical-fg` note | Never claim rollback succeeded; expose core-authorized retry/restore or manual guidance |
+| `recovery_only` | Owned record kept only for safe restore while opted out, `Disabled`, or `Paused` | Muted status line (`Caption`, `--text-secondary`) | Show restore pending safe conditions; keep feature switch off and new Off disabled |
+| `restore_unverified` | Restore write succeeded without read-back (`presumed`, non-authorizing) | Caution/info notice (`"restored, unverified"`) | Never label `verified`; offer core-authorized explicit forget/dismiss and physical-button note |
+| `relinquished` | Permanent ownership loss (`external_owner`, `user_action`, `Passive / Yielded`) | Info/caution notice explaining external/session ownership | Stop automatic claims; allow only core-authorized manual recovery or explicit forget |
+| `stream_lease` | Temporary display-policy yield and `Away` hold during live remote stream | Info `InfoBar` (`data-tone="info"`) + lease rows with owner and `.u-tabular` age | Offer core-authorized **Release** / **Release all** (`aria-label` per lease); warn in caution `InfoBar` if debug `Drowsy` override is forced |
+| `degraded` | Fail-closed subsystem fault (PDH sampler stale/unavailable, journal error, blocked native call) | Caution `InfoBar` for sampler fallback (`"sampling suspended"`); critical `InfoBar` for blocked journal | Never display stale/frozen load as current; disable blocked write actions with plain reason |
+
+## Do's and Don'ts
+
+### Visual and Structural
+
+- **Do** align every control with Windows 11 Settings and WinUI 3 Gallery `6da9e3a` in light, dark, and high contrast.
+- **Do** keep `<h1>` first at the top of every page without a descriptive subtitle paragraph beneath it.
+- **Do** stack independent top-level settings as separate `.pt-card` rows with `0.25rem` (`4 px`) gaps.
+- **Don't** use gamer-tuner aesthetics: no neon glow, no RGB gradients, no speedometer gauges, no aggressive angles, no dark-only themes.
+- **Don't** render radio choices as bordered tile boxes, or checkboxes as coloured chips.
+- **Don't** fuse independent settings into one divider-joined container or replace the narrow navigation drawer with horizontal tabs.
+- **Don't** tint navigation icons with the accent color when selected, or bold selected navigation labels.
+
+### Content and Localization
+
+- **Do** write plain words describing user-visible outcomes in titles, descriptions, choices, and event lines.
+- **Do** isolate protocol names, VCP codes, API names, and raw diagnostics inside a collapsed "Technical details" area or diagnostic log view.
+- **Do** store message keys and parameters in state and resolve `t(...)` only at render time so language switching updates every visible string immediately.
+- **Do** format numbers, units, durations, and dates with `Intl`, and apply French non-breaking spaces (`\u00A0`) in the French catalog.
+- **Don't** show repository references (issue numbers, ADR numbers, design principle numbers) or "boost" wording in user-facing text.
+- **Don't** decorate status text with coloured pill badges; use plain text or short muted metadata.
+
+### Accessibility
+
+- **Do** preserve keyboard focus across navigation, toggles, button clicks, slider drags, step changes, and dialog closes — never drop focus to `<body>`.
+- **Do** provide contextual `aria-label` text on repeated row actions (for example, naming the target item or lease) and localized `aria-valuetext` on every slider.
+- **Do** style `:focus-visible` (3:1 minimum contrast) and `@media (forced-colors: active)` on every interactive control, and gate spatial motion with `@media (prefers-reduced-motion: no-preference)`.
+- **Don't** inject decorative Unicode glyphs via CSS `content` or let `"On"` / `"Off"` switch labels override the switch's accessible name.
+
+### CSS and Implementation
+
+- **Do** keep `@layer` exclusively in `src/styles/index.css`, `@property` exclusively in `src/styles/properties.css`, tokens in `src/styles/tokens.css`, and primitives in `src/styles/components/*.css`.
+- **Do** update `DESIGN.md` and `tokens.css` together whenever a token changes, and run CSS lint, `svelte-check`, architecture/token-sync checks, and `design.md lint` before pushing.
+- **Don't** use raw colors or magic numbers outside `tokens.css`, Tailwind, CSS-in-JS, `{@html}`, remote content, `*` resets, ID selectors, `!important` (except `.u-sr-only`), `outline: none`, `transition: all`, `scrollbar-width: thin`, `color-mix(in oklch, …)`, `:global()`, physical spacing/border properties, or `font-size` on `html`/`:root`.
+
+### Verification Items Before Freezing `tokens.css`
+
+All static XAML colors, opacities, corner radii, thumb sizes, and animation timings have been verified against `docs/references/winui3/`. Only runtime/OS checks remain before freezing `tokens.css`:
+
+- Confirm in `#30` and `#51` that custom runtime Windows accent ramps and card-composited surfaces (`#FBFBFB` / `#2B2B2B`) pass WCAG AA contrast, and that `#30`'s `check-tokens-sync` validates resolved sRGB-composited values rather than raw strings alongside separate CSS/runtime checks for runtime accent, dark theme, and `forced-colors`.
+- Confirm floating overlay shadow blur/spread/opacity and side-by-side layout parity in a live Windows 11 Settings / WinUI 3 Gallery `6da9e3a` check.
+- Confirm `forced-colors` rendering of `ToggleSwitch` and accent buttons across all four Windows 11 contrast themes.

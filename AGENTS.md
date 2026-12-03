@@ -6,7 +6,7 @@
    the old one, in its own pull request.
 2. `docs/spec.md`: current design of the product (tiers, modules, architecture, coexistence rules).
    It follows the ADRs; when they disagree, the ADR wins and the spec is fixed.
-3. `DESIGN.md` (once added): visual language and tokens of the settings window.
+3. `DESIGN.md`: visual language and tokens of the settings window.
 4. GitHub issues: needs and backlog. Issues describe needs, not decisions.
 
 `docs/research/` holds research inputs. They inform decisions; they are not decisions. Cite the
