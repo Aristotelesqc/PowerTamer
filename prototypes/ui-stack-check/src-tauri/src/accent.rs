@@ -58,16 +58,15 @@ fn read_from_ui_settings(
     })
 }
 
-pub fn read_accent_ramp() -> AccentRamp {
+pub fn read_accent_ramp() -> Result<AccentRamp, String> {
     #[cfg(windows)]
     {
-        if let Ok(settings) = windows::UI::ViewManagement::UISettings::new()
-            && let Ok(ramp) = read_from_ui_settings(&settings)
-        {
-            return ramp;
-        }
+        windows::UI::ViewManagement::UISettings::new()
+            .and_then(|settings| read_from_ui_settings(&settings))
+            .map_err(|error| error.to_string())
     }
-    AccentRamp::default()
+    #[cfg(not(windows))]
+    Err("UISettings requires Windows".to_owned())
 }
 
 pub fn watch_accent_changes(app: AppHandle) -> Option<AccentWatcher> {
