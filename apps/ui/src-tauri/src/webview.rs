@@ -5,7 +5,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MB_OK, MessageBo
 pub const MINIMUM: [u32; 4] = [135, 0, 0, 0];
 
 pub fn is_supported(version: &str) -> bool {
-    let mut segments = version.trim().split('.');
+    let mut segments = version.split_whitespace().next().unwrap_or("").split('.');
     let mut parts = [0; 4];
     for part in &mut parts {
         let Some(parsed) = segments.next().and_then(|segment| segment.parse().ok()) else {
@@ -46,5 +46,13 @@ mod tests {
         for version in ["", "unknown", "135.0", "135.0.0.0.0", "135.a.0.0"] {
             assert!(!is_supported(version), "{version}");
         }
+    }
+
+    #[test]
+    fn ignores_preview_channel_suffixes() {
+        assert!(is_supported("135.0.0.0 beta"));
+        assert!(is_supported(" 137.0.1.2 canary "));
+        assert!(!is_supported("134.9.9999.999 dev"));
+        assert!(!is_supported("135.0.0 beta"));
     }
 }

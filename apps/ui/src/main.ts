@@ -1,6 +1,5 @@
 import './styles/index.css';
 import { invoke, isTauri } from '@tauri-apps/api/core';
-import { getCurrentWindow } from '@tauri-apps/api/window';
 import { mount, tick } from 'svelte';
 import { setLocale, t } from './i18n.svelte';
 import SettingsView from './views/SettingsView.svelte';
@@ -31,7 +30,16 @@ async function start(): Promise<void> {
   mount(SettingsView, { target });
   await tick();
 
-  if (native) await getCurrentWindow().show();
+  if (native) await invoke('finish_startup', { mounted: true });
 }
 
-void start().catch((error: unknown) => console.error('UI_STARTUP_FAILED', error));
+void start().catch(async (error: unknown) => {
+  console.error('UI_STARTUP_FAILED', error);
+  if (isTauri()) {
+    try {
+      await invoke('finish_startup', { mounted: false });
+    } catch (reportError) {
+      console.error('UI_STARTUP_REPORT_FAILED', reportError);
+    }
+  }
+});

@@ -176,9 +176,10 @@ cargo build --release
 ```
 
 The settings window (`powertamer-ui`) uses the root Node and Rust pins and the pnpm version in
-`apps/ui/package.json`. Run from the repository root on Windows 11. In deep worktrees, set
-`CARGO_TARGET_DIR` to a short writable absolute path outside the worktree before running Cargo or
-Tauri commands. See [the UI README](apps/ui/README.md).
+`apps/ui/package.json`. Node 26 does not bundle Corepack. Install the pinned pnpm with
+`npm install --global pnpm@10.28.0`. Run the checks from the repository root on Windows 11. In deep
+worktrees, set `CARGO_TARGET_DIR` to a short writable absolute path outside the worktree before
+running Cargo or Tauri commands. See [the UI README](apps/ui/README.md).
 
 ```sh
 pnpm --dir apps/ui install --frozen-lockfile

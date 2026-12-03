@@ -8,6 +8,8 @@ export default defineConfig({
   server: {
     port: 1420,
     strictPort: true,
+    // Vite's error overlay writes HTML, which the window's Trusted Types policy blocks.
+    hmr: { overlay: false },
     fs: {
       allow: [
         fileURLToPath(new URL('.', import.meta.url)),
