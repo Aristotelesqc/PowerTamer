@@ -1,0 +1,35 @@
+html,
+body {
+  min-block-size: 100%;
+  background-color: var(--surface-canvas);
+  color: var(--text-primary);
+  font-family: var(--font-body);
+  font-optical-sizing: auto;
+  line-height: var(--leading-body);
+}
+
+body {
+  font-size: var(--text-size-body);
+  font-weight: var(--weight-regular);
+  padding-block: var(--space-5);
+  padding-inline: var(--space-5);
+}
+
+h1 {
+  font-family: var(--font-display);
+  font-size: var(--text-size-title);
+  font-weight: var(--weight-semibold);
+  line-height: var(--leading-title);
+}
+
+h2 {
+  font-family: var(--font-display);
+  font-size: var(--text-size-subtitle);
+  font-weight: var(--weight-semibold);
+  line-height: var(--leading-subtitle);
+}
+
+:where(:focus-visible) {
+  outline: var(--focus-width) solid var(--focus-stroke-outer);
+  outline-offset: var(--focus-offset);
+}

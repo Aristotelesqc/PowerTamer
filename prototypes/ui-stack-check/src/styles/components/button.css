@@ -1,0 +1,88 @@
+.pt-button {
+  display: inline-flex;
+  align-items: safe center;
+  justify-content: center;
+  gap: var(--space-2);
+  min-block-size: 2rem;
+  padding-block: var(--space-1);
+  padding-inline: var(--space-3);
+  border: var(--border-width) solid var(--stroke-control);
+  border-radius: var(--radius-control);
+  background-color: var(--control-fill-default);
+  color: var(--text-primary);
+  font-family: var(--font-body);
+  font-size: var(--text-size-body);
+  font-weight: var(--weight-regular);
+  line-height: var(--leading-body);
+  cursor: pointer;
+
+  @media (prefers-reduced-motion: no-preference) {
+    transition:
+      background-color var(--duration-fast) var(--ease-standard),
+      border-color var(--duration-fast) var(--ease-standard);
+  }
+
+  &:disabled {
+    background-color: var(--control-fill-disabled);
+    color: var(--text-disabled);
+    cursor: not-allowed;
+  }
+
+  &:focus-visible {
+    outline: var(--focus-width) solid var(--focus-stroke-outer);
+    outline-offset: var(--focus-offset);
+  }
+
+  &:hover:not(:disabled) {
+    background-color: var(--control-fill-hover);
+  }
+
+  &:active:not(:disabled) {
+    background-color: var(--control-fill-pressed);
+    color: var(--text-secondary);
+  }
+
+  &[data-variant="accent"],
+  &[aria-pressed="true"] {
+    border-color: var(--accent-fill-default);
+    background-color: var(--accent-fill-default);
+    color: var(--text-on-accent);
+
+    &:disabled {
+      border-color: var(--stroke-control);
+      background-color: var(--control-fill-disabled);
+      color: var(--text-disabled);
+    }
+
+    &:hover:not(:disabled) {
+      background-color: var(--accent-fill-hover);
+    }
+
+    &:active:not(:disabled) {
+      background-color: var(--accent-fill-pressed);
+      color: var(--text-on-accent);
+    }
+  }
+
+  @media (forced-colors: active) {
+    border-color: ButtonBorder;
+    background-color: ButtonFace;
+    color: ButtonText;
+
+    &:disabled {
+      border-color: GrayText;
+      color: GrayText;
+    }
+
+    &:hover:not(:disabled) {
+      border-color: Highlight;
+    }
+
+    &[data-variant="accent"],
+    &[aria-pressed="true"] {
+      border-color: Highlight;
+      background-color: Highlight;
+      color: HighlightText;
+    }
+  }
+}

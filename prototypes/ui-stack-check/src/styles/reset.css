@@ -1,0 +1,18 @@
+:where(html, body, h1, h2, h3, p, figure, figcaption, dl, dd, dt, ul, ol) {
+  margin: 0;
+  padding: 0;
+}
+
+:where(html, body, div, section, article, main, header, figure, details, summary, table, th, td, button) {
+  box-sizing: border-box;
+}
+
+:where(button, input, select, textarea) {
+  font: inherit;
+  color: inherit;
+}
+
+:where(canvas, svg, img) {
+  display: block;
+  max-inline-size: 100%;
+}
