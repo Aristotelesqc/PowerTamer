@@ -1,11 +1,15 @@
 tray-product = PowerTamer
 tray-status-ready = Running
-tray-status-keep-awake = Keep-awake is on
+tray-status-keep-awake = Keep-awake request active
+tray-status-keep-awake-inactive = Keep-awake on, request inactive
+tray-status-keep-awake-release-pending = Keep-awake off, request may remain
+tray-status-keep-awake-toggle-failed = Keep-awake setting not saved
 tray-status-monitor-attention = A monitor needs attention
 tray-status-journal-degraded = Monitor recovery is unavailable
 tray-status-readonly = Read-only
 tray-status-paused = Paused
 tray-keep-awake = &Keep the PC awake
 tray-restore-monitors = &Turn monitors back on
+tray-restore-monitors-journal-degraded = &Turn monitors back on (recovery journal unavailable)
 tray-open-logs = &Open the log folder
 tray-quit = &Quit

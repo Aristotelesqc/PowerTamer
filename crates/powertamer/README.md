@@ -50,17 +50,21 @@ and write-ahead crash recovery (ADR 0005), replacing `prototypes/pa278qv-guard/`
 Keep-awake is off by default. When enabled, the core holds a Windows
 `PowerRequestSystemRequired` request to prevent automatic idle sleep under supported
 conditions. The display can still power down and Windows honors explicit sleep or hibernation.
-The request is released on quit and confirmed session end. The core makes a fresh request on
-resume and AC/DC changes and checks whether Windows accepts it. The tray contract's
-`keep_awake_active` reports that acceptance. Windows policy and power-request overrides can
+The core releases the request on quit and confirmed session end. On resume, AC/DC changes, and
+changes to the localized reason, it activates a new request before releasing the old one and
+retains the old request if activation fails. The tray contract's `keep_awake_active` reports
+whether a request may still be held, including after failed cleanup. Windows policy and power-request overrides can
 still affect idle sleep. [Windows power request semantics](https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-powersetrequest)
 
 The offline `--keep-awake on|off` command saves `keep-awake.json` alongside `monitors.json` under
-the same `monitors.lock`. Start the core after an offline edit to use the new setting. Missing,
-unreadable or invalid preferences start with keep-awake off.
+the same `monitors.lock`. Start the core after an offline edit to use the new setting. A missing,
+unreadable, or invalid preference or an unavailable config lock starts keep-awake off.
+An offline edit backs up corrupt or UTF-8 BOM-prefixed content to
+`keep-awake.json.corrupt-<UTC timestamp>` before replacement and reports the suffix in its output.
+An unsupported schema version requires a compatible writer.
 
 The core samples `CallNtPowerInformation(SystemExecutionState, …)` before acquiring its request
-at startup, immediately after release, and on demand while its request is off. The
+at startup, after release, and on demand while its request is off. The
 `system_execution_state` diagnostic reports the system-required, display-required and
 away-mode bits. While PowerTamer's own request may still be held, the state is
 `unknown_while_ours_active`. A sample covers the whole system, including unrecognized holders.
@@ -68,13 +72,18 @@ It supplies no holder identity. Tools that simulate input can reset the idle tim
 observable request bit. Verify how Windows reports `PowerSetRequest`,
 `SetThreadExecutionState` and away mode on supported Windows builds. [Windows API reference](https://learn.microsoft.com/en-us/windows/win32/api/powerbase/nf-powerbase-callntpowerinformation)
 
-The `competing_keep_awake` context combines a process snapshot with documented settings on
-startup, keep-awake state changes and an on-demand section read. The core only reads these
-sources and uses no polling. The section-read hook is available for the settings transport.
+One background worker reads a process snapshot and documented settings at startup, on resume or
+power-source notifications, and on demand. It keeps only the latest queued read. The section-read
+hook reports pending evidence as unknown until a read completes. The core starts and quits
+without waiting for the worker. Each fact records its source, the time it was observed when
+available, and whether it describes a saved setting, executable presence, or the system aggregate.
+The observation time records when the core read the source. A saved preference can differ from the
+running application's behaviour.
 
 - **PowerToys Awake** reads `%LOCALAPPDATA%\Microsoft\PowerToys\Awake\settings.json` and checks
   `name`, `version`, `properties.mode` and `properties.keepDisplayOn`. It reports passive,
-  indefinite, timed or expirable alongside `PowerToys.Awake.exe` presence. Verify the documented
+  indefinite, timed or expirable as the saved mode. The process snapshot separately reports
+  `PowerToys.Awake.exe` presence. Verify the documented
   `1.0` schema on installed versions. Standalone command-line modes can differ from the saved
   setting. [Microsoft Awake documentation](https://learn.microsoft.com/en-us/windows/powertoys/awake#custom-settings)
 - **Process Lasso** looks for `ProcessGovernor.exe` and reads the default per-user
@@ -84,12 +93,14 @@ sources and uses no polling. The section-read hook is available for the settings
   rule matches separately for customized paths, profiles, or services.
   [Bitsum INI reference](https://bitsum.com/apps/process-lasso/docs/reference/ini-config/#powermanagement)
   [Bitsum config paths](https://bitsum.com/apps/process-lasso/docs/reference/config-paths/)
-- **Caffeine** reports executable presence with state `not_readable`. Its paused and active
+- **Caffeine** reports executable presence with effect `unknown`. Its paused and active
   modes can run under the same name. [Zhorn Software documentation](https://www.zhornsoftware.co.uk/caffeine/index.html)
 
 The reason shown by `powercfg /requests` comes from the embedded English and French Fluent
-catalogs in [`locales/`](../../locales/). The Windows user UI language selects the catalog
-(`fr-CA` uses French). Resolution failures fall back to English and then the stable key.
+catalogs in [`locales/`](../../locales/). The core looks through the Windows user's UI language
+preferences in order and selects the first supported base language (`fr-CA` uses French).
+It checks the preferences again on `WM_SETTINGCHANGE`. Catalog selection defaults to English,
+and resolution failures fall back to English and then the stable key.
 Workspace tests check syntax, IDs and the reason's argument and attribute signature.
 
 **Modern Standby (S0ix).** Microsoft documents that on battery, system and execution power

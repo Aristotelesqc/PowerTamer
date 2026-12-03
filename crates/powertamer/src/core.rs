@@ -2,6 +2,8 @@
 
 use crate::events::{DisplayState, Observation, PowerSource, UserPresence};
 use crate::log::{FieldValue, Logger};
+#[cfg(windows)]
+use std::sync::mpsc::Sender;
 
 /// Action requested from the platform event loop after handling an observation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -33,6 +35,8 @@ pub struct CoreState {
     keep_awake_config: Option<std::path::PathBuf>,
     #[cfg(windows)]
     keep_awake_enabled: bool,
+    #[cfg(windows)]
+    keep_awake_toggle_failed: bool,
 }
 
 impl CoreState {
@@ -322,32 +326,39 @@ impl CoreState {
 
     #[cfg(windows)]
     pub fn tray_state(&self, monitors: crate::tray::MonitorStatus) -> crate::tray::TrayState {
-        crate::tray::TrayState::from_core(
+        let mut state = crate::tray::TrayState::from_core(
             monitors,
             self.keep_awake_active(),
             self.keep_awake_enabled,
             self.keep_awake_config.is_some(),
-        )
+        );
+        state.keep_awake_toggle_failed = self.keep_awake_toggle_failed;
+        state
     }
 
     #[cfg(windows)]
-    pub fn toggle_keep_awake(&mut self, logger: &Logger) {
-        let (Some(path), Some(runtime)) = (&self.keep_awake_config, &mut self.keep_awake) else {
-            return;
-        };
-        let lock = crate::gate::win32::Win32ConfigLock::new(path.with_extension("lock"));
-        match crate::keep_awake::config::toggle_live(path, &lock, self.keep_awake_enabled) {
+    pub fn keep_awake_config_path(&self) -> Option<&std::path::Path> {
+        self.keep_awake_config.as_deref()
+    }
+
+    #[cfg(windows)]
+    pub fn complete_keep_awake_toggle(&mut self, result: std::io::Result<bool>, logger: &Logger) {
+        self.keep_awake_toggle_failed = result.is_err();
+        match result {
             Ok(enabled) => {
                 self.keep_awake_enabled = enabled;
-                runtime.set_live_enabled(enabled);
+                if let Some(runtime) = &mut self.keep_awake {
+                    runtime.set_live_enabled(enabled);
+                }
             }
             Err(error) => {
                 let reason = match error.kind() {
                     std::io::ErrorKind::WouldBlock => "config_locked",
                     std::io::ErrorKind::InvalidData => "config_corrupt",
+                    std::io::ErrorKind::BrokenPipe => "coordinator_unavailable",
                     _ => "config_io_failed",
                 };
-                logger.warn(
+                logger.try_warn(
                     "tray_keep_awake_failed",
                     &[
                         ("reason", FieldValue::Str(reason)),
@@ -358,6 +369,13 @@ impl CoreState {
                     ],
                 );
             }
+        }
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn refresh_keep_awake_language(&mut self) {
+        if let Some(runtime) = &mut self.keep_awake {
+            runtime.refresh_language();
         }
     }
 
@@ -513,6 +531,10 @@ enum CoordinatorJob {
         at_lock_screen: bool,
     },
     TrayRestore,
+    TrayToggleKeepAwake {
+        path: std::path::PathBuf,
+        completion: Sender<std::io::Result<bool>>,
+    },
     Shutdown,
 }
 
@@ -776,6 +798,11 @@ fn coordinator_loop(
             CoordinatorJob::TrayRestore => {
                 pool.request_tray_restore();
             }
+            CoordinatorJob::TrayToggleKeepAwake { path, completion } => {
+                let lock = crate::gate::win32::Win32ConfigLock::new(path.with_extension("lock"));
+                let result = crate::keep_awake::config::toggle_live(&path, &lock);
+                let _ = completion.send(result);
+            }
             CoordinatorJob::Shutdown => break,
         }
         pool.notify_tray_status_changed();
@@ -1017,7 +1044,20 @@ impl crate::platform::window::WindowObserver for MonitorRuntime {
     }
 
     fn on_tray_restore_monitors(&mut self) {
-        self.send(CoordinatorJob::TrayRestore);
+        if self.tx.send(CoordinatorJob::TrayRestore).is_err() {
+            self.logger.try_warn(
+                "ddc_restore_skipped",
+                &[("reason", FieldValue::Str("coordinator_unavailable"))],
+            );
+        }
+    }
+
+    fn on_tray_toggle_keep_awake(
+        &mut self,
+        path: std::path::PathBuf,
+        completion: Sender<std::io::Result<bool>>,
+    ) {
+        self.send(CoordinatorJob::TrayToggleKeepAwake { path, completion });
     }
 }
 
@@ -1241,9 +1281,8 @@ pub fn run(
                 let keep_awake_config = lease
                     .as_ref()
                     .map(|_| paths::keep_awake_config_path(&config_dir));
-                let keep_awake_enabled = keep_awake_config
-                    .as_deref()
-                    .is_some_and(|path| load_keep_awake_enabled(path, &logger));
+                let keep_awake_enabled =
+                    load_keep_awake_enabled(&config_dir, lease.is_some(), &logger);
                 (label, lease, cfg, keep_awake_config, keep_awake_enabled)
             }
             Err(_) => {
@@ -1340,8 +1379,17 @@ pub fn run(
 }
 
 #[cfg(windows)]
-fn load_keep_awake_enabled(path: &std::path::Path, logger: &Logger) -> bool {
-    match crate::keep_awake::config::load(path) {
+fn load_keep_awake_enabled(
+    config_dir: &std::path::Path,
+    lock_acquired: bool,
+    logger: &Logger,
+) -> bool {
+    if !lock_acquired {
+        logger.warn("keep_awake_config_lock_unavailable", &[]);
+        return false;
+    }
+    let path = crate::paths::keep_awake_config_path(config_dir);
+    match crate::keep_awake::config::load(&path) {
         Ok(enabled) => enabled,
         Err(error) => {
             if error.kind() == std::io::ErrorKind::InvalidData {
@@ -1401,6 +1449,22 @@ mod tests {
         ));
         fs::create_dir_all(&dir).expect("create temp dir");
         dir
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn keep_awake_startup_logs_a_missing_config_lock_and_stays_off() {
+        let dir = temp_test_dir("keep-awake-config-lock");
+        let path = crate::paths::keep_awake_config_path(&dir);
+        crate::keep_awake::config::save(&path, true).unwrap();
+        let logger = Logger::open(&dir).unwrap();
+
+        assert!(!load_keep_awake_enabled(&dir, false, &logger));
+        assert!(load_keep_awake_enabled(&dir, true, &logger));
+        drop(logger);
+        let contents = fs::read_to_string(dir.join("core.log")).unwrap();
+        assert!(contents.contains("keep_awake_config_lock_unavailable"));
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

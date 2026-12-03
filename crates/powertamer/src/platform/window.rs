@@ -6,13 +6,18 @@ use crate::events::{
     map_power_source, map_user_presence, map_wts_session_change,
 };
 use crate::log::{FieldValue, Logger};
-use crate::platform::tray::{Adapter, WM_TRAY_CALLBACK, opens_menu};
+use crate::platform::messages::{
+    WM_APP_KEEP_AWAKE_LANGUAGE, WM_APP_SYNC_LOCK_TIMER, WM_APP_TRAY_APPEARANCE, WM_APP_TRAY_STATUS,
+    WM_TRAY_CALLBACK,
+};
+use crate::platform::tray::{Adapter, opens_menu};
 use crate::tray::{MenuAction, MonitorStatus, Presentation, Refresh, TrayState};
 use std::cell::{Cell, RefCell};
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use windows_sys::Win32::Foundation::{
     GetLastError, HINSTANCE, HWND, LPARAM, LRESULT, SetLastError, TRUE, WPARAM,
 };
@@ -28,15 +33,12 @@ use windows_sys::Win32::System::RemoteDesktop::{
 use windows_sys::Win32::System::SystemServices::{
     GUID_ACDC_POWER_SOURCE, GUID_CONSOLE_DISPLAY_STATE, GUID_SESSION_USER_PRESENCE,
 };
-use windows_sys::Win32::UI::HiDpi::{
-    DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetThreadDpiAwarenessContext,
-};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CREATESTRUCTW, CreateWindowExW, DEVICE_NOTIFY_WINDOW_HANDLE, DefWindowProcW, DestroyWindow,
     DispatchMessageW, EndMenu, GWLP_USERDATA, GetMessageW, GetWindowLongPtrW, KillTimer, MSG,
     PBT_POWERSETTINGCHANGE, PostMessageW, PostQuitMessage, RegisterClassExW,
     RegisterWindowMessageW, SPI_SETHIGHCONTRAST, SetTimer, SetWindowLongPtrW, TranslateMessage,
-    UnregisterClassW, WM_APP, WM_CLOSE, WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_ENDSESSION,
+    UnregisterClassW, WM_CLOSE, WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_ENDSESSION,
     WM_NCCREATE, WM_NCDESTROY, WM_POWERBROADCAST, WM_QUERYENDSESSION, WM_SETTINGCHANGE,
     WM_SYSCOLORCHANGE, WM_TIMER, WM_WTSSESSION_CHANGE, WNDCLASSEXW, WS_EX_TOOLWINDOW,
     WS_OVERLAPPED,
@@ -45,9 +47,6 @@ use windows_sys::core::GUID;
 
 const WINDOW_CLASS_NAME: &str = "PowerTamerCoreWindow";
 const TASKBAR_CREATED_MSG: &str = "TaskbarCreated";
-const WM_APP_SYNC_LOCK_TIMER: u32 = WM_APP + 1;
-const WM_APP_TRAY_STATUS: u32 = WM_APP + 3;
-const WM_APP_TRAY_APPEARANCE: u32 = WM_APP + 4;
 
 /// Win32 one-shot timer IDs owned by the hidden core window.
 pub const TIMER_ID_LOCK_DEADLINE: usize = 1;
@@ -149,6 +148,13 @@ pub trait WindowObserver {
     }
 
     fn on_tray_restore_monitors(&mut self) {}
+
+    fn on_tray_toggle_keep_awake(
+        &mut self,
+        _path: PathBuf,
+        _completion: Sender<std::io::Result<bool>>,
+    ) {
+    }
 }
 
 #[derive(Default)]
@@ -246,20 +252,44 @@ struct WindowContext<'a> {
     window_destroyed: Cell<bool>,
     quit_posted: Cell<bool>,
     panicked: Cell<bool>,
+    keep_awake_language_pending: Cell<bool>,
+    tray_language: RefCell<Option<String>>,
     tray: Presentation,
     tray_appearance_pending: Cell<bool>,
     tray_menu_open: Cell<bool>,
+    keep_awake_toggle: RefCell<Option<Receiver<std::io::Result<bool>>>>,
     log_path: Option<&'a Path>,
 }
 
 impl WindowContext<'_> {
     fn tray_state(&self) -> TrayState {
         let monitors = self.observer.borrow().tray_monitor_status();
-        self.core.borrow().tray_state(monitors)
+        let mut state = self.core.borrow().tray_state(monitors);
+        state.can_toggle_keep_awake &= self.keep_awake_toggle.borrow().is_none();
+        state
+    }
+
+    fn collect_keep_awake_toggle(&self) -> bool {
+        let mut pending = self.keep_awake_toggle.borrow_mut();
+        let Some(receiver) = pending.as_ref() else {
+            return false;
+        };
+        let result = match receiver.try_recv() {
+            Ok(result) => result,
+            Err(TryRecvError::Empty) => return false,
+            Err(TryRecvError::Disconnected) => Err(std::io::ErrorKind::BrokenPipe.into()),
+        };
+        *pending = None;
+        drop(pending);
+        self.core
+            .borrow_mut()
+            .complete_keep_awake_toggle(result, self.logger);
+        true
     }
 
     fn refresh_tray(&self, hwnd: HWND, cause: Refresh) {
         if !self.quit_posted.get() && !self.window_destroyed.get() {
+            self.collect_keep_awake_toggle();
             self.tray.refresh(
                 &Adapter::new(hwnd, self.logger),
                 self.logger,
@@ -269,13 +299,16 @@ impl WindowContext<'_> {
         }
     }
 
-    fn tray_menu(&self, hwnd: HWND, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    fn tray_menu(&self, hwnd: HWND, wparam: WPARAM) -> LRESULT {
         if self.quit_posted.get() || self.tray_menu_open.replace(true) {
             return 0;
         }
         let shell = Adapter::new(hwnd, self.logger);
+        if self.collect_keep_awake_toggle() {
+            self.refresh_tray(hwnd, Refresh::StateChanged);
+        }
         let state = self.tray_state();
-        let selected = shell.show_menu(state, wparam, lparam, self.log_path.is_some());
+        let selected = shell.show_menu(state, wparam, self.log_path.is_some());
         self.tray_menu_open.set(false);
         if self.quit_posted.get() || self.window_destroyed.get() {
             return 0;
@@ -294,10 +327,18 @@ impl WindowContext<'_> {
         }
         match item {
             MenuAction::ToggleKeepAwake => {
-                self.core.borrow_mut().toggle_keep_awake(self.logger);
+                if self.keep_awake_toggle.borrow().is_none()
+                    && let Some(path) = self.core.borrow().keep_awake_config_path()
+                {
+                    let (completion, receiver) = mpsc::channel();
+                    self.observer
+                        .borrow_mut()
+                        .on_tray_toggle_keep_awake(path.to_owned(), completion);
+                    *self.keep_awake_toggle.borrow_mut() = Some(receiver);
+                }
                 self.refresh_tray(hwnd, Refresh::StateChanged);
             }
-            MenuAction::RestoreMonitors if self.tray_state().can_restore => {
+            MenuAction::RestoreMonitors => {
                 self.observer.borrow_mut().on_tray_restore_monitors();
             }
             MenuAction::OpenLogs => {
@@ -379,7 +420,10 @@ pub fn run_event_loop(
         tray: Presentation::default(),
         tray_appearance_pending: Cell::new(false),
         tray_menu_open: Cell::new(false),
+        keep_awake_toggle: RefCell::new(None),
         log_path,
+        keep_awake_language_pending: Cell::new(false),
+        tray_language: RefCell::new(crate::i18n::windows_ui_language()),
     }));
 
     let empty_title = [0u16; 1];
@@ -387,9 +431,7 @@ pub fn run_event_loop(
     // SAFETY: class_name and empty_title are nul-terminated UTF-16 strings, and ctx_ptr outlives
     // the window until reclaimed by Box::from_raw below.
     let hwnd = unsafe {
-        // Assign DPI awareness to this hidden window so it receives WM_DPICHANGED.
-        let previous = SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-        let hwnd = CreateWindowExW(
+        CreateWindowExW(
             WS_EX_TOOLWINDOW,
             class_name.as_ptr(),
             empty_title.as_ptr(),
@@ -402,13 +444,7 @@ pub fn run_event_loop(
             std::ptr::null_mut(),
             hinstance,
             ctx_ptr.cast(),
-        );
-        let error = GetLastError();
-        if !previous.is_null() {
-            SetThreadDpiAwarenessContext(previous);
-        }
-        SetLastError(error);
-        hwnd
+        )
     };
     if hwnd.is_null() {
         // SAFETY: GetLastError has no preconditions.
@@ -748,7 +784,7 @@ fn handle_message(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESU
 
     if msg == WM_TRAY_CALLBACK {
         return if opens_menu(lparam) {
-            ctx.tray_menu(hwnd, wparam, lparam)
+            ctx.tray_menu(hwnd, wparam)
         } else {
             0
         };
@@ -772,6 +808,31 @@ fn handle_message(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESU
         && !ctx.notifier.post(WM_APP_TRAY_APPEARANCE, ctx.logger)
     {
         ctx.tray_appearance_pending.set(false);
+    }
+    if msg == WM_APP_KEEP_AWAKE_LANGUAGE {
+        ctx.keep_awake_language_pending.set(false);
+        ctx.core.borrow_mut().refresh_keep_awake_language();
+        let locale = crate::i18n::windows_ui_language();
+        let changed = *ctx.tray_language.borrow() != locale;
+        if changed {
+            ctx.tray_language.replace(locale);
+        }
+        ctx.refresh_tray(
+            hwnd,
+            if changed {
+                Refresh::AppearanceChanged
+            } else {
+                Refresh::StateChanged
+            },
+        );
+        return 0;
+    }
+    // The broadcast can be reentrant. Coalesce it and recheck after returning to the loop.
+    if msg == WM_SETTINGCHANGE && !ctx.keep_awake_language_pending.replace(true) {
+        // SAFETY: The window is live. The private message carries no pointer payload.
+        if unsafe { PostMessageW(hwnd, WM_APP_KEEP_AWAKE_LANGUAGE, 0, 0) } == 0 {
+            ctx.keep_awake_language_pending.set(false);
+        }
     }
 
     if msg == WM_TIMER {

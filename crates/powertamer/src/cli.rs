@@ -788,29 +788,42 @@ pub fn run_keep_awake(_enabled: bool, _config_dir_override: Option<PathBuf>) -> 
 
 #[cfg(any(windows, test))]
 fn update_keep_awake(path: &Path, enabled: bool) -> (u8, Vec<String>) {
-    use crate::keep_awake::config;
+    use crate::keep_awake::config::{self, PrepareEditError};
 
-    if let Err(err) = config::load(path) {
-        let reason = if err.kind() == io::ErrorKind::InvalidData {
-            "config_corrupt"
-        } else {
-            "config_read_failed"
-        };
-        return (4, vec![format!("status=failed reason={reason}")]);
+    let mut lines = Vec::new();
+    match config::backup_before_edit(path) {
+        Ok(Some(suffix)) => lines.push(format!(
+            "status=ok action=keep_awake_config_backup suffix=.corrupt-{suffix}"
+        )),
+        Ok(None) => {}
+        Err(PrepareEditError::UnsupportedVersion) => {
+            return (4, vec!["status=failed reason=config_corrupt".to_owned()]);
+        }
+        Err(PrepareEditError::Read) => {
+            return (
+                4,
+                vec!["status=failed reason=config_read_failed".to_owned()],
+            );
+        }
+        Err(PrepareEditError::Backup(error)) => {
+            return (
+                4,
+                vec![format!(
+                    "status=failed reason=config_backup_failed os_error={}",
+                    error.raw_os_error().unwrap_or(-1)
+                )],
+            );
+        }
     }
     if let Err(err) = config::save(path, enabled) {
-        return (
-            4,
-            vec![format!(
-                "status=failed reason=config_write_failed os_error={}",
-                err.raw_os_error().unwrap_or(-1)
-            )],
-        );
+        lines.push(format!(
+            "status=failed reason=config_write_failed os_error={}",
+            err.raw_os_error().unwrap_or(-1)
+        ));
+        return (4, lines);
     }
-    (
-        0,
-        vec![format!("status=ok action=keep_awake enabled={enabled}")],
-    )
+    lines.push(format!("status=ok action=keep_awake enabled={enabled}"));
+    (0, lines)
 }
 
 #[cfg(windows)]
@@ -1526,14 +1539,12 @@ mod tests {
         let core_lease = offline_lock.try_acquire_shared().unwrap();
         let other_session = live_lock.try_acquire_exclusive().unwrap();
         assert_eq!(
-            config::toggle_live(&path, &live_lock, true)
-                .unwrap_err()
-                .kind(),
+            config::toggle_live(&path, &live_lock).unwrap_err().kind(),
             io::ErrorKind::WouldBlock
         );
         assert!(config::load(&path).unwrap());
         drop(other_session);
-        assert!(!config::toggle_live(&path, &live_lock, true).unwrap());
+        assert!(!config::toggle_live(&path, &live_lock).unwrap());
         assert_eq!(
             std::fs::read_to_string(&path).unwrap(),
             r#"{"schema_version":1,"enabled":false}"#
@@ -1548,7 +1559,7 @@ mod tests {
             .0,
             5
         );
-        assert!(config::toggle_live(&path, &live_lock, false).unwrap());
+        assert!(config::toggle_live(&path, &live_lock).unwrap());
         drop(core_lease);
         assert!(config::load(&path).unwrap());
         assert_eq!(
@@ -1563,6 +1574,32 @@ mod tests {
         );
         assert!(!config::load(&path).unwrap());
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn live_keep_awake_toggle_uses_the_latest_shared_file_and_preserves_invalid_bytes() {
+        use crate::gate::test_support::FakeConfigLock;
+        use crate::keep_awake::config;
+
+        let dir =
+            std::env::temp_dir().join(format!("powertamer-live-toggle-{}", std::process::id()));
+        let path = crate::paths::keep_awake_config_path(&dir);
+        let lock = FakeConfigLock::new();
+        config::save(&path, false).unwrap();
+
+        assert!(config::toggle_live(&path, &lock).unwrap());
+        // A second core can still have the original off setting in memory.
+        assert!(!config::toggle_live(&path, &lock).unwrap());
+        assert!(!config::load(&path).unwrap());
+
+        let corrupt = b"{broken";
+        std::fs::write(&path, corrupt).unwrap();
+        assert_eq!(
+            config::toggle_live(&path, &lock).unwrap_err().kind(),
+            io::ErrorKind::InvalidData
+        );
+        assert_eq!(std::fs::read(&path).unwrap(), corrupt);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
@@ -1624,6 +1661,79 @@ mod tests {
         assert_eq!(code, 4);
         assert_eq!(lines, ["status=failed reason=config_corrupt"]);
         assert_eq!(std::fs::read_to_string(&path).unwrap(), unsupported);
+
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn keep_awake_offline_edit_preserves_bom_and_corrupt_bytes_before_repair() {
+        use crate::gate::test_support::FakeConfigLock;
+        use crate::keep_awake::config;
+
+        let dir = std::env::temp_dir().join(format!(
+            "powertamer-cli-keep-awake-repair-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = crate::paths::keep_awake_config_path(&dir);
+        let lock = FakeConfigLock::new();
+        let bom = b"\xef\xbb\xbf{\"schema_version\":1,\"enabled\":true}";
+        std::fs::write(&path, bom).unwrap();
+        assert!(config::load(&path).unwrap());
+        let mut backups = Vec::new();
+        for bytes in [bom.as_slice(), b"{truncated", b"\xff"] {
+            std::fs::write(&path, bytes).unwrap();
+            let (code, lines) =
+                edit_config_offline(|| Ok(false), &lock, 0, || update_keep_awake(&path, false));
+            assert_eq!(code, 0);
+            let suffix = lines[0]
+                .strip_prefix("status=ok action=keep_awake_config_backup suffix=")
+                .unwrap();
+            assert!(suffix.starts_with(".corrupt-"));
+            let backup = dir.join(format!("keep-awake.json{suffix}"));
+            assert!(!backups.contains(&backup));
+            assert_eq!(std::fs::read(&backup).unwrap(), bytes);
+            backups.push(backup);
+            assert!(!config::load(&path).unwrap());
+            assert_eq!(
+                std::fs::read(&path).unwrap(),
+                br#"{"schema_version":1,"enabled":false}"#
+            );
+        }
+
+        let unsupported_with_bom = b"\xef\xbb\xbf{\"schema_version\":99,\"enabled\":false}";
+        std::fs::write(&path, unsupported_with_bom).unwrap();
+        let (code, lines) = update_keep_awake(&path, true);
+        assert_eq!(code, 4);
+        assert_eq!(lines, ["status=failed reason=config_corrupt"]);
+        assert_eq!(std::fs::read(&path).unwrap(), unsupported_with_bom);
+
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn keep_awake_offline_edit_reports_the_backup_even_if_replacement_fails() {
+        let dir = std::env::temp_dir().join(format!(
+            "powertamer-cli-keep-awake-replace-fails-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = crate::paths::keep_awake_config_path(&dir);
+        let corrupt = b"{truncated";
+        std::fs::write(&path, corrupt).unwrap();
+        std::fs::create_dir_all(crate::journal::store::temp_path_for(&path)).unwrap();
+
+        let (code, lines) = update_keep_awake(&path, true);
+        assert_eq!(code, 4);
+        let suffix = lines[0]
+            .strip_prefix("status=ok action=keep_awake_config_backup suffix=")
+            .unwrap();
+        assert!(lines[1].starts_with("status=failed reason=config_write_failed "));
+        assert_eq!(
+            std::fs::read(dir.join(format!("keep-awake.json{suffix}"))).unwrap(),
+            corrupt
+        );
+        assert_eq!(std::fs::read(&path).unwrap(), corrupt);
 
         std::fs::remove_dir_all(&dir).unwrap();
     }

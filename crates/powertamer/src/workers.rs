@@ -280,24 +280,38 @@ impl MonitorWorkerPool {
         self.shared.notify_tray_status_changed();
     }
 
-    #[cfg(windows)]
+    #[cfg(any(windows, test))]
     pub fn tray_status(&self) -> crate::tray::MonitorStatus {
-        let opted_in = self
-            .shared
-            .state
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .instance_settings
-            .values()
-            .any(|settings| settings.opted_in);
+        let entries = self.shared.journal.entries();
+        let degraded = self.shared.journal.is_degraded();
+        let state = self.shared.state.lock().unwrap_or_else(|p| p.into_inner());
+        let foreign_console = state
+            .auth
+            .own_session_id
+            .zip(state.auth.active_console_session_id)
+            .is_some_and(|(own, console)| own != console);
+        let yielded = foreign_console
+            || state.display_yielded
+            || state.slots.values().any(|s| s.relinquished);
+        let authorized = !state.shutting_down
+            && can_authorize_shared(
+                &state.auth,
+                self.shared.journal.holds_gate(),
+                !degraded,
+                state.display_yielded,
+                false,
+            )
+            .is_ok();
         crate::tray::MonitorStatus::from_journal(
-            self.shared
-                .journal
-                .entries()
-                .into_iter()
-                .map(|entry| entry.phase),
-            self.shared.journal.is_degraded(),
-            opted_in,
+            entries.into_iter().map(|entry| {
+                let blocked = state
+                    .slots
+                    .get(&Self::key(&entry.resource_id))
+                    .is_some_and(|slot| slot.degraded || slot.relinquished);
+                (entry.phase, authorized && !blocked)
+            }),
+            degraded,
+            yielded,
         )
     }
 
@@ -1242,6 +1256,12 @@ impl MonitorWorkerPool {
     fn request_restore(&self, at_lock_screen: bool, check_already_on: bool) {
         let entries = self.shared.journal.entries();
         if entries.is_empty() {
+            if check_already_on {
+                self.shared.logger.info(
+                    "ddc_restore_skipped",
+                    &[("reason", FieldValue::Str("no_authorizing_record"))],
+                );
+            }
             return;
         }
 
@@ -2333,30 +2353,49 @@ fn execute_restore_command(
 
         if check_on_first {
             check_on_first = false;
-            let authorized = || {
+            let authorize = || {
                 let state = shared.state.lock().unwrap_or_else(|p| p.into_inner());
-                !state.shutting_down
-                    && check_restore_preconditions(
-                        shared,
-                        &state,
-                        key,
-                        cmd.generation,
-                        cmd.deadline_ms,
-                    )
-                    .is_ok()
+                if state.shutting_down {
+                    return Err("shutting_down");
+                }
+                check_restore_preconditions(shared, &state, key, cmd.generation, cmd.deadline_ms)
             };
-            let on_now = {
-                let Some(_permit) = shared.semaphore.acquire(&*shared.clock, cmd.deadline_ms)
-                else {
-                    return;
-                };
-                if !authorized() {
+            let read_on = || {
+                let _permit = shared
+                    .semaphore
+                    .acquire(&*shared.clock, cmd.deadline_ms)
+                    .ok_or("ddc_permit_unavailable")?;
+                authorize()?;
+                Ok(shared.ddc.get_vcp(resource_id, VCP_POWER_MODE).ok() == Some(VCP_POWER_ON))
+            };
+            let log_skip = |reason| {
+                shared.logger.info(
+                    "ddc_restore_skipped",
+                    &[
+                        ("record_id", FieldValue::Str(primary_record_id)),
+                        ("resource_hash", FieldValue::Str(&rhash)),
+                        ("reason", FieldValue::Str(reason)),
+                    ],
+                );
+            };
+            let confirmed_on = read_on().and_then(|on| {
+                if !on {
+                    return Ok(false);
+                }
+                // Give a delayed Off time to settle before trusting the first On reply.
+                shared.clock.sleep_ms(shared.retry_backoff_ms);
+                read_on()
+            });
+            match confirmed_on {
+                Err(reason) => {
+                    log_skip(reason);
                     return;
                 }
-                shared.ddc.get_vcp(resource_id, VCP_POWER_MODE).ok() == Some(VCP_POWER_ON)
-            };
-            if on_now {
-                if authorized() {
+                Ok(true) => {
+                    if let Err(reason) = authorize() {
+                        log_skip(reason);
+                        return;
+                    }
                     let records: Vec<_> = prior_entries
                         .iter()
                         .chain(&unverified)
@@ -2365,20 +2404,24 @@ fn execute_restore_command(
                     if shared
                         .journal
                         .remove_records(&records, &shared.logger)
-                        .is_ok()
+                        .is_err()
                     {
-                        shared.logger.info(
-                            "ddc_restore_already_on",
-                            &[("resource_hash", FieldValue::Str(&rhash))],
-                        );
-                        finish_restore_command(shared, key, resource_id, cmd, true);
+                        log_skip("journal_remove_failed");
+                        return;
                     }
+                    shared.logger.info(
+                        "ddc_restore_already_on",
+                        &[("resource_hash", FieldValue::Str(&rhash))],
+                    );
+                    finish_restore_command(shared, key, resource_id, cmd, true);
+                    return;
                 }
-                return;
-            }
-            if prior_entries.is_empty() {
-                // Restore-unverified records permit an On observation only.
-                return;
+                Ok(false) if prior_entries.is_empty() => {
+                    // Restore-unverified records permit an On observation only.
+                    log_skip("on_not_confirmed");
+                    return;
+                }
+                Ok(false) => {}
             }
         }
 
@@ -3019,6 +3062,119 @@ mod tests {
         h.pool.wait_idle_for_test();
         assert!(h.journal.entries().is_empty());
         assert_eq!(h.ddc.write_count(), 0);
+    }
+
+    #[test]
+    fn tray_restore_availability_uses_records_and_current_authorization() {
+        let h = make_harness(
+            "tray_availability",
+            &[(r"\\.\DISPLAY1", MON_A)],
+            QUIRKS_TABLE,
+        );
+        h.pool.set_instance_settings(
+            MON_A,
+            MonitorInstanceSettings {
+                opted_in: true,
+                ..MonitorInstanceSettings::default()
+            },
+        );
+        assert!(!h.pool.tray_status().can_restore);
+        h.pool.request_tray_restore();
+        let log = std::fs::read_to_string(h.log_dir.join("core.log")).unwrap();
+        assert!(log.contains(r#""reason":"no_authorizing_record""#));
+
+        let record = tray_test_record(&h, MON_A, EntryPhase::Applied);
+        h.journal.persist_outcome(record, &h.logger).unwrap();
+        assert!(h.pool.tray_status().can_restore);
+        h.pool.set_display_yield(true);
+        let yielded = h.pool.tray_status();
+        assert!(!yielded.can_restore);
+        assert!(yielded.readonly);
+        h.pool.set_display_yield(false);
+        h.journal.mark_degraded();
+        let degraded = h.pool.tray_status();
+        assert!(!degraded.can_restore);
+        assert_eq!(
+            crate::tray::TrayState::from_core(degraded, false, false, true).restore_item_key(),
+            "tray-restore-monitors-journal-degraded"
+        );
+        h.pool.update_auth(SessionAuth {
+            active_console_session_id: Some(2),
+            ..auth_console(1)
+        });
+        assert!(h.pool.tray_status().readonly);
+        assert_eq!(h.ddc.write_count(), 0);
+    }
+
+    #[test]
+    fn tray_restore_requires_two_on_reads_to_discard_evidence_without_writing() {
+        let h = make_harness(
+            "tray_stale_on",
+            &[(r"\\.\DISPLAY1", MON_A), (r"\\.\DISPLAY2", MON_B)],
+            QUIRKS_TABLE,
+        );
+        for resource in [MON_A, MON_B] {
+            h.ddc.set_monitor(
+                resource,
+                FakeMonitorBehavior {
+                    vcp_0xd6: 4,
+                    next_read_result: Some(Ok(VCP_POWER_ON)),
+                    ..FakeMonitorBehavior::default()
+                },
+            );
+        }
+        let owned = tray_test_record(&h, MON_A, EntryPhase::Applied);
+        let unverified = tray_test_record(&h, MON_B, EntryPhase::RestoreUnverified);
+        h.journal
+            .persist_outcomes(&[owned, unverified.clone()], &h.logger)
+            .unwrap();
+
+        h.pool.request_tray_restore();
+        h.pool.wait_idle_for_test();
+        assert_eq!(h.journal.entries(), [unverified]);
+        let calls = h.ddc.calls();
+        assert_eq!(
+            calls
+                .iter()
+                .filter(|call| call.resource_id == MON_A)
+                .map(|call| call.kind)
+                .collect::<Vec<_>>(),
+            ["get", "get", "set", "get"]
+        );
+        assert_eq!(
+            calls
+                .iter()
+                .filter(|call| call.resource_id == MON_B)
+                .map(|call| call.kind)
+                .collect::<Vec<_>>(),
+            ["get", "get"]
+        );
+        let log = std::fs::read_to_string(h.log_dir.join("core.log")).unwrap();
+        assert!(log.contains(r#""reason":"on_not_confirmed""#));
+    }
+
+    fn tray_test_record(h: &Harness, resource: &str, phase: EntryPhase) -> JournalEntry {
+        let (operation, command_sent) = if phase == EntryPhase::RestoreUnverified {
+            (Operation::Restore, VCP_POWER_ON)
+        } else {
+            (Operation::Off, 5)
+        };
+        JournalEntry {
+            record_id: h.journal.next_record_id(),
+            resource_id: resource.into(),
+            kind: MutationKind::MonitorDdcPower,
+            policy_layer: PolicyLayer::TierPolicy,
+            operation,
+            command_sent,
+            value_before: Some(VCP_POWER_ON),
+            observed_state: None,
+            phase,
+            confidence: Confidence::Presumed,
+            generation: 1,
+            updated_at_utc: h.journal.clock().now_utc_rfc3339(),
+            missing_since_utc: None,
+            unseen_startups: 0,
+        }
     }
 
     #[test]
