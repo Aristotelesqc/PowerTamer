@@ -1,6 +1,6 @@
 # ADR 0010: Message catalog format
 
-- Status: proposed
+- Status: accepted
 - Date: 2026-12-03
 - Builds on: [ADR 0001](0001-ui-stack.md), [ADR 0003](0003-interface-language.md),
   [ADR 0006](0006-contracts-protocol-mock.md)
