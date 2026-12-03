@@ -59,6 +59,9 @@ model wrote it, except for links.
   the code that depends on it: the ADR comes first, in its own pull request.
 - Every commit is pushed to its branch. Branch names: `<type>/<short-topic>` with `type` one of
   `feat`, `fix`, `docs`, `adr`, `chore`, `proto`.
+- Keep the primary checkout on `main` clean and place any additional git worktrees under a single
+  sibling directory `../PowerTamer-worktrees/<short-topic>` (rather than directly beside the main
+  checkout), removing them once their pull request is merged.
 - Pull requests follow `.github/pull_request_template.md` and name the issues they advance
   (`Refs #N`) or close (`Closes #N`, only when every acceptance criterion is met), or say
   `No issue:` with a one-line reason.
