@@ -130,6 +130,12 @@ changes under the journal. [#92], [ADR 0004](0004-tier-state-machine.md).
   restore the saved topology using `QueryDisplayConfig` and `SetDisplayConfig`, subject to
   verification). Apply only modes compatible with observed hub behaviour and declared device
   needs. Preserve a working keyboard or mouse independent of any hub that may lose power.
+- **Hold duration is a per-monitor setting (owner decision).** For dim only and cut signal, the
+  user chooses whether the display hold stays active for the whole lock, or ends after a chosen
+  delay and hands the displays back to Windows' own display-off. The default is to stay active,
+  since a user picks these modes to keep hub devices such as a Windows Hello webcam powered. The
+  settings explain the trade-off: handing back saves more power, but hub devices are no longer
+  ready at once. [#80]
 - To prevent Windows from turning the displays off globally, dim only and cut signal use a
   display-wide hold through `PowerCreateRequest` and `PowerSetRequest(PowerRequestDisplayRequired)`.
   Explain its effect on unmanaged monitors and require a separate choice before holding them on.
@@ -191,8 +197,7 @@ quirks-table design in the spec's principles and Monitors section.
 
 ## Open questions (for the owner)
 
-- Should Dim only stay active throughout a long lock, or should users be able to return to
-  Windows display handling after a delay? [#80].
+None.
 
 [#16]: https://github.com/Aristotelesqc/PowerTamer/issues/16
 [#18]: https://github.com/Aristotelesqc/PowerTamer/issues/18
