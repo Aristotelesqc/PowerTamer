@@ -31,14 +31,15 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     PBT_POWERSETTINGCHANGE, PostMessageW, PostQuitMessage, RegisterClassExW,
     RegisterWindowMessageW, SetTimer, SetWindowLongPtrW, TranslateMessage, UnregisterClassW,
     WM_APP, WM_CLOSE, WM_DESTROY, WM_DISPLAYCHANGE, WM_ENDSESSION, WM_NCCREATE, WM_NCDESTROY,
-    WM_POWERBROADCAST, WM_QUERYENDSESSION, WM_TIMER, WM_WTSSESSION_CHANGE, WNDCLASSEXW,
-    WS_EX_TOOLWINDOW, WS_OVERLAPPED,
+    WM_POWERBROADCAST, WM_QUERYENDSESSION, WM_SETTINGCHANGE, WM_TIMER, WM_WTSSESSION_CHANGE,
+    WNDCLASSEXW, WS_EX_TOOLWINDOW, WS_OVERLAPPED,
 };
 use windows_sys::core::GUID;
 
 const WINDOW_CLASS_NAME: &str = "PowerTamerCoreWindow";
 const TASKBAR_CREATED_MSG: &str = "TaskbarCreated";
 const WM_APP_SYNC_LOCK_TIMER: u32 = WM_APP + 1;
+const WM_APP_KEEP_AWAKE_LANGUAGE: u32 = WM_APP + 6;
 
 /// Win32 one-shot timer IDs owned by the hidden core window.
 pub const TIMER_ID_LOCK_DEADLINE: usize = 1;
@@ -210,6 +211,7 @@ struct WindowContext<'a> {
     window_destroyed: Cell<bool>,
     quit_posted: Cell<bool>,
     panicked: Cell<bool>,
+    keep_awake_language_pending: Cell<bool>,
 }
 
 /// Creates the hidden top-level notification window and runs the Win32 message loop until exit.
@@ -274,6 +276,7 @@ pub fn run_event_loop(
         window_destroyed: Cell::new(false),
         quit_posted: Cell::new(false),
         panicked: Cell::new(false),
+        keep_awake_language_pending: Cell::new(false),
     }));
 
     let empty_title = [0u16; 1];
@@ -626,6 +629,19 @@ fn handle_message(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESU
         };
         apply_window_commands(hwnd, ctx.logger, &cmds);
         return 0;
+    }
+
+    if msg == WM_APP_KEEP_AWAKE_LANGUAGE {
+        ctx.keep_awake_language_pending.set(false);
+        ctx.core.borrow_mut().refresh_keep_awake_language();
+        return 0;
+    }
+    // The broadcast can be reentrant. Coalesce it and recheck after returning to the loop.
+    if msg == WM_SETTINGCHANGE && !ctx.keep_awake_language_pending.replace(true) {
+        // SAFETY: The window is live. The private message carries no pointer payload.
+        if unsafe { PostMessageW(hwnd, WM_APP_KEEP_AWAKE_LANGUAGE, 0, 0) } == 0 {
+            ctx.keep_awake_language_pending.set(false);
+        }
     }
 
     if msg == WM_TIMER {

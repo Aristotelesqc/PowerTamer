@@ -1,11 +1,15 @@
 //! Windows implementation of the system-required power request.
 
+mod sampler;
+
 use crate::events::{Observation, PowerSource};
 use crate::keep_awake::{
-    ExecutionFlags, KeepAwake, ObservedContext, PowerFailure, PowerRequests, SettingsFile,
-    SystemExecutionState, sample_execution_state,
+    Evidence, ExecutionFlags, ExecutionObservation, Freshness, KeepAwake, ObservedContext,
+    PowerFailure, PowerRequests, SavedSetting, SettingsFile, SystemExecutionState,
+    sample_execution_state,
 };
 use crate::log::{FieldValue, Logger};
+use sampler::{Diagnostic, Sample, Sampler};
 use std::io::Read as _;
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::sync::Arc;
@@ -84,51 +88,62 @@ impl PowerRequests for Win32PowerRequests {
 
 pub struct Runtime {
     request: Option<KeepAwake<Win32PowerRequests>>,
+    locale: Option<String>,
     observed_context: ObservedContext,
-    logger: Arc<Logger>,
+    sampler: Option<Sampler>,
 }
 
 impl std::fmt::Debug for Runtime {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("KeepAwakeRuntime")
             .field("keep_awake_active", &self.active())
-            .field("observed_context", &self.observed_context)
             .finish_non_exhaustive()
     }
 }
 
 impl Runtime {
     pub fn start(enabled: bool, logger: Arc<Logger>) -> Self {
-        let baseline = sample_execution_state(false, read_execution_flags);
-        log_execution_state(&logger, baseline, "startup_before_request");
-        let mut observed_context = read_competitors(baseline, &logger);
-        let request = enabled.then(|| {
-            let locale = crate::i18n::windows_ui_language();
-            let reason = crate::i18n::keep_awake_reason(locale.as_deref(), |catalog, code| {
+        let sampler = match Sampler::start(Arc::clone(&logger)) {
+            Ok(sampler) => Some(sampler),
+            Err(error) => {
                 logger.warn(
-                    "message_fallback",
-                    &[
-                        ("locale", FieldValue::Str(catalog)),
-                        ("reason", FieldValue::Str(code)),
-                    ],
+                    "keep_awake_sampler_start_failed",
+                    &[(
+                        "os_error",
+                        FieldValue::I64(i64::from(error.raw_os_error().unwrap_or(-1))),
+                    )],
                 );
-            });
+                None
+            }
+        };
+        let baseline = execution_sample(false, "startup_before_request");
+        let locale = enabled.then(crate::i18n::windows_ui_language).flatten();
+        let request = enabled.then(|| {
+            let reason = resolve_reason(locale.as_deref(), sampler.as_ref());
             let mut request = KeepAwake::new(Win32PowerRequests, reason, current_power_source());
-            request.set_enabled(true, |failure| log_failure(&logger, failure));
+            request.set_enabled(true, |failure| match &sampler {
+                Some(sampler) => sampler.report(Diagnostic::Failure(failure)),
+                None => log_failure(&logger, failure),
+            });
             request
         });
-        if request.as_ref().is_some_and(KeepAwake::request_may_be_held) {
-            observed_context.system_execution_state = SystemExecutionState::UnknownWhileOursActive;
-            log_execution_state(
-                &logger,
-                observed_context.system_execution_state,
-                "request_active",
-            );
+        let held = request.as_ref().is_some_and(KeepAwake::request_may_be_held);
+        let sample = if held {
+            execution_sample(true, "request_active")
+        } else {
+            baseline
+        };
+        if let Some(sampler) = &sampler {
+            if held {
+                sampler.report(Diagnostic::Execution(baseline));
+            }
+            sampler.schedule(sample);
         }
         Self {
             request,
-            observed_context,
-            logger,
+            locale,
+            observed_context: unobserved_context(sample, sampler.as_ref()),
+            sampler,
         }
     }
 
@@ -137,88 +152,131 @@ impl Runtime {
     }
 
     pub fn read_observed_context(&mut self) -> &ObservedContext {
-        let state = sample_execution_state(self.request_may_be_held(), read_execution_flags);
-        log_execution_state(&self.logger, state, "section_read");
-        self.observed_context = read_competitors(state, &self.logger);
+        let sample = execution_sample(self.active(), "section_read");
+        self.observed_context = self
+            .sampler
+            .as_ref()
+            .and_then(|sampler| sampler.read_or_schedule(sample))
+            .unwrap_or_else(|| unobserved_context(sample, self.sampler.as_ref()));
+        self.observed_context.system_execution_state = sample.execution;
         &self.observed_context
     }
 
-    fn request_may_be_held(&self) -> bool {
-        self.request
-            .as_ref()
-            .is_some_and(KeepAwake::request_may_be_held)
+    pub fn refresh_language(&mut self) {
+        let was_held = self.active();
+        let Some(request) = &mut self.request else {
+            return;
+        };
+        let locale = crate::i18n::windows_ui_language();
+        if self.locale == locale {
+            return;
+        }
+        let reason = resolve_reason(locale.as_deref(), self.sampler.as_ref());
+        self.locale = locale;
+        request.set_reason(reason, |failure| {
+            report_failure(self.sampler.as_ref(), failure)
+        });
+        if self.active() != was_held {
+            self.schedule_sample("language_change");
+        }
     }
 
     pub fn on_observation(&mut self, observation: Observation) {
-        let was_active = self.active();
-        let was_held = self.request_may_be_held();
-        let mut released = None;
-        let mut failures = Vec::new();
         if let Some(request) = &mut self.request {
             request.on_observation_with_release(
                 observation,
-                |failure| failures.push(failure),
-                || released = Some(sample_execution_state(false, read_execution_flags)),
+                |failure| report_failure(self.sampler.as_ref(), failure),
+                || {},
             );
         }
-        for failure in failures {
-            log_failure(&self.logger, failure);
-        }
-        if let Some(sample) = released {
-            log_execution_state(&self.logger, sample, "after_release");
-            self.observed_context.system_execution_state = sample;
-        }
-        if self.request_may_be_held() && (!was_held || released.is_some()) {
-            let state = SystemExecutionState::UnknownWhileOursActive;
-            log_execution_state(&self.logger, state, "request_active");
-            self.observed_context.system_execution_state = state;
-        }
-        if was_active != self.active() {
-            self.observed_context =
-                read_competitors(self.observed_context.system_execution_state, &self.logger);
+        if matches!(
+            observation,
+            Observation::ResumeAutomatic
+                | Observation::ResumeSystem
+                | Observation::PowerSource(_)
+                | Observation::Unknown {
+                    source: crate::events::UnknownSource::PowerBroadcast,
+                    raw: 0x0006
+                }
+        ) {
+            self.schedule_sample("power_change");
         }
     }
 
+    fn schedule_sample(&mut self, point: &'static str) {
+        let sample = execution_sample(self.active(), point);
+        if let Some(sampler) = &self.sampler {
+            sampler.schedule(sample);
+        }
+        self.observed_context = unobserved_context(sample, self.sampler.as_ref());
+    }
+
     pub fn stop(&mut self, ending_session: bool) {
+        if let Some(sampler) = &self.sampler {
+            sampler.cancel_sample();
+        }
         let Some(request) = &mut self.request else {
             return;
         };
         let was_held = request.request_may_be_held();
-        let mut failures = Vec::new();
-        request.set_enabled(false, |failure| failures.push(failure));
-        let state = was_held
-            .then(|| sample_execution_state(request.request_may_be_held(), read_execution_flags));
-        if let Some(state) = state {
-            self.observed_context.system_execution_state = state;
-        }
-        if ending_session {
-            if state.is_some() || !failures.is_empty() {
-                // Keep confirmed session-end cleanup free of synchronous logger and file I/O.
-                let logger = Arc::clone(&self.logger);
-                let _ = std::thread::Builder::new().spawn(move || {
-                    for failure in failures {
-                        log_failure(&logger, failure);
-                    }
-                    if let Some(state) = state {
-                        log_execution_state(&logger, state, "session_end_release");
-                    }
-                });
-            }
-        } else {
-            for failure in failures {
-                log_failure(&self.logger, failure);
-            }
-            if let Some(state) = state {
-                log_execution_state(&self.logger, state, "quit_release");
-                self.observed_context = read_competitors(state, &self.logger);
+        request.set_enabled(false, |failure| {
+            report_failure(self.sampler.as_ref(), failure)
+        });
+        if was_held {
+            let point = if ending_session {
+                "session_end_release"
+            } else {
+                "quit_release"
+            };
+            let sample = execution_sample(request.request_may_be_held(), point);
+            self.observed_context =
+                ObservedContext::unobserved(sample.execution, Freshness::Unavailable);
+            if let Some(sampler) = &self.sampler {
+                sampler.report(Diagnostic::Execution(sample));
             }
         }
     }
 }
 
-fn read_competitors(state: SystemExecutionState, logger: &Logger) -> ObservedContext {
-    let context = ObservedContext::read(
-        state,
+fn execution_sample(held: bool, point: &'static str) -> Sample {
+    Sample {
+        execution: ExecutionObservation::execution(sample_execution_state(
+            held,
+            read_execution_flags,
+        )),
+        point,
+    }
+}
+
+fn unobserved_context(sample: Sample, sampler: Option<&Sampler>) -> ObservedContext {
+    let freshness = if sampler.is_some() {
+        Freshness::Pending
+    } else {
+        Freshness::Unavailable
+    };
+    ObservedContext::unobserved(sample.execution, freshness)
+}
+
+fn report_failure(sampler: Option<&Sampler>, failure: PowerFailure) {
+    if let Some(sampler) = sampler {
+        sampler.report(Diagnostic::Failure(failure));
+    }
+}
+
+fn resolve_reason(locale: Option<&str>, sampler: Option<&Sampler>) -> String {
+    crate::i18n::keep_awake_reason(locale, |catalog, code| {
+        if let Some(sampler) = sampler {
+            sampler.report(Diagnostic::MessageFallback {
+                catalog: catalog.to_owned(),
+                code: code.to_owned(),
+            });
+        }
+    })
+}
+
+fn read_competitors(execution: ExecutionObservation, logger: &Logger) -> ObservedContext {
+    let mut context = ObservedContext::read(
+        execution.value,
         || match process_names() {
             Ok(names) => Some(names),
             Err(code) => {
@@ -231,31 +289,73 @@ fn read_competitors(state: SystemExecutionState, logger: &Logger) -> ObservedCon
         },
         read_competitor_settings,
     );
-    for detection in &context.competing_keep_awake {
-        let mut fields = vec![
-            ("tool_id", FieldValue::Str(detection.tool_id)),
-            (
-                "detection_source",
-                FieldValue::Str(detection.detection_source),
-            ),
-            ("setting", FieldValue::Str(detection.setting)),
-        ];
-        for (key, value) in [
-            ("process_running", detection.process_running),
-            ("keep_display_on", detection.keep_display_on),
-            ("per_process_pc", detection.per_process_pc),
-            ("per_process_display", detection.per_process_display),
-        ] {
-            if let Some(value) = value {
-                fields.push((key, FieldValue::Bool(value)));
-            }
-        }
-        if let Some(value) = detection.system_keep_awake {
-            fields.push(("system_keep_awake", FieldValue::Str(value)));
-        }
-        logger.info("competing_keep_awake", &fields);
-    }
+    context.system_execution_state = execution;
     context
+}
+
+fn evidence_fields<T>(evidence: &Evidence<T>) -> Vec<(&'static str, FieldValue<'static>)> {
+    let mut fields = vec![
+        ("source", FieldValue::Str(evidence.source)),
+        ("confidence", FieldValue::Str(evidence.confidence)),
+    ];
+    let freshness = match evidence.freshness {
+        Freshness::ObservedAt(utc_ms) => {
+            fields.push(("observed_at_utc_ms", FieldValue::U64(utc_ms)));
+            "observed"
+        }
+        Freshness::Pending => "pending",
+        Freshness::Unavailable => "unavailable",
+    };
+    fields.push(("freshness", FieldValue::Str(freshness)));
+    fields
+}
+
+fn log_competitors(logger: &Logger, context: &ObservedContext, point: &'static str) {
+    for tool in &context.competing_keep_awake {
+        let identity = [
+            ("tool_id", FieldValue::Str(tool.tool_id)),
+            ("sample_point", FieldValue::Str(point)),
+        ];
+        if tool.process.value != Some(false) {
+            let mut fields = evidence_fields(&tool.process);
+            fields.extend(identity);
+            fields.push(("effect", FieldValue::Str("unknown")));
+            if let Some(running) = tool.process.value {
+                fields.push(("process_running", FieldValue::Bool(running)));
+            }
+            logger.info("keep_awake_competitor_process", &fields);
+        }
+        if let Some(setting) = &tool.setting {
+            let mut fields = evidence_fields(setting);
+            fields.extend(identity);
+            match setting.value {
+                SavedSetting::PowerToys {
+                    mode,
+                    keep_display_on,
+                } => {
+                    fields.push(("mode", FieldValue::Str(mode)));
+                    if let Some(value) = keep_display_on {
+                        fields.push(("keep_display_on", FieldValue::Bool(value)));
+                    }
+                }
+                SavedSetting::ProcessLasso {
+                    per_process_pc,
+                    per_process_display,
+                } => {
+                    for (key, value) in [
+                        ("per_process_pc", per_process_pc),
+                        ("per_process_display", per_process_display),
+                    ] {
+                        if let Some(value) = value {
+                            fields.push((key, FieldValue::Bool(value)));
+                        }
+                    }
+                }
+                SavedSetting::Unknown => fields.push(("setting", FieldValue::Str("unknown"))),
+            }
+            logger.info("keep_awake_competitor_setting", &fields);
+        }
+    }
 }
 
 fn read_competitor_settings(file: SettingsFile) -> Option<String> {
@@ -325,14 +425,10 @@ fn read_execution_flags() -> Result<ExecutionFlags, i32> {
     })
 }
 
-fn log_execution_state(logger: &Logger, state: SystemExecutionState, sample_point: &'static str) {
-    let mut fields = vec![
-        (
-            "detection_source",
-            FieldValue::Str("CallNtPowerInformation"),
-        ),
-        ("sample_point", FieldValue::Str(sample_point)),
-    ];
+fn log_execution_state(logger: &Logger, sample: Sample) {
+    let state = sample.execution.value;
+    let mut fields = evidence_fields(&sample.execution);
+    fields.push(("sample_point", FieldValue::Str(sample.point)));
     let status = match state {
         SystemExecutionState::Sampled(flags) => {
             fields.extend([

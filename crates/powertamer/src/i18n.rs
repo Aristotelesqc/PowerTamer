@@ -118,14 +118,39 @@ pub fn windows_ui_language() -> Option<String> {
     if ok == 0 || count == 0 {
         return None;
     }
-    let first_end = languages.iter().position(|&unit| unit == 0)?;
-    String::from_utf16(&languages[..first_end]).ok()
+    preferred_supported_language(languages.get(..len as usize)?)
+}
+
+#[cfg(any(windows, test))]
+fn preferred_supported_language(languages: &[u16]) -> Option<String> {
+    languages
+        .split(|&unit| unit == 0)
+        .take_while(|language| !language.is_empty())
+        .filter_map(|language| String::from_utf16(language).ok())
+        .find(|tag| {
+            tag.parse::<LanguageIdentifier>()
+                .is_ok_and(|locale| matches!(locale.language.as_str(), "en" | "fr"))
+        })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use fluent_syntax::ast::{Entry, PatternElement};
+
+    #[test]
+    fn windows_preferences_use_the_first_supported_base_language() {
+        for (list, expected) in [
+            ("de-DE\0fr-CA\0en-US\0\0", Some("fr-CA")),
+            ("de-DE\0en-GB\0fr-FR\0\0", Some("en-GB")),
+            ("invalid!\0FR-Latn-CA\0\0", Some("FR-Latn-CA")),
+            ("de-DE\0ja-JP\0\0", None),
+            ("de-DE\0\0fr-FR\0", None),
+        ] {
+            let wide: Vec<_> = list.encode_utf16().collect();
+            assert_eq!(preferred_supported_language(&wide).as_deref(), expected);
+        }
+    }
 
     /// The sole native key has a value, zero attributes and an empty argument signature.
     /// Reject any placeable in this contract, including nested expressions and references.

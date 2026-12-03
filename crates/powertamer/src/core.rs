@@ -316,6 +316,13 @@ impl CoreState {
             .is_some_and(crate::platform::keep_awake::Runtime::active)
     }
 
+    #[cfg(windows)]
+    pub(crate) fn refresh_keep_awake_language(&mut self) {
+        if let Some(runtime) = &mut self.keep_awake {
+            runtime.refresh_language();
+        }
+    }
+
     /// Refreshes the keep-awake section on demand for the section-read transport.
     #[cfg(windows)]
     #[allow(dead_code)] // The core's section-read transport is not wired yet.
@@ -1176,7 +1183,7 @@ pub fn run(
                 let (lease, cfg) =
                     load_monitors_config_shared_locked(&config_lock, &path, 200, &logger);
                 let keep_awake_enabled =
-                    lease.is_some() && load_keep_awake_enabled(&config_dir, &logger);
+                    load_keep_awake_enabled(&config_dir, lease.is_some(), &logger);
                 (label, lease, cfg, keep_awake_enabled)
             }
             Err(_) => {
@@ -1270,7 +1277,15 @@ pub fn run(
 }
 
 #[cfg(windows)]
-fn load_keep_awake_enabled(config_dir: &std::path::Path, logger: &Logger) -> bool {
+fn load_keep_awake_enabled(
+    config_dir: &std::path::Path,
+    lock_acquired: bool,
+    logger: &Logger,
+) -> bool {
+    if !lock_acquired {
+        logger.warn("keep_awake_config_lock_unavailable", &[]);
+        return false;
+    }
     let path = crate::paths::keep_awake_config_path(config_dir);
     match crate::keep_awake::config::load(&path) {
         Ok(enabled) => enabled,
@@ -1332,6 +1347,22 @@ mod tests {
         ));
         fs::create_dir_all(&dir).expect("create temp dir");
         dir
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn keep_awake_startup_logs_a_missing_config_lock_and_stays_off() {
+        let dir = temp_test_dir("keep-awake-config-lock");
+        let path = crate::paths::keep_awake_config_path(&dir);
+        crate::keep_awake::config::save(&path, true).unwrap();
+        let logger = Logger::open(&dir).unwrap();
+
+        assert!(!load_keep_awake_enabled(&dir, false, &logger));
+        assert!(load_keep_awake_enabled(&dir, true, &logger));
+        drop(logger);
+        let contents = fs::read_to_string(dir.join("core.log")).unwrap();
+        assert!(contents.contains("keep_awake_config_lock_unavailable"));
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
