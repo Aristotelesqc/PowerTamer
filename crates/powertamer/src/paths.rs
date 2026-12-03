@@ -45,11 +45,17 @@ impl LogLocation {
 /// Resolves the default per-user data directory (`%LOCALAPPDATA%\PowerTamer`) using Win32.
 #[cfg(windows)]
 pub fn default_data_dir() -> Result<PathBuf, String> {
+    use windows_sys::Win32::UI::Shell::FOLDERID_LocalAppData;
+    known_folder_path(&FOLDERID_LocalAppData).map(|path| path.join("PowerTamer"))
+}
+
+#[cfg(windows)]
+pub fn known_folder_path(folder: &windows_sys::core::GUID) -> Result<PathBuf, String> {
     use std::ffi::OsString;
     use std::os::windows::ffi::OsStringExt;
     use windows_sys::Win32::Foundation::S_OK;
     use windows_sys::Win32::System::Com::CoTaskMemFree;
-    use windows_sys::Win32::UI::Shell::{FOLDERID_LocalAppData, SHGetKnownFolderPath};
+    use windows_sys::Win32::UI::Shell::SHGetKnownFolderPath;
     use windows_sys::core::PWSTR;
 
     struct KnownFolderBuf(PWSTR);
@@ -63,15 +69,8 @@ pub fn default_data_dir() -> Result<PathBuf, String> {
     }
 
     let mut raw_path: PWSTR = std::ptr::null_mut();
-    // SAFETY: FOLDERID_LocalAppData is a valid static GUID and raw_path is a valid out-pointer.
-    let hr = unsafe {
-        SHGetKnownFolderPath(
-            &FOLDERID_LocalAppData,
-            0,
-            std::ptr::null_mut(),
-            &mut raw_path,
-        )
-    };
+    // SAFETY: folder points to a GUID and raw_path is a valid out-pointer.
+    let hr = unsafe { SHGetKnownFolderPath(folder, 0, std::ptr::null_mut(), &mut raw_path) };
     let _guard = KnownFolderBuf(raw_path);
 
     if hr != S_OK || raw_path.is_null() {
@@ -85,8 +84,7 @@ pub fn default_data_dir() -> Result<PathBuf, String> {
     }
     // SAFETY: raw_path points to `len` valid UTF-16 code units.
     let slice = unsafe { std::slice::from_raw_parts(raw_path, len) };
-    let local_app_data = OsString::from_wide(slice);
-    Ok(PathBuf::from(local_app_data).join("PowerTamer"))
+    Ok(PathBuf::from(OsString::from_wide(slice)))
 }
 
 /// Returns the per-session log directory (`<base_dir>\session-<id>`) so concurrent sessions

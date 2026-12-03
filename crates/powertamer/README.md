@@ -59,10 +59,33 @@ The offline `--keep-awake on|off` command saves `keep-awake.json` alongside `mon
 the same `monitors.lock`. Start the core after an offline edit to use the new setting. Missing,
 unreadable or invalid preferences start with keep-awake off.
 
-On startup and keep-awake state changes during the run, the core checks a read-only process
-snapshot for PowerToys Awake, Caffeine and Process Lasso's governor. The `competing_keep_awake`
-warning records the detected tool and process evidence. Process presence indicates a possible
-conflict, since these tools can run with their keep-awake mode inactive.
+The core samples `CallNtPowerInformation(SystemExecutionState, …)` before acquiring its request
+at startup, immediately after release, and on demand while its request is off. The
+`system_execution_state` diagnostic reports the system-required, display-required and
+away-mode bits. While PowerTamer's own request may still be held, the state is
+`unknown_while_ours_active`. A sample covers the whole system, including unrecognized holders.
+It supplies no holder identity. Tools that simulate input can reset the idle timer with no
+observable request bit. Verify how Windows reports `PowerSetRequest`,
+`SetThreadExecutionState` and away mode on supported Windows builds. [Windows API reference](https://learn.microsoft.com/en-us/windows/win32/api/powerbase/nf-powerbase-callntpowerinformation)
+
+The `competing_keep_awake` context combines a process snapshot with documented settings on
+startup, keep-awake state changes and an on-demand section read. The core only reads these
+sources and uses no polling. The section-read hook is available for the settings transport.
+
+- **PowerToys Awake** reads `%LOCALAPPDATA%\Microsoft\PowerToys\Awake\settings.json` and checks
+  `name`, `version`, `properties.mode` and `properties.keepDisplayOn`. It reports passive,
+  indefinite, timed or expirable alongside `PowerToys.Awake.exe` presence. Verify the documented
+  `1.0` schema on installed versions. Standalone command-line modes can differ from the saved
+  setting. [Microsoft Awake documentation](https://learn.microsoft.com/en-us/windows/powertoys/awake#custom-settings)
+- **Process Lasso** looks for `ProcessGovernor.exe` and reads the default per-user
+  `%APPDATA%\ProcessLasso\config\prolasso.ini`. It reports whether the documented
+  `[PowerManagement]` lists `PC` and `Display` contain anti-sleep rules. The temporary system-wide
+  toggle reports `unknown`. The default file shows configured rules. Verify the live profile and
+  rule matches separately for customized paths, profiles, or services.
+  [Bitsum INI reference](https://bitsum.com/apps/process-lasso/docs/reference/ini-config/#powermanagement)
+  [Bitsum config paths](https://bitsum.com/apps/process-lasso/docs/reference/config-paths/)
+- **Caffeine** reports executable presence with state `not_readable`. Its paused and active
+  modes can run under the same name. [Zhorn Software documentation](https://www.zhornsoftware.co.uk/caffeine/index.html)
 
 The reason shown by `powercfg /requests` comes from the embedded English and French Fluent
 catalogs in [`locales/`](../../locales/). The Windows user UI language selects the catalog

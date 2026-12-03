@@ -316,6 +316,15 @@ impl CoreState {
             .is_some_and(crate::platform::keep_awake::Runtime::active)
     }
 
+    /// Refreshes the keep-awake section on demand for the section-read transport.
+    #[cfg(windows)]
+    #[allow(dead_code)] // The core's section-read transport is not wired yet.
+    pub fn read_keep_awake_context(&mut self) -> Option<&crate::keep_awake::ObservedContext> {
+        self.keep_awake
+            .as_mut()
+            .map(crate::platform::keep_awake::Runtime::read_observed_context)
+    }
+
     /// Returns the last observed lock state, if known.
     #[cfg(windows)]
     pub const fn locked(&self) -> Option<bool> {
