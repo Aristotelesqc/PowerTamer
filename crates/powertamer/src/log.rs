@@ -44,6 +44,8 @@ impl Level {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FieldValue<'a> {
     Str(&'a str),
+    /// A preformatted JSON value whose strings were escaped with `push_json_string`.
+    Json(&'a str),
     Bool(bool),
     U64(u64),
     I64(i64),
@@ -657,6 +659,7 @@ pub fn format_json_line(
         out.push(':');
         match *value {
             FieldValue::Str(s) => push_json_string(&mut out, s),
+            FieldValue::Json(json) => out.push_str(json),
             FieldValue::Bool(b) => out.push_str(if b { "true" } else { "false" }),
             FieldValue::U64(n) => {
                 let _ = write!(out, "{n}");

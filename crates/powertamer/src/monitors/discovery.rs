@@ -1,11 +1,14 @@
 //! Runtime monitor discovery (`EnumDisplayMonitors` + `EnumDisplayDevicesW`).
 
-use crate::monitors::identity::DiscoverySnapshot;
+use crate::monitors::identity::{DiscoverySnapshot, RawDisplayOutput};
 
 /// Abstraction over runtime display topology enumeration.
 pub trait MonitorDiscovery: Send + Sync {
     /// Enumerates attached monitor device interfaces and physical monitor counts.
     fn enumerate(&self) -> Result<DiscoverySnapshot, u32>;
+
+    /// Enumerates exact identities and retains the raw output and child list for restore.
+    fn enumerate_for_restore(&self) -> Result<(DiscoverySnapshot, Vec<RawDisplayOutput>), u32>;
 }
 
 /// Real Win32 monitor discovery adapter.
@@ -26,7 +29,6 @@ pub mod win32 {
     use windows_sys::core::BOOL;
 
     const EDD_GET_DEVICE_INTERFACE_NAME: u32 = 0x0000_0001;
-    const MAX_MONITORS_PER_OUTPUT: u32 = 32;
 
     /// Win32 runtime monitor discovery backend.
     #[derive(Debug, Default, Clone, Copy)]
@@ -36,9 +38,24 @@ pub mod win32 {
         fn enumerate(&self) -> Result<DiscoverySnapshot, u32> {
             enumerate_raw_outputs().map(DiscoverySnapshot::from_raw_outputs)
         }
+
+        fn enumerate_for_restore(&self) -> Result<(DiscoverySnapshot, Vec<RawDisplayOutput>), u32> {
+            let outputs = enumerate_raw_outputs()?;
+            Ok((
+                DiscoverySnapshot::from_raw_outputs(outputs.clone()),
+                outputs,
+            ))
+        }
     }
 
     pub(crate) fn enumerate_raw_outputs() -> Result<Vec<RawDisplayOutput>, u32> {
+        let (outputs, _) = enumerate_output_handles()?;
+        Ok(outputs.into_iter().map(|(_, output)| output).collect())
+    }
+
+    /// Keeps each output paired with the HMONITOR that was actually enumerated.
+    pub(crate) fn enumerate_output_handles()
+    -> Result<(Vec<(HMONITOR, RawDisplayOutput)>, bool), u32> {
         let mut hmons: Vec<HMONITOR> = Vec::new();
         let vec_ptr = (&raw mut hmons) as LPARAM;
         // SAFETY: `enum_monitors_proc` expects `LPARAM` to point to a valid `Vec<HMONITOR>`
@@ -57,6 +74,7 @@ pub mod win32 {
         }
 
         let mut outputs = Vec::with_capacity(hmons.len());
+        let mut complete = true;
         for hmon in hmons {
             // SAFETY: MONITORINFOEXW is a plain Win32 struct where zeroed initialization is valid.
             let mut mi: MONITORINFOEXW = unsafe { std::mem::zeroed() };
@@ -65,13 +83,14 @@ pub mod win32 {
             // to `size_of::<MONITORINFOEXW>()`.
             let got_info = unsafe { GetMonitorInfoW(hmon, std::ptr::addr_of_mut!(mi.monitorInfo)) };
             if got_info == 0 {
+                complete = false;
                 continue;
             }
 
             let display_name = utf16_z_to_string(&mi.szDevice);
             let mut devices = Vec::new();
 
-            for index in 0..MAX_MONITORS_PER_OUTPUT {
+            for index in 0..=u32::MAX {
                 // SAFETY: DISPLAY_DEVICEW is a plain Win32 struct where zeroed is valid.
                 let mut dd: DISPLAY_DEVICEW = unsafe { std::mem::zeroed() };
                 dd.cb = std::mem::size_of::<DISPLAY_DEVICEW>() as u32;
@@ -89,13 +108,10 @@ pub mod win32 {
                 }
                 // Intentionally do NOT filter on DISPLAY_DEVICE_ACTIVE: a monitor turned off over
                 // DDC/CI may lose active status and must still be discovered to turn back on.
-                let device_interface_id = utf16_z_to_string(&dd.DeviceID);
-                if !device_interface_id.is_empty() {
-                    devices.push(RawMonitorDevice {
-                        device_interface_id,
-                        state_flags: dd.StateFlags,
-                    });
-                }
+                devices.push(RawMonitorDevice {
+                    device_interface_id: utf16_z_to_string(&dd.DeviceID),
+                    state_flags: dd.StateFlags,
+                });
             }
 
             let mut physical_monitor_count: u32 = 0;
@@ -107,14 +123,17 @@ pub mod win32 {
                 physical_monitor_count = 0;
             }
 
-            outputs.push(RawDisplayOutput {
-                display_name,
-                physical_monitor_count,
-                devices,
-            });
+            outputs.push((
+                hmon,
+                RawDisplayOutput {
+                    display_name,
+                    physical_monitor_count,
+                    devices,
+                },
+            ));
         }
 
-        Ok(outputs)
+        Ok((outputs, complete))
     }
 
     unsafe extern "system" fn enum_monitors_proc(
@@ -141,26 +160,67 @@ pub mod win32 {
 #[cfg(test)]
 pub mod test_support {
     use super::MonitorDiscovery;
-    use crate::monitors::identity::{DiscoveredMonitor, DiscoverySnapshot, extract_edid_model_id};
+    use crate::monitors::identity::{
+        DiscoveredMonitor, DiscoverySnapshot, RawDisplayOutput, RawMonitorDevice,
+        extract_edid_model_id,
+    };
     use std::sync::{Arc, Mutex};
 
     /// Controllable mock `MonitorDiscovery` backend.
     #[derive(Debug, Clone)]
     pub struct FakeDiscovery {
-        snapshot: Arc<Mutex<DiscoverySnapshot>>,
+        topology: Arc<Mutex<(DiscoverySnapshot, Vec<RawDisplayOutput>)>>,
     }
 
     impl FakeDiscovery {
         /// Creates a `FakeDiscovery` seeded with `snapshot`.
         pub fn new(snapshot: DiscoverySnapshot) -> Self {
             Self {
-                snapshot: Arc::new(Mutex::new(snapshot)),
+                topology: Arc::new(Mutex::new((DiscoverySnapshot::default(), Vec::new()))),
             }
+            .with_snapshot(snapshot)
+        }
+
+        fn with_snapshot(self, snapshot: DiscoverySnapshot) -> Self {
+            self.set_snapshot(snapshot);
+            self
         }
 
         /// Replaces the current topology snapshot (e.g., to simulate HPD unplug or reconnect).
         pub fn set_snapshot(&self, snapshot: DiscoverySnapshot) {
-            *self.snapshot.lock().unwrap_or_else(|p| p.into_inner()) = snapshot;
+            let outputs = snapshot
+                .monitors
+                .iter()
+                .map(|monitor| RawDisplayOutput {
+                    display_name: monitor.display_name.clone(),
+                    physical_monitor_count: monitor.physical_monitor_count,
+                    devices: vec![RawMonitorDevice {
+                        device_interface_id: monitor.resource_id.clone(),
+                        state_flags: monitor.state_flags,
+                    }],
+                })
+                .chain(snapshot.ambiguous.iter().map(|output| {
+                    RawDisplayOutput {
+                        display_name: output.display_name.clone(),
+                        physical_monitor_count: output.physical_monitor_count,
+                        devices: output
+                            .interface_ids
+                            .iter()
+                            .map(|id| RawMonitorDevice {
+                                device_interface_id: id.clone(),
+                                state_flags: 0,
+                            })
+                            .collect(),
+                    }
+                }))
+                .collect();
+            *self.topology.lock().unwrap_or_else(|p| p.into_inner()) = (snapshot, outputs);
+        }
+
+        /// Seeds discovery with all raw outputs, including zero-count outputs and inactive children.
+        pub fn set_outputs(&self, outputs: Vec<RawDisplayOutput>) {
+            let snapshot = DiscoverySnapshot::from_raw_outputs(outputs.clone());
+            *self.topology.lock().unwrap_or_else(|p| p.into_inner()) = (snapshot, outputs);
         }
 
         /// Convenience helper to construct a single-monitor `DiscoveredMonitor`.
@@ -178,7 +238,16 @@ pub mod test_support {
     impl MonitorDiscovery for FakeDiscovery {
         fn enumerate(&self) -> Result<DiscoverySnapshot, u32> {
             Ok(self
-                .snapshot
+                .topology
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .0
+                .clone())
+        }
+
+        fn enumerate_for_restore(&self) -> Result<(DiscoverySnapshot, Vec<RawDisplayOutput>), u32> {
+            Ok(self
+                .topology
                 .lock()
                 .unwrap_or_else(|p| p.into_inner())
                 .clone())

@@ -1,5 +1,7 @@
 //! DDC/CI VCP read/write abstraction and Win32 Dxva2 backend.
 
+use crate::monitors::identity::DiscoveredMonitor;
+
 /// Error returned by a DDC/CI read or write attempt.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DdcError {
@@ -34,14 +36,33 @@ pub trait DdcBackend: Send + Sync {
 
     /// Writes `value` to `vcp_code` on the monitor identified by `resource_id`.
     fn set_vcp(&self, resource_id: &str, vcp_code: u8, value: u32) -> Result<(), DdcError>;
+
+    /// Opens a separately validated, single physical target for an owned restore.
+    fn open_restore_fallback(
+        &self,
+        resource_id: &str,
+        candidate: &DiscoveredMonitor,
+    ) -> Result<Box<dyn RestoreMonitor + '_>, DdcError>;
+}
+
+/// A physical handle shared by an On write and its verification read.
+pub trait RestoreMonitor {
+    fn wake(&self) -> Result<(), DdcError>;
+    fn read_power(&self) -> Result<u32, DdcError>;
 }
 
 /// Real Win32 Dxva2 DDC/CI backend.
 #[cfg(windows)]
 pub mod win32 {
-    use super::{DdcBackend, DdcError};
-    use crate::monitors::discovery::win32::{enumerate_raw_outputs, utf16_z_to_string};
-    use crate::monitors::identity::{DiscoverySnapshot, MonitorPresence};
+    use super::{DdcBackend, DdcError, RestoreMonitor};
+    use crate::monitors::discovery::win32::{
+        enumerate_output_handles, enumerate_raw_outputs, utf16_z_to_string,
+    };
+    use crate::monitors::identity::{
+        DiscoveredMonitor, DiscoverySnapshot, MonitorPresence, find_model_candidate,
+        resource_ids_equal,
+    };
+    use crate::monitors::{VCP_POWER_MODE, VCP_POWER_ON};
     use windows_sys::Win32::Devices::Display::{
         DestroyPhysicalMonitors, GetNumberOfPhysicalMonitorsFromHMONITOR,
         GetPhysicalMonitorsFromHMONITOR, GetVCPFeatureAndVCPFeatureReply, PHYSICAL_MONITOR,
@@ -82,14 +103,83 @@ pub mod win32 {
 
     impl DdcBackend for Win32DdcBackend {
         fn get_vcp(&self, resource_id: &str, vcp_code: u8) -> Result<u32, DdcError> {
-            let guard = open_physical_monitor(resource_id)?;
+            open_physical_monitor(resource_id)?.read(vcp_code)
+        }
+
+        fn set_vcp(&self, resource_id: &str, vcp_code: u8, value: u32) -> Result<(), DdcError> {
+            open_physical_monitor(resource_id)?.write(vcp_code, value)
+        }
+
+        fn open_restore_fallback(
+            &self,
+            resource_id: &str,
+            candidate: &DiscoveredMonitor,
+        ) -> Result<Box<dyn RestoreMonitor + '_>, DdcError> {
+            let (outputs, complete) =
+                enumerate_output_handles().map_err(|code| DdcError::ApiError {
+                    op: "EnumDisplayMonitors",
+                    code,
+                })?;
+            if !complete {
+                return Err(DdcError::AmbiguousIdentity);
+            }
+            let snapshot = DiscoverySnapshot::from_raw_outputs(
+                outputs.iter().map(|(_, output)| output.clone()).collect(),
+            );
+            if snapshot.find_monitor(resource_id) != MonitorPresence::Missing {
+                // Let the next worker attempt resolve the now-changed exact identity.
+                return Err(DdcError::DeviceNotFound);
+            }
+            let model = candidate
+                .edid_model_id
+                .as_deref()
+                .ok_or(DdcError::DeviceNotFound)?;
+            let current = find_model_candidate(outputs.iter().map(|(_, output)| output), model)
+                .map_err(|_| DdcError::AmbiguousIdentity)?
+                .ok_or(DdcError::DeviceNotFound)?;
+            if !resource_ids_equal(&current.resource_id, &candidate.resource_id)
+                || !current
+                    .display_name
+                    .eq_ignore_ascii_case(&candidate.display_name)
+            {
+                return Err(DdcError::DeviceNotFound);
+            }
+            // The candidate search proved there is one matching output. Select that HMONITOR
+            // from the same enumeration, using both the display name and child interface.
+            let (hmon, _) = outputs
+                .into_iter()
+                .find(|(_, output)| {
+                    output
+                        .display_name
+                        .eq_ignore_ascii_case(&current.display_name)
+                        && output.devices.iter().any(|child| {
+                            resource_ids_equal(&child.device_interface_id, &current.resource_id)
+                        })
+                })
+                .ok_or(DdcError::DeviceNotFound)?;
+            Ok(Box::new(open_hmonitor(hmon)?))
+        }
+    }
+
+    impl RestoreMonitor for PhysicalMonitorsGuard {
+        fn wake(&self) -> Result<(), DdcError> {
+            self.write(VCP_POWER_MODE, VCP_POWER_ON)
+        }
+
+        fn read_power(&self) -> Result<u32, DdcError> {
+            self.read(VCP_POWER_MODE)
+        }
+    }
+
+    impl PhysicalMonitorsGuard {
+        fn read(&self, vcp_code: u8) -> Result<u32, DdcError> {
             let mut current: u32 = 0;
             let mut max_val: u32 = 0;
-            // SAFETY: `guard.monitors[0].hPhysicalMonitor` is a valid physical monitor handle;
+            // SAFETY: `self.monitors[0].hPhysicalMonitor` is a valid physical monitor handle;
             // `current` and `max_val` are valid out-pointers.
             let ok = unsafe {
                 GetVCPFeatureAndVCPFeatureReply(
-                    guard.monitors[0].hPhysicalMonitor,
+                    self.monitors[0].hPhysicalMonitor,
                     vcp_code,
                     std::ptr::null_mut(),
                     &mut current,
@@ -107,10 +197,9 @@ pub mod win32 {
             Ok(current)
         }
 
-        fn set_vcp(&self, resource_id: &str, vcp_code: u8, value: u32) -> Result<(), DdcError> {
-            let guard = open_physical_monitor(resource_id)?;
-            // SAFETY: `guard.monitors[0].hPhysicalMonitor` is a valid physical monitor handle.
-            let ok = unsafe { SetVCPFeature(guard.monitors[0].hPhysicalMonitor, vcp_code, value) };
+        fn write(&self, vcp_code: u8, value: u32) -> Result<(), DdcError> {
+            // SAFETY: `self.monitors[0].hPhysicalMonitor` is a valid physical monitor handle.
+            let ok = unsafe { SetVCPFeature(self.monitors[0].hPhysicalMonitor, vcp_code, value) };
             if ok == 0 {
                 // SAFETY: GetLastError has no preconditions.
                 let code = unsafe { GetLastError() };
@@ -136,6 +225,10 @@ pub mod win32 {
         };
 
         let hmon = find_hmonitor_for_display_name(&target.display_name, &target.resource_id)?;
+        open_hmonitor(hmon)
+    }
+
+    fn open_hmonitor(hmon: HMONITOR) -> Result<PhysicalMonitorsGuard, DdcError> {
         let mut physical_count: u32 = 0;
         // SAFETY: `hmon` is a valid HMONITOR and `physical_count` is a valid out-pointer.
         let ok_count =
@@ -247,7 +340,8 @@ pub mod win32 {
 /// Deterministic mock DDC backend supporting blocking hooks and failure injection.
 #[cfg(test)]
 pub mod test_support {
-    use super::{DdcBackend, DdcError};
+    use super::{DdcBackend, DdcError, RestoreMonitor};
+    use crate::monitors::identity::DiscoveredMonitor;
     use crate::monitors::{VCP_POWER_MODE, VCP_POWER_ON};
     use std::collections::HashMap;
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -427,7 +521,34 @@ pub mod test_support {
         }
     }
 
+    struct FakeRestoreMonitor<'a> {
+        backend: &'a FakeDdcBackend,
+        resource_id: String,
+    }
+
+    impl RestoreMonitor for FakeRestoreMonitor<'_> {
+        fn wake(&self) -> Result<(), DdcError> {
+            self.backend
+                .set_vcp(&self.resource_id, VCP_POWER_MODE, VCP_POWER_ON)
+        }
+
+        fn read_power(&self) -> Result<u32, DdcError> {
+            self.backend.get_vcp(&self.resource_id, VCP_POWER_MODE)
+        }
+    }
+
     impl DdcBackend for FakeDdcBackend {
+        fn open_restore_fallback(
+            &self,
+            _resource_id: &str,
+            candidate: &DiscoveredMonitor,
+        ) -> Result<Box<dyn RestoreMonitor + '_>, DdcError> {
+            Ok(Box::new(FakeRestoreMonitor {
+                backend: self,
+                resource_id: candidate.resource_id.clone(),
+            }))
+        }
+
         fn get_vcp(&self, resource_id: &str, vcp_code: u8) -> Result<u32, DdcError> {
             self.record_concurrency_enter();
             let key = Self::key(resource_id);
