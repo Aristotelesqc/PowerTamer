@@ -174,3 +174,21 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 cargo build --release
 ```
+
+The settings window (`powertamer-ui`) uses the root Node and Rust pins and the pnpm version in
+`apps/ui/package.json`. Run from the repository root on Windows 11. In deep worktrees, set
+`CARGO_TARGET_DIR` to a short writable absolute path outside the worktree before running Cargo or
+Tauri commands. See [the UI README](apps/ui/README.md).
+
+```sh
+pnpm --dir apps/ui install --frozen-lockfile
+pnpm --dir apps/ui run lint
+pnpm --dir apps/ui run check
+pnpm --dir apps/ui run build
+cargo fmt --manifest-path apps/ui/src-tauri/Cargo.toml --check
+cargo clippy --manifest-path apps/ui/src-tauri/Cargo.toml --locked --all-targets -- -D warnings
+cargo test --manifest-path apps/ui/src-tauri/Cargo.toml --locked
+pnpm --dir apps/ui exec tauri build --no-bundle -- --locked
+```
+
+Run `pnpm --dir apps/ui exec tauri dev` to open the window with Vite running locally.

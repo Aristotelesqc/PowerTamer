@@ -1,0 +1,60 @@
+name: UI
+
+on:
+  push:
+    paths:
+      - 'apps/ui/**'
+      - 'locales/**'
+      - '.github/workflows/ui.yml'
+      - '.node-version'
+      - 'rust-toolchain.toml'
+      - 'assets/icons/generated/app/app-32.png'
+      - 'assets/icons/generated/app/powertamer.ico'
+  pull_request:
+    paths:
+      - 'apps/ui/**'
+      - 'locales/**'
+      - '.github/workflows/ui.yml'
+      - '.node-version'
+      - 'rust-toolchain.toml'
+      - 'assets/icons/generated/app/app-32.png'
+      - 'assets/icons/generated/app/powertamer.ico'
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+permissions:
+  contents: read
+
+jobs:
+  ui:
+    runs-on: windows-latest
+    env:
+      CARGO_TARGET_DIR: C:\t\pt-ui
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version-file: .node-version
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+        with:
+          package_json_file: apps/ui/package.json
+      - name: Install Rust toolchain
+        run: rustup show
+      - name: Install frontend dependencies
+        run: pnpm --dir apps/ui install --frozen-lockfile
+      - name: Lint CSS
+        run: pnpm --dir apps/ui run lint
+      - name: Check Svelte and TypeScript
+        run: pnpm --dir apps/ui run check
+      - name: Build frontend
+        run: pnpm --dir apps/ui run build
+      - name: Check formatting
+        run: cargo fmt --manifest-path apps/ui/src-tauri/Cargo.toml --check
+      - name: Lint with Clippy
+        run: cargo clippy --manifest-path apps/ui/src-tauri/Cargo.toml --locked --all-targets -- -D warnings
+      - name: Run tests
+        run: cargo test --manifest-path apps/ui/src-tauri/Cargo.toml --locked
+      - name: Build Windows executable
+        run: pnpm --dir apps/ui exec tauri build --no-bundle -- --locked
