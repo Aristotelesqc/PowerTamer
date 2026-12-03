@@ -29,6 +29,7 @@ pub mod win32 {
     use windows_sys::core::BOOL;
 
     const EDD_GET_DEVICE_INTERFACE_NAME: u32 = 0x0000_0001;
+    const MAX_CHILDREN_PER_OUTPUT: u32 = 64;
 
     /// Win32 runtime monitor discovery backend.
     #[derive(Debug, Default, Clone, Copy)]
@@ -88,9 +89,7 @@ pub mod win32 {
             }
 
             let display_name = utf16_z_to_string(&mi.szDevice);
-            let mut devices = Vec::new();
-
-            for index in 0..=u32::MAX {
+            let (devices, children_complete) = enumerate_children(|index| {
                 // SAFETY: DISPLAY_DEVICEW is a plain Win32 struct where zeroed is valid.
                 let mut dd: DISPLAY_DEVICEW = unsafe { std::mem::zeroed() };
                 dd.cb = std::mem::size_of::<DISPLAY_DEVICEW>() as u32;
@@ -104,15 +103,16 @@ pub mod win32 {
                     )
                 };
                 if ok_dev == 0 {
-                    break;
+                    return None;
                 }
                 // Intentionally do NOT filter on DISPLAY_DEVICE_ACTIVE: a monitor turned off over
                 // DDC/CI may lose active status and must still be discovered to turn back on.
-                devices.push(RawMonitorDevice {
+                Some(RawMonitorDevice {
                     device_interface_id: utf16_z_to_string(&dd.DeviceID),
                     state_flags: dd.StateFlags,
-                });
-            }
+                })
+            });
+            complete &= children_complete;
 
             let mut physical_monitor_count: u32 = 0;
             // SAFETY: `hmon` is a valid HMONITOR and `physical_monitor_count` is a valid out-ptr.
@@ -134,6 +134,31 @@ pub mod win32 {
         }
 
         Ok((outputs, complete))
+    }
+
+    fn enumerate_children(
+        read_child: impl FnMut(u32) -> Option<RawMonitorDevice>,
+    ) -> (Vec<RawMonitorDevice>, bool) {
+        let devices: Vec<_> = (0..MAX_CHILDREN_PER_OUTPUT).map_while(read_child).collect();
+        let complete = devices.len() < MAX_CHILDREN_PER_OUTPUT as usize;
+        (devices, complete)
+    }
+
+    #[test]
+    fn child_enumeration_stops_at_failure_or_the_cap() {
+        for (failure_index, calls, complete) in [(Some(2), 3, true), (None, 64, false)] {
+            let mut actual_calls = 0;
+            let (devices, actual_complete) = enumerate_children(|index| {
+                actual_calls += 1;
+                (Some(index) != failure_index).then(|| RawMonitorDevice {
+                    device_interface_id: format!("DISPLAY#ABC1234#{index}"),
+                    state_flags: 0,
+                })
+            });
+            assert_eq!(actual_calls, calls);
+            assert_eq!(devices.len(), if complete { calls - 1 } else { calls });
+            assert_eq!(actual_complete, complete);
+        }
     }
 
     unsafe extern "system" fn enum_monitors_proc(

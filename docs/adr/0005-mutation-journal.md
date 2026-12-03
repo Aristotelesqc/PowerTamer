@@ -49,9 +49,9 @@ logging and tests, not durable journal entries.
   1. **shared authorization guards (both restore and new Off):** this session holds the physical
      console (`WTSGetActiveConsoleSessionId() == own_session`, locked or unlocked — automatic DDC
      writes come **only** from the console-holding session, failing closed if unknown); the per-user
-     monitor-mutation gate (Section 2) is held and the journal is healthy; `resource_id` is
-     unambiguous (never write on ambiguous identity); and the monitor is not yielded to a live
-     remote-stream lease or a foreign owner (`relinquished`).
+     monitor-mutation gate (Section 2) is held and the journal is healthy; the target is resolved
+     by unambiguous `resource_id` or by the restore-only exception in Section 3; and the monitor
+     is not yielded to a live remote-stream lease or a foreign owner (`relinquished`).
   2. **additional guards for a new protective Off only:** the monitor is opted in; ADR 0004 control
      state is not `Disabled`, `Paused`, or `Manual override`; and off command `5` with HPD loss and
      no verified software wake path is refused by default unless a separately validated model quirk
@@ -188,15 +188,32 @@ logging and tests, not durable journal entries.
 
 Edge cases:
 
-- **Missing, unplugged or renamed monitor:** Match strictly by `resource_id`; if identity is
-  ambiguous, log and do not write. Do not filter `EnumDisplayDevicesW` on `DISPLAY_DEVICE_ACTIVE`
+- **Missing, unplugged or renamed monitor:** Match strictly by `resource_id` except for the core
+  restore-only exception below. If an exact identity is ambiguous, log and do not write.
+  Do not filter `EnumDisplayDevicesW` on `DISPLAY_DEVICE_ACTIVE`
   (`EnumDisplayMonitors` may still omit a detached monitor on DP HPD drop). **Never auto-prune
   unresolved records:** log `recovery_device_missing`, record `missing_since_utc` and
   `unseen_startups`, keep pending for `WM_DISPLAYCHANGE` (or move to a bounded non-authorizing
   archive after a retention period without authorizing writes to any reidentified monitor), and
   require an explicit **forget** action to discard unresolved evidence.
-- **DDC read failure (`GetVCPFeatureAndVCPFeatureReply` fails):** Never treat as proof of `on` or
-  `off`. Under **Restore**, still attempt bounded `SetVCPFeature(..., 0xD6, 1)` (applying Section 2's
+- **Core restore-only exception for a missing exact identity:** An authorizing owned restore record
+  can permit an On write to a single same-model candidate on an output with exactly one physical
+  monitor and no conflicting child. Require complete native enumeration and revalidate the
+  candidate at open. Veto the fallback if configuration is unavailable, if the candidate appears
+  under another configured identity (including an opted-out one) or in the journal, or if another
+  instance of the same model is configured or journaled.
+  A pre-write power read must show a value other than On. An already-On candidate is ambiguous
+  (`fallback_ambiguous`). An unavailable pre-write read also prevents the write. Resolve the
+  record only after the successful On write reads back On on the same handle. If proof is
+  missing, report incomplete and retain the recovery evidence. Candidate observations apply only
+  to the candidate.
+  A previously unseen replacement of the same model can still pass these checks. This is a
+  v0.1 stopgap available to every opted-in monitor for recovery after PowerTamer turns it off.
+  ADR 0011's per-instance recovery evidence is intended to supersede it. Off, configuration,
+  ownership, and learned trust stay bound to exact instance identity.
+- **DDC read failure on the exact instance (`GetVCPFeatureAndVCPFeatureReply` fails):** Never treat
+  as proof of `on` or `off`. Under **Restore**, still attempt bounded
+  `SetVCPFeature(..., 0xD6, 1)` (applying Section 2's
   `restore_applied_unverified` policy on write success, or keeping `failed`). Under **Re-adopt**,
   retain `applied` / `presumed` without writing.
 - **Corrupt or unsupported journal / failed quarantine:** Never crash and never blindly replay.
@@ -211,7 +228,9 @@ Edge cases:
   refusing without changes if a core or another recovery run holds the gate (or session checks fail);
   when acquired, it reconciles inactive `session-*.json` files (including `session-unknown.json` and
   explicitly requested `relinquished` records under its own checks), attempts `0xD6 = 1`, updates
-  records, and exits. An explicit `--forget` action discards permanently unrecoverable records.
+  records, and exits. The offline command requires exact identity. A missing exact identity
+  returns `incomplete` (exit code `4`) and retains the record, even if a same-model device is
+  present. An explicit `--forget` action discards permanently unrecoverable records.
 
 ### 4. Shutdown, sleep, resume and Fast Startup
 
@@ -279,7 +298,9 @@ Aligned with ADR 0004 sections 3 and 9:
 After stopping any running core, the uninstaller invokes `powertamer --restore-owned` — which alone
 acquires and holds the per-user gate through all DDC writes and durable updates, then releases it on
 exit (no recursive gate acquisition; `monitor.lock` is never deleted while held). Uninstall
-distinguishes three outcomes before deleting `%LOCALAPPDATA%\PowerTamer\`:
+uses the command's exact-identity rule. A same-model candidate cannot clear an incomplete
+result when the exact device is missing. Uninstall distinguishes three outcomes before
+deleting `%LOCALAPPDATA%\PowerTamer\`:
 
 - **Verified complete:** every owned monitor verified `On` -> delete `%LOCALAPPDATA%\PowerTamer\`
   leaving no residue.
@@ -299,7 +320,8 @@ distinguishes three outcomes before deleting `%LOCALAPPDATA%\PowerTamer\`:
 - **Proposed per-model quirk capability fields (#18 — proposals to test on hardware, not claims
   about any model):** off command (`4` or `5`), acceptable semantic read-back values, whether
   read-back works while off, settle delay, HPD retention, and whether software DDC wake works.
-- **Three verification outcomes:**
+- **Three verification outcomes for exact-identity writes:** The restore-only exception in
+  Section 3 requires its own non-On to On transition and retains the recovery record without it.
   1. **Match:** observed state is in the acceptable semantic set -> `verified` (`confirmed`); for
      restore, removes entry.
   2. **Unavailable:** read-back unsupported or fails -> `applied` (`presumed`, "applied,
@@ -327,11 +349,12 @@ Tested deterministically with fake DDC and journal adapters before hardware inte
 | Unlock during Off | Latest authorized On converges after late Off |
 | Lease acquisition during Off | No competing display writes; late outcome preserved for post-lease handoff |
 | Ownership/session yield during Off | No unauthorized restore; unresolved `relinquished` evidence retained |
-| DDC Off causes HPD loss | No write to another monitor; pending recovery retained |
-| Two identical monitors configured differently | Independent instance identity; no index/model fallback |
+| DDC Off causes HPD loss | Keep pending recovery unless the exact instance or the restore-only exception verifies the wake |
+| Two identical monitors configured differently | Independent instance identity; known same-model instances veto the restore-only exception |
 | Off command 5 followed by valid state 4 | Semantic verification per tested model capability |
-| Restore API success, read-back unavailable | Minimal non-authorizing `restore_unverified` durable record retained; no endless retry; resolved by later reliable `On` |
-| Restore API success, read-back contradicts On | Retain unresolved `failed` recovery state |
+| Exact restore API success, read-back unavailable | Minimal non-authorizing `restore_unverified` durable record retained; no endless retry; resolved by later reliable `On` |
+| Exact restore API success, read-back contradicts On | Retain unresolved `failed` recovery state |
+| Same-model restore candidate is already On or the transition is unverified | Report incomplete and retain the owned record |
 | Native DDC call blocks | No duplicate in-flight worker or unbounded thread growth |
 | Corrupt/unknown journal version or failed quarantine | No blind replay; safe fail-closed degradation (no DDC writes) |
 | Interrupted single-record migration (same `record_id`) | Idempotent deduplication by generation within lineage; no lost or duplicate writes |

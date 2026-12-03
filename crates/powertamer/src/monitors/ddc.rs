@@ -37,6 +37,12 @@ pub trait DdcBackend: Send + Sync {
     /// Writes `value` to `vcp_code` on the monitor identified by `resource_id`.
     fn set_vcp(&self, resource_id: &str, vcp_code: u8, value: u32) -> Result<(), DdcError>;
 
+    /// Opens the exact physical target for an owned restore.
+    fn open_restore_exact(
+        &self,
+        resource_id: &str,
+    ) -> Result<Box<dyn RestoreMonitor + '_>, DdcError>;
+
     /// Opens a separately validated, single physical target for an owned restore.
     fn open_restore_fallback(
         &self,
@@ -45,7 +51,7 @@ pub trait DdcBackend: Send + Sync {
     ) -> Result<Box<dyn RestoreMonitor + '_>, DdcError>;
 }
 
-/// A physical handle shared by an On write and its verification read.
+/// A physical handle for an On write and any fallback verification reads.
 pub trait RestoreMonitor {
     fn wake(&self) -> Result<(), DdcError>;
     fn read_power(&self) -> Result<u32, DdcError>;
@@ -108,6 +114,13 @@ pub mod win32 {
 
         fn set_vcp(&self, resource_id: &str, vcp_code: u8, value: u32) -> Result<(), DdcError> {
             open_physical_monitor(resource_id)?.write(vcp_code, value)
+        }
+
+        fn open_restore_exact(
+            &self,
+            resource_id: &str,
+        ) -> Result<Box<dyn RestoreMonitor + '_>, DdcError> {
+            Ok(Box::new(open_physical_monitor(resource_id)?))
         }
 
         fn open_restore_fallback(
@@ -537,16 +550,39 @@ pub mod test_support {
         }
     }
 
+    impl FakeDdcBackend {
+        fn open_restore_monitor(
+            &self,
+            resource_id: &str,
+        ) -> Result<Box<dyn RestoreMonitor + '_>, DdcError> {
+            let monitors = self.monitors.lock().unwrap_or_else(|p| p.into_inner());
+            if !monitors
+                .get(&Self::key(resource_id))
+                .is_some_and(|m| !m.missing)
+            {
+                return Err(DdcError::DeviceNotFound);
+            }
+            Ok(Box::new(FakeRestoreMonitor {
+                backend: self,
+                resource_id: resource_id.to_string(),
+            }))
+        }
+    }
+
     impl DdcBackend for FakeDdcBackend {
+        fn open_restore_exact(
+            &self,
+            resource_id: &str,
+        ) -> Result<Box<dyn RestoreMonitor + '_>, DdcError> {
+            self.open_restore_monitor(resource_id)
+        }
+
         fn open_restore_fallback(
             &self,
             _resource_id: &str,
             candidate: &DiscoveredMonitor,
         ) -> Result<Box<dyn RestoreMonitor + '_>, DdcError> {
-            Ok(Box::new(FakeRestoreMonitor {
-                backend: self,
-                resource_id: candidate.resource_id.clone(),
-            }))
+            self.open_restore_monitor(&candidate.resource_id)
         }
 
         fn get_vcp(&self, resource_id: &str, vcp_code: u8) -> Result<u32, DdcError> {

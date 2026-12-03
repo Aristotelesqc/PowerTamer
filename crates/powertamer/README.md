@@ -77,6 +77,9 @@ All CLI output uses language-neutral `key=value` codes and data (ADR 0003).
   or `monitor.lock` is held or if the session does not hold the physical console. Otherwise
   acquires `monitor.lock`, reconciles inactive journals, attempts `0xD6 = 1`, and exits with `0`
   (`verified_complete`), `3` (`restored_unverified`), `4` (`incomplete`), or `5` (`refused`).
+  The command and the uninstall recovery flow require the exact monitor identity. If that
+  identity is missing, recovery is incomplete and keeps the record even if Windows lists a
+  same-model device.
 - `--forget <record_id|all>`: offline command (requires stopped core and `monitor.lock`) that
   discards permanently unrecoverable journal records.
 
@@ -99,6 +102,10 @@ All CLI output uses language-neutral `key=value` codes and data (ADR 0003).
   rotating JSON Lines, `schema: 1`, `snake_case` event codes). Non-owner instances log
   `already_running` to `duplicate.log`.
 - `ddc_restore_fallback_model_match` records the selected output, child hash, state flags, and
-  physical count. `ddc_restore_fallback_rejected` logs why the candidate was ineligible.
+  physical count. `ddc_restore_fallback_rejected` logs why the candidate was ineligible, including
+  `fallback_ambiguous` if it was already On. An On write with a non-On reading before and an On
+  reading afterward logs `verified_fallback_transition`. Without that proof, the journal keeps
+  the recovery evidence.
   `ddc_restore_missing_snapshot` lists the outputs and their children's model IDs, hashes,
-  and state flags on each missing attempt.
+  and state flags on each missing attempt. Snapshot lines are capped at 8 KiB and flag
+  truncation.

@@ -764,6 +764,37 @@ impl crate::platform::window::WindowObserver for MonitorRuntime {
         use crate::monitors::policy::OffTrigger;
         use crate::platform::window::{TIMER_ID_STARTUP_RECONCILE, WindowCommand};
 
+        let display = match obs {
+            Observation::DisplayState(display) => Some(display),
+            Observation::Suspend => None,
+            _ => self.cached_display_state,
+        };
+        if matches!(
+            obs,
+            Observation::DisplayState(_)
+                | Observation::SessionLock { .. }
+                | Observation::SessionUnlock { .. }
+                | Observation::SessionLogoff { .. }
+                | Observation::LockDeadline
+                | Observation::Suspend
+                | Observation::ConsoleConnect { .. }
+                | Observation::ConsoleDisconnect { .. }
+                | Observation::RemoteConnect { .. }
+                | Observation::RemoteDisconnect { .. }
+        ) {
+            self.pool.observe_restore_context(
+                state.locked(),
+                display,
+                state.is_remote_or_disconnected(),
+                matches!(
+                    obs,
+                    Observation::SessionLock { .. }
+                        | Observation::SessionLogoff { .. }
+                        | Observation::LockDeadline
+                        | Observation::Suspend
+                ),
+            );
+        }
         let mut cmds = Vec::new();
         match obs {
             Observation::DisplayState(ds) => {
