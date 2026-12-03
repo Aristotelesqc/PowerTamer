@@ -663,25 +663,11 @@ fn handle_message(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESU
         return unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) };
     };
 
-    if matches!(obs, Observation::EndSession { ending: true, .. }) {
-        // Run the bounded <= 1500 ms loop-independent cleanup BEFORE logging `stop` and exiting.
-        ctx.observer.borrow_mut().on_end_session_true(ctx.logger);
-    } else if matches!(obs, Observation::Close) {
-        ctx.observer.borrow_mut().on_explicit_quit(ctx.logger);
-    }
-
     // Bind `action` and observer commands first so RefCell borrows are dropped before Win32 calls.
     let (action, cmds) = {
         let mut core = ctx.core.borrow_mut();
-        let action = core.handle_observation(ctx.logger, obs);
-        let cmds = if matches!(action, EventAction::Continue) {
-            ctx.observer
-                .borrow_mut()
-                .on_observation(ctx.logger, &core, obs)
-        } else {
-            Vec::new()
-        };
-        (action, cmds)
+        let mut observer = ctx.observer.borrow_mut();
+        crate::core::dispatch_observation(&mut core, &mut **observer, ctx.logger, obs)
     };
     apply_window_commands(hwnd, ctx.logger, &cmds);
 

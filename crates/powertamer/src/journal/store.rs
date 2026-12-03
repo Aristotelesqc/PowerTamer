@@ -1,6 +1,7 @@
 //! Single serialized journal writer with atomic replace, flush, and quarantine.
 
 use crate::clock::Clock;
+use crate::gate::GateLease;
 use crate::journal::codec::{CodecError, parse_journal, serialize_journal};
 use crate::journal::model::{JournalEntry, JournalFile, resource_hash};
 use crate::log::{FieldValue, Logger};
@@ -75,17 +76,7 @@ impl JournalFs for RealJournalFs {
     }
 
     fn write_atomic_replace(&self, target: &Path, tmp: &Path, contents: &[u8]) -> io::Result<()> {
-        {
-            use std::io::Write as _;
-            let mut file = std::fs::OpenOptions::new()
-                .create(true)
-                .write(true)
-                .truncate(true)
-                .open(tmp)?;
-            file.write_all(contents)?;
-            file.sync_all()?;
-        }
-        replace_file_durably(tmp, target, true)
+        write_atomic_replace_file(target, tmp, contents)
     }
 
     fn quarantine_file(&self, src: &Path, dst: &Path) -> io::Result<()> {
@@ -178,6 +169,24 @@ fn replace_file_durably(src: &Path, dst: &Path, allow_replace: bool) -> io::Resu
     Err(io::Error::other("move_file_retry_exhausted"))
 }
 
+pub(crate) fn write_atomic_replace_file(
+    target: &Path,
+    tmp: &Path,
+    contents: &[u8],
+) -> io::Result<()> {
+    {
+        use std::io::Write as _;
+        let mut file = std::fs::OpenOptions::new()
+            .create(true)
+            .write(true)
+            .truncate(true)
+            .open(tmp)?;
+        file.write_all(contents)?;
+        file.sync_all()?;
+    }
+    replace_file_durably(tmp, target, true)
+}
+
 #[cfg(not(windows))]
 fn replace_file_durably(src: &Path, dst: &Path, _allow_replace: bool) -> io::Result<()> {
     std::fs::rename(src, dst)
@@ -197,22 +206,31 @@ struct JournalWriterInner {
 }
 
 /// Single serialized owner of a session's write-ahead mutation journal.
+///
+/// Owns the per-user [`GateLease`] for its entire lifetime; `io_lock` serializes disk I/O while
+/// `state` is held only briefly for in-memory snapshots/commits so read accessors never block
+/// behind stalled filesystem calls.
 pub struct JournalWriter {
+    lease: Option<Box<dyn GateLease>>,
     journal_dir: PathBuf,
     session_id: Option<u32>,
     path: PathBuf,
     tmp_path: PathBuf,
     fs: Arc<dyn JournalFs>,
     clock: Arc<dyn Clock>,
-    inner: Mutex<JournalWriterInner>,
+    io_lock: Mutex<()>,
+    state: Mutex<JournalWriterInner>,
 }
 
 impl JournalWriter {
     /// Opens (or initializes / quarantines) the journal for `session_id` inside `journal_dir`.
     ///
+    /// Requires an active [`GateLease`], guaranteeing no journal directory creation, init,
+    /// quarantine, or orphan `.tmp` cleanup happens without holding the per-user gate.
     /// Fails closed on any I/O, parse-after-quarantine, or quarantine error by marking the
     /// returned writer `degraded` (`is_degraded() == true`), which blocks all DDC writes.
     pub fn open(
+        lease: Box<dyn GateLease>,
         journal_dir: PathBuf,
         session_id: Option<u32>,
         fs: Arc<dyn JournalFs>,
@@ -233,7 +251,15 @@ impl JournalWriter {
                     ),
                 ],
             );
-            return Self::new_degraded(journal_dir, session_id, path, tmp_path, fs, clock);
+            return Self::new_degraded(
+                Some(lease),
+                journal_dir,
+                session_id,
+                path,
+                tmp_path,
+                fs,
+                clock,
+            );
         }
 
         let mut entries = Vec::new();
@@ -332,13 +358,15 @@ impl JournalWriter {
         }
 
         Self {
+            lease: Some(lease),
             journal_dir,
             session_id,
             path,
             tmp_path,
             fs,
             clock,
-            inner: Mutex::new(JournalWriterInner {
+            io_lock: Mutex::new(()),
+            state: Mutex::new(JournalWriterInner {
                 entries,
                 degraded,
                 next_record_seq: 1,
@@ -346,14 +374,16 @@ impl JournalWriter {
         }
     }
 
-    /// Creates an inert, degraded writer when the journal directory itself cannot be resolved.
-    #[cfg(windows)]
+    /// Creates an inert, degraded writer without a gate lease when the gate or journal directory
+    /// is unavailable. Performs zero filesystem operations.
+    #[cfg(any(windows, test))]
     pub fn open_unavailable(
         session_id: Option<u32>,
         fs: Arc<dyn JournalFs>,
         clock: Arc<dyn Clock>,
     ) -> Self {
         Self::new_degraded(
+            None,
             PathBuf::new(),
             session_id,
             PathBuf::new(),
@@ -364,6 +394,7 @@ impl JournalWriter {
     }
 
     fn new_degraded(
+        lease: Option<Box<dyn GateLease>>,
         journal_dir: PathBuf,
         session_id: Option<u32>,
         path: PathBuf,
@@ -372,18 +403,25 @@ impl JournalWriter {
         clock: Arc<dyn Clock>,
     ) -> Self {
         Self {
+            lease,
             journal_dir,
             session_id,
             path,
             tmp_path,
             fs,
             clock,
-            inner: Mutex::new(JournalWriterInner {
+            io_lock: Mutex::new(()),
+            state: Mutex::new(JournalWriterInner {
                 entries: Vec::new(),
                 degraded: true,
                 next_record_seq: 1,
             }),
         }
+    }
+
+    /// Returns whether this writer holds an active per-user gate lease.
+    pub fn holds_gate(&self) -> bool {
+        self.lease.is_some()
     }
 
     /// Returns the journal directory path.
@@ -408,7 +446,7 @@ impl JournalWriter {
 
     /// Returns whether the journal is degraded (failing closed and blocking DDC writes).
     pub fn is_degraded(&self) -> bool {
-        self.inner
+        self.state
             .lock()
             .unwrap_or_else(|p| p.into_inner())
             .degraded
@@ -416,7 +454,7 @@ impl JournalWriter {
 
     /// Marks the journal degraded (used when quarantine/migration encounters an unrecoverable error).
     pub fn mark_degraded(&self) {
-        self.inner
+        self.state
             .lock()
             .unwrap_or_else(|p| p.into_inner())
             .degraded = true;
@@ -424,7 +462,7 @@ impl JournalWriter {
 
     /// Returns a snapshot of all entries currently in the active session journal.
     pub fn entries(&self) -> Vec<JournalEntry> {
-        self.inner
+        self.state
             .lock()
             .unwrap_or_else(|p| p.into_inner())
             .entries
@@ -433,17 +471,18 @@ impl JournalWriter {
 
     /// Generates a unique, machine-agnostic `record_id` for a new off mutation lineage.
     pub fn next_record_id(&self) -> String {
-        let mut inner = self.inner.lock().unwrap_or_else(|p| p.into_inner());
-        let seq = inner.next_record_seq;
-        inner.next_record_seq = inner.next_record_seq.saturating_add(1);
+        let mut state = self.state.lock().unwrap_or_else(|p| p.into_inner());
+        let seq = state.next_record_seq;
+        state.next_record_seq = state.next_record_seq.saturating_add(1);
+        drop(state);
         let now_ms = self.clock.now_utc_ms();
         format!("rec-{now_ms:013x}-{seq:04x}")
     }
 
     /// Returns the highest persisted `generation` among entries for `resource_id`, or `0` if none.
     pub fn max_generation_for_resource(&self, resource_id: &str) -> u64 {
-        let inner = self.inner.lock().unwrap_or_else(|p| p.into_inner());
-        inner
+        let state = self.state.lock().unwrap_or_else(|p| p.into_inner());
+        state
             .entries
             .iter()
             .filter(|e| e.resource_id.eq_ignore_ascii_case(resource_id))
@@ -454,8 +493,8 @@ impl JournalWriter {
 
     /// Durably writes `intent` **before** calling `SetVCPFeature`.
     ///
-    /// If writing fails, rolls back the in-memory map so the unexecuted intent is not retained
-    /// and returns `Err(JournalWriteError::IoFailed)` (caller must NOT touch hardware).
+    /// If writing fails, leaves the in-memory map unchanged so the unexecuted intent is not
+    /// retained and returns `Err(JournalWriteError::IoFailed)` (caller must NOT touch hardware).
     pub fn persist_intent(
         &self,
         entry: JournalEntry,
@@ -466,27 +505,37 @@ impl JournalWriter {
 
     /// Durably writes a batch of `intent` entries **before** calling `SetVCPFeature`.
     ///
-    /// If writing fails, rolls back the in-memory map without marking the journal degraded.
+    /// If writing fails, leaves the in-memory map unchanged without marking the journal degraded.
     pub fn persist_intents(
         &self,
         entries: &[JournalEntry],
         logger: &Logger,
     ) -> Result<(), JournalWriteError> {
+        if self.lease.is_none() {
+            return Err(JournalWriteError::Degraded);
+        }
         if entries.is_empty() {
             return Ok(());
         }
-        let mut inner = self.inner.lock().unwrap_or_else(|p| p.into_inner());
-        if inner.degraded {
-            return Err(JournalWriteError::Degraded);
-        }
-        let snapshot = inner.entries.clone();
+        let _io = self.io_lock.lock().unwrap_or_else(|p| p.into_inner());
+        let mut candidate = {
+            let state = self.state.lock().unwrap_or_else(|p| p.into_inner());
+            if state.degraded {
+                return Err(JournalWriteError::Degraded);
+            }
+            state.entries.clone()
+        };
         for entry in entries {
-            upsert_entry(&mut inner.entries, entry.clone());
+            upsert_entry(&mut candidate, entry.clone());
         }
-        match persist_entries(&*self.fs, &self.path, &self.tmp_path, &inner.entries) {
-            Ok(()) => Ok(()),
+        match persist_entries(&*self.fs, &self.path, &self.tmp_path, &candidate) {
+            Ok(()) => {
+                let mut state = self.state.lock().unwrap_or_else(|p| p.into_inner());
+                state.entries = candidate;
+                Ok(())
+            }
             Err(err) => {
-                inner.entries = snapshot;
+                drop(_io);
                 let rhash = resource_hash(&entries[0].resource_id);
                 logger.error(
                     "journal_intent_persist_failed",
@@ -524,19 +573,32 @@ impl JournalWriter {
         entries: &[JournalEntry],
         logger: &Logger,
     ) -> Result<(), JournalWriteError> {
+        if self.lease.is_none() {
+            return Err(JournalWriteError::Degraded);
+        }
         if entries.is_empty() {
             return Ok(());
         }
-        let mut inner = self.inner.lock().unwrap_or_else(|p| p.into_inner());
-        let snapshot = inner.entries.clone();
+        let _io = self.io_lock.lock().unwrap_or_else(|p| p.into_inner());
+        let mut candidate = {
+            let state = self.state.lock().unwrap_or_else(|p| p.into_inner());
+            state.entries.clone()
+        };
         for entry in entries {
-            upsert_entry(&mut inner.entries, entry.clone());
+            upsert_entry(&mut candidate, entry.clone());
         }
-        match persist_entries(&*self.fs, &self.path, &self.tmp_path, &inner.entries) {
-            Ok(()) => Ok(()),
+        match persist_entries(&*self.fs, &self.path, &self.tmp_path, &candidate) {
+            Ok(()) => {
+                let mut state = self.state.lock().unwrap_or_else(|p| p.into_inner());
+                state.entries = candidate;
+                Ok(())
+            }
             Err(err) => {
-                inner.entries = snapshot;
-                inner.degraded = true;
+                {
+                    let mut state = self.state.lock().unwrap_or_else(|p| p.into_inner());
+                    state.degraded = true;
+                }
+                drop(_io);
                 let rhash = resource_hash(&entries[0].resource_id);
                 logger.error(
                     "journal_outcome_persist_failed",
@@ -565,23 +627,34 @@ impl JournalWriter {
         record_ids: &[S],
         logger: &Logger,
     ) -> Result<(), JournalWriteError> {
+        if self.lease.is_none() {
+            return Err(JournalWriteError::Degraded);
+        }
         if record_ids.is_empty() {
             return Ok(());
         }
-        let mut inner = self.inner.lock().unwrap_or_else(|p| p.into_inner());
-        let before_len = inner.entries.len();
-        let snapshot = inner.entries.clone();
-        inner
-            .entries
-            .retain(|e| !record_ids.iter().any(|id| id.as_ref() == e.record_id));
-        if inner.entries.len() == before_len {
+        let _io = self.io_lock.lock().unwrap_or_else(|p| p.into_inner());
+        let mut candidate = {
+            let state = self.state.lock().unwrap_or_else(|p| p.into_inner());
+            state.entries.clone()
+        };
+        let before_len = candidate.len();
+        candidate.retain(|e| !record_ids.iter().any(|id| id.as_ref() == e.record_id));
+        if candidate.len() == before_len {
             return Ok(());
         }
-        match persist_entries(&*self.fs, &self.path, &self.tmp_path, &inner.entries) {
-            Ok(()) => Ok(()),
+        match persist_entries(&*self.fs, &self.path, &self.tmp_path, &candidate) {
+            Ok(()) => {
+                let mut state = self.state.lock().unwrap_or_else(|p| p.into_inner());
+                state.entries = candidate;
+                Ok(())
+            }
             Err(err) => {
-                inner.entries = snapshot;
-                inner.degraded = true;
+                {
+                    let mut state = self.state.lock().unwrap_or_else(|p| p.into_inner());
+                    state.degraded = true;
+                }
+                drop(_io);
                 logger.error(
                     "journal_remove_persist_failed",
                     &[
@@ -602,19 +675,32 @@ impl JournalWriter {
     where
         F: FnOnce(&mut Vec<JournalEntry>) -> bool,
     {
-        let mut inner = self.inner.lock().unwrap_or_else(|p| p.into_inner());
-        if inner.degraded {
+        if self.lease.is_none() {
             return Err(JournalWriteError::Degraded);
         }
-        let snapshot = inner.entries.clone();
-        if !mutator(&mut inner.entries) {
+        let _io = self.io_lock.lock().unwrap_or_else(|p| p.into_inner());
+        let mut candidate = {
+            let state = self.state.lock().unwrap_or_else(|p| p.into_inner());
+            if state.degraded {
+                return Err(JournalWriteError::Degraded);
+            }
+            state.entries.clone()
+        };
+        if !mutator(&mut candidate) {
             return Ok(());
         }
-        match persist_entries(&*self.fs, &self.path, &self.tmp_path, &inner.entries) {
-            Ok(()) => Ok(()),
+        match persist_entries(&*self.fs, &self.path, &self.tmp_path, &candidate) {
+            Ok(()) => {
+                let mut state = self.state.lock().unwrap_or_else(|p| p.into_inner());
+                state.entries = candidate;
+                Ok(())
+            }
             Err(err) => {
-                inner.entries = snapshot;
-                inner.degraded = true;
+                {
+                    let mut state = self.state.lock().unwrap_or_else(|p| p.into_inner());
+                    state.degraded = true;
+                }
+                drop(_io);
                 logger.error(
                     "journal_batch_persist_failed",
                     &[(
@@ -627,13 +713,28 @@ impl JournalWriter {
         }
     }
 
-    /// Removes `session-<id>.json` on clean exit if the journal is healthy and empty.
+    /// Removes `session-<id>.json` on clean exit if the gate is held and the journal is healthy and empty.
+    ///
+    /// Uses `try_lock()` on `io_lock` so a stalled background write never blocks shutdown; if I/O is
+    /// currently busy, skips deletion and preserves the journal file cleanly on disk.
     pub fn close_clean(&self, logger: &Logger) {
-        let inner = self.inner.lock().unwrap_or_else(|p| p.into_inner());
-        if inner.degraded || !inner.entries.is_empty() {
+        if self.lease.is_none() {
+            return;
+        }
+        let _io = match self.io_lock.try_lock() {
+            Ok(guard) => guard,
+            Err(std::sync::TryLockError::Poisoned(p)) => p.into_inner(),
+            Err(std::sync::TryLockError::WouldBlock) => return,
+        };
+        let should_remove = {
+            let state = self.state.lock().unwrap_or_else(|p| p.into_inner());
+            !state.degraded && state.entries.is_empty()
+        };
+        if !should_remove {
             return;
         }
         if let Err(err) = self.fs.remove_file_if_exists(&self.path) {
+            drop(_io);
             logger.warn(
                 "journal_cleanup_failed",
                 &[(
@@ -852,6 +953,8 @@ pub mod test_support {
 mod tests {
     use super::*;
     use crate::clock::test_support::FakeClock;
+    use crate::gate::MutationGate;
+    use crate::gate::test_support::FakeGate;
     use crate::journal::model::{Confidence, EntryPhase, MutationKind, Operation, PolicyLayer};
     use test_support::FakeJournalFs;
 
@@ -865,6 +968,12 @@ mod tests {
         (logger, dir)
     }
 
+    fn fake_lease() -> (FakeGate, Box<dyn GateLease>) {
+        let gate = FakeGate::new();
+        let lease = gate.try_acquire().expect("acquire fake gate");
+        (gate, lease)
+    }
+
     #[test]
     fn quarantines_corrupt_and_unsupported_journals_and_removes_orphan_tmp() {
         let (logger, log_dir) = test_logger("quarantine");
@@ -875,7 +984,16 @@ mod tests {
         fs.seed_file(&jdir.join("session-1.json"), "{corrupt_json");
         fs.seed_file(&jdir.join("session-1.json.tmp"), "partial");
 
-        let writer = JournalWriter::open(jdir.clone(), Some(1), fs.clone(), clock.clone(), &logger);
+        let (_g1, l1) = fake_lease();
+        let writer = JournalWriter::open(
+            l1,
+            jdir.clone(),
+            Some(1),
+            fs.clone(),
+            clock.clone(),
+            &logger,
+        );
+        assert!(writer.holds_gate());
         assert!(!writer.is_degraded());
         assert!(writer.entries().is_empty());
         assert!(
@@ -890,8 +1008,15 @@ mod tests {
             &jdir.join("session-2.json"),
             r#"{"schema_version":99,"entries":[]}"#,
         );
-        let writer2 =
-            JournalWriter::open(jdir.clone(), Some(2), fs.clone(), clock.clone(), &logger);
+        let (_g2, l2) = fake_lease();
+        let writer2 = JournalWriter::open(
+            l2,
+            jdir.clone(),
+            Some(2),
+            fs.clone(),
+            clock.clone(),
+            &logger,
+        );
         assert!(!writer2.is_degraded());
         assert!(
             fs.all_paths()
@@ -903,7 +1028,8 @@ mod tests {
         let fs_fail = Arc::new(FakeJournalFs::new());
         fs_fail.seed_file(&jdir.join("session-3.json"), "{broken");
         fs_fail.set_fail_quarantine(true);
-        let writer3 = JournalWriter::open(jdir, Some(3), fs_fail, clock, &logger);
+        let (_g3, l3) = fake_lease();
+        let writer3 = JournalWriter::open(l3, jdir, Some(3), fs_fail, clock, &logger);
         assert!(writer3.is_degraded());
 
         drop(logger);
@@ -917,7 +1043,8 @@ mod tests {
         let clock = Arc::new(FakeClock::new(1_709_210_096_789));
         let jdir = PathBuf::from("journal");
 
-        let writer = JournalWriter::open(jdir.clone(), Some(1), fs.clone(), clock, &logger);
+        let (_g, lease) = fake_lease();
+        let writer = JournalWriter::open(lease, jdir.clone(), Some(1), fs.clone(), clock, &logger);
         let intent = JournalEntry {
             record_id: "rec-1".to_string(),
             resource_id:
@@ -956,6 +1083,299 @@ mod tests {
         let parsed = parse_journal(&on_disk).expect("valid json");
         assert_eq!(parsed.entries.len(), 1);
         assert_eq!(parsed.entries[0].phase, EntryPhase::Intent);
+
+        drop(logger);
+        let _ = std::fs::remove_dir_all(&log_dir);
+    }
+
+    #[test]
+    fn open_unavailable_performs_zero_filesystem_operations_across_all_mutators() {
+        let (logger, log_dir) = test_logger("unavailable");
+        let fs = Arc::new(FakeJournalFs::new());
+        let clock = Arc::new(FakeClock::new(1_709_210_096_789));
+        let jdir = PathBuf::from("journal");
+
+        // Pre-seed corrupt and temp files; open_unavailable must never touch them.
+        fs.seed_file(&jdir.join("session-1.json"), "{corrupt");
+        fs.seed_file(&jdir.join("session-1.json.tmp"), "partial");
+
+        let writer = JournalWriter::open_unavailable(Some(1), fs.clone(), clock);
+        assert!(!writer.holds_gate());
+        assert!(writer.is_degraded());
+        assert!(writer.entries().is_empty());
+
+        let sample = JournalEntry {
+            record_id: "rec-1".to_string(),
+            resource_id:
+                r"\\?\DISPLAY#AUS2700#5&00000001&0&UID0001#{e6f07b5f-ee97-4a90-b076-33f57bf4eaa7}"
+                    .to_string(),
+            kind: MutationKind::MonitorDdcPower,
+            policy_layer: PolicyLayer::TierPolicy,
+            operation: Operation::Off,
+            command_sent: 5,
+            value_before: Some(1),
+            observed_state: None,
+            phase: EntryPhase::Intent,
+            confidence: Confidence::Uncertain,
+            generation: 1,
+            updated_at_utc: "2024-02-29T12:34:56.789Z".to_string(),
+            missing_since_utc: None,
+            unseen_startups: 0,
+        };
+
+        assert_eq!(
+            writer.persist_intent(sample.clone(), &logger),
+            Err(JournalWriteError::Degraded)
+        );
+        assert_eq!(
+            writer.persist_outcome(sample, &logger),
+            Err(JournalWriteError::Degraded)
+        );
+        assert_eq!(
+            writer.remove_record("rec-1", &logger),
+            Err(JournalWriteError::Degraded)
+        );
+        assert_eq!(
+            writer.mutate_batch(|_| true, &logger),
+            Err(JournalWriteError::Degraded)
+        );
+        writer.close_clean(&logger);
+
+        assert!(fs.ops().is_empty());
+        assert_eq!(
+            fs.read_raw(&jdir.join("session-1.json")).as_deref(),
+            Some("{corrupt")
+        );
+        assert_eq!(
+            fs.read_raw(&jdir.join("session-1.json.tmp")).as_deref(),
+            Some("partial")
+        );
+
+        drop(logger);
+        let _ = std::fs::remove_dir_all(&log_dir);
+    }
+
+    #[test]
+    fn entries_and_is_degraded_do_not_block_behind_stalled_disk_io() {
+        use std::sync::Barrier;
+
+        struct StallingFs {
+            inner: FakeJournalFs,
+            entered: Barrier,
+            release: Barrier,
+        }
+
+        impl JournalFs for StallingFs {
+            fn ensure_dir(&self, dir: &Path) -> io::Result<()> {
+                self.inner.ensure_dir(dir)
+            }
+
+            fn read_to_string(&self, path: &Path) -> io::Result<Option<String>> {
+                self.inner.read_to_string(path)
+            }
+
+            fn list_session_files(&self, dir: &Path) -> io::Result<Vec<SessionFileEntry>> {
+                self.inner.list_session_files(dir)
+            }
+
+            fn write_atomic_replace(
+                &self,
+                target: &Path,
+                tmp: &Path,
+                contents: &[u8],
+            ) -> io::Result<()> {
+                if !self.inner.ops().is_empty() {
+                    self.entered.wait();
+                    self.release.wait();
+                }
+                self.inner.write_atomic_replace(target, tmp, contents)
+            }
+
+            fn quarantine_file(&self, src: &Path, dst: &Path) -> io::Result<()> {
+                self.inner.quarantine_file(src, dst)
+            }
+
+            fn remove_file_if_exists(&self, path: &Path) -> io::Result<()> {
+                self.inner.remove_file_if_exists(path)
+            }
+        }
+
+        let (logger, log_dir) = test_logger("split_lock");
+        let fs = Arc::new(StallingFs {
+            inner: FakeJournalFs::new(),
+            entered: Barrier::new(2),
+            release: Barrier::new(2),
+        });
+        let clock = Arc::new(FakeClock::new(1_709_210_096_789));
+        let jdir = PathBuf::from("journal");
+
+        let (_g, lease) = fake_lease();
+        let writer = Arc::new(JournalWriter::open(
+            lease,
+            jdir,
+            Some(1),
+            fs.clone(),
+            clock,
+            &logger,
+        ));
+
+        let entry = JournalEntry {
+            record_id: "rec-stall".to_string(),
+            resource_id:
+                r"\\?\DISPLAY#AUS2700#5&00000001&0&UID0001#{e6f07b5f-ee97-4a90-b076-33f57bf4eaa7}"
+                    .to_string(),
+            kind: MutationKind::MonitorDdcPower,
+            policy_layer: PolicyLayer::TierPolicy,
+            operation: Operation::Off,
+            command_sent: 5,
+            value_before: Some(1),
+            observed_state: None,
+            phase: EntryPhase::Intent,
+            confidence: Confidence::Uncertain,
+            generation: 3,
+            updated_at_utc: "2024-02-29T12:34:56.789Z".to_string(),
+            missing_since_utc: None,
+            unseen_startups: 0,
+        };
+
+        let writer_bg = Arc::clone(&writer);
+        let logger_bg = Arc::new(logger);
+        let logger_for_thread = Arc::clone(&logger_bg);
+        let handle = std::thread::spawn(move || {
+            writer_bg
+                .persist_intent(entry, &logger_for_thread)
+                .expect("persist after release");
+        });
+
+        fs.entered.wait();
+        // While disk write is stalled, read accessors return immediately without blocking on io_lock.
+        assert!(!writer.is_degraded());
+        assert!(writer.entries().is_empty());
+        assert_eq!(writer.max_generation_for_resource("none"), 0);
+        fs.release.wait();
+
+        handle.join().expect("join writer thread");
+        assert_eq!(writer.entries().len(), 1);
+        drop(logger_bg);
+        let _ = std::fs::remove_dir_all(&log_dir);
+    }
+
+    #[test]
+    fn close_clean_returns_immediately_and_preserves_journal_when_io_lock_is_held() {
+        use std::sync::Barrier;
+        use std::time::{Duration, Instant};
+
+        struct StallingCloseFs {
+            inner: FakeJournalFs,
+            entered: Barrier,
+            release: Barrier,
+        }
+
+        impl JournalFs for StallingCloseFs {
+            fn ensure_dir(&self, dir: &Path) -> io::Result<()> {
+                self.inner.ensure_dir(dir)
+            }
+
+            fn read_to_string(&self, path: &Path) -> io::Result<Option<String>> {
+                self.inner.read_to_string(path)
+            }
+
+            fn list_session_files(&self, dir: &Path) -> io::Result<Vec<SessionFileEntry>> {
+                self.inner.list_session_files(dir)
+            }
+
+            fn write_atomic_replace(
+                &self,
+                target: &Path,
+                tmp: &Path,
+                contents: &[u8],
+            ) -> io::Result<()> {
+                if !self.inner.ops().is_empty() {
+                    self.entered.wait();
+                    self.release.wait();
+                }
+                self.inner.write_atomic_replace(target, tmp, contents)
+            }
+
+            fn quarantine_file(&self, src: &Path, dst: &Path) -> io::Result<()> {
+                self.inner.quarantine_file(src, dst)
+            }
+
+            fn remove_file_if_exists(&self, path: &Path) -> io::Result<()> {
+                self.inner.remove_file_if_exists(path)
+            }
+        }
+
+        let (logger, log_dir) = test_logger("close_clean_nonblocking");
+        let logger = Arc::new(logger);
+        let fs = Arc::new(StallingCloseFs {
+            inner: FakeJournalFs::new(),
+            entered: Barrier::new(2),
+            release: Barrier::new(2),
+        });
+        let clock = Arc::new(FakeClock::new(1_709_210_096_789));
+        let jdir = PathBuf::from("journal");
+
+        let (_g, lease) = fake_lease();
+        let writer = Arc::new(JournalWriter::open(
+            lease,
+            jdir.clone(),
+            Some(1),
+            fs.clone(),
+            clock,
+            &logger,
+        ));
+        assert!(fs.inner.read_raw(&jdir.join("session-1.json")).is_some());
+
+        let entry = JournalEntry {
+            record_id: "rec-stall-close".to_string(),
+            resource_id:
+                r"\\?\DISPLAY#AUS2700#5&00000001&0&UID0001#{e6f07b5f-ee97-4a90-b076-33f57bf4eaa7}"
+                    .to_string(),
+            kind: MutationKind::MonitorDdcPower,
+            policy_layer: PolicyLayer::TierPolicy,
+            operation: Operation::Off,
+            command_sent: 5,
+            value_before: Some(1),
+            observed_state: None,
+            phase: EntryPhase::Intent,
+            confidence: Confidence::Uncertain,
+            generation: 1,
+            updated_at_utc: "2024-02-29T12:34:56.789Z".to_string(),
+            missing_since_utc: None,
+            unseen_startups: 0,
+        };
+
+        let writer_bg = Arc::clone(&writer);
+        let logger_bg = Arc::clone(&logger);
+        let handle = std::thread::spawn(move || {
+            writer_bg
+                .persist_intent(entry, &logger_bg)
+                .expect("persist after release");
+        });
+
+        fs.entered.wait();
+
+        let t0 = Instant::now();
+        writer.close_clean(&logger);
+        assert!(
+            t0.elapsed() < Duration::from_millis(100),
+            "close_clean blocked on io_lock: {:?}",
+            t0.elapsed()
+        );
+        // Journal file was NOT deleted while io_lock was held.
+        assert!(fs.inner.read_raw(&jdir.join("session-1.json")).is_some());
+
+        fs.release.wait();
+        handle.join().expect("join writer thread");
+        let on_disk = fs
+            .inner
+            .read_raw(&jdir.join("session-1.json"))
+            .expect("journal preserved");
+        assert_eq!(
+            parse_journal(&on_disk).expect("valid json").entries.len(),
+            1
+        );
 
         drop(logger);
         let _ = std::fs::remove_dir_all(&log_dir);

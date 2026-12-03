@@ -2,7 +2,6 @@
 
 use crate::clock::Clock;
 use crate::events::DisplayState;
-use crate::gate::GateLease;
 use crate::journal::model::{
     Confidence, EntryPhase, JournalEntry, MutationKind, Operation, PolicyLayer, resource_hash,
 };
@@ -25,6 +24,7 @@ use crate::monitors::quirks::{
 };
 use crate::monitors::{VCP_POWER_MODE, VCP_POWER_ON};
 use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
@@ -136,7 +136,6 @@ struct MonitorSlot {
 type RestoreCallback = Arc<dyn Fn() + Send + Sync>;
 
 struct PoolState {
-    gate_lease: Option<Box<dyn GateLease>>,
     auth: SessionAuth,
     control_mode: ControlMode,
     display_yielded: bool,
@@ -157,7 +156,9 @@ struct PoolShared {
     quirks: &'static [MonitorQuirk],
     retry_backoff_ms: u64,
     state: Mutex<PoolState>,
-    completion_cv: Condvar,
+    active_workers: AtomicUsize,
+    done_mu: Mutex<()>,
+    done_cv: Condvar,
 }
 
 /// Coordinates serial per-monitor DDC workers, global concurrency, yields, and reconciliation.
@@ -166,10 +167,9 @@ pub struct MonitorWorkerPool {
 }
 
 impl MonitorWorkerPool {
-    /// Creates a new worker pool holding an acquired per-user [`GateLease`].
+    /// Creates a new worker pool backed by `journal` (which owns the per-user gate lease).
     #[cfg(any(windows, test))]
     pub fn new(
-        gate_lease: Option<Box<dyn GateLease>>,
         auth: SessionAuth,
         journal: Arc<JournalWriter>,
         ddc: Arc<dyn DdcBackend>,
@@ -178,7 +178,6 @@ impl MonitorWorkerPool {
         logger: Arc<Logger>,
     ) -> Self {
         Self::with_options(
-            gate_lease,
             auth,
             journal,
             ddc,
@@ -194,7 +193,6 @@ impl MonitorWorkerPool {
     /// Creates a worker pool with custom concurrency, quirk table, and retry backoff (for tests).
     #[allow(clippy::too_many_arguments)]
     pub fn with_options(
-        gate_lease: Option<Box<dyn GateLease>>,
         auth: SessionAuth,
         journal: Arc<JournalWriter>,
         ddc: Arc<dyn DdcBackend>,
@@ -216,7 +214,6 @@ impl MonitorWorkerPool {
                 quirks,
                 retry_backoff_ms,
                 state: Mutex::new(PoolState {
-                    gate_lease,
                     auth,
                     control_mode: ControlMode::Active,
                     display_yielded: false,
@@ -226,7 +223,9 @@ impl MonitorWorkerPool {
                     slots: HashMap::new(),
                     on_restore_succeeded: None,
                 }),
-                completion_cv: Condvar::new(),
+                active_workers: AtomicUsize::new(0),
+                done_mu: Mutex::new(()),
+                done_cv: Condvar::new(),
             }),
         }
     }
@@ -302,7 +301,6 @@ impl MonitorWorkerPool {
     }
 
     /// Updates per-instance settings for `resource_id` (keyed independently of model ID).
-    #[allow(dead_code)]
     pub fn set_instance_settings(&self, resource_id: &str, settings: MonitorInstanceSettings) {
         let mut state = self.shared.state.lock().unwrap_or_else(|p| p.into_inner());
         state
@@ -382,6 +380,10 @@ impl MonitorWorkerPool {
             }
         }
 
+        if !self.shared.journal.holds_gate() {
+            return;
+        }
+
         let now = self.shared.clock.now_utc_rfc3339();
         let _ = self.shared.journal.mutate_batch(
             |entries| {
@@ -424,6 +426,10 @@ impl MonitorWorkerPool {
             slot.latest_intent = Some(DesiredIntent::YieldLoss { cause });
             slot.pending = None;
             slot.relinquished = !confirmed_on;
+        }
+
+        if !self.shared.journal.holds_gate() {
+            return;
         }
 
         let now = self.shared.clock.now_utc_rfc3339();
@@ -533,6 +539,9 @@ impl MonitorWorkerPool {
         is_startup: bool,
         live_sessions: Option<&HashSet<u32>>,
     ) {
+        if !self.shared.journal.holds_gate() {
+            return;
+        }
         if is_startup {
             let own_sid = self.shared.journal.session_id();
             migrate_inactive_sessions(
@@ -572,6 +581,9 @@ impl MonitorWorkerPool {
         is_startup: bool,
         skip_keys: &HashSet<String>,
     ) {
+        if !self.shared.journal.holds_gate() {
+            return;
+        }
         let entries = self.shared.journal.entries();
         if entries.is_empty() {
             return;
@@ -594,11 +606,11 @@ impl MonitorWorkerPool {
             }
         }
 
-        let (auth, gate_held, control_mode, display_yielded, shutting_down, instance_settings) = {
+        let gate_held = self.shared.journal.holds_gate();
+        let (auth, control_mode, display_yielded, shutting_down, instance_settings) = {
             let state = self.shared.state.lock().unwrap_or_else(|p| p.into_inner());
             (
                 state.auth,
-                state.gate_lease.is_some(),
                 state.control_mode,
                 state.display_yielded,
                 state.shutting_down,
@@ -831,6 +843,9 @@ impl MonitorWorkerPool {
     /// Handles `WM_DISPLAYCHANGE`: clears `missing_since_utc` for reappeared monitors, retries
     /// any pending allowed restore, and reconciles remaining entries.
     pub fn on_display_change(&self, locked: Option<bool>, display_state: DisplayState) {
+        if !self.shared.journal.holds_gate() {
+            return;
+        }
         let snapshot = match self.refresh_discovery_only() {
             Ok(s) => s,
             Err(err) => {
@@ -887,11 +902,29 @@ impl MonitorWorkerPool {
         }
 
         // Seed slot generations and determine which entries have a pending Restore intent.
+        enum DisplayChangeLog {
+            SkipInfo {
+                record_id: String,
+                rhash: String,
+                reason: &'static str,
+            },
+            SkipWarn {
+                record_id: String,
+                rhash: String,
+                reason: &'static str,
+            },
+            RetryInfo {
+                record_id: String,
+                rhash: String,
+                presence: &'static str,
+            },
+        }
         let mut pending_restore_resources: Vec<String> = Vec::new();
         let mut seen_pending: HashSet<String> = HashSet::new();
+        let mut deferred_logs: Vec<DisplayChangeLog> = Vec::new();
+        let gate_held = self.shared.journal.holds_gate();
         {
             let mut state = self.shared.state.lock().unwrap_or_else(|p| p.into_inner());
-            let gate_held = state.gate_lease.is_some();
             let auth = state.auth;
             let display_yielded = state.display_yielded;
             let shutting_down = state.shutting_down;
@@ -924,23 +957,17 @@ impl MonitorWorkerPool {
                     let rhash = resource_hash(&entry.resource_id);
 
                     if slot_degraded {
-                        self.shared.logger.info(
-                            "ddc_restore_skipped",
-                            &[
-                                ("record_id", FieldValue::Str(&entry.record_id)),
-                                ("resource_hash", FieldValue::Str(&rhash)),
-                                ("reason", FieldValue::Str("slot_degraded")),
-                            ],
-                        );
+                        deferred_logs.push(DisplayChangeLog::SkipInfo {
+                            record_id: entry.record_id.clone(),
+                            rhash,
+                            reason: "slot_degraded",
+                        });
                     } else if shutting_down {
-                        self.shared.logger.info(
-                            "ddc_restore_skipped",
-                            &[
-                                ("record_id", FieldValue::Str(&entry.record_id)),
-                                ("resource_hash", FieldValue::Str(&rhash)),
-                                ("reason", FieldValue::Str("shutting_down")),
-                            ],
-                        );
+                        deferred_logs.push(DisplayChangeLog::SkipInfo {
+                            record_id: entry.record_id.clone(),
+                            rhash,
+                            reason: "shutting_down",
+                        });
                     } else if let Err(reason) = can_authorize_shared(
                         &auth,
                         gate_held,
@@ -948,55 +975,86 @@ impl MonitorWorkerPool {
                         display_yielded,
                         slot_relinquished,
                     ) {
-                        self.shared.logger.info(
-                            "ddc_restore_skipped",
-                            &[
-                                ("record_id", FieldValue::Str(&entry.record_id)),
-                                ("resource_hash", FieldValue::Str(&rhash)),
-                                ("reason", FieldValue::Str(reason)),
-                            ],
-                        );
+                        deferred_logs.push(DisplayChangeLog::SkipInfo {
+                            record_id: entry.record_id.clone(),
+                            rhash,
+                            reason,
+                        });
                     } else if !wake_allowed {
-                        self.shared.logger.info(
-                            "ddc_restore_skipped",
-                            &[
-                                ("record_id", FieldValue::Str(&entry.record_id)),
-                                ("resource_hash", FieldValue::Str(&rhash)),
-                                (
-                                    "reason",
-                                    FieldValue::Str(if display_state == DisplayState::Off {
-                                        "displays_off"
-                                    } else {
-                                        "wake_at_lock_screen_disabled"
-                                    }),
-                                ),
-                            ],
-                        );
+                        deferred_logs.push(DisplayChangeLog::SkipInfo {
+                            record_id: entry.record_id.clone(),
+                            rhash,
+                            reason: if display_state == DisplayState::Off {
+                                "displays_off"
+                            } else {
+                                "wake_at_lock_screen_disabled"
+                            },
+                        });
                     } else if matches!(presence, MonitorPresence::Ambiguous) {
-                        self.shared.logger.warn(
-                            "ddc_restore_skipped",
-                            &[
-                                ("record_id", FieldValue::Str(&entry.record_id)),
-                                ("resource_hash", FieldValue::Str(&rhash)),
-                                ("reason", FieldValue::Str("ambiguous_identity")),
-                            ],
-                        );
+                        deferred_logs.push(DisplayChangeLog::SkipWarn {
+                            record_id: entry.record_id.clone(),
+                            rhash,
+                            reason: "ambiguous_identity",
+                        });
                     } else {
                         let presence_str = match presence {
                             MonitorPresence::Present(_) => "present",
                             MonitorPresence::Missing => "missing",
                             MonitorPresence::Ambiguous => "ambiguous",
                         };
-                        self.shared.logger.info(
-                            "ddc_restore_retry_on_display_change",
-                            &[
-                                ("record_id", FieldValue::Str(&entry.record_id)),
-                                ("resource_hash", FieldValue::Str(&rhash)),
-                                ("presence", FieldValue::Str(presence_str)),
-                            ],
-                        );
+                        deferred_logs.push(DisplayChangeLog::RetryInfo {
+                            record_id: entry.record_id.clone(),
+                            rhash,
+                            presence: presence_str,
+                        });
                         pending_restore_resources.push(entry.resource_id.clone());
                     }
+                }
+            }
+        }
+        for item in &deferred_logs {
+            match item {
+                DisplayChangeLog::SkipInfo {
+                    record_id,
+                    rhash,
+                    reason,
+                } => {
+                    self.shared.logger.info(
+                        "ddc_restore_skipped",
+                        &[
+                            ("record_id", FieldValue::Str(record_id)),
+                            ("resource_hash", FieldValue::Str(rhash)),
+                            ("reason", FieldValue::Str(reason)),
+                        ],
+                    );
+                }
+                DisplayChangeLog::SkipWarn {
+                    record_id,
+                    rhash,
+                    reason,
+                } => {
+                    self.shared.logger.warn(
+                        "ddc_restore_skipped",
+                        &[
+                            ("record_id", FieldValue::Str(record_id)),
+                            ("resource_hash", FieldValue::Str(rhash)),
+                            ("reason", FieldValue::Str(reason)),
+                        ],
+                    );
+                }
+                DisplayChangeLog::RetryInfo {
+                    record_id,
+                    rhash,
+                    presence,
+                } => {
+                    self.shared.logger.info(
+                        "ddc_restore_retry_on_display_change",
+                        &[
+                            ("record_id", FieldValue::Str(record_id)),
+                            ("resource_hash", FieldValue::Str(rhash)),
+                            ("presence", FieldValue::Str(presence)),
+                        ],
+                    );
                 }
             }
         }
@@ -1034,7 +1092,7 @@ impl MonitorWorkerPool {
                 }
             }
 
-            if state.gate_lease.is_none() {
+            if !self.shared.journal.holds_gate() {
                 Err("gate_not_held")
             } else if self.shared.journal.is_degraded() {
                 Err("journal_degraded")
@@ -1168,7 +1226,7 @@ impl MonitorWorkerPool {
                 let slot_relinquished = state.slots.get(&key).is_some_and(|s| s.relinquished);
                 if let Err(reason) = can_authorize_shared(
                     &state.auth,
-                    state.gate_lease.is_some(),
+                    self.shared.journal.holds_gate(),
                     !self.shared.journal.is_degraded(),
                     state.display_yielded,
                     slot_relinquished,
@@ -1199,150 +1257,250 @@ impl MonitorWorkerPool {
         }
     }
 
+    fn lock_state_until(&self, deadline: Instant) -> Option<std::sync::MutexGuard<'_, PoolState>> {
+        loop {
+            match self.shared.state.try_lock() {
+                Ok(guard) => return Some(guard),
+                Err(std::sync::TryLockError::Poisoned(p)) => return Some(p.into_inner()),
+                Err(std::sync::TryLockError::WouldBlock) => {
+                    if Instant::now() >= deadline {
+                        return None;
+                    }
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+            }
+        }
+    }
+
     /// Bounded synchronous `WM_ENDSESSION(TRUE)` cleanup (`<= 1500 ms` total path budget).
     ///
-    /// Never writes to monitors yielded to `display_yielded` (`stream_lease`) or a foreign owner
+    /// Executes zero synchronous disk logging on the `WndProc` critical shutdown path, never
+    /// writes to monitors yielded to `display_yielded` (`stream_lease`) or a foreign owner
     /// (`Passive / Yielded` / `relinquished`), never depends on the Win32 message loop, and leaves
     /// unfinished recovery records durably on disk for the next startup.
     pub fn shutdown_restore_bounded(&self, budget_ms: u64) {
-        let start_wall = Instant::now();
+        let wall_deadline = Instant::now() + Duration::from_millis(budget_ms);
         let mono_deadline = self
             .shared
             .clock
             .now_monotonic_ms()
             .saturating_add(budget_ms);
 
-        let targets: Vec<String> = {
-            let mut state = self.shared.state.lock().unwrap_or_else(|p| p.into_inner());
-            state.shutting_down = true;
-            // Cancel queued Off writes immediately.
-            for slot in state.slots.values_mut() {
-                slot.generation = slot.generation.saturating_add(1);
-                slot.pending = None;
-            }
+        let gate_held = self.shared.journal.holds_gate();
+        let journal_healthy = !self.shared.journal.is_degraded();
+        let mut spawn_failed_count = 0usize;
 
-            if let Err(reason) = can_authorize_shared(
+        {
+            let Some(mut state) = self.lock_state_until(wall_deadline) else {
+                return;
+            };
+            state.shutting_down = true;
+            let shared_auth_ok = can_authorize_shared(
                 &state.auth,
-                state.gate_lease.is_some(),
-                !self.shared.journal.is_degraded(),
+                gate_held,
+                journal_healthy,
                 state.display_yielded,
                 false,
-            ) {
-                self.shared.logger.info(
-                    "ddc_restore_skipped",
-                    &[("reason", FieldValue::Str(reason))],
-                );
-                Vec::new()
+            )
+            .is_ok();
+
+            let mut handled_keys = HashSet::new();
+            let entries = if shared_auth_ok {
+                self.shared.journal.entries()
             } else {
-                let entries = self.shared.journal.entries();
-                let mut seen = HashSet::new();
-                let mut out = Vec::new();
+                Vec::new()
+            };
+
+            // Cancel queued Off writes immediately; for already-running eligible slots
+            // (including an in-flight Off worker that has not yet persisted its intent),
+            // chain a bounded Restore on that same worker without spawning a duplicate.
+            for (key, slot) in state.slots.iter_mut() {
+                slot.generation = slot.generation.saturating_add(1);
+                slot.pending = None;
+                if shared_auth_ok && slot.worker_running && !slot.relinquished && !slot.degraded {
+                    let persisted_max = self.shared.journal.max_generation_for_resource(key);
+                    slot.generation = slot.generation.max(persisted_max).saturating_add(1);
+                    let generation = slot.generation;
+                    slot.latest_intent = Some(DesiredIntent::On);
+                    slot.pending = Some(WorkerCommand {
+                        generation,
+                        intent: WorkerIntent::Restore,
+                        max_attempts: 1,
+                        deadline_ms: Some(mono_deadline),
+                    });
+                    handled_keys.insert(key.clone());
+                }
+            }
+
+            if shared_auth_ok {
                 for entry in entries {
                     if !entry.phase.authorizes_automatic_restore() {
                         continue;
                     }
                     let key = Self::key(&entry.resource_id);
-                    if !seen.insert(key.clone()) {
+                    if !handled_keys.insert(key.clone()) {
                         continue;
                     }
-                    if state.slots.get(&key).is_some_and(|s| s.relinquished) {
+                    let persisted_max = self
+                        .shared
+                        .journal
+                        .max_generation_for_resource(&entry.resource_id);
+                    let slot = state.slots.entry(key.clone()).or_default();
+                    if slot.relinquished || slot.degraded || slot.worker_running {
                         continue;
                     }
-                    // Do not filter on stale latest_snapshot: the worker enumerates fresh once.
-                    out.push(entry.resource_id);
+                    slot.generation = slot.generation.max(persisted_max).saturating_add(1);
+                    let generation = slot.generation;
+                    slot.latest_intent = Some(DesiredIntent::On);
+                    slot.pending = Some(WorkerCommand {
+                        generation,
+                        intent: WorkerIntent::Restore,
+                        max_attempts: 1,
+                        deadline_ms: Some(mono_deadline),
+                    });
+                    if !try_start_slot_worker(&self.shared, slot, key, entry.resource_id) {
+                        spawn_failed_count += 1;
+                    }
                 }
-                out
             }
-        };
-
-        for resource_id in targets {
-            self.enqueue_restore(&resource_id, 1, Some(mono_deadline));
         }
 
-        self.wait_all_workers_until(start_wall + Duration::from_millis(budget_ms));
+        for _ in 0..spawn_failed_count {
+            notify_worker_exited(&self.shared);
+        }
+
+        let _ = self.wait_all_workers_until(wall_deadline);
     }
 
     /// Explicit quit (`WM_CLOSE`): restores eligible owned monitors with normal bounded retries
-    /// and cleans up an empty healthy journal file.
+    /// and calls [`Self::quit_restore_with_budget`] with a `10_000 ms` wait budget.
+    ///
+    /// The 10-second timeout bounds software waiting on worker completion (it is not an OS
+    /// real-time scheduling guarantee and excludes brief peripheral work before or after the wait).
     #[cfg(any(windows, test))]
     pub fn quit_restore(&self) {
+        self.quit_restore_with_budget(10_000);
+    }
+
+    /// Bounded explicit quit (`WM_CLOSE`): restores eligible owned monitors, waits up to `wait_ms`
+    /// for workers to complete, and only calls `close_clean` when all workers quiesced before the
+    /// wait expired.
+    ///
+    /// `wait_ms` bounds software waiting on worker completion (distinct from OS real-time
+    /// scheduling guarantees and peripheral work before or after the wait, such as
+    /// `request_restore_owned`, logging on timeout, or `close_clean`).
+    #[cfg(any(windows, test))]
+    pub fn quit_restore_with_budget(&self, wait_ms: u64) {
+        if !self.shared.journal.holds_gate() {
+            return;
+        }
         self.request_restore_owned(false);
-        self.wait_all_workers_until(Instant::now() + Duration::from_secs(10));
+        let quiesced = self.wait_all_workers_until(Instant::now() + Duration::from_millis(wait_ms));
+        if !quiesced {
+            let remaining = self.shared.active_workers.load(Ordering::SeqCst);
+            self.shared.logger.warn(
+                "quit_restore_timeout",
+                &[
+                    ("wait_ms", FieldValue::U64(wait_ms)),
+                    ("pending_workers", FieldValue::U64(remaining as u64)),
+                ],
+            );
+            return;
+        }
         self.shared.journal.close_clean(&self.shared.logger);
     }
 
-    fn wait_all_workers_until(&self, deadline: Instant) {
-        let mut state = self.shared.state.lock().unwrap_or_else(|p| p.into_inner());
+    /// Waits on the lock-independent `(done_mu, done_cv)` completion primitive until
+    /// `active_workers == 0` or `deadline` expires, without ever acquiring `state`, `journal`,
+    /// `ddc`, or `logger`.
+    pub(crate) fn wait_all_workers_until(&self, deadline: Instant) -> bool {
+        if self.shared.active_workers.load(Ordering::SeqCst) == 0 {
+            return true;
+        }
+        let mut done = self
+            .shared
+            .done_mu
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
         loop {
-            let any_running = state.slots.values().any(|s| s.worker_running);
-            if !any_running {
-                break;
+            if self.shared.active_workers.load(Ordering::SeqCst) == 0 {
+                return true;
             }
             let now = Instant::now();
             if now >= deadline {
-                let remaining = state.slots.values().filter(|s| s.worker_running).count();
-                self.shared.logger.warn(
-                    "shutdown_restore_budget_reached",
-                    &[("pending_workers", FieldValue::U64(remaining as u64))],
-                );
-                break;
+                return false;
             }
             let (next, _) = self
                 .shared
-                .completion_cv
-                .wait_timeout(state, deadline.saturating_duration_since(now))
+                .done_cv
+                .wait_timeout(done, deadline.saturating_duration_since(now))
                 .unwrap_or_else(|p| p.into_inner());
-            state = next;
+            done = next;
         }
     }
 
     fn enqueue_off(&self, resource_id: &str, trigger: OffTrigger, quirk: MonitorQuirk) {
         let key = Self::key(resource_id);
         let rhash = resource_hash(resource_id);
-        let mut state = self.shared.state.lock().unwrap_or_else(|p| p.into_inner());
-        let persisted_max = self.shared.journal.max_generation_for_resource(resource_id);
-        let slot = state.slots.entry(key.clone()).or_default();
-        if slot.degraded || slot.relinquished {
-            let reason = if slot.degraded {
-                "slot_degraded"
+        let mut spawn_failed = false;
+        let outcome: Option<(&'static str, bool)> = {
+            let mut state = self.shared.state.lock().unwrap_or_else(|p| p.into_inner());
+            let persisted_max = self.shared.journal.max_generation_for_resource(resource_id);
+            let slot = state.slots.entry(key.clone()).or_default();
+            if slot.degraded || slot.relinquished {
+                Some((
+                    if slot.degraded {
+                        "slot_degraded"
+                    } else {
+                        "relinquished"
+                    },
+                    false,
+                ))
             } else {
-                "relinquished"
-            };
-            self.shared.logger.info(
-                "ddc_off_skipped",
-                &[
-                    ("resource_hash", FieldValue::Str(&rhash)),
-                    ("trigger", FieldValue::Str(trigger.as_str())),
-                    ("reason", FieldValue::Str(reason)),
-                ],
-            );
-            return;
-        }
-        slot.generation = slot.generation.max(persisted_max).saturating_add(1);
-        let generation = slot.generation;
-        slot.latest_intent = Some(DesiredIntent::Off { trigger, quirk });
-        slot.pending = Some(WorkerCommand {
-            generation,
-            intent: WorkerIntent::Off { trigger, quirk },
-            max_attempts: NORMAL_DDC_MAX_ATTEMPTS,
-            deadline_ms: None,
-        });
+                slot.generation = slot.generation.max(persisted_max).saturating_add(1);
+                let generation = slot.generation;
+                slot.latest_intent = Some(DesiredIntent::Off { trigger, quirk });
+                slot.pending = Some(WorkerCommand {
+                    generation,
+                    intent: WorkerIntent::Off { trigger, quirk },
+                    max_attempts: NORMAL_DDC_MAX_ATTEMPTS,
+                    deadline_ms: None,
+                });
 
-        if !slot.worker_running {
-            slot.worker_running = true;
-            if !spawn_worker(Arc::clone(&self.shared), key, resource_id.to_string()) {
-                // No worker means no write: keep the intent pending and mark the slot degraded.
-                slot.worker_running = false;
-                slot.degraded = true;
+                if !slot.worker_running {
+                    if !try_start_slot_worker(&self.shared, slot, key, resource_id.to_string()) {
+                        spawn_failed = true;
+                        Some(("worker_spawn_failed", true))
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                }
+            }
+        };
+        if spawn_failed {
+            notify_worker_exited(&self.shared);
+        }
+        if let Some((reason, is_error)) = outcome {
+            if is_error {
                 self.shared.logger.error(
                     "ddc_off_skipped",
                     &[
                         ("resource_hash", FieldValue::Str(&rhash)),
                         ("trigger", FieldValue::Str(trigger.as_str())),
-                        ("reason", FieldValue::Str("worker_spawn_failed")),
+                        ("reason", FieldValue::Str(reason)),
                     ],
                 );
-                self.shared.completion_cv.notify_all();
+            } else {
+                self.shared.logger.info(
+                    "ddc_off_skipped",
+                    &[
+                        ("resource_hash", FieldValue::Str(&rhash)),
+                        ("trigger", FieldValue::Str(trigger.as_str())),
+                        ("reason", FieldValue::Str(reason)),
+                    ],
+                );
             }
         }
     }
@@ -1350,48 +1508,63 @@ impl MonitorWorkerPool {
     fn enqueue_restore(&self, resource_id: &str, max_attempts: u32, deadline_ms: Option<u64>) {
         let key = Self::key(resource_id);
         let rhash = resource_hash(resource_id);
-        let mut state = self.shared.state.lock().unwrap_or_else(|p| p.into_inner());
-        let persisted_max = self.shared.journal.max_generation_for_resource(resource_id);
-        let slot = state.slots.entry(key.clone()).or_default();
-        if slot.degraded || slot.relinquished {
-            let reason = if slot.degraded {
-                "slot_degraded"
+        let mut spawn_failed = false;
+        let outcome: Option<(&'static str, bool)> = {
+            let mut state = self.shared.state.lock().unwrap_or_else(|p| p.into_inner());
+            let persisted_max = self.shared.journal.max_generation_for_resource(resource_id);
+            let slot = state.slots.entry(key.clone()).or_default();
+            if slot.degraded || slot.relinquished {
+                Some((
+                    if slot.degraded {
+                        "slot_degraded"
+                    } else {
+                        "relinquished"
+                    },
+                    false,
+                ))
             } else {
-                "relinquished"
-            };
-            self.shared.logger.info(
-                "ddc_restore_skipped",
-                &[
-                    ("resource_hash", FieldValue::Str(&rhash)),
-                    ("reason", FieldValue::Str(reason)),
-                ],
-            );
-            return;
-        }
-        slot.generation = slot.generation.max(persisted_max).saturating_add(1);
-        let generation = slot.generation;
-        slot.latest_intent = Some(DesiredIntent::On);
-        slot.pending = Some(WorkerCommand {
-            generation,
-            intent: WorkerIntent::Restore,
-            max_attempts,
-            deadline_ms,
-        });
+                slot.generation = slot.generation.max(persisted_max).saturating_add(1);
+                let generation = slot.generation;
+                slot.latest_intent = Some(DesiredIntent::On);
+                slot.pending = Some(WorkerCommand {
+                    generation,
+                    intent: WorkerIntent::Restore,
+                    max_attempts,
+                    deadline_ms,
+                });
 
-        if !slot.worker_running {
-            slot.worker_running = true;
-            if !spawn_worker(Arc::clone(&self.shared), key, resource_id.to_string()) {
-                // No worker means no write: keep the intent pending and mark the slot degraded.
-                slot.worker_running = false;
-                slot.degraded = true;
+                if !slot.worker_running {
+                    if !try_start_slot_worker(&self.shared, slot, key, resource_id.to_string()) {
+                        spawn_failed = true;
+                        Some(("worker_spawn_failed", true))
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                }
+            }
+        };
+        if spawn_failed {
+            notify_worker_exited(&self.shared);
+        }
+        if let Some((reason, is_error)) = outcome {
+            if is_error {
                 self.shared.logger.error(
                     "ddc_restore_skipped",
                     &[
                         ("resource_hash", FieldValue::Str(&rhash)),
-                        ("reason", FieldValue::Str("worker_spawn_failed")),
+                        ("reason", FieldValue::Str(reason)),
                     ],
                 );
-                self.shared.completion_cv.notify_all();
+            } else {
+                self.shared.logger.info(
+                    "ddc_restore_skipped",
+                    &[
+                        ("resource_hash", FieldValue::Str(&rhash)),
+                        ("reason", FieldValue::Str(reason)),
+                    ],
+                );
             }
         }
     }
@@ -1411,7 +1584,7 @@ impl MonitorWorkerPool {
     /// Test helper waiting until all monitor workers finish.
     #[cfg(test)]
     pub fn wait_idle_for_test(&self) {
-        self.wait_all_workers_until(Instant::now() + Duration::from_secs(5));
+        let _ = self.wait_all_workers_until(Instant::now() + Duration::from_secs(5));
     }
 
     /// Test helper returning whether the slot for `resource_id` is marked degraded.
@@ -1427,6 +1600,38 @@ impl MonitorWorkerPool {
     }
 }
 
+fn try_start_slot_worker(
+    shared: &Arc<PoolShared>,
+    slot: &mut MonitorSlot,
+    key: String,
+    resource_id: String,
+) -> bool {
+    slot.worker_running = true;
+    shared.active_workers.fetch_add(1, Ordering::SeqCst);
+    if spawn_worker(Arc::clone(shared), key, resource_id) {
+        true
+    } else {
+        // No worker means no write: keep the intent pending and mark the slot degraded.
+        slot.worker_running = false;
+        slot.degraded = true;
+        false
+    }
+}
+
+fn notify_worker_exited(shared: &PoolShared) {
+    let _done = shared.done_mu.lock().unwrap_or_else(|p| p.into_inner());
+    shared.active_workers.fetch_sub(1, Ordering::SeqCst);
+    shared.done_cv.notify_all();
+}
+
+struct WorkerExitGuard<'a>(&'a PoolShared);
+
+impl Drop for WorkerExitGuard<'_> {
+    fn drop(&mut self) {
+        notify_worker_exited(self.0);
+    }
+}
+
 /// Starts a worker thread; returns false if the OS refused the thread.
 ///
 /// Called with the pool state locked, so a failure is reported to the caller rather than
@@ -1439,17 +1644,16 @@ fn spawn_worker(shared: Arc<PoolShared>, key: String, resource_id: String) -> bo
 }
 
 fn worker_loop(shared: &PoolShared, key: &str, resource_id: &str) {
+    let _exit_guard = WorkerExitGuard(shared);
     loop {
         let next_cmd = {
             let mut state = shared.state.lock().unwrap_or_else(|p| p.into_inner());
             let Some(slot) = state.slots.get_mut(key) else {
-                shared.completion_cv.notify_all();
                 return;
             };
             let Some(cmd) = slot.pending.take() else {
                 slot.worker_running = false;
                 slot.in_flight = false;
-                shared.completion_cv.notify_all();
                 return;
             };
             cmd
@@ -1493,7 +1697,7 @@ fn check_off_preconditions(
     }
     can_authorize_shared(
         &state.auth,
-        state.gate_lease.is_some(),
+        shared.journal.holds_gate(),
         !shared.journal.is_degraded(),
         state.display_yielded,
         false,
@@ -1813,26 +2017,36 @@ fn reconcile_late_off_completion(
     resource_id: &str,
     completed_gen: u64,
 ) {
-    let mut state = shared.state.lock().unwrap_or_else(|p| p.into_inner());
-    let auth_ok = state.auth.holds_physical_console()
-        && state.gate_lease.is_some()
-        && !shared.journal.is_degraded()
-        && !state.display_yielded
-        && !state.shutting_down;
-    let Some(slot) = state.slots.get_mut(key) else {
-        return;
+    let converged = {
+        let mut state = shared.state.lock().unwrap_or_else(|p| p.into_inner());
+        let auth_ok = state.auth.holds_physical_console()
+            && shared.journal.holds_gate()
+            && !shared.journal.is_degraded()
+            && !state.display_yielded
+            && !state.shutting_down;
+        let Some(slot) = state.slots.get_mut(key) else {
+            return;
+        };
+        if completed_gen >= slot.generation || slot.degraded || slot.relinquished {
+            return;
+        }
+        if matches!(slot.latest_intent, Some(DesiredIntent::On))
+            && slot.pending.is_none()
+            && auth_ok
+        {
+            let gen_now = slot.generation;
+            slot.pending = Some(WorkerCommand {
+                generation: gen_now,
+                intent: WorkerIntent::Restore,
+                max_attempts: NORMAL_DDC_MAX_ATTEMPTS,
+                deadline_ms: None,
+            });
+            true
+        } else {
+            false
+        }
     };
-    if completed_gen >= slot.generation || slot.degraded || slot.relinquished {
-        return;
-    }
-    if matches!(slot.latest_intent, Some(DesiredIntent::On)) && slot.pending.is_none() && auth_ok {
-        let gen_now = slot.generation;
-        slot.pending = Some(WorkerCommand {
-            generation: gen_now,
-            intent: WorkerIntent::Restore,
-            max_attempts: NORMAL_DDC_MAX_ATTEMPTS,
-            deadline_ms: None,
-        });
+    if converged {
         let rhash = resource_hash(resource_id);
         shared.logger.info(
             "ddc_late_off_converge_on",
@@ -1860,7 +2074,7 @@ fn check_restore_preconditions(
     }
     can_authorize_shared(
         &state.auth,
-        state.gate_lease.is_some(),
+        shared.journal.holds_gate(),
         !shared.journal.is_degraded(),
         state.display_yielded,
         false,
@@ -2037,6 +2251,17 @@ fn execute_restore_command(shared: &PoolShared, key: &str, resource_id: &str, cm
                     }
                 }
             }
+        }
+
+        if cmd
+            .deadline_ms
+            .is_some_and(|d| shared.clock.now_monotonic_ms() >= d)
+        {
+            write_err = Some(DdcError::ApiError {
+                op: "shutdown_budget",
+                code: 0,
+            });
+            break;
         }
 
         // Persist write-ahead `intent` for all matching lineages once the device is enumerable.
@@ -2433,7 +2658,7 @@ fn execute_restore_command(shared: &PoolShared, key: &str, resource_id: &str, cm
     let callback = {
         let mut state = shared.state.lock().unwrap_or_else(|p| p.into_inner());
         let auth_ok = state.auth.holds_physical_console()
-            && state.gate_lease.is_some()
+            && shared.journal.holds_gate()
             && !shared.journal.is_degraded()
             && !state.display_yielded
             && !state.shutting_down
@@ -2536,6 +2761,16 @@ mod tests {
         }
     }
 
+    fn opt_in(pool: &MonitorWorkerPool, resource_id: &str) {
+        pool.set_instance_settings(
+            resource_id,
+            MonitorInstanceSettings {
+                opted_in: true,
+                wake_at_lock_screen: true,
+            },
+        );
+    }
+
     fn make_harness(
         name: &str,
         monitors: &[(&str, &str)],
@@ -2552,6 +2787,7 @@ mod tests {
         let gate = FakeGate::new();
         let lease = gate.try_acquire().expect("acquire fake gate");
         let journal = Arc::new(JournalWriter::open(
+            lease,
             PathBuf::from("journal"),
             Some(1),
             fs.clone(),
@@ -2567,7 +2803,6 @@ mod tests {
         let discovery = Arc::new(FakeDiscovery::new(snap));
 
         let pool = MonitorWorkerPool::with_options(
-            Some(lease),
             auth_console(1),
             journal.clone(),
             ddc.clone(),
@@ -2623,6 +2858,7 @@ mod tests {
 
         // Case 2: Crash after hardware write (hardware is 5), before outcome commit.
         let h2 = make_harness("case2", &[(r"\\.\DISPLAY1", MON_A)], QUIRKS_TABLE);
+        opt_in(&h2.pool, MON_A);
         h2.ddc.set_monitor(
             MON_A,
             FakeMonitorBehavior {
@@ -2667,6 +2903,7 @@ mod tests {
     #[test]
     fn case_3_intent_persistence_failure_blocks_hardware_write() {
         let h = make_harness("case3", &[(r"\\.\DISPLAY1", MON_A)], QUIRKS_TABLE);
+        opt_in(&h.pool, MON_A);
         h.fs.set_fail_all_writes(true);
         h.pool.request_off_managed(OffTrigger::DisplayOff);
         h.pool.wait_idle_for_test();
@@ -2678,6 +2915,7 @@ mod tests {
     #[test]
     fn case_4_outcome_persistence_failure_blocks_conflicting_writes_and_keeps_intent() {
         let h = make_harness("case4", &[(r"\\.\DISPLAY1", MON_A)], QUIRKS_TABLE);
+        opt_in(&h.pool, MON_A);
         // Fail the 2nd write (intent succeeds, outcome fails).
         h.fs.queue_write_failures(&[false, true]);
         h.pool.request_off_managed(OffTrigger::DisplayOff);
@@ -2699,6 +2937,7 @@ mod tests {
     #[test]
     fn case_5_unlock_during_inflight_off_converges_to_on() {
         let h = make_harness("case5", &[(r"\\.\DISPLAY1", MON_A)], QUIRKS_TABLE);
+        opt_in(&h.pool, MON_A);
         h.ddc.block_writes_for(MON_A);
         h.pool.request_off_managed(OffTrigger::LockDeadline);
         h.ddc.wait_until_write_entered(MON_A);
@@ -2718,6 +2957,7 @@ mod tests {
     #[test]
     fn case_6_lease_acquisition_during_off_suppresses_competing_writes_and_keeps_record() {
         let h = make_harness("case6", &[(r"\\.\DISPLAY1", MON_A)], QUIRKS_TABLE);
+        opt_in(&h.pool, MON_A);
         h.ddc.block_writes_for(MON_A);
         h.pool.request_off_managed(OffTrigger::DisplayOff);
         h.ddc.wait_until_write_entered(MON_A);
@@ -2749,6 +2989,7 @@ mod tests {
     #[test]
     fn case_7_and_18_ownership_yield_during_inflight_off_retains_relinquished_and_never_restores() {
         let h = make_harness("case7", &[(r"\\.\DISPLAY1", MON_A)], QUIRKS_TABLE);
+        opt_in(&h.pool, MON_A);
         h.ddc.block_writes_for(MON_A);
         h.pool.request_off_managed(OffTrigger::DisplayOff);
         h.ddc.wait_until_write_entered(MON_A);
@@ -2783,6 +3024,7 @@ mod tests {
             &[(r"\\.\DISPLAY1", MON_A), (r"\\.\DISPLAY2", MON_B)],
             QUIRKS_TABLE,
         );
+        opt_in(&h.pool, MON_A);
         h.pool.set_instance_settings(
             MON_B,
             MonitorInstanceSettings {
@@ -2908,6 +3150,7 @@ mod tests {
             &[(r"\\.\DISPLAY1", mon_sem)],
             TEST_SEMANTIC_QUIRKS,
         );
+        opt_in(&h.pool, mon_sem);
         h.ddc.set_monitor(
             mon_sem,
             FakeMonitorBehavior {
@@ -2931,6 +3174,7 @@ mod tests {
     fn case_11_and_12_restore_readback_unavailable_and_contradiction() {
         // Case 11: Restore succeeds, read-back unavailable -> restore_unverified, no endless retry.
         let h = make_harness("case11", &[(r"\\.\DISPLAY1", MON_A)], QUIRKS_TABLE);
+        opt_in(&h.pool, MON_A);
         h.pool.request_off_managed(OffTrigger::DisplayOff);
         h.pool.wait_idle_for_test();
 
@@ -2974,6 +3218,7 @@ mod tests {
 
         // Case 12: Restore succeeds, read-back contradicts On -> failed / uncertain retained.
         let h2 = make_harness("case12", &[(r"\\.\DISPLAY1", MON_A)], QUIRKS_TABLE);
+        opt_in(&h2.pool, MON_A);
         h2.pool.request_off_managed(OffTrigger::DisplayOff);
         h2.pool.wait_idle_for_test();
         h2.ddc.set_monitor(
@@ -3005,6 +3250,9 @@ mod tests {
             ],
             QUIRKS_TABLE,
         );
+        opt_in(&h.pool, MON_A);
+        opt_in(&h.pool, MON_B);
+        opt_in(&h.pool, mon_c);
         h.ddc.set_monitor(
             MON_B,
             FakeMonitorBehavior {
@@ -3037,6 +3285,7 @@ mod tests {
     #[test]
     fn case_20_shutdown_deadline_with_blocked_worker_returns_bounded_and_keeps_durable_record() {
         let h = make_harness("case20", &[(r"\\.\DISPLAY1", MON_A)], QUIRKS_TABLE);
+        opt_in(&h.pool, MON_A);
         h.pool.request_off_managed(OffTrigger::DisplayOff);
         h.pool.wait_idle_for_test();
         assert_eq!(h.journal.entries().len(), 1);
@@ -3062,6 +3311,7 @@ mod tests {
     #[test]
     fn shutdown_never_writes_while_display_yielded() {
         let h = make_harness("shutdown_yield", &[(r"\\.\DISPLAY1", MON_A)], QUIRKS_TABLE);
+        opt_in(&h.pool, MON_A);
         h.pool.request_off_managed(OffTrigger::DisplayOff);
         h.pool.wait_idle_for_test();
 
@@ -3084,6 +3334,7 @@ mod tests {
             &[(r"\\.\DISPLAY2", MON_A), (r"\\.\DISPLAY1", other_mon)],
             QUIRKS_TABLE,
         );
+        opt_in(&h.pool, MON_A);
         let restored_callbacks = Arc::new(AtomicUsize::new(0));
         let cb_count = Arc::clone(&restored_callbacks);
         h.pool.set_on_restore_succeeded(Arc::new(move || {
@@ -3191,6 +3442,7 @@ mod tests {
             &[(r"\\.\DISPLAY1", MON_A), (r"\\.\DISPLAY2", MON_B)],
             QUIRKS_TABLE,
         );
+        opt_in(&h.pool, MON_A);
         h.pool.set_instance_settings(
             MON_B,
             MonitorInstanceSettings {
@@ -3308,6 +3560,7 @@ mod tests {
             &[(r"\\.\DISPLAY1", MON_A), (r"\\.\DISPLAY2", MON_B)],
             QUIRKS_TABLE,
         );
+        opt_in(&h.pool, MON_A);
 
         // MON_A has an active pending On intent (e.g., missed earlier restore while unplugged).
         h.pool.request_off_managed(OffTrigger::DisplayOff);
@@ -3376,5 +3629,1087 @@ mod tests {
         assert_eq!(h.ddc.current_vcp_0xd6(MON_A), Some(1));
         assert_eq!(h.ddc.current_vcp_0xd6(MON_B), Some(1));
         assert!(h.journal.entries().is_empty());
+    }
+
+    #[test]
+    fn issue17_recognized_aus2700_without_config_never_writes_off() {
+        let h = make_harness(
+            "issue17_default_optout",
+            &[(r"\\.\DISPLAY1", MON_A)],
+            QUIRKS_TABLE,
+        );
+        assert!(!h.pool.has_managed_monitor_to_turn_off());
+
+        h.pool.request_off_managed(OffTrigger::DisplayOff);
+        h.pool.request_off_managed(OffTrigger::LockDeadline);
+        h.pool.wait_idle_for_test();
+
+        assert!(h.ddc.calls().is_empty());
+        assert_eq!(h.ddc.current_vcp_0xd6(MON_A), Some(1));
+        assert!(h.journal.entries().is_empty());
+    }
+
+    #[test]
+    fn issue17_explicit_per_instance_opt_in_only_turns_off_that_instance() {
+        let h = make_harness(
+            "issue17_single_optin",
+            &[(r"\\.\DISPLAY1", MON_A), (r"\\.\DISPLAY2", MON_B)],
+            QUIRKS_TABLE,
+        );
+        // Only MON_A is opted in; MON_B is left unconfigured (opted_in: false).
+        opt_in(&h.pool, MON_A);
+        assert!(h.pool.has_managed_monitor_to_turn_off());
+
+        h.pool.request_off_managed(OffTrigger::DisplayOff);
+        h.pool.wait_idle_for_test();
+
+        assert_eq!(h.ddc.current_vcp_0xd6(MON_A), Some(5));
+        assert_eq!(h.ddc.current_vcp_0xd6(MON_B), Some(1));
+        assert!(
+            h.ddc
+                .calls()
+                .iter()
+                .all(|c| !c.resource_id.eq_ignore_ascii_case(MON_B))
+        );
+        assert_eq!(h.journal.entries().len(), 1);
+        assert!(
+            h.journal.entries()[0]
+                .resource_id
+                .eq_ignore_ascii_case(MON_A)
+        );
+    }
+
+    #[test]
+    fn issue17_opt_out_and_restart_retains_recovery_only_while_locked_and_restores_on_unlock() {
+        let log_dir = std::env::temp_dir().join(format!(
+            "powertamer-workers-test-issue17_optout_restart-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&log_dir);
+        let logger = Arc::new(Logger::open(&log_dir).expect("open test logger"));
+        let fs = Arc::new(FakeJournalFs::new());
+        let clock = Arc::new(FakeClock::new(1_709_210_096_789));
+        let gate = FakeGate::new();
+        let ddc = Arc::new(FakeDdcBackend::new());
+        ddc.set_monitor(MON_A, FakeMonitorBehavior::default());
+        let discovery = Arc::new(FakeDiscovery::new(DiscoverySnapshot {
+            monitors: vec![FakeDiscovery::make_monitor(r"\\.\DISPLAY1", MON_A)],
+            ambiguous: Vec::new(),
+        }));
+        let jdir = PathBuf::from("journal");
+
+        // Run 1: MON_A is opted in and turned off.
+        {
+            let lease1 = gate.try_acquire().expect("acquire gate 1");
+            let journal1 = Arc::new(JournalWriter::open(
+                lease1,
+                jdir.clone(),
+                Some(1),
+                fs.clone(),
+                clock.clone(),
+                &logger,
+            ));
+            let pool1 = MonitorWorkerPool::with_options(
+                auth_console(1),
+                journal1.clone(),
+                ddc.clone(),
+                discovery.clone(),
+                clock.clone(),
+                logger.clone(),
+                DEFAULT_MAX_CONCURRENT_DDC,
+                QUIRKS_TABLE,
+                0,
+            );
+            let _ = pool1.refresh_discovery_only();
+            opt_in(&pool1, MON_A);
+            pool1.request_off_managed(OffTrigger::DisplayOff);
+            pool1.wait_idle_for_test();
+            assert_eq!(ddc.current_vcp_0xd6(MON_A), Some(5));
+            assert_eq!(journal1.entries().len(), 1);
+        }
+
+        // Run 2 (after --opt-out): MON_A is NOT opted in, and startup occurs while locked/displays off.
+        {
+            let lease2 = gate.try_acquire().expect("acquire gate 2");
+            let journal2 = Arc::new(JournalWriter::open(
+                lease2,
+                jdir,
+                Some(1),
+                fs,
+                clock.clone(),
+                &logger,
+            ));
+            let pool2 = MonitorWorkerPool::with_options(
+                auth_console(1),
+                journal2.clone(),
+                ddc.clone(),
+                discovery,
+                clock,
+                logger.clone(),
+                DEFAULT_MAX_CONCURRENT_DDC,
+                QUIRKS_TABLE,
+                0,
+            );
+            pool2.set_instance_settings(
+                MON_A,
+                MonitorInstanceSettings {
+                    opted_in: false,
+                    wake_at_lock_screen: true,
+                },
+            );
+
+            // While locked + displays off, owned Off record is retained as recovery_only (no wake).
+            let writes_before = ddc.write_count();
+            pool2.refresh_discovery_and_reconcile(Some(true), Some(DisplayState::Off), true, None);
+            assert_eq!(ddc.write_count(), writes_before);
+            assert_eq!(journal2.entries().len(), 1);
+            assert_eq!(journal2.entries()[0].phase, EntryPhase::RecoveryOnly);
+
+            // On unlock + authorized local console, recovery_only record is automatically restored.
+            pool2.refresh_discovery_and_reconcile(Some(false), Some(DisplayState::On), false, None);
+            pool2.wait_idle_for_test();
+            assert_eq!(ddc.current_vcp_0xd6(MON_A), Some(1));
+            assert!(journal2.entries().is_empty());
+        }
+
+        drop(logger);
+        let _ = std::fs::remove_dir_all(&log_dir);
+    }
+
+    #[test]
+    fn issue17_unknown_edid_model_remains_untouched_even_when_opted_in() {
+        let unknown_mon =
+            r"\\?\DISPLAY#OTH2768#5&00000001&0&UID0009#{e6f07b5f-ee97-4a90-b076-33f57bf4eaa7}";
+        let h = make_harness(
+            "issue17_unknown_model",
+            &[(r"\\.\DISPLAY1", unknown_mon)],
+            QUIRKS_TABLE,
+        );
+        opt_in(&h.pool, unknown_mon);
+        assert!(!h.pool.has_managed_monitor_to_turn_off());
+
+        h.pool.request_off_managed(OffTrigger::DisplayOff);
+        h.pool.wait_idle_for_test();
+
+        assert!(h.ddc.calls().is_empty());
+        assert_eq!(h.ddc.current_vcp_0xd6(unknown_mon), Some(1));
+        assert!(h.journal.entries().is_empty());
+    }
+
+    #[test]
+    fn issue36_loser_failing_gate_performs_zero_mutations_across_reconcile_yield_quit() {
+        let log_dir = std::env::temp_dir().join(format!(
+            "powertamer-workers-test-issue36_loser_valid-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&log_dir);
+        let logger = Arc::new(Logger::open(&log_dir).expect("open test logger"));
+        let fs = Arc::new(FakeJournalFs::new());
+        let clock = Arc::new(FakeClock::new(1_709_210_096_789));
+        let gate = FakeGate::new();
+        let ddc = Arc::new(FakeDdcBackend::new());
+        ddc.set_monitor(
+            MON_A,
+            FakeMonitorBehavior {
+                vcp_0xd6: 5,
+                ..FakeMonitorBehavior::default()
+            },
+        );
+        let discovery = Arc::new(FakeDiscovery::new(DiscoverySnapshot {
+            monitors: vec![FakeDiscovery::make_monitor(r"\\.\DISPLAY1", MON_A)],
+            ambiguous: Vec::new(),
+        }));
+        let jdir = PathBuf::from("journal");
+
+        // Preexisting valid journal from session 1 and dead session 99.
+        let valid_doc =
+            crate::journal::codec::serialize_journal(&crate::journal::model::JournalFile {
+                schema_version: 1,
+                entries: vec![JournalEntry {
+                    record_id: "rec-existing".to_string(),
+                    resource_id: MON_A.to_string(),
+                    kind: MutationKind::MonitorDdcPower,
+                    policy_layer: PolicyLayer::TierPolicy,
+                    operation: Operation::Off,
+                    command_sent: 5,
+                    value_before: Some(1),
+                    observed_state: Some(4),
+                    phase: EntryPhase::Applied,
+                    confidence: Confidence::Presumed,
+                    generation: 1,
+                    updated_at_utc: "2024-02-29T12:00:00.000Z".to_string(),
+                    missing_since_utc: None,
+                    unseen_startups: 0,
+                }],
+            });
+        fs.seed_file(&jdir.join("session-1.json"), &valid_doc);
+        fs.seed_file(&jdir.join("session-99.json"), &valid_doc);
+
+        // Winner holds the gate; loser fails gate acquisition and opens unavailable writer.
+        let _winner_lease = gate.try_acquire().expect("winner holds gate");
+        assert_eq!(
+            gate.try_acquire().err(),
+            Some(crate::gate::GateError::AlreadyHeld)
+        );
+
+        let loser_journal = Arc::new(JournalWriter::open_unavailable(
+            Some(2),
+            fs.clone(),
+            clock.clone(),
+        ));
+        let loser_pool = MonitorWorkerPool::with_options(
+            auth_console(2),
+            loser_journal,
+            ddc.clone(),
+            discovery,
+            clock,
+            logger.clone(),
+            DEFAULT_MAX_CONCURRENT_DDC,
+            QUIRKS_TABLE,
+            0,
+        );
+        opt_in(&loser_pool, MON_A);
+
+        let live: HashSet<u32> = [2].into_iter().collect();
+        loser_pool.refresh_discovery_and_reconcile(
+            Some(false),
+            Some(DisplayState::On),
+            true,
+            Some(&live),
+        );
+        loser_pool.on_display_change(Some(false), DisplayState::On);
+        loser_pool.request_off_managed(OffTrigger::DisplayOff);
+        loser_pool.request_restore_owned(false);
+        loser_pool.yield_ownership_all(YieldCause::OtherSessionActive);
+        loser_pool.yield_ownership_resource(MON_A, YieldCause::ExternalOwner, false);
+        loser_pool.quit_restore();
+        loser_pool.wait_idle_for_test();
+
+        assert!(fs.ops().is_empty());
+        assert!(ddc.calls().is_empty());
+        assert_eq!(
+            fs.read_raw(&jdir.join("session-1.json")).as_deref(),
+            Some(valid_doc.as_str())
+        );
+        assert_eq!(
+            fs.read_raw(&jdir.join("session-99.json")).as_deref(),
+            Some(valid_doc.as_str())
+        );
+
+        drop(logger);
+        let _ = std::fs::remove_dir_all(&log_dir);
+    }
+
+    #[test]
+    fn issue36_loser_failing_gate_leaves_corrupt_journal_and_tmp_untouched() {
+        let log_dir = std::env::temp_dir().join(format!(
+            "powertamer-workers-test-issue36_loser_corrupt-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&log_dir);
+        let logger = Arc::new(Logger::open(&log_dir).expect("open test logger"));
+        let fs = Arc::new(FakeJournalFs::new());
+        let clock = Arc::new(FakeClock::new(1_709_210_096_789));
+        let gate = FakeGate::new();
+        let ddc = Arc::new(FakeDdcBackend::new());
+        let discovery = Arc::new(FakeDiscovery::new(DiscoverySnapshot {
+            monitors: vec![FakeDiscovery::make_monitor(r"\\.\DISPLAY1", MON_A)],
+            ambiguous: Vec::new(),
+        }));
+        let jdir = PathBuf::from("journal");
+
+        fs.seed_file(&jdir.join("session-2.json"), "{corrupt_json");
+        fs.seed_file(&jdir.join("session-2.json.tmp"), "partial_tmp");
+        fs.seed_file(&jdir.join("session-9.json"), "{corrupt_dead");
+        fs.seed_file(&jdir.join("session-9.json.tmp"), "dead_tmp");
+
+        let _winner_lease = gate.try_acquire().expect("winner holds gate");
+        assert_eq!(
+            gate.try_acquire().err(),
+            Some(crate::gate::GateError::AlreadyHeld)
+        );
+
+        let loser_journal = Arc::new(JournalWriter::open_unavailable(
+            Some(2),
+            fs.clone(),
+            clock.clone(),
+        ));
+        let loser_pool = MonitorWorkerPool::with_options(
+            auth_console(2),
+            loser_journal,
+            ddc.clone(),
+            discovery,
+            clock,
+            logger.clone(),
+            DEFAULT_MAX_CONCURRENT_DDC,
+            QUIRKS_TABLE,
+            0,
+        );
+
+        let live: HashSet<u32> = [2].into_iter().collect();
+        loser_pool.refresh_discovery_and_reconcile(
+            Some(false),
+            Some(DisplayState::On),
+            true,
+            Some(&live),
+        );
+        loser_pool.quit_restore();
+
+        assert!(fs.ops().is_empty());
+        assert!(ddc.calls().is_empty());
+        assert_eq!(fs.all_paths().len(), 4);
+        assert_eq!(
+            fs.read_raw(&jdir.join("session-2.json")).as_deref(),
+            Some("{corrupt_json")
+        );
+        assert_eq!(
+            fs.read_raw(&jdir.join("session-2.json.tmp")).as_deref(),
+            Some("partial_tmp")
+        );
+
+        drop(logger);
+        let _ = std::fs::remove_dir_all(&log_dir);
+    }
+
+    #[test]
+    fn issue36_same_account_session_handoff_migrates_dead_session_after_gate_release() {
+        let log_dir = std::env::temp_dir().join(format!(
+            "powertamer-workers-test-issue36_handoff-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&log_dir);
+        let logger = Arc::new(Logger::open(&log_dir).expect("open test logger"));
+        let fs = Arc::new(FakeJournalFs::new());
+        let clock = Arc::new(FakeClock::new(1_709_210_096_789));
+        let gate = FakeGate::new();
+        let ddc = Arc::new(FakeDdcBackend::new());
+        ddc.set_monitor(MON_A, FakeMonitorBehavior::default());
+        let discovery = Arc::new(FakeDiscovery::new(DiscoverySnapshot {
+            monitors: vec![FakeDiscovery::make_monitor(r"\\.\DISPLAY1", MON_A)],
+            ambiguous: Vec::new(),
+        }));
+        let jdir = PathBuf::from("journal");
+
+        // Session 1 acquires gate, turns MON_A off, then exits/drops writer+lease with entry intact.
+        {
+            let lease1 = gate.try_acquire().expect("session 1 acquires gate");
+            let journal1 = Arc::new(JournalWriter::open(
+                lease1,
+                jdir.clone(),
+                Some(1),
+                fs.clone(),
+                clock.clone(),
+                &logger,
+            ));
+            let pool1 = MonitorWorkerPool::with_options(
+                auth_console(1),
+                journal1.clone(),
+                ddc.clone(),
+                discovery.clone(),
+                clock.clone(),
+                logger.clone(),
+                DEFAULT_MAX_CONCURRENT_DDC,
+                QUIRKS_TABLE,
+                0,
+            );
+            let _ = pool1.refresh_discovery_only();
+            opt_in(&pool1, MON_A);
+            pool1.request_off_managed(OffTrigger::DisplayOff);
+            pool1.wait_idle_for_test();
+            assert_eq!(ddc.current_vcp_0xd6(MON_A), Some(5));
+            assert!(fs.read_raw(&jdir.join("session-1.json")).is_some());
+        }
+        assert!(!gate.is_held());
+
+        // Session 2 acquires gate, opens new JournalWriter, and migrates dead session 1 cleanly.
+        let lease2 = gate.try_acquire().expect("session 2 acquires gate");
+        let journal2 = Arc::new(JournalWriter::open(
+            lease2,
+            jdir.clone(),
+            Some(2),
+            fs.clone(),
+            clock.clone(),
+            &logger,
+        ));
+        let pool2 = MonitorWorkerPool::with_options(
+            auth_console(2),
+            journal2.clone(),
+            ddc.clone(),
+            discovery,
+            clock,
+            logger.clone(),
+            DEFAULT_MAX_CONCURRENT_DDC,
+            QUIRKS_TABLE,
+            0,
+        );
+        let live: HashSet<u32> = [2].into_iter().collect();
+        pool2.refresh_discovery_and_reconcile(
+            Some(false),
+            Some(DisplayState::On),
+            true,
+            Some(&live),
+        );
+        pool2.wait_idle_for_test();
+
+        assert!(fs.read_raw(&jdir.join("session-1.json")).is_none());
+        assert_eq!(ddc.current_vcp_0xd6(MON_A), Some(1));
+        assert!(journal2.entries().is_empty());
+
+        drop(logger);
+        let _ = std::fs::remove_dir_all(&log_dir);
+    }
+
+    struct BlockingJournalFs {
+        inner: FakeJournalFs,
+        stall_writes: std::sync::atomic::AtomicBool,
+        entered: Mutex<bool>,
+        cv: Condvar,
+        released: std::sync::atomic::AtomicBool,
+    }
+
+    impl BlockingJournalFs {
+        fn new() -> Self {
+            Self {
+                inner: FakeJournalFs::new(),
+                stall_writes: std::sync::atomic::AtomicBool::new(false),
+                entered: Mutex::new(false),
+                cv: Condvar::new(),
+                released: std::sync::atomic::AtomicBool::new(false),
+            }
+        }
+
+        fn arm_stall(&self) {
+            self.stall_writes.store(true, Ordering::SeqCst);
+        }
+
+        fn wait_entered(&self) {
+            let mut g = self.entered.lock().unwrap_or_else(|p| p.into_inner());
+            while !*g {
+                g = self.cv.wait(g).unwrap_or_else(|p| p.into_inner());
+            }
+        }
+
+        fn release_all(&self) {
+            self.released.store(true, Ordering::SeqCst);
+            self.stall_writes.store(false, Ordering::SeqCst);
+            self.cv.notify_all();
+        }
+    }
+
+    impl crate::journal::store::JournalFs for BlockingJournalFs {
+        fn ensure_dir(&self, dir: &std::path::Path) -> std::io::Result<()> {
+            self.inner.ensure_dir(dir)
+        }
+
+        fn read_to_string(&self, path: &std::path::Path) -> std::io::Result<Option<String>> {
+            self.inner.read_to_string(path)
+        }
+
+        fn list_session_files(
+            &self,
+            dir: &std::path::Path,
+        ) -> std::io::Result<Vec<crate::journal::store::SessionFileEntry>> {
+            self.inner.list_session_files(dir)
+        }
+
+        fn write_atomic_replace(
+            &self,
+            target: &std::path::Path,
+            tmp: &std::path::Path,
+            contents: &[u8],
+        ) -> std::io::Result<()> {
+            if self.stall_writes.load(Ordering::SeqCst) {
+                let mut g = self.entered.lock().unwrap_or_else(|p| p.into_inner());
+                *g = true;
+                self.cv.notify_all();
+                while !self.released.load(Ordering::SeqCst) {
+                    g = self.cv.wait(g).unwrap_or_else(|p| p.into_inner());
+                }
+            }
+            self.inner.write_atomic_replace(target, tmp, contents)
+        }
+
+        fn quarantine_file(
+            &self,
+            src: &std::path::Path,
+            dst: &std::path::Path,
+        ) -> std::io::Result<()> {
+            self.inner.quarantine_file(src, dst)
+        }
+
+        fn remove_file_if_exists(&self, path: &std::path::Path) -> std::io::Result<()> {
+            self.inner.remove_file_if_exists(path)
+        }
+    }
+
+    #[test]
+    fn issue36_shutdown_bounded_with_stalled_journal_returns_promptly_and_keeps_record() {
+        let log_dir = std::env::temp_dir().join(format!(
+            "powertamer-workers-test-issue36_stalled_journal-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&log_dir);
+        let logger = Arc::new(Logger::open(&log_dir).expect("open test logger"));
+        let fs = Arc::new(BlockingJournalFs::new());
+        let clock = Arc::new(FakeClock::new(1_709_210_096_789));
+        let gate = FakeGate::new();
+        let lease = gate.try_acquire().expect("acquire gate");
+        let jdir = PathBuf::from("journal");
+        let journal = Arc::new(JournalWriter::open(
+            lease,
+            jdir.clone(),
+            Some(1),
+            fs.clone(),
+            clock.clone(),
+            &logger,
+        ));
+        let ddc = Arc::new(FakeDdcBackend::new());
+        ddc.set_monitor(MON_A, FakeMonitorBehavior::default());
+        let discovery = Arc::new(FakeDiscovery::new(DiscoverySnapshot {
+            monitors: vec![FakeDiscovery::make_monitor(r"\\.\DISPLAY1", MON_A)],
+            ambiguous: Vec::new(),
+        }));
+
+        let pool = MonitorWorkerPool::with_options(
+            auth_console(1),
+            journal.clone(),
+            ddc,
+            discovery,
+            clock,
+            logger.clone(),
+            DEFAULT_MAX_CONCURRENT_DDC,
+            QUIRKS_TABLE,
+            0,
+        );
+        let _ = pool.refresh_discovery_only();
+        opt_in(&pool, MON_A);
+        pool.request_off_managed(OffTrigger::DisplayOff);
+        pool.wait_idle_for_test();
+        assert_eq!(journal.entries().len(), 1);
+
+        // Stall io_lock inside a background journal write so restore's persist_intents blocks.
+        fs.arm_stall();
+        let bg_journal = Arc::clone(&journal);
+        let bg_logger = Arc::clone(&logger);
+        let bg_entry = JournalEntry {
+            record_id: "rec-unrelated-bg".to_string(),
+            resource_id: MON_B.to_string(),
+            kind: MutationKind::MonitorDdcPower,
+            policy_layer: PolicyLayer::TierPolicy,
+            operation: Operation::Off,
+            command_sent: 5,
+            value_before: Some(1),
+            observed_state: None,
+            phase: EntryPhase::Intent,
+            confidence: Confidence::Uncertain,
+            generation: 1,
+            updated_at_utc: "2024-02-29T12:34:56.789Z".to_string(),
+            missing_since_utc: None,
+            unseen_startups: 0,
+        };
+        let bg_handle = std::thread::spawn(move || {
+            let _ = bg_journal.persist_intent(bg_entry, &bg_logger);
+        });
+        fs.wait_entered();
+
+        let t0 = Instant::now();
+        pool.shutdown_restore_bounded(150);
+        let elapsed = t0.elapsed();
+        assert!(elapsed < Duration::from_millis(750), "elapsed: {elapsed:?}");
+
+        // Unresolved Off record for MON_A survived intact on disk.
+        let on_disk = fs
+            .inner
+            .read_raw(&jdir.join("session-1.json"))
+            .expect("on disk");
+        let parsed = crate::journal::codec::parse_journal(&on_disk).expect("valid json");
+        assert!(
+            parsed
+                .entries
+                .iter()
+                .any(|e| e.resource_id.eq_ignore_ascii_case(MON_A))
+        );
+
+        fs.release_all();
+        bg_handle.join().expect("join bg writer");
+        pool.wait_idle_for_test();
+        drop(logger);
+        let _ = std::fs::remove_dir_all(&log_dir);
+    }
+
+    #[test]
+    fn issue36_shutdown_bounded_with_blocked_ddc_and_exhausted_semaphore_spawns_no_duplicate_workers()
+     {
+        let log_dir = std::env::temp_dir().join(format!(
+            "powertamer-workers-test-issue36_exhausted_sem-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&log_dir);
+        let logger = Arc::new(Logger::open(&log_dir).expect("open test logger"));
+        let fs = Arc::new(FakeJournalFs::new());
+        let clock = Arc::new(FakeClock::new(1_709_210_096_789));
+        let gate = FakeGate::new();
+        let lease = gate.try_acquire().expect("acquire gate");
+        let jdir = PathBuf::from("journal");
+        let journal = Arc::new(JournalWriter::open(
+            lease,
+            jdir.clone(),
+            Some(1),
+            fs.clone(),
+            clock.clone(),
+            &logger,
+        ));
+        let ddc = Arc::new(FakeDdcBackend::new());
+        ddc.set_monitor(MON_A, FakeMonitorBehavior::default());
+        ddc.set_monitor(MON_B, FakeMonitorBehavior::default());
+        let discovery = Arc::new(FakeDiscovery::new(DiscoverySnapshot {
+            monitors: vec![
+                FakeDiscovery::make_monitor(r"\\.\DISPLAY1", MON_A),
+                FakeDiscovery::make_monitor(r"\\.\DISPLAY2", MON_B),
+            ],
+            ambiguous: Vec::new(),
+        }));
+
+        // Concurrency limit = 1 so blocking MON_A exhausts the global DDC semaphore.
+        let pool = MonitorWorkerPool::with_options(
+            auth_console(1),
+            journal.clone(),
+            ddc.clone(),
+            discovery,
+            clock,
+            logger.clone(),
+            1,
+            QUIRKS_TABLE,
+            0,
+        );
+        let _ = pool.refresh_discovery_only();
+        pool.set_instance_settings(
+            MON_A,
+            MonitorInstanceSettings {
+                opted_in: true,
+                wake_at_lock_screen: true,
+            },
+        );
+        pool.set_instance_settings(
+            MON_B,
+            MonitorInstanceSettings {
+                opted_in: true,
+                wake_at_lock_screen: false,
+            },
+        );
+        pool.request_off_managed(OffTrigger::DisplayOff);
+        pool.wait_idle_for_test();
+        assert_eq!(journal.entries().len(), 2);
+
+        // Hold the sole semaphore permit inside MON_A's restore worker; MON_B remains idle.
+        ddc.block_writes_for(MON_A);
+        pool.request_restore_owned(true);
+        ddc.wait_until_write_entered(MON_A);
+        assert!(pool.is_worker_running(MON_A));
+        assert!(!pool.is_worker_running(MON_B));
+
+        let t0 = Instant::now();
+        pool.shutdown_restore_bounded(150);
+        let elapsed = t0.elapsed();
+        assert!(elapsed < Duration::from_millis(750), "elapsed: {elapsed:?}");
+
+        assert_eq!(ddc.max_concurrent_observed(), 1);
+        let on_disk = fs.read_raw(&jdir.join("session-1.json")).expect("on disk");
+        let parsed = crate::journal::codec::parse_journal(&on_disk).expect("valid json");
+        assert_eq!(parsed.entries.len(), 2);
+
+        ddc.release_writes_for(MON_A);
+        pool.wait_idle_for_test();
+        drop(logger);
+        let _ = std::fs::remove_dir_all(&log_dir);
+    }
+
+    #[test]
+    fn issue36_shutdown_bounded_does_not_deadlock_when_logger_or_state_lock_is_contended() {
+        use std::sync::Barrier;
+
+        // 1. Contended logger lock: shutdown uses try_info / try_warn and returns immediately.
+        let h1 = make_harness(
+            "issue36_contended_log",
+            &[(r"\\.\DISPLAY1", MON_A)],
+            QUIRKS_TABLE,
+        );
+        opt_in(&h1.pool, MON_A);
+        h1.pool.request_off_managed(OffTrigger::DisplayOff);
+        h1.pool.wait_idle_for_test();
+        h1.pool.set_display_yield(true);
+
+        {
+            let _held_log = h1.logger.lock_for_test();
+            let t0 = Instant::now();
+            h1.pool.shutdown_restore_bounded(150);
+            assert!(t0.elapsed() < Duration::from_millis(300));
+        }
+
+        // 2. Held pool state lock: lock_state_until bounds wait by budget_ms without deadlocking.
+        let h2 = Arc::new(make_harness(
+            "issue36_contended_state",
+            &[(r"\\.\DISPLAY1", MON_A)],
+            QUIRKS_TABLE,
+        ));
+        let entered = Arc::new(Barrier::new(2));
+        let h2_bg = Arc::clone(&h2);
+        let entered_bg = Arc::clone(&entered);
+        let holder = std::thread::spawn(move || {
+            let _guard = h2_bg
+                .pool
+                .shared
+                .state
+                .lock()
+                .unwrap_or_else(|p| p.into_inner());
+            entered_bg.wait();
+            std::thread::sleep(Duration::from_millis(250));
+        });
+
+        entered.wait();
+        let t0 = Instant::now();
+        h2.pool.shutdown_restore_bounded(150);
+        let elapsed = t0.elapsed();
+        assert!(elapsed < Duration::from_millis(500), "elapsed: {elapsed:?}");
+        holder.join().expect("join state holder");
+    }
+
+    #[test]
+    fn pr92_inflight_off_completing_inside_shutdown_budget_chains_authorized_restore() {
+        let h = make_harness(
+            "pr92_late_off_inside",
+            &[(r"\\.\DISPLAY1", MON_A)],
+            QUIRKS_TABLE,
+        );
+        opt_in(&h.pool, MON_A);
+
+        h.ddc.block_writes_for(MON_A);
+        h.pool.request_off_managed(OffTrigger::DisplayOff);
+        h.ddc.wait_until_write_entered(MON_A);
+        assert!(h.pool.is_worker_running(MON_A));
+
+        let ddc_bg = Arc::clone(&h.ddc);
+        let releaser = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(30));
+            ddc_bg.release_writes_for(MON_A);
+        });
+
+        let t0 = Instant::now();
+        h.pool.shutdown_restore_bounded(1_500);
+        let elapsed = t0.elapsed();
+        releaser.join().expect("join releaser");
+
+        assert!(
+            elapsed < Duration::from_millis(1_000),
+            "elapsed: {elapsed:?}"
+        );
+        // Single serialized worker executed Off (5) then chained Restore (1) with no duplicate worker.
+        assert_eq!(h.ddc.max_concurrent_observed(), 1);
+        assert_eq!(h.ddc.current_vcp_0xd6(MON_A), Some(1));
+        assert!(h.journal.entries().is_empty());
+        let sets: Vec<Option<u32>> = h
+            .ddc
+            .calls()
+            .into_iter()
+            .filter(|c| c.kind == "set")
+            .map(|c| c.value)
+            .collect();
+        assert_eq!(sets, vec![Some(5), Some(1)]);
+    }
+
+    #[test]
+    fn pr92_inflight_off_completing_outside_shutdown_budget_skips_post_deadline_restore() {
+        let log_dir = std::env::temp_dir().join(format!(
+            "powertamer-workers-test-pr92_late_off_outside-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&log_dir);
+        let logger = Arc::new(Logger::open(&log_dir).expect("open test logger"));
+        let fs = Arc::new(FakeJournalFs::new());
+        let clock = Arc::new(FakeClock::new(1_709_210_096_789));
+        let gate = FakeGate::new();
+        let lease = gate.try_acquire().expect("acquire gate");
+        let jdir = PathBuf::from("journal");
+        let journal = Arc::new(JournalWriter::open(
+            lease,
+            jdir.clone(),
+            Some(1),
+            fs.clone(),
+            clock.clone(),
+            &logger,
+        ));
+        let ddc = Arc::new(FakeDdcBackend::new());
+        ddc.set_monitor(MON_A, FakeMonitorBehavior::default());
+        let discovery = Arc::new(FakeDiscovery::new(DiscoverySnapshot {
+            monitors: vec![FakeDiscovery::make_monitor(r"\\.\DISPLAY1", MON_A)],
+            ambiguous: Vec::new(),
+        }));
+        let pool = MonitorWorkerPool::with_options(
+            auth_console(1),
+            journal.clone(),
+            ddc.clone(),
+            discovery,
+            clock.clone(),
+            logger.clone(),
+            DEFAULT_MAX_CONCURRENT_DDC,
+            QUIRKS_TABLE,
+            0,
+        );
+        let _ = pool.refresh_discovery_only();
+        opt_in(&pool, MON_A);
+
+        ddc.block_writes_for(MON_A);
+        pool.request_off_managed(OffTrigger::DisplayOff);
+        ddc.wait_until_write_entered(MON_A);
+
+        let t0 = Instant::now();
+        pool.shutdown_restore_bounded(100);
+        let elapsed = t0.elapsed();
+        assert!(elapsed < Duration::from_millis(500), "elapsed: {elapsed:?}");
+
+        // Advance clock past the 100 ms shutdown deadline before releasing the blocked Off call.
+        clock.advance_ms(150);
+        ddc.release_writes_for(MON_A);
+        pool.wait_idle_for_test();
+
+        // Only the already-in-flight Off (5) ran; zero post-deadline SetVCPFeature restore calls.
+        let sets: Vec<Option<u32>> = ddc
+            .calls()
+            .into_iter()
+            .filter(|c| c.kind == "set")
+            .map(|c| c.value)
+            .collect();
+        assert_eq!(sets, vec![Some(5)]);
+        assert_eq!(ddc.current_vcp_0xd6(MON_A), Some(5));
+
+        let on_disk = fs.read_raw(&jdir.join("session-1.json")).expect("on disk");
+        let parsed = crate::journal::codec::parse_journal(&on_disk).expect("valid json");
+        assert_eq!(parsed.entries.len(), 1);
+        assert_eq!(parsed.entries[0].operation, Operation::Off);
+
+        drop(logger);
+        let _ = std::fs::remove_dir_all(&log_dir);
+    }
+
+    #[test]
+    fn pr92_worker_stalled_in_persist_intent_for_off_returns_bounded_without_duplicate_worker() {
+        let log_dir = std::env::temp_dir().join(format!(
+            "powertamer-workers-test-pr92_stalled_off_intent-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&log_dir);
+        let logger = Arc::new(Logger::open(&log_dir).expect("open test logger"));
+        let fs = Arc::new(BlockingJournalFs::new());
+        let clock = Arc::new(FakeClock::new(1_709_210_096_789));
+        let gate = FakeGate::new();
+        let lease = gate.try_acquire().expect("acquire gate");
+        let jdir = PathBuf::from("journal");
+        let journal = Arc::new(JournalWriter::open(
+            lease,
+            jdir.clone(),
+            Some(1),
+            fs.clone(),
+            clock.clone(),
+            &logger,
+        ));
+        let ddc = Arc::new(FakeDdcBackend::new());
+        ddc.set_monitor(MON_A, FakeMonitorBehavior::default());
+        ddc.set_monitor(MON_B, FakeMonitorBehavior::default());
+        let discovery = Arc::new(FakeDiscovery::new(DiscoverySnapshot {
+            monitors: vec![
+                FakeDiscovery::make_monitor(r"\\.\DISPLAY1", MON_A),
+                FakeDiscovery::make_monitor(r"\\.\DISPLAY2", MON_B),
+            ],
+            ambiguous: Vec::new(),
+        }));
+        let pool = MonitorWorkerPool::with_options(
+            auth_console(1),
+            journal.clone(),
+            ddc.clone(),
+            discovery,
+            clock.clone(),
+            logger.clone(),
+            DEFAULT_MAX_CONCURRENT_DDC,
+            QUIRKS_TABLE,
+            0,
+        );
+        let _ = pool.refresh_discovery_only();
+
+        // Seed MON_B as already owned-off, then start Off on MON_A whose persist_intent stalls.
+        opt_in(&pool, MON_B);
+        pool.request_off_managed(OffTrigger::DisplayOff);
+        pool.wait_idle_for_test();
+        assert_eq!(journal.entries().len(), 1);
+        let writes_after_mon_b = ddc.write_count();
+
+        opt_in(&pool, MON_A);
+        fs.arm_stall();
+        pool.request_off_managed(OffTrigger::DisplayOff);
+        fs.wait_entered();
+        assert!(pool.is_worker_running(MON_A));
+
+        let t0 = Instant::now();
+        pool.shutdown_restore_bounded(100);
+        let elapsed = t0.elapsed();
+        assert!(elapsed < Duration::from_millis(500), "elapsed: {elapsed:?}");
+        // Only MON_A (still stalled in Off persist_intent) + MON_B (blocked on io_lock for Restore)
+        // — zero duplicate worker spawned for MON_A.
+        assert_eq!(pool.shared.active_workers.load(Ordering::SeqCst), 2);
+
+        // MON_B's durable record survived intact on disk while stalled.
+        let on_disk = fs
+            .inner
+            .read_raw(&jdir.join("session-1.json"))
+            .expect("on disk");
+        let parsed = crate::journal::codec::parse_journal(&on_disk).expect("valid json");
+        assert!(
+            parsed
+                .entries
+                .iter()
+                .any(|e| e.resource_id.eq_ignore_ascii_case(MON_B))
+        );
+
+        // Advance clock past budget, release journal stall, and confirm MON_A never touched hardware.
+        clock.advance_ms(200);
+        fs.release_all();
+        pool.wait_idle_for_test();
+        assert_eq!(ddc.write_count(), writes_after_mon_b);
+
+        drop(logger);
+        let _ = std::fs::remove_dir_all(&log_dir);
+    }
+
+    #[test]
+    fn pr92_quit_restore_with_budget_when_io_lock_stalled_returns_promptly_and_preserves_journal() {
+        let log_dir = std::env::temp_dir().join(format!(
+            "powertamer-workers-test-pr92_quit_stalled-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&log_dir);
+        let logger = Arc::new(Logger::open(&log_dir).expect("open test logger"));
+        let fs = Arc::new(BlockingJournalFs::new());
+        let clock = Arc::new(FakeClock::new(1_709_210_096_789));
+        let gate = FakeGate::new();
+        let lease = gate.try_acquire().expect("acquire gate");
+        let jdir = PathBuf::from("journal");
+        let journal = Arc::new(JournalWriter::open(
+            lease,
+            jdir.clone(),
+            Some(1),
+            fs.clone(),
+            clock.clone(),
+            &logger,
+        ));
+        let ddc = Arc::new(FakeDdcBackend::new());
+        ddc.set_monitor(MON_A, FakeMonitorBehavior::default());
+        ddc.set_monitor(MON_B, FakeMonitorBehavior::default());
+        let discovery = Arc::new(FakeDiscovery::new(DiscoverySnapshot {
+            monitors: vec![
+                FakeDiscovery::make_monitor(r"\\.\DISPLAY1", MON_A),
+                FakeDiscovery::make_monitor(r"\\.\DISPLAY2", MON_B),
+            ],
+            ambiguous: Vec::new(),
+        }));
+        let pool = MonitorWorkerPool::with_options(
+            auth_console(1),
+            journal.clone(),
+            ddc,
+            discovery,
+            clock,
+            logger.clone(),
+            DEFAULT_MAX_CONCURRENT_DDC,
+            QUIRKS_TABLE,
+            0,
+        );
+        let _ = pool.refresh_discovery_only();
+        opt_in(&pool, MON_A);
+        pool.request_off_managed(OffTrigger::DisplayOff);
+        pool.wait_idle_for_test();
+        assert_eq!(journal.entries().len(), 1);
+
+        // Hold io_lock inside a stalled worker persisting Off intent for MON_B.
+        opt_in(&pool, MON_B);
+        fs.arm_stall();
+        pool.request_off_managed(OffTrigger::DisplayOff);
+        fs.wait_entered();
+
+        let t0 = Instant::now();
+        pool.quit_restore_with_budget(100);
+        let elapsed = t0.elapsed();
+        assert!(elapsed < Duration::from_millis(500), "elapsed: {elapsed:?}");
+
+        // Skipped close_clean; session-1.json is preserved on disk.
+        let on_disk = fs
+            .inner
+            .read_raw(&jdir.join("session-1.json"))
+            .expect("journal preserved");
+        assert!(
+            crate::journal::codec::parse_journal(&on_disk)
+                .expect("valid json")
+                .entries
+                .iter()
+                .any(|e| e.resource_id.eq_ignore_ascii_case(MON_A))
+        );
+
+        fs.release_all();
+        pool.wait_idle_for_test();
+        drop(logger);
+        let _ = std::fs::remove_dir_all(&log_dir);
+    }
+
+    #[test]
+    fn pr92_wait_all_workers_until_ignores_held_state_and_shutdown_does_zero_blocking_logger_io() {
+        // 1. Permanently held state mutex during wait_all_workers_until: returns right at deadline.
+        let h = make_harness(
+            "pr92_wait_state_held",
+            &[(r"\\.\DISPLAY1", MON_A)],
+            QUIRKS_TABLE,
+        );
+        opt_in(&h.pool, MON_A);
+        h.ddc.block_writes_for(MON_A);
+        h.pool.request_off_managed(OffTrigger::DisplayOff);
+        h.ddc.wait_until_write_entered(MON_A);
+
+        {
+            let _held_state = h
+                .pool
+                .shared
+                .state
+                .lock()
+                .unwrap_or_else(|p| p.into_inner());
+            let t0 = Instant::now();
+            let quiesced = h
+                .pool
+                .wait_all_workers_until(Instant::now() + Duration::from_millis(80));
+            let elapsed = t0.elapsed();
+            assert!(!quiesced);
+            assert!(
+                elapsed >= Duration::from_millis(60) && elapsed < Duration::from_millis(400),
+                "elapsed: {elapsed:?}"
+            );
+        }
+
+        h.ddc.release_writes_for(MON_A);
+        h.pool.wait_idle_for_test();
+
+        // 2. Contended logger lock during shutdown_restore_bounded performs zero blocking I/O and
+        //    zero logger calls (zero contended drops).
+        let h2 = make_harness(
+            "pr92_zero_log_io",
+            &[(r"\\.\DISPLAY1", MON_A)],
+            QUIRKS_TABLE,
+        );
+        opt_in(&h2.pool, MON_A);
+        h2.pool.request_off_managed(OffTrigger::DisplayOff);
+        h2.pool.wait_idle_for_test();
+        h2.pool.set_display_yield(true);
+
+        {
+            let _held_log = h2.logger.lock_for_test();
+            let t0 = Instant::now();
+            h2.pool.shutdown_restore_bounded(150);
+            assert!(t0.elapsed() < Duration::from_millis(100));
+        }
+        assert_eq!(h2.logger.dropped_lines(), 0);
     }
 }

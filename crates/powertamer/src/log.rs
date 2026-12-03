@@ -4,6 +4,7 @@ use std::fmt::Write as _;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, TryLockError};
 
 /// Diagnostic log JSON schema version emitted on every line.
@@ -72,6 +73,7 @@ struct LoggerInner {
 /// Thread-safe, bounded rotating JSON Lines logger.
 pub struct Logger {
     run_id: String,
+    contended_drops: AtomicU64,
     inner: Mutex<LoggerInner>,
 }
 
@@ -101,6 +103,7 @@ impl Logger {
 
         Self {
             run_id: generate_run_id(),
+            contended_drops: AtomicU64::new(0),
             inner: Mutex::new(LoggerInner {
                 dir: dir.map(Path::to_path_buf),
                 file_name: LOG_FILE_NAME,
@@ -154,28 +157,42 @@ impl Logger {
         truncate_on_open: bool,
     ) -> io::Result<Self> {
         fs::create_dir_all(dir)?;
+        let rotation_failed = rotation_enabled
+            && max_archives > 0
+            && recover_interrupted_rotation(dir, file_name, max_archives).is_err();
         let file = open_active_file(dir, file_name, truncate_on_open)?;
         let current_size = if truncate_on_open {
             0
         } else {
             file.metadata().map(|m| m.len()).unwrap_or(0)
         };
+        let hard_ceiling_bytes = max_bytes.saturating_mul(2);
+        let next_rotation_at = if rotation_failed {
+            let step = (max_bytes / 2).max(1);
+            current_size
+                .saturating_add(step)
+                .max(max_bytes)
+                .min(hard_ceiling_bytes)
+        } else {
+            0
+        };
         let run_id = generate_run_id();
 
         Ok(Self {
             run_id,
+            contended_drops: AtomicU64::new(0),
             inner: Mutex::new(LoggerInner {
                 dir: Some(dir.to_path_buf()),
                 file_name,
                 file: Some(file),
                 current_size,
                 max_bytes,
-                hard_ceiling_bytes: max_bytes.saturating_mul(2),
+                hard_ceiling_bytes,
                 max_archives,
                 rotation_enabled,
                 truncate_on_open,
-                rotation_failed: false,
-                next_rotation_at: 0,
+                rotation_failed,
+                next_rotation_at,
                 degraded: false,
                 dropped_lines: 0,
                 next_seq: 1,
@@ -185,6 +202,13 @@ impl Logger {
                 fail_writes: false,
             }),
         })
+    }
+
+    #[cfg(test)]
+    pub(crate) fn lock_for_test(&self) -> impl Drop + '_ {
+        self.inner
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
     #[cfg(test)]
@@ -204,11 +228,13 @@ impl Logger {
     }
 
     #[cfg(test)]
-    fn dropped_lines(&self) -> u64 {
-        self.inner
+    pub(crate) fn dropped_lines(&self) -> u64 {
+        let inner_drops = self
+            .inner
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .dropped_lines
+            .dropped_lines;
+        inner_drops.saturating_add(self.contended_drops.load(Ordering::Relaxed))
     }
 
     #[cfg(test)]
@@ -240,8 +266,44 @@ impl Logger {
             .inner
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
+        self.fold_contended_drops(&mut inner);
         let ts = format_utc_rfc3339_ms(now_unix_ms());
         inner.log_event(&self.run_id, &ts, level, event, fields);
+    }
+
+    /// Best-effort non-blocking `info` log for bounded shutdown paths (`try_lock()`).
+    #[cfg(test)]
+    pub fn try_info(&self, event: &str, fields: &[(&str, FieldValue<'_>)]) {
+        self.try_log(Level::Info, event, fields);
+    }
+
+    /// Best-effort non-blocking `warn` log for bounded shutdown paths (`try_lock()`).
+    #[cfg(test)]
+    pub fn try_warn(&self, event: &str, fields: &[(&str, FieldValue<'_>)]) {
+        self.try_log(Level::Warn, event, fields);
+    }
+
+    #[cfg(test)]
+    fn try_log(&self, level: Level, event: &str, fields: &[(&str, FieldValue<'_>)]) {
+        let mut inner = match self.inner.try_lock() {
+            Ok(guard) => guard,
+            Err(TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
+            Err(TryLockError::WouldBlock) => {
+                self.contended_drops.fetch_add(1, Ordering::Relaxed);
+                return;
+            }
+        };
+        self.fold_contended_drops(&mut inner);
+        let ts = format_utc_rfc3339_ms(now_unix_ms());
+        inner.log_event(&self.run_id, &ts, level, event, fields);
+    }
+
+    fn fold_contended_drops(&self, inner: &mut LoggerInner) {
+        let contended = self.contended_drops.swap(0, Ordering::Relaxed);
+        if contended > 0 {
+            inner.degraded = true;
+            inner.dropped_lines = inner.dropped_lines.saturating_add(contended);
+        }
     }
 
     /// Best-effort non-blocking error log + flush for panic hooks so a panic while the
@@ -253,6 +315,7 @@ impl Logger {
             Err(TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
             Err(TryLockError::WouldBlock) => return,
         };
+        self.fold_contended_drops(&mut inner);
         let ts = format_utc_rfc3339_ms(now_unix_ms());
         inner.log_event(&self.run_id, &ts, Level::Error, event, fields);
         if let Some(file) = inner.file.as_mut() {
@@ -444,6 +507,10 @@ impl LoggerInner {
 
     fn move_active_away(&self, dir: &Path, active: &Path) -> io::Result<()> {
         if self.max_archives > 0 {
+            // Complete any interrupted previous rotation before moving `active` to `staging` so
+            // an existing `.rotating` file is never overwritten.
+            recover_interrupted_rotation(dir, self.file_name, self.max_archives)?;
+
             // Move the active file to a staging path before touching existing archives so a
             // locked or missing active log never deletes or shifts older archives for nothing.
             let staging = dir.join(format!("{}.rotating", self.file_name));
@@ -453,22 +520,7 @@ impl LoggerInner {
                 Err(err) => return Err(err),
             }
 
-            let shift_result = (|| -> io::Result<()> {
-                let oldest = archive_path(dir, self.max_archives);
-                remove_if_exists(&oldest)?;
-
-                for idx in (1..self.max_archives).rev() {
-                    let src = archive_path(dir, idx);
-                    let dst = archive_path(dir, idx + 1);
-                    rename_if_exists(&src, &dst)?;
-                }
-
-                let first_archive = archive_path(dir, 1);
-                fs::rename(&staging, &first_archive)?;
-                Ok(())
-            })();
-
-            if let Err(err) = shift_result {
+            if let Err(err) = shift_staging_to_first_archive(dir, &staging, self.max_archives) {
                 let _ = fs::rename(&staging, active);
                 return Err(err);
             }
@@ -529,6 +581,51 @@ fn rename_if_exists(src: &Path, dst: &Path) -> io::Result<()> {
 
 fn archive_path(dir: &Path, index: usize) -> PathBuf {
     dir.join(format!("core.{index}.log"))
+}
+
+fn shift_staging_to_first_archive(
+    dir: &Path,
+    staging: &Path,
+    max_archives: usize,
+) -> io::Result<()> {
+    let oldest = archive_path(dir, max_archives);
+    remove_if_exists(&oldest)?;
+
+    for idx in (1..max_archives).rev() {
+        let src = archive_path(dir, idx);
+        let dst = archive_path(dir, idx + 1);
+        rename_if_exists(&src, &dst)?;
+    }
+
+    let first_archive = archive_path(dir, 1);
+    fs::rename(staging, &first_archive)?;
+    Ok(())
+}
+
+/// Recovers an interrupted rotation if `<file_name>.rotating` already exists on disk.
+///
+/// Leaves `staging` untouched on any failure so diagnostic logs are never deleted or overwritten.
+fn recover_interrupted_rotation(
+    dir: &Path,
+    file_name: &str,
+    max_archives: usize,
+) -> io::Result<()> {
+    if max_archives == 0 {
+        return Ok(());
+    }
+    let staging = dir.join(format!("{file_name}.rotating"));
+    let meta = match fs::metadata(&staging) {
+        Ok(m) => m,
+        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(err) => return Err(err),
+    };
+    if !meta.is_file() {
+        return Err(io::Error::new(
+            io::ErrorKind::AlreadyExists,
+            "staging_path_is_not_file",
+        ));
+    }
+    shift_staging_to_first_archive(dir, &staging, max_archives)
 }
 
 /// Formats a single JSON object line (without trailing newline).
@@ -1130,6 +1227,145 @@ mod tests {
         assert!(contents.contains(r#""event":"panic""#));
         assert!(contents.contains(r#""message":"written""#));
 
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn try_info_and_try_warn_skip_and_count_drops_when_contended() {
+        let dir = temp_test_dir("try_info_warn");
+        let logger = Logger::open(&dir).expect("open logger");
+
+        {
+            let _held = logger.inner.lock().expect("lock inner");
+            logger.try_info("contended_info", &[]);
+            logger.try_warn("contended_warn", &[]);
+        }
+
+        assert_eq!(logger.dropped_lines(), 2);
+        logger.try_info("after_info", &[]);
+        logger.try_warn("after_warn", &[]);
+        logger.flush();
+        assert_eq!(logger.dropped_lines(), 0);
+        drop(logger);
+
+        let contents = fs::read_to_string(dir.join("core.log")).expect("read log");
+        assert!(!contents.contains("contended_info"));
+        assert!(!contents.contains("contended_warn"));
+        assert!(contents.contains(r#""event":"log_degraded""#));
+        assert!(contents.contains(r#""dropped_lines":2"#));
+        assert!(contents.contains(r#""event":"after_info""#));
+        assert!(contents.contains(r#""event":"after_warn""#));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn startup_recovers_interrupted_rotation_when_active_missing() {
+        let dir = temp_test_dir("recover_no_active");
+        fs::write(dir.join("core.log.rotating"), "staged-line\n").expect("seed staging");
+        fs::write(dir.join("core.1.log"), "old-1\n").expect("seed archive 1");
+
+        let logger = Logger::open_with_limits(&dir, 300, 3).expect("open logger");
+        logger.info("fresh", &[]);
+        logger.flush();
+        drop(logger);
+
+        assert!(!dir.join("core.log.rotating").exists());
+        assert_eq!(
+            fs::read_to_string(dir.join("core.1.log")).expect("read archive 1"),
+            "staged-line\n"
+        );
+        assert_eq!(
+            fs::read_to_string(dir.join("core.2.log")).expect("read archive 2"),
+            "old-1\n"
+        );
+        let active = fs::read_to_string(dir.join("core.log")).expect("read active");
+        assert!(active.contains(r#""event":"fresh""#));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn startup_recovers_interrupted_rotation_preserving_active_log() {
+        let dir = temp_test_dir("recover_with_active");
+        fs::write(dir.join("core.log.rotating"), "staged-line\n").expect("seed staging");
+        fs::write(dir.join("core.log"), "existing-active\n").expect("seed active");
+        fs::write(dir.join("core.1.log"), "old-1\n").expect("seed archive 1");
+
+        let logger = Logger::open_with_limits(&dir, 300, 3).expect("open logger");
+        logger.info("appended", &[]);
+        logger.flush();
+        drop(logger);
+
+        assert!(!dir.join("core.log.rotating").exists());
+        assert_eq!(
+            fs::read_to_string(dir.join("core.1.log")).expect("read archive 1"),
+            "staged-line\n"
+        );
+        assert_eq!(
+            fs::read_to_string(dir.join("core.2.log")).expect("read archive 2"),
+            "old-1\n"
+        );
+        let active = fs::read_to_string(dir.join("core.log")).expect("read active");
+        assert!(active.starts_with("existing-active\n"));
+        assert!(active.contains(r#""event":"appended""#));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn rotation_recovers_preexisting_staging_without_overwriting_data() {
+        let dir = temp_test_dir("recover_during_rotate");
+        let logger = Logger::open_with_limits(&dir, 140, 3).expect("open logger");
+
+        // Simulate a leftover .rotating file appearing before rotation runs.
+        fs::write(dir.join("core.log.rotating"), "orphaned-staging\n").expect("seed staging");
+        logger.info("first", &[("index", FieldValue::U64(0))]);
+        logger.info("second", &[("index", FieldValue::U64(1))]);
+        logger.flush();
+        drop(logger);
+
+        assert!(!dir.join("core.log.rotating").exists());
+        // The preexisting staging became core.1.log first, then rotated to core.2.log when active rotated.
+        assert_eq!(
+            fs::read_to_string(dir.join("core.2.log")).expect("read archive 2"),
+            "orphaned-staging\n"
+        );
+        let archive_1 = fs::read_to_string(dir.join("core.1.log")).expect("read archive 1");
+        assert!(archive_1.contains(r#""event":"first""#));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn blocked_staging_recovery_preserves_staging_and_respects_hard_ceiling() {
+        let dir = temp_test_dir("recover_blocked");
+        fs::write(dir.join("core.log.rotating"), "staged-precious\n").expect("seed staging");
+        // Block oldest archive removal so shift fails.
+        fs::create_dir_all(dir.join("core.3.log")).expect("create archive blocker");
+
+        // max_bytes = 200 -> hard_ceiling_bytes = 400.
+        let logger = Logger::open_with_limits(&dir, 200, 3).expect("open logger");
+        for idx in 0..8u64 {
+            logger.info("tick", &[("index", FieldValue::U64(idx))]);
+        }
+
+        // Staging file must be preserved untouched on recovery error.
+        assert_eq!(
+            fs::read_to_string(dir.join("core.log.rotating")).expect("read staging"),
+            "staged-precious\n"
+        );
+        let active_len = fs::metadata(dir.join("core.log"))
+            .expect("active metadata")
+            .len();
+        assert!(
+            active_len <= 400,
+            "active log exceeded hard ceiling: {active_len}"
+        );
+        assert!(logger.is_degraded());
+        assert!(logger.dropped_lines() > 0);
+
+        drop(logger);
         let _ = fs::remove_dir_all(&dir);
     }
 }

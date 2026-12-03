@@ -1,5 +1,6 @@
 //! Monitor discovery, identity, quirks data, DDC/CI transport, and policy rules.
 
+pub mod config;
 pub mod ddc;
 pub mod discovery;
 pub mod identity;

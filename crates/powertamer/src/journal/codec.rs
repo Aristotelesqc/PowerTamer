@@ -89,8 +89,7 @@ fn push_opt_u32(out: &mut String, val: Option<u32>) {
 
 /// Parses and validates a persisted journal JSON document.
 pub fn parse_journal(input: &str) -> Result<JournalFile, CodecError> {
-    let mut parser = JsonParser::new(input);
-    let root = parser.parse_document()?;
+    let root = parse_json_document(input)?;
     let JsonValue::Object(obj) = root else {
         return Err(CodecError::Corrupt("root_not_object"));
     };
@@ -187,7 +186,15 @@ fn decode_entry(val: &JsonValue) -> Result<JournalEntry, CodecError> {
     })
 }
 
-fn req_str<'a>(map: &'a HashMap<String, JsonValue>, key: &str) -> Result<&'a str, CodecError> {
+pub(crate) fn parse_json_document(input: &str) -> Result<JsonValue, CodecError> {
+    let mut parser = JsonParser::new(input);
+    parser.parse_document()
+}
+
+pub(crate) fn req_str<'a>(
+    map: &'a HashMap<String, JsonValue>,
+    key: &str,
+) -> Result<&'a str, CodecError> {
     match map.get(key) {
         Some(JsonValue::Str(s)) => Ok(s.as_str()),
         Some(_) => Err(CodecError::Corrupt("expected_string")),
@@ -195,12 +202,23 @@ fn req_str<'a>(map: &'a HashMap<String, JsonValue>, key: &str) -> Result<&'a str
     }
 }
 
-fn req_non_empty_str(map: &HashMap<String, JsonValue>, key: &str) -> Result<String, CodecError> {
+pub(crate) fn req_non_empty_str(
+    map: &HashMap<String, JsonValue>,
+    key: &str,
+) -> Result<String, CodecError> {
     let s = req_str(map, key)?;
     if s.is_empty() {
         return Err(CodecError::Corrupt("empty_required_string"));
     }
     Ok(s.to_string())
+}
+
+pub(crate) fn req_bool(map: &HashMap<String, JsonValue>, key: &str) -> Result<bool, CodecError> {
+    match map.get(key) {
+        Some(JsonValue::Bool(b)) => Ok(*b),
+        Some(_) => Err(CodecError::Corrupt("expected_bool")),
+        None => Err(CodecError::Corrupt("missing_field")),
+    }
 }
 
 fn opt_str(map: &HashMap<String, JsonValue>, key: &str) -> Result<Option<String>, CodecError> {
@@ -211,7 +229,7 @@ fn opt_str(map: &HashMap<String, JsonValue>, key: &str) -> Result<Option<String>
     }
 }
 
-fn req_u64(map: &HashMap<String, JsonValue>, key: &str) -> Result<u64, CodecError> {
+pub(crate) fn req_u64(map: &HashMap<String, JsonValue>, key: &str) -> Result<u64, CodecError> {
     match map.get(key) {
         Some(JsonValue::Uint(n)) => Ok(*n),
         Some(_) => Err(CodecError::Corrupt("expected_uint")),
@@ -235,9 +253,9 @@ fn opt_u32(map: &HashMap<String, JsonValue>, key: &str) -> Result<Option<u32>, C
 }
 
 #[derive(Debug)]
-enum JsonValue {
+pub(crate) enum JsonValue {
     Null,
-    Bool,
+    Bool(bool),
     Uint(u64),
     NegOrFloat,
     Str(String),
@@ -301,8 +319,8 @@ impl<'a> JsonParser<'a> {
             b'{' => self.parse_object(depth + 1),
             b'[' => self.parse_array(depth + 1),
             b'"' => self.parse_string().map(JsonValue::Str),
-            b't' => self.consume_literal(b"true", JsonValue::Bool),
-            b'f' => self.consume_literal(b"false", JsonValue::Bool),
+            b't' => self.consume_literal(b"true", JsonValue::Bool(true)),
+            b'f' => self.consume_literal(b"false", JsonValue::Bool(false)),
             b'n' => self.consume_literal(b"null", JsonValue::Null),
             b'-' | b'0'..=b'9' => self.parse_number(),
             _ => Err(CodecError::Corrupt("unexpected_token")),
