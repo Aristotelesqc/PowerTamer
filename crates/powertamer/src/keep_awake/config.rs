@@ -37,3 +37,20 @@ pub fn save(path: &Path, enabled: bool) -> io::Result<()> {
     let json = format!(r#"{{"schema_version":{SCHEMA_VERSION},"enabled":{enabled}}}"#);
     write_atomic_replace_file(path, &temp_path_for(path), json.as_bytes())
 }
+
+/// The running core holds its shared config lease. This second lock serializes
+/// read/modify/write among running sessions that share a configuration directory.
+pub fn toggle_live(
+    path: &Path,
+    lock: &dyn crate::gate::ConfigLock,
+    current: bool,
+) -> io::Result<bool> {
+    let _lease = lock.try_acquire_exclusive().map_err(|error| match error {
+        crate::gate::GateError::AlreadyHeld => io::Error::from(io::ErrorKind::WouldBlock),
+        crate::gate::GateError::IoError { code } => io::Error::from_raw_os_error(code as i32),
+    })?;
+    load(path)?;
+    let enabled = !current;
+    save(path, enabled)?;
+    Ok(enabled)
+}

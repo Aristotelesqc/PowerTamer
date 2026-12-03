@@ -1,0 +1,11 @@
+tray-product = PowerTamer
+tray-status-ready = En cours d’exécution
+tray-status-keep-awake = Mise en veille empêchée
+tray-status-monitor-attention = Un écran requiert votre attention
+tray-status-journal-degraded = Récupération des écrans indisponible
+tray-status-readonly = Lecture seule
+tray-status-paused = En pause
+tray-keep-awake = &Empêcher la mise en veille du PC
+tray-restore-monitors = &Rallumer les écrans
+tray-open-logs = &Ouvrir le dossier des journaux
+tray-quit = &Quitter

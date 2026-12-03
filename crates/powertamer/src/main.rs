@@ -17,6 +17,8 @@ mod paths;
 mod platform;
 #[cfg(windows)]
 mod singleton;
+#[cfg(any(windows, test))]
+mod tray;
 mod workers;
 
 use cli::ForgetTarget;

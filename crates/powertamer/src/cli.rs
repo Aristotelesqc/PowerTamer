@@ -1504,6 +1504,68 @@ mod tests {
         let _ = std::fs::remove_dir_all(&base);
     }
     #[test]
+    fn tray_toggle_and_offline_cli_use_the_same_keep_awake_file() {
+        use crate::gate::test_support::FakeConfigLock;
+        use crate::keep_awake::config;
+
+        let dir =
+            std::env::temp_dir().join(format!("powertamer-tray-toggle-{}", std::process::id()));
+        let path = crate::paths::keep_awake_config_path(&dir);
+        let offline_lock = FakeConfigLock::new();
+        let live_lock = FakeConfigLock::new();
+        assert_eq!(
+            edit_config_offline(
+                || Ok(false),
+                &offline_lock,
+                0,
+                || update_keep_awake(&path, true)
+            )
+            .0,
+            0
+        );
+        let core_lease = offline_lock.try_acquire_shared().unwrap();
+        let other_session = live_lock.try_acquire_exclusive().unwrap();
+        assert_eq!(
+            config::toggle_live(&path, &live_lock, true)
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::WouldBlock
+        );
+        assert!(config::load(&path).unwrap());
+        drop(other_session);
+        assert!(!config::toggle_live(&path, &live_lock, true).unwrap());
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            r#"{"schema_version":1,"enabled":false}"#
+        );
+        assert_eq!(
+            edit_config_offline(
+                || Ok(false),
+                &offline_lock,
+                0,
+                || update_keep_awake(&path, true)
+            )
+            .0,
+            5
+        );
+        assert!(config::toggle_live(&path, &live_lock, false).unwrap());
+        drop(core_lease);
+        assert!(config::load(&path).unwrap());
+        assert_eq!(
+            edit_config_offline(
+                || Ok(false),
+                &offline_lock,
+                0,
+                || update_keep_awake(&path, false)
+            )
+            .0,
+            0
+        );
+        assert!(!config::load(&path).unwrap());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
     fn keep_awake_offline_edit_persists_and_refuses_a_running_core() {
         use crate::gate::test_support::FakeConfigLock;
         use crate::keep_awake::config;

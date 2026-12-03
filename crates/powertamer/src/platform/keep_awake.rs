@@ -103,17 +103,7 @@ impl Runtime {
         log_execution_state(&logger, baseline, "startup_before_request");
         let mut observed_context = read_competitors(baseline, &logger);
         let request = enabled.then(|| {
-            let locale = crate::i18n::windows_ui_language();
-            let reason = crate::i18n::keep_awake_reason(locale.as_deref(), |catalog, code| {
-                logger.warn(
-                    "message_fallback",
-                    &[
-                        ("locale", FieldValue::Str(catalog)),
-                        ("reason", FieldValue::Str(code)),
-                    ],
-                );
-            });
-            let mut request = KeepAwake::new(Win32PowerRequests, reason, current_power_source());
+            let mut request = new_request(&logger);
             request.set_enabled(true, |failure| log_failure(&logger, failure));
             request
         });
@@ -134,6 +124,27 @@ impl Runtime {
 
     pub fn active(&self) -> bool {
         self.request.as_ref().is_some_and(KeepAwake::active)
+    }
+
+    pub fn set_live_enabled(&mut self, enabled: bool) {
+        let was_held = self.request_may_be_held();
+        let request = match (&mut self.request, enabled) {
+            (Some(request), _) => request,
+            (slot @ None, true) => slot.insert(new_request(&self.logger)),
+            (None, false) => return,
+        };
+        request.set_enabled(enabled, |failure| log_failure(&self.logger, failure));
+        let held = request.request_may_be_held();
+        if held != was_held {
+            let state = sample_execution_state(held, read_execution_flags);
+            let phase = if held {
+                "request_active"
+            } else {
+                "after_release"
+            };
+            log_execution_state(&self.logger, state, phase);
+            self.observed_context = read_competitors(state, &self.logger);
+        }
     }
 
     pub fn read_observed_context(&mut self) -> &ObservedContext {
@@ -214,6 +225,20 @@ impl Runtime {
             }
         }
     }
+}
+
+fn new_request(logger: &Logger) -> KeepAwake<Win32PowerRequests> {
+    let locale = crate::i18n::windows_ui_language();
+    let reason = crate::i18n::keep_awake_reason(locale.as_deref(), |catalog, code| {
+        logger.warn(
+            "message_fallback",
+            &[
+                ("locale", FieldValue::Str(catalog)),
+                ("reason", FieldValue::Str(code)),
+            ],
+        );
+    });
+    KeepAwake::new(Win32PowerRequests, reason, current_power_source())
 }
 
 fn read_competitors(state: SystemExecutionState, logger: &Logger) -> ObservedContext {
