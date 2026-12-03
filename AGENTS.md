@@ -111,6 +111,14 @@ See [ADR 0001](docs/adr/0001-ui-stack.md).
   (`npx -y modern-web-guidance@1.0.2 search "<query>"`, then `retrieve`). The version is pinned;
   raise it only in a pull request after reviewing the new release.
 - No Tailwind, no CSS-in-JS, no component library. Plain CSS on the project's tokens.
+- Local WinUI 3 reference (mandatory): `docs/references/winui3/` holds a pinned, read-only subset
+  of Microsoft's WinUI 3 theme resources (`microsoft-ui-xaml/`), `SettingsCard`/`SettingsExpander`
+  XAML (`community-toolkit/`), and Windows 11 design guidance (`windows-design-docs/`). Before
+  creating or modifying any `.pt-*` component or token, consult `DESIGN.md` and the matching files
+  in `docs/references/winui3/` — never invent unverified WinUI 3 colours, opacities, sizes, radii,
+  or animation timings. Extract only the values PowerTamer actually uses into `DESIGN.md` and
+  `tokens.css`; never hand-edit `docs/references/winui3/` or copy XAML into app code (update only
+  via `tools/sync-winui-ref.ps1` in a dedicated pull request).
 - Visual and behavioural reference for every control: Microsoft's
   [WinUI 3 Gallery](https://github.com/microsoft/WinUI-Gallery) at commit
   [`6da9e3a`](https://github.com/microsoft/WinUI-Gallery/tree/6da9e3ab57e4bdfd00082d47b151ac96b5d7ce9a)
