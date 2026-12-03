@@ -38,6 +38,14 @@ export async function checkPage(): Promise<void> {
   } catch (error) {
     forbiddenSinkThrew = error instanceof TypeError;
   }
+  // Only enforcement events count. A failed import or fetch can also be a
+  // network error, and neither probe needs a reachable host.
+  const scriptProbeUrl = 'https://pt-self-check-script.invalid/';
+  void import(/* @vite-ignore */ scriptProbeUrl).catch(() => {});
+  void fetch('https://pt-self-check-connect.invalid/', {
+    credentials: 'omit',
+    referrerPolicy: 'no-referrer',
+  }).catch(() => {});
   await report('page', {
     observerInstalled: true,
     forbiddenSinkThrew,
@@ -66,10 +74,12 @@ export async function checkMount(): Promise<void> {
   for (const selector of nodes) {
     (document.querySelector(selector) ? foundNodes : missingNodes).push(selector);
   }
+  const root = document.documentElement;
   await report('mount', {
     foundNodes,
     missingNodes,
-    computedAccent: getComputedStyle(document.documentElement).getPropertyValue('--win-accent').trim(),
+    computedAccent: getComputedStyle(root).getPropertyValue('--win-accent').trim(),
+    appliedAccent: root.style.getPropertyValue('--win-accent').trim(),
   });
 }
 

@@ -4,7 +4,7 @@ use crate::webview_check::WebViewStatus;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Manager, WebviewWindow};
 
@@ -90,6 +90,17 @@ impl Violation {
                     self.sample == "Element innerHTML|pt-self-check-sink"
                 }
                 ("trusted-types", "trusted-types-policy") => self.sample == "proto-probe",
+                // Chromium can report a cross-origin URL as just its origin.
+                (
+                    "script-src-elem",
+                    "https://pt-self-check-script.invalid"
+                    | "https://pt-self-check-script.invalid/",
+                )
+                | (
+                    "connect-src",
+                    "https://pt-self-check-connect.invalid"
+                    | "https://pt-self-check-connect.invalid/",
+                ) => self.sample.is_empty(),
                 _ => false,
             }
     }
@@ -115,6 +126,7 @@ pub struct Mount {
     found_nodes: Vec<String>,
     missing_nodes: Vec<String>,
     computed_accent: String,
+    applied_accent: String,
 }
 
 #[derive(Default, Deserialize, Serialize)]
@@ -149,6 +161,7 @@ pub struct Measurements {
     telemetry: Option<Telemetry>,
     violations: Vec<Violation>,
     pub accent: Option<Result<AccentRamp, String>>,
+    pub accent_watcher_registered: Option<bool>,
     pub window: Window,
     pub fluent: CatalogChecks,
     pub webview: Option<WebViewStatus>,
@@ -173,6 +186,8 @@ impl Measurements {
                 .iter()
                 .any(|v| v.directive == directive && v.expected_probe())
         };
+        let script_probe_blocked = observed_probe("script-src-elem");
+        let connect_probe_blocked = observed_probe("connect-src");
         let accent = self.accent.as_ref().and_then(|result| result.as_ref().ok());
         let accent_error = self
             .accent
@@ -181,6 +196,11 @@ impl Measurements {
         let accent_matches = accent
             .zip(mount)
             .is_some_and(|(ramp, m)| ramp.accent.eq_ignore_ascii_case(&m.computed_accent));
+        // Only applyAccentRamp writes the inline property. The computed value
+        // alone can match UISettings through the stylesheet default.
+        let accent_applied = accent
+            .zip(mount)
+            .is_some_and(|(ramp, m)| ramp.accent.eq_ignore_ascii_case(&m.applied_accent));
         let catalogs_match = page.is_some_and(|p| {
             self.fluent == p.fluent
                 && self.fluent.len() == 2
@@ -204,11 +224,15 @@ impl Measurements {
                     && channel_arrived
                     && observed_probe("require-trusted-types-for")
                     && observed_probe("trusted-types")
+                    && script_probe_blocked
+                    && connect_probe_blocked
                     && unexpected_violations == 0,
                 json!({
                     "observerInstalled": page.map(|p| p.observer_installed),
                     "forbiddenSinkThrew": page.map(|p| p.forbidden_sink_threw),
                     "policyCreationBlocked": page.map(|p| p.policy_creation_blocked),
+                    "scriptProbeBlocked": script_probe_blocked,
+                    "connectProbeBlocked": connect_probe_blocked,
                     "globalTauriHidden": page.map(|p| p.global_tauri_hidden),
                     "prototypeFrozen": page.map(|p| p.prototype_frozen),
                     "bootstrapInvokeReturned": invoke_returned,
@@ -236,8 +260,10 @@ impl Measurements {
             Check::measured(
                 3,
                 "windows_accent",
-                accent_matches,
+                accent_matches && accent_applied && self.accent_watcher_registered == Some(true),
                 json!({ "uiSettings": accent, "uiSettingsError": accent_error,
+                    "appliedWinAccent": mount.map(|m| &m.applied_accent),
+                    "watcherRegistered": self.accent_watcher_registered,
                     "computedWinAccent": mount.map(|m| &m.computed_accent), "matches": accent_matches }),
                 Some("live_accent_change"),
             ),
@@ -335,7 +361,7 @@ impl SelfCheck {
     }
 
     pub fn update<R>(&self, update: impl FnOnce(&mut Measurements) -> R) -> R {
-        update(&mut self.state.lock().unwrap().0)
+        update(&mut self.state.lock().unwrap_or_else(PoisonError::into_inner).0)
     }
 
     pub fn window_created(&self, window: &WebviewWindow, started: Instant, created: Instant) {
@@ -350,7 +376,7 @@ impl SelfCheck {
     }
 
     pub fn finish(&self, outcome: &'static str, detail: Option<String>) -> i32 {
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(code) = state.1 {
             return code;
         }
@@ -475,5 +501,184 @@ mod tests {
             report.outcome = outcome;
             assert_eq!(report.exit_code(), 1);
         }
+    }
+
+    fn evaluated_check(measurements: &Measurements, id: &str) -> Check {
+        measurements
+            .report("completed", None, Duration::ZERO)
+            .checks
+            .into_iter()
+            .find(|check| check.id == id)
+            .unwrap()
+    }
+
+    #[test]
+    fn stylesheet_default_cannot_pass_without_the_applied_accent() {
+        let ramp = AccentRamp::default();
+        let mut measurements = Measurements {
+            mount: Some(Mount {
+                computed_accent: ramp.accent.clone(),
+                ..Mount::default()
+            }),
+            accent: Some(Ok(ramp.clone())),
+            accent_watcher_registered: Some(true),
+            ..Measurements::default()
+        };
+
+        let check = evaluated_check(&measurements, "windows_accent");
+        assert_eq!(check.evidence["matches"], true);
+        assert_eq!(check.evidence["appliedWinAccent"], "");
+        assert_eq!(check.status, Status::Fail);
+
+        measurements.mount.as_mut().unwrap().applied_accent = ramp.accent;
+        let check = evaluated_check(&measurements, "windows_accent");
+        assert_eq!(check.status, Status::NeedsHuman);
+    }
+
+    #[test]
+    fn matching_applied_accent_requires_successful_watcher_registration() {
+        let ramp = AccentRamp::default();
+        let mut measurements = Measurements {
+            mount: Some(Mount {
+                computed_accent: ramp.accent.clone(),
+                applied_accent: ramp.accent.clone(),
+                ..Mount::default()
+            }),
+            accent: Some(Ok(ramp)),
+            ..Measurements::default()
+        };
+
+        for registered in [None, Some(false), Some(true)] {
+            measurements.accent_watcher_registered = registered;
+            let check = evaluated_check(&measurements, "windows_accent");
+            assert_eq!(check.evidence["watcherRegistered"], json!(registered));
+            assert_eq!(
+                check.status,
+                if registered == Some(true) {
+                    Status::NeedsHuman
+                } else {
+                    Status::Fail
+                }
+            );
+        }
+    }
+
+    fn violation(directive: &str, blocked_uri: &str, sample: &str, disposition: &str) -> Violation {
+        Violation {
+            directive: directive.into(),
+            blocked_uri: blocked_uri.into(),
+            sample: sample.into(),
+            disposition: disposition.into(),
+        }
+    }
+
+    #[test]
+    fn csp_check_requires_both_enforced_source_probes() {
+        let mut measurements = Measurements {
+            page: Some(Page {
+                observer_installed: true,
+                forbidden_sink_threw: true,
+                policy_creation_blocked: true,
+                global_tauri_hidden: true,
+                prototype_frozen: true,
+                ..Page::default()
+            }),
+            mount: Some(Mount::default()),
+            telemetry: Some(Telemetry {
+                samples_received: 1,
+                ..Telemetry::default()
+            }),
+            violations: vec![
+                violation(
+                    "require-trusted-types-for",
+                    "trusted-types-sink",
+                    "Element innerHTML|pt-self-check-sink",
+                    "enforce",
+                ),
+                violation(
+                    "trusted-types",
+                    "trusted-types-policy",
+                    "proto-probe",
+                    "enforce",
+                ),
+                violation(
+                    "script-src-elem",
+                    "https://pt-self-check-script.invalid",
+                    "",
+                    "enforce",
+                ),
+                violation(
+                    "connect-src",
+                    "https://pt-self-check-connect.invalid/",
+                    "",
+                    "enforce",
+                ),
+            ],
+            ..Measurements::default()
+        };
+
+        let check = evaluated_check(&measurements, "csp_trusted_types");
+        assert_eq!(check.status, Status::Pass);
+        assert_eq!(check.evidence["scriptProbeBlocked"], true);
+        assert_eq!(check.evidence["connectProbeBlocked"], true);
+
+        for (index, evidence) in [(2, "scriptProbeBlocked"), (3, "connectProbeBlocked")] {
+            let removed = measurements.violations.remove(index);
+            let check = evaluated_check(&measurements, "csp_trusted_types");
+            assert_eq!(check.status, Status::Fail);
+            assert_eq!(check.evidence[evidence], false);
+            measurements.violations.insert(index, removed);
+        }
+    }
+
+    #[test]
+    fn unrelated_and_report_only_source_violations_are_unexpected() {
+        for violation in [
+            violation(
+                "script-src-elem",
+                "https://pt-self-check-script.invalid/other",
+                "",
+                "enforce",
+            ),
+            violation(
+                "connect-src",
+                "https://pt-self-check-script.invalid/",
+                "",
+                "enforce",
+            ),
+            violation(
+                "connect-src",
+                "https://pt-self-check-connect.invalid",
+                "",
+                "report",
+            ),
+        ] {
+            assert!(!violation.expected_probe(), "{violation:?}");
+        }
+    }
+
+    #[test]
+    fn watchdog_can_finish_after_an_update_panics() {
+        let path = std::env::temp_dir().join(format!(
+            "powertamer-self-check-poison-{}.json",
+            std::process::id()
+        ));
+        let check = SelfCheck {
+            path,
+            started_at: Instant::now(),
+            state: Arc::default(),
+        };
+
+        let result = std::panic::catch_unwind(|| check.update(|_| panic!("poison the lock")));
+        assert!(result.is_err());
+        assert!(check.state.is_poisoned());
+        check.update(|m| m.accent_watcher_registered = Some(false));
+        assert_eq!(check.finish("timed_out", None), 1);
+
+        let bytes = std::fs::read(&check.path).unwrap();
+        std::fs::remove_file(&check.path).unwrap();
+        let report: Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(report["outcome"], "timed_out");
+        assert_eq!(report["checks"][2]["evidence"]["watcherRegistered"], false);
     }
 }

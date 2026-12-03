@@ -129,6 +129,9 @@ fn setup(app: &mut tauri::App) -> tauri::Result<()> {
         });
     }
     let watcher = watch_accent_changes(app.handle().clone());
+    if let Some(check) = &check {
+        check.update(|m| m.accent_watcher_registered = Some(watcher.is_some()));
+    }
     app.manage(AppState {
         catalogs,
         backdrop,

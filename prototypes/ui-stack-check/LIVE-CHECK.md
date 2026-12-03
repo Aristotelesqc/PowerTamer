@@ -12,16 +12,25 @@ $run.ExitCode
 Get-Content -LiteralPath $report -Raw
 ```
 
-Exit code 0 means all automated checks passed. Exit code 1 means a check failed, the run
-ended early, or the report could not be written. The 20-second deadline preserves the
-evidence received so far. A `needs_human` result means the automated part passed and the visual
-check below remains. Points 7–9 have build-time evidence in [README.md](README.md).
-Keep reports outside version control.
+Exit code 0 means all automated checks passed. Visual acceptance requires completing the
+checks below. Exit code 1 means a check failed, the run ended early, or the report could not
+be written. At the 20-second deadline the watchdog writes the evidence received so far.
+Points 7–9 have build-time evidence in [README.md](README.md). Keep reports outside version control.
+
+A `needs_human` result records a successful automated observation and calls for a visual check.
+The Mica and window row records API success, the decoration setting, and visibility and timing
+from the self-check window creation path. The text scale row records the meta tag and computed
+root font size. The forced colors row records the media query state. Use the normal launch
+path below to check the rendered result.
 
 ## Visual checks (five minutes)
 
 Launch the same executable without arguments. Restore any Windows settings changed during the
 check.
+
+Record the Windows version and OS build from `winver` alongside the exit code and each visual
+result. For the WebView2 runtime version, use `evidence.current` from the check with ID `webview2`
+in the JSON report. Mark each visual check as pass, fail, or untested and include any observations.
 
 - **White flash** — Close and relaunch the executable. The first visible frame shows the app with no white flash.
 - **Mica** — With Windows transparency effects on, look at the window background and title bar. The Mica tint is visible behind the content and the native title bar is present.

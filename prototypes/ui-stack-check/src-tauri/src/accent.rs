@@ -94,6 +94,6 @@ pub fn watch_accent_changes(app: AppHandle) -> Option<AccentWatcher> {
     #[cfg(not(windows))]
     {
         let _ = app;
-        Some(AccentWatcher)
+        None
     }
 }
