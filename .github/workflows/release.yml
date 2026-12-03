@@ -1,0 +1,137 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions: {}
+
+jobs:
+  release:
+    if: ${{ !github.event.deleted }}
+    runs-on: windows-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install pinned Rust toolchain
+        run: rustup show
+      - name: Verify release tag and clean checkout
+        run: |
+          $tagPattern = '^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
+          if ($env:GITHUB_REF_TYPE -cne 'tag' -or $env:GITHUB_REF_NAME -cnotmatch $tagPattern) {
+            throw 'Expected a stable SemVer tag (vMAJOR.MINOR.PATCH).'
+          }
+          $tagCommit = git rev-parse --verify "$($env:GITHUB_REF)^{commit}"
+          if ($LASTEXITCODE -ne 0) { throw 'The release tag must point to a commit.' }
+          $head = git rev-parse HEAD
+          if ($LASTEXITCODE -ne 0 -or $tagCommit -cne $head) {
+            throw 'The checked-out commit must match the release tag.'
+          }
+          git merge-base --is-ancestor $tagCommit refs/remotes/origin/main
+          if ($LASTEXITCODE -ne 0) { throw 'The release tag must be reachable from main.' }
+
+          $tags = git tag --merged refs/remotes/origin/main --list 'v*' --sort=-version:refname
+          if ($LASTEXITCODE -ne 0) { throw 'Could not read release tags on main.' }
+          $highest = $tags | Where-Object { $_ -cmatch $tagPattern } | Select-Object -First 1
+          if ($highest -cne $env:GITHUB_REF_NAME) {
+            throw "The release tag must sort above existing stable tags on main (highest: $highest)."
+          }
+
+          $metadata = cargo metadata --locked --no-deps --format-version 1
+          if ($LASTEXITCODE -ne 0) { throw 'Could not read the Cargo workspace version.' }
+          $package = ($metadata | ConvertFrom-Json).packages | Where-Object { $_.name -ceq 'powertamer' }
+          if ("v$($package.version)" -cne $env:GITHUB_REF_NAME) {
+            throw "The release tag must match the Cargo workspace version ($($package.version))."
+          }
+          $changes = git status --porcelain --untracked-files=normal
+          if ($LASTEXITCODE -ne 0 -or $changes) { throw 'The release checkout must be clean.' }
+
+          "POWERTAMER_RELEASE_TAG=$env:GITHUB_REF_NAME" >> $env:GITHUB_ENV
+      - name: Check formatting
+        run: cargo fmt --all --check
+      - name: Lint with Clippy
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      - name: Run tests
+        run: cargo test --locked --workspace
+      - name: Build release
+        run: cargo build --locked --release --target x86_64-pc-windows-msvc
+      - name: Package portable ZIP and checksum
+        id: package
+        run: |
+          $changes = git status --porcelain --untracked-files=normal
+          if ($LASTEXITCODE -ne 0 -or $changes) { throw 'The release checkout must remain clean.' }
+
+          $exe = './target/x86_64-pc-windows-msvc/release/powertamer.exe'
+          $version = $env:POWERTAMER_RELEASE_TAG.Substring(1)
+          $actual = (& $exe --version | Out-String).TrimEnd()
+          if ($LASTEXITCODE -ne 0 -or $actual -cne "powertamer $version ($env:POWERTAMER_RELEASE_TAG, stable)") {
+            throw "Unexpected release identity: $actual"
+          }
+
+          $dist = 'target/release-package'
+          $stage = "$dist/bin"
+          $zipName = "powertamer-${env:POWERTAMER_RELEASE_TAG}-windows-x64.zip"
+          $zip = "$dist/$zipName"
+          $checksums = "$dist/SHA256SUMS.txt"
+          New-Item -ItemType Directory -Path $stage -Force | Out-Null
+          Copy-Item -LiteralPath $exe, 'LICENSE' -Destination $stage
+          @'
+          PowerTamer for Windows 11 (x64)
+
+          Verify the ZIP using SHA256SUMS.txt and the GitHub build attestation
+          before extracting its contents into %LOCALAPPDATA%\PowerTamer\bin\.
+          Windows SmartScreen may warn on first launch because 0.x builds
+          are unsigned. No administrator rights are needed.
+
+          In PowerShell:
+            $exe = "$env:LOCALAPPDATA\PowerTamer\bin\powertamer.exe"
+            & $exe
+
+          To opt in an individual supported monitor, quit PowerTamer from
+          the tray. List monitors and use the resource_id from that output:
+            & $exe --list-monitors | Out-Host
+            & $exe --opt-in '<resource_id>' | Out-Host
+          Then start PowerTamer again.
+
+          To start with idle sleep prevention enabled:
+            & $exe --keep-awake
+
+          To uninstall, quit PowerTamer from the tray. In the local physical
+          console session, run the one-shot monitor recovery command:
+            & $exe --restore-owned | Out-Host
+          Check $LASTEXITCODE. When it is 0, remove the bin directory.
+          On any other exit code, keep the executable and journal for recovery.
+          User settings, logs and recovery data are outside bin.
+          '@ | Set-Content -LiteralPath "$stage/README.txt" -Encoding utf8
+          $files = @("$stage/powertamer.exe", "$stage/LICENSE", "$stage/README.txt")
+          Compress-Archive -LiteralPath $files -DestinationPath $zip
+          $hash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  $zipName" | Set-Content -LiteralPath $checksums -Encoding ascii
+          "zip=$zip" >> $env:GITHUB_OUTPUT
+          "checksums=$checksums" >> $env:GITHUB_OUTPUT
+      - name: Attest ZIP build provenance
+        uses: actions/attest-build-provenance@977bb373ede98d70efdf65b84cb5f73e068dcc2a # v3.0.0
+        with:
+          subject-path: ${{ steps.package.outputs.zip }}
+      - name: Create draft GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_ZIP: ${{ steps.package.outputs.zip }}
+          RELEASE_CHECKSUMS: ${{ steps.package.outputs.checksums }}
+        run: |
+          gh release create $env:POWERTAMER_RELEASE_TAG $env:RELEASE_ZIP $env:RELEASE_CHECKSUMS `
+            --repo $env:GITHUB_REPOSITORY --draft --verify-tag --generate-notes

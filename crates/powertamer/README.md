@@ -56,9 +56,15 @@ and write-ahead crash recovery (ADR 0005), replacing `prototypes/pa278qv-guard/`
 
 ## CLI options
 
-All CLI output uses language-neutral `key=value` codes and data (ADR 0003).
+CLI diagnostics use language-neutral `key=value` codes and data (ADR 0003).
 
-- `--version`: print the package version and exit.
+- `--version`: print the build identity and exit without starting the core.
+  A stable release prints `powertamer 0.1.0 (v0.1.0, stable)`. A clean local build prints
+  `powertamer 0.1.0-local (v0.1.0-local, local)`. Tracked Git changes add `+dirty` to
+  the local SemVer. When Git metadata is unavailable, including in a source archive without
+  `.git`, the build uses the clean local format with commit SHA, first-parent count, and build
+  timestamp unset. Build timestamps come from the commit's UTC committer time when Git
+  metadata is available.
 - `--log-dir <path>`: override the base log directory (logs use `session-<id>\core.log` inside
   `<path>`).
 - `--journal-dir <path>`: override the journal directory (contains `session-<id>.json` and

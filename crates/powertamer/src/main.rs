@@ -1,5 +1,6 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+mod build_info;
 mod cli;
 mod clock;
 mod core;
@@ -249,7 +250,7 @@ fn main() -> ExitCode {
             attach_parent_console();
             match other {
                 Ok(CliAction::Version) => {
-                    cli::write_stdout_lines(&[format!("powertamer {}", env!("CARGO_PKG_VERSION"))]);
+                    cli::write_stdout_lines(&[build_info::version_line()]);
                     ExitCode::SUCCESS
                 }
                 Ok(CliAction::ListMonitors { config_dir }) => cli::run_list_monitors(config_dir),
