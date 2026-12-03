@@ -1,6 +1,7 @@
 :root {
   /* Common_themeresources_any.xaml references these OS resources by key.
-     Hex fallbacks come from DESIGN.md and the UI stack prototype. */
+     The UI stack prototype supplied the default Windows blue fallbacks below.
+     WinRT UISettings supplies the current ramp at runtime. */
   /* SystemAccentColor */
   --win-accent: #0078d4;
   /* SystemAccentColorLight1 */
@@ -13,8 +14,6 @@
   --win-accent-dark-1: #005fb8;
   /* SystemAccentColorDark2 */
   --win-accent-dark-2: #003e92;
-  /* SystemAccentColorDark3 (WinRT accent slot; no literal in the XAML) */
-  --win-accent-dark-3: #001a68;
 
   /* TextBlock_themeresources.xaml: BaseTextBlockStyle uses XamlAutoFontFamily.
      Windows typography.md supplies line metrics; DESIGN.md selects the CSS optical stacks. */
@@ -118,10 +117,14 @@
   --surface-card: light-dark(#ffffffb3, #ffffff0d);
   /* CardBackgroundFillColorSecondary */
   --surface-card-secondary: light-dark(#f6f6f680, #ffffff08);
-  /* ContentDialog_themeresources.xaml: ContentDialogTopOverlay → LayerFillColorAltBrush */
-  --surface-dialog: light-dark(#fff, #ffffff0d);
+  /* ContentDialog_themeresources.xaml: ContentDialogTopOverlay over ContentDialogBackground. */
+  --surface-dialog: light-dark(#fff, #2b2b2b);
   /* ContentDialog_themeresources.xaml: ContentDialogBackground → SolidBackgroundFillColorBaseBrush */
   --surface-dialog-footer: light-dark(#f3f3f3, #202020);
+  /* ComboBoxDropDownBackground → AcrylicInAppFillColorDefaultBrush (AcrylicBrush_themeresources.xaml).
+     Approximate its tint and luminosity as sRGB alpha layers; use FallbackColor for solid fill. */
+  --surface-picker: light-dark(rgb(252 252 252 / 85%), rgb(44 44 44 / 96.6%));
+  --surface-picker-solid: light-dark(#f9f9f9, #2c2c2c);
   /* ContentDialog_themeresources.xaml: ContentDialogSmokeFill → SmokeFillColorDefaultBrush */
   --surface-scrim: #0000004d;
 
@@ -205,6 +208,8 @@
     --surface-card-secondary: Canvas;
     --surface-dialog: Canvas;
     --surface-dialog-footer: Canvas;
+    --surface-picker: Canvas;
+    --surface-picker-solid: Canvas;
     /* ContentDialog_themeresources.xaml: HighContrast ContentDialogSmokeFill opacity. */
     --surface-scrim: color-mix(in srgb, Canvas 80%, transparent);
     --stroke-card: CanvasText;
@@ -215,19 +220,20 @@
     --control-fill-default: ButtonFace;
     --control-fill-hover: ButtonFace;
     --control-fill-active: ButtonFace;
-    --control-fill-disabled: Canvas;
-    --control-alt-fill: Canvas;
-    --control-alt-fill-hover: Canvas;
-    --control-alt-fill-active: Canvas;
+    --control-fill-disabled: ButtonFace;
+    --control-alt-fill: ButtonFace;
+    --control-alt-fill-hover: ButtonFace;
+    --control-alt-fill-active: ButtonFace;
     /* Selected components pair Highlight with HighlightText in their own rules. */
-    --control-subtle-hover: Canvas;
-    --control-subtle-active: Canvas;
+    --control-subtle-hover: ButtonFace;
+    --control-subtle-active: ButtonFace;
     --text-primary: CanvasText;
     --text-secondary: CanvasText;
     --text-tertiary: CanvasText;
     --text-disabled: GrayText;
     --text-on-accent-primary: HighlightText;
-    --accent-text: Highlight;
+    /* AccentTextFillColorPrimaryBrush → SystemColorWindowTextColor. */
+    --accent-text: CanvasText;
     --accent-fill-default: Highlight;
     --accent-fill-hover: Highlight;
     --accent-fill-active: Highlight;

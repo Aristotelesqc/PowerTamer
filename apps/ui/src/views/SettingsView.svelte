@@ -16,6 +16,6 @@
 
   p {
     margin-block: 0;
-    color: var(--accent-text);
+    color: var(--text-secondary);
   }
 </style>

@@ -1,6 +1,7 @@
 use serde::Serialize;
 use tauri::{AppHandle, Emitter};
 use windows::Foundation::TypedEventHandler;
+use windows::UI::Color;
 use windows::UI::ViewManagement::{UIColorType, UISettings};
 use windows::core::IInspectable;
 
@@ -13,6 +14,27 @@ pub struct AccentRamp {
     dark1: String,
     dark2: String,
     dark3: String,
+}
+
+impl AccentRamp {
+    fn read(
+        get_color: impl Fn(UIColorType) -> windows::core::Result<Color>,
+    ) -> windows::core::Result<Self> {
+        let read_hex = |kind| get_color(kind).map(hex);
+        Ok(Self {
+            accent: read_hex(UIColorType::Accent)?,
+            light1: read_hex(UIColorType::AccentLight1)?,
+            light2: read_hex(UIColorType::AccentLight2)?,
+            light3: read_hex(UIColorType::AccentLight3)?,
+            dark1: read_hex(UIColorType::AccentDark1)?,
+            dark2: read_hex(UIColorType::AccentDark2)?,
+            dark3: read_hex(UIColorType::AccentDark3)?,
+        })
+    }
+}
+
+fn hex(color: Color) -> String {
+    format!("#{:02x}{:02x}{:02x}", color.R, color.G, color.B)
 }
 
 pub struct AccentSettings {
@@ -41,20 +63,7 @@ impl AccentSettings {
     }
 
     pub fn read(&self) -> windows::core::Result<AccentRamp> {
-        let hex = |kind| {
-            self.settings
-                .GetColorValue(kind)
-                .map(|color| format!("#{:02x}{:02x}{:02x}", color.R, color.G, color.B))
-        };
-        Ok(AccentRamp {
-            accent: hex(UIColorType::Accent)?,
-            light1: hex(UIColorType::AccentLight1)?,
-            light2: hex(UIColorType::AccentLight2)?,
-            light3: hex(UIColorType::AccentLight3)?,
-            dark1: hex(UIColorType::AccentDark1)?,
-            dark2: hex(UIColorType::AccentDark2)?,
-            dark3: hex(UIColorType::AccentDark3)?,
-        })
+        AccentRamp::read(|kind| self.settings.GetColorValue(kind))
     }
 }
 
@@ -63,5 +72,52 @@ impl Drop for AccentSettings {
         if let Some(token) = self.subscription {
             let _ = self.settings.RemoveColorValuesChanged(token);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn formats_zero_padded_lowercase_rgb_without_alpha() {
+        let color = Color {
+            A: 0x80,
+            R: 0x00,
+            G: 0x0b,
+            B: 0xfe,
+        };
+        assert_eq!(hex(color), "#000bfe");
+    }
+
+    #[test]
+    fn maps_all_seven_windows_accent_slots() {
+        let ramp = AccentRamp::read(|kind| {
+            let red = match kind {
+                UIColorType::Accent => 1,
+                UIColorType::AccentLight1 => 2,
+                UIColorType::AccentLight2 => 3,
+                UIColorType::AccentLight3 => 4,
+                UIColorType::AccentDark1 => 5,
+                UIColorType::AccentDark2 => 6,
+                UIColorType::AccentDark3 => 7,
+                _ => panic!("unexpected UIColorType"),
+            };
+            Ok(Color {
+                A: 255,
+                R: red,
+                G: 0,
+                B: 0,
+            })
+        })
+        .unwrap();
+
+        assert_eq!(ramp.accent, "#010000");
+        assert_eq!(ramp.light1, "#020000");
+        assert_eq!(ramp.light2, "#030000");
+        assert_eq!(ramp.light3, "#040000");
+        assert_eq!(ramp.dark1, "#050000");
+        assert_eq!(ramp.dark2, "#060000");
+        assert_eq!(ramp.dark3, "#070000");
     }
 }

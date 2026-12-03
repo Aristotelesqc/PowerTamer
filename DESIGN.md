@@ -13,6 +13,7 @@ colors:
   surface-card: "#FBFBFB"
   surface-card-secondary: "#F5F5F5"
   surface-dialog: "#FFFFFF"
+  surface-picker-solid: "#F9F9F9"
   control-fill-default: "#FBFBFB"
   control-fill-hover: "#F6F6F6"
   control-fill-active: "#F5F5F5"
@@ -162,10 +163,10 @@ components:
     textColor: "{colors.text-primary}"
     typography: "{typography.body}"
     rounded: "{rounded.control}"
-    padding: "{spacing.space-3}"
+    padding: "{spacing.space-3}" # Inline-start from ComboBoxPadding
     height: 2rem
   combobox-picker:
-    backgroundColor: "{colors.surface-dialog}"
+    backgroundColor: "{colors.surface-picker-solid}"
     textColor: "{colors.text-primary}"
     typography: "{typography.body}"
     rounded: "{rounded.overlay}"
@@ -247,7 +248,7 @@ PowerTamer is a serious Windows 11 system utility. Its settings window (`powerta
 - **Stance:** Calm, neutral, and legible in both light and dark themes. Never a gamer PC tuner: no neon glow, no RGB gradients, no speedometer gauges, no aggressive angles, no "boost" language, and never dark-only. Deviate from a Windows convention only deliberately and with a reason.
 - **Native integration:** The window runs in Tauri 2 on evergreen WebView2 (Windows 11 only) with a native title bar (`decorations: true`, preserving Windows 11 Snap Layouts), a Mica backdrop, Segoe UI Variable, the live Windows accent ramp, and high-contrast support. See [ADR 0001](docs/adr/0001-ui-stack.md).
 - **Visual and behavioural reference:** Compare every control in light, dark, and high contrast against Microsoft's [WinUI 3 Gallery](https://github.com/microsoft/WinUI-Gallery/tree/6da9e3ab57e4bdfd00082d47b151ac96b5d7ce9a) at commit `6da9e3a` and the Windows 11 Settings app. Use the Gallery as a reference, not code to copy: components stay plain HTML and modern CSS.
-- **Relationship to `tokens.css`:** `src/styles/tokens.css` is the executable source of CSS values ([ADR 0002](docs/adr/0002-css-architecture.md)), kept in sync with this file by an automated check (`#30`). Because the `@google/design.md` 0.4.0 front-matter schema holds a single color per token and eight component properties, the YAML front matter stores the light-theme sRGB baseline for component-referenced colors, the type ramp, radii, spacing, and component dimensions. Light/dark `light-dark()` pairs, exact WinUI translucent alpha formulas, the runtime Windows accent ramp, stroke/focus/disabled tokens, and `@media (forced-colors: active)` mappings live in the prose below. Therefore, `#30`'s token-sync check must validate resolved semantic values (including sRGB alpha compositing against each token's declared reference surface), not merely string equality against `tokens.css`, and must verify runtime accent injection, dark theme, and `@media (forced-colors: active)` in separate CSS/runtime checks.
+- **Relationship to `tokens.css`:** `src/styles/tokens.css` is the executable source of CSS values ([ADR 0002](docs/adr/0002-css-architecture.md)). The YAML front matter stores light-theme sRGB baselines, the type ramp, radii, spacing, and component dimensions. The tables below also document the dark theme, translucent fills, runtime accent, and forced colors. `pnpm --dir apps/ui run check:tokens` checks documented token names, duplicate declarations within a CSS scope, and directly comparable literals.
 
 ## Colors
 
@@ -256,7 +257,7 @@ The palette is mostly neutral. Color is reserved for the active Windows accent o
 ### Runtime Accent and Theme Pairing
 
 - **Dual-theme tokens:** Every semantic token in `tokens.css` pairs light and dark values using CSS `light-dark(light, dark)`.
-- **Runtime system accent:** At runtime, the UI's Rust side reads the Windows accent ramp from WinRT `UISettings` and injects `--win-accent`, `--win-accent-light-1..3`, and `--win-accent-dark-1..3` onto `:root`. CSS defines Windows default blue fallbacks (`--win-accent: #0078D4`, `--win-accent-dark-1: #005FB8`, `--win-accent-light-2: #60CDFF`), so `--accent-fill-default` resolves to `var(--win-accent-dark-1)` (`#005FB8`) in light mode and `var(--win-accent-light-2)` (`#60CDFF`) in dark mode.
+- **Runtime system accent:** Rust reads the current Windows ramp through WinRT `UISettings`. The page sets `--win-accent`, `--win-accent-light-1`, `--win-accent-light-2`, `--win-accent-light-3`, `--win-accent-dark-1`, and `--win-accent-dark-2` on `:root`. The pinned XAML identifies the Windows resource keys. The hex literals in CSS are the default Windows blue fallbacks carried forward from the UI stack prototype. With those fallbacks, `--accent-fill-default` uses `var(--win-accent-dark-1)` (`#005FB8`) in light mode and `var(--win-accent-light-2)` (`#60CDFF`) in dark mode.
 - **Derived accent states ([ADR 0002](docs/adr/0002-css-architecture.md)):** Hover and pressed accent fills always derive via WinUI 3's exact `color-mix(in srgb, var(--accent-fill-default) 90%, transparent)` (`--accent-fill-hover`, `AccentFillColorSecondaryBrush` `Opacity="0.9"`) and `color-mix(in srgb, var(--accent-fill-default) 80%, transparent)` (`--accent-fill-active`, `AccentFillColorTertiaryBrush` `Opacity="0.8"`); never mix with `#000000` and never use `color-mix(in oklch, …)`. Resting (`#005FB8`, `6.50:1`), hover (`#186EBE`, `5.30:1`), and High Contrast (`forced-colors: active`) all exceed WCAG AA `4.5:1`. In light mode, WinUI 3's transient mouse-down `:active` fill composites to `#317DC4` (`4.32:1` over `#F3F3F3`) / `#327EC5` (`4.26:1` over `#FBFBFB`) against `#FFFFFF` (and `#52A9D3`, `8.04:1` vs `#000000` in dark mode). Rather than altering Windows 11's pressed appearance, PowerTamer preserves WinUI 3's exact `80%` active fill and excludes the transient `:active` accent state from static YAML component contrast checks. Both `#30` and `#51` must still validate resting/hover runtime Windows accent ramps and card-composited contrast.
 - **Signal foreground rule:** `--status-*-fg` tokens are for icons and compact status glyphs only, never multi-line paragraphs. `InfoBar` body text always uses `--text-primary`.
 - **Front-matter sRGB baseline and compositing surface:** Where WinUI 3 uses translucent overlays (`rgb(... / alpha)`) or `color-mix(..., transparent)`, the YAML front matter records the sRGB hex rounded half-up (`Math.round(fg * alpha + bg * (1 - alpha))`) so automated WCAG contrast checks evaluate the rendered appearance:
@@ -266,7 +267,7 @@ The palette is mostly neutral. Color is reserved for the active Windows accent o
 
 ### YAML-to-CSS Key Mapping
 
-This table maps `@google/design.md` front-matter keys to [ADR 0002](docs/adr/0002-css-architecture.md) CSS custom properties in `src/styles/tokens.css` for the automated token-sync check (`check-tokens-sync`, `#30`). Because `tokens.css` holds `light-dark()`, `rgb(... / alpha)`, and `color-mix(in srgb, …, transparent)` formulas while the YAML front matter holds resolved light-theme sRGB baselines, `#30`'s token-sync check must validate resolved semantic values (including sRGB alpha compositing against each token's declared reference surface), not merely string equality. Runtime Windows accent injection, dark-theme contrast, card-composited contrast, and `@media (forced-colors: active)` mappings must be tested in separate CSS/runtime checks (`#30` / `#51`). CSS-only tokens (`--accent-fill-active`, `--stroke-*`, `--focus-*`, `--text-tertiary`, `--text-disabled`, `--control-fill-disabled`) live outside the YAML schema and are verified directly in `tokens.css`.
+This table maps `@google/design.md` front-matter keys to CSS custom properties in `src/styles/tokens.css`. The sync check compares opaque light colors, spacing, radii, font sizes, component dimensions and motion literals where both files specify the same value. Composited baselines, the conditional window fill, runtime accents and CSS aliases receive name coverage. Validate dark and forced colors, actual accent updates and rendered contrast in WebView2 (`#30` / `#51`).
 
 | YAML Key | ADR 0002 CSS Custom Property | Light Baseline / Reference Surface |
 |---|---|---|
@@ -278,6 +279,7 @@ This table maps `@google/design.md` front-matter keys to [ADR 0002](docs/adr/000
 | `colors.surface-card` | `--surface-card` | `#FBFBFB` (over `#F3F3F3`) |
 | `colors.surface-card-secondary` | `--surface-card-secondary` | `#F5F5F5` (over `#F3F3F3`) |
 | `colors.surface-dialog` | `--surface-dialog` | `#FFFFFF` (opaque) |
+| `colors.surface-picker-solid` | `--surface-picker-solid` | `#F9F9F9` (acrylic fallback) |
 | `colors.control-fill-default` | `--control-fill-default` | `#FBFBFB` (over `#F3F3F3`) |
 | `colors.control-fill-hover` | `--control-fill-hover` | `#F6F6F6` (over `#F3F3F3`) |
 | `colors.control-fill-active` | `--control-fill-active` | `#F5F5F5` (over `#F3F3F3`) |
@@ -303,19 +305,26 @@ Values below are verified against our pinned local WinUI 3 XAML subset in `docs/
 | `--surface-window` | `SolidBackgroundFillColorBase` | `transparent` (`#F3F3F3` when `[data-backdrop="solid"]`) | `transparent` (`#202020` when `[data-backdrop="solid"]`) | `Canvas` | Window backdrop and `:root[data-backdrop="solid"]` fallback |
 | `--surface-card` | `CardBackgroundFillColorDefault` | `rgb(255 255 255 / 0.702)` *(sRGB `#FBFBFB` over `#F3F3F3`)* | `rgb(255 255 255 / 0.051)` *(sRGB `#2B2B2B` over `#202020`)* | `Canvas` | `SettingsCard`, `SettingsExpander` header and nested `SettingsExpander` item rows (`DefaultSettingsExpanderItemStyle`) |
 | `--surface-card-secondary` | `CardBackgroundFillColorSecondary` | `rgb(246 246 246 / 0.502)` *(sRGB `#F5F5F5` over `#F3F3F3`)* | `rgb(255 255 255 / 0.0314)` *(sRGB `#272727` over `#202020`)* | `Canvas` | Raw `Expander` content areas, comparison table headers (`thead th`), inset log/detail blocks |
-| `--surface-dialog` | `LayerFillColorAlt` (`ContentDialogTopOverlay`) / `ContentDialogBackground` (`SolidBackgroundFillColorBase`) | `#FFFFFF` body (`#F3F3F3` command footer) | `rgb(255 255 255 / 0.051)` *(sRGB `#2B2B2B` over `#202020`)* body (`#202020` command footer) | `Canvas` | `ContentDialog` surface and `::picker(select)` popup |
+| `--surface-dialog` | `ContentDialogTopOverlay` (`LayerFillColorAlt`) over `ContentDialogBackground` | `#FFFFFF` | `#2B2B2B` (white at `13/255` over `#202020`) | `Canvas` | Opaque `ContentDialog` body |
+| `--surface-dialog-footer` | `ContentDialogBackground` (`SolidBackgroundFillColorBase`) | `#F3F3F3` | `#202020` | `Canvas` | `ContentDialog` command footer |
+| `--surface-picker` | `ComboBoxDropDownBackground` → `AcrylicInAppFillColorDefaultBrush` | `rgb(252 252 252 / 85%)` | `rgb(44 44 44 / 96.6%)` | `Canvas` | `::picker(select)` acrylic tint |
+| `--surface-picker-solid` | `AcrylicInAppFillColorDefaultBrush` (`FallbackColor`) | `#F9F9F9` | `#2C2C2C` | `Canvas` | Solid `::picker(select)` fallback |
 | `--stroke-card` | `CardStrokeColorDefault` | `rgb(0 0 0 / 0.0588)` | `rgb(0 0 0 / 0.098)` | `CanvasText` | `1px` card perimeter border and single `1px` top border on `SettingsExpander` item rows (`SettingsExpanderItemBorderThickness`: `0,1,0,0`) |
 | `--stroke-divider` | `DividerStrokeColorDefault` | `rgb(0 0 0 / 0.0588)` | `rgb(255 255 255 / 0.0824)` | `CanvasText` | `1px` horizontal divider inside blocks (slider rows, tables, inset detail lists) |
 | `--control-fill-default` | `ControlFillColorDefault` | `rgb(255 255 255 / 0.702)` *(sRGB `#FBFBFB` over `#F3F3F3`)* | `rgb(255 255 255 / 0.0588)` *(sRGB `#2E2E2E` over `#202020`)* | `ButtonFace` | Standard button and `ComboBox` rest fill |
 | `--control-fill-hover` | `ControlFillColorSecondary` | `rgb(249 249 249 / 0.502)` *(sRGB `#F6F6F6` over `#F3F3F3`)* | `rgb(255 255 255 / 0.0824)` *(sRGB `#323232` over `#202020`)* | `ButtonFace` | Standard button and `ComboBox` hover fill |
 | `--control-fill-active` | `ControlFillColorTertiary` | `rgb(249 249 249 / 0.302)` *(sRGB `#F5F5F5` over `#F3F3F3`)* | `rgb(255 255 255 / 0.0314)` *(sRGB `#272727` over `#202020`)* | `ButtonFace` | Standard button and `ComboBox` pressed fill |
-| `--control-fill-disabled` | `ControlFillColorDisabled` | `rgb(249 249 249 / 0.302)` | `rgb(255 255 255 / 0.0431)` | `Canvas` | Disabled button and `ComboBox` fill |
-| `--control-alt-fill` / `-hover` / `-active` | `ControlAltFillColorSecondary` / `Tertiary` / `Quarternary` | `rgb(0 0 0 / 0.0235)` / `0.0588` / `0.0941` *(rest sRGB `#EDEDED` over `#F3F3F3`)* | `rgb(0 0 0 / 0.098)` / `rgb(255 255 255 / 0.0431)` / `0.0706` *(rest sRGB `#1D1D1D` over `#202020`)* | `Canvas` | Off/unchecked toggle track, checkbox, and radio rest/hover/pressed fill |
-| `--control-subtle-hover` | `SubtleFillColorSecondary` | `rgb(0 0 0 / 0.0353)` *(sRGB `#EAEAEA` over `#F3F3F3`)* | `rgb(255 255 255 / 0.0588)` *(sRGB `#2E2E2E` over `#202020`)* | `Highlight` / `Canvas` | Selected nav item, hovered subtle button, hovered row |
-| `--control-subtle-active` | `SubtleFillColorTertiary` | `rgb(0 0 0 / 0.0235)` *(sRGB `#EDEDED` over `#F3F3F3`)* | `rgb(255 255 255 / 0.0392)` *(sRGB `#292929` over `#202020`)* | `Canvas` | Pressed nav item and pressed subtle button |
+| `--control-fill-disabled` | `ControlFillColorDisabled` | `rgb(249 249 249 / 0.302)` | `rgb(255 255 255 / 0.0431)` | `ButtonFace` | Disabled button and `ComboBox` fill |
+| `--control-alt-fill` / `-hover` / `-active` | `ControlAltFillColorSecondary` / `Tertiary` / `Quarternary` | `rgb(0 0 0 / 0.0235)` / `0.0588` / `0.0941` *(rest sRGB `#EDEDED` over `#F3F3F3`)* | `rgb(0 0 0 / 0.098)` / `rgb(255 255 255 / 0.0431)` / `0.0706` *(rest sRGB `#1D1D1D` over `#202020`)* | `ButtonFace` | Off/unchecked toggle track, checkbox, and radio rest/hover/pressed fill |
+| `--control-subtle-hover` | `SubtleFillColorSecondary` | `rgb(0 0 0 / 0.0353)` *(sRGB `#EAEAEA` over `#F3F3F3`)* | `rgb(255 255 255 / 0.0588)` *(sRGB `#2E2E2E` over `#202020`)* | `ButtonFace` | Selected nav item, hovered subtle button, hovered row |
+| `--control-subtle-active` | `SubtleFillColorTertiary` | `rgb(0 0 0 / 0.0235)` *(sRGB `#EDEDED` over `#F3F3F3`)* | `rgb(255 255 255 / 0.0392)` *(sRGB `#292929` over `#202020`)* | `ButtonFace` | Pressed nav item and pressed subtle button |
 | `--stroke-control` | `ControlStrokeColorDefault` | `rgb(0 0 0 / 0.0588)` | `rgb(255 255 255 / 0.0706)` | `ButtonText` | Control perimeter stroke |
 | `--stroke-control-elevation` | `ControlElevationBorderBrush` | `rgb(0 0 0 / 0.1608)` *(33% stop to `0.0588`)* | `rgb(255 255 255 / 0.0941)` *(33% stop to `0.0706`)* | `ButtonText` | Bottom edge in light mode, top edge in dark mode |
 | `--stroke-control-strong` | `ControlStrongStrokeColorDefault` | `rgb(0 0 0 / 0.4471)` | `rgb(255 255 255 / 0.5451)` | `ButtonText` | Off-state switch border, radio ring, slider track |
+
+The picker tint approximates the pinned acrylic brush in sRGB. Light uses the brush's
+`0.85` luminosity opacity with zero tint opacity. Dark combines the same tint color at
+`0.96` luminosity opacity and `0.15` tint opacity (`0.96 + 0.04 × 0.15 = 0.966`).
 
 ### Text
 
@@ -334,7 +343,7 @@ Values below are verified against our pinned local WinUI 3 XAML subset in `docs/
 | `--accent-fill-hover` | `AccentFillColorSecondary` | `color-mix(in srgb, var(--accent-fill-default) 90%, transparent)` *(sRGB `#186EBE` over `#F3F3F3`)* | `color-mix(in srgb, var(--accent-fill-default) 90%, transparent)` *(sRGB `#5ABCE9` over `#202020`)* | `Highlight` | Hover on accent controls |
 | `--accent-fill-active` | `AccentFillColorTertiary` | `color-mix(in srgb, var(--accent-fill-default) 80%, transparent)` *(sRGB `#317DC4` over `#F3F3F3`, `#327EC5` over `#FBFBFB`)* | `color-mix(in srgb, var(--accent-fill-default) 80%, transparent)` *(sRGB `#52A9D3` over `#202020`, `#55ADD5` over `#2B2B2B`)* | `Highlight` | Pressed on accent controls (transient `:active`) |
 | `--text-on-accent-primary` | `TextOnAccentFillColorPrimary` | `#FFFFFF` | `#000000` | `HighlightText` | Label on accent buttons, toggle thumb when checked |
-| `--accent-text` | `AccentTextFillColorPrimaryBrush` | `#003E92` *(runtime `--win-accent-dark-2` / `SystemAccentColorDark2`)* | `#99EBFF` *(runtime `--win-accent-light-3` / `SystemAccentColorLight3`)* | `Highlight` | Subtle text actions and hyperlink buttons |
+| `--accent-text` | `AccentTextFillColorPrimaryBrush` | `#003E92` *(runtime `--win-accent-dark-2` / `SystemAccentColorDark2`)* | `#99EBFF` *(runtime `--win-accent-light-3` / `SystemAccentColorLight3`)* | `CanvasText` (`SystemColorWindowTextColor`) | Subtle text actions and hyperlink buttons |
 | `--status-caution-fg` | `SystemFillColorCaution` | `#9D5D00` | `#FCE100` | `CanvasText` | Caution `InfoBar` icon |
 | `--status-caution-bg` | `SystemFillColorCautionBackground` | `#FFF4CE` | `#433519` | `Canvas` | Caution `InfoBar` background |
 | `--status-critical-fg` | `SystemFillColorCritical` | `#C42B1C` | `#FF99A4` | `CanvasText` | Critical `InfoBar` icon, single-line unavailable or error note |
@@ -399,7 +408,7 @@ Use **Segoe UI Variable** optical families. Never set `font-size` on `html` or `
 |---|---|---|---|
 | `space-1` | `0.25rem` | `4 px` | Gap between independent `SettingsCard`s in a group |
 | `space-2` | `0.5rem` | `8 px` | Section heading bottom margin, compact inline gaps |
-| `space-3` | `0.75rem` | `12 px` | `ComboBox` inline padding, nav icon-to-label gap, switch label gap |
+| `space-3` | `0.75rem` | `12 px` | `ComboBox` inline-start padding, nav icon-to-label gap, switch label gap |
 | `space-4` | `1rem` | `16 px` | Card padding, card icon-to-text gap, `InfoBar` inline padding, narrow page inline padding |
 | `space-5` | `1.25rem` | `20 px` | Section heading top margin |
 | `space-6` | `1.5rem` | `24 px` | Page top padding, `ContentDialog` padding |
@@ -427,7 +436,7 @@ Hierarchy comes from **Mica backdrop translucency**, **tonal surface layering**,
 2. **Primary card layer:** `--surface-card` framed by `1px solid var(--stroke-card)`.
 3. **Expander and inset layers:** Nested `SettingsExpander` item rows use `--surface-card` separated by a single `1px solid var(--stroke-card)` top border (`SettingsExpander.xaml`), with no doubled `2px` seam beneath `<summary>`. Raw `Expander` content areas, table headers, and inset log/detail surfaces use `--surface-card-secondary`; internal list dividers use `1px solid var(--stroke-divider)`.
 4. **Interactive controls:** `--control-fill-default` framed by `1px solid var(--stroke-control)` plus a `1px` directional `--stroke-control-elevation` edge (`border-block-end-color` in light mode, `border-block-start-color` in dark mode) to match WinUI 3's subtle bevel.
-5. **Floating overlays:** `ContentDialog` (`<dialog>`) and `::picker(select)` rest on `--surface-dialog` with `1px solid var(--stroke-card)`, a translucent `::backdrop` scrim for modals, and subtle WinUI elevation shadow *(exact shadow blur, spread, and opacity to verify against WinUI Gallery `6da9e3a`)*.
+5. **Floating overlays:** `ContentDialog` (`<dialog>`) uses the opaque `--surface-dialog` and a translucent `::backdrop` scrim. `::picker(select)` uses the ComboBox acrylic tint over a blurred backdrop when the effect is available and transparency is enabled, with `--surface-picker-solid` as its default fill. Both use `1px solid var(--stroke-card)` and subtle WinUI elevation *(exact shadow blur, spread, and opacity to verify against WinUI Gallery `6da9e3a`)*.
 
 ### Motion
 
@@ -528,7 +537,7 @@ The settings window uses 10–12 in-house Svelte 5 components built on native HT
   - Standard (default): `--control-fill-default`, `1px solid var(--stroke-control)`, directional `--stroke-control-elevation` (`border-block-end-color` in light, `border-block-start-color` in dark).
   - Accent (`data-variant="accent"`): `--accent-fill-default` fill, `--text-on-accent-primary` text. In `forced-colors: active`, apply `forced-color-adjust: none; background-color: Highlight; color: HighlightText; border: 1px solid Highlight` so backplates never obscure the label.
   - Subtle (`data-variant="subtle"`): transparent background, `--accent-text` foreground, `--control-subtle-hover` on hover.
-- **ComboBox (`.pt-select`):** Native `<select>` styled with `appearance: base-select`, `min-block-size: 2rem` (`32 px`), `0.25rem` (`4 px`) radius, directional elevation border, and a `12 px` Fluent chevron indicator. Its `::picker(select)` uses `0.5rem` (`8 px`) radius, zero padding per `ComboBoxDropdownBorderPadding`, `--surface-dialog`, and `1px solid var(--stroke-card)`.
+- **ComboBox (`.pt-select`):** Native `<select>` styled with `appearance: base-select`, `min-block-size: 2rem` (`32 px`), `0.25rem` (`4 px`) radius, directional elevation border, and a `12 px` Fluent chevron indicator. `ComboBoxPadding` is `12,5,0,7` in XAML, which maps to `padding-inline: 0.75rem 0` and `padding-block: 0.3125rem 0.4375rem`. Its `::picker(select)` uses `0.5rem` (`8 px`) radius, zero padding per `ComboBoxDropdownBorderPadding`, the picker surface tokens, and `1px solid var(--stroke-card)`.
 
 ### Radio Buttons, Checkboxes and Sliders (`.pt-radio`, `.pt-checkbox`, `.pt-slider`)
 
@@ -618,6 +627,6 @@ The settings window renders language-neutral state and authorization data from t
 
 All static XAML colors, opacities, corner radii, thumb sizes, and animation timings have been verified against `docs/references/winui3/`. Only runtime/OS checks remain before freezing `tokens.css`:
 
-- Confirm in `#30` and `#51` that custom runtime Windows accent ramps and card-composited surfaces (`#FBFBFB` / `#2B2B2B`) pass WCAG AA contrast, and that `#30`'s `check-tokens-sync` validates resolved sRGB-composited values rather than raw strings alongside separate CSS/runtime checks for runtime accent, dark theme, and `forced-colors`.
+- Confirm in `#30` and `#51` that runtime Windows accent ramps and card-composited surfaces (`#FBFBFB` / `#2B2B2B`) pass WCAG AA contrast in WebView2.
 - Confirm floating overlay shadow blur/spread/opacity and side-by-side layout parity in a live Windows 11 Settings / WinUI 3 Gallery `6da9e3a` check.
 - Confirm `forced-colors` rendering of `ToggleSwitch` and accent buttons across all four Windows 11 contrast themes.

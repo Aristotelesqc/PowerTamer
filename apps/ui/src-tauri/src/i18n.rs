@@ -87,3 +87,108 @@ fn bundle(locale: &str, source: &str) -> Option<FluentBundle<FluentResource>> {
     }
     Some(bundle)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use fluent_syntax::ast;
+    use std::collections::{BTreeMap, BTreeSet};
+
+    type Signature<'a> = BTreeMap<(&'a str, Option<&'a str>), Option<BTreeSet<&'a str>>>;
+
+    fn collect_inline<'a>(
+        expression: &ast::InlineExpression<&'a str>,
+        vars: &mut BTreeSet<&'a str>,
+    ) {
+        let arguments = match expression {
+            ast::InlineExpression::VariableReference { id } => {
+                vars.insert(id.name);
+                return;
+            }
+            ast::InlineExpression::Placeable { expression } => {
+                collect_expression(expression, vars);
+                return;
+            }
+            ast::InlineExpression::FunctionReference { arguments, .. }
+            | ast::InlineExpression::TermReference {
+                arguments: Some(arguments),
+                ..
+            } => arguments,
+            _ => return,
+        };
+        for argument in &arguments.positional {
+            collect_inline(argument, vars);
+        }
+        for argument in &arguments.named {
+            collect_inline(&argument.value, vars);
+        }
+    }
+
+    fn collect_expression<'a>(expression: &ast::Expression<&'a str>, vars: &mut BTreeSet<&'a str>) {
+        match expression {
+            ast::Expression::Inline(inline) => collect_inline(inline, vars),
+            ast::Expression::Select { selector, variants } => {
+                collect_inline(selector, vars);
+                for variant in variants {
+                    collect_pattern(&variant.value, vars);
+                }
+            }
+        }
+    }
+
+    fn collect_pattern<'a>(pattern: &ast::Pattern<&'a str>, vars: &mut BTreeSet<&'a str>) {
+        for element in &pattern.elements {
+            if let ast::PatternElement::Placeable { expression } = element {
+                collect_expression(expression, vars);
+            }
+        }
+    }
+
+    fn placeholders<'a>(pattern: &ast::Pattern<&'a str>) -> BTreeSet<&'a str> {
+        let mut vars = BTreeSet::new();
+        collect_pattern(pattern, &mut vars);
+        vars
+    }
+
+    fn signature<'a>(locale: &str, source: &'a str) -> Signature<'a> {
+        let resource = fluent_syntax::parser::parse(source)
+            .unwrap_or_else(|(_, errors)| panic!("{locale} UI catalog: {errors:?}"));
+        let mut result = BTreeMap::new();
+        for entry in resource.body {
+            let ast::Entry::Message(message) = entry else {
+                continue;
+            };
+            let key = message.id.name;
+            assert!(
+                result
+                    .insert((key, None), message.value.as_ref().map(placeholders))
+                    .is_none(),
+                "{locale} UI catalog: duplicate key {key}"
+            );
+            for attribute in message.attributes {
+                let name = attribute.id.name;
+                assert!(
+                    result
+                        .insert((key, Some(name)), Some(placeholders(&attribute.value)))
+                        .is_none(),
+                    "{locale} UI catalog: duplicate attribute {key}.{name}"
+                );
+            }
+        }
+        result
+    }
+
+    #[test]
+    fn english_and_french_share_ui_keys_and_placeholders() {
+        let english = signature("en", EN);
+        assert_eq!(english, signature("fr", FR));
+        assert_eq!(
+            english.get(&("ui-webview-unsupported", None)),
+            Some(&Some(BTreeSet::from(["minimum"])))
+        );
+        assert_eq!(
+            english.get(&("ui-startup-failed", None)),
+            Some(&Some(BTreeSet::from(["code"])))
+        );
+    }
+}

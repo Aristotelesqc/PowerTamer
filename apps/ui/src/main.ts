@@ -1,26 +1,10 @@
 import './styles/index.css';
 import { invoke, isTauri } from '@tauri-apps/api/core';
-import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';
-import { getCurrentWindow } from '@tauri-apps/api/window';
+import { listen } from '@tauri-apps/api/event';
 import { mount, tick } from 'svelte';
+import { createShellReader, type AccentRamp, type ShellState } from './accent-refresh';
 import { setLocale, t } from './i18n.svelte';
 import SettingsView from './views/SettingsView.svelte';
-
-interface ShellState {
-  language: string;
-  mica: boolean;
-  accent: AccentRamp | null;
-}
-
-interface AccentRamp {
-  accent: string;
-  light1: string;
-  light2: string;
-  light3: string;
-  dark1: string;
-  dark2: string;
-  dark3: string;
-}
 
 function applyAccent(ramp: AccentRamp): void {
   const style = document.documentElement.style;
@@ -30,7 +14,6 @@ function applyAccent(ramp: AccentRamp): void {
   style.setProperty('--win-accent-light-3', ramp.light3);
   style.setProperty('--win-accent-dark-1', ramp.dark1);
   style.setProperty('--win-accent-dark-2', ramp.dark2);
-  style.setProperty('--win-accent-dark-3', ramp.dark3);
 }
 
 async function start(): Promise<void> {
@@ -40,19 +23,17 @@ async function start(): Promise<void> {
   const native = isTauri();
   let language = navigator.language;
   if (native) {
-    let accentRequest = 0;
-    async function readShell(): Promise<ShellState> {
-      const request = ++accentRequest;
-      const state = await invoke<ShellState>('get_shell_state');
-      if (request === accentRequest && state.accent) applyAccent(state.accent);
-      return state;
-    }
+    const readShell = createShellReader(() => invoke<ShellState>('get_shell_state'), applyAccent);
 
     try {
       // Subscribe before reading so a change during startup also refreshes the ramp.
-      await getCurrentWebviewWindow().listen('accent-changed', () => {
-        void readShell().catch((error: unknown) => console.error('UI_ACCENT_REFRESH_FAILED', error));
-      });
+      await listen(
+        'accent-changed',
+        () => {
+          void readShell().catch((error: unknown) => console.error('UI_ACCENT_REFRESH_FAILED', error));
+        },
+        { target: { kind: 'WebviewWindow', label: 'main' } },
+      );
     } catch (error) {
       console.error('UI_ACCENT_LISTEN_FAILED', error);
     }
@@ -71,7 +52,16 @@ async function start(): Promise<void> {
   mount(SettingsView, { target });
   await tick();
 
-  if (native) await getCurrentWindow().show();
+  if (native) await invoke('finish_startup', { mounted: true });
 }
 
-void start().catch((error: unknown) => console.error('UI_STARTUP_FAILED', error));
+void start().catch(async (error: unknown) => {
+  console.error('UI_STARTUP_FAILED', error);
+  if (isTauri()) {
+    try {
+      await invoke('finish_startup', { mounted: false });
+    } catch (reportError) {
+      console.error('UI_STARTUP_REPORT_FAILED', reportError);
+    }
+  }
+});
