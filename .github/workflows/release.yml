@@ -4,6 +4,7 @@ on:
   push:
     tags:
       - 'v*.*.*'
+      - '!v*-*'
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -12,13 +13,11 @@ concurrency:
 permissions: {}
 
 jobs:
-  release:
+  build:
     if: ${{ !github.event.deleted }}
     runs-on: windows-latest
     permissions:
-      contents: write
-      id-token: write
-      attestations: write
+      contents: read
     defaults:
       run:
         shell: pwsh
@@ -70,7 +69,6 @@ jobs:
       - name: Build release
         run: cargo build --locked --release --target x86_64-pc-windows-msvc
       - name: Package portable ZIP and checksum
-        id: package
         run: |
           $changes = git status --porcelain --untracked-files=normal
           if ($LASTEXITCODE -ne 0 -or $changes) { throw 'The release checkout must remain clean.' }
@@ -101,37 +99,94 @@ jobs:
             $exe = "$env:LOCALAPPDATA\PowerTamer\bin\powertamer.exe"
             & $exe
 
+          To upgrade, verify the new ZIP, choose Quit from the tray, and
+          replace powertamer.exe, LICENSE and README.txt with the versions
+          from the ZIP. Then start PowerTamer again.
+
           To opt in an individual supported monitor, quit PowerTamer from
           the tray. List monitors and use the resource_id from that output:
             & $exe --list-monitors | Out-Host
             & $exe --opt-in '<resource_id>' | Out-Host
           Then start PowerTamer again.
 
-          To start with idle sleep prevention enabled:
-            & $exe --keep-awake
+          Keep-awake is off by default. Use Keep the PC awake in the tray
+          while PowerTamer is running. To change it from PowerShell, choose
+          Quit from the tray first. Run the command for the setting you want.
+            & $exe --keep-awake on | Out-Host
+            & $exe --keep-awake off | Out-Host
+          Check that $LASTEXITCODE is 0 before starting PowerTamer again.
+          The command refuses while PowerTamer is running.
 
-          To uninstall, quit PowerTamer from the tray. In the local physical
-          console session, run the one-shot monitor recovery command:
-            & $exe --restore-owned | Out-Host
-          Check $LASTEXITCODE. When it is 0, remove the bin directory.
-          On any other exit code, keep the executable and journal for recovery.
-          User settings, logs and recovery data are outside bin.
+          Start with Windows is off by default. Enable or disable it from
+          the tray, or use these PowerShell commands.
+            & $exe --autostart on | Out-Host
+            & $exe --autostart off | Out-Host
+            & $exe --autostart status | Out-Host
+          After moving the files, update $exe and run --autostart on from
+          the new location to repair the scheduled task's path.
+
+          To uninstall, choose Quit from the tray. In the local physical
+          console session, run the uninstall command and check $LASTEXITCODE.
+            & $exe --uninstall | Out-Host
+          PowerTamer restores the monitor state it owns, removes the logon
+          task and prints the install, config, logs and journal folders. It
+          leaves files in place. The exit codes describe the outcome.
+
+            0  Recovery verified and logon task removed or already absent.
+            3  Recovery completed but could not be verified.
+            4  Recovery incomplete.
+            5  Uninstall refused, for example because the core is running.
+            6  Recovery verified, but logon task removal failed.
+            7  Recovery unverified and logon task removal failed.
+            8  Recovery incomplete and logon task removal failed.
+            9  Data or installation path unavailable.
+
+          After exit 0, remove only powertamer.exe, LICENSE and README.txt
+          from the location where you extracted this ZIP. Use the printed
+          config, logs and journal paths to find any PowerTamer data you
+          choose to clean up. On any nonzero exit, keep the executable,
+          settings, logs and recovery journal so you can diagnose and retry.
           '@ | Set-Content -LiteralPath "$stage/README.txt" -Encoding utf8
+          ./scripts/check-release-readme.ps1 -Executable "$stage/powertamer.exe" -Readme "$stage/README.txt"
           $files = @("$stage/powertamer.exe", "$stage/LICENSE", "$stage/README.txt")
           Compress-Archive -LiteralPath $files -DestinationPath $zip
           $hash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
           "$hash  $zipName" | Set-Content -LiteralPath $checksums -Encoding ascii
-          "zip=$zip" >> $env:GITHUB_OUTPUT
-          "checksums=$checksums" >> $env:GITHUB_OUTPUT
+      - name: Upload release package
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: release-package
+          path: |
+            target/release-package/powertamer-${{ github.ref_name }}-windows-x64.zip
+            target/release-package/SHA256SUMS.txt
+          if-no-files-found: error
+          compression-level: 0
+
+  publish:
+    needs: build
+    runs-on: windows-latest
+    environment: release
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Download release package
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: release-package
+          path: release-package
       - name: Attest ZIP build provenance
         uses: actions/attest-build-provenance@977bb373ede98d70efdf65b84cb5f73e068dcc2a # v3.0.0
         with:
-          subject-path: ${{ steps.package.outputs.zip }}
+          subject-path: release-package/powertamer-${{ github.ref_name }}-windows-x64.zip
       - name: Create draft GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_ZIP: ${{ steps.package.outputs.zip }}
-          RELEASE_CHECKSUMS: ${{ steps.package.outputs.checksums }}
         run: |
-          gh release create $env:POWERTAMER_RELEASE_TAG $env:RELEASE_ZIP $env:RELEASE_CHECKSUMS `
+          $zip = "release-package/powertamer-${env:GITHUB_REF_NAME}-windows-x64.zip"
+          gh release create $env:GITHUB_REF_NAME $zip release-package/SHA256SUMS.txt `
             --repo $env:GITHUB_REPOSITORY --draft --verify-tag --generate-notes

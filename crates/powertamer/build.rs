@@ -16,7 +16,22 @@ fn main() {
 
     let manifest_dir = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").unwrap());
     let root = manifest_dir.parent().unwrap().parent().unwrap();
-    let git = read_git_identity(root);
+    // A source archive inside another repository must not inherit that repository's identity.
+    let dot_git = root.join(".git");
+    let git = if dot_git.exists() {
+        if dot_git.is_file() {
+            watch(&dot_git);
+        }
+        let git = read_git_identity(root);
+        if git.is_none() {
+            println!(
+                "cargo:warning=Git metadata is unavailable. Check that Git supports --no-lazy-fetch and can read this checkout."
+            );
+        }
+        git
+    } else {
+        None
+    };
     let release_tag = env::var_os(RELEASE_TAG);
     let version = VersionIdentity::resolve(
         env!("CARGO_PKG_VERSION"),
@@ -53,15 +68,6 @@ fn main() {
 }
 
 fn read_git_identity(root: &Path) -> Option<GitIdentity> {
-    // A source archive inside another repository must not inherit that repository's identity.
-    let dot_git = root.join(".git");
-    if !dot_git.exists() {
-        return None;
-    }
-    if dot_git.is_file() {
-        watch(&dot_git);
-    }
-
     watch_git_inputs(root);
     let commit = git(
         root,
@@ -102,8 +108,12 @@ fn watch_git_inputs(root: &Path) {
     }
     // Unstaged edits can change dirty even outside this crate.
     if let Some(files) = git(root, &["ls-files", "-z"]) {
-        for file in files.split_terminator('\0') {
-            watch(&root.join(file));
+        for path in files
+            .split_terminator('\0')
+            .map(|file| root.join(file))
+            .filter(|path| path.exists())
+        {
+            watch(&path);
         }
     }
 }
