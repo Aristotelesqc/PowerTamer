@@ -13,7 +13,6 @@ pub struct AccentRamp {
     light3: String,
     dark1: String,
     dark2: String,
-    dark3: String,
 }
 
 impl AccentRamp {
@@ -28,7 +27,6 @@ impl AccentRamp {
             light3: read_hex(UIColorType::AccentLight3)?,
             dark1: read_hex(UIColorType::AccentDark1)?,
             dark2: read_hex(UIColorType::AccentDark2)?,
-            dark3: read_hex(UIColorType::AccentDark3)?,
         })
     }
 }
@@ -91,7 +89,7 @@ mod tests {
     }
 
     #[test]
-    fn maps_all_seven_windows_accent_slots() {
+    fn maps_all_six_frontend_accent_slots() {
         let ramp = AccentRamp::read(|kind| {
             let red = match kind {
                 UIColorType::Accent => 1,
@@ -100,7 +98,6 @@ mod tests {
                 UIColorType::AccentLight3 => 4,
                 UIColorType::AccentDark1 => 5,
                 UIColorType::AccentDark2 => 6,
-                UIColorType::AccentDark3 => 7,
                 _ => panic!("unexpected UIColorType"),
             };
             Ok(Color {
@@ -118,6 +115,19 @@ mod tests {
         assert_eq!(ramp.light3, "#040000");
         assert_eq!(ramp.dark1, "#050000");
         assert_eq!(ramp.dark2, "#060000");
-        assert_eq!(ramp.dark3, "#070000");
+    }
+
+    #[test]
+    fn reads_ramp_when_dark3_is_unavailable() {
+        const E_FAIL: windows::core::HRESULT = windows::core::HRESULT(0x8000_4005_u32 as i32);
+
+        let ramp = AccentRamp::read(|kind| {
+            if kind == UIColorType::AccentDark3 {
+                return Err(windows::core::Error::from_hresult(E_FAIL));
+            }
+            Ok(Color::default())
+        });
+
+        assert!(ramp.is_ok());
     }
 }
