@@ -12,22 +12,27 @@ and create the draft release.
 ## Cut the release
 
 1. Get the owner's approval for each pull request that must be merged into `main`. Tag only the
-   integrated commit after #96, #98, #101 and #103 are merged and tested. Compare the packaged
-   README with the integrated CLI and tray. The build checks the README's CLI examples and tray
-   keys before it creates the ZIP.
+   integrated commit after #96, #98, #99, #101 and #103 are merged and tested.
 2. In the primary checkout, switch to `main` and fetch `origin` with `git fetch --tags origin`.
    Confirm the working tree is clean with `git status --short`. Record the intended commit with
    `$releaseCommit = git rev-parse origin/main` and inspect `git show "${releaseCommit}:Cargo.toml"`.
    The workspace version must be `0.1.0`.
-3. Create the annotated tag with `git tag -a v0.1.0 $releaseCommit -m "PowerTamer v0.1.0"`.
+3. In GitHub Actions, open **Release**, choose **Run workflow**, and select the integrated `main`
+   branch. Wait for the build to pass and confirm the run checked out `$releaseCommit`. The
+   rehearsal runs formatting, Clippy, tests, the x64 release build and the packaged README's CLI
+   and tray-key guard. It uploads `powertamer-v0.1.0-local-windows-x64.zip` and `SHA256SUMS.txt`
+   in the `release-package` workflow artifact. Compare the packaged README with the integrated
+   CLI and tray. Repeat the rehearsal if the intended commit changes. Attestation and draft
+   creation run only on an eligible tag push.
+4. Create the annotated tag with `git tag -a v0.1.0 $releaseCommit -m "PowerTamer v0.1.0"`.
    Push it with `git push origin refs/tags/v0.1.0` only after the owner explicitly approves pushing
    that tag for that commit.
-4. Wait for the build to succeed and a required reviewer to approve the publish job. After the
+5. Wait for the build to succeed and a required reviewer to approve the publish job. After the
    **Release** workflow succeeds, inspect the draft assets and verify the ZIP using the procedure
    below. Complete the portable ZIP smoke test before publishing the draft with the owner's
    approval. If the publish job fails, check for an existing draft for the tag. Review any draft
    and its assets with the owner before retrying draft creation.
-5. Once `v0.1.0` ships, follow the branch transition in [ADR 0009](adr/0009-releases-channels-updater.md#2-two-branch-release-model).
+6. Once `v0.1.0` ships, follow the branch transition in [ADR 0009](adr/0009-releases-channels-updater.md#2-two-branch-release-model).
    Create `dev` from `main`, bump its workspace version to `0.2.0`, and update the PR targeting
    instructions in a dedicated non-release PR to `main`.
 
@@ -40,8 +45,7 @@ keep-awake and Start with Windows are off by default. Enable Start with Windows 
 and verify launch at logon, restart after a failure and single-instance behaviour. Move the files
 after quitting and check that running `--autostart on` from the new location repairs the task path.
 Check that uninstall refuses while the core is running. After quitting, verify that uninstall
-restores owned state, removes the task and prints the remaining paths. A workflow path for testing
-packaging without creating a draft is a follow-up.
+restores owned state, removes the task and prints the remaining paths.
 
 For upgrades, verify the new ZIP, choose Quit from the tray, replace the three files listed above,
 and start PowerTamer again.
