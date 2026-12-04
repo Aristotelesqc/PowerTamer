@@ -17,6 +17,8 @@ mod paths;
 mod platform;
 #[cfg(windows)]
 mod singleton;
+#[cfg(any(windows, test))]
+mod tray;
 mod workers;
 
 use cli::ForgetTarget;
@@ -269,6 +271,14 @@ fn set_mode(slot: &mut Option<RequestedMode>, next: RequestedMode) -> Result<(),
 }
 
 fn main() -> ExitCode {
+    #[cfg(all(windows, not(target_env = "msvc")))]
+    // SAFETY: No windows have been created. MSVC builds set this through the manifest instead.
+    unsafe {
+        use windows_sys::Win32::UI::HiDpi::{
+            DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext,
+        };
+        SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    }
     match parse_args(std::env::args()) {
         Ok(CliAction::Run {
             log_dir,

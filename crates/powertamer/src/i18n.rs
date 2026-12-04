@@ -37,12 +37,26 @@ impl Catalog {
 }
 
 pub fn keep_awake_reason(tag: Option<&str>, report: impl FnMut(&str, &str)) -> String {
+    resolve(KEEP_AWAKE_REASON, catalog_for(tag), Catalog::source, report)
+}
+
+pub fn tray_text(key: &str, tag: Option<&str>, report: impl FnMut(&str, &str)) -> String {
+    resolve(key, catalog_for(tag), tray_source, report)
+}
+
+fn tray_source(catalog: Catalog) -> &'static str {
+    match catalog {
+        Catalog::English => include_str!("../../../locales/en/tray.ftl"),
+        Catalog::French => include_str!("../../../locales/fr/tray.ftl"),
+    }
+}
+
+fn catalog_for(tag: Option<&str>) -> Catalog {
     // Keep the requested regional identifier separate from the catalog's plural rules.
     let requested: Option<LanguageIdentifier> = tag.and_then(|tag| tag.parse().ok());
-    let catalog = requested
+    requested
         .as_ref()
-        .map_or(Catalog::English, Catalog::for_locale);
-    resolve(KEEP_AWAKE_REASON, catalog, Catalog::source, report)
+        .map_or(Catalog::English, Catalog::for_locale)
 }
 
 fn resolve(
@@ -152,21 +166,26 @@ mod tests {
         }
     }
 
-    /// The sole native key has a value, zero attributes and an empty argument signature.
+    /// Native keys have a value, zero attributes and an empty argument signature.
     /// Reject any placeable in this contract, including nested expressions and references.
     fn validate(source: &str) -> Result<(), &'static str> {
+        validate_native(source, &[KEEP_AWAKE_REASON])
+    }
+
+    fn validate_native(source: &str, keys: &[&str]) -> Result<(), &'static str> {
+        use std::collections::HashSet;
+
         let resource = FluentResource::try_new(source.to_owned()).map_err(|_| "syntax")?;
-        let mut found = false;
+        let mut found = HashSet::new();
         for entry in resource.entries() {
             let message = match entry {
-                Entry::Message(message) if message.id.name == KEEP_AWAKE_REASON => message,
+                Entry::Message(message) if keys.contains(&message.id.name) => message,
                 Entry::Comment(_) | Entry::GroupComment(_) | Entry::ResourceComment(_) => continue,
                 _ => return Err("extra_id"),
             };
-            if found {
+            if !found.insert(message.id.name) {
                 return Err("duplicate_id");
             }
-            found = true;
             let value = message.value.as_ref().ok_or("missing_value")?;
             if !message.attributes.is_empty()
                 || value.elements.iter().any(|element| matches!(element, PatternElement::Placeable { .. }))
@@ -177,7 +196,9 @@ mod tests {
                 return Err("signature");
             }
         }
-        found.then_some(()).ok_or("missing_id")
+        (found.len() == keys.len())
+            .then_some(())
+            .ok_or("missing_id")
     }
 
     #[test]
@@ -188,6 +209,60 @@ mod tests {
                 Ok(()),
                 "locales/{}/keep-awake.ftl ({KEEP_AWAKE_REASON})",
                 catalog.tag()
+            );
+        }
+    }
+
+    #[test]
+    fn embedded_tray_catalogs_match_the_native_signature_and_use_distinct_mnemonics() {
+        use crate::tray::MenuAction;
+        use std::collections::HashSet;
+
+        let mut keys = vec![
+            "tray-product",
+            "tray-status-ready",
+            "tray-status-keep-awake",
+            "tray-status-monitor-attention",
+            "tray-status-journal-degraded",
+            "tray-status-readonly",
+            "tray-status-paused",
+        ];
+        keys.extend([
+            "tray-status-keep-awake-toggle-failed",
+            "tray-status-keep-awake-inactive",
+            "tray-status-keep-awake-release-pending",
+        ]);
+        let status_count = keys.len();
+        keys.extend(MenuAction::ALL.map(MenuAction::key));
+        keys.push("tray-restore-monitors-journal-degraded");
+        for catalog in [Catalog::English, Catalog::French] {
+            let tag = catalog.tag();
+            assert_eq!(
+                validate_native(tray_source(catalog), &keys),
+                Ok(()),
+                "locales/{tag}/tray.ftl"
+            );
+            let mut mnemonics = HashSet::new();
+            for key in keys.iter().take(status_count) {
+                let text = tray_text(key, Some(tag), |locale, code| panic!("{locale}: {code}"));
+                assert!(!text.contains(['&', '\n']));
+            }
+            for item in MenuAction::ALL {
+                let text = tray_text(item.key(), Some(tag), |locale, code| {
+                    panic!("{locale}: {code}")
+                });
+                assert_eq!(text.matches('&').count(), 1, "{tag}: {text}");
+                let access_key = text.split_once('&').unwrap().1.chars().next().unwrap();
+                assert!(access_key.is_ascii_alphabetic());
+                assert!(mnemonics.insert(access_key.to_ascii_lowercase()));
+            }
+            let text = |key| tray_text(key, Some(tag), |locale, code| panic!("{locale}: {code}"));
+            let unavailable = text("tray-restore-monitors-journal-degraded");
+            assert_eq!(unavailable.matches('&').count(), 1, "{tag}: {unavailable}");
+            let ordinary = text(MenuAction::RestoreMonitors.key());
+            assert_eq!(
+                unavailable.split_once('&').unwrap().1.chars().next(),
+                ordinary.split_once('&').unwrap().1.chars().next(),
             );
         }
     }

@@ -3,7 +3,7 @@
 use crate::clock::Clock;
 use crate::gate::GateLease;
 use crate::journal::codec::{CodecError, parse_journal, serialize_journal};
-use crate::journal::model::{JournalEntry, JournalFile, resource_hash};
+use crate::journal::model::{EntryPhase, JournalEntry, JournalFile, resource_hash};
 use crate::log::{FieldValue, Logger};
 use crate::paths::session_journal_path;
 use std::io;
@@ -467,6 +467,18 @@ impl JournalWriter {
             .unwrap_or_else(|p| p.into_inner())
             .entries
             .clone()
+    }
+
+    pub fn has_relinquished_record(&self, resource_id: &str) -> bool {
+        self.state
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .entries
+            .iter()
+            .any(|entry| {
+                entry.phase == EntryPhase::Relinquished
+                    && entry.resource_id.eq_ignore_ascii_case(resource_id)
+            })
     }
 
     /// Generates a unique, machine-agnostic `record_id` for a new off mutation lineage.

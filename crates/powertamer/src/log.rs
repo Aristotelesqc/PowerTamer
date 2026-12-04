@@ -275,18 +275,18 @@ impl Logger {
     }
 
     /// Best-effort non-blocking `info` log for bounded shutdown paths (`try_lock()`).
-    #[cfg(test)]
+    #[cfg(any(windows, test))]
     pub fn try_info(&self, event: &str, fields: &[(&str, FieldValue<'_>)]) {
         self.try_log(Level::Info, event, fields);
     }
 
-    /// Best-effort non-blocking `warn` log for bounded shutdown paths (`try_lock()`).
-    #[cfg(test)]
+    /// Best-effort `warn` log if the logger lock is available (`try_lock()`).
+    #[cfg(any(windows, test))]
     pub fn try_warn(&self, event: &str, fields: &[(&str, FieldValue<'_>)]) {
         self.try_log(Level::Warn, event, fields);
     }
 
-    #[cfg(test)]
+    #[cfg(any(windows, test))]
     fn try_log(&self, level: Level, event: &str, fields: &[(&str, FieldValue<'_>)]) {
         let mut inner = match self.inner.try_lock() {
             Ok(guard) => guard,
