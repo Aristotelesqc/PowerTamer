@@ -236,27 +236,40 @@ impl MenuAction {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct AutostartItem(Option<Status>);
+pub struct AutostartItem(Option<Result<Status, autostart::Failure>>);
+
+pub fn autostart_failure_key(failure: autostart::Failure) -> Option<&'static str> {
+    match failure.stage {
+        autostart::PATH_CONTAINS_PERCENT => Some("tray-status-autostart-path-percent"),
+        autostart::BUSY_OR_BLOCKED => Some("tray-status-autostart-busy-or-blocked"),
+        _ if failure.is_uncertain() => Some("tray-status-autostart-uncertain"),
+        _ => None,
+    }
+}
 
 impl AutostartItem {
     pub fn on_menu_open(read: impl FnOnce() -> Result<Status, autostart::Failure>) -> Self {
-        Self(read().ok())
+        Self(Some(read()))
     }
 
     pub fn checked(self) -> bool {
-        self.0 == Some(Status::On)
+        self.0 == Some(Ok(Status::On))
     }
 
     pub fn status_key(self) -> Option<&'static str> {
         match self.0 {
             None => Some("tray-status-autostart-unknown"),
-            Some(Status::Modified) => Some("tray-status-autostart-modified"),
+            Some(Err(failure)) => {
+                autostart_failure_key(failure).or(Some("tray-status-autostart-unknown"))
+            }
+            Some(Ok(Status::Modified)) => Some("tray-status-autostart-modified"),
+            Some(Ok(Status::PointsElsewhere)) => Some("tray-status-autostart-points-elsewhere"),
             _ => None,
         }
     }
 
     pub fn action(self) -> Option<Action> {
-        match self.0? {
+        match self.0?.ok()? {
             Status::On => Some(Action::Off),
             Status::Off | Status::PointsElsewhere | Status::Modified => Some(Action::On),
         }

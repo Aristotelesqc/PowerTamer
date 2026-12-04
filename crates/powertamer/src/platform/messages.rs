@@ -11,6 +11,13 @@ pub const WM_APP_KEEP_AWAKE_LANGUAGE: u32 = WM_APP + 6;
 pub const WM_TRAY_CALLBACK: u32 = WM_APP + 7;
 pub const WM_APP_AUTOSTART_CHANGED: u32 = WM_APP + 8;
 
+// Win32 one-shot timer IDs owned by the hidden core window.
+pub const TIMER_ID_LOCK_DEADLINE: usize = 1;
+pub const TIMER_ID_STARTUP_RECONCILE: usize = 2;
+pub const TIMER_ID_LEASE_STABILIZE: usize = 3;
+// ID 4 is reserved for the monitor restore follow-up in #96.
+pub const TIMER_ID_TRAY_MENU: usize = 5;
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -27,6 +34,18 @@ mod tests {
             WM_APP_KEEP_AWAKE_LANGUAGE,
             WM_TRAY_CALLBACK,
             WM_APP_AUTOSTART_CHANGED,
+        ];
+        assert_eq!(ids.into_iter().collect::<HashSet<_>>().len(), ids.len());
+    }
+
+    #[test]
+    fn timer_ids_are_unique_including_reserved_ids() {
+        let ids = [
+            TIMER_ID_LOCK_DEADLINE,
+            TIMER_ID_STARTUP_RECONCILE,
+            TIMER_ID_LEASE_STABILIZE,
+            4, // Restore follow-up (#96).
+            TIMER_ID_TRAY_MENU,
         ];
         assert_eq!(ids.into_iter().collect::<HashSet<_>>().len(), ids.len());
     }

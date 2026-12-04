@@ -15,8 +15,11 @@ mod task {
     use super::Action;
     use crate::log::{FieldValue, Logger};
     use std::borrow::Cow;
+    use std::time::{Duration, SystemTime};
 
     pub const PATH_CONTAINS_PERCENT: &str = "executable_path_contains_percent";
+    pub const BUSY_OR_BLOCKED: &str = "autostart_busy_or_blocked";
+    pub const PENDING_MUTATION_BOUND: Duration = Duration::from_secs(120);
     const ERROR_INVALID_NAME: u32 = 123;
 
     impl Action {
@@ -53,6 +56,7 @@ mod task {
         pub stage: &'static str,
         code_kind: &'static str,
         code: u32,
+        uncertain: bool,
     }
 
     impl Failure {
@@ -61,6 +65,7 @@ mod task {
                 stage,
                 code_kind: "schtasks_exit_code",
                 code,
+                uncertain: false,
             }
         }
 
@@ -69,14 +74,77 @@ mod task {
                 stage,
                 code_kind: "os_error",
                 code,
+                uncertain: false,
             }
+        }
+
+        pub const fn uncertain(stage: &'static str, code: u32) -> Self {
+            Self::os(stage, code).with_uncertain_outcome()
+        }
+
+        pub const fn with_uncertain_outcome(self) -> Self {
+            Self {
+                uncertain: true,
+                ..self
+            }
+        }
+
+        pub const fn is_uncertain(self) -> bool {
+            self.uncertain
         }
 
         pub fn line(self) -> String {
             format!(
-                "status=failed reason={} {}={}",
-                self.stage, self.code_kind, self.code
+                "status={} reason={} {}={}{}",
+                if self.uncertain {
+                    "uncertain"
+                } else {
+                    "failed"
+                },
+                self.stage,
+                self.code_kind,
+                self.code,
+                if self.uncertain { " retry=later" } else { "" },
             )
+        }
+    }
+
+    #[derive(Clone, Debug, PartialEq, Eq)]
+    pub enum PendingMutation {
+        Create(String),
+        Remove,
+    }
+
+    impl PendingMutation {
+        fn observed(&self, xml: Option<&str>) -> bool {
+            match self {
+                Self::Create(id) => xml
+                    .and_then(|xml| element(element(xml, "Task")?, "RegistrationInfo"))
+                    .and_then(|info| element(info, "Source"))
+                    .is_some_and(|source| source.trim() == id),
+                Self::Remove => xml.is_none(),
+            }
+        }
+    }
+
+    #[derive(Clone, Debug, PartialEq, Eq)]
+    pub struct PendingRecord {
+        pub mutation: PendingMutation,
+        pub recorded_at: SystemTime,
+    }
+
+    pub struct SchedulerTime {
+        pub now: SystemTime,
+        pub boot: Option<SystemTime>,
+    }
+
+    impl PendingRecord {
+        fn expired(&self, time: SchedulerTime) -> bool {
+            time.boot.is_some_and(|boot| boot > self.recorded_at)
+                || time
+                    .now
+                    .duration_since(self.recorded_at)
+                    .is_ok_and(|age| age > PENDING_MUTATION_BOUND)
         }
     }
 
@@ -85,6 +153,11 @@ mod task {
         fn create_or_replace(&self, name: &str, xml: &str) -> Result<(), Failure>;
         /// Returns the scheduler exit code for a removed or already absent task.
         fn remove(&self, name: &str) -> Result<u32, Failure>;
+        fn pending_mutation(&self) -> Result<Option<PendingRecord>, Failure>;
+        fn scheduler_time(&self) -> SchedulerTime;
+        fn record_mutation(&self, action: Action) -> Result<PendingMutation, Failure>;
+        fn note_uncertain_mutation(&self) -> Result<(), Failure>;
+        fn clear_mutation(&self) -> Result<(), Failure>;
     }
 
     pub struct Task<'a> {
@@ -112,16 +185,29 @@ mod task {
                     if executable.contains('%') {
                         return Err(Failure::os(PATH_CONTAINS_PERCENT, ERROR_INVALID_NAME));
                     }
-                    let xml = task_xml(self.sid, &executable);
-                    scheduler.create_or_replace(&self.name, &xml)?;
+                    self.reconcile(scheduler)?;
+                    let PendingMutation::Create(id) = scheduler.record_mutation(Action::On)? else {
+                        unreachable!("recorded the wrong scheduler mutation");
+                    };
+                    let xml = task_xml(self.sid, &executable, &id);
+                    let write = scheduler.create_or_replace(&self.name, &xml);
+                    Self::finish_mutation(scheduler, write)?;
                     if self.status(scheduler, || Ok(executable))? != Status::On {
                         return Err(Failure::schtasks("verify_task_enabled", 0));
                     }
                     Ok((Status::On, 0))
                 }
                 Action::Off => {
-                    let code = scheduler.remove(&self.name)?;
-                    if scheduler.query(&self.name)?.is_some() {
+                    let before = self.reconcile(scheduler)?;
+                    let removal = if before.is_some() {
+                        scheduler.record_mutation(Action::Off)?;
+                        Self::finish_mutation(scheduler, scheduler.remove(&self.name))
+                    } else {
+                        Ok(0x8007_0002)
+                    };
+                    let after = scheduler.query(&self.name);
+                    let code = removal?;
+                    if after?.is_some() {
                         return Err(Failure::schtasks("verify_task_absent", code));
                     }
                     Ok((Status::Off, code))
@@ -130,12 +216,42 @@ mod task {
             }
         }
 
+        fn reconcile(&self, scheduler: &impl Scheduler) -> Result<Option<String>, Failure> {
+            let pending = scheduler.pending_mutation()?;
+            // If the record has expired, start a new query after sampling that evidence.
+            let expired = pending
+                .as_ref()
+                .is_some_and(|record| record.expired(scheduler.scheduler_time()));
+            let xml = scheduler.query(&self.name)?;
+            if let Some(pending) = pending {
+                if !pending.mutation.observed(xml.as_deref()) && !expired {
+                    return Err(Failure::uncertain("autostart_mutation_pending", 0));
+                }
+                scheduler.clear_mutation()?;
+            }
+            Ok(xml)
+        }
+
+        fn finish_mutation<T>(
+            scheduler: &impl Scheduler,
+            result: Result<T, Failure>,
+        ) -> Result<T, Failure> {
+            if result.as_ref().is_err_and(|failure| failure.is_uncertain()) {
+                scheduler
+                    .note_uncertain_mutation()
+                    .map_err(Failure::with_uncertain_outcome)?;
+                return result;
+            }
+            scheduler.clear_mutation()?;
+            result
+        }
+
         fn status(
             &self,
             scheduler: &impl Scheduler,
             executable: impl FnOnce() -> Result<String, Failure>,
         ) -> Result<Status, Failure> {
-            match scheduler.query(&self.name)? {
+            match self.reconcile(scheduler)? {
                 Some(xml) => read_status(&xml, self.sid, &executable()?),
                 None => Ok(Status::Off),
             }
@@ -166,7 +282,11 @@ mod task {
             }
             Err(failure) => {
                 logger.warn(
-                    "autostart_failed",
+                    if failure.is_uncertain() {
+                        "autostart_uncertain"
+                    } else {
+                        "autostart_failed"
+                    },
                     &[
                         ("action", FieldValue::Str(action.code())),
                         ("stage", FieldValue::Str(failure.stage)),
@@ -178,7 +298,7 @@ mod task {
         }
     }
 
-    fn task_xml(sid: &str, executable: &str) -> String {
+    fn task_xml(sid: &str, executable: &str, mutation_id: &str) -> String {
         let command = executable
             .replace('&', "&amp;")
             .replace('<', "&lt;")
@@ -186,6 +306,7 @@ mod task {
         format!(
             r#"<?xml version="1.0" encoding="UTF-16"?>
 <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+  <RegistrationInfo><Source>{mutation_id}</Source></RegistrationInfo>
   <Triggers>
     <LogonTrigger>
       <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>
@@ -386,12 +507,37 @@ pub mod test_support {
     use super::*;
     use std::cell::{Cell, RefCell};
     use std::collections::HashMap;
+    use std::time::{Duration, SystemTime};
 
     #[derive(Default)]
     pub struct FakeScheduler {
         pub tasks: RefCell<HashMap<String, String>>,
         pub queries: Cell<usize>,
         pub removals: Cell<usize>,
+        pub defer_next_create: Cell<bool>,
+        pub ignore_removal: Cell<bool>,
+        pub timeout_after_removal: Cell<bool>,
+        deferred_create: RefCell<Option<(String, String)>>,
+        pending: RefCell<Option<PendingRecord>>,
+        next_id: Cell<usize>,
+        elapsed: Cell<Duration>,
+        boot: Cell<Option<SystemTime>>,
+    }
+
+    impl FakeScheduler {
+        pub fn advance_time(&self, duration: Duration) {
+            self.elapsed.set(self.elapsed.get() + duration);
+        }
+
+        pub fn reboot(&self) {
+            self.boot.set(Some(self.scheduler_time().now));
+            self.deferred_create.take();
+        }
+
+        pub fn land_deferred_create(&self) {
+            let (name, xml) = self.deferred_create.take().expect("deferred create");
+            self.tasks.borrow_mut().insert(name, xml);
+        }
     }
 
     impl Scheduler for FakeScheduler {
@@ -401,6 +547,13 @@ pub mod test_support {
         }
 
         fn create_or_replace(&self, name: &str, xml: &str) -> Result<(), Failure> {
+            if self.defer_next_create.replace(false) {
+                self.deferred_create
+                    .replace(Some((name.to_owned(), xml.to_owned())));
+                // Distinguish the write-ahead timestamp from the timeout timestamp.
+                self.advance_time(Duration::from_secs(1));
+                return Err(Failure::uncertain("create_task", 1460));
+            }
             self.tasks
                 .borrow_mut()
                 .insert(name.to_owned(), xml.to_owned());
@@ -409,8 +562,56 @@ pub mod test_support {
 
         fn remove(&self, name: &str) -> Result<u32, Failure> {
             self.removals.set(self.removals.get() + 1);
+            if self.ignore_removal.get() {
+                return Ok(0);
+            }
             let existed = self.tasks.borrow_mut().remove(name).is_some();
+            if self.timeout_after_removal.replace(false) {
+                return Err(Failure::uncertain("delete_task", 1460));
+            }
             Ok(if existed { 0 } else { 0x8007_0002 })
+        }
+
+        fn pending_mutation(&self) -> Result<Option<PendingRecord>, Failure> {
+            Ok(self.pending.borrow().clone())
+        }
+
+        fn scheduler_time(&self) -> SchedulerTime {
+            SchedulerTime {
+                now: SystemTime::UNIX_EPOCH + self.elapsed.get(),
+                boot: self.boot.get(),
+            }
+        }
+
+        fn record_mutation(&self, action: Action) -> Result<PendingMutation, Failure> {
+            let pending = match action {
+                Action::On => {
+                    let id = self.next_id.get() + 1;
+                    self.next_id.set(id);
+                    PendingMutation::Create(format!("test-mutation-{id}"))
+                }
+                Action::Off => PendingMutation::Remove,
+                Action::Status => unreachable!(),
+            };
+            self.pending.replace(Some(PendingRecord {
+                mutation: pending.clone(),
+                recorded_at: self.scheduler_time().now,
+            }));
+            Ok(pending)
+        }
+
+        fn note_uncertain_mutation(&self) -> Result<(), Failure> {
+            self.pending
+                .borrow_mut()
+                .as_mut()
+                .expect("pending mutation")
+                .recorded_at = self.scheduler_time().now;
+            Ok(())
+        }
+
+        fn clear_mutation(&self) -> Result<(), Failure> {
+            self.pending.replace(None);
+            Ok(())
         }
     }
 }
@@ -421,6 +622,7 @@ mod tests {
     use super::*;
     use crate::log::Logger;
     use crate::tray::AutostartItem;
+    use std::time::Duration;
 
     const SID: &str = "S-1-5-21-100-200-300-1001";
     const NAME: &str = r"\PowerTamer\PowerTamer (S-1-5-21-100-200-300-1001)";
@@ -559,11 +761,22 @@ mod tests {
         assert!(!moved.checked());
         execute(moved.action().unwrap()).unwrap();
         assert!(open().checked());
-        assert_eq!(fake.queries.get(), 7);
+        assert_eq!(fake.queries.get(), 10);
 
         let failure = AutostartItem::on_menu_open(|| Err(Failure::os("query_task", 5)));
         assert!(!failure.checked());
         assert_eq!(failure.action(), None);
+    }
+
+    #[test]
+    fn moved_task_has_an_explanation_and_an_enable_action_in_the_tray() {
+        let item = AutostartItem::on_menu_open(|| Ok(Status::PointsElsewhere));
+        assert!(!item.checked());
+        assert_eq!(item.action(), Some(Action::On));
+        assert_eq!(
+            item.status_key(),
+            Some("tray-status-autostart-points-elsewhere")
+        );
     }
 
     #[test]
@@ -574,6 +787,117 @@ mod tests {
         assert_eq!(
             failure.line(),
             "status=failed reason=create_task schtasks_exit_code=2147942405"
+        );
+    }
+
+    #[test]
+    fn disable_waits_for_the_timed_out_create_before_reporting_off() {
+        for existing in [false, true] {
+            let fake = FakeScheduler::default();
+            let executable = || Ok(EXE.to_owned());
+            if existing {
+                Task::new(SID)
+                    .execute(&fake, Action::On, executable)
+                    .unwrap();
+            }
+            fake.defer_next_create.set(true);
+            let failure = Task::new(SID)
+                .execute(&fake, Action::On, executable)
+                .unwrap_err();
+            assert_eq!(
+                failure.line(),
+                "status=uncertain reason=create_task os_error=1460 retry=later"
+            );
+            let off = || Task::new(SID).execute(&fake, Action::Off, executable);
+            fake.advance_time(PENDING_MUTATION_BOUND - Duration::from_secs(1));
+            assert_eq!(
+                off(),
+                Err(Failure::uncertain("autostart_mutation_pending", 0))
+            );
+            assert_eq!(fake.removals.get(), 0);
+            fake.land_deferred_create();
+            assert_eq!(off(), Ok((Status::Off, 0)));
+            assert!(!fake.tasks.borrow().contains_key(NAME));
+        }
+    }
+
+    #[test]
+    fn disable_retires_an_unobserved_create_after_the_bound_when_the_task_is_absent() {
+        let fake = FakeScheduler::default();
+        let task = Task::new(SID);
+        let executable = || Ok(EXE.to_owned());
+        fake.defer_next_create.set(true);
+        assert_eq!(
+            task.execute(&fake, Action::On, executable),
+            Err(Failure::uncertain("create_task", 1460))
+        );
+        fake.advance_time(PENDING_MUTATION_BOUND + Duration::from_millis(1));
+        assert_eq!(
+            task.execute(&fake, Action::Off, executable)
+                .map(|(status, _)| status),
+            Ok(Status::Off)
+        );
+        assert_eq!(fake.pending_mutation(), Ok(None));
+        assert_eq!(fake.removals.get(), 0);
+        assert!(!fake.tasks.borrow().contains_key(NAME));
+    }
+
+    #[test]
+    fn disable_keeps_an_unobserved_create_at_the_bound_even_when_the_task_is_absent() {
+        let fake = FakeScheduler::default();
+        let task = Task::new(SID);
+        let executable = || Ok(EXE.to_owned());
+        fake.defer_next_create.set(true);
+        assert_eq!(
+            task.execute(&fake, Action::On, executable),
+            Err(Failure::uncertain("create_task", 1460))
+        );
+        let pending = fake.pending_mutation().unwrap().unwrap();
+        fake.advance_time(PENDING_MUTATION_BOUND);
+        assert_eq!(
+            task.execute(&fake, Action::Off, executable),
+            Err(Failure::uncertain("autostart_mutation_pending", 0))
+        );
+        assert_eq!(fake.pending_mutation(), Ok(Some(pending)));
+        assert_eq!(fake.removals.get(), 0);
+    }
+
+    #[test]
+    fn disable_retires_an_unobserved_create_after_a_reboot_within_the_bound() {
+        let fake = FakeScheduler::default();
+        let task = Task::new(SID);
+        let executable = || Ok(EXE.to_owned());
+        fake.defer_next_create.set(true);
+        assert_eq!(
+            task.execute(&fake, Action::On, executable),
+            Err(Failure::uncertain("create_task", 1460))
+        );
+        fake.advance_time(Duration::from_secs(1));
+        fake.reboot();
+        assert_eq!(
+            task.execute(&fake, Action::Off, executable)
+                .map(|(status, _)| status),
+            Ok(Status::Off)
+        );
+        assert_eq!(fake.pending_mutation(), Ok(None));
+    }
+
+    #[test]
+    fn disable_queries_at_the_end_but_reports_a_delete_timeout_as_uncertain() {
+        let fake = FakeScheduler::default();
+        let task = Task::new(SID);
+        let executable = || Ok(EXE.to_owned());
+        task.execute(&fake, Action::On, executable).unwrap();
+        fake.timeout_after_removal.set(true);
+        let queries = fake.queries.get();
+        assert_eq!(
+            task.execute(&fake, Action::Off, executable),
+            Err(Failure::uncertain("delete_task", 1460))
+        );
+        assert_eq!(fake.queries.get(), queries + 2);
+        assert_eq!(
+            task.execute(&fake, Action::Status, executable),
+            Ok((Status::Off, 0))
         );
     }
 
@@ -669,6 +993,26 @@ mod tests {
             fn remove(&self, _name: &str) -> Result<u32, Failure> {
                 Ok(0)
             }
+
+            fn pending_mutation(&self) -> Result<Option<PendingRecord>, Failure> {
+                self.0.pending_mutation()
+            }
+
+            fn scheduler_time(&self) -> SchedulerTime {
+                self.0.scheduler_time()
+            }
+
+            fn record_mutation(&self, action: Action) -> Result<PendingMutation, Failure> {
+                self.0.record_mutation(action)
+            }
+
+            fn clear_mutation(&self) -> Result<(), Failure> {
+                self.0.clear_mutation()
+            }
+
+            fn note_uncertain_mutation(&self) -> Result<(), Failure> {
+                self.0.note_uncertain_mutation()
+            }
         }
 
         let scheduler = IgnoredWrites::default();
@@ -683,6 +1027,6 @@ mod tests {
             task.execute(&scheduler, Action::Off, executable),
             Err(Failure::schtasks("verify_task_absent", 0))
         );
-        assert_eq!(scheduler.0.queries.get(), 3);
+        assert_eq!(scheduler.0.queries.get(), 6);
     }
 }

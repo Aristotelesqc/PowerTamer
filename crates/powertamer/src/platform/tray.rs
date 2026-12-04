@@ -135,11 +135,14 @@ impl<'a> Adapter<'a> {
         for key in state.status_keys().into_iter().flatten() {
             menu.append(MF_STRING | MF_GRAYED, 0, &text(key))?;
         }
-        for key in self.autostart_notice.into_iter().chain(
-            autostart
-                .status_key()
-                .filter(|_| self.autostart_notice != Some("tray-status-autostart-pending")),
-        ) {
+        for key in self
+            .autostart_notice
+            .into_iter()
+            .chain(autostart.status_key().filter(|key| {
+                self.autostart_notice != Some("tray-status-autostart-pending")
+                    && self.autostart_notice != Some(*key)
+            }))
+        {
             menu.append(MF_STRING | MF_GRAYED, 0, &text(key))?;
         }
         for (index, item) in MenuAction::ALL.into_iter().enumerate() {

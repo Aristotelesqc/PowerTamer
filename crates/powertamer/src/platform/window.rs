@@ -1,6 +1,6 @@
 //! Hidden top-level Win32 message window and notification loop.
 
-use crate::autostart::{Action, Failure, PATH_CONTAINS_PERCENT};
+use crate::autostart::{Action, Failure};
 use crate::core::{CoreState, EventAction};
 use crate::events::{
     Observation, map_console_display_state, map_end_session_flags, map_power_broadcast,
@@ -8,11 +8,16 @@ use crate::events::{
 };
 use crate::log::{FieldValue, Logger};
 use crate::platform::messages::{
-    WM_APP_AUTOSTART_CHANGED, WM_APP_KEEP_AWAKE_LANGUAGE, WM_APP_SYNC_LOCK_TIMER,
-    WM_APP_TRAY_APPEARANCE, WM_APP_TRAY_MENU_READY, WM_APP_TRAY_STATUS, WM_TRAY_CALLBACK,
+    TIMER_ID_LEASE_STABILIZE, TIMER_ID_TRAY_MENU, WM_APP_AUTOSTART_CHANGED,
+    WM_APP_KEEP_AWAKE_LANGUAGE, WM_APP_SYNC_LOCK_TIMER, WM_APP_TRAY_APPEARANCE,
+    WM_APP_TRAY_MENU_READY, WM_APP_TRAY_STATUS, WM_TRAY_CALLBACK,
 };
+pub use crate::platform::messages::{TIMER_ID_LOCK_DEADLINE, TIMER_ID_STARTUP_RECONCILE};
 use crate::platform::tray::{Adapter, opens_menu};
-use crate::tray::{AutostartItem, MenuAction, MonitorStatus, Presentation, Refresh, TrayState};
+use crate::tray::{
+    AutostartItem, MenuAction, MonitorStatus, Presentation, Refresh, TrayState,
+    autostart_failure_key,
+};
 use std::cell::{Cell, RefCell};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
@@ -52,12 +57,6 @@ use windows_sys::core::GUID;
 const WINDOW_CLASS_NAME: &str = "PowerTamerCoreWindow";
 const TASKBAR_CREATED_MSG: &str = "TaskbarCreated";
 
-/// Win32 one-shot timer IDs owned by the hidden core window.
-pub const TIMER_ID_LOCK_DEADLINE: usize = 1;
-pub const TIMER_ID_STARTUP_RECONCILE: usize = 2;
-#[allow(dead_code)]
-pub const TIMER_ID_LEASE_STABILIZE: usize = 3;
-const TIMER_ID_TRAY_MENU: usize = 4;
 // Give a responsive scheduler a chance to supply fresh state before showing the menu.
 const TRAY_MENU_WAIT_MS: u32 = 500;
 
@@ -311,12 +310,10 @@ impl AutostartChange {
         };
         *self = match result.try_recv() {
             Ok(Ok(())) => Self::Idle,
-            Ok(Err(failure)) if failure.stage == PATH_CONTAINS_PERCENT => {
-                Self::Failed("tray-status-autostart-path-percent")
-            }
-            Ok(Err(_)) | Err(TryRecvError::Disconnected) => {
-                Self::Failed("tray-status-autostart-failed")
-            }
+            Ok(Err(failure)) => Self::Failed(
+                autostart_failure_key(failure).unwrap_or("tray-status-autostart-failed"),
+            ),
+            Err(TryRecvError::Disconnected) => Self::Failed("tray-status-autostart-failed"),
             Err(TryRecvError::Empty) => return false,
         };
         true
@@ -1291,11 +1288,19 @@ mod autostart_tests {
 
     #[test]
     fn autostart_change_shows_pending_then_visibly_reports_failure() {
+        use crate::autostart::{BUSY_OR_BLOCKED, PATH_CONTAINS_PERCENT};
+
         let percent = Failure::os(PATH_CONTAINS_PERCENT, 123);
-        let rejected = Failure::os("autostart_busy", 170);
+        let rejected = Failure::os(BUSY_OR_BLOCKED, 170);
+        let timeout = Failure::uncertain("create_task", 1460);
         for (failure, key) in [
             (percent, "tray-status-autostart-path-percent"),
-            (rejected, "tray-status-autostart-failed"),
+            (rejected, "tray-status-autostart-busy-or-blocked"),
+            (timeout, "tray-status-autostart-uncertain"),
+            (
+                Failure::schtasks("create_task", 5),
+                "tray-status-autostart-failed",
+            ),
         ] {
             let (send, result) = mpsc::channel();
             let mut state = AutostartChange::Pending {

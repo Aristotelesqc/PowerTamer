@@ -960,6 +960,13 @@ fn autostart_logger() -> Logger {
 }
 
 #[cfg(windows)]
+fn write_autostart_retry_hint(key: &str) {
+    let locale = crate::i18n::windows_ui_language();
+    let text = crate::i18n::tray_text(key, locale.as_deref(), |_, _| {});
+    write_stderr_line(&text);
+}
+
+#[cfg(windows)]
 pub fn run_autostart(action: crate::autostart::Action) -> ExitCode {
     let logger = autostart_logger();
     match crate::platform::autostart::run(action, &logger) {
@@ -969,6 +976,9 @@ pub fn run_autostart(action: crate::autostart::Action) -> ExitCode {
         }
         Err(failure) => {
             write_stderr_line(&failure.line());
+            if failure.is_uncertain() {
+                write_autostart_retry_hint("tray-status-autostart-uncertain");
+            }
             ExitCode::from(6)
         }
     }
@@ -1042,9 +1052,14 @@ pub fn run_uninstall(journal_dir_override: Option<PathBuf>) -> ExitCode {
         AcquireResult::Acquired(guard) => Some(guard),
         AcquireResult::AlreadyRunning => None,
     });
-    let (code, lines) =
-        uninstall_when_stopped(guard, || uninstall_while_stopped(journal_dir_override));
+    let mut retry_later = false;
+    let (code, lines) = uninstall_when_stopped(guard, || {
+        uninstall_while_stopped(journal_dir_override, &mut retry_later)
+    });
     write_stdout_lines(&lines);
+    if retry_later {
+        write_autostart_retry_hint("tray-status-autostart-uninstall-retry");
+    }
     ExitCode::from(code)
 }
 
@@ -1061,7 +1076,10 @@ fn uninstall_when_stopped<G>(
 }
 
 #[cfg(windows)]
-fn uninstall_while_stopped(journal_dir_override: Option<PathBuf>) -> (u8, Vec<String>) {
+fn uninstall_while_stopped(
+    journal_dir_override: Option<PathBuf>,
+    retry_later: &mut bool,
+) -> (u8, Vec<String>) {
     use crate::gate::win32::Win32ConfigLock;
     use crate::paths::{default_data_dir, monitors_config_lock_path};
 
@@ -1103,7 +1121,11 @@ fn uninstall_while_stopped(journal_dir_override: Option<PathBuf>) -> (u8, Vec<St
             };
             uninstall_with(
                 || restore_owned(journal_dir.clone(), || Ok(false)),
-                || operation.run(crate::autostart::Action::Off, &autostart_logger()),
+                || {
+                    operation
+                        .run(crate::autostart::Action::Off, &autostart_logger())
+                        .inspect_err(|failure| *retry_later = failure.is_uncertain())
+                },
                 &uninstall_locations(&executable, &config_dir, &logs_dir, &journal_dir),
             )
         },
@@ -1218,6 +1240,87 @@ mod tests {
                 r"journal_dir=C:\Example\journal",
             ]
         );
+    }
+
+    #[test]
+    fn uninstall_reports_uncertainty_and_checks_absence_after_a_late_create() {
+        use crate::autostart::test_support::FakeScheduler;
+        use crate::autostart::{Action, Failure, PENDING_MUTATION_BOUND, Task};
+        use std::time::Duration;
+
+        let fake = FakeScheduler::default();
+        let sid = "S-1-5-21-100-200-300-1001";
+        let executable = || Ok(r"C:\Example\powertamer.exe".to_owned());
+        fake.defer_next_create.set(true);
+        assert_eq!(
+            Task::new(sid).execute(&fake, Action::On, executable),
+            Err(Failure::uncertain("create_task", 1460)),
+        );
+        let uninstall = || {
+            uninstall_with(
+                || (RestoreOwnedOutcome::VerifiedComplete, Vec::new()),
+                || {
+                    Task::new(sid)
+                        .execute(&fake, Action::Off, executable)
+                        .map(|(status, _)| status)
+                },
+                &[],
+            )
+        };
+        fake.advance_time(PENDING_MUTATION_BOUND - Duration::from_secs(1));
+        let (code, lines) = uninstall();
+        assert_eq!(code, 6);
+        assert_eq!(
+            lines,
+            ["status=uncertain reason=autostart_mutation_pending os_error=0 retry=later"]
+        );
+        assert_eq!(fake.removals.get(), 0);
+
+        fake.land_deferred_create();
+        fake.ignore_removal.set(true);
+        let (code, lines) = uninstall();
+        assert_eq!(code, 6);
+        assert_eq!(
+            lines,
+            ["status=failed reason=verify_task_absent schtasks_exit_code=0"]
+        );
+        assert_eq!(fake.tasks.borrow().len(), 1);
+
+        fake.ignore_removal.set(false);
+        assert_eq!(uninstall(), (0, vec!["autostart=off".to_owned()]));
+        assert!(fake.tasks.borrow().is_empty());
+    }
+
+    #[test]
+    fn uninstall_expires_an_unobserved_create_and_removes_the_old_task() {
+        use crate::autostart::test_support::FakeScheduler;
+        use crate::autostart::{Action, Failure, PENDING_MUTATION_BOUND, Scheduler, Task};
+        use std::time::Duration;
+
+        let fake = FakeScheduler::default();
+        let task = Task::new("S-1-5-21-100-200-300-1001");
+        let executable = || Ok(r"C:\Example\powertamer.exe".to_owned());
+        task.execute(&fake, Action::On, executable).unwrap();
+        fake.defer_next_create.set(true);
+        assert_eq!(
+            task.execute(&fake, Action::On, executable),
+            Err(Failure::uncertain("create_task", 1460))
+        );
+        fake.advance_time(PENDING_MUTATION_BOUND + Duration::from_millis(1));
+        let queries = fake.queries.get();
+        let (code, lines) = uninstall_with(
+            || (RestoreOwnedOutcome::VerifiedComplete, Vec::new()),
+            || {
+                task.execute(&fake, Action::Off, executable)
+                    .map(|(status, _)| status)
+            },
+            &[],
+        );
+        assert_eq!((code, lines), (0, vec!["autostart=off".to_owned()]));
+        assert_eq!(fake.pending_mutation(), Ok(None));
+        assert_eq!(fake.queries.get(), queries + 2);
+        assert_eq!(fake.removals.get(), 1);
+        assert!(fake.tasks.borrow().is_empty());
     }
 
     #[test]

@@ -1,6 +1,10 @@
 //! The Windows Task Scheduler adapter. Calls run with the process's existing token.
 
-use crate::autostart::{self, Action, Failure, Scheduler, Status, Task};
+use crate::autostart::{
+    self, Action, BUSY_OR_BLOCKED, Failure, PendingMutation, PendingRecord, Scheduler,
+    SchedulerTime, Status, Task,
+};
+use crate::journal::store::{temp_path_for, write_atomic_replace_file};
 use crate::log::Logger;
 use std::ffi::OsString;
 use std::fs::{self, File};
@@ -14,24 +18,33 @@ use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::ptr::null_mut;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::{Duration, SystemTime};
 use windows_sys::Win32::Foundation::{
-    CloseHandle, ERROR_BUSY, ERROR_GEN_FAILURE, ERROR_INVALID_DATA, ERROR_TIMEOUT, GetLastError,
-    LocalFree, WAIT_ABANDONED, WAIT_OBJECT_0, WAIT_TIMEOUT,
+    CloseHandle, ERROR_ACCESS_DENIED, ERROR_ALREADY_EXISTS, ERROR_BUSY, ERROR_GEN_FAILURE,
+    ERROR_INVALID_DATA, ERROR_TIMEOUT, GetLastError, LocalFree, SetLastError, WAIT_ABANDONED,
+    WAIT_OBJECT_0, WAIT_TIMEOUT,
 };
-use windows_sys::Win32::Security::Authorization::ConvertSidToStringSidW;
+use windows_sys::Win32::Security::Authorization::{
+    ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW, GetSecurityInfo,
+    SDDL_REVISION_1, SE_KERNEL_OBJECT,
+};
 use windows_sys::Win32::Security::{
-    GetTokenInformation, SECURITY_MAX_SID_SIZE, TOKEN_QUERY, TOKEN_USER, TokenUser,
+    EqualSid, GetSecurityDescriptorOwner, GetTokenInformation, OWNER_SECURITY_INFORMATION,
+    PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES, SECURITY_MAX_SID_SIZE, TOKEN_QUERY, TOKEN_USER,
+    TokenUser,
 };
+use windows_sys::Win32::System::Com::CoCreateGuid;
 use windows_sys::Win32::System::JobObjects::{
     AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation,
     SetInformationJobObject, TerminateJobObject,
 };
-use windows_sys::Win32::System::SystemInformation::GetSystemDirectoryW;
+use windows_sys::Win32::System::SystemInformation::{GetSystemDirectoryW, GetTickCount64};
 use windows_sys::Win32::System::Threading::{
     CREATE_NO_WINDOW, CreateMutexW, GetCurrentProcess, OpenProcessToken, ReleaseMutex,
     WaitForSingleObject,
 };
+use windows_sys::core::GUID;
 
 const FILE_NOT_FOUND_HRESULT: u32 = 0x8007_0002;
 const PATH_NOT_FOUND_HRESULT: u32 = 0x8007_0003;
@@ -53,7 +66,7 @@ impl Operation {
     pub fn acquire() -> Result<Self, Failure> {
         let sid = user_sid()?;
         // The task is shared by every logon session of the same account.
-        let lock = OperationLock::acquire(&format!(r"Global\PowerTamer.Autostart.{sid}"))?;
+        let lock = OperationLock::acquire(&format!(r"Global\PowerTamer.Autostart.{sid}"), &sid)?;
         Ok(Self { sid, _lock: lock })
     }
 
@@ -81,22 +94,100 @@ impl Operation {
 // Win32 mutex ownership is tied to the acquiring thread.
 struct OperationLock(OwnedHandle, std::marker::PhantomData<*mut ()>);
 
+#[derive(Default)]
+struct LocalSecurityDescriptor(PSECURITY_DESCRIPTOR);
+
+impl Drop for LocalSecurityDescriptor {
+    fn drop(&mut self) {
+        // SAFETY: The security APIs allocate these descriptors with LocalAlloc.
+        unsafe { LocalFree(self.0) };
+    }
+}
+
 impl OperationLock {
-    fn acquire(name: &str) -> Result<Self, Failure> {
+    fn acquire(name: &str, sid: &str) -> Result<Self, Failure> {
         let name: Vec<_> = name.encode_utf16().chain([0]).collect();
-        // SAFETY: The UTF-16 name is nul-terminated. The mutex starts unowned.
-        let handle = unsafe { CreateMutexW(std::ptr::null(), 0, name.as_ptr()) };
+        let sddl: Vec<_> = format!("O:{sid}D:P(A;;GA;;;{sid})(A;;GA;;;SY)")
+            .encode_utf16()
+            .chain([0])
+            .collect();
+        let mut descriptor = LocalSecurityDescriptor::default();
+        // SAFETY: The SDDL is nul-terminated and descriptor is writable.
+        if unsafe {
+            ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                sddl.as_ptr(),
+                SDDL_REVISION_1,
+                &mut descriptor.0,
+                null_mut(),
+            )
+        } == 0
+        {
+            return Err(last_error("autostart_lock_security"));
+        }
+        let attributes = SECURITY_ATTRIBUTES {
+            nLength: size_of::<SECURITY_ATTRIBUTES>() as u32,
+            lpSecurityDescriptor: descriptor.0,
+            bInheritHandle: 0,
+        };
+        // SAFETY: The attributes, descriptor and nul-terminated name live through the call.
+        let (handle, error) = unsafe {
+            SetLastError(0);
+            let handle = CreateMutexW(&attributes, 0, name.as_ptr());
+            (handle, GetLastError())
+        };
         if handle.is_null() {
-            return Err(last_error("open_autostart_lock"));
+            return Err(Failure::os(BUSY_OR_BLOCKED, error));
         }
         // SAFETY: CreateMutexW returned an owned handle.
         let handle = unsafe { OwnedHandle::from_raw_handle(handle) };
+        if error == ERROR_ALREADY_EXISTS {
+            Self::check_owner(&handle, &descriptor)?;
+        }
         // SAFETY: The mutex handle is live. Never queue an older request behind a write.
         match unsafe { WaitForSingleObject(handle.as_raw_handle(), 0) } {
             WAIT_OBJECT_0 | WAIT_ABANDONED => Ok(Self(handle, std::marker::PhantomData)),
-            WAIT_TIMEOUT => Err(Failure::os("autostart_busy", ERROR_BUSY)),
-            _ => Err(last_error("acquire_autostart_lock")),
+            WAIT_TIMEOUT => Err(Failure::os(BUSY_OR_BLOCKED, ERROR_BUSY)),
+            _ => Err(last_error(BUSY_OR_BLOCKED)),
         }
+    }
+
+    fn check_owner(
+        handle: &OwnedHandle,
+        expected: &LocalSecurityDescriptor,
+    ) -> Result<(), Failure> {
+        let mut descriptor = LocalSecurityDescriptor::default();
+        let mut actual_owner = null_mut();
+        let mut expected_owner = null_mut();
+        let mut owner_defaulted = 0;
+        // SAFETY: The handle and expected descriptor are live. Both owner pointers remain
+        // valid within their respective descriptors.
+        unsafe {
+            let error = GetSecurityInfo(
+                handle.as_raw_handle(),
+                SE_KERNEL_OBJECT,
+                OWNER_SECURITY_INFORMATION,
+                &mut actual_owner,
+                null_mut(),
+                null_mut(),
+                null_mut(),
+                &mut descriptor.0,
+            );
+            if error != 0 {
+                return Err(Failure::os(BUSY_OR_BLOCKED, error));
+            }
+            if GetSecurityDescriptorOwner(expected.0, &mut expected_owner, &mut owner_defaulted)
+                == 0
+            {
+                return Err(last_error(BUSY_OR_BLOCKED));
+            }
+            if actual_owner.is_null()
+                || expected_owner.is_null()
+                || EqualSid(actual_owner, expected_owner) == 0
+            {
+                return Err(Failure::os(BUSY_OR_BLOCKED, ERROR_ACCESS_DENIED));
+            }
+        }
+        Ok(())
     }
 }
 
@@ -112,6 +203,12 @@ struct Schtasks {
 }
 
 impl Schtasks {
+    fn pending_path() -> Result<PathBuf, Failure> {
+        crate::paths::default_data_dir()
+            .map(|dir| dir.join("autostart.pending"))
+            .map_err(|_| Failure::os("autostart_data_dir_unavailable", ERROR_GEN_FAILURE))
+    }
+
     fn command(&self, program: &str) -> Command {
         let mut command = Command::new(self.system_dir.join(program));
         command
@@ -125,6 +222,86 @@ impl Schtasks {
 }
 
 impl Scheduler for Schtasks {
+    fn pending_mutation(&self) -> Result<Option<PendingRecord>, Failure> {
+        let mut file = match File::open(Self::pending_path()?) {
+            Ok(file) => file,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(io_failure("read_autostart_pending", &error)),
+        };
+        let mut text = String::new();
+        file.read_to_string(&mut text)
+            .map_err(|error| io_failure("read_autostart_pending", &error))?;
+        let mutation = if text == "remove" {
+            PendingMutation::Remove
+        } else if let Some(id) = text.strip_prefix("create ").filter(|id| !id.is_empty()) {
+            PendingMutation::Create(id.to_owned())
+        } else {
+            return Err(Failure::os("autostart_pending_invalid", ERROR_INVALID_DATA));
+        };
+        let recorded_at = file
+            .metadata()
+            .and_then(|metadata| metadata.modified())
+            .map_err(|error| io_failure("read_autostart_pending_time", &error))?;
+        Ok(Some(PendingRecord {
+            mutation,
+            recorded_at,
+        }))
+    }
+
+    fn scheduler_time(&self) -> SchedulerTime {
+        let now = SystemTime::now();
+        // SAFETY: GetTickCount64 takes no arguments and reports milliseconds since boot.
+        let uptime = Duration::from_millis(unsafe { GetTickCount64() });
+        SchedulerTime {
+            now,
+            boot: now.checked_sub(uptime),
+        }
+    }
+
+    fn record_mutation(&self, action: Action) -> Result<PendingMutation, Failure> {
+        let (pending, text) = match action {
+            Action::On => {
+                let mut id = GUID::default();
+                // SAFETY: id is a writable GUID out-parameter.
+                let hr = unsafe { CoCreateGuid(&mut id) };
+                if hr < 0 {
+                    return Err(Failure::os("autostart_mutation_id", hr as u32));
+                }
+                let tail = u64::from_be_bytes(id.data4);
+                let id = format!(
+                    "PowerTamer-{:08x}-{:04x}-{:04x}-{tail:016x}",
+                    id.data1, id.data2, id.data3
+                );
+                let text = format!("create {id}");
+                (PendingMutation::Create(id), text)
+            }
+            Action::Off => (PendingMutation::Remove, "remove".to_owned()),
+            Action::Status => unreachable!("status does not mutate the task"),
+        };
+        // Record intent before spawning the client so it survives a timeout or process exit.
+        let path = Self::pending_path()?;
+        fs::create_dir_all(path.parent().expect("pending file has a parent"))
+            .map_err(|error| io_failure("create_autostart_data_dir", &error))?;
+        write_atomic_replace_file(&path, &temp_path_for(&path), text.as_bytes())
+            .map_err(|error| io_failure("write_autostart_pending", &error))?;
+        Ok(pending)
+    }
+
+    fn clear_mutation(&self) -> Result<(), Failure> {
+        fs::remove_file(Self::pending_path()?)
+            .map_err(|error| io_failure("clear_autostart_pending", &error))
+    }
+
+    fn note_uncertain_mutation(&self) -> Result<(), Failure> {
+        // The write-ahead timestamp covers interruptions before we can record a timeout.
+        // Refresh it on timeout so the grace period starts after the command stopped.
+        File::options()
+            .write(true)
+            .open(Self::pending_path()?)
+            .and_then(|file| file.set_modified(SystemTime::now()))
+            .map_err(|error| io_failure("update_autostart_pending_time", &error))
+    }
+
     fn query(&self, name: &str) -> Result<Option<String>, Failure> {
         // /XML can declare UTF-16 while writing the console code page to a pipe. Set UTF-8
         // inside a noninteractive child console to preserve every character in the path.
@@ -239,12 +416,12 @@ fn run_command(
         let failure = last_error("assign_scheduler_job");
         // A direct create/delete could already have exited before assignment. Its own
         // exit status still applies. A waiting shell cannot have launched the query.
-        if let Some(status) = child.try_wait().map_err(|err| io_failure(stage, &err))? {
+        if let Ok(Some(status)) = child.try_wait() {
             return Ok(exit_code(status));
         }
         let _ = child.kill();
         let _ = child.wait();
-        return Err(failure);
+        return Err(failure.with_uncertain_outcome());
     }
     let outcome = start(&mut child)
         .map_err(|err| io_failure(stage, &err))
@@ -254,9 +431,9 @@ fn run_command(
                 WAIT_OBJECT_0 => child
                     .wait()
                     .map(exit_code)
-                    .map_err(|err| io_failure(stage, &err)),
-                WAIT_TIMEOUT => Err(Failure::os(stage, ERROR_TIMEOUT)),
-                _ => Err(last_error(stage)),
+                    .map_err(|err| io_failure(stage, &err).with_uncertain_outcome()),
+                WAIT_TIMEOUT => Err(Failure::uncertain(stage, ERROR_TIMEOUT)),
+                _ => Err(last_error(stage).with_uncertain_outcome()),
             }
         });
     if outcome.is_err() {
@@ -456,20 +633,43 @@ mod tests {
     #[test]
     fn a_conflicting_autostart_operation_is_rejected_instead_of_queued() {
         let name = format!(r"Local\PowerTamer.Autostart.Test.{}", std::process::id());
+        let sid = user_sid().unwrap();
         let attempt = || {
             let name = name.clone();
-            std::thread::spawn(move || OperationLock::acquire(&name).map(drop))
+            let sid = sid.clone();
+            std::thread::spawn(move || OperationLock::acquire(&name, &sid).map(drop))
                 .join()
                 .unwrap()
         };
-        let enabling = OperationLock::acquire(&name).unwrap();
-        assert_eq!(attempt(), Err(Failure::os("autostart_busy", ERROR_BUSY)));
+        let enabling = OperationLock::acquire(&name, &sid).unwrap();
+        assert_eq!(attempt(), Err(Failure::os(BUSY_OR_BLOCKED, ERROR_BUSY)));
         drop(enabling);
 
-        let uninstalling = OperationLock::acquire(&name).unwrap();
-        assert_eq!(attempt(), Err(Failure::os("autostart_busy", ERROR_BUSY)));
+        let uninstalling = OperationLock::acquire(&name, &sid).unwrap();
+        assert_eq!(attempt(), Err(Failure::os(BUSY_OR_BLOCKED, ERROR_BUSY)));
         drop(uninstalling);
         assert_eq!(attempt(), Ok(()));
+    }
+
+    #[test]
+    fn a_foreign_object_at_the_autostart_lock_name_blocks_the_operation() {
+        use windows_sys::Win32::Foundation::ERROR_INVALID_HANDLE;
+        use windows_sys::Win32::System::Threading::CreateEventW;
+
+        let name = format!(
+            r"Local\PowerTamer.Autostart.Test.Event.{}",
+            std::process::id()
+        );
+        let wide: Vec<_> = name.encode_utf16().chain([0]).collect();
+        // SAFETY: The nul-terminated name stays live throughout the call.
+        let event = unsafe { CreateEventW(null_mut(), 0, 0, wide.as_ptr()) };
+        assert!(!event.is_null());
+        // SAFETY: CreateEventW returned an owned handle. Keep the name occupied.
+        let _event = unsafe { OwnedHandle::from_raw_handle(event) };
+        assert_eq!(
+            OperationLock::acquire(&name, &user_sid().unwrap()).map(drop),
+            Err(Failure::os(BUSY_OR_BLOCKED, ERROR_INVALID_HANDLE))
+        );
     }
 
     #[test]
@@ -514,7 +714,7 @@ mod tests {
                 Ok(())
             },
         );
-        assert_eq!(result, Err(Failure::os("test_query", ERROR_TIMEOUT)));
+        assert_eq!(result, Err(Failure::uncertain("test_query", ERROR_TIMEOUT)));
         let (process, _stdin) = blocked_child.unwrap();
         // SAFETY: The duplicated process handle is live and the wait is nonblocking.
         assert_eq!(
