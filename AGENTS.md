@@ -42,12 +42,11 @@ model wrote it, except for links.
   appears only as an example or as measured evidence, labelled as such. It is never a default, a
   constant or an assumption in code, mockups or acceptance criteria: detect topology, devices,
   vendors and capabilities at runtime. In v0.1, model quirks help determine eligibility for
-  protective Off on opted-in instances. PR #96 separately proposes an ADR 0005 restore-only
-  fallback that can use a unique eligible same-model candidate for owned recovery when the exact
-  instance is missing. Once [ADR 0011](docs/adr/0011-monitor-capabilities.md) is accepted and its
-  replacement ships, its instance-scoped rules apply to new management writes and a model ID alone
-  cannot authorize them. Any accepted restore-only exception remains subject to the recovery guards
-  in ADR 0005.
+  protective Off on opted-in instances. When the exact instance is missing, owned recovery follows
+  [ADR 0012](docs/adr/0012-connector-scoped-monitor-recovery.md) (restore only, scoped to the
+  original connector). Once the replacement of [ADR 0011](docs/adr/0011-monitor-capabilities.md)
+  ships, its instance-scoped rules apply to new management writes and a model ID alone cannot
+  authorize them.
 - An agent whose shell was started by a packaged (MSIX) host app, as some desktop agent apps
   are, may run inside that package's virtualization layer, even when the shell itself reports no
   package identity. Its writes under `HKCU` and `AppData` then go to per-package storage that

@@ -139,12 +139,11 @@ than `SetThreadExecutionState`, so `powercfg /requests` shows why the PC stays u
 - Use the Windows monitor device-interface identity for per-monitor settings. Two identical monitors
   are configured separately. In v0.1, protective Off requires an unambiguous instance match, opt-in
   and an eligible model quirk under [ADR 0005](adr/0005-mutation-journal.md#1-ownership-confidence-pre-write-checks-and-yield).
-  PR #96 separately proposes an ADR 0005 restore-only fallback for owned recovery when the exact
-  instance is missing and there is a unique eligible same-model candidate. Once
-  [ADR 0011](adr/0011-monitor-capabilities.md) is accepted and its replacement ships, EDID, connection
-  and transport help attribute local evidence. Under those rules, a model match cannot authorize a
-  new management write. Any accepted restore-only exception remains subject to the recovery guards
-  in ADR 0005.
+  When the exact instance is missing, owned recovery follows
+  [ADR 0012](adr/0012-connector-scoped-monitor-recovery.md) (restore only, scoped to the original
+  connector). Once the replacement of [ADR 0011](adr/0011-monitor-capabilities.md) ships, EDID,
+  connection and transport help attribute local evidence. Under those rules, a model match cannot
+  authorize a new management write.
 - Power over DDC/CI with VCP `0xD6` (1 = on, 4 = standby, 5 = off); retry, and don't filter on
   `DISPLAY_DEVICE_ACTIVE` (a monitor turned off over DDC must still be found to turn it back on).
 - Never read a monitor's DDC/CI capability string (`GetCapabilitiesStringLength`,
