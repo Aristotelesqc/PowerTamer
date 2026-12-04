@@ -1,5 +1,6 @@
 //! Runtime monitor discovery (`EnumDisplayMonitors` + `EnumDisplayDevicesW`).
 
+use crate::monitors::connection::{ConnectionQuery, DisplayTarget};
 use crate::monitors::identity::{DiscoverySnapshot, RawDisplayOutput};
 
 /// Abstraction over runtime display topology enumeration.
@@ -9,6 +10,9 @@ pub trait MonitorDiscovery: Send + Sync {
 
     /// Enumerates exact identities and retains the raw output and child list for restore.
     fn enumerate_for_restore(&self) -> Result<(DiscoverySnapshot, Vec<RawDisplayOutput>), u32>;
+
+    /// Queries active connector mappings on a mutation worker only.
+    fn connection_targets(&self, query: ConnectionQuery<'_>) -> Result<Vec<DisplayTarget>, u32>;
 }
 
 /// Real Win32 monitor discovery adapter.
@@ -19,6 +23,9 @@ pub trait MonitorDiscovery: Send + Sync {
 #[cfg(windows)]
 pub mod win32 {
     use super::MonitorDiscovery;
+    use crate::monitors::connection::{
+        ConnectionQuery, DisplayTarget, win32::query_display_targets,
+    };
     use crate::monitors::identity::{DiscoverySnapshot, RawDisplayOutput, RawMonitorDevice};
     use windows_sys::Win32::Devices::Display::GetNumberOfPhysicalMonitorsFromHMONITOR;
     use windows_sys::Win32::Foundation::{GetLastError, LPARAM, RECT, TRUE};
@@ -46,6 +53,13 @@ pub mod win32 {
                 DiscoverySnapshot::from_raw_outputs(outputs.clone()),
                 outputs,
             ))
+        }
+
+        fn connection_targets(
+            &self,
+            query: ConnectionQuery<'_>,
+        ) -> Result<Vec<DisplayTarget>, u32> {
+            query_display_targets(query)
         }
     }
 
@@ -185,6 +199,7 @@ pub mod win32 {
 #[cfg(test)]
 pub mod test_support {
     use super::MonitorDiscovery;
+    use crate::monitors::connection::{ConnectionQuery, DisplayTarget};
     use crate::monitors::identity::{
         DiscoveredMonitor, DiscoverySnapshot, RawDisplayOutput, RawMonitorDevice,
         extract_edid_model_id,
@@ -195,6 +210,7 @@ pub mod test_support {
     #[derive(Debug, Clone)]
     pub struct FakeDiscovery {
         topology: Arc<Mutex<(DiscoverySnapshot, Vec<RawDisplayOutput>)>>,
+        connection_targets: Arc<Mutex<Vec<DisplayTarget>>>,
     }
 
     impl FakeDiscovery {
@@ -202,6 +218,7 @@ pub mod test_support {
         pub fn new(snapshot: DiscoverySnapshot) -> Self {
             Self {
                 topology: Arc::new(Mutex::new((DiscoverySnapshot::default(), Vec::new()))),
+                connection_targets: Arc::default(),
             }
             .with_snapshot(snapshot)
         }
@@ -248,6 +265,13 @@ pub mod test_support {
             *self.topology.lock().unwrap_or_else(|p| p.into_inner()) = (snapshot, outputs);
         }
 
+        pub fn set_connection_targets(&self, targets: Vec<DisplayTarget>) {
+            *self
+                .connection_targets
+                .lock()
+                .unwrap_or_else(|p| p.into_inner()) = targets;
+        }
+
         /// Convenience helper to construct a single-monitor `DiscoveredMonitor`.
         pub fn make_monitor(display_name: &str, resource_id: &str) -> DiscoveredMonitor {
             DiscoveredMonitor {
@@ -273,6 +297,17 @@ pub mod test_support {
         fn enumerate_for_restore(&self) -> Result<(DiscoverySnapshot, Vec<RawDisplayOutput>), u32> {
             Ok(self
                 .topology
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .clone())
+        }
+
+        fn connection_targets(
+            &self,
+            _query: ConnectionQuery<'_>,
+        ) -> Result<Vec<DisplayTarget>, u32> {
+            Ok(self
+                .connection_targets
                 .lock()
                 .unwrap_or_else(|p| p.into_inner())
                 .clone())

@@ -92,6 +92,9 @@ All CLI output uses language-neutral `key=value` codes and data (ADR 0003).
   fails), with `{"schema_version":1,"entries":[]}` while active and removed on clean exit when
   empty.
 - Per-user lock file: `monitor.lock`.
+- New Off records can hold optional `connection` evidence with the adapter device interface
+  path, adapter-relative target ID, output technology, EDID model, and optional serial
+  corroboration. Records without this evidence can only be restored by exact identity.
 - Corrupt or unsupported journals are quarantined to `session-<id>.json.corrupt-<utc>` or
   `.unsupported-v<N>-<utc>` and never blindly replayed; if opening, parsing, quarantining, or
   updating fails, all DDC writes are blocked (fail closed).
@@ -101,11 +104,14 @@ All CLI output uses language-neutral `key=value` codes and data (ADR 0003).
 - Default location: `%LOCALAPPDATA%\PowerTamer\logs\session-<id>\core.log` (`1 MiB` x `4` files
   rotating JSON Lines, `schema: 1`, `snake_case` event codes). Non-owner instances log
   `already_running` to `duplicate.log`.
-- `ddc_restore_fallback_model_match` records the selected output, child hash, state flags, and
-  physical count. `ddc_restore_fallback_rejected` logs why the candidate was ineligible, including
+- `ddc_restore_attempt` identifies the write path as `exact` or `connector`.
+  `ddc_restore_fallback_connector_match` records the selected output, child hash, state flags,
+  physical count, and `same_physical_unit_verified: false`.
+  `ddc_restore_fallback_rejected` logs why the candidate was ineligible, including
   `fallback_ambiguous` if it was already On. An On write with a non-On reading before and an On
-  reading afterward logs `verified_fallback_transition`. Without that proof, the journal keeps
-  the recovery evidence.
+  reading afterward logs `verified_fallback_transition` for the candidate. If the transition
+  cannot be verified, the journal keeps the recovery evidence. Timed follow-ups use the exact
+  instance.
   `ddc_restore_missing_snapshot` lists the outputs and their children's model IDs, hashes,
   and state flags on each missing attempt. Snapshot lines are capped at 8 KiB and flag
   truncation.

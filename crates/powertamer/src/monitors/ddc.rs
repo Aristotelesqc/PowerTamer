@@ -1,12 +1,16 @@
 //! DDC/CI VCP read/write abstraction and Win32 Dxva2 backend.
 
-use crate::monitors::identity::DiscoveredMonitor;
+use crate::monitors::connection::{
+    ConnectionEvidence, ConnectorCandidate, DisplayTarget, find_connector_candidate,
+};
+use crate::monitors::identity::{DiscoverySnapshot, MonitorPresence, RawDisplayOutput};
 
 /// Error returned by a DDC/CI read or write attempt.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DdcError {
     DeviceNotFound,
     AmbiguousIdentity,
+    ConnectorRejected(&'static str),
     ApiError { op: &'static str, code: u32 },
 }
 
@@ -16,6 +20,7 @@ impl DdcError {
         match self {
             Self::DeviceNotFound => "device_not_found",
             Self::AmbiguousIdentity => "ambiguous_identity",
+            Self::ConnectorRejected(reason) => reason,
             Self::ApiError { .. } => "win32_api_error",
         }
     }
@@ -24,7 +29,7 @@ impl DdcError {
     pub const fn error_code(&self) -> u32 {
         match self {
             Self::ApiError { code, .. } => *code,
-            Self::DeviceNotFound | Self::AmbiguousIdentity => 0,
+            Self::DeviceNotFound | Self::AmbiguousIdentity | Self::ConnectorRejected(_) => 0,
         }
     }
 }
@@ -44,11 +49,32 @@ pub trait DdcBackend: Send + Sync {
     ) -> Result<Box<dyn RestoreMonitor + '_>, DdcError>;
 
     /// Opens a separately validated, single physical target for an owned restore.
-    fn open_restore_fallback(
+    fn open_restore_connector(
         &self,
         resource_id: &str,
-        candidate: &DiscoveredMonitor,
+        evidence: &ConnectionEvidence,
+        candidate: &ConnectorCandidate,
     ) -> Result<Box<dyn RestoreMonitor + '_>, DdcError>;
+}
+
+fn revalidate_connector<'a>(
+    resource_id: &str,
+    evidence: &ConnectionEvidence,
+    candidate: &ConnectorCandidate,
+    outputs: impl IntoIterator<Item = &'a RawDisplayOutput> + Clone,
+    targets: &[DisplayTarget],
+) -> Result<(), DdcError> {
+    let snapshot =
+        DiscoverySnapshot::from_raw_outputs(outputs.clone().into_iter().cloned().collect());
+    if snapshot.find_monitor(resource_id) != MonitorPresence::Missing {
+        return Err(DdcError::ConnectorRejected("exact_identity_reappeared"));
+    }
+    let current = find_connector_candidate(outputs, targets, evidence)
+        .map_err(DdcError::ConnectorRejected)?;
+    if !candidate.matches_at_open(&current) {
+        return Err(DdcError::ConnectorRejected("connector_changed"));
+    }
+    Ok(())
 }
 
 /// A physical handle for an On write and any fallback verification reads.
@@ -60,14 +86,14 @@ pub trait RestoreMonitor {
 /// Real Win32 Dxva2 DDC/CI backend.
 #[cfg(windows)]
 pub mod win32 {
-    use super::{DdcBackend, DdcError, RestoreMonitor};
+    use super::{DdcBackend, DdcError, RestoreMonitor, revalidate_connector};
+    use crate::monitors::connection::{
+        ConnectionEvidence, ConnectionQuery, ConnectorCandidate, win32::query_display_targets,
+    };
     use crate::monitors::discovery::win32::{
         enumerate_output_handles, enumerate_raw_outputs, utf16_z_to_string,
     };
-    use crate::monitors::identity::{
-        DiscoveredMonitor, DiscoverySnapshot, MonitorPresence, find_model_candidate,
-        resource_ids_equal,
-    };
+    use crate::monitors::identity::{DiscoverySnapshot, MonitorPresence, resource_ids_equal};
     use crate::monitors::{VCP_POWER_MODE, VCP_POWER_ON};
     use windows_sys::Win32::Devices::Display::{
         DestroyPhysicalMonitors, GetNumberOfPhysicalMonitorsFromHMONITOR,
@@ -123,11 +149,19 @@ pub mod win32 {
             Ok(Box::new(open_physical_monitor(resource_id)?))
         }
 
-        fn open_restore_fallback(
+        fn open_restore_connector(
             &self,
             resource_id: &str,
-            candidate: &DiscoveredMonitor,
+            evidence: &ConnectionEvidence,
+            candidate: &ConnectorCandidate,
         ) -> Result<Box<dyn RestoreMonitor + '_>, DdcError> {
+            let targets =
+                query_display_targets(ConnectionQuery::Connector(evidence)).map_err(|code| {
+                    DdcError::ApiError {
+                        op: "QueryDisplayConfig",
+                        code,
+                    }
+                })?;
             let (outputs, complete) =
                 enumerate_output_handles().map_err(|code| DdcError::ApiError {
                     op: "EnumDisplayMonitors",
@@ -136,37 +170,22 @@ pub mod win32 {
             if !complete {
                 return Err(DdcError::AmbiguousIdentity);
             }
-            let snapshot = DiscoverySnapshot::from_raw_outputs(
-                outputs.iter().map(|(_, output)| output.clone()).collect(),
-            );
-            if snapshot.find_monitor(resource_id) != MonitorPresence::Missing {
-                // Let the next worker attempt resolve the now-changed exact identity.
-                return Err(DdcError::DeviceNotFound);
-            }
-            let model = candidate
-                .edid_model_id
-                .as_deref()
-                .ok_or(DdcError::DeviceNotFound)?;
-            let current = find_model_candidate(outputs.iter().map(|(_, output)| output), model)
-                .map_err(|_| DdcError::AmbiguousIdentity)?
-                .ok_or(DdcError::DeviceNotFound)?;
-            if !resource_ids_equal(&current.resource_id, &candidate.resource_id)
-                || !current
-                    .display_name
-                    .eq_ignore_ascii_case(&candidate.display_name)
-            {
-                return Err(DdcError::DeviceNotFound);
-            }
-            // The candidate search proved there is one matching output. Select that HMONITOR
-            // from the same enumeration, using both the display name and child interface.
+            revalidate_connector(
+                resource_id,
+                evidence,
+                candidate,
+                outputs.iter().map(|(_, output)| output),
+                &targets,
+            )?;
+            // The fresh CCD and GDI snapshots agree on one output and child.
             let (hmon, _) = outputs
                 .into_iter()
                 .find(|(_, output)| {
                     output
                         .display_name
-                        .eq_ignore_ascii_case(&current.display_name)
+                        .eq_ignore_ascii_case(&candidate.display_name)
                         && output.devices.iter().any(|child| {
-                            resource_ids_equal(&child.device_interface_id, &current.resource_id)
+                            resource_ids_equal(&child.device_interface_id, &candidate.resource_id)
                         })
                 })
                 .ok_or(DdcError::DeviceNotFound)?;
@@ -353,8 +372,9 @@ pub mod win32 {
 /// Deterministic mock DDC backend supporting blocking hooks and failure injection.
 #[cfg(test)]
 pub mod test_support {
-    use super::{DdcBackend, DdcError, RestoreMonitor};
-    use crate::monitors::identity::DiscoveredMonitor;
+    use super::{DdcBackend, DdcError, RestoreMonitor, revalidate_connector};
+    use crate::monitors::connection::{ConnectionEvidence, ConnectionQuery, ConnectorCandidate};
+    use crate::monitors::discovery::{MonitorDiscovery, test_support::FakeDiscovery};
     use crate::monitors::{VCP_POWER_MODE, VCP_POWER_ON};
     use std::collections::{HashMap, VecDeque};
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -406,6 +426,7 @@ pub mod test_support {
 
     type BlockGatePair = Arc<(Mutex<BlockGate>, Condvar)>;
     type BlockGateMap = Arc<Mutex<HashMap<String, BlockGatePair>>>;
+    type ConnectorOpenHook = Arc<dyn Fn() + Send + Sync>;
 
     /// Controllable mock `DdcBackend`.
     #[derive(Clone)]
@@ -416,6 +437,8 @@ pub mod test_support {
         max_concurrent_observed: Arc<AtomicUsize>,
         block_gates: BlockGateMap,
         on_write: Arc<Mutex<Option<OnWriteHook>>>,
+        connector_discovery: Arc<Mutex<Option<FakeDiscovery>>>,
+        before_connector_open: Arc<Mutex<Option<ConnectorOpenHook>>>,
     }
 
     impl FakeDdcBackend {
@@ -428,6 +451,8 @@ pub mod test_support {
                 max_concurrent_observed: Arc::new(AtomicUsize::new(0)),
                 block_gates: Arc::new(Mutex::new(HashMap::new())),
                 on_write: Arc::new(Mutex::new(None)),
+                connector_discovery: Arc::default(),
+                before_connector_open: Arc::default(),
             }
         }
 
@@ -524,6 +549,20 @@ pub mod test_support {
             *self.on_write.lock().unwrap_or_else(|p| p.into_inner()) = Some(hook);
         }
 
+        pub fn set_connector_discovery(&self, discovery: FakeDiscovery) {
+            *self
+                .connector_discovery
+                .lock()
+                .unwrap_or_else(|p| p.into_inner()) = Some(discovery);
+        }
+
+        pub fn set_before_connector_open(&self, hook: ConnectorOpenHook) {
+            *self
+                .before_connector_open
+                .lock()
+                .unwrap_or_else(|p| p.into_inner()) = Some(hook);
+        }
+
         fn record_concurrency_enter(&self) {
             let now = self.in_flight.fetch_add(1, Ordering::SeqCst) + 1;
             let _ = self
@@ -579,11 +618,31 @@ pub mod test_support {
             self.open_restore_monitor(resource_id)
         }
 
-        fn open_restore_fallback(
+        fn open_restore_connector(
             &self,
-            _resource_id: &str,
-            candidate: &DiscoveredMonitor,
+            resource_id: &str,
+            evidence: &ConnectionEvidence,
+            candidate: &ConnectorCandidate,
         ) -> Result<Box<dyn RestoreMonitor + '_>, DdcError> {
+            let hook = self
+                .before_connector_open
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .take();
+            if let Some(hook) = hook {
+                hook();
+            }
+            let discovery = self
+                .connector_discovery
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .clone()
+                .ok_or(DdcError::DeviceNotFound)?;
+            let (_, outputs) = discovery.enumerate_for_restore().unwrap();
+            let targets = discovery
+                .connection_targets(ConnectionQuery::Connector(evidence))
+                .unwrap();
+            revalidate_connector(resource_id, evidence, candidate, &outputs, &targets)?;
             self.open_restore_monitor(&candidate.resource_id)
         }
 

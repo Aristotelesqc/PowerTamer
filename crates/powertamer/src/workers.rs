@@ -11,11 +11,14 @@ use crate::journal::reconcile::{
 };
 use crate::journal::store::JournalWriter;
 use crate::log::{FieldValue, Logger, push_json_string};
+use crate::monitors::connection::{
+    ConnectionEvidence, ConnectionQuery, ConnectorCandidate, evidence_for_instance,
+    find_connector_candidate,
+};
 use crate::monitors::ddc::{DdcBackend, DdcError, RestoreMonitor};
 use crate::monitors::discovery::MonitorDiscovery;
 use crate::monitors::identity::{
-    DiscoveredMonitor, DiscoverySnapshot, MonitorPresence, RawDisplayOutput, extract_edid_model_id,
-    find_model_candidate, resource_ids_equal,
+    DiscoverySnapshot, MonitorPresence, RawDisplayOutput, extract_edid_model_id, resource_ids_equal,
 };
 use crate::monitors::policy::{
     ControlMode, MonitorInstanceSettings, OffTrigger, PreCheckDecision, SessionAuth, YieldCause,
@@ -2046,7 +2049,12 @@ fn execute_off_command(
         }
     };
 
-    // 3. Persist durable `intent` BEFORE calling SetVCPFeature.
+    // 3. Capture the connection while the exact interface is available, then persist intent.
+    let connection = shared
+        .discovery
+        .connection_targets(ConnectionQuery::Instance(resource_id))
+        .ok()
+        .and_then(|targets| evidence_for_instance(&targets, resource_id));
     let record_id = shared.journal.next_record_id();
     let intent_entry = JournalEntry {
         record_id: record_id.clone(),
@@ -2063,6 +2071,7 @@ fn execute_off_command(
         updated_at_utc: shared.clock.now_utc_rfc3339(),
         missing_since_utc: None,
         unseen_startups: 0,
+        connection,
     };
     if shared
         .journal
@@ -2456,7 +2465,8 @@ fn check_fallback_instance(
     shared: &PoolShared,
     state: &PoolState,
     resource_id: &str,
-    candidate: &DiscoveredMonitor,
+    evidence: &ConnectionEvidence,
+    candidate: &ConnectorCandidate,
 ) -> Result<(), &'static str> {
     if !state.fallback_config_known {
         return Err("config_unavailable");
@@ -2474,7 +2484,18 @@ fn check_fallback_instance(
     {
         return Err("known_other_instance");
     }
-    if other_known_ids.any(|id| extract_edid_model_id(id) == candidate.edid_model_id) {
+    let same_model_journal_entry = entries.iter().any(|entry| {
+        !resource_ids_equal(&entry.resource_id, resource_id)
+            && entry
+                .connection
+                .as_ref()
+                .is_some_and(|other| other.edid_model == evidence.edid_model)
+    });
+    // Config and legacy journal entries still use the existing inventory model classification.
+    let same_model_inventory_entry = extract_edid_model_id(resource_id).is_some_and(|model| {
+        other_known_ids.any(|id| extract_edid_model_id(id).as_deref() == Some(&model))
+    });
+    if same_model_journal_entry || same_model_inventory_entry {
         return Err("multiple_known_instances");
     }
     Ok(())
@@ -2484,16 +2505,30 @@ fn find_restore_fallback(
     shared: &PoolShared,
     resource_id: &str,
     outputs: &[RawDisplayOutput],
-) -> Result<Option<DiscoveredMonitor>, &'static str> {
-    let Some(model) = extract_edid_model_id(resource_id) else {
-        return Ok(None);
-    };
-    let Some(candidate) = find_model_candidate(outputs, &model)? else {
-        return Ok(None);
-    };
+    prior_entries: &[JournalEntry],
+) -> Result<(ConnectionEvidence, ConnectorCandidate), &'static str> {
+    let evidence = prior_entries[0]
+        .connection
+        .as_ref()
+        .ok_or("missing_connection_evidence")?;
+    for prior in &prior_entries[1..] {
+        match &prior.connection {
+            None => return Err("missing_connection_evidence"),
+            Some(other) if other != evidence => return Err("conflicting_connection_evidence"),
+            Some(_) => {}
+        }
+    }
+    let targets = shared
+        .discovery
+        .connection_targets(ConnectionQuery::Connector(evidence))
+        .map_err(|_| "connector_query_failed")?;
+    let candidate = find_connector_candidate(outputs, &targets, evidence)?;
+    if resource_ids_equal(resource_id, &candidate.resource_id) {
+        return Err("exact_identity_unavailable");
+    }
     let state = shared.state.lock().unwrap_or_else(|p| p.into_inner());
-    check_fallback_instance(shared, &state, resource_id, &candidate)?;
-    Ok(Some(candidate))
+    check_fallback_instance(shared, &state, resource_id, evidence, &candidate)?;
+    Ok((evidence.clone(), candidate))
 }
 
 fn log_fallback_rejection(logger: &Logger, record_id: &str, hash: &str, reason: &str) {
@@ -2683,7 +2718,7 @@ fn verify_timed_restore(
     let Some(permit) = shared.semaphore.acquire(&*shared.clock, cmd.deadline_ms) else {
         return;
     };
-    // A reopened model match cannot prove a transition on the original write handle.
+    // A reopened connector match cannot prove a transition on the original write handle.
     let on = authorized() && shared.ddc.get_vcp(resource_id, VCP_POWER_MODE) == Ok(VCP_POWER_ON);
     drop(permit);
     if !on || !authorized() {
@@ -2723,6 +2758,7 @@ fn verify_timed_restore(
                 ("record_id", FieldValue::Str(id)),
                 ("resource_hash", FieldValue::Str(&rhash)),
                 ("outcome", FieldValue::Str("verified_on")),
+                ("restore_path", FieldValue::Str("exact")),
                 ("observed", FieldValue::U64(u64::from(VCP_POWER_ON))),
             ],
         );
@@ -2816,6 +2852,7 @@ fn execute_restore_command(shared: &PoolShared, key: &str, resource_id: &str, cm
     let mut saw_missing = false;
     let mut logged_found = false;
     let mut attempts_made: u32 = 0;
+    let mut connector_allowed = !matches!(cmd.intent, WorkerIntent::TimedRestore(_));
 
     // 2. Enumerate fresh and execute SetVCPFeature(..., 0xD6, 1) across bounded retries.
     for attempt in 1..=max_attempts {
@@ -2879,12 +2916,22 @@ fn execute_restore_command(shared: &PoolShared, key: &str, resource_id: &str, cm
 
         let fallback = match snapshot.find_monitor(resource_id) {
             MonitorPresence::Missing => {
-                let candidate = match find_restore_fallback(shared, resource_id, &outputs) {
-                    Ok(candidate) => candidate,
-                    Err(reason) => {
-                        log_fallback_rejection(&shared.logger, primary_record_id, &rhash, reason);
-                        None
+                let candidate = if connector_allowed {
+                    match find_restore_fallback(shared, resource_id, &outputs, &prior_entries) {
+                        Ok(candidate) => Some(candidate),
+                        Err(reason) => {
+                            log_fallback_rejection(
+                                &shared.logger,
+                                primary_record_id,
+                                &rhash,
+                                reason,
+                            );
+                            connector_allowed = false;
+                            None
+                        }
                     }
+                } else {
+                    None
                 };
                 if candidate.is_none() {
                     saw_missing = true;
@@ -2922,6 +2969,10 @@ fn execute_restore_command(shared: &PoolShared, key: &str, resource_id: &str, cm
                         ],
                     );
                 }
+                if hardware_attempted {
+                    break;
+                }
+                schedule_restore_followups(shared, key, cmd, None);
                 return;
             }
             MonitorPresence::Present(_) => {
@@ -2962,16 +3013,16 @@ fn execute_restore_command(shared: &PoolShared, key: &str, resource_id: &str, cm
             break;
         };
 
-        let monitor = if let Some(candidate) = &fallback {
+        let monitor = if let Some((evidence, candidate)) = &fallback {
             let monitor = shared
                 .ddc
-                .open_restore_fallback(resource_id, candidate)
+                .open_restore_connector(resource_id, evidence, candidate)
                 .map_err(|error| error.as_str())
                 .and_then(|monitor| match monitor.read_power() {
                     Ok(VCP_POWER_ON) => Err("fallback_ambiguous"),
                     Ok(_) => {
                         let state = shared.state.lock().unwrap_or_else(|p| p.into_inner());
-                        check_fallback_instance(shared, &state, resource_id, candidate)?;
+                        check_fallback_instance(shared, &state, resource_id, evidence, candidate)?;
                         Ok(monitor)
                     }
                     Err(_) => Err("fallback_pre_read_unavailable"),
@@ -2980,6 +3031,7 @@ fn execute_restore_command(shared: &PoolShared, key: &str, resource_id: &str, cm
                 Ok(monitor) => monitor,
                 Err(reason) => {
                     log_fallback_rejection(&shared.logger, primary_record_id, &rhash, reason);
+                    connector_allowed = false;
                     saw_missing = true;
                     log_missing_restore_attempt(
                         &shared.logger,
@@ -3084,8 +3136,8 @@ fn execute_restore_command(shared: &PoolShared, key: &str, resource_id: &str, cm
             let mut state = shared.state.lock().unwrap_or_else(|p| p.into_inner());
             let res = check_restore_preconditions(shared, &state, key, cmd);
             let fallback_rejection = res.as_ref().ok().and_then(|()| {
-                fallback.as_ref().and_then(|candidate| {
-                    check_fallback_instance(shared, &state, resource_id, candidate).err()
+                fallback.as_ref().and_then(|(evidence, candidate)| {
+                    check_fallback_instance(shared, &state, resource_id, evidence, candidate).err()
                 })
             });
             if res.is_ok()
@@ -3162,22 +3214,29 @@ fn execute_restore_command(shared: &PoolShared, key: &str, resource_id: &str, cm
 
         hardware_attempted = true;
         last_write_was_fallback = fallback.is_some();
+        let restore_path = if last_write_was_fallback {
+            "connector"
+        } else {
+            "exact"
+        };
         let observation_generation = fallback
             .as_ref()
             .map(|_| restore_observation_generation(shared));
         let result = monitor.wake();
         drop(_permit);
-        if let Some(candidate) = fallback {
+        if let Some((_, candidate)) = fallback {
             fallback_verified = result.is_ok()
                 && observation_generation.is_some_and(|generation| {
                     verify_fallback_wake(shared, key, cmd, &*monitor, generation)
                 });
             shared.logger.info(
-                "ddc_restore_fallback_model_match",
+                "ddc_restore_fallback_connector_match",
                 &[
                     ("record_id", FieldValue::Str(primary_record_id)),
                     ("resource_hash", FieldValue::Str(&rhash)),
                     ("display_name", FieldValue::Str(&candidate.display_name)),
+                    ("restore_path", FieldValue::Str("connector")),
+                    ("same_physical_unit_verified", FieldValue::Bool(false)),
                     (
                         "device_hash",
                         FieldValue::Str(&resource_hash(&candidate.resource_id)),
@@ -3186,10 +3245,7 @@ fn execute_restore_command(shared: &PoolShared, key: &str, resource_id: &str, cm
                         "state_flags",
                         FieldValue::U64(u64::from(candidate.state_flags)),
                     ),
-                    (
-                        "physical_monitor_count",
-                        FieldValue::U64(u64::from(candidate.physical_monitor_count)),
-                    ),
+                    ("physical_monitor_count", FieldValue::U64(1)),
                 ],
             );
         }
@@ -3205,6 +3261,7 @@ fn execute_restore_command(shared: &PoolShared, key: &str, resource_id: &str, cm
                         ("attempt", FieldValue::U64(u64::from(attempt))),
                         ("max_attempts", FieldValue::U64(u64::from(max_attempts))),
                         ("result", FieldValue::Str("ok")),
+                        ("restore_path", FieldValue::Str(restore_path)),
                         ("error_code", FieldValue::U64(0)),
                     ],
                 );
@@ -3220,6 +3277,7 @@ fn execute_restore_command(shared: &PoolShared, key: &str, resource_id: &str, cm
                         ("attempt", FieldValue::U64(u64::from(attempt))),
                         ("max_attempts", FieldValue::U64(u64::from(max_attempts))),
                         ("result", FieldValue::Str(err.as_str())),
+                        ("restore_path", FieldValue::Str(restore_path)),
                         ("error_code", FieldValue::U64(u64::from(err.error_code()))),
                     ],
                 );
@@ -3377,6 +3435,8 @@ fn execute_restore_command(shared: &PoolShared, key: &str, resource_id: &str, cm
                         ("record_id", FieldValue::Str(id)),
                         ("resource_hash", FieldValue::Str(&rhash)),
                         ("outcome", FieldValue::Str(outcome)),
+                        ("restore_path", FieldValue::Str("connector")),
+                        ("same_physical_unit_verified", FieldValue::Bool(false)),
                     ],
                 );
             }
@@ -3585,6 +3645,7 @@ mod tests {
     use crate::gate::MutationGate;
     use crate::gate::test_support::FakeGate;
     use crate::journal::store::test_support::FakeJournalFs;
+    use crate::monitors::connection::{DisplayTarget, EdidSerial};
     use crate::monitors::ddc::test_support::{FakeDdcBackend, FakeMonitorBehavior};
     use crate::monitors::discovery::test_support::FakeDiscovery;
     use crate::monitors::quirks::{Capability, ProtectivePolicy};
@@ -3705,14 +3766,47 @@ mod tests {
 
     const REAPPEARED: &str = r"DISPLAY#AUS2700#new_test_interface";
     const OTHER_REAPPEARED: &str = r"DISPLAY#AUS2700#other_test_interface";
+    const TEST_ADAPTER: &str = r"\\?\adapter#test";
+    const TEST_MODEL: u32 = 0x1234_5678;
+
+    fn connector_target(display_name: &str, resource_id: &str) -> DisplayTarget {
+        DisplayTarget {
+            resource_id: resource_id.to_string(),
+            display_name: display_name.to_string(),
+            available: true,
+            adapter_path: TEST_ADAPTER.to_string(),
+            target_id: 17,
+            output_technology: 10,
+            edid_model: Some(TEST_MODEL),
+            serial: EdidSerial {
+                numeric: Some(0x1234_4321),
+                text: Some("test-serial".to_string()),
+            },
+        }
+    }
 
     fn restore_fallback_harness(name: &str) -> Harness {
         let h = make_harness(name, &[(r"\\.\DISPLAY1", MON_A)], QUIRKS_TABLE);
+        h.ddc.set_connector_discovery((*h.discovery).clone());
+        h.discovery.set_connection_targets(vec![connector_target(
+            r"\\.\DISPLAY1",
+            &MON_A.to_ascii_lowercase(),
+        )]);
         opt_in(&h.pool, MON_A);
         h.pool.request_off_managed(OffTrigger::LockDeadline);
         h.pool.wait_idle_for_test();
         assert_eq!(h.ddc.current_vcp_0xd6(MON_A), Some(5));
         assert_eq!(h.journal.entries().len(), 1);
+        assert_eq!(
+            h.journal.entries()[0]
+                .connection
+                .as_ref()
+                .unwrap()
+                .target_id,
+            17
+        );
+        h.discovery
+            .set_connection_targets(vec![connector_target(r"\\.\DISPLAY2", REAPPEARED)]);
         h
     }
 
@@ -3746,25 +3840,38 @@ mod tests {
     }
 
     #[test]
-    fn restore_prefers_exact_identity_over_same_model_output() {
+    fn restore_prefers_exact_identity_over_connector_candidate() {
         let h = restore_fallback_harness("restore_prefers_exact");
         h.discovery.set_outputs(vec![
             raw_output(r"\\.\DISPLAY2", 1, REAPPEARED, 0),
             raw_output(r"\\.\DISPLAY3", 1, MON_A, 1),
         ]);
+        h.ddc.set_monitor(
+            REAPPEARED,
+            FakeMonitorBehavior {
+                vcp_0xd6: 5,
+                ..FakeMonitorBehavior::default()
+            },
+        );
         h.pool.request_restore_owned(false);
         h.pool.wait_idle_for_test();
 
         assert_eq!(h.ddc.write_count(), 2);
         assert_eq!(h.ddc.current_vcp_0xd6(MON_A), Some(1));
-        assert!(!restore_log(&h).contains("ddc_restore_fallback_"));
+        assert_eq!(h.ddc.current_vcp_0xd6(REAPPEARED), Some(5));
+        let log = restore_log(&h);
+        assert!(log.contains(r#""restore_path":"exact""#));
+        assert!(!log.contains("ddc_restore_fallback_"));
     }
 
     #[test]
-    fn restore_wakes_unique_unknown_same_model_child_even_when_inactive() {
+    fn restore_wakes_unique_connector_match_even_when_gdi_child_is_inactive() {
         let h = restore_fallback_harness("restore_inactive_fallback");
         let record_id = h.journal.entries()[0].record_id.clone();
         let candidate = r"display#aus2700#new_test_interface";
+        let mut target = connector_target(r"\\.\DISPLAY2", &candidate.to_ascii_uppercase());
+        target.adapter_path = TEST_ADAPTER.to_ascii_uppercase();
+        h.discovery.set_connection_targets(vec![target]);
         h.discovery
             .set_outputs(vec![raw_output(r"\\.\DISPLAY2", 1, candidate, 0)]);
         h.ddc.set_monitor(
@@ -3784,7 +3891,7 @@ mod tests {
         let log = restore_log(&h);
         let line = log
             .lines()
-            .find(|line| line.contains(r#""event":"ddc_restore_fallback_model_match""#))
+            .find(|line| line.contains(r#""event":"ddc_restore_fallback_connector_match""#))
             .expect("fallback event");
         for fields in [
             format!(r#""record_id":"{record_id}""#),
@@ -3793,10 +3900,210 @@ mod tests {
             r#""display_name":"\\\\.\\DISPLAY2""#.to_string(),
             r#""state_flags":0"#.to_string(),
             r#""physical_monitor_count":1"#.to_string(),
+            r#""restore_path":"connector""#.to_string(),
+            r#""same_physical_unit_verified":false"#.to_string(),
         ] {
             assert!(line.contains(&fields), "{line}");
         }
         assert!(!log.contains(candidate));
+    }
+
+    fn expose_off_candidate(h: &Harness) {
+        h.discovery
+            .set_outputs(vec![raw_output(r"\\.\DISPLAY2", 1, REAPPEARED, 0)]);
+        h.ddc.set_monitor(
+            REAPPEARED,
+            FakeMonitorBehavior {
+                vcp_0xd6: 5,
+                ..FakeMonitorBehavior::default()
+            },
+        );
+    }
+
+    #[test]
+    fn restore_rejects_same_model_on_another_target_or_adapter() {
+        let h = restore_fallback_harness("restore_wrong_connector");
+        expose_off_candidate(&h);
+        for (adapter, target_id) in [(TEST_ADAPTER, 18), (r"\\?\adapter#other-test", 17)] {
+            let mut target = connector_target(r"\\.\DISPLAY2", REAPPEARED);
+            target.target_id = target_id;
+            target.adapter_path = adapter.to_string();
+            h.discovery.set_connection_targets(vec![target]);
+            h.pool.request_restore_owned(false);
+            h.pool.wait_idle_for_test();
+            assert_fallback_rejected(&h, "connector_missing");
+        }
+    }
+
+    #[test]
+    fn restore_rejects_different_model_or_output_technology_on_recorded_connector() {
+        for (name, model, technology, reason) in [
+            ("wrong_model", Some(0x1234_5679), 10, "contradictory_model"),
+            (
+                "wrong_technology",
+                Some(TEST_MODEL),
+                5,
+                "contradictory_output_technology",
+            ),
+            ("missing_model", None, 10, "model_unavailable"),
+        ] {
+            let h = restore_fallback_harness(name);
+            expose_off_candidate(&h);
+            let mut target = connector_target(r"\\.\DISPLAY2", REAPPEARED);
+            target.edid_model = model;
+            target.output_technology = technology;
+            h.discovery.set_connection_targets(vec![target]);
+            h.pool.request_restore_owned(false);
+            h.pool.wait_idle_for_test();
+            assert_fallback_rejected(&h, reason);
+        }
+    }
+
+    #[test]
+    fn restore_rejects_contradictory_numeric_or_text_serial_on_recorded_connector() {
+        for (name, serial) in [
+            (
+                "wrong_numeric_serial",
+                EdidSerial {
+                    numeric: Some(0x1234_4322),
+                    text: None,
+                },
+            ),
+            (
+                "wrong_text_serial",
+                EdidSerial {
+                    numeric: Some(0x0101_0101),
+                    text: Some("other-serial".to_string()),
+                },
+            ),
+        ] {
+            let h = restore_fallback_harness(name);
+            expose_off_candidate(&h);
+            let mut target = connector_target(r"\\.\DISPLAY2", REAPPEARED);
+            target.serial = serial;
+            h.discovery.set_connection_targets(vec![target]);
+            h.pool.request_restore_owned(false);
+            h.pool.wait_idle_for_test();
+            assert_fallback_rejected(&h, "contradictory_serial");
+        }
+    }
+
+    #[test]
+    fn restore_accepts_missing_and_placeholder_serial_evidence() {
+        for (name, numeric, text) in [
+            ("missing_serial", None, None),
+            ("zero_serial", Some(0), Some("  ")),
+            ("one_serial", Some(0x0101_0101), Some("0x01010101")),
+            ("repeated_serial", Some(0xabab_abab), Some("ABABABAB")),
+        ] {
+            let h = restore_fallback_harness(name);
+            expose_off_candidate(&h);
+            let mut target = connector_target(r"\\.\DISPLAY2", REAPPEARED);
+            target.serial = EdidSerial {
+                numeric,
+                text: text.map(str::to_string),
+            };
+            h.discovery.set_connection_targets(vec![target]);
+            h.pool.request_restore_owned(false);
+            h.pool.wait_idle_for_test();
+            assert_eq!(h.ddc.current_vcp_0xd6(REAPPEARED), Some(1));
+            assert!(h.journal.entries().is_empty());
+        }
+    }
+
+    #[test]
+    fn old_record_without_connection_evidence_can_only_restore_exactly() {
+        let h = restore_fallback_harness("restore_old_record");
+        h.journal
+            .mutate_batch(
+                |entries| {
+                    entries[0].connection = None;
+                    true
+                },
+                &h.logger,
+            )
+            .unwrap();
+        expose_off_candidate(&h);
+        h.pool.request_restore_with_followups(false);
+        h.pool.wait_idle_for_test();
+        assert_fallback_rejected(&h, "missing_connection_evidence");
+        assert!(h.journal.entries()[0].connection.is_none());
+        assert_eq!(h.pool.next_restore_followup_delay(), Some(2_000));
+
+        h.discovery
+            .set_outputs(vec![raw_output(r"\\.\DISPLAY1", 1, MON_A, 1)]);
+        h.pool.shared.clock.sleep_ms(2_000);
+        h.pool.run_due_restore_followups();
+        h.pool.wait_idle_for_test();
+        assert_eq!(h.ddc.current_vcp_0xd6(MON_A), Some(1));
+        assert_eq!(h.ddc.current_vcp_0xd6(REAPPEARED), Some(5));
+        assert!(h.journal.entries().is_empty());
+    }
+
+    #[test]
+    fn restore_rejects_connector_without_hmonitor() {
+        let h = restore_fallback_harness("restore_no_hmonitor");
+        expose_off_candidate(&h);
+        h.discovery.set_outputs(Vec::new());
+        h.pool.request_restore_owned(false);
+        h.pool.wait_idle_for_test();
+        assert_fallback_rejected(&h, "no_hmonitor");
+        assert!(
+            h.ddc
+                .calls()
+                .iter()
+                .all(|call| call.resource_id != REAPPEARED)
+        );
+    }
+
+    #[test]
+    fn topology_change_between_connector_selection_and_native_open_prevents_write_ahead_intent() {
+        let h = restore_fallback_harness("restore_topology_changed_at_open");
+        expose_off_candidate(&h);
+        let discovery = h.discovery.clone();
+        h.ddc.set_before_connector_open(Arc::new(move || {
+            let mut target = connector_target(r"\\.\DISPLAY2", REAPPEARED);
+            target.target_id += 1;
+            discovery.set_connection_targets(vec![target]);
+        }));
+        let ops_before = h.fs.ops().len();
+        h.pool.request_restore_owned(false);
+        h.pool.wait_idle_for_test();
+        assert_fallback_rejected(&h, "connector_missing");
+        assert_eq!(h.fs.ops().len(), ops_before + 1);
+        assert!(
+            h.ddc
+                .calls()
+                .iter()
+                .all(|call| call.resource_id != REAPPEARED)
+        );
+    }
+
+    #[test]
+    fn writes_off_intent_with_connector_evidence_before_hpd_loss() {
+        let h = make_harness(
+            "off_connection_evidence",
+            &[(r"\\.\DISPLAY1", MON_A)],
+            QUIRKS_TABLE,
+        );
+        let original = connector_target(r"\\.\DISPLAY1", MON_A);
+        let expected = evidence_for_instance(std::slice::from_ref(&original), MON_A).unwrap();
+        h.discovery.set_connection_targets(vec![original]);
+        let writer = h.journal.clone();
+        let discovery = h.discovery.clone();
+        h.ddc.set_on_write(Arc::new(move |id, value| {
+            assert_eq!(id, MON_A);
+            assert_eq!(value, 5);
+            let entries = writer.entries();
+            assert_eq!(entries[0].phase, EntryPhase::Intent);
+            assert_eq!(entries[0].connection.as_ref(), Some(&expected));
+            discovery.set_connection_targets(Vec::new());
+        }));
+        opt_in(&h.pool, MON_A);
+        h.pool.request_off_managed(OffTrigger::LockDeadline);
+        h.pool.wait_idle_for_test();
+        assert_eq!(h.journal.entries()[0].phase, EntryPhase::Applied);
+        assert!(h.journal.entries()[0].connection.is_some());
     }
 
     #[test]
@@ -3994,8 +4301,12 @@ mod tests {
     }
 
     #[test]
-    fn restore_rejects_two_same_model_outputs_and_non_single_physical_counts() {
+    fn restore_rejects_ambiguous_connector_and_non_single_physical_counts() {
         let h = restore_fallback_harness("restore_ambiguous_outputs");
+        h.discovery.set_connection_targets(vec![
+            connector_target(r"\\.\DISPLAY2", REAPPEARED),
+            connector_target(r"\\.\DISPLAY3", OTHER_REAPPEARED),
+        ]);
         h.discovery.set_outputs(vec![
             raw_output(r"\\.\DISPLAY2", 1, REAPPEARED, 0),
             raw_output(r"\\.\DISPLAY3", 0, OTHER_REAPPEARED, 0),
@@ -4004,6 +4315,8 @@ mod tests {
         h.pool.wait_idle_for_test();
         assert_fallback_rejected(&h, "multiple_candidates");
 
+        h.discovery
+            .set_connection_targets(vec![connector_target(r"\\.\DISPLAY2", REAPPEARED)]);
         h.discovery
             .set_outputs(vec![raw_output(r"\\.\DISPLAY2", 2, REAPPEARED, 0)]);
         h.pool.request_restore_owned(false);
@@ -4227,7 +4540,7 @@ mod tests {
     }
 
     #[test]
-    fn timed_restore_uses_the_fallback_and_clears_later_one_shots() {
+    fn timed_restore_is_exact_only_and_clears_later_one_shots_on_success() {
         let h = restore_fallback_harness("restore_followup_fallback");
         h.discovery.set_outputs(Vec::new());
         h.pool.request_restore_with_followups(true);
@@ -4246,7 +4559,18 @@ mod tests {
         h.pool.shared.clock.sleep_ms(2_000);
         h.pool.run_due_restore_followups();
         h.pool.wait_idle_for_test();
-        assert_eq!(h.ddc.current_vcp_0xd6(REAPPEARED), Some(1));
+        assert_eq!(h.ddc.current_vcp_0xd6(REAPPEARED), Some(5));
+        assert_eq!(h.ddc.write_count(), 1);
+        assert!(h.journal.entries()[0].phase.authorizes_automatic_restore());
+        assert_eq!(h.pool.next_restore_followup_delay(), Some(3_000));
+
+        h.discovery
+            .set_outputs(vec![raw_output(r"\\.\DISPLAY1", 1, MON_A, 1)]);
+        h.pool.shared.clock.sleep_ms(3_000);
+        h.pool.run_due_restore_followups();
+        h.pool.wait_idle_for_test();
+        assert_eq!(h.ddc.current_vcp_0xd6(MON_A), Some(1));
+        assert!(h.journal.entries().is_empty());
         assert_eq!(h.pool.next_restore_followup_delay(), None);
     }
 
@@ -4481,6 +4805,7 @@ mod tests {
             updated_at_utc: "2024-02-29T12:34:56.789Z".to_string(),
             missing_since_utc: None,
             unseen_startups: 0,
+            connection: None,
         };
         h.journal
             .persist_intent(intent, &h.logger)
@@ -4516,6 +4841,7 @@ mod tests {
             updated_at_utc: "2024-02-29T12:34:56.789Z".to_string(),
             missing_since_utc: None,
             unseen_startups: 0,
+            connection: None,
         };
         h2.journal
             .persist_intent(intent2, &h2.logger)
@@ -5165,6 +5491,7 @@ mod tests {
             updated_at_utc: "2024-02-29T12:00:00.000Z".to_string(),
             missing_since_utc: None,
             unseen_startups: 0,
+            connection: None,
         };
         let entry_b = JournalEntry {
             record_id: "rec-lineage-b".to_string(),
@@ -5228,6 +5555,7 @@ mod tests {
             updated_at_utc: "2024-02-29T12:00:00.000Z".to_string(),
             missing_since_utc: Some("2024-02-29T12:01:00.000Z".to_string()),
             unseen_startups: 1,
+            connection: None,
         };
         h.journal
             .persist_intent(mon_b_startup, &h.logger)
@@ -5475,6 +5803,7 @@ mod tests {
                     updated_at_utc: "2024-02-29T12:00:00.000Z".to_string(),
                     missing_since_utc: None,
                     unseen_startups: 0,
+                    connection: None,
                 }],
             });
         fs.seed_file(&jdir.join("session-1.json"), &valid_doc);
@@ -5901,6 +6230,7 @@ mod tests {
             updated_at_utc: "2024-02-29T12:34:56.789Z".to_string(),
             missing_since_utc: None,
             unseen_startups: 0,
+            connection: None,
         };
         let bg_handle = std::thread::spawn(move || {
             let _ = bg_journal.persist_intent(bg_entry, &bg_logger);

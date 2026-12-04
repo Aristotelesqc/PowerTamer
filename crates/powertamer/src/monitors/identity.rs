@@ -155,51 +155,6 @@ pub fn resource_ids_equal(a: &str, b: &str) -> bool {
     a.eq_ignore_ascii_case(b)
 }
 
-/// Finds a single child of the same EDID model on a single-physical-monitor output.
-/// Inactive children are eligible because a DDC-powered-off monitor can lose its active flag.
-pub fn find_model_candidate<'a>(
-    outputs: impl IntoIterator<Item = &'a RawDisplayOutput>,
-    model_id: &str,
-) -> Result<Option<DiscoveredMonitor>, &'static str> {
-    let mut candidate = None;
-    for output in outputs {
-        let mut matching = output.devices.iter().filter(|device| {
-            extract_edid_model_id(&device.device_interface_id).as_deref() == Some(model_id)
-        });
-        let Some(device) = matching.next() else {
-            continue;
-        };
-        if candidate.is_some()
-            || matching.any(|other| {
-                !resource_ids_equal(&device.device_interface_id, &other.device_interface_id)
-            })
-        {
-            return Err("multiple_candidates");
-        }
-        candidate = Some((output, device));
-    }
-    let Some((output, device)) = candidate else {
-        return Ok(None);
-    };
-    if output.physical_monitor_count != 1 {
-        return Err("physical_count");
-    }
-    // A different child interface on the same output leaves the physical handle unmapped.
-    if output.devices.iter().any(|other| {
-        !other.device_interface_id.trim().is_empty()
-            && !resource_ids_equal(&other.device_interface_id, &device.device_interface_id)
-    }) {
-        return Err("conflicting_child");
-    }
-    Ok(Some(DiscoveredMonitor {
-        display_name: output.display_name.clone(),
-        resource_id: device.device_interface_id.clone(),
-        edid_model_id: Some(model_id.to_string()),
-        state_flags: device.state_flags,
-        physical_monitor_count: output.physical_monitor_count,
-    }))
-}
-
 /// Extracts the EDID PnP/model identifier from a Windows monitor device-interface path.
 ///
 /// Expected form: `\\?\DISPLAY#<MODEL>#<INSTANCE>#<GUID>` (case-insensitive prefix).
