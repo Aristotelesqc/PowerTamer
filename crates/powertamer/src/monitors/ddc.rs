@@ -356,7 +356,7 @@ pub mod test_support {
     use super::{DdcBackend, DdcError, RestoreMonitor};
     use crate::monitors::identity::DiscoveredMonitor;
     use crate::monitors::{VCP_POWER_MODE, VCP_POWER_ON};
-    use std::collections::HashMap;
+    use std::collections::{HashMap, VecDeque};
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::{Arc, Condvar, Mutex};
 
@@ -367,6 +367,7 @@ pub mod test_support {
     pub struct FakeMonitorBehavior {
         pub vcp_0xd6: u32,
         pub read_result_override: Option<Result<u32, DdcError>>,
+        pub scripted_reads: VecDeque<Result<u32, DdcError>>,
         pub write_error: Option<DdcError>,
         pub post_write_readback_override: Option<Result<u32, DdcError>>,
         pub missing: bool,
@@ -379,6 +380,7 @@ pub mod test_support {
             Self {
                 vcp_0xd6: VCP_POWER_ON,
                 read_result_override: None,
+                scripted_reads: VecDeque::new(),
                 write_error: None,
                 post_write_readback_override: None,
                 missing: false,
@@ -599,12 +601,14 @@ pub mod test_support {
                 });
 
             let result = {
-                let map = self.monitors.lock().unwrap_or_else(|p| p.into_inner());
-                match map.get(&key) {
+                let mut map = self.monitors.lock().unwrap_or_else(|p| p.into_inner());
+                match map.get_mut(&key) {
                     None => Err(DdcError::DeviceNotFound),
                     Some(m) if m.missing => Err(DdcError::DeviceNotFound),
                     Some(m) => {
-                        if let Some(ref ov) = m.read_result_override {
+                        if let Some(read) = m.scripted_reads.pop_front() {
+                            read
+                        } else if let Some(ref ov) = m.read_result_override {
                             ov.clone()
                         } else if vcp_code == VCP_POWER_MODE {
                             Ok(m.vcp_0xd6)
