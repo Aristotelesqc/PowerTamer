@@ -57,8 +57,13 @@ pub enum DisplayPolicy {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Sampling {
     Stopped,
-    Steady { interval: Millis },
-    Confirm { at: Millis },
+    Steady {
+        interval: Millis,
+    },
+    /// The current confirmation request. Only `Decision::next_deadline` arms a one-shot.
+    Confirm {
+        at: Millis,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -79,6 +84,14 @@ pub struct Effective {
 pub struct Deadline {
     pub at: Millis,
     pub generation: u64,
+    pub purpose: DeadlinePurpose,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DeadlinePurpose {
+    Reconcile,
+    IdleRead,
+    LoadConfirmation,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -96,6 +109,7 @@ pub struct Transition {
     pub from: Option<Effective>,
     pub to: Effective,
     pub cause: Cause,
+    pub origin: Option<InputOrigin>,
 }
 
 macro_rules! causes {
@@ -156,6 +170,7 @@ causes!(
 pub struct PowerContext {
     /// Opaque plan identity. Timeout must come from this plan and source.
     pub plan: u128,
+    pub overlay: Option<u128>,
     pub source: PowerSource,
     pub ac_video_timeout_sec: Option<u32>,
     pub dc_video_timeout_sec: Option<u32>,
@@ -167,6 +182,16 @@ pub enum InputOrigin {
     ProbableLocal,
     RemoteOrInjected,
     Unknown,
+}
+
+impl InputOrigin {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::ProbableLocal => "probable_local",
+            Self::RemoteOrInjected => "identified_remote_or_injected",
+            Self::Unknown => "unknown_origin",
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -181,11 +206,14 @@ pub struct InputTick {
 pub enum LeaseKind {
     /// The caller has acquired a process handle and observes its exit.
     Bound,
-    Unbound { ttl_sec: Option<u32> },
+    Unbound {
+        ttl_sec: Option<u32>,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct LeaseKey {
+    /// Strictly increasing internal ID. Retired IDs cannot be reused.
     pub id: u64,
     /// Opaque, verified requester identity from the adapter.
     pub owner: u64,
@@ -229,7 +257,7 @@ pub enum Signal<'a> {
     ReleaseOverride,
     Lease(LeaseAction),
     /// Adapter validates topology identities, counter status and counter priming.
-    /// None means unready/invalid; interval is the actual cadence used for this sample.
+    /// None means unready/invalid. Interval is the requested cadence for this sample.
     Load {
         generation: u64,
         interval: Millis,
@@ -245,6 +273,7 @@ pub enum Signal<'a> {
     ResumeInteractive,
     QueryEndSession,
     EndSession(bool),
+    Quit,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -261,7 +290,10 @@ pub(super) struct Slot<T> {
 
 impl<T: Default> Default for Slot<T> {
     fn default() -> Self {
-        Self { at: None, value: T::default() }
+        Self {
+            at: None,
+            value: T::default(),
+        }
     }
 }
 
@@ -272,7 +304,9 @@ impl<T> Slot<T> {
 
     /// Refresh the evidence even if its value is unchanged.
     pub(super) fn put(&mut self, at: Millis, value: T) -> bool
-    where T: PartialEq {
+    where
+        T: PartialEq,
+    {
         if !self.accepts(at) {
             return false;
         }

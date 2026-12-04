@@ -6,17 +6,18 @@ pub(super) struct Idle {
     pub checked_at: Option<Millis>,
     pub valid: bool,
     tick: Option<InputTick>,
-    anchor_at: Millis,
+    anchor_at: Option<Millis>,
     anchor_age: Millis,
 }
 
 impl Idle {
     pub fn age(&self, now: Millis) -> Millis {
-        self.anchor_age.saturating_add(now.saturating_sub(self.anchor_at))
+        self.anchor_age
+            .saturating_add(now.saturating_sub(self.anchor_at.unwrap_or(now)))
     }
 
     pub fn reset(&mut self, at: Millis) {
-        self.anchor_at = at;
+        self.anchor_at = Some(at);
         self.anchor_age = 0;
     }
 
@@ -37,7 +38,10 @@ impl Idle {
             return None;
         };
 
-        if self.tick.is_some_and(|previous| value.uptime < previous.uptime) {
+        if self
+            .tick
+            .is_some_and(|previous| value.uptime < previous.uptime)
+        {
             self.valid = false;
             self.reset(at);
             return None;
@@ -49,19 +53,23 @@ impl Idle {
             self.reset(at);
             return None;
         }
-        let changed = self.tick.is_some_and(|prior| prior.last_input_tick != value.last_input_tick);
+        let changed = self
+            .tick
+            .is_some_and(|prior| prior.last_input_tick != value.last_input_tick);
         let first = self.tick.replace(value).is_none();
-        // Repeated low bits keep the existing anchor across any number of wraps.
-        // A changed but anomalously old tick conservatively starts idle at receipt.
-        if (first && self.anchor_age == 0 && self.anchor_at == 0) || changed {
-            if value.origin == InputOrigin::ProbableLocal || (value.origin == InputOrigin::Unknown && !leased) {
-                self.anchor_at = at;
-                self.anchor_age = if changed { 0 } else { age };
-                if let Some(resume) = resume_at {
-                    self.anchor_age = self.anchor_age.min(at.saturating_sub(resume));
-                }
+        if first && self.anchor_at.is_none() {
+            self.reset(at);
+            // A first read after a full wrap cannot identify the last input's epoch.
+            let trustworthy = value.uptime <= Millis::from(u32::MAX)
+                && value.origin != InputOrigin::RemoteOrInjected
+                && (!leased || value.origin == InputOrigin::ProbableLocal);
+            if trustworthy {
+                self.anchor_age =
+                    resume_at.map_or(age, |resume| age.min(at.saturating_sub(resume)));
             }
         }
+        // Repeated low bits keep the 64-bit anchor. A changed tick only resets it
+        // if the machine accepts the origin, session and lease context as a wake.
         self.valid = true;
         changed.then_some(value.origin)
     }
@@ -93,7 +101,11 @@ impl Load {
                 busy += core / 100.0;
             }
         }
-        Some(Self { max, total: sum / cores.len() as f64, busy })
+        Some(Self {
+            max,
+            total: sum / cores.len() as f64,
+            busy,
+        })
     }
 
     pub fn quiet(self, p: &Parameters) -> bool {
@@ -116,6 +128,7 @@ pub(super) struct LoadHistory {
     pub quiet_since: Option<Millis>,
     pub confirm_at: Option<Millis>,
     pub busy_samples: u8,
+    pub busy: bool,
 }
 
 impl LoadHistory {
@@ -136,10 +149,11 @@ impl LoadHistory {
         }
         self.at = Some(at);
         self.expires = load.map(|_| valid_until);
-        match load {
-            Some(load) if drowsy && load.busy(p) => {
+        self.busy = load.is_some_and(|load| load.busy(p));
+        match self.busy {
+            true if drowsy => {
                 if self.confirm_at.is_none_or(|due| at >= due) {
-                    self.busy_samples += 1;
+                    self.busy_samples = self.busy_samples.saturating_add(1);
                     self.confirm_at = Some(at.saturating_add(1_000));
                 }
             }

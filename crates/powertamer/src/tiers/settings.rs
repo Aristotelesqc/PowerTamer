@@ -1,7 +1,7 @@
 //! ADR 0004 §4 settings and the same validation for every caller.
 
-#[derive(Debug, Clone, Copy)]
-pub(super) struct Parameters {
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Parameters {
     pub away_idle_override_sec: Option<u32>,
     pub acdc_grace_sec: u32,
     pub resume_stabilize_ms: u64,
@@ -59,8 +59,8 @@ impl Default for Parameters {
     }
 }
 
-#[derive(Debug, Clone, Copy, Default)]
-pub(super) struct Settings(Parameters);
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Settings(Parameters);
 
 impl Settings {
     pub fn values(&self) -> &Parameters {
@@ -104,7 +104,9 @@ impl TryFrom<Parameters> for Settings {
             manual_override_ttl_sec in 300..=14_400,
             remote_stream_lease_ttl_sec in 60..=14_400,
         );
-        if p.away_idle_override_sec.is_some_and(|s| !(60..=7_200).contains(&s)) {
+        if p.away_idle_override_sec
+            .is_some_and(|s| !(60..=7_200).contains(&s))
+        {
             return Err("away_idle_override_sec");
         }
         if p.drowsy_exit_core_pct < p.drowsy_enter_core_pct + 10 {
