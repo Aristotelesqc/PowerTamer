@@ -13,6 +13,11 @@
 > stored with it and GitHub renders them. The mismatches between the revision 2 diagrams and their
 > text (evidence labels in section A, extra thresholds in section G) are gone in this revision.
 >
+> Part III numbers the experiments from 1 within each campaign; the sections cite them by one global
+> number. Campaign 1 items 1 to 5 are #1 to #5; Campaign 2 items 1 and 2 are #6 and #9; Campaign 3
+> items 1 to 4 are #7, #8, #10 and #11 (no section cites #8, the Modern Standby item, so its number
+> is inferred); the deferred items 1 to 3 are #12 to #14.
+>
 > Caller's verification notes (Microsoft Learn read 2026-12-04):
 > - Confirmed: `DisplayTarget.AdapterRelativeId` is "also referred to as the target ID" of the legacy
 >   Display Config APIs and identifies the connector "across device starts and reboots".
