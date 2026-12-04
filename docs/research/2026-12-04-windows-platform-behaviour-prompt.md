@@ -1,6 +1,7 @@
 > Prompt given to Gemini 4 Neon (Deep Research) for the first revision of
-> [the Windows platform behaviour report](2026-12-04-windows-platform-behaviour.md). Revision 2, the
-> version kept in the repository, answers a peer review of revision 1 whose text is not stored here.
+> [the Windows platform behaviour report](2026-12-04-windows-platform-behaviour.md). Revision 2.1, the
+> version kept in the repository, follows two peer reviews (of revisions 1 and 2) whose texts are not
+> stored here.
 
 ```text
 You are a research agent. Find what Microsoft documentation (Microsoft Learn, Windows driver docs, Win32/WinRT API references, Windows hardware dev center), DisplayPort/VESA material, and credible engineering sources (Microsoft engineers' blogs, GitHub issues of mature projects, driver vendor notes) say about the Windows behaviours below. Context: PowerTamer is an open-source Windows 11 power manager (Rust, Win32). It turns monitors off over DDC/CI and must later turn the same monitors back on, even when Windows loses the monitor while it is off (DisplayPort hot-plug in deep sleep). It also holds keep-awake power requests, shows a tray icon and registers a per-user logon task.
