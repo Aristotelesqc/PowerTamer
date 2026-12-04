@@ -7,12 +7,15 @@ use crate::events::{
     map_power_source, map_user_presence, map_wts_session_change,
 };
 use crate::log::{FieldValue, Logger};
+pub use crate::platform::messages::{
+    TIMER_ID_LEASE_STABILIZE, TIMER_ID_LOCK_DEADLINE, TIMER_ID_RESTORE_FOLLOWUP,
+    TIMER_ID_STARTUP_RECONCILE,
+};
 use crate::platform::messages::{
-    TIMER_ID_LEASE_STABILIZE, TIMER_ID_TRAY_MENU, WM_APP_AUTOSTART_CHANGED,
-    WM_APP_KEEP_AWAKE_LANGUAGE, WM_APP_SYNC_LOCK_TIMER, WM_APP_TRAY_APPEARANCE,
+    TIMER_ID_TRAY_MENU, WM_APP_AUTOSTART_CHANGED, WM_APP_KEEP_AWAKE_LANGUAGE,
+    WM_APP_SYNC_LOCK_TIMER, WM_APP_SYNC_RESTORE_TIMER, WM_APP_TRAY_APPEARANCE,
     WM_APP_TRAY_MENU_READY, WM_APP_TRAY_STATUS, WM_TRAY_CALLBACK,
 };
-pub use crate::platform::messages::{TIMER_ID_LOCK_DEADLINE, TIMER_ID_STARTUP_RECONCILE};
 use crate::platform::tray::{Adapter, opens_menu};
 use crate::tray::{
     AutostartItem, MenuAction, MonitorStatus, Presentation, Refresh, TrayState,
@@ -76,9 +79,12 @@ impl WindowNotifier {
         self.hwnd.store(0, Ordering::Release);
     }
 
-    /// Posts `WM_APP_SYNC_LOCK_TIMER` so the window thread can synchronize the lock timer.
     pub fn notify_sync_lock_timer(&self, logger: &Logger) {
         self.post(WM_APP_SYNC_LOCK_TIMER, logger);
+    }
+
+    pub fn notify_sync_restore_timer(&self, logger: &Logger) {
+        self.post(WM_APP_SYNC_RESTORE_TIMER, logger);
     }
 
     pub fn notify_tray_status_changed(&self, logger: &Logger) {
@@ -99,7 +105,7 @@ impl WindowNotifier {
         if unsafe { PostMessageW(hwnd, message, 0, 0) } == 0 {
             // SAFETY: GetLastError has no preconditions.
             let err = unsafe { GetLastError() };
-            let log = if message == WM_APP_SYNC_LOCK_TIMER {
+            let log = if matches!(message, WM_APP_SYNC_LOCK_TIMER | WM_APP_SYNC_RESTORE_TIMER) {
                 Logger::warn
             } else {
                 Logger::try_warn
@@ -140,8 +146,11 @@ pub trait WindowObserver {
         obs: Observation,
     ) -> Vec<WindowCommand>;
 
-    /// Called on the window thread when background work finishes and lock-timer state may change.
+    /// Called when background work may change lock timer state.
     fn on_sync_lock_timer(&mut self, logger: &Logger, state: &CoreState) -> Vec<WindowCommand>;
+
+    /// Called when a restore retry is scheduled, dispatched or cancelled.
+    fn on_sync_restore_timer(&mut self) -> Vec<WindowCommand>;
 
     /// Called on `WM_ENDSESSION(TRUE)` for bounded synchronous cleanup (`<= 1500 ms`).
     fn on_end_session_true(&mut self, logger: &Logger);
@@ -1001,6 +1010,12 @@ fn handle_message(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESU
         return 0;
     }
 
+    if msg == WM_APP_SYNC_RESTORE_TIMER {
+        let cmds = ctx.observer.borrow_mut().on_sync_restore_timer();
+        apply_window_commands(hwnd, ctx.logger, &cmds);
+        return 0;
+    }
+
     if msg == WM_TRAY_CALLBACK {
         return if opens_menu(lparam) {
             ctx.request_tray_menu(hwnd, wparam)
@@ -1036,6 +1051,7 @@ fn handle_message(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESU
     {
         ctx.tray_appearance_pending.set(false);
     }
+
     if msg == WM_APP_KEEP_AWAKE_LANGUAGE {
         ctx.keep_awake_language_pending.set(false);
         ctx.core.borrow_mut().refresh_keep_awake_language();
@@ -1076,6 +1092,7 @@ fn handle_message(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESU
             TIMER_ID_LOCK_DEADLINE => Some(Observation::LockDeadline),
             TIMER_ID_STARTUP_RECONCILE => Some(Observation::StartupReconcileTimeout),
             TIMER_ID_LEASE_STABILIZE => Some(Observation::LeaseStabilizeTimeout),
+            TIMER_ID_RESTORE_FOLLOWUP => Some(Observation::RestoreFollowupTimeout),
             _ => None,
         },
         WM_QUERYENDSESSION => Some(Observation::QueryEndSession {

@@ -46,6 +46,6 @@ code will be written by AI agents.
 - `require-trusted-types-for 'script'` needs Svelte's `fragments: 'tree'` (Svelte 5.33+). Svelte's
   `{@html}` still writes `innerHTML`, so it is not used; if it ever becomes necessary, it needs a
   named, audited Trusted Types policy instead of `trusted-types 'none'`.
-- Tauri injects its bootstrap through WebView2's `AddScriptToExecuteOnDocumentCreated` and only adds
-  hashes to `script-src`/`style-src`; whether its scripts or `@tauri-apps/api` touch a Trusted Types
-  sink is unverified and must be tested at the first prototype.
+- Tauri injects its bootstrap through WebView2's `AddScriptToExecuteOnDocumentCreated`. Its asset CSP
+  processing adds hashes and nonces to `script-src` and `style-src`. The first prototype must test
+  whether its scripts or `@tauri-apps/api` touch a Trusted Types sink.

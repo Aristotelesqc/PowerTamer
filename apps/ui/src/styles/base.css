@@ -1,0 +1,26 @@
+:root {
+  color-scheme: light dark;
+  background-color: var(--surface-window);
+  color: var(--text-primary);
+  font-family: var(--font-text);
+}
+
+body {
+  margin: 0;
+  font-size: var(--text-size-body);
+  font-weight: var(--weight-regular);
+  line-height: var(--leading-body);
+}
+
+h1 {
+  margin-block: 0 var(--space-2);
+  font-family: var(--font-display);
+  font-size: var(--text-size-title);
+  font-weight: var(--weight-semibold);
+  line-height: var(--leading-title);
+}
+
+:focus-visible {
+  outline: var(--focus-width) solid var(--focus-outer);
+  outline-offset: var(--focus-offset);
+}

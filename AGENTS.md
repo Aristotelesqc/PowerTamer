@@ -35,12 +35,18 @@ model wrote it, except for links.
 - The core runs without admin rights. Anything that needs elevation lives in the optional
   elevated helper.
 - Keep machine-specific data out of the repository: no user names, local paths, serial numbers,
-  monitor instance IDs or logs from a real machine. Model hardware IDs (EDID like `AUS2700`) in a
-  quirks table are fine.
+  monitor instance IDs or raw machine logs. Model hardware IDs are fine in the v0.1 quirks table
+  and for discovery and redacted evidence. Diagnostic exports for a public issue follow the
+  redaction in [ADR 0011](docs/adr/0011-monitor-capabilities.md#storage-and-privacy).
 - The owner's reference PC (its CPU, GPU, monitors and tools such as Process Lasso or Afterburner)
   appears only as an example or as measured evidence, labelled as such. It is never a default, a
   constant or an assumption in code, mockups or acceptance criteria: detect topology, devices,
-  vendors and capabilities at runtime, and keep model quirks as data.
+  vendors and capabilities at runtime. In v0.1, model quirks help determine eligibility for
+  protective Off on opted-in instances. When the exact instance is missing, owned recovery follows
+  [ADR 0012](docs/adr/0012-connector-scoped-monitor-recovery.md) (restore only, scoped to the
+  original connector). Once the replacement of [ADR 0011](docs/adr/0011-monitor-capabilities.md)
+  ships, its instance-scoped rules apply to new management writes and a model ID alone cannot
+  authorize them.
 - An agent whose shell was started by a packaged (MSIX) host app, as some desktop agent apps
   are, may run inside that package's virtualization layer, even when the shell itself reports no
   package identity. Its writes under `HKCU` and `AppData` then go to per-package storage that
@@ -174,3 +180,25 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 cargo build --release
 ```
+
+The settings window (`powertamer-ui`) uses the root Node and Rust pins and the pnpm version in
+`apps/ui/package.json`. Node 26 does not bundle Corepack. Install the pinned pnpm with
+`npm install --global pnpm@10.28.0`. Run the checks from the repository root on Windows 11. In deep
+worktrees, set `CARGO_TARGET_DIR` to a short writable absolute path outside the worktree before
+running Cargo or Tauri commands. See [the UI README](apps/ui/README.md).
+
+```sh
+pnpm --dir apps/ui install --frozen-lockfile
+pnpm --dir apps/ui run lint
+pnpm --dir apps/ui run check
+pnpm --dir apps/ui run check:architecture
+pnpm --dir apps/ui run check:tokens
+pnpm --dir apps/ui run lint:design
+pnpm --dir apps/ui run test:frontend
+cargo fmt --manifest-path apps/ui/src-tauri/Cargo.toml --check
+cargo clippy --manifest-path apps/ui/src-tauri/Cargo.toml --locked --all-targets -- -D warnings
+cargo test --manifest-path apps/ui/src-tauri/Cargo.toml --locked
+pnpm --dir apps/ui exec tauri build --no-bundle '--' --locked
+```
+
+Run `pnpm --dir apps/ui exec tauri dev` to open the window with Vite running locally.

@@ -220,6 +220,7 @@ impl CoreState {
                 logger.info("observation", &[("kind", FieldValue::Str("lock_deadline"))]);
                 EventAction::Continue
             }
+            Observation::RestoreFollowupTimeout => EventAction::Continue,
             Observation::StartupReconcileTimeout => {
                 logger.info(
                     "observation",
@@ -535,6 +536,8 @@ enum CoordinatorJob {
         path: std::path::PathBuf,
         completion: Sender<std::io::Result<bool>>,
     },
+    CancelRestoreFollowups,
+    RunRestoreFollowups,
     Shutdown,
 }
 
@@ -550,6 +553,7 @@ struct MonitorRuntime {
     startup_reconciled: bool,
     cached_display_state: Option<DisplayState>,
     lock_timer_armed: bool,
+    restore_timer_armed: bool,
     lock_started_at_ms: Option<u64>,
     lock_timeout_reader: LockTimeoutReader,
 }
@@ -581,6 +585,7 @@ impl MonitorRuntime {
             startup_reconciled: false,
             cached_display_state: None,
             lock_timer_armed: false,
+            restore_timer_armed: false,
             lock_started_at_ms: None,
             lock_timeout_reader: Box::new(crate::platform::power_plan::read_lock_display_timeout),
         }
@@ -606,6 +611,7 @@ impl MonitorRuntime {
             startup_reconciled: true,
             cached_display_state: Some(DisplayState::On),
             lock_timer_armed: false,
+            restore_timer_armed: false,
             lock_started_at_ms: None,
             lock_timeout_reader,
         }
@@ -793,7 +799,7 @@ fn coordinator_loop(
                 pool.request_off_managed(trigger);
             }
             CoordinatorJob::RequestRestore { at_lock_screen } => {
-                pool.request_restore_owned(at_lock_screen);
+                pool.request_restore_with_followups(at_lock_screen);
             }
             CoordinatorJob::TrayRestore => {
                 pool.request_tray_restore();
@@ -803,6 +809,8 @@ fn coordinator_loop(
                 let result = crate::keep_awake::config::toggle_live(&path, &lock);
                 let _ = completion.send(result);
             }
+            CoordinatorJob::CancelRestoreFollowups => pool.cancel_restore_followups(),
+            CoordinatorJob::RunRestoreFollowups => pool.run_due_restore_followups(),
             CoordinatorJob::Shutdown => break,
         }
         pool.notify_tray_status_changed();
@@ -825,6 +833,13 @@ impl crate::platform::window::WindowObserver for MonitorRuntime {
         self.pool
             .set_on_restore_succeeded(std::sync::Arc::new(move || {
                 cb_notifier.notify_sync_lock_timer(&cb_logger);
+                cb_notifier.notify_sync_restore_timer(&cb_logger);
+            }));
+        let cb_notifier = notifier.clone();
+        let cb_logger = std::sync::Arc::clone(&self.logger);
+        self.pool
+            .set_on_followups_changed(std::sync::Arc::new(move || {
+                cb_notifier.notify_sync_restore_timer(&cb_logger);
             }));
         let cb_notifier = notifier.clone();
         let cb_logger = std::sync::Arc::clone(&self.logger);
@@ -865,6 +880,37 @@ impl crate::platform::window::WindowObserver for MonitorRuntime {
         use crate::monitors::policy::OffTrigger;
         use crate::platform::window::{TIMER_ID_STARTUP_RECONCILE, WindowCommand};
 
+        let display = match obs {
+            Observation::DisplayState(display) => Some(display),
+            Observation::Suspend => None,
+            _ => self.cached_display_state,
+        };
+        if matches!(
+            obs,
+            Observation::DisplayState(_)
+                | Observation::SessionLock { .. }
+                | Observation::SessionUnlock { .. }
+                | Observation::SessionLogoff { .. }
+                | Observation::LockDeadline
+                | Observation::Suspend
+                | Observation::ConsoleConnect { .. }
+                | Observation::ConsoleDisconnect { .. }
+                | Observation::RemoteConnect { .. }
+                | Observation::RemoteDisconnect { .. }
+        ) {
+            self.pool.observe_restore_context(
+                state.locked(),
+                display,
+                state.is_remote_or_disconnected(),
+                matches!(
+                    obs,
+                    Observation::SessionLock { .. }
+                        | Observation::SessionLogoff { .. }
+                        | Observation::LockDeadline
+                        | Observation::Suspend
+                ),
+            );
+        }
         let mut cmds = Vec::new();
         match obs {
             Observation::DisplayState(ds) => {
@@ -900,7 +946,7 @@ impl crate::platform::window::WindowObserver for MonitorRuntime {
                         });
                         if at_lock {
                             // Arm now only if a managed monitor is active; if owned off, wait
-                            // for restore success (on_sync_lock_timer) instead of arming early.
+                            // for restore success before arming the lock timer.
                             if let Some(cmd) =
                                 self.maybe_arm_lock_timer(logger, state.power_source())
                             {
@@ -925,6 +971,7 @@ impl crate::platform::window::WindowObserver for MonitorRuntime {
                 }
             }
             Observation::SessionLock { .. } => {
+                self.send(CoordinatorJob::CancelRestoreFollowups);
                 if self.startup_reconciled
                     && self.cached_display_state != Some(DisplayState::Off)
                     && let Some(cmd) = self.maybe_arm_lock_timer(logger, state.power_source())
@@ -940,6 +987,10 @@ impl crate::platform::window::WindowObserver for MonitorRuntime {
                         trigger: OffTrigger::LockDeadline,
                     });
                 }
+            }
+            Observation::RestoreFollowupTimeout => {
+                self.restore_timer_armed = false;
+                self.send(CoordinatorJob::RunRestoreFollowups);
             }
             Observation::SessionUnlock { .. } => {
                 if let Some(cmd) = self.cancel_lock_timer(logger, "session_unlock", true) {
@@ -1009,6 +1060,25 @@ impl crate::platform::window::WindowObserver for MonitorRuntime {
             _ => {}
         }
         cmds
+    }
+
+    fn on_sync_restore_timer(&mut self) -> Vec<crate::platform::window::WindowCommand> {
+        use crate::platform::window::{TIMER_ID_RESTORE_FOLLOWUP, WindowCommand};
+
+        let cmd = if let Some(delay_ms) = self.pool.next_restore_followup_delay() {
+            self.restore_timer_armed = true;
+            Some(WindowCommand::ArmTimer {
+                id: TIMER_ID_RESTORE_FOLLOWUP,
+                delay_ms,
+            })
+        } else if std::mem::take(&mut self.restore_timer_armed) {
+            Some(WindowCommand::CancelTimer {
+                id: TIMER_ID_RESTORE_FOLLOWUP,
+            })
+        } else {
+            None
+        };
+        cmd.into_iter().collect()
     }
 
     fn on_sync_lock_timer(
@@ -1265,7 +1335,7 @@ pub fn run(
     }
 
     let config_custom = config_dir_override.is_some();
-    let (config_label, _config_lock_lease, monitors_config, keep_awake_config, keep_awake_enabled) =
+    let (config_label, config_lock_lease, monitors_config, keep_awake_config, keep_awake_enabled) =
         match paths::resolve_config_dir(config_dir_override) {
             Ok(config_dir) => {
                 let label = if config_custom {
@@ -1300,6 +1370,9 @@ pub fn run(
         Arc::clone(&clock),
         Arc::clone(&logger),
     ));
+    pool.set_fallback_config_known(
+        config_lock_lease.is_some() && monitors_config.instance_identities_known(),
+    );
     for (resource_id, settings) in monitors_config.iter() {
         pool.set_instance_settings(resource_id, settings);
     }
@@ -1362,12 +1435,12 @@ pub fn run(
     drop(pool);
     if ending_session {
         // Post-WM_ENDSESSION(TRUE) teardown performs zero blocking diagnostic or cleanup I/O.
-        drop(_config_lock_lease);
+        drop(config_lock_lease);
         drop(journal);
         guard.release_quiet();
     } else {
         journal.close_clean(&logger);
-        drop(_config_lock_lease);
+        drop(config_lock_lease);
         drop(journal);
         state.log_stop(&logger);
         guard.release(&logger);
@@ -1808,6 +1881,7 @@ mod tests {
                     updated_at_utc: "2024-02-29T12:00:00.000Z".to_string(),
                     missing_since_utc: None,
                     unseen_startups: 0,
+                    connection: None,
                 },
                 &logger,
             )
@@ -1863,6 +1937,109 @@ mod tests {
         }
 
         drop(runtime);
+        drop(logger);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn unlock_and_lock_arm_and_cancel_the_restore_timer() {
+        use crate::clock::test_support::FakeClock;
+        use crate::monitors::policy::{EffectiveLockTimeout, OffTrigger};
+        use crate::platform::window::{TIMER_ID_RESTORE_FOLLOWUP, WindowCommand, WindowObserver};
+        use std::sync::Arc;
+
+        let dir = temp_test_dir("restore_timer");
+        let logger = Arc::new(Logger::open(&dir).expect("open logger"));
+        let clock = Arc::new(FakeClock::new(1_709_210_096_789));
+        let (pool, journal, ddc, _gate) = make_test_pool(&dir, clock.clone(), logger.clone());
+        pool.request_off_managed(OffTrigger::LockDeadline);
+        pool.wait_idle_for_test();
+        assert_eq!(journal.entries().len(), 1);
+        journal
+            .mutate_batch(
+                |entries| {
+                    entries[0].resource_id = "DISPLAY#ABC1234#missing_test_interface".to_string();
+                    true
+                },
+                &logger,
+            )
+            .unwrap();
+
+        let (tx, rx) = std::sync::mpsc::channel();
+        let mut core = CoreState::new(Some(true), false);
+        let mut runtime = MonitorRuntime::with_test_channel(
+            pool.clone(),
+            tx,
+            clock.clone(),
+            Some(true),
+            logger.clone(),
+            Box::new(|_, _| EffectiveLockTimeout::Never),
+        );
+        dispatch_observation(
+            &mut core,
+            &mut runtime,
+            &logger,
+            Observation::SessionUnlock { session_id: 1 },
+        );
+        let CoordinatorJob::RequestRestore {
+            at_lock_screen: false,
+        } = rx.try_recv().unwrap()
+        else {
+            panic!("unlock must request restore");
+        };
+        pool.request_restore_with_followups(false);
+        pool.wait_idle_for_test();
+        assert_eq!(
+            runtime.on_sync_restore_timer(),
+            vec![WindowCommand::ArmTimer {
+                id: TIMER_ID_RESTORE_FOLLOWUP,
+                delay_ms: 2_000,
+            }]
+        );
+
+        clock.advance_ms(2_000);
+        dispatch_observation(
+            &mut core,
+            &mut runtime,
+            &logger,
+            Observation::RestoreFollowupTimeout,
+        );
+        assert!(matches!(
+            rx.try_recv().unwrap(),
+            CoordinatorJob::RunRestoreFollowups
+        ));
+        pool.run_due_restore_followups();
+        pool.wait_idle_for_test();
+        assert_eq!(
+            runtime.on_sync_restore_timer(),
+            vec![WindowCommand::ArmTimer {
+                id: TIMER_ID_RESTORE_FOLLOWUP,
+                delay_ms: 3_000,
+            }]
+        );
+
+        dispatch_observation(
+            &mut core,
+            &mut runtime,
+            &logger,
+            Observation::SessionLock { session_id: 1 },
+        );
+        assert!(matches!(
+            rx.try_recv().unwrap(),
+            CoordinatorJob::CancelRestoreFollowups
+        ));
+        pool.cancel_restore_followups();
+        assert_eq!(
+            runtime.on_sync_restore_timer(),
+            vec![WindowCommand::CancelTimer {
+                id: TIMER_ID_RESTORE_FOLLOWUP,
+            }]
+        );
+        assert_eq!(ddc.write_count(), 1);
+
+        drop(runtime);
+        drop(pool);
         drop(logger);
         let _ = fs::remove_dir_all(&dir);
     }
