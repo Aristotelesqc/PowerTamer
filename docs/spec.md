@@ -140,6 +140,13 @@ than `SetThreadExecutionState`, so `powercfg /requests` shows why the PC stays u
   keys per-monitor settings, so two identical monitors are configured separately.
 - Power over DDC/CI with VCP `0xD6` (1 = on, 4 = standby, 5 = off); retry, and don't filter on
   `DISPLAY_DEVICE_ACTIVE` (a monitor turned off over DDC must still be found to turn it back on).
+- Never read a monitor's DDC/CI capability string (`GetCapabilitiesStringLength`,
+  `CapabilitiesRequestAndCapabilitiesReply`). On some monitors, reading a malformed string can
+  trigger a Windows kernel bug that crashes the system, and nothing in user mode (worker thread,
+  timeout, panic handler) can contain a kernel crash. See
+  [Microsoft's PowerToys Power Display documentation](https://learn.microsoft.com/en-us/windows/powertoys/power-display).
+  Use the model quirks table to guide power control, and read VCP `0xD6` to check the monitor's
+  reported power state.
 - Events, no polling: `WTSRegisterSessionNotification` (lock/unlock) and
   `RegisterPowerSettingNotification(GUID_CONSOLE_DISPLAY_STATE)` (displays off/on).
 - Waking at the lock screen is a per-monitor option, not a global behaviour: for example when a

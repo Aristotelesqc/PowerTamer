@@ -1,0 +1,15 @@
+:root {
+  background-color: transparent;
+  color: CanvasText;
+  font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+}
+
+:root[data-backdrop="solid"] {
+  background-color: Canvas;
+}
+
+@media (forced-colors: active) {
+  :root {
+    background-color: Canvas;
+  }
+}
