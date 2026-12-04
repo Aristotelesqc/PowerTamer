@@ -212,7 +212,8 @@ will fight.
 - Real sleep, hibernation, Away Mode.
 - A kernel driver for power telemetry. CPU package power may not be readable without one; if EMI
   counters are absent, show estimates or nothing.
-- Recreating Process Lasso's dynamic engines (ProBalance, SmartTrim, IdleSaver), its watchdog or a custom scheduler
+- Recreating Process Lasso's dynamic engines (ProBalance, SmartTrim, IdleSaver), its watchdog or a
+  custom scheduler.
 
 ## Research claims still to check
 
