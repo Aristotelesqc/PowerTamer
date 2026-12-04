@@ -18,6 +18,9 @@ mod paths;
 mod platform;
 #[cfg(windows)]
 mod singleton;
+// The pure engine has no runtime caller in this slice.
+#[cfg(test)]
+mod tiers;
 #[cfg(any(windows, test))]
 mod tray;
 mod workers;
