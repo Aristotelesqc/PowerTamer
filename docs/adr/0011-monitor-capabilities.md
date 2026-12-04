@@ -34,39 +34,55 @@ entry's `ddc_wake_works = Yes`. Other cycles on the same instance did wake in so
   identity when authorizing writes. See section 4 for the proposed [PR #96] recovery exception.
 - Discover the connection through `GetDisplayConfigBufferSizes`, `QueryDisplayConfig` and
   `DisplayConfigGetDeviceInfo`. Match the target monitor device path to the instance with
-  `DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME`. Identify the GPU adapter by its stable PnP path
-  rather than its per-boot LUID. Pair that path with the target's connector identity. Retain
+  `DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME`. Treat the monitor device interface path and
+  device instance ID as opaque. [Display paths][display-paths], [target name][target-name],
+  [device interface paths][interface-path], [device instance IDs][device-instance-id].
+- Identify the adapter by `DISPLAYCONFIG_ADAPTER_NAME.adapterDevicePath`. The device interface
+  path is reusable across system starts and must never be parsed. Use the adapter LUID only at
+  runtime. It changes on reboot, driver upgrade or device disable/enable.
+  [Adapter name][adapter-name], [device interface paths][interface-path], [adapter LUID][adapter-luid].
+- Pair the adapter path with the logical target ID, `targetInfo.id`. It is specific to the
+  adapter and documented as stable across device starts and reboots. Its stability across
+  driver updates and MST or USB4 target re-creation is unknown. A physical port can expose
+  multiple logical targets. Do not rely on `connectorInstance` for identity. Retain
   `outputTechnology` to distinguish DisplayPort, HDMI, internal and confirmed virtual outputs.
-  If the path, connector or transport is unresolved, evidence stays Unknown and cannot authorize
-  a new action. [Display paths][display-paths], [target identity][target-name],
-  [output technology][technology].
-- Read the DDC/CI capabilities string with `GetCapabilitiesStringLength` and
-  `CapabilitiesRequestAndCapabilitiesReply`. Record advertised VCP `0xD6` power values and
-  whether the string lists VCP `0x10` brightness. Missing or malformed data leaves advertised
-  support unknown. Advertisement, observed behaviour, consent and current write authorization
-  are separate. [Capabilities string length][ddc-length], [capabilities reply][ddc-reply].
+  If the path, target or transport is unresolved, evidence stays Unknown and cannot authorize
+  a new action. [Target ID][adapter-relative-id], [logical targets][display-targets],
+  [target name][target-name], [output technology][technology].
+- PowerTamer never reads a monitor's DDC/CI capability string. A malformed string can trigger
+  a Windows kernel crash that user mode cannot contain. [PowerToys Power Display][power-display].
+
+  Advertised support comes only from the v0.1 model quirks table or the user and is Unknown
+  without either source. Learn DDC/CI behaviour through reads and writes of VCP `0xD6`, with
+  `0x10` reads and writes limited to the dim-only mode under section 4. Keep advertised support,
+  observed behaviour, consent and current write authorization separate.
 
 Build the EDID fingerprint from the manufacturer, product code, numeric serial, serial string
-descriptor and manufacture week/year. A missing or invalid EDID cannot support a learned Yes.
-Associate the fingerprint with the connection. Hash the full EDID, including its extension
-blocks, separately. A changed full hash resets all learned properties for that instance to
-Unknown. This catches some replacements and firmware updates. An unchanged hash cannot rule
-out an update. Record firmware as unknown unless there is a credible readout or the user
+descriptor and manufacture week/year. Missing identity evidence is neutral. A missing or invalid
+EDID cannot support a learned Yes. The absence of a contradiction does not establish that the
+same unit returned. Associate the fingerprint with the connection. Hash the full EDID, including
+its extension blocks, separately. A changed full hash resets all learned properties for that
+instance to Unknown. This catches some replacements and firmware updates. An unchanged hash cannot
+rule out an update. Record firmware as unknown unless there is a credible readout or the user
 supplies a version. Record where the version came from. A known firmware, driver or relevant
 on-screen setting change also resets affected evidence. The diagnostic lets the user reset
 learning after changes Windows cannot see.
 
-- **Unit-certain.** A plausible EDID serial is unique among connected monitors. Reject empty,
-  zero, placeholder and repeating values such as `0x01010101`. Treat a duplicate of either
-  plausible serial field for the same model as a collision. Evidence follows the unit across
-  ports. Preserve its history, and start a fresh streak on a new connection or transport before
+- **Serial-supported.** Screen out empty serials and likely placeholders, including repeating
+  values such as `0x00000000` and `0x01010101`. This is a heuristic. A plausible matching serial
+  supports a unit match and can still be shared by different units. Treat a duplicate of either
+  plausible serial field for the same model as a collision. The same unit can report different
+  identifiers on different inputs. Preserve history across ports when the evidence supports
+  attribution to the same unit, and start a fresh streak on a new connection or transport before
   using a learned hard-off Yes there. Device-interface consent, ownership and pending restores
   require their own checks. Explicit reassociation in [#16] cannot transfer authorization.
-- **Unit-probable.** Without a plausible unique serial, bind evidence to model and connection.
-  Use it while continuity is established. Reset risky Yes results to Unknown after a connection
-  change or a long or unobserved disconnect. Use 24 hours as the initial long-disconnect bound.
-  A different full EDID hash resets all the evidence as above. Identical units swapped on a port
-  can share a fingerprint. If continuity cannot be established, do not reuse risky evidence.
+  [Monitor identity across inputs][stable-monitor-id].
+- **Unit-probable.** Without a plausible serial that supports a unit match, bind evidence to
+  model and connection. Use it while continuity is established. Reset risky Yes results to Unknown
+  after a connection change or a long or unobserved disconnect. Use 24 hours as the initial
+  long-disconnect bound. A different full EDID hash resets all the evidence as above. Identical
+  units swapped on a port can share a fingerprint. If continuity cannot be established, do not
+  reuse risky evidence.
 - **Intermediaries.** KVMs, docks, DisplayPort-to-HDMI adapters, MST hubs and EDID emulators can
   replay or substitute EDIDs. Treat path or transport mismatches, duplicate EDIDs on distinct
   live targets, and a known EDID-emulating route as signs of uncertain attribution. Check the
@@ -143,11 +159,11 @@ and evidence writes when management is disabled.
 #### Storage and privacy
 
 Keep `monitors.json` as the version 1 intent file for opt-in and wake-at-lock. Put additional
-intent fields in a separately versioned settings file. Put learned and advertised evidence in
-its own versioned local file. An evidence update cannot grant consent or overwrite settings.
-An older binary still reads the original opt-ins. It ignores new files. An unsupported evidence
-schema is Unknown, with the file preserved. Never interpret a missing or unsupported setting
-as new consent.
+intent fields in a separately versioned settings file. Put learned observations and advertised
+support from section 1 in their own versioned local file. An evidence update cannot grant consent
+or overwrite settings. An older binary still reads the original opt-ins. It ignores new files.
+An unsupported evidence schema is Unknown, with the file preserved. Never interpret a missing or
+unsupported setting as new consent.
 
 The resident core that holds the per-user monitor-mutation gate is the only runtime writer.
 Retain the shared `monitors.lock` lease while using the configuration. Live edits go through
@@ -348,7 +364,7 @@ These amendments take effect when this proposal is accepted and the replacement 
   section 4 above. Report each learned result as `unknown`, `yes`, `no` or `unreliable` with
   mode, observation bounds, usable count, and provenance (`normal_use` or `guided_test`, with
   `core_measured` or `user_confirmed` per observation). Unknown may have no observations.
-  Advertised values and write authorization have separate fields. Use language-neutral result
+  Advertised support and write authorization have separate fields. Use language-neutral result
   and reason codes. The UI localizes them under ADRs 0003 and 0010.
 - [ADR 0006, section 5](0006-contracts-protocol-mock.md#5-mock-core-boundary--contract-conformance-fixtures):
   use the same evidence shape in fixtures, marked `simulated: true` with mock origin. Unset
@@ -394,9 +410,9 @@ the table.
 - Test loop prevention for both Windows display-off and detach, hold durations on two monitors
   (including whole-lock plus finite), unmanaged topology changes, early opt-out and lease
   acquisition. Verify conditional brightness restore and topology restore after [#78].
-- Verify capability-string omissions and whether `DEVPKEY_Device_ContainerId` can suggest hub
-  wiring. Test the guided recovery path with the tested display and hub both unavailable, and
-  exercise cancel, close, suspend and lease separately. [#80].
+- Verify whether `DEVPKEY_Device_ContainerId` can suggest hub wiring. Test the guided recovery
+  path with the tested display and hub both unavailable, and exercise cancel, close, suspend and
+  lease separately. [#80].
 
 ## Open questions
 
@@ -421,8 +437,14 @@ the table.
 [PR #96]: https://github.com/Aristotelesqc/PowerTamer/pull/96
 [adr-0010]: https://github.com/Aristotelesqc/PowerTamer/blob/7d1dc732d0e403f1a1006117b4e84a439a43b5ad/docs/adr/0010-message-catalogs.md
 [prototype]: ../../prototypes/pa278qv-guard/
-[ddc-length]: https://learn.microsoft.com/en-us/windows/win32/api/lowlevelmonitorconfigurationapi/nf-lowlevelmonitorconfigurationapi-getcapabilitiesstringlength
-[ddc-reply]: https://learn.microsoft.com/en-us/windows/win32/api/lowlevelmonitorconfigurationapi/nf-lowlevelmonitorconfigurationapi-capabilitiesrequestandcapabilitiesreply
+[power-display]: https://learn.microsoft.com/en-us/windows/powertoys/power-display
 [display-paths]: https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-querydisplayconfig
 [target-name]: https://learn.microsoft.com/en-us/windows/win32/api/wingdi/ns-wingdi-displayconfig_target_device_name
+[interface-path]: https://learn.microsoft.com/en-us/windows/win32/api/setupapi/nf-setupapi-setupdigetdeviceinterfacedetailw
+[device-instance-id]: https://learn.microsoft.com/en-us/windows-hardware/drivers/install/device-instance-ids
+[adapter-name]: https://learn.microsoft.com/en-us/windows/win32/api/wingdi/ns-wingdi-displayconfig_adapter_name
+[adapter-luid]: https://learn.microsoft.com/en-us/windows/win32/api/dxcore_interface/ne-dxcore_interface-dxcoreadapterproperty
+[adapter-relative-id]: https://github.com/MicrosoftDocs/winrt-api/blob/docs/windows.devices.display.core/displaytarget_adapterrelativeid.md
+[display-targets]: https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/dispmprt/ns-dispmprt-_dxgk_child_descriptor
 [technology]: https://learn.microsoft.com/en-us/windows/win32/api/wingdi/ne-wingdi-displayconfig_video_output_technology
+[stable-monitor-id]: https://learn.microsoft.com/en-us/uwp/api/windows.devices.display.core.displaytarget.stablemonitorid?view=winrt-28000
