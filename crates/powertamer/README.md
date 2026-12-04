@@ -2,7 +2,7 @@
 
 Always-on core process for PowerTamer.
 
-## Current slice (v0.1 monitors)
+## Core features
 
 This slice builds on the core lifecycle window and adds headless v0.1 DDC/CI monitor management
 and write-ahead crash recovery (ADR 0005), replacing `prototypes/pa278qv-guard/`:
@@ -53,13 +53,77 @@ and write-ahead crash recovery (ADR 0005), replacing `prototypes/pa278qv-guard/`
     must be unknown to configuration and the journal, and the record must have no other known
     same-model instance. Off requires the exact interface.
 
+### Keep-awake
+
+Keep-awake is off by default. When enabled, the core holds a Windows
+`PowerRequestSystemRequired` request to prevent automatic idle sleep under supported
+conditions. The display can still power down and Windows honors explicit sleep or hibernation.
+The core releases the request on quit and confirmed session end. On resume, AC/DC changes, and
+changes to the localized reason, it activates a new request before releasing the old one and
+retains the old request if activation fails. The tray contract's `keep_awake_active` reports
+whether a request may still be held, including after failed cleanup. Windows policy and power-request overrides can
+still affect idle sleep. [Windows power request semantics](https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-powersetrequest)
+
+The offline `--keep-awake on|off` command saves `keep-awake.json` alongside `monitors.json` under
+the same `monitors.lock`. Start the core after an offline edit to use the new setting. A missing,
+unreadable, or invalid preference or an unavailable config lock starts keep-awake off.
+An offline edit backs up corrupt or UTF-8 BOM-prefixed content to
+`keep-awake.json.corrupt-<UTC timestamp>` before replacement and reports the suffix in its output.
+An unsupported schema version requires a compatible writer.
+
+The core samples `CallNtPowerInformation(SystemExecutionState, …)` before acquiring its request
+at startup, after release, and on demand while its request is off. The
+`system_execution_state` diagnostic reports the system-required, display-required and
+away-mode bits. While PowerTamer's own request may still be held, the state is
+`unknown_while_ours_active`. A sample covers the whole system, including unrecognized holders.
+It supplies no holder identity. Tools that simulate input can reset the idle timer with no
+observable request bit. Verify how Windows reports `PowerSetRequest`,
+`SetThreadExecutionState` and away mode on supported Windows builds. [Windows API reference](https://learn.microsoft.com/en-us/windows/win32/api/powerbase/nf-powerbase-callntpowerinformation)
+
+One background worker reads a process snapshot and documented settings at startup, on resume or
+power-source notifications, and on demand. It keeps only the latest queued read. The section-read
+hook reports pending evidence as unknown until a read completes. The core starts and quits
+without waiting for the worker. Each fact records its source, the time it was observed when
+available, and whether it describes a saved setting, executable presence, or the system aggregate.
+The observation time records when the core read the source. A saved preference can differ from the
+running application's behaviour.
+
+- **PowerToys Awake** reads `%LOCALAPPDATA%\Microsoft\PowerToys\Awake\settings.json` and checks
+  `name`, `version`, `properties.mode` and `properties.keepDisplayOn`. It reports passive,
+  indefinite, timed or expirable as the saved mode. The process snapshot separately reports
+  `PowerToys.Awake.exe` presence. Verify the documented
+  `1.0` schema on installed versions. Standalone command-line modes can differ from the saved
+  setting. [Microsoft Awake documentation](https://learn.microsoft.com/en-us/windows/powertoys/awake#custom-settings)
+- **Process Lasso** looks for `ProcessGovernor.exe` and reads the default per-user
+  `%APPDATA%\ProcessLasso\config\prolasso.ini`. It reports whether the documented
+  `[PowerManagement]` lists `PC` and `Display` contain anti-sleep rules. The temporary system-wide
+  toggle reports `unknown`. The default file shows configured rules. Verify the live profile and
+  rule matches separately for customized paths, profiles, or services.
+  [Bitsum INI reference](https://bitsum.com/apps/process-lasso/docs/reference/ini-config/#powermanagement)
+  [Bitsum config paths](https://bitsum.com/apps/process-lasso/docs/reference/config-paths/)
+- **Caffeine** reports executable presence with effect `unknown`. Its paused and active
+  modes can run under the same name. [Zhorn Software documentation](https://www.zhornsoftware.co.uk/caffeine/index.html)
+
+The reason shown by `powercfg /requests` comes from the embedded English and French Fluent
+catalogs in [`locales/`](../../locales/). The core looks through the Windows user's UI language
+preferences in order and selects the first supported base language (`fr-CA` uses French).
+It checks the preferences again on `WM_SETTINGCHANGE`. Catalog selection defaults to English,
+and resolution failures fall back to English and then the stable key.
+Workspace tests check syntax, IDs and the reason's argument and attribute signature.
+
+**Modern Standby (S0ix).** Microsoft documents that on battery, system and execution power
+requests end five minutes after the sleep timeout expires. Use AC for continuous keep-awake on
+Modern Standby and verify the result on the target machine. Whether a system-required request
+is sufficient with the display off, and how an execution-required request affects S0ix versus S3,
+remain hardware checks for #12. [Windows power request semantics](https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-powersetrequest)
+
 ### Not included yet
 
 - Tier engine (`Active` / `Away` / `Drowsy`) and adaptive CPU load sampling (#13).
 - Remote-stream leases (`stream_lease`, #75): an internal `display_yield` hook is wired into the
   worker pool (`set_display_yield`) so leases can plug in cleanly later without changing the
   mutation engine.
-- Keep-awake (`PowerCreateRequest`, #12), tray icon (`Shell_NotifyIcon`, #14), and settings UI (#46).
+- Tray icon (`Shell_NotifyIcon`, #14) and settings UI (#46).
 - Per-monitor configurable idle timeouts (#19) and CPU/GPU mutations (#78).
 
 ## CLI options
@@ -71,6 +135,9 @@ All CLI output uses language-neutral `key=value` codes and data (ADR 0003).
   `<path>`).
 - `--journal-dir <path>`: override the journal directory (contains `session-<id>.json` and
   `monitor.lock`).
+- `--keep-awake on|off` saves the preference for the next core start. It uses the default
+  `%LOCALAPPDATA%\PowerTamer\config\` or an explicit `--config-dir <path>`. Like `--opt-in`,
+  it exits with code `5` while the core is running or the config lock is unavailable.
 - `--list-monitors`: enumerate monitors at runtime and print `resource_id`, `resource_hash`,
   `display`, `model`, `managed`, `state_flags`, and `physical_count` (plus any `ambiguous` outputs).
 - `--restore-owned`: offline one-shot recovery. Refuses without changes if `Local\PowerTamer.Core`

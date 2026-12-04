@@ -27,6 +27,8 @@ pub struct CoreState {
     stop_reason: Option<&'static str>,
     stop_logged: bool,
     end_session_ending: bool,
+    #[cfg(windows)]
+    keep_awake: Option<crate::platform::keep_awake::Runtime>,
 }
 
 impl CoreState {
@@ -47,6 +49,14 @@ impl CoreState {
         }
 
         self.observation_count = self.observation_count.saturating_add(1);
+
+        #[cfg(windows)]
+        if let Some(keep_awake) = &mut self.keep_awake {
+            match obs {
+                Observation::Destroy => keep_awake.stop(false),
+                _ => keep_awake.on_observation(obs),
+            }
+        }
 
         match obs {
             Observation::SessionLock { session_id } => {
@@ -299,6 +309,30 @@ impl CoreState {
         self.end_session_ending
     }
 
+    /// Reports whether Windows accepted the current keep-awake request.
+    #[cfg(windows)]
+    pub fn keep_awake_active(&self) -> bool {
+        self.keep_awake
+            .as_ref()
+            .is_some_and(crate::platform::keep_awake::Runtime::active)
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn refresh_keep_awake_language(&mut self) {
+        if let Some(runtime) = &mut self.keep_awake {
+            runtime.refresh_language();
+        }
+    }
+
+    /// Refreshes the keep-awake section on demand for the section-read transport.
+    #[cfg(windows)]
+    #[allow(dead_code)] // The core's section-read transport is not wired yet.
+    pub fn read_keep_awake_context(&mut self) -> Option<&crate::keep_awake::ObservedContext> {
+        self.keep_awake
+            .as_mut()
+            .map(crate::platform::keep_awake::Runtime::read_observed_context)
+    }
+
     /// Returns the last observed lock state, if known.
     #[cfg(windows)]
     pub const fn locked(&self) -> Option<bool> {
@@ -344,9 +378,15 @@ pub(crate) fn dispatch_observation(
     obs: Observation,
 ) -> (EventAction, Vec<crate::platform::window::WindowCommand>) {
     if matches!(obs, Observation::EndSession { ending: true, .. }) {
+        if let Some(keep_awake) = &mut core.keep_awake {
+            keep_awake.stop(true);
+        }
         // Run the bounded <= 1500 ms loop-independent cleanup BEFORE returning Quit.
         observer.on_end_session_true(logger);
     } else if matches!(obs, Observation::Close) {
+        if let Some(keep_awake) = &mut core.keep_awake {
+            keep_awake.stop(false);
+        }
         observer.on_explicit_quit(logger);
     }
 
@@ -1199,7 +1239,7 @@ pub fn run(
     }
 
     let config_custom = config_dir_override.is_some();
-    let (config_label, config_lock_lease, monitors_config) =
+    let (config_label, config_lock_lease, monitors_config, keep_awake_enabled) =
         match paths::resolve_config_dir(config_dir_override) {
             Ok(config_dir) => {
                 let label = if config_custom {
@@ -1212,11 +1252,13 @@ pub fn run(
                 let config_lock = crate::gate::win32::Win32ConfigLock::new(lock_path);
                 let (lease, cfg) =
                     load_monitors_config_shared_locked(&config_lock, &path, 200, &logger);
-                (label, lease, cfg)
+                let keep_awake_enabled =
+                    load_keep_awake_enabled(&config_dir, lease.is_some(), &logger);
+                (label, lease, cfg, keep_awake_enabled)
             }
             Err(_) => {
                 logger.error("monitor_config_dir_unavailable", &[]);
-                ("unavailable", None, MonitorsConfig::default())
+                ("unavailable", None, MonitorsConfig::default(), false)
             }
         };
 
@@ -1251,6 +1293,20 @@ pub fn run(
     logger.info("start", &start_fields);
 
     let mut state = CoreState::new(initial_locked, remote_session);
+    state.keep_awake = Some(platform::keep_awake::Runtime::start(
+        keep_awake_enabled,
+        Arc::clone(&logger),
+    ));
+    logger.info(
+        "keep_awake_start",
+        &[
+            ("enabled", FieldValue::Bool(keep_awake_enabled)),
+            (
+                "keep_awake_active",
+                FieldValue::Bool(state.keep_awake_active()),
+            ),
+        ],
+    );
     let mut runtime = MonitorRuntime::new(
         Arc::clone(&pool),
         session_id,
@@ -1268,9 +1324,14 @@ pub fn run(
         }
     };
 
+    let ending_session = state.is_end_session_ending();
+    if !ending_session && let Some(keep_awake) = &mut state.keep_awake {
+        // Also cover a bare WM_QUIT or message-loop failure.
+        keep_awake.stop(false);
+    }
     drop(runtime);
     drop(pool);
-    if state.is_end_session_ending() {
+    if ending_session {
         // Post-WM_ENDSESSION(TRUE) teardown performs zero blocking diagnostic or cleanup I/O.
         drop(config_lock_lease);
         drop(journal);
@@ -1286,6 +1347,36 @@ pub fn run(
     let _ = std::panic::take_hook();
 
     exit_code
+}
+
+#[cfg(windows)]
+fn load_keep_awake_enabled(
+    config_dir: &std::path::Path,
+    lock_acquired: bool,
+    logger: &Logger,
+) -> bool {
+    if !lock_acquired {
+        logger.warn("keep_awake_config_lock_unavailable", &[]);
+        return false;
+    }
+    let path = crate::paths::keep_awake_config_path(config_dir);
+    match crate::keep_awake::config::load(&path) {
+        Ok(enabled) => enabled,
+        Err(error) => {
+            if error.kind() == std::io::ErrorKind::InvalidData {
+                logger.error("keep_awake_config_corrupt", &[]);
+            } else {
+                logger.error(
+                    "keep_awake_config_load_failed",
+                    &[(
+                        "os_error",
+                        FieldValue::I64(i64::from(error.raw_os_error().unwrap_or(-1))),
+                    )],
+                );
+            }
+            false
+        }
+    }
 }
 
 #[cfg(windows)]
@@ -1329,6 +1420,22 @@ mod tests {
         ));
         fs::create_dir_all(&dir).expect("create temp dir");
         dir
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn keep_awake_startup_logs_a_missing_config_lock_and_stays_off() {
+        let dir = temp_test_dir("keep-awake-config-lock");
+        let path = crate::paths::keep_awake_config_path(&dir);
+        crate::keep_awake::config::save(&path, true).unwrap();
+        let logger = Logger::open(&dir).unwrap();
+
+        assert!(!load_keep_awake_enabled(&dir, false, &logger));
+        assert!(load_keep_awake_enabled(&dir, true, &logger));
+        drop(logger);
+        let contents = fs::read_to_string(dir.join("core.log")).unwrap();
+        assert!(contents.contains("keep_awake_config_lock_unavailable"));
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
