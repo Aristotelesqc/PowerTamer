@@ -30,6 +30,11 @@ named-pipe framing and hardening, tray glyphs/badges, structured diagnostic enve
 mock-core boundary, UI views (#50-#54), pipe transport (#15), tray rendering (#14, #63), composable
 profiles (#59), structured logging (#60), and UI prototype mocks (#38) would diverge.
 
+*Amended by proposed [ADR 0011](0011-monitor-capabilities.md#supersedes): its replacement
+changes section 1's monitor off command into a desired mode, with separate evidence and
+authorization fields. Section 5 fixtures use the same result and provenance fields and
+retain their simulated origin.*
+
 ## Decision
 
 ### 1. Section contracts

@@ -42,9 +42,16 @@ impl ConfigLoadError {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct MonitorsConfig {
     instances: HashMap<String, MonitorInstanceConfig>,
+    load_failed: bool,
 }
 
 impl MonitorsConfig {
+    /// An unavailable config cannot establish that a fallback target is an unknown instance.
+    #[cfg(windows)]
+    pub fn instance_identities_known(&self) -> bool {
+        !self.load_failed
+    }
+
     fn key(resource_id: &str) -> String {
         resource_id.to_ascii_uppercase()
     }
@@ -129,7 +136,10 @@ impl MonitorsConfig {
                         &[("os_error", FieldValue::I64(i64::from(os_err)))],
                     );
                 }
-                Self::default()
+                Self {
+                    load_failed: true,
+                    ..Self::default()
+                }
             }
             Err(ConfigLoadError::Corrupt(codec_err)) => {
                 if let Some(log) = logger {
@@ -138,7 +148,10 @@ impl MonitorsConfig {
                         &[("reason", FieldValue::Str(codec_err.as_str()))],
                     );
                 }
-                Self::default()
+                Self {
+                    load_failed: true,
+                    ..Self::default()
+                }
             }
         }
     }

@@ -349,6 +349,7 @@ mod tests {
             updated_at_utc: "2024-02-29T12:00:00.000Z".to_string(),
             missing_since_utc: None,
             unseen_startups: 0,
+            connection: None,
         }
     }
 

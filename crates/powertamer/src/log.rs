@@ -1,5 +1,6 @@
 //! Bounded rotating JSON Lines diagnostic logger.
 
+use crate::journal::codec::parse_json_document;
 use std::fmt::Write as _;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write as _};
@@ -44,6 +45,8 @@ impl Level {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FieldValue<'a> {
     Str(&'a str),
+    /// A preformatted value. Invalid or multiline JSON is written as an escaped string.
+    Json(&'a str),
     Bool(bool),
     U64(u64),
     I64(i64),
@@ -657,6 +660,13 @@ pub fn format_json_line(
         out.push(':');
         match *value {
             FieldValue::Str(s) => push_json_string(&mut out, s),
+            FieldValue::Json(json) => {
+                if !json.contains(['\n', '\r']) && parse_json_document(json).is_ok() {
+                    out.push_str(json);
+                } else {
+                    push_json_string(&mut out, json);
+                }
+            }
             FieldValue::Bool(b) => out.push_str(if b { "true" } else { "false" }),
             FieldValue::U64(n) => {
                 let _ = write!(out, "{n}");
@@ -809,6 +819,27 @@ mod tests {
             line,
             r#"{"schema":1,"ts":"2026-11-29T19:24:36.123Z","level":"info","event":"start","run":"0123456789abcdef","seq":7,"version":"0.1.0","remote_session":false,"session_id":2,"offset":-1}"#
         );
+    }
+
+    #[test]
+    fn json_fields_escape_invalid_values_and_line_breaks() {
+        let line = format_json_line(
+            "2026-11-29T19:24:36.123Z",
+            Level::Info,
+            "test",
+            "run",
+            1,
+            &[
+                ("invalid", FieldValue::Json(r#"1,"injected":2"#)),
+                ("multiline", FieldValue::Json("[\n1\r]")),
+                ("valid", FieldValue::Json("[1]")),
+            ],
+        );
+        assert!(parse_json_document(&line).is_ok());
+        assert!(!line.contains(['\n', '\r']));
+        assert!(line.contains(r#""invalid":"1,\"injected\":2""#));
+        assert!(line.contains(r#""multiline":"[\n1\r]""#));
+        assert!(line.contains(r#""valid":[1]"#));
     }
 
     #[test]

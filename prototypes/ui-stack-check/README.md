@@ -57,6 +57,9 @@ pnpm --dir prototypes/ui-stack-check exec tauri dev
 
 ## Verification Matrix (Issue #29)
 
+Use [LIVE-CHECK.md](LIVE-CHECK.md) to collect a JSON report from the packaged executable and
+complete the visual checks. The matrix records the original build-time evidence.
+
 | # | Point | Verification Scope | Status |
 |---|---|---|---|
 | 1 | Tauri 2 + strict CSP (`require-trusted-types-for 'script'; trusted-types 'none'`), `withGlobalTauri: false`, `freezePrototype: true`, minimal `capabilities/main.json` | Config compiled & packaged into `.exe`; `dist/assets/*.js` scanned for DOM/eval sinks (0 assignments, only Svelte's property exclusion check); WebView2 runtime enforcement requires live launch | Build PASS / Live launch `NEEDS_LIVE_CHECK` |
