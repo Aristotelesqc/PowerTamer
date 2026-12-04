@@ -7,7 +7,7 @@
   overflow-wrap: anywhere;
 }
 
-.pt-switch-label:has(.pt-switch:disabled) {
+.pt-switch-label:has(.pt-switch:is(:disabled, [aria-disabled="true"])) {
   color: var(--text-disabled);
 }
 
@@ -49,7 +49,7 @@
   }
 }
 
-.pt-switch:disabled {
+.pt-switch:is(:disabled, [aria-disabled="true"]) {
   border-color: var(--stroke-control-strong-disabled);
   background-color: transparent;
 
@@ -58,7 +58,7 @@
   }
 }
 
-.pt-switch:checked:disabled {
+.pt-switch:checked:is(:disabled, [aria-disabled="true"]) {
   border-color: transparent;
   background-color: var(--accent-fill-disabled);
 
@@ -67,19 +67,19 @@
   }
 }
 
-.pt-switch-label:hover > .pt-switch:not(:disabled) {
+.pt-switch-label:hover > .pt-switch:not(:disabled, [aria-disabled="true"]) {
   background-color: var(--control-alt-fill-hover);
 }
 
-.pt-switch-label:active > .pt-switch:not(:disabled) {
+.pt-switch-label:active > .pt-switch:not(:disabled, [aria-disabled="true"]) {
   background-color: var(--control-alt-fill-active);
 }
 
-.pt-switch-label:hover > .pt-switch:checked:not(:disabled) {
+.pt-switch-label:hover > .pt-switch:checked:not(:disabled, [aria-disabled="true"]) {
   background-color: var(--accent-fill-hover);
 }
 
-.pt-switch-label:active > .pt-switch:checked:not(:disabled) {
+.pt-switch-label:active > .pt-switch:checked:not(:disabled, [aria-disabled="true"]) {
   background-color: var(--accent-fill-active);
 }
 
@@ -92,12 +92,12 @@
       background-color var(--motion-duration-normal) var(--motion-ease-standard);
   }
 
-  .pt-switch-label:hover > .pt-switch:not(:disabled)::before {
+  .pt-switch-label:hover > .pt-switch:not(:disabled, [aria-disabled="true"])::before {
     inline-size: var(--switch-thumb-hover-size);
     block-size: var(--switch-thumb-hover-size);
   }
 
-  .pt-switch-label:active > .pt-switch:not(:disabled)::before {
+  .pt-switch-label:active > .pt-switch:not(:disabled, [aria-disabled="true"])::before {
     inline-size: var(--switch-thumb-active-inline-size);
     block-size: var(--switch-thumb-hover-size);
   }
@@ -122,8 +122,8 @@
     }
   }
 
-  .pt-switch:disabled,
-  .pt-switch:checked:disabled {
+  .pt-switch:is(:disabled, [aria-disabled="true"]),
+  .pt-switch:checked:is(:disabled, [aria-disabled="true"]) {
     border-color: GrayText;
     background-color: Canvas;
 
@@ -132,14 +132,14 @@
     }
   }
 
-  .pt-switch-label:hover > .pt-switch:not(:disabled),
-  .pt-switch-label:active > .pt-switch:not(:disabled) {
+  .pt-switch-label:hover > .pt-switch:not(:disabled, [aria-disabled="true"]),
+  .pt-switch-label:active > .pt-switch:not(:disabled, [aria-disabled="true"]) {
     border-color: Highlight;
     background-color: ButtonFace;
   }
 
-  .pt-switch-label:hover > .pt-switch:checked:not(:disabled),
-  .pt-switch-label:active > .pt-switch:checked:not(:disabled) {
+  .pt-switch-label:hover > .pt-switch:checked:not(:disabled, [aria-disabled="true"]),
+  .pt-switch-label:active > .pt-switch:checked:not(:disabled, [aria-disabled="true"]) {
     background-color: ButtonFace;
 
     &::before {

@@ -75,11 +75,25 @@ pub(crate) async fn section_patch(
 }
 
 async fn worker(app: AppHandle, mut jobs: mpsc::Receiver<Job>) {
-    while let Some(first_job) = jobs.recv().await {
-        if !first_job.reply.is_closed() {
-            serve_connection(&app, &mut jobs, first_job).await;
-        }
+    while let Some(first_job) = next_connect_job(&mut jobs).await {
+        serve_connection(&app, &mut jobs, first_job).await;
     }
+}
+
+async fn next_connect_job(jobs: &mut mpsc::Receiver<Job>) -> Option<Job> {
+    while let Some(job) = jobs.recv().await {
+        if job.reply.is_closed() {
+            continue;
+        }
+        // A revision from the old connection can also exist on a restarted core.
+        // Require a fresh read before accepting more writes.
+        if job.method == "section.patch" {
+            let _ = job.reply.send(Err(disconnected()));
+            continue;
+        }
+        return Some(job);
+    }
+    None
 }
 
 async fn serve_connection(app: &AppHandle, jobs: &mut mpsc::Receiver<Job>, first_job: Job) {
@@ -126,6 +140,7 @@ async fn serve_connection(app: &AppHandle, jobs: &mut mpsc::Receiver<Job>, first
         }
     };
     race(read, calls).await;
+    let _ = app.emit_to("main", "sections-resynced", None::<SectionList>);
 }
 
 struct Connection {
@@ -313,4 +328,36 @@ fn disconnected() -> RpcError {
         ErrorCode::Degraded,
         json!({"unavailable_reason":"pipe_unavailable"}),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reconnect_rejects_a_queued_patch_until_a_read() {
+        tauri::async_runtime::block_on(async {
+            let (sender, mut jobs) = mpsc::channel(2);
+            let (patch_reply, patch_result) = oneshot::channel();
+            let (read_reply, _read_result) = oneshot::channel();
+            for (method, reply) in [("section.patch", patch_reply), ("section.list", read_reply)] {
+                assert!(
+                    sender
+                        .try_send(Job {
+                            method,
+                            params: Value::Null,
+                            reply
+                        })
+                        .is_ok()
+                );
+            }
+            let first = next_connect_job(&mut jobs).await.unwrap();
+            assert_eq!(first.method, "section.list");
+            let error = patch_result.await.unwrap().unwrap_err();
+            assert_eq!(
+                error.details.unwrap()["unavailable_reason"],
+                "pipe_unavailable"
+            );
+        });
+    }
 }

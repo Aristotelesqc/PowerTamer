@@ -1,8 +1,10 @@
 # PowerTamer settings window
 
-This Windows 11 shell displays a localized title and one placeholder line. It reads the Windows
-display language on launch. Tauri checks for WebView2 `135.0.0.0` or newer before creating the
-window. An older or missing runtime gets a localized native dialog with update instructions.
+The Windows 11 settings window opens on Status, with General, Keep-awake and Tiers in the
+navigation pane. It reads the Windows display language on launch and applies the language
+reported by the core when General becomes available. Tauri checks for WebView2 `135.0.0.0` or
+newer before creating the window. An older or missing runtime gets a localized native dialog
+with update instructions.
 The window stays hidden until the frontend mounts. If startup fails or takes more than 10 seconds,
 the process shows a localized native error and exits after the dialog is dismissed.
 
@@ -29,11 +31,39 @@ toolchain pin and has a dedicated Windows CI job.
 
 The shell follows the verified prototype for Tauri's CSP and Trusted Types, Svelte tree fragments,
 the CSS layers and the view preprocessor, Vite's built-in minifier, Stylelint reference files, and
-the native title bar with Mica. The two window permissions read shell state and report the
-frontend startup outcome. The frontend and startup dialogs use [the root Fluent catalogs](../../locales/).
+the native title bar with Mica. Main-window permissions cover startup, section access, events
+and title updates. The frontend and startup dialogs use [the root Fluent catalogs](../../locales/).
 
 The design token set and runtime accent integration belong to #30. Mock core support belongs to
 #50, the real core connection to #15, and the `powertamer-elevated` crate to the work after ADR 0007.
+
+## First settings pages
+
+Start the [mock core](../../docs/core-pipe-mock.md) in a separate terminal, then open the Tauri
+development window. Each of the four pages uses its own section snapshot. To exercise
+read-only states, restart the mock with `--mock-state=<section>=<state>`; use `keepAwake` on the
+command line for the Keep-awake page. The window displays simulated provenance and keeps the
+selected page when reconnecting. Reconnect reads fresh values before accepting another edit.
+
+- **Status** shows the reported observations and effective tier/control as text, with a separate
+  line for applied-setting evidence. Unknown observations stay unknown.
+- **General** offers the Windows language or the two shipped catalog languages, and preserves any
+  other language tag reported by the core. An unavailable row explains that the contract has no
+  startup setting. The tray visibility field is outside this page slice.
+- **Keep-awake** shows the preference and the separately reported detections of competing tools.
+  The preference does not establish that a Windows power request is active.
+- **Tiers** offers the enable switch and the ten user-settable numbers from ADR 0004. A numeric
+  draft is separate from the confirmed value until Apply. The UI shows the documented input
+  bounds and minimum entry/exit gaps, and the core validates each change. Presets and runtime
+  actions are outside this page slice.
+
+Reset removes an explicit baseline override with `inherit`. For the Away timeout, the resulting
+null value means the core follows Windows. These pages have no transient field that uses
+`release`. A stale revision refreshes the affected section. An interrupted write requires a
+fresh read, and the window never automatically resends the write.
+
+Section text is split into English and French Fluent files. The native `keep-awake.ftl` has an
+exact signature for the Windows power-request reason, so the page uses `keep-awake-settings.ftl`.
 
 ## Primitive component preview
 
@@ -42,7 +72,7 @@ The preview defaults to long French labels. Append `&lang=en` for English. To op
 in the Tauri development window, set `$env:VITE_PRIMITIVE_PREVIEW = '1'` before running
 `pnpm --dir apps/ui exec tauri dev`. The preview and its English and French catalogs
 (`locales/<locale>/ui-preview.ftl`) are development-only: only the preview imports them, so the
-production build leaves them out. Product strings use `locales/<locale>/ui.ftl`.
+production build leaves them out. Shared window strings use `locales/<locale>/ui.ftl`.
 
 Use the OS theme and contrast settings for light, dark, Aquatic, Desert, Dusk and Night sky. Check
 with Windows animation effects off and with increased Windows text size. Compare each sample with

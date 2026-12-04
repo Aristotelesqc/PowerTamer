@@ -1,0 +1,12 @@
+keep-awake-title = Maintien en éveil
+keep-awake-enabled = Garder le PC éveillé
+keep-awake-idle-sleep = Ce réglage concerne la mise en veille automatique après une période d’inactivité.
+keep-awake-other-tools = Autres outils de maintien en éveil
+keep-awake-none-detected = Aucun outil détecté
+keep-awake-tool-powertoys = PowerToys Awake
+keep-awake-tool-process-lasso = Process Lasso
+keep-awake-tool-caffeine = Caffeine
+keep-awake-tool-other = Autre outil
+keep-awake-tool-active = Actif
+keep-awake-tool-inactive = Inactif
+keep-awake-tool-status = { $tool } : { $state }

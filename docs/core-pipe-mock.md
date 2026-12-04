@@ -27,10 +27,11 @@ Pass a `params` object to the Tauri commands from the main window.
 | `section_get` | `section` | `SectionSnapshot` |
 | `section_patch` | `section`, `patches`, optional `expected_revision` and `profile_id` | Updated `SectionSnapshot` |
 
-The first command opens the connection and starts the `section.changed` subscription. The main
+The first read opens the connection and starts the `section.changed` subscription. The main
 window receives `section-changed` with the original event envelope and `sections-resynced` with a
 fresh section list when a connection is established. Register listeners before the first command
-to receive the initial resync. The next command after a disconnect creates a fresh connection,
+to receive the initial resync. The bridge sends `sections-resynced` with a null payload when the
+connection closes. The next read creates a fresh connection,
 negotiates the version, re-subscribes and reads a fresh list. Subscription precedes the resync
 read so concurrent changes can be delivered. Changes already covered by the fresh list are
 suppressed. A disconnected command returns a structured code. A patch interrupted in transit can
