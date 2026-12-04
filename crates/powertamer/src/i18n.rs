@@ -231,6 +231,15 @@ mod tests {
             "tray-status-keep-awake-toggle-failed",
             "tray-status-keep-awake-inactive",
             "tray-status-keep-awake-release-pending",
+            "tray-status-autostart-unknown",
+            "tray-status-autostart-modified",
+            "tray-status-autostart-points-elsewhere",
+            "tray-status-autostart-pending",
+            "tray-status-autostart-failed",
+            "tray-status-autostart-uncertain",
+            "tray-status-autostart-uninstall-retry",
+            "tray-status-autostart-busy-or-blocked",
+            "tray-status-autostart-path-percent",
         ]);
         let status_count = keys.len();
         keys.extend(MenuAction::ALL.map(MenuAction::key));

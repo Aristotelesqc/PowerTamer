@@ -139,6 +139,9 @@ native menu. The first line shows the current status.
   session migration and explicit recovery of relinquished records under its offline checks.
 - **Open the log folder** opens the resolved per-session log directory, including a
   `--log-dir` override.
+- **Start with Windows** reads the current user's scheduled task when the menu opens. Turning
+  it on registers the executable at its current path. A task pointing to an old location appears
+  unchecked, and selecting the item repairs the path.
 - **Quit** dispatches the existing window-close path for keep-awake release and bounded
   monitor restoration.
 
@@ -172,6 +175,49 @@ ring, and overlays one badge. The glyph is redrawn on relevant Windows messages.
   sharp and singular, including in taskbar overflow and across display reconfiguration.
   [Windows taskbar messages](https://learn.microsoft.com/en-us/windows/win32/shell/taskbar)
 
+### Start with Windows
+
+Autostart is off by default. Enable it from the tray or run `powertamer --autostart on`.
+`powertamer --autostart off` removes the task and `powertamer --autostart status` prints `on`,
+`off`, `points_elsewhere`, or `modified`. These commands also work while the core is running.
+Run `on` from the new executable after moving the ZIP contents or to repair a modified task.
+The executable path must be free of `%` because Task Scheduler expands it.
+
+The task lives under `\PowerTamer` in Task Scheduler and includes the current user's SID in its
+name. It uses that user's logon trigger and least-privilege interactive token. It can start and
+keep running on battery, has no execution time limit, ignores a new launch while the task's
+instance is running, and retries up to three times at one-minute intervals after a failure.
+The CLI records task changes and errors under `%LOCALAPPDATA%\PowerTamer\logs\autostart`.
+Tray actions are recorded in the running core's log. The tray shows when a change is pending or
+failed. If the task status is unavailable, the other tray commands remain available. CLI task
+errors return exit code `6`, including when another autostart operation holds the lock.
+
+### Uninstall the portable ZIP
+
+Quit PowerTamer from the tray. In the local physical console session, run
+`powertamer --uninstall`. If using PowerShell with the release executable, pipe the command to
+`Out-Host` before checking `$LASTEXITCODE` so PowerShell waits for the GUI-subsystem executable.
+If PowerTamer used a custom `--journal-dir`, pass the same path to uninstall.
+
+Uninstall uses the offline `--restore-owned` path, then removes the per-user autostart task. The
+command prints the exact `executable` path. After exit code `0`, you can remove that file and any
+other files you extracted from the ZIP. The `install_dir`, `config_dir`, `logs_dir`, and
+`journal_dir` lines identify locations. Review individual files separately if you want to clean
+up PowerTamer settings or logs. Keep the executable and recovery journal after a nonzero exit.
+
+| Exit code | Result |
+| --- | --- |
+| `0` | Recovery verified complete and the task is absent |
+| `3` | Restored, unverified, and the task is absent |
+| `4` | Recovery incomplete and the task is absent |
+| `5` | Uninstall refused, for example because the core is running, another autostart operation is in progress, or recovery is unavailable in this session |
+| `6` | Recovery verified complete, task removal failed |
+| `7` | Restored, unverified, and task removal failed |
+| `8` | Recovery incomplete and task removal failed |
+| `9` | Install or user data path could not be resolved |
+
+If task removal failed, retry `powertamer --autostart off`, then rerun uninstall.
+
 ### Not included yet
 
 - Tier engine (`Active` / `Away` / `Drowsy`) and adaptive CPU load sampling (#13).
@@ -183,7 +229,7 @@ ring, and overlays one badge. The glyph is redrawn on relevant Windows messages.
 
 ## CLI options
 
-All CLI output uses language-neutral `key=value` codes and data (ADR 0003).
+The CLI reports stable codes and data (ADR 0003).
 
 - `--version`: print the package version and exit.
 - `--log-dir <path>`: override the base log directory (logs use `session-<id>\core.log` inside
@@ -193,6 +239,10 @@ All CLI output uses language-neutral `key=value` codes and data (ADR 0003).
 - `--keep-awake on|off` saves the preference for the next core start. It uses the default
   `%LOCALAPPDATA%\PowerTamer\config\` or an explicit `--config-dir <path>`. Like `--opt-in`,
   it exits with code `5` while the core is running or the config lock is unavailable.
+- `--autostart on|off|status` configures or reads the current user's logon task. It can run
+  alongside the core.
+- `--uninstall` runs offline recovery, removes the current user's logon task and prints the
+  exact executable path and data locations. It accepts `--journal-dir <path>` for a custom journal.
 - `--list-monitors`: enumerate monitors at runtime and print `resource_id`, `resource_hash`,
   `display`, `model`, `managed`, `state_flags`, and `physical_count` (plus any `ambiguous` outputs).
 - `--restore-owned`: offline one-shot recovery. Refuses without changes if `Local\PowerTamer.Core`

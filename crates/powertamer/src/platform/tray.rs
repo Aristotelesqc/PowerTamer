@@ -5,7 +5,7 @@ mod image;
 use crate::log::{FieldValue, Logger};
 use crate::platform::messages::WM_TRAY_CALLBACK;
 use crate::tray::render::{Palette, Rgb, icon_size};
-use crate::tray::{Failure, MenuAction, Shell, TrayState};
+use crate::tray::{AutostartItem, Failure, MenuAction, Shell, TrayState};
 use std::os::windows::ffi::OsStrExt;
 use std::path::Path;
 use std::ptr::{null, null_mut};
@@ -73,6 +73,7 @@ fn vertical_menu_alignment(anchor: POINT) -> u32 {
 pub struct Adapter<'a> {
     hwnd: HWND,
     logger: &'a Logger,
+    autostart_notice: Option<&'static str>,
 }
 
 pub struct RenderedIcon {
@@ -82,7 +83,16 @@ pub struct RenderedIcon {
 
 impl<'a> Adapter<'a> {
     pub fn new(hwnd: HWND, logger: &'a Logger) -> Self {
-        Self { hwnd, logger }
+        Self {
+            hwnd,
+            logger,
+            autostart_notice: None,
+        }
+    }
+
+    pub fn with_autostart_notice(mut self, notice: Option<&'static str>) -> Self {
+        self.autostart_notice = notice;
+        self
     }
 
     fn data(&self) -> NOTIFYICONDATAW {
@@ -109,6 +119,7 @@ impl<'a> Adapter<'a> {
         state: TrayState,
         wparam: WPARAM,
         has_logs_path: bool,
+        autostart: AutostartItem,
     ) -> Result<Option<MenuAction>, Failure> {
         let locale = crate::i18n::windows_ui_language();
         let text = |key| self.text(key, locale.as_deref());
@@ -122,6 +133,16 @@ impl<'a> Adapter<'a> {
         }
         let menu = Menu(menu);
         for key in state.status_keys().into_iter().flatten() {
+            menu.append(MF_STRING | MF_GRAYED, 0, &text(key))?;
+        }
+        for key in self
+            .autostart_notice
+            .into_iter()
+            .chain(autostart.status_key().filter(|key| {
+                self.autostart_notice != Some("tray-status-autostart-pending")
+                    && self.autostart_notice != Some(*key)
+            }))
+        {
             menu.append(MF_STRING | MF_GRAYED, 0, &text(key))?;
         }
         for (index, item) in MenuAction::ALL.into_iter().enumerate() {
@@ -139,6 +160,8 @@ impl<'a> Adapter<'a> {
                 }
                 MenuAction::RestoreMonitors if !state.can_restore => MF_GRAYED,
                 MenuAction::OpenLogs if !has_logs_path => MF_GRAYED,
+                MenuAction::ToggleAutostart if autostart.action().is_none() => MF_GRAYED,
+                MenuAction::ToggleAutostart if autostart.checked() => MF_CHECKED,
                 _ => 0,
             };
             let key = if item == MenuAction::RestoreMonitors {
@@ -230,7 +253,12 @@ impl Shell for Adapter<'_> {
 
     fn render(&self, state: TrayState) -> Result<RenderedIcon, Failure> {
         let locale = crate::i18n::windows_ui_language();
-        let tooltip = state.tooltip(|key| self.text(key, locale.as_deref()));
+        let text = |key: &str| self.text(key, locale.as_deref());
+        let tooltip = if self.autostart_notice.is_some() {
+            state.tooltip_with_notice(text, self.autostart_notice)
+        } else {
+            state.tooltip(text)
+        };
         let icon = image::render(state, icon_size(taskbar_dpi()), read_palette())?;
         Ok(RenderedIcon { icon, tooltip })
     }

@@ -1,5 +1,6 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+mod autostart;
 mod cli;
 mod clock;
 mod core;
@@ -21,6 +22,7 @@ mod singleton;
 mod tray;
 mod workers;
 
+use autostart::Action as AutostartAction;
 use cli::ForgetTarget;
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -53,6 +55,10 @@ enum CliAction {
     RestoreOwned {
         journal_dir: Option<PathBuf>,
     },
+    Autostart(AutostartAction),
+    Uninstall {
+        journal_dir: Option<PathBuf>,
+    },
     Forget {
         target: ForgetTarget,
         journal_dir: Option<PathBuf>,
@@ -71,6 +77,8 @@ enum CliError {
     InvalidWakeAtLock(String),
     MissingKeepAwake,
     InvalidKeepAwake(String),
+    MissingAutostart,
+    InvalidAutostart(String),
     ConflictingActions,
     UnknownArg(String),
 }
@@ -84,6 +92,8 @@ enum RequestedMode {
     OptOut(String),
     KeepAwake(bool),
     RestoreOwned,
+    Autostart(AutostartAction),
+    Uninstall,
     Forget(ForgetTarget),
 }
 
@@ -102,6 +112,17 @@ fn parse_keep_awake(raw: &str) -> Result<RequestedMode, CliError> {
         "" => Err(CliError::MissingKeepAwake),
         other => Err(CliError::InvalidKeepAwake(other.to_owned())),
     }
+}
+
+fn parse_autostart(raw: &str) -> Result<RequestedMode, CliError> {
+    let action = match raw {
+        "on" => AutostartAction::On,
+        "off" => AutostartAction::Off,
+        "status" => AutostartAction::Status,
+        "" => return Err(CliError::MissingAutostart),
+        other => return Err(CliError::InvalidAutostart(other.to_owned())),
+    };
+    Ok(RequestedMode::Autostart(action))
 }
 
 fn parse_args<I>(args: I) -> Result<CliAction, CliError>
@@ -123,6 +144,13 @@ where
             set_mode(&mut mode, RequestedMode::ListMonitors)?;
         } else if arg == "--restore-owned" {
             set_mode(&mut mode, RequestedMode::RestoreOwned)?;
+        } else if arg == "--uninstall" {
+            set_mode(&mut mode, RequestedMode::Uninstall)?;
+        } else if arg == "--autostart" {
+            let value = iter.next().ok_or(CliError::MissingAutostart)?;
+            set_mode(&mut mode, parse_autostart(&value)?)?;
+        } else if let Some(value) = arg.strip_prefix("--autostart=") {
+            set_mode(&mut mode, parse_autostart(value)?)?;
         } else if arg == "--keep-awake" {
             let value = iter.next().ok_or(CliError::MissingKeepAwake)?;
             set_mode(&mut mode, parse_keep_awake(&value)?)?;
@@ -214,6 +242,14 @@ where
     }
 
     let chosen = mode.unwrap_or(RequestedMode::Run);
+    if (matches!(chosen, RequestedMode::Autostart(_)) && journal_dir.is_some())
+        || (matches!(
+            chosen,
+            RequestedMode::Autostart(_) | RequestedMode::Uninstall
+        ) && log_dir.is_some())
+    {
+        return Err(CliError::ConflictingActions);
+    }
     if wake_at_lock.is_some()
         && !matches!(chosen, RequestedMode::OptIn(_) | RequestedMode::OptOut(_))
     {
@@ -255,6 +291,8 @@ where
             config_dir,
         }),
         RequestedMode::RestoreOwned => Ok(CliAction::RestoreOwned { journal_dir }),
+        RequestedMode::Autostart(action) => Ok(CliAction::Autostart(action)),
+        RequestedMode::Uninstall => Ok(CliAction::Uninstall { journal_dir }),
         RequestedMode::Forget(target) => Ok(CliAction::Forget {
             target,
             journal_dir,
@@ -308,6 +346,8 @@ fn main() -> ExitCode {
                     config_dir,
                 }) => cli::run_keep_awake(enabled, config_dir),
                 Ok(CliAction::RestoreOwned { journal_dir }) => cli::run_restore_owned(journal_dir),
+                Ok(CliAction::Autostart(action)) => cli::run_autostart(action),
+                Ok(CliAction::Uninstall { journal_dir }) => cli::run_uninstall(journal_dir),
                 Ok(CliAction::Forget {
                     target,
                     journal_dir,
@@ -353,6 +393,14 @@ fn main() -> ExitCode {
                 }
                 Err(CliError::InvalidKeepAwake(val)) => {
                     cli::write_stderr_line(&format!("powertamer: invalid_arg: --keep-awake={val}"));
+                    ExitCode::from(2)
+                }
+                Err(CliError::MissingAutostart) => {
+                    cli::write_stderr_line("powertamer: missing_arg: --autostart");
+                    ExitCode::from(2)
+                }
+                Err(CliError::InvalidAutostart(val)) => {
+                    cli::write_stderr_line(&format!("powertamer: invalid_arg: --autostart={val}"));
                     ExitCode::from(2)
                 }
                 Err(CliError::ConflictingActions) => {
@@ -405,6 +453,42 @@ mod tests {
 
     fn args(items: &[&str]) -> Vec<String> {
         items.iter().map(|s| (*s).to_string()).collect()
+    }
+
+    #[test]
+    fn parses_autostart_and_uninstall_as_exclusive_cli_actions() {
+        for (value, action) in [
+            ("on", AutostartAction::On),
+            ("off", AutostartAction::Off),
+            ("status", AutostartAction::Status),
+        ] {
+            assert_eq!(
+                parse_args(args(&["powertamer", "--autostart", value])),
+                Ok(CliAction::Autostart(action))
+            );
+        }
+        assert_eq!(
+            parse_args(args(&["powertamer", "--autostart"])),
+            Err(CliError::MissingAutostart)
+        );
+        assert_eq!(
+            parse_args(args(&["powertamer", "--autostart=enable"])),
+            Err(CliError::InvalidAutostart("enable".into()))
+        );
+        assert_eq!(
+            parse_args(args(&[
+                "powertamer",
+                "--uninstall",
+                "--journal-dir=journal"
+            ])),
+            Ok(CliAction::Uninstall {
+                journal_dir: Some(PathBuf::from("journal"))
+            })
+        );
+        assert_eq!(
+            parse_args(args(&["powertamer", "--autostart=off", "--uninstall"])),
+            Err(CliError::ConflictingActions)
+        );
     }
 
     #[test]

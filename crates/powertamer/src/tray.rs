@@ -1,5 +1,6 @@
 //! Language-neutral tray state and presentation lifecycle.
 
+use crate::autostart::{self, Action, Status};
 use crate::events::Observation;
 use crate::journal::model::EntryPhase;
 use crate::log::{FieldValue, Logger};
@@ -125,8 +126,19 @@ impl TrayState {
     }
 
     pub fn tooltip(self, text: impl Fn(&str) -> String) -> [u16; 128] {
+        self.tooltip_with_notice(text, None)
+    }
+
+    pub fn tooltip_with_notice(
+        self,
+        text: impl Fn(&str) -> String,
+        notice: Option<&str>,
+    ) -> [u16; 128] {
         let mut tip = text("tray-product");
-        for key in self.status_keys().into_iter().flatten() {
+        for key in notice
+            .into_iter()
+            .chain(self.status_keys().into_iter().flatten())
+        {
             tip.push('\n');
             tip.push_str(&text(key));
         }
@@ -175,14 +187,16 @@ pub enum MenuAction {
     ToggleKeepAwake,
     RestoreMonitors,
     OpenLogs,
+    ToggleAutostart,
     Quit,
 }
 
 impl MenuAction {
-    pub const ALL: [Self; 4] = [
+    pub const ALL: [Self; 5] = [
         Self::ToggleKeepAwake,
         Self::RestoreMonitors,
         Self::OpenLogs,
+        Self::ToggleAutostart,
         Self::Quit,
     ];
 
@@ -191,6 +205,7 @@ impl MenuAction {
             Self::ToggleKeepAwake => "tray-keep-awake",
             Self::RestoreMonitors => "tray-restore-monitors",
             Self::OpenLogs => "tray-open-logs",
+            Self::ToggleAutostart => "tray-autostart",
             Self::Quit => "tray-quit",
         }
     }
@@ -200,6 +215,7 @@ impl MenuAction {
             Self::ToggleKeepAwake => "toggle_keep_awake",
             Self::RestoreMonitors => "restore_monitors",
             Self::OpenLogs => "open_logs",
+            Self::ToggleAutostart => "toggle_autostart",
             Self::Quit => "quit",
         }
     }
@@ -215,6 +231,47 @@ impl MenuAction {
         match self {
             Self::Quit => Some(Observation::Close),
             _ => None,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct AutostartItem(Option<Result<Status, autostart::Failure>>);
+
+pub fn autostart_failure_key(failure: autostart::Failure) -> Option<&'static str> {
+    match failure.stage {
+        autostart::PATH_CONTAINS_PERCENT => Some("tray-status-autostart-path-percent"),
+        autostart::BUSY_OR_BLOCKED => Some("tray-status-autostart-busy-or-blocked"),
+        _ if failure.is_uncertain() => Some("tray-status-autostart-uncertain"),
+        _ => None,
+    }
+}
+
+impl AutostartItem {
+    pub fn on_menu_open(read: impl FnOnce() -> Result<Status, autostart::Failure>) -> Self {
+        Self(Some(read()))
+    }
+
+    pub fn checked(self) -> bool {
+        self.0 == Some(Ok(Status::On))
+    }
+
+    pub fn status_key(self) -> Option<&'static str> {
+        match self.0 {
+            None => Some("tray-status-autostart-unknown"),
+            Some(Err(failure)) => {
+                autostart_failure_key(failure).or(Some("tray-status-autostart-unknown"))
+            }
+            Some(Ok(Status::Modified)) => Some("tray-status-autostart-modified"),
+            Some(Ok(Status::PointsElsewhere)) => Some("tray-status-autostart-points-elsewhere"),
+            _ => None,
+        }
+    }
+
+    pub fn action(self) -> Option<Action> {
+        match self.0?.ok()? {
+            Status::On => Some(Action::Off),
+            Status::Off | Status::PointsElsewhere | Status::Modified => Some(Action::On),
         }
     }
 }
