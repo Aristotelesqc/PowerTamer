@@ -35,8 +35,18 @@ fn preferred_ui_language() -> Option<String> {
         return None;
     }
 
-    let first = languages.split(|unit| *unit == 0).next()?;
-    String::from_utf16(first).ok().filter(|tag| !tag.is_empty())
+    preferred_supported_language(languages.get(..length as usize)?)
+}
+
+fn preferred_supported_language(languages: &[u16]) -> Option<String> {
+    languages
+        .split(|&unit| unit == 0)
+        .take_while(|language| !language.is_empty())
+        .filter_map(|language| String::from_utf16(language).ok())
+        .find(|tag| {
+            let primary = tag.split('-').next().unwrap_or_default();
+            primary.eq_ignore_ascii_case("en") || primary.eq_ignore_ascii_case("fr")
+        })
 }
 
 pub struct Catalog {
@@ -93,6 +103,30 @@ mod tests {
     use super::*;
     use fluent_syntax::ast;
     use std::collections::{BTreeMap, BTreeSet};
+
+    #[test]
+    fn preferred_language_skips_unsupported_catalogs() {
+        let languages: Vec<_> = "de-DE\0fr-CA\0\0".encode_utf16().collect();
+        assert_eq!(
+            preferred_supported_language(&languages).as_deref(),
+            Some("fr-CA")
+        );
+    }
+
+    #[test]
+    fn preferred_language_preserves_supported_order() {
+        let languages: Vec<_> = "EN-GB\0fr-CA\0\0".encode_utf16().collect();
+        assert_eq!(
+            preferred_supported_language(&languages).as_deref(),
+            Some("EN-GB")
+        );
+    }
+
+    #[test]
+    fn preferred_language_returns_none_without_a_supported_catalog() {
+        let languages: Vec<_> = "de-DE\0ja-JP\0\0".encode_utf16().collect();
+        assert_eq!(preferred_supported_language(&languages), None);
+    }
 
     type Signature<'a> = BTreeMap<(&'a str, Option<&'a str>), Option<BTreeSet<&'a str>>>;
 
