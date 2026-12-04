@@ -134,9 +134,21 @@ enum WorkerIntent {
         trigger: OffTrigger,
         quirk: MonitorQuirk,
     },
-    Restore,
-    RestoreWithFollowups(FollowupAuthorization),
-    TimedRestore(FollowupAuthorization),
+    Restore(RestoreIntent),
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+struct RestoreIntent {
+    check_already_on: bool,
+    followup: RestoreFollowup,
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+enum RestoreFollowup {
+    #[default]
+    None,
+    Schedule(FollowupAuthorization),
+    Timed(FollowupAuthorization),
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -212,6 +224,8 @@ struct PoolShared {
     semaphore: DdcSemaphore,
     quirks: &'static [MonitorQuirk],
     retry_backoff_ms: u64,
+    #[cfg(windows)]
+    on_tray_status_changed: std::sync::OnceLock<RestoreCallback>,
     state: Mutex<PoolState>,
     restore_observations: Mutex<RestoreObservations>,
     active_workers: Arc<AtomicUsize>,
@@ -279,6 +293,8 @@ impl MonitorWorkerPool {
                 semaphore: DdcSemaphore::new(max_concurrent_ddc),
                 quirks,
                 retry_backoff_ms,
+                #[cfg(windows)]
+                on_tray_status_changed: std::sync::OnceLock::new(),
                 state: Mutex::new(PoolState {
                     auth,
                     control_mode: ControlMode::Active,
@@ -335,6 +351,58 @@ impl MonitorWorkerPool {
     pub fn set_on_restore_succeeded(&self, cb: RestoreCallback) {
         let mut state = self.shared.state.lock().unwrap_or_else(|p| p.into_inner());
         state.on_restore_succeeded = Some(cb);
+    }
+
+    #[cfg(windows)]
+    pub fn set_on_tray_status_changed(&self, cb: RestoreCallback) {
+        let _ = self.shared.on_tray_status_changed.set(cb);
+    }
+
+    #[cfg(windows)]
+    pub fn notify_tray_status_changed(&self) {
+        self.shared.notify_tray_status_changed();
+    }
+
+    #[cfg(any(windows, test))]
+    pub fn tray_status(&self) -> crate::tray::MonitorStatus {
+        let entries = self.shared.journal.entries();
+        let relinquished_keys: HashSet<_> = entries
+            .iter()
+            .filter(|entry| entry.phase == EntryPhase::Relinquished)
+            .map(|entry| Self::key(&entry.resource_id))
+            .collect();
+        let degraded = self.shared.journal.is_degraded();
+        let state = self.shared.state.lock().unwrap_or_else(|p| p.into_inner());
+        let foreign_console = state
+            .auth
+            .own_session_id
+            .zip(state.auth.active_console_session_id)
+            .is_some_and(|(own, console)| own != console);
+        let yielded = foreign_console
+            || state.display_yielded
+            || state.slots.values().any(|s| s.relinquished);
+        let authorized = !state.shutting_down
+            && can_authorize_shared(
+                &state.auth,
+                self.shared.journal.holds_gate(),
+                !degraded,
+                state.display_yielded,
+                false,
+            )
+            .is_ok();
+        crate::tray::MonitorStatus::from_journal(
+            entries.into_iter().map(|entry| {
+                let key = Self::key(&entry.resource_id);
+                let blocked = relinquished_keys.contains(&key)
+                    || state
+                        .slots
+                        .get(&key)
+                        .is_some_and(|slot| slot.degraded || slot.relinquished);
+                (entry.phase, authorized && !blocked)
+            }),
+            degraded,
+            yielded,
+        )
     }
 
     #[cfg(any(windows, test))]
@@ -422,7 +490,10 @@ impl MonitorWorkerPool {
                 }
                 slot.pending = Some(WorkerCommand {
                     generation: slot.generation,
-                    intent: WorkerIntent::TimedRestore(followups.authorization),
+                    intent: WorkerIntent::Restore(RestoreIntent {
+                        followup: RestoreFollowup::Timed(followups.authorization),
+                        ..RestoreIntent::default()
+                    }),
                     max_attempts: 1,
                     deadline_ms: None,
                 });
@@ -1031,7 +1102,7 @@ impl MonitorWorkerPool {
 
         if gate_held && !self.shared.journal.is_degraded() && !display_yielded && !shutting_down {
             for resource_id in to_restore {
-                self.enqueue_restore(&resource_id, WorkerIntent::Restore);
+                self.enqueue_restore(&resource_id, RestoreIntent::default());
             }
         }
     }
@@ -1260,7 +1331,7 @@ impl MonitorWorkerPool {
             .map(|id| Self::key(id))
             .collect();
         for resource_id in pending_restore_resources {
-            self.enqueue_restore(&resource_id, WorkerIntent::Restore);
+            self.enqueue_restore(&resource_id, RestoreIntent::default());
         }
         // Reconcile any remaining records (such as missing startup records with latest_intent == None).
         self.reconcile_with_snapshot(&snapshot, locked, Some(display_state), false, &pending_keys);
@@ -1389,18 +1460,31 @@ impl MonitorWorkerPool {
     /// When `at_lock_screen` is `true`, monitors with effective `wake_at_lock_screen == false`
     /// are skipped until unlock.
     pub fn request_restore_owned(&self, at_lock_screen: bool) {
-        self.request_restore(at_lock_screen, false);
+        self.request_restore(at_lock_screen, false, false);
+    }
+
+    /// Runs explicit recovery under the live core's ownership checks and workers.
+    /// As in offline recovery, confirmed On resolves the record without a write.
+    #[cfg(any(windows, test))]
+    pub fn request_tray_restore(&self) {
+        self.request_restore(false, true, true);
     }
 
     /// Display-on and unlock can warrant a few later retries or read-only verification checks.
     #[cfg(any(windows, test))]
     pub fn request_restore_with_followups(&self, at_lock_screen: bool) {
-        self.request_restore(at_lock_screen, true);
+        self.request_restore(at_lock_screen, true, false);
     }
 
-    fn request_restore(&self, at_lock_screen: bool, followups: bool) {
+    fn request_restore(&self, at_lock_screen: bool, followups: bool, check_already_on: bool) {
         let entries = self.shared.journal.entries();
         if entries.is_empty() {
+            if check_already_on {
+                self.shared.logger.info(
+                    "ddc_restore_skipped",
+                    &[("reason", FieldValue::Str("no_authorizing_record"))],
+                );
+            }
             return;
         }
 
@@ -1408,7 +1492,9 @@ impl MonitorWorkerPool {
         for entry in entries {
             let key = Self::key(&entry.resource_id);
             let rhash = resource_hash(&entry.resource_id);
-            if !entry.phase.authorizes_automatic_restore() {
+            if !(entry.phase.authorizes_automatic_restore()
+                || check_already_on && entry.phase == EntryPhase::RestoreUnverified)
+            {
                 self.shared.logger.info(
                     "ddc_restore_skipped",
                     &[
@@ -1430,13 +1516,14 @@ impl MonitorWorkerPool {
                     self.shared.quirks,
                     &entry.resource_id,
                 );
-                let slot_relinquished = state.slots.get(&key).is_some_and(|s| s.relinquished);
+                let relinquished = state.slots.get(&key).is_some_and(|s| s.relinquished)
+                    || self.shared.journal.has_relinquished_record(&key);
                 if let Err(reason) = can_authorize_shared(
                     &state.auth,
                     self.shared.journal.holds_gate(),
                     !self.shared.journal.is_degraded(),
                     state.display_yielded,
-                    slot_relinquished,
+                    relinquished,
                 ) {
                     Err(reason)
                 } else if state.shutting_down {
@@ -1444,19 +1531,23 @@ impl MonitorWorkerPool {
                 } else if at_lock_screen && !wake_at_lock {
                     Err("wake_at_lock_screen_disabled")
                 } else {
-                    Ok(if followups && state.followups_enabled {
+                    let followup = if followups && state.followups_enabled {
                         let observations = self
                             .shared
                             .restore_observations
                             .lock()
                             .unwrap_or_else(|p| p.into_inner());
-                        WorkerIntent::RestoreWithFollowups(FollowupAuthorization {
+                        RestoreFollowup::Schedule(FollowupAuthorization {
                             epoch: state.followup_epoch,
                             observation_generation: observations.generation,
                             at_lock_screen,
                         })
                     } else {
-                        WorkerIntent::Restore
+                        RestoreFollowup::None
+                    };
+                    Ok(RestoreIntent {
+                        check_already_on,
+                        followup,
                     })
                 }
             };
@@ -1545,7 +1636,7 @@ impl MonitorWorkerPool {
                     slot.latest_intent = Some(DesiredIntent::On);
                     slot.pending = Some(WorkerCommand {
                         generation,
-                        intent: WorkerIntent::Restore,
+                        intent: WorkerIntent::Restore(RestoreIntent::default()),
                         max_attempts: 1,
                         deadline_ms: Some(mono_deadline),
                     });
@@ -1575,7 +1666,7 @@ impl MonitorWorkerPool {
                     slot.latest_intent = Some(DesiredIntent::On);
                     slot.pending = Some(WorkerCommand {
                         generation,
-                        intent: WorkerIntent::Restore,
+                        intent: WorkerIntent::Restore(RestoreIntent::default()),
                         max_attempts: 1,
                         deadline_ms: Some(mono_deadline),
                     });
@@ -1733,7 +1824,7 @@ impl MonitorWorkerPool {
         }
     }
 
-    fn enqueue_restore(&self, resource_id: &str, intent: WorkerIntent) {
+    fn enqueue_restore(&self, resource_id: &str, intent: RestoreIntent) {
         let key = Self::key(resource_id);
         let rhash = resource_hash(resource_id);
         let mut spawn_failed = false;
@@ -1761,7 +1852,7 @@ impl MonitorWorkerPool {
                 slot.latest_intent = Some(DesiredIntent::On);
                 slot.pending = Some(WorkerCommand {
                     generation,
-                    intent,
+                    intent: WorkerIntent::Restore(intent),
                     max_attempts: NORMAL_DDC_MAX_ATTEMPTS,
                     deadline_ms: None,
                 });
@@ -1840,11 +1931,15 @@ fn clear_restore_followups(state: &mut PoolState) {
     state.followup_epoch = state.followup_epoch.saturating_add(1);
     for slot in state.slots.values_mut() {
         slot.followups = None;
-        if slot
-            .pending
-            .as_ref()
-            .is_some_and(|command| matches!(command.intent, WorkerIntent::TimedRestore(_)))
-        {
+        if slot.pending.as_ref().is_some_and(|command| {
+            matches!(
+                command.intent,
+                WorkerIntent::Restore(RestoreIntent {
+                    followup: RestoreFollowup::Timed(_),
+                    ..
+                })
+            )
+        }) {
             slot.pending = None;
         }
     }
@@ -1878,6 +1973,15 @@ fn try_start_slot_worker(
         slot.worker_running = false;
         slot.degraded = true;
         false
+    }
+}
+
+#[cfg(windows)]
+impl PoolShared {
+    fn notify_tray_status_changed(&self) {
+        if let Some(notify) = self.on_tray_status_changed.get() {
+            notify();
+        }
     }
 }
 
@@ -1953,12 +2057,12 @@ fn worker_loop(shared: &PoolShared, key: &str, resource_id: &str) {
                     quirk,
                 );
             }
-            WorkerIntent::Restore
-            | WorkerIntent::RestoreWithFollowups(_)
-            | WorkerIntent::TimedRestore(_) => {
-                execute_restore_command(shared, key, resource_id, &next_cmd);
+            WorkerIntent::Restore(intent) => {
+                execute_restore_command(shared, key, resource_id, &next_cmd, intent);
             }
         }
+        #[cfg(windows)]
+        shared.notify_tray_status_changed();
     }
 }
 
@@ -2328,7 +2432,7 @@ fn reconcile_late_off_completion(
             let gen_now = slot.generation;
             slot.pending = Some(WorkerCommand {
                 generation: gen_now,
-                intent: WorkerIntent::Restore,
+                intent: WorkerIntent::Restore(RestoreIntent::default()),
                 max_attempts: NORMAL_DDC_MAX_ATTEMPTS,
                 deadline_ms: None,
             });
@@ -2356,14 +2460,19 @@ fn check_restore_preconditions(
     if slot.is_some_and(|s| s.degraded) {
         return Err("slot_degraded");
     }
-    if slot.is_some_and(|s| s.relinquished) {
+    if slot.is_some_and(|s| s.relinquished) || shared.journal.has_relinquished_record(key) {
         return Err("relinquished");
     }
     if !slot.is_some_and(|s| s.generation == cmd.generation) {
         return Err("generation_stale");
     }
-    if let WorkerIntent::TimedRestore(authorization) = cmd.intent {
-        check_followup_authorization(shared, state, key, authorization)?;
+    if let WorkerIntent::Restore(intent) = cmd.intent {
+        if intent.check_already_on && state.shutting_down {
+            return Err("shutting_down");
+        }
+        if let RestoreFollowup::Timed(authorization) = intent.followup {
+            check_followup_authorization(shared, state, key, authorization)?;
+        }
     }
     can_authorize_shared(
         &state.auth,
@@ -2422,11 +2531,12 @@ fn schedule_restore_followups(
     cmd: &WorkerCommand,
     verification: Option<Vec<JournalEntry>>,
 ) {
-    let (authorization, timed) = match cmd.intent {
-        WorkerIntent::RestoreWithFollowups(authorization) => (authorization, false),
-        WorkerIntent::TimedRestore(authorization) if verification.is_some() => {
-            (authorization, true)
-        }
+    let WorkerIntent::Restore(intent) = cmd.intent else {
+        return;
+    };
+    let (authorization, timed) = match intent.followup {
+        RestoreFollowup::Schedule(authorization) => (authorization, false),
+        RestoreFollowup::Timed(authorization) if verification.is_some() => (authorization, true),
         _ => return,
     };
     let callback = {
@@ -2672,9 +2782,10 @@ fn verify_fallback_wake(
         check_restore_preconditions(shared, &state, key, cmd).is_ok()
             && restore_observation_generation(shared) == observation_generation
             && match cmd.intent {
-                WorkerIntent::RestoreWithFollowups(authorization) => {
-                    check_followup_authorization(shared, &state, key, authorization).is_ok()
-                }
+                WorkerIntent::Restore(RestoreIntent {
+                    followup: RestoreFollowup::Schedule(authorization),
+                    ..
+                }) => check_followup_authorization(shared, &state, key, authorization).is_ok(),
                 _ => true,
             }
     };
@@ -2701,27 +2812,41 @@ fn verify_fallback_wake(
     false
 }
 
-fn verify_timed_restore(
+fn read_exact_on(
+    shared: &PoolShared,
+    key: &str,
+    cmd: &WorkerCommand,
+    resource_id: &str,
+) -> Result<bool, &'static str> {
+    let authorize = || {
+        let state = shared.state.lock().unwrap_or_else(|p| p.into_inner());
+        check_restore_preconditions(shared, &state, key, cmd)
+    };
+    authorize()?;
+    let permit = shared
+        .semaphore
+        .acquire(&*shared.clock, cmd.deadline_ms)
+        .ok_or("ddc_permit_unavailable")?;
+    authorize()?;
+    let on = shared.ddc.get_vcp(resource_id, VCP_POWER_MODE) == Ok(VCP_POWER_ON);
+    drop(permit);
+    authorize()?;
+    Ok(on)
+}
+
+fn resolve_observed_restore(
     shared: &PoolShared,
     key: &str,
     resource_id: &str,
     cmd: &WorkerCommand,
     expected: &[JournalEntry],
+    already_on: bool,
 ) {
-    let authorized = || {
+    let authorized = {
         let state = shared.state.lock().unwrap_or_else(|p| p.into_inner());
         check_restore_preconditions(shared, &state, key, cmd).is_ok()
     };
-    if !authorized() {
-        return;
-    }
-    let Some(permit) = shared.semaphore.acquire(&*shared.clock, cmd.deadline_ms) else {
-        return;
-    };
-    // A reopened connector match cannot prove a transition on the original write handle.
-    let on = authorized() && shared.ddc.get_vcp(resource_id, VCP_POWER_MODE) == Ok(VCP_POWER_ON);
-    drop(permit);
-    if !on || !authorized() {
+    if !authorized {
         return;
     }
 
@@ -2730,6 +2855,12 @@ fn verify_timed_restore(
         .journal
         .mutate_batch(
             |entries| {
+                if entries.iter().any(|entry| {
+                    entry.phase == EntryPhase::Relinquished
+                        && resource_ids_equal(&entry.resource_id, resource_id)
+                }) {
+                    return false;
+                }
                 entries.retain(|entry| {
                     if expected.contains(entry) {
                         removed.push(entry.record_id.clone());
@@ -2751,6 +2882,12 @@ fn verify_timed_restore(
         return;
     }
     let rhash = resource_hash(resource_id);
+    if already_on {
+        shared.logger.info(
+            "ddc_restore_already_on",
+            &[("resource_hash", FieldValue::Str(&rhash))],
+        );
+    }
     for id in &removed {
         shared.logger.info(
             "ddc_restore_outcome",
@@ -2781,8 +2918,15 @@ fn verify_timed_restore(
     }
 }
 
-fn execute_restore_command(shared: &PoolShared, key: &str, resource_id: &str, cmd: &WorkerCommand) {
-    if matches!(cmd.intent, WorkerIntent::TimedRestore(_)) {
+fn execute_restore_command(
+    shared: &PoolShared,
+    key: &str,
+    resource_id: &str,
+    cmd: &WorkerCommand,
+    intent: RestoreIntent,
+) {
+    let timed = matches!(intent.followup, RestoreFollowup::Timed(_));
+    if timed {
         let verification = {
             let state = shared.state.lock().unwrap_or_else(|p| p.into_inner());
             let Some(followups) = state
@@ -2798,21 +2942,25 @@ fn execute_restore_command(shared: &PoolShared, key: &str, resource_id: &str, cm
             followups.verification.clone()
         };
         if let Some(expected) = verification {
-            verify_timed_restore(shared, key, resource_id, cmd, &expected);
+            // A reopened connector match cannot prove a transition on the original write handle.
+            if read_exact_on(shared, key, cmd, resource_id) == Ok(true) {
+                resolve_observed_restore(shared, key, resource_id, cmd, &expected, false);
+            }
             return;
         }
     }
     let rhash = resource_hash(resource_id);
-    let prior_entries: Vec<JournalEntry> = shared
+    let (prior_entries, unverified): (Vec<_>, Vec<_>) = shared
         .journal
         .entries()
         .into_iter()
         .filter(|e| {
             e.resource_id.eq_ignore_ascii_case(resource_id)
-                && e.phase.authorizes_automatic_restore()
+                && (e.phase.authorizes_automatic_restore()
+                    || intent.check_already_on && e.phase == EntryPhase::RestoreUnverified)
         })
-        .collect();
-    if prior_entries.is_empty() {
+        .partition(|e| e.phase.authorizes_automatic_restore());
+    let Some(first) = prior_entries.first().or_else(|| unverified.first()) else {
         shared.logger.info(
             "ddc_restore_skipped",
             &[
@@ -2821,8 +2969,8 @@ fn execute_restore_command(shared: &PoolShared, key: &str, resource_id: &str, cm
             ],
         );
         return;
-    }
-    let primary_record_id = prior_entries[0].record_id.as_str();
+    };
+    let primary_record_id = first.record_id.as_str();
 
     // 1. Authorization & generation check (never filtered on stale snapshot or missing_since_utc).
     let pre_res = {
@@ -2830,7 +2978,7 @@ fn execute_restore_command(shared: &PoolShared, key: &str, resource_id: &str, cm
         check_restore_preconditions(shared, &state, key, cmd)
     };
     if let Err(reason) = pre_res {
-        for entry in &prior_entries {
+        for entry in prior_entries.iter().chain(&unverified) {
             shared.logger.info(
                 "ddc_restore_skipped",
                 &[
@@ -2843,7 +2991,11 @@ fn execute_restore_command(shared: &PoolShared, key: &str, resource_id: &str, cm
         return;
     }
 
-    let max_attempts = cmd.max_attempts.max(1);
+    let max_attempts = if prior_entries.is_empty() {
+        1
+    } else {
+        cmd.max_attempts.max(1)
+    };
     let mut restore_intents: Option<Vec<JournalEntry>> = None;
     let mut hardware_attempted = false;
     let mut last_write_was_fallback = false;
@@ -2852,7 +3004,8 @@ fn execute_restore_command(shared: &PoolShared, key: &str, resource_id: &str, cm
     let mut saw_missing = false;
     let mut logged_found = false;
     let mut attempts_made: u32 = 0;
-    let mut connector_allowed = !matches!(cmd.intent, WorkerIntent::TimedRestore(_));
+    let mut connector_allowed = !timed && !prior_entries.is_empty();
+    let mut check_on_first = intent.check_already_on;
 
     // 2. Enumerate fresh and execute SetVCPFeature(..., 0xD6, 1) across bounded retries.
     for attempt in 1..=max_attempts {
@@ -2972,7 +3125,8 @@ fn execute_restore_command(shared: &PoolShared, key: &str, resource_id: &str, cm
                 if hardware_attempted {
                     break;
                 }
-                schedule_restore_followups(shared, key, cmd, None);
+                let verification = prior_entries.is_empty().then_some(unverified);
+                schedule_restore_followups(shared, key, cmd, verification);
                 return;
             }
             MonitorPresence::Present(_) => {
@@ -2993,6 +3147,47 @@ fn execute_restore_command(shared: &PoolShared, key: &str, resource_id: &str, cm
                 None
             }
         };
+
+        if check_on_first && fallback.is_none() && !hardware_attempted {
+            check_on_first = false;
+            let read_on = || read_exact_on(shared, key, cmd, resource_id);
+            let log_skip = |reason| {
+                shared.logger.info(
+                    "ddc_restore_skipped",
+                    &[
+                        ("record_id", FieldValue::Str(primary_record_id)),
+                        ("resource_hash", FieldValue::Str(&rhash)),
+                        ("reason", FieldValue::Str(reason)),
+                    ],
+                );
+            };
+            let confirmed_on = read_on().and_then(|on| {
+                if !on {
+                    return Ok(false);
+                }
+                // Give a delayed Off time to settle before trusting the first On reply.
+                shared.clock.sleep_ms(shared.retry_backoff_ms);
+                read_on()
+            });
+            match confirmed_on {
+                Err(reason) => {
+                    log_skip(reason);
+                    return;
+                }
+                Ok(true) => {
+                    let expected: Vec<_> = prior_entries.into_iter().chain(unverified).collect();
+                    resolve_observed_restore(shared, key, resource_id, cmd, &expected, true);
+                    return;
+                }
+                Ok(false) if prior_entries.is_empty() => {
+                    // Restore-unverified records permit an On observation only.
+                    log_skip("on_not_confirmed");
+                    schedule_restore_followups(shared, key, cmd, Some(unverified));
+                    return;
+                }
+                Ok(false) => {}
+            }
+        }
 
         if cmd
             .deadline_ms
@@ -3339,7 +3534,8 @@ fn execute_restore_command(shared: &PoolShared, key: &str, resource_id: &str, cm
             }
         }
         if saw_missing {
-            schedule_restore_followups(shared, key, cmd, None);
+            let verification = prior_entries.is_empty().then_some(unverified);
+            schedule_restore_followups(shared, key, cmd, verification);
         }
         return;
     }
@@ -3584,6 +3780,16 @@ fn execute_restore_command(shared: &PoolShared, key: &str, resource_id: &str, cm
         schedule_restore_followups(shared, key, cmd, Some(entries));
     }
 
+    finish_restore_command(shared, key, resource_id, cmd, restored_ok);
+}
+
+fn finish_restore_command(
+    shared: &PoolShared,
+    key: &str,
+    resource_id: &str,
+    cmd: &WorkerCommand,
+    restored_ok: bool,
+) {
     let callback = {
         let mut state = shared.state.lock().unwrap_or_else(|p| p.into_inner());
         let auth_ok = state.auth.holds_physical_console()
@@ -4783,6 +4989,363 @@ mod tests {
             h.pool.run_due_restore_followups();
             h.pool.wait_idle_for_test();
             assert_eq!(h.ddc.write_count(), 1);
+        }
+    }
+
+    #[test]
+    fn tray_restore_exact_instance_reads_before_wake_and_verifies_afterward() {
+        let h = restore_fallback_harness("tray_exact_restore");
+        h.discovery.set_outputs(vec![
+            raw_output(r"\\.\DISPLAY2", 1, REAPPEARED, 0),
+            raw_output(r"\\.\DISPLAY1", 1, MON_A, 1),
+        ]);
+        let initial_calls = h.ddc.calls().len();
+
+        h.pool.request_tray_restore();
+        h.pool.wait_idle_for_test();
+
+        let calls = h.ddc.calls();
+        let restore_calls = &calls[initial_calls..];
+        assert_eq!(
+            restore_calls
+                .iter()
+                .map(|call| (call.kind, call.value))
+                .collect::<Vec<_>>(),
+            [("get", None), ("set", Some(VCP_POWER_ON)), ("get", None)]
+        );
+        assert!(restore_calls.iter().all(|call| call.resource_id == MON_A));
+        assert!(h.journal.entries().is_empty());
+        assert_eq!(h.pool.next_restore_followup_delay(), None);
+    }
+
+    #[test]
+    fn tray_restore_uses_connector_transition_and_exact_only_followups() {
+        let h = restore_fallback_harness("tray_connector_restore");
+        let prior = h.journal.entries();
+        expose_off_candidate(&h);
+        h.ddc.set_monitor(
+            REAPPEARED,
+            FakeMonitorBehavior {
+                vcp_0xd6: 5,
+                scripted_reads: [Ok(5), Ok(5), Ok(5), Ok(5)].into(),
+                ..FakeMonitorBehavior::default()
+            },
+        );
+        let initial_calls = h.ddc.calls().len();
+
+        h.pool.request_tray_restore();
+        h.pool.wait_idle_for_test();
+
+        let calls = h.ddc.calls();
+        let connector_calls = &calls[initial_calls..];
+        assert_eq!(
+            connector_calls
+                .iter()
+                .map(|call| call.kind)
+                .collect::<Vec<_>>(),
+            ["get", "set", "get", "get", "get"]
+        );
+        assert!(
+            connector_calls
+                .iter()
+                .all(|call| call.resource_id == REAPPEARED)
+        );
+        assert_eq!(h.journal.entries(), prior);
+        assert!(restore_log(&h).contains(r#""outcome":"fallback_incomplete""#));
+
+        // The original identity is still absent while the timer verification reads run.
+        h.ddc.set_monitor(
+            MON_A,
+            FakeMonitorBehavior {
+                missing: true,
+                ..FakeMonitorBehavior::default()
+            },
+        );
+        for delay in [2_000, 3_000, 10_000] {
+            assert_eq!(h.pool.next_restore_followup_delay(), Some(delay));
+            h.pool.shared.clock.sleep_ms(u64::from(delay));
+            h.pool.run_due_restore_followups();
+            h.pool.wait_idle_for_test();
+        }
+        let calls_after_timers = h.ddc.calls();
+        let timer_calls = &calls_after_timers[calls.len()..];
+        assert_eq!(timer_calls.len(), 3);
+        assert!(
+            timer_calls
+                .iter()
+                .all(|call| { call.kind == "get" && resource_ids_equal(&call.resource_id, MON_A) })
+        );
+        assert_eq!(h.journal.entries(), prior);
+        assert_eq!(h.pool.next_restore_followup_delay(), None);
+
+        // A new explicit request can use the connector again and verify the transition.
+        expose_off_candidate(&h);
+        h.pool.request_tray_restore();
+        h.pool.wait_idle_for_test();
+        assert_eq!(h.ddc.current_vcp_0xd6(REAPPEARED), Some(VCP_POWER_ON));
+        assert_eq!(h.ddc.write_count(), 3);
+        assert!(h.journal.entries().is_empty());
+        assert!(restore_log(&h).contains(r#""outcome":"verified_fallback_transition""#));
+    }
+
+    #[test]
+    fn tray_restore_racing_in_flight_followup_uses_its_outcome_without_another_write() {
+        let h = restore_fallback_harness("tray_restore_followup_race");
+        h.discovery.set_outputs(Vec::new());
+        h.pool.request_restore_with_followups(false);
+        h.pool.wait_idle_for_test();
+        assert_eq!(h.pool.next_restore_followup_delay(), Some(2_000));
+
+        h.discovery
+            .set_outputs(vec![raw_output(r"\\.\DISPLAY1", 1, MON_A, 1)]);
+        h.ddc.set_monitor(
+            MON_A,
+            FakeMonitorBehavior {
+                vcp_0xd6: 5,
+                next_read_result: Some(Err(DdcError::DeviceNotFound)),
+                ..FakeMonitorBehavior::default()
+            },
+        );
+        let initial_calls = h.ddc.calls().len();
+        h.ddc.block_writes_for(MON_A);
+        h.pool.shared.clock.sleep_ms(2_000);
+        h.pool.run_due_restore_followups();
+        h.ddc.wait_until_write_entered(MON_A);
+        h.pool.request_tray_restore();
+        h.ddc.release_writes_for(MON_A);
+        h.pool.wait_idle_for_test();
+
+        let calls = h.ddc.calls();
+        assert_eq!(
+            calls[initial_calls..]
+                .iter()
+                .map(|call| call.kind)
+                .collect::<Vec<_>>(),
+            ["set", "get", "get", "get"]
+        );
+        assert_eq!(h.ddc.max_concurrent_observed(), 1);
+        assert!(h.journal.entries().is_empty());
+        assert_eq!(h.pool.next_restore_followup_delay(), None);
+        let log = restore_log(&h);
+        assert!(log.contains(r#""outcome":"restore_unverified""#));
+        assert!(log.contains(r#""event":"ddc_restore_already_on""#));
+    }
+
+    #[test]
+    fn tray_restore_already_on_clears_only_after_two_exact_reads() {
+        let h = restore_fallback_harness("tray_already_on");
+        h.ddc.set_monitor(MON_A, FakeMonitorBehavior::default());
+        let initial_calls = h.ddc.calls().len();
+
+        h.pool.request_tray_restore();
+        h.pool.wait_idle_for_test();
+
+        let calls = h.ddc.calls();
+        let restore_calls = &calls[initial_calls..];
+        assert_eq!(restore_calls.len(), 2);
+        assert!(
+            restore_calls
+                .iter()
+                .all(|call| call.kind == "get" && call.resource_id == MON_A)
+        );
+        assert!(h.journal.entries().is_empty());
+        assert_eq!(h.pool.next_restore_followup_delay(), None);
+    }
+
+    #[test]
+    fn tray_restore_refuses_persisted_ownership_conflict_before_reconciliation() {
+        let h = make_harness(
+            "tray_ownership_conflict",
+            &[(r"\\.\DISPLAY1", MON_A)],
+            QUIRKS_TABLE,
+        );
+        let owned = tray_test_record(&h, MON_A, EntryPhase::Applied);
+        let unverified = tray_test_record(&h, MON_A, EntryPhase::RestoreUnverified);
+        let conflict = tray_test_record(&h, &MON_A.to_ascii_lowercase(), EntryPhase::Relinquished);
+        h.journal
+            .persist_outcomes(&[owned, unverified, conflict], &h.logger)
+            .unwrap();
+        let prior = h.journal.entries();
+
+        let status = h.pool.tray_status();
+        assert!(status.readonly);
+        assert!(!status.can_restore);
+        h.pool.request_tray_restore();
+        h.pool.wait_idle_for_test();
+
+        assert!(h.ddc.calls().is_empty());
+        assert_eq!(h.journal.entries(), prior);
+        assert_eq!(h.pool.next_restore_followup_delay(), None);
+        assert!(restore_log(&h).contains(r#""reason":"relinquished""#));
+    }
+
+    #[test]
+    fn tray_restore_resolves_confirmed_on_without_writing_unverified_records() {
+        let h = make_harness(
+            "tray_restore",
+            &[(r"\\.\DISPLAY1", MON_A), (r"\\.\DISPLAY2", MON_B)],
+            QUIRKS_TABLE,
+        );
+        h.ddc.set_monitor(
+            MON_B,
+            FakeMonitorBehavior {
+                vcp_0xd6: 4,
+                ..FakeMonitorBehavior::default()
+            },
+        );
+        let owned = JournalEntry {
+            record_id: "tray-owned".into(),
+            resource_id: MON_A.into(),
+            kind: MutationKind::MonitorDdcPower,
+            policy_layer: PolicyLayer::TierPolicy,
+            operation: Operation::Off,
+            command_sent: 5,
+            value_before: Some(VCP_POWER_ON),
+            observed_state: Some(4),
+            phase: EntryPhase::Verified,
+            confidence: Confidence::Confirmed,
+            generation: 1,
+            updated_at_utc: h.journal.clock().now_utc_rfc3339(),
+            missing_since_utc: None,
+            unseen_startups: 0,
+            connection: None,
+        };
+        let unverified = JournalEntry {
+            record_id: "tray-unverified".into(),
+            resource_id: MON_B.into(),
+            operation: Operation::Restore,
+            command_sent: VCP_POWER_ON,
+            observed_state: None,
+            phase: EntryPhase::RestoreUnverified,
+            confidence: Confidence::Presumed,
+            ..owned.clone()
+        };
+        h.journal
+            .persist_outcomes(&[owned, unverified.clone()], &h.logger)
+            .unwrap();
+        h.pool.request_tray_restore();
+        h.pool.wait_idle_for_test();
+        assert_eq!(h.journal.entries(), [unverified]);
+        assert_eq!(h.ddc.write_count(), 0);
+
+        h.ddc.set_monitor(MON_B, FakeMonitorBehavior::default());
+        h.pool.request_tray_restore();
+        h.pool.wait_idle_for_test();
+        assert!(h.journal.entries().is_empty());
+        assert_eq!(h.ddc.write_count(), 0);
+    }
+
+    #[test]
+    fn tray_restore_availability_uses_records_and_current_authorization() {
+        let h = make_harness(
+            "tray_availability",
+            &[(r"\\.\DISPLAY1", MON_A)],
+            QUIRKS_TABLE,
+        );
+        h.pool.set_instance_settings(
+            MON_A,
+            MonitorInstanceSettings {
+                opted_in: true,
+                ..MonitorInstanceSettings::default()
+            },
+        );
+        assert!(!h.pool.tray_status().can_restore);
+        h.pool.request_tray_restore();
+        let log = std::fs::read_to_string(h.log_dir.join("core.log")).unwrap();
+        assert!(log.contains(r#""reason":"no_authorizing_record""#));
+
+        let record = tray_test_record(&h, MON_A, EntryPhase::Applied);
+        h.journal.persist_outcome(record, &h.logger).unwrap();
+        assert!(h.pool.tray_status().can_restore);
+        h.pool.set_display_yield(true);
+        let yielded = h.pool.tray_status();
+        assert!(!yielded.can_restore);
+        assert!(yielded.readonly);
+        h.pool.set_display_yield(false);
+        h.journal.mark_degraded();
+        let degraded = h.pool.tray_status();
+        assert!(!degraded.can_restore);
+        assert_eq!(
+            crate::tray::TrayState::from_core(degraded, false, false, true).restore_item_key(),
+            "tray-restore-monitors-journal-degraded"
+        );
+        h.pool.update_auth(SessionAuth {
+            active_console_session_id: Some(2),
+            ..auth_console(1)
+        });
+        assert!(h.pool.tray_status().readonly);
+        assert_eq!(h.ddc.write_count(), 0);
+    }
+
+    #[test]
+    fn tray_restore_requires_two_on_reads_to_discard_evidence_without_writing() {
+        let h = make_harness(
+            "tray_stale_on",
+            &[(r"\\.\DISPLAY1", MON_A), (r"\\.\DISPLAY2", MON_B)],
+            QUIRKS_TABLE,
+        );
+        for resource in [MON_A, MON_B] {
+            h.ddc.set_monitor(
+                resource,
+                FakeMonitorBehavior {
+                    vcp_0xd6: 4,
+                    next_read_result: Some(Ok(VCP_POWER_ON)),
+                    ..FakeMonitorBehavior::default()
+                },
+            );
+        }
+        let owned = tray_test_record(&h, MON_A, EntryPhase::Applied);
+        let unverified = tray_test_record(&h, MON_B, EntryPhase::RestoreUnverified);
+        h.journal
+            .persist_outcomes(&[owned, unverified.clone()], &h.logger)
+            .unwrap();
+
+        h.pool.request_tray_restore();
+        h.pool.wait_idle_for_test();
+        assert_eq!(h.journal.entries(), [unverified]);
+        let calls = h.ddc.calls();
+        assert_eq!(
+            calls
+                .iter()
+                .filter(|call| call.resource_id == MON_A)
+                .map(|call| call.kind)
+                .collect::<Vec<_>>(),
+            ["get", "get", "set", "get"]
+        );
+        assert_eq!(
+            calls
+                .iter()
+                .filter(|call| call.resource_id == MON_B)
+                .map(|call| call.kind)
+                .collect::<Vec<_>>(),
+            ["get", "get"]
+        );
+        let log = std::fs::read_to_string(h.log_dir.join("core.log")).unwrap();
+        assert!(log.contains(r#""reason":"on_not_confirmed""#));
+    }
+
+    fn tray_test_record(h: &Harness, resource: &str, phase: EntryPhase) -> JournalEntry {
+        let (operation, command_sent) = if phase == EntryPhase::RestoreUnverified {
+            (Operation::Restore, VCP_POWER_ON)
+        } else {
+            (Operation::Off, 5)
+        };
+        JournalEntry {
+            record_id: h.journal.next_record_id(),
+            resource_id: resource.into(),
+            kind: MutationKind::MonitorDdcPower,
+            policy_layer: PolicyLayer::TierPolicy,
+            operation,
+            command_sent,
+            value_before: Some(VCP_POWER_ON),
+            observed_state: None,
+            phase,
+            confidence: Confidence::Presumed,
+            generation: 1,
+            updated_at_utc: h.journal.clock().now_utc_rfc3339(),
+            missing_since_utc: None,
+            unseen_startups: 0,
+            connection: None,
         }
     }
 
