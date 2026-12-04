@@ -34,3 +34,52 @@ frontend startup outcome. The frontend and startup dialogs use [the root Fluent 
 
 The design token set and runtime accent integration belong to #30. Mock core support belongs to
 #50, the real core connection to #15, and the `powertamer-elevated` crate to the work after ADR 0007.
+
+## Primitive component preview
+
+Run `pnpm --dir apps/ui run dev` and open `http://localhost:1420/?preview=primitives`.
+The preview defaults to long French labels. Append `&lang=en` for English. To open the same preview
+in the Tauri development window, set `$env:VITE_PRIMITIVE_PREVIEW = '1'` before running
+`pnpm --dir apps/ui exec tauri dev`. The preview and its English and French catalogs
+(`locales/<locale>/ui-preview.ftl`) are development-only: only the preview imports them, so the
+production build leaves them out. Product strings use `locales/<locale>/ui.ftl`.
+
+Use the OS theme and contrast settings for light, dark, Aquatic, Desert, Dusk and Night sky. Check
+with Windows animation effects off and with increased Windows text size. Compare each sample with
+the [pinned WinUI 3 Gallery](https://github.com/microsoft/WinUI-Gallery/tree/6da9e3ab57e4bdfd00082d47b151ac96b5d7ce9a)
+in light, dark and high contrast. Tab and Shift+Tab through the preview, hover and press the
+interactive samples, and check names, states and notice announcements with Narrator. The preview
+uses the document's existing text-scale opt-in, which requires support in the WebView2 runtime.
+
+The tables record source-based differences. Side-by-side Gallery, Windows appearance and
+Narrator checks are pending.
+
+### NavigationView
+
+| WinUI counterpart | Pinned references | Deliberate differences |
+|---|---|---|
+| NavigationView in the left pane, NavigationViewItem | [NavigationView theme resources](../../docs/references/winui3/microsoft-ui-xaml/NavigationView/NavigationView_themeresources.xaml), [keyboard accessibility](../../docs/references/winui3/windows-design-docs/accessibility/keyboard-accessibility.md) | A named navigation landmark and list use buttons to activate in-window destinations. Tab enters at the current enabled destination or the first enabled item. Up and Down move focus without changing the destination, and Home and End move to the first or last enabled item. The pane and its shell integration are composed separately. |
+
+### SettingsCard
+
+| WinUI counterpart | Pinned references | Deliberate differences |
+|---|---|---|
+| Community Toolkit SettingsCard | [SettingsCard template](../../docs/references/winui3/community-toolkit/SettingsCard/SettingsCard.xaml) | A named section hosts independently focusable controls. The action wraps according to available space and text size, and the leading icon stays visible at narrow widths. This preserves the header and control at larger text sizes. |
+
+### Button
+
+| WinUI counterpart | Pinned references | Deliberate differences |
+|---|---|---|
+| Button, AccentButtonStyle, SubtleButtonStyle | [Button theme resources](../../docs/references/winui3/microsoft-ui-xaml/CommonStyles/Button_themeresources.xaml), [common theme resources](../../docs/references/winui3/microsoft-ui-xaml/CommonStyles/Common_themeresources_any.xaml) | A directional border approximates WinUI's elevation brush. The subtle variant uses the PowerTamer accent text token, as specified by `DESIGN.md`. Labels can wrap to accommodate long translations and text scaling. |
+
+### ToggleSwitch
+
+| WinUI counterpart | Pinned references | Deliberate differences |
+|---|---|---|
+| ToggleSwitch | [ToggleSwitch theme resources](../../docs/references/winui3/microsoft-ui-xaml/CommonStyles/ToggleSwitch_themeresources.xaml), [high contrast themes](../../docs/references/winui3/windows-design-docs/accessibility/high-contrast-themes.md) | The visual state label appears before the track per `DESIGN.md`. The native checkbox supplies Space activation and the checked state. Enter activates the same input. Pointer activation uses the label's normal click behavior. The thumb and text also show state without relying on the accent color. |
+
+### InfoBar
+
+| WinUI counterpart | Pinned references | Deliberate differences |
+|---|---|---|
+| InfoBar, informational through error severity | [InfoBar theme resources](../../docs/references/winui3/microsoft-ui-xaml/InfoBar/InfoBar_themeresources.xaml), [high contrast themes](../../docs/references/winui3/windows-design-docs/accessibility/high-contrast-themes.md) | Local SVGs represent the severity and dismiss symbols at the WinUI icon size. Text updates use polite `status` regions, with `alert` reserved for critical notices. The optional action and dismiss buttons stay outside the live regions. Keep the component mounted with `open={false}` to announce a later reveal. On dismiss, the caller supplies a focus destination before closing the notice. |
