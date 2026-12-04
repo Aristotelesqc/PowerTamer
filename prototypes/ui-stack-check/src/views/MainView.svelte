@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { trustedTypesPolicyBlocked } from '../lib/self-check';
   import TelemetryChart from '../components/TelemetryChart.svelte';
   import { getLocale, setLocale, t, type Locale } from '../lib/i18n.svelte';
   import type { BootstrapState, TelemetrySample } from '../lib/tauri';
@@ -23,20 +24,7 @@
 
   const locale = $derived(getLocale());
 
-  const trustedTypesProbe = $derived.by(() => {
-    const win = window as Window & {
-      trustedTypes?: { createPolicy?: (name: string, rules: unknown) => unknown };
-    };
-    if (!win.trustedTypes) {
-      return false;
-    }
-    try {
-      win.trustedTypes.createPolicy?.('proto-probe', {});
-      return false;
-    } catch {
-      return true;
-    }
-  });
+  const trustedTypesProbe = trustedTypesPolicyBlocked();
 
   const globalTauriHidden = $derived(!('__TAURI__' in window));
   const prototypeFrozen = $derived(Object.isFrozen(Object.prototype));
