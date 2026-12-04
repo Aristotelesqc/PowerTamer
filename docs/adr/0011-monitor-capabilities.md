@@ -1,10 +1,11 @@
 # ADR 0011: Discover and learn monitor capabilities per instance
 
-- Status: proposed
+- Status: accepted
 - Date: 2026-12-03
 - Builds on: [ADR 0004](0004-tier-state-machine.md) (sections 2, 3, 5 and 9),
   [ADR 0005](0005-mutation-journal.md) (accepted, minimal) and
-  [ADR 0006](0006-contracts-protocol-mock.md) (sections 1, 2, 4 and 5)
+  [ADR 0006](0006-contracts-protocol-mock.md) (sections 1, 2, 4 and 5),
+  [ADR 0012](0012-connector-scoped-monitor-recovery.md) (recovery when the exact instance is missing)
 - Issues: [#16], [#18], [#19], [#80]
 
 ## Context
@@ -31,7 +32,7 @@ entry's `ddc_wake_works = Yes`. Other cycles on the same instance did wake in so
   `GetMonitorInfoW` and `EnumDisplayDevicesW(..., EDD_GET_DEVICE_INTERFACE_NAME)`. Open handles
   with `GetNumberOfPhysicalMonitorsFromHMONITOR` and `GetPhysicalMonitorsFromHMONITOR`, and release
   them with `DestroyPhysicalMonitors`. Keep ADR 0005's requirement for unambiguous device-interface
-  identity when authorizing writes. See section 4 for the proposed [PR #96] recovery exception.
+  identity when authorizing writes. ADR 0012 defines the only restore exception (section 4).
 - Discover the connection through `GetDisplayConfigBufferSizes`, `QueryDisplayConfig` and
   `DisplayConfigGetDeviceInfo`. Match the target monitor device path to the instance with
   `DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME`. Treat the monitor device interface path and
@@ -239,15 +240,12 @@ Unreliable, unreadable, or failed to save. When read-back fails, ADR 0005 still 
 bounded restore attempt where authorized. A failed evidence save fails closed for new hard-off
 actions only. The journal and its authorization checks still govern recovery independently.
 
-**Restore-only fallback.** If accepted under [PR #96], the exception to exact device-interface
-recovery applies only to a previously owned record in the resident core. It requires a unique
-eligible same-model candidate and keeps vetoes for other known, configured (including opted-out)
-or journaled instances, unknown configuration and ambiguous candidates. The proposed proof
-requires reading non-On before the write and On after it to resolve the record. A previously
-unseen twin could still pass that check. Mark the result as a recovery observation with uncertain
-identity. Never count it toward the instance streak, even if the original interface later
-returns. A new exact-identity test can count. Fallback cannot authorize Off, move configuration
-or ownership, or transfer learned evidence. Offline recovery still requires the exact identity.
+**Restore fallback.** [ADR 0012](0012-connector-scoped-monitor-recovery.md) defines the only
+exception to exact device-interface recovery: a connector-scoped On for a previously owned record,
+in the resident core. This ADR does not restate its rules. A fallback transition is a recovery
+observation with uncertain identity. Never count it toward the instance streak, even if the
+original interface later returns. A new exact-identity test can count. Fallback cannot authorize
+Off, move configuration or ownership, or transfer learned evidence.
 
 **Mode and protection.** The user chooses a desired mode. The core computes an eligible mode
 from that choice, live checks and evidence. If the chosen mode is blocked, explain why and
@@ -401,8 +399,8 @@ the table.
   Test No re-test, cooldowns, concurrent intent edits, corrupt or unsupported evidence, failed
   save, restart and migration with pending journal entries. Verify authorized recovery with
   No, Unreliable, unreadable evidence and failed saves.
-- Verify the owned restore fallback and its vetoes separately. The observed [PR #96] cycle kept
-  the monitor enumerated and did not exercise fallback.
+- Verify the owned restore fallback and its vetoes separately (ADR 0012, [#109]). The observed
+  [PR #96] cycle kept the monitor enumerated and did not exercise fallback.
 - For [#19] and the learned-capability follow-up, reproduce the reported ~66-second gap between
   the per-monitor Off and Windows' global display-off, with another display lit. Test local
   input within that gap, short and long locks, unlock, repeated input, wake-at-lock off,
@@ -433,6 +431,7 @@ the table.
 [#75]: https://github.com/Aristotelesqc/PowerTamer/issues/75
 [#78]: https://github.com/Aristotelesqc/PowerTamer/issues/78
 [#80]: https://github.com/Aristotelesqc/PowerTamer/issues/80
+[#109]: https://github.com/Aristotelesqc/PowerTamer/issues/109
 [PR #92]: https://github.com/Aristotelesqc/PowerTamer/pull/92
 [PR #96]: https://github.com/Aristotelesqc/PowerTamer/pull/96
 [adr-0010]: https://github.com/Aristotelesqc/PowerTamer/blob/7d1dc732d0e403f1a1006117b4e84a439a43b5ad/docs/adr/0010-message-catalogs.md
