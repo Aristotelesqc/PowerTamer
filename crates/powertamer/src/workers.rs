@@ -211,9 +211,17 @@ struct PoolShared {
     retry_backoff_ms: u64,
     state: Mutex<PoolState>,
     restore_observations: Mutex<RestoreObservations>,
-    active_workers: AtomicUsize,
-    done_mu: Mutex<()>,
-    done_cv: Condvar,
+    active_workers: Arc<AtomicUsize>,
+    done: Arc<WorkerDone>,
+}
+
+/// Lock-independent completion signal for worker threads.
+///
+/// Kept outside `PoolShared` so an exiting worker can release its `Arc<PoolShared>` (and with it
+/// the journal and its gate lease) before it signals completion.
+struct WorkerDone {
+    mu: Mutex<()>,
+    cv: Condvar,
 }
 
 /// Coordinates serial per-monitor DDC workers, global concurrency, yields, and reconciliation.
@@ -283,9 +291,11 @@ impl MonitorWorkerPool {
                     followups_enabled: true,
                 }),
                 restore_observations: Mutex::default(),
-                active_workers: AtomicUsize::new(0),
-                done_mu: Mutex::new(()),
-                done_cv: Condvar::new(),
+                active_workers: Arc::new(AtomicUsize::new(0)),
+                done: Arc::new(WorkerDone {
+                    mu: Mutex::new(()),
+                    cv: Condvar::new(),
+                }),
             }),
         }
     }
@@ -422,7 +432,7 @@ impl MonitorWorkerPool {
             state.on_followups_changed.clone()
         };
         for hash in spawn_failures {
-            notify_worker_exited(&self.shared);
+            notify_worker_exited(&self.shared.active_workers, &self.shared.done);
             self.shared.logger.error(
                 "ddc_restore_skipped",
                 &[
@@ -1574,7 +1584,7 @@ impl MonitorWorkerPool {
         }
 
         for _ in 0..spawn_failed_count {
-            notify_worker_exited(&self.shared);
+            notify_worker_exited(&self.shared.active_workers, &self.shared.done);
         }
 
         let _ = self.wait_all_workers_until(wall_deadline);
@@ -1623,7 +1633,7 @@ impl MonitorWorkerPool {
         self.shared.journal.close_clean(&self.shared.logger);
     }
 
-    /// Waits on the lock-independent `(done_mu, done_cv)` completion primitive until
+    /// Waits on the lock-independent `done` completion primitive until
     /// `active_workers == 0` or `deadline` expires, without ever acquiring `state`, `journal`,
     /// `ddc`, or `logger`.
     pub(crate) fn wait_all_workers_until(&self, deadline: Instant) -> bool {
@@ -1632,7 +1642,8 @@ impl MonitorWorkerPool {
         }
         let mut done = self
             .shared
-            .done_mu
+            .done
+            .mu
             .lock()
             .unwrap_or_else(|p| p.into_inner());
         loop {
@@ -1645,7 +1656,8 @@ impl MonitorWorkerPool {
             }
             let (next, _) = self
                 .shared
-                .done_cv
+                .done
+                .cv
                 .wait_timeout(done, deadline.saturating_duration_since(now))
                 .unwrap_or_else(|p| p.into_inner());
             done = next;
@@ -1693,7 +1705,7 @@ impl MonitorWorkerPool {
             }
         };
         if spawn_failed {
-            notify_worker_exited(&self.shared);
+            notify_worker_exited(&self.shared.active_workers, &self.shared.done);
         }
         if let Some((reason, is_error)) = outcome {
             if is_error {
@@ -1764,7 +1776,7 @@ impl MonitorWorkerPool {
             }
         };
         if spawn_failed {
-            notify_worker_exited(&self.shared);
+            notify_worker_exited(&self.shared.active_workers, &self.shared.done);
         }
         if let Some(callback) = followup_callback {
             callback();
@@ -1866,17 +1878,27 @@ fn try_start_slot_worker(
     }
 }
 
-fn notify_worker_exited(shared: &PoolShared) {
-    let _done = shared.done_mu.lock().unwrap_or_else(|p| p.into_inner());
-    shared.active_workers.fetch_sub(1, Ordering::SeqCst);
-    shared.done_cv.notify_all();
+fn notify_worker_exited(active_workers: &AtomicUsize, done: &WorkerDone) {
+    let _done = done.mu.lock().unwrap_or_else(|p| p.into_inner());
+    active_workers.fetch_sub(1, Ordering::SeqCst);
+    done.cv.notify_all();
 }
 
-struct WorkerExitGuard<'a>(&'a PoolShared);
+/// Ends a worker: releases its pool reference first, then signals completion (also on panic).
+///
+/// A waiter that observes zero active workers therefore also observes every worker-held
+/// `Arc<PoolShared>` released, so dropping the pool afterwards releases the journal's gate lease
+/// synchronously.
+struct WorkerExitGuard {
+    shared: Option<Arc<PoolShared>>,
+    active_workers: Arc<AtomicUsize>,
+    done: Arc<WorkerDone>,
+}
 
-impl Drop for WorkerExitGuard<'_> {
+impl Drop for WorkerExitGuard {
     fn drop(&mut self) {
-        notify_worker_exited(self.0);
+        drop(self.shared.take());
+        notify_worker_exited(&self.active_workers, &self.done);
     }
 }
 
@@ -1885,14 +1907,24 @@ impl Drop for WorkerExitGuard<'_> {
 /// Called with the pool state locked, so a failure is reported to the caller rather than
 /// handled here (re-locking would deadlock).
 fn spawn_worker(shared: Arc<PoolShared>, key: String, resource_id: String) -> bool {
+    let active_workers = Arc::clone(&shared.active_workers);
+    let done = Arc::clone(&shared.done);
     std::thread::Builder::new()
         .name("powertamer-ddc".to_string())
-        .spawn(move || worker_loop(&shared, &key, &resource_id))
+        .spawn(move || {
+            let guard = WorkerExitGuard {
+                shared: Some(shared),
+                active_workers,
+                done,
+            };
+            if let Some(shared) = guard.shared.as_deref() {
+                worker_loop(shared, &key, &resource_id);
+            }
+        })
         .is_ok()
 }
 
 fn worker_loop(shared: &PoolShared, key: &str, resource_id: &str) {
-    let _exit_guard = WorkerExitGuard(shared);
     loop {
         let next_cmd = {
             let mut state = shared.state.lock().unwrap_or_else(|p| p.into_inner());
@@ -5572,6 +5604,66 @@ mod tests {
 
         drop(logger);
         let _ = std::fs::remove_dir_all(&log_dir);
+    }
+
+    #[test]
+    fn idle_wait_returns_only_after_workers_release_the_pool_and_its_gate_lease() {
+        let log_dir = std::env::temp_dir().join(format!(
+            "powertamer-workers-test-worker-exit-release-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&log_dir);
+        let logger = Arc::new(Logger::open(&log_dir).expect("open test logger"));
+        let fs = Arc::new(FakeJournalFs::new());
+        let clock = Arc::new(FakeClock::new(1_709_210_096_789));
+        let gate = FakeGate::new();
+        let ddc = Arc::new(FakeDdcBackend::new());
+        ddc.set_monitor(MON_A, FakeMonitorBehavior::default());
+        let discovery = Arc::new(FakeDiscovery::new(DiscoverySnapshot {
+            monitors: vec![FakeDiscovery::make_monitor(r"\\.\DISPLAY1", MON_A)],
+            ambiguous: Vec::new(),
+        }));
+
+        // Repeat so a worker that signals completion before dropping its pool reference would
+        // be caught with high probability.
+        for round in 0..30_u64 {
+            let lease = gate
+                .try_acquire()
+                .expect("gate free at the start of each round");
+            let journal = Arc::new(JournalWriter::open(
+                lease,
+                PathBuf::from(format!("journal-{round}")),
+                Some(1),
+                fs.clone(),
+                clock.clone(),
+                &logger,
+            ));
+            let pool = MonitorWorkerPool::with_options(
+                auth_console(1),
+                journal,
+                ddc.clone(),
+                discovery.clone(),
+                clock.clone(),
+                logger.clone(),
+                DEFAULT_MAX_CONCURRENT_DDC,
+                QUIRKS_TABLE,
+                0,
+            );
+            let _ = pool.refresh_discovery_only();
+            opt_in(&pool, MON_A);
+            pool.request_off_managed(OffTrigger::DisplayOff);
+            pool.wait_idle_for_test();
+            assert_eq!(
+                Arc::strong_count(&pool.shared),
+                1,
+                "round {round}: a finished worker still holds the pool"
+            );
+            drop(pool);
+            assert!(
+                !gate.is_held(),
+                "round {round}: dropping an idle pool must release the gate lease"
+            );
+        }
     }
 
     #[test]
