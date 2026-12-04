@@ -1,7 +1,6 @@
 .pt-number-field {
   display: grid;
-  align-items: start;
-  justify-items: start;
+  place-items: start;
   gap: var(--space-1);
   min-inline-size: 0;
   overflow-wrap: anywhere;
@@ -25,6 +24,12 @@
   font: inherit;
   font-variant-numeric: tabular-nums;
 
+  &:disabled {
+    border-color: var(--stroke-control);
+    background-color: var(--control-fill-disabled);
+    color: var(--text-disabled);
+  }
+
   &:hover:not(:disabled) {
     background-color: var(--control-fill-hover);
   }
@@ -33,12 +38,6 @@
   &:active:not(:disabled) {
     border-block-end-color: var(--accent-fill-default);
     background-color: var(--control-fill-input-active);
-  }
-
-  &:disabled {
-    border-color: var(--stroke-control);
-    background-color: var(--control-fill-disabled);
-    color: var(--text-disabled);
   }
 
   &[aria-invalid="true"]:not(:disabled) {
@@ -61,11 +60,11 @@
 }
 
 @media (forced-colors: active) {
-  .pt-number:is(:hover, :active, [aria-invalid="true"]):not(:disabled) {
-    border-color: Highlight;
-  }
-
   .pt-number:disabled {
     border-color: GrayText;
+  }
+
+  .pt-number:is(:hover, :active, [aria-invalid="true"]):not(:disabled) {
+    border-color: Highlight;
   }
 }

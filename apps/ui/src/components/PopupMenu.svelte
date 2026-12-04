@@ -23,6 +23,8 @@
   let menu = $state<HTMLDivElement>();
   let expanded = $state(false);
   let openAtEnd = false;
+  const unavailable = $derived(disabled || !items.some((item) => item.kind !== 'separator'));
+  const hasMarks = $derived(items.some((item) => item.kind === 'checkbox' || item.kind === 'radio'));
 
   function menuItems(): HTMLButtonElement[] {
     return Array.from(menu?.querySelectorAll<HTMLButtonElement>('.pt-menu-item') ?? []);
@@ -58,7 +60,8 @@
 
   function onMenuKey(event: KeyboardEvent): void {
     if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.isComposing) return;
-    if (event.key === 'Tab') {
+    if (event.key === 'Escape' || event.key === 'Tab') {
+      if (event.key === 'Escape') event.preventDefault();
       // Continue normal tab order from the invoking button.
       closeToTrigger();
       return;
@@ -96,9 +99,7 @@
   }
 
   $effect(() => {
-    if (disabled || !items.some((item) => item.kind !== 'separator')) {
-      if (menu?.matches(':popover-open')) menu.hidePopover();
-    }
+    if (unavailable && menu?.matches(':popover-open')) menu.hidePopover();
   });
 </script>
 
@@ -106,13 +107,20 @@
   <Button
     id={triggerId}
     bind:element={trigger}
-    disabled={disabled || !items.some((item) => item.kind !== 'separator')}
+    disabled={unavailable}
     popovertarget={id}
     aria-haspopup="menu"
     aria-expanded={expanded}
     aria-controls={id}
     onkeydown={onTriggerKey}
-  >{label}</Button>
+  >
+    <span class="pt-menu-trigger-content">
+      <span class="pt-menu-label">{label}</span>
+      <svg class="pt-menu-chevron" viewBox="0 0 12 12" aria-hidden="true" focusable="false">
+        <path d="M1.65 4.15a.5.5 0 0 1 .7 0L6 7.79l3.65-3.64a.5.5 0 0 1 .7.7l-4 4a.5.5 0 0 1-.7 0l-4-4a.5.5 0 0 1 0-.7Z" />
+      </svg>
+    </span>
+  </Button>
 
   <div
     class="pt-menu"
@@ -124,10 +132,6 @@
     bind:this={menu}
     onbeforetoggle={beforeToggle}
     onkeydown={onMenuKey}
-    onfocusout={(event) => {
-      if (event.relatedTarget instanceof Node && !event.currentTarget.contains(event.relatedTarget) &&
-        event.currentTarget.matches(':popover-open')) event.currentTarget.hidePopover();
-    }}
   >
     {#each items as item (item.id)}
       {#if item.kind === 'separator'}
@@ -146,20 +150,16 @@
             onRequestAction(item.id);
           }}
         >
-          {#if item.kind === 'checkbox' || item.kind === 'radio'}
+          {#if hasMarks}
             <span class="pt-menu-mark" aria-hidden="true">
               {#if item.checked}
                 <svg viewBox="0 0 12 12" focusable="false">
-                  {#if item.kind === 'radio'}
-                    <circle cx="6" cy="6" r="3" />
-                  {:else}
-                    <path d="M10.35 3.15a.5.5 0 0 1 0 .7l-5 5a.5.5 0 0 1-.7 0l-3-3a.5.5 0 1 1 .7-.7L5 7.79l4.65-4.64a.5.5 0 0 1 .7 0Z" />
-                  {/if}
+                  <path d="M10.35 3.15a.5.5 0 0 1 0 .7l-5 5a.5.5 0 0 1-.7 0l-3-3a.5.5 0 1 1 .7-.7L5 7.79l4.65-4.64a.5.5 0 0 1 .7 0Z" />
                 </svg>
               {/if}
             </span>
           {/if}
-          {item.label}
+          <span class="pt-menu-label">{item.label}</span>
         </button>
       {/if}
     {/each}

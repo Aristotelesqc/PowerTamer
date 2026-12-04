@@ -7,7 +7,12 @@
   border-radius: var(--radius-overlay);
   background-color: var(--surface-dialog);
   color: var(--text-primary);
+  overflow: auto;
   overflow-wrap: anywhere;
+  opacity: 0;
+  transition: opacity var(--motion-duration-fast) var(--motion-ease-standard),
+    display var(--motion-duration-fast), overlay var(--motion-duration-fast);
+  transition-behavior: allow-discrete;
 
   &[data-size="wide"] {
     inline-size: min(var(--dialog-wide-max-inline-size), calc(100% - 2 * var(--space-4)));
@@ -16,6 +21,11 @@
   &:modal {
     display: flex;
     flex-direction: column;
+    opacity: 1;
+
+    @starting-style {
+      opacity: 0;
+    }
   }
 
   &::backdrop {
@@ -35,10 +45,24 @@
 
 .pt-dialog-body {
   min-block-size: 0;
-  max-block-size: min(65dvh, var(--dialog-body-max-block-size));
+  max-block-size: var(--dialog-body-max-block-size);
   padding-block-end: var(--space-6);
   padding-inline: var(--space-6);
   overflow: auto;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .pt-dialog:modal {
+    scale: 1;
+    transition: opacity var(--motion-duration-fast) var(--motion-ease-standard),
+      scale var(--motion-duration-slow) var(--motion-ease-decelerate),
+      display var(--motion-duration-fast), overlay var(--motion-duration-fast);
+    transition-behavior: allow-discrete;
+
+    @starting-style {
+      scale: var(--dialog-enter-scale);
+    }
+  }
 }
 
 .pt-dialog-actions {

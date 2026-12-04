@@ -22,7 +22,7 @@
   const errorId = `${id}-error`;
   let field = $state<HTMLInputElement>();
   let issue = $state<Issue>();
-  let editing = false;
+  let editing = $state(false);
 
   $effect(() => {
     if (!field) return;
@@ -53,6 +53,12 @@
       issue = undefined;
       propose(input);
     }
+  }
+
+  function finish(input: HTMLInputElement): void {
+    commit(input);
+    // Keep feedback for a rejected draft and show the confirmed value once editing ends.
+    restore(input);
   }
 
   function keydown(event: KeyboardEvent & { currentTarget: HTMLInputElement }): void {
@@ -109,14 +115,14 @@
     {disabled}
     required
     bind:this={field}
-    aria-invalid={!!issue}
+    aria-invalid={editing && !!issue}
     aria-describedby={[describedBy, issue && errorId].filter(Boolean).join(' ') || undefined}
-    oninput={() => (editing = true)}
-    onchange={(event) => commit(event.currentTarget)}
-    onblur={(event) => {
-      commit(event.currentTarget);
-      restore(event.currentTarget);
+    oninput={() => {
+      editing = true;
+      issue = undefined;
     }}
+    onchange={(event) => commit(event.currentTarget)}
+    onblur={(event) => finish(event.currentTarget)}
     oninvalid={(event) => {
       // The localized live region supplies the error instead of the browser validation bubble.
       event.preventDefault();

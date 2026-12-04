@@ -29,6 +29,7 @@
   let reviewed = $state({ info: false, success: false, caution: false, critical: false });
   const buttons = ['standard', 'accent', 'subtle'] as const;
   const tones = ['info', 'success', 'caution', 'critical'] as const;
+  const dialogExamples = ['standard', 'wide', 'review'] as const;
   const navItems = $derived([
     { id: 'first', label: text('preview-nav-first'), icon: monitor },
     { id: 'disabled', label: text('preview-nav-disabled'), disabled: true },
@@ -47,13 +48,14 @@
   let selection = $state('');
   let sliderValue = $state(45);
   let numberValue = $state(30);
-  let dialogExample = $state<'standard' | 'wide' | 'review'>();
+  let dialogExample = $state<(typeof dialogExamples)[number]>();
   let dialogResult = $state<'close' | 'escape' | 'primary'>();
   let menuResult = $state<string>();
   let includeDisplays = $state(true);
   let includeTimers = $state(false);
   let profile = $state('balanced');
-  const numberHelp = `${$props.id()}-number-help`;
+  const id = $props.id();
+  const numberHelp = `${id}-number-help`;
   const percent = $derived(new Intl.NumberFormat(locale, { style: 'percent' }));
 
   const selectOptions = $derived([
@@ -77,7 +79,8 @@
     if (id === 'displays') includeDisplays = !includeDisplays;
     if (id === 'timers') includeTimers = !includeTimers;
     if (id === 'balanced' || id === 'efficient') profile = id;
-    menuResult = menuItems.find((item) => item.kind !== 'separator' && item.id === id)?.label;
+    const item = menuItems.find((item) => item.id === id);
+    menuResult = item && 'label' in item ? item.label : undefined;
   }
 
   function restoreNotices(): void {
@@ -287,10 +290,10 @@
   <section>
     <h2>{text('preview-dialogs')}</h2>
     <div class="examples">
-      {#each ['standard', 'wide', 'review'] as example (example)}
+      {#each dialogExamples as example (example)}
         <Button onclick={() => {
           dialogResult = undefined;
-          if (example === 'standard' || example === 'wide' || example === 'review') dialogExample = example;
+          dialogExample = example;
         }}>{text(`preview-dialog-open-${example}`)}</Button>
       {/each}
     </div>
@@ -309,6 +312,9 @@
       }}
     >
       <p>{text('preview-dialog-body')}</p>
+      {#if dialogExample === 'wide'}
+        <p>{text('preview-dialog-body-wide')}</p>
+      {/if}
     </Dialog>
     <p role="status" aria-atomic="true">
       {#if dialogResult}{text(`preview-dialog-result-${dialogResult}`)}{/if}

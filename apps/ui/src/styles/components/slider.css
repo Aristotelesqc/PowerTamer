@@ -1,3 +1,4 @@
+/* stylelint-disable custom-property-pattern -- ADR 0002 prefixes component-private custom properties with an underscore. */
 .pt-slider-field {
   display: flex;
   flex-wrap: wrap;
@@ -21,12 +22,22 @@
   --_slider-fill: var(--accent-fill-default);
   --_slider-dot: var(--switch-thumb-size);
   --_slider-stop: calc(var(--slider-thumb-size) / 2 + var(--_slider-progress) * (100% - var(--slider-thumb-size)));
+  --_slider-track-direction: 90deg;
 
   appearance: none;
   inline-size: 100%;
   min-block-size: var(--control-min-block-size);
   margin: 0;
   background-color: transparent;
+
+  &:dir(rtl) {
+    --_slider-track-direction: 270deg;
+  }
+
+  &:disabled {
+    --_slider-track: var(--stroke-control-strong-disabled);
+    --_slider-fill: var(--accent-fill-disabled);
+  }
 
   &:hover:not(:disabled) {
     --_slider-fill: var(--accent-fill-hover);
@@ -36,16 +47,11 @@
     --_slider-fill: var(--accent-fill-active);
   }
 
-  &:disabled {
-    --_slider-track: var(--stroke-control-strong-disabled);
-    --_slider-fill: var(--accent-fill-disabled);
-  }
-
   &::-webkit-slider-runnable-track {
     block-size: var(--space-1);
     border-radius: var(--radius-full);
     background-image: linear-gradient(
-      to right,
+      var(--_slider-track-direction),
       var(--_slider-fill) var(--_slider-stop),
       var(--_slider-track) var(--_slider-stop)
     );
@@ -95,3 +101,5 @@
     }
   }
 }
+
+/* stylelint-enable custom-property-pattern */

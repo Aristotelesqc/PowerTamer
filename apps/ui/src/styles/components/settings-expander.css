@@ -21,16 +21,16 @@
     border-end-end-radius: 0;
   }
 
+  &:disabled {
+    color: var(--text-disabled);
+  }
+
   &:hover:not(:disabled) {
     background-color: var(--control-fill-hover);
   }
 
   &:active:not(:disabled) {
     background-color: var(--control-fill-active);
-  }
-
-  &:disabled {
-    color: var(--text-disabled);
   }
 }
 
@@ -100,6 +100,10 @@
 }
 
 @media (forced-colors: active) {
+  .pt-expander-summary:disabled {
+    border-color: GrayText;
+  }
+
   .pt-expander-summary:hover:not(:disabled),
   .pt-expander-summary:active:not(:disabled) {
     forced-color-adjust: none;

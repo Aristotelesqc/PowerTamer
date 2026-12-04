@@ -42,3 +42,53 @@ preview-notice-critical-message = Vérifiez les réglages avant de reprendre la 
 preview-notice-action = Consulter les détails de cet avis
 preview-notice-reviewed = Vous avez consulté cet avis.
 preview-notices-reset = Rétablir les exemples d’avis
+
+preview-expanders = Paramètres dépliables
+preview-expander-title = Gestion de l’alimentation de tous les écrans connectés
+preview-expander-description = Consultez les réglages qui s’appliquent aux écrans lorsque cet ordinateur est inactif.
+preview-expander-summary = Réglages personnalisés
+preview-expander-body = Ces préférences s’appliquent lorsque l’ordinateur fonctionne sur batterie.
+preview-expander-open = Paramètres avancés de rétablissement de la configuration d’affichage
+preview-expander-collapse = Replier ces paramètres et revenir à l’en-tête
+preview-expander-disabled = Les réglages d’alimentation des écrans sont indisponibles pendant le diagnostic
+
+preview-selects = Listes de sélection
+preview-select-label = Profil d’alimentation à utiliser lorsque cet ordinateur fonctionne sur batterie
+preview-select-placeholder = Choisir un profil d’alimentation pour les écrans connectés
+preview-select-disabled = Le profil d’alimentation est verrouillé pendant le diagnostic de la batterie
+preview-option-balanced = Équilibrer la consommation d’énergie et la réactivité au quotidien
+preview-option-efficient = Économiser de l’énergie en conservant la configuration d’affichage actuelle
+preview-option-unavailable = Les performances maximales ne sont pas disponibles sur batterie
+
+preview-sliders = Curseurs
+preview-slider-label = Luminosité minimale lorsque la réduction automatique de la luminosité est active
+preview-slider-disabled = Le seuil de luminosité est verrouillé pendant l’identification de l’écran
+
+preview-numbers = Champs numériques
+preview-number-help = Saisissez une valeur de 10 à 120 par pas de 5, puis appuyez sur Entrée ou quittez le champ.
+preview-number-label = Délai en secondes avant le rétablissement de la configuration d’affichage initiale
+preview-number-disabled = Le délai de rétablissement est verrouillé pendant le diagnostic des écrans
+preview-number-error-number = Saisissez un nombre. La dernière valeur confirmée est conservée.
+preview-number-error-bounds = Saisissez un nombre de 10 à 120. La dernière valeur confirmée est conservée.
+preview-number-error-step = Saisissez un multiple de 5. La dernière valeur confirmée est conservée.
+
+preview-dialogs = Boîtes de dialogue
+preview-dialog-open-standard = Ouvrir la boîte de dialogue de confirmation pour les écrans connectés
+preview-dialog-open-wide = Ouvrir la boîte de dialogue élargie avec une action indisponible
+preview-dialog-open-review = Ouvrir la boîte de dialogue de vérification avec un seul bouton de fermeture
+preview-dialog-title = Vérifier les réglages d’alimentation de vos écrans connectés
+preview-dialog-body = Ces réglages concernent les écrans connectés. Vérifiez la configuration actuelle avant de confirmer la modification.
+preview-dialog-body-wide = Ces préférences modifient le moment où la luminosité de l’écran diminue automatiquement et celui où la configuration d’affichage initiale est rétablie. L’action proposée dans cet exemple est indisponible pendant le diagnostic des écrans.
+preview-dialog-close = Fermer et revenir à l’aperçu des réglages d’affichage
+preview-dialog-primary = Confirmer les réglages d’alimentation des écrans
+preview-dialog-result-close = La boîte de dialogue a été fermée avec le bouton de fermeture.
+preview-dialog-result-escape = La boîte de dialogue a été fermée avec la touche Échap.
+preview-dialog-result-primary = Les réglages d’alimentation des écrans ont été confirmés.
+
+preview-menus = Menus
+preview-menu-label = Autres actions pour les réglages d’alimentation des écrans
+preview-menu-disabled = Les actions supplémentaires sont indisponibles pendant le diagnostic des écrans
+preview-menu-options = Consulter les réglages du profil d’alimentation actif
+preview-menu-unavailable = L’exportation est indisponible pendant le diagnostic
+preview-menu-displays = Inclure les écrans actuellement connectés dans le rapport
+preview-menu-timers = Inclure les délais de réduction de la luminosité et de rétablissement dans le rapport

@@ -107,7 +107,9 @@
   --dialog-max-inline-size: 34.25rem;
   /* DESIGN.md ContentDialog comparison width and scroll region cap. */
   --dialog-wide-max-inline-size: 48rem;
-  --dialog-body-max-block-size: 36rem;
+  --dialog-body-max-block-size: min(65dvh, 36rem);
+  /* ContentDialog_themeresources.xaml: showing scale keyframe. */
+  --dialog-enter-scale: 1.05;
   /* ComboBox_themeresources.xaml: ComboBoxPadding, block-end */
   --select-padding-block-end: 0.4375rem;
   /* Common_themeresources.xaml: TextControlThemePadding, inline-start */
@@ -156,7 +158,7 @@
   /* CardStrokeColorDefault */
   --stroke-card: light-dark(#0000000f, #00000019);
   /* SurfaceStrokeColorFlyout */
-  --stroke-flyout: light-dark(#0000000f, #00000033);
+  --stroke-flyout: light-dark(#0000000f, #0003);
   /* DividerStrokeColorDefault */
   --stroke-divider: light-dark(#0000000f, #ffffff15);
   /* ControlStrokeColorDefault */

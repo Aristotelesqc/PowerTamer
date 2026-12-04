@@ -25,7 +25,7 @@
   let body = $state<HTMLDivElement>();
 
   $effect.pre(() => {
-    if (!expanded && body?.contains(document.activeElement)) header?.focus();
+    if ((!expanded || disabled) && body?.contains(document.activeElement)) header?.focus();
   });
 </script>
 
@@ -57,7 +57,7 @@
       </svg>
     </span>
   </button>
-  <div class="pt-expander-body" id={bodyId} hidden={!expanded} bind:this={body}>
+  <div class="pt-expander-body" id={bodyId} hidden={!expanded} inert={disabled} bind:this={body}>
     {@render children()}
   </div>
 </div>
