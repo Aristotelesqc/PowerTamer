@@ -399,7 +399,7 @@ Use **Segoe UI Variable** optical families. Never set `font-size` on `html` or `
 - **Navigation pane (`>= 760 px`):** Fixed width `17.5rem` (`280 px`). Top header shows a `1.25rem` (`20 px`) app icon and `"PowerTamer"` in `Body Strong`. Navigation rows have `min-block-size: 2.25rem` (`36 px`, `NavigationViewItemOnLeftMinHeight`), `padding-inline: 0.75rem`, `0.25rem` (`4 px`) radius, and a `0.75rem` (`12 px`) gap between the `1rem` (`16 px`) Fluent icon and label.
 - **Narrow navigation (`< 760 px`):** The persistent pane hides. A compact top bar displays a `2.5rem × 2.5rem` (`40 × 40 px`) subtle hamburger button, the app icon, and `"PowerTamer"`. Activating the button opens a `17.5rem` (`280 px`) inline-start overlay drawer with the identical vertical navigation rows and `3 × 16 px` accent pill. Never replace the drawer with a horizontal tab strip.
 - **Content column:** Left-aligned inside the remaining track with `max-inline-size: 62.5rem` (`1000 px`). Padding is `padding-inline: 2.25rem` (`36 px`) and `padding-block: 1.5rem 2.5rem` at `>= 760 px`, dropping to `padding-inline: 1rem` (`16 px`) below `760 px`.
-- **Responsive component adaptation (`@container`):** Card control slots, `.pt-expander` headers, `.pt-infobar` actions, `.pt-slider` rows, action button groups (`.u-cluster`), and comparison tables declare `container-type: inline-size` on their enclosing region and adapt via `@container` inline-size queries—never viewport breakpoints—so controls wrap or stack cleanly beneath text columns without clipping or horizontal overflow at `760 px` (where the sidebar leaves a `480 px` track), `501 px`, or narrower split panes.
+- **Responsive component adaptation:** Card control slots and `.pt-infobar` actions wrap based on their content and available inline size. `.pt-expander` headers, `.pt-slider` rows, action button groups (`.u-cluster`), and comparison tables use `@container` inline-size queries for layout changes. Check layouts at `760 px` (where the sidebar leaves a `480 px` track), `501 px`, and narrower split panes.
 - **Page header:** The `<h1>` (`Title`) always comes first at the top of the content column (`tabindex="-1"` so drawer navigation can focus it). Do not place a descriptive subtitle paragraph under `<h1>`. Place essential page-level actions inline with or directly below `<h1>`, and essential warnings in an `InfoBar` below `<h1>`.
 
 ### Spacing Scale (4 px Grid)
@@ -492,7 +492,7 @@ Shapes follow Fluent 2's restrained geometry: crisp rectangular containers with 
 - Use **Fluent UI System Icons**, bundling only the SVGs actually referenced ([ADR 0001](docs/adr/0001-ui-stack.md)).
 - Render icons through `.pt-icon` (`components/icon.css`) as `currentColor` masks driven by custom properties (`--icon`) declared in `src/styles/icons.css` ([ADR 0002](docs/adr/0002-css-architecture.md)).
 - Standard sizes: `1rem` (`16 px`) in navigation rows and `InfoBar`s, `1.25rem` (`20 px`) in `SettingsCard`s and the pane header, and `0.75rem` (`12 px`) for expander and combo-box chevrons.
-- Navigation icons stay `--text-primary` even when the row is selected. Never inject decorative Unicode glyphs (`▾`, `▸`) via CSS `content`; use `aria-hidden="true"` SVGs.
+- Navigation icons stay `--text-primary` even when the row is selected. Monochrome SVGs use `--icon-fill` (`currentcolor`) to follow their surrounding text or signal color. Never inject decorative Unicode glyphs (`▾`, `▸`) via CSS `content`; use `aria-hidden="true"` SVGs.
 
 ## Components
 
@@ -507,7 +507,7 @@ The settings window uses 10–12 in-house Svelte 5 components built on native HT
 - **Anatomy:** Horizontal row (`min-block-size: 4.25rem` / `68 px`, `padding: 1rem` per `SettingsCardPadding`, `border-radius: 0.25rem`, `1px solid var(--stroke-card)`, `background: var(--surface-card)`):
   1. Inline-start icon slot: `1.25rem` (`20 px`) Fluent icon in `--text-primary`, `1rem` (`16 px`) gap to text.
   2. Text column (`flex: 1 1 auto; min-inline-size: 0`): `Body` (`14 px` Regular `400`) title plus optional `Caption` (`12 px`, `--text-secondary`) description.
-  3. Inline-end control slot (`flex-shrink: 0`): `ToggleSwitch`, `ComboBox`, `Button`, or concise status value. Adapts via `@container` inline-size queries so the control slot wraps cleanly underneath the text column without clipping or horizontal overflow at narrow container widths (such as `760 px` with the `280 px` sidebar open, or `501 px`).
+  3. Inline-end control slot (`flex-shrink: 0`): `ToggleSwitch`, `ComboBox`, `Button`, or concise status value. Flex wrapping moves the slot below the header and its icon as available space narrows. The preferred header basis is `--settings-card-content-min-inline-size` (`7.5rem` / `120 px`, adapted from `SettingsCardContentMinWidth` in `SettingsCard.xaml`).
 - **Usage:** Any standalone setting or status item.
 
 ### Settings Group (`.pt-group`)
@@ -527,13 +527,14 @@ The settings window uses 10–12 in-house Svelte 5 components built on native HT
 - **Accessibility:** The `"On"` / `"Off"` text carries `aria-hidden="true"`. The switch is named by its parent card title via `aria-labelledby`.
 - **States:**
   - Off rest: `1px solid var(--stroke-control-strong)`, `--control-alt-fill`, `0.75rem` (`12 px`) circular thumb at `inset-inline-start: 0.1875rem`.
-  - Off hover / active: `14 px` thumb on hover; `17 × 14 px` stretched pill on active (verified against `ToggleSwitch_themeresources.xaml`).
+  - Thumb geometry (`ToggleSwitch_themeresources.xaml`): `--switch-thumb-size` (`0.75rem` / `12 px`) at rest, `--switch-thumb-hover-size` (`0.875rem` / `14 px`) on hover, and `--switch-thumb-active-inline-size` (`1.0625rem` / `17 px`) wide by `14 px` tall when pressed. Reduced motion keeps the resting thumb dimensions.
   - Checked: `--accent-fill-default` fill, transparent border, `--text-on-accent-primary` thumb (`12 px` rest, `14 px` hover, `17 × 14 px` active).
+  - Disabled: transparent off track with `--stroke-control-strong-disabled` (`ControlStrongStrokeColorDisabled`, light `#37000000`, dark `#28FFFFFF`) and `--text-disabled` thumb. The checked track uses `--accent-fill-disabled` (`AccentFillColorDisabled`, the same light/dark values) and `--text-on-accent-disabled` (`TextOnAccentFillColorDisabled`, light `#FFFFFF`, dark `#87FFFFFF`). The hex values here use XAML ARGB ordering when an alpha channel is present. Forced colors use `GrayText` for the disabled track outline and thumb over `Canvas`.
   - Forced colors: `forced-color-adjust: none`; off uses `Canvas` fill with `ButtonText` border and thumb; checked uses `Highlight` fill with `HighlightText` thumb.
 
 ### Button and ComboBox (`.pt-button`, `.pt-select`)
 
-- **Button (`.pt-button`):** `min-block-size: 2rem` (`32 px`), `padding-inline: 0.6875rem` (`11 px` from `ButtonPadding`), `0.25rem` (`4 px`) radius, `Body` (`font-weight: 400`), `white-space: nowrap`. Multi-button action groups wrap via `.u-cluster` and `@container` inline-size rules so actions never clip at `760 px` or `501 px`.
+- **Button (`.pt-button`):** `min-block-size: 2rem` (`32 px`), `padding-inline: 0.6875rem` (`11 px`), `--button-padding-block-start: 0.3125rem` (`5 px`) and `--button-padding-block-end: 0.375rem` (`6 px`) from `ButtonPadding`, `0.25rem` (`4 px`) radius, and `Body` (`font-weight: 400`). Labels wrap when space is constrained so long translations and scaled text remain readable.
   - Standard (default): `--control-fill-default`, `1px solid var(--stroke-control)`, directional `--stroke-control-elevation` (`border-block-end-color` in light, `border-block-start-color` in dark).
   - Accent (`data-variant="accent"`): `--accent-fill-default` fill, `--text-on-accent-primary` text. In `forced-colors: active`, apply `forced-color-adjust: none; background-color: Highlight; color: HighlightText; border: 1px solid Highlight` so backplates never obscure the label.
   - Subtle (`data-variant="subtle"`): transparent background, `--accent-text` foreground, `--control-subtle-hover` on hover.
@@ -547,7 +548,7 @@ The settings window uses 10–12 in-house Svelte 5 components built on native HT
 
 ### InfoBar (`.pt-infobar`)
 
-- **Anatomy:** `min-block-size: 3rem` (`48 px`), `padding-block: 0.75rem`, `padding-inline: 1rem`, `0.25rem` (`4 px`) radius, `1px solid var(--stroke-card)`, semantic background (`--status-*-bg` via `data-tone="info" | "success" | "caution" | "critical"`), `1rem` (`16 px`) semantic icon (`--status-*-fg`), `Body Strong` title, `Body` `--text-primary` message, optional inline-end action button (`white-space: nowrap`), and optional dismiss `×` button on non-blocking notices.
+- **Anatomy:** `min-block-size: 3rem` (`48 px`), `padding-block: 0.75rem`, `padding-inline: 1rem`, `0.25rem` (`4 px`) radius, `1px solid var(--stroke-card)`, semantic background (`--status-*-bg` via `data-tone="info" | "success" | "caution" | "critical"`), `1rem` (`16 px`) semantic icon (`--status-*-fg`), `Body Strong` title, `Body` `--text-primary` message, optional inline-end action that can wrap below the message, and optional dismiss button on non-blocking notices (`--infobar-dismiss-size`, `2.375rem` / `38 px` from `InfoBarCloseButtonSize`).
 - **Usage:** Reserved strictly for notices that require user attention or action (limitations, conflicts, active overrides, or errors). Never use as a decorative page header or summary banner.
 
 ### ContentDialog (`.pt-dialog`)
@@ -558,7 +559,7 @@ The settings window uses 10–12 in-house Svelte 5 components built on native HT
 
 ### Navigation Pane and Narrow Drawer (`.pt-nav`)
 
-- **Desktop (`>= 760 px`):** Persistent `17.5rem` (`280 px`) pane. Selected item uses `[aria-current="page"]`, `--control-subtle-hover`, Regular (`400`) weight, `--text-primary` icon, and a `0.1875rem × 1rem` (`3 × 16 px`) centered inline-start `--accent-fill-default` pill.
+- **Desktop (`>= 760 px`):** Persistent `17.5rem` (`280 px`) pane. Selected item uses `[aria-current="page"]`, `--control-subtle-hover`, Regular (`400`) weight, `--text-primary` icon, and a `0.1875rem × 1rem` (`3 × 16 px`) centered inline-start `--accent-fill-default` pill. Its entrance starts at `--nav-indicator-start-scale` (`0.4`) on the block axis when motion is enabled.
 - **Narrow (`< 760 px`):** `2.5rem × 2.5rem` (`40 × 40 px`) subtle hamburger button (`aria-expanded`, `aria-controls`) opens a `17.5rem` (`280 px`) inline-start overlay drawer over a translucent scrim. While open, background shell and main content carry `inert` so keyboard `Tab` traversal stays inside the drawer. Pressing `Escape` or clicking the scrim closes the drawer, clears `inert`, and returns focus to the hamburger button. Selecting a navigation item closes the drawer, clears `inert`, updates `[aria-current="page"]`, and moves focus to the destination page's `<h1>` heading (`tabindex="-1"`).
 
 ### Telemetry Chart (`.pt-telemetry-chart`)

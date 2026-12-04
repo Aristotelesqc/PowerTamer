@@ -1,0 +1,121 @@
+.pt-button {
+  box-sizing: border-box;
+  display: inline-grid;
+  place-items: center;
+  min-block-size: var(--control-min-block-size);
+  max-inline-size: 100%;
+  padding-block: var(--button-padding-block-start) var(--button-padding-block-end);
+  padding-inline: var(--button-padding-inline);
+  border: var(--stroke-width) solid var(--stroke-control);
+  border-block-start-color: light-dark(var(--stroke-control), var(--stroke-control-elevation));
+  border-block-end-color: light-dark(var(--stroke-control-elevation), var(--stroke-control));
+  border-radius: var(--radius-control);
+  background-color: var(--control-fill-default);
+  color: var(--text-primary);
+  font: inherit;
+  overflow-wrap: anywhere;
+  transition: background-color var(--motion-duration-fast) var(--motion-ease-standard),
+    border-color var(--motion-duration-fast) var(--motion-ease-standard),
+    color var(--motion-duration-fast) var(--motion-ease-standard);
+}
+
+.pt-button:disabled {
+  background-color: var(--control-fill-disabled);
+  border-color: var(--stroke-control);
+  color: var(--text-disabled);
+}
+
+.pt-button:hover:not(:disabled) {
+  background-color: var(--control-fill-hover);
+}
+
+.pt-button:active:not(:disabled) {
+  background-color: var(--control-fill-active);
+  border-color: var(--stroke-control);
+  color: var(--text-secondary);
+}
+
+.pt-button[data-variant="accent"] {
+  background-color: var(--accent-fill-default);
+  border-color: transparent;
+  color: var(--text-on-accent-primary);
+
+  &:disabled {
+    background-color: var(--accent-fill-disabled);
+    border-color: transparent;
+    color: var(--text-on-accent-disabled);
+  }
+
+  &:hover:not(:disabled) {
+    background-color: var(--accent-fill-hover);
+  }
+
+  &:active:not(:disabled) {
+    background-color: var(--accent-fill-active);
+    border-color: transparent;
+    color: var(--text-on-accent-primary);
+  }
+
+}
+
+.pt-button[data-variant="subtle"] {
+  background-color: transparent;
+  border-color: transparent;
+  color: var(--accent-text);
+
+  &:disabled {
+    background-color: transparent;
+    border-color: transparent;
+    color: var(--text-disabled);
+  }
+
+  &:hover:not(:disabled) {
+    background-color: var(--control-subtle-hover);
+  }
+
+  &:active:not(:disabled) {
+    background-color: var(--control-subtle-active);
+    border-color: transparent;
+    color: var(--accent-text);
+  }
+
+}
+
+@media (forced-colors: active) {
+  .pt-button:not([data-variant="accent"], :disabled) {
+    border-color: ButtonText;
+    color: ButtonText;
+  }
+
+  .pt-button[data-variant="accent"] {
+    forced-color-adjust: none;
+    border-color: Highlight;
+
+    &:disabled {
+      border-color: GrayText;
+    }
+
+    &:hover:not(:disabled),
+    &:active:not(:disabled) {
+      background-color: ButtonFace;
+      border-color: Highlight;
+      color: ButtonText;
+    }
+
+  }
+
+  .pt-button:not([data-variant="accent"]) {
+    &:disabled {
+      border-color: GrayText;
+    }
+
+    &:hover:not(:disabled),
+    &:active:not(:disabled) {
+      forced-color-adjust: none;
+      background-color: Highlight;
+      border-color: Highlight;
+      color: HighlightText;
+    }
+
+  }
+}
