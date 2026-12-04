@@ -10,6 +10,7 @@ const RELEASE_TAG: &str = "POWERTAMER_RELEASE_TAG";
 
 fn main() {
     println!("cargo:rerun-if-env-changed={RELEASE_TAG}");
+    println!("cargo:rerun-if-changed=powertamer.manifest");
     for path in ["build.rs", "src/build_info/identity.rs"] {
         watch(Path::new(path));
     }
@@ -64,6 +65,16 @@ fn main() {
             ""
         };
         println!("cargo:rustc-link-arg-bin=powertamer=/INCLUDE:{prefix}POWERTAMER_BUILD_INFO");
+
+        if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
+            let manifest = manifest_dir.join("powertamer.manifest");
+            println!("cargo:rustc-link-arg-bin=powertamer=/MANIFEST:EMBED");
+            println!("cargo:rustc-link-arg-bin=powertamer=/MANIFESTUAC:NO");
+            println!(
+                "cargo:rustc-link-arg-bin=powertamer=/MANIFESTINPUT:{}",
+                manifest.display()
+            );
+        }
     }
 }
 

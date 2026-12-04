@@ -110,6 +110,9 @@ jobs:
             $exe = "$env:LOCALAPPDATA\PowerTamer\bin\powertamer.exe"
             & $exe
 
+          To see all command-line options:
+            & $exe --help | Out-Host
+
           To upgrade, verify the new ZIP, choose Quit from the tray, and
           replace powertamer.exe, LICENSE and README.txt with the versions
           from the ZIP. Then start PowerTamer again.

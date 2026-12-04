@@ -151,6 +151,33 @@ impl Runtime {
         self.request.as_ref().is_some_and(KeepAwake::active)
     }
 
+    pub fn set_live_enabled(&mut self, enabled: bool) {
+        let was_held = self.active();
+        if enabled && self.request.is_none() {
+            self.locale = crate::i18n::windows_ui_language();
+            let reason = resolve_reason(self.locale.as_deref(), self.sampler.as_ref());
+            self.request = Some(KeepAwake::new(
+                Win32PowerRequests,
+                reason,
+                current_power_source(),
+            ));
+        } else if enabled {
+            self.refresh_language();
+        }
+        if let Some(request) = &mut self.request {
+            request.set_enabled(enabled, |failure| {
+                report_failure(self.sampler.as_ref(), failure)
+            });
+        }
+        if self.active() != was_held {
+            self.schedule_sample(if self.active() {
+                "request_active"
+            } else {
+                "after_release"
+            });
+        }
+    }
+
     pub fn read_observed_context(&mut self) -> &ObservedContext {
         let sample = execution_sample(self.active(), "section_read");
         self.observed_context = self

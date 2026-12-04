@@ -1,0 +1,463 @@
+//! The Win32 notification icon and native popup menu.
+
+mod image;
+
+use crate::log::{FieldValue, Logger};
+use crate::platform::messages::WM_TRAY_CALLBACK;
+use crate::tray::render::{Palette, Rgb, icon_size};
+use crate::tray::{AutostartItem, Failure, MenuAction, Shell, TrayState};
+use std::os::windows::ffi::OsStrExt;
+use std::path::Path;
+use std::ptr::{null, null_mut};
+use windows_sys::Win32::Foundation::{GetLastError, HWND, LPARAM, POINT, SetLastError, WPARAM};
+use windows_sys::Win32::Graphics::Gdi::{
+    COLOR_WINDOWTEXT, GetMonitorInfoW, GetSysColor, MONITOR_DEFAULTTONEAREST, MONITORINFO,
+    MonitorFromPoint,
+};
+use windows_sys::Win32::System::Com::{
+    COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx, CoUninitialize,
+};
+use windows_sys::Win32::System::Registry::{
+    HKEY_CURRENT_USER, RRF_RT_REG_BINARY, RRF_RT_REG_DWORD, RegGetValueW,
+};
+use windows_sys::Win32::UI::Accessibility::{HCF_HIGHCONTRASTON, HIGHCONTRASTW};
+use windows_sys::Win32::UI::HiDpi::{GetDpiForSystem, GetDpiForWindow};
+use windows_sys::Win32::UI::Shell::{
+    NIF_ICON, NIF_MESSAGE, NIF_SHOWTIP, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY, NIM_SETFOCUS,
+    NIM_SETVERSION, NIN_SELECT, NOTIFY_ICON_MESSAGE, NOTIFYICON_VERSION_4, NOTIFYICONDATAW,
+    Shell_NotifyIconW, ShellExecuteW,
+};
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    AppendMenuW, CreatePopupMenu, DestroyMenu, FindWindowW, HMENU, MF_CHECKED, MF_GRAYED,
+    MF_STRING, PostMessageW, SPI_GETHIGHCONTRAST, SW_SHOWNORMAL, SetForegroundWindow,
+    SystemParametersInfoW, TPM_BOTTOMALIGN, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu,
+    WM_CONTEXTMENU, WM_NULL,
+};
+use windows_sys::w;
+
+const ICON_ID: u16 = 1;
+const NIN_KEYSELECT: u32 = NIN_SELECT | 1;
+
+pub fn opens_menu(lparam: LPARAM) -> bool {
+    (lparam >> 16) as u16 == ICON_ID
+        && matches!(u32::from(lparam as u16), WM_CONTEXTMENU | NIN_KEYSELECT)
+}
+
+fn callback_point(wparam: WPARAM) -> POINT {
+    // The v4 callback carries signed screen coordinates in the two words.
+    POINT {
+        x: i32::from(wparam as i16),
+        y: i32::from((wparam >> 16) as i16),
+    }
+}
+
+fn vertical_menu_alignment(anchor: POINT) -> u32 {
+    let mut info = MONITORINFO {
+        cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: The monitor is selected for the screen point, and info has the required size.
+    let ok = unsafe {
+        GetMonitorInfoW(
+            MonitorFromPoint(anchor, MONITOR_DEFAULTTONEAREST),
+            &mut info,
+        )
+    };
+    if ok != 0 && anchor.y >= info.rcWork.bottom {
+        TPM_BOTTOMALIGN
+    } else {
+        0 // TPM_TOPALIGN
+    }
+}
+
+pub struct Adapter<'a> {
+    hwnd: HWND,
+    logger: &'a Logger,
+    autostart_notice: Option<&'static str>,
+}
+
+pub struct RenderedIcon {
+    icon: image::Icon,
+    tooltip: [u16; 128],
+}
+
+impl<'a> Adapter<'a> {
+    pub fn new(hwnd: HWND, logger: &'a Logger) -> Self {
+        Self {
+            hwnd,
+            logger,
+            autostart_notice: None,
+        }
+    }
+
+    pub fn with_autostart_notice(mut self, notice: Option<&'static str>) -> Self {
+        self.autostart_notice = notice;
+        self
+    }
+
+    fn data(&self) -> NOTIFYICONDATAW {
+        NOTIFYICONDATAW {
+            cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32,
+            hWnd: self.hwnd,
+            uID: u32::from(ICON_ID),
+            ..Default::default()
+        }
+    }
+
+    fn icon_data(&self, rendered: &RenderedIcon) -> NOTIFYICONDATAW {
+        NOTIFYICONDATAW {
+            uFlags: NIF_ICON | NIF_MESSAGE | NIF_TIP | NIF_SHOWTIP,
+            uCallbackMessage: WM_TRAY_CALLBACK,
+            hIcon: rendered.icon.0,
+            szTip: rendered.tooltip,
+            ..self.data()
+        }
+    }
+
+    pub fn show_menu(
+        &self,
+        state: TrayState,
+        wparam: WPARAM,
+        has_logs_path: bool,
+        autostart: AutostartItem,
+    ) -> Result<Option<MenuAction>, Failure> {
+        let locale = crate::i18n::windows_ui_language();
+        let text = |key| self.text(key, locale.as_deref());
+        // SAFETY: CreatePopupMenu has no inputs. The guard destroys the owned menu.
+        let menu = unsafe {
+            SetLastError(0);
+            CreatePopupMenu()
+        };
+        if menu.is_null() {
+            return Err(last_failure("create_menu"));
+        }
+        let menu = Menu(menu);
+        for key in state.status_keys().into_iter().flatten() {
+            menu.append(MF_STRING | MF_GRAYED, 0, &text(key))?;
+        }
+        for key in self
+            .autostart_notice
+            .into_iter()
+            .chain(autostart.status_key().filter(|key| {
+                self.autostart_notice != Some("tray-status-autostart-pending")
+                    && self.autostart_notice != Some(*key)
+            }))
+        {
+            menu.append(MF_STRING | MF_GRAYED, 0, &text(key))?;
+        }
+        for (index, item) in MenuAction::ALL.into_iter().enumerate() {
+            let flags = match item {
+                MenuAction::ToggleKeepAwake => {
+                    (if state.keep_awake_enabled {
+                        MF_CHECKED
+                    } else {
+                        0
+                    }) | (if state.can_toggle_keep_awake {
+                        0
+                    } else {
+                        MF_GRAYED
+                    })
+                }
+                MenuAction::RestoreMonitors if !state.can_restore => MF_GRAYED,
+                MenuAction::OpenLogs if !has_logs_path => MF_GRAYED,
+                MenuAction::ToggleAutostart if autostart.action().is_none() => MF_GRAYED,
+                MenuAction::ToggleAutostart if autostart.checked() => MF_CHECKED,
+                _ => 0,
+            };
+            let key = if item == MenuAction::RestoreMonitors {
+                state.restore_item_key()
+            } else {
+                item.key()
+            };
+            menu.append(MF_STRING | flags, index + 1, &text(key))?;
+        }
+
+        let anchor = callback_point(wparam);
+        let alignment = vertical_menu_alignment(anchor);
+        // SAFETY: hwnd belongs to this thread and the menu lives through the modal loop.
+        // The caller holds no mutable borrow of core state during that loop.
+        let (command, error) = unsafe {
+            SetForegroundWindow(self.hwnd);
+            SetLastError(0);
+            let command = TrackPopupMenu(
+                menu.0,
+                TPM_RETURNCMD | TPM_RIGHTBUTTON | alignment,
+                anchor.x,
+                anchor.y,
+                0,
+                self.hwnd,
+                null(),
+            );
+            let error = GetLastError();
+            PostMessageW(self.hwnd, WM_NULL, 0, 0);
+            (command, error)
+        };
+        if let Err(failure) = notify(NIM_SETFOCUS, &self.data(), "icon_focus") {
+            failure.log(self.logger);
+        }
+        if command == 0 {
+            // TPM_RETURNCMD uses zero for both cancellation and failure.
+            return if error == 0 {
+                Ok(None)
+            } else {
+                Err(Failure {
+                    stage: "track_menu",
+                    error_code: error,
+                })
+            };
+        }
+        Ok(MenuAction::ALL.get(command as usize - 1).copied())
+    }
+
+    fn text(&self, key: &str, locale: Option<&str>) -> String {
+        crate::i18n::tray_text(key, locale, |catalog, code| {
+            self.logger.warn(
+                "message_fallback",
+                &[
+                    ("key", FieldValue::Str(key)),
+                    ("locale", FieldValue::Str(catalog)),
+                    ("reason", FieldValue::Str(code)),
+                ],
+            );
+        })
+    }
+
+    pub fn open_logs(&self, path: &Path) -> Result<(), Failure> {
+        let path: Vec<_> = path.as_os_str().encode_wide().chain([0]).collect();
+        // SAFETY: COM initialization is thread-local and balanced on success.
+        unsafe {
+            let hr = CoInitializeEx(
+                null(),
+                (COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) as u32,
+            );
+            SetLastError(0);
+            let result = ShellExecuteW(
+                self.hwnd,
+                w!("open"),
+                path.as_ptr(),
+                null(),
+                null(),
+                SW_SHOWNORMAL,
+            ) as isize;
+            let error = (result <= 32).then(|| last_failure("open_logs"));
+            if hr >= 0 {
+                CoUninitialize();
+            }
+            error.map_or(Ok(()), Err)
+        }
+    }
+}
+
+impl Shell for Adapter<'_> {
+    type Icon = RenderedIcon;
+
+    fn render(&self, state: TrayState) -> Result<RenderedIcon, Failure> {
+        let locale = crate::i18n::windows_ui_language();
+        let text = |key: &str| self.text(key, locale.as_deref());
+        let tooltip = if self.autostart_notice.is_some() {
+            state.tooltip_with_notice(text, self.autostart_notice)
+        } else {
+            state.tooltip(text)
+        };
+        let icon = image::render(state, icon_size(taskbar_dpi()), read_palette())?;
+        Ok(RenderedIcon { icon, tooltip })
+    }
+
+    fn add(&self, icon: &RenderedIcon) -> Result<(), Failure> {
+        notify(NIM_ADD, &self.icon_data(icon), "icon_add")
+    }
+
+    fn modify(&self, icon: &RenderedIcon) -> Result<(), Failure> {
+        notify(NIM_MODIFY, &self.icon_data(icon), "icon_modify")
+    }
+
+    fn set_version(&self) -> Result<(), Failure> {
+        let mut data = self.data();
+        data.Anonymous.uVersion = NOTIFYICON_VERSION_4;
+        notify(NIM_SETVERSION, &data, "icon_set_version")
+    }
+
+    fn remove(&self) -> Result<(), Failure> {
+        notify(NIM_DELETE, &self.data(), "icon_delete")
+    }
+}
+
+fn notify(
+    message: NOTIFY_ICON_MESSAGE,
+    data: &NOTIFYICONDATAW,
+    stage: &'static str,
+) -> Result<(), Failure> {
+    // SAFETY: data is a valid NOTIFYICONDATAW and any HICON stays live through the call.
+    unsafe {
+        SetLastError(0);
+        if Shell_NotifyIconW(message, data) == 0 {
+            return Err(last_failure(stage));
+        }
+    }
+    Ok(())
+}
+
+fn last_failure(stage: &'static str) -> Failure {
+    // SAFETY: GetLastError returns the calling thread's last error code.
+    Failure {
+        stage,
+        error_code: unsafe { GetLastError() },
+    }
+}
+
+struct Menu(HMENU);
+
+impl Menu {
+    fn append(&self, flags: u32, command: usize, text: &str) -> Result<(), Failure> {
+        let wide: Vec<_> = text.encode_utf16().chain([0]).collect();
+        // SAFETY: The menu is live and the text is terminated UTF-16.
+        unsafe {
+            SetLastError(0);
+            if AppendMenuW(self.0, flags, command, wide.as_ptr()) == 0 {
+                return Err(last_failure("append_menu_item"));
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Drop for Menu {
+    fn drop(&mut self) {
+        // SAFETY: This guard owns the menu and the modal menu loop has returned.
+        unsafe { DestroyMenu(self.0) };
+    }
+}
+
+fn taskbar_dpi() -> u32 {
+    // SAFETY: The class-name pointer is terminated UTF-16. If the shell window is
+    // unavailable or disappears, fall back to the system DPI.
+    let dpi = unsafe {
+        let taskbar = FindWindowW(w!("Shell_TrayWnd"), null());
+        if taskbar.is_null() {
+            0
+        } else {
+            GetDpiForWindow(taskbar)
+        }
+    };
+    if dpi == 0 {
+        // SAFETY: GetDpiForSystem takes no arguments.
+        unsafe { GetDpiForSystem() }
+    } else {
+        dpi
+    }
+}
+
+fn read_palette() -> Palette {
+    let high_contrast = high_contrast_color();
+    if high_contrast.is_some() {
+        return Palette::new(false, Palette::DARK_BACKGROUND, None, high_contrast);
+    }
+    let personalize = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize");
+    let accent_key = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Accent");
+    let light = registry::<4>(personalize, w!("SystemUsesLightTheme"), RRF_RT_REG_DWORD)
+        .is_some_and(|value| u32::from_le_bytes(value) == 1);
+    let background = if light {
+        Palette::LIGHT_BACKGROUND
+    } else if registry::<4>(personalize, w!("ColorPrevalence"), RRF_RT_REG_DWORD)
+        .is_some_and(|value| u32::from_le_bytes(value) == 1)
+    {
+        // StartColorMenu is the accent-backed shell surface color. Acrylic can
+        // change the visible background; the RGB base is an estimate.
+        registry::<4>(accent_key, w!("StartColorMenu"), RRF_RT_REG_DWORD)
+            .map_or(Palette::DARK_BACKGROUND, |[r, g, b, _]| [r, g, b])
+    } else {
+        Palette::DARK_BACKGROUND
+    };
+
+    let accent =
+        registry::<32>(accent_key, w!("AccentPalette"), RRF_RT_REG_BINARY).map(|palette| {
+            // Explorer's palette stores RGBA swatches from lightest through darkest.
+            let offset = if light { 5 * 4 } else { 4 };
+            [palette[offset], palette[offset + 1], palette[offset + 2]]
+        });
+    Palette::new(light, background, accent, None)
+}
+
+fn high_contrast_color() -> Option<Rgb> {
+    let mut contrast = HIGHCONTRASTW {
+        cbSize: std::mem::size_of::<HIGHCONTRASTW>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: contrast has the required size and points to writable storage.
+    let ok = unsafe {
+        SystemParametersInfoW(
+            SPI_GETHIGHCONTRAST,
+            contrast.cbSize,
+            (&mut contrast as *mut HIGHCONTRASTW).cast(),
+            0,
+        )
+    };
+    if ok == 0 || contrast.dwFlags & HCF_HIGHCONTRASTON == 0 {
+        return None;
+    }
+    // SAFETY: COLOR_WINDOWTEXT is a valid system-color index.
+    let [r, g, b, _] = unsafe { GetSysColor(COLOR_WINDOWTEXT) }.to_le_bytes();
+    Some([r, g, b])
+}
+
+fn registry<const N: usize>(
+    key: windows_sys::core::PCWSTR,
+    value: windows_sys::core::PCWSTR,
+    kind: u32,
+) -> Option<[u8; N]> {
+    let mut bytes = [0; N];
+    let mut len = N as u32;
+    // SAFETY: The callers use terminated Win32 strings and len describes the writable buffer.
+    let status = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            key,
+            value,
+            kind,
+            null_mut(),
+            bytes.as_mut_ptr().cast(),
+            &mut len,
+        )
+    };
+    (status == 0 && len == N as u32).then_some(bytes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use windows_sys::Win32::UI::WindowsAndMessaging::WM_RBUTTONUP;
+
+    #[test]
+    fn version_four_menu_events_accept_context_and_keyboard_selection_for_our_icon() {
+        let event = |id, message| ((id as LPARAM) << 16) | message as LPARAM;
+        assert!(opens_menu(event(ICON_ID, WM_CONTEXTMENU)));
+        assert!(opens_menu(event(ICON_ID, NIN_KEYSELECT)));
+        assert!(!opens_menu(event(ICON_ID, WM_RBUTTONUP)));
+        assert!(!opens_menu(event(ICON_ID + 1, WM_CONTEXTMENU)));
+    }
+
+    #[test]
+    fn version_four_menu_anchor_uses_signed_screen_coordinates() {
+        let coordinates = (usize::from((-250i16) as u16) << 16) | usize::from((-1600i16) as u16);
+        let point = callback_point(coordinates);
+        assert_eq!((point.x, point.y), (-1600, -250));
+    }
+
+    #[cfg(target_env = "msvc")]
+    #[test]
+    fn manifest_selects_per_monitor_v2_at_process_start() {
+        use windows_sys::Win32::UI::HiDpi::{
+            AreDpiAwarenessContextsEqual, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
+            GetThreadDpiAwarenessContext,
+        };
+
+        // SAFETY: The current thread's context and the predefined context are valid.
+        let per_monitor_v2 = unsafe {
+            AreDpiAwarenessContextsEqual(
+                GetThreadDpiAwarenessContext(),
+                DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
+            )
+        };
+        assert_ne!(per_monitor_v2, 0);
+    }
+}

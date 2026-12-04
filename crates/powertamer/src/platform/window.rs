@@ -1,15 +1,34 @@
 //! Hidden top-level Win32 message window and notification loop.
 
+use crate::autostart::{Action, Failure};
 use crate::core::{CoreState, EventAction};
 use crate::events::{
     Observation, map_console_display_state, map_end_session_flags, map_power_broadcast,
     map_power_source, map_user_presence, map_wts_session_change,
 };
 use crate::log::{FieldValue, Logger};
+pub use crate::platform::messages::{
+    TIMER_ID_LEASE_STABILIZE, TIMER_ID_LOCK_DEADLINE, TIMER_ID_RESTORE_FOLLOWUP,
+    TIMER_ID_STARTUP_RECONCILE,
+};
+use crate::platform::messages::{
+    TIMER_ID_TRAY_MENU, WM_APP_AUTOSTART_CHANGED, WM_APP_KEEP_AWAKE_LANGUAGE,
+    WM_APP_SYNC_LOCK_TIMER, WM_APP_SYNC_RESTORE_TIMER, WM_APP_TRAY_APPEARANCE,
+    WM_APP_TRAY_MENU_READY, WM_APP_TRAY_STATUS, WM_TRAY_CALLBACK,
+};
+use crate::platform::tray::{Adapter, opens_menu};
+use crate::tray::{
+    AutostartItem, MenuAction, MonitorStatus, Presentation, Refresh, TrayState,
+    autostart_failure_key,
+};
 use std::cell::{Cell, RefCell};
 use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
 use windows_sys::Win32::Foundation::{
     GetLastError, HINSTANCE, HWND, LPARAM, LRESULT, SetLastError, TRUE, WPARAM,
 };
@@ -25,34 +44,30 @@ use windows_sys::Win32::System::RemoteDesktop::{
 use windows_sys::Win32::System::SystemServices::{
     GUID_ACDC_POWER_SOURCE, GUID_CONSOLE_DISPLAY_STATE, GUID_SESSION_USER_PRESENCE,
 };
+use windows_sys::Win32::UI::WindowsAndMessaging::SetForegroundWindow;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CREATESTRUCTW, CreateWindowExW, DEVICE_NOTIFY_WINDOW_HANDLE, DefWindowProcW, DestroyWindow,
-    DispatchMessageW, GWLP_USERDATA, GetMessageW, GetWindowLongPtrW, KillTimer, MSG,
+    DispatchMessageW, EndMenu, GWLP_USERDATA, GetMessageW, GetWindowLongPtrW, KillTimer, MSG,
     PBT_POWERSETTINGCHANGE, PostMessageW, PostQuitMessage, RegisterClassExW,
-    RegisterWindowMessageW, SetTimer, SetWindowLongPtrW, TranslateMessage, UnregisterClassW,
-    WM_APP, WM_CLOSE, WM_DESTROY, WM_DISPLAYCHANGE, WM_ENDSESSION, WM_NCCREATE, WM_NCDESTROY,
-    WM_POWERBROADCAST, WM_QUERYENDSESSION, WM_SETTINGCHANGE, WM_TIMER, WM_WTSSESSION_CHANGE,
-    WNDCLASSEXW, WS_EX_TOOLWINDOW, WS_OVERLAPPED,
+    RegisterWindowMessageW, SPI_SETHIGHCONTRAST, SetTimer, SetWindowLongPtrW, TranslateMessage,
+    UnregisterClassW, WM_CLOSE, WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_ENDSESSION,
+    WM_NCCREATE, WM_NCDESTROY, WM_POWERBROADCAST, WM_QUERYENDSESSION, WM_SETTINGCHANGE,
+    WM_SYSCOLORCHANGE, WM_TIMER, WM_WTSSESSION_CHANGE, WNDCLASSEXW, WS_EX_TOOLWINDOW,
+    WS_OVERLAPPED,
 };
 use windows_sys::core::GUID;
 
 const WINDOW_CLASS_NAME: &str = "PowerTamerCoreWindow";
 const TASKBAR_CREATED_MSG: &str = "TaskbarCreated";
-const WM_APP_SYNC_LOCK_TIMER: u32 = WM_APP + 1;
-const WM_APP_SYNC_RESTORE_TIMER: u32 = WM_APP + 2;
-const WM_APP_KEEP_AWAKE_LANGUAGE: u32 = WM_APP + 6;
 
-/// Win32 one-shot timer IDs owned by the hidden core window.
-pub const TIMER_ID_LOCK_DEADLINE: usize = 1;
-pub const TIMER_ID_STARTUP_RECONCILE: usize = 2;
-#[allow(dead_code)]
-pub const TIMER_ID_LEASE_STABILIZE: usize = 3;
-pub const TIMER_ID_RESTORE_FOLLOWUP: usize = 4;
+// Give a responsive scheduler a chance to supply fresh state before showing the menu.
+const TRAY_MENU_WAIT_MS: u32 = 500;
 
 /// Thread-safe handle for posting wakeups back to the hidden window thread.
 #[derive(Clone, Default)]
 pub struct WindowNotifier {
     hwnd: Arc<AtomicUsize>,
+    tray_status_pending: Arc<AtomicBool>,
 }
 
 impl WindowNotifier {
@@ -65,28 +80,44 @@ impl WindowNotifier {
     }
 
     pub fn notify_sync_lock_timer(&self, logger: &Logger) {
-        self.notify_timer_sync(WM_APP_SYNC_LOCK_TIMER, logger);
+        self.post(WM_APP_SYNC_LOCK_TIMER, logger);
     }
 
     pub fn notify_sync_restore_timer(&self, logger: &Logger) {
-        self.notify_timer_sync(WM_APP_SYNC_RESTORE_TIMER, logger);
+        self.post(WM_APP_SYNC_RESTORE_TIMER, logger);
     }
 
-    fn notify_timer_sync(&self, message: u32, logger: &Logger) {
+    pub fn notify_tray_status_changed(&self, logger: &Logger) {
+        if !self.tray_status_pending.swap(true, Ordering::AcqRel)
+            && !self.post(WM_APP_TRAY_STATUS, logger)
+        {
+            self.tray_status_pending.store(false, Ordering::Release);
+        }
+    }
+
+    fn post(&self, message: u32, logger: &Logger) -> bool {
         let raw = self.hwnd.load(Ordering::Acquire);
         if raw == 0 {
-            return;
+            return false;
         }
         let hwnd = raw as HWND;
         // SAFETY: `hwnd` is a live top-level window handle until cleared before DestroyWindow.
         if unsafe { PostMessageW(hwnd, message, 0, 0) } == 0 {
             // SAFETY: GetLastError has no preconditions.
             let err = unsafe { GetLastError() };
-            logger.warn(
+            let log = if matches!(message, WM_APP_SYNC_LOCK_TIMER | WM_APP_SYNC_RESTORE_TIMER) {
+                Logger::warn
+            } else {
+                Logger::try_warn
+            };
+            log(
+                logger,
                 "post_message_failed",
                 &[("error_code", FieldValue::U64(u64::from(err)))],
             );
+            return false;
         }
+        true
     }
 }
 
@@ -126,6 +157,19 @@ pub trait WindowObserver {
 
     /// Called on explicit quit (`WM_CLOSE`).
     fn on_explicit_quit(&mut self, logger: &Logger);
+
+    fn tray_monitor_status(&self) -> MonitorStatus {
+        MonitorStatus::default()
+    }
+
+    fn on_tray_restore_monitors(&mut self) {}
+
+    fn on_tray_toggle_keep_awake(
+        &mut self,
+        _path: PathBuf,
+        _completion: Sender<std::io::Result<bool>>,
+    ) {
+    }
 }
 
 #[derive(Default)]
@@ -213,8 +257,80 @@ impl Registrations {
     }
 }
 
+#[derive(Clone, Copy)]
+struct PendingTrayMenu {
+    wparam: WPARAM,
+    deadline: Instant,
+}
+
+#[derive(Default)]
+struct TrayMenuQuery {
+    pending_tray_menu: Option<PendingTrayMenu>,
+    // Retain the receiver past the menu deadline until the worker actually finishes.
+    in_flight: Option<Receiver<AutostartItem>>,
+}
+
+impl TrayMenuQuery {
+    fn collect_result(&mut self) -> Option<AutostartItem> {
+        let item = match self.in_flight.as_ref()?.try_recv() {
+            Ok(item) => item,
+            Err(TryRecvError::Disconnected) => AutostartItem::default(),
+            Err(TryRecvError::Empty) => return None,
+        };
+        self.in_flight = None;
+        Some(item)
+    }
+
+    fn finish(&mut self, now: Instant) -> Option<(WPARAM, AutostartItem)> {
+        let menu = self.pending_tray_menu?;
+        let item = if now >= menu.deadline {
+            AutostartItem::default()
+        } else {
+            self.collect_result()?
+        };
+        self.pending_tray_menu = None;
+        Some((menu.wparam, item))
+    }
+}
+
+#[derive(Default)]
+enum AutostartChange {
+    #[default]
+    Idle,
+    Pending {
+        result: Receiver<Result<(), Failure>>,
+        worker: JoinHandle<()>,
+    },
+    Failed(&'static str),
+}
+
+impl AutostartChange {
+    fn notice_key(&self) -> Option<&'static str> {
+        match self {
+            Self::Idle => None,
+            Self::Pending { .. } => Some("tray-status-autostart-pending"),
+            Self::Failed(key) => Some(key),
+        }
+    }
+
+    fn collect(&mut self) -> bool {
+        let Self::Pending { result, .. } = self else {
+            return false;
+        };
+        *self = match result.try_recv() {
+            Ok(Ok(())) => Self::Idle,
+            Ok(Err(failure)) => Self::Failed(
+                autostart_failure_key(failure).unwrap_or("tray-status-autostart-failed"),
+            ),
+            Err(TryRecvError::Disconnected) => Self::Failed("tray-status-autostart-failed"),
+            Err(TryRecvError::Empty) => return false,
+        };
+        true
+    }
+}
+
 struct WindowContext<'a> {
-    logger: &'a Logger,
+    logger: &'a Arc<Logger>,
     core: RefCell<&'a mut CoreState>,
     observer: RefCell<&'a mut dyn WindowObserver>,
     notifier: WindowNotifier,
@@ -224,13 +340,242 @@ struct WindowContext<'a> {
     quit_posted: Cell<bool>,
     panicked: Cell<bool>,
     keep_awake_language_pending: Cell<bool>,
+    tray_language: RefCell<Option<String>>,
+    tray: Presentation,
+    tray_appearance_pending: Cell<bool>,
+    tray_menu_open: Cell<bool>,
+    tray_menu_query: RefCell<TrayMenuQuery>,
+    autostart_change: RefCell<AutostartChange>,
+    keep_awake_toggle: RefCell<Option<Receiver<std::io::Result<bool>>>>,
+    log_path: Option<&'a Path>,
+}
+
+impl WindowContext<'_> {
+    fn tray_adapter(&self, hwnd: HWND) -> Adapter<'_> {
+        Adapter::new(hwnd, self.logger)
+            .with_autostart_notice(self.autostart_change.borrow().notice_key())
+    }
+
+    fn tray_state(&self) -> TrayState {
+        let monitors = self.observer.borrow().tray_monitor_status();
+        let mut state = self.core.borrow().tray_state(monitors);
+        state.can_toggle_keep_awake &= self.keep_awake_toggle.borrow().is_none();
+        state
+    }
+
+    fn collect_keep_awake_toggle(&self) -> bool {
+        let mut pending = self.keep_awake_toggle.borrow_mut();
+        let Some(receiver) = pending.as_ref() else {
+            return false;
+        };
+        let result = match receiver.try_recv() {
+            Ok(result) => result,
+            Err(TryRecvError::Empty) => return false,
+            Err(TryRecvError::Disconnected) => Err(std::io::ErrorKind::BrokenPipe.into()),
+        };
+        *pending = None;
+        drop(pending);
+        self.core
+            .borrow_mut()
+            .complete_keep_awake_toggle(result, self.logger);
+        true
+    }
+
+    fn refresh_tray(&self, hwnd: HWND, cause: Refresh) {
+        if !self.quit_posted.get() && !self.window_destroyed.get() {
+            self.collect_keep_awake_toggle();
+            self.tray.refresh(
+                &self.tray_adapter(hwnd),
+                self.logger,
+                self.tray_state(),
+                cause,
+            );
+        }
+    }
+
+    fn request_tray_menu(&self, hwnd: HWND, wparam: WPARAM) -> LRESULT {
+        if self.quit_posted.get()
+            || self.tray_menu_open.get()
+            || self.tray_menu_query.borrow().pending_tray_menu.is_some()
+        {
+            return 0;
+        }
+        // Claim foreground while handling the shell's input event. The popup adapter repeats
+        // this immediately before tracking, after the scheduler reply or menu deadline.
+        // SAFETY: This is the live hidden window that received the tray callback.
+        unsafe { SetForegroundWindow(hwnd) };
+        self.collect_autostart_change(hwnd);
+        let mut query = self.tray_menu_query.borrow_mut();
+        query.collect_result();
+        if query.in_flight.is_some()
+            || matches!(
+                *self.autostart_change.borrow(),
+                AutostartChange::Pending { .. }
+            )
+        {
+            drop(query);
+            return self.tray_menu(hwnd, wparam, AutostartItem::default());
+        }
+        let deadline = Instant::now() + Duration::from_millis(u64::from(TRAY_MENU_WAIT_MS));
+        // SAFETY: The window belongs to this thread and uses WM_TIMER, with no callback pointer.
+        if unsafe { SetTimer(hwnd, TIMER_ID_TRAY_MENU, TRAY_MENU_WAIT_MS, None) } == 0 {
+            drop(query);
+            return self.tray_menu(hwnd, wparam, AutostartItem::default());
+        }
+        let logger = Arc::clone(self.logger);
+        let notifier = self.notifier.clone();
+        let (send, autostart) = mpsc::channel();
+        // Query the scheduler off the message thread so power and session events still dispatch.
+        match std::thread::Builder::new().spawn(move || {
+            let item =
+                AutostartItem::on_menu_open(|| super::autostart::run(Action::Status, &logger));
+            if send.send(item).is_ok() {
+                notifier.post(WM_APP_TRAY_MENU_READY, &logger);
+            }
+        }) {
+            Ok(_) => {
+                query.in_flight = Some(autostart);
+                query.pending_tray_menu = Some(PendingTrayMenu { wparam, deadline });
+                0
+            }
+            Err(err) => {
+                drop(query);
+                // SAFETY: The window and its timer belong to this thread.
+                unsafe { KillTimer(hwnd, TIMER_ID_TRAY_MENU) };
+                self.log_autostart_worker_error(Action::Status, &err);
+                self.tray_menu(hwnd, wparam, AutostartItem::default())
+            }
+        }
+    }
+
+    fn finish_tray_menu(&self, hwnd: HWND) -> LRESULT {
+        let ready = self.tray_menu_query.borrow_mut().finish(Instant::now());
+        let Some((wparam, item)) = ready else {
+            return 0;
+        };
+        // SAFETY: The window and its timer belong to this thread. Leave an active
+        // timer in place if a stale message arrives before the current deadline.
+        unsafe { KillTimer(hwnd, TIMER_ID_TRAY_MENU) };
+        self.tray_menu(hwnd, wparam, item)
+    }
+
+    fn log_autostart_worker_error(&self, action: Action, err: &std::io::Error) {
+        use windows_sys::Win32::Foundation::ERROR_GEN_FAILURE;
+        let code = err
+            .raw_os_error()
+            .map_or(ERROR_GEN_FAILURE, |code| code as u32);
+        self.logger.try_warn(
+            "autostart_failed",
+            &[
+                ("action", FieldValue::Str(action.code())),
+                ("stage", FieldValue::Str("tray_worker")),
+                ("os_error", FieldValue::U64(u64::from(code))),
+            ],
+        );
+    }
+
+    fn collect_autostart_change(&self, hwnd: HWND) {
+        let changed = self.autostart_change.borrow_mut().collect();
+        if changed {
+            self.refresh_tray(hwnd, Refresh::AppearanceChanged);
+        }
+    }
+
+    fn change_autostart(&self, hwnd: HWND, action: Action) {
+        if matches!(
+            *self.autostart_change.borrow(),
+            AutostartChange::Pending { .. }
+        ) {
+            return;
+        }
+        let logger = Arc::clone(self.logger);
+        let notifier = self.notifier.clone();
+        let (send, result) = mpsc::channel();
+        let worker = std::thread::Builder::new().spawn(move || {
+            let outcome = super::autostart::run(action, &logger).map(|_| ());
+            if send.send(outcome).is_ok() {
+                notifier.post(WM_APP_AUTOSTART_CHANGED, &logger);
+            }
+        });
+        *self.autostart_change.borrow_mut() = match worker {
+            Ok(worker) => AutostartChange::Pending { result, worker },
+            Err(err) => {
+                self.log_autostart_worker_error(action, &err);
+                AutostartChange::Failed("tray-status-autostart-failed")
+            }
+        };
+        self.refresh_tray(hwnd, Refresh::AppearanceChanged);
+    }
+
+    fn tray_menu(&self, hwnd: HWND, wparam: WPARAM, autostart: AutostartItem) -> LRESULT {
+        if self.quit_posted.get()
+            || self.window_destroyed.get()
+            || self.tray_menu_open.replace(true)
+        {
+            return 0;
+        }
+        let shell = self.tray_adapter(hwnd);
+        if self.collect_keep_awake_toggle() {
+            self.refresh_tray(hwnd, Refresh::StateChanged);
+        }
+        let state = self.tray_state();
+        let selected = shell.show_menu(state, wparam, self.log_path.is_some(), autostart);
+        self.tray_menu_open.set(false);
+        if self.quit_posted.get() || self.window_destroyed.get() {
+            return 0;
+        }
+        let item = match selected {
+            Ok(Some(item)) => item,
+            Ok(None) => return 0,
+            Err(failure) => {
+                failure.log(self.logger);
+                return 0;
+            }
+        };
+        item.log(self.logger);
+        if let Some(observation) = item.observation() {
+            return dispatch_window_observation(self, hwnd, WM_CLOSE, observation);
+        }
+        match item {
+            MenuAction::ToggleKeepAwake => {
+                if self.keep_awake_toggle.borrow().is_none()
+                    && let Some(path) = self.core.borrow().keep_awake_config_path()
+                {
+                    let (completion, receiver) = mpsc::channel();
+                    self.observer
+                        .borrow_mut()
+                        .on_tray_toggle_keep_awake(path.to_owned(), completion);
+                    *self.keep_awake_toggle.borrow_mut() = Some(receiver);
+                }
+                self.refresh_tray(hwnd, Refresh::StateChanged);
+            }
+            MenuAction::RestoreMonitors => {
+                self.observer.borrow_mut().on_tray_restore_monitors();
+            }
+            MenuAction::OpenLogs => {
+                if let Some(path) = self.log_path
+                    && let Err(failure) = shell.open_logs(path)
+                {
+                    failure.log(self.logger);
+                }
+            }
+            MenuAction::ToggleAutostart => {
+                if let Some(action) = autostart.action() {
+                    self.change_autostart(hwnd, action);
+                }
+            }
+            _ => {}
+        }
+        0
+    }
 }
 
 /// Creates the hidden top-level notification window and runs the Win32 message loop until exit.
 pub fn run_event_loop(
-    logger: &Logger,
+    logger: &Arc<Logger>,
     core: &mut CoreState,
     observer: &mut dyn WindowObserver,
+    log_path: Option<&Path>,
 ) -> Result<u8, &'static str> {
     // SAFETY: GetModuleHandleW(null) returns the current executable's HMODULE/HINSTANCE.
     let hinstance: HINSTANCE = unsafe { GetModuleHandleW(std::ptr::null()) };
@@ -288,7 +633,15 @@ pub fn run_event_loop(
         window_destroyed: Cell::new(false),
         quit_posted: Cell::new(false),
         panicked: Cell::new(false),
+        tray: Presentation::default(),
+        tray_appearance_pending: Cell::new(false),
+        tray_menu_open: Cell::new(false),
+        tray_menu_query: RefCell::default(),
+        autostart_change: RefCell::default(),
+        keep_awake_toggle: RefCell::new(None),
+        log_path,
         keep_awake_language_pending: Cell::new(false),
+        tray_language: RefCell::new(crate::i18n::windows_ui_language()),
     }));
 
     let empty_title = [0u16; 1];
@@ -335,6 +688,7 @@ pub fn run_event_loop(
             .borrow_mut()
             .on_window_ready(logger, display_registered, notifier.clone());
     apply_window_commands(hwnd, logger, &init_cmds);
+    ctx_ref.refresh_tray(hwnd, Refresh::StateChanged);
 
     // SAFETY: MSG is a plain C struct where zeroed initialization is valid.
     let mut msg: MSG = unsafe { std::mem::zeroed() };
@@ -385,8 +739,15 @@ pub fn run_event_loop(
         }
     }
 
-    // SAFETY: Same as above; WM_NCDESTROY cleared GWLP_USERDATA when DestroyWindow succeeded.
-    let panicked = unsafe { &*ctx_ptr }.panicked.get();
+    // SAFETY: The context is still live. The message loop and window callbacks have returned.
+    let ctx = unsafe { &*ctx_ptr };
+    let panicked = ctx.panicked.get();
+    if !ctx.core.borrow().is_end_session_ending()
+        && let AutostartChange::Pending { worker, .. } = ctx.autostart_change.take()
+    {
+        // Finish any accepted write before returning to core and releasing its singleton.
+        let _ = worker.join();
+    }
     if destroy_ok {
         // SAFETY: DestroyWindow succeeded (or WM_DESTROY already completed) and GWLP_USERDATA
         // has been cleared, so no callback can reach ctx_ptr again; reclaim the allocation once.
@@ -619,6 +980,12 @@ fn handle_message(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESU
     if msg == WM_DESTROY {
         ctx.notifier.clear();
         ctx.window_destroyed.set(true);
+        ctx.tray_menu_query.borrow_mut().pending_tray_menu = None;
+        // SAFETY: The window and its timer belong to this thread.
+        unsafe { KillTimer(hwnd, TIMER_ID_TRAY_MENU) };
+        if !ctx.core.borrow().is_end_session_ending() {
+            ctx.tray.remove(&Adapter::new(hwnd, ctx.logger), ctx.logger);
+        }
         ctx.registrations.unregister_all(hwnd, ctx.logger);
         // Drop the RefCell borrow before PostQuitMessage so no borrow spans a Win32 call.
         let action = ctx
@@ -649,9 +1016,58 @@ fn handle_message(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESU
         return 0;
     }
 
+    if msg == WM_TRAY_CALLBACK {
+        return if opens_menu(lparam) {
+            ctx.request_tray_menu(hwnd, wparam)
+        } else {
+            0
+        };
+    }
+    if msg == WM_APP_TRAY_MENU_READY || (msg == WM_TIMER && wparam == TIMER_ID_TRAY_MENU) {
+        return ctx.finish_tray_menu(hwnd);
+    }
+    if msg == WM_APP_AUTOSTART_CHANGED {
+        ctx.collect_autostart_change(hwnd);
+        return 0;
+    }
+
+    if msg == WM_APP_TRAY_STATUS {
+        ctx.notifier
+            .tray_status_pending
+            .store(false, Ordering::Release);
+        ctx.refresh_tray(hwnd, Refresh::StateChanged);
+        return 0;
+    }
+    if msg == WM_APP_TRAY_APPEARANCE {
+        ctx.tray_appearance_pending.set(false);
+        ctx.refresh_tray(hwnd, Refresh::AppearanceChanged);
+        return 0;
+    }
+    if (matches!(msg, WM_DPICHANGED | WM_SYSCOLORCHANGE)
+        || (msg == WM_SETTINGCHANGE
+            && (wparam == SPI_SETHIGHCONTRAST as usize || is_immersive_color_set(lparam))))
+        && !ctx.tray_appearance_pending.replace(true)
+        && !ctx.notifier.post(WM_APP_TRAY_APPEARANCE, ctx.logger)
+    {
+        ctx.tray_appearance_pending.set(false);
+    }
+
     if msg == WM_APP_KEEP_AWAKE_LANGUAGE {
         ctx.keep_awake_language_pending.set(false);
         ctx.core.borrow_mut().refresh_keep_awake_language();
+        let locale = crate::i18n::windows_ui_language();
+        let changed = *ctx.tray_language.borrow() != locale;
+        if changed {
+            ctx.tray_language.replace(locale);
+        }
+        ctx.refresh_tray(
+            hwnd,
+            if changed {
+                Refresh::AppearanceChanged
+            } else {
+                Refresh::StateChanged
+            },
+        );
         return 0;
     }
     // The broadcast can be reentrant. Coalesce it and recheck after returning to the loop.
@@ -698,16 +1114,31 @@ fn handle_message(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESU
         return unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) };
     };
 
+    dispatch_window_observation(ctx, hwnd, msg, obs)
+}
+
+fn dispatch_window_observation(
+    ctx: &WindowContext<'_>,
+    hwnd: HWND,
+    msg: u32,
+    obs: Observation,
+) -> LRESULT {
     // Bind `action` and observer commands first so RefCell borrows are dropped before Win32 calls.
-    let (action, cmds) = {
+    let (action, cmds, keep_awake_changed) = {
         let mut core = ctx.core.borrow_mut();
         let mut observer = ctx.observer.borrow_mut();
-        crate::core::dispatch_observation(&mut core, &mut **observer, ctx.logger, obs)
+        let before = core.keep_awake_active();
+        let (action, cmds) =
+            crate::core::dispatch_observation(&mut core, &mut **observer, ctx.logger, obs);
+        (action, cmds, before != core.keep_awake_active())
     };
     apply_window_commands(hwnd, ctx.logger, &cmds);
 
     match action {
         EventAction::Continue => {
+            if let Some(refresh) = Refresh::for_observation(obs, keep_awake_changed) {
+                ctx.refresh_tray(hwnd, refresh);
+            }
             if msg == WM_POWERBROADCAST {
                 TRUE as LRESULT
             } else {
@@ -721,11 +1152,32 @@ fn handle_message(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESU
             // returns; if the message loop drains WM_QUIT normally, run_event_loop unregisters.
             if !ctx.quit_posted.replace(true) {
                 // SAFETY: PostQuitMessage(0) exits the thread's GetMessageW loop with code 0.
-                unsafe { PostQuitMessage(0) };
+                unsafe {
+                    if ctx.tray_menu_open.get() {
+                        EndMenu();
+                    }
+                    PostQuitMessage(0);
+                }
             }
             0
         }
     }
+}
+
+fn is_immersive_color_set(lparam: LPARAM) -> bool {
+    if lparam == 0 {
+        return false;
+    }
+    let value = lparam as *const u16;
+    "ImmersiveColorSet"
+        .encode_utf16()
+        .chain([0])
+        .enumerate()
+        .all(|(index, ch)| {
+            // SAFETY: WM_SETTINGCHANGE supplies a terminated UTF-16 string. Comparing
+            // through the terminator or first mismatch avoids reading past it.
+            unsafe { *value.add(index) == ch }
+        })
 }
 
 fn decode_power_broadcast(event: u32, lparam: LPARAM) -> Option<Observation> {
@@ -782,4 +1234,101 @@ const fn bytes_eq_8(a: [u8; 8], b: [u8; 8]) -> bool {
 
 fn to_wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
+#[cfg(test)]
+mod autostart_tests {
+    use super::*;
+    use crate::autostart::Status;
+
+    fn pending_query(deadline: Instant) -> (TrayMenuQuery, Sender<AutostartItem>) {
+        let (send, receive) = mpsc::channel();
+        (
+            TrayMenuQuery {
+                pending_tray_menu: Some(PendingTrayMenu {
+                    wparam: 42,
+                    deadline,
+                }),
+                in_flight: Some(receive),
+            },
+            send,
+        )
+    }
+
+    #[test]
+    fn tray_menu_uses_ready_results_and_clears_a_scheduler_failure() {
+        let now = Instant::now();
+        for result in [Ok(Status::On), Err(Failure::os("query_task", 5))] {
+            let (mut query, send) = pending_query(now + Duration::from_secs(1));
+            let item = AutostartItem::on_menu_open(|| result);
+            assert_eq!(query.finish(now), None);
+            send.send(item).unwrap();
+            assert_eq!(query.finish(now), Some((42, item)));
+            assert!(query.pending_tray_menu.is_none());
+            assert!(query.in_flight.is_none());
+            assert_eq!(query.finish(now), None);
+        }
+    }
+
+    #[test]
+    fn tray_menu_times_out_without_releasing_the_in_flight_query_or_reopening() {
+        let deadline = Instant::now();
+        let (mut query, send) = pending_query(deadline);
+        assert_eq!(query.finish(deadline), Some((42, AutostartItem::default())));
+        assert!(query.pending_tray_menu.is_none());
+        assert_eq!(query.collect_result(), None);
+        assert!(query.in_flight.is_some());
+
+        let late = AutostartItem::on_menu_open(|| Ok(Status::On));
+        send.send(late).unwrap();
+        assert_eq!(query.finish(deadline), None);
+        assert_eq!(query.collect_result(), Some(late));
+        assert!(query.in_flight.is_none());
+    }
+
+    #[test]
+    fn tray_menu_deadline_handles_a_lost_wakeup_or_disconnected_worker() {
+        let deadline = Instant::now();
+        for send_result in [true, false] {
+            let (mut query, send) = pending_query(deadline);
+            if send_result {
+                send.send(AutostartItem::on_menu_open(|| Ok(Status::On)))
+                    .unwrap();
+            }
+            drop(send);
+            assert_eq!(query.finish(deadline), Some((42, AutostartItem::default())));
+            assert!(query.pending_tray_menu.is_none());
+            assert!(query.collect_result().is_some());
+            assert!(query.in_flight.is_none());
+        }
+    }
+
+    #[test]
+    fn autostart_change_shows_pending_then_visibly_reports_failure() {
+        use crate::autostart::{BUSY_OR_BLOCKED, PATH_CONTAINS_PERCENT};
+
+        let percent = Failure::os(PATH_CONTAINS_PERCENT, 123);
+        let rejected = Failure::os(BUSY_OR_BLOCKED, 170);
+        let timeout = Failure::uncertain("create_task", 1460);
+        for (failure, key) in [
+            (percent, "tray-status-autostart-path-percent"),
+            (rejected, "tray-status-autostart-busy-or-blocked"),
+            (timeout, "tray-status-autostart-uncertain"),
+            (
+                Failure::schtasks("create_task", 5),
+                "tray-status-autostart-failed",
+            ),
+        ] {
+            let (send, result) = mpsc::channel();
+            let mut state = AutostartChange::Pending {
+                result,
+                worker: std::thread::spawn(|| ()),
+            };
+            assert_eq!(state.notice_key(), Some("tray-status-autostart-pending"));
+            assert!(!state.collect());
+            send.send(Err(failure)).unwrap();
+            assert!(state.collect());
+            assert_eq!(state.notice_key(), Some(key));
+        }
+    }
 }
