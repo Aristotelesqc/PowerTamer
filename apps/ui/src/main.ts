@@ -1,12 +1,19 @@
 import './styles/index.css';
 import { invoke, isTauri } from '@tauri-apps/api/core';
+import { listen } from '@tauri-apps/api/event';
 import { mount, tick } from 'svelte';
+import { createShellReader, type AccentRamp, type ShellState } from './accent-refresh';
 import { setLocale, t } from './i18n.svelte';
 import SettingsView from './views/SettingsView.svelte';
 
-interface ShellState {
-  language: string;
-  mica: boolean;
+function applyAccent(ramp: AccentRamp): void {
+  const style = document.documentElement.style;
+  style.setProperty('--win-accent', ramp.accent);
+  style.setProperty('--win-accent-light-1', ramp.light1);
+  style.setProperty('--win-accent-light-2', ramp.light2);
+  style.setProperty('--win-accent-light-3', ramp.light3);
+  style.setProperty('--win-accent-dark-1', ramp.dark1);
+  style.setProperty('--win-accent-dark-2', ramp.dark2);
 }
 
 async function start(): Promise<void> {
@@ -16,8 +23,23 @@ async function start(): Promise<void> {
   const native = isTauri();
   let language = navigator.language;
   if (native) {
+    const readShell = createShellReader(() => invoke<ShellState>('get_shell_state'), applyAccent);
+
     try {
-      const state = await invoke<ShellState>('get_shell_state');
+      // Subscribe before reading so a change during startup also refreshes the ramp.
+      await listen(
+        'accent-changed',
+        () => {
+          void readShell().catch((error: unknown) => console.error('UI_ACCENT_REFRESH_FAILED', error));
+        },
+        { target: { kind: 'WebviewWindow', label: 'main' } },
+      );
+    } catch (error) {
+      console.error('UI_ACCENT_LISTEN_FAILED', error);
+    }
+
+    try {
+      const state = await readShell();
       language = state.language;
       document.documentElement.dataset.backdrop = state.mica ? 'mica' : 'solid';
     } catch (error) {

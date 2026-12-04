@@ -23,11 +23,15 @@ const CSS_KEYWORDS = [
   'none',
   'auto',
   '0',
-  '"Segoe UI Variable Text",',
-  '"Segoe UI",',
-  'system-ui,',
-  'sans-serif',
 ];
+
+const nonTokenValues = {
+  '/^transition/': ['/\\ball\\b/'],
+  outline: ['none', '0'],
+  'scrollbar-width': ['thin', 'none'],
+  '/^(text-align|float|clear)$/': ['left', 'right'],
+};
+const oklchMix = '/color-mix\\(\\s*in\\s+oklch/i';
 
 /** @type {import('stylelint').Config} */
 export default {
@@ -49,28 +53,35 @@ export default {
       'oklab',
       'lab',
       'lch',
+      'color',
     ],
 
     'scale-unlimited/declaration-strict-value': [
       [
         'color',
         'background-color',
-        '/border.*-color$/',
+        '/^border.*-(color|width)$/',
         'outline-color',
+        'outline-width',
+        'outline-offset',
         'fill',
         'stroke',
         'font-family',
         'font-size',
         'font-weight',
         'line-height',
-        'border-radius',
+        '/^border.*radius$/',
         'gap',
         'row-gap',
         'column-gap',
         '/^padding/',
         '/^margin/',
         'transition-duration',
+        'transition-delay',
+        'transition-timing-function',
         'animation-duration',
+        'animation-delay',
+        'animation-timing-function',
         'box-shadow',
         'z-index',
       ],
@@ -89,14 +100,8 @@ export default {
     'max-nesting-depth': [3, { ignore: ['blockless-at-rules', 'pseudo-classes'] }],
 
     'property-disallowed-list': [
-      'margin-left',
-      'margin-right',
-      'margin-top',
-      'margin-bottom',
-      'padding-left',
-      'padding-right',
-      'padding-top',
-      'padding-bottom',
+      '/^(margin|padding|border)-(top|right|bottom|left)(-|$)/',
+      '/^(min-|max-)?(width|height)$/',
       'top',
       'right',
       'bottom',
@@ -104,10 +109,9 @@ export default {
     ],
 
     'declaration-property-value-disallowed-list': {
-      '/^transition/': ['/\\ball\\b/'],
-      outline: ['none', '0'],
-      'scrollbar-width': ['thin', 'none'],
-      '/.+/': ['/color-mix\\(\\s*in\\s+oklch/i'],
+      ...nonTokenValues,
+      // Lengths in declarations are design values. Zero, percentages and grid ratios are structural.
+      '/.+/': [oklchMix, '/(?:^|[\\s,(+*/-])(?:\\d*\\.)?\\d+(?:px|r?em|r?lh|ch|ex|cap|cm|mm|in|pt|pc)\\b/i'],
     },
   },
   overrides: [
@@ -124,6 +128,9 @@ export default {
         'color-no-hex': null,
         'function-disallowed-list': ['oklch', 'oklab', 'lab', 'lch'],
         'scale-unlimited/declaration-strict-value': null,
+        'declaration-property-value-disallowed-list': { ...nonTokenValues, '/.+/': [oklchMix] },
+        // Source annotations are kept adjacent to their declarations.
+        'comment-empty-line-before': null,
       },
     },
     {
@@ -148,6 +155,7 @@ export default {
       files: ['src/styles/utilities.css'],
       rules: {
         'selector-class-pattern': '^u-[a-z][a-z0-9]*(-[a-z0-9]+)*$',
+        'declaration-no-important': null,
       },
     },
     {

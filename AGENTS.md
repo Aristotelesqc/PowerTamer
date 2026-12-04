@@ -185,11 +185,14 @@ running Cargo or Tauri commands. See [the UI README](apps/ui/README.md).
 pnpm --dir apps/ui install --frozen-lockfile
 pnpm --dir apps/ui run lint
 pnpm --dir apps/ui run check
-pnpm --dir apps/ui run build
+pnpm --dir apps/ui run check:architecture
+pnpm --dir apps/ui run check:tokens
+pnpm --dir apps/ui run lint:design
+pnpm --dir apps/ui run test:frontend
 cargo fmt --manifest-path apps/ui/src-tauri/Cargo.toml --check
 cargo clippy --manifest-path apps/ui/src-tauri/Cargo.toml --locked --all-targets -- -D warnings
 cargo test --manifest-path apps/ui/src-tauri/Cargo.toml --locked
-pnpm --dir apps/ui exec tauri build --no-bundle -- --locked
+pnpm --dir apps/ui exec tauri build --no-bundle '--' --locked
 ```
 
 Run `pnpm --dir apps/ui exec tauri dev` to open the window with Vite running locally.
