@@ -286,6 +286,8 @@ pub enum Freshness {
     Pending,
     Unavailable,
     ObservedAt(u64),
+    /// Cached evidence with its original observation timestamp.
+    StaleAt(u64),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
