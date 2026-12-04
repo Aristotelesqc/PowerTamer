@@ -42,3 +42,53 @@ preview-notice-critical-message = Review your settings before continuing with di
 preview-notice-action = Review the details of this notice
 preview-notice-reviewed = You have reviewed this notice.
 preview-notices-reset = Restore the sample notices
+
+preview-expanders = Settings expanders
+preview-expander-title = Display power settings for all connected monitors
+preview-expander-description = Review how the connected monitors behave when this computer is idle.
+preview-expander-summary = Custom settings
+preview-expander-body = These preferences apply when the computer is running on battery power.
+preview-expander-open = Advanced settings for restoring your display configuration
+preview-expander-collapse = Collapse these settings and return to the header
+preview-expander-disabled = Display power settings are unavailable during diagnostics
+
+preview-selects = Selection lists
+preview-select-label = Power profile to use while this computer is running on battery power
+preview-select-placeholder = Choose a power profile for the connected displays
+preview-select-disabled = Power profile locked while the battery diagnostics are running
+preview-option-balanced = Balance energy use and responsiveness during everyday work
+preview-option-efficient = Save energy while keeping the current display configuration
+preview-option-unavailable = Maximum performance is unavailable on battery power
+
+preview-sliders = Sliders
+preview-slider-label = Minimum brightness when automatic display dimming is active
+preview-slider-disabled = Brightness threshold locked while the monitor is being identified
+
+preview-numbers = Number inputs
+preview-number-help = Enter a value from 10 to 120 in increments of 5, then press Enter or leave the field.
+preview-number-label = Delay in seconds before restoring the original display configuration
+preview-number-disabled = Restoration delay locked while the display diagnostics are running
+preview-number-error-number = Enter a number. The last confirmed value is still saved.
+preview-number-error-bounds = Enter a number from 10 to 120. The last confirmed value is still saved.
+preview-number-error-step = Enter a multiple of 5. The last confirmed value is still saved.
+
+preview-dialogs = Dialogs
+preview-dialog-open-standard = Open the confirmation dialog for the connected displays
+preview-dialog-open-wide = Open the wide dialog with an unavailable action
+preview-dialog-open-review = Open the review dialog with a single close button
+preview-dialog-title = Review the power settings for your connected displays
+preview-dialog-body = These settings affect the connected monitors. Review the current configuration before confirming the change.
+preview-dialog-body-wide = Applying these preferences changes when automatic dimming begins and when the original display configuration is restored. The sample action is unavailable while the display diagnostics are running.
+preview-dialog-close = Close and return to the display settings preview
+preview-dialog-primary = Confirm the display power settings
+preview-dialog-result-close = The dialog was closed with its close button.
+preview-dialog-result-escape = The dialog was closed with Escape.
+preview-dialog-result-primary = The display power settings were confirmed.
+
+preview-menus = Menus
+preview-menu-label = More actions for your display power configuration
+preview-menu-disabled = Additional actions are unavailable during display diagnostics
+preview-menu-options = Review the settings for the active power profile
+preview-menu-unavailable = Export is unavailable while diagnostics are running
+preview-menu-displays = Include the currently connected displays in the report
+preview-menu-timers = Include the automatic dimming and restoration delays in the report
