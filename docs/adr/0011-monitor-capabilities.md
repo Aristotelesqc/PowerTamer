@@ -251,8 +251,8 @@ shows that the selected mode prevents the applicable loop. Standby alone gives n
 
 Offer per-monitor timeouts within the Windows timeout and a separate pre-timeout Off choice at
 lock. Read the active AC/DC and lock-screen timeouts when needed using `PowerGetActiveScheme`,
-`PowerReadACValueIndex` and `PowerReadDCValueIndex`. Never gives the pre-timeout policy no
-deadline. [#19].
+`PowerReadACValueIndex` and `PowerReadDCValueIndex`. If the relevant Windows timeout is set to
+**Never**, schedule no pre-timeout Off deadline. [#19].
 
 **Wake before Windows display-off.** A pre-timeout Off needs a verified per-monitor wake path
 that works before Windows sends a global display-state change. While an owned Off record is

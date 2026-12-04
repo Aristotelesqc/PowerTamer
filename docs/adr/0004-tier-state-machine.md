@@ -67,6 +67,9 @@ Control states (`Disabled`, `Paused`, `Shutdown`, `Manual override`, `Remote-str
 
 Modules own concrete mechanisms; leaving `Drowsy` removes only transient tier-layer restrictions.
 
+*When [ADR 0011](0011-monitor-capabilities.md#supersedes) is accepted and its replacement ships,
+instance- and connection-scoped evidence replaces model quirks in the `Away` display policy above.*
+
 **Away display policy and HPD:** Turning a monitor off over DDC/CI on DisplayPort can drop Hot Plug
 Detect (HPD), which Windows treats as an unplug and which breaks DXGI Desktop Duplication capture.
 For remote streaming with physical monitors off, the recommended setup is a virtual display (IddCx or
@@ -74,9 +77,9 @@ dummy plug) plus a remote-stream lease, or DDC/CI on a link that keeps HPD (e.g.
 deep sleep disabled). Per-model HPD retention feeds the monitor quirks table in `docs/spec.md` as
 detected data, never assumed.
 
-*Amended by proposed [ADR 0011](0011-monitor-capabilities.md#supersedes): its replacement
-uses per-instance HPD observations for the Away display policy and the HPD verification claim
-below. The tier and remote-stream rules still apply.*
+*The [Monitors section of the spec](../spec.md#monitors) describes the v0.1 quirk policy. When
+[ADR 0011](0011-monitor-capabilities.md#supersedes) is accepted and its replacement ships,
+HPD evidence is scoped to the instance and connection.*
 
 ### 2. Independent inputs
 
@@ -474,6 +477,8 @@ a 10-minute (`600 s`) window**.
   against user, elevated, and service hosts; confirm fallback to unbound caller-capped leases (`<= 4 h`).
 - **Passive virtual-only display *(post-#13 extension)* & DP HPD quirks:** Verify `WM_DISPLAYCHANGE` +
   `QueryDisplayConfig` IddCx detection and per-model DP HPD behaviour under `VCP 0xD6 = 4/5`.
+  *When [ADR 0011](0011-monitor-capabilities.md#supersedes) is accepted and its replacement ships,
+  verify DP HPD behaviour per instance and connection.*
 - **Away inhibitors & display timeout `"never"`:** Verify `SystemExecutionState` (`PowerRequestDisplayRequired`),
   `SHQueryUserNotificationState`, and `GUID_SESSION_USER_PRESENCE` when video timeout is `0`.
 - **WTS cross-session inspection, `GUID_CONSOLE_DISPLAY_STATE` under RDP, `RegisterSuspendResumeNotification`,
