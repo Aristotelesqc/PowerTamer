@@ -181,6 +181,7 @@ pub struct JournalEntry {
     pub updated_at_utc: String,
     pub missing_since_utc: Option<String>,
     pub unseen_startups: u32,
+    pub connection: Option<crate::monitors::connection::ConnectionEvidence>,
 }
 
 /// Root document of a per-session journal file.

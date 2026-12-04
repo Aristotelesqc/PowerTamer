@@ -1062,6 +1062,7 @@ mod tests {
             updated_at_utc: "2024-02-29T12:34:56.789Z".to_string(),
             missing_since_utc: None,
             unseen_startups: 0,
+            connection: None,
         };
         writer
             .persist_intent(intent.clone(), &logger)
@@ -1121,6 +1122,7 @@ mod tests {
             updated_at_utc: "2024-02-29T12:34:56.789Z".to_string(),
             missing_since_utc: None,
             unseen_startups: 0,
+            connection: None,
         };
 
         assert_eq!(
@@ -1236,6 +1238,7 @@ mod tests {
             updated_at_utc: "2024-02-29T12:34:56.789Z".to_string(),
             missing_since_utc: None,
             unseen_startups: 0,
+            connection: None,
         };
 
         let writer_bg = Arc::clone(&writer);
@@ -1344,6 +1347,7 @@ mod tests {
             updated_at_utc: "2024-02-29T12:34:56.789Z".to_string(),
             missing_since_utc: None,
             unseen_startups: 0,
+            connection: None,
         };
 
         let writer_bg = Arc::clone(&writer);

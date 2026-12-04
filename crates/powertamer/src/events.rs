@@ -126,6 +126,7 @@ pub enum Observation {
     TaskbarCreated,
     DisplayChange,
     LockDeadline,
+    RestoreFollowupTimeout,
     StartupReconcileTimeout,
     LeaseStabilizeTimeout,
     QueryEndSession {

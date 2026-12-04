@@ -2,6 +2,13 @@
   import { onMount, tick } from 'svelte';
   import { getLocale, setLocale, t, type Locale } from './lib/i18n.svelte';
   import {
+    checkMount,
+    checkPage,
+    recordTelemetrySample,
+    showCheckedWindow,
+    startTelemetryCheck,
+  } from './lib/self-check';
+  import {
     applyAccentRamp,
     applyBackdrop,
     exitOnShowFailure,
@@ -64,7 +71,13 @@
 
   async function revealWindowSafely(): Promise<boolean> {
     try {
-      await withTimeout(showMainWindow(), SHOW_WINDOW_TIMEOUT_MS, 'SHOW_WINDOW_TIMEOUT');
+      await withTimeout(
+        (async () => {
+          if (!(await showCheckedWindow())) await showMainWindow();
+        })(),
+        SHOW_WINDOW_TIMEOUT_MS,
+        'SHOW_WINDOW_TIMEOUT',
+      );
       return true;
     } catch (err) {
       console.error('Failed to show main window:', err);
@@ -117,6 +130,7 @@
       stopAccent = unlistenAccent;
 
       const unsubTelemetry = await subscribeTelemetry((sample) => {
+        recordTelemetrySample();
         telemetryError = null;
         const next = [...samples, sample].slice(-60);
         samples = next;
@@ -159,9 +173,11 @@
 
       await tick();
       if (destroyed || myAttempt !== attemptId) return;
+      await checkMount();
       const shown = await revealWindowSafely();
       if (!shown || destroyed || myAttempt !== attemptId) return;
 
+      startTelemetryCheck();
       await startLiveSubscriptions(myAttempt);
     } catch (err) {
       if (destroyed || myAttempt !== attemptId) return;
@@ -212,6 +228,7 @@
 
   onMount(() => {
     destroyed = false;
+    void checkPage().catch(console.error);
     void runBootstrap();
 
     return () => {

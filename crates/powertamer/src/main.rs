@@ -6,7 +6,11 @@ mod clock;
 mod core;
 mod events;
 mod gate;
+#[cfg(any(windows, test))]
+mod i18n;
 mod journal;
+#[cfg(any(windows, test))]
+mod keep_awake;
 mod log;
 mod monitors;
 mod paths;
@@ -41,6 +45,10 @@ enum CliAction {
         wake_at_lock: Option<bool>,
         config_dir: Option<PathBuf>,
     },
+    KeepAwake {
+        enabled: bool,
+        config_dir: Option<PathBuf>,
+    },
     RestoreOwned {
         journal_dir: Option<PathBuf>,
     },
@@ -60,6 +68,8 @@ enum CliError {
     MissingOptOutTarget,
     MissingWakeAtLock,
     InvalidWakeAtLock(String),
+    MissingKeepAwake,
+    InvalidKeepAwake(String),
     ConflictingActions,
     UnknownArg(String),
 }
@@ -71,6 +81,7 @@ enum RequestedMode {
     ListMonitors,
     OptIn(String),
     OptOut(String),
+    KeepAwake(bool),
     RestoreOwned,
     Forget(ForgetTarget),
 }
@@ -80,6 +91,15 @@ fn parse_bool_flag(raw: &str) -> Result<bool, CliError> {
         "true" => Ok(true),
         "false" => Ok(false),
         other => Err(CliError::InvalidWakeAtLock(other.to_string())),
+    }
+}
+
+fn parse_keep_awake(raw: &str) -> Result<RequestedMode, CliError> {
+    match raw {
+        "on" => Ok(RequestedMode::KeepAwake(true)),
+        "off" => Ok(RequestedMode::KeepAwake(false)),
+        "" => Err(CliError::MissingKeepAwake),
+        other => Err(CliError::InvalidKeepAwake(other.to_owned())),
     }
 }
 
@@ -102,6 +122,11 @@ where
             set_mode(&mut mode, RequestedMode::ListMonitors)?;
         } else if arg == "--restore-owned" {
             set_mode(&mut mode, RequestedMode::RestoreOwned)?;
+        } else if arg == "--keep-awake" {
+            let value = iter.next().ok_or(CliError::MissingKeepAwake)?;
+            set_mode(&mut mode, parse_keep_awake(&value)?)?;
+        } else if let Some(value) = arg.strip_prefix("--keep-awake=") {
+            set_mode(&mut mode, parse_keep_awake(value)?)?;
         } else if arg == "--opt-in" {
             let value = iter.next().ok_or(CliError::MissingOptInTarget)?;
             if value.is_empty() {
@@ -200,6 +225,7 @@ where
                 | RequestedMode::ListMonitors
                 | RequestedMode::OptIn(_)
                 | RequestedMode::OptOut(_)
+                | RequestedMode::KeepAwake(_)
         )
     {
         return Err(CliError::ConflictingActions);
@@ -221,6 +247,10 @@ where
         RequestedMode::OptOut(resource_id) => Ok(CliAction::OptOut {
             resource_id,
             wake_at_lock,
+            config_dir,
+        }),
+        RequestedMode::KeepAwake(enabled) => Ok(CliAction::KeepAwake {
+            enabled,
             config_dir,
         }),
         RequestedMode::RestoreOwned => Ok(CliAction::RestoreOwned { journal_dir }),
@@ -264,6 +294,10 @@ fn main() -> ExitCode {
                     wake_at_lock,
                     config_dir,
                 }) => cli::run_opt_out(resource_id, wake_at_lock, config_dir),
+                Ok(CliAction::KeepAwake {
+                    enabled,
+                    config_dir,
+                }) => cli::run_keep_awake(enabled, config_dir),
                 Ok(CliAction::RestoreOwned { journal_dir }) => cli::run_restore_owned(journal_dir),
                 Ok(CliAction::Forget {
                     target,
@@ -302,6 +336,14 @@ fn main() -> ExitCode {
                     cli::write_stderr_line(&format!(
                         "powertamer: invalid_arg: --wake-at-lock={val}"
                     ));
+                    ExitCode::from(2)
+                }
+                Err(CliError::MissingKeepAwake) => {
+                    cli::write_stderr_line("powertamer: missing_arg: --keep-awake");
+                    ExitCode::from(2)
+                }
+                Err(CliError::InvalidKeepAwake(val)) => {
+                    cli::write_stderr_line(&format!("powertamer: invalid_arg: --keep-awake={val}"));
                     ExitCode::from(2)
                 }
                 Err(CliError::ConflictingActions) => {
@@ -354,6 +396,41 @@ mod tests {
 
     fn args(items: &[&str]) -> Vec<String> {
         items.iter().map(|s| (*s).to_string()).collect()
+    }
+
+    #[test]
+    fn parses_keep_awake_as_an_exclusive_offline_action() {
+        assert_eq!(
+            parse_args(args(&[
+                "powertamer",
+                "--keep-awake",
+                "on",
+                "--config-dir=cfg"
+            ])),
+            Ok(CliAction::KeepAwake {
+                enabled: true,
+                config_dir: Some(PathBuf::from("cfg"))
+            })
+        );
+        assert_eq!(
+            parse_args(args(&["powertamer", "--keep-awake=off"])),
+            Ok(CliAction::KeepAwake {
+                enabled: false,
+                config_dir: None
+            })
+        );
+        assert_eq!(
+            parse_args(args(&["powertamer", "--keep-awake"])),
+            Err(CliError::MissingKeepAwake)
+        );
+        assert_eq!(
+            parse_args(args(&["powertamer", "--keep-awake", "yes"])),
+            Err(CliError::InvalidKeepAwake("yes".to_owned()))
+        );
+        assert_eq!(
+            parse_args(args(&["powertamer", "--keep-awake=on", "--opt-in=mon"])),
+            Err(CliError::ConflictingActions)
+        );
     }
 
     #[test]
