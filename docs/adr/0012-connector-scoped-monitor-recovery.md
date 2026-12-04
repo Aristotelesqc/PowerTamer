@@ -1,10 +1,10 @@
 # ADR 0012: Connector-scoped monitor recovery
 
-- Status: proposed
+- Status: accepted
 - Date: 2026-12-04
 - Supersedes: the restore-only identity exception of [ADR 0005](0005-mutation-journal.md)
   (sections 2 and 3); the rest of ADR 0005 stands
-- Issues: #96 (implementation), #36, #45
+- Issues: #96 (implementation), #109 (hardware validation), #36, #45
 
 ## Context
 
@@ -93,8 +93,9 @@ attempt to undo PowerTamer's own Off.
   only.
 - Not yet validated on hardware: whether the connector and a usable `HMONITOR` are present while
   the monitor is missing after a deep sleep. If they are not, this path never fires and recovery
-  falls back to the exact-identity follow-ups. That measurement decides whether this ADR is
-  accepted as is.
+  falls back to the exact-identity follow-ups. The owner accepted this ADR before that
+  measurement so development is not blocked; #109 tracks it, and a result that contradicts these
+  assumptions changes this ADR through a new pull request.
 
 [target-id]: https://learn.microsoft.com/en-us/uwp/api/windows.devices.display.core.displaytarget
 [luid]: https://learn.microsoft.com/en-us/windows/win32/api/dxcore_interface/ne-dxcore_interface-dxcoreadapterproperty
