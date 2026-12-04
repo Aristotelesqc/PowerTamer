@@ -19,8 +19,12 @@ Its engine follows explicit, deterministic rules, with traceable causes, reversi
 - **Tiers between awake and asleep.** Active → away → drowsy, driven by idle time, session lock,
   input, sustained load and remote connections. Drowsy stays reachable but draws as little as
   possible, and wakes fast when load or input returns.
-- **Per-monitor handling.** Opt-in DDC/CI handling (VCP `0xD6`) on per-monitor timeouts for
-  capable displays with per-model quirk rules, leaving unconfigured displays to Windows standby.
+- **Per-monitor handling.** PowerTamer started when the owner's DisplayPort monitor entered a
+  hot-plug loop whenever the output went dark. Explorer, DWM and the GPU container leaked memory
+  until the PC crashed. Opt-in DDC/CI control helps prevent that kind of failure and offers finer
+  per-monitor power choices. [Proposed ADR 0011](docs/adr/0011-monitor-capabilities.md) describes
+  how PowerTamer would learn each monitor's behaviour on its connection. Windows' own handling
+  is enough for most users.
 - **CPU limits when idle.** A drowsy processor profile (boost off, EPP towards efficiency, E-core
   preference) that still lets cores wake on demand.
 - **Optional GPU module.** NVIDIA idle limits and refresh-rate lowering, through an elevated helper
@@ -42,10 +46,10 @@ Its engine follows explicit, deterministic rules, with traceable causes, reversi
 
 ## Origin
 
-An ASUS PA278QV on DisplayPort hot-plug loops every ~8.7 s once Windows turns the displays off,
-and each reconnect makes Explorer and DWM hold memory. Powering that one monitor off over DDC/CI
-before Windows does stops the loop. That fix, a monitor quirk handled per model on a PC that never
-sleeps, is the seed of PowerTamer.
+On the owner's reference PC, one ASUS PA278QV on DisplayPort hot-plugged about every 8.7 seconds
+when Windows turned the displays off. The loop also started when a display configuration change
+made the output go dark. In the prototype, powering that monitor off over DDC/CI before Windows
+did stopped the loop. That test was the start of PowerTamer.
 
 ## License
 

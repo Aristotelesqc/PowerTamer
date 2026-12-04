@@ -27,7 +27,8 @@ and on the [PA278QV guard prototype](../prototypes/pa278qv-guard/).
    the tier engine is off).
 7. **Detect, never assume the machine.** Topology, devices, vendors and capabilities are read at
    runtime. Hardware named in this document comes from the reference PC and is an example or a
-   measurement, never a default.
+   measurement, never a default. [Proposed ADR 0011](adr/0011-monitor-capabilities.md) would
+   replace the v0.1 model table with locally learned monitor behaviour once accepted and implemented.
 8. **Patch what Windows already does, more granular and better.** Where Windows already has a
    control for something PowerTamer does, PowerTamer builds on it and makes it finer-grained,
    persistent across restarts, or safer. Such controls include power requests, display timeouts,
@@ -37,7 +38,7 @@ and on the [PA278QV guard prototype](../prototypes/pa278qv-guard/).
    - PowerTamer does not replace a Windows subsystem with its own engine: no custom scheduler,
      no working-set trimming, no dynamic per-process priority engine, and no synthetic input to
      fake activity.
-   - Where Windows has no control, as with per-monitor DDC/CI, model quirks, and vendor GPU or
+   - Where Windows has no control, as with per-monitor DDC/CI and vendor GPU or
      CPU tuning, the module says so in its own ADR. That ADR also names the interface it uses and
      how its changes are restored.
    - Documented APIs come first. Using an undocumented API, or undocumented behaviour of a
@@ -56,9 +57,9 @@ and on the [PA278QV guard prototype](../prototypes/pa278qv-guard/).
      settings window can quit the core. An option the machine or its prerequisites cannot support
      is shown as unavailable, not as a switch that does nothing.
    - Defaults are conservative. Anything that needs admin rights, writes to hardware (including
-     DDC/CI monitor power and model quirks), takes over from another tool or adds a permanent UI
-     surface stays off until the user turns it on. When PowerTamer detects that such a feature
-     would help, for example a DDC/CI monitor or a known quirk, it suggests turning it on.
+     DDC/CI monitor power), takes over from another tool or adds a permanent UI surface stays off
+     until the user turns it on. PowerTamer suggests a feature when it detects a use for it, such
+     as monitor power control when it discovers a DDC/CI monitor.
    - Turning a feature off stops its work and its sampling (principle 6), and restores what it
      changed (#36). A proposal states its default, the switch that controls it, and what turning
      it off stops and restores.
@@ -135,9 +136,14 @@ adaptive observation rules, budgets, sleep coexistence and manual debug override
 than `SetThreadExecutionState`, so `powercfg /requests` shows why the PC stays up.
 
 ### Monitors
-- Identify each monitor through `EnumDisplayDevices(..., EDD_GET_DEVICE_INTERFACE_NAME)`, not by
-  display index. The EDID model ID (for example `AUS2700`) keys the quirks; the instance identity
-  keys per-monitor settings, so two identical monitors are configured separately.
+- Use the Windows monitor device-interface identity for per-monitor settings. Two identical monitors
+  are configured separately. In v0.1, protective Off requires an unambiguous instance match, opt-in
+  and an eligible model quirk under [ADR 0005](adr/0005-mutation-journal.md#1-ownership-confidence-pre-write-checks-and-yield).
+  When the exact instance is missing, owned recovery follows
+  [ADR 0012](adr/0012-connector-scoped-monitor-recovery.md) (restore only, scoped to the original
+  connector). Once the replacement of [ADR 0011](adr/0011-monitor-capabilities.md) ships, EDID,
+  connection and transport help attribute local evidence. Under those rules, a model match cannot
+  authorize a new management write.
 - Power over DDC/CI with VCP `0xD6` (1 = on, 4 = standby, 5 = off); retry, and don't filter on
   `DISPLAY_DEVICE_ACTIVE` (a monitor turned off over DDC must still be found to turn it back on).
 - Never read a monitor's DDC/CI capability string (`GetCapabilitiesStringLength`,
@@ -152,10 +158,13 @@ than `SetThreadExecutionState`, so `powercfg /requests` shows why the PC stays u
 - Waking at the lock screen is a per-monitor option, not a global behaviour: for example when a
   Windows Hello webcam is plugged into the monitor's USB hub, which has no power while the monitor
   is off over DDC. If nobody unlocks, turn it off again before the lock-screen timeout.
-- A quirks table per model, as data: for example "turn off over DDC before Windows does, or it
-  hot-plug loops on DisplayPort" (seen on the reference PC's PA278QV).
+- The proposed ADR 0011 design discovers advertised DDC/CI capabilities and transport at runtime
+  and keeps observations and consent separate. It detects loops when outputs go dark, including after
+  display reconfiguration. Pre-timeout Off requires a verified per-monitor wake path to protect
+  users during the gap before Windows turns all displays off.
 - Every power change is an owned, journaled mutation ([ADR 0005](adr/0005-mutation-journal.md),
-  #36); DDC writes never block the message loop.
+  #36). DDC writes never block the message loop. Under the proposed ADR 0011 design, learned
+  evidence never gates authorized recovery.
 
 ### CPU drowsy profile
 Candidate settings: `PERFBOOSTMODE`, `PERFEPP`, `CPMINCORES`, `PROCTHROTTLEMAX`, and on hybrid
