@@ -5,6 +5,7 @@ use crate::journal::model::{
     Operation, PolicyLayer,
 };
 use crate::log::push_json_string;
+use crate::monitors::connection::{ConnectionEvidence, EdidSerial};
 use std::collections::HashMap;
 use std::fmt::Write as _;
 
@@ -75,6 +76,22 @@ fn serialize_entry(out: &mut String, entry: &JournalEntry) {
     }
     out.push_str(",\"unseen_startups\":");
     let _ = write!(out, "{}", entry.unseen_startups);
+    if let Some(connection) = &entry.connection {
+        out.push_str(",\"connection\":{\"adapter_path\":");
+        push_json_string(out, &connection.adapter_path);
+        let _ = write!(
+            out,
+            ",\"target_id\":{},\"output_technology\":{},\"edid_model\":{},\"edid_serial_numeric\":",
+            connection.target_id, connection.output_technology, connection.edid_model
+        );
+        push_opt_u32(out, connection.serial.numeric);
+        out.push_str(",\"edid_serial_text\":");
+        match &connection.serial.text {
+            Some(text) => push_json_string(out, text),
+            None => out.push_str("null"),
+        }
+        out.push('}');
+    }
     out.push('}');
 }
 
@@ -183,7 +200,26 @@ fn decode_entry(val: &JsonValue) -> Result<JournalEntry, CodecError> {
         updated_at_utc,
         missing_since_utc,
         unseen_startups,
+        connection: decode_connection(map.get("connection"))?,
     })
+}
+
+fn decode_connection(value: Option<&JsonValue>) -> Result<Option<ConnectionEvidence>, CodecError> {
+    let map = match value {
+        None | Some(JsonValue::Null) => return Ok(None),
+        Some(JsonValue::Object(map)) => map,
+        Some(_) => return Err(CodecError::Corrupt("invalid_connection")),
+    };
+    Ok(Some(ConnectionEvidence {
+        adapter_path: req_non_empty_str(map, "adapter_path")?,
+        target_id: req_u32(map, "target_id")?,
+        output_technology: req_u32(map, "output_technology")?,
+        edid_model: req_u32(map, "edid_model")?,
+        serial: EdidSerial {
+            numeric: opt_u32(map, "edid_serial_numeric")?,
+            text: opt_str(map, "edid_serial_text")?,
+        },
+    }))
 }
 
 pub(crate) fn parse_json_document(input: &str) -> Result<JsonValue, CodecError> {
@@ -569,11 +605,42 @@ mod tests {
                 updated_at_utc: "2026-11-30T21:00:00.000Z".to_string(),
                 missing_since_utc: Some("2026-11-30T21:05:00.000Z".to_string()),
                 unseen_startups: 2,
+                connection: None,
             }],
         };
 
         let json = serialize_journal(&file);
         assert_eq!(parse_journal(&json), Ok(file));
+    }
+
+    #[test]
+    fn legacy_schema_one_record_reads_without_connection_evidence() {
+        let file = parse_journal(
+            r#"{"schema_version":1,"entries":[{"record_id":"old","resource_id":"test-interface","kind":"monitor_ddc_power","policy_layer":"tier_policy","operation":"off","command_sent":5,"value_before":1,"observed_state":5,"phase":"verified","confidence":"confirmed","generation":1,"updated_at_utc":"2026-11-30T00:00:00Z"}]}"#,
+        )
+        .unwrap();
+        assert!(file.entries[0].connection.is_none());
+        assert!(!serialize_journal(&file).contains(r#""connection""#));
+    }
+
+    #[test]
+    fn schema_one_round_trips_optional_connection_evidence() {
+        let json = r#"{"schema_version":1,"entries":[{"record_id":"new","resource_id":"test-interface","kind":"monitor_ddc_power","policy_layer":"tier_policy","operation":"off","command_sent":5,"value_before":1,"observed_state":5,"phase":"verified","confidence":"confirmed","generation":1,"updated_at_utc":"2026-11-30T00:00:00Z","connection":{"adapter_path":"test\\adapter","target_id":17,"output_technology":10,"edid_model":305419896,"edid_serial_numeric":null,"edid_serial_text":"serial-test"}}]}"#;
+        let file = parse_journal(json).unwrap();
+        assert_eq!(
+            file.entries[0].connection,
+            Some(ConnectionEvidence {
+                adapter_path: r"test\adapter".to_string(),
+                target_id: 17,
+                output_technology: 10,
+                edid_model: 0x1234_5678,
+                serial: EdidSerial {
+                    numeric: None,
+                    text: Some("serial-test".to_string())
+                },
+            }),
+        );
+        assert_eq!(parse_journal(&serialize_journal(&file)), Ok(file));
     }
 
     #[test]

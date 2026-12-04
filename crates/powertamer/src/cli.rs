@@ -1020,6 +1020,7 @@ mod tests {
             updated_at_utc: "2024-02-29T12:00:00.000Z".to_string(),
             missing_since_utc: None,
             unseen_startups: 0,
+            connection: None,
         }
     }
 
@@ -1116,6 +1117,59 @@ mod tests {
         );
 
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn offline_restore_keeps_missing_exact_identity_when_same_model_is_available() {
+        let logger = Logger::open_or_degraded(None);
+        let fs = Arc::new(FakeJournalFs::new());
+        let journal_dir = PathBuf::from("journal");
+        let journal_path = journal_dir.join("session-1.json");
+        let original = serialize_journal(&JournalFile {
+            schema_version: 1,
+            entries: vec![seed_off_entry("rec-missing", MON_A, EntryPhase::Applied)],
+        });
+        fs.seed_file(&journal_path, &original);
+        let candidate = "DISPLAY#AUS2700#same_model_test_interface";
+        let discovery = FakeDiscovery::new(DiscoverySnapshot {
+            monitors: vec![FakeDiscovery::make_monitor(r"\\.\DISPLAY2", candidate)],
+            ambiguous: Vec::new(),
+        });
+        let ddc = FakeDdcBackend::new();
+        ddc.set_monitor(
+            candidate,
+            FakeMonitorBehavior {
+                vcp_0xd6: 5,
+                ..FakeMonitorBehavior::default()
+            },
+        );
+
+        let (outcome, lines) = run_restore_owned_with(
+            journal_dir,
+            Some(1),
+            Ok(false),
+            auth_ok(),
+            None,
+            &FakeGate::new(),
+            fs.clone(),
+            &discovery,
+            &ddc,
+            Arc::new(FakeClock::new(1_709_210_096_789)),
+            &logger,
+        );
+
+        assert_eq!(outcome, RestoreOwnedOutcome::Incomplete);
+        assert_eq!(outcome.exit_code(), 4);
+        assert!(
+            lines
+                .iter()
+                .any(|line| line.ends_with("outcome=device_missing"))
+        );
+        assert!(ddc.calls().is_empty());
+        assert_eq!(
+            fs.read_raw(&journal_path).as_deref(),
+            Some(original.as_str())
+        );
     }
 
     #[test]

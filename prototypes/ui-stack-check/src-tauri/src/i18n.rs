@@ -1,9 +1,20 @@
 use fluent_bundle::concurrent::FluentBundle;
 use fluent_bundle::{FluentArgs, FluentResource};
+use fluent_syntax::ast;
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
 use unic_langid::LanguageIdentifier;
 
 const EN_FTL: &str = include_str!("../../locales/en/proto.ftl");
 const FR_FTL: &str = include_str!("../../locales/fr/proto.ftl");
+
+pub type CatalogChecks = BTreeMap<String, CatalogCheck>;
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+pub struct CatalogCheck {
+    pub resolved: Vec<String>,
+    pub errors: BTreeMap<String, Vec<String>>,
+}
 
 pub struct I18nCatalogs {
     en: FluentBundle<FluentResource>,
@@ -34,6 +45,61 @@ impl I18nCatalogs {
             Some(ref s) if s == "fr" || s.starts_with("fr-") => "fr",
             _ => "en",
         }
+    }
+
+    pub fn check_catalogs(&self) -> CatalogChecks {
+        let keys: BTreeSet<_> = [EN_FTL, FR_FTL]
+            .into_iter()
+            .flat_map(|source| {
+                fluent_syntax::parser::parse(source)
+                    .expect("valid embedded FTL")
+                    .body
+                    .into_iter()
+                    .filter_map(|entry| match entry {
+                        ast::Entry::Message(message) => Some(message.id.name),
+                        _ => None,
+                    })
+            })
+            .collect();
+
+        [("en", &self.en), ("fr", &self.fr)]
+            .into_iter()
+            .map(|(locale, bundle)| {
+                let mut check = CatalogCheck::default();
+                let mut args = FluentArgs::new();
+                args.set("locale", locale);
+                args.set("seconds", 5);
+                args.set("detail", "self-check");
+                args.set("current", "146.0.0.0");
+                args.set("minimum", crate::webview_check::MIN_WEBVIEW2_VERSION);
+                args.set("cpu", "18.5");
+                args.set("gpu", "11.0");
+                args.set("tier", "active");
+
+                for &key in &keys {
+                    let Some(pattern) = bundle.get_message(key).and_then(|msg| msg.value()) else {
+                        check
+                            .errors
+                            .insert(key.to_owned(), vec!["missing value".to_owned()]);
+                        continue;
+                    };
+                    let mut errors = Vec::new();
+                    for count in [1, 2] {
+                        args.set("count", count);
+                        bundle.format_pattern(pattern, Some(&args), &mut errors);
+                    }
+                    if errors.is_empty() {
+                        check.resolved.push(key.to_owned());
+                    } else {
+                        check.errors.insert(
+                            key.to_owned(),
+                            errors.into_iter().map(|error| error.to_string()).collect(),
+                        );
+                    }
+                }
+                (locale.to_owned(), check)
+            })
+            .collect()
     }
 
     pub fn format(&self, locale: Option<&str>, key: &str, args: Option<&FluentArgs<'_>>) -> String {
