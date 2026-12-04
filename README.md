@@ -37,7 +37,7 @@ Its engine follows explicit, deterministic rules, with traceable causes, reversi
 | [`tools/icon-tuner/`](tools/icon-tuner/) | Browser-based geometry explorer for tuning icon sources |
 | [`docs/spec.md`](docs/spec.md) | Design notes: tiers, modules, coexistence rules |
 | [`docs/adr/`](docs/adr/) | Architecture decisions (UI stack, CSS architecture, interface language, tier state machine, mutation journal) |
-| [`docs/research/`](docs/research/) | Research inputs (in French) with their prompts: market, UI stack, CSS architecture |
+| [`docs/research/`](docs/research/) | Research inputs with their prompts: market, UI stack, CSS architecture (in French), Windows platform behaviour (in English) |
 | [`prototypes/pa278qv-guard/`](prototypes/pa278qv-guard/) | The frozen prototype that started the project |
 
 ## Origin
