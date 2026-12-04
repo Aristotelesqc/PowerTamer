@@ -158,6 +158,7 @@ impl Runtime {
             .as_ref()
             .and_then(|sampler| sampler.read_or_schedule(sample))
             .unwrap_or_else(|| unobserved_context(sample, self.sampler.as_ref()));
+        // Execution flags are read independently of the cached competitor evidence.
         self.observed_context.system_execution_state = sample.execution;
         &self.observed_context
     }
@@ -203,12 +204,10 @@ impl Runtime {
         }
     }
 
-    fn schedule_sample(&mut self, point: &'static str) {
-        let sample = execution_sample(self.active(), point);
+    fn schedule_sample(&self, point: &'static str) {
         if let Some(sampler) = &self.sampler {
-            sampler.schedule(sample);
+            sampler.schedule(execution_sample(self.active(), point));
         }
-        self.observed_context = unobserved_context(sample, self.sampler.as_ref());
     }
 
     pub fn stop(&mut self, ending_session: bool) {
@@ -302,6 +301,10 @@ fn evidence_fields<T>(evidence: &Evidence<T>) -> Vec<(&'static str, FieldValue<'
         Freshness::ObservedAt(utc_ms) => {
             fields.push(("observed_at_utc_ms", FieldValue::U64(utc_ms)));
             "observed"
+        }
+        Freshness::StaleAt(utc_ms) => {
+            fields.push(("observed_at_utc_ms", FieldValue::U64(utc_ms)));
+            "stale"
         }
         Freshness::Pending => "pending",
         Freshness::Unavailable => "unavailable",
