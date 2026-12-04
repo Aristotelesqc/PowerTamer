@@ -39,12 +39,14 @@ use windows_sys::core::GUID;
 const WINDOW_CLASS_NAME: &str = "PowerTamerCoreWindow";
 const TASKBAR_CREATED_MSG: &str = "TaskbarCreated";
 const WM_APP_SYNC_LOCK_TIMER: u32 = WM_APP + 1;
+const WM_APP_SYNC_RESTORE_TIMER: u32 = WM_APP + 2;
 
 /// Win32 one-shot timer IDs owned by the hidden core window.
 pub const TIMER_ID_LOCK_DEADLINE: usize = 1;
 pub const TIMER_ID_STARTUP_RECONCILE: usize = 2;
 #[allow(dead_code)]
 pub const TIMER_ID_LEASE_STABILIZE: usize = 3;
+pub const TIMER_ID_RESTORE_FOLLOWUP: usize = 4;
 
 /// Thread-safe handle for posting wakeups back to the hidden window thread.
 #[derive(Clone, Default)]
@@ -61,15 +63,22 @@ impl WindowNotifier {
         self.hwnd.store(0, Ordering::Release);
     }
 
-    /// Posts `WM_APP_SYNC_LOCK_TIMER` so the window thread can synchronize the lock timer.
     pub fn notify_sync_lock_timer(&self, logger: &Logger) {
+        self.notify_timer_sync(WM_APP_SYNC_LOCK_TIMER, logger);
+    }
+
+    pub fn notify_sync_restore_timer(&self, logger: &Logger) {
+        self.notify_timer_sync(WM_APP_SYNC_RESTORE_TIMER, logger);
+    }
+
+    fn notify_timer_sync(&self, message: u32, logger: &Logger) {
         let raw = self.hwnd.load(Ordering::Acquire);
         if raw == 0 {
             return;
         }
         let hwnd = raw as HWND;
         // SAFETY: `hwnd` is a live top-level window handle until cleared before DestroyWindow.
-        if unsafe { PostMessageW(hwnd, WM_APP_SYNC_LOCK_TIMER, 0, 0) } == 0 {
+        if unsafe { PostMessageW(hwnd, message, 0, 0) } == 0 {
             // SAFETY: GetLastError has no preconditions.
             let err = unsafe { GetLastError() };
             logger.warn(
@@ -105,8 +114,11 @@ pub trait WindowObserver {
         obs: Observation,
     ) -> Vec<WindowCommand>;
 
-    /// Called on the window thread when background work finishes and lock-timer state may change.
+    /// Called when background work may change lock timer state.
     fn on_sync_lock_timer(&mut self, logger: &Logger, state: &CoreState) -> Vec<WindowCommand>;
+
+    /// Called when a restore retry is scheduled, dispatched or cancelled.
+    fn on_sync_restore_timer(&mut self) -> Vec<WindowCommand>;
 
     /// Called on `WM_ENDSESSION(TRUE)` for bounded synchronous cleanup (`<= 1500 ms`).
     fn on_end_session_true(&mut self, logger: &Logger);
@@ -628,6 +640,12 @@ fn handle_message(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESU
         return 0;
     }
 
+    if msg == WM_APP_SYNC_RESTORE_TIMER {
+        let cmds = ctx.observer.borrow_mut().on_sync_restore_timer();
+        apply_window_commands(hwnd, ctx.logger, &cmds);
+        return 0;
+    }
+
     if msg == WM_TIMER {
         // Make all timers strictly one-shot by killing the timer immediately on receipt.
         // SAFETY: hwnd is a valid window owned by this thread.
@@ -642,6 +660,7 @@ fn handle_message(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESU
             TIMER_ID_LOCK_DEADLINE => Some(Observation::LockDeadline),
             TIMER_ID_STARTUP_RECONCILE => Some(Observation::StartupReconcileTimeout),
             TIMER_ID_LEASE_STABILIZE => Some(Observation::LeaseStabilizeTimeout),
+            TIMER_ID_RESTORE_FOLLOWUP => Some(Observation::RestoreFollowupTimeout),
             _ => None,
         },
         WM_QUERYENDSESSION => Some(Observation::QueryEndSession {

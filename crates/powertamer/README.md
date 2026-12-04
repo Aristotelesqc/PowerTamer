@@ -27,7 +27,10 @@ and write-ahead crash recovery (ADR 0005), replacing `prototypes/pa278qv-guard/`
     timeouts). Distinguishes `"never"` (`0`) from unreadable values.
   - On `GUID_CONSOLE_DISPLAY_STATE == Off`: turns managed monitors off (`0xD6 = 5`).
   - On `GUID_CONSOLE_DISPLAY_STATE == On` or session unlock: restores owned monitors (`0xD6 = 1`),
-    respecting per-instance `wake_at_lock_screen` when locked.
+    respecting per-instance `wake_at_lock_screen` when locked. A missing restore gets one-shot
+    follow-ups at approximately +2 s, +5 s, and +15 s after retry exhaustion. A newer intent,
+    session lock, lock deadline, display Off, or shutdown cancels them. `WM_DISPLAYCHANGE` can
+    still trigger a restore.
   - On `PBT_APMSUSPEND`: cancels queued writes and keeps journal entries on disk; on
     `PBT_APMRESUMEAUTOMATIC` / `PBT_APMRESUMESUSPEND`: reconciles using fresh post-resume WTS and
     display observations.
@@ -44,6 +47,11 @@ and write-ahead crash recovery (ADR 0005), replacing `prototypes/pa278qv-guard/`
     `recovery_only`, `restore_unverified`, `relinquished`).
   - Startup reconciliation runs after initial `GUID_CONSOLE_DISPLAY_STATE` (or a 1 s fallback),
     migrating confirmed-inactive foreign journals by `record_id` lineage before arming policy.
+  - Restore workers check the exact interface first. If it is missing, an On write can use the
+    only same-model output with one physical monitor and a matching child, including inactive
+    children. A competing child interface makes the physical handle ambiguous. The matched child
+    must be unknown to configuration and the journal, and the record must have no other known
+    same-model instance. Off requires the exact interface.
 
 ### Not included yet
 
@@ -69,6 +77,9 @@ All CLI output uses language-neutral `key=value` codes and data (ADR 0003).
   or `monitor.lock` is held or if the session does not hold the physical console. Otherwise
   acquires `monitor.lock`, reconciles inactive journals, attempts `0xD6 = 1`, and exits with `0`
   (`verified_complete`), `3` (`restored_unverified`), `4` (`incomplete`), or `5` (`refused`).
+  The command and the uninstall recovery flow require the exact monitor identity. If that
+  identity is missing, recovery is incomplete and keeps the record even if Windows lists a
+  same-model device.
 - `--forget <record_id|all>`: offline command (requires stopped core and `monitor.lock`) that
   discards permanently unrecoverable journal records.
 
@@ -81,6 +92,9 @@ All CLI output uses language-neutral `key=value` codes and data (ADR 0003).
   fails), with `{"schema_version":1,"entries":[]}` while active and removed on clean exit when
   empty.
 - Per-user lock file: `monitor.lock`.
+- New Off records can hold optional `connection` evidence with the adapter device interface
+  path, adapter-relative target ID, output technology, EDID model, and optional serial
+  corroboration. Records without this evidence can only be restored by exact identity.
 - Corrupt or unsupported journals are quarantined to `session-<id>.json.corrupt-<utc>` or
   `.unsupported-v<N>-<utc>` and never blindly replayed; if opening, parsing, quarantining, or
   updating fails, all DDC writes are blocked (fail closed).
@@ -90,3 +104,14 @@ All CLI output uses language-neutral `key=value` codes and data (ADR 0003).
 - Default location: `%LOCALAPPDATA%\PowerTamer\logs\session-<id>\core.log` (`1 MiB` x `4` files
   rotating JSON Lines, `schema: 1`, `snake_case` event codes). Non-owner instances log
   `already_running` to `duplicate.log`.
+- `ddc_restore_attempt` identifies the write path as `exact` or `connector`.
+  `ddc_restore_fallback_connector_match` records the selected output, child hash, state flags,
+  physical count, and `same_physical_unit_verified: false`.
+  `ddc_restore_fallback_rejected` logs why the candidate was ineligible, including
+  `fallback_ambiguous` if it was already On. An On write with a non-On reading before and an On
+  reading afterward logs `verified_fallback_transition` for the candidate. If the transition
+  cannot be verified, the journal keeps the recovery evidence. Timed follow-ups use the exact
+  instance.
+  `ddc_restore_missing_snapshot` lists the outputs and their children's model IDs, hashes,
+  and state flags on each missing attempt. Snapshot lines are capped at 8 KiB and flag
+  truncation.

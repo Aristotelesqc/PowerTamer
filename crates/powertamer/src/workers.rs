@@ -10,10 +10,16 @@ use crate::journal::reconcile::{
     plan_reconciliation_action,
 };
 use crate::journal::store::JournalWriter;
-use crate::log::{FieldValue, Logger};
-use crate::monitors::ddc::{DdcBackend, DdcError};
+use crate::log::{FieldValue, Logger, push_json_string};
+use crate::monitors::connection::{
+    ConnectionEvidence, ConnectionQuery, ConnectorCandidate, evidence_for_instance,
+    find_connector_candidate,
+};
+use crate::monitors::ddc::{DdcBackend, DdcError, RestoreMonitor};
 use crate::monitors::discovery::MonitorDiscovery;
-use crate::monitors::identity::{DiscoverySnapshot, MonitorPresence, extract_edid_model_id};
+use crate::monitors::identity::{
+    DiscoverySnapshot, MonitorPresence, RawDisplayOutput, extract_edid_model_id, resource_ids_equal,
+};
 use crate::monitors::policy::{
     ControlMode, MonitorInstanceSettings, OffTrigger, PreCheckDecision, SessionAuth, YieldCause,
     can_authorize_new_off, can_authorize_shared, evaluate_off_hardware_precheck,
@@ -24,6 +30,7 @@ use crate::monitors::quirks::{
 };
 use crate::monitors::{VCP_POWER_MODE, VCP_POWER_ON};
 use std::collections::{HashMap, HashSet};
+use std::fmt::Write as _;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
@@ -36,6 +43,14 @@ pub const NORMAL_DDC_MAX_ATTEMPTS: u32 = 3;
 
 /// Retry backoff between normal runtime DDC/CI attempts.
 pub const NORMAL_DDC_RETRY_BACKOFF_MS: u64 = 500;
+
+const RESTORE_FOLLOWUP_DELAYS_MS: [u64; 3] = [2_000, 5_000, 15_000];
+const FALLBACK_VERIFY_MAX_READS: u32 = 3;
+const FALLBACK_VERIFY_WINDOW_MS: u64 = 3_000;
+const FALLBACK_VERIFY_INTERVAL_MS: u64 = 1_000;
+// Reserve the remaining space in an 8 KiB log line for the envelope and record ID.
+const SNAPSHOT_OUTPUTS_MAX_BYTES: usize = 6 * 1024;
+const SNAPSHOT_RECORD_ID_MAX_BYTES: usize = 128;
 
 /// Total synchronous budget for `WM_ENDSESSION(TRUE)` cleanup (ADR 0005 section 4).
 #[cfg(any(windows, test))]
@@ -120,6 +135,43 @@ enum WorkerIntent {
         quirk: MonitorQuirk,
     },
     Restore,
+    RestoreWithFollowups(FollowupAuthorization),
+    TimedRestore(FollowupAuthorization),
+}
+
+#[derive(Debug, Clone, Copy)]
+struct FollowupAuthorization {
+    epoch: u64,
+    observation_generation: u64,
+    at_lock_screen: bool,
+}
+
+#[derive(Default)]
+struct RestoreObservations {
+    generation: u64,
+    locked: Option<bool>,
+    display_off: bool,
+    remote_or_disconnected: bool,
+}
+
+#[derive(Debug)]
+struct RestoreFollowups {
+    generation: u64,
+    authorization: FollowupAuthorization,
+    started_ms: u64,
+    next: usize,
+    verification: Option<Arc<[JournalEntry]>>,
+}
+
+impl RestoreFollowups {
+    fn deadline(&self, slot_generation: u64) -> Option<u64> {
+        if self.generation != slot_generation {
+            return None;
+        }
+        RESTORE_FOLLOWUP_DELAYS_MS
+            .get(self.next)
+            .map(|delay| self.started_ms.saturating_add(*delay))
+    }
 }
 
 #[derive(Debug, Default)]
@@ -131,6 +183,7 @@ struct MonitorSlot {
     in_flight: bool,
     degraded: bool,
     relinquished: bool,
+    followups: Option<RestoreFollowups>,
 }
 
 type RestoreCallback = Arc<dyn Fn() + Send + Sync>;
@@ -141,9 +194,13 @@ struct PoolState {
     display_yielded: bool,
     shutting_down: bool,
     instance_settings: HashMap<String, MonitorInstanceSettings>,
+    fallback_config_known: bool,
     latest_snapshot: DiscoverySnapshot,
     slots: HashMap<String, MonitorSlot>,
     on_restore_succeeded: Option<RestoreCallback>,
+    on_followups_changed: Option<RestoreCallback>,
+    followup_epoch: u64,
+    followups_enabled: bool,
 }
 
 struct PoolShared {
@@ -156,6 +213,7 @@ struct PoolShared {
     quirks: &'static [MonitorQuirk],
     retry_backoff_ms: u64,
     state: Mutex<PoolState>,
+    restore_observations: Mutex<RestoreObservations>,
     active_workers: Arc<AtomicUsize>,
     done: Arc<WorkerDone>,
 }
@@ -227,10 +285,15 @@ impl MonitorWorkerPool {
                     display_yielded: false,
                     shutting_down: false,
                     instance_settings: HashMap::new(),
+                    fallback_config_known: true,
                     latest_snapshot: DiscoverySnapshot::default(),
                     slots: HashMap::new(),
                     on_restore_succeeded: None,
+                    on_followups_changed: None,
+                    followup_epoch: 0,
+                    followups_enabled: true,
                 }),
+                restore_observations: Mutex::default(),
                 active_workers: Arc::new(AtomicUsize::new(0)),
                 done: Arc::new(WorkerDone {
                     mu: Mutex::new(()),
@@ -272,6 +335,118 @@ impl MonitorWorkerPool {
     pub fn set_on_restore_succeeded(&self, cb: RestoreCallback) {
         let mut state = self.shared.state.lock().unwrap_or_else(|p| p.into_inner());
         state.on_restore_succeeded = Some(cb);
+    }
+
+    #[cfg(any(windows, test))]
+    pub fn set_fallback_config_known(&self, known: bool) {
+        let mut state = self.shared.state.lock().unwrap_or_else(|p| p.into_inner());
+        state.fallback_config_known = known;
+    }
+
+    #[cfg(any(windows, test))]
+    pub fn set_on_followups_changed(&self, cb: RestoreCallback) {
+        let mut state = self.shared.state.lock().unwrap_or_else(|p| p.into_inner());
+        state.on_followups_changed = Some(cb);
+    }
+
+    /// Cancels one-shots and invalidates any timed restore that is already queued.
+    pub fn cancel_restore_followups(&self) {
+        let callback = {
+            let mut state = self.shared.state.lock().unwrap_or_else(|p| p.into_inner());
+            clear_restore_followups(&mut state);
+            state.on_followups_changed.clone()
+        };
+        if let Some(callback) = callback {
+            callback();
+        }
+    }
+
+    /// Publishes window observations before sending coordinator jobs. This lock only
+    /// protects cached values and is never held across I/O or a coordinator operation.
+    #[cfg(any(windows, test))]
+    pub fn observe_restore_context(
+        &self,
+        locked: Option<bool>,
+        display: Option<DisplayState>,
+        remote_or_disconnected: bool,
+        invalidate: bool,
+    ) {
+        let mut current = self
+            .shared
+            .restore_observations
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
+        let display_off = display == Some(DisplayState::Off);
+        if invalidate
+            || current.locked != locked
+            || current.display_off != display_off
+            || current.remote_or_disconnected != remote_or_disconnected
+        {
+            current.generation = current.generation.wrapping_add(1);
+        }
+        current.locked = locked;
+        current.display_off = display_off;
+        current.remote_or_disconnected = remote_or_disconnected;
+    }
+
+    /// Returns the delay for the window's one-shot timer, using the earliest current slot deadline.
+    #[cfg(any(windows, test))]
+    pub fn next_restore_followup_delay(&self) -> Option<u32> {
+        let state = self.shared.state.lock().unwrap_or_else(|p| p.into_inner());
+        let now_ms = self.shared.clock.now_monotonic_ms();
+        state
+            .slots
+            .values()
+            .filter_map(restore_followup_deadline)
+            .min()
+            .map(|deadline| u32::try_from(deadline.saturating_sub(now_ms)).unwrap_or(u32::MAX))
+    }
+
+    /// Dispatches due one-shots via the existing serial workers without creating a new intent.
+    #[cfg(any(windows, test))]
+    pub fn run_due_restore_followups(&self) {
+        let mut spawn_failures = Vec::new();
+        let callback = {
+            let mut state = self.shared.state.lock().unwrap_or_else(|p| p.into_inner());
+            let now_ms = self.shared.clock.now_monotonic_ms();
+            for (key, slot) in &mut state.slots {
+                if !restore_followup_deadline(slot).is_some_and(|deadline| deadline <= now_ms) {
+                    continue;
+                }
+                let Some(followups) = &mut slot.followups else {
+                    continue;
+                };
+                followups.next += 1;
+                if slot.pending.is_some() {
+                    continue;
+                }
+                slot.pending = Some(WorkerCommand {
+                    generation: slot.generation,
+                    intent: WorkerIntent::TimedRestore(followups.authorization),
+                    max_attempts: 1,
+                    deadline_ms: None,
+                });
+                if !slot.worker_running
+                    && !try_start_slot_worker(&self.shared, slot, key.clone(), key.clone())
+                {
+                    spawn_failures.push(resource_hash(key));
+                }
+            }
+            state.on_followups_changed.clone()
+        };
+        for hash in spawn_failures {
+            notify_worker_exited(&self.shared.active_workers, &self.shared.done);
+            self.shared.logger.error(
+                "ddc_restore_skipped",
+                &[
+                    ("resource_hash", FieldValue::Str(&hash)),
+                    ("reason", FieldValue::Str("worker_spawn_failed")),
+                ],
+            );
+        }
+        if let Some(callback) = callback {
+            callback();
+        }
     }
 
     /// Returns whether any managed, opted-in monitor is currently active (not already owned off).
@@ -327,12 +502,21 @@ impl MonitorWorkerPool {
 
     /// Updates console session authorization; relinquishes ownership if console is lost.
     pub fn update_auth(&self, auth: SessionAuth) {
-        let lost_console = {
+        let callback = {
             let mut state = self.shared.state.lock().unwrap_or_else(|p| p.into_inner());
+            let changed = state.auth != auth;
             state.auth = auth;
-            !auth.holds_physical_console()
+            if changed {
+                clear_restore_followups(&mut state);
+                state.on_followups_changed.clone()
+            } else {
+                None
+            }
         };
-        if lost_console {
+        if let Some(callback) = callback {
+            callback();
+        }
+        if !auth.holds_physical_console() {
             self.yield_ownership_all(YieldCause::OtherSessionActive);
         }
     }
@@ -485,6 +669,8 @@ impl MonitorWorkerPool {
             slot.generation = slot.generation.saturating_add(1);
             slot.pending = None;
         }
+        drop(state);
+        self.cancel_restore_followups();
     }
 
     /// Clears `shutting_down` flag when `WM_ENDSESSION(FALSE)` cancels shutdown.
@@ -845,7 +1031,7 @@ impl MonitorWorkerPool {
 
         if gate_held && !self.shared.journal.is_degraded() && !display_yielded && !shutting_down {
             for resource_id in to_restore {
-                self.enqueue_restore(&resource_id, NORMAL_DDC_MAX_ATTEMPTS, None);
+                self.enqueue_restore(&resource_id, WorkerIntent::Restore);
             }
         }
     }
@@ -1074,7 +1260,7 @@ impl MonitorWorkerPool {
             .map(|id| Self::key(id))
             .collect();
         for resource_id in pending_restore_resources {
-            self.enqueue_restore(&resource_id, NORMAL_DDC_MAX_ATTEMPTS, None);
+            self.enqueue_restore(&resource_id, WorkerIntent::Restore);
         }
         // Reconcile any remaining records (such as missing startup records with latest_intent == None).
         self.reconcile_with_snapshot(&snapshot, locked, Some(display_state), false, &pending_keys);
@@ -1082,6 +1268,7 @@ impl MonitorWorkerPool {
 
     /// Requests protective Off on all managed, opted-in, unambiguous monitors.
     pub fn request_off_managed(&self, trigger: OffTrigger) {
+        self.cancel_restore_followups();
         let existing = self.shared.journal.entries();
         let active_owned_keys: HashSet<String> = existing
             .iter()
@@ -1202,6 +1389,16 @@ impl MonitorWorkerPool {
     /// When `at_lock_screen` is `true`, monitors with effective `wake_at_lock_screen == false`
     /// are skipped until unlock.
     pub fn request_restore_owned(&self, at_lock_screen: bool) {
+        self.request_restore(at_lock_screen, false);
+    }
+
+    /// Display-on and unlock can warrant a few later retries or read-only verification checks.
+    #[cfg(any(windows, test))]
+    pub fn request_restore_with_followups(&self, at_lock_screen: bool) {
+        self.request_restore(at_lock_screen, true);
+    }
+
+    fn request_restore(&self, at_lock_screen: bool, followups: bool) {
         let entries = self.shared.journal.entries();
         if entries.is_empty() {
             return;
@@ -1226,7 +1423,7 @@ impl MonitorWorkerPool {
                 continue;
             }
 
-            let decision: Result<(), &'static str> = {
+            let decision = {
                 let state = self.shared.state.lock().unwrap_or_else(|p| p.into_inner());
                 let wake_at_lock = Self::effective_wake_at_lock_screen(
                     &state.instance_settings,
@@ -1247,12 +1444,25 @@ impl MonitorWorkerPool {
                 } else if at_lock_screen && !wake_at_lock {
                     Err("wake_at_lock_screen_disabled")
                 } else {
-                    Ok(())
+                    Ok(if followups && state.followups_enabled {
+                        let observations = self
+                            .shared
+                            .restore_observations
+                            .lock()
+                            .unwrap_or_else(|p| p.into_inner());
+                        WorkerIntent::RestoreWithFollowups(FollowupAuthorization {
+                            epoch: state.followup_epoch,
+                            observation_generation: observations.generation,
+                            at_lock_screen,
+                        })
+                    } else {
+                        WorkerIntent::Restore
+                    })
                 }
             };
 
             match decision {
-                Ok(()) => self.enqueue_restore(&entry.resource_id, NORMAL_DDC_MAX_ATTEMPTS, None),
+                Ok(intent) => self.enqueue_restore(&entry.resource_id, intent),
                 Err(reason) => {
                     self.shared.logger.info(
                         "ddc_restore_skipped",
@@ -1305,6 +1515,7 @@ impl MonitorWorkerPool {
                 return;
             };
             state.shutting_down = true;
+            clear_restore_followups(&mut state);
             let shared_auth_ok = can_authorize_shared(
                 &state.auth,
                 gate_held,
@@ -1403,6 +1614,11 @@ impl MonitorWorkerPool {
     pub fn quit_restore_with_budget(&self, wait_ms: u64) {
         if !self.shared.journal.holds_gate() {
             return;
+        }
+        {
+            let mut state = self.shared.state.lock().unwrap_or_else(|p| p.into_inner());
+            state.followups_enabled = false;
+            clear_restore_followups(&mut state);
         }
         self.request_restore_owned(false);
         let quiesced = self.wait_all_workers_until(Instant::now() + Duration::from_millis(wait_ms));
@@ -1517,13 +1733,15 @@ impl MonitorWorkerPool {
         }
     }
 
-    fn enqueue_restore(&self, resource_id: &str, max_attempts: u32, deadline_ms: Option<u64>) {
+    fn enqueue_restore(&self, resource_id: &str, intent: WorkerIntent) {
         let key = Self::key(resource_id);
         let rhash = resource_hash(resource_id);
         let mut spawn_failed = false;
+        let mut followup_callback = None;
         let outcome: Option<(&'static str, bool)> = {
             let mut state = self.shared.state.lock().unwrap_or_else(|p| p.into_inner());
             let persisted_max = self.shared.journal.max_generation_for_resource(resource_id);
+            let on_followups_changed = state.on_followups_changed.clone();
             let slot = state.slots.entry(key.clone()).or_default();
             if slot.degraded || slot.relinquished {
                 Some((
@@ -1535,14 +1753,17 @@ impl MonitorWorkerPool {
                     false,
                 ))
             } else {
+                if slot.followups.take().is_some() {
+                    followup_callback = on_followups_changed;
+                }
                 slot.generation = slot.generation.max(persisted_max).saturating_add(1);
                 let generation = slot.generation;
                 slot.latest_intent = Some(DesiredIntent::On);
                 slot.pending = Some(WorkerCommand {
                     generation,
-                    intent: WorkerIntent::Restore,
-                    max_attempts,
-                    deadline_ms,
+                    intent,
+                    max_attempts: NORMAL_DDC_MAX_ATTEMPTS,
+                    deadline_ms: None,
                 });
 
                 if !slot.worker_running {
@@ -1559,6 +1780,9 @@ impl MonitorWorkerPool {
         };
         if spawn_failed {
             notify_worker_exited(&self.shared.active_workers, &self.shared.done);
+        }
+        if let Some(callback) = followup_callback {
+            callback();
         }
         if let Some((reason, is_error)) = outcome {
             if is_error {
@@ -1610,6 +1834,33 @@ impl MonitorWorkerPool {
             .get(&Self::key(resource_id))
             .is_some_and(|s| s.degraded)
     }
+}
+
+fn clear_restore_followups(state: &mut PoolState) {
+    state.followup_epoch = state.followup_epoch.saturating_add(1);
+    for slot in state.slots.values_mut() {
+        slot.followups = None;
+        if slot
+            .pending
+            .as_ref()
+            .is_some_and(|command| matches!(command.intent, WorkerIntent::TimedRestore(_)))
+        {
+            slot.pending = None;
+        }
+    }
+}
+
+#[cfg(any(windows, test))]
+fn restore_followup_deadline(slot: &MonitorSlot) -> Option<u64> {
+    let followups = slot.followups.as_ref()?;
+    if slot.degraded
+        || slot.relinquished
+        || (followups.verification.is_none()
+            && !matches!(slot.latest_intent, Some(DesiredIntent::On)))
+    {
+        return None;
+    }
+    followups.deadline(slot.generation)
 }
 
 fn try_start_slot_worker(
@@ -1702,7 +1953,9 @@ fn worker_loop(shared: &PoolShared, key: &str, resource_id: &str) {
                     quirk,
                 );
             }
-            WorkerIntent::Restore => {
+            WorkerIntent::Restore
+            | WorkerIntent::RestoreWithFollowups(_)
+            | WorkerIntent::TimedRestore(_) => {
                 execute_restore_command(shared, key, resource_id, &next_cmd);
             }
         }
@@ -1796,7 +2049,12 @@ fn execute_off_command(
         }
     };
 
-    // 3. Persist durable `intent` BEFORE calling SetVCPFeature.
+    // 3. Capture the connection while the exact interface is available, then persist intent.
+    let connection = shared
+        .discovery
+        .connection_targets(ConnectionQuery::Instance(resource_id))
+        .ok()
+        .and_then(|targets| evidence_for_instance(&targets, resource_id));
     let record_id = shared.journal.next_record_id();
     let intent_entry = JournalEntry {
         record_id: record_id.clone(),
@@ -1813,6 +2071,7 @@ fn execute_off_command(
         updated_at_utc: shared.clock.now_utc_rfc3339(),
         missing_since_utc: None,
         unseen_startups: 0,
+        connection,
     };
     if shared
         .journal
@@ -2091,8 +2350,7 @@ fn check_restore_preconditions(
     shared: &PoolShared,
     state: &PoolState,
     key: &str,
-    generation: u64,
-    deadline_ms: Option<u64>,
+    cmd: &WorkerCommand,
 ) -> Result<(), &'static str> {
     let slot = state.slots.get(key);
     if slot.is_some_and(|s| s.degraded) {
@@ -2101,8 +2359,11 @@ fn check_restore_preconditions(
     if slot.is_some_and(|s| s.relinquished) {
         return Err("relinquished");
     }
-    if !slot.is_some_and(|s| s.generation == generation) {
+    if !slot.is_some_and(|s| s.generation == cmd.generation) {
         return Err("generation_stale");
+    }
+    if let WorkerIntent::TimedRestore(authorization) = cmd.intent {
+        check_followup_authorization(shared, state, key, authorization)?;
     }
     can_authorize_shared(
         &state.auth,
@@ -2111,13 +2372,436 @@ fn check_restore_preconditions(
         state.display_yielded,
         false,
     )?;
-    if deadline_ms.is_some_and(|d| shared.clock.now_monotonic_ms() >= d) {
+    if cmd
+        .deadline_ms
+        .is_some_and(|d| shared.clock.now_monotonic_ms() >= d)
+    {
         return Err("deadline_expired");
     }
     Ok(())
 }
 
+fn check_followup_authorization(
+    shared: &PoolShared,
+    state: &PoolState,
+    key: &str,
+    authorization: FollowupAuthorization,
+) -> Result<(), &'static str> {
+    let observations = shared
+        .restore_observations
+        .lock()
+        .unwrap_or_else(|p| p.into_inner());
+    if authorization.epoch != state.followup_epoch
+        || authorization.observation_generation != observations.generation
+        || state.shutting_down
+        || !state.followups_enabled
+        || observations.display_off
+        || observations.remote_or_disconnected
+        || observations
+            .locked
+            .is_some_and(|locked| locked != authorization.at_lock_screen)
+    {
+        return Err("followup_cancelled");
+    }
+    drop(observations);
+    if authorization.at_lock_screen
+        && !MonitorWorkerPool::effective_wake_at_lock_screen(
+            &state.instance_settings,
+            shared.quirks,
+            key,
+        )
+    {
+        return Err("wake_at_lock_screen_disabled");
+    }
+    Ok(())
+}
+
+fn schedule_restore_followups(
+    shared: &PoolShared,
+    key: &str,
+    cmd: &WorkerCommand,
+    verification: Option<Vec<JournalEntry>>,
+) {
+    let (authorization, timed) = match cmd.intent {
+        WorkerIntent::RestoreWithFollowups(authorization) => (authorization, false),
+        WorkerIntent::TimedRestore(authorization) if verification.is_some() => {
+            (authorization, true)
+        }
+        _ => return,
+    };
+    let callback = {
+        let mut state = shared.state.lock().unwrap_or_else(|p| p.into_inner());
+        if check_followup_authorization(shared, &state, key, authorization).is_err()
+            || check_restore_preconditions(shared, &state, key, cmd).is_err()
+        {
+            return;
+        }
+        let Some(slot) = state.slots.get_mut(key) else {
+            return;
+        };
+        let verification = verification.map(Arc::from);
+        if timed {
+            // Keep the original deadlines, including any follow-up already queued.
+            if let Some(followups) = &mut slot.followups {
+                followups.verification = verification;
+            }
+        } else {
+            slot.followups = Some(RestoreFollowups {
+                generation: cmd.generation,
+                authorization,
+                started_ms: shared.clock.now_monotonic_ms(),
+                next: 0,
+                verification,
+            });
+        }
+        state.on_followups_changed.clone()
+    };
+    if let Some(callback) = callback {
+        callback();
+    }
+}
+
+fn check_fallback_instance(
+    shared: &PoolShared,
+    state: &PoolState,
+    resource_id: &str,
+    evidence: &ConnectionEvidence,
+    candidate: &ConnectorCandidate,
+) -> Result<(), &'static str> {
+    if !state.fallback_config_known {
+        return Err("config_unavailable");
+    }
+    let entries = shared.journal.entries();
+    let mut other_known_ids = state
+        .instance_settings
+        .keys()
+        .map(String::as_str)
+        .chain(entries.iter().map(|entry| entry.resource_id.as_str()))
+        .filter(|id| !resource_ids_equal(id, resource_id));
+    if other_known_ids
+        .clone()
+        .any(|id| resource_ids_equal(id, &candidate.resource_id))
+    {
+        return Err("known_other_instance");
+    }
+    let same_model_journal_entry = entries.iter().any(|entry| {
+        !resource_ids_equal(&entry.resource_id, resource_id)
+            && entry
+                .connection
+                .as_ref()
+                .is_some_and(|other| other.edid_model == evidence.edid_model)
+    });
+    // Config and legacy journal entries still use the existing inventory model classification.
+    let same_model_inventory_entry = extract_edid_model_id(resource_id).is_some_and(|model| {
+        other_known_ids.any(|id| extract_edid_model_id(id).as_deref() == Some(&model))
+    });
+    if same_model_journal_entry || same_model_inventory_entry {
+        return Err("multiple_known_instances");
+    }
+    Ok(())
+}
+
+fn find_restore_fallback(
+    shared: &PoolShared,
+    resource_id: &str,
+    outputs: &[RawDisplayOutput],
+    prior_entries: &[JournalEntry],
+) -> Result<(ConnectionEvidence, ConnectorCandidate), &'static str> {
+    let evidence = prior_entries[0]
+        .connection
+        .as_ref()
+        .ok_or("missing_connection_evidence")?;
+    for prior in &prior_entries[1..] {
+        match &prior.connection {
+            None => return Err("missing_connection_evidence"),
+            Some(other) if other != evidence => return Err("conflicting_connection_evidence"),
+            Some(_) => {}
+        }
+    }
+    let targets = shared
+        .discovery
+        .connection_targets(ConnectionQuery::Connector(evidence))
+        .map_err(|_| "connector_query_failed")?;
+    let candidate = find_connector_candidate(outputs, &targets, evidence)?;
+    if resource_ids_equal(resource_id, &candidate.resource_id) {
+        return Err("exact_identity_unavailable");
+    }
+    let state = shared.state.lock().unwrap_or_else(|p| p.into_inner());
+    check_fallback_instance(shared, &state, resource_id, evidence, &candidate)?;
+    Ok((evidence.clone(), candidate))
+}
+
+fn log_fallback_rejection(logger: &Logger, record_id: &str, hash: &str, reason: &str) {
+    logger.warn(
+        "ddc_restore_fallback_rejected",
+        &[
+            ("record_id", FieldValue::Str(record_id)),
+            ("resource_hash", FieldValue::Str(hash)),
+            ("reason", FieldValue::Str(reason)),
+        ],
+    );
+}
+
+fn revert_restore_intents(
+    shared: &PoolShared,
+    intents: &[JournalEntry],
+    prior_entries: &[JournalEntry],
+) -> Result<(), crate::journal::store::JournalWriteError> {
+    shared.journal.mutate_batch(
+        |entries| {
+            let mut changed = false;
+            // A concurrent ownership change may have replaced or removed the intent.
+            for (intent, prior) in intents.iter().zip(prior_entries) {
+                if let Some(entry) = entries.iter_mut().find(|entry| **entry == *intent) {
+                    *entry = prior.clone();
+                    changed = true;
+                }
+            }
+            changed
+        },
+        &shared.logger,
+    )
+}
+
+fn log_missing_restore_attempt(
+    logger: &Logger,
+    record_id: &str,
+    hash: &str,
+    attempt: u32,
+    max_attempts: u32,
+    outputs: &[RawDisplayOutput],
+) {
+    logger.info(
+        "ddc_restore_attempt",
+        &[
+            ("record_id", FieldValue::Str(record_id)),
+            ("resource_hash", FieldValue::Str(hash)),
+            ("attempt", FieldValue::U64(u64::from(attempt))),
+            ("max_attempts", FieldValue::U64(u64::from(max_attempts))),
+            ("result", FieldValue::Str("device_missing")),
+            ("error_code", FieldValue::U64(0)),
+        ],
+    );
+    let mut json = String::from("[");
+    let mut truncated = false;
+    for (i, output) in outputs.iter().enumerate() {
+        let output_start = json.len();
+        if i != 0 {
+            json.push(',');
+        }
+        json.push_str(r#"{"display_name":"#);
+        push_json_string(&mut json, &output.display_name);
+        let _ = write!(
+            json,
+            r#","physical_monitor_count":{},"children":["#,
+            output.physical_monitor_count,
+        );
+        // Leave space for the closing bracket and brace of this output and the final bracket.
+        if json.len() + 3 > SNAPSHOT_OUTPUTS_MAX_BYTES {
+            json.truncate(output_start);
+            truncated = true;
+            break;
+        }
+        for (i, child) in output.devices.iter().enumerate() {
+            let child_start = json.len();
+            if i != 0 {
+                json.push(',');
+            }
+            json.push_str(r#"{"edid_model_id":"#);
+            if let Some(model) = extract_edid_model_id(&child.device_interface_id) {
+                push_json_string(&mut json, &model);
+            } else {
+                json.push_str("null");
+            }
+            let _ = write!(
+                json,
+                r#","device_hash":"{}","state_flags":{}}}"#,
+                resource_hash(&child.device_interface_id),
+                child.state_flags,
+            );
+            if json.len() + 3 > SNAPSHOT_OUTPUTS_MAX_BYTES {
+                json.truncate(child_start);
+                truncated = true;
+                break;
+            }
+        }
+        json.push_str("]}");
+        if truncated {
+            break;
+        }
+    }
+    json.push(']');
+    let record_id_end = record_id.floor_char_boundary(SNAPSHOT_RECORD_ID_MAX_BYTES);
+    logger.info(
+        "ddc_restore_missing_snapshot",
+        &[
+            ("record_id", FieldValue::Str(&record_id[..record_id_end])),
+            ("resource_hash", FieldValue::Str(hash)),
+            ("attempt", FieldValue::U64(u64::from(attempt))),
+            ("outputs", FieldValue::Json(&json)),
+            (
+                "truncated",
+                FieldValue::Bool(truncated || record_id_end < record_id.len()),
+            ),
+        ],
+    );
+}
+
+fn restore_observation_generation(shared: &PoolShared) -> u64 {
+    shared
+        .restore_observations
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .generation
+}
+
+fn verify_fallback_wake(
+    shared: &PoolShared,
+    key: &str,
+    cmd: &WorkerCommand,
+    monitor: &dyn RestoreMonitor,
+    observation_generation: u64,
+) -> bool {
+    let clock = &*shared.clock;
+    let deadline = clock
+        .now_monotonic_ms()
+        .saturating_add(FALLBACK_VERIFY_WINDOW_MS)
+        .min(cmd.deadline_ms.unwrap_or(u64::MAX));
+    let authorized = || {
+        let state = shared.state.lock().unwrap_or_else(|p| p.into_inner());
+        check_restore_preconditions(shared, &state, key, cmd).is_ok()
+            && restore_observation_generation(shared) == observation_generation
+            && match cmd.intent {
+                WorkerIntent::RestoreWithFollowups(authorization) => {
+                    check_followup_authorization(shared, &state, key, authorization).is_ok()
+                }
+                _ => true,
+            }
+    };
+    for attempt in 0..FALLBACK_VERIFY_MAX_READS {
+        if attempt > 0 {
+            if deadline.saturating_sub(clock.now_monotonic_ms()) <= FALLBACK_VERIFY_INTERVAL_MS {
+                break;
+            }
+            clock.sleep_ms(FALLBACK_VERIFY_INTERVAL_MS);
+        }
+        let Some(permit) = shared.semaphore.acquire(clock, Some(deadline)) else {
+            break;
+        };
+        // A native DDC call is synchronous. Start and accept reads only inside the budget.
+        if !authorized() || clock.now_monotonic_ms() >= deadline {
+            break;
+        }
+        let on = monitor.read_power() == Ok(VCP_POWER_ON);
+        drop(permit);
+        if on {
+            return authorized() && clock.now_monotonic_ms() < deadline;
+        }
+    }
+    false
+}
+
+fn verify_timed_restore(
+    shared: &PoolShared,
+    key: &str,
+    resource_id: &str,
+    cmd: &WorkerCommand,
+    expected: &[JournalEntry],
+) {
+    let authorized = || {
+        let state = shared.state.lock().unwrap_or_else(|p| p.into_inner());
+        check_restore_preconditions(shared, &state, key, cmd).is_ok()
+    };
+    if !authorized() {
+        return;
+    }
+    let Some(permit) = shared.semaphore.acquire(&*shared.clock, cmd.deadline_ms) else {
+        return;
+    };
+    // A reopened connector match cannot prove a transition on the original write handle.
+    let on = authorized() && shared.ddc.get_vcp(resource_id, VCP_POWER_MODE) == Ok(VCP_POWER_ON);
+    drop(permit);
+    if !on || !authorized() {
+        return;
+    }
+
+    let mut removed = Vec::new();
+    if shared
+        .journal
+        .mutate_batch(
+            |entries| {
+                entries.retain(|entry| {
+                    if expected.contains(entry) {
+                        removed.push(entry.record_id.clone());
+                        false
+                    } else {
+                        true
+                    }
+                });
+                !removed.is_empty()
+            },
+            &shared.logger,
+        )
+        .is_err()
+    {
+        mark_slot_degraded(shared, key);
+        return;
+    }
+    if removed.is_empty() {
+        return;
+    }
+    let rhash = resource_hash(resource_id);
+    for id in &removed {
+        shared.logger.info(
+            "ddc_restore_outcome",
+            &[
+                ("record_id", FieldValue::Str(id)),
+                ("resource_hash", FieldValue::Str(&rhash)),
+                ("outcome", FieldValue::Str("verified_on")),
+                ("restore_path", FieldValue::Str("exact")),
+                ("observed", FieldValue::U64(u64::from(VCP_POWER_ON))),
+            ],
+        );
+    }
+    let callback = {
+        let mut state = shared.state.lock().unwrap_or_else(|p| p.into_inner());
+        let Some(slot) = state
+            .slots
+            .get_mut(key)
+            .filter(|slot| slot.generation == cmd.generation)
+        else {
+            return;
+        };
+        slot.followups = None;
+        slot.latest_intent = None;
+        state.on_restore_succeeded.clone()
+    };
+    if let Some(callback) = callback {
+        callback();
+    }
+}
+
 fn execute_restore_command(shared: &PoolShared, key: &str, resource_id: &str, cmd: &WorkerCommand) {
+    if matches!(cmd.intent, WorkerIntent::TimedRestore(_)) {
+        let verification = {
+            let state = shared.state.lock().unwrap_or_else(|p| p.into_inner());
+            let Some(followups) = state
+                .slots
+                .get(key)
+                .and_then(|slot| slot.followups.as_ref())
+            else {
+                return;
+            };
+            if followups.generation != cmd.generation {
+                return;
+            }
+            followups.verification.clone()
+        };
+        if let Some(expected) = verification {
+            verify_timed_restore(shared, key, resource_id, cmd, &expected);
+            return;
+        }
+    }
     let rhash = resource_hash(resource_id);
     let prior_entries: Vec<JournalEntry> = shared
         .journal
@@ -2143,7 +2827,7 @@ fn execute_restore_command(shared: &PoolShared, key: &str, resource_id: &str, cm
     // 1. Authorization & generation check (never filtered on stale snapshot or missing_since_utc).
     let pre_res = {
         let state = shared.state.lock().unwrap_or_else(|p| p.into_inner());
-        check_restore_preconditions(shared, &state, key, cmd.generation, cmd.deadline_ms)
+        check_restore_preconditions(shared, &state, key, cmd)
     };
     if let Err(reason) = pre_res {
         for entry in &prior_entries {
@@ -2162,17 +2846,20 @@ fn execute_restore_command(shared: &PoolShared, key: &str, resource_id: &str, cm
     let max_attempts = cmd.max_attempts.max(1);
     let mut restore_intents: Option<Vec<JournalEntry>> = None;
     let mut hardware_attempted = false;
+    let mut last_write_was_fallback = false;
+    let mut fallback_verified = false;
     let mut write_err: Option<DdcError> = None;
     let mut saw_missing = false;
     let mut logged_found = false;
     let mut attempts_made: u32 = 0;
+    let mut connector_allowed = !matches!(cmd.intent, WorkerIntent::TimedRestore(_));
 
     // 2. Enumerate fresh and execute SetVCPFeature(..., 0xD6, 1) across bounded retries.
     for attempt in 1..=max_attempts {
         if attempt > 1 {
             let recheck = {
                 let state = shared.state.lock().unwrap_or_else(|p| p.into_inner());
-                check_restore_preconditions(shared, &state, key, cmd.generation, cmd.deadline_ms)
+                check_restore_preconditions(shared, &state, key, cmd)
             };
             if let Err(reason) = recheck {
                 for entry in &prior_entries {
@@ -2205,11 +2892,11 @@ fn execute_restore_command(shared: &PoolShared, key: &str, resource_id: &str, cm
         }
 
         attempts_made = attempt;
-        let snapshot = match shared.discovery.enumerate() {
-            Ok(s) => {
+        let (snapshot, outputs) = match shared.discovery.enumerate_for_restore() {
+            Ok((s, outputs)) => {
                 let mut state = shared.state.lock().unwrap_or_else(|p| p.into_inner());
                 state.latest_snapshot = s.clone();
-                s
+                (s, outputs)
             }
             Err(code) => {
                 shared.logger.warn(
@@ -2227,21 +2914,38 @@ fn execute_restore_command(shared: &PoolShared, key: &str, resource_id: &str, cm
             }
         };
 
-        match snapshot.find_monitor(resource_id) {
+        let fallback = match snapshot.find_monitor(resource_id) {
             MonitorPresence::Missing => {
-                saw_missing = true;
-                shared.logger.info(
-                    "ddc_restore_attempt",
-                    &[
-                        ("record_id", FieldValue::Str(primary_record_id)),
-                        ("resource_hash", FieldValue::Str(&rhash)),
-                        ("attempt", FieldValue::U64(u64::from(attempt))),
-                        ("max_attempts", FieldValue::U64(u64::from(max_attempts))),
-                        ("result", FieldValue::Str("device_missing")),
-                        ("error_code", FieldValue::U64(0)),
-                    ],
-                );
-                continue;
+                let candidate = if connector_allowed {
+                    match find_restore_fallback(shared, resource_id, &outputs, &prior_entries) {
+                        Ok(candidate) => Some(candidate),
+                        Err(reason) => {
+                            log_fallback_rejection(
+                                &shared.logger,
+                                primary_record_id,
+                                &rhash,
+                                reason,
+                            );
+                            connector_allowed = false;
+                            None
+                        }
+                    }
+                } else {
+                    None
+                };
+                if candidate.is_none() {
+                    saw_missing = true;
+                    log_missing_restore_attempt(
+                        &shared.logger,
+                        primary_record_id,
+                        &rhash,
+                        attempt,
+                        max_attempts,
+                        &outputs,
+                    );
+                    continue;
+                }
+                candidate
             }
             MonitorPresence::Ambiguous => {
                 shared.logger.warn(
@@ -2265,6 +2969,10 @@ fn execute_restore_command(shared: &PoolShared, key: &str, resource_id: &str, cm
                         ],
                     );
                 }
+                if hardware_attempted {
+                    break;
+                }
+                schedule_restore_followups(shared, key, cmd, None);
                 return;
             }
             MonitorPresence::Present(_) => {
@@ -2282,8 +2990,9 @@ fn execute_restore_command(shared: &PoolShared, key: &str, resource_id: &str, cm
                         }
                     }
                 }
+                None
             }
-        }
+        };
 
         if cmd
             .deadline_ms
@@ -2296,7 +3005,97 @@ fn execute_restore_command(shared: &PoolShared, key: &str, resource_id: &str, cm
             break;
         }
 
-        // Persist write-ahead `intent` for all matching lineages once the device is enumerable.
+        let Some(_permit) = shared.semaphore.acquire(&*shared.clock, cmd.deadline_ms) else {
+            write_err = Some(DdcError::ApiError {
+                op: "shutdown_budget",
+                code: 0,
+            });
+            break;
+        };
+
+        let monitor = if let Some((evidence, candidate)) = &fallback {
+            let monitor = shared
+                .ddc
+                .open_restore_connector(resource_id, evidence, candidate)
+                .map_err(|error| error.as_str())
+                .and_then(|monitor| match monitor.read_power() {
+                    Ok(VCP_POWER_ON) => Err("fallback_ambiguous"),
+                    Ok(_) => {
+                        let state = shared.state.lock().unwrap_or_else(|p| p.into_inner());
+                        check_fallback_instance(shared, &state, resource_id, evidence, candidate)?;
+                        Ok(monitor)
+                    }
+                    Err(_) => Err("fallback_pre_read_unavailable"),
+                });
+            match monitor {
+                Ok(monitor) => monitor,
+                Err(reason) => {
+                    log_fallback_rejection(&shared.logger, primary_record_id, &rhash, reason);
+                    connector_allowed = false;
+                    saw_missing = true;
+                    log_missing_restore_attempt(
+                        &shared.logger,
+                        primary_record_id,
+                        &rhash,
+                        attempt,
+                        max_attempts,
+                        &outputs,
+                    );
+                    continue;
+                }
+            }
+        } else {
+            match shared.ddc.open_restore_exact(resource_id) {
+                Ok(monitor) => monitor,
+                Err(err) => {
+                    if err == DdcError::DeviceNotFound {
+                        saw_missing = true;
+                        log_missing_restore_attempt(
+                            &shared.logger,
+                            primary_record_id,
+                            &rhash,
+                            attempt,
+                            max_attempts,
+                            &outputs,
+                        );
+                    } else {
+                        shared.logger.warn(
+                            "ddc_restore_attempt",
+                            &[
+                                ("record_id", FieldValue::Str(primary_record_id)),
+                                ("resource_hash", FieldValue::Str(&rhash)),
+                                ("attempt", FieldValue::U64(u64::from(attempt))),
+                                ("max_attempts", FieldValue::U64(u64::from(max_attempts))),
+                                ("result", FieldValue::Str(err.as_str())),
+                                ("error_code", FieldValue::U64(u64::from(err.error_code()))),
+                            ],
+                        );
+                    }
+                    continue;
+                }
+            }
+        };
+
+        let recheck_before_intent = {
+            let state = shared.state.lock().unwrap_or_else(|p| p.into_inner());
+            check_restore_preconditions(shared, &state, key, cmd)
+        };
+        if let Err(reason) = recheck_before_intent {
+            shared.logger.info(
+                "ddc_restore_skipped",
+                &[
+                    ("record_id", FieldValue::Str(primary_record_id)),
+                    ("resource_hash", FieldValue::Str(&rhash)),
+                    ("reason", FieldValue::Str(reason)),
+                ],
+            );
+            if hardware_attempted {
+                break;
+            }
+            return;
+        }
+
+        // Persist write-ahead intent only after opening the target and checking its eligibility.
         if restore_intents.is_none() {
             let now_utc = shared.clock.now_utc_rfc3339();
             let intents: Vec<JournalEntry> = prior_entries
@@ -2332,20 +3131,50 @@ fn execute_restore_command(shared: &PoolShared, key: &str, resource_id: &str, cm
             restore_intents = Some(intents);
         }
 
-        // Pre-call recheck immediately before touching hardware.
-        let recheck_res = {
+        // Check again after persisting intent, including any newly known fallback identity.
+        let (recheck_res, fallback_rejection) = {
             let mut state = shared.state.lock().unwrap_or_else(|p| p.into_inner());
-            let res =
-                check_restore_preconditions(shared, &state, key, cmd.generation, cmd.deadline_ms);
+            let res = check_restore_preconditions(shared, &state, key, cmd);
+            let fallback_rejection = res.as_ref().ok().and_then(|()| {
+                fallback.as_ref().and_then(|(evidence, candidate)| {
+                    check_fallback_instance(shared, &state, resource_id, evidence, candidate).err()
+                })
+            });
             if res.is_ok()
+                && fallback_rejection.is_none()
                 && let Some(slot) = state.slots.get_mut(key)
             {
                 slot.in_flight = true;
             }
-            res
+            (res, fallback_rejection)
         };
 
+        if let Some(reason) = fallback_rejection {
+            drop(monitor);
+            drop(_permit);
+            log_fallback_rejection(&shared.logger, primary_record_id, &rhash, reason);
+            saw_missing = true;
+            log_missing_restore_attempt(
+                &shared.logger,
+                primary_record_id,
+                &rhash,
+                attempt,
+                max_attempts,
+                &outputs,
+            );
+            if !hardware_attempted
+                && let Some(intents) = restore_intents.take()
+                && revert_restore_intents(shared, &intents, &prior_entries).is_err()
+            {
+                mark_slot_degraded(shared, key);
+                return;
+            }
+            continue;
+        }
+
         if let Err(reason) = recheck_res {
+            drop(monitor);
+            drop(_permit);
             if !hardware_attempted {
                 let is_yield_loss = {
                     let state = shared.state.lock().unwrap_or_else(|p| p.into_inner());
@@ -2383,30 +3212,46 @@ fn execute_restore_command(shared: &PoolShared, key: &str, resource_id: &str, cm
             break;
         }
 
-        let Some(_permit) = shared.semaphore.acquire(&*shared.clock, cmd.deadline_ms) else {
-            write_err = Some(DdcError::ApiError {
-                op: "shutdown_budget",
-                code: 0,
-            });
-            break;
-        };
-
-        if cmd
-            .deadline_ms
-            .is_some_and(|d| shared.clock.now_monotonic_ms() >= d)
-        {
-            write_err = Some(DdcError::ApiError {
-                op: "shutdown_budget",
-                code: 0,
-            });
-            break;
-        }
-
         hardware_attempted = true;
-        match shared
-            .ddc
-            .set_vcp(resource_id, VCP_POWER_MODE, VCP_POWER_ON)
-        {
+        last_write_was_fallback = fallback.is_some();
+        let restore_path = if last_write_was_fallback {
+            "connector"
+        } else {
+            "exact"
+        };
+        let observation_generation = fallback
+            .as_ref()
+            .map(|_| restore_observation_generation(shared));
+        let result = monitor.wake();
+        drop(_permit);
+        if let Some((_, candidate)) = fallback {
+            fallback_verified = result.is_ok()
+                && observation_generation.is_some_and(|generation| {
+                    verify_fallback_wake(shared, key, cmd, &*monitor, generation)
+                });
+            shared.logger.info(
+                "ddc_restore_fallback_connector_match",
+                &[
+                    ("record_id", FieldValue::Str(primary_record_id)),
+                    ("resource_hash", FieldValue::Str(&rhash)),
+                    ("display_name", FieldValue::Str(&candidate.display_name)),
+                    ("restore_path", FieldValue::Str("connector")),
+                    ("same_physical_unit_verified", FieldValue::Bool(false)),
+                    (
+                        "device_hash",
+                        FieldValue::Str(&resource_hash(&candidate.resource_id)),
+                    ),
+                    (
+                        "state_flags",
+                        FieldValue::U64(u64::from(candidate.state_flags)),
+                    ),
+                    ("physical_monitor_count", FieldValue::U64(1)),
+                ],
+            );
+        }
+        // Physical handles are opened and released within each attempt.
+        drop(monitor);
+        match result {
             Ok(()) => {
                 shared.logger.info(
                     "ddc_restore_attempt",
@@ -2416,6 +3261,7 @@ fn execute_restore_command(shared: &PoolShared, key: &str, resource_id: &str, cm
                         ("attempt", FieldValue::U64(u64::from(attempt))),
                         ("max_attempts", FieldValue::U64(u64::from(max_attempts))),
                         ("result", FieldValue::Str("ok")),
+                        ("restore_path", FieldValue::Str(restore_path)),
                         ("error_code", FieldValue::U64(0)),
                     ],
                 );
@@ -2431,6 +3277,7 @@ fn execute_restore_command(shared: &PoolShared, key: &str, resource_id: &str, cm
                         ("attempt", FieldValue::U64(u64::from(attempt))),
                         ("max_attempts", FieldValue::U64(u64::from(max_attempts))),
                         ("result", FieldValue::Str(err.as_str())),
+                        ("restore_path", FieldValue::Str(restore_path)),
                         ("error_code", FieldValue::U64(u64::from(err.error_code()))),
                     ],
                 );
@@ -2480,13 +3327,19 @@ fn execute_restore_command(shared: &PoolShared, key: &str, resource_id: &str, cm
                     ("record_id", FieldValue::Str(&entry.record_id)),
                     ("resource_hash", FieldValue::Str(&rhash)),
                     ("reason", FieldValue::Str(reason)),
+                    ("outcome", FieldValue::Str("incomplete")),
                     ("attempts", FieldValue::U64(u64::from(attempts_made))),
                 ],
             );
         }
-        let mut state = shared.state.lock().unwrap_or_else(|p| p.into_inner());
-        if let Some(slot) = state.slots.get_mut(key) {
-            slot.in_flight = false;
+        {
+            let mut state = shared.state.lock().unwrap_or_else(|p| p.into_inner());
+            if let Some(slot) = state.slots.get_mut(key) {
+                slot.in_flight = false;
+            }
+        }
+        if saw_missing {
+            schedule_restore_followups(shared, key, cmd, None);
         }
         return;
     }
@@ -2495,10 +3348,11 @@ fn execute_restore_command(shared: &PoolShared, key: &str, resource_id: &str, cm
         return;
     };
 
-    // Read back 0xD6 if within budget.
-    let post_read = if cmd
-        .deadline_ms
-        .is_none_or(|d| shared.clock.now_monotonic_ms() < d)
+    // Only an exact read is evidence about the journaled instance.
+    let post_read = if !last_write_was_fallback
+        && cmd
+            .deadline_ms
+            .is_none_or(|d| shared.clock.now_monotonic_ms() < d)
     {
         shared
             .semaphore
@@ -2523,7 +3377,7 @@ fn execute_restore_command(shared: &PoolShared, key: &str, resource_id: &str, cm
         .collect();
 
     if matches!(latest_intent, Some(DesiredIntent::YieldLoss { .. })) {
-        if post_read == Some(VCP_POWER_ON) {
+        if post_read == Some(VCP_POWER_ON) || (last_write_was_fallback && fallback_verified) {
             let _ = shared.journal.remove_records(&record_ids, &shared.logger);
         } else {
             let now_utc = shared.clock.now_utc_rfc3339();
@@ -2531,7 +3385,9 @@ fn execute_restore_command(shared: &PoolShared, key: &str, resource_id: &str, cm
                 .into_iter()
                 .map(|mut entry| {
                     entry.phase = EntryPhase::Relinquished;
-                    entry.observed_state = post_read;
+                    if !last_write_was_fallback {
+                        entry.observed_state = post_read;
+                    }
                     entry.generation = latest_gen;
                     entry.updated_at_utc = now_utc.clone();
                     entry
@@ -2549,8 +3405,43 @@ fn execute_restore_command(shared: &PoolShared, key: &str, resource_id: &str, cm
     }
 
     let mut restored_ok = false;
-    match write_err {
-        None => match verify_restore_readback(post_read) {
+    let mut verification = None;
+    match (last_write_was_fallback, write_err) {
+        (true, _) => {
+            let outcome = if fallback_verified {
+                if shared
+                    .journal
+                    .remove_records(&record_ids, &shared.logger)
+                    .is_err()
+                {
+                    mark_slot_degraded(shared, key);
+                    return;
+                }
+                restored_ok = true;
+                "verified_fallback_transition"
+            } else {
+                // A candidate's state cannot update the owned instance's evidence.
+                if revert_restore_intents(shared, &restore_intents, &prior_entries).is_err() {
+                    mark_slot_degraded(shared, key);
+                    return;
+                }
+                verification = Some(prior_entries);
+                "fallback_incomplete"
+            };
+            for id in &record_ids {
+                shared.logger.info(
+                    "ddc_restore_outcome",
+                    &[
+                        ("record_id", FieldValue::Str(id)),
+                        ("resource_hash", FieldValue::Str(&rhash)),
+                        ("outcome", FieldValue::Str(outcome)),
+                        ("restore_path", FieldValue::Str("connector")),
+                        ("same_physical_unit_verified", FieldValue::Bool(false)),
+                    ],
+                );
+            }
+        }
+        (false, None) => match verify_restore_readback(post_read) {
             VerificationOutcome::Match(obs) => {
                 if shared
                     .journal
@@ -2611,6 +3502,7 @@ fn execute_restore_command(shared: &PoolShared, key: &str, resource_id: &str, cm
                     );
                 }
                 restored_ok = true;
+                verification = Some(unverified);
             }
             VerificationOutcome::Contradiction(obs) => {
                 let now_utc = shared.clock.now_utc_rfc3339();
@@ -2651,9 +3543,10 @@ fn execute_restore_command(shared: &PoolShared, key: &str, resource_id: &str, cm
                         ],
                     );
                 }
+                verification = Some(failed);
             }
         },
-        Some(err) => {
+        (false, Some(err)) => {
             let now_utc = shared.clock.now_utc_rfc3339();
             let failed: Vec<JournalEntry> = restore_intents
                 .into_iter()
@@ -2684,7 +3577,11 @@ fn execute_restore_command(shared: &PoolShared, key: &str, resource_id: &str, cm
                     ],
                 );
             }
+            verification = Some(failed);
         }
+    }
+    if let Some(entries) = verification {
+        schedule_restore_followups(shared, key, cmd, Some(entries));
     }
 
     let callback = {
@@ -2701,6 +3598,13 @@ fn execute_restore_command(shared: &PoolShared, key: &str, resource_id: &str, cm
         if let Some(slot) = state.slots.get_mut(key) {
             if restored_ok && cmd.generation == slot.generation {
                 slot.latest_intent = None;
+                if slot
+                    .followups
+                    .as_ref()
+                    .is_some_and(|followups| followups.verification.is_none())
+                {
+                    slot.followups = None;
+                }
                 cb = state.on_restore_succeeded.clone();
             } else if cmd.generation < slot.generation
                 && !slot.degraded
@@ -2741,6 +3645,7 @@ mod tests {
     use crate::gate::MutationGate;
     use crate::gate::test_support::FakeGate;
     use crate::journal::store::test_support::FakeJournalFs;
+    use crate::monitors::connection::{DisplayTarget, EdidSerial};
     use crate::monitors::ddc::test_support::{FakeDdcBackend, FakeMonitorBehavior};
     use crate::monitors::discovery::test_support::FakeDiscovery;
     use crate::monitors::quirks::{Capability, ProtectivePolicy};
@@ -2859,6 +3764,1028 @@ mod tests {
         }
     }
 
+    const REAPPEARED: &str = r"DISPLAY#AUS2700#new_test_interface";
+    const OTHER_REAPPEARED: &str = r"DISPLAY#AUS2700#other_test_interface";
+    const TEST_ADAPTER: &str = r"\\?\adapter#test";
+    const TEST_MODEL: u32 = 0x1234_5678;
+
+    fn connector_target(display_name: &str, resource_id: &str) -> DisplayTarget {
+        DisplayTarget {
+            resource_id: resource_id.to_string(),
+            display_name: display_name.to_string(),
+            available: true,
+            adapter_path: TEST_ADAPTER.to_string(),
+            target_id: 17,
+            output_technology: 10,
+            edid_model: Some(TEST_MODEL),
+            serial: EdidSerial {
+                numeric: Some(0x1234_4321),
+                text: Some("test-serial".to_string()),
+            },
+        }
+    }
+
+    fn restore_fallback_harness(name: &str) -> Harness {
+        let h = make_harness(name, &[(r"\\.\DISPLAY1", MON_A)], QUIRKS_TABLE);
+        h.ddc.set_connector_discovery((*h.discovery).clone());
+        h.discovery.set_connection_targets(vec![connector_target(
+            r"\\.\DISPLAY1",
+            &MON_A.to_ascii_lowercase(),
+        )]);
+        opt_in(&h.pool, MON_A);
+        h.pool.request_off_managed(OffTrigger::LockDeadline);
+        h.pool.wait_idle_for_test();
+        assert_eq!(h.ddc.current_vcp_0xd6(MON_A), Some(5));
+        assert_eq!(h.journal.entries().len(), 1);
+        assert_eq!(
+            h.journal.entries()[0]
+                .connection
+                .as_ref()
+                .unwrap()
+                .target_id,
+            17
+        );
+        h.discovery
+            .set_connection_targets(vec![connector_target(r"\\.\DISPLAY2", REAPPEARED)]);
+        h
+    }
+
+    fn raw_output(name: &str, count: u32, child: &str, flags: u32) -> RawDisplayOutput {
+        RawDisplayOutput {
+            display_name: name.to_string(),
+            physical_monitor_count: count,
+            devices: vec![crate::monitors::identity::RawMonitorDevice {
+                device_interface_id: child.to_string(),
+                state_flags: flags,
+            }],
+        }
+    }
+
+    fn restore_log(h: &Harness) -> String {
+        h.logger.flush();
+        std::fs::read_to_string(h.log_dir.join("core.log")).expect("read test log")
+    }
+
+    fn assert_fallback_rejected(h: &Harness, reason: &str) {
+        assert_eq!(h.ddc.write_count(), 1);
+        let entries = h.journal.entries();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].operation, Operation::Off);
+        let log = restore_log(h);
+        assert!(log.lines().any(|line| {
+            line.contains(r#""event":"ddc_restore_fallback_rejected""#)
+                && line.contains(&format!(r#""reason":"{reason}""#))
+        }));
+        assert!(log.contains(r#""reason":"missing_after_retries""#));
+    }
+
+    #[test]
+    fn restore_prefers_exact_identity_over_connector_candidate() {
+        let h = restore_fallback_harness("restore_prefers_exact");
+        h.discovery.set_outputs(vec![
+            raw_output(r"\\.\DISPLAY2", 1, REAPPEARED, 0),
+            raw_output(r"\\.\DISPLAY3", 1, MON_A, 1),
+        ]);
+        h.ddc.set_monitor(
+            REAPPEARED,
+            FakeMonitorBehavior {
+                vcp_0xd6: 5,
+                ..FakeMonitorBehavior::default()
+            },
+        );
+        h.pool.request_restore_owned(false);
+        h.pool.wait_idle_for_test();
+
+        assert_eq!(h.ddc.write_count(), 2);
+        assert_eq!(h.ddc.current_vcp_0xd6(MON_A), Some(1));
+        assert_eq!(h.ddc.current_vcp_0xd6(REAPPEARED), Some(5));
+        let log = restore_log(&h);
+        assert!(log.contains(r#""restore_path":"exact""#));
+        assert!(!log.contains("ddc_restore_fallback_"));
+    }
+
+    #[test]
+    fn restore_wakes_unique_connector_match_even_when_gdi_child_is_inactive() {
+        let h = restore_fallback_harness("restore_inactive_fallback");
+        let record_id = h.journal.entries()[0].record_id.clone();
+        let candidate = r"display#aus2700#new_test_interface";
+        let mut target = connector_target(r"\\.\DISPLAY2", &candidate.to_ascii_uppercase());
+        target.adapter_path = TEST_ADAPTER.to_ascii_uppercase();
+        h.discovery.set_connection_targets(vec![target]);
+        h.discovery
+            .set_outputs(vec![raw_output(r"\\.\DISPLAY2", 1, candidate, 0)]);
+        h.ddc.set_monitor(
+            candidate,
+            FakeMonitorBehavior {
+                vcp_0xd6: 5,
+                ..FakeMonitorBehavior::default()
+            },
+        );
+        h.pool.request_restore_owned(true);
+        h.pool.wait_idle_for_test();
+
+        assert_eq!(h.ddc.write_count(), 2);
+        assert_eq!(h.ddc.current_vcp_0xd6(MON_A), Some(5));
+        assert_eq!(h.ddc.current_vcp_0xd6(candidate), Some(1));
+        assert!(h.journal.entries().is_empty());
+        let log = restore_log(&h);
+        let line = log
+            .lines()
+            .find(|line| line.contains(r#""event":"ddc_restore_fallback_connector_match""#))
+            .expect("fallback event");
+        for fields in [
+            format!(r#""record_id":"{record_id}""#),
+            format!(r#""resource_hash":"{}""#, resource_hash(MON_A)),
+            format!(r#""device_hash":"{}""#, resource_hash(candidate)),
+            r#""display_name":"\\\\.\\DISPLAY2""#.to_string(),
+            r#""state_flags":0"#.to_string(),
+            r#""physical_monitor_count":1"#.to_string(),
+            r#""restore_path":"connector""#.to_string(),
+            r#""same_physical_unit_verified":false"#.to_string(),
+        ] {
+            assert!(line.contains(&fields), "{line}");
+        }
+        assert!(!log.contains(candidate));
+    }
+
+    fn expose_off_candidate(h: &Harness) {
+        h.discovery
+            .set_outputs(vec![raw_output(r"\\.\DISPLAY2", 1, REAPPEARED, 0)]);
+        h.ddc.set_monitor(
+            REAPPEARED,
+            FakeMonitorBehavior {
+                vcp_0xd6: 5,
+                ..FakeMonitorBehavior::default()
+            },
+        );
+    }
+
+    #[test]
+    fn restore_rejects_same_model_on_another_target_or_adapter() {
+        let h = restore_fallback_harness("restore_wrong_connector");
+        expose_off_candidate(&h);
+        for (adapter, target_id) in [(TEST_ADAPTER, 18), (r"\\?\adapter#other-test", 17)] {
+            let mut target = connector_target(r"\\.\DISPLAY2", REAPPEARED);
+            target.target_id = target_id;
+            target.adapter_path = adapter.to_string();
+            h.discovery.set_connection_targets(vec![target]);
+            h.pool.request_restore_owned(false);
+            h.pool.wait_idle_for_test();
+            assert_fallback_rejected(&h, "connector_missing");
+        }
+    }
+
+    #[test]
+    fn restore_rejects_different_model_or_output_technology_on_recorded_connector() {
+        for (name, model, technology, reason) in [
+            ("wrong_model", Some(0x1234_5679), 10, "contradictory_model"),
+            (
+                "wrong_technology",
+                Some(TEST_MODEL),
+                5,
+                "contradictory_output_technology",
+            ),
+            ("missing_model", None, 10, "model_unavailable"),
+        ] {
+            let h = restore_fallback_harness(name);
+            expose_off_candidate(&h);
+            let mut target = connector_target(r"\\.\DISPLAY2", REAPPEARED);
+            target.edid_model = model;
+            target.output_technology = technology;
+            h.discovery.set_connection_targets(vec![target]);
+            h.pool.request_restore_owned(false);
+            h.pool.wait_idle_for_test();
+            assert_fallback_rejected(&h, reason);
+        }
+    }
+
+    #[test]
+    fn restore_rejects_contradictory_numeric_or_text_serial_on_recorded_connector() {
+        for (name, serial) in [
+            (
+                "wrong_numeric_serial",
+                EdidSerial {
+                    numeric: Some(0x1234_4322),
+                    text: None,
+                },
+            ),
+            (
+                "wrong_text_serial",
+                EdidSerial {
+                    numeric: Some(0x0101_0101),
+                    text: Some("other-serial".to_string()),
+                },
+            ),
+        ] {
+            let h = restore_fallback_harness(name);
+            expose_off_candidate(&h);
+            let mut target = connector_target(r"\\.\DISPLAY2", REAPPEARED);
+            target.serial = serial;
+            h.discovery.set_connection_targets(vec![target]);
+            h.pool.request_restore_owned(false);
+            h.pool.wait_idle_for_test();
+            assert_fallback_rejected(&h, "contradictory_serial");
+        }
+    }
+
+    #[test]
+    fn restore_accepts_missing_and_placeholder_serial_evidence() {
+        for (name, numeric, text) in [
+            ("missing_serial", None, None),
+            ("zero_serial", Some(0), Some("  ")),
+            ("one_serial", Some(0x0101_0101), Some("0x01010101")),
+            ("repeated_serial", Some(0xabab_abab), Some("ABABABAB")),
+        ] {
+            let h = restore_fallback_harness(name);
+            expose_off_candidate(&h);
+            let mut target = connector_target(r"\\.\DISPLAY2", REAPPEARED);
+            target.serial = EdidSerial {
+                numeric,
+                text: text.map(str::to_string),
+            };
+            h.discovery.set_connection_targets(vec![target]);
+            h.pool.request_restore_owned(false);
+            h.pool.wait_idle_for_test();
+            assert_eq!(h.ddc.current_vcp_0xd6(REAPPEARED), Some(1));
+            assert!(h.journal.entries().is_empty());
+        }
+    }
+
+    #[test]
+    fn old_record_without_connection_evidence_can_only_restore_exactly() {
+        let h = restore_fallback_harness("restore_old_record");
+        h.journal
+            .mutate_batch(
+                |entries| {
+                    entries[0].connection = None;
+                    true
+                },
+                &h.logger,
+            )
+            .unwrap();
+        expose_off_candidate(&h);
+        h.pool.request_restore_with_followups(false);
+        h.pool.wait_idle_for_test();
+        assert_fallback_rejected(&h, "missing_connection_evidence");
+        assert!(h.journal.entries()[0].connection.is_none());
+        assert_eq!(h.pool.next_restore_followup_delay(), Some(2_000));
+
+        h.discovery
+            .set_outputs(vec![raw_output(r"\\.\DISPLAY1", 1, MON_A, 1)]);
+        h.pool.shared.clock.sleep_ms(2_000);
+        h.pool.run_due_restore_followups();
+        h.pool.wait_idle_for_test();
+        assert_eq!(h.ddc.current_vcp_0xd6(MON_A), Some(1));
+        assert_eq!(h.ddc.current_vcp_0xd6(REAPPEARED), Some(5));
+        assert!(h.journal.entries().is_empty());
+    }
+
+    #[test]
+    fn restore_rejects_connector_without_hmonitor() {
+        let h = restore_fallback_harness("restore_no_hmonitor");
+        expose_off_candidate(&h);
+        h.discovery.set_outputs(Vec::new());
+        h.pool.request_restore_owned(false);
+        h.pool.wait_idle_for_test();
+        assert_fallback_rejected(&h, "no_hmonitor");
+        assert!(
+            h.ddc
+                .calls()
+                .iter()
+                .all(|call| call.resource_id != REAPPEARED)
+        );
+    }
+
+    #[test]
+    fn topology_change_between_connector_selection_and_native_open_prevents_write_ahead_intent() {
+        let h = restore_fallback_harness("restore_topology_changed_at_open");
+        expose_off_candidate(&h);
+        let discovery = h.discovery.clone();
+        h.ddc.set_before_connector_open(Arc::new(move || {
+            let mut target = connector_target(r"\\.\DISPLAY2", REAPPEARED);
+            target.target_id += 1;
+            discovery.set_connection_targets(vec![target]);
+        }));
+        let ops_before = h.fs.ops().len();
+        h.pool.request_restore_owned(false);
+        h.pool.wait_idle_for_test();
+        assert_fallback_rejected(&h, "connector_missing");
+        assert_eq!(h.fs.ops().len(), ops_before + 1);
+        assert!(
+            h.ddc
+                .calls()
+                .iter()
+                .all(|call| call.resource_id != REAPPEARED)
+        );
+    }
+
+    #[test]
+    fn writes_off_intent_with_connector_evidence_before_hpd_loss() {
+        let h = make_harness(
+            "off_connection_evidence",
+            &[(r"\\.\DISPLAY1", MON_A)],
+            QUIRKS_TABLE,
+        );
+        let original = connector_target(r"\\.\DISPLAY1", MON_A);
+        let expected = evidence_for_instance(std::slice::from_ref(&original), MON_A).unwrap();
+        h.discovery.set_connection_targets(vec![original]);
+        let writer = h.journal.clone();
+        let discovery = h.discovery.clone();
+        h.ddc.set_on_write(Arc::new(move |id, value| {
+            assert_eq!(id, MON_A);
+            assert_eq!(value, 5);
+            let entries = writer.entries();
+            assert_eq!(entries[0].phase, EntryPhase::Intent);
+            assert_eq!(entries[0].connection.as_ref(), Some(&expected));
+            discovery.set_connection_targets(Vec::new());
+        }));
+        opt_in(&h.pool, MON_A);
+        h.pool.request_off_managed(OffTrigger::LockDeadline);
+        h.pool.wait_idle_for_test();
+        assert_eq!(h.journal.entries()[0].phase, EntryPhase::Applied);
+        assert!(h.journal.entries()[0].connection.is_some());
+    }
+
+    #[test]
+    fn already_on_unseen_twin_does_not_resolve_owned_restore() {
+        let h = restore_fallback_harness("restore_already_on_twin");
+        h.discovery
+            .set_outputs(vec![raw_output(r"\\.\DISPLAY2", 1, REAPPEARED, 1)]);
+        h.ddc
+            .set_monitor(REAPPEARED, FakeMonitorBehavior::default());
+        h.pool.request_restore_owned(false);
+        h.pool.wait_idle_for_test();
+
+        assert_fallback_rejected(&h, "fallback_ambiguous");
+        assert!(restore_log(&h).contains(r#""outcome":"incomplete""#));
+        assert_eq!(h.ddc.current_vcp_0xd6(MON_A), Some(5));
+        assert_eq!(h.ddc.current_vcp_0xd6(REAPPEARED), Some(1));
+    }
+
+    #[test]
+    fn fallback_requires_a_successful_pre_write_read() {
+        let h = restore_fallback_harness("restore_unreadable_before_wake");
+        h.discovery
+            .set_outputs(vec![raw_output(r"\\.\DISPLAY2", 1, REAPPEARED, 0)]);
+        h.ddc.set_monitor(
+            REAPPEARED,
+            FakeMonitorBehavior {
+                vcp_0xd6: 5,
+                read_result_override: Some(Err(DdcError::ApiError {
+                    op: "GetVCPFeatureAndVCPFeatureReply",
+                    code: 31,
+                })),
+                ..FakeMonitorBehavior::default()
+            },
+        );
+        h.pool.request_restore_owned(false);
+        h.pool.wait_idle_for_test();
+
+        assert_fallback_rejected(&h, "fallback_pre_read_unavailable");
+        assert_eq!(h.ddc.current_vcp_0xd6(REAPPEARED), Some(5));
+    }
+
+    #[test]
+    fn fallback_off_to_on_resolves_without_exact_instance_evidence() {
+        let h = restore_fallback_harness("restore_fallback_transition");
+        h.discovery
+            .set_outputs(vec![raw_output(r"\\.\DISPLAY2", 1, REAPPEARED, 1)]);
+        h.ddc.set_monitor(
+            REAPPEARED,
+            FakeMonitorBehavior {
+                vcp_0xd6: 4,
+                ..FakeMonitorBehavior::default()
+            },
+        );
+        h.pool.request_restore_owned(false);
+        h.pool.wait_idle_for_test();
+
+        let calls: Vec<_> = h
+            .ddc
+            .calls()
+            .into_iter()
+            .filter(|call| call.resource_id == REAPPEARED)
+            .map(|call| call.kind)
+            .collect();
+        assert_eq!(calls, ["get", "set", "get"]);
+        assert!(h.journal.entries().is_empty());
+        assert_eq!(h.ddc.current_vcp_0xd6(MON_A), Some(5));
+        let log = restore_log(&h);
+        assert!(log.contains(r#""outcome":"verified_fallback_transition""#));
+        assert!(!log.contains(r#""outcome":"verified_on""#));
+    }
+
+    #[test]
+    fn fallback_verifies_on_the_second_post_write_read() {
+        let h = restore_fallback_harness("restore_slow_fallback_transition");
+        h.discovery
+            .set_outputs(vec![raw_output(r"\\.\DISPLAY2", 1, REAPPEARED, 0)]);
+        h.ddc.set_monitor(
+            REAPPEARED,
+            FakeMonitorBehavior {
+                vcp_0xd6: 5,
+                scripted_reads: [Ok(5), Ok(5), Ok(1)].into(),
+                ..FakeMonitorBehavior::default()
+            },
+        );
+        let started = h.pool.shared.clock.now_monotonic_ms();
+        h.pool.request_restore_owned(false);
+        h.pool.wait_idle_for_test();
+
+        let calls: Vec<_> = h
+            .ddc
+            .calls()
+            .into_iter()
+            .filter(|call| call.resource_id == REAPPEARED)
+            .map(|call| call.kind)
+            .collect();
+        assert_eq!(calls, ["get", "set", "get", "get"]);
+        assert_eq!(h.pool.shared.clock.now_monotonic_ms() - started, 1_000);
+        assert!(h.journal.entries().is_empty());
+        assert!(restore_log(&h).contains(r#""outcome":"verified_fallback_transition""#));
+    }
+
+    #[test]
+    fn fallback_without_post_write_proof_preserves_original_evidence() {
+        for (name, readback) in [
+            ("restore_fallback_still_off", Ok(4)),
+            ("restore_fallback_unreadable", Err(DdcError::DeviceNotFound)),
+        ] {
+            let h = restore_fallback_harness(name);
+            let prior = h.journal.entries();
+            h.discovery
+                .set_outputs(vec![raw_output(r"\\.\DISPLAY2", 1, REAPPEARED, 0)]);
+            h.ddc.set_monitor(
+                REAPPEARED,
+                FakeMonitorBehavior {
+                    vcp_0xd6: 5,
+                    post_write_readback_override: Some(readback),
+                    ..FakeMonitorBehavior::default()
+                },
+            );
+            h.pool.request_restore_owned(false);
+            h.pool.wait_idle_for_test();
+
+            assert_eq!(h.ddc.write_count(), 2);
+            assert_eq!(h.journal.entries(), prior);
+            assert!(restore_log(&h).contains(r#""outcome":"fallback_incomplete""#));
+        }
+    }
+
+    #[test]
+    fn fallback_vetoes_block_even_an_off_candidate() {
+        for (name, reason, known_config) in [
+            ("fallback_opted_out_twin", "known_other_instance", true),
+            (
+                "fallback_unknown_configuration",
+                "config_unavailable",
+                false,
+            ),
+        ] {
+            let h = restore_fallback_harness(name);
+            h.pool.set_fallback_config_known(known_config);
+            if known_config {
+                h.pool
+                    .set_instance_settings(REAPPEARED, MonitorInstanceSettings::default());
+            }
+            h.discovery
+                .set_outputs(vec![raw_output(r"\\.\DISPLAY2", 1, REAPPEARED, 0)]);
+            h.ddc.set_monitor(
+                REAPPEARED,
+                FakeMonitorBehavior {
+                    vcp_0xd6: 5,
+                    ..FakeMonitorBehavior::default()
+                },
+            );
+            h.pool.request_restore_owned(false);
+            h.pool.wait_idle_for_test();
+
+            assert_fallback_rejected(&h, reason);
+            assert_eq!(h.ddc.current_vcp_0xd6(REAPPEARED), Some(5));
+            assert!(
+                h.ddc
+                    .calls()
+                    .iter()
+                    .all(|call| call.resource_id != REAPPEARED)
+            );
+        }
+    }
+
+    #[test]
+    fn failed_restore_open_leaves_only_the_missing_metadata_update() {
+        for (name, target) in [
+            ("open_exact_missing", MON_A),
+            ("open_fallback_missing", REAPPEARED),
+        ] {
+            let h = restore_fallback_harness(name);
+            h.discovery
+                .set_outputs(vec![raw_output(r"\\.\DISPLAY2", 1, target, 0)]);
+            h.ddc.set_monitor(
+                target,
+                FakeMonitorBehavior {
+                    missing: true,
+                    ..FakeMonitorBehavior::default()
+                },
+            );
+            let before = h.fs.ops().len();
+            h.pool.request_restore_owned(false);
+            h.pool.wait_idle_for_test();
+
+            assert_eq!(h.ddc.write_count(), 1);
+            assert_eq!(h.fs.ops().len(), before + 1);
+            let entries = h.journal.entries();
+            assert_eq!(entries[0].operation, Operation::Off);
+            assert!(entries[0].missing_since_utc.is_some());
+            assert!(restore_log(&h).contains(r#""reason":"missing_after_retries""#));
+        }
+    }
+
+    #[test]
+    fn restore_rejects_ambiguous_connector_and_non_single_physical_counts() {
+        let h = restore_fallback_harness("restore_ambiguous_outputs");
+        h.discovery.set_connection_targets(vec![
+            connector_target(r"\\.\DISPLAY2", REAPPEARED),
+            connector_target(r"\\.\DISPLAY3", OTHER_REAPPEARED),
+        ]);
+        h.discovery.set_outputs(vec![
+            raw_output(r"\\.\DISPLAY2", 1, REAPPEARED, 0),
+            raw_output(r"\\.\DISPLAY3", 0, OTHER_REAPPEARED, 0),
+        ]);
+        h.pool.request_restore_owned(false);
+        h.pool.wait_idle_for_test();
+        assert_fallback_rejected(&h, "multiple_candidates");
+
+        h.discovery
+            .set_connection_targets(vec![connector_target(r"\\.\DISPLAY2", REAPPEARED)]);
+        h.discovery
+            .set_outputs(vec![raw_output(r"\\.\DISPLAY2", 2, REAPPEARED, 0)]);
+        h.pool.request_restore_owned(false);
+        h.pool.wait_idle_for_test();
+        assert_fallback_rejected(&h, "physical_count");
+
+        let mut output = raw_output(r"\\.\DISPLAY2", 1, REAPPEARED, 0);
+        output
+            .devices
+            .push(crate::monitors::identity::RawMonitorDevice {
+                device_interface_id: "DISPLAY#ABC1234#other_child".to_string(),
+                state_flags: 1,
+            });
+        h.discovery.set_outputs(vec![output]);
+        h.pool.request_restore_owned(false);
+        h.pool.wait_idle_for_test();
+        assert_fallback_rejected(&h, "conflicting_child");
+    }
+
+    #[test]
+    fn unavailable_config_blocks_the_fallback_and_allows_exact_restore() {
+        let h = restore_fallback_harness("restore_unknown_config");
+        h.pool.set_fallback_config_known(false);
+        h.discovery
+            .set_outputs(vec![raw_output(r"\\.\DISPLAY2", 1, REAPPEARED, 0)]);
+        h.ddc
+            .set_monitor(REAPPEARED, FakeMonitorBehavior::default());
+        h.pool.request_restore_owned(false);
+        h.pool.wait_idle_for_test();
+        assert_fallback_rejected(&h, "config_unavailable");
+
+        h.discovery
+            .set_outputs(vec![raw_output(r"\\.\DISPLAY3", 1, MON_A, 1)]);
+        h.pool.request_restore_owned(false);
+        h.pool.wait_idle_for_test();
+        assert_eq!(h.ddc.current_vcp_0xd6(MON_A), Some(1));
+        assert!(h.journal.entries().is_empty());
+    }
+
+    #[test]
+    fn restore_rejects_explicitly_opted_out_same_model_candidate() {
+        let h = restore_fallback_harness("restore_opted_out_candidate");
+        h.pool
+            .set_instance_settings(REAPPEARED, MonitorInstanceSettings::default());
+        h.discovery
+            .set_outputs(vec![raw_output(r"\\.\DISPLAY2", 1, REAPPEARED, 0)]);
+        h.ddc.set_monitor(
+            REAPPEARED,
+            FakeMonitorBehavior {
+                vcp_0xd6: 5,
+                ..FakeMonitorBehavior::default()
+            },
+        );
+        h.pool.request_restore_owned(false);
+        h.pool.wait_idle_for_test();
+        assert_fallback_rejected(&h, "known_other_instance");
+        assert_eq!(h.ddc.current_vcp_0xd6(REAPPEARED), Some(5));
+    }
+
+    #[test]
+    fn restore_rejects_unknown_candidate_when_another_opted_in_instance_is_absent() {
+        let h = restore_fallback_harness("restore_opted_in_other");
+        opt_in(&h.pool, MON_B);
+        h.discovery
+            .set_outputs(vec![raw_output(r"\\.\DISPLAY2", 1, REAPPEARED, 0)]);
+        h.ddc
+            .set_monitor(REAPPEARED, FakeMonitorBehavior::default());
+        h.pool.request_restore_owned(false);
+        h.pool.wait_idle_for_test();
+        assert_fallback_rejected(&h, "multiple_known_instances");
+    }
+
+    #[test]
+    fn restore_rejects_unknown_candidate_when_another_instance_is_journaled() {
+        let h = restore_fallback_harness("restore_journaled_other");
+        let mut other = h.journal.entries()[0].clone();
+        other.record_id.push_str("-other");
+        other.resource_id = MON_B.to_string();
+        other.phase = EntryPhase::Relinquished;
+        h.journal.persist_outcomes(&[other], &h.logger).unwrap();
+        h.discovery
+            .set_outputs(vec![raw_output(r"\\.\DISPLAY2", 1, REAPPEARED, 0)]);
+        h.ddc
+            .set_monitor(REAPPEARED, FakeMonitorBehavior::default());
+        h.pool.request_restore_owned(false);
+        h.pool.wait_idle_for_test();
+        assert_eq!(h.ddc.write_count(), 1);
+        assert_eq!(h.journal.entries().len(), 2);
+        let log = restore_log(&h);
+        assert!(log.contains(r#""reason":"multiple_known_instances""#));
+        assert!(log.contains(r#""reason":"missing_after_retries""#));
+    }
+
+    #[test]
+    fn off_never_uses_same_model_fallback() {
+        let h = make_harness("off_exact_only", &[(r"\\.\DISPLAY1", MON_A)], QUIRKS_TABLE);
+        opt_in(&h.pool, MON_A);
+        h.discovery
+            .set_outputs(vec![raw_output(r"\\.\DISPLAY2", 1, REAPPEARED, 0)]);
+        h.ddc.set_monitor(
+            MON_A,
+            FakeMonitorBehavior {
+                missing: true,
+                ..FakeMonitorBehavior::default()
+            },
+        );
+        h.ddc
+            .set_monitor(REAPPEARED, FakeMonitorBehavior::default());
+        h.pool.request_off_managed(OffTrigger::DisplayOff);
+        h.pool.wait_idle_for_test();
+        // DDC may still try the cached exact identity when Windows changes topology.
+        assert!(
+            h.ddc
+                .calls()
+                .iter()
+                .all(|call| resource_ids_equal(&call.resource_id, MON_A))
+        );
+        assert_eq!(h.ddc.current_vcp_0xd6(REAPPEARED), Some(1));
+        assert!(!restore_log(&h).contains("ddc_restore_fallback_"));
+    }
+
+    #[test]
+    fn missing_restore_logs_every_raw_output_without_instance_paths() {
+        let h = restore_fallback_harness("restore_missing_snapshot");
+        let mut unavailable = raw_output(r"\\.\DISPLAY2", 0, "DISPLAY#ABC1234#volatile_id", 0);
+        unavailable
+            .devices
+            .push(crate::monitors::identity::RawMonitorDevice {
+                device_interface_id: "DISPLAY#DEF1234#another_id".to_string(),
+                state_flags: 2,
+            });
+        let other = raw_output(r"\\.\DISPLAY3", 1, "DISPLAY#GHI5678#third_id", 1);
+        h.discovery.set_outputs(vec![unavailable, other]);
+        h.pool.request_restore_owned(false);
+        h.pool.wait_idle_for_test();
+
+        let log = restore_log(&h);
+        let snapshots: Vec<_> = log
+            .lines()
+            .filter(|line| line.contains(r#""event":"ddc_restore_missing_snapshot""#))
+            .collect();
+        assert_eq!(snapshots.len(), 3);
+        for line in snapshots {
+            assert!(line.contains(
+                r#""outputs":[{"display_name":"\\\\.\\DISPLAY2","physical_monitor_count":0"#
+            ));
+            assert!(
+                line.contains(r#"{"display_name":"\\\\.\\DISPLAY3","physical_monitor_count":1"#)
+            );
+            for (model, id, flags) in [
+                ("ABC1234", "DISPLAY#ABC1234#volatile_id", 0),
+                ("DEF1234", "DISPLAY#DEF1234#another_id", 2),
+                ("GHI5678", "DISPLAY#GHI5678#third_id", 1),
+            ] {
+                assert!(line.contains(&format!(
+                    r#""edid_model_id":"{model}","device_hash":"{}","state_flags":{flags}"#,
+                    resource_hash(id),
+                )));
+                assert!(!line.contains(id));
+            }
+        }
+    }
+
+    #[test]
+    fn missing_restore_caps_the_snapshot_at_valid_json_boundaries() {
+        let h = restore_fallback_harness("restore_bounded_snapshot");
+        let mut output = raw_output(
+            r#"\\.\DISPLAY"escaped"#,
+            1,
+            "DISPLAY#ABC1234#volatile_id",
+            0,
+        );
+        output.devices = (0..64)
+            .map(|index| crate::monitors::identity::RawMonitorDevice {
+                device_interface_id: format!("DISPLAY#ABC1234#{index}"),
+                state_flags: u32::MAX,
+            })
+            .collect();
+        let outputs = vec![output; 10];
+        let record_id = "\u{0001}".repeat(511) + "é";
+        log_missing_restore_attempt(&h.logger, &record_id, &resource_hash(MON_A), 1, 3, &outputs);
+
+        let log = restore_log(&h);
+        let line = log
+            .lines()
+            .find(|line| line.contains(r#""event":"ddc_restore_missing_snapshot""#))
+            .unwrap();
+        assert!(line.len() < 8 * 1024);
+        assert!(line.contains(r#""truncated":true"#));
+        assert!(line.contains(r#""outputs":[{"display_name":"#));
+        assert!(crate::journal::codec::parse_json_document(line).is_ok());
+    }
+
+    #[test]
+    fn missing_restore_schedules_three_one_shots_and_never_reschedules_from_them() {
+        let h = restore_fallback_harness("restore_followup_offsets");
+        let notifications = Arc::new(AtomicUsize::new(0));
+        let callback_count = Arc::clone(&notifications);
+        h.pool.set_on_followups_changed(Arc::new(move || {
+            callback_count.fetch_add(1, Ordering::SeqCst);
+        }));
+        h.discovery.set_outputs(Vec::new());
+        h.pool.request_restore_with_followups(false);
+        h.pool.wait_idle_for_test();
+        assert_eq!(notifications.load(Ordering::SeqCst), 1);
+
+        for delay in [2_000, 3_000, 10_000] {
+            assert_eq!(h.pool.next_restore_followup_delay(), Some(delay));
+            h.pool.shared.clock.sleep_ms(u64::from(delay));
+            h.pool.run_due_restore_followups();
+            h.pool.wait_idle_for_test();
+        }
+        assert_eq!(h.pool.next_restore_followup_delay(), None);
+        assert_eq!(h.ddc.write_count(), 1);
+        assert_eq!(
+            restore_log(&h)
+                .matches(r#""event":"ddc_restore_missing_snapshot""#)
+                .count(),
+            6,
+        );
+    }
+
+    #[test]
+    fn timed_restore_is_exact_only_and_clears_later_one_shots_on_success() {
+        let h = restore_fallback_harness("restore_followup_fallback");
+        h.discovery.set_outputs(Vec::new());
+        h.pool.request_restore_with_followups(true);
+        h.pool.wait_idle_for_test();
+        assert_eq!(h.pool.next_restore_followup_delay(), Some(2_000));
+
+        h.discovery
+            .set_outputs(vec![raw_output(r"\\.\DISPLAY2", 1, REAPPEARED, 0)]);
+        h.ddc.set_monitor(
+            REAPPEARED,
+            FakeMonitorBehavior {
+                vcp_0xd6: 5,
+                ..FakeMonitorBehavior::default()
+            },
+        );
+        h.pool.shared.clock.sleep_ms(2_000);
+        h.pool.run_due_restore_followups();
+        h.pool.wait_idle_for_test();
+        assert_eq!(h.ddc.current_vcp_0xd6(REAPPEARED), Some(5));
+        assert_eq!(h.ddc.write_count(), 1);
+        assert!(h.journal.entries()[0].phase.authorizes_automatic_restore());
+        assert_eq!(h.pool.next_restore_followup_delay(), Some(3_000));
+
+        h.discovery
+            .set_outputs(vec![raw_output(r"\\.\DISPLAY1", 1, MON_A, 1)]);
+        h.pool.shared.clock.sleep_ms(3_000);
+        h.pool.run_due_restore_followups();
+        h.pool.wait_idle_for_test();
+        assert_eq!(h.ddc.current_vcp_0xd6(MON_A), Some(1));
+        assert!(h.journal.entries().is_empty());
+        assert_eq!(h.pool.next_restore_followup_delay(), None);
+    }
+
+    #[test]
+    fn unverified_fallback_schedules_exact_only_reads() {
+        let h = restore_fallback_harness("timed_verify_fallback");
+        let prior = h.journal.entries();
+        h.discovery
+            .set_outputs(vec![raw_output(r"\\.\DISPLAY2", 1, REAPPEARED, 0)]);
+        h.ddc.set_monitor(
+            MON_A,
+            FakeMonitorBehavior {
+                missing: true,
+                ..FakeMonitorBehavior::default()
+            },
+        );
+        h.ddc.set_monitor(
+            REAPPEARED,
+            FakeMonitorBehavior {
+                vcp_0xd6: 5,
+                // The candidate becomes readable as On only after the same-handle budget.
+                scripted_reads: [Ok(5), Ok(5), Ok(5), Ok(5)].into(),
+                ..FakeMonitorBehavior::default()
+            },
+        );
+        let started = h.pool.shared.clock.now_monotonic_ms();
+        h.pool.request_restore_with_followups(false);
+        h.pool.wait_idle_for_test();
+        assert_eq!(h.pool.shared.clock.now_monotonic_ms() - started, 2_000);
+        assert_eq!(h.pool.next_restore_followup_delay(), Some(2_000));
+        assert_eq!(h.journal.entries(), prior);
+
+        let call_count = h.ddc.calls().len();
+        h.pool.shared.clock.sleep_ms(2_000);
+        h.pool.run_due_restore_followups();
+        h.pool.wait_idle_for_test();
+        let calls = h.ddc.calls();
+        assert_eq!(calls.len(), call_count + 1);
+        assert_eq!(calls[call_count].kind, "get");
+        assert!(resource_ids_equal(&calls[call_count].resource_id, MON_A));
+        assert_eq!(h.journal.entries(), prior);
+
+        h.discovery
+            .set_outputs(vec![raw_output(r"\\.\DISPLAY1", 1, MON_A, 1)]);
+        h.ddc.set_monitor(MON_A, FakeMonitorBehavior::default());
+        assert_eq!(h.pool.next_restore_followup_delay(), Some(3_000));
+        h.pool.shared.clock.sleep_ms(3_000);
+        h.pool.run_due_restore_followups();
+        h.pool.wait_idle_for_test();
+
+        assert!(h.journal.entries().is_empty());
+        assert_eq!(h.ddc.write_count(), 2);
+        assert_eq!(h.pool.next_restore_followup_delay(), None);
+    }
+
+    #[test]
+    fn exact_restore_unverified_is_resolved_by_a_timed_read() {
+        let h = restore_fallback_harness("timed_verify_exact");
+        h.ddc.set_monitor(
+            MON_A,
+            FakeMonitorBehavior {
+                vcp_0xd6: 5,
+                scripted_reads: [Err(DdcError::DeviceNotFound)].into(),
+                ..FakeMonitorBehavior::default()
+            },
+        );
+        h.pool.request_restore_with_followups(false);
+        h.pool.wait_idle_for_test();
+        assert_eq!(h.journal.entries()[0].phase, EntryPhase::RestoreUnverified);
+        assert_eq!(h.pool.next_restore_followup_delay(), Some(2_000));
+
+        h.pool.shared.clock.sleep_ms(2_000);
+        h.pool.run_due_restore_followups();
+        h.pool.wait_idle_for_test();
+
+        assert!(h.journal.entries().is_empty());
+        assert_eq!(h.ddc.write_count(), 2);
+        assert_eq!(h.pool.next_restore_followup_delay(), None);
+    }
+
+    #[test]
+    fn unverified_timed_write_leaves_only_reads_at_remaining_offsets() {
+        let h = restore_fallback_harness("timed_verify_after_timed_write");
+        h.discovery.set_outputs(Vec::new());
+        h.pool.request_restore_with_followups(false);
+        h.pool.wait_idle_for_test();
+        assert_eq!(h.pool.next_restore_followup_delay(), Some(2_000));
+
+        h.discovery
+            .set_outputs(vec![raw_output(r"\\.\DISPLAY1", 1, MON_A, 1)]);
+        h.ddc.set_monitor(
+            MON_A,
+            FakeMonitorBehavior {
+                vcp_0xd6: 5,
+                post_write_readback_override: Some(Ok(5)),
+                ..FakeMonitorBehavior::default()
+            },
+        );
+        h.pool.shared.clock.sleep_ms(2_000);
+        h.pool.run_due_restore_followups();
+        h.pool.wait_idle_for_test();
+        let prior = h.journal.entries();
+        assert_eq!(prior[0].phase, EntryPhase::Failed);
+        assert_eq!(h.ddc.write_count(), 2);
+
+        for delay in [3_000, 10_000] {
+            assert_eq!(h.pool.next_restore_followup_delay(), Some(delay));
+            let calls = h.ddc.calls().len();
+            h.pool.shared.clock.sleep_ms(u64::from(delay));
+            h.pool.run_due_restore_followups();
+            h.pool.wait_idle_for_test();
+            assert_eq!(h.ddc.calls().len(), calls + 1);
+            assert_eq!(h.ddc.write_count(), 2);
+            assert_eq!(h.journal.entries(), prior);
+        }
+        assert_eq!(h.pool.next_restore_followup_delay(), None);
+    }
+
+    #[test]
+    fn timed_restore_rechecks_observations_and_lock_wake_setting() {
+        for (name, at_lock, display, locked, disable_lock_wake, expected_reason) in [
+            (
+                "timed_restore_locked",
+                false,
+                DisplayState::On,
+                true,
+                false,
+                "followup_cancelled",
+            ),
+            (
+                "timed_restore_display_off",
+                false,
+                DisplayState::Off,
+                false,
+                false,
+                "followup_cancelled",
+            ),
+            (
+                "timed_restore_lock_wake_off",
+                true,
+                DisplayState::On,
+                true,
+                true,
+                "wake_at_lock_screen_disabled",
+            ),
+        ] {
+            let h = restore_fallback_harness(name);
+            h.pool
+                .observe_restore_context(Some(at_lock), Some(DisplayState::On), false, false);
+            h.discovery.set_outputs(Vec::new());
+            h.pool.request_restore_with_followups(at_lock);
+            h.pool.wait_idle_for_test();
+            assert_eq!(h.pool.next_restore_followup_delay(), Some(2_000));
+
+            // Keep the timed slot scheduled, as when the coordinator has not handled cancellation.
+            h.pool
+                .observe_restore_context(Some(locked), Some(display), false, false);
+            if disable_lock_wake {
+                h.pool.set_instance_settings(
+                    MON_A,
+                    MonitorInstanceSettings {
+                        opted_in: true,
+                        wake_at_lock_screen: false,
+                    },
+                );
+            }
+            h.discovery
+                .set_outputs(vec![raw_output(r"\\.\DISPLAY1", 1, MON_A, 1)]);
+            h.pool.shared.clock.sleep_ms(2_000);
+            h.pool.run_due_restore_followups();
+            h.pool.wait_idle_for_test();
+
+            assert_eq!(h.ddc.write_count(), 1);
+            assert!(h.journal.entries()[0].phase.authorizes_automatic_restore());
+            assert!(restore_log(&h).contains(&format!(r#""reason":"{expected_reason}""#)));
+        }
+    }
+
+    #[test]
+    fn newer_generation_lock_off_and_shutdown_cancel_scheduled_restore_one_shots() {
+        type Cancel = fn(&MonitorWorkerPool);
+        let cases: [(&str, Cancel); 5] = [
+            ("new_generation", |pool| pool.request_restore_owned(false)),
+            ("session_lock", MonitorWorkerPool::cancel_restore_followups),
+            ("lock_deadline", |pool| {
+                pool.request_off_managed(OffTrigger::LockDeadline)
+            }),
+            ("display_off", |pool| {
+                pool.request_off_managed(OffTrigger::DisplayOff)
+            }),
+            ("shutdown", |pool| {
+                pool.shutdown_restore_bounded(END_SESSION_BUDGET_MS)
+            }),
+        ];
+        for (name, cancel) in cases {
+            let h = restore_fallback_harness(name);
+            h.discovery.set_outputs(Vec::new());
+            h.pool.request_restore_with_followups(false);
+            h.pool.wait_idle_for_test();
+            assert_eq!(h.pool.next_restore_followup_delay(), Some(2_000));
+
+            cancel(&h.pool);
+            h.pool.wait_idle_for_test();
+            assert_eq!(h.pool.next_restore_followup_delay(), None);
+            h.discovery
+                .set_outputs(vec![raw_output(r"\\.\DISPLAY2", 1, REAPPEARED, 0)]);
+            h.ddc
+                .set_monitor(REAPPEARED, FakeMonitorBehavior::default());
+            h.pool.shared.clock.sleep_ms(16_000);
+            h.pool.run_due_restore_followups();
+            h.pool.wait_idle_for_test();
+            assert_eq!(h.ddc.write_count(), 1);
+        }
+    }
+
     #[test]
     fn case_1_and_2_crash_after_intent_recovery_rules() {
         // Case 1: Crash after durable intent, before hardware write (hardware still On = 1).
@@ -2878,6 +4805,7 @@ mod tests {
             updated_at_utc: "2024-02-29T12:34:56.789Z".to_string(),
             missing_since_utc: None,
             unseen_startups: 0,
+            connection: None,
         };
         h.journal
             .persist_intent(intent, &h.logger)
@@ -2913,6 +4841,7 @@ mod tests {
             updated_at_utc: "2024-02-29T12:34:56.789Z".to_string(),
             missing_since_utc: None,
             unseen_startups: 0,
+            connection: None,
         };
         h2.journal
             .persist_intent(intent2, &h2.logger)
@@ -3562,6 +5491,7 @@ mod tests {
             updated_at_utc: "2024-02-29T12:00:00.000Z".to_string(),
             missing_since_utc: None,
             unseen_startups: 0,
+            connection: None,
         };
         let entry_b = JournalEntry {
             record_id: "rec-lineage-b".to_string(),
@@ -3625,6 +5555,7 @@ mod tests {
             updated_at_utc: "2024-02-29T12:00:00.000Z".to_string(),
             missing_since_utc: Some("2024-02-29T12:01:00.000Z".to_string()),
             unseen_startups: 1,
+            connection: None,
         };
         h.journal
             .persist_intent(mon_b_startup, &h.logger)
@@ -3872,6 +5803,7 @@ mod tests {
                     updated_at_utc: "2024-02-29T12:00:00.000Z".to_string(),
                     missing_since_utc: None,
                     unseen_startups: 0,
+                    connection: None,
                 }],
             });
         fs.seed_file(&jdir.join("session-1.json"), &valid_doc);
@@ -4298,6 +6230,7 @@ mod tests {
             updated_at_utc: "2024-02-29T12:34:56.789Z".to_string(),
             missing_since_utc: None,
             unseen_startups: 0,
+            connection: None,
         };
         let bg_handle = std::thread::spawn(move || {
             let _ = bg_journal.persist_intent(bg_entry, &bg_logger);
