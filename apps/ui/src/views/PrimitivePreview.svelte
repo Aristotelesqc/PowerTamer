@@ -5,8 +5,8 @@
   import SettingsCard from '../components/SettingsCard.svelte';
   import ToggleSwitch from '../components/ToggleSwitch.svelte';
   import { createBundle, resolve } from '../i18n.svelte';
-  import enSource from '../../../locales/en/ui-preview.ftl?raw';
-  import frSource from '../../../locales/fr/ui-preview.ftl?raw';
+  import enSource from '../../../../locales/en/ui-preview.ftl?raw';
+  import frSource from '../../../../locales/fr/ui-preview.ftl?raw';
 
   let { locale }: { locale: 'en' | 'fr' } = $props();
   const english = createBundle('en', enSource);
