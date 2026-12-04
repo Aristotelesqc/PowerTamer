@@ -1,7 +1,7 @@
 //! Single event-driven worker for competitor probes and keep-awake diagnostics.
 
 use super::{log_competitors, log_execution_state, log_failure, read_competitors};
-use crate::keep_awake::{ExecutionObservation, ObservedContext, PowerFailure};
+use crate::keep_awake::{ExecutionObservation, Freshness, ObservedContext, PowerFailure};
 use crate::log::{FieldValue, Logger};
 use std::collections::VecDeque;
 use std::io;
@@ -26,7 +26,8 @@ struct Work {
     generation: u64,
     in_progress: bool,
     pending: Option<Sample>,
-    completed: Option<ObservedContext>,
+    latest: Option<ObservedContext>,
+    unread: bool,
     diagnostics: VecDeque<Diagnostic>,
     dropped_diagnostics: u64,
     closed: bool,
@@ -37,7 +38,7 @@ impl Work {
         self.generation = self.generation.wrapping_add(1);
         self.in_progress = true;
         self.pending = Some(sample);
-        self.completed = None;
+        self.unread = false;
     }
 }
 
@@ -89,7 +90,8 @@ impl Shared {
                         continue;
                     }
                     work.in_progress = false;
-                    work.completed = Some(result.clone());
+                    work.latest = Some(result.clone());
+                    work.unread = true;
                 }
                 publish(sample, &result);
             }
@@ -147,17 +149,26 @@ impl Sampler {
         self.0.wake.notify_one();
     }
 
-    /// Return a new result once, or request a sample if no probe is outstanding.
+    /// Return a fresh result once, then retain stale evidence during the next probe.
     pub(super) fn read_or_schedule(&self, sample: Sample) -> Option<ObservedContext> {
-        let mut work = self.0.work.lock().unwrap();
-        if let Some(result) = work.completed.take() {
-            return Some(result);
+        let (mut latest, unread) = {
+            let mut work = self.0.work.lock().unwrap();
+            let unread = std::mem::take(&mut work.unread);
+            if !unread && !work.in_progress {
+                work.schedule(sample);
+                self.0.wake.notify_one();
+            }
+            (work.latest.clone()?, unread)
+        };
+        if !unread {
+            for tool in &mut latest.competing_keep_awake {
+                mark_stale(&mut tool.process.freshness);
+                if let Some(setting) = &mut tool.setting {
+                    mark_stale(&mut setting.freshness);
+                }
+            }
         }
-        if !work.in_progress {
-            work.schedule(sample);
-            self.0.wake.notify_one();
-        }
-        None
+        Some(latest)
     }
 
     pub(super) fn cancel_sample(&self) {
@@ -165,7 +176,8 @@ impl Sampler {
         work.generation = work.generation.wrapping_add(1);
         work.in_progress = false;
         work.pending = None;
-        work.completed = None;
+        work.latest = None;
+        work.unread = false;
     }
 
     pub(super) fn report(&self, diagnostic: Diagnostic) {
@@ -184,16 +196,23 @@ impl Drop for Sampler {
         let mut work = self.0.work.lock().unwrap();
         work.closed = true;
         work.pending = None;
-        work.completed = None;
+        work.latest = None;
         self.0.wake.notify_one();
         // A redirected profile can stall a file read. Leave the worker detached.
+    }
+}
+
+fn mark_stale(freshness: &mut Freshness) {
+    if let Freshness::ObservedAt(utc_ms) = *freshness {
+        *freshness = Freshness::StaleAt(utc_ms);
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::keep_awake::{Freshness, SystemExecutionState};
+    use crate::keep_awake::{Evidence, SavedSetting, SettingsFile, SystemExecutionState};
+    use crate::platform::keep_awake::Runtime;
     use std::sync::mpsc;
     use std::time::Duration;
 
@@ -246,12 +265,125 @@ mod tests {
             latest.system_execution_state.value,
             SystemExecutionState::Unavailable(-3)
         );
-        assert!(
-            sampler
-                .read_or_schedule(sample("section_read", -4))
-                .is_none()
+        let retained = sampler
+            .read_or_schedule(sample("section_read", -4))
+            .unwrap();
+        assert_eq!(
+            retained.system_execution_state,
+            latest.system_execution_state
         );
         assert_eq!(started_rx.recv_timeout(DEADLINE).unwrap(), "section_read");
+        assert_eq!(published_rx.recv_timeout(DEADLINE).unwrap(), "section_read");
+    }
+
+    #[test]
+    fn context_reads_retain_stale_evidence_during_refresh_and_reset_on_cancel() {
+        let (started_tx, started_rx) = mpsc::channel();
+        let (release_tx, release_rx) = mpsc::channel();
+        let (published_tx, published_rx) = mpsc::channel();
+        let sampler = Sampler::spawn(move |shared| {
+            shared.run(
+                |sample| {
+                    started_tx.send(sample.point).unwrap();
+                    release_rx.recv_timeout(DEADLINE).unwrap();
+                    ObservedContext::read(
+                        sample.execution.value,
+                        || {
+                            let processes = if sample.point == "startup" {
+                                vec!["PowerToys.Awake.exe".to_owned()]
+                            } else {
+                                Vec::new()
+                            };
+                            Some(processes)
+                        },
+                        |file| {
+                            (file == SettingsFile::PowerToysAwake).then(|| {
+                                r#"{"name":"Awake","version":"1.0","properties":{"mode":1}}"#
+                                    .to_owned()
+                            })
+                        },
+                    )
+                },
+                |sample, _| published_tx.send(sample.point).unwrap(),
+                |_, _| {},
+            );
+        })
+        .unwrap();
+        let startup = sample("startup", -1);
+        sampler.schedule(startup);
+        let mut runtime = Runtime {
+            request: None,
+            locale: None,
+            observed_context: ObservedContext::unobserved(startup.execution, Freshness::Pending),
+            sampler: Some(sampler),
+        };
+        assert_eq!(started_rx.recv_timeout(DEADLINE).unwrap(), "startup");
+        assert_eq!(
+            runtime.read_observed_context().competing_keep_awake[0]
+                .process
+                .freshness,
+            Freshness::Pending
+        );
+        release_tx.send(()).unwrap();
+        assert_eq!(published_rx.recv_timeout(DEADLINE).unwrap(), "startup");
+
+        let first = runtime.read_observed_context().competing_keep_awake[0];
+        let setting = first.setting.unwrap();
+        let Freshness::ObservedAt(process_at) = first.process.freshness else {
+            panic!("expected fresh process evidence");
+        };
+        let Freshness::ObservedAt(setting_at) = setting.freshness else {
+            panic!("expected fresh settings evidence");
+        };
+        assert_eq!(first.process.value, Some(true));
+        assert!(matches!(setting.value, SavedSetting::PowerToys { .. }));
+
+        let second = runtime.read_observed_context().competing_keep_awake[0];
+        assert_eq!(
+            second.process,
+            Evidence {
+                freshness: Freshness::StaleAt(process_at),
+                ..first.process
+            }
+        );
+        assert_eq!(
+            second.setting,
+            Some(Evidence {
+                freshness: Freshness::StaleAt(setting_at),
+                ..setting
+            })
+        );
+        assert_eq!(started_rx.recv_timeout(DEADLINE).unwrap(), "section_read");
+        assert_eq!(
+            runtime.read_observed_context().competing_keep_awake[0],
+            second
+        );
+        release_tx.send(()).unwrap();
+        assert_eq!(published_rx.recv_timeout(DEADLINE).unwrap(), "section_read");
+
+        let refreshed = runtime.read_observed_context().competing_keep_awake[0];
+        assert_eq!(refreshed.process.value, Some(false));
+        assert!(matches!(
+            refreshed.process.freshness,
+            Freshness::ObservedAt(_)
+        ));
+
+        runtime.schedule_sample("power_change");
+        assert_eq!(started_rx.recv_timeout(DEADLINE).unwrap(), "power_change");
+        let during_power_change = runtime.read_observed_context().competing_keep_awake[0];
+        assert_eq!(during_power_change.process.value, Some(false));
+        assert!(matches!(
+            during_power_change.process.freshness,
+            Freshness::StaleAt(_)
+        ));
+
+        runtime.sampler.as_ref().unwrap().cancel_sample();
+        let cancelled = runtime.read_observed_context().competing_keep_awake[0];
+        assert_eq!(cancelled.process.freshness, Freshness::Pending);
+        assert_eq!(cancelled.setting.unwrap().freshness, Freshness::Pending);
+        release_tx.send(()).unwrap();
+        assert_eq!(started_rx.recv_timeout(DEADLINE).unwrap(), "section_read");
+        release_tx.send(()).unwrap();
         assert_eq!(published_rx.recv_timeout(DEADLINE).unwrap(), "section_read");
     }
 
