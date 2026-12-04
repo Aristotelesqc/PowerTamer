@@ -1,12 +1,22 @@
 > **Provenance.** Gemini 4 Neon (Deep Research), revision 2, received 2026-12-04. Prompt:
 > [2026-12-04-windows-platform-behaviour-prompt.md](2026-12-04-windows-platform-behaviour-prompt.md).
-> Revision 2 answers a peer review of revision 1; neither the review nor revision 1 is stored here.
-> The model read no repository files; `main` was at `a36d0b9`.
-> Extracted from the Gemini share page as Markdown. Body unedited, with three exceptions where the
+> Revision 2 supersedes revision 1 and answers a peer review of it (Part IV takes each review item in
+> turn); neither revision 1 nor the review is stored here. The model read no repository files; `main`
+> was at `a36d0b9`. Extracted as Markdown from the second share page, made after the owner asked the
+> model to restore three diagrams; against the first share page, the text gained only the
+> introductions of sections A, C and G and one changelog line.
+> Body unedited, with three exceptions where the
 > share page's renderer had broken the text: `NIM_ADD || NIM_MODIFY` (three places, turned into table
 > fragments with spaces lost around code spans) and the two CPU-share formulas in section 15 (each
 > shown twice by the math renderer), restored to their source form. Source URLs stay as the model
 > wrote them, in code spans.
+>
+> The three diagrams (one per section A, C and G) are not stored: they are generated visuals on the
+> share page, not part of the text. They do not match the text exactly. The section A image labels the
+> LUID volatility, the cleared `DISPLAYCONFIG_TARGET_DEVICE_NAME` fields and `TryGetMonitor()`
+> returning null as inferred or implementation detail, where the text calls them documented
+> contracts. The section G page adds assessment thresholds (disk reads and flushes) that the text does
+> not contain. Where a diagram and the text differ, the text is the report.
 >
 > Caller's verification notes (Microsoft Learn read 2026-12-04):
 > - Confirmed: `DisplayTarget.AdapterRelativeId` is "also referred to as the target ID" of the legacy
@@ -56,6 +66,8 @@ Every substantive claim in this report is classified individually using five lev
 ## Part I: Fifteen-Question Technical Research Report (Revision 2)
 
 ## A. Display identity and ports
+
+Windows separates display hardware identity and DisplayPort HPD-loss behavior across seven distinct layers—from WDDM hardware targets and CCD paths through PnP devnodes, historical registry EDID, and DDC/CI reachability—which degrade independently during monitor deep sleep.
 
 ### 1. QueryDisplayConfig target id scope, stability, and connectorInstance
 
@@ -401,6 +413,8 @@ Note that legacy Vista-era MSDN docs listed `0xD6` as unsupported in `GetVCPFeat
 
 ## C. Display power and wake
 
+Display-off transitions, Modern Standby's Desktop Activity Moderator (DAM) suspension boundary, and keep-awake power-request survival diverge sharply between Traditional Sleep (S3) and Modern Standby (S0 Low Power Idle), alongside an internal Microsoft documentation conflict on native display wake.
+
 ### 9. How Windows turns displays off, display-state notifications, and lock-screen timeout
 
 **Question:** How Windows turns displays off (monitor timeout, lock-screen display-off timeout, Modern Standby vs S3) and the notifications that report it (`GUID_CONSOLE_DISPLAY_STATE`, `GUID_MONITOR_POWER_ON`, `GUID_SESSION_DISPLAY_STATUS`). Is there a documented delay between workstation lock and display-off, and which setting controls it?
@@ -651,6 +665,8 @@ None required (behaviors and configuration interfaces are documented; PowerTamer
 
 ## G. Measuring a resident process
 
+Measuring a resident Windows 11 utility requires separating ADK idle-assessment guidelines from Win32 timer-resolution contracts, distinguishing scheduling context switches from actual CPU idle-state exits (`PrevCState != 0`), and applying SleepStudy's 28-day DRIPS bands alongside baseline-subtracted memory and handle tracking.
+
 ### 15. Documented measurement of an idle background process on Windows 11
 
 **Question:** Documented ways to measure an idle background process on Windows 11: CPU time, wakeups and timer activity (ETW, WPR/WPA, `powercfg /energy`, `/sleepstudy`), private bytes vs private working set, handle and GDI object counts.
@@ -820,4 +836,4 @@ During Revision 2 verification, all cited Microsoft Learn Win32/WinRT/WDK/OpenSp
 - **E13:** Upgraded non-elevated `LogonTrigger.UserId` scoping to **DOCUMENTED CONTRACT** via verbatim `[MS-TSCH] 3.2.5.4.2`, added verified TaskHound bare-name disk XML evidence, recommended scoping both Principal and LogonTrigger with SID comparison, and qualified enterprise policy denials.
 - **F14:** Scoped `DestroyIcon` to owned non-shared handles, qualified recovery heuristics and elevated-only UIPI filters, noted multi-monitor DPI limits of primary-display `TaskbarCreated`, and added baseline-jitter control for `explorer.exe` handle testing.
 - **G15:** Separated context switches (`Count`) from idle exits (`PrevCState != 0`), added Win10 2004 / Win11 `timeBeginPeriod` & `SetProcessInformation` rules, contextualized ADK assessment figures, corrected SleepStudy maximum duration to **28 days**, and specified the two-tier baseline-subtracted, dual-normalized measurement protocol.
-- **Architecture & Experiments:** Reorganized Part II into four proportionality tiers (Constraints, Core Recommendations, Optional Improvements, Unsupported/Limited), prioritized all experiments into Tiers 1–3 in Part III, removed superseded Revision 1 diagrams in favor of updated inline tables, and added the point-by-point peer-review response and source-accessibility disclosure.
+- **Architecture & Experiments:** Reorganized Part II into four proportionality tiers (Constraints, Core Recommendations, Optional Improvements, Unsupported/Limited), prioritized all experiments into Tiers 1–3 in Part III, updated and reintegrated all three technical diagrams (Sections A, C, and G) to reflect the Revision 2 peer-review corrections and five-level evidence classifications, and added the point-by-point peer-review response and source-accessibility disclosure.
