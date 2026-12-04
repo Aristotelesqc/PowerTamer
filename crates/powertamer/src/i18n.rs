@@ -3,8 +3,12 @@
 use fluent_bundle::{FluentBundle, FluentResource};
 use unic_langid::LanguageIdentifier;
 
+const CLI_HELP: &str = "cli-help";
+#[cfg(any(windows, test))]
 const KEEP_AWAKE_REASON: &str = "keep-awake-reason";
+#[cfg(any(windows, test))]
 const EN: &str = include_str!("../../../locales/en/keep-awake.ftl");
+#[cfg(any(windows, test))]
 const FR: &str = include_str!("../../../locales/fr/keep-awake.ftl");
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -28,6 +32,7 @@ impl Catalog {
         }
     }
 
+    #[cfg(any(windows, test))]
     const fn source(self) -> &'static str {
         match self {
             Self::English => EN,
@@ -36,14 +41,28 @@ impl Catalog {
     }
 }
 
+pub fn cli_help(tag: Option<&str>) -> String {
+    resolve(CLI_HELP, catalog_for(tag), cli_source, |_, _| {})
+}
+
+fn cli_source(catalog: Catalog) -> &'static str {
+    match catalog {
+        Catalog::English => include_str!("../../../locales/en/cli.ftl"),
+        Catalog::French => include_str!("../../../locales/fr/cli.ftl"),
+    }
+}
+
+#[cfg(any(windows, test))]
 pub fn keep_awake_reason(tag: Option<&str>, report: impl FnMut(&str, &str)) -> String {
     resolve(KEEP_AWAKE_REASON, catalog_for(tag), Catalog::source, report)
 }
 
+#[cfg(any(windows, test))]
 pub fn tray_text(key: &str, tag: Option<&str>, report: impl FnMut(&str, &str)) -> String {
     resolve(key, catalog_for(tag), tray_source, report)
 }
 
+#[cfg(any(windows, test))]
 fn tray_source(catalog: Catalog) -> &'static str {
     match catalog {
         Catalog::English => include_str!("../../../locales/en/tray.ftl"),
@@ -211,6 +230,24 @@ mod tests {
                 catalog.tag()
             );
         }
+    }
+
+    #[test]
+    fn cli_help_catalogs_match_and_list_the_same_flags() {
+        let flags = |text: &str| {
+            text.split_whitespace()
+                .filter(|token| token.starts_with("--"))
+                .map(str::to_owned)
+                .collect::<Vec<_>>()
+        };
+        for catalog in [Catalog::English, Catalog::French] {
+            assert_eq!(validate_native(cli_source(catalog), &[CLI_HELP]), Ok(()));
+        }
+        let english = cli_help(None);
+        let french = cli_help(Some("fr-CA"));
+        assert_ne!(english, french);
+        assert_eq!(flags(&english), flags(&french));
+        assert!(flags(&english).contains(&"--help".to_owned()));
     }
 
     #[test]
