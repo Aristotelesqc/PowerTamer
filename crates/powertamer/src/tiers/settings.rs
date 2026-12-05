@@ -115,9 +115,42 @@ impl TryFrom<Parameters> for Settings {
         if p.drowsy_exit_total_pct < p.drowsy_enter_total_pct + 5 {
             return Err("drowsy_exit_total_pct");
         }
-        if p.drowsy_exit_busy_cores + f64::EPSILON < p.drowsy_enter_busy_cores + 0.25 {
+        if !valid_busy_core_hysteresis(p.drowsy_enter_busy_cores, p.drowsy_exit_busy_cores) {
             return Err("drowsy_exit_busy_cores");
         }
         Ok(Self(p))
+    }
+}
+
+/// Minimum gap between the Drowsy exit and entry busy-core thresholds.
+pub const BUSY_CORE_GAP: f64 = 0.25;
+
+/// Accept finite thresholds when the exit value is at least 0.25 busy cores
+/// above the entry value, using the exact floating-point sum as the boundary.
+/// The engine and the mock store share this one rule.
+pub fn valid_busy_core_hysteresis(enter: f64, exit: f64) -> bool {
+    enter.is_finite() && exit.is_finite() && exit >= enter + BUSY_CORE_GAP
+}
+
+#[cfg(test)]
+mod hysteresis_tests {
+    use super::*;
+
+    #[test]
+    fn busy_core_hysteresis_uses_the_exact_boundary() {
+        for enter in [0.1, 0.5, 2.0] {
+            let boundary = enter + BUSY_CORE_GAP;
+            assert!(!valid_busy_core_hysteresis(enter, boundary.next_down()));
+            assert!(valid_busy_core_hysteresis(enter, boundary));
+            assert!(valid_busy_core_hysteresis(enter, boundary.next_up()));
+        }
+    }
+
+    #[test]
+    fn busy_core_hysteresis_rejects_non_finite_values() {
+        for non_finite in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            assert!(!valid_busy_core_hysteresis(non_finite, 0.75));
+            assert!(!valid_busy_core_hysteresis(0.5, non_finite));
+        }
     }
 }

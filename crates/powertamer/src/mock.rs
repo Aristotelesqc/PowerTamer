@@ -555,13 +555,7 @@ fn valid_locale(locale: &str) -> bool {
     }) && parts.next().is_none()
 }
 
-const BUSY_CORE_GAP: f64 = 0.25;
-
-/// Accept finite thresholds when the exit value is at least 0.25 busy cores
-/// above the entry value, using the exact floating-point sum as the boundary.
-pub fn valid_busy_core_hysteresis(enter: f64, exit: f64) -> bool {
-    enter.is_finite() && exit.is_finite() && exit >= enter + BUSY_CORE_GAP
-}
+use crate::tiers::settings::{BUSY_CORE_GAP, valid_busy_core_hysteresis};
 
 fn validate_tier_values(settings: &DesiredSettings) -> RpcResult<()> {
     let value = |field: &str| settings.values[field].value.as_f64().unwrap();
@@ -584,27 +578,4 @@ fn validate_tier_values(settings: &DesiredSettings) -> RpcResult<()> {
         return Err(gap_error(enter, exit, BUSY_CORE_GAP));
     }
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn busy_core_hysteresis_uses_the_exact_boundary() {
-        for enter in [0.1, 0.5, 2.0] {
-            let boundary = enter + BUSY_CORE_GAP;
-            assert!(!valid_busy_core_hysteresis(enter, boundary.next_down()));
-            assert!(valid_busy_core_hysteresis(enter, boundary));
-            assert!(valid_busy_core_hysteresis(enter, boundary.next_up()));
-        }
-    }
-
-    #[test]
-    fn busy_core_hysteresis_rejects_non_finite_values() {
-        for non_finite in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
-            assert!(!valid_busy_core_hysteresis(non_finite, 0.75));
-            assert!(!valid_busy_core_hysteresis(0.5, non_finite));
-        }
-    }
 }
