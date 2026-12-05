@@ -21,23 +21,23 @@ async (page, {
   const copy = {
     en: {
       headings: { status: 'Status', general: 'General', 'keep-awake': 'Keep-awake', tiers: 'Tiers' },
-      navigation: 'Settings navigation', simulated: 'Simulated data',
+      navigation: 'Settings navigation', menu: 'Menu', closeMenu: 'Close menu', simulated: 'Simulated data',
       statusRows: ['Effective tier', 'Windows and device settings'],
       language: 'Language', tray: 'Show the PowerTamer tray icon', startup: 'Start with Windows',
       awake: 'Keep the PC awake', competitors: 'Other keep-awake tools', tiers: 'Use automatic tiers',
     },
     fr: {
       headings: { status: 'État', general: 'Général', 'keep-awake': 'Maintien en éveil', tiers: 'Paliers' },
-      navigation: 'Navigation dans les paramètres', simulated: 'Données simulées',
+      navigation: 'Navigation dans les paramètres', menu: 'Menu', closeMenu: 'Fermer le menu', simulated: 'Données simulées',
       statusRows: ['Palier en cours', 'Paramètres de Windows et des appareils'],
       language: 'Langue', tray: 'Afficher l’icône PowerTamer dans la zone de notification', startup: 'Démarrer avec Windows',
       awake: 'Garder le PC éveillé', competitors: 'Autres outils de maintien en éveil', tiers: 'Utiliser les paliers automatiques',
     },
   };
+  const destinationOrder = ['status', 'tiers', 'keep-awake', 'general'];
   const timeout = 2500;
   const options = { timeout };
   const main = page.getByRole('main');
-  const menu = page.getByRole('button', { name: 'Menu', exact: true, includeHidden: true });
   const languageRow = page.locator('[data-setting="locale"]');
   const locale = languageRow.getByRole('combobox');
   const trayRow = page.locator('[data-setting="tray_icon_enabled"]');
@@ -85,7 +85,12 @@ async (page, {
   }
 
   async function focused(locator) {
-    await visible(locator.and(page.locator(':focus')));
+    const node = await locator.elementHandle(options);
+    try {
+      await page.waitForFunction((node) => document.activeElement === node, node, options);
+    } finally {
+      await node.dispose();
+    }
   }
 
   async function waitForValue(locator, property, expected) {
@@ -110,11 +115,16 @@ async (page, {
     return page.getByRole('dialog', { name: copy[lang].navigation, exact: true });
   }
 
+  function hamburger(lang) {
+    return page.getByRole('button', { name: copy[lang].menu, exact: true, includeHidden: true });
+  }
+
   function navButton(nav, id, lang) {
     return nav.getByRole('button', { name: copy[lang].headings[id], exact: true });
   }
 
   async function navigate(id, lang) {
+    const menu = hamburger(lang);
     const narrow = await menu.isVisible();
     const panel = drawer(lang);
     if (narrow && !(await panel.isVisible())) await menu.click(options);
@@ -195,7 +205,27 @@ async (page, {
           equal(await page.evaluate((scheme) => matchMedia(`(prefers-color-scheme: ${scheme})`).matches, scheme), true);
         }, captureVariant);
         if (!emulated) continue;
-        for (const id of Object.keys(copy[lang].headings)) {
+        await check('window', 'Navigation follows the settings page order', async () => {
+          const narrow = width < 760;
+          const menu = hamburger(lang);
+          const panel = drawer(lang);
+          equal(await menu.isVisible(), narrow);
+          if (narrow) await menu.click(options);
+          try {
+            const nav = navigation(lang, narrow ? panel : page);
+            const buttons = nav.getByRole('button');
+            equal(await buttons.count(), destinationOrder.length);
+            for (const [index, id] of destinationOrder.entries()) {
+              await visible(buttons.nth(index).and(navButton(nav, id, lang)));
+            }
+          } finally {
+            if (narrow) {
+              await page.keyboard.press('Escape');
+              await panel.waitFor({ state: 'hidden', timeout });
+            }
+          }
+        }, captureVariant);
+        for (const id of destinationOrder) {
           const arrived = await check(id, 'Navigate by click', () => navigate(id, lang), captureVariant);
           await inspect(id, lang, captureVariant);
           if (!arrived) continue;
@@ -210,39 +240,65 @@ async (page, {
 
   async function exerciseDrawer() {
     const panel = drawer('en');
+    const menu = hamburger('en');
+    const nav = navigation('en', panel);
+    const status = navButton(nav, 'status', 'en');
     const variant = { lang: 'en', scheme: 'dark', width: 600 };
-    await check('status', 'Open drawer with Enter and focus the current destination', async () => {
-      await navigate('status', 'en');
+    const open = async () => {
       await menu.press('Enter', options);
       await visible(panel);
+    };
+    const closedWithFocus = async (target) => {
+      await focused(target);
+      await visible(menu.and(page.locator('[aria-expanded="false"]')));
+      await panel.waitFor({ state: 'hidden', timeout });
+    };
+    await check('status', 'Open drawer with Enter and focus the current destination', async () => {
+      await navigate('status', 'en');
+      await open();
       equal(await menu.getAttribute('aria-expanded', options), 'true');
-      await focused(navButton(navigation('en', panel), 'status', 'en'));
+      await focused(status);
     }, variant);
     if (await panel.isVisible()) {
       await check('status', 'Capture open drawer', () => capture('status', 'en', 'dark', '600-drawer-open', false), variant);
     }
-    await check('status', 'Escape closes drawer and returns focus to the menu', async () => {
+    const escaped = await check('status', 'Escape closes drawer and focuses the hamburger', async () => {
       await page.keyboard.press('Escape');
-      await panel.waitFor({ state: 'hidden', timeout });
-      await focused(menu);
-      await visible(menu.and(page.locator('[aria-expanded="false"]')));
+      await closedWithFocus(menu);
     }, variant);
-    await check('general', 'Navigate with ArrowDown and Enter from the drawer', async () => {
-      await menu.press('Enter', options);
-      await visible(panel);
-      const general = navButton(navigation('en', panel), 'general', 'en');
+    if (escaped) {
+      await check('status', 'Capture focus after Escape',
+        () => capture('status', 'en', 'dark', '600-drawer-escape-focus', false), variant);
+    }
+    await check('status', 'Backdrop dismissal closes drawer and focuses the hamburger', async () => {
+      await open();
+      const { width, height } = page.viewportSize();
+      await page.mouse.click(width * 3 / 4, height / 2);
+      await closedWithFocus(menu);
+    }, variant);
+    await check('status', 'Close button dismisses drawer and focuses the hamburger', async () => {
+      await open();
+      await panel.getByRole('button', { name: copy.en.closeMenu, exact: true }).click(options);
+      await closedWithFocus(menu);
+    }, variant);
+    await check('status', 'Selecting the current page closes drawer and focuses the hamburger', async () => {
+      await open();
+      await status.click(options);
+      await closedWithFocus(menu);
+    }, variant);
+    await check('tiers', 'ArrowDown and Enter select Tiers and focus its heading', async () => {
+      await open();
       await page.keyboard.press('ArrowDown');
-      await focused(general);
+      await focused(navButton(nav, 'tiers', 'en'));
       await page.keyboard.press('Enter');
-      await panel.waitFor({ state: 'hidden', timeout });
-      await focused(heading('general', 'en'));
+      await closedWithFocus(heading('tiers', 'en'));
     }, variant);
   }
 
   async function exerciseGeneral() {
     const opened = await check('general', 'Open page for focus and toggle checks', async () => {
       // Changing destinations moves focus to the heading. Reselecting the current
-      // destination in the drawer instead returns focus to the menu button.
+      // destination in the drawer returns focus to the hamburger.
       await navigate('status', 'en');
       await navigate('general', 'en');
     });
