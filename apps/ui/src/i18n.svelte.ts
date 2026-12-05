@@ -5,7 +5,7 @@ import frSource from '../../../locales/fr/ui.ftl?raw';
 type Locale = 'en' | 'fr';
 type MessageKey = 'ui-window-title' | 'ui-settings-coming';
 
-function createBundle(locale: Locale, source: string): FluentBundle {
+export function createBundle(locale: Locale, source: string): FluentBundle {
   const bundle = new FluentBundle(locale);
   const errors = bundle.addResource(new FluentResource(source));
   if (errors.length) console.warn('UI_CATALOG_INVALID', locale, errors);
@@ -25,7 +25,7 @@ export function setLocale(language: string): void {
   document.documentElement.dir = 'ltr';
 }
 
-function resolve(bundle: FluentBundle, key: MessageKey): string | undefined {
+export function resolve(bundle: FluentBundle, key: string): string | undefined {
   const value = bundle.getMessage(key)?.value;
   if (value == null) return;
 

@@ -1,0 +1,91 @@
+.pt-dialog {
+  box-sizing: border-box;
+  inline-size: min(var(--dialog-max-inline-size), calc(100% - 2 * var(--space-4)));
+  max-block-size: calc(100% - 2 * var(--space-4));
+  padding: 0;
+  border: var(--stroke-width) solid var(--stroke-card);
+  border-radius: var(--radius-overlay);
+  background-color: var(--surface-dialog);
+  color: var(--text-primary);
+  overflow: auto;
+  overflow-wrap: anywhere;
+  opacity: 0;
+  transition: opacity var(--motion-duration-fast) var(--motion-ease-standard),
+    display var(--motion-duration-fast), overlay var(--motion-duration-fast);
+  transition-behavior: allow-discrete;
+
+  &[data-size="wide"] {
+    inline-size: min(var(--dialog-wide-max-inline-size), calc(100% - 2 * var(--space-4)));
+  }
+
+  &:modal {
+    display: flex;
+    flex-direction: column;
+    opacity: 1;
+
+    @starting-style {
+      opacity: 0;
+    }
+  }
+
+  &::backdrop {
+    background-color: var(--surface-scrim);
+  }
+}
+
+.pt-dialog-title {
+  margin: 0;
+  padding-block: var(--space-6) var(--space-3);
+  padding-inline: var(--space-6);
+  font-family: var(--font-display);
+  font-size: var(--text-size-subtitle);
+  font-weight: var(--weight-semibold);
+  line-height: var(--leading-subtitle);
+}
+
+.pt-dialog-body {
+  min-block-size: 0;
+  max-block-size: var(--dialog-body-max-block-size);
+  padding-block-end: var(--space-6);
+  padding-inline: var(--space-6);
+  overflow: auto;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .pt-dialog:modal {
+    scale: 1;
+    transition: opacity var(--motion-duration-fast) var(--motion-ease-standard),
+      scale var(--motion-duration-slow) var(--motion-ease-decelerate),
+      display var(--motion-duration-fast), overlay var(--motion-duration-fast);
+    transition-behavior: allow-discrete;
+
+    @starting-style {
+      scale: var(--dialog-enter-scale);
+    }
+  }
+}
+
+.pt-dialog-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  padding: var(--space-6);
+  border-block-start: var(--stroke-width) solid var(--stroke-divider);
+  background-color: var(--surface-dialog-footer);
+
+  & > button {
+    flex: 1 1 auto;
+    min-inline-size: 0;
+    max-inline-size: 100%;
+  }
+}
+
+@media (forced-colors: active) {
+  .pt-dialog {
+    border-width: var(--focus-width);
+
+    &::backdrop {
+      forced-color-adjust: none;
+    }
+  }
+}
