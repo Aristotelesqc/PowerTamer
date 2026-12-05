@@ -29,6 +29,8 @@ default. A saved or imported profile does not enable a module. Windows continues
 - Preview matches and scope before saving. Show which running instances match, which fields the
   rule would manage and why coverage is incomplete when applicable. A basename can match future
   executables in other directories. Permit basename rules only in the unelevated core's own scope.
+  A basename rule exists only by explicit choice after that preview: PowerTamer never widens a
+  path rule to a basename or proposes one as a silent fallback.
   Exclude wildcards, command lines, parent relationships, service names, signer, package and
   catalog categories as selectors. #68 can enrich the catalog and inform warnings on demand.
   Category overrides never relax critical or protected-process guards.
@@ -81,7 +83,8 @@ uniformity. Show the verified process policy and report known constraints on act
   physical core and all eligible logical processors from the current topology. Offer P/E choices
   only when the performance classes can be mapped reliably. For one per core use a deterministic
   eligible sibling in each physical core. This selection leaves SMT enabled and reserves no
-  siblings. Reject empty or unrepresentable selections. **All** is an explicit selection in the
+  siblings. Present it as a process placement preset: it never changes firmware SMT settings or
+  disables a physical core, and the interface does not call it "disable SMT". Reject empty or unrepresentable selections. **All** is an explicit selection in the
   chosen mode. **Left to Windows** releases the setting.
 - Store preset intent rather than masks or CPU Set IDs. For a custom selection, store its
   topology-scoped group and core/thread coordinates with the topology signature. On invalidation,
@@ -103,7 +106,10 @@ uniformity. Show the verified process policy and report known constraints on act
   reconciliation. #40/#68 qualify the process event backend against a controlled launch trace
   and set its latency, loss, backlog, retry and cost bounds with #37 before enabling it. There
   is no independent watcher or periodic process-list or setting scan. A backend that polls to
-  synthesize starts is ineligible.
+  synthesize starts is ineligible. A scope whose event coverage fails qualification stays
+  unavailable and is reported as unsupported, with no polling fallback.
+- The read-only process inventory and shared telemetry can ship before these write gates pass.
+  Showing a process grants no permission to apply rules to it.
 - Reconcile on activation (including startup and rule/profile changes), resume, detected loss or
   overflow and explicit refresh. Use ADR 0013's snapshot merged with events arriving during it.
   Topology invalidation rechecks placement only. Limit work per trigger and allow finite,
