@@ -549,6 +549,63 @@ mod tests {
     }
 
     #[test]
+    fn parses_mock_with_ordered_states_and_rejects_other_actions() {
+        assert_eq!(
+            parse_args(args(&["powertamer", "--mock"])),
+            Ok(CliAction::Mock { states: vec![] })
+        );
+        let expected = Ok(CliAction::Mock {
+            states: vec![
+                ("tiers".into(), "conflict".into()),
+                ("status".into(), "unknown".into()),
+            ],
+        });
+        assert_eq!(
+            parse_args(args(&[
+                "powertamer",
+                "--mock",
+                "--mock-state=tiers=conflict",
+                "--mock-state=status=unknown",
+            ])),
+            expected
+        );
+        assert_eq!(
+            parse_args(args(&[
+                "powertamer",
+                "--mock-state=tiers=conflict",
+                "--mock-state=status=unknown",
+                "--mock",
+            ])),
+            expected
+        );
+        for value in ["--mock-state=tiers", "--mock-state="] {
+            assert_eq!(
+                parse_args(args(&["powertamer", "--mock", value])),
+                Err(CliError::InvalidMockState)
+            );
+        }
+        for extra in [
+            &["--mock-state=tiers=conflict"][..],
+            &["--help", "--mock-state=tiers=conflict"][..],
+            &["--mock", "--help"][..],
+            &["--mock", "--version"][..],
+            &["--mock", "--list-monitors"][..],
+            &["--mock", "--log-dir=logs"][..],
+            &["--mock", "--journal-dir=journal"][..],
+            &["--mock", "--config-dir=config"][..],
+            &["--mock", "--wake-at-lock=true"][..],
+        ] {
+            let mut argv = vec!["powertamer"];
+            argv.extend_from_slice(extra);
+            assert_eq!(
+                parse_args(args(&argv)),
+                Err(CliError::ConflictingActions),
+                "{extra:?}"
+            );
+        }
+    }
+
+    #[test]
     fn parses_autostart_and_uninstall_as_exclusive_cli_actions() {
         for (value, action) in [
             ("on", AutostartAction::On),

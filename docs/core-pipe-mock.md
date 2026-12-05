@@ -4,6 +4,9 @@ The Windows core's `--mock` mode serves the first-page section contracts from me
 session pipe specified in [ADR 0006](adr/0006-contracts-protocol-mock.md). It starts before the
 normal core initializes its power, monitor, configuration or journal code. Stop the mock from its
 launching terminal. A second pipe server in the session fails to start while the name is held.
+The mode is compiled into every Windows build, release included, so a packaged settings window
+can be exercised against it. `--help` does not list it, and it cannot be combined with any other
+action or directory option.
 
 ```powershell
 cargo run --offline --locked -p powertamer -- --mock
