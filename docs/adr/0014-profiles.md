@@ -1,10 +1,10 @@
 # ADR 0014: Composable profiles and trigger precedence
 
-- Status: proposed
-- Date: 2026-12-04
+- Status: accepted
+- Date: 2026-12-05
 - Builds on: [ADR 0004](0004-tier-state-machine.md), [ADR 0005](0005-mutation-journal.md),
-  [ADR 0006](0006-contracts-protocol-mock.md), proposed [ADR 0008](0008-process-rules.md) and
-  proposed [ADR 0013](0013-collection-layer.md)
+  [ADR 0006](0006-contracts-protocol-mock.md), [ADR 0008](0008-process-rules.md) and
+  [ADR 0013](0013-collection-layer.md)
 - Issues: #59 (this ADR), #38 (storage and lifecycle), #46 (contracts), #78 (journal extension);
   coordinates with #13, #36, #43, #44, #45 and #48
 
