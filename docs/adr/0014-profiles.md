@@ -92,7 +92,7 @@ baseline. Saved process intent stays independent of tiers, including when there 
    the rest of the profile. On release, recompute from the current tier. The selection ends on
    replacement, explicit release, tier Pause or Disable, profile feature disable, safe start,
    suspend, quit, session end or
-   core restart. The proposed first slice uses no timer or disk persistence for manual selection.
+   core restart. The first slice uses no timer or disk persistence for manual selection.
    The debug override's separate release and 30-minute TTL continue to follow ADR 0004.
 
 Future schedules and app conditions can supply pinned selections through the same trigger
@@ -201,7 +201,7 @@ decision and safety evidence.
   manual choice. Unconditional manual priority also fails because it could prolong a Drowsy
   cap or interfere with a live stream's display handoff.
 - **End every manual selection on a tier transition.** Ordinary presence or idle changes could
-  silently drop the user's intent. A fixed timeout adds expiry to every activation, and a
+  silently drop the user's intent. A mandatory timeout adds expiry to every activation, and a
   persisted selection would reactivate a transient choice at startup.
 - **Order-based ties or references to the latest revision.** Reordering or editing a shared
   profile would change an existing activation without an explicit selection.
@@ -257,11 +257,11 @@ decision and safety evidence.
 ## Owner decisions
 
 The owner settled the four precedence questions on 2026-12-05, following the ChatGPT review of
-#118. Each keeps the rule proposed above:
+#118. Each keeps the rule in section 2:
 
 - **Tier changes.** Eligible manual fields keep winning across ordinary tier transitions and are
-  re-evaluated on each one (section 2, rule 3). Tier bindings do not override them, and a tier
-  change does not end the selection.
+  re-evaluated on each one (section 2, rule 3). Tier bindings do not override eligible manual
+  fields, and a tier change does not end the selection.
 - **Scope.** Manual priority covers only the overlapping eligible settings of the selection, not
   the whole module or tier selection (section 2, rule 2).
 - **End of a manual selection.** Explicit release, replacement and the lifecycle events of
