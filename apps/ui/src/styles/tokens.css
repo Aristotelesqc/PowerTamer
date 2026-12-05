@@ -19,6 +19,8 @@
      Windows typography.md supplies line metrics; DESIGN.md selects the CSS optical stacks. */
   --font-text: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
   --font-display: "Segoe UI Variable Display", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  /* NavigationView uses SymbolThemeFontFamily for its pane toggle glyph. */
+  --font-symbol: "Segoe Fluent Icons", "Segoe MDL2 Assets";
   /* Monochrome SVGs follow their surrounding text or signal color. */
   --icon-fill: currentcolor;
   /* CaptionTextBlockStyle and BodyTextBlockStyle: Normal */

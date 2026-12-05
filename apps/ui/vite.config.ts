@@ -14,6 +14,7 @@ export default defineConfig({
       allow: [
         fileURLToPath(new URL('.', import.meta.url)),
         fileURLToPath(new URL('../../locales/', import.meta.url)),
+        fileURLToPath(new URL('../../assets/icons/generated/app/', import.meta.url)),
       ],
     },
   },

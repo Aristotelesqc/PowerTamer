@@ -370,6 +370,7 @@ Use **Segoe UI Variable** optical families. Never set `font-size` on `html` or `
 
 - **Text optical family** (`caption`, `body`, `body-strong`): `"Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif`
 - **Display optical family** (`subtitle`, `title`): `"Segoe UI Variable Display", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif`
+- **Shell symbols** (`--font-symbol`): locally installed `"Segoe Fluent Icons", "Segoe MDL2 Assets"`. Both Windows fonts map the shell's glyphs at the same code points.
 
 ### Type Ramp
 
@@ -493,6 +494,7 @@ Shapes follow Fluent 2's restrained geometry: crisp rectangular containers with 
 ### Iconography
 
 - Use **Fluent UI System Icons**, bundling only the SVGs actually referenced ([ADR 0001](docs/adr/0001-ui-stack.md)).
+- The navigation shell uses the Windows symbol font stack for **GlobalNavigationButton** (`U+E700`), **Info** (`U+E946`, Status), **PowerButton** (`U+E7E8`, Tiers), **QuietHours** (`U+E708`, Keep-awake), and **Settings** (`U+E713`, General). The app icon reuses the Tauri bundle's `app-32.png` at 20 px.
 - Render icons through `.pt-icon` (`components/icon.css`) as `currentColor` masks driven by custom properties (`--icon`) declared in `src/styles/icons.css` ([ADR 0002](docs/adr/0002-css-architecture.md)).
 - Standard sizes: `1rem` (`16 px`) in navigation rows and `InfoBar`s, `1.25rem` (`20 px`) in `SettingsCard`s and the pane header, and `0.75rem` (`12 px`) for expander and combo-box chevrons.
 - Navigation icons stay `--text-primary` even when the row is selected. Monochrome SVGs use `--icon-fill` (`currentcolor`) to follow their surrounding text or signal color. Never inject decorative Unicode glyphs (`▾`, `▸`) via CSS `content`; use `aria-hidden="true"` SVGs.
@@ -571,7 +573,7 @@ The settings window uses 10–12 in-house Svelte 5 components built on native HT
 ### Navigation Pane and Narrow Drawer (`.pt-nav`)
 
 - **Desktop (`>= 760 px`):** Persistent `17.5rem` (`280 px`) pane. Selected item uses `[aria-current="page"]`, `--control-subtle-hover`, Regular (`400`) weight, `--text-primary` icon, and a `0.1875rem × 1rem` (`3 × 16 px`) centered inline-start `--accent-fill-default` pill. Its entrance starts at `--nav-indicator-start-scale` (`0.4`) on the block axis when motion is enabled.
-- **Narrow (`< 760 px`):** `2.5rem × 2.5rem` (`40 × 40 px`) subtle hamburger button (`aria-expanded`, `aria-controls`) opens a `17.5rem` (`280 px`) inline-start overlay drawer over a translucent scrim. While open, background shell and main content carry `inert` so keyboard `Tab` traversal stays inside the drawer. Pressing `Escape` or clicking the scrim closes the drawer, clears `inert`, and returns focus to the hamburger button. Selecting a navigation item closes the drawer, clears `inert`, updates `[aria-current="page"]`, and moves focus to the destination page's `<h1>` heading (`tabindex="-1"`).
+- **Narrow (`< 760 px`):** `2.5rem × 2.5rem` (`40 × 40 px`) subtle hamburger button (`aria-expanded`, `aria-controls`) opens a `17.5rem` (`280 px`) inline-start overlay drawer over a translucent scrim. The modal drawer makes the background inert while open. Pressing `Escape`, clicking the scrim or close button, or reselecting the current page closes the drawer and returns focus to the hamburger button. Selecting a different page closes the drawer, updates `[aria-current="page"]`, and moves focus to the destination page's `<h1>` (`tabindex="-1"`).
 
 ### Telemetry Chart (`.pt-telemetry-chart`)
 

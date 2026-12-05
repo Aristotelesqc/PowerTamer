@@ -5,7 +5,7 @@
     id: string;
     label: string;
     disabled?: boolean;
-    icon?: Snippet;
+    icon?: Snippet | string;
   }
 
   interface Props {
@@ -68,7 +68,9 @@
           onclick={() => onSelect(item.id)}
         >
           {#if item.icon}
-            <span class="pt-nav-icon" aria-hidden="true">{@render item.icon()}</span>
+            <span class={['pt-nav-icon', typeof item.icon === 'string' && 'pt-nav-glyph']} aria-hidden="true">
+              {#if typeof item.icon === 'string'}{item.icon}{:else}{@render item.icon()}{/if}
+            </span>
           {/if}
           {item.label}
         </button>

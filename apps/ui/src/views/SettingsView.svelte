@@ -3,6 +3,7 @@
   import { listen } from '@tauri-apps/api/event';
   import { getCurrentWindow } from '@tauri-apps/api/window';
   import { onMount, tick } from 'svelte';
+  import appIcon from '../../../../assets/icons/generated/app/app-32.png?no-inline';
   import Button from '../components/Button.svelte';
   import InfoBar from '../components/InfoBar.svelte';
   import NavigationView from '../components/NavigationView.svelte';
@@ -17,13 +18,13 @@
   let { systemLanguage }: { systemLanguage: string } = $props();
   const client = createSectionClient({ invoke, listen });
   const sections = client.state;
-  const titles = {
-    status: 'status-title',
-    general: 'general-title',
-    keepAwake: 'keep-awake-title',
-    tiers: 'tiers-title',
-  };
-  const items = $derived(settingsPages.map((id) => ({ id, label: t(titles[id]) })));
+  const pages = {
+    status: { title: 'status-title', icon: '\uE946' }, // Info
+    tiers: { title: 'tiers-title', icon: '\uE7E8' }, // PowerButton
+    keepAwake: { title: 'keep-awake-title', icon: '\uE708' }, // QuietHours
+    general: { title: 'general-title', icon: '\uE713' }, // Settings
+  } satisfies Record<SettingsPage, { title: string; icon: string }>;
+  const items = $derived(Object.entries(pages).map(([id, { title, icon }]) => ({ id, label: t(title), icon })));
 
   let page = $state<SettingsPage>('status');
   const snapshot = $derived($sections.snapshots[page]);
@@ -83,20 +84,16 @@
 
   let drawer: HTMLDialogElement;
   let drawerOpen = $state(false);
-  let menuButton = $state<HTMLButtonElement>();
-  let focusHeadingOnClose = false;
+  let menuButton: HTMLButtonElement;
   let heading: HTMLHeadingElement;
   let main: HTMLElement;
   const drawerId = $props.id();
   const headingId = `${drawerId}-heading`;
 
   onMount(() => {
-    const wide = matchMedia('(width >= 47.5rem)');
+    const wide = matchMedia('(width >= 760px)');
     const closeOnResize = () => {
-      if (wide.matches && drawer.open) {
-        focusHeadingOnClose = true;
-        drawer.close();
-      }
+      if (wide.matches && drawer.open) void closeDrawer(true);
     };
     wide.addEventListener('change', closeOnResize);
     void client.refresh();
@@ -147,21 +144,26 @@
     const changed = page !== selected;
     page = selected;
     if (drawer.open) {
-      focusHeadingOnClose = changed;
-      drawer.close();
+      await closeDrawer(changed);
       return;
     }
     await tick();
     heading.focus();
   }
 
-  async function closeDrawer(): Promise<void> {
-    if (drawer.open) return;
+  async function closeDrawer(focusHeading = false): Promise<void> {
+    drawer.close();
     drawerOpen = false;
-    const focusHeading = focusHeadingOnClose;
-    focusHeadingOnClose = false;
-    await tick();
-    if (!drawer.open) (focusHeading ? heading : menuButton)?.focus();
+    // Heading text changes with the page, so announce it after Svelte renders.
+    if (focusHeading) await tick();
+    if (!drawer.open) (focusHeading ? heading : menuButton).focus();
+  }
+
+  function dismissDrawer(event: Event): void {
+    // Escape and native light dismiss both request cancellation. Restore focus
+    // in the same close path as selection, before the drawer's exit animation.
+    event.preventDefault();
+    void closeDrawer();
   }
 
   async function reviewWrite(): Promise<void> {
@@ -172,30 +174,50 @@
   }
 
   function openDrawer(): void {
+    if (drawer.open) return;
     drawer.showModal();
     drawerOpen = true;
     drawer.querySelector<HTMLButtonElement>('[aria-current="page"]')?.focus();
   }
 </script>
 
+{#snippet brand()}
+  <img class="pt-nav-app-icon" src={appIcon} alt="" />
+  {t('ui-app-name')}
+{/snippet}
+
+{#snippet hamburger()}
+  <span class="pt-nav-icon pt-nav-glyph" aria-hidden="true">&#xE700;</span>
+{/snippet}
+
 <div class="shell">
   <div class="navigation">
+    <div class="pt-nav-header">{@render brand()}</div>
     <NavigationView label={t('ui-navigation')} {items} current={page} onSelect={selectPage} />
   </div>
-  <div class="menu">
-    <Button bind:element={menuButton} variant="subtle" aria-expanded={drawerOpen}
-      aria-controls={drawerId} onclick={openDrawer}>
-      {t('ui-menu')}
-    </Button>
+  <div class="top-bar">
+    <div class="pt-nav-header">
+      <button class="pt-hamburger" type="button" bind:this={menuButton} aria-label={t('ui-menu')}
+        aria-expanded={drawerOpen} aria-controls={drawerId} aria-haspopup="dialog" onclick={openDrawer}>
+        {@render hamburger()}
+      </button>
+      {@render brand()}
+    </div>
   </div>
-  <dialog id={drawerId} aria-label={t('ui-navigation')} closedby="any" bind:this={drawer} onclose={closeDrawer}>
-    <Button variant="subtle" onclick={() => drawer.close()}>{t('ui-close-menu')}</Button>
+  <dialog class="pt-nav-drawer" id={drawerId} aria-label={t('ui-navigation')} closedby="any"
+    bind:this={drawer} oncancel={dismissDrawer}>
+    <div class="pt-nav-header">
+      <button class="pt-hamburger" type="button" aria-label={t('ui-close-menu')} onclick={() => closeDrawer()}>
+        {@render hamburger()}
+      </button>
+      {@render brand()}
+    </div>
     <NavigationView label={t('ui-navigation')} {items} current={page} onSelect={selectPage} />
   </dialog>
 
   <main aria-labelledby={headingId} bind:this={main}>
     <div class="page-header">
-      <h1 id={headingId} tabindex="-1" bind:this={heading}>{t(titles[page])}</h1>
+      <h1 id={headingId} tabindex="-1" bind:this={heading}>{t(pages[page].title)}</h1>
       {#if simulated}<small title={t('ui-simulated-message')}>{t('ui-simulated')}</small>{/if}
     </div>
     <div class="rows">
@@ -237,56 +259,30 @@
 <style>
   .shell {
     display: grid;
-    grid-template-columns: auto minmax(0, 1fr);
+    grid-template-columns: var(--nav-width) minmax(0, 1fr);
     align-items: start;
-    gap: var(--space-6);
-    padding: var(--space-6);
   }
 
   .navigation {
     position: sticky;
-    inset-block-start: var(--space-6);
-    max-block-size: calc(100dvb - var(--space-6) - var(--space-6));
+    inset-block-start: 0;
+    box-sizing: border-box;
+    max-block-size: 100dvb;
     overflow: auto;
     padding: var(--space-1);
   }
 
-  .menu {
+  .top-bar {
     display: none;
-  }
-
-  dialog {
-    position: fixed;
-    inset-block: 0;
-    inset-inline: 0 auto;
-    box-sizing: border-box;
-    inline-size: min(var(--nav-width), 100%);
-    block-size: 100%;
-    max-inline-size: 100%;
-    max-block-size: 100%;
-    margin: 0;
-    padding: var(--space-4);
-    border: var(--stroke-width) solid var(--stroke-card);
-    border-block-width: 0;
-    border-inline-start-width: 0;
-    background-color: var(--surface-dialog);
-    color: var(--text-primary);
-    overscroll-behavior: contain;
-  }
-
-  dialog::backdrop {
-    background-color: var(--surface-scrim);
-  }
-
-  dialog[open] {
-    display: grid;
-    justify-items: start;
-    align-content: start;
-    gap: var(--space-4);
+    padding: var(--space-1);
   }
 
   main {
+    box-sizing: border-box;
+    inline-size: 100%;
     max-inline-size: var(--content-max);
+    padding-inline: var(--space-9);
+    padding-block: var(--space-6) var(--space-10);
   }
 
   .page-header {
@@ -307,19 +303,21 @@
     gap: var(--space-1);
   }
 
-  @media (width < 47.5rem) {
+  @media (width < 760px) {
     .shell {
       grid-template-columns: minmax(0, 1fr);
-      gap: var(--space-4);
-      padding: var(--space-4);
     }
 
     .navigation {
       display: none;
     }
 
-    .menu {
+    .top-bar {
       display: block;
+    }
+
+    main {
+      padding-inline: var(--space-4);
     }
   }
 </style>

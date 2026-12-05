@@ -1,6 +1,6 @@
 # PowerTamer settings window
 
-The Windows 11 settings window opens on Status, with General, Keep-awake and Tiers in the
+The Windows 11 settings window opens on Status, with Tiers, Keep-awake and General in the
 navigation pane. It reads the Windows display language on launch and applies the language
 reported by the core when General becomes available. Tauri checks for WebView2 `135.0.0.0` or
 newer before creating the window. An older or missing runtime gets a localized native dialog
@@ -79,11 +79,13 @@ playwright-cli -s=settings-pages close
 ## Live window check
 
 `scripts/live-window.playwright.js` drives the real debug window against the mock core over the
-WebView2 debugging port. It walks the four pages, exercises a toggle, a numeric draft with
-Apply, an invalid draft and the language select, and saves screenshots (English and French,
-light and dark, 960 px and 600 px) to `target/live-window/`. The CLI `--json` result is the
-report. Build the core and the window, copy `powertamer.exe` next to `powertamer-ui.exe` (the
-window checks the server image location), start both, then from the repository root:
+WebView2 debugging port. It checks navigation order and drawer focus, exercises a toggle, a
+numeric draft with Apply, an invalid draft and the language select, and saves screenshots
+(English and French, light and dark, 960 px and 600 px) to `target/live-window/`. It also
+captures the open drawer and the hamburger's focus ring after Escape. The CLI `--json` result
+is the report. Build the core and the window, copy `powertamer.exe` next to
+`powertamer-ui.exe` (the window checks the server image location), start both, then from the
+repository root:
 
 ```powershell
 $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = '--remote-debugging-port=9222'
