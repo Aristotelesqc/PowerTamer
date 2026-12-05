@@ -492,10 +492,15 @@ Shapes follow Fluent 2's restrained geometry: crisp rectangular containers with 
 
 ### Iconography
 
-- Use **Fluent UI System Icons**, bundling only the SVGs actually referenced ([ADR 0001](docs/adr/0001-ui-stack.md)).
+- Icons are monochrome, like the symbols in Windows 11 Settings. Pick each one from these sources, in order ([ADR 0001](docs/adr/0001-ui-stack.md), amended 2026-12-05):
+  1. **Segoe Fluent Icons**, the Windows system symbol font, through `--font-symbol` (`"Segoe Fluent Icons", "Segoe MDL2 Assets"`). Never bundle the font. Put the glyph in markup inside an `aria-hidden="true"` element, never in CSS `content`.
+  2. **Fluent UI System Icons**, regular or filled SVGs only, bundling only the SVGs actually referenced, when Segoe Fluent Icons has no fitting glyph. Known cases: GPU (`developer_board`) and temperature (`temperature`).
+  3. A **custom monoline SVG** drawn to the pinned [iconography guidance](docs/references/winui3/windows-design-docs/iconography/), when neither set has one. Known case: fans.
+- Don't use the Segoe Fluent Icons game controller (`Game`, `U+E7FC`) for GPU or performance; it reads as gamer styling.
+- Color navigation icons, as in Windows Settings, may come later. The monochrome set remains the high-contrast (`forced-colors`) rendering.
 - Render icons through `.pt-icon` (`components/icon.css`) as `currentColor` masks driven by custom properties (`--icon`) declared in `src/styles/icons.css` ([ADR 0002](docs/adr/0002-css-architecture.md)).
 - Standard sizes: `1rem` (`16 px`) in navigation rows and `InfoBar`s, `1.25rem` (`20 px`) in `SettingsCard`s and the pane header, and `0.75rem` (`12 px`) for expander and combo-box chevrons.
-- Navigation icons stay `--text-primary` even when the row is selected. Monochrome SVGs use `--icon-fill` (`currentcolor`) to follow their surrounding text or signal color. Never inject decorative Unicode glyphs (`▾`, `▸`) via CSS `content`; use `aria-hidden="true"` SVGs.
+- Navigation icons stay `--text-primary` even when the row is selected. Glyphs and monochrome SVGs use `currentcolor` (`--icon-fill` for SVGs) to follow their surrounding text or signal color. Never inject decorative Unicode glyphs (`▾`, `▸`) via CSS `content`; use `aria-hidden="true"` SVGs.
 
 ## Components
 
