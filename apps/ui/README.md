@@ -76,6 +76,25 @@ playwright-cli -s=settings-pages run-code --filename=apps/ui/scripts/settings-pa
 playwright-cli -s=settings-pages close
 ```
 
+## Live window check
+
+`scripts/live-window.playwright.js` drives the real debug window against the mock core over the
+WebView2 debugging port. It walks the four pages, exercises a toggle, a numeric draft with
+Apply, an invalid draft and the language select, and saves screenshots (English and French,
+light and dark, 960 px and 600 px) to `target/live-window/`. The CLI `--json` result is the
+report. Build the core and the window, copy `powertamer.exe` next to `powertamer-ui.exe` (the
+window checks the server image location), start both, then from the repository root:
+
+```powershell
+$env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = '--remote-debugging-port=9222'
+playwright-cli -s=live attach --cdp=http://127.0.0.1:9222
+playwright-cli -s=live --json run-code --filename=apps/ui/scripts/live-window.playwright.js
+playwright-cli -s=live detach
+```
+
+Set the environment variable before starting `powertamer-ui.exe`. Published runs live on the
+`ui-screenshots` branch, which is never merged.
+
 ## Primitive component preview
 
 Run `pnpm --dir apps/ui run dev` and open `http://localhost:1420/?preview=primitives`.
