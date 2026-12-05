@@ -15,3 +15,6 @@ the checks that passed and failed.
   276 checks passed, 1 failed (focus after Escape in the narrow drawer).
 - [pr-141/a67f27b](pr-141/a67f27b/) — PR #141, #133 slice 1 (navigation shell to spec), scenario
   `default`, 2026-12-05: 289 checks passed, 0 failed.
+- [comparisons/nav-icons-2026-12-05](comparisons/nav-icons-2026-12-05/) — navigation icon options for #141: Windows icon font
+  (current), Fluent SVG monochrome, Fluent SVG color; light, dark and forced colors. Static Chromium page using
+  the app's own CSS, not the WebView2 window.
