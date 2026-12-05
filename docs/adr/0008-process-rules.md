@@ -1,11 +1,11 @@
 # ADR 0008: Persistent process rules and policy layers
 
-- Status: proposed
-- Date: 2026-12-04
+- Status: accepted
+- Date: 2026-12-05
 - Supersedes: the Process Lasso non-goal and the process-policy coexistence bullet in
   [the spec](../spec.md)
 - Builds on: [ADR 0004](0004-tier-state-machine.md), [ADR 0005](0005-mutation-journal.md),
-  [ADR 0006](0006-contracts-protocol-mock.md), proposed [ADR 0013](0013-collection-layer.md)
+  [ADR 0006](0006-contracts-protocol-mock.md), [ADR 0013](0013-collection-layer.md)
 - Issues: #48 (this ADR), #40 (parent), #22, #36, #43, #47 (planned ADR 0007), #59, #68, #78, #112
 
 ## Context

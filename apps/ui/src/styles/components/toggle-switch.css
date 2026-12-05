@@ -1,0 +1,149 @@
+.pt-switch-label {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-block-size: var(--control-min-block-size);
+  max-inline-size: 100%;
+  overflow-wrap: anywhere;
+}
+
+.pt-switch-label:has(.pt-switch:disabled) {
+  color: var(--text-disabled);
+}
+
+.pt-switch {
+  position: relative;
+  appearance: none;
+  box-sizing: border-box;
+  flex: none;
+  inline-size: var(--switch-inline-size);
+  block-size: var(--switch-block-size);
+  margin: 0;
+  border: var(--stroke-width) solid var(--stroke-control-strong);
+  border-radius: var(--radius-full);
+  background-color: var(--control-alt-fill);
+  transition: background-color var(--motion-duration-normal) var(--motion-ease-standard),
+    border-color var(--motion-duration-normal) var(--motion-ease-standard);
+
+  &::before {
+    content: "";
+    position: absolute;
+    inset-block: 0;
+    inset-inline: 0 calc(50% + var(--stroke-width));
+    margin: auto;
+    inline-size: var(--switch-thumb-size);
+    block-size: var(--switch-thumb-size);
+    border-radius: var(--radius-full);
+    background-color: var(--text-secondary);
+    transition: background-color var(--motion-duration-normal) var(--motion-ease-standard);
+  }
+}
+
+.pt-switch:checked {
+  border-color: transparent;
+  background-color: var(--accent-fill-default);
+
+  &::before {
+    inset-inline: calc(50% + var(--stroke-width)) 0;
+    background-color: var(--text-on-accent-primary);
+  }
+}
+
+.pt-switch:disabled {
+  border-color: var(--stroke-control-strong-disabled);
+  background-color: transparent;
+
+  &::before {
+    background-color: var(--text-disabled);
+  }
+}
+
+.pt-switch:checked:disabled {
+  border-color: transparent;
+  background-color: var(--accent-fill-disabled);
+
+  &::before {
+    background-color: var(--text-on-accent-disabled);
+  }
+}
+
+.pt-switch-label:hover > .pt-switch:not(:disabled) {
+  background-color: var(--control-alt-fill-hover);
+}
+
+.pt-switch-label:active > .pt-switch:not(:disabled) {
+  background-color: var(--control-alt-fill-active);
+}
+
+.pt-switch-label:hover > .pt-switch:checked:not(:disabled) {
+  background-color: var(--accent-fill-hover);
+}
+
+.pt-switch-label:active > .pt-switch:checked:not(:disabled) {
+  background-color: var(--accent-fill-active);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .pt-switch::before {
+    transition: inset-inline-start var(--motion-duration-normal) var(--motion-ease-standard),
+      inset-inline-end var(--motion-duration-normal) var(--motion-ease-standard),
+      inline-size var(--motion-duration-fast) var(--motion-ease-decelerate),
+      block-size var(--motion-duration-fast) var(--motion-ease-decelerate),
+      background-color var(--motion-duration-normal) var(--motion-ease-standard);
+  }
+
+  .pt-switch-label:hover > .pt-switch:not(:disabled)::before {
+    inline-size: var(--switch-thumb-hover-size);
+    block-size: var(--switch-thumb-hover-size);
+  }
+
+  .pt-switch-label:active > .pt-switch:not(:disabled)::before {
+    inline-size: var(--switch-thumb-active-inline-size);
+    block-size: var(--switch-thumb-hover-size);
+  }
+}
+
+@media (forced-colors: active) {
+  .pt-switch {
+    forced-color-adjust: none;
+    background-color: Canvas;
+
+    &::before {
+      background-color: ButtonText;
+    }
+  }
+
+  .pt-switch:checked {
+    border-color: Highlight;
+    background-color: Highlight;
+
+    &::before {
+      background-color: HighlightText;
+    }
+  }
+
+  .pt-switch:disabled,
+  .pt-switch:checked:disabled {
+    border-color: GrayText;
+    background-color: Canvas;
+
+    &::before {
+      background-color: GrayText;
+    }
+  }
+
+  .pt-switch-label:hover > .pt-switch:not(:disabled),
+  .pt-switch-label:active > .pt-switch:not(:disabled) {
+    border-color: Highlight;
+    background-color: ButtonFace;
+  }
+
+  .pt-switch-label:hover > .pt-switch:checked:not(:disabled),
+  .pt-switch-label:active > .pt-switch:checked:not(:disabled) {
+    background-color: ButtonFace;
+
+    &::before {
+      background-color: ButtonText;
+    }
+  }
+}
