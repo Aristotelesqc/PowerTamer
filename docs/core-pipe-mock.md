@@ -28,16 +28,28 @@ Pass a `params` object to the Tauri commands from the main window.
 | --- | --- | --- |
 | `section_list` | Optional `sections` and `include_reserved` | `{ sections: SectionSnapshot[] }` |
 | `section_get` | `section` | `SectionSnapshot` |
-| `section_patch` | `section`, `patches`, optional `expected_revision` and `profile_id` | Updated `SectionSnapshot` |
+| `section_patch` | `section`, `patches`, `expected_revision`, `connection_epoch`, optional `profile_id` | Updated `SectionSnapshot` |
 
-The first command opens the connection and starts the `section.changed` subscription. The main
-window receives `section-changed` with the original event envelope and `sections-resynced` with a
-fresh section list when a connection is established. Register listeners before the first command
-to receive the initial resync. The next command after a disconnect creates a fresh connection,
-negotiates the version, re-subscribes and reads a fresh list. Subscription precedes the resync
-read so concurrent changes can be delivered. Changes already covered by the fresh list are
-suppressed. A disconnected command returns a structured code. A patch interrupted in transit can
-have committed in the core. The bridge leaves retries to the caller after reconciliation.
+A read opens the pipe, negotiates the version, subscribes to `section.changed`, and reads a fresh
+section list before dispatching the read. Register listeners before the first read. The main
+window receives `sections-resynced` with the fresh list and `section-changed` with the core event
+envelope. The bridge suppresses changes already covered by the fresh list.
+
+The bridge adds `connection_epoch` to every snapshot it delivers, including event snapshots.
+Send that epoch and the snapshot's `revision` as `expected_revision` when the user confirms a
+patch. The bridge checks both against its current section evidence before sending the patch.
+The epoch belongs to the Tauri bridge. The core wire format and its atomic revision check stay
+as specified by ADR 0006.
+
+On disconnect, the bridge emits `sections-resynced` with `null`. An interrupted patch returns
+`degraded` with `details.write_outcome` of `not_dispatched` for a queued or old-epoch write, or
+`uncertain` once sending started and no definitive response arrived. An uncertain write may have
+committed. The window clears its editable snapshots, re-reads to establish a new connection, and
+requires the user to reconfirm against fresh state. A restarted core can reuse the same numeric
+revision. The bridge never replays a patch.
+
+Launch `powertamer-ui.exe` and `powertamer.exe` from the same directory. For local builds, a
+shared `CARGO_TARGET_DIR` and build profile put the two executables together.
 
 ## Slice choices
 
@@ -62,12 +74,27 @@ have committed in the core. The bridge leaves retries to the caller after reconc
   `{ section, revision, snapshot }` and marks snapshots coalesced under pressure. Telemetry
   subscription options have no effect on section notifications. Welcome advertises lease and
   telemetry support as false. The telemetry-only RPC aliases are deferred with telemetry.
-- The pipe server retains its eight handles for its lifetime. A terminal error frame can drain
-  on a worker up to the write deadline, then the server disconnects and rearms the same handle.
-  Both sides check the connected peer's session and inspect its image and user SID. The bridge
-  additionally requires the server basename `powertamer.exe` and a readable matching SID. The
-  server accepts same-session CLI and host names and relies on its DACL if token inspection is
-  denied after session and image checks.
+- The pipe server normally rearms the same eight handles. A terminal error frame can drain on a
+  worker up to the write deadline. A failed slot gets up to three paced replacement attempts
+  while other slots keep their connections and retain the pipe name. An exhausted slot is
+  dropped. Startup fails if the first listener cannot claim the name. The service stops if it
+  loses its final listener.
+
+## Peer checks and threat boundary
+
+The pipe DACL restricts access to the current user SID. Both sides verify the connected peer's
+session and inspect its process image. The core accepts same-session CLI and host executable
+names. It relies on the DACL for the account check if Windows denies access to the peer token.
+The bridge requires a readable matching SID and compares the server image with the resolved path
+of `powertamer.exe` beside the UI executable. The UI derives this path from its own executable
+location.
+
+The account and session checks protect against other users and sessions. A basename alone
+cannot authenticate a server. When the genuine listener is absent, same-user code running as
+`powertamer.exe` can impersonate it to a client that checks only the basename. The location check
+rejects a same-name executable at a different location. Arbitrary same-user code can still
+tamper with a user-writable portable installation or its processes. Never reuse these peer
+checks for the elevated helper (#47).
 
 ## Conformance
 
@@ -75,8 +102,11 @@ The JSON fixture file under `crates/powertamer/tests/fixtures/` describes pipe s
 exchange and assertions. The Windows unit-test harness runs the same server and codec as
 `--mock` on an isolated pipe name. Categories 1–3 and 5–9 run against the mock. The suite also
 checks handshake-first behavior and simulated provenance. Additional tests exercise the client
-limit, the user-SID-only DACL, name retention, bounded terminal writes, request queue overflow
-and cancellation, and non-telemetry coalescing.
+limit, the user-SID-only DACL, name retention, bounded terminal writes, slot failure and recovery,
+request queue overflow and cancellation, and non-telemetry coalescing. In-process checks cover
+mismatched sessions, different SIDs and a same-name executable at a different location. The
+bridge's framed reconnect fixture starts each connection at the same revision and verifies
+that queued and uncertain writes never reach the new connection.
 
 Category 4 needs lease RPCs and display-policy actions. The telemetry drop counters in category
 10 need a telemetry producer. A real adapter-backed fixture run, live Tauri window exercise and

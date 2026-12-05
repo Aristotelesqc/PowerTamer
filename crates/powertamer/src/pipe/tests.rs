@@ -4,6 +4,7 @@ use std::future::Future;
 use std::time::Duration;
 use tokio::io::AsyncWriteExt;
 use tokio::net::windows::named_pipe::NamedPipeClient;
+use tokio::sync::oneshot;
 
 #[derive(Deserialize)]
 struct Fixture {
@@ -209,6 +210,141 @@ fn first_instance_remains_exclusive_with_eight_clients_and_reconnect() {
         let mut replacement = windows_pipe::open(&name).unwrap();
         send(&mut replacement, &hello).await.unwrap();
         assert_eq!(read(&mut replacement).await.unwrap()["type"], "welcome");
+    });
+}
+
+#[test]
+fn failed_slot_is_replaced_while_healthy_clients_keep_their_connections() {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    runtime.block_on(async {
+        let session = windows_pipe::session_id();
+        let id = windows_pipe::new_instance_id().unwrap();
+        let name = format!("{}.Test.{id}", windows_pipe::pipe_name(session));
+        let mock_name = name.clone();
+        let (fail, fault) = oneshot::channel();
+        let (injected, failed) = oneshot::channel();
+        let server = tokio::spawn(async move {
+            let state = Arc::new(Mutex::new(Server::new(MockStore::new(Scenarios::new()))));
+            let mut fault = Some((fault, injected));
+            supervise(&mock_name, |mut slot| {
+                let state = state.clone();
+                let fault = fault.take();
+                async move {
+                    if let Some((fault, injected)) = fault {
+                        assert!(matches!(
+                            race(fault, slot.serve_clients(session, &state)).await,
+                            First::Left(Ok(()))
+                        ));
+                        let _ = injected.send(());
+                        (slot, io::ErrorKind::Other.into())
+                    } else {
+                        run_slot(slot, session, state).await
+                    }
+                }
+            })
+            .await
+        });
+        tokio::task::yield_now().await;
+
+        let hello = Hello {
+            kind: HelloType::Hello,
+            protocol_version: VERSION,
+            supported_versions: vec![VERSION],
+            client_name: "conformance".into(),
+            client_version: "0.1.0".into(),
+            client_instance_id: id,
+        };
+        let request = |id: &str, method: &str, params| Request {
+            envelope: RequestType::Request,
+            id: id.into(),
+            correlation_id: id.into(),
+            method: method.into(),
+            params,
+        };
+        let subscribe = request("sub", "events.subscribe", json!({"topics":["section.changed"]}));
+        let mut clients = Vec::new();
+        for _ in 0..MAX_CONCURRENT_CLIENTS {
+            let mut client = windows_pipe::open(&name).unwrap();
+            send(&mut client, &hello).await.unwrap();
+            assert_eq!(read(&mut client).await.unwrap()["type"], "welcome");
+            send(&mut client, &subscribe).await.unwrap();
+            assert_eq!(read(&mut client).await.unwrap()["ok"], true);
+            clients.push(client);
+        }
+        fail.send(()).unwrap();
+        timeout(TEST_DEADLINE, failed).await.unwrap().unwrap();
+
+        let get = request("get", "section.get", json!({"section":"general"}));
+        let mut healthy = Vec::new();
+        for mut client in clients {
+            if send(&mut client, &get).await.is_ok()
+                && let Ok(response) = read(&mut client).await
+            {
+                assert_eq!(response["id"], "get");
+                assert_eq!(response["result"]["revision"], 1);
+                healthy.push(client);
+            }
+        }
+        assert_eq!(healthy.len(), MAX_CONCURRENT_CLIENTS - 1);
+        assert!(windows_pipe::listen(&name, true).is_err());
+
+        let mut replacement = timeout(TEST_DEADLINE, async {
+            loop {
+                if let Ok(pipe) = windows_pipe::open(&name) {
+                    break pipe;
+                }
+                sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap();
+        send(&mut replacement, &hello).await.unwrap();
+        assert_eq!(read(&mut replacement).await.unwrap()["type"], "welcome");
+        let patch = request(
+            "patch",
+            "section.patch",
+            json!({"section":"general", "expected_revision":1, "patches":{"tray_icon_enabled":{"op":"override", "value":true}}}),
+        );
+        send(&mut replacement, &patch).await.unwrap();
+        assert_eq!(read(&mut replacement).await.unwrap()["result"]["revision"], 2);
+        for mut client in healthy {
+            let event = read(&mut client).await.unwrap();
+            assert_eq!(event["topic"], "section.changed");
+            assert_eq!(event["payload"]["revision"], 2);
+        }
+        server.abort();
+    });
+}
+
+#[test]
+fn permanent_listener_failure_exhausts_the_recovery_budget() {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    runtime.block_on(async {
+        let name = format!(
+            "{}.Test.{}",
+            windows_pipe::pipe_name(windows_pipe::session_id()),
+            windows_pipe::new_instance_id().unwrap()
+        );
+        let mut starts = 0;
+        let error = timeout(
+            TEST_DEADLINE,
+            supervise(&name, |slot| {
+                starts += 1;
+                async move { (slot, io::ErrorKind::PermissionDenied.into()) }
+            }),
+        )
+        .await
+        .unwrap()
+        .unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
+        assert!(starts > MAX_CONCURRENT_CLIENTS);
+        assert!(starts <= MAX_CONCURRENT_CLIENTS * (1 + SLOT_RETRY_DELAYS.len()));
     });
 }
 
