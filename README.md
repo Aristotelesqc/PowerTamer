@@ -1,0 +1,15 @@
+# PowerTamer UI screenshots
+
+Screenshots of the real settings window (Tauri 2, WebView2) driven by Playwright over the WebView2
+debugging port, against the core in `--mock` mode. All data is simulated; nothing comes from a
+real machine. The window uses Mica, so each capture paints WinUI's `SolidBackgroundFillColorBase`
+(#F3F3F3 light, #202020 dark) behind the page as a stand-in.
+
+This branch holds images only and is never merged. Folders: `pr-<number>/<commit>/`.
+File names: `<scenario>-<page>-<lang>-<scheme>-<width>.png`; `<scenario>-report.json` lists
+the checks that passed and failed.
+
+## Runs
+
+- [pr-114/4681bf8](pr-114/4681bf8/) — PR #114, first settings pages, scenario `default`, 2026-12-05:
+  276 checks passed, 1 failed (focus after Escape in the narrow drawer).
