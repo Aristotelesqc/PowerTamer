@@ -8,8 +8,8 @@ capabilities, ownership, profile resolution and hardware writes.
 ## Navigation and enablement
 
 - Add one top-level `Thermal management` item after Tiers in the settings navigation. It stays
-  visible when off. It selects the module landing page and stays selected on its child pages. Use the same
-  vertical navigation in the narrow drawer. Profiles stays a top-level settings area under #59.
+  visible when off. It selects the module landing page and stays selected on its child pages.
+  Use the same vertical navigation in the narrow drawer. Profiles stays a top-level settings area under #59.
 - The landing page starts with a single module switch, off by default. Turning it on makes
   qualified readings available on demand. Per-device control and automatic profile bindings
   start off. Enabling the module grants neither, and starts no driver installation.
@@ -20,8 +20,8 @@ capabilities, ownership, profile resolution and hardware writes.
   releases owned control through the core's recovery path. Show pending or unverified handback
   until the core reports its outcome.
 - Child pages begin with their own heading followed by a Back to Thermal management action.
-  Returning via that action restores focus to the destination card. If the module turns off on a child page,
-  return to the landing heading and show the outcome. Live updates preserve focused controls
+  Returning via that action restores focus to the destination card. If the module turns off on
+  a child page, return to the landing heading and show the outcome. Live updates preserve focused controls
   and expanded state by stable local reference.
 
 Wireframes use English catalog labels. Brackets denote controls, parentheses denote primitive
