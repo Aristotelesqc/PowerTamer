@@ -10,15 +10,19 @@ const SCHEMA_VERSION: u64 = 1;
 const UTF8_BOM: &[u8] = &[0xef, 0xbb, 0xbf];
 
 pub fn load(path: &Path) -> io::Result<bool> {
+    load_preference(path).map(Option::unwrap_or_default)
+}
+
+pub(crate) fn load_preference(path: &Path) -> io::Result<Option<bool>> {
     match std::fs::read(path) {
         Ok(bytes) => parse_bytes(&bytes)
             .map_err(|err| io::Error::new(io::ErrorKind::InvalidData, err.as_str())),
-        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(None),
         Err(err) => Err(err),
     }
 }
 
-fn parse_bytes(bytes: &[u8]) -> Result<bool, CodecError> {
+fn parse_bytes(bytes: &[u8]) -> Result<Option<bool>, CodecError> {
     let text = std::str::from_utf8(bytes.strip_prefix(UTF8_BOM).unwrap_or(bytes))
         .map_err(|_| CodecError::Corrupt("invalid_utf8"))?;
     parse(text)
@@ -77,7 +81,7 @@ fn write_backup(path: &Path, bytes: &[u8], timestamp: &str) -> io::Result<String
     ))
 }
 
-fn parse(text: &str) -> Result<bool, CodecError> {
+fn parse(text: &str) -> Result<Option<bool>, CodecError> {
     let JsonValue::Object(fields) = parse_json_document(text)? else {
         return Err(CodecError::Corrupt("root_not_object"));
     };
@@ -85,16 +89,31 @@ fn parse(text: &str) -> Result<bool, CodecError> {
     if version != SCHEMA_VERSION {
         return Err(CodecError::UnsupportedVersion(version));
     }
-    req_bool(&fields, "enabled")
+    let enabled = req_bool(&fields, "enabled")?;
+    // Older readers ignore this marker and still read the disabled default.
+    Ok(
+        (enabled || !matches!(fields.get("inherited"), Some(JsonValue::Bool(true))))
+            .then_some(enabled),
+    )
 }
 
 pub fn save(path: &Path, enabled: bool) -> io::Result<()> {
+    save_preference(path, Some(enabled))
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) fn save_preference(path: &Path, preference: Option<bool>) -> io::Result<()> {
     if let Some(parent) = path.parent()
         && !parent.as_os_str().is_empty()
     {
         std::fs::create_dir_all(parent)?;
     }
-    let json = format!(r#"{{"schema_version":{SCHEMA_VERSION},"enabled":{enabled}}}"#);
+    let json = match preference {
+        Some(enabled) => format!(r#"{{"schema_version":{SCHEMA_VERSION},"enabled":{enabled}}}"#),
+        None => {
+            format!(r#"{{"schema_version":{SCHEMA_VERSION},"enabled":false,"inherited":true}}"#)
+        }
+    };
     write_atomic_replace_file(path, &temp_path_for(path), json.as_bytes())
 }
 

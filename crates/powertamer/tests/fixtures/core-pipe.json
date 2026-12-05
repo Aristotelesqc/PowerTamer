@@ -190,6 +190,29 @@
       {"client":"anonymous","eof":true}
     ]
   },
+  "config_contract": {
+    "steps": [
+      {"client":"client","open":true},
+      {"client":"client","send":{"type":"hello","protocol_version":1,"supported_versions":[1],"client_name":"conformance","client_version":"0.1.0","client_instance_id":"cbe39007-ae70-4276-a639-e4f9d91fd62f"}},
+      {"client":"client","expect":{"/type":"welcome","/capabilities/sections":["status","monitors","tiers","keepAwake","general"],"/capabilities/supports_leases":false,"/capabilities/supports_telemetry":false}},
+      {"client":"client","send":{"envelope":"request","id":"get","correlation_id":"c-get","method":"section.get","params":{"section":"keepAwake"}}},
+      {"client":"client","expect":{"/ok":true,"/result/revision":1,"/result/capability/scope":"session","/result/capability/write_role":"authorized_writer","/result/actions/0/action_id":"keepAwake.set_enabled","/result/actions/0/allowed":true}},
+      {"client":"client","send":{"envelope":"request","id":"invalid-field","correlation_id":"c-invalid-field","method":"section.patch","params":{"section":"keepAwake","patches":{"extra":{"op":"override","value":true}}}}},
+      {"client":"client","expect":{"/ok":false,"/error/error_code":"invalid_params","/error/details/field":"extra"}},
+      {"client":"client","send":{"envelope":"request","id":"invalid-params","correlation_id":"c-invalid-params","method":"section.get","params":{"section":"keepAwake","extra":true}}},
+      {"client":"client","expect":{"/ok":false,"/error/error_code":"invalid_params"}},
+      {"client":"client","send":{"envelope":"request","id":"keep","correlation_id":"c-keep","method":"section.action","params":{"section":"keepAwake","action_id":"keepAwake.set_enabled","expected_revision":1,"params":{"enabled":true}}}},
+      {"client":"client","expect":{"/ok":true,"/result/revision":2,"/result/desired_settings/values/enabled/value":true}},
+      {"client":"client","send":{"envelope":"request","id":"inherit","correlation_id":"c-inherit","method":"section.patch","params":{"section":"keepAwake","expected_revision":2,"patches":{"enabled":{"op":"inherit"}}}}},
+      {"client":"client","expect":{"/ok":true,"/result/revision":3,"/result/desired_settings/values/enabled/value":false,"/result/desired_settings/values/enabled/source_profile_id":"defaults"}},
+      {"client":"client","send":{"envelope":"request","id":"general","correlation_id":"c-general","method":"section.patch","params":{"section":"general","expected_revision":1,"patches":{"tray_icon_enabled":{"op":"override","value":false},"locale":{"op":"override","value":"fr-CA"}}}}},
+      {"client":"client","expect":{"/ok":true,"/result/revision":2,"/result/desired_settings/values/tray_icon_enabled/value":false,"/result/desired_settings/values/locale/value":"fr-CA"}},
+      {"client":"client","send":{"envelope":"request","id":"status","correlation_id":"c-status","method":"section.get","params":{"section":"status"}}},
+      {"client":"client","expect":{"/ok":true,"/result/capability/write_role":"read_only_yielding","/result/actions/0/allowed":false}},
+      {"client":"client","send":{"envelope":"request","id":"restore","correlation_id":"c-restore","method":"section.action","params":{"section":"monitors","action_id":"monitors.restore_now","params":{}}}},
+      {"client":"client","expect":{"/ok":false,"/error/error_code":"action_unavailable","/error/details/unavailable_reason":"module_unimplemented"}}
+    ]
+  },
   "mock_provenance": {
     "steps": [
       {"client":"client","open":true},

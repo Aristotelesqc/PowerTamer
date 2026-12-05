@@ -1,6 +1,7 @@
 //! Windows implementation of the system-required power request.
 
 mod sampler;
+pub(crate) use sampler::SectionRefresh;
 
 use crate::events::{Observation, PowerSource};
 use crate::keep_awake::{
@@ -89,6 +90,7 @@ impl PowerRequests for Win32PowerRequests {
 pub struct Runtime {
     request: Option<KeepAwake<Win32PowerRequests>>,
     locale: Option<String>,
+    #[cfg(test)]
     observed_context: ObservedContext,
     sampler: Option<Sampler>,
 }
@@ -102,8 +104,12 @@ impl std::fmt::Debug for Runtime {
 }
 
 impl Runtime {
-    pub fn start(enabled: bool, logger: Arc<Logger>) -> Self {
-        let sampler = match Sampler::start(Arc::clone(&logger)) {
+    pub fn start(
+        enabled: bool,
+        logger: Arc<Logger>,
+        published: tokio::sync::watch::Sender<Option<ObservedContext>>,
+    ) -> Self {
+        let sampler = match Sampler::start(Arc::clone(&logger), published.clone()) {
             Ok(sampler) => Some(sampler),
             Err(error) => {
                 logger.warn(
@@ -138,10 +144,16 @@ impl Runtime {
                 sampler.report(Diagnostic::Execution(baseline));
             }
             sampler.schedule(sample);
+        } else {
+            published.send_replace(Some(ObservedContext::unobserved(
+                sample.execution,
+                Freshness::Unavailable,
+            )));
         }
         Self {
             request,
             locale,
+            #[cfg(test)]
             observed_context: unobserved_context(sample, sampler.as_ref()),
             sampler,
         }
@@ -178,6 +190,11 @@ impl Runtime {
         }
     }
 
+    pub(crate) fn section_refresh(&self) -> Option<SectionRefresh> {
+        self.sampler.as_ref().map(Sampler::refresh_handle)
+    }
+
+    #[cfg(test)]
     pub fn read_observed_context(&mut self) -> &ObservedContext {
         let sample = execution_sample(self.active(), "section_read");
         self.observed_context = self
@@ -255,8 +272,6 @@ impl Runtime {
                 "quit_release"
             };
             let sample = execution_sample(request.request_may_be_held(), point);
-            self.observed_context =
-                ObservedContext::unobserved(sample.execution, Freshness::Unavailable);
             if let Some(sampler) = &self.sampler {
                 sampler.report(Diagnostic::Execution(sample));
             }
@@ -274,6 +289,7 @@ fn execution_sample(held: bool, point: &'static str) -> Sample {
     }
 }
 
+#[cfg(test)]
 fn unobserved_context(sample: Sample, sampler: Option<&Sampler>) -> ObservedContext {
     let freshness = if sampler.is_some() {
         Freshness::Pending

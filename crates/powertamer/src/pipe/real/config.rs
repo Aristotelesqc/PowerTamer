@@ -1,0 +1,126 @@
+//! Disk-backed baseline settings. Callers run this adapter off the pipe executor.
+
+use std::collections::BTreeMap;
+use std::fs::File;
+use std::io::{self, Read};
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use powertamer_contracts::{Patch, Section, decode_payload};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+use crate::gate::{ConfigLock, ConfigLockLease, GateError, win32::Win32ConfigLock};
+use crate::journal::store::{temp_path_for, write_atomic_replace_file};
+use crate::section_settings::{Overrides, apply_patch};
+
+pub(super) type Values = BTreeMap<String, Value>;
+pub(super) const WRITABLE: [Section; 3] = [Section::General, Section::KeepAwake, Section::Tiers];
+
+pub(crate) struct Config {
+    dir: PathBuf,
+    // The core shares this lease with the pipe worker, including an in-flight commit at shutdown.
+    _resident: Arc<dyn ConfigLockLease>,
+    #[cfg(test)]
+    test_lock: Option<Box<dyn ConfigLock>>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Document {
+    schema_version: u32,
+    settings: Values,
+}
+
+impl Config {
+    pub(crate) fn new(dir: PathBuf, resident: Arc<dyn ConfigLockLease>) -> Self {
+        Self {
+            dir,
+            _resident: resident,
+            #[cfg(test)]
+            test_lock: None,
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn replace_live_lock(&mut self, lock: Box<dyn ConfigLock>) {
+        self.test_lock = Some(lock);
+    }
+
+    pub(super) fn load(&self, section: Section) -> io::Result<Values> {
+        let path = self.path(section);
+        if section == Section::KeepAwake {
+            return crate::keep_awake::config::load_preference(&path).map(|value| {
+                value
+                    .into_iter()
+                    .map(|enabled| ("enabled".into(), json!(enabled)))
+                    .collect()
+            });
+        }
+        let file = match File::open(path) {
+            Ok(file) => file,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Values::new()),
+            Err(error) => return Err(error),
+        };
+        let invalid = || io::Error::new(io::ErrorKind::InvalidData, "invalid_settings_config");
+        const MAX_SETTINGS_BYTES: u64 = 16 * 1024;
+        let mut bytes = Vec::new();
+        file.take(MAX_SETTINGS_BYTES + 1).read_to_end(&mut bytes)?;
+        if bytes.len() as u64 > MAX_SETTINGS_BYTES {
+            return Err(invalid());
+        }
+        let value = decode_payload(&bytes).map_err(|_| invalid())?;
+        let document: Document = serde_json::from_value(value).map_err(|_| invalid())?;
+        if document.schema_version != 1 {
+            return Err(invalid());
+        }
+        if !document.settings.is_empty() {
+            let patches = document
+                .settings
+                .iter()
+                .map(|(key, value)| {
+                    (
+                        key.clone(),
+                        Patch::Override {
+                            value: value.clone(),
+                        },
+                    )
+                })
+                .collect();
+            apply_patch(section, patches, None, 1, &mut Overrides::new()).map_err(|_| invalid())?;
+        }
+        Ok(document.settings)
+    }
+
+    pub(super) fn lock_live(&self, section: Section) -> io::Result<Box<dyn ConfigLockLease>> {
+        let lock = Win32ConfigLock::new(self.path(section).with_extension("lock"));
+        #[cfg(test)]
+        let lock = self.test_lock.as_deref().unwrap_or(&lock);
+        lock.try_acquire_exclusive().map_err(|error| match error {
+            GateError::AlreadyHeld => io::Error::from(io::ErrorKind::WouldBlock),
+            GateError::IoError { code } => io::Error::from_raw_os_error(code as i32),
+        })
+    }
+
+    pub(super) fn save(&self, section: Section, settings: Values) -> io::Result<()> {
+        let path = self.path(section);
+        if section == Section::KeepAwake {
+            let preference = settings.get("enabled").and_then(Value::as_bool);
+            return crate::keep_awake::config::save_preference(&path, preference);
+        }
+        let bytes = serde_json::to_vec(&Document {
+            schema_version: 1,
+            settings,
+        })?;
+        write_atomic_replace_file(&path, &temp_path_for(&path), &bytes)
+    }
+
+    fn path(&self, section: Section) -> PathBuf {
+        match section {
+            Section::General => self.dir.join("general.json"),
+            Section::KeepAwake => crate::paths::keep_awake_config_path(&self.dir),
+            Section::Tiers => self.dir.join("tiers.json"),
+            _ => unreachable!("only writable sections have a config file"),
+        }
+    }
+}

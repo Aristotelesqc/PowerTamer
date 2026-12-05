@@ -37,6 +37,10 @@ pub struct CoreState {
     keep_awake_enabled: bool,
     #[cfg(windows)]
     keep_awake_toggle_failed: bool,
+    #[cfg(windows)]
+    section_observations: Option<tokio::sync::watch::Sender<crate::pipe::real::Observations>>,
+    #[cfg(windows)]
+    section_config_changed: Option<std::sync::Arc<tokio::sync::Notify>>,
 }
 
 impl CoreState {
@@ -348,9 +352,13 @@ impl CoreState {
         match result {
             Ok(enabled) => {
                 self.keep_awake_enabled = enabled;
+                if let Some(changed) = &self.section_config_changed {
+                    changed.notify_one();
+                }
                 if let Some(runtime) = &mut self.keep_awake {
                     runtime.set_live_enabled(enabled);
                 }
+                self.publish_section_observations(None);
             }
             Err(error) => {
                 let reason = match error.kind() {
@@ -378,15 +386,28 @@ impl CoreState {
         if let Some(runtime) = &mut self.keep_awake {
             runtime.refresh_language();
         }
+        self.publish_section_observations(None);
     }
 
-    /// Refreshes the keep-awake section on demand for the section-read transport.
     #[cfg(windows)]
-    #[allow(dead_code)] // The core's section-read transport is not wired yet.
-    pub fn read_keep_awake_context(&mut self) -> Option<&crate::keep_awake::ObservedContext> {
-        self.keep_awake
-            .as_mut()
-            .map(crate::platform::keep_awake::Runtime::read_observed_context)
+    fn publish_section_observations(&self, observation: Option<Observation>) {
+        if let Some(sender) = &self.section_observations {
+            sender.send_if_modified(|last| {
+                let mut next = last.clone();
+                if let Some(observation) = observation {
+                    next.record(observation);
+                }
+                next.keep_awake_active = self
+                    .keep_awake
+                    .as_ref()
+                    .map(crate::platform::keep_awake::Runtime::active);
+                if *last == next {
+                    return false;
+                }
+                *last = next;
+                true
+            });
+        }
     }
 
     /// Returns the last observed lock state, if known.
@@ -447,6 +468,9 @@ pub(crate) fn dispatch_observation(
     }
 
     let action = core.handle_observation(logger, obs);
+    if action == EventAction::Continue {
+        core.publish_section_observations(Some(obs));
+    }
     let cmds = if matches!(action, EventAction::Continue) {
         observer.on_observation(logger, core, obs)
     } else {
@@ -1335,31 +1359,54 @@ pub fn run(
     }
 
     let config_custom = config_dir_override.is_some();
-    let (config_label, config_lock_lease, monitors_config, keep_awake_config, keep_awake_enabled) =
-        match paths::resolve_config_dir(config_dir_override) {
-            Ok(config_dir) => {
-                let label = if config_custom {
-                    "custom"
-                } else {
-                    DEFAULT_CONFIG_DIR_LABEL
-                };
-                let path = paths::monitors_config_path(&config_dir);
-                let lock_path = paths::monitors_config_lock_path(&config_dir);
-                let config_lock = crate::gate::win32::Win32ConfigLock::new(lock_path);
-                let (lease, cfg) =
-                    load_monitors_config_shared_locked(&config_lock, &path, 200, &logger);
-                let keep_awake_config = lease
-                    .as_ref()
-                    .map(|_| paths::keep_awake_config_path(&config_dir));
-                let keep_awake_enabled =
-                    load_keep_awake_enabled(&config_dir, lease.is_some(), &logger);
-                (label, lease, cfg, keep_awake_config, keep_awake_enabled)
-            }
-            Err(_) => {
-                logger.error("monitor_config_dir_unavailable", &[]);
-                ("unavailable", None, MonitorsConfig::default(), None, false)
-            }
-        };
+    let (
+        config_label,
+        config_lock_lease,
+        monitors_config,
+        keep_awake_config,
+        keep_awake_enabled,
+        section_config,
+    ) = match paths::resolve_config_dir(config_dir_override) {
+        Ok(config_dir) => {
+            let label = if config_custom {
+                "custom"
+            } else {
+                DEFAULT_CONFIG_DIR_LABEL
+            };
+            let path = paths::monitors_config_path(&config_dir);
+            let lock_path = paths::monitors_config_lock_path(&config_dir);
+            let config_lock = crate::gate::win32::Win32ConfigLock::new(lock_path);
+            let (lease, cfg) =
+                load_monitors_config_shared_locked(&config_lock, &path, 200, &logger);
+            let lease = lease.map(Arc::<dyn crate::gate::ConfigLockLease>::from);
+            let keep_awake_config = lease
+                .as_ref()
+                .map(|_| paths::keep_awake_config_path(&config_dir));
+            let keep_awake_enabled = load_keep_awake_enabled(&config_dir, lease.is_some(), &logger);
+            let section_config = lease
+                .as_ref()
+                .map(|lease| crate::pipe::real::Config::new(config_dir, lease.clone()));
+            (
+                label,
+                lease,
+                cfg,
+                keep_awake_config,
+                keep_awake_enabled,
+                section_config,
+            )
+        }
+        Err(_) => {
+            logger.error("monitor_config_dir_unavailable", &[]);
+            (
+                "unavailable",
+                None,
+                MonitorsConfig::default(),
+                None,
+                false,
+                None,
+            )
+        }
+    };
 
     let auth = wts::query_session_auth(session_id, remote_session);
     let pool = Arc::new(MonitorWorkerPool::new(
@@ -1394,10 +1441,51 @@ pub fn run(
     let mut state = CoreState::new(initial_locked, remote_session);
     state.keep_awake_config = keep_awake_config;
     state.keep_awake_enabled = keep_awake_enabled;
-    state.keep_awake = Some(platform::keep_awake::Runtime::start(
+    let (competitor_tx, competitors) = tokio::sync::watch::channel(None);
+    let keep_awake = platform::keep_awake::Runtime::start(
         keep_awake_enabled,
         Arc::clone(&logger),
-    ));
+        competitor_tx,
+    );
+    let refresh = keep_awake.section_refresh();
+    state.keep_awake = Some(keep_awake);
+    let initial_observations = crate::pipe::real::Observations {
+        locked: initial_locked,
+        console_connected: auth
+            .own_session_id
+            .zip(auth.active_console_session_id)
+            .map(|(own, console)| own == console),
+        remote_connected: Some(remote_session),
+        keep_awake_active: Some(state.keep_awake_active()),
+        ..Default::default()
+    };
+    let (observation_tx, observations) = tokio::sync::watch::channel(initial_observations);
+    let tray_saved = Arc::new(tokio::sync::Notify::new());
+    let pipe = match crate::pipe::real::Pipe::start(
+        session_id,
+        section_config,
+        observations,
+        competitors,
+        refresh,
+        tray_saved.clone(),
+        logger.clone(),
+    ) {
+        Ok(pipe) => {
+            state.section_observations = Some(observation_tx);
+            state.section_config_changed = Some(tray_saved);
+            Some(pipe)
+        }
+        Err(error) => {
+            logger.error(
+                "section_pipe_start_failed",
+                &[(
+                    "os_error",
+                    FieldValue::I64(i64::from(error.raw_os_error().unwrap_or(-1))),
+                )],
+            );
+            None
+        }
+    };
     logger.info(
         "keep_awake_start",
         &[
@@ -1427,6 +1515,9 @@ pub fn run(
         };
 
     let ending_session = state.is_end_session_ending();
+    if let Some(pipe) = pipe {
+        pipe.stop(ending_session);
+    }
     if !ending_session && let Some(keep_awake) = &mut state.keep_awake {
         // Also cover a bare WM_QUIT or message-loop failure.
         keep_awake.stop(false);

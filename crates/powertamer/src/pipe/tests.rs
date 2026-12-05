@@ -14,7 +14,7 @@ struct Fixture {
 }
 
 #[derive(Deserialize)]
-struct Step {
+pub(super) struct Step {
     client: String,
     #[serde(flatten)]
     operation: Operation,
@@ -39,10 +39,23 @@ struct RawFrame {
     repeat: Option<u8>,
 }
 
-const TEST_DEADLINE: Duration = Duration::from_secs(5);
+pub(super) const TEST_DEADLINE: Duration = Duration::from_secs(5);
 
 fn with_mock<F, T>(scenarios: Scenarios, check: F)
 where
+    F: FnOnce(String) -> T,
+    T: Future<Output = ()>,
+{
+    with_pipe(
+        |name, session| async move { serve(&name, session, MockStore::new(scenarios)).await },
+        check,
+    );
+}
+
+pub(super) fn with_pipe<S, Service, F, T>(start: S, check: F)
+where
+    S: FnOnce(String, Option<u32>) -> Service,
+    Service: Future<Output = io::Result<()>> + Send + 'static,
     F: FnOnce(String) -> T,
     T: Future<Output = ()>,
 {
@@ -54,27 +67,24 @@ where
         let session = windows_pipe::session_id();
         let id = windows_pipe::new_instance_id().unwrap();
         let name = format!("{}.Test.{id}", windows_pipe::pipe_name(session));
-        let mock_name = name.clone();
-        let server =
-            tokio::spawn(
-                async move { serve(&mock_name, session, MockStore::new(scenarios)).await },
-            );
+        let server = tokio::spawn(start(name.clone(), session));
         tokio::task::yield_now().await;
         if server.is_finished() {
-            panic!("mock pipe failed to start: {:?}", server.await);
+            panic!("fixture pipe failed to start: {:?}", server.await);
         }
         check(name).await;
         server.abort();
+        let _ = server.await;
     });
 }
 
-async fn read(peer: &mut NamedPipeClient) -> Result<Value, FrameError> {
+pub(super) async fn read(peer: &mut NamedPipeClient) -> Result<Value, FrameError> {
     timeout(TEST_DEADLINE, receive(peer))
         .await
         .expect("fixture timed out reading a frame")
 }
 
-async fn steps(name: String, steps: Vec<Step>) {
+pub(super) async fn steps(name: String, steps: Vec<Step>) {
     let mut peers = BTreeMap::new();
     let mut subscriptions = BTreeMap::<String, Value>::new();
     for (index, step) in steps.into_iter().enumerate() {
@@ -154,33 +164,50 @@ async fn steps(name: String, steps: Vec<Step>) {
 }
 
 fn fixture(key: &str) {
-    let mut cases: BTreeMap<String, Fixture> =
-        serde_json::from_str(include_str!("../../tests/fixtures/core-pipe.json")).unwrap();
     let Fixture {
         scenarios,
         steps: script,
-    } = cases.remove(key).unwrap();
+    } = load_fixture(key);
     with_mock(scenarios, |name| steps(name, script));
 }
 
-macro_rules! fixtures {
+fn load_fixture(key: &str) -> Fixture {
+    let mut cases: BTreeMap<String, Fixture> =
+        serde_json::from_str(include_str!("../../tests/fixtures/core-pipe.json")).unwrap();
+    cases.remove(key).unwrap()
+}
+
+macro_rules! shared_fixtures {
     ($($name:ident),+ $(,)?) => {
-        $(#[test] fn $name() { fixture(stringify!($name)); })+
+        $(#[test] fn $name() {
+            let key = stringify!($name);
+            fixture(key);
+            real::tests::run_fixture(load_fixture(key).steps);
+        })+
     };
 }
 
-fixtures!(
+shared_fixtures!(
     section_read_write,
     atomic_validation,
-    authorization,
     malformed_json,
     invalid_utf8,
     length_limits,
     version_mismatch,
     disconnect_reconnect,
     handshake_required,
-    mock_provenance,
+    config_contract,
 );
+
+#[test]
+fn authorization() {
+    fixture("authorization");
+}
+
+#[test]
+fn mock_provenance() {
+    fixture("mock_provenance");
+}
 
 #[test]
 fn first_instance_remains_exclusive_with_eight_clients_and_reconnect() {

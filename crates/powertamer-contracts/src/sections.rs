@@ -65,6 +65,7 @@ pub enum Tier {
     Active,
     Away,
     Drowsy,
+    Unavailable,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
@@ -76,6 +77,7 @@ pub enum ControlMode {
     ManualOverride,
     RemoteStreamLease,
     Shutdown,
+    Unavailable,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
