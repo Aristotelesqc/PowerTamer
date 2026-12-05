@@ -49,7 +49,16 @@ async function start(): Promise<void> {
 
   setLocale(language);
   document.title = t('ui-window-title');
-  mount(SettingsView, { target });
+  if (import.meta.env.DEV && (
+    import.meta.env.VITE_PRIMITIVE_PREVIEW === '1' ||
+    new URLSearchParams(location.search).get('preview') === 'primitives'
+  )) {
+    const { default: PrimitivePreview } = await import('./views/PrimitivePreview.svelte');
+    const locale = new URLSearchParams(location.search).get('lang') === 'en' ? 'en' : 'fr';
+    mount(PrimitivePreview, { target, props: { locale } });
+  } else {
+    mount(SettingsView, { target });
+  }
   await tick();
 
   if (native) await invoke('finish_startup', { mounted: true });

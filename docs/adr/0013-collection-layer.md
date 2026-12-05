@@ -1,7 +1,7 @@
 # ADR 0013: Shared demand-driven collection layer
 
-- Status: proposed
-- Date: 2026-12-04
+- Status: accepted
+- Date: 2026-12-05
 - Builds on: [ADR 0004](0004-tier-state-machine.md), [ADR 0006](0006-contracts-protocol-mock.md)
 - Issues: #112 (this ADR), #13, #25, #32, #40, #48 (planned ADR 0008), #68, #69
 
