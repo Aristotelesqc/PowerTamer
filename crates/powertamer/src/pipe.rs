@@ -1,0 +1,570 @@
+//! The session pipe hosts a control backend. The v1 mock is the first backend.
+
+use std::collections::VecDeque;
+use std::future::pending;
+use std::io;
+use std::os::windows::io::{AsRawHandle, BorrowedHandle};
+use std::sync::{Arc, Mutex, Weak};
+use std::time::Instant;
+
+use powertamer_contracts::windows_pipe::{self, First, Peer, race, receive, send};
+use powertamer_contracts::*;
+use serde::Deserialize;
+use serde::de::DeserializeOwned;
+use serde_json::{Value, json};
+use tokio::io::{AsyncRead, AsyncWrite};
+use tokio::net::windows::named_pipe::NamedPipeServer;
+use tokio::sync::Notify;
+use tokio::task::JoinSet;
+use tokio::time::timeout;
+use windows_sys::Win32::Foundation::{ERROR_BROKEN_PIPE, ERROR_NO_DATA, ERROR_PIPE_NOT_CONNECTED};
+use windows_sys::Win32::Storage::FileSystem::FlushFileBuffers;
+
+use crate::clock::{Clock, SystemClock};
+use crate::mock::{MockStore, Scenarios};
+
+#[cfg(test)]
+mod tests;
+
+pub(crate) fn run(scenarios: Scenarios) -> io::Result<()> {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?;
+    let session = windows_pipe::session_id();
+    runtime.block_on(serve(
+        &windows_pipe::pipe_name(session),
+        session,
+        MockStore::new(scenarios),
+    ))
+}
+
+async fn serve(name: &str, session: Option<u32>, backend: impl Sections) -> io::Result<()> {
+    let server = Arc::new(Mutex::new(Server {
+        backend,
+        clock: SystemClock::new(),
+        peers: Vec::new(),
+        next_subscription: 0,
+        seq: 0,
+    }));
+    let mut slots = JoinSet::new();
+    for index in 0..MAX_CONCURRENT_CLIENTS {
+        let pipe = windows_pipe::listen(name, index == 0)?;
+        slots.spawn(slot(pipe, session, server.clone()));
+    }
+    slots.join_next().await.expect("at least one listener")?
+}
+
+async fn slot(
+    mut pipe: NamedPipeServer,
+    session: Option<u32>,
+    server: SharedServer<impl Sections>,
+) -> io::Result<()> {
+    // Keep every instance open and rearm the same handle after each client.
+    loop {
+        match pipe.connect().await {
+            Ok(()) => {
+                let mut client = Connected(&mut pipe);
+                if windows_pipe::verify_peer(client.0, Peer::Client).is_ok()
+                    && link(client.0, session, &server).await
+                {
+                    client.drain_terminal_frame().await?;
+                }
+            }
+            Err(error) if is_disconnected(&error) => {
+                disconnect(&pipe)?;
+            }
+            Err(error) => return Err(error),
+        }
+    }
+}
+
+fn is_disconnected(error: &io::Error) -> bool {
+    error.raw_os_error().is_some_and(|code| {
+        matches!(
+            code as u32,
+            ERROR_BROKEN_PIPE | ERROR_NO_DATA | ERROR_PIPE_NOT_CONNECTED
+        )
+    })
+}
+
+fn disconnect(pipe: &NamedPipeServer) -> io::Result<()> {
+    pipe.disconnect().or_else(|error| {
+        if is_disconnected(&error) {
+            Ok(())
+        } else {
+            Err(error)
+        }
+    })
+}
+
+struct Connected<'a>(&'a mut NamedPipeServer);
+
+impl Connected<'_> {
+    async fn drain_terminal_frame(&mut self) -> io::Result<()> {
+        // DisconnectNamedPipe discards unread bytes. Let Windows wait for the
+        // final frame to be read, on a worker and only for the write deadline.
+        // SAFETY: The reference keeps the source handle live through duplication.
+        let handle =
+            unsafe { BorrowedHandle::borrow_raw(self.0.as_raw_handle()) }.try_clone_to_owned()?;
+        let mut flush = tokio::task::spawn_blocking(move || {
+            // SAFETY: The worker owns the live pipe handle for this call.
+            unsafe { FlushFileBuffers(handle.as_raw_handle()) };
+        });
+        if timeout(CONTROL_TIMEOUT, &mut flush).await.is_err() {
+            disconnect(self.0)?;
+            // A disconnected instance releases the flush. Do not rearm it until
+            // the worker stops using the old connection.
+            flush.await?;
+        }
+        Ok(())
+    }
+}
+
+impl Drop for Connected<'_> {
+    fn drop(&mut self) {
+        let _ = disconnect(self.0);
+    }
+}
+
+trait Sections: Send + 'static {
+    const MODE: Mode;
+    fn get(&self, params: GetParams) -> Result<SectionSnapshot, RpcError>;
+    fn list(&self, params: ListParams) -> Result<SectionList, RpcError>;
+    fn patch(&mut self, params: PatchParams) -> Result<SectionSnapshot, RpcError>;
+    fn action(&mut self, params: ActionParams) -> Result<SectionSnapshot, RpcError>;
+}
+
+impl Sections for MockStore {
+    const MODE: Mode = Mode::Mock;
+
+    fn get(&self, params: GetParams) -> Result<SectionSnapshot, RpcError> {
+        self.get(params)
+    }
+    fn list(&self, params: ListParams) -> Result<SectionList, RpcError> {
+        self.list(params)
+    }
+    fn patch(&mut self, params: PatchParams) -> Result<SectionSnapshot, RpcError> {
+        self.patch(params)
+    }
+    fn action(&mut self, params: ActionParams) -> Result<SectionSnapshot, RpcError> {
+        self.action(params)
+    }
+}
+
+type SharedServer<B> = Arc<Mutex<Server<B>>>;
+
+struct Server<B> {
+    backend: B,
+    clock: SystemClock,
+    peers: Vec<Weak<Link>>,
+    next_subscription: u64,
+    seq: u64,
+}
+
+struct Link {
+    input: Mutex<VecDeque<QueuedRequest>>,
+    input_ready: Notify,
+    output: Mutex<Output>,
+    output_ready: Notify,
+}
+
+struct QueuedRequest {
+    request: Request,
+    accepted: Instant,
+}
+
+#[derive(Default)]
+struct Output {
+    responses: VecDeque<Response>,
+    events: VecDeque<Arc<Event<SectionChanged>>>,
+    subscription: Option<Subscription>,
+    final_response: Option<Response>,
+    closing: bool,
+}
+
+impl Link {
+    fn new() -> Self {
+        Self {
+            input: Mutex::new(VecDeque::new()),
+            input_ready: Notify::new(),
+            output: Mutex::new(Output::default()),
+            output_ready: Notify::new(),
+        }
+    }
+
+    fn reply(&self, response: Response) {
+        let mut output = self.output.lock().unwrap();
+        if output.closing {
+            return;
+        }
+        if output.responses.len() == REQUEST_CAPACITY {
+            output.closing = true;
+            output.final_response = Some(Response::new(
+                None,
+                None,
+                Err(RpcError::new(ErrorCode::SlowClient)),
+            ));
+        } else {
+            output.responses.push_back(response);
+        }
+        self.output_ready.notify_one();
+    }
+
+    fn finish(&self, response: Response) {
+        let mut output = self.output.lock().unwrap();
+        output.closing = true;
+        output.final_response = Some(response);
+        output.subscription = None;
+        output.responses.clear();
+        output.events.clear();
+        self.input.lock().unwrap().clear();
+        self.output_ready.notify_one();
+    }
+
+    fn enqueue(&self, request: Request) {
+        let mut input = self.input.lock().unwrap();
+        if input.len() < REQUEST_CAPACITY {
+            input.push_back(QueuedRequest {
+                request,
+                accepted: Instant::now(),
+            });
+            self.input_ready.notify_one();
+        } else {
+            drop(input);
+            self.reply(request.response(Err(RpcError::new(ErrorCode::QueueFull))));
+        }
+    }
+
+    fn notify_changed(&self, mut event: Arc<Event<SectionChanged>>) {
+        let mut output = self.output.lock().unwrap();
+        if !output
+            .subscription
+            .as_ref()
+            .is_some_and(|sub| sub.topics.contains(&event.topic))
+            || output.closing
+        {
+            return;
+        }
+        if output.events.len() == EVENT_CAPACITY {
+            if let Some(previous) = output.events.iter().position(|queued| {
+                queued.topic == event.topic && queued.payload.section == event.payload.section
+            }) {
+                output.events.remove(previous);
+                Arc::make_mut(&mut event).payload.coalesced = true;
+            } else {
+                output.closing = true;
+                output.final_response = Some(Response::new(
+                    None,
+                    None,
+                    Err(RpcError::new(ErrorCode::SlowClient)),
+                ));
+                self.output_ready.notify_one();
+                return;
+            }
+        }
+        output.events.push_back(event);
+        self.output_ready.notify_one();
+    }
+}
+
+async fn link<B: Sections>(
+    pipe: &mut NamedPipeServer,
+    session: Option<u32>,
+    server: &SharedServer<B>,
+) -> bool {
+    let first = match timeout(CONTROL_TIMEOUT, receive(pipe)).await {
+        Ok(Ok(value)) => value,
+        Ok(Err(FrameError::Json)) => {
+            return matches!(
+                timeout(CONTROL_TIMEOUT, send(pipe, &invalid_json())).await,
+                Ok(Ok(()))
+            );
+        }
+        _ => return false,
+    };
+    if let Err(response) = negotiate(&first) {
+        return matches!(
+            timeout(CONTROL_TIMEOUT, send(pipe, &response)).await,
+            Ok(Ok(()))
+        );
+    }
+    let welcome = Welcome {
+        kind: WelcomeType::Welcome,
+        protocol_version: VERSION,
+        supported_versions: vec![VERSION],
+        core_version: env!("CARGO_PKG_VERSION").into(),
+        mode: B::MODE,
+        session_id: session,
+        capabilities: WelcomeCapabilities {
+            max_frame_bytes: MAX_FRAME_BYTES,
+            sections: Section::ACTIVE.into(),
+            supports_leases: false,
+            supports_telemetry: false,
+            simulated: matches!(B::MODE, Mode::Mock),
+        },
+    };
+    if !matches!(
+        timeout(CONTROL_TIMEOUT, send(pipe, &welcome)).await,
+        Ok(Ok(()))
+    ) {
+        return false;
+    }
+    let state = Arc::new(Link::new());
+    {
+        let mut server = server.lock().unwrap();
+        server.peers.retain(|peer| peer.strong_count() != 0);
+        server.peers.push(Arc::downgrade(&state));
+    }
+    let (mut reader, mut writer) = tokio::io::split(pipe);
+    match race(
+        outbound(&mut writer, &state),
+        race(inbound(&mut reader, &state), dispatch(server, &state)),
+    )
+    .await
+    {
+        First::Left(drained) => drained,
+        First::Right(_) => false,
+    }
+}
+
+fn invalid_json() -> Response {
+    Response::new(None, None, Err(RpcError::new(ErrorCode::InvalidJson)))
+}
+
+async fn inbound(reader: &mut (impl AsyncRead + Unpin), state: &Link) {
+    loop {
+        if state.output.lock().unwrap().closing {
+            pending::<()>().await;
+            return;
+        }
+        let frame = match receive(reader).await {
+            Ok(frame) => frame,
+            Err(FrameError::Json) => {
+                state.finish(invalid_json());
+                pending::<()>().await;
+                return;
+            }
+            Err(_) => return,
+        };
+        let valid_ident = |value: &str| {
+            !value.is_empty() && value.len() <= 128 && !value.chars().any(char::is_control)
+        };
+        let parsed = serde_json::from_value::<Request>(frame.clone());
+        match parsed {
+            Ok(request) if valid_ident(&request.id) && valid_ident(&request.correlation_id) => {
+                if request.method == "request.cancel" {
+                    cancel(state, request);
+                } else {
+                    state.enqueue(request);
+                }
+            }
+            _ => {
+                // Echo only bounded identifiers when the envelope is malformed.
+                let id = |key| {
+                    frame
+                        .get(key)
+                        .and_then(Value::as_str)
+                        .filter(|id| valid_ident(id))
+                        .map(str::to_owned)
+                };
+                state.reply(Response::new(
+                    id("id"),
+                    id("correlation_id"),
+                    Err(RpcError::new(ErrorCode::InvalidParams)),
+                ));
+            }
+        }
+        tokio::task::consume_budget().await;
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CancelParams {
+    target_id: String,
+}
+
+fn cancel(state: &Link, request: Request) {
+    let result = parse::<CancelParams>(&request.params).map(|params| {
+        let removed = {
+            let mut input = state.input.lock().unwrap();
+            input
+                .iter()
+                .position(|queued| queued.request.id == params.target_id)
+                .and_then(|index| input.remove(index))
+        };
+        if let Some(target) = &removed {
+            state.reply(
+                target
+                    .request
+                    .response(Err(RpcError::new(ErrorCode::Cancelled))),
+            );
+        }
+        json!({"cancelled": removed.is_some()})
+    });
+    state.reply(request.response(result));
+}
+
+async fn dispatch<B: Sections>(server: &SharedServer<B>, state: &Link) {
+    loop {
+        if state.output.lock().unwrap().closing {
+            pending::<()>().await;
+            return;
+        }
+        let next = state.input.lock().unwrap().pop_front();
+        if let Some(queued) = next {
+            let result = if queued.accepted.elapsed() >= CONTROL_TIMEOUT {
+                Err(RpcError::new(ErrorCode::Timeout))
+            } else {
+                server.lock().unwrap().request(state, &queued.request)
+            };
+            state.reply(queued.request.response(result));
+        } else {
+            state.input_ready.notified().await;
+        }
+    }
+}
+
+enum Outbound {
+    Final(Response),
+    Response(Response),
+    Event(Arc<Event<SectionChanged>>),
+}
+
+async fn outbound(writer: &mut (impl AsyncWrite + Unpin), state: &Link) -> bool {
+    loop {
+        let next = {
+            let mut output = state.output.lock().unwrap();
+            if let Some(response) = output.final_response.take() {
+                Some(Outbound::Final(response))
+            } else if let Some(response) = output.responses.pop_front() {
+                Some(Outbound::Response(response))
+            } else {
+                output.events.pop_front().map(Outbound::Event)
+            }
+        };
+        let sent = match next {
+            Some(Outbound::Final(response)) => {
+                return matches!(
+                    timeout(CONTROL_TIMEOUT, send(writer, &response)).await,
+                    Ok(Ok(()))
+                );
+            }
+            Some(Outbound::Response(response)) => {
+                timeout(CONTROL_TIMEOUT, send(writer, &response)).await
+            }
+            Some(Outbound::Event(event)) => {
+                timeout(CONTROL_TIMEOUT, send(writer, event.as_ref())).await
+            }
+            None => {
+                state.output_ready.notified().await;
+                continue;
+            }
+        };
+        if !matches!(sent, Ok(Ok(()))) {
+            return false;
+        }
+    }
+}
+
+fn parse<T: DeserializeOwned>(value: &Value) -> Result<T, RpcError> {
+    serde_json::from_value(value.clone()).map_err(|_| RpcError::new(ErrorCode::InvalidParams))
+}
+
+fn to_value(value: impl serde::Serialize) -> Result<Value, RpcError> {
+    serde_json::to_value(value).map_err(|_| RpcError::new(ErrorCode::InternalError))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct UnsubscribeParams {
+    subscription_id: String,
+}
+
+impl<B: Sections> Server<B> {
+    fn request(&mut self, link: &Link, request: &Request) -> Result<Value, RpcError> {
+        let params = &request.params;
+        match request.method.as_str() {
+            "section.get" => to_value(self.backend.get(parse(params)?)?),
+            "section.list" => to_value(self.backend.list(parse(params)?)?),
+            "section.patch" => {
+                let snapshot = self.backend.patch(parse(params)?)?;
+                self.changed(request, snapshot)
+            }
+            "section.action" => {
+                let snapshot = self.backend.action(parse(params)?)?;
+                self.changed(request, snapshot)
+            }
+            "events.subscribe" => {
+                let params: SubscribeParams = parse(params)?;
+                if params.topics.len() > 4
+                    || params
+                        .topics
+                        .iter()
+                        .enumerate()
+                        .any(|(i, topic)| params.topics[..i].contains(topic))
+                {
+                    return Err(RpcError::new(ErrorCode::InvalidParams));
+                }
+                self.next_subscription += 1;
+                let subscription = Subscription {
+                    subscription_id: self.next_subscription.to_string(),
+                    topics: params.topics,
+                };
+                let result = to_value(&subscription)?;
+                let mut output = link.output.lock().unwrap();
+                output.events.clear();
+                output.subscription = Some(subscription);
+                Ok(result)
+            }
+            "events.unsubscribe" => {
+                let params: UnsubscribeParams = parse(params)?;
+                let mut output = link.output.lock().unwrap();
+                if output
+                    .subscription
+                    .as_ref()
+                    .is_some_and(|sub| sub.subscription_id == params.subscription_id)
+                {
+                    output.subscription = None;
+                    output.events.clear();
+                }
+                Ok(json!({}))
+            }
+            _ => Err(RpcError::new(ErrorCode::UnknownMethod)),
+        }
+    }
+
+    fn changed(&mut self, request: &Request, snapshot: SectionSnapshot) -> Result<Value, RpcError> {
+        let result = to_value(&snapshot)?;
+        self.seq += 1;
+        let (origin, source) = match B::MODE {
+            Mode::Real => (Origin::Real, Source::Core),
+            Mode::Mock => (Origin::Mock, Source::MockCore),
+        };
+        let event = Arc::new(Event {
+            envelope: EventType::Event,
+            schema_version: VERSION,
+            seq: self.seq,
+            ts: self.clock.now_utc_rfc3339(),
+            mono_ms: self.clock.now_monotonic_ms(),
+            correlation_id: Some(request.correlation_id.clone()),
+            origin,
+            source,
+            topic: Topic::SectionChanged,
+            payload: SectionChanged {
+                section: snapshot.section,
+                revision: snapshot.revision,
+                snapshot,
+                coalesced: false,
+            },
+        });
+        self.peers.retain(|peer| {
+            let Some(peer) = peer.upgrade() else {
+                return false;
+            };
+            peer.notify_changed(event.clone());
+            true
+        });
+        Ok(result)
+    }
+}

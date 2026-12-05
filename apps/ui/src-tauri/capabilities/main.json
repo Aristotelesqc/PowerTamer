@@ -1,7 +1,10 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "main-capability",
-  "description": "Read shell state, report startup, and listen for accent changes",
+  "description": "Read shell state, report startup, and access core sections from the main window",
   "windows": ["main"],
-  "permissions": ["allow-get-shell-state", "allow-finish-startup", "core:event:allow-listen"]
+  "permissions": [
+    "allow-get-shell-state", "allow-finish-startup", "allow-section-list", "allow-section-get",
+    "allow-section-patch", "core:event:allow-listen", "core:event:allow-unlisten"
+  ]
 }
