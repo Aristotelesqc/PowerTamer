@@ -310,11 +310,14 @@ Values below are verified against our pinned local WinUI 3 XAML subset in `docs/
 | `--surface-picker` | `ComboBoxDropDownBackground` → `AcrylicInAppFillColorDefaultBrush` | `rgb(252 252 252 / 85%)` | `rgb(44 44 44 / 96.6%)` | `Canvas` | `::picker(select)` acrylic tint |
 | `--surface-picker-solid` | `AcrylicInAppFillColorDefaultBrush` (`FallbackColor`) | `#F9F9F9` | `#2C2C2C` | `Canvas` | Solid `::picker(select)` fallback |
 | `--stroke-card` | `CardStrokeColorDefault` | `rgb(0 0 0 / 0.0588)` | `rgb(0 0 0 / 0.098)` | `CanvasText` | `1px` card perimeter border and single `1px` top border on `SettingsExpander` item rows (`SettingsExpanderItemBorderThickness`: `0,1,0,0`) |
+| `--stroke-flyout` | `SurfaceStrokeColorFlyout` | `#0000000F` | `#00000033` | `CanvasText` | `MenuFlyout` perimeter |
 | `--stroke-divider` | `DividerStrokeColorDefault` | `rgb(0 0 0 / 0.0588)` | `rgb(255 255 255 / 0.0824)` | `CanvasText` | `1px` horizontal divider inside blocks (slider rows, tables, inset detail lists) |
 | `--control-fill-default` | `ControlFillColorDefault` | `rgb(255 255 255 / 0.702)` *(sRGB `#FBFBFB` over `#F3F3F3`)* | `rgb(255 255 255 / 0.0588)` *(sRGB `#2E2E2E` over `#202020`)* | `ButtonFace` | Standard button and `ComboBox` rest fill |
 | `--control-fill-hover` | `ControlFillColorSecondary` | `rgb(249 249 249 / 0.502)` *(sRGB `#F6F6F6` over `#F3F3F3`)* | `rgb(255 255 255 / 0.0824)` *(sRGB `#323232` over `#202020`)* | `ButtonFace` | Standard button and `ComboBox` hover fill |
 | `--control-fill-active` | `ControlFillColorTertiary` | `rgb(249 249 249 / 0.302)` *(sRGB `#F5F5F5` over `#F3F3F3`)* | `rgb(255 255 255 / 0.0314)` *(sRGB `#272727` over `#202020`)* | `ButtonFace` | Standard button and `ComboBox` pressed fill |
 | `--control-fill-disabled` | `ControlFillColorDisabled` | `rgb(249 249 249 / 0.302)` | `rgb(255 255 255 / 0.0431)` | `ButtonFace` | Disabled button and `ComboBox` fill |
+| `--control-fill-input-active` | `ControlFillColorInputActive` | `#FFFFFF` | `#1E1E1EB3` | `Field` | Focused `NumberBox` input fill |
+| `--control-solid-fill` | `ControlSolidFillColorDefault` | `#FFFFFF` | `#454545` | `ButtonFace` | `Slider` outer thumb fill |
 | `--control-alt-fill` / `-hover` / `-active` | `ControlAltFillColorSecondary` / `Tertiary` / `Quarternary` | `rgb(0 0 0 / 0.0235)` / `0.0588` / `0.0941` *(rest sRGB `#EDEDED` over `#F3F3F3`)* | `rgb(0 0 0 / 0.098)` / `rgb(255 255 255 / 0.0431)` / `0.0706` *(rest sRGB `#1D1D1D` over `#202020`)* | `ButtonFace` | Off/unchecked toggle track, checkbox, and radio rest/hover/pressed fill |
 | `--control-subtle-hover` | `SubtleFillColorSecondary` | `rgb(0 0 0 / 0.0353)` *(sRGB `#EAEAEA` over `#F3F3F3`)* | `rgb(255 255 255 / 0.0588)` *(sRGB `#2E2E2E` over `#202020`)* | `ButtonFace` | Selected nav item, hovered subtle button, hovered row |
 | `--control-subtle-active` | `SubtleFillColorTertiary` | `rgb(0 0 0 / 0.0235)` *(sRGB `#EDEDED` over `#F3F3F3`)* | `rgb(255 255 255 / 0.0392)` *(sRGB `#292929` over `#202020`)* | `ButtonFace` | Pressed nav item and pressed subtle button |
@@ -436,7 +439,7 @@ Hierarchy comes from **Mica backdrop translucency**, **tonal surface layering**,
 2. **Primary card layer:** `--surface-card` framed by `1px solid var(--stroke-card)`.
 3. **Expander and inset layers:** Nested `SettingsExpander` item rows use `--surface-card` separated by a single `1px solid var(--stroke-card)` top border (`SettingsExpander.xaml`), with no doubled `2px` seam beneath `<summary>`. Raw `Expander` content areas, table headers, and inset log/detail surfaces use `--surface-card-secondary`; internal list dividers use `1px solid var(--stroke-divider)`.
 4. **Interactive controls:** `--control-fill-default` framed by `1px solid var(--stroke-control)` plus a `1px` directional `--stroke-control-elevation` edge (`border-block-end-color` in light mode, `border-block-start-color` in dark mode) to match WinUI 3's subtle bevel.
-5. **Floating overlays:** `ContentDialog` (`<dialog>`) uses the opaque `--surface-dialog` and a translucent `::backdrop` scrim. `::picker(select)` uses the ComboBox acrylic tint over a blurred backdrop when the effect is available and transparency is enabled, with `--surface-picker-solid` as its default fill. Both use `1px solid var(--stroke-card)` and subtle WinUI elevation *(exact shadow blur, spread, and opacity to verify against WinUI Gallery `6da9e3a`)*.
+5. **Floating overlays:** `ContentDialog` (`<dialog>`) uses the opaque `--surface-dialog` and a translucent `::backdrop` scrim. The select picker and popup menu use the WinUI acrylic fallback `--surface-picker-solid` for predictable contrast over the window. The dialog and select use `--stroke-card` for their perimeter and the menu uses `--stroke-flyout`.
 
 ### Motion
 
@@ -460,11 +463,11 @@ Keep motion fast, subtle, and purely functional, aligned with `docs/references/w
 |---|---|---|---|
 | Color micro-states (`.pt-button`, `.pt-nav-item`, `.pt-select`, `.pt-hamburger`, `.pt-expander-summary`, `.pt-radio`, `.pt-checkbox`) | `background-color`, `border-color`, `color` | `83ms` (`--motion-ease-standard`) | Remains active (non-spatial) |
 | `ToggleSwitch` (`.pt-switch`) | Thumb `inline-size`, `block-size` (`12 px` rest -> `14 px` hover -> `17 × 14 px` active) in `83ms` decelerate; thumb `inset-inline-start` & track `background-color`, `border-color` in `167ms` standard | Thumb resize `83ms` decelerate; travel/track `167ms` standard | Spatial thumb travel/resize disabled; color transition remains |
-| `SettingsExpander` & inline `<details>` (`.pt-expander`, `.pt-inline-details`) | `:root` `interpolate-size: allow-keywords`; `::details-content` (`overflow: clip; contain: layout`) transitions `block-size`, `opacity`, `content-visibility`, `display` with separate `transition-behavior: allow-discrete`; chevron `180deg` rotation | Open `333ms` decelerate; close `167ms` accelerate; chevron `167ms` standard | Spatial expansion and chevron rotation disabled (instant open/close) |
-| `ComboBox` (`.pt-select`, `::picker(select)`, `::picker-icon`) | `@starting-style` + `display`, `overlay`, `opacity`, `transform` (`translateY(-0.375rem) -> 0`, `transform-origin: top`) with separate `transition-behavior: allow-discrete`; never set `overflow: hidden` on `::picker(select)`; `:open::picker-icon` rotates `180deg` | Open `167ms` decelerate; close `83ms` accelerate; icon `167ms` standard | `transform` and icon rotation disabled; keeps `83ms` opacity fade |
-| `ContentDialog` (`.pt-dialog`, `::backdrop`) | `@starting-style` + `display`, `overlay`, `opacity`, `transform` (`scale(1.05) -> 1`) with separate `transition-behavior: allow-discrete`; coordinated `::backdrop` `background-color` transition | Open `250ms` decelerate (opacity `83ms`); close `167ms` accelerate | `scale` disabled; opacity and `::backdrop` fade shortened to `83ms` |
+| `SettingsExpander` (`.pt-expander`) | Chevron rotates `180deg`. The body follows the confirmed disclosure state immediately. | Chevron `167ms` standard | Chevron changes direction instantly |
+| `ComboBox` (`.pt-select`, `::picker(select)`, `::picker-icon`) | Picker fades through `@starting-style` with discrete `display` and `overlay` transitions. The chevron rotates `180deg`. | Fade `83ms` and chevron `167ms`, both standard | Chevron changes direction instantly and the fade remains |
+| `ContentDialog` (`.pt-dialog`) | Dialog fades through `@starting-style` with discrete `display` and `overlay` transitions. It enters at `--dialog-enter-scale` (`1.05`, from the XAML showing keyframes). | Open scale `250ms` decelerate and opacity `83ms` standard in both directions | Fade only |
 | `NavigationView` & pages (`.pt-nav-item[aria-current="page"]::before`, page container, narrow `< 760px` drawer & scrim) | Selection pill `scaleY(0.4) -> 1`; page entrance on section switch only (`translateY(0.75rem) -> 0` + `opacity`); narrow drawer `translateX(-100%) -> 0` + scrim fade via `@starting-style` + `transition-behavior: allow-discrete` | Pill `167ms` standard; page switch `250ms` decelerate; drawer `250ms` decelerate open / `167ms` accelerate close | Spatial pill, page slide, and drawer slide disabled; drawer/scrim keeps `83ms` opacity fade |
-| `RadioButton`, `CheckBox`, `Slider` (`.pt-radio`, `.pt-checkbox`, `.pt-slider`) | Radio dot `12 px` rest (`14 px` hover, `10 px` pressed) + `scale(0) -> 1`; checkbox SVG checkmark stroke-dashoffset draw (component-private `--_mark-delay: 40ms`, `pathLength="1"`); slider thumb hover/active scale | Radio `167ms` decelerate; checkbox stroke `167ms` decelerate after `40ms` delay; slider thumb `83ms` standard | Spatial scales and stroke animation disabled (instant checkmark reveal); color/opacity micro-states remain |
+| `RadioButton`, `CheckBox`, `Slider` (`.pt-radio`, `.pt-checkbox`, `.pt-slider`) | Radio dot `12 px` rest (`14 px` hover, `10 px` pressed) + `scale(0) -> 1`; checkbox SVG checkmark stroke-dashoffset draw (component-private `--_mark-delay: 40ms`, `pathLength="1"`); slider inner thumb changes diameter on hover and press | Radio `167ms` decelerate; checkbox stroke `167ms` decelerate after `40ms` delay; slider diameter changes instantly | Slider keeps its resting thumb diameter. Spatial scales and stroke animation are disabled. |
 
 #### Reduced-Motion and CSS Guardrails
 
@@ -517,9 +520,9 @@ The settings window uses 10–12 in-house Svelte 5 components built on native HT
 
 ### Expander Card (`.pt-expander`)
 
-- **Anatomy:** Native `<details>` with a `68 px` card-styled `<summary>` header (leading `20 px` icon, `Body` title, `Caption` subtitle, optional concise summary value or single quick action outside `<summary>`, and a trailing `0.75rem` / `12 px` Fluent chevron SVG that rotates `180deg` when `[open]`).
-- **Body:** Nested rows on `--surface-card` (`CardBackgroundFillColorDefault`), each separated by a single `1px solid var(--stroke-card)` top border (`SettingsExpanderItemBorderThickness`: `0,1,0,0` in `SettingsExpander.xaml`) with no doubled `2px` seam between `<summary>` and the first row.
-- **State persistence:** Track `<details>` open state by stable ID via `toggle` events so live data updates never collapse an open panel.
+- **Anatomy:** A native disclosure button uses the `68 px` card minimum (`--settings-card-min-block-size`), with an optional `20 px` icon, `Body` title, `Caption` description, optional summary value, and a `0.75rem` (`12 px`) chevron driven by `aria-expanded`.
+- **Body:** Uses `--surface-card` (`CardBackgroundFillColorDefault`) with a single `1px solid var(--stroke-card)` seam on the block-start edge (`SettingsExpanderItemBorderThickness` in `SettingsExpander.xaml`).
+- **State persistence:** The consumer owns the expanded state. A confirmation that collapses the body returns focus to its header when focus was inside.
 
 ### Toggle Switch (`.pt-switch`)
 
@@ -538,13 +541,21 @@ The settings window uses 10–12 in-house Svelte 5 components built on native HT
   - Standard (default): `--control-fill-default`, `1px solid var(--stroke-control)`, directional `--stroke-control-elevation` (`border-block-end-color` in light, `border-block-start-color` in dark).
   - Accent (`data-variant="accent"`): `--accent-fill-default` fill, `--text-on-accent-primary` text. In `forced-colors: active`, apply `forced-color-adjust: none; background-color: Highlight; color: HighlightText; border: 1px solid Highlight` so backplates never obscure the label.
   - Subtle (`data-variant="subtle"`): transparent background, `--accent-text` foreground, `--control-subtle-hover` on hover.
-- **ComboBox (`.pt-select`):** Native `<select>` styled with `appearance: base-select`, `min-block-size: 2rem` (`32 px`), `0.25rem` (`4 px`) radius, directional elevation border, and a `12 px` Fluent chevron indicator. `ComboBoxPadding` is `12,5,0,7` in XAML, which maps to `padding-inline: 0.75rem 0` and `padding-block: 0.3125rem 0.4375rem`. Its `::picker(select)` uses `0.5rem` (`8 px`) radius, zero padding per `ComboBoxDropdownBorderPadding`, the picker surface tokens, and `1px solid var(--stroke-card)`.
+- **ComboBox (`.pt-select`):** Native `<select>` styled with `appearance: base-select`, `min-block-size: 2rem` (`32 px`), `0.25rem` (`4 px`) radius, directional elevation border and a native chevron at `0.75rem` (`12 px`). The trigger reserves `--space-3` at each inline edge and uses `ComboBoxPadding` for its 5 px and 7 px block padding (`--button-padding-block-start` and `--select-padding-block-end`). Its `::picker(select)` uses `0.5rem` (`8 px`) radius, zero padding per `ComboBoxDropdownBorderPadding`, `--surface-picker-solid` and `1px solid var(--stroke-card)`.
 
 ### Radio Buttons, Checkboxes and Sliders (`.pt-radio`, `.pt-checkbox`, `.pt-slider`)
 
 - **Radio buttons (`.pt-radio`):** Plain vertical rows (`min-block-size: 2.25rem` / `36 px`, `padding-block: 0.375rem`), **never** bordered tile boxes. Each row has a `1.25rem` (`20 px`) circular control (`1px` border per `RadioButtonBorderThemeThickness`, `0.75rem` / `12 px` inner accent dot when checked, `14 px` hover, `10 px` pressed per `RadioButton_themeresources.xaml`), `Body` label, optional muted `"Recommended"` label (`--accent-text` or `--text-secondary`, never a pill), one-line `Caption` description, and when unavailable on the machine, a disabled state with a single-line plain-words reason linked via `aria-describedby`.
 - **Checkboxes (`.pt-checkbox`):** `1.25rem × 1.25rem` (`20 × 20 px`), `0.25rem` (`4 px`) radius, `1px` border, `ControlAltFillColorSecondary/Tertiary/Quarternary` unchecked rest/hover/pressed fills, `AnimatedIcon`-style SVG checkmark stroke draw when checked, inline `Body` label, and a shared Windows Settings row focus ring (`.pt-check-item:has(> .pt-checkbox:focus-visible)` matching `CheckBoxFocusVisualMargin`) — never chip boxes or bordered strikethroughs.
-- **Sliders (`.pt-slider`):** Native `<input type="range">` with `--stroke-control-strong` track, `--accent-fill-default` active fill and thumb, tabular numeric readout (`.u-tabular`), and localized `aria-valuetext` with units. Slider track, readout, and bounds adapt via `@container` inline-size queries so they wrap or stack cleanly without clipping at narrow container widths (`760 px` or `501 px`).
+- **Sliders (`.pt-slider`):** Native `<input type="range">` with a `--space-1` (`4 px`) `--stroke-control-strong` track and `--accent-fill-default` active fill. `--slider-thumb-size` is `1.125rem` (`18 px`) from `SliderHorizontalThumbWidth`. The accent dot uses the existing 12 px and 14 px thumb dimensions and `--slider-dot-pressed-size` (`0.625rem` / `10 px`), based on the XAML pressed keyframes. The track spans the field width and the label and tabular readout wrap as needed. The readout supplies localized `aria-valuetext` with units.
+
+### NumberBox (`.pt-number`)
+
+- Native `<input type="number">` with `--number-padding-inline-start` (`0.625rem` / `10 px`), from `TextControlThemePadding` in `Common_themeresources.xaml`. It uses the form-control minimum height and radius and native inline spin buttons. While a draft is invalid, the field describes its localized inline error. On blur or commit, the field replaces an invalid draft with the confirmed value and announces the reason in a polite live region.
+
+### MenuFlyout (`.pt-menu`)
+
+- A native auto popover anchors to its trigger and can flip to fit. It uses `--surface-picker-solid`, `--stroke-flyout`, and the overlay radius. Items use the narrow `MenuFlyoutItemThemePaddingNarrow` in `MenuFlyout_themeresources.xaml` (`11,4,11,5`), with wrapping labels, a checkmark slot for checkable groups and internal keyboard focus outlines.
 
 ### InfoBar (`.pt-infobar`)
 
@@ -553,8 +564,8 @@ The settings window uses 10–12 in-house Svelte 5 components built on native HT
 
 ### ContentDialog (`.pt-dialog`)
 
-- **Geometry:** Native `<dialog>`, `max-inline-size: 34.25rem` (`548 px`) for standard confirmations and guided flows, `48rem` (`768 px`) for comparison tables, `0.5rem` (`8 px`) radius, `--surface-dialog`, `1px solid var(--stroke-card)`.
-- **Structure and scrolling:** Header holds the `Subtitle` (`20 px` Semibold) title only — never place a duplicate close button in the header when the footer provides Close or Cancel. The body is the single scroll region (`max-block-size: min(65dvh, 36rem)`). The footer holds 1–2 wrapped action buttons with the primary action visibly styled as `data-variant="accent"`.
+- **Geometry:** Native `<dialog>`, `--dialog-max-inline-size` at `34.25rem` (`548 px`) for standard confirmations and guided flows, `--dialog-wide-max-inline-size` at `48rem` (`768 px`) for comparison tables, `0.5rem` (`8 px`) radius, `--surface-dialog`, and `1px solid var(--stroke-card)`.
+- **Structure and scrolling:** The header holds the `Subtitle` (`20 px` Semibold) title. The body scrolls within `--dialog-body-max-block-size` (`min(65dvh, 36rem)`) and the entire dialog can scroll if the title and actions exceed the available height. The footer holds one or two buttons that can wrap, with the primary action styled as `data-variant="accent"`.
 - **Responsive comparison tables:** Adapt via `@container` inline-size inside `.pt-dialog`—rendering a table when container inline-size permits (shading `thead th` only; `tbody th` stays plain row labels) and switching to stacked cards at narrow container widths so modals never scroll horizontally.
 
 ### Navigation Pane and Narrow Drawer (`.pt-nav`)

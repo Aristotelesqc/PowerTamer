@@ -1,0 +1,118 @@
+.pt-expander-summary {
+  box-sizing: border-box;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-4);
+  inline-size: 100%;
+  min-block-size: var(--settings-card-min-block-size);
+  padding: var(--space-4);
+  border: var(--stroke-width) solid var(--stroke-card);
+  border-radius: var(--radius-control);
+  background-color: var(--surface-card);
+  color: var(--text-primary);
+  font: inherit;
+  text-align: start;
+  overflow-wrap: anywhere;
+
+  &[aria-expanded="true"] {
+    border-block-end: 0;
+    border-end-start-radius: 0;
+    border-end-end-radius: 0;
+  }
+
+  &:disabled {
+    color: var(--text-disabled);
+  }
+
+  &:hover:not(:disabled) {
+    background-color: var(--control-fill-hover);
+  }
+
+  &:active:not(:disabled) {
+    background-color: var(--control-fill-active);
+  }
+}
+
+.pt-expander-copy {
+  flex: 1 1 var(--settings-card-content-min-inline-size);
+  min-inline-size: 0;
+}
+
+.pt-expander-description {
+  display: block;
+  color: var(--text-secondary);
+  font-size: var(--text-size-caption);
+  line-height: var(--leading-caption);
+}
+
+.pt-expander-value {
+  min-inline-size: 0;
+  color: var(--text-secondary);
+}
+
+.pt-expander-summary:disabled :is(.pt-expander-description, .pt-expander-value) {
+  color: inherit;
+}
+
+.pt-expander-icon,
+.pt-expander-chevron {
+  display: grid;
+  flex: none;
+  place-items: center;
+
+  & > svg {
+    display: block;
+    inline-size: 100%;
+    block-size: 100%;
+    fill: var(--icon-fill);
+  }
+}
+
+.pt-expander-icon {
+  inline-size: var(--space-5);
+  block-size: var(--space-5);
+}
+
+.pt-expander-chevron {
+  inline-size: var(--space-3);
+  block-size: var(--space-3);
+  margin-inline-start: auto;
+}
+
+.pt-expander-summary[aria-expanded="true"] .pt-expander-chevron {
+  rotate: 180deg;
+}
+
+.pt-expander-body {
+  padding: var(--space-4);
+  border: var(--stroke-width) solid var(--stroke-card);
+  border-end-start-radius: var(--radius-control);
+  border-end-end-radius: var(--radius-control);
+  background-color: var(--surface-card);
+  overflow-wrap: anywhere;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .pt-expander-chevron {
+    transition: rotate var(--motion-duration-normal) var(--motion-ease-standard);
+  }
+}
+
+@media (forced-colors: active) {
+  .pt-expander-summary:disabled {
+    border-color: GrayText;
+  }
+
+  .pt-expander-summary:hover:not(:disabled),
+  .pt-expander-summary:active:not(:disabled) {
+    forced-color-adjust: none;
+    border-color: Highlight;
+    background-color: Highlight;
+    color: HighlightText;
+
+    & :is(.pt-expander-description, .pt-expander-value) {
+      color: inherit;
+    }
+  }
+}
