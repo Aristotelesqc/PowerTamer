@@ -1,9 +1,11 @@
-use super::model::{InputOrigin, InputTick, Millis};
+use super::model::{Cause, InputOrigin, InputTick, Millis};
 use super::settings::Parameters;
+
+const INPUT_TICK_PERIOD: Millis = 1 << u32::BITS;
 
 #[derive(Default)]
 pub(super) struct Idle {
-    pub checked_at: Option<Millis>,
+    checked_at: Option<Millis>,
     pub valid: bool,
     tick: Option<InputTick>,
     anchor_at: Option<Millis>,
@@ -11,13 +13,17 @@ pub(super) struct Idle {
 }
 
 impl Idle {
+    pub fn accepts(&self, at: Millis) -> bool {
+        self.checked_at.is_none_or(|previous| at >= previous)
+    }
+
     pub fn age(&self, now: Millis) -> Millis {
         self.anchor_age
             .saturating_add(now.saturating_sub(self.anchor_at.unwrap_or(now)))
     }
 
     pub fn reset(&mut self, at: Millis) {
-        self.anchor_at = Some(at);
+        self.anchor_at = Some(at.max(self.anchor_at.unwrap_or(at)));
         self.anchor_age = 0;
     }
 
@@ -28,9 +34,6 @@ impl Idle {
         resume_at: Option<Millis>,
         leased: bool,
     ) -> Option<InputOrigin> {
-        if self.checked_at.is_some_and(|previous| at < previous) {
-            return None;
-        }
         self.checked_at = Some(at);
         let Some(value) = value else {
             self.valid = false;
@@ -53,14 +56,19 @@ impl Idle {
             self.reset(at);
             return None;
         }
-        let changed = self
-            .tick
-            .is_some_and(|prior| prior.last_input_tick != value.last_input_tick);
-        let first = self.tick.replace(value).is_none();
-        if first && self.anchor_at.is_none() {
+        let prior = self.tick.replace(value);
+        if prior.is_some_and(|prior| value.uptime.saturating_sub(prior.uptime) >= INPUT_TICK_PERIOD)
+        {
+            // Either low-bit pattern could refer to multiple epochs. Use this read as
+            // the new baseline, with no idle credit or wake attributed to the gap.
+            self.valid = false;
+            self.reset(at);
+            return None;
+        }
+        if prior.is_none() && self.anchor_at.is_none() {
             self.reset(at);
             // A first read after a full wrap cannot identify the last input's epoch.
-            let trustworthy = value.uptime <= Millis::from(u32::MAX)
+            let trustworthy = value.uptime < INPUT_TICK_PERIOD
                 && value.origin != InputOrigin::RemoteOrInjected
                 && (!leased || value.origin == InputOrigin::ProbableLocal);
             if trustworthy {
@@ -71,7 +79,9 @@ impl Idle {
         // Repeated low bits keep the 64-bit anchor. A changed tick only resets it
         // if the machine accepts the origin, session and lease context as a wake.
         self.valid = true;
-        changed.then_some(value.origin)
+        prior
+            .is_some_and(|prior| prior.last_input_tick != value.last_input_tick)
+            .then_some(value.origin)
     }
 }
 
@@ -129,9 +139,22 @@ pub(super) struct LoadHistory {
     pub confirm_at: Option<Millis>,
     pub busy_samples: u8,
     pub busy: bool,
+    pub fault: Option<Cause>,
 }
 
 impl LoadHistory {
+    pub fn expire(&mut self, now: Millis) -> bool {
+        if self.expires.is_none_or(|expires| now < expires) {
+            return false;
+        }
+        *self = Self {
+            at: self.at,
+            fault: Some(Cause::StaleEvidence),
+            ..Self::default()
+        };
+        true
+    }
+
     pub fn observe(
         &mut self,
         at: Millis,
@@ -140,15 +163,12 @@ impl LoadHistory {
         drowsy: bool,
         p: &Parameters,
     ) {
-        // Only strictly newer samples contribute to dwell or confirmation.
-        if self.at.is_some_and(|prior| at <= prior) {
-            return;
-        }
-        if self.expires.is_none_or(|expires| at >= expires) {
+        if self.expires.is_none() {
             *self = Self::default();
         }
         self.at = Some(at);
         self.expires = load.map(|_| valid_until);
+        self.fault = load.is_none().then_some(Cause::LoadUnavailable);
         self.busy = load.is_some_and(|load| load.busy(p));
         match self.busy {
             true if drowsy => {

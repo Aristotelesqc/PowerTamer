@@ -342,6 +342,136 @@ fn short_windows_timeout_inhibitor_retries_at_most_once_per_minute() {
 }
 
 #[test]
+fn idle_deadline_accepts_requested_reads_delivered_after_another_source() {
+    let mut run = Run::default_run();
+    let plan = power(90, 90);
+    run.startup(false, Some(DisplayState::On), plan, Some(false));
+    let request = run.deadline();
+    run.advance(request.at);
+    let reads = run.stamp(run.idle_reads(plan, Some(false)));
+
+    run.advance(1);
+    assert_eq!(
+        run.send([Signal::Display(Some(DisplayState::Dimmed))])
+            .effective
+            .tier,
+        Tier::Active
+    );
+    assert_eq!(run.deadline(), request);
+    transition(
+        run.machine.wake(&run.clock, request, &reads).unwrap(),
+        Tier::Away,
+        Cause::IdleTimeout,
+    );
+}
+
+#[test]
+fn delayed_input_ticks_use_source_order_and_can_wake_an_unlocked_console() {
+    let mut run = Run::default_run();
+    run.startup(false, Some(DisplayState::Off), power(60, 60), Some(false));
+    run.advance(10);
+    let latest = run.stamp([tick(IDLE_TICK, UPTIME + run.now(), InputOrigin::Unknown)]);
+    run.advance(1);
+    run.send([Signal::Display(Some(DisplayState::Dimmed))]);
+    assert_eq!(run.send_stamped(&latest).effective.tier, Tier::Away);
+
+    let older = Observation {
+        at: latest[0].at - 1,
+        signal: Signal::InputTick(None),
+    };
+    assert_eq!(run.send_stamped(&[older]).effective.tier, Tier::Away);
+
+    run.advance(10);
+    let wake = run.stamp([tick(
+        IDLE_TICK + 1,
+        UPTIME + run.now(),
+        InputOrigin::Unknown,
+    )]);
+    run.advance(1);
+    run.send([Signal::Display(Some(DisplayState::On))]);
+    let event = transition(run.send_stamped(&wake), Tier::Active, Cause::LocalInput);
+    assert_eq!(event.origin, Some(InputOrigin::Unknown));
+}
+
+#[test]
+fn requested_input_reads_are_discarded_across_session_and_lifecycle_fences() {
+    for fence in [
+        Signal::Lock(Some(true)),
+        Signal::SessionAccess(SessionAccess::ReadOnly),
+        Signal::ResumeInteractive,
+    ] {
+        let mut run = Run::default_run();
+        let plan = power(90, 90);
+        run.startup(false, Some(DisplayState::Off), plan, Some(false));
+        let request = run.deadline();
+        run.advance(request.at);
+        let reads = run.stamp(run.idle_reads(plan, Some(false)));
+
+        run.advance(1);
+        run.send([fence]);
+        assert!(run.machine.wake(&run.clock, request, &reads).is_none());
+
+        // Without the request token, the capture time still fences an old observation.
+        let valid = run.machine.idle.valid;
+        let age = run.machine.idle.age(run.now());
+        run.send_stamped(&[
+            Observation {
+                at: request.at,
+                signal: tick(IDLE_TICK + 1, UPTIME + request.at, InputOrigin::Unknown),
+            },
+            Observation {
+                at: request.at,
+                signal: Signal::InputTick(None),
+            },
+        ]);
+        assert_eq!(run.machine.idle.valid, valid);
+        assert_eq!(run.machine.idle.age(run.now()), age);
+    }
+}
+
+#[test]
+fn authorization_change_in_the_callback_invalidates_earlier_reads_in_that_turn() {
+    let mut run = Run::default_run();
+    let plan = power(90, 90);
+    run.startup(false, Some(DisplayState::Off), plan, Some(false));
+    let reads = run
+        .idle_reads(plan, Some(false))
+        .into_iter()
+        .chain([Signal::SessionAccess(SessionAccess::ReadOnly)]);
+    let decision = run.wake(reads);
+    assert_eq!(decision.effective.tier, Tier::Active);
+    assert_eq!(decision.effective.session_access, SessionAccess::ReadOnly);
+}
+
+#[test]
+fn delayed_input_tick_cannot_move_idle_before_a_newer_physical_wake() {
+    let mut run = Run::default_run();
+    run.startup(false, Some(DisplayState::Off), power(60, 60), Some(false));
+    run.advance(10);
+    let read = run.stamp([Signal::InputTick(None)]);
+    run.advance(1);
+    run.send([Signal::InputPulse(InputOrigin::ProbableLocal)]);
+    let deadline = run.deadline();
+    assert_eq!(deadline.at, run.now() + 60_000);
+    run.advance(1);
+    assert_eq!(run.send_stamped(&read).next_deadline, Some(deadline));
+}
+
+#[test]
+fn idle_deadline_requires_input_measured_at_or_after_the_request() {
+    let mut run = Run::default_run();
+    let plan = power(90, 90);
+    run.startup(false, Some(DisplayState::Off), plan, Some(false));
+    let request = run.deadline();
+    run.advance(request.at);
+    let mut reads = run.stamp(run.idle_reads(plan, Some(false)));
+    reads[2].at -= 1;
+    let decision = run.machine.wake(&run.clock, request, &reads).unwrap();
+    assert_eq!(decision.effective.tier, Tier::Active);
+    assert_eq!(decision.next_deadline.unwrap().at, request.at + 90_000);
+}
+
+#[test]
 fn input_tick_anchor_carries_idle_across_multiple_32_bit_wraps() {
     let mut run = Run::default_run();
     let wrap = 1_u64 << 32;
@@ -351,17 +481,78 @@ fn input_tick_anchor_carries_idle_across_multiple_32_bit_wraps() {
             .into_iter()
             .chain([Signal::Power(Some(power(0, 0))), initial]),
     );
-    run.advance(2 * wrap + 100);
+    // Each gap is shorter than a full period, including the exact u32::MAX boundary.
+    for gap in [wrap - 1, wrap - 1, 102] {
+        run.advance(gap);
+        run.send([tick(
+            u32::MAX - 50,
+            wrap - 1 + run.now(),
+            InputOrigin::Unknown,
+        )]);
+    }
     let plan = power(60, 60);
-    let stable_tick = tick(u32::MAX - 50, wrap - 1 + run.now(), InputOrigin::Unknown);
+    run.send([Signal::Power(Some(plan))]);
+    assert_eq!(run.deadline().at, run.now() + 15_000);
+    run.advance(15_000);
     let reads = [
         Signal::Power(Some(plan)),
         Signal::AwayInhibited(Some(false)),
-        stable_tick,
+        tick(u32::MAX - 50, wrap - 1 + run.now(), InputOrigin::Unknown),
     ];
-    run.send(reads);
-    assert_eq!(run.deadline().at, run.now() + 15_000);
     transition(run.wake(reads), Tier::Away, Cause::IdleTimeout);
+}
+
+#[test]
+fn input_tick_gap_of_a_full_period_restarts_idle_without_attributing_input() {
+    let wrap = 1_u64 << 32;
+    for (gap, last_tick) in [
+        (wrap, IDLE_TICK),
+        (2 * wrap, IDLE_TICK),
+        (wrap + 1, IDLE_TICK + 1),
+    ] {
+        let mut run = Run::default_run();
+        let plan = power(60, 60);
+        run.startup(false, Some(DisplayState::Off), plan, Some(false));
+        run.advance(gap);
+        let event = transition(
+            run.send([tick(
+                last_tick,
+                UPTIME + run.now(),
+                InputOrigin::ProbableLocal,
+            )]),
+            Tier::Active,
+            Cause::StaleEvidence,
+        );
+        assert_eq!(event.origin, None);
+        assert_eq!(run.deadline().at, run.now() + 60_000);
+
+        run.advance(60_000);
+        let reads = [
+            Signal::Power(Some(plan)),
+            Signal::AwayInhibited(Some(false)),
+            tick(last_tick, UPTIME + run.now(), InputOrigin::Unknown),
+        ];
+        transition(run.wake(reads), Tier::Away, Cause::IdleTimeout);
+    }
+}
+
+#[test]
+fn ambiguous_input_tick_keeps_a_bound_lease_and_display_yield() {
+    for origin in [
+        InputOrigin::Unknown,
+        InputOrigin::RemoteOrInjected,
+        InputOrigin::ProbableLocal,
+    ] {
+        let mut run = Run::default_run();
+        run.startup(false, Some(DisplayState::Off), power(60, 60), Some(false));
+        run.send([lease(LeaseAction::Acquire(key(1), LeaseKind::Bound))]);
+        run.advance((1_u64 << 32) + 1);
+        let decision = run.send([tick(IDLE_TICK + 1, UPTIME + run.now(), origin)]);
+        assert_eq!(decision.effective.tier, Tier::Away);
+        assert_eq!(decision.effective.display, DisplayPolicy::Yielded);
+        assert_eq!(decision.effective.live_leases, 1);
+        assert!(decision.transition.is_none());
+    }
 }
 
 #[test]
@@ -971,6 +1162,84 @@ fn stale_or_invalid_load_exits_immediately_without_confirmation() {
     run.load(2_000, 2_000, Some(&QUIET));
     assert_eq!(run.deadline().at, run.now() + 6_000);
     transition(run.wake([]), Tier::Away, Cause::StaleEvidence);
+}
+
+#[test]
+fn repeated_sampler_expiry_backs_off_and_restarts_quiet_dwell() {
+    let mut run = Run::default_run();
+    run.startup(true, Some(DisplayState::Off), power(0, 0), Some(false));
+    assert_eq!(run.quiet_for(120).effective.tier, Tier::Drowsy);
+    let first = run.wake([]);
+    transition(first, Tier::Away, Cause::StaleEvidence);
+    assert_eq!(
+        first.effective.sampling,
+        Sampling::Steady { interval: 5_000 }
+    );
+
+    let drowsy = run.quiet_for(120);
+    assert_eq!(drowsy.effective.tier, Tier::Drowsy);
+    let expiry = run.deadline().at;
+    // A valid read arriving at expiry cannot bridge the stale interval.
+    let away = run.load(expiry - run.now(), 2_000, Some(&QUIET));
+    transition(away, Tier::Away, Cause::StaleEvidence);
+    assert_eq!(away.effective.sampling, Sampling::Stopped);
+    let retry = run.deadline();
+    assert_eq!(retry.at, run.now() + 15_000);
+    assert_eq!(retry.purpose, DeadlinePurpose::Reconcile);
+
+    let early = run.load(14_999, 5_000, Some(&QUIET));
+    assert_eq!(early.effective.sampling, Sampling::Stopped);
+    assert_eq!(early.next_deadline, Some(retry));
+    let resumed = run.wake([]);
+    assert_eq!(resumed.effective.tier, Tier::Away);
+    assert_eq!(
+        resumed.effective.sampling,
+        Sampling::Steady { interval: 5_000 }
+    );
+    run.send([Signal::Load {
+        generation: drowsy.load_generation,
+        interval: 5_000,
+        cores: Some(&QUIET),
+    }]);
+    assert_eq!(run.quiet_for(115).effective.tier, Tier::Away);
+    transition(
+        run.load(5_000, 5_000, Some(&QUIET)),
+        Tier::Drowsy,
+        Cause::LowLoad,
+    );
+}
+
+#[test]
+fn repeated_sampler_failures_back_off_exponentially_until_the_cap() {
+    let mut run = Run::default_run();
+    run.startup(true, Some(DisplayState::Off), power(0, 0), Some(false));
+    run.quiet_for(120);
+    transition(run.load(1, 2_000, None), Tier::Away, Cause::LoadUnavailable);
+
+    for delay in [15_000, 30_000, 60_000, 120_000, 120_000] {
+        let failing = run.load(1, 5_000, Some(&[]));
+        assert_eq!(failing.effective.tier, Tier::Away);
+        assert_eq!(failing.effective.sampling, Sampling::Stopped);
+        assert_eq!(run.deadline().at, run.now() + delay);
+        assert_eq!(
+            run.wake([]).effective.sampling,
+            Sampling::Steady { interval: 5_000 }
+        );
+    }
+
+    transition(run.quiet_for(120), Tier::Drowsy, Cause::LowLoad);
+    for _ in 0..150 {
+        assert_eq!(
+            run.load(2_000, 2_000, Some(&QUIET)).effective.tier,
+            Tier::Drowsy
+        );
+    }
+    let first = run.load(1, 2_000, None);
+    transition(first, Tier::Away, Cause::LoadUnavailable);
+    assert_eq!(
+        first.effective.sampling,
+        Sampling::Steady { interval: 5_000 }
+    );
 }
 
 #[test]
