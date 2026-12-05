@@ -47,11 +47,10 @@ and write-ahead crash recovery (ADR 0005), replacing `prototypes/pa278qv-guard/`
     `recovery_only`, `restore_unverified`, `relinquished`).
   - Startup reconciliation runs after initial `GUID_CONSOLE_DISPLAY_STATE` (or a 1 s fallback),
     migrating confirmed-inactive foreign journals by `record_id` lineage before arming policy.
-  - Restore workers check the exact interface first. If it is missing, an On write can use the
-    only same-model output with one physical monitor and a matching child, including inactive
-    children. A competing child interface makes the physical handle ambiguous. The matched child
-    must be unknown to configuration and the journal, and the record must have no other known
-    same-model instance. Off requires the exact interface.
+  - Restore workers check the exact interface first. If it is missing, owned recovery can use
+    one unambiguous same-model candidate on the recorded connector, subject to the evidence and
+    readback requirements in [ADR 0012](../../docs/adr/0012-connector-scoped-monitor-recovery.md).
+    Off requires the exact interface.
 
 ### Keep-awake
 
@@ -192,6 +191,14 @@ Tray actions are recorded in the running core's log. The tray shows when a chang
 failed. If the task status is unavailable, the other tray commands remain available. CLI task
 errors return exit code `6`, including when another autostart operation holds the lock.
 
+### Install or upgrade from the portable ZIP
+
+Verify the Windows x64 ZIP using the [release instructions](../../docs/releasing.md#verify-a-downloaded-zip).
+Extract `powertamer.exe`, `LICENSE` and `README.txt` into a user-writable folder, such as
+`%LOCALAPPDATA%\PowerTamer\bin\`, and launch `powertamer.exe` without arguments. The executable
+contains its Fluent catalogs and tray graphics. To upgrade in place, choose **Quit** from the
+tray, replace the three files with the verified versions, and start PowerTamer again.
+
 ### Uninstall the portable ZIP
 
 Quit PowerTamer from the tray. In the local physical console session, run
@@ -229,22 +236,39 @@ If task removal failed, retry `powertamer --autostart off`, then rerun uninstall
 
 ## CLI options
 
-The CLI reports stable codes and data (ADR 0003).
+With no action flag, PowerTamer starts the core. The CLI reports stable codes and data
+(ADR 0003), with localized help and recovery hints. In PowerShell, pipe commands that print
+output to `Out-Host` so the shell waits for the release executable.
 
-- `--version`: print the package version and exit.
+- `--help` prints the CLI reference in the preferred supported Windows UI language.
+- `--version`: print the build identity and exit without starting the core.
+  A stable release prints `powertamer 0.1.0 (v0.1.0, stable)`. A clean local build prints
+  `powertamer 0.1.0-local (v0.1.0-local, local)`. Tracked Git changes add `+dirty` to
+  the local SemVer. When Git metadata is unavailable, including in a source archive without
+  `.git`, the build uses the clean local format with commit SHA, first-parent count, and build
+  timestamp unset. Build timestamps come from the commit's UTC committer time when Git
+  metadata is available.
 - `--log-dir <path>`: override the base log directory (logs use `session-<id>\core.log` inside
   `<path>`).
 - `--journal-dir <path>`: override the journal directory (contains `session-<id>.json` and
   `monitor.lock`).
+- `--config-dir <path>`: override the default `%LOCALAPPDATA%\PowerTamer\config\` when starting
+  the core, listing monitors or editing monitor or keep-awake settings.
 - `--keep-awake on|off` saves the preference for the next core start. It uses the default
-  `%LOCALAPPDATA%\PowerTamer\config\` or an explicit `--config-dir <path>`. Like `--opt-in`,
-  it exits with code `5` while the core is running or the config lock is unavailable.
+  or overridden configuration directory and exits with code `5` while the core is running or
+  the config lock is unavailable.
 - `--autostart on|off|status` configures or reads the current user's logon task. It can run
   alongside the core.
 - `--uninstall` runs offline recovery, removes the current user's logon task and prints the
-  exact executable path and data locations. It accepts `--journal-dir <path>` for a custom journal.
+  exact executable path and data locations.
 - `--list-monitors`: enumerate monitors at runtime and print `resource_id`, `resource_hash`,
-  `display`, `model`, `managed`, `state_flags`, and `physical_count` (plus any `ambiguous` outputs).
+  `display`, `model`, `managed`, `opted_in`, `wake_at_lock`, `state_flags`, and `physical_count`
+  (plus any `ambiguous` outputs).
+- `--opt-in <resource_id>`: opt a monitor instance into management using the ID from the monitor
+  list. Protective Off also requires an eligible monitor quirk. Run with the core stopped.
+- `--opt-out <resource_id>`: opt a monitor instance out of management. Run with the core stopped.
+- `--wake-at-lock true|false`: set whether the monitor may wake at the lock screen when opting
+  in or out.
 - `--restore-owned`: offline one-shot recovery. Refuses without changes if `Local\PowerTamer.Core`
   or `monitor.lock` is held or if the session does not hold the physical console. Otherwise
   acquires `monitor.lock`, reconciles inactive journals, attempts `0xD6 = 1`, and exits with `0`
