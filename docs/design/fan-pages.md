@@ -5,6 +5,13 @@ Design brief for #127, part of #119. This brief is stacked on #128. Implementati
 its proposed decisions for control, safety and recovery. The core owns all decisions about
 capabilities, ownership, profile resolution and hardware writes.
 
+**Durable and provisional parts.** Page structure, accessible curve editing, draft/confirmed
+separation, capability, ownership, safety and recovery states are the durable design. The catalog
+map, the contract needs and the proposed slices are provisional: the fan section contract and
+the qualified backend capabilities settle them. Safety semantics are ADR 0015's; where this brief
+restates them, ADR 0015 wins. The mock-backed UI and the Fan Control delegation path do not wait
+for the native motherboard prototype (#125). Real writes stay gated by their adapter, #78 and #47.
+
 ## Navigation and enablement
 
 - Add one top-level `Cooling` item after Tiers in the settings navigation. It stays visible when
@@ -460,6 +467,8 @@ in the local display zone. Keep user labels, device labels and version numbers a
 
 ### Catalog map
 
+Provisional: settled with the fan section contract.
+
 Follow [ADR 0003](../adr/0003-interface-language.md) and
 [ADR 0010](../adr/0010-message-catalogs.md). Use `fans.ftl` in each locale for module copy and
 `profiles.ftl` / `tiers.ftl` for shared profile and tier messages. The single name value is
@@ -701,6 +710,8 @@ exposure. Test locale switches with an editor and a dialog open.
 
 ## Contract needs for #46
 
+Provisional: input to the contracts work, not a contract.
+
 These are inputs to the contracts work. The current wire format supplies the envelope, action
 authorization and delivery rules. Add the following through [ADR 0006][contracts] and
 [ADR 0013][collection].
@@ -791,6 +802,8 @@ file or real journal mutations. The Svelte UI uses its normal client for every s
   and unresolved recovery. Verify shell and state behavior in both languages throughout.
 
 ## Proposed slices
+
+Provisional: the first slice is a small executable one; slices do not have to ship together.
 
 Each slice needs accepted ADR 0015, its relevant section contracts and a release-ready subset
 of the primitives from #31/#55 and shell from #51. Gate actual writes on their qualified backend
