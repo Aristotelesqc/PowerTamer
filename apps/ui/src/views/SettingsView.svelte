@@ -7,7 +7,7 @@
   import InfoBar from '../components/InfoBar.svelte';
   import NavigationView from '../components/NavigationView.svelte';
   import { setLocale, t } from '../i18n.svelte';
-  import { createSectionClient, settingsPages, type SettingsPage } from '../section-client';
+  import { createSectionClient, settingsPages, type SectionSnapshot, type SettingsPage } from '../section-client';
   import GeneralPage from './GeneralPage.svelte';
   import KeepAwakePage from './KeepAwakePage.svelte';
   import StatusPage from './StatusPage.svelte';
@@ -27,10 +27,15 @@
 
   let page = $state<SettingsPage>('status');
   const snapshot = $derived($sections.snapshots[page]);
-  const busy = $derived($sections.pending !== undefined);
+  const busy = $derived($sections.pending !== undefined || $sections.connection !== 'connected');
   const notice = $derived($sections.notice);
-  const simulated = $derived(snapshot?.capability.simulated === true ||
-    snapshot?.observed_context.simulated === true || snapshot?.effective_tier_and_control.simulated === true);
+  let lastSimulated = $state(false);
+  const simulated = $derived(snapshot ? snapshot.capability.simulated === true ||
+    snapshot.observed_context.simulated === true || snapshot.effective_tier_and_control.simulated === true :
+    lastSimulated);
+  // Keep the numeric draft editors mounted during navigation and reconnect.
+  let lastTiers = $state.raw<SectionSnapshot>();
+  const tiers = $derived($sections.snapshots.tiers ?? lastTiers);
   const scenario = $derived(snapshot?.observed_context.scenario);
   const sectionNotice = $derived.by(() => {
     switch (scenario) {
@@ -41,13 +46,45 @@
       default: return snapshot?.capability.write_role === 'unsupported' ? 'ui-section-unsupported' : undefined;
     }
   });
-  const patchMessage = $derived(notice?.kind !== 'rejected' ? undefined :
-    notice.code === 'out_of_bounds' ? 'ui-patch-bounds' :
-    notice.code === 'invariant_violation' ? 'tiers-patch-gap' : 'ui-patch-rejected-message');
+  const writeOutcome = $derived(notice?.kind === 'uncertain' || notice?.kind === 'not_dispatched' ? notice : undefined);
+  const writeOutcomeKey = $derived(writeOutcome?.kind === 'uncertain'
+    ? 'ui-patch-uncertain' : 'ui-patch-not-dispatched');
+  const pageNotice = $derived.by(() => {
+    if ($sections.connection === 'disconnected') {
+      return {
+        title: writeOutcome ? t(writeOutcomeKey) : t('ui-disconnected'),
+        message: t(writeOutcome ? 'ui-patch-reconnect-message' : 'ui-disconnected-message'),
+        tone: 'caution' as const, action: 'reconnect',
+      };
+    }
+    if ($sections.connection === 'loading') return { title: t('ui-loading') };
+    if (writeOutcome) {
+      return {
+        title: t(writeOutcomeKey), message: t(`${writeOutcomeKey}-message`),
+        tone: 'caution' as const, action: 'review', dismissible: true,
+      };
+    }
+    if (!snapshot) return { title: t('ui-section-missing') };
+    if (notice?.section === page) {
+      const message = notice.kind === 'stale' ? 'ui-patch-stale-message' :
+        notice.code === 'out_of_bounds' ? 'ui-patch-bounds' :
+        notice.code === 'invariant_violation' ? 'tiers-patch-gap' : 'ui-patch-rejected-message';
+      return { title: t(`ui-patch-${notice.kind}`), message: t(message), tone: 'caution' as const, dismissible: true };
+    }
+    if (sectionNotice) {
+      const reason = reasonKey(snapshot.capability.unavailable_reason);
+      return {
+        title: t(sectionNotice), message: reason === 'ui-reason-read-only' ? undefined : t(reason),
+        tone: 'caution' as const,
+      };
+    }
+  });
   const localeSetting = $derived($sections.snapshots.general?.desired_settings.values.locale?.value);
 
   let drawer: HTMLDialogElement;
   let drawerOpen = $state(false);
+  let menuButton = $state<HTMLButtonElement>();
+  let focusHeadingOnClose = false;
   let heading: HTMLHeadingElement;
   let main: HTMLElement;
   const drawerId = $props.id();
@@ -57,8 +94,8 @@
     const wide = matchMedia('(width >= 47.5rem)');
     const closeOnResize = () => {
       if (wide.matches && drawer.open) {
+        focusHeadingOnClose = true;
         drawer.close();
-        heading.focus();
       }
     };
     wide.addEventListener('change', closeOnResize);
@@ -67,6 +104,12 @@
       wide.removeEventListener('change', closeOnResize);
       client.close();
     };
+  });
+
+  $effect(() => {
+    if ($sections.snapshots.tiers) lastTiers = $sections.snapshots.tiers;
+    if (snapshot) lastSimulated = snapshot.capability.simulated === true ||
+      snapshot.observed_context.simulated === true || snapshot.effective_tier_and_control.simulated === true;
   });
 
   $effect(() => {
@@ -93,7 +136,7 @@
     const focused = document.activeElement;
     if (focused && main?.contains(focused)) {
       void tick().then(() => {
-        if (!focused.isConnected && document.activeElement === document.body) heading.focus();
+        if (document.activeElement === document.body) heading.focus();
       });
     }
   });
@@ -101,10 +144,31 @@
   async function selectPage(id: string): Promise<void> {
     const selected = settingsPages.find((entry) => entry === id);
     if (!selected) return;
-    if (drawer.open) drawer.close();
+    const changed = page !== selected;
     page = selected;
+    if (drawer.open) {
+      focusHeadingOnClose = changed;
+      drawer.close();
+      return;
+    }
     await tick();
     heading.focus();
+  }
+
+  async function closeDrawer(): Promise<void> {
+    if (drawer.open) return;
+    drawerOpen = false;
+    const focusHeading = focusHeadingOnClose;
+    focusHeadingOnClose = false;
+    await tick();
+    if (!drawer.open) (focusHeading ? heading : menuButton)?.focus();
+  }
+
+  async function reviewWrite(): Promise<void> {
+    if (!writeOutcome) return;
+    const { section, field } = writeOutcome;
+    await selectPage(section);
+    main.querySelector<HTMLElement>(`[data-setting="${CSS.escape(field)}"]`)?.focus();
   }
 
   function openDrawer(): void {
@@ -119,40 +183,37 @@
     <NavigationView label={t('ui-navigation')} {items} current={page} onSelect={selectPage} />
   </div>
   <div class="menu">
-    <Button variant="subtle" aria-expanded={drawerOpen} aria-controls={drawerId} onclick={openDrawer}>
+    <Button bind:element={menuButton} variant="subtle" aria-expanded={drawerOpen}
+      aria-controls={drawerId} onclick={openDrawer}>
       {t('ui-menu')}
     </Button>
   </div>
-  <dialog id={drawerId} aria-label={t('ui-navigation')} closedby="any" bind:this={drawer}
-    onclose={() => (drawerOpen = drawer.open)}>
+  <dialog id={drawerId} aria-label={t('ui-navigation')} closedby="any" bind:this={drawer} onclose={closeDrawer}>
     <Button variant="subtle" onclick={() => drawer.close()}>{t('ui-close-menu')}</Button>
     <NavigationView label={t('ui-navigation')} {items} current={page} onSelect={selectPage} />
   </dialog>
 
   <main aria-labelledby={headingId} bind:this={main}>
-    <h1 id={headingId} tabindex="-1" bind:this={heading}>{t(titles[page])}</h1>
+    <div class="page-header">
+      <h1 id={headingId} tabindex="-1" bind:this={heading}>{t(titles[page])}</h1>
+      {#if simulated}<small title={t('ui-simulated-message')}>{t('ui-simulated')}</small>{/if}
+    </div>
     <div class="rows">
-      <InfoBar open={$sections.connection === 'disconnected'} tone="caution"
-        title={t('ui-disconnected')} message={t('ui-disconnected-message')}>
+      <InfoBar open={!!pageNotice} title={pageNotice?.title ?? ''} tone={pageNotice?.tone}
+        message={pageNotice?.message}
+        dismiss={pageNotice?.dismissible ? { label: t('ui-dismiss-notice'), onclick: client.dismissNotice } : undefined}>
         {#snippet action()}
-          <Button aria-disabled={busy || undefined} onclick={() => { void client.refresh(); }}>
-            {t('ui-reconnect')}
-          </Button>
+          {#if pageNotice?.action === 'reconnect'}
+            <Button aria-disabled={$sections.pending !== undefined || undefined}
+              onclick={() => { void client.refresh(); }}>
+              {t('ui-reconnect')}
+            </Button>
+          {:else if pageNotice?.action === 'review' && writeOutcome &&
+              $sections.snapshots[writeOutcome.section]?.desired_settings.values[writeOutcome.field]}
+            <Button onclick={reviewWrite}>{t('ui-review-current-value')}</Button>
+          {/if}
         {/snippet}
       </InfoBar>
-      <InfoBar open={$sections.connection === 'loading'} title={t('ui-loading')} />
-      <InfoBar open={$sections.connection === 'connected' && !snapshot} title={t('ui-section-missing')} />
-      <InfoBar open={simulated} title={t('ui-simulated')} message={t('ui-simulated-message')} />
-      <InfoBar open={sectionNotice !== undefined} tone="caution"
-        title={sectionNotice ? t(sectionNotice) : ''}
-        message={sectionNotice && reasonKey(snapshot?.capability.unavailable_reason) !== 'ui-reason-read-only'
-          ? t(reasonKey(snapshot?.capability.unavailable_reason)) : undefined} />
-      <InfoBar open={notice?.kind === 'interrupted' || notice?.section === page} tone="caution"
-        title={notice ? t(`ui-patch-${notice.kind}`) : ''}
-        message={notice?.kind === 'stale' ? t('ui-patch-stale-message') :
-          notice?.kind === 'interrupted' ? t('ui-patch-interrupted-message') :
-          patchMessage ? t(patchMessage) : undefined}
-        dismiss={{ label: t('ui-dismiss-notice'), onclick: client.dismissNotice }} />
       {#if snapshot}
         {#if page === 'status'}
           <StatusPage {snapshot} />
@@ -160,9 +221,14 @@
           <GeneralPage {snapshot} {busy} patch={client.patch} />
         {:else if page === 'keepAwake'}
           <KeepAwakePage {snapshot} {busy} patch={client.patch} />
-        {:else}
-          <TiersPage {snapshot} {busy} patch={client.patch} />
         {/if}
+      {/if}
+      {#if tiers}
+        <div hidden={page !== 'tiers' || !snapshot}>
+          <div class="rows">
+            <TiersPage snapshot={tiers} {busy} patch={client.patch} />
+          </div>
+        </div>
       {/if}
     </div>
   </main>
@@ -200,9 +266,16 @@
     max-block-size: 100%;
     margin: 0;
     padding: var(--space-4);
+    border: var(--stroke-width) solid var(--stroke-card);
     border-block-width: 0;
     border-inline-start-width: 0;
+    background-color: var(--surface-dialog);
+    color: var(--text-primary);
     overscroll-behavior: contain;
+  }
+
+  dialog::backdrop {
+    background-color: var(--surface-scrim);
   }
 
   dialog[open] {
@@ -216,8 +289,16 @@
     max-inline-size: var(--content-max);
   }
 
-  h1 {
+  .page-header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: var(--space-2);
     margin-block-end: var(--space-4);
+  }
+
+  h1 {
+    margin-block: 0;
     overflow-wrap: anywhere;
   }
 

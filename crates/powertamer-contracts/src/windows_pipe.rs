@@ -3,8 +3,9 @@
 use std::ffi::c_void;
 use std::future::{Future, poll_fn};
 use std::io;
+use std::os::windows::ffi::OsStringExt;
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::ptr::{null, null_mut};
 use std::task::Poll;
 
@@ -180,12 +181,21 @@ pub fn open(name: &str) -> io::Result<NamedPipeClient> {
 }
 
 #[derive(Clone, Copy)]
-pub enum Peer {
+pub enum Peer<'a> {
     Client,
-    Server,
+    Server { expected_image: &'a Path },
 }
 
-pub fn verify_peer(pipe: &impl AsRawHandle, peer: Peer) -> io::Result<()> {
+/// Check the account and session of a peer on the ordinary PowerTamer pipe.
+///
+/// The DACL and session check isolate other accounts and sessions. A basename
+/// is only an image sanity check: when the genuine listener is absent, a
+/// same-user executable named `powertamer.exe` can impersonate a server that
+/// clients check by basename alone. The client supplies its own expected path
+/// as defense in depth. Code running as the same user can still tamper with a
+/// writable portable installation. Never reuse this check for the elevated
+/// helper (#47).
+pub fn verify_peer(pipe: &impl AsRawHandle, peer: Peer<'_>) -> io::Result<()> {
     let pipe = pipe.as_raw_handle();
     let mut pid = 0;
     let mut client_session = 0;
@@ -194,14 +204,12 @@ pub fn verify_peer(pipe: &impl AsRawHandle, peer: Peer) -> io::Result<()> {
     unsafe {
         check(match peer {
             Peer::Client => GetNamedPipeClientProcessId(pipe, &mut pid),
-            Peer::Server => GetNamedPipeServerProcessId(pipe, &mut pid),
+            Peer::Server { .. } => GetNamedPipeServerProcessId(pipe, &mut pid),
         })?;
         check(GetNamedPipeClientSessionId(pipe, &mut client_session))?;
         check(GetNamedPipeServerSessionId(pipe, &mut server_session))?;
     }
-    if client_session != server_session {
-        return Err(io::ErrorKind::PermissionDenied.into());
-    }
+    verify_session(client_session, server_session)?;
     // SAFETY: pid was obtained from the connected pipe. OpenProcess returns an owned handle.
     let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
     if process.is_null() {
@@ -215,21 +223,12 @@ pub fn verify_peer(pipe: &impl AsRawHandle, peer: Peer) -> io::Result<()> {
     check(unsafe {
         QueryFullProcessImageNameW(process.as_raw_handle(), 0, image.as_mut_ptr(), &mut len)
     })?;
-    let image = String::from_utf16_lossy(&image[..len as usize]);
-    let basename = Path::new(&image).file_name().and_then(|name| name.to_str());
-    if basename.is_none()
-        || (matches!(peer, Peer::Server)
-            && !basename.is_some_and(|name| name.eq_ignore_ascii_case("powertamer.exe")))
-    {
-        return Err(io::ErrorKind::PermissionDenied.into());
-    }
+    let image = std::ffi::OsString::from_wide(&image[..len as usize]);
     match TokenUserBuffer::read(process.as_raw_handle()) {
         Ok(peer) => {
             let user = TokenUserBuffer::current()?;
-            // SAFETY: Both buffers own valid SIDs and remain live for comparison.
-            if unsafe { EqualSid(peer.sid(), user.sid()) } == 0 {
-                return Err(io::ErrorKind::PermissionDenied.into());
-            }
+            // SAFETY: Both token buffers own valid SIDs for the duration of the call.
+            unsafe { verify_user(peer.sid(), user.sid()) }?;
         }
         // An elevated same-user process may deny token query. The DACL,
         // session checks and accessible process image still apply.
@@ -237,6 +236,37 @@ pub fn verify_peer(pipe: &impl AsRawHandle, peer: Peer) -> io::Result<()> {
             if error.raw_os_error() == Some(ERROR_ACCESS_DENIED as i32)
                 && matches!(peer, Peer::Client) => {}
         Err(error) => return Err(error),
+    }
+    verify_image(Path::new(&image), peer, Path::canonicalize)
+}
+
+fn verify_session(client: u32, server: u32) -> io::Result<()> {
+    (client == server)
+        .then_some(())
+        .ok_or_else(|| io::ErrorKind::PermissionDenied.into())
+}
+
+// Both pointers must refer to live, valid SIDs for the call.
+unsafe fn verify_user(peer: *mut c_void, current: *mut c_void) -> io::Result<()> {
+    // SAFETY: The caller guarantees valid SID pointers.
+    (unsafe { EqualSid(peer, current) } != 0)
+        .then_some(())
+        .ok_or_else(|| io::ErrorKind::PermissionDenied.into())
+}
+
+fn verify_image(
+    image: &Path,
+    peer: Peer<'_>,
+    canonicalize: impl Fn(&Path) -> io::Result<PathBuf>,
+) -> io::Result<()> {
+    let Some(basename) = image.file_name() else {
+        return Err(io::ErrorKind::PermissionDenied.into());
+    };
+    if let Peer::Server { expected_image } = peer
+        && (!basename.eq_ignore_ascii_case("powertamer.exe")
+            || canonicalize(image)? != canonicalize(expected_image)?)
+    {
+        return Err(io::ErrorKind::PermissionDenied.into());
     }
     Ok(())
 }
@@ -296,7 +326,9 @@ pub async fn race<A, B>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use windows_sys::Win32::Security::Authorization::{GetSecurityInfo, SE_KERNEL_OBJECT};
+    use windows_sys::Win32::Security::Authorization::{
+        ConvertStringSidToSidW, GetSecurityInfo, SE_KERNEL_OBJECT,
+    };
     use windows_sys::Win32::Security::{
         ACCESS_ALLOWED_ACE, DACL_SECURITY_INFORMATION, GetAce, GetSecurityDescriptorControl,
         SE_DACL_PROTECTED,
@@ -306,6 +338,46 @@ mod tests {
     fn pipe_names_include_decimal_session_or_explicit_unknown() {
         assert_eq!(pipe_name(Some(42)), r"\\.\pipe\PowerTamer.Core.v1.s42");
         assert_eq!(pipe_name(None), r"\\.\pipe\PowerTamer.Core.v1.s-unknown");
+    }
+
+    #[test]
+    fn rejects_other_sessions() {
+        assert!(verify_session(42, 42).is_ok());
+        assert_eq!(
+            verify_session(42, 43).unwrap_err().kind(),
+            io::ErrorKind::PermissionDenied
+        );
+    }
+
+    #[test]
+    fn rejects_a_different_account_sid() {
+        let current = TokenUserBuffer::current().unwrap();
+        let mut other = null_mut();
+        // SAFETY: The string is terminated and the output receives an owned SID.
+        check(unsafe { ConvertStringSidToSidW(wide("S-1-5-7").as_ptr(), &mut other) }).unwrap();
+        let _allocation = LocalAllocation(other);
+        // SAFETY: The current token buffer and the allocated SID are both live.
+        unsafe {
+            assert!(verify_user(current.sid(), current.sid()).is_ok());
+            assert_eq!(
+                verify_user(other, current.sid()).unwrap_err().kind(),
+                io::ErrorKind::PermissionDenied
+            );
+        }
+    }
+
+    #[test]
+    fn requires_the_expected_server_image_even_with_the_same_basename() {
+        let expected_image = Path::new(r"install\powertamer.exe");
+        let peer = Peer::Server { expected_image };
+        let normalized = |path: &Path| Ok(path.to_owned());
+        assert!(verify_image(expected_image, peer, normalized).is_ok());
+        assert_eq!(
+            verify_image(Path::new(r"other\powertamer.exe"), peer, normalized)
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::PermissionDenied
+        );
     }
 
     #[test]

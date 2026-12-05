@@ -1,12 +1,12 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod autostart;
+mod build_info;
 mod cli;
 mod clock;
 mod core;
 mod events;
 mod gate;
-#[cfg(any(windows, test))]
 mod i18n;
 mod journal;
 #[cfg(any(windows, test))]
@@ -39,6 +39,7 @@ enum CliAction {
         config_dir: Option<PathBuf>,
     },
     Version,
+    Help,
     Mock {
         states: Vec<(String, String)>,
     },
@@ -95,6 +96,7 @@ enum CliError {
 enum RequestedMode {
     Run,
     Version,
+    Help,
     Mock,
     ListMonitors,
     OptIn(String),
@@ -150,6 +152,8 @@ where
     while let Some(arg) = iter.next() {
         if arg == "--version" {
             set_mode(&mut mode, RequestedMode::Version)?;
+        } else if arg == "--help" {
+            set_mode(&mut mode, RequestedMode::Help)?;
         } else if arg == "--mock" {
             set_mode(&mut mode, RequestedMode::Mock)?;
         } else if let Some(value) = arg.strip_prefix("--mock-state=") {
@@ -259,10 +263,11 @@ where
     let chosen = mode.unwrap_or(RequestedMode::Run);
     if (!mock_states.is_empty() && chosen != RequestedMode::Mock)
         || (chosen == RequestedMode::Mock && (log_dir.is_some() || journal_dir.is_some()))
-        || (matches!(chosen, RequestedMode::Autostart(_)) && journal_dir.is_some())
+        || (matches!(chosen, RequestedMode::Autostart(_) | RequestedMode::Help)
+            && journal_dir.is_some())
         || (matches!(
             chosen,
-            RequestedMode::Autostart(_) | RequestedMode::Uninstall
+            RequestedMode::Autostart(_) | RequestedMode::Uninstall | RequestedMode::Help
         ) && log_dir.is_some())
     {
         return Err(CliError::ConflictingActions);
@@ -292,6 +297,7 @@ where
             config_dir,
         }),
         RequestedMode::Version => Ok(CliAction::Version),
+        RequestedMode::Help => Ok(CliAction::Help),
         RequestedMode::Mock => Ok(CliAction::Mock {
             states: mock_states,
         }),
@@ -347,7 +353,15 @@ fn main() -> ExitCode {
             attach_parent_console();
             match other {
                 Ok(CliAction::Version) => {
-                    cli::write_stdout_lines(&[format!("powertamer {}", env!("CARGO_PKG_VERSION"))]);
+                    cli::write_stdout_lines(&[build_info::version_line()]);
+                    ExitCode::SUCCESS
+                }
+                Ok(CliAction::Help) => {
+                    #[cfg(windows)]
+                    let language = i18n::windows_ui_language();
+                    #[cfg(not(windows))]
+                    let language: Option<String> = None;
+                    cli::write_stdout_lines(&[i18n::cli_help(language.as_deref())]);
                     ExitCode::SUCCESS
                 }
                 Ok(CliAction::Mock { states }) => run_mock(states),
@@ -513,6 +527,82 @@ mod tests {
 
     fn args(items: &[&str]) -> Vec<String> {
         items.iter().map(|s| (*s).to_string()).collect()
+    }
+
+    #[test]
+    fn parses_help_as_an_exclusive_cli_action() {
+        assert_eq!(
+            parse_args(args(&["powertamer", "--help"])),
+            Ok(CliAction::Help)
+        );
+        for flag in [
+            "--version",
+            "--log-dir=logs",
+            "--journal-dir=journal",
+            "--config-dir=config",
+        ] {
+            assert_eq!(
+                parse_args(args(&["powertamer", "--help", flag])),
+                Err(CliError::ConflictingActions)
+            );
+        }
+    }
+
+    #[test]
+    fn parses_mock_with_ordered_states_and_rejects_other_actions() {
+        assert_eq!(
+            parse_args(args(&["powertamer", "--mock"])),
+            Ok(CliAction::Mock { states: vec![] })
+        );
+        let expected = Ok(CliAction::Mock {
+            states: vec![
+                ("tiers".into(), "conflict".into()),
+                ("status".into(), "unknown".into()),
+            ],
+        });
+        assert_eq!(
+            parse_args(args(&[
+                "powertamer",
+                "--mock",
+                "--mock-state=tiers=conflict",
+                "--mock-state=status=unknown",
+            ])),
+            expected
+        );
+        assert_eq!(
+            parse_args(args(&[
+                "powertamer",
+                "--mock-state=tiers=conflict",
+                "--mock-state=status=unknown",
+                "--mock",
+            ])),
+            expected
+        );
+        for value in ["--mock-state=tiers", "--mock-state="] {
+            assert_eq!(
+                parse_args(args(&["powertamer", "--mock", value])),
+                Err(CliError::InvalidMockState)
+            );
+        }
+        for extra in [
+            &["--mock-state=tiers=conflict"][..],
+            &["--help", "--mock-state=tiers=conflict"][..],
+            &["--mock", "--help"][..],
+            &["--mock", "--version"][..],
+            &["--mock", "--list-monitors"][..],
+            &["--mock", "--log-dir=logs"][..],
+            &["--mock", "--journal-dir=journal"][..],
+            &["--mock", "--config-dir=config"][..],
+            &["--mock", "--wake-at-lock=true"][..],
+        ] {
+            let mut argv = vec!["powertamer"];
+            argv.extend_from_slice(extra);
+            assert_eq!(
+                parse_args(args(&argv)),
+                Err(CliError::ConflictingActions),
+                "{extra:?}"
+            );
+        }
     }
 
     #[test]

@@ -1,11 +1,11 @@
 //! The session pipe hosts a control backend. The v1 mock is the first backend.
 
 use std::collections::VecDeque;
-use std::future::pending;
+use std::future::{Future, pending};
 use std::io;
 use std::os::windows::io::{AsRawHandle, BorrowedHandle};
 use std::sync::{Arc, Mutex, Weak};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use powertamer_contracts::windows_pipe::{self, First, Peer, race, receive, send};
 use powertamer_contracts::*;
@@ -16,7 +16,7 @@ use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::windows::named_pipe::NamedPipeServer;
 use tokio::sync::Notify;
 use tokio::task::JoinSet;
-use tokio::time::timeout;
+use tokio::time::{sleep, timeout};
 use windows_sys::Win32::Foundation::{ERROR_BROKEN_PIPE, ERROR_NO_DATA, ERROR_PIPE_NOT_CONNECTED};
 use windows_sys::Win32::Storage::FileSystem::FlushFileBuffers;
 
@@ -39,41 +39,114 @@ pub(crate) fn run(scenarios: Scenarios) -> io::Result<()> {
 }
 
 async fn serve(name: &str, session: Option<u32>, backend: impl Sections) -> io::Result<()> {
-    let server = Arc::new(Mutex::new(Server {
-        backend,
-        clock: SystemClock::new(),
-        peers: Vec::new(),
-        next_subscription: 0,
-        seq: 0,
-    }));
-    let mut slots = JoinSet::new();
-    for index in 0..MAX_CONCURRENT_CLIENTS {
-        let pipe = windows_pipe::listen(name, index == 0)?;
-        slots.spawn(slot(pipe, session, server.clone()));
-    }
-    slots.join_next().await.expect("at least one listener")?
+    let server = Arc::new(Mutex::new(Server::new(backend)));
+    supervise(name, |slot| run_slot(slot, session, server.clone())).await
 }
 
-async fn slot(
-    mut pipe: NamedPipeServer,
+const SLOT_RETRY_DELAYS: [Duration; 3] = [
+    Duration::from_millis(20),
+    Duration::from_millis(50),
+    Duration::from_millis(100),
+];
+
+struct Slot {
+    pipe: NamedPipeServer,
+    replacement_attempts: usize,
+}
+
+async fn supervise<F>(name: &str, mut run: impl FnMut(Slot) -> F) -> io::Result<()>
+where
+    F: Future<Output = (Slot, io::Error)> + Send + 'static,
+{
+    let mut slots = JoinSet::new();
+    slots.spawn(run(Slot {
+        pipe: windows_pipe::listen(name, true)?,
+        replacement_attempts: 0,
+    }));
+    for _ in 1..MAX_CONCURRENT_CLIENTS {
+        let slot = match windows_pipe::listen(name, false) {
+            Ok(pipe) => Some(Slot {
+                pipe,
+                replacement_attempts: 0,
+            }),
+            Err(_) => replace_slot(name, 0).await,
+        };
+        if let Some(slot) = slot {
+            slots.spawn(run(slot));
+        }
+    }
+    loop {
+        let (failed, error) = slots.join_next().await.expect("at least one listener")?;
+        if slots.is_empty() {
+            // Recreating the final failed handle would release name ownership.
+            return Err(error);
+        }
+        // Other slots retain their handles, even if they have returned an error
+        // that the supervisor has yet to collect. Free this instance's capacity.
+        let attempts = failed.replacement_attempts;
+        drop(failed);
+        if let Some(slot) = replace_slot(name, attempts).await {
+            slots.spawn(run(slot));
+        }
+    }
+}
+
+async fn replace_slot(name: &str, attempts: usize) -> Option<Slot> {
+    for (index, &delay) in SLOT_RETRY_DELAYS.iter().enumerate().skip(attempts) {
+        sleep(delay).await;
+        if let Ok(pipe) = windows_pipe::listen(name, false) {
+            return Some(Slot {
+                pipe,
+                replacement_attempts: index + 1,
+            });
+        }
+    }
+    None
+}
+
+async fn run_slot(
+    mut slot: Slot,
     session: Option<u32>,
     server: SharedServer<impl Sections>,
-) -> io::Result<()> {
-    // Keep every instance open and rearm the same handle after each client.
-    loop {
-        match pipe.connect().await {
-            Ok(()) => {
-                let mut client = Connected(&mut pipe);
-                if windows_pipe::verify_peer(client.0, Peer::Client).is_ok()
-                    && link(client.0, session, &server).await
-                {
-                    client.drain_terminal_frame().await?;
+) -> (Slot, io::Error) {
+    let error = slot
+        .serve_clients(session, &server)
+        .await
+        .expect_err("slot runs until an I/O error");
+    (slot, error)
+}
+
+impl Slot {
+    async fn serve_clients(
+        &mut self,
+        session: Option<u32>,
+        server: &SharedServer<impl Sections>,
+    ) -> io::Result<()> {
+        let mut aborted_accepts = 0;
+        loop {
+            match self.pipe.connect().await {
+                Ok(()) => {
+                    let pipe = &mut self.pipe;
+                    if windows_pipe::verify_peer(pipe, Peer::Client).is_ok()
+                        && link(pipe, session, server).await
+                    {
+                        drain_terminal_frame(pipe).await?;
+                    } else {
+                        disconnect(pipe)?;
+                    }
+                    aborted_accepts = 0;
+                    self.replacement_attempts = 0;
                 }
+                Err(error) if is_disconnected(&error) => {
+                    let Some(&delay) = SLOT_RETRY_DELAYS.get(aborted_accepts) else {
+                        return Err(error);
+                    };
+                    disconnect(&self.pipe)?;
+                    aborted_accepts += 1;
+                    sleep(delay).await;
+                }
+                Err(error) => return Err(error),
             }
-            Err(error) if is_disconnected(&error) => {
-                disconnect(&pipe)?;
-            }
-            Err(error) => return Err(error),
         }
     }
 }
@@ -97,33 +170,25 @@ fn disconnect(pipe: &NamedPipeServer) -> io::Result<()> {
     })
 }
 
-struct Connected<'a>(&'a mut NamedPipeServer);
-
-impl Connected<'_> {
-    async fn drain_terminal_frame(&mut self) -> io::Result<()> {
-        // DisconnectNamedPipe discards unread bytes. Let Windows wait for the
-        // final frame to be read, on a worker and only for the write deadline.
-        // SAFETY: The reference keeps the source handle live through duplication.
-        let handle =
-            unsafe { BorrowedHandle::borrow_raw(self.0.as_raw_handle()) }.try_clone_to_owned()?;
-        let mut flush = tokio::task::spawn_blocking(move || {
-            // SAFETY: The worker owns the live pipe handle for this call.
-            unsafe { FlushFileBuffers(handle.as_raw_handle()) };
-        });
-        if timeout(CONTROL_TIMEOUT, &mut flush).await.is_err() {
-            disconnect(self.0)?;
-            // A disconnected instance releases the flush. Do not rearm it until
-            // the worker stops using the old connection.
-            flush.await?;
-        }
-        Ok(())
+async fn drain_terminal_frame(pipe: &NamedPipeServer) -> io::Result<()> {
+    // DisconnectNamedPipe discards unread bytes. Let Windows wait for the
+    // final frame to be read, on a worker and only for the write deadline.
+    // SAFETY: The reference keeps the source handle live through duplication.
+    let handle =
+        unsafe { BorrowedHandle::borrow_raw(pipe.as_raw_handle()) }.try_clone_to_owned()?;
+    let mut flush = tokio::task::spawn_blocking(move || {
+        // SAFETY: The worker owns the live pipe handle for this call.
+        unsafe { FlushFileBuffers(handle.as_raw_handle()) };
+    });
+    let flushed = timeout(CONTROL_TIMEOUT, &mut flush).await;
+    disconnect(pipe)?;
+    match flushed {
+        Ok(result) => result?,
+        // A disconnected instance releases the flush. Rearm after the worker
+        // stops using the old connection.
+        Err(_) => flush.await?,
     }
-}
-
-impl Drop for Connected<'_> {
-    fn drop(&mut self) {
-        let _ = disconnect(self.0);
-    }
+    Ok(())
 }
 
 trait Sections: Send + 'static {
@@ -482,6 +547,16 @@ struct UnsubscribeParams {
 }
 
 impl<B: Sections> Server<B> {
+    fn new(backend: B) -> Self {
+        Self {
+            backend,
+            clock: SystemClock::new(),
+            peers: Vec::new(),
+            next_subscription: 0,
+            seq: 0,
+        }
+    }
+
     fn request(&mut self, link: &Link, request: &Request) -> Result<Value, RpcError> {
         let params = &request.params;
         match request.method.as_str() {

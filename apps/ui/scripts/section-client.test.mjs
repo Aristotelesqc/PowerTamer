@@ -2,12 +2,27 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createSectionClient } from '../src/section-client.ts';
 
-function snapshot(section, revision, value) {
-  return { section, revision, desired_settings: { values: { enabled: { value } } } };
+function setting(value, source_revision = 0) {
+  return { value, source_revision, source_profile_id: 'baseline', policy_layer: 'tier_policy', conflict_or_skip_reason: null };
 }
 
-const settings = (revision, value) => snapshot('tiers', revision, value);
+function snapshot(section, revision, value, connection_epoch = 'first', values = {}) {
+  return {
+    section, revision, connection_epoch,
+    capability: { scope: 'machine', write_role: 'authorized_writer', unavailable_reason: null, owner_hint: null },
+    desired_settings: { profile_id: 'baseline', values: { enabled: setting(value, revision), ...values } },
+  };
+}
+
+const settings = (revision, value, epoch) => snapshot('tiers', revision, value, epoch);
+const thresholds = (revision, exit = 50, enter = 25, epoch = 'first') => snapshot('tiers', revision, false, epoch, {
+  drowsy_exit_core_pct: setting(exit),
+  drowsy_enter_core_pct: setting(enter),
+});
 const enable = { op: 'override', value: true };
+const changeExit = { op: 'override', value: 55 };
+const exitField = 'drowsy_exit_core_pct';
+const exitDependencies = ['drowsy_enter_core_pct'];
 
 function harness() {
   const requests = [];
@@ -70,8 +85,9 @@ test('reads the initial list after subscribing, then accepts only newer section 
 test('resync replaces all entries and permits a restarted core to reuse revisions', async () => {
   const h = harness();
   await start(h, settings(12, true), snapshot('status', 6));
-  const baseline = settings(1, false);
+  const baseline = settings(1, false, 'second');
   h.resync(baseline);
+  h.change(settings(13, true));
   assert.deepEqual(h.current.snapshots, { tiers: baseline });
   h.close();
 });
@@ -86,6 +102,8 @@ test('a list response cannot overwrite the resync and a following section event'
   h.requests[0].resolve({ sections: [settings(1, false)] });
   await refresh;
   assert.equal(h.tiers.revision, 2);
+  h.resync(settings(1, false));
+  assert.equal(h.tiers.revision, 2);
   h.close();
 });
 
@@ -97,7 +115,7 @@ test('patch sends the displayed revision and only changes the cached value on co
   const call = h.requests.at(-1);
   assert.equal(call.command, 'section_patch');
   assert.deepEqual(call.args, { params: {
-    section: 'tiers', expected_revision: 3, patches: { enabled: enable },
+    section: 'tiers', expected_revision: 3, connection_epoch: 'first', patches: { enabled: enable },
   } });
   assert.equal(h.tiers, initial);
   assert.equal(h.current.pending, 'tiers');
@@ -162,26 +180,62 @@ test('a definitive rejection leaves only the confirmed value', async () => {
   h.requests.at(-1).reject({ error_code: 'invariant_violation' });
   await patch;
   assert.equal(h.tiers, initial);
-  assert.deepEqual(h.current.notice, { section: 'tiers', kind: 'rejected', code: 'invariant_violation' });
+  assert.deepEqual(h.current.notice, {
+    section: 'tiers', field: 'enabled', kind: 'rejected', code: 'invariant_violation',
+  });
   assert.equal(h.requests.length, 2);
   h.close();
 });
 
-test('an interrupted patch blocks more writes until a read and never replays', async () => {
+test('an authorization rejection can refresh capability at the same revision', async () => {
+  const h = harness();
+  const initial = thresholds(1);
+  await start(h, initial);
+  const attempt = h.patch(initial, exitField, changeExit, exitDependencies);
+  h.requests.at(-1).reject({ error_code: 'unauthorized_writer' });
+  await Promise.resolve();
+  const yielded = { ...initial, capability: { ...initial.capability, write_role: 'read_only_yielding' } };
+  h.requests.at(-1).resolve(yielded);
+  assert.equal(await attempt, 'rejected');
+  assert.equal(h.tiers, yielded);
+  assert.equal(await h.patch(initial, exitField, changeExit, exitDependencies), 'stale');
+  assert.equal(h.requests.length, 3);
+  h.close();
+});
+
+test('an uncertain patch re-reads the actual value without replaying the write', async () => {
+  const h = harness();
+  const initial = thresholds(1);
+  await start(h, initial);
+  const patch = h.patch(initial, exitField, changeExit, exitDependencies);
+  h.disconnect();
+  h.requests.at(-1).reject({ error_code: 'degraded', details: { write_outcome: 'uncertain' } });
+  assert.equal(await patch, 'uncertain');
+  assert.equal(h.current.connection, 'loading');
+  assert.equal(h.tiers, undefined);
+  assert.equal(h.current.notice.kind, 'uncertain');
+  await h.patch(initial, exitField, changeExit, exitDependencies);
+  assert.equal(h.requests.at(-1).command, 'section_list');
+  h.requests.at(-1).resolve({ sections: [thresholds(1, 55, 25, 'second')] });
+  await Promise.resolve();
+  assert.equal(h.tiers.desired_settings.values[exitField].value, 55);
+  assert.equal(h.current.notice.kind, 'uncertain');
+  assert.deepEqual(h.requests.map(({ command }) => command), ['section_list', 'section_patch', 'section_list']);
+  h.close();
+});
+
+test('a queued write reports not dispatched and a failed read leaves it visible on disconnect', async () => {
   const h = harness();
   const initial = settings(1, false);
   await start(h, initial);
   const patch = h.patch(initial, 'enabled', enable);
-  h.requests.at(-1).reject({ error_code: 'timeout' });
-  await patch;
+  h.requests.at(-1).reject({ error_code: 'degraded', details: { write_outcome: 'not_dispatched' } });
+  assert.equal(await patch, 'not_dispatched');
+  assert.equal(h.requests.at(-1).command, 'section_list');
+  h.requests.at(-1).reject({ error_code: 'degraded' });
+  await Promise.resolve();
   assert.equal(h.current.connection, 'disconnected');
-  assert.equal(h.tiers, undefined);
-  assert.equal(h.current.notice.kind, 'interrupted');
-  await h.patch(initial, 'enabled', enable);
-  assert.equal(h.requests.length, 2);
-  await start(h, settings(2, true));
-  assert.equal(h.tiers.desired_settings.values.enabled.value, true);
-  assert.equal(h.requests.length, 3);
+  assert.equal(h.current.notice.kind, 'not_dispatched');
   h.close();
 });
 
@@ -191,13 +245,66 @@ test('a disconnect during a patch invalidates any late response', async () => {
   await start(h, initial);
   const patch = h.patch(initial, 'enabled', enable);
   h.disconnect();
-  assert.equal(h.current.notice.kind, 'interrupted');
+  assert.equal(h.tiers, undefined);
   h.requests.at(-1).resolve(settings(2, true));
   await patch;
   assert.equal(h.current.connection, 'disconnected');
   assert.deepEqual(h.current.snapshots, {});
   h.close();
 });
+
+test('one deliberate Apply uses the latest revision when only another field changed', async () => {
+  const h = harness();
+  const initial = thresholds(1);
+  await start(h, initial);
+  h.change(thresholds(2));
+  assert.equal(h.requests.length, 1);
+  const result = h.patch(initial, exitField, changeExit, exitDependencies);
+  assert.deepEqual(h.requests.at(-1).args.params, {
+    section: 'tiers', expected_revision: 2, connection_epoch: 'first', patches: { [exitField]: changeExit },
+  });
+  h.requests.at(-1).resolve(thresholds(3, 55));
+  assert.equal(await result, 'applied');
+  h.close();
+});
+
+test('a rejected revision requires a separate Apply after fresh evidence is read', async () => {
+  const h = harness();
+  const initial = thresholds(1);
+  await start(h, initial);
+  const attempt = h.patch(initial, exitField, changeExit, exitDependencies);
+  h.requests.at(-1).reject({ error_code: 'revision_conflict' });
+  await Promise.resolve();
+  h.requests.at(-1).resolve(thresholds(2));
+  assert.equal(await attempt, 'stale');
+  assert.deepEqual(h.requests.map(({ command }) => command), ['section_list', 'section_patch', 'section_get']);
+  const resubmit = h.patch(initial, exitField, changeExit, exitDependencies);
+  assert.equal(h.requests.at(-1).args.params.expected_revision, 2);
+  h.requests.at(-1).resolve(thresholds(3, 55));
+  assert.equal(await resubmit, 'applied');
+  h.close();
+});
+
+for (const [name, latest] of [
+  ['the edited value changes', thresholds(2, 60)],
+  ['the paired threshold changes', thresholds(2, 50, 30)],
+  ['the new connection reuses the revision', thresholds(1, 50, 25, 'second')],
+  ['ownership changes', {
+    ...thresholds(2),
+    capability: { ...thresholds(2).capability, write_role: 'read_only_yielding', owner_hint: 'external_owner' },
+  }],
+]) {
+  test(`a draft is declined when ${name}`, async () => {
+    const h = harness();
+    const initial = thresholds(1);
+    await start(h, initial);
+    if (latest.connection_epoch === initial.connection_epoch) h.change(latest);
+    else h.resync(latest);
+    assert.equal(await h.patch(initial, exitField, changeExit, exitDependencies), 'stale');
+    assert.equal(h.requests.length, 1);
+    h.close();
+  });
+}
 
 test('an idle disconnect clears snapshots and ignores section changes until reconnect', async () => {
   const h = harness();

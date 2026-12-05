@@ -1,8 +1,14 @@
 <script lang="ts">
   import Button from '../components/Button.svelte';
+  import Dialog from '../components/Dialog.svelte';
   import InfoBar from '../components/InfoBar.svelte';
   import NavigationView from '../components/NavigationView.svelte';
+  import NumberInput from '../components/NumberInput.svelte';
+  import PopupMenu from '../components/PopupMenu.svelte';
+  import Select from '../components/Select.svelte';
   import SettingsCard from '../components/SettingsCard.svelte';
+  import SettingsExpander from '../components/SettingsExpander.svelte';
+  import Slider from '../components/Slider.svelte';
   import ToggleSwitch from '../components/ToggleSwitch.svelte';
   import { createBundle, resolve } from '../i18n.svelte';
   import enSource from '../../../../locales/en/ui-preview.ftl?raw';
@@ -23,6 +29,7 @@
   let reviewed = $state({ info: false, success: false, caution: false, critical: false });
   const buttons = ['standard', 'accent', 'subtle'] as const;
   const tones = ['info', 'success', 'caution', 'critical'] as const;
+  const dialogExamples = ['standard', 'wide', 'review'] as const;
   const navItems = $derived([
     { id: 'first', label: text('preview-nav-first'), icon: monitor },
     { id: 'disabled', label: text('preview-nav-disabled'), disabled: true },
@@ -35,6 +42,46 @@
     { id: 'disabled-off', checked: false, disabled: true },
     { id: 'disabled-on', checked: true, disabled: true },
   ] as const;
+
+  let collapsedSampleOpen = $state(false);
+  let expandedSampleOpen = $state(true);
+  let selection = $state('');
+  let sliderValue = $state(45);
+  let numberValue = $state(30);
+  let dialogExample = $state<(typeof dialogExamples)[number]>();
+  let dialogResult = $state<'close' | 'escape' | 'primary'>();
+  let menuResult = $state<string>();
+  let includeDisplays = $state(true);
+  let includeTimers = $state(false);
+  let profile = $state('balanced');
+  const id = $props.id();
+  const numberHelp = `${id}-number-help`;
+  const percent = $derived(new Intl.NumberFormat(locale, { style: 'percent' }));
+
+  const selectOptions = $derived([
+    { value: 'balanced', label: text('preview-option-balanced') },
+    { value: 'efficient', label: text('preview-option-efficient') },
+    { value: 'unavailable', label: text('preview-option-unavailable'), disabled: true },
+  ]);
+
+  const menuItems = $derived([
+    { id: 'options', label: text('preview-menu-options') },
+    { id: 'unavailable', label: text('preview-menu-unavailable'), disabled: true },
+    { id: 'preferences-divider', kind: 'separator' },
+    { id: 'displays', kind: 'checkbox', label: text('preview-menu-displays'), checked: includeDisplays },
+    { id: 'timers', kind: 'checkbox', label: text('preview-menu-timers'), checked: includeTimers },
+    { id: 'profiles-divider', kind: 'separator' },
+    { id: 'balanced', kind: 'radio', label: text('preview-option-balanced'), checked: profile === 'balanced' },
+    { id: 'efficient', kind: 'radio', label: text('preview-option-efficient'), checked: profile === 'efficient' },
+  ] as const);
+
+  function requestMenuAction(id: string): void {
+    if (id === 'displays') includeDisplays = !includeDisplays;
+    if (id === 'timers') includeTimers = !includeTimers;
+    if (id === 'balanced' || id === 'efficient') profile = id;
+    const item = menuItems.find((item) => item.id === id);
+    menuResult = item && 'label' in item ? item.label : undefined;
+  }
 
   function restoreNotices(): void {
     for (const tone of tones) {
@@ -147,6 +194,142 @@
         {text('preview-notices-reset')}
       </Button>
     </div>
+  </section>
+
+  <section>
+    <h2>{text('preview-expanders')}</h2>
+    <SettingsExpander
+      title={text('preview-expander-title')}
+      description={text('preview-expander-description')}
+      summary={text('preview-expander-summary')}
+      icon={monitor}
+      expanded={collapsedSampleOpen}
+      onRequestExpanded={(expanded) => (collapsedSampleOpen = expanded)}
+    >
+      <p>{text('preview-expander-body')}</p>
+    </SettingsExpander>
+    <SettingsExpander
+      title={text('preview-expander-open')}
+      expanded={expandedSampleOpen}
+      onRequestExpanded={(expanded) => (expandedSampleOpen = expanded)}
+    >
+      <Button onclick={() => (expandedSampleOpen = false)}>{text('preview-expander-collapse')}</Button>
+    </SettingsExpander>
+    <SettingsExpander title={text('preview-expander-disabled')} disabled onRequestExpanded={() => {}}>
+      <p>{text('preview-expander-body')}</p>
+    </SettingsExpander>
+  </section>
+
+  <section>
+    <h2>{text('preview-selects')}</h2>
+    <Select
+      label={text('preview-select-label')}
+      value={selection}
+      options={selectOptions}
+      placeholder={text('preview-select-placeholder')}
+      onRequestChange={(value) => (selection = value)}
+    />
+    <Select
+      label={text('preview-select-disabled')}
+      value="balanced"
+      options={selectOptions}
+      disabled
+      onRequestChange={() => {}}
+    />
+  </section>
+
+  <section>
+    <h2>{text('preview-sliders')}</h2>
+    <Slider
+      label={text('preview-slider-label')}
+      value={sliderValue}
+      valueText={percent.format(sliderValue / 100)}
+      min={0}
+      max={100}
+      step={5}
+      pageSteps={4}
+      onRequestChange={(value) => (sliderValue = value)}
+    />
+    <Slider
+      label={text('preview-slider-disabled')}
+      value={60}
+      valueText={percent.format(0.6)}
+      min={0}
+      max={100}
+      disabled
+      onRequestChange={() => {}}
+    />
+  </section>
+
+  <section>
+    <h2>{text('preview-numbers')}</h2>
+    <p id={numberHelp}>{text('preview-number-help')}</p>
+    <NumberInput
+      label={text('preview-number-label')}
+      describedBy={numberHelp}
+      value={numberValue}
+      min={10}
+      max={120}
+      step={5}
+      pageSteps={4}
+      errorMessage={(issue) => text(`preview-number-error-${issue}`)}
+      rejectionMessage={(issue) => text(`preview-number-rejected-${issue}`)}
+      onRequestChange={(value) => (numberValue = value)}
+    />
+    <NumberInput
+      label={text('preview-number-disabled')}
+      value={30}
+      min={10}
+      max={120}
+      step={5}
+      disabled
+      errorMessage={(issue) => text(`preview-number-error-${issue}`)}
+      rejectionMessage={(issue) => text(`preview-number-rejected-${issue}`)}
+      onRequestChange={() => {}}
+    />
+  </section>
+
+  <section>
+    <h2>{text('preview-dialogs')}</h2>
+    <div class="examples">
+      {#each dialogExamples as example (example)}
+        <Button onclick={() => {
+          dialogResult = undefined;
+          dialogExample = example;
+        }}>{text(`preview-dialog-open-${example}`)}</Button>
+      {/each}
+    </div>
+    <Dialog
+      open={!!dialogExample}
+      size={dialogExample === 'wide' ? 'wide' : 'standard'}
+      title={text('preview-dialog-title')}
+      closeLabel={text('preview-dialog-close')}
+      primary={dialogExample === 'review' ? undefined : {
+        label: text('preview-dialog-primary'),
+        disabled: dialogExample === 'wide',
+      }}
+      onRequestClose={(reason) => {
+        dialogExample = undefined;
+        dialogResult = reason;
+      }}
+    >
+      <p>{text('preview-dialog-body')}</p>
+      {#if dialogExample === 'wide'}
+        <p>{text('preview-dialog-body-wide')}</p>
+      {/if}
+    </Dialog>
+    <p role="status" aria-atomic="true">
+      {#if dialogResult}{text(`preview-dialog-result-${dialogResult}`)}{/if}
+    </p>
+  </section>
+
+  <section>
+    <h2>{text('preview-menus')}</h2>
+    <div class="examples">
+      <PopupMenu label={text('preview-menu-label')} items={menuItems} onRequestAction={requestMenuAction} />
+      <PopupMenu label={text('preview-menu-disabled')} items={menuItems} onRequestAction={requestMenuAction} disabled />
+    </div>
+    <p role="status" aria-atomic="true">{menuResult ?? ''}</p>
   </section>
 </main>
 

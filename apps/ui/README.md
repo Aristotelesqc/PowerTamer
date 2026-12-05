@@ -48,8 +48,8 @@ selected page when reconnecting. Reconnect reads fresh values before accepting a
 - **Status** shows the reported observations and effective tier/control as text, with a separate
   line for applied-setting evidence. Unknown observations stay unknown.
 - **General** offers the Windows language or the two shipped catalog languages, and preserves any
-  other language tag reported by the core. An unavailable row explains that the contract has no
-  startup setting. The tray visibility field is outside this page slice.
+  other language tag reported by the core. Tray icon visibility follows the reported value and
+  write capability. An unavailable row explains that the contract has no startup setting.
 - **Keep-awake** shows the preference and the separately reported detections of competing tools.
   The preference does not establish that a Windows power request is active.
 - **Tiers** offers the enable switch and the ten user-settable numbers from ADR 0004. A numeric
@@ -59,11 +59,22 @@ selected page when reconnecting. Reconnect reads fresh values before accepting a
 
 Reset removes an explicit baseline override with `inherit`. For the Away timeout, the resulting
 null value means the core follows Windows. These pages have no transient field that uses
-`release`. A stale revision refreshes the affected section. An interrupted write requires a
-fresh read, and the window never automatically resends the write.
+`release`. A stale revision refreshes the affected section and preserves the draft. Apply can
+use the newer revision after comparing the field, its paired threshold if any, and write
+capability on the same connection. Changes to that evidence require draft review. After an
+interrupted write, the window re-reads the core and offers to show the current value. It never
+automatically resends the write.
 
 Section text is split into English and French Fluent files. The native `keep-awake.ftl` has an
 exact signature for the Windows power-request reason, so the page uses `keep-awake-settings.ftl`.
+
+With the development server running, exercise the page interactions through the browser fixture:
+
+```powershell
+playwright-cli -s=settings-pages open --browser=chrome http://localhost:1420/scripts/fixtures/settings-pages.html
+playwright-cli -s=settings-pages run-code --filename=apps/ui/scripts/settings-pages.playwright.js
+playwright-cli -s=settings-pages close
+```
 
 ## Primitive component preview
 
@@ -113,3 +124,54 @@ Narrator checks are pending.
 | WinUI counterpart | Pinned references | Deliberate differences |
 |---|---|---|
 | InfoBar, informational through error severity | [InfoBar theme resources](../../docs/references/winui3/microsoft-ui-xaml/InfoBar/InfoBar_themeresources.xaml), [high contrast themes](../../docs/references/winui3/windows-design-docs/accessibility/high-contrast-themes.md) | Local SVGs represent the severity and dismiss symbols at the WinUI icon size. Text updates use polite `status` regions, with `alert` reserved for critical notices. The optional action and dismiss buttons stay outside the live regions. Keep the component mounted with `open={false}` to announce a later reveal. On dismiss, the caller supplies a focus destination before closing the notice. |
+
+### SettingsExpander
+
+| WinUI counterpart | Pinned references | Deliberate differences |
+|---|---|---|
+| Community Toolkit SettingsExpander and WinUI Expander | [SettingsExpander template](../../docs/references/winui3/community-toolkit/SettingsExpander/SettingsExpander.xaml), [SettingsCard template](../../docs/references/winui3/community-toolkit/SettingsCard/SettingsCard.xaml), [Expander theme resources](../../docs/references/winui3/microsoft-ui-xaml/Expander/Expander_themeresources.xaml) | A named disclosure button exposes the confirmed expanded state and can return focus from the panel on collapse. The description and summary are optional text. Header content wraps and the body becomes available immediately on confirmation, with animation limited to the chevron. |
+
+### Select
+
+| WinUI counterpart | Pinned references | Deliberate differences |
+|---|---|---|
+| ComboBox | [ComboBox theme resources](../../docs/references/winui3/microsoft-ui-xaml/ComboBox/ComboBox_themeresources.xaml), [Acrylic theme resources](../../docs/references/winui3/microsoft-ui-xaml/Materials/Acrylic/AcrylicBrush_themeresources.xaml) | The customizable native select supplies keyboard selection, type-ahead, the option check and picker placement. The picker uses the documented solid acrylic fallback to keep its surface legible over the window. |
+
+### Slider
+
+| WinUI counterpart | Pinned references | Deliberate differences |
+|---|---|---|
+| Horizontal Slider | [Slider theme resources](../../docs/references/winui3/microsoft-ui-xaml/CommonStyles/Slider_themeresources.xaml), [common theme resources](../../docs/references/winui3/microsoft-ui-xaml/CommonStyles/Common_themeresources_any.xaml) | The native range supplies arrow and endpoint controls. Page keys request a configurable number of steps. A persistent localized readout makes the value available without a tooltip and supplies the spoken value with units. The inner thumb changes size immediately on hover and press when motion is enabled. |
+
+### NumberInput
+
+| WinUI counterpart | Pinned references | Deliberate differences |
+|---|---|---|
+| NumberBox with inline spin buttons | [NumberBox theme resources](../../docs/references/winui3/microsoft-ui-xaml/NumberBox/NumberBox_themeresources.xaml), [TextBox theme resources](../../docs/references/winui3/microsoft-ui-xaml/CommonStyles/TextBox_themeresources.xaml), [common theme resources](../../docs/references/winui3/microsoft-ui-xaml/CommonStyles/Common_themeresources.xaml) | Chromium supplies the numeric editor and inline spin buttons. An invalid draft has a localized inline error. Enter or leaving the field restores the confirmed value and announces a rejected draft in a polite live region. A valid commit reports the requested value to the caller. Escape discards the draft, and an external confirmed-value update supersedes it. Arrow, Page, Home and End work from the confirmed value. Home and End serve as value shortcuts while the number input has focus. |
+
+With the Vite dev server running, use an installed Playwright CLI and Chrome to run the NumberInput
+browser regression tests from the repository root.
+
+```sh
+playwright-cli -s=number-input open http://localhost:1420/scripts/fixtures/number-input.html --browser=chrome
+playwright-cli -s=number-input run-code --filename=apps/ui/scripts/number-input.playwright.js
+playwright-cli -s=number-input close
+```
+
+### Dialog
+
+| WinUI counterpart | Pinned references | Deliberate differences |
+|---|---|---|
+| ContentDialog | [ContentDialog theme resources](../../docs/references/winui3/microsoft-ui-xaml/CommonStyles/ContentDialog_themeresources.xaml), [keyboard accessibility](../../docs/references/winui3/windows-design-docs/accessibility/keyboard-accessibility.md) | The native modal makes background content inert and restores focus on close. Initial focus goes to the title so users can read long content before acting. There is one close action and an optional primary action. The wide variant uses the design's comparison width, and the dialog and action row adapt to constrained space and large text. |
+
+### PopupMenu
+
+| WinUI counterpart | Pinned references | Deliberate differences |
+|---|---|---|
+| MenuFlyout, MenuFlyoutItem, ToggleMenuFlyoutItem and RadioMenuFlyoutItem | [MenuFlyout theme resources](../../docs/references/winui3/microsoft-ui-xaml/CommonStyles/MenuFlyout_themeresources.xaml), [RadioMenuFlyoutItem theme resources](../../docs/references/winui3/microsoft-ui-xaml/RadioMenuFlyoutItem/RadioMenuFlyoutItem_themeresources.xaml), [Acrylic theme resources](../../docs/references/winui3/microsoft-ui-xaml/Materials/Acrylic/AcrylicBrush_themeresources.xaml) | The trigger opens an anchored auto popover with a solid surface for predictable contrast. The menu supports arrow and endpoint navigation, locale-aware first-letter cycling and native light dismiss. Disabled items can receive focus so their unavailable state is announced. Tab exits the menu, and Escape and activation return focus to its trigger. |
+
+The wave 2 preview includes collapsed and expanded disclosure headers, picker and menu disabled
+states, and standard, wide and close-only dialogs. In the number field, submit an empty value, `9`,
+or `13` to see each validation message. Exercise Page Up, Page Down, Home and End on both numeric
+controls. Open the menu by pressing Enter, Space, Up or Down and type `e` in the French preview
+to cycle through the options beginning with `É`.

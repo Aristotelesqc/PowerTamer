@@ -26,64 +26,6 @@ small {
   line-height: var(--leading-caption);
 }
 
-dialog {
-  border: var(--stroke-width) solid var(--stroke-card);
-  background-color: var(--surface-dialog);
-  color: var(--text-primary);
-}
-
-dialog::backdrop {
-  background-color: var(--surface-scrim);
-}
-
-input[type="number"],
-select {
-  box-sizing: border-box;
-  max-inline-size: 100%;
-  min-block-size: var(--control-min-block-size);
-  padding-block: var(--button-padding-block-start) var(--button-padding-block-end);
-  padding-inline: var(--space-3);
-  border: var(--stroke-width) solid var(--stroke-control);
-  border-block-end-color: var(--stroke-control-elevation);
-  border-radius: var(--radius-control);
-  background-color: var(--control-fill-default);
-  color: var(--text-primary);
-  font: inherit;
-
-  &:hover:not(:disabled, [aria-disabled="true"], input:read-only) {
-    background-color: var(--control-fill-hover);
-  }
-
-  &:active:not(:disabled, [aria-disabled="true"], input:read-only) {
-    background-color: var(--control-fill-active);
-  }
-}
-
-select,
-select::picker(select) {
-  appearance: base-select;
-}
-
-select::picker(select) {
-  margin-block: var(--space-1);
-  border: var(--stroke-width) solid var(--stroke-card);
-  border-radius: var(--radius-overlay);
-  background-color: var(--surface-picker-solid);
-  color: var(--text-primary);
-}
-
-input[type="number"]:is(:disabled, :read-only),
-select:is(:disabled, [aria-disabled="true"]) {
-  background-color: var(--control-fill-disabled);
-  color: var(--text-disabled);
-}
-
-@media (forced-colors: active) {
-  :is(input[type="number"], select):is(:hover, :active):not(:disabled, [aria-disabled="true"], input:read-only) {
-    border-color: Highlight;
-  }
-}
-
 :focus-visible {
   outline: var(--focus-width) solid var(--focus-outer);
   outline-offset: var(--focus-offset);

@@ -1,13 +1,13 @@
 <script lang="ts">
   import SettingsCard from '../components/SettingsCard.svelte';
   import { t } from '../i18n.svelte';
-  import type { Patch, SectionSnapshot } from '../section-client';
+  import type { PatchSetting, SectionSnapshot } from '../section-client';
   import SettingRow from './SettingRow.svelte';
 
   let { snapshot, busy, patch }: {
     snapshot: SectionSnapshot;
     busy: boolean;
-    patch: (snapshot: SectionSnapshot, name: string, operation: Patch) => Promise<void>;
+    patch: PatchSetting;
   } = $props();
 
   const competing = $derived(snapshot.observed_context.competing_keep_awake);
@@ -23,7 +23,7 @@
 <SettingsCard title={t('keep-awake-other-tools')}>
   {#if Array.isArray(competing) && competing.length}
     <ul>
-      {#each competing as detection}
+      {#each competing as detection (detection.tool_id)}
         <li>{t('keep-awake-tool-status', {
           tool: t(tools.get(detection?.tool_id) ?? 'keep-awake-tool-other'),
           state: t(detection?.active === true ? 'keep-awake-tool-active' :

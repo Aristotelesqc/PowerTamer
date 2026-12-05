@@ -105,6 +105,18 @@
   --infobar-dismiss-size: 2.375rem;
   /* ContentDialog_themeresources.xaml: ContentDialogMaxWidth */
   --dialog-max-inline-size: 34.25rem;
+  /* DESIGN.md ContentDialog comparison width and scroll region cap. */
+  --dialog-wide-max-inline-size: 48rem;
+  --dialog-body-max-block-size: min(65dvh, 36rem);
+  /* ContentDialog_themeresources.xaml: showing scale keyframe. */
+  --dialog-enter-scale: 1.05;
+  /* ComboBox_themeresources.xaml: ComboBoxPadding, block-end */
+  --select-padding-block-end: 0.4375rem;
+  /* Common_themeresources.xaml: TextControlThemePadding, inline-start */
+  --number-padding-inline-start: 0.625rem;
+  /* Slider_themeresources.xaml: SliderHorizontalThumbWidth and pressed inner thumb. */
+  --slider-thumb-size: 1.125rem;
+  --slider-dot-pressed-size: 0.625rem;
   /* SettingsExpander.xaml: SettingsExpanderItemBorderThickness */
   --stroke-width: 0.0625rem;
   /* DESIGN.md CSS focus ring; Windows keyboard-accessibility.md describes the two-tone visual. */
@@ -145,6 +157,8 @@
 
   /* CardStrokeColorDefault */
   --stroke-card: light-dark(#0000000f, #00000019);
+  /* SurfaceStrokeColorFlyout */
+  --stroke-flyout: light-dark(#0000000f, #0003);
   /* DividerStrokeColorDefault */
   --stroke-divider: light-dark(#0000000f, #ffffff15);
   /* ControlStrokeColorDefault */
@@ -164,6 +178,9 @@
   --control-fill-active: light-dark(#f9f9f94d, #ffffff08);
   /* ControlFillColorDisabled */
   --control-fill-disabled: light-dark(#f9f9f94d, #ffffff0b);
+  /* ControlFillColorInputActive and ControlSolidFillColorDefault */
+  --control-fill-input-active: light-dark(#fff, #1e1e1eb3);
+  --control-solid-fill: light-dark(#fff, #454545);
   /* ControlAltFillColorSecondary */
   --control-alt-fill: light-dark(#00000006, #00000019);
   /* ControlAltFillColorTertiary */
@@ -234,6 +251,7 @@
     /* ContentDialog_themeresources.xaml: HighContrast ContentDialogSmokeFill opacity. */
     --surface-scrim: color-mix(in srgb, Canvas 80%, transparent);
     --stroke-card: CanvasText;
+    --stroke-flyout: CanvasText;
     --stroke-divider: CanvasText;
     --stroke-control: ButtonText;
     --stroke-control-elevation: ButtonText;
@@ -243,6 +261,8 @@
     --control-fill-hover: ButtonFace;
     --control-fill-active: ButtonFace;
     --control-fill-disabled: ButtonFace;
+    --control-fill-input-active: Field;
+    --control-solid-fill: ButtonFace;
     --control-alt-fill: ButtonFace;
     --control-alt-fill-hover: ButtonFace;
     --control-alt-fill-active: ButtonFace;
