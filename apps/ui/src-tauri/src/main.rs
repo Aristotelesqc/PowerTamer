@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod accent;
+mod core_pipe;
 mod i18n;
 mod startup;
 mod webview;
@@ -117,6 +118,7 @@ fn main() -> ExitCode {
     let app = tauri::Builder::default()
         .manage(startup.clone())
         .setup(move |app| {
+            app.manage(core_pipe::Bridge::start(app.handle().clone()));
             if let Err(error) = setup_window(app, window_language, &window_title) {
                 eprintln!("UI_WINDOW_SETUP_FAILED: {error}");
                 app.state::<Startup>()
@@ -124,7 +126,13 @@ fn main() -> ExitCode {
             }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![get_shell_state, finish_startup])
+        .invoke_handler(tauri::generate_handler![
+            get_shell_state,
+            finish_startup,
+            core_pipe::section_list,
+            core_pipe::section_get,
+            core_pipe::section_patch
+        ])
         .build(tauri::generate_context!());
     let app = match app {
         Ok(app) => app,
