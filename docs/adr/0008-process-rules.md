@@ -21,7 +21,7 @@ default. A saved or imported profile does not enable a module. Windows continues
 
 - A rule carries a stable ID, an enabled flag, one executable selector and optional typed
   settings. Prefer the full absolute image path. A user can explicitly save an exact executable
-  basename as a broader fallback. Resolve one rule per instance: a matching path takes precedence
+  basename as a broader rule. Resolve one rule per instance: a matching path takes precedence
   over a basename, including for fields the path rule leaves to Windows. Require a verified
   image path even for basename matching so missing path evidence cannot bypass a path rule.
   Compare paths with verified Windows path semantics and reject unresolved aliases or ambiguous
@@ -30,7 +30,8 @@ default. A saved or imported profile does not enable a module. Windows continues
   rule would manage and why coverage is incomplete when applicable. A basename can match future
   executables in other directories. Permit basename rules only in the unelevated core's own scope.
   A basename rule exists only by explicit choice after that preview: PowerTamer never widens a
-  path rule to a basename or proposes one as a silent fallback.
+  path rule to a basename or proposes one as a silent fallback. An imported or profile-supplied
+  basename rule stays inactive until the user has seen this preview and chosen it.
   Exclude wildcards, command lines, parent relationships, service names, signer, package and
   catalog categories as selectors. #68 can enrich the catalog and inform warnings on demand.
   Category overrides never relax critical or protected-process guards.
@@ -84,8 +85,9 @@ uniformity. Show the verified process policy and report known constraints on act
   only when the performance classes can be mapped reliably. For one per core use a deterministic
   eligible sibling in each physical core. This selection leaves SMT enabled and reserves no
   siblings. Present it as a process placement preset: it never changes firmware SMT settings or
-  disables a physical core, and the interface does not call it "disable SMT". Reject empty or unrepresentable selections. **All** is an explicit selection in the
-  chosen mode. **Left to Windows** releases the setting.
+  disables a physical core, and the interface does not label it as disabling SMT. Reject empty
+  or unrepresentable selections. **All** is an explicit selection in the chosen mode. **Left to
+  Windows** releases the setting.
 - Store preset intent rather than masks or CPU Set IDs. For a custom selection, store its
   topology-scoped group and core/thread coordinates with the topology signature. On invalidation,
   read fresh topology and resolve presets again. Flag a custom choice for review if its original
@@ -329,7 +331,7 @@ remain **to verify**. Unsupported or ambiguous input cannot activate a rule or a
 - Which launch-to-apply latency and missed-start budgets should gate each supported scope once
   #37 and #40 have measured the candidates?
 - Which installed Lasso versions and governor modes should the first verified handoff support?
-- Is a confirmed basename fallback wanted in the first release, and which topology presets
+- Is an explicitly chosen basename rule wanted in the first release, and which topology presets
   should ship first if multi-group verification is still pending?
 
 [set-info]: https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/nf-processthreadsapi-setprocessinformation
