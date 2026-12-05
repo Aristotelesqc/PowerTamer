@@ -1,8 +1,7 @@
 # Cooling settings pages
 
-Design brief for #127, part of #119. This brief is stacked on #128. Implementation starts after
-[ADR 0015](../adr/0015-fans.md) is accepted and merged in its own pull request. The brief uses
-its proposed decisions for control, safety and recovery. The core owns all decisions about
+Design brief for #127, part of #119. It follows the accepted [ADR 0015](../adr/0015-fans.md)
+for control, safety and recovery. The core owns all decisions about
 capabilities, ownership, profile resolution and hardware writes.
 
 **Durable and provisional parts.** Page structure, accessible curve editing, draft/confirmed
