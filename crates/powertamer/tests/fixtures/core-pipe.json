@@ -1,0 +1,207 @@
+{
+  "section_read_write": {
+    "steps": [
+      {"client":"writer","open":true},
+      {"client":"writer","send":{"type":"hello","protocol_version":1,"supported_versions":[1],"client_name":"conformance","client_version":"0.1.0","client_instance_id":"cbe39007-ae70-4276-a639-e4f9d91fd62f"}},
+      {"client":"writer","expect":{"/type":"welcome","/protocol_version":1,"/capabilities/max_frame_bytes":262144}},
+      {"client":"watcher","open":true},
+      {"client":"watcher","send":{"type":"hello","protocol_version":1,"supported_versions":[1],"client_name":"conformance","client_version":"0.1.0","client_instance_id":"cbe39007-ae70-4276-a639-e4f9d91fd62f"}},
+      {"client":"watcher","expect":{"/type":"welcome","/protocol_version":1,"/capabilities/max_frame_bytes":262144}},
+      {"client":"reader","open":true},
+      {"client":"reader","send":{"type":"hello","protocol_version":1,"supported_versions":[1],"client_name":"conformance","client_version":"0.1.0","client_instance_id":"cbe39007-ae70-4276-a639-e4f9d91fd62f"}},
+      {"client":"reader","expect":{"/type":"welcome","/protocol_version":1,"/capabilities/max_frame_bytes":262144}},
+      {"client":"reader","send":{"envelope":"request","id":"list","correlation_id":"c-list","method":"section.list","params":{}}},
+      {"client":"reader","expect":{"/envelope":"response","/id":"list","/correlation_id":"c-list","/ok":true,"/result/sections/0/section":"status","/result/sections/1/section":"monitors","/result/sections/2/section":"tiers","/result/sections/3/section":"keepAwake","/result/sections/4/section":"general"}},
+      {"client":"reader","send":{"envelope":"request","id":"all","correlation_id":"c-all","method":"section.list","params":{"include_reserved":true}}},
+      {"client":"reader","expect":{"/envelope":"response","/id":"all","/correlation_id":"c-all","/ok":true,"/result/sections/5/section":"cpu","/result/sections/6/section":"gpu","/result/sections/7/section":"profiles"}},
+      {"client":"reader","send":{"envelope":"request","id":"filter","correlation_id":"c-filter","method":"section.list","params":{"sections":["profiles","status"]}}},
+      {"client":"reader","expect":{"/envelope":"response","/id":"filter","/correlation_id":"c-filter","/ok":true,"/result/sections/0/section":"profiles","/result/sections/1/section":"status"}},
+      {"client":"reader","send":{"envelope":"request","id":"cpu","correlation_id":"c-cpu","method":"section.get","params":{"section":"cpu"}}},
+      {"client":"reader","expect":{"/envelope":"response","/id":"cpu","/correlation_id":"c-cpu","/ok":true,"/result/capability/write_role":"unsupported","/result/capability/unavailable_reason":"module_unimplemented"}},
+      {"client":"reader","send":{"envelope":"request","id":"gpu","correlation_id":"c-gpu","method":"section.get","params":{"section":"gpu"}}},
+      {"client":"reader","expect":{"/envelope":"response","/id":"gpu","/correlation_id":"c-gpu","/ok":true,"/result/capability/write_role":"unsupported","/result/capability/unavailable_reason":"module_unimplemented"}},
+      {"client":"reader","send":{"envelope":"request","id":"profiles","correlation_id":"c-profiles","method":"section.get","params":{"section":"profiles"}}},
+      {"client":"reader","expect":{"/envelope":"response","/id":"profiles","/correlation_id":"c-profiles","/ok":true,"/result/capability/write_role":"unsupported","/result/capability/unavailable_reason":"module_unimplemented"}},
+      {"client":"reader","send":{"envelope":"request","id":"invalid","correlation_id":"c-invalid","method":"section.get","params":{"section":"unknown"}}},
+      {"client":"reader","expect":{"/envelope":"response","/id":"invalid","/correlation_id":"c-invalid","/ok":false,"/error/error_code":"unknown_section"}},
+      {"client":"reader","send":{"envelope":"request","id":"invalid-list","correlation_id":"c-invalid-list","method":"section.list","params":{"sections":["status","unknown"]}}},
+      {"client":"reader","expect":{"/envelope":"response","/id":"invalid-list","/correlation_id":"c-invalid-list","/ok":false,"/error/error_code":"unknown_section"}},
+      {"client":"watcher","send":{"envelope":"request","id":"sub","correlation_id":"c-sub","method":"events.subscribe","params":{"topics":["section.changed"]}}},
+      {"client":"watcher","expect":{"/envelope":"response","/id":"sub","/correlation_id":"c-sub","/ok":true,"/result/topics":["section.changed"]}},
+      {"client":"writer","send":{"envelope":"request","id":"override","correlation_id":"c-override","method":"section.patch","params":{"section":"tiers","expected_revision":1,"patches":{"drowsy_dwell_sec":{"op":"override","value":180}}}}},
+      {"client":"writer","expect":{"/envelope":"response","/id":"override","/correlation_id":"c-override","/ok":true,"/result/revision":2,"/result/desired_settings/values/drowsy_dwell_sec/value":180}},
+      {"client":"watcher","expect":{"/envelope":"event","/topic":"section.changed","/payload/section":"tiers","/payload/revision":2,"/correlation_id":"c-override","/payload/snapshot/desired_settings/values/drowsy_dwell_sec/source_profile_id":"baseline"}},
+      {"client":"reader","send":{"envelope":"request","id":"read","correlation_id":"c-read","method":"section.get","params":{"section":"tiers"}}},
+      {"client":"reader","expect":{"/envelope":"response","/id":"read","/correlation_id":"c-read","/ok":true,"/result/revision":2,"/result/desired_settings/values/drowsy_dwell_sec/value":180}},
+      {"client":"writer","send":{"envelope":"request","id":"conflict","correlation_id":"c-conflict","method":"section.patch","params":{"section":"tiers","expected_revision":1,"patches":{"drowsy_dwell_sec":{"op":"override","value":360}}}}},
+      {"client":"writer","expect":{"/envelope":"response","/id":"conflict","/correlation_id":"c-conflict","/ok":false,"/error/error_code":"revision_conflict","/error/details/expected_revision":1,"/error/details/current_revision":2}},
+      {"client":"writer","send":{"envelope":"request","id":"inherit","correlation_id":"c-inherit","method":"section.patch","params":{"section":"tiers","expected_revision":2,"patches":{"drowsy_dwell_sec":{"op":"inherit"}}}}},
+      {"client":"writer","expect":{"/envelope":"response","/id":"inherit","/correlation_id":"c-inherit","/ok":true,"/result/revision":3,"/result/desired_settings/values/drowsy_dwell_sec/value":120}},
+      {"client":"watcher","expect":{"/envelope":"event","/topic":"section.changed","/payload/section":"tiers","/payload/revision":3,"/payload/snapshot/desired_settings/values/drowsy_dwell_sec/source_profile_id":"defaults"}},
+      {"client":"writer","send":{"envelope":"request","id":"override2","correlation_id":"c-override2","method":"section.patch","params":{"section":"tiers","expected_revision":3,"patches":{"away_idle_override_sec":{"op":"override","value":90}}}}},
+      {"client":"writer","expect":{"/envelope":"response","/id":"override2","/correlation_id":"c-override2","/ok":true,"/result/revision":4,"/result/desired_settings/values/away_idle_override_sec/value":90}},
+      {"client":"watcher","expect":{"/envelope":"event","/topic":"section.changed","/payload/section":"tiers","/payload/revision":4}},
+      {"client":"writer","send":{"envelope":"request","id":"release","correlation_id":"c-release","method":"section.patch","params":{"section":"tiers","expected_revision":4,"patches":{"away_idle_override_sec":{"op":"release"}}}}},
+      {"client":"writer","expect":{"/envelope":"response","/id":"release","/correlation_id":"c-release","/ok":true,"/result/revision":5,"/result/desired_settings/values/away_idle_override_sec/value":null}},
+      {"client":"watcher","expect":{"/envelope":"event","/topic":"section.changed","/payload/section":"tiers","/payload/revision":5}},
+      {"client":"writer","send":{"envelope":"request","id":"null","correlation_id":"c-null","method":"section.patch","params":{"section":"tiers","expected_revision":5,"patches":{"away_idle_override_sec":{"op":"override","value":null}}}}},
+      {"client":"writer","expect":{"/envelope":"response","/id":"null","/correlation_id":"c-null","/ok":true,"/result/revision":6,"/result/desired_settings/values/away_idle_override_sec/value":null}},
+      {"client":"watcher","expect":{"/envelope":"event","/topic":"section.changed","/payload/section":"tiers","/payload/revision":6}},
+      {"client":"reader","send":{"envelope":"request","id":"read-again","correlation_id":"c-read-again","method":"section.get","params":{"section":"tiers"}}},
+      {"client":"reader","expect":{"/envelope":"response","/id":"read-again","/correlation_id":"c-read-again","/ok":true,"/result/revision":6,"/result/desired_settings/values/drowsy_dwell_sec/value":120}},
+      {"client":"watcher","send":{"envelope":"request","id":"unsub","correlation_id":"c-unsub","method":"events.unsubscribe","params":{"subscription_id":"$subscription"}}},
+      {"client":"watcher","expect":{"/envelope":"response","/id":"unsub","/correlation_id":"c-unsub","/ok":true}},
+      {"client":"writer","send":{"envelope":"request","id":"after-unsub","correlation_id":"c-after-unsub","method":"section.patch","params":{"section":"tiers","expected_revision":6,"patches":{"drowsy_dwell_sec":{"op":"override","value":200}}}}},
+      {"client":"writer","expect":{"/envelope":"response","/id":"after-unsub","/correlation_id":"c-after-unsub","/ok":true,"/result/revision":7,"/result/desired_settings/values/drowsy_dwell_sec/value":200}},
+      {"client":"watcher","send":{"envelope":"request","id":"silent","correlation_id":"c-silent","method":"section.get","params":{"section":"tiers"}}},
+      {"client":"watcher","expect":{"/envelope":"response","/id":"silent","/correlation_id":"c-silent","/ok":true,"/result/revision":7,"/result/desired_settings/values/drowsy_dwell_sec/value":200}}
+    ]
+  },
+  "atomic_validation": {
+    "steps": [
+      {"client":"client","open":true},
+      {"client":"client","send":{"type":"hello","protocol_version":1,"supported_versions":[1],"client_name":"conformance","client_version":"0.1.0","client_instance_id":"cbe39007-ae70-4276-a639-e4f9d91fd62f"}},
+      {"client":"client","expect":{"/type":"welcome","/protocol_version":1,"/capabilities/max_frame_bytes":262144}},
+      {"client":"client","send":{"envelope":"request","id":"bounds","correlation_id":"c-bounds","method":"section.patch","params":{"section":"tiers","expected_revision":1,"patches":{"drowsy_dwell_sec":{"op":"override","value":180},"drowsy_exit_core_pct":{"op":"override","value":96}}}}},
+      {"client":"client","expect":{"/envelope":"response","/id":"bounds","/correlation_id":"c-bounds","/ok":false,"/error/error_code":"out_of_bounds","/error/details/field":"drowsy_exit_core_pct","/error/details/min":20,"/error/details/max":95}},
+      {"client":"client","send":{"envelope":"request","id":"unchanged","correlation_id":"c-unchanged","method":"section.get","params":{"section":"tiers"}}},
+      {"client":"client","expect":{"/envelope":"response","/id":"unchanged","/correlation_id":"c-unchanged","/ok":true,"/result/revision":1,"/result/desired_settings/values/drowsy_dwell_sec/value":120}},
+      {"client":"client","send":{"envelope":"request","id":"invariant","correlation_id":"c-invariant","method":"section.patch","params":{"section":"tiers","expected_revision":1,"patches":{"drowsy_enter_core_pct":{"op":"override","value":40},"drowsy_exit_core_pct":{"op":"override","value":49}}}}},
+      {"client":"client","expect":{"/envelope":"response","/id":"invariant","/correlation_id":"c-invariant","/ok":false,"/error/error_code":"invariant_violation","/error/details/field":"drowsy_exit_core_pct"}},
+      {"client":"client","send":{"envelope":"request","id":"unchanged2","correlation_id":"c-unchanged2","method":"section.get","params":{"section":"tiers"}}},
+      {"client":"client","expect":{"/envelope":"response","/id":"unchanged2","/correlation_id":"c-unchanged2","/ok":true,"/result/revision":1,"/result/desired_settings/values/drowsy_enter_core_pct/value":25,"/result/desired_settings/values/drowsy_exit_core_pct/value":50}},
+      {"client":"client","send":{"envelope":"request","id":"missing","correlation_id":"c-missing","method":"section.patch","params":{"section":"tiers","expected_revision":1,"patches":{"drowsy_dwell_sec":{"op":"override"}}}}},
+      {"client":"client","expect":{"/envelope":"response","/id":"missing","/correlation_id":"c-missing","/ok":false,"/error/error_code":"invalid_params"}},
+      {"client":"client","send":{"envelope":"request","id":"forbidden","correlation_id":"c-forbidden","method":"section.patch","params":{"section":"tiers","expected_revision":1,"patches":{"drowsy_dwell_sec":{"op":"inherit","value":null}}}}},
+      {"client":"client","expect":{"/envelope":"response","/id":"forbidden","/correlation_id":"c-forbidden","/ok":false,"/error/error_code":"invalid_params"}},
+      {"client":"client","send":{"envelope":"request","id":"enum","correlation_id":"c-enum","method":"section.patch","params":{"section":"tiers","expected_revision":1,"patches":{"drowsy_dwell_sec":{"op":"other"}}}}},
+      {"client":"client","expect":{"/envelope":"response","/id":"enum","/correlation_id":"c-enum","/ok":false,"/error/error_code":"invalid_params"}},
+      {"client":"client","send":{"envelope":"request","id":"locale","correlation_id":"c-locale","method":"section.patch","params":{"section":"general","expected_revision":1,"patches":{"locale":{"op":"override","value":"a_b"}}}}},
+      {"client":"client","expect":{"/envelope":"response","/id":"locale","/correlation_id":"c-locale","/ok":false,"/error/error_code":"out_of_bounds","/error/details/field":"locale"}},
+      {"client":"client","send":{"envelope":"request","id":"locale-valid","correlation_id":"c-locale-valid","method":"section.action","params":{"section":"general","action_id":"general.set_locale","params":{"locale":"fr-CA"}}}},
+      {"client":"client","expect":{"/envelope":"response","/id":"locale-valid","/correlation_id":"c-locale-valid","/ok":true,"/result/revision":2,"/result/desired_settings/values/locale/value":"fr-CA"}}
+    ]
+  },
+  "authorization": {
+    "scenarios": {"tiers":"conflict","general":"degraded","status":"unknown","keepAwake":"unsupported"},
+    "steps": [
+      {"client":"client","open":true},
+      {"client":"client","send":{"type":"hello","protocol_version":1,"supported_versions":[1],"client_name":"conformance","client_version":"0.1.0","client_instance_id":"cbe39007-ae70-4276-a639-e4f9d91fd62f"}},
+      {"client":"client","expect":{"/type":"welcome","/protocol_version":1,"/capabilities/max_frame_bytes":262144}},
+      {"client":"client","send":{"envelope":"request","id":"yielded","correlation_id":"c-yielded","method":"section.get","params":{"section":"tiers"}}},
+      {"client":"client","expect":{"/envelope":"response","/id":"yielded","/correlation_id":"c-yielded","/ok":true,"/result/capability/write_role":"read_only_yielding","/result/capability/unavailable_reason":"external_owner","/result/actions/0/allowed":false}},
+      {"client":"client","send":{"envelope":"request","id":"patch-yielded","correlation_id":"c-patch-yielded","method":"section.patch","params":{"section":"tiers","expected_revision":1,"patches":{"enabled":{"op":"override","value":true}}}}},
+      {"client":"client","expect":{"/envelope":"response","/id":"patch-yielded","/correlation_id":"c-patch-yielded","/ok":false,"/error/error_code":"action_unavailable","/error/details/unavailable_reason":"external_owner"}},
+      {"client":"client","send":{"envelope":"request","id":"action-yielded","correlation_id":"c-action-yielded","method":"section.action","params":{"section":"tiers","action_id":"tiers.set_enabled","params":{"enabled":true}}}},
+      {"client":"client","expect":{"/envelope":"response","/id":"action-yielded","/correlation_id":"c-action-yielded","/ok":false,"/error/error_code":"action_unavailable","/error/details/unavailable_reason":"external_owner"}},
+      {"client":"client","send":{"envelope":"request","id":"unsupported","correlation_id":"c-unsupported","method":"section.get","params":{"section":"keepAwake"}}},
+      {"client":"client","expect":{"/envelope":"response","/id":"unsupported","/correlation_id":"c-unsupported","/ok":true,"/result/capability/write_role":"unsupported","/result/actions/0/allowed":false}},
+      {"client":"client","send":{"envelope":"request","id":"action-unsupported","correlation_id":"c-action-unsupported","method":"section.action","params":{"section":"keepAwake","action_id":"keepAwake.set_enabled","params":{"enabled":true}}}},
+      {"client":"client","expect":{"/envelope":"response","/id":"action-unsupported","/correlation_id":"c-action-unsupported","/ok":false,"/error/error_code":"action_unavailable","/error/details/unavailable_reason":"unsupported_hardware"}},
+      {"client":"client","send":{"envelope":"request","id":"patch-unsupported","correlation_id":"c-patch-unsupported","method":"section.patch","params":{"section":"keepAwake","expected_revision":1,"patches":{"enabled":{"op":"override","value":true}}}}},
+      {"client":"client","expect":{"/envelope":"response","/id":"patch-unsupported","/correlation_id":"c-patch-unsupported","/ok":false,"/error/error_code":"action_unavailable","/error/details/unavailable_reason":"unsupported_hardware"}},
+      {"client":"client","send":{"envelope":"request","id":"degraded","correlation_id":"c-degraded","method":"section.get","params":{"section":"general"}}},
+      {"client":"client","expect":{"/envelope":"response","/id":"degraded","/correlation_id":"c-degraded","/ok":true,"/result/capability/unavailable_reason":"subsystem_degraded","/result/actions/0/allowed":false}},
+      {"client":"client","send":{"envelope":"request","id":"unknown","correlation_id":"c-unknown","method":"section.get","params":{"section":"status"}}},
+      {"client":"client","expect":{"/envelope":"response","/id":"unknown","/correlation_id":"c-unknown","/ok":true,"/result/capability/unavailable_reason":"evidence_unknown","/result/observed_context/presence":"unknown","/result/observed_context/cpu_metrics":null}}
+    ]
+  },
+  "malformed_json": {
+    "steps": [
+      {"client":"healthy","open":true},
+      {"client":"healthy","send":{"type":"hello","protocol_version":1,"supported_versions":[1],"client_name":"conformance","client_version":"0.1.0","client_instance_id":"cbe39007-ae70-4276-a639-e4f9d91fd62f"}},
+      {"client":"healthy","expect":{"/type":"welcome","/protocol_version":1,"/capabilities/max_frame_bytes":262144}},
+      {"client":"client","open":true},
+      {"client":"client","send":{"type":"hello","protocol_version":1,"supported_versions":[1],"client_name":"conformance","client_version":"0.1.0","client_instance_id":"cbe39007-ae70-4276-a639-e4f9d91fd62f"}},
+      {"client":"client","expect":{"/type":"welcome","/protocol_version":1,"/capabilities/max_frame_bytes":262144}},
+      {"client":"client","raw":{"bytes":[123]}},
+      {"client":"client","expect":{"/envelope":"response","/id":null,"/correlation_id":null,"/ok":false,"/error/error_code":"invalid_json"}},
+      {"client":"client","eof":true},
+      {"client":"healthy","send":{"envelope":"request","id":"healthy","correlation_id":"c-healthy","method":"section.get","params":{"section":"tiers"}}},
+      {"client":"healthy","expect":{"/envelope":"response","/id":"healthy","/correlation_id":"c-healthy","/ok":true,"/result/revision":1,"/result/desired_settings/values/drowsy_dwell_sec/value":120}}
+    ]
+  },
+  "invalid_utf8": {
+    "steps": [
+      {"client":"client","open":true},
+      {"client":"client","raw":{"bytes":[255]}},
+      {"client":"client","eof":true}
+    ]
+  },
+  "length_limits": {
+    "steps": [
+      {"client":"zero","open":true},
+      {"client":"zero","raw":{"length":0}},
+      {"client":"zero","eof":true},
+      {"client":"oversized","open":true},
+      {"client":"oversized","raw":{"length":262145}},
+      {"client":"oversized","eof":true},
+      {"client":"max","open":true},
+      {"client":"max","raw":{"length":262144,"repeat":32}},
+      {"client":"max","expect":{"/id":null,"/ok":false,"/error/error_code":"invalid_json"}},
+      {"client":"max","eof":true}
+    ]
+  },
+  "version_mismatch": {
+    "steps": [
+      {"client":"client","open":true},
+      {"client":"client","send":{"type":"hello","protocol_version":9,"supported_versions":[9],"client_name":"conformance","client_version":"0.1.0","client_instance_id":"cbe39007-ae70-4276-a639-e4f9d91fd62f"}},
+      {"client":"client","expect":{"/id":null,"/correlation_id":null,"/ok":false,"/error/error_code":"version_mismatch","/error/details/requested_versions":[9],"/error/details/supported_versions":[1]}},
+      {"client":"client","eof":true}
+    ]
+  },
+  "disconnect_reconnect": {
+    "steps": [
+      {"client":"client","open":true},
+      {"client":"client","send":{"type":"hello","protocol_version":1,"supported_versions":[1],"client_name":"conformance","client_version":"0.1.0","client_instance_id":"cbe39007-ae70-4276-a639-e4f9d91fd62f"}},
+      {"client":"client","expect":{"/type":"welcome","/protocol_version":1,"/capabilities/max_frame_bytes":262144}},
+      {"client":"writer","open":true},
+      {"client":"writer","send":{"type":"hello","protocol_version":1,"supported_versions":[1],"client_name":"conformance","client_version":"0.1.0","client_instance_id":"cbe39007-ae70-4276-a639-e4f9d91fd62f"}},
+      {"client":"writer","expect":{"/type":"welcome","/protocol_version":1,"/capabilities/max_frame_bytes":262144}},
+      {"client":"client","send":{"envelope":"request","id":"sub","correlation_id":"c-sub","method":"events.subscribe","params":{"topics":["section.changed"]}}},
+      {"client":"client","expect":{"/envelope":"response","/id":"sub","/correlation_id":"c-sub","/ok":true,"/result/topics":["section.changed"]}},
+      {"client":"writer","send":{"envelope":"request","id":"one","correlation_id":"c-one","method":"section.patch","params":{"section":"tiers","expected_revision":1,"patches":{"drowsy_dwell_sec":{"op":"override","value":181}}}}},
+      {"client":"writer","expect":{"/envelope":"response","/id":"one","/correlation_id":"c-one","/ok":true,"/result/revision":2,"/result/desired_settings/values/drowsy_dwell_sec/value":181}},
+      {"client":"client","expect":{"/envelope":"event","/topic":"section.changed","/payload/section":"tiers","/payload/revision":2}},
+      {"client":"client","close":true},
+      {"client":"client","open":true},
+      {"client":"client","send":{"type":"hello","protocol_version":1,"supported_versions":[1],"client_name":"conformance","client_version":"0.1.0","client_instance_id":"cbe39007-ae70-4276-a639-e4f9d91fd62f"}},
+      {"client":"client","expect":{"/type":"welcome","/protocol_version":1,"/capabilities/max_frame_bytes":262144}},
+      {"client":"writer","send":{"envelope":"request","id":"two","correlation_id":"c-two","method":"section.patch","params":{"section":"tiers","expected_revision":2,"patches":{"drowsy_dwell_sec":{"op":"override","value":182}}}}},
+      {"client":"writer","expect":{"/envelope":"response","/id":"two","/correlation_id":"c-two","/ok":true,"/result/revision":3,"/result/desired_settings/values/drowsy_dwell_sec/value":182}},
+      {"client":"client","send":{"envelope":"request","id":"resync","correlation_id":"c-resync","method":"section.get","params":{"section":"tiers"}}},
+      {"client":"client","expect":{"/envelope":"response","/id":"resync","/correlation_id":"c-resync","/ok":true,"/result/revision":3,"/result/desired_settings/values/drowsy_dwell_sec/value":182}},
+      {"client":"client","send":{"envelope":"request","id":"re-sub","correlation_id":"c-re-sub","method":"events.subscribe","params":{"topics":["section.changed"]}}},
+      {"client":"client","expect":{"/envelope":"response","/id":"re-sub","/correlation_id":"c-re-sub","/ok":true,"/result/topics":["section.changed"]}},
+      {"client":"writer","send":{"envelope":"request","id":"three","correlation_id":"c-three","method":"section.patch","params":{"section":"tiers","expected_revision":3,"patches":{"drowsy_dwell_sec":{"op":"override","value":183}}}}},
+      {"client":"writer","expect":{"/envelope":"response","/id":"three","/correlation_id":"c-three","/ok":true,"/result/revision":4,"/result/desired_settings/values/drowsy_dwell_sec/value":183}},
+      {"client":"client","expect":{"/envelope":"event","/topic":"section.changed","/payload/section":"tiers","/payload/revision":4}}
+    ]
+  },
+  "handshake_required": {
+    "steps": [
+      {"client":"client","open":true},
+      {"client":"client","send":{"envelope":"request","id":"early","correlation_id":"c-early","method":"section.get","params":{"section":"status"}}},
+      {"client":"client","expect":{"/id":"early","/correlation_id":"c-early","/ok":false,"/error/error_code":"handshake_required"}},
+      {"client":"client","eof":true},
+      {"client":"anonymous","open":true},
+      {"client":"anonymous","send":[]},
+      {"client":"anonymous","expect":{"/id":null,"/correlation_id":null,"/ok":false,"/error/error_code":"handshake_required"}},
+      {"client":"anonymous","eof":true}
+    ]
+  },
+  "mock_provenance": {
+    "steps": [
+      {"client":"client","open":true},
+      {"client":"client","send":{"type":"hello","protocol_version":1,"supported_versions":[1],"client_name":"conformance","client_version":"0.1.0","client_instance_id":"cbe39007-ae70-4276-a639-e4f9d91fd62f"}},
+      {"client":"client","expect":{"/type":"welcome","/mode":"mock","/capabilities/simulated":true,"/capabilities/supports_leases":false,"/capabilities/supports_telemetry":false}},
+      {"client":"client","send":{"envelope":"request","id":"provenance","correlation_id":"c-provenance","method":"section.get","params":{"section":"status"}}},
+      {"client":"client","expect":{"/envelope":"response","/id":"provenance","/correlation_id":"c-provenance","/ok":true,"/result/observed_context/simulated":true,"/result/observed_context/sampling_suspended":true,"/result/capability/simulated":true,"/result/effective_tier_and_control/simulated":true,"/result/verified_applied_settings":[]}},
+      {"client":"client","send":{"envelope":"request","id":"sub","correlation_id":"c-sub","method":"events.subscribe","params":{"topics":["section.changed"]}}},
+      {"client":"client","expect":{"/envelope":"response","/id":"sub","/correlation_id":"c-sub","/ok":true,"/result/topics":["section.changed"]}},
+      {"client":"client","send":{"envelope":"request","id":"trigger","correlation_id":"c-trigger","method":"section.patch","params":{"section":"tiers","expected_revision":1,"patches":{"drowsy_dwell_sec":{"op":"override","value":200}}}}},
+      {"client":"client","expect":{"/envelope":"response","/id":"trigger","/correlation_id":"c-trigger","/ok":true,"/result/revision":2,"/result/desired_settings/values/drowsy_dwell_sec/value":200}},
+      {"client":"client","expect":{"/envelope":"event","/topic":"section.changed","/payload/section":"tiers","/payload/revision":2,"/origin":"mock","/source":"mock_core","/payload/snapshot/observed_context/simulated":true,"/payload/snapshot/verified_applied_settings":[]}}
+    ]
+  }
+}
