@@ -49,17 +49,26 @@ path redirection. Elevated code takes no authority or load paths from user setti
 registry or current directory. Qualify static imports, explicit loads and transitive DLLs. Use
 Windows system locations or explicitly approved protected paths for vendor DLLs.
 
-Use a trusted administrator bootstrap for initial activation and explicit UAC-gated maintenance
-for updates. Verify the ADR 0009 Minisign manifest against pinned keys and verify the exact release
-files staged in the protected tree before activation. Bind build, channel, architecture, file
-identity and protocol to the approved release. Preserve protected version floors and channel
-high-water marks. A checksum supplied with an unverified payload grants no authority. Require
-independent verification of the bootstrap itself before it runs elevated. The 0.x releases in
-ADR 0009 lack Authenticode. Local and PR artifacts are ineligible for deployed helper roles.
+The root of trust for updates is the protected installed copy and its pinned ADR 0009 Minisign
+keys, never a program in a user-writable location. The elevated maintenance step first copies the
+release files into a protected staging directory, then verifies the manifest signature and every
+staged hash there, then activates them. Nothing it verifies stays modifiable by unelevated code
+between verification and use. Bind build, channel, architecture, file identity and protocol to
+the approved release. Preserve protected version floors and channel high-water marks. A checksum
+supplied with an unverified payload grants no authority. Local and PR artifacts are ineligible
+for deployed helper roles. The unelevated core may check a release before asking for UAC to
+avoid a useless prompt; that check has no security value.
+
+The first activation is an explicit administrator procedure: the owner of the machine starts the
+elevated installation knowingly, through UAC. The 0.x releases in ADR 0009 lack Authenticode, so
+that first step rests on trust in the downloaded release (trust on first use); the ADR records
+this as a residual risk, and the activation screen says it plainly. The elevated installer
+verifies its own staged files as above before registering any task. Authenticode signing is a
+later improvement, not a prerequisite for 0.x.
 
 A user-writable portable copy remains unelevated and offers only available reads for features
 that require the helper. Other portable features keep their ordinary behavior. Privileged writes
-require the enrolled, protected pairing in section 4.
+require the protected deployment of section 2 and the peer checks of section 4.
 
 ### 3. Closed command surface
 
@@ -76,7 +85,7 @@ call, recovery value or caller-supplied proof of ownership.
 
 Bound frame size, decoding, concurrent connections, queues, request rates, I/O and execution
 deadlines per command. Reject unsupported versions, unknown fields or commands, and invalid
-values. Bind requests to the authenticated launch epoch, ordered request sequence, operation ID
+values. Bind requests to the verified connection epoch, ordered request sequence, operation ID
 and helper-issued resource generation. Reject duplicates, replays and stale generations, even
 on reconnect. Query outcome by operation ID after uncertain completion. A timeout or disconnect
 fences queued work and leaves in-flight work subject to outcome reconciliation. Never replay a
@@ -88,31 +97,28 @@ before the native call. User settings and profile choices can narrow approved sc
 administrator-approved change can broaden it. A match by name, index or caller-provided PID
 alone cannot select a privileged target. Keep native calls and journal I/O off the settings loop.
 
-### 4. Mutual authentication
+### 4. Threat model and peer checks
 
-The ADR 0006 session pipe and the checks described in #111 provide same-user routing and defense
-in depth. They do not authenticate same-user code. Treat UI and CLI messages as untrusted. They
-can request bounded product actions within protected policy. There is no helper passthrough.
+The security boundary is the set of operations the helper accepts, not the trustworthiness of
+the core. Code running as the enrolled user can already reach the core through the ADR 0006
+session pipe, as the UI and CLI do, and request bounded product actions. Treat every request
+reaching the helper as untrusted, whoever sends it. Code running as the same user can obtain at
+most what the user could do in the UI: operations bounded by the protected, administrator-approved
+policy of section 3. The helper prevents any escalation beyond that policy and rejects other
+users, other sessions and remote callers. It verifies each operation itself and never relies on
+a decision taken by the core. A user setting, profile, CLI argument or file in a user-writable
+location can narrow the protected policy; only an administrator-approved change can broaden it.
 
-For the privileged channel, use a private connection bound to the exact launched processes. The
-recommended bootstrap is for the protected writer to launch the same verified build as an
-unelevated core under the enrolled interactive token, after the ordinary core yields its session
-slot. Give that process one endpoint by explicit handle inheritance and retain its process handle.
-Require verified isolation of this launch, its process and thread objects, loaded code and channel
-handles from other unelevated code, including code running as the same user. Cover the core's
-startup inputs and any window or message surface that can affect the channel. The writer checks
-the kernel-reported peer against that process and verifies the enrolled user, logon, session and
-unelevated token. The core checks the kernel-reported server against the protected image and
-requires a fresh transcript proof from the matching installation and writer role. A candidate is
-a CNG key restricted to the protected principal, with the verification key in administrator-owned
-installation metadata. Bind proof to both peers, role, build and epoch. An image path, basename,
-SID, PID or claimed build is insufficient by itself.
-
-The pipe must be local, created first with explicit least-rights security descriptors and opened
-without granting impersonation beyond identification. Refuse missing or unverifiable identity,
-isolation or proof. The fixed recovery task has its own launch authorization. It accepts only
+Peer checks are routing and defense in depth, not authentication of same-user code. The writer's
+pipe is local, created first with explicit least-rights security descriptors that admit only the
+enrolled user's logon session, rejects remote clients and grants no impersonation beyond
+identification. The writer checks the kernel-reported client: enrolled user, logon, session and
+an unelevated token. The core checks the kernel-reported server against the protected image and
+role. An image path, basename, SID, PID or claimed build is insufficient by itself, and the
+ordinary session-pipe check of ADR 0006 is never reused for this channel. Refuse missing or
+unverifiable identity. The fixed recovery task has its own launch authorization and accepts only
 protected recovery state and live evidence, even if any enrolled same-user process can request
-the task start. Loss of peer authentication blocks new writes and preserves authorized cleanup.
+the task start. Loss of peer verification blocks new writes and preserves authorized cleanup.
 
 ### 5. Recovery-only fan role
 
@@ -163,10 +169,14 @@ data. A UI or CLI forget action cannot erase protected recovery authority or evi
 
 - **Separate, smaller helper executable.** A smaller binary may ease audit. Use one build and
   keep elevated entry points and reachable code small, with separate launch and protocol roles.
-- **Elevating the portable core or trusting an ordinary same-user pipe.** Neither supplies the
-  protected launch, policy and caller isolation required for unattended privileged operation.
+- **Elevating the portable core or reusing the ordinary session-pipe check.** Neither supplies
+  the protected deployment, policy and peer checks required for unattended privileged operation.
 - **A resident Windows service or task that accepts command-line arguments.** On-demand fixed
   roles keep lifetime and authority tied to approved modules and protected recovery.
+- **A helper-launched, isolated unelevated core with a private channel.** Same-user code reaches
+  the same bounded actions through the ordinary session pipe, so the isolation would add cost and
+  fragility (every user-writable input of the core reopens it) without changing what an attacker
+  can obtain. The operation boundary of section 4 is the protection.
 - **A restart journal as the fan watchdog.** Durable intent survives a crash. Time-sensitive
   handback also requires a surviving process, positive fencing and a qualified deadline.
 
@@ -223,18 +233,18 @@ mock UI can proceed independently.
   `SetDefaultDllDirectories` and `LoadLibraryExW` search flags as applicable, vendor paths and
   dependencies. Verify actual loaded images even with user-controlled environment, working
   directory and registry data. Fail closed if dependency provenance cannot be established.
-- **Signature and update checks (#24, #56, #57).** Verify the bootstrap before elevation and
-  the pinned Minisign signature and staged hashes at activation. Test wrong key, source changes
+- **Signature and update checks (#24, #56, #57).** Verify the pinned Minisign signature and
+  staged hashes inside the protected staging directory at activation, and that unelevated code
+  cannot modify staged files between verification and use. Test wrong key, source changes
   during copy, replay, downgrade, interrupted swap, mismatched builds and protocols, and journal
   compatibility. Check recovery availability after both per-user and protected update failures.
 - **Private pipe and peers (#24, #15).** Qualify `CreateNamedPipeW` security descriptors,
   first-instance and remote-reject flags, logon SID and individual rights, client impersonation
-  level and `GetNamedPipeClientProcessId` / `GetNamedPipeServerProcessId`. Qualify a constrained
-  launch with `CreateProcessAsUserW` and an explicit handle list, and token, image and session
-  queries. Verify process and thread isolation against same-user access, including handle access
-  and window messaging. Test PID reuse, inaccessible peers, squatting, CNG key access and
-  transcript freshness. Exercise malformed frames, stale epochs, replay, lost replies and
-  saturation alongside a healthy settings client.
+  level and `GetNamedPipeClientProcessId` / `GetNamedPipeServerProcessId`, with token, image and
+  session queries. Test PID reuse, inaccessible peers, squatting, other users and sessions, and
+  that a same-user caller cannot obtain an operation outside the protected policy. Exercise
+  malformed frames, stale epochs, replay, lost replies and saturation alongside a healthy
+  settings client.
 - **Durability and fencing (#24, #78, #125).** Qualify protected locks and write-through replace
   under crash and interrupted persistence, and protected process or job handles and native I/O
   completion under writer death or stall. Test tampered journals, cross-session contention,
@@ -250,14 +260,14 @@ mock UI can proceed independently.
 - 2026-12-04, #47. Use the same executable in a dedicated elevated role, with a closed command
   list, a verified protected copy and optional Task Scheduler launch.
 - 2026-12-05, #128. Allow supervised fan handback within a validated deadline for qualified modes.
+- 2026-12-05, #130. The security boundary is the set of operations the helper accepts: same-user
+  code can obtain at most the administrator-approved, bounded actions; no helper-launched isolated
+  core. Updates are verified inside the protected staging directory against the pinned keys; the
+  0.x first activation is an explicit administrator procedure resting on trust in the download,
+  documented as a residual risk; Authenticode is a later improvement.
 
 ## Open questions for the owner
 
 - **Enrollment scope.** Start with a single explicitly enrolled interactive split-token
   administrator account and a highest-privileges task under that identity. Defer standard-user
   and multi-user privileged enrollment pending a separate design. Keep ordinary use available.
-- **Authenticated launch.** Prototype the protected writer launching an isolated unelevated
-  core with a private channel. If #24 cannot prove isolation, keep privileged writes unavailable
-  and revisit the design through an ADR.
-- **First 0.x activation.** Use an independently verified, explicit administrator bootstrap
-  in #56/#57. Defer privileged activation until its provenance can be verified before elevation.
