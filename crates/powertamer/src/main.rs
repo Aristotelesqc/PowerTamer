@@ -22,6 +22,8 @@ mod pipe;
 mod platform;
 #[cfg(windows)]
 mod singleton;
+#[allow(dead_code, reason = "the pure tier engine is wired in a later slice")]
+mod tiers;
 #[cfg(any(windows, test))]
 mod tray;
 mod workers;

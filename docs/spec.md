@@ -203,16 +203,17 @@ will fight.
   the user can change Lasso's settings.
 - Any external change of the active plan, from Lasso or another tool, is reconciled through the
   ownership journal (#36).
-- For now, leave to Lasso what it already does well: ProBalance, affinities, permanent EcoQoS per
-  app. Taking these over is a later, opt-in workstream (#40, ADR 0008).
+- Coexistence remains the default. PowerTamer yields shared settings when Lasso owns them or
+  ownership is uncertain. [Proposed ADR 0008](adr/0008-process-rules.md#7-process-lasso-coexistence-and-migration)
+  defines opt-in migration for supported process rules and reversible handback (#40).
 
 ## Non-goals
 
 - Real sleep, hibernation, Away Mode.
 - A kernel driver for power telemetry. CPU package power may not be readable without one; if EMI
   counters are absent, show estimates or nothing.
-- Replacing Process Lasso. The owner has adopted the opposite long-term direction (#40); this line
-  changes with ADR 0008 (#48). Until then, coexistence is the default.
+- Recreating Process Lasso's dynamic engines (ProBalance, SmartTrim, IdleSaver), its watchdog or a
+  custom scheduler.
 
 ## Research claims still to check
 
