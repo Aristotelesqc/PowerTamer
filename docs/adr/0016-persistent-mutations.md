@@ -30,7 +30,8 @@ This decision authorizes no mutation code by itself.
   setting GUID and AC/DC slot. Capture and restore each exact prior index. Treat active scheme
   selection as a separate resource with its own prior GUID. An active scheme change must never
   retarget a record. If a setter also changes selection or another setting, journal those
-  effects in the same coupled group or leave the path unavailable.
+  effects in the same coupled group or leave the path unavailable. In-place writes target only
+  the PowerTamer scheme (§7). PowerTamer never writes a scheme it does not own.
 - **Power mode and effective policy.** A writable overlay, if qualified, has its own identity,
   scope and exact configured prior state. Read effective power mode, source and Energy Saver
   separately. A notification or effective mode can invalidate a plan. Verification of a stored
@@ -254,6 +255,39 @@ identities before native qualification. Apply the relevant resource cases in add
 - **Projection reconnect with stale snapshot or partial group.** Real and mock agree on desired,
   applied, uncertainty, conflicts, reason codes and recovery availability.
 
+### 7. PowerTamer power scheme (owner decision, 2026-12-05, #132)
+
+PowerTamer keeps its profiles itself (ADR 0014). It applies Windows power policy through one
+PowerTamer-owned scheme that serves as the depot for the settings it manages. The scheme is
+dynamic: enabled modules write their owned values into it as tiers and profiles change.
+
+1. **Creation.** On first enable, create the scheme by duplicating the active scheme and give it
+   a stable PowerTamer name. PowerTamer then writes only the settings its enabled modules own.
+   Every other setting (sleep, display, lid, USB...) stays the user's to change in Windows and is
+   never overwritten. Each owned setting has a base value that is restored when its module stops.
+2. **Management follows the active scheme.** The power management module is active exactly when
+   the PowerTamer scheme is the active Windows scheme. Enabling the module in the app activates
+   the scheme. Disabling it in the app switches back to the scheme that was active just before
+   the PowerTamer scheme was last activated.
+3. **Switch away.** A switch to another scheme by any other actor (the user, Process Lasso, a
+   vendor tool, a script) disables the module. PowerTamer yields and shows a notification and a
+   banner in the window. The notification names the actor only when it is reliably known.
+   PowerTamer recognizes and ignores the change notifications caused by its own switches.
+4. **Switch back.** Selecting the PowerTamer scheme in Windows re-enables the module, the same as
+   enabling it in the app. While PowerTamer is not running the scheme holds base values, and the
+   module becomes active at core start. Notifications are coalesced when a tool switches schemes
+   repeatedly (for example on idle); the banner always shows the current state.
+5. **Crash and restart.** Journal the intent before each write (§2). At core start, before any
+   other work, reset the scheme's owned settings to base values. A crash without a core restart
+   leaves the last written values active until the next start. This residual risk is documented.
+6. **Machine scope.** The active scheme is machine-wide. One PowerTamer instance drives it at a
+   time under the machine gate (§4), and the console session decides.
+7. **Modules.** Each module owns a disjoint set of settings. Tiers write caps such as maximum
+   processor state. A later cores module that manages cores itself sets those Windows caps back
+   to 100 % in the scheme while it is active; voltage management follows the same rule.
+8. **Uninstall.** Switch back to the recorded prior scheme, verify the switch, then delete the
+   PowerTamer scheme.
+
 ## Rejected
 
 - A universal reset to a default value. Exact settings, monitor wake and cooling handback have
@@ -262,6 +296,10 @@ identities before native qualification. Apply the relevant resource cases in add
   outcome determine the next action.
 - Using a time limit or per-user mutex as machine-wide exclusion, or a restart journal as
   the fan watchdog. Each leaves a window for conflicting or late writes.
+- Writing managed settings into the user's own schemes. Restore becomes conditional per setting,
+  and PowerTamer's writes cannot be told apart from the user's edits.
+- Profiles that select an existing Windows scheme. Selecting an unmanaged scheme means that
+  PowerTamer yields (§7).
 
 ## Consequences
 
@@ -309,6 +347,13 @@ preview and mock UI can proceed while adapters are absent or unqualified.
   read-back proves. Test deletion, policy locks, external scheme/value changes, AC/DC and
   `PoHot`, effective overlay and Energy Saver notifications, and coexistence with plan owners.
   Qualify configured overlay query, set and restore separately before enabling overlay writes.
+- **PowerTamer scheme (§7).** Verify whether a standard user can duplicate, write, activate and
+  delete the scheme, or whether these operations need ADR 0007. Check whether a written value
+  applies without reactivation and whether hidden settings (processor energy performance
+  preference, core parking) are reachable. On Modern Standby systems, check OEMs that hide or
+  ignore custom schemes and the precedence of the Windows 11 power mode overlay. Verify that the
+  actor of an external switch can be attributed and that PowerTamer's own switches are
+  recognized.
 - **Process identity and policy (#40, #48, #68).** Verify handle rights, creation time and live
   owner/session/image, handle signaling on exit, PID reuse, reboot and Fast Startup identity.
   Round-trip priority, memory priority, all EcoQoS states, CPU Sets and supported affinity,
@@ -335,9 +380,9 @@ preview and mock UI can proceed while adapters are absent or unqualified.
 - **First machine-wide write scope.** Recommend shipping only target scopes that pass the
   cross-account gate and durable-claim tests on a stock install. Defer unsupported machine
   writes without a resident service or elevation for ordinary reads.
-- **First Windows power adapter.** Recommend qualifying existing-scheme selection first, with
-  exact GUID restore and coexistence checks. Admit in-place AC/DC edits or writable overlays
-  only after their independent effective read-back and rollback tests pass.
+- **First Windows power adapter.** Settled by §7: the PowerTamer scheme. In-place AC/DC edits
+  apply to that scheme only. Writable overlays still need independent effective read-back and
+  rollback tests.
 - **Uninstall with unresolved recovery.** Recommend retaining the minimum local recovery store
   by default and making redacted export or permitted discard explicit. Defer removal of any
   component needed for unresolved manual fan handback.
