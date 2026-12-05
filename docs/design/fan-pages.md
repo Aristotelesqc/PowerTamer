@@ -1,4 +1,4 @@
-# {module-name} settings pages
+# Thermal management settings pages
 
 Design brief for #127, part of #119. This brief is stacked on #128. Implementation starts after
 [ADR 0015](../adr/0015-fans.md) is accepted and merged in its own pull request. The brief uses
@@ -7,8 +7,8 @@ capabilities, ownership, profile resolution and hardware writes.
 
 ## Navigation and enablement
 
-- Add one top-level `{module-name}` item after Tiers in the settings navigation. It stays visible
-  when off. It selects the module landing page and stays selected on its child pages. Use the same
+- Add one top-level `Thermal management` item after Tiers in the settings navigation. It stays
+  visible when off. It selects the module landing page and stays selected on its child pages. Use the same
   vertical navigation in the narrow drawer. Profiles stays a top-level settings area under #59.
 - The landing page starts with a single module switch, off by default. Turning it on makes
   qualified readings available on demand. Per-device control and automatic profile bindings
@@ -19,8 +19,8 @@ capabilities, ownership, profile resolution and hardware writes.
   reachable. Turning off fences new writes, clears overrides, ends fan-module collection and
   releases owned control through the core's recovery path. Show pending or unverified handback
   until the core reports its outcome.
-- Child pages begin with their own heading followed by a Back to {module-name} action. Returning
-  via that action restores focus to the destination card. If the module turns off on a child page,
+- Child pages begin with their own heading followed by a Back to Thermal management action.
+  Returning via that action restores focus to the destination card. If the module turns off on a child page,
   return to the landing heading and show the outcome. Live updates preserve focused controls
   and expanded state by stable local reference.
 
@@ -29,8 +29,8 @@ types or conditional content, and angle brackets denote data. All example readin
 profiles in the wireframes are fictitious.
 
 ```text
-{module-name}
-  {module-name}                        [Off / On] (SettingsCard, switch)
+Thermal management
+  Thermal management                   [Off / On] (SettingsCard, switch)
   Turn on to view sensor readings.
   (When enabled)
   Sensors                              [Open] (SettingsCard)
@@ -53,7 +53,7 @@ and labels retained values as paused. Copying a label into a profile grants no b
 
 ```text
 Sensors
-  [Back to {module-name}]  [Refresh discovery]  [Pause readings]
+  [Back to Thermal management]  [Refresh discovery]  [Pause readings]
   <source>
     Inlet temperature                         42 °C (SettingsExpander)
       Source <provider>  Updated <time>  Age <duration>
@@ -79,7 +79,7 @@ disable, safe start, yield, fault, suspend, exit or restart.
 
 ```text
 Fans and controls
-  [Back to {module-name}]
+  [Back to Thermal management]
   (InfoBar for an actionable safety, ownership or recovery condition)
   <device>
     Case fan 1                         820 RPM · Device automatic (SettingsExpander)
@@ -118,7 +118,7 @@ blocks removal while another definition or control in that revision needs it.
 
 ```text
 Curves
-  [Back to {module-name}]  Profile revision [Select]  [New curve]
+  [Back to Thermal management]  Profile revision [Select]  [New curve]
   <curve name>                Graph · <sensor>    [Edit]  [More actions]
 
 <curve name>
@@ -152,7 +152,7 @@ one. Refresh discovery and Pause readings have the same demand behavior as on Se
 
 ```text
 Custom sensors
-  [Back to {module-name}]  Profile revision [Select]  [New custom sensor]
+  [Back to Thermal management]  Profile revision [Select]  [New custom sensor]
   [Refresh discovery]  [Pause readings]
   <sensor name>           Mix · <quantity> · <value or reason> (SettingsExpander)
     Name [Text input]    Kind [Mix / Time average]
@@ -183,11 +183,11 @@ as distinct operations.
 
 ```text
 Profiles
-  [New profile]   Type [{module-name}]
+  [New profile]   Type [Thermal management]
   <profile name> · <revision> · <state>          [Open]
     [Fans and controls]  [Curves]  [Custom sensors]
   <meta-profile name> (SettingsExpander)
-    {module-name} [Select pinned profile revision] [Required / Optional]
+    Thermal management [Select pinned profile revision] [Required / Optional]
     [Preview changes]  [Activate manually]  [Release selection]
     Setting | Current value | Proposed value | Source | Result
 
@@ -463,7 +463,8 @@ in the local display zone. Keep user labels, device labels and version numbers a
 Follow [ADR 0003](../adr/0003-interface-language.md) and
 [ADR 0010](../adr/0010-message-catalogs.md). Use `fans.ftl` in each locale for module copy and
 `profiles.ftl` / `tiers.ftl` for shared profile and tier messages. The single name value is
-`fans-module-name`, shown as `{module-name}` here. Reference it in navigation, the landing
+`fans-module-name`: Thermal management / Gestion thermique (owner decision, 2026-12-05). The
+internal module identifier stays `fans`. Reference it in navigation, the landing
 heading and switch, Back, and the module type wherever it appears. Do not derive an app name
 from the selected backend. Resolve every visible and spoken label from both catalogs, including
 headings, descriptions, action reasons, options, table headers, chart axes, notices, dialog
@@ -478,8 +479,8 @@ unless identified as raw selectors. Single words separated by slashes in wirefra
 individually keyed choices. The compact inventory after the main copy uses exact suffixes for
 the remaining strings.
 
-- `fans-module-name` — {module-name} / {module-name}
-- `fans-back-to-module` — Back to {module-name} / Retour à {module-name}
+- `fans-module-name` — Thermal management / Gestion thermique
+- `fans-back-to-module` — Back to Thermal management / Retour à la gestion thermique
 - `fans-enable-description` — Turn on to view sensor readings. /
   Activez ce module pour consulter les relevés des capteurs.
 - `fans-sensors-title` — Sensors / Capteurs
@@ -827,22 +828,19 @@ layout and reduced motion checks through each slice.
    within the admitted thermal margin. Verify journal-backed restore from the recovery-only
    role without the dead writer's in-memory state. Unsupported modes remain inspectable.
 
+## Owner decisions
+
+- 2026-12-05: the module's display name is Thermal management / Gestion thermique. It covers
+  sensors and fan controllers, keeps the name in the single `fans-module-name` key, and never uses
+  a third-party product name.
+
 ## Owner questions
 
-1. Which name should replace `{module-name}` in the single catalog key?
-
-   | English | French | Rationale |
-   |---|---|---|
-   | Fans and sensors | Ventilateurs et capteurs | Names both functions directly. |
-   | Cooling | Refroidissement | Short and covers sensor-driven cooling. |
-   | Fans | Ventilateurs | Short and concrete in navigation, with sensor detail inside. |
-   | Cooling and sensors | Refroidissement et capteurs | Makes read-only sensor use discoverable. |
-
-2. Which exact Fan Control versions should #122 qualify first, and which owner-selected setup
+1. Which exact Fan Control versions should #122 qualify first, and which owner-selected setup
    may #122 use locally to verify automatic handback?
-3. Which additional derived sensor kinds should the first parity slice prioritize after
+2. Which additional derived sensor kinds should the first parity slice prioritize after
    #121/#122 inventory and qualify them?
-4. What active CPU, memory and wake-up budgets should this module adopt once #37, #112 and
+3. What active CPU, memory and wake-up budgets should this module adopt once #37, #112 and
    backend measurements are available?
 
 [contracts]: ../adr/0006-contracts-protocol-mock.md
