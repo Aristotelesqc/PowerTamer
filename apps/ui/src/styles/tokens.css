@@ -19,6 +19,8 @@
      Windows typography.md supplies line metrics; DESIGN.md selects the CSS optical stacks. */
   --font-text: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
   --font-display: "Segoe UI Variable Display", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  /* Monochrome SVGs follow their surrounding text or signal color. */
+  --icon-fill: currentcolor;
   /* CaptionTextBlockStyle and BodyTextBlockStyle: Normal */
   --weight-regular: 400;
   /* BaseTextBlockStyle: SemiBold */
@@ -69,18 +71,29 @@
 
   /* SettingsCard.xaml: SettingsCardMinHeight */
   --settings-card-min-block-size: 4.25rem;
+  /* SettingsCard.xaml: SettingsCardContentMinWidth */
+  --settings-card-content-min-inline-size: 7.5rem;
   /* NavigationView_themeresources.xaml: NavigationViewItemOnLeftMinHeight */
   --nav-item-min-block-size: var(--space-9);
   /* NavigationView_themeresources.xaml: NavigationViewSelectionIndicatorWidth / Height */
   --nav-indicator-inline-size: 0.1875rem;
   --nav-indicator-block-size: 1rem;
+  /* DESIGN.md selection indicator entrance. */
+  --nav-indicator-start-scale: 0.4;
   /* ToggleSwitch_themeresources.xaml: OuterBorder Width / Height */
   --switch-inline-size: 2.5rem;
   --switch-block-size: 1.25rem;
+  /* ToggleSwitch_themeresources.xaml: SwitchKnob normal, pointer-over and pressed dimensions. */
+  --switch-thumb-size: 0.75rem;
+  --switch-thumb-hover-size: 0.875rem;
+  --switch-thumb-active-inline-size: 1.0625rem;
   /* ComboBox_themeresources.xaml: ComboBoxMinHeight; DESIGN.md uses the same size for buttons. */
   --control-min-block-size: 2rem;
   /* Button_themeresources.xaml: ButtonPadding, left and right edges */
   --button-padding-inline: 0.6875rem;
+  /* Button_themeresources.xaml: ButtonPadding, top and bottom edges. */
+  --button-padding-block-start: 0.3125rem;
+  --button-padding-block-end: 0.375rem;
   /* DESIGN.md radio row height; the XAML RadioButton layout sizes the glyph separately. */
   --radio-row-min-block-size: var(--space-9);
   /* CheckBox_themeresources.xaml: CheckBoxSize */
@@ -88,8 +101,22 @@
   /* InfoBar_themeresources.xaml: InfoBarMinHeight and InfoBarIconFontSize */
   --infobar-min-block-size: 3rem;
   --infobar-icon-size: 1rem;
+  /* InfoBar_themeresources.xaml: InfoBarCloseButtonSize */
+  --infobar-dismiss-size: 2.375rem;
   /* ContentDialog_themeresources.xaml: ContentDialogMaxWidth */
   --dialog-max-inline-size: 34.25rem;
+  /* DESIGN.md ContentDialog comparison width and scroll region cap. */
+  --dialog-wide-max-inline-size: 48rem;
+  --dialog-body-max-block-size: min(65dvh, 36rem);
+  /* ContentDialog_themeresources.xaml: showing scale keyframe. */
+  --dialog-enter-scale: 1.05;
+  /* ComboBox_themeresources.xaml: ComboBoxPadding, block-end */
+  --select-padding-block-end: 0.4375rem;
+  /* Common_themeresources.xaml: TextControlThemePadding, inline-start */
+  --number-padding-inline-start: 0.625rem;
+  /* Slider_themeresources.xaml: SliderHorizontalThumbWidth and pressed inner thumb. */
+  --slider-thumb-size: 1.125rem;
+  --slider-dot-pressed-size: 0.625rem;
   /* SettingsExpander.xaml: SettingsExpanderItemBorderThickness */
   --stroke-width: 0.0625rem;
   /* DESIGN.md CSS focus ring; Windows keyboard-accessibility.md describes the two-tone visual. */
@@ -130,6 +157,8 @@
 
   /* CardStrokeColorDefault */
   --stroke-card: light-dark(#0000000f, #00000019);
+  /* SurfaceStrokeColorFlyout */
+  --stroke-flyout: light-dark(#0000000f, #0003);
   /* DividerStrokeColorDefault */
   --stroke-divider: light-dark(#0000000f, #ffffff15);
   /* ControlStrokeColorDefault */
@@ -138,6 +167,8 @@
   --stroke-control-elevation: light-dark(#00000029, #ffffff18);
   /* ControlStrongStrokeColorDefault */
   --stroke-control-strong: light-dark(#00000072, #ffffff8b);
+  /* ControlStrongStrokeColorDisabled */
+  --stroke-control-strong-disabled: light-dark(#00000037, #ffffff28);
 
   /* ControlFillColorDefault */
   --control-fill-default: light-dark(#ffffffb3, #ffffff0f);
@@ -147,6 +178,9 @@
   --control-fill-active: light-dark(#f9f9f94d, #ffffff08);
   /* ControlFillColorDisabled */
   --control-fill-disabled: light-dark(#f9f9f94d, #ffffff0b);
+  /* ControlFillColorInputActive and ControlSolidFillColorDefault */
+  --control-fill-input-active: light-dark(#fff, #1e1e1eb3);
+  --control-solid-fill: light-dark(#fff, #454545);
   /* ControlAltFillColorSecondary */
   --control-alt-fill: light-dark(#00000006, #00000019);
   /* ControlAltFillColorTertiary */
@@ -168,6 +202,8 @@
   --text-disabled: light-dark(#0000005c, #ffffff5d);
   /* TextOnAccentFillColorPrimary */
   --text-on-accent-primary: light-dark(#fff, #000);
+  /* TextOnAccentFillColorDisabled */
+  --text-on-accent-disabled: light-dark(#fff, #ffffff87);
   /* AccentTextFillColorPrimaryBrush: SystemAccentColorDark2 / Light3 */
   --accent-text: light-dark(var(--win-accent-dark-2), var(--win-accent-light-3));
   /* AccentFillColorDefaultBrush: SystemAccentColorDark1 / Light2 */
@@ -176,6 +212,8 @@
   --accent-fill-hover: color-mix(in srgb, var(--accent-fill-default) 90%, transparent);
   /* AccentFillColorTertiaryBrush: Opacity="0.8" */
   --accent-fill-active: color-mix(in srgb, var(--accent-fill-default) 80%, transparent);
+  /* AccentFillColorDisabled */
+  --accent-fill-disabled: light-dark(#00000037, #ffffff28);
   /* FocusStrokeColorOuter / FocusStrokeColorInner */
   --focus-outer: light-dark(#000000e4, #fff);
   --focus-inner: light-dark(#ffffffb3, #000000b3);
@@ -213,14 +251,18 @@
     /* ContentDialog_themeresources.xaml: HighContrast ContentDialogSmokeFill opacity. */
     --surface-scrim: color-mix(in srgb, Canvas 80%, transparent);
     --stroke-card: CanvasText;
+    --stroke-flyout: CanvasText;
     --stroke-divider: CanvasText;
     --stroke-control: ButtonText;
     --stroke-control-elevation: ButtonText;
     --stroke-control-strong: ButtonText;
+    --stroke-control-strong-disabled: GrayText;
     --control-fill-default: ButtonFace;
     --control-fill-hover: ButtonFace;
     --control-fill-active: ButtonFace;
     --control-fill-disabled: ButtonFace;
+    --control-fill-input-active: Field;
+    --control-solid-fill: ButtonFace;
     --control-alt-fill: ButtonFace;
     --control-alt-fill-hover: ButtonFace;
     --control-alt-fill-active: ButtonFace;
@@ -232,11 +274,13 @@
     --text-tertiary: CanvasText;
     --text-disabled: GrayText;
     --text-on-accent-primary: HighlightText;
+    --text-on-accent-disabled: GrayText;
     /* AccentTextFillColorPrimaryBrush → SystemColorWindowTextColor. */
     --accent-text: CanvasText;
     --accent-fill-default: Highlight;
     --accent-fill-hover: Highlight;
     --accent-fill-active: Highlight;
+    --accent-fill-disabled: Canvas;
     --focus-outer: Highlight;
     --focus-inner: Canvas;
     --status-info-fg: CanvasText;
