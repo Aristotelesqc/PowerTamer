@@ -1,20 +1,32 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+mod autostart;
+mod build_info;
 mod cli;
 mod clock;
 mod core;
 mod events;
 mod gate;
+mod i18n;
 mod journal;
+#[cfg(any(windows, test))]
+mod keep_awake;
 mod log;
+#[cfg(windows)]
+mod mock;
 mod monitors;
 mod paths;
+#[cfg(windows)]
+mod pipe;
 #[cfg(windows)]
 mod platform;
 #[cfg(windows)]
 mod singleton;
+#[cfg(any(windows, test))]
+mod tray;
 mod workers;
 
+use autostart::Action as AutostartAction;
 use cli::ForgetTarget;
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -27,6 +39,10 @@ enum CliAction {
         config_dir: Option<PathBuf>,
     },
     Version,
+    Help,
+    Mock {
+        states: Vec<(String, String)>,
+    },
     ListMonitors {
         config_dir: Option<PathBuf>,
     },
@@ -40,7 +56,15 @@ enum CliAction {
         wake_at_lock: Option<bool>,
         config_dir: Option<PathBuf>,
     },
+    KeepAwake {
+        enabled: bool,
+        config_dir: Option<PathBuf>,
+    },
     RestoreOwned {
+        journal_dir: Option<PathBuf>,
+    },
+    Autostart(AutostartAction),
+    Uninstall {
         journal_dir: Option<PathBuf>,
     },
     Forget {
@@ -59,6 +83,11 @@ enum CliError {
     MissingOptOutTarget,
     MissingWakeAtLock,
     InvalidWakeAtLock(String),
+    InvalidMockState,
+    MissingKeepAwake,
+    InvalidKeepAwake(String),
+    MissingAutostart,
+    InvalidAutostart(String),
     ConflictingActions,
     UnknownArg(String),
 }
@@ -67,10 +96,15 @@ enum CliError {
 enum RequestedMode {
     Run,
     Version,
+    Help,
+    Mock,
     ListMonitors,
     OptIn(String),
     OptOut(String),
+    KeepAwake(bool),
     RestoreOwned,
+    Autostart(AutostartAction),
+    Uninstall,
     Forget(ForgetTarget),
 }
 
@@ -80,6 +114,26 @@ fn parse_bool_flag(raw: &str) -> Result<bool, CliError> {
         "false" => Ok(false),
         other => Err(CliError::InvalidWakeAtLock(other.to_string())),
     }
+}
+
+fn parse_keep_awake(raw: &str) -> Result<RequestedMode, CliError> {
+    match raw {
+        "on" => Ok(RequestedMode::KeepAwake(true)),
+        "off" => Ok(RequestedMode::KeepAwake(false)),
+        "" => Err(CliError::MissingKeepAwake),
+        other => Err(CliError::InvalidKeepAwake(other.to_owned())),
+    }
+}
+
+fn parse_autostart(raw: &str) -> Result<RequestedMode, CliError> {
+    let action = match raw {
+        "on" => AutostartAction::On,
+        "off" => AutostartAction::Off,
+        "status" => AutostartAction::Status,
+        "" => return Err(CliError::MissingAutostart),
+        other => return Err(CliError::InvalidAutostart(other.to_owned())),
+    };
+    Ok(RequestedMode::Autostart(action))
 }
 
 fn parse_args<I>(args: I) -> Result<CliAction, CliError>
@@ -92,15 +146,35 @@ where
     let mut journal_dir = None;
     let mut config_dir = None;
     let mut wake_at_lock = None;
+    let mut mock_states = Vec::new();
     let mut mode: Option<RequestedMode> = None;
 
     while let Some(arg) = iter.next() {
         if arg == "--version" {
             set_mode(&mut mode, RequestedMode::Version)?;
+        } else if arg == "--help" {
+            set_mode(&mut mode, RequestedMode::Help)?;
+        } else if arg == "--mock" {
+            set_mode(&mut mode, RequestedMode::Mock)?;
+        } else if let Some(value) = arg.strip_prefix("--mock-state=") {
+            let (section, scenario) = value.split_once('=').ok_or(CliError::InvalidMockState)?;
+            mock_states.push((section.into(), scenario.into()));
         } else if arg == "--list-monitors" {
             set_mode(&mut mode, RequestedMode::ListMonitors)?;
         } else if arg == "--restore-owned" {
             set_mode(&mut mode, RequestedMode::RestoreOwned)?;
+        } else if arg == "--uninstall" {
+            set_mode(&mut mode, RequestedMode::Uninstall)?;
+        } else if arg == "--autostart" {
+            let value = iter.next().ok_or(CliError::MissingAutostart)?;
+            set_mode(&mut mode, parse_autostart(&value)?)?;
+        } else if let Some(value) = arg.strip_prefix("--autostart=") {
+            set_mode(&mut mode, parse_autostart(value)?)?;
+        } else if arg == "--keep-awake" {
+            let value = iter.next().ok_or(CliError::MissingKeepAwake)?;
+            set_mode(&mut mode, parse_keep_awake(&value)?)?;
+        } else if let Some(value) = arg.strip_prefix("--keep-awake=") {
+            set_mode(&mut mode, parse_keep_awake(value)?)?;
         } else if arg == "--opt-in" {
             let value = iter.next().ok_or(CliError::MissingOptInTarget)?;
             if value.is_empty() {
@@ -187,6 +261,17 @@ where
     }
 
     let chosen = mode.unwrap_or(RequestedMode::Run);
+    if (!mock_states.is_empty() && chosen != RequestedMode::Mock)
+        || (chosen == RequestedMode::Mock && (log_dir.is_some() || journal_dir.is_some()))
+        || (matches!(chosen, RequestedMode::Autostart(_) | RequestedMode::Help)
+            && journal_dir.is_some())
+        || (matches!(
+            chosen,
+            RequestedMode::Autostart(_) | RequestedMode::Uninstall | RequestedMode::Help
+        ) && log_dir.is_some())
+    {
+        return Err(CliError::ConflictingActions);
+    }
     if wake_at_lock.is_some()
         && !matches!(chosen, RequestedMode::OptIn(_) | RequestedMode::OptOut(_))
     {
@@ -199,6 +284,7 @@ where
                 | RequestedMode::ListMonitors
                 | RequestedMode::OptIn(_)
                 | RequestedMode::OptOut(_)
+                | RequestedMode::KeepAwake(_)
         )
     {
         return Err(CliError::ConflictingActions);
@@ -211,6 +297,10 @@ where
             config_dir,
         }),
         RequestedMode::Version => Ok(CliAction::Version),
+        RequestedMode::Help => Ok(CliAction::Help),
+        RequestedMode::Mock => Ok(CliAction::Mock {
+            states: mock_states,
+        }),
         RequestedMode::ListMonitors => Ok(CliAction::ListMonitors { config_dir }),
         RequestedMode::OptIn(resource_id) => Ok(CliAction::OptIn {
             resource_id,
@@ -222,7 +312,13 @@ where
             wake_at_lock,
             config_dir,
         }),
+        RequestedMode::KeepAwake(enabled) => Ok(CliAction::KeepAwake {
+            enabled,
+            config_dir,
+        }),
         RequestedMode::RestoreOwned => Ok(CliAction::RestoreOwned { journal_dir }),
+        RequestedMode::Autostart(action) => Ok(CliAction::Autostart(action)),
+        RequestedMode::Uninstall => Ok(CliAction::Uninstall { journal_dir }),
         RequestedMode::Forget(target) => Ok(CliAction::Forget {
             target,
             journal_dir,
@@ -239,6 +335,14 @@ fn set_mode(slot: &mut Option<RequestedMode>, next: RequestedMode) -> Result<(),
 }
 
 fn main() -> ExitCode {
+    #[cfg(all(windows, not(target_env = "msvc")))]
+    // SAFETY: No windows have been created. MSVC builds set this through the manifest instead.
+    unsafe {
+        use windows_sys::Win32::UI::HiDpi::{
+            DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext,
+        };
+        SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    }
     match parse_args(std::env::args()) {
         Ok(CliAction::Run {
             log_dir,
@@ -249,9 +353,18 @@ fn main() -> ExitCode {
             attach_parent_console();
             match other {
                 Ok(CliAction::Version) => {
-                    cli::write_stdout_lines(&[format!("powertamer {}", env!("CARGO_PKG_VERSION"))]);
+                    cli::write_stdout_lines(&[build_info::version_line()]);
                     ExitCode::SUCCESS
                 }
+                Ok(CliAction::Help) => {
+                    #[cfg(windows)]
+                    let language = i18n::windows_ui_language();
+                    #[cfg(not(windows))]
+                    let language: Option<String> = None;
+                    cli::write_stdout_lines(&[i18n::cli_help(language.as_deref())]);
+                    ExitCode::SUCCESS
+                }
+                Ok(CliAction::Mock { states }) => run_mock(states),
                 Ok(CliAction::ListMonitors { config_dir }) => cli::run_list_monitors(config_dir),
                 Ok(CliAction::OptIn {
                     resource_id,
@@ -263,7 +376,13 @@ fn main() -> ExitCode {
                     wake_at_lock,
                     config_dir,
                 }) => cli::run_opt_out(resource_id, wake_at_lock, config_dir),
+                Ok(CliAction::KeepAwake {
+                    enabled,
+                    config_dir,
+                }) => cli::run_keep_awake(enabled, config_dir),
                 Ok(CliAction::RestoreOwned { journal_dir }) => cli::run_restore_owned(journal_dir),
+                Ok(CliAction::Autostart(action)) => cli::run_autostart(action),
+                Ok(CliAction::Uninstall { journal_dir }) => cli::run_uninstall(journal_dir),
                 Ok(CliAction::Forget {
                     target,
                     journal_dir,
@@ -303,6 +422,28 @@ fn main() -> ExitCode {
                     ));
                     ExitCode::from(2)
                 }
+                Err(CliError::InvalidMockState) => {
+                    cli::write_stderr_line(
+                        r#"{"origin":"mock","error_code":"invalid_mock_state"}"#,
+                    );
+                    ExitCode::from(2)
+                }
+                Err(CliError::MissingKeepAwake) => {
+                    cli::write_stderr_line("powertamer: missing_arg: --keep-awake");
+                    ExitCode::from(2)
+                }
+                Err(CliError::InvalidKeepAwake(val)) => {
+                    cli::write_stderr_line(&format!("powertamer: invalid_arg: --keep-awake={val}"));
+                    ExitCode::from(2)
+                }
+                Err(CliError::MissingAutostart) => {
+                    cli::write_stderr_line("powertamer: missing_arg: --autostart");
+                    ExitCode::from(2)
+                }
+                Err(CliError::InvalidAutostart(val)) => {
+                    cli::write_stderr_line(&format!("powertamer: invalid_arg: --autostart={val}"));
+                    ExitCode::from(2)
+                }
                 Err(CliError::ConflictingActions) => {
                     cli::write_stderr_line("powertamer: conflicting_args");
                     ExitCode::from(2)
@@ -314,6 +455,39 @@ fn main() -> ExitCode {
             }
         }
     }
+}
+
+#[cfg(windows)]
+fn run_mock(states: Vec<(String, String)>) -> ExitCode {
+    let scenarios = states
+        .into_iter()
+        .try_fold(mock::Scenarios::new(), |mut map, (key, value)| {
+            let section = serde_json::from_value(serde_json::Value::String(key)).ok()?;
+            let scenario = serde_json::from_value(serde_json::Value::String(value)).ok()?;
+            map.insert(section, scenario).is_none().then_some(map)
+        });
+    let Some(scenarios) = scenarios else {
+        cli::write_stderr_line(r#"{"origin":"mock","error_code":"invalid_mock_state"}"#);
+        return ExitCode::from(2);
+    };
+    match pipe::run(scenarios) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            cli::write_stderr_line(
+                &serde_json::json!({
+                    "origin": "mock", "error_code": "pipe_failed", "os_code": error.raw_os_error(),
+                })
+                .to_string(),
+            );
+            ExitCode::FAILURE
+        }
+    }
+}
+
+#[cfg(not(windows))]
+fn run_mock(_states: Vec<(String, String)>) -> ExitCode {
+    cli::write_stderr_line(r#"{"origin":"mock","error_code":"unsupported_platform"}"#);
+    ExitCode::FAILURE
 }
 
 #[cfg(windows)]
@@ -353,6 +527,153 @@ mod tests {
 
     fn args(items: &[&str]) -> Vec<String> {
         items.iter().map(|s| (*s).to_string()).collect()
+    }
+
+    #[test]
+    fn parses_help_as_an_exclusive_cli_action() {
+        assert_eq!(
+            parse_args(args(&["powertamer", "--help"])),
+            Ok(CliAction::Help)
+        );
+        for flag in [
+            "--version",
+            "--log-dir=logs",
+            "--journal-dir=journal",
+            "--config-dir=config",
+        ] {
+            assert_eq!(
+                parse_args(args(&["powertamer", "--help", flag])),
+                Err(CliError::ConflictingActions)
+            );
+        }
+    }
+
+    #[test]
+    fn parses_mock_with_ordered_states_and_rejects_other_actions() {
+        assert_eq!(
+            parse_args(args(&["powertamer", "--mock"])),
+            Ok(CliAction::Mock { states: vec![] })
+        );
+        let expected = Ok(CliAction::Mock {
+            states: vec![
+                ("tiers".into(), "conflict".into()),
+                ("status".into(), "unknown".into()),
+            ],
+        });
+        assert_eq!(
+            parse_args(args(&[
+                "powertamer",
+                "--mock",
+                "--mock-state=tiers=conflict",
+                "--mock-state=status=unknown",
+            ])),
+            expected
+        );
+        assert_eq!(
+            parse_args(args(&[
+                "powertamer",
+                "--mock-state=tiers=conflict",
+                "--mock-state=status=unknown",
+                "--mock",
+            ])),
+            expected
+        );
+        for value in ["--mock-state=tiers", "--mock-state="] {
+            assert_eq!(
+                parse_args(args(&["powertamer", "--mock", value])),
+                Err(CliError::InvalidMockState)
+            );
+        }
+        for extra in [
+            &["--mock-state=tiers=conflict"][..],
+            &["--help", "--mock-state=tiers=conflict"][..],
+            &["--mock", "--help"][..],
+            &["--mock", "--version"][..],
+            &["--mock", "--list-monitors"][..],
+            &["--mock", "--log-dir=logs"][..],
+            &["--mock", "--journal-dir=journal"][..],
+            &["--mock", "--config-dir=config"][..],
+            &["--mock", "--wake-at-lock=true"][..],
+        ] {
+            let mut argv = vec!["powertamer"];
+            argv.extend_from_slice(extra);
+            assert_eq!(
+                parse_args(args(&argv)),
+                Err(CliError::ConflictingActions),
+                "{extra:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn parses_autostart_and_uninstall_as_exclusive_cli_actions() {
+        for (value, action) in [
+            ("on", AutostartAction::On),
+            ("off", AutostartAction::Off),
+            ("status", AutostartAction::Status),
+        ] {
+            assert_eq!(
+                parse_args(args(&["powertamer", "--autostart", value])),
+                Ok(CliAction::Autostart(action))
+            );
+        }
+        assert_eq!(
+            parse_args(args(&["powertamer", "--autostart"])),
+            Err(CliError::MissingAutostart)
+        );
+        assert_eq!(
+            parse_args(args(&["powertamer", "--autostart=enable"])),
+            Err(CliError::InvalidAutostart("enable".into()))
+        );
+        assert_eq!(
+            parse_args(args(&[
+                "powertamer",
+                "--uninstall",
+                "--journal-dir=journal"
+            ])),
+            Ok(CliAction::Uninstall {
+                journal_dir: Some(PathBuf::from("journal"))
+            })
+        );
+        assert_eq!(
+            parse_args(args(&["powertamer", "--autostart=off", "--uninstall"])),
+            Err(CliError::ConflictingActions)
+        );
+    }
+
+    #[test]
+    fn parses_keep_awake_as_an_exclusive_offline_action() {
+        assert_eq!(
+            parse_args(args(&[
+                "powertamer",
+                "--keep-awake",
+                "on",
+                "--config-dir=cfg"
+            ])),
+            Ok(CliAction::KeepAwake {
+                enabled: true,
+                config_dir: Some(PathBuf::from("cfg"))
+            })
+        );
+        assert_eq!(
+            parse_args(args(&["powertamer", "--keep-awake=off"])),
+            Ok(CliAction::KeepAwake {
+                enabled: false,
+                config_dir: None
+            })
+        );
+        assert_eq!(
+            parse_args(args(&["powertamer", "--keep-awake"])),
+            Err(CliError::MissingKeepAwake)
+        );
+        assert_eq!(
+            parse_args(args(&["powertamer", "--keep-awake", "yes"])),
+            Err(CliError::InvalidKeepAwake("yes".to_owned()))
+        );
+        assert_eq!(
+            parse_args(args(&["powertamer", "--keep-awake=on", "--opt-in=mon"])),
+            Err(CliError::ConflictingActions)
+        );
     }
 
     #[test]

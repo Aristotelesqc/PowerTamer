@@ -1,5 +1,4 @@
-//! Offline recovery (`--restore-owned`, `--forget`), offline monitor configuration (`--opt-in`,
-//! `--opt-out`), and persisted-config diagnostic (`--list-monitors`) CLI.
+//! Offline recovery, offline configuration, and monitor diagnostics.
 
 use crate::clock::Clock;
 use crate::gate::{ConfigLock, GateError, MutationGate};
@@ -594,14 +593,11 @@ pub fn update_opt_state_locked(
     wake_at_lock: Option<bool>,
     max_lock_wait_ms: u64,
 ) -> (u8, Vec<String>) {
-    update_opt_state_locked_with_probe(
+    edit_config_offline(
         || core_running,
         config_lock,
-        config_path,
-        resource_id,
-        opted_in,
-        wake_at_lock,
         max_lock_wait_ms,
+        || update_opt_state_with(config_path, resource_id, opted_in, wake_at_lock),
     )
 }
 
@@ -620,18 +616,12 @@ fn check_core_offline(core_running: Result<bool, u32>) -> Option<(u8, Vec<String
 }
 
 #[cfg(any(windows, test))]
-fn update_opt_state_locked_with_probe<F>(
-    mut probe_core_running: F,
+fn edit_config_offline(
+    mut probe_core_running: impl FnMut() -> Result<bool, u32>,
     config_lock: &dyn ConfigLock,
-    config_path: &Path,
-    resource_id: &str,
-    opted_in: bool,
-    wake_at_lock: Option<bool>,
     max_lock_wait_ms: u64,
-) -> (u8, Vec<String>)
-where
-    F: FnMut() -> Result<bool, u32>,
-{
+    edit: impl FnOnce() -> (u8, Vec<String>),
+) -> (u8, Vec<String>) {
     if let Some(refused) = check_core_offline(probe_core_running()) {
         return refused;
     }
@@ -666,7 +656,7 @@ where
         return refused;
     }
 
-    update_opt_state_with(config_path, resource_id, opted_in, wake_at_lock)
+    edit()
 }
 
 #[cfg(any(windows, test))]
@@ -773,8 +763,76 @@ fn run_opt_command(
     wake_at_lock: Option<bool>,
     config_dir_override: Option<PathBuf>,
 ) -> ExitCode {
+    run_config_command(config_dir_override, |config_dir| {
+        update_opt_state_with(
+            &crate::paths::monitors_config_path(config_dir),
+            resource_id,
+            opted_in,
+            wake_at_lock,
+        )
+    })
+}
+
+#[cfg(windows)]
+pub fn run_keep_awake(enabled: bool, config_dir_override: Option<PathBuf>) -> ExitCode {
+    run_config_command(config_dir_override, |config_dir| {
+        update_keep_awake(&crate::paths::keep_awake_config_path(config_dir), enabled)
+    })
+}
+
+#[cfg(not(windows))]
+pub fn run_keep_awake(_enabled: bool, _config_dir_override: Option<PathBuf>) -> ExitCode {
+    write_stderr_line("status=failed reason=windows_required");
+    ExitCode::from(1)
+}
+
+#[cfg(any(windows, test))]
+fn update_keep_awake(path: &Path, enabled: bool) -> (u8, Vec<String>) {
+    use crate::keep_awake::config::{self, PrepareEditError};
+
+    let mut lines = Vec::new();
+    match config::backup_before_edit(path) {
+        Ok(Some(suffix)) => lines.push(format!(
+            "status=ok action=keep_awake_config_backup suffix=.corrupt-{suffix}"
+        )),
+        Ok(None) => {}
+        Err(PrepareEditError::UnsupportedVersion) => {
+            return (4, vec!["status=failed reason=config_corrupt".to_owned()]);
+        }
+        Err(PrepareEditError::Read) => {
+            return (
+                4,
+                vec!["status=failed reason=config_read_failed".to_owned()],
+            );
+        }
+        Err(PrepareEditError::Backup(error)) => {
+            return (
+                4,
+                vec![format!(
+                    "status=failed reason=config_backup_failed os_error={}",
+                    error.raw_os_error().unwrap_or(-1)
+                )],
+            );
+        }
+    }
+    if let Err(err) = config::save(path, enabled) {
+        lines.push(format!(
+            "status=failed reason=config_write_failed os_error={}",
+            err.raw_os_error().unwrap_or(-1)
+        ));
+        return (4, lines);
+    }
+    lines.push(format!("status=ok action=keep_awake enabled={enabled}"));
+    (0, lines)
+}
+
+#[cfg(windows)]
+fn run_config_command(
+    config_dir_override: Option<PathBuf>,
+    edit: impl FnOnce(&Path) -> (u8, Vec<String>),
+) -> ExitCode {
     use crate::gate::win32::Win32ConfigLock;
-    use crate::paths::{monitors_config_lock_path, monitors_config_path, resolve_config_dir};
+    use crate::paths::{monitors_config_lock_path, resolve_config_dir};
     use crate::singleton;
 
     let config_dir = match resolve_config_dir(config_dir_override) {
@@ -784,17 +842,10 @@ fn run_opt_command(
             return ExitCode::from(4);
         }
     };
-    let config_path = monitors_config_path(&config_dir);
     let config_lock = Win32ConfigLock::new(monitors_config_lock_path(&config_dir));
-    let (code, lines) = update_opt_state_locked_with_probe(
-        singleton::is_running,
-        &config_lock,
-        &config_path,
-        resource_id,
-        opted_in,
-        wake_at_lock,
-        500,
-    );
+    let (code, lines) = edit_config_offline(singleton::is_running, &config_lock, 500, || {
+        edit(&config_dir)
+    });
     write_stdout_lines(&lines);
     ExitCode::from(code)
 }
@@ -834,27 +885,40 @@ pub fn run_list_monitors(_config_dir_override: Option<PathBuf>) -> ExitCode {
 
 #[cfg(windows)]
 pub fn run_restore_owned(journal_dir_override: Option<PathBuf>) -> ExitCode {
-    use crate::clock::SystemClock;
-    use crate::gate::build_journal_gate;
-    use crate::journal::store::RealJournalFs;
-    use crate::monitors::ddc::win32::Win32DdcBackend;
-    use crate::monitors::discovery::win32::Win32Discovery;
-    use crate::paths::resolve_journal_dir;
-    use crate::platform::wts;
-    use crate::singleton;
-
-    let journal_dir = match resolve_journal_dir(journal_dir_override) {
+    let journal_dir = match crate::paths::resolve_journal_dir(journal_dir_override) {
         Ok(dir) => dir,
         Err(_) => {
             write_stderr_line("status=refused reason=journal_dir_unavailable");
             return ExitCode::from(5);
         }
     };
+    let (outcome, lines) = restore_owned(journal_dir, crate::singleton::is_running);
+    if outcome == RestoreOwnedOutcome::Refused("canonical_gate_dir_unavailable") {
+        write_stderr_line(&lines[0]);
+    } else {
+        write_stdout_lines(&lines);
+    }
+    ExitCode::from(outcome.exit_code())
+}
+
+#[cfg(windows)]
+fn restore_owned(
+    journal_dir: PathBuf,
+    probe_core_running: impl FnOnce() -> Result<bool, u32>,
+) -> (RestoreOwnedOutcome, Vec<String>) {
+    use crate::clock::SystemClock;
+    use crate::gate::build_journal_gate;
+    use crate::journal::store::RealJournalFs;
+    use crate::monitors::ddc::win32::Win32DdcBackend;
+    use crate::monitors::discovery::win32::Win32Discovery;
+    use crate::platform::wts;
     let gate = match build_journal_gate(&journal_dir) {
         Ok(g) => g,
         Err(()) => {
-            write_stderr_line("status=refused reason=canonical_gate_dir_unavailable");
-            return ExitCode::from(5);
+            return (
+                RestoreOwnedOutcome::Refused("canonical_gate_dir_unavailable"),
+                vec!["status=refused reason=canonical_gate_dir_unavailable".to_owned()],
+            );
         }
     };
     let own_sid = wts::query_session_id().ok();
@@ -865,10 +929,10 @@ pub fn run_restore_owned(journal_dir_override: Option<PathBuf>) -> ExitCode {
     let fs = Arc::new(RealJournalFs);
     let clock = Arc::new(SystemClock::new());
 
-    let (outcome, lines) = run_restore_owned_with(
+    run_restore_owned_with(
         journal_dir,
         own_sid,
-        singleton::is_running(),
+        probe_core_running(),
         auth,
         live_sessions.as_ref(),
         &gate,
@@ -877,13 +941,199 @@ pub fn run_restore_owned(journal_dir_override: Option<PathBuf>) -> ExitCode {
         &Win32DdcBackend,
         clock,
         &logger,
-    );
-    write_stdout_lines(&lines);
-    ExitCode::from(outcome.exit_code())
+    )
 }
 
 #[cfg(not(windows))]
 pub fn run_restore_owned(_journal_dir_override: Option<PathBuf>) -> ExitCode {
+    write_stderr_line("status=failed reason=windows_required");
+    ExitCode::from(1)
+}
+
+#[cfg(windows)]
+fn autostart_logger() -> Logger {
+    // CLI invocations can run beside the core. Keep their rotation separate from core.log.
+    let directory = crate::paths::default_data_dir()
+        .ok()
+        .map(|root| root.join("logs").join("autostart"));
+    Logger::open_or_degraded(directory.as_deref())
+}
+
+#[cfg(windows)]
+fn write_autostart_retry_hint(key: &str) {
+    let locale = crate::i18n::windows_ui_language();
+    let text = crate::i18n::tray_text(key, locale.as_deref(), |_, _| {});
+    write_stderr_line(&text);
+}
+
+#[cfg(windows)]
+pub fn run_autostart(action: crate::autostart::Action) -> ExitCode {
+    let logger = autostart_logger();
+    match crate::platform::autostart::run(action, &logger) {
+        Ok(status) => {
+            write_stdout_lines(&[status.code().to_owned()]);
+            ExitCode::SUCCESS
+        }
+        Err(failure) => {
+            write_stderr_line(&failure.line());
+            if failure.is_uncertain() {
+                write_autostart_retry_hint("tray-status-autostart-uncertain");
+            }
+            ExitCode::from(6)
+        }
+    }
+}
+
+#[cfg(not(windows))]
+pub fn run_autostart(_action: crate::autostart::Action) -> ExitCode {
+    write_stderr_line("status=failed reason=windows_required");
+    ExitCode::from(1)
+}
+
+#[cfg(any(windows, test))]
+fn uninstall_with(
+    restore: impl FnOnce() -> (RestoreOwnedOutcome, Vec<String>),
+    remove_task: impl FnOnce() -> Result<crate::autostart::Status, crate::autostart::Failure>,
+    paths: &[(&str, &Path)],
+) -> (u8, Vec<String>) {
+    let (outcome, mut lines) = restore();
+    if matches!(outcome, RestoreOwnedOutcome::Refused(_)) {
+        return (outcome.exit_code(), lines);
+    }
+    // Preserve recovery evidence for every outcome. Removing the logon task also prevents
+    // automatic starts while the user decides what to do with unresolved recovery records.
+    let code = match remove_task() {
+        Ok(status) => {
+            lines.push(format!("autostart={}", status.code()));
+            outcome.exit_code()
+        }
+        Err(failure) => {
+            lines.push(failure.line());
+            match outcome {
+                RestoreOwnedOutcome::VerifiedComplete => 6,
+                RestoreOwnedOutcome::RestoredUnverified => 7,
+                RestoreOwnedOutcome::Incomplete => 8,
+                RestoreOwnedOutcome::Refused(_) => unreachable!(),
+            }
+        }
+    };
+    for (label, path) in paths {
+        lines.push(format!("{label}={}", path.display()));
+    }
+    (code, lines)
+}
+
+#[cfg(any(windows, test))]
+fn uninstall_locations<'a>(
+    executable: &'a Path,
+    config_dir: &'a Path,
+    logs_dir: &'a Path,
+    journal_dir: &'a Path,
+) -> [(&'static str, &'a Path); 5] {
+    [
+        ("executable", executable),
+        (
+            "install_dir",
+            executable.parent().expect("executable has a parent"),
+        ),
+        ("config_dir", config_dir),
+        ("logs_dir", logs_dir),
+        ("journal_dir", journal_dir),
+    ]
+}
+
+#[cfg(windows)]
+pub fn run_uninstall(journal_dir_override: Option<PathBuf>) -> ExitCode {
+    use crate::singleton::{self, AcquireResult};
+
+    // Reserve the same-session singleton through recovery and task removal. The exclusive
+    // configuration lock checks for cores in other sessions using the standard configuration.
+    let guard = singleton::acquire().map(|result| match result {
+        AcquireResult::Acquired(guard) => Some(guard),
+        AcquireResult::AlreadyRunning => None,
+    });
+    let mut retry_later = false;
+    let (code, lines) = uninstall_when_stopped(guard, || {
+        uninstall_while_stopped(journal_dir_override, &mut retry_later)
+    });
+    write_stdout_lines(&lines);
+    if retry_later {
+        write_autostart_retry_hint("tray-status-autostart-uninstall-retry");
+    }
+    ExitCode::from(code)
+}
+
+#[cfg(any(windows, test))]
+fn uninstall_when_stopped<G>(
+    guard: Result<Option<G>, u32>,
+    uninstall: impl FnOnce() -> (u8, Vec<String>),
+) -> (u8, Vec<String>) {
+    let running = guard.as_ref().map(Option::is_none).map_err(|&code| code);
+    if let Some(refused) = check_core_offline(running) {
+        return refused;
+    }
+    uninstall()
+}
+
+#[cfg(windows)]
+fn uninstall_while_stopped(
+    journal_dir_override: Option<PathBuf>,
+    retry_later: &mut bool,
+) -> (u8, Vec<String>) {
+    use crate::gate::win32::Win32ConfigLock;
+    use crate::paths::{default_data_dir, monitors_config_lock_path};
+
+    let Ok(data_dir) = default_data_dir() else {
+        return (
+            9,
+            vec!["status=failed reason=data_dir_unavailable".to_owned()],
+        );
+    };
+    let executable = match std::env::current_exe() {
+        Ok(path) if path.parent().is_some() => path,
+        _ => {
+            return (
+                9,
+                vec!["status=failed reason=install_dir_unavailable".to_owned()],
+            );
+        }
+    };
+    let config_dir = data_dir.join("config");
+    let logs_dir = data_dir.join("logs");
+    let journal_dir = journal_dir_override.unwrap_or_else(|| data_dir.join("journal"));
+    let config_lock = Win32ConfigLock::new(monitors_config_lock_path(&config_dir));
+    edit_config_offline(
+        || Ok(false),
+        &config_lock,
+        500,
+        || {
+            let operation = match crate::platform::autostart::Operation::acquire() {
+                Ok(operation) => operation,
+                Err(failure) => {
+                    return (
+                        5,
+                        vec![
+                            "status=refused reason=autostart_lock".to_owned(),
+                            failure.line(),
+                        ],
+                    );
+                }
+            };
+            uninstall_with(
+                || restore_owned(journal_dir.clone(), || Ok(false)),
+                || {
+                    operation
+                        .run(crate::autostart::Action::Off, &autostart_logger())
+                        .inspect_err(|failure| *retry_later = failure.is_uncertain())
+                },
+                &uninstall_locations(&executable, &config_dir, &logs_dir, &journal_dir),
+            )
+        },
+    )
+}
+
+#[cfg(not(windows))]
+pub fn run_uninstall(_journal_dir_override: Option<PathBuf>) -> ExitCode {
     write_stderr_line("status=failed reason=windows_required");
     ExitCode::from(1)
 }
@@ -940,6 +1190,207 @@ pub fn run_forget(_target: ForgetTarget, _journal_dir_override: Option<PathBuf>)
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn uninstall_restores_before_removing_the_task_and_lists_leftovers() {
+        use crate::autostart::test_support::FakeScheduler;
+        use crate::autostart::{Action, Task};
+        use std::cell::Cell;
+
+        let fake = FakeScheduler::default();
+        let task = Task::new("S-1-5-21-100-200-300-1001");
+        let executable = Path::new(r"C:\Example\bin").join("powertamer.exe");
+        let exe = || Ok(executable.display().to_string());
+        task.execute(&fake, Action::On, exe).unwrap();
+        let restored = Cell::new(false);
+        let (code, lines) = uninstall_when_stopped(Ok(Some(())), || {
+            uninstall_with(
+                || {
+                    assert_eq!(fake.removals.get(), 0);
+                    restored.set(true);
+                    (
+                        RestoreOwnedOutcome::VerifiedComplete,
+                        vec!["status=verified_complete".into()],
+                    )
+                },
+                || {
+                    assert!(restored.get());
+                    task.execute(&fake, Action::Off, exe)
+                        .map(|(status, _)| status)
+                },
+                &uninstall_locations(
+                    &executable,
+                    Path::new(r"C:\Example\config"),
+                    Path::new(r"C:\Example\logs"),
+                    Path::new(r"C:\Example\journal"),
+                ),
+            )
+        });
+        assert_eq!(code, 0);
+        assert!(fake.tasks.borrow().is_empty());
+        let executable_line = format!("executable={}", executable.display());
+        assert_eq!(
+            lines,
+            [
+                "status=verified_complete",
+                "autostart=off",
+                &executable_line,
+                r"install_dir=C:\Example\bin",
+                r"config_dir=C:\Example\config",
+                r"logs_dir=C:\Example\logs",
+                r"journal_dir=C:\Example\journal",
+            ]
+        );
+    }
+
+    #[test]
+    fn uninstall_reports_uncertainty_and_checks_absence_after_a_late_create() {
+        use crate::autostart::test_support::FakeScheduler;
+        use crate::autostart::{Action, Failure, PENDING_MUTATION_BOUND, Task};
+        use std::time::Duration;
+
+        let fake = FakeScheduler::default();
+        let sid = "S-1-5-21-100-200-300-1001";
+        let executable = || Ok(r"C:\Example\powertamer.exe".to_owned());
+        fake.defer_next_create.set(true);
+        assert_eq!(
+            Task::new(sid).execute(&fake, Action::On, executable),
+            Err(Failure::uncertain("create_task", 1460)),
+        );
+        let uninstall = || {
+            uninstall_with(
+                || (RestoreOwnedOutcome::VerifiedComplete, Vec::new()),
+                || {
+                    Task::new(sid)
+                        .execute(&fake, Action::Off, executable)
+                        .map(|(status, _)| status)
+                },
+                &[],
+            )
+        };
+        fake.advance_time(PENDING_MUTATION_BOUND - Duration::from_secs(1));
+        let (code, lines) = uninstall();
+        assert_eq!(code, 6);
+        assert_eq!(
+            lines,
+            ["status=uncertain reason=autostart_mutation_pending os_error=0 retry=later"]
+        );
+        assert_eq!(fake.removals.get(), 0);
+
+        fake.land_deferred_create();
+        fake.ignore_removal.set(true);
+        let (code, lines) = uninstall();
+        assert_eq!(code, 6);
+        assert_eq!(
+            lines,
+            ["status=failed reason=verify_task_absent schtasks_exit_code=0"]
+        );
+        assert_eq!(fake.tasks.borrow().len(), 1);
+
+        fake.ignore_removal.set(false);
+        assert_eq!(uninstall(), (0, vec!["autostart=off".to_owned()]));
+        assert!(fake.tasks.borrow().is_empty());
+    }
+
+    #[test]
+    fn uninstall_expires_an_unobserved_create_and_removes_the_old_task() {
+        use crate::autostart::test_support::FakeScheduler;
+        use crate::autostart::{Action, Failure, PENDING_MUTATION_BOUND, Scheduler, Task};
+        use std::time::Duration;
+
+        let fake = FakeScheduler::default();
+        let task = Task::new("S-1-5-21-100-200-300-1001");
+        let executable = || Ok(r"C:\Example\powertamer.exe".to_owned());
+        task.execute(&fake, Action::On, executable).unwrap();
+        fake.defer_next_create.set(true);
+        assert_eq!(
+            task.execute(&fake, Action::On, executable),
+            Err(Failure::uncertain("create_task", 1460))
+        );
+        fake.advance_time(PENDING_MUTATION_BOUND + Duration::from_millis(1));
+        let queries = fake.queries.get();
+        let (code, lines) = uninstall_with(
+            || (RestoreOwnedOutcome::VerifiedComplete, Vec::new()),
+            || {
+                task.execute(&fake, Action::Off, executable)
+                    .map(|(status, _)| status)
+            },
+            &[],
+        );
+        assert_eq!((code, lines), (0, vec!["autostart=off".to_owned()]));
+        assert_eq!(fake.pending_mutation(), Ok(None));
+        assert_eq!(fake.queries.get(), queries + 2);
+        assert_eq!(fake.removals.get(), 1);
+        assert!(fake.tasks.borrow().is_empty());
+    }
+
+    #[test]
+    fn uninstall_treats_a_shared_portable_folder_and_custom_journal_as_locations() {
+        let shared = Path::new("Downloads");
+        let executable = shared.join("powertamer.exe");
+        let custom_journal = shared.join("notes");
+        let (_, lines) = uninstall_with(
+            || (RestoreOwnedOutcome::Incomplete, Vec::new()),
+            || Ok(crate::autostart::Status::Off),
+            &uninstall_locations(
+                &executable,
+                Path::new("config"),
+                Path::new("logs"),
+                &custom_journal,
+            ),
+        );
+        assert_eq!(
+            lines,
+            [
+                "autostart=off".to_owned(),
+                format!("executable={}", executable.display()),
+                "install_dir=Downloads".to_owned(),
+                "config_dir=config".to_owned(),
+                "logs_dir=logs".to_owned(),
+                format!("journal_dir={}", custom_journal.display()),
+            ]
+        );
+    }
+
+    #[test]
+    fn uninstall_refuses_before_restoration_or_task_removal_if_core_is_running() {
+        let (code, lines) =
+            uninstall_when_stopped::<()>(Ok(None), || panic!("uninstall must be offline"));
+        assert_eq!(code, 5);
+        assert_eq!(lines, ["status=refused reason=core_running"]);
+        let (code, _) =
+            uninstall_when_stopped::<()>(Err(5), || panic!("unknown core state must fail closed"));
+        assert_eq!(code, 5);
+        let (code, _) = uninstall_with(
+            || (RestoreOwnedOutcome::Refused("gate_held"), Vec::new()),
+            || panic!("must leave the task after a refusal"),
+            &[],
+        );
+        assert_eq!(code, 5);
+    }
+
+    #[test]
+    fn uninstall_preserves_the_outcome_of_recovery_and_task_removal() {
+        use crate::autostart::{Failure, Status};
+
+        for (outcome, removal_ok, removal_failed) in [
+            (RestoreOwnedOutcome::VerifiedComplete, 0, 6),
+            (RestoreOwnedOutcome::RestoredUnverified, 3, 7),
+            (RestoreOwnedOutcome::Incomplete, 4, 8),
+        ] {
+            let restore = || (outcome, vec![format!("status={}", outcome.status_code())]);
+            let (code, lines) = uninstall_with(restore, || Ok(Status::Off), &[]);
+            assert_eq!(code, removal_ok);
+            assert_eq!(lines[1], "autostart=off");
+            let (code, lines) =
+                uninstall_with(restore, || Err(Failure::schtasks("delete_task", 5)), &[]);
+            assert_eq!(code, removal_failed);
+            assert_eq!(
+                lines[1],
+                "status=failed reason=delete_task schtasks_exit_code=5"
+            );
+        }
+    }
+
     use super::*;
     use crate::clock::test_support::FakeClock;
     use crate::gate::test_support::FakeGate;
@@ -1518,5 +1969,226 @@ mod tests {
         );
 
         let _ = std::fs::remove_dir_all(&base);
+    }
+    #[test]
+    fn tray_toggle_and_offline_cli_use_the_same_keep_awake_file() {
+        use crate::gate::test_support::FakeConfigLock;
+        use crate::keep_awake::config;
+
+        let dir =
+            std::env::temp_dir().join(format!("powertamer-tray-toggle-{}", std::process::id()));
+        let path = crate::paths::keep_awake_config_path(&dir);
+        let offline_lock = FakeConfigLock::new();
+        let live_lock = FakeConfigLock::new();
+        assert_eq!(
+            edit_config_offline(
+                || Ok(false),
+                &offline_lock,
+                0,
+                || update_keep_awake(&path, true)
+            )
+            .0,
+            0
+        );
+        let core_lease = offline_lock.try_acquire_shared().unwrap();
+        let other_session = live_lock.try_acquire_exclusive().unwrap();
+        assert_eq!(
+            config::toggle_live(&path, &live_lock).unwrap_err().kind(),
+            io::ErrorKind::WouldBlock
+        );
+        assert!(config::load(&path).unwrap());
+        drop(other_session);
+        assert!(!config::toggle_live(&path, &live_lock).unwrap());
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            r#"{"schema_version":1,"enabled":false}"#
+        );
+        assert_eq!(
+            edit_config_offline(
+                || Ok(false),
+                &offline_lock,
+                0,
+                || update_keep_awake(&path, true)
+            )
+            .0,
+            5
+        );
+        assert!(config::toggle_live(&path, &live_lock).unwrap());
+        drop(core_lease);
+        assert!(config::load(&path).unwrap());
+        assert_eq!(
+            edit_config_offline(
+                || Ok(false),
+                &offline_lock,
+                0,
+                || update_keep_awake(&path, false)
+            )
+            .0,
+            0
+        );
+        assert!(!config::load(&path).unwrap());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn live_keep_awake_toggle_uses_the_latest_shared_file_and_preserves_invalid_bytes() {
+        use crate::gate::test_support::FakeConfigLock;
+        use crate::keep_awake::config;
+
+        let dir =
+            std::env::temp_dir().join(format!("powertamer-live-toggle-{}", std::process::id()));
+        let path = crate::paths::keep_awake_config_path(&dir);
+        let lock = FakeConfigLock::new();
+        config::save(&path, false).unwrap();
+
+        assert!(config::toggle_live(&path, &lock).unwrap());
+        // A second core can still have the original off setting in memory.
+        assert!(!config::toggle_live(&path, &lock).unwrap());
+        assert!(!config::load(&path).unwrap());
+
+        let corrupt = b"{broken";
+        std::fs::write(&path, corrupt).unwrap();
+        assert_eq!(
+            config::toggle_live(&path, &lock).unwrap_err().kind(),
+            io::ErrorKind::InvalidData
+        );
+        assert_eq!(std::fs::read(&path).unwrap(), corrupt);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn keep_awake_offline_edit_persists_and_refuses_a_running_core() {
+        use crate::gate::test_support::FakeConfigLock;
+        use crate::keep_awake::config;
+
+        let dir =
+            std::env::temp_dir().join(format!("powertamer-cli-keep-awake-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = crate::paths::keep_awake_config_path(&dir);
+        let lock = FakeConfigLock::new();
+        assert!(!config::load(&path).unwrap());
+
+        let (code, lines) =
+            edit_config_offline(|| Ok(false), &lock, 0, || update_keep_awake(&path, true));
+        assert_eq!(code, 0);
+        assert_eq!(lines, ["status=ok action=keep_awake enabled=true"]);
+        assert!(config::load(&path).unwrap());
+
+        let (code, lines) =
+            edit_config_offline(|| Ok(true), &lock, 0, || update_keep_awake(&path, false));
+        assert_eq!(code, 5);
+        assert_eq!(lines, ["status=refused reason=core_running"]);
+
+        let mut probes = 0;
+        let (code, lines) = edit_config_offline(
+            || {
+                probes += 1;
+                Ok(probes > 1)
+            },
+            &lock,
+            0,
+            || update_keep_awake(&path, false),
+        );
+        assert_eq!(code, 5);
+        assert_eq!(lines, ["status=refused reason=core_running"]);
+
+        let shared = lock.try_acquire_shared().unwrap();
+        let (code, lines) =
+            edit_config_offline(|| Ok(false), &lock, 0, || update_keep_awake(&path, false));
+        assert_eq!(code, 5);
+        assert_eq!(lines, ["status=refused reason=config_locked"]);
+        assert!(config::load(&path).unwrap());
+        drop(shared);
+
+        let (code, lines) =
+            edit_config_offline(|| Ok(false), &lock, 0, || update_keep_awake(&path, false));
+        assert_eq!(code, 0);
+        assert_eq!(lines, ["status=ok action=keep_awake enabled=false"]);
+        assert!(!config::load(&path).unwrap());
+        assert!(!crate::paths::monitors_config_path(&dir).exists());
+        assert!(!crate::journal::store::temp_path_for(&path).exists());
+
+        let unsupported = r#"{"schema_version":99,"enabled":true}"#;
+        std::fs::write(&path, unsupported).unwrap();
+        let (code, lines) =
+            edit_config_offline(|| Ok(false), &lock, 0, || update_keep_awake(&path, false));
+        assert_eq!(code, 4);
+        assert_eq!(lines, ["status=failed reason=config_corrupt"]);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), unsupported);
+
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn keep_awake_offline_edit_preserves_bom_and_corrupt_bytes_before_repair() {
+        use crate::gate::test_support::FakeConfigLock;
+        use crate::keep_awake::config;
+
+        let dir = std::env::temp_dir().join(format!(
+            "powertamer-cli-keep-awake-repair-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = crate::paths::keep_awake_config_path(&dir);
+        let lock = FakeConfigLock::new();
+        let bom = b"\xef\xbb\xbf{\"schema_version\":1,\"enabled\":true}";
+        std::fs::write(&path, bom).unwrap();
+        assert!(config::load(&path).unwrap());
+        let mut backups = Vec::new();
+        for bytes in [bom.as_slice(), b"{truncated", b"\xff"] {
+            std::fs::write(&path, bytes).unwrap();
+            let (code, lines) =
+                edit_config_offline(|| Ok(false), &lock, 0, || update_keep_awake(&path, false));
+            assert_eq!(code, 0);
+            let suffix = lines[0]
+                .strip_prefix("status=ok action=keep_awake_config_backup suffix=")
+                .unwrap();
+            assert!(suffix.starts_with(".corrupt-"));
+            let backup = dir.join(format!("keep-awake.json{suffix}"));
+            assert!(!backups.contains(&backup));
+            assert_eq!(std::fs::read(&backup).unwrap(), bytes);
+            backups.push(backup);
+            assert!(!config::load(&path).unwrap());
+            assert_eq!(
+                std::fs::read(&path).unwrap(),
+                br#"{"schema_version":1,"enabled":false}"#
+            );
+        }
+
+        let unsupported_with_bom = b"\xef\xbb\xbf{\"schema_version\":99,\"enabled\":false}";
+        std::fs::write(&path, unsupported_with_bom).unwrap();
+        let (code, lines) = update_keep_awake(&path, true);
+        assert_eq!(code, 4);
+        assert_eq!(lines, ["status=failed reason=config_corrupt"]);
+        assert_eq!(std::fs::read(&path).unwrap(), unsupported_with_bom);
+
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn keep_awake_offline_edit_reports_the_backup_even_if_replacement_fails() {
+        let dir = std::env::temp_dir().join(format!(
+            "powertamer-cli-keep-awake-replace-fails-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = crate::paths::keep_awake_config_path(&dir);
+        let corrupt = b"{truncated";
+        std::fs::write(&path, corrupt).unwrap();
+        std::fs::create_dir_all(crate::journal::store::temp_path_for(&path)).unwrap();
+
+        let (code, lines) = update_keep_awake(&path, true);
+        assert_eq!(code, 4);
+        let suffix = lines[0]
+            .strip_prefix("status=ok action=keep_awake_config_backup suffix=")
+            .unwrap();
+        assert!(lines[1].starts_with("status=failed reason=config_write_failed "));
+        assert_eq!(
+            std::fs::read(dir.join(format!("keep-awake.json{suffix}"))).unwrap(),
+            corrupt
+        );
+        assert_eq!(std::fs::read(&path).unwrap(), corrupt);
+
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }
