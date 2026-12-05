@@ -13,3 +13,5 @@ the checks that passed and failed.
 
 - [pr-114/4681bf8](pr-114/4681bf8/) — PR #114, first settings pages, scenario `default`, 2026-12-05:
   276 checks passed, 1 failed (focus after Escape in the narrow drawer).
+- [pr-141/a67f27b](pr-141/a67f27b/) — PR #141, #133 slice 1 (navigation shell to spec), scenario
+  `default`, 2026-12-05: 289 checks passed, 0 failed.
