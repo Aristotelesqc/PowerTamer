@@ -68,9 +68,12 @@ preview-numbers = Number inputs
 preview-number-help = Enter a value from 10 to 120 in increments of 5, then press Enter or leave the field.
 preview-number-label = Delay in seconds before restoring the original display configuration
 preview-number-disabled = Restoration delay locked while the display diagnostics are running
-preview-number-error-number = Enter a number. The last confirmed value is still saved.
-preview-number-error-bounds = Enter a number from 10 to 120. The last confirmed value is still saved.
-preview-number-error-step = Enter a multiple of 5. The last confirmed value is still saved.
+preview-number-error-number = Enter a number.
+preview-number-error-bounds = Enter a number from 10 to 120.
+preview-number-error-step = Enter a multiple of 5.
+preview-number-rejected-number = The edit was discarded because the value must be a number.
+preview-number-rejected-bounds = The edit was discarded because the value must be between 10 and 120.
+preview-number-rejected-step = The edit was discarded because the value must be a multiple of 5.
 
 preview-dialogs = Dialogs
 preview-dialog-open-standard = Open the confirmation dialog for the connected displays

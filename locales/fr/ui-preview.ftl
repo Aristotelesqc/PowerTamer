@@ -68,9 +68,12 @@ preview-numbers = Champs numériques
 preview-number-help = Saisissez une valeur de 10 à 120 par pas de 5, puis appuyez sur Entrée ou quittez le champ.
 preview-number-label = Délai en secondes avant le rétablissement de la configuration d’affichage initiale
 preview-number-disabled = Le délai de rétablissement est verrouillé pendant le diagnostic des écrans
-preview-number-error-number = Saisissez un nombre. La dernière valeur confirmée est conservée.
-preview-number-error-bounds = Saisissez un nombre de 10 à 120. La dernière valeur confirmée est conservée.
-preview-number-error-step = Saisissez un multiple de 5. La dernière valeur confirmée est conservée.
+preview-number-error-number = Saisissez un nombre.
+preview-number-error-bounds = Saisissez un nombre de 10 à 120.
+preview-number-error-step = Saisissez un multiple de 5.
+preview-number-rejected-number = La saisie a été annulée, car la valeur doit être un nombre.
+preview-number-rejected-bounds = La saisie a été annulée, car la valeur doit être comprise entre 10 et 120.
+preview-number-rejected-step = La saisie a été annulée, car la valeur doit être un multiple de 5.
 
 preview-dialogs = Boîtes de dialogue
 preview-dialog-open-standard = Ouvrir la boîte de dialogue de confirmation pour les écrans connectés

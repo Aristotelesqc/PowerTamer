@@ -273,6 +273,7 @@
       step={5}
       pageSteps={4}
       errorMessage={(issue) => text(`preview-number-error-${issue}`)}
+      rejectionMessage={(issue) => text(`preview-number-rejected-${issue}`)}
       onRequestChange={(value) => (numberValue = value)}
     />
     <NumberInput
@@ -283,6 +284,7 @@
       step={5}
       disabled
       errorMessage={(issue) => text(`preview-number-error-${issue}`)}
+      rejectionMessage={(issue) => text(`preview-number-rejected-${issue}`)}
       onRequestChange={() => {}}
     />
   </section>

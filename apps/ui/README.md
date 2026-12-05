@@ -106,7 +106,16 @@ Narrator checks are pending.
 
 | WinUI counterpart | Pinned references | Deliberate differences |
 |---|---|---|
-| NumberBox with inline spin buttons | [NumberBox theme resources](../../docs/references/winui3/microsoft-ui-xaml/NumberBox/NumberBox_themeresources.xaml), [TextBox theme resources](../../docs/references/winui3/microsoft-ui-xaml/CommonStyles/TextBox_themeresources.xaml), [common theme resources](../../docs/references/winui3/microsoft-ui-xaml/CommonStyles/Common_themeresources.xaml) | Chromium supplies the numeric editor and inline spin buttons. Enter or leaving the field validates the draft against the native range and step constraints. A localized error stays visible for a rejected attempt. Escape restores the confirmed value. Arrow, Page, Home and End work from the confirmed value. Home and End serve as value shortcuts while the number input has focus. |
+| NumberBox with inline spin buttons | [NumberBox theme resources](../../docs/references/winui3/microsoft-ui-xaml/NumberBox/NumberBox_themeresources.xaml), [TextBox theme resources](../../docs/references/winui3/microsoft-ui-xaml/CommonStyles/TextBox_themeresources.xaml), [common theme resources](../../docs/references/winui3/microsoft-ui-xaml/CommonStyles/Common_themeresources.xaml) | Chromium supplies the numeric editor and inline spin buttons. An invalid draft has a localized inline error. Enter or leaving the field restores the confirmed value and announces a rejected draft in a polite live region. A valid commit reports the requested value to the caller. Escape discards the draft, and an external confirmed-value update supersedes it. Arrow, Page, Home and End work from the confirmed value. Home and End serve as value shortcuts while the number input has focus. |
+
+With the Vite dev server running, use an installed Playwright CLI and Chrome to run the NumberInput
+browser regression tests from the repository root.
+
+```sh
+playwright-cli -s=number-input open http://localhost:1420/scripts/fixtures/number-input.html --browser=chrome
+playwright-cli -s=number-input run-code --filename=apps/ui/scripts/number-input.playwright.js
+playwright-cli -s=number-input close
+```
 
 ### Dialog
 

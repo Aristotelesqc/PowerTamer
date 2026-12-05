@@ -11,25 +11,26 @@
     pageSteps?: number;
     disabled?: boolean;
     errorMessage: (issue: Issue) => string;
+    rejectionMessage: (issue: Issue) => string;
     onRequestChange: (value: number) => void;
   }
 
   let {
     label, describedBy, value, min, max, step = 1, pageSteps = 10,
-    disabled = false, errorMessage, onRequestChange,
+    disabled = false, errorMessage, rejectionMessage, onRequestChange,
   }: Props = $props();
   const id = $props.id();
   const errorId = `${id}-error`;
   let field = $state<HTMLInputElement>();
-  let issue = $state<Issue>();
+  let draftIssue = $state<Issue>();
+  let rejectedIssue = $state<Issue>();
   let editing = $state(false);
 
   $effect(() => {
     if (!field) return;
     // A new confirmed value supersedes the current edit.
-    field.value = String(value);
-    editing = false;
-    issue = undefined;
+    restore(field);
+    rejectedIssue = undefined;
   });
 
   function propose(input: HTMLInputElement): void {
@@ -41,24 +42,27 @@
   function restore(input: HTMLInputElement): void {
     input.value = String(value);
     editing = false;
+    draftIssue = undefined;
+  }
+
+  function validationIssue(input: HTMLInputElement): Issue | undefined {
+    const validity = input.validity;
+    if (validity.badInput || validity.valueMissing) return 'number';
+    if (validity.rangeUnderflow || validity.rangeOverflow) return 'bounds';
+    if (validity.stepMismatch) return 'step';
+  }
+
+  function updateDraft(input: HTMLInputElement): void {
+    editing = true;
+    rejectedIssue = undefined;
+    draftIssue = validationIssue(input);
   }
 
   function commit(input: HTMLInputElement): void {
     if (!editing) return;
-    const validity = input.validity;
-    if (validity.badInput || validity.valueMissing) issue = 'number';
-    else if (validity.rangeUnderflow || validity.rangeOverflow) issue = 'bounds';
-    else if (validity.stepMismatch) issue = 'step';
-    else {
-      issue = undefined;
-      propose(input);
-    }
-  }
-
-  function finish(input: HTMLInputElement): void {
-    commit(input);
-    // Keep feedback for a rejected draft and show the confirmed value once editing ends.
-    restore(input);
+    rejectedIssue = validationIssue(input);
+    if (rejectedIssue) restore(input);
+    else propose(input);
   }
 
   function keydown(event: KeyboardEvent & { currentTarget: HTMLInputElement }): void {
@@ -71,9 +75,9 @@
         commit(input);
         return;
       case 'Escape':
-        if (!editing && !issue) return;
+        if (!editing && !rejectedIssue) return;
         event.preventDefault();
-        issue = undefined;
+        rejectedIssue = undefined;
         restore(input);
         return;
       case 'Home':
@@ -97,7 +101,7 @@
         return;
     }
     event.preventDefault();
-    issue = undefined;
+    rejectedIssue = undefined;
     propose(input);
   }
 </script>
@@ -115,23 +119,22 @@
     {disabled}
     required
     bind:this={field}
-    aria-invalid={editing && !!issue}
-    aria-describedby={[describedBy, issue && errorId].filter(Boolean).join(' ') || undefined}
-    oninput={() => {
-      editing = true;
-      issue = undefined;
-    }}
+    aria-invalid={draftIssue ? 'true' : undefined}
+    aria-describedby={[describedBy, draftIssue && errorId].filter(Boolean).join(' ') || undefined}
+    oninput={(event) => updateDraft(event.currentTarget)}
     onchange={(event) => commit(event.currentTarget)}
-    onblur={(event) => finish(event.currentTarget)}
+    onblur={(event) => commit(event.currentTarget)}
     oninvalid={(event) => {
-      // The localized live region supplies the error instead of the browser validation bubble.
+      // Show the localized inline error in place of the browser validation bubble.
       event.preventDefault();
-      editing = true;
-      commit(event.currentTarget);
+      updateDraft(event.currentTarget);
     }}
     onkeydown={keydown}
   />
-  <div class="pt-number-error" id={errorId} aria-live="polite" aria-atomic="true">
-    {issue ? errorMessage(issue) : ''}
+  <div class="pt-number-error" id={errorId}>
+    {draftIssue ? errorMessage(draftIssue) : ''}
+  </div>
+  <div class="pt-number-error" aria-live="polite" aria-atomic="true">
+    {rejectedIssue ? rejectionMessage(rejectedIssue) : ''}
   </div>
 </div>

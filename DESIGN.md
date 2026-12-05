@@ -551,7 +551,7 @@ The settings window uses 10–12 in-house Svelte 5 components built on native HT
 
 ### NumberBox (`.pt-number`)
 
-- Native `<input type="number">` with `--number-padding-inline-start` (`0.625rem` / `10 px`), from `TextControlThemePadding` in `Common_themeresources.xaml`. It uses the form-control minimum height and radius, native inline spin buttons, and a localized text error below the input. A draft can be edited in place and the confirmed value returns when the edit ends.
+- Native `<input type="number">` with `--number-padding-inline-start` (`0.625rem` / `10 px`), from `TextControlThemePadding` in `Common_themeresources.xaml`. It uses the form-control minimum height and radius and native inline spin buttons. While a draft is invalid, the field describes its localized inline error. On blur or commit, the field replaces an invalid draft with the confirmed value and announces the reason in a polite live region.
 
 ### MenuFlyout (`.pt-menu`)
 
