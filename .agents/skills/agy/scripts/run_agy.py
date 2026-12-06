@@ -48,11 +48,22 @@ def git_state(repo):
     }
 
 
-def extract_result(path):
-    """Accept only a final result, never a streamed partial response or a successful exit alone."""
+def extract_telemetry(path):
+    """Parse stream-json events into final result and audit metadata without trusting partials."""
     result = None
     conversation = None
     ignored = 0
+    permission_mode = None
+    resolved_model = None
+    resolved_agent = None
+    tools_used = set()
+    command_steps = set()
+    fallback_commands = 0
+    error_steps = set()
+    fallback_errors = 0
+    subagents = []
+    seen_subagents = set()
+
     for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
         if not line.strip():
             continue
@@ -64,34 +75,153 @@ def extract_result(path):
         if not isinstance(event, dict):
             ignored += 1
             continue
-        if event.get("event") == "init":
+        kind = event.get("event")
+        if kind == "init":
             init = event.get("init") if isinstance(event.get("init"), dict) else {}
             conversation = event.get("conversation_id") or init.get("conversation_id") or conversation
-        if event.get("event") == "result":
+            permission_mode = init.get("permission_mode") or permission_mode
+            resolved_model = init.get("model") or resolved_model
+            resolved_agent = init.get("agent") or resolved_agent
+        elif kind == "step_update":
+            step = event.get("step_update")
+            if not isinstance(step, dict):
+                continue
+            step_index = step.get("step_index")
+            tool_name = step.get("tool_name")
+            tool_info = step.get("tool_info") if isinstance(step.get("tool_info"), dict) else None
+            if not tool_name and tool_info:
+                tool_name = tool_info.get("name")
+            if isinstance(tool_name, str) and tool_name:
+                tools_used.add(tool_name)
+                if tool_name == "run_command":
+                    if step_index is not None:
+                        command_steps.add(step_index)
+                    elif step.get("state") == "DONE":
+                        fallback_commands += 1
+            if tool_info and tool_info.get("error"):
+                if step_index is not None:
+                    error_steps.add(step_index)
+                elif step.get("state") == "DONE":
+                    fallback_errors += 1
+            subagent_info = step.get("subagent_info")
+            if isinstance(subagent_info, dict) and isinstance(subagent_info.get("subagents"), list):
+                for entry in subagent_info["subagents"]:
+                    if not isinstance(entry, dict):
+                        continue
+                    record = {
+                        "type_name": entry.get("type_name"),
+                        "role": entry.get("role"),
+                        "conversation_id": entry.get("conversation_id"),
+                    }
+                    key = (record["type_name"], record["role"], record["conversation_id"])
+                    if key not in seen_subagents:
+                        seen_subagents.add(key)
+                        subagents.append(record)
+        elif kind == "result":
             # A malformed final event invalidates an earlier result instead of hiding it.
             result = event.get("result") if isinstance(event.get("result"), dict) else {}
+
     if isinstance(result, dict):
         conversation = result.get("conversation_id") or conversation
-    return result, conversation, ignored
+    return {
+        "result": result,
+        "conversation": conversation,
+        "ignored": ignored,
+        "permissionMode": permission_mode,
+        "resolvedModel": resolved_model,
+        "resolvedAgent": resolved_agent,
+        "toolsUsed": sorted(tools_used),
+        "commandCount": len(command_steps) + fallback_commands,
+        "toolErrors": len(error_steps) + fallback_errors,
+        "subagents": subagents,
+    }
 
 
-def resolve_json_schema(value):
+def extract_result(path):
+    """Accept only a final result, never a streamed partial response or a successful exit alone."""
+    telemetry = extract_telemetry(path)
+    return telemetry["result"], telemetry["conversation"], telemetry["ignored"]
+
+
+def _resolve_json_object(value, flag, validator=None):
     if value is None:
         return None
     text = value.strip()
     if not text:
-        raise ValueError("--json-schema must not be empty")
+        raise ValueError(f"{flag} must not be empty")
     if not text.startswith("{"):
         candidate = Path(text)
         if candidate.is_file():
+            try:
+                parsed = json.loads(candidate.read_text(encoding="utf-8-sig"))
+            except json.JSONDecodeError as cause:
+                raise ValueError(f"{flag} file must contain valid JSON") from cause
+            if not isinstance(parsed, dict):
+                raise ValueError(f"{flag} file must contain a JSON object")
+            if validator:
+                validator(parsed)
             return str(candidate.resolve(strict=True))
     try:
         parsed = json.loads(text)
     except json.JSONDecodeError as cause:
-        raise ValueError("--json-schema must be valid inline JSON or an existing schema file") from cause
+        raise ValueError(f"{flag} must be valid inline JSON or an existing JSON file") from cause
     if not isinstance(parsed, dict):
-        raise ValueError("--json-schema inline JSON must be a JSON object")
+        raise ValueError(f"{flag} inline JSON must be a JSON object")
+    if validator:
+        validator(parsed)
     return text
+
+
+def resolve_json_schema(value):
+    return _resolve_json_object(value, "--json-schema")
+
+
+def _validate_settings_object(parsed):
+    if parsed.get("toolPermission") == "always-proceed" or parsed.get("dangerouslySkipPermissions") is True:
+        raise ValueError("--settings cannot enable always-proceed or dangerouslySkipPermissions in run_agy.py")
+
+
+def resolve_settings(value):
+    return _resolve_json_object(value, "--settings", validator=_validate_settings_object)
+
+
+def classify_status(exit_code, timed_out_by_python, telemetry, stderr_text, capture_error):
+    if timed_out_by_python:
+        return "timeout"
+    if exit_code is None:
+        return "launch_failed"
+    result = telemetry["result"]
+    finished_reason = result.get("finished_reason") if isinstance(result, dict) else None
+    if finished_reason == "print_timeout":
+        return "timeout"
+    stderr_lower = stderr_text.lower()
+    if exit_code == 3:
+        # AGY exits 3 both for --print-timeout and for agent/model API failures (AGY_ERROR).
+        if "[agy] print timeout after" in stderr_lower:
+            return "timeout"
+        if finished_reason == "interrupted":
+            return "interrupted"
+        if isinstance(result, dict) and (
+            result.get("status") == "ERROR" or finished_reason == "error" or result.get("error")
+        ):
+            return "agent_failed"
+        if "agy_error" in stderr_lower:
+            return "agent_failed"
+        return "cli_failed"
+    if exit_code != 0:
+        return "cli_failed"
+    if capture_error:
+        return "capture_failed"
+    if result is None:
+        return "missing_result"
+    if result.get("status") != "SUCCESS":
+        return "agent_failed"
+    if finished_reason:
+        return "interrupted" if finished_reason == "interrupted" else "incomplete_result"
+    response = result.get("response")
+    if not isinstance(response, str) or not response.strip():
+        return "empty_response"
+    return "success"
 
 
 def run(args):
@@ -102,9 +232,20 @@ def run(args):
     prompt = prompt_path.read_text(encoding="utf-8-sig")
     if not prompt.strip():
         raise ValueError("The prompt is empty")
+    if prompt.lstrip().startswith("/"):
+        raise ValueError(
+            "Prompt starts with '/', which triggers AGY slash-command expansion "
+            "(and fails with exit 2 in stream-json for CLI-handled commands); "
+            "rephrase the first line or use a standalone agy subcommand"
+        )
     output = Path(args.out).resolve()
     if output.exists():
         raise ValueError("--out must be a new directory; do not mix or overwrite earlier runs")
+    agent = None
+    if args.agent is not None:
+        agent = args.agent.strip()
+        if not agent:
+            raise ValueError("--agent must not be empty")
     added_dirs = []
     for entry in args.add_dir:
         resolved_dir = Path(entry).resolve(strict=True)
@@ -112,6 +253,7 @@ def run(args):
             raise ValueError("--add-dir must be an existing directory")
         added_dirs.append(str(resolved_dir))
     json_schema = resolve_json_schema(args.json_schema)
+    settings_arg = resolve_settings(args.settings)
     cli = executable(args.agy)
     before = None if args.snapshot else git_state(repo)
     command = [
@@ -121,16 +263,21 @@ def run(args):
     ]
     if args.effort:
         command.extend(["--effort", args.effort])
+    if agent:
+        command.extend(["--agent", agent])
     for directory in added_dirs:
         command.extend(["--add-dir", directory])
     if json_schema:
         command.extend(["--json-schema", json_schema])
+    if settings_arg:
+        command.extend(["--settings", settings_arg])
     if args.conversation:
         command.extend(["--conversation", args.conversation])
     metadata = {
-        "model": args.model, "effort": args.effort, "mode": args.mode,
+        "model": args.model, "effort": args.effort, "agent": agent, "mode": args.mode,
         "inputMode": "snapshot" if args.snapshot else "checkout",
-        "repo": str(repo), "addedDirs": added_dirs, "jsonSchema": json_schema, "before": before,
+        "repo": str(repo), "addedDirs": added_dirs, "jsonSchema": json_schema,
+        "settings": settings_arg, "before": before,
         "promptPath": str(prompt_path), "promptSha256": hashlib.sha256(prompt.encode("utf-8")).hexdigest(),
         "requestedConversation": args.conversation, "timeoutSeconds": args.timeout,
         "command": command,
@@ -145,7 +292,7 @@ def run(args):
     metadata.update({"startedAt": utc_now(), "status": "running"})
     write_json(output / "run.json", metadata)
     exit_code = None
-    status = "launch_failed"
+    timed_out_by_python = False
     error = None
     try:
         with input_path.open("rb") as source, (output / "events.ndjson").open("wb") as stdout, (output / "stderr.log").open("wb") as stderr:
@@ -155,42 +302,55 @@ def run(args):
                 creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
             )
         exit_code = process.returncode
-        # AGY 1.5.0+ exits with code 3 when --print-timeout cuts a turn short.
-        status = "timeout" if exit_code == 3 else ("cli_failed" if exit_code else "missing_result")
     except subprocess.TimeoutExpired:
-        status = "timeout"
+        timed_out_by_python = True
     except OSError as cause:
         error = str(cause)
+
+    capture_error = False
     try:
-        result, conversation, ignored = extract_result(output / "events.ndjson")
+        telemetry = extract_telemetry(output / "events.ndjson")
     except OSError as cause:
-        result, conversation, ignored = None, None, 0
+        telemetry = {
+            "result": None, "conversation": None, "ignored": 0,
+            "permissionMode": None, "resolvedModel": None, "resolvedAgent": None,
+            "toolsUsed": [], "commandCount": 0, "toolErrors": 0, "subagents": [],
+        }
         error = error or str(cause)
-        if exit_code == 0:
-            status = "capture_failed"
+        capture_error = True
+
+    try:
+        stderr_text = (output / "stderr.log").read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        stderr_text = ""
+
+    status = classify_status(exit_code, timed_out_by_python, telemetry, stderr_text, capture_error)
+    result = telemetry["result"]
+    conversation = telemetry["conversation"]
     finished_reason = result.get("finished_reason") if isinstance(result, dict) else None
-    if finished_reason == "print_timeout":
-        status = "timeout"
-    elif exit_code == 0 and result is not None:
-        response = result.get("response")
-        if result.get("status") != "SUCCESS":
-            status = "agent_failed"
-        elif finished_reason:
-            status = "interrupted" if finished_reason == "interrupted" else "incomplete_result"
-        elif not isinstance(response, str) or not response.strip():
-            status = "empty_response"
-        else:
-            status = "success"
-            (output / "report.md").write_text(response, encoding="utf-8")
+    if status == "success":
+        (output / "report.md").write_text(result["response"], encoding="utf-8")
+
     try:
         after = None if args.snapshot else git_state(repo)
     except (OSError, subprocess.SubprocessError) as cause:
         after = {"error": str(cause)}
     metadata.update({
         "completedAt": utc_now(), "status": status, "exitCode": exit_code,
-        "conversationId": conversation, "agentStatus": result.get("status") if result else None,
+        "conversationId": conversation,
+        "permissionMode": telemetry["permissionMode"],
+        "resolvedModel": telemetry["resolvedModel"],
+        "resolvedAgent": telemetry["resolvedAgent"],
+        "agentStatus": result.get("status") if result else None,
+        "agentError": result.get("error") if result else None,
         "finishedReason": finished_reason,
-        "usage": result.get("usage") if result else None, "nonJsonLines": ignored,
+        "structuredOutput": result.get("structured_output") if result else None,
+        "toolsUsed": telemetry["toolsUsed"],
+        "commandCount": telemetry["commandCount"],
+        "toolErrors": telemetry["toolErrors"],
+        "subagents": telemetry["subagents"],
+        "usage": result.get("usage") if result else None,
+        "nonJsonLines": telemetry["ignored"],
         "after": after, "gitStateChanged": None if args.snapshot else before != after,
     })
     if error:
@@ -207,9 +367,11 @@ def main(argv=None):
     parser.add_argument("--out", required=True)
     parser.add_argument("--model", required=True, help="Explicit model ID verified with agy models")
     parser.add_argument("--effort", choices=("low", "medium", "high", "xhigh", "max"), help="Optional session-only reasoning effort")
+    parser.add_argument("--agent", help="Optional custom agent name verified with agy agents")
     parser.add_argument("--mode", choices=("plan", "accept-edits"), default="plan")
     parser.add_argument("--add-dir", action="append", default=[], help="Additional readable workspace directory (repeatable)")
     parser.add_argument("--json-schema", help="Optional JSON schema object string or schema file path for the final result")
+    parser.add_argument("--settings", help="Optional session-only settings JSON object string or file path (never persisted; blocks always-proceed)")
     parser.add_argument("--timeout", type=int, default=600, help="Bounded turn budget in seconds")
     parser.add_argument("--conversation", help="Exact session to resume; never inferred from most recent")
     parser.add_argument("--snapshot", action="store_true", help="Analyze supplied sources from a working directory without Git inspection")

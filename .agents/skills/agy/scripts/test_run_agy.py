@@ -19,7 +19,7 @@ class LauncherTests(unittest.TestCase):
         self.root = Path(self.scratch.name)
         self.prompt = self.root / "prompt.md"
         # Larger than Windows command arguments, with characters vulnerable to shell expansion.
-        self.text = ("Farine à pain 🍞 $HOME `whoami` $(hostname) ; & %PATH%\n" * 900)
+        self.text = ("PowerTamer café résumé — 🔋 $HOME `whoami` $(hostname) ; & %PATH%\n" * 900)
         self.prompt.write_text(self.text, encoding="utf-8")
         self.cli = self.root / "agy.exe"
         self.cli.touch()
@@ -30,16 +30,22 @@ class LauncherTests(unittest.TestCase):
         ]
         self.before = {"head": "fixture-revision", "status": ""}
 
-    def invoke(self, options=(), event=None, returncode=0, timeout=False, launch_error=False, input_denied=False):
+    def invoke(
+        self, options=(), event=None, events=None, stderr_text="",
+        returncode=0, timeout=False, launch_error=False, input_denied=False,
+    ):
         received = {}
+        stream = list(events) if events is not None else ([event] if event is not None else [])
 
         def backend(command, **kwargs):
             received["command"] = command
             received["input"] = json.loads(kwargs["stdin"].read().decode("utf-8"))
             received["cwd"] = kwargs["cwd"]
             received["timeout"] = kwargs["timeout"]
-            if event is not None:
-                kwargs["stdout"].write((json.dumps(event) + "\n").encode("utf-8"))
+            for item in stream:
+                kwargs["stdout"].write((json.dumps(item) + "\n").encode("utf-8"))
+            if stderr_text:
+                kwargs["stderr"].write(stderr_text.encode("utf-8"))
             if timeout:
                 raise subprocess.TimeoutExpired(command, kwargs["timeout"])
             if launch_error:
@@ -47,18 +53,30 @@ class LauncherTests(unittest.TestCase):
             return subprocess.CompletedProcess(command, returncode)
 
         original_open = Path.open
+
         def open_file(path, *args, **kwargs):
             if input_denied and path.name == "input.ndjson" and args and args[0] == "rb":
                 raise PermissionError("Input capture access denied")
             return original_open(path, *args, **kwargs)
-        with patch.object(run_agy, "git_state", return_value=self.before), patch.object(run_agy.subprocess, "run", side_effect=backend) as call, patch.object(Path, "open", new=open_file), redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+
+        with (
+            patch.object(run_agy, "git_state", return_value=self.before),
+            patch.object(run_agy.subprocess, "run", side_effect=backend) as call,
+            patch.object(Path, "open", new=open_file),
+            redirect_stdout(io.StringIO()),
+            redirect_stderr(io.StringIO()),
+        ):
             code = run_agy.main([*self.options, *options])
         return code, received, call.call_count
 
-    def result(self, status="SUCCESS", response="Completed review", finished_reason=None):
+    def result(self, status="SUCCESS", response="Completed review", finished_reason=None, error=None, structured_output=None):
         payload = {"status": status, "response": response, "conversation_id": "owned-session"}
         if finished_reason is not None:
             payload["finished_reason"] = finished_reason
+        if error is not None:
+            payload["error"] = error
+        if structured_output is not None:
+            payload["structured_output"] = structured_output
         return {"event": "result", "result": payload}
 
     def metadata(self):
@@ -71,7 +89,7 @@ class LauncherTests(unittest.TestCase):
         self.assertEqual(received["input"], {"event": "user", "message": {"role": "user", "content": self.text}})
         self.assertNotIn(self.text, received["command"])
         self.assertEqual(received["cwd"], self.root)
-        self.assertEqual((self.output / "report.md").read_text(), "Completed review")
+        self.assertEqual((self.output / "report.md").read_text(encoding="utf-8"), "Completed review")
         self.assertEqual(self.metadata()["conversationId"], "owned-session")
         self.assertFalse(self.metadata()["gitStateChanged"])
 
@@ -97,9 +115,11 @@ class LauncherTests(unittest.TestCase):
         self.assertFalse((self.output / "report.md").exists())
 
     def test_failed_result_is_not_success(self):
-        code, _, _ = self.invoke(event=self.result(status="ERROR"))
+        code, _, _ = self.invoke(event=self.result(status="ERROR", error="model error"))
         self.assertEqual(code, 1)
-        self.assertEqual(self.metadata()["status"], "agent_failed")
+        meta = self.metadata()
+        self.assertEqual(meta["status"], "agent_failed")
+        self.assertEqual(meta["agentError"], "model error")
 
     def test_empty_response_is_not_success(self):
         code, _, _ = self.invoke(event=self.result(response="  "))
@@ -134,6 +154,30 @@ class LauncherTests(unittest.TestCase):
         self.assertEqual(meta["conversationId"], "owned-session")
         self.assertFalse((self.output / "report.md").exists())
 
+    def test_cli_print_timeout_stderr_marker_without_result_is_timeout(self):
+        code, _, _ = self.invoke(
+            stderr_text="[agy] print timeout after 20s\n",
+            returncode=3,
+        )
+        self.assertEqual(code, 1)
+        meta = self.metadata()
+        self.assertEqual(meta["status"], "timeout")
+        self.assertEqual(meta["exitCode"], 3)
+
+    def test_exit_code_three_api_error_is_agent_failed_not_timeout(self):
+        code, _, _ = self.invoke(
+            event=self.result(status="ERROR", response="Partial text", finished_reason="error", error="quota exceeded"),
+            stderr_text='AGY_ERROR: {"status":"RESOURCE_EXHAUSTED","code":429}\n',
+            returncode=3,
+        )
+        self.assertEqual(code, 1)
+        meta = self.metadata()
+        self.assertEqual(meta["status"], "agent_failed")
+        self.assertEqual(meta["exitCode"], 3)
+        self.assertEqual(meta["finishedReason"], "error")
+        self.assertEqual(meta["agentError"], "quota exceeded")
+        self.assertFalse((self.output / "report.md").exists())
+
     def test_early_finished_reason_rejects_partial_response_even_on_zero_exit(self):
         for reason, expected_status in (
             ("print_timeout", "timeout"),
@@ -166,7 +210,7 @@ class LauncherTests(unittest.TestCase):
                 "--add-dir", str(extra_two),
                 "--json-schema", str(schema_file),
             ],
-            event=self.result(response='{"ok":true}'),
+            event=self.result(response='{"ok":true}', structured_output={"ok": True}),
         )
         self.assertEqual(code, 0)
         command = received["command"]
@@ -175,11 +219,159 @@ class LauncherTests(unittest.TestCase):
         self.assertEqual(add_dir_values, [str(extra_one.resolve()), str(extra_two.resolve())])
         self.assertEqual(command[command.index("--json-schema") + 1], str(schema_file.resolve()))
         self.assertNotIn("--settings", command)
+        self.assertEqual(self.metadata()["structuredOutput"], {"ok": True})
+
+    def test_inline_json_schema_accepted_and_invalid_schema_file_rejected(self):
+        code, received, _ = self.invoke(
+            options=["--json-schema", '{"type":"object"}'],
+            event=self.result(response='{}'),
+        )
+        self.assertEqual(code, 0)
+        command = received["command"]
+        self.assertEqual(command[command.index("--json-schema") + 1], '{"type":"object"}')
+
+        bad_schema = self.root / "bad-schema.json"
+        bad_schema.write_text("{not-json", encoding="utf-8")
+        bad_out = self.root / "run-bad-schema"
+        code, _, calls = self.invoke(
+            options=["--out", str(bad_out), "--json-schema", str(bad_schema)],
+            event=self.result(),
+        )
+        self.assertEqual(code, 1)
+        self.assertEqual(calls, 0)
+        self.assertFalse(bad_out.exists())
 
     def test_invalid_json_schema_fails_before_launching_cli(self):
         code, _, calls = self.invoke(options=["--json-schema", "not-json-or-file"], event=self.result())
         self.assertEqual(code, 1)
         self.assertEqual(calls, 0)
+        self.assertFalse(self.output.exists())
+
+    def test_agent_and_settings_flags_are_forwarded_and_always_proceed_is_blocked(self):
+        settings_file = self.root / "session.json"
+        settings_file.write_text(
+            json.dumps({"toolPermission": "proceed-in-sandbox", "permissions": {"allow": ["command(git diff)"]}}),
+            encoding="utf-8",
+        )
+        code, received, _ = self.invoke(
+            options=["--agent", "readonly-reviewer", "--settings", str(settings_file)],
+            event=self.result(),
+        )
+        self.assertEqual(code, 0)
+        command = received["command"]
+        self.assertEqual(command[command.index("--agent") + 1], "readonly-reviewer")
+        self.assertEqual(command[command.index("--settings") + 1], str(settings_file.resolve()))
+        self.assertEqual(self.metadata()["agent"], "readonly-reviewer")
+        self.assertEqual(self.metadata()["settings"], str(settings_file.resolve()))
+
+        inline_out = self.root / "run-inline-settings"
+        inline_json = '{"toolPermission":"request-review"}'
+        code, received_inline, _ = self.invoke(
+            options=["--out", str(inline_out), "--settings", inline_json],
+            event=self.result(),
+        )
+        self.assertEqual(code, 0)
+        self.assertEqual(received_inline["command"][received_inline["command"].index("--settings") + 1], inline_json)
+
+        blocked_out = self.root / "run-blocked-settings"
+        code, _, calls = self.invoke(
+            options=["--out", str(blocked_out), "--settings", '{"toolPermission":"always-proceed"}'],
+            event=self.result(),
+        )
+        self.assertEqual(code, 1)
+        self.assertEqual(calls, 0)
+        self.assertFalse(blocked_out.exists())
+
+    def test_leading_slash_prompt_fails_before_launching_cli(self):
+        slash_prompt = self.root / "slash-prompt.md"
+        slash_prompt.write_text("\n  /usage\n", encoding="utf-8")
+        code, _, calls = self.invoke(options=["--prompt", str(slash_prompt)], event=self.result())
+        self.assertEqual(code, 1)
+        self.assertEqual(calls, 0)
+        self.assertFalse(self.output.exists())
+
+    def test_stream_telemetry_records_init_tools_commands_errors_and_subagents(self):
+        events = [
+            {
+                "event": "init",
+                "conversation_id": "owned-session",
+                "init": {
+                    "permission_mode": "proceed-in-sandbox",
+                    "model": "gemini-4-hydrogen-high",
+                    "agent": "readonly-reviewer",
+                },
+            },
+            {
+                "event": "step_update",
+                "step_update": {
+                    "step_index": 1,
+                    "state": "ACTIVE",
+                    "step_type": "tool",
+                    "tool_name": "run_command",
+                    "tool_info": {"name": "run_command", "parameters": {"CommandLine": "git diff"}},
+                },
+            },
+            {
+                "event": "step_update",
+                "step_update": {
+                    "step_index": 1,
+                    "state": "DONE",
+                    "step_type": "tool",
+                    "tool_name": "run_command",
+                    "tool_info": {"name": "run_command", "error": {"type": "sandbox", "message": "denied"}},
+                },
+            },
+            {
+                "event": "step_update",
+                "step_update": {
+                    "step_index": 2,
+                    "state": "DONE",
+                    "step_type": "tool",
+                    "tool_name": "read_file",
+                },
+            },
+            {
+                "event": "step_update",
+                "step_update": {
+                    "step_index": 3,
+                    "state": "DONE",
+                    "step_type": "tool",
+                    "tool_name": "invoke_subagent",
+                    "subagent_info": {
+                        "subagents": [
+                            {"type_name": "research", "role": "ADR Reviewer", "conversation_id": "sub-1"}
+                        ]
+                    },
+                },
+            },
+            self.result(),
+        ]
+        code, _, _ = self.invoke(events=events)
+        self.assertEqual(code, 0)
+        meta = self.metadata()
+        self.assertEqual(meta["permissionMode"], "proceed-in-sandbox")
+        self.assertEqual(meta["resolvedModel"], "gemini-4-hydrogen-high")
+        self.assertEqual(meta["resolvedAgent"], "readonly-reviewer")
+        self.assertEqual(meta["toolsUsed"], ["invoke_subagent", "read_file", "run_command"])
+        self.assertEqual(meta["commandCount"], 1)
+        self.assertEqual(meta["toolErrors"], 1)
+        self.assertEqual(meta["subagents"], [{"type_name": "research", "role": "ADR Reviewer", "conversation_id": "sub-1"}])
+
+    def test_executable_rejects_unbacked_wrapper_and_resolves_sibling_exe(self):
+        wrapper_only = self.root / "agy.cmd"
+        wrapper_only.touch()
+        other_wrapper = self.root / "other.cmd"
+        other_wrapper.touch()
+        with patch.object(run_agy.shutil, "which", return_value=str(other_wrapper)):
+            with self.assertRaises(ValueError):
+                run_agy.executable("other")
+        with patch.object(run_agy.shutil, "which", return_value=str(wrapper_only)):
+            self.assertEqual(run_agy.executable("agy"), str(self.cli.resolve()))
+
+    def test_non_git_checkout_without_snapshot_fails_without_downgrade(self):
+        with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+            code = run_agy.main(self.options)
+        self.assertEqual(code, 1)
         self.assertFalse(self.output.exists())
 
     def test_launch_failure_has_a_terminal_record(self):
@@ -213,7 +405,7 @@ class LauncherTests(unittest.TestCase):
         code, _, calls = self.invoke(event=self.result())
         self.assertEqual(code, 1)
         self.assertEqual(calls, 0)
-        self.assertEqual(preserved.read_text(), "Earlier report")
+        self.assertEqual(preserved.read_text(encoding="utf-8"), "Earlier report")
 
     def test_malformed_final_result_invalidates_earlier_success(self):
         events = self.root / "events.ndjson"

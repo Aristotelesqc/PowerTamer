@@ -6,11 +6,12 @@ Adapt the brief to the task. These fields prevent ambiguity without forcing a re
 
 Give the delegate:
 
-- objective and focus; review, research or implementation mode;
+- objective and focus; review, research, implementation, opt-in terminal or subagent mode;
 - checkout HEAD and PR base/head, and whether the source includes local changes;
 - allowed source paths, or a supplied corpus with file names and revision;
 - the relevant `AGENTS.md` rules, ADRs (`docs/adr/`), spec sections and `DESIGN.md` parts;
-- permitted reads, writes, network research and external actions;
+- permitted reads, writes, terminal commands (if any), subagents (if any), network research and
+  external actions;
 - expected result and acceptance evidence; finite turn, time and output budgets, and the caller
   who collects the result;
 - an instruction to return the complete report or deliverable in the final response body, never
@@ -28,11 +29,21 @@ Ask for reproducible findings with severity, file and line or ADR references, a 
 versus intended behaviour, and a suggested correction. Separate demonstrated defects, product
 trade-offs and hypotheses. "No findings" is valid; never require a number of problems.
 
-In headless reviews (`--mode plan`), state in the prompt: "Use the built-in file read and search
-tools only (`read_file`, `grep_search`, `find_by_name`); do not run terminal commands or call MCP
-tools." Depending on the permission setting, print mode either denies a command or MCP call,
-which can end the turn with an empty response or a timeout, or runs the command in the terminal
-sandbox without a prompt ([Terminal execution](cli.md#terminal-execution-and-the-sandbox)).
+Choose one of three explicit tool scopes for headless reviews (`--mode plan`), noting that
+`find_by_name`, `grep_search` and `list_dir` were removed from the default baseline toolset in
+CLI 1.2.7:
+
+1. **Exact-file read-only (default):** list the exact target files or diff paths in the prompt and
+   instruct: *"Use `read_file` only; do not run terminal commands, spawn subagents or call MCP
+   tools."*
+2. **Search-enabled read-only (`--agent`):** pass a custom read-only agent defined under
+   `.agents/agents/` that explicitly declares `read_file`, `grep_search`, `find_by_name` and
+   `list_dir` ([subagents.md](subagents.md#custom-agents-and---agent)), and instruct: *"Use only
+   your configured read/search tools; do not run terminal commands or call MCP tools."*
+3. **Opt-in sandboxed discovery:** when broad repository search is needed without a custom agent,
+   explicitly allow read-only sandboxed search commands (`rg`, `git grep`, `git diff`, `git show`)
+   and pair with scoped `--settings` ([Opt-in terminal execution](#opt-in-terminal-execution)),
+   while keeping build/test execution on the caller.
 
 For independent reviewers, share the primary evidence but not earlier reviewers' conclusions.
 Useful complementary focuses for PowerTamer: ADR and spec consistency; Windows platform
@@ -82,14 +93,48 @@ These prompt conventions are not permission settings.
   with `gitStateChanged: false` and no tool error in `events.ndjson` stopped at a planning gate.
   Do not switch to partial excerpts: the delegate can open the real files in `accept-edits`,
   while excerpts lead it to invent types and fields.
-- **No commands, no MCP tools.** Say so in the brief ("use file read, search and edit tools; the
-  caller runs the checks"). The PowerTamer checks need `pnpm`, the network or the Cargo target
-  directory outside the workspace, which the sandbox blocks. The caller runs the checks in
-  `AGENTS.md` ("Build and test"), then sends the exact failures back through `--conversation`
-  with the recorded ID. Budget two or three such rounds.
+- **No commands, no MCP tools (unless opted in).** By default, state in the brief: *"Use `read_file`,
+  `edit_file` and `write_file` on the exact paths listed (plus configured search tools if using
+  `--agent`); do not run terminal commands or call MCP tools — the caller runs the checks."* The
+  PowerTamer checks need `pnpm`, the network or an external `CARGO_TARGET_DIR`, which the sandbox
+  blocks. The caller runs the checks in `AGENTS.md` ("Build and test"), then sends exact failures
+  back through `--conversation` with the recorded ID. Budget two or three such rounds.
 - **Verify the write.** A run can report success without changing the requested file. Check
-  `events.ndjson` for the actual write events and inspect the diff, the touched paths and the
+  `events.ndjson` / `toolsUsed` for actual write events and inspect the diff, touched paths and
   ADR boundaries, then rerun the required checks.
+
+## Opt-in terminal execution
+
+Use when the task genuinely benefits from in-sandbox commands (such as `rg`, `git diff` or offline
+unit checks inside the workspace):
+
+- **List the exact permitted commands in the brief** and explain what stays off-limits (network,
+  files outside `--repo`/`--add-dir`, `pnpm` shims, commits/pushes).
+- **Provide a session-only `--settings` file** under `/.agy-runs/` when `request-review` would
+  otherwise soft-deny those commands ([permissions.md](permissions.md#session-only-settings-and-terminal-opt-in)).
+  Never use `always-proceed` or `--dangerously-skip-permissions`.
+- **Escalate unsandboxed needs properly:** if the task needs network, `pnpm`, an external
+  `CARGO_TARGET_DIR` or live Windows checks, either run them on the caller side or switch to
+  `--prompt-interactive` ([permissions.md](permissions.md#interactive-confirmation)).
+- **Audit afterwards:** inspect `commandCount`, `toolErrors` and `permissionMode` in `run.json`,
+  plus `stderr.log`. The caller still runs the full `AGENTS.md` acceptance suite before pushing.
+
+## Subagent-enabled delegation
+
+Use when a task splits cleanly across independent read-only investigations or isolated writers
+within one AGY turn ([subagents.md](subagents.md)):
+
+- **Grant subagent use explicitly:** name allowed subagent types (`research`, `self` or a custom
+  `--agent`), maximum parallel count, each child's role and workspace mode (`inherit` for
+  readers; `branch` for any parallel writers, never overlapping `inherit` writers).
+- **Forbid recursive CLI shells:** instruct the parent to use `invoke_subagent` only and never run
+  `agy` via `run_command`.
+- **Require full inline synthesis:** the parent must collect all subagent outputs and include the
+  complete findings and discrepancies in its final response body.
+- **Size `--timeout` realistically:** headless AGY waits for active subagents up to
+  `--print-timeout` before terminating them with exit `3`.
+- **Audit `subagents`:** verify `subagents` in `run.json` and inspect `events.ndjson` (`subagent_info`
+  and any `branch`/`share` `workspace_uris`) before accepting or cleaning up.
 
 ## Small corrections
 
