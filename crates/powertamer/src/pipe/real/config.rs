@@ -9,6 +9,7 @@ use std::sync::Arc;
 use powertamer_contracts::{Patch, Section, decode_payload};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 use crate::gate::{ConfigLock, ConfigLockLease, GateError, win32::Win32ConfigLock};
 use crate::journal::store::{temp_path_for, write_atomic_replace_file};
@@ -19,10 +20,17 @@ pub(super) const WRITABLE: [Section; 3] = [Section::General, Section::KeepAwake,
 
 pub(crate) struct Config {
     dir: PathBuf,
+    lane: Arc<Semaphore>,
     // The core shares this lease with the pipe worker, including an in-flight commit at shutdown.
     _resident: Arc<dyn ConfigLockLease>,
     #[cfg(test)]
     test_lock: Option<Box<dyn ConfigLock>>,
+}
+
+impl std::fmt::Debug for Config {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Config").finish_non_exhaustive()
+    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -36,10 +44,21 @@ impl Config {
     pub(crate) fn new(dir: PathBuf, resident: Arc<dyn ConfigLockLease>) -> Self {
         Self {
             dir,
+            lane: Arc::new(Semaphore::new(1)),
             _resident: resident,
             #[cfg(test)]
             test_lock: None,
         }
+    }
+
+    pub(crate) fn try_write(&self) -> Option<OwnedSemaphorePermit> {
+        self.lane.clone().try_acquire_owned().ok()
+    }
+
+    pub(crate) fn toggle_keep_awake(&self) -> io::Result<bool> {
+        let path = self.path(Section::KeepAwake);
+        let lock = Win32ConfigLock::new(path.with_extension("lock"));
+        crate::keep_awake::config::toggle_live(&path, &lock)
     }
 
     #[cfg(test)]
@@ -70,7 +89,7 @@ impl Config {
             return Err(invalid());
         }
         let value = decode_payload(&bytes).map_err(|_| invalid())?;
-        let document: Document = serde_json::from_value(value).map_err(|_| invalid())?;
+        let mut document: Document = serde_json::from_value(value).map_err(|_| invalid())?;
         if document.schema_version != 1 {
             return Err(invalid());
         }
@@ -88,6 +107,10 @@ impl Config {
                 })
                 .collect();
             apply_patch(section, patches, None, 1, &mut Overrides::new()).map_err(|_| invalid())?;
+        }
+        if section == Section::General {
+            // Read files written before tray visibility was refused without honoring the override.
+            document.settings.remove("tray_icon_enabled");
         }
         Ok(document.settings)
     }

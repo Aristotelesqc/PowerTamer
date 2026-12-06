@@ -163,8 +163,9 @@ impl Runtime {
         self.request.as_ref().is_some_and(KeepAwake::active)
     }
 
-    pub fn set_live_enabled(&mut self, enabled: bool) {
+    pub fn set_live_enabled(&mut self, enabled: bool) -> Result<(), PowerFailure> {
         let was_held = self.active();
+        let mut failure = None;
         if enabled && self.request.is_none() {
             self.locale = crate::i18n::windows_ui_language();
             let reason = resolve_reason(self.locale.as_deref(), self.sampler.as_ref());
@@ -174,11 +175,12 @@ impl Runtime {
                 current_power_source(),
             ));
         } else if enabled {
-            self.refresh_language();
+            failure = self.refresh_language();
         }
         if let Some(request) = &mut self.request {
-            request.set_enabled(enabled, |failure| {
-                report_failure(self.sampler.as_ref(), failure)
+            request.set_enabled(enabled, |error| {
+                failure.get_or_insert(error);
+                report_failure(self.sampler.as_ref(), error);
             });
         }
         if self.active() != was_held {
@@ -188,6 +190,7 @@ impl Runtime {
                 "after_release"
             });
         }
+        failure.map_or(Ok(()), Err)
     }
 
     pub(crate) fn section_refresh(&self) -> Option<SectionRefresh> {
@@ -207,23 +210,24 @@ impl Runtime {
         &self.observed_context
     }
 
-    pub fn refresh_language(&mut self) {
+    pub fn refresh_language(&mut self) -> Option<PowerFailure> {
         let was_held = self.active();
-        let Some(request) = &mut self.request else {
-            return;
-        };
+        let request = self.request.as_mut()?;
         let locale = crate::i18n::windows_ui_language();
         if self.locale == locale {
-            return;
+            return None;
         }
         let reason = resolve_reason(locale.as_deref(), self.sampler.as_ref());
         self.locale = locale;
-        request.set_reason(reason, |failure| {
-            report_failure(self.sampler.as_ref(), failure)
+        let mut failure = None;
+        request.set_reason(reason, |error| {
+            failure.get_or_insert(error);
+            report_failure(self.sampler.as_ref(), error);
         });
         if self.active() != was_held {
             self.schedule_sample("language_change");
         }
+        failure
     }
 
     pub fn on_observation(&mut self, observation: Observation) {

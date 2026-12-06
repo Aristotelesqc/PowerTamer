@@ -7,6 +7,18 @@ use serde_json::{Value, json};
 
 pub(crate) type RpcResult<T> = Result<T, RpcError>;
 pub(crate) type Overrides = BTreeMap<String, (Value, u64)>;
+pub(crate) const TRAY_VISIBILITY_UNAVAILABLE: &str = "tray_visibility_unimplemented";
+pub(crate) const LOCALE_SCOPE: &str = "settings_window";
+
+pub(crate) fn authorize_patch(
+    section: Section,
+    patches: &BTreeMap<String, Patch>,
+) -> RpcResult<()> {
+    if section == Section::General && patches.contains_key("tray_icon_enabled") {
+        return Err(unavailable(TRAY_VISIBILITY_UNAVAILABLE));
+    }
+    Ok(())
+}
 
 pub(crate) fn list_sections(params: ListParams) -> RpcResult<Vec<Section>> {
     Ok(match params.sections {
@@ -78,12 +90,13 @@ pub(crate) fn actions(section: Section, reason: Option<&str>) -> Vec<Action> {
         .map(|&action_id| {
             let implemented = matches!(
                 action_id,
-                "tiers.set_enabled"
-                    | "keepAwake.set_enabled"
-                    | "general.set_locale"
-                    | "general.set_tray_enabled"
+                "tiers.set_enabled" | "keepAwake.set_enabled" | "general.set_locale"
             );
-            let unavailable = reason.or((!implemented).then_some("module_unimplemented"));
+            let unavailable = if action_id == "general.set_tray_enabled" {
+                Some(TRAY_VISIBILITY_UNAVAILABLE)
+            } else {
+                reason.or((!implemented).then_some("module_unimplemented"))
+            };
             Action {
                 action_id: action_id.into(),
                 allowed: unavailable.is_none(),
@@ -118,7 +131,6 @@ pub(crate) fn action_patch(
     let field = match params.action_id.as_str() {
         "tiers.set_enabled" | "keepAwake.set_enabled" => "enabled",
         "general.set_locale" => "locale",
-        "general.set_tray_enabled" => "tray_icon_enabled",
         _ => return Err(unavailable("module_unimplemented")),
     };
     // Each supported action takes one named argument, with the same type and bounds as a patch.
@@ -167,7 +179,7 @@ pub(crate) fn apply_patch(
         }
     }
     if section == Section::Tiers {
-        validate_tier_values(&resolve(section, revision, candidate, None, false))?;
+        validate_tier_values(&resolve(section, revision, candidate, None))?;
     }
     Ok(())
 }
@@ -189,14 +201,13 @@ pub(crate) fn resolve(
     revision: u64,
     overrides: &Overrides,
     unavailable_reason: Option<&str>,
-    tray_default: bool,
 ) -> DesiredSettings {
     let values = fields(section)
         .iter()
         .map(|field| {
             let (value, source_revision, source_profile_id) = match overrides.get(field.key) {
                 Some((value, revision)) => (value.clone(), *revision, "baseline"),
-                None => (field.default_value(tray_default), 0, "defaults"),
+                None => (field.default_value(), 0, "defaults"),
             };
             (
                 field.key.into(),
@@ -205,7 +216,11 @@ pub(crate) fn resolve(
                     source_profile_id: source_profile_id.into(),
                     source_revision,
                     policy_layer: field.layer,
-                    conflict_or_skip_reason: unavailable_reason.map(str::to_owned),
+                    conflict_or_skip_reason: if field.key == "tray_icon_enabled" {
+                        Some(TRAY_VISIBILITY_UNAVAILABLE.into())
+                    } else {
+                        unavailable_reason.map(str::to_owned)
+                    },
                 },
             )
         })
@@ -299,9 +314,9 @@ fn fields(section: Section) -> &'static [Field] {
 }
 
 impl Field {
-    fn default_value(&self, tray_default: bool) -> Value {
+    fn default_value(&self) -> Value {
         match self.rule {
-            Rule::Boolean => json!(self.key == "tray_icon_enabled" && tray_default),
+            Rule::Boolean => json!(self.key == "tray_icon_enabled"),
             Rule::Locale => json!("system"),
             Rule::Integer { default, .. } => json!(default),
             Rule::Decimal { default, .. } => json!(default),

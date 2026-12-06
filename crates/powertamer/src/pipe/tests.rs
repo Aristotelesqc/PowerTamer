@@ -333,7 +333,7 @@ fn failed_slot_is_replaced_while_healthy_clients_keep_their_connections() {
         let patch = request(
             "patch",
             "section.patch",
-            json!({"section":"general", "expected_revision":1, "patches":{"tray_icon_enabled":{"op":"override", "value":true}}}),
+            json!({"section":"general", "expected_revision":1, "patches":{"locale":{"op":"override", "value":"fr-CA"}}}),
         );
         send(&mut replacement, &patch).await.unwrap();
         assert_eq!(read(&mut replacement).await.unwrap()["result"]["revision"], 2);

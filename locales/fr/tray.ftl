@@ -4,6 +4,7 @@ tray-status-keep-awake = Demande de maintien éveillé active
 tray-status-keep-awake-inactive = Maintien éveillé activé, demande inactive
 tray-status-keep-awake-release-pending = Maintien éveillé désactivé, demande incertaine
 tray-status-keep-awake-toggle-failed = Réglage de veille non enregistré
+tray-status-keep-awake-apply-failed = Réglage de veille non appliqué
 tray-status-monitor-attention = Un écran requiert votre attention
 tray-status-journal-degraded = Récupération des écrans indisponible
 tray-status-readonly = Lecture seule

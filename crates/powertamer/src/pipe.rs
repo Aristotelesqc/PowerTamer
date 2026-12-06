@@ -63,6 +63,14 @@ struct Slot {
     replacement_attempts: usize,
 }
 
+impl Drop for Slot {
+    fn drop(&mut self) {
+        // Disconnect pending client I/O even if the runtime's driver outlives this task
+        // while a dispatched blocking operation finishes during shutdown.
+        let _ = disconnect(&self.pipe);
+    }
+}
+
 async fn supervise<F>(name: &str, mut run: impl FnMut(Slot) -> F) -> io::Result<()>
 where
     F: Future<Output = (Slot, io::Error)> + Send + 'static,

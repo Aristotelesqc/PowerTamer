@@ -6,15 +6,29 @@ pub(super) mod tests;
 
 use super::*;
 use crate::events::{DisplayState, Observation, PowerSource, UnknownSource, UserPresence};
-use crate::keep_awake::{Evidence, Freshness, ObservedContext, SavedSetting};
+use crate::keep_awake::{Evidence, Freshness, ObservedContext, PowerFailure, SavedSetting};
 use crate::log::{FieldValue, Logger};
 use crate::platform::keep_awake::SectionRefresh;
 use crate::section_settings::*;
 use config::{Values, WRITABLE};
 use std::collections::BTreeMap;
-use tokio::sync::{Semaphore, oneshot, watch};
+use tokio::sync::{OwnedSemaphorePermit, mpsc, oneshot, watch};
 
 pub(crate) use config::Config;
+
+type ApplyKeepAwake = Arc<dyn Fn(bool) -> Option<Result<(), PowerFailure>> + Send + Sync>;
+
+pub(crate) struct TraySave {
+    pub enabled: bool,
+    pub permit: OwnedSemaphorePermit,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct KeepAwakeObservation {
+    pub active: Option<bool>,
+    pub failure: Option<PowerFailure>,
+    pub write_generation: u64,
+}
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Observations {
@@ -26,7 +40,7 @@ pub(crate) struct Observations {
     pub power_source: Option<PowerSource>,
     pub user_presence: Option<UserPresence>,
     pub suspended: Option<bool>,
-    pub keep_awake_active: Option<bool>,
+    pub keep_awake: KeepAwakeObservation,
 }
 
 impl Observations {
@@ -96,19 +110,41 @@ fn object(value: Value) -> serde_json::Map<String, Value> {
 pub(crate) struct Pipe {
     stop: oneshot::Sender<()>,
     thread: std::thread::JoinHandle<()>,
+    pub tray_saved: mpsc::UnboundedSender<TraySave>,
 }
 
 impl Pipe {
     pub(crate) fn start(
         session: Option<u32>,
-        config: Option<Config>,
+        config: Option<Arc<Config>>,
         observations: watch::Receiver<Observations>,
         competitors: watch::Receiver<Option<ObservedContext>>,
         refresh: Option<SectionRefresh>,
-        tray_saved: Arc<Notify>,
+        apply_keep_awake: ApplyKeepAwake,
+        logger: Arc<Logger>,
+    ) -> io::Result<Self> {
+        Self::start_named(
+            (windows_pipe::pipe_name(session), session),
+            config,
+            observations,
+            competitors,
+            refresh,
+            apply_keep_awake,
+            logger,
+        )
+    }
+
+    fn start_named(
+        (name, session): (String, Option<u32>),
+        config: Option<Arc<Config>>,
+        observations: watch::Receiver<Observations>,
+        competitors: watch::Receiver<Option<ObservedContext>>,
+        refresh: Option<SectionRefresh>,
+        apply_keep_awake: ApplyKeepAwake,
         logger: Arc<Logger>,
     ) -> io::Result<Self> {
         let (stop, stopped) = oneshot::channel();
+        let (tray_saved, tray_updates) = mpsc::unbounded_channel();
         let thread = std::thread::Builder::new()
             .name("section-pipe".into())
             .spawn(move || {
@@ -116,25 +152,16 @@ impl Pipe {
                     let runtime = tokio::runtime::Builder::new_current_thread()
                         .enable_all()
                         .build()?;
-                    let name = windows_pipe::pipe_name(session);
                     let result = runtime.block_on(async {
                         match race(
-                            async {
-                                let initial = observations.borrow().clone();
+                            async move {
                                 let store = tokio::task::spawn_blocking(move || {
-                                    RealStore::new(config, &initial, refresh)
+                                    RealStore::new(config, observations, refresh, apply_keep_awake)
                                 })
                                 .await?;
                                 let server = Arc::new(Mutex::new(Server::new(store)));
-                                serve_resident(
-                                    &name,
-                                    session,
-                                    server,
-                                    observations,
-                                    competitors,
-                                    tray_saved,
-                                )
-                                .await
+                                serve_resident(&name, session, server, competitors, tray_updates)
+                                    .await
                             },
                             stopped,
                         )
@@ -159,7 +186,11 @@ impl Pipe {
                     );
                 }
             })?;
-        Ok(Self { stop, thread })
+        Ok(Self {
+            stop,
+            thread,
+            tray_saved,
+        })
     }
 
     pub(crate) fn stop(self, ending_session: bool) {
@@ -174,10 +205,10 @@ async fn serve_resident(
     name: &str,
     session: Option<u32>,
     server: SharedServer<RealStore>,
-    mut observations: watch::Receiver<Observations>,
     mut competitors: watch::Receiver<Option<ObservedContext>>,
-    tray_saved: Arc<Notify>,
+    mut tray_updates: mpsc::UnboundedReceiver<TraySave>,
 ) -> io::Result<()> {
+    let mut observations = server.lock().unwrap().backend.latest_observations.clone();
     let publish_observations = async {
         loop {
             let current = observations.borrow_and_update().clone();
@@ -210,29 +241,17 @@ async fn serve_resident(
             }
         }
     };
-    let refresh_config = async {
-        let (config, lane) = {
-            let state = server.lock().unwrap();
-            (
-                state.backend.config.clone(),
-                state.backend.write_lane.clone(),
-            )
-        };
-        if let Some(config) = config {
-            loop {
-                tray_saved.notified().await;
-                let permit = lane.acquire().await.expect("resident config lane is open");
-                let config = config.clone();
-                if let Ok(Ok(values)) =
-                    tokio::task::spawn_blocking(move || config.load(Section::KeepAwake)).await
-                {
-                    let mut state = server.lock().unwrap();
-                    if state.backend.refresh_settings(Section::KeepAwake, values) {
-                        let snapshot = state.backend.snapshot(Section::KeepAwake);
-                        state.publish(snapshot, None);
-                    }
-                }
-                drop(permit);
+    let publish_tray_saves = async {
+        while let Some(TraySave { enabled, permit }) = tray_updates.recv().await {
+            let _permit = permit;
+            let mut state = server.lock().unwrap();
+            let live_changed = state.backend.sync_keep_awake();
+            let values = Values::from([("enabled".into(), json!(enabled))]);
+            if state.backend.refresh_settings(Section::KeepAwake, values) {
+                let snapshot = state.backend.snapshot(Section::KeepAwake);
+                state.publish(snapshot, None);
+            } else if live_changed {
+                state.publish_observation(Section::KeepAwake);
             }
         }
         pending::<()>().await;
@@ -241,7 +260,7 @@ async fn serve_resident(
         serve_shared(name, session, server.clone()),
         race(
             publish_observations,
-            race(publish_competitors, refresh_config),
+            race(publish_competitors, publish_tray_saves),
         ),
     )
     .await
@@ -256,6 +275,20 @@ impl Server<RealStore> {
         self.backend.sections.get_mut(&section).unwrap().revision += 1;
         self.publish(self.backend.snapshot(section), None);
     }
+
+    fn publish_tiers_projection(&mut self, previously_enabled: bool, request: &Request) {
+        if self.backend.tiers_enabled() != previously_enabled {
+            for section in Section::ACTIVE.into_iter().chain(Section::RESERVED) {
+                if section != Section::Tiers {
+                    self.backend.sections.get_mut(&section).unwrap().revision += 1;
+                    self.publish(
+                        self.backend.snapshot(section),
+                        Some(request.correlation_id.clone()),
+                    );
+                }
+            }
+        }
+    }
 }
 
 struct SectionState {
@@ -266,18 +299,20 @@ struct SectionState {
 
 struct RealStore {
     config: Option<Arc<Config>>,
-    write_lane: Arc<Semaphore>,
     sections: BTreeMap<Section, SectionState>,
     observations: Observations,
+    latest_observations: watch::Receiver<Observations>,
+    apply_keep_awake: ApplyKeepAwake,
     competitors: Option<Vec<Value>>,
     refresh: Option<SectionRefresh>,
 }
 
 impl RealStore {
     fn new(
-        config: Option<Config>,
-        observations: &Observations,
+        config: Option<Arc<Config>>,
+        latest_observations: watch::Receiver<Observations>,
         refresh: Option<SectionRefresh>,
+        apply_keep_awake: ApplyKeepAwake,
     ) -> Self {
         let sections = Section::ACTIVE
             .into_iter()
@@ -304,11 +339,13 @@ impl RealStore {
                 )
             })
             .collect();
+        let observations = latest_observations.borrow().clone();
         Self {
-            config: config.map(Arc::new),
-            write_lane: Arc::new(Semaphore::new(1)),
+            config,
             sections,
-            observations: observations.clone(),
+            observations,
+            latest_observations,
+            apply_keep_awake,
             competitors: None,
             refresh,
         }
@@ -316,13 +353,7 @@ impl RealStore {
 
     fn snapshot(&self, section: Section) -> SectionSnapshot {
         let state = &self.sections[&section];
-        let mut desired = resolve(
-            section,
-            state.revision,
-            &state.settings,
-            state.unavailable,
-            true,
-        );
+        let mut desired = resolve(section, state.revision, &state.settings, state.unavailable);
         if state.unavailable.is_some() {
             for setting in desired.values.values_mut() {
                 setting.value = Value::Null;
@@ -331,9 +362,11 @@ impl RealStore {
         let observed_context = match section {
             Section::Status | Section::Tiers => self.observations.context(),
             Section::KeepAwake => object(json!({
-                "active": self.observations.keep_awake_active,
+                "active": self.observations.keep_awake.active,
+                "apply_error": self.observations.keep_awake.failure.map(|failure| failure.code),
                 "competing_keep_awake": self.competitors,
             })),
+            Section::General => object(json!({"locale_scope": LOCALE_SCOPE})),
             _ => Default::default(),
         };
         SectionSnapshot {
@@ -354,7 +387,7 @@ impl RealStore {
             effective_tier_and_control: TierControl {
                 effective_tier: Tier::Unavailable,
                 control_mode: ControlMode::Unavailable,
-                tiers_enabled: section == Section::Tiers && desired.values["enabled"].value == true,
+                tiers_enabled: self.tiers_enabled(),
                 passive_yielded: false,
                 cause_code: "tier_engine_unimplemented".into(),
                 manual_override: None,
@@ -367,17 +400,34 @@ impl RealStore {
         }
     }
 
+    fn tiers_enabled(&self) -> bool {
+        self.sections[&Section::Tiers]
+            .settings
+            .get("enabled")
+            .is_some_and(|(value, _)| *value == true)
+    }
+
+    fn sync_keep_awake(&mut self) -> bool {
+        let current = self.latest_observations.borrow().keep_awake;
+        let previous = std::mem::replace(&mut self.observations.keep_awake, current);
+        previous.active != current.active || previous.failure != current.failure
+    }
+
     fn observe(&mut self, mut current: Observations) -> Vec<Section> {
         let mut changed = Vec::new();
-        if current.keep_awake_active != self.observations.keep_awake_active {
+        // Live setting writes are published with the saved preference by their completion path.
+        let mut keep_awake = self.observations.keep_awake;
+        if current.keep_awake.write_generation == keep_awake.write_generation
+            && current.keep_awake.active != keep_awake.active
+        {
+            keep_awake.active = current.keep_awake.active;
             changed.push(Section::KeepAwake);
         }
-        let active = current.keep_awake_active;
-        current.keep_awake_active = self.observations.keep_awake_active;
+        current.keep_awake = self.observations.keep_awake;
         if current != self.observations {
             changed.extend([Section::Status, Section::Tiers]);
         }
-        current.keep_awake_active = active;
+        current.keep_awake = keep_awake;
         self.observations = current;
         changed
     }
@@ -425,6 +475,7 @@ impl Sections for RealStore {
 
     fn patch(&mut self, params: PatchParams) -> RpcResult<Mutation<Self>> {
         let section = section_from_name(&params.section)?;
+        authorize_patch(section, &params.patches)?;
         let state = &self.sections[&section];
         if let Some(reason) = state.unavailable {
             return Err(unavailable(reason));
@@ -434,17 +485,33 @@ impl Sections for RealStore {
             .config
             .clone()
             .ok_or_else(|| unavailable("config_unavailable"))?;
-        let permit = self
-            .write_lane
-            .clone()
-            .try_acquire_owned()
-            .map_err(|_| RpcError::new(ErrorCode::QueueFull))?;
+        let permit = config
+            .try_write()
+            .ok_or_else(|| RpcError::new(ErrorCode::QueueFull))?;
         let before = state.settings.clone();
+        let apply_keep_awake = self.apply_keep_awake.clone();
         Ok(Mutation::Deferred(Box::new(move || {
             let outcome = persist(&config, section, params, before);
+            let apply_error = match &outcome {
+                Ok(Write::Saved(settings)) if section == Section::KeepAwake => {
+                    let enabled = settings
+                        .get("enabled")
+                        .is_some_and(|(value, _)| *value == true);
+                    match apply_keep_awake(enabled) {
+                        Some(Ok(())) => None,
+                        Some(Err(failure)) => Some(failure),
+                        None => Some(PowerFailure {
+                            code: "keep_awake_apply_unavailable",
+                            error_code: 0,
+                        }),
+                    }
+                }
+                _ => None,
+            };
             Box::new(move |server, request| {
                 let _permit = permit;
                 let backend = &mut server.backend;
+                let previously_enabled = backend.tiers_enabled();
                 match outcome? {
                     Write::Saved(mut settings) => {
                         let state = backend.sections.get_mut(&section).unwrap();
@@ -455,13 +522,30 @@ impl Sections for RealStore {
                             }
                         }
                         state.settings = settings;
-                        server.changed(request, server.backend.snapshot(section))
+                        if section == Section::KeepAwake {
+                            backend.sync_keep_awake();
+                            backend.observations.keep_awake.failure = apply_error;
+                        }
+                        let result = server.changed(request, server.backend.snapshot(section));
+                        server.publish_tiers_projection(previously_enabled, request);
+                        match apply_error {
+                            None => result,
+                            Some(failure) => Err(RpcError::with_details(
+                                ErrorCode::Degraded,
+                                json!({
+                                    "reason": failure.code, "os_error": failure.error_code,
+                                    "preference_saved": true,
+                                    "active": server.backend.observations.keep_awake.active,
+                                }),
+                            )),
+                        }
                     }
                     Write::ExternalChange { values, expected } => {
                         backend.refresh_settings(section, values);
                         let snapshot = backend.snapshot(section);
                         let result = check_revision(snapshot.revision, Some(expected));
                         server.publish(snapshot, None);
+                        server.publish_tiers_projection(previously_enabled, request);
                         result.map(|()| Value::Null)
                     }
                 }

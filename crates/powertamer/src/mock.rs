@@ -66,10 +66,9 @@ impl MockStore {
     }
 
     pub(crate) fn patch(&mut self, params: PatchParams) -> RpcResult<SectionSnapshot> {
-        let section = self
-            .sections
-            .get_mut(&section_from_name(&params.section)?)
-            .unwrap();
+        let section = section_from_name(&params.section)?;
+        authorize_patch(section, &params.patches)?;
+        let section = self.sections.get_mut(&section).unwrap();
         section.authorize()?;
         check_revision(section.snapshot.revision, params.expected_revision)?;
         let revision = section
@@ -131,6 +130,7 @@ impl MockSection {
                 "pdh_sampler_state": "suspended", "sampling_suspended": true,
             }),
             Section::KeepAwake => json!({"competing_keep_awake": null}),
+            Section::General => json!({"locale_scope": LOCALE_SCOPE}),
             _ => json!({}),
         };
         observed["simulated"] = json!(true);
@@ -189,7 +189,6 @@ impl MockSection {
             revision,
             overrides,
             self.snapshot.capability.unavailable_reason.as_deref(),
-            false,
         )
     }
     fn authorize(&self) -> RpcResult<()> {
