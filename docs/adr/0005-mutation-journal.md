@@ -23,11 +23,13 @@ Keep-awake power requests (#12, `PowerCreateRequest` + `PowerSetRequest`) are ti
 handle that Windows releases automatically when the process exits or crashes; they require lifecycle
 logging and tests, not durable journal entries.
 
-*Amended by proposed [ADR 0011](0011-monitor-capabilities.md#supersedes): its replacement
-retires the model data in Context, the model-based hard-off and DPMS exceptions in section 1,
-and quirk removal as the section 3 recovery-only trigger. It replaces the section 7 model
-fields and corresponding matrix, implementation and hardware verification clauses with
-per-instance evidence. The journal remains authoritative for recovery.*
+*Amended by [ADR 0011](0011-monitor-capabilities.md#supersedes) (accepted 2026-12-03; takes
+effect when its replacement ships): once implemented, it retires the model data in Context, the
+model-based hard-off and DPMS exceptions in section 1, and quirk removal as the section 3
+recovery-only trigger, and replaces the section 7 model fields and corresponding matrix,
+implementation and hardware verification clauses with per-instance evidence. Until that
+replacement ships, the v0.1 model-quirk guards stand; the journal remains authoritative for
+recovery.*
 
 ## Decision
 
@@ -138,6 +140,10 @@ per-instance evidence. The journal remains authoritative for recovery.*
     `persisted_generation + 1`, or `1` if none);
   - `updated_at_utc` (UTC RFC 3339), `missing_since_utc` (`null` or UTC RFC 3339), and
     `unseen_startups` (`u32`, default `0`).
+  - *Amended by [ADR 0012](0012-connector-scoped-monitor-recovery.md#1-connection-evidence-in-the-journal)
+    (2026-12-04):* adds an optional `connection` object (`adapter_path`, `target_id`,
+    `output_technology`, `edid_model`, optional `edid_serial_numeric`, `edid_serial_text`) to
+    schema version 1 entries; omitted or `null` decodes as absent.
 - **Write-ahead sequence (intent -> recheck -> hardware write -> outcome):**
   1. Persist `record_id`, `operation`, `command_sent`, `phase = "intent"`, `confidence = "uncertain"`
      durably **before** `SetVCPFeature` (preserving `record_id` and `value_before` during restore —
@@ -202,7 +208,14 @@ Edge cases:
   `unseen_startups`, keep pending for `WM_DISPLAYCHANGE` (or move to a bounded non-authorizing
   archive after a retention period without authorizing writes to any reidentified monitor), and
   require an explicit **forget** action to discard unresolved evidence.
-- **Core restore-only exception for a missing exact identity:** An authorizing owned restore record
+- **Core restore-only exception for a missing exact identity:** *(Superseded on 2026-12-04 by
+  [ADR 0012](0012-connector-scoped-monitor-recovery.md#2-restore-when-the-exact-instance-is-missing):
+  replaces the loose same-model candidate rule below — and resolves the earlier ADR 0011
+  expectation in the paragraph below, per ADR 0011 §4 — with connector-scoped recovery on the
+  recorded `adapter_path` and `target_id` with matching `edid_model`, non-contradicting EDID
+  serials, single live `HMONITOR`, pre-write non-On read, and same-model multi-instance veto.
+  Exact-instance Off, configuration, ownership, learned trust, offline `--restore-owned`, and
+  the rest of ADR 0005 stand.)* An authorizing owned restore record
   can permit an On write to a single same-model candidate on an output with exactly one physical
   monitor and no conflicting child. Require complete native enumeration and revalidate the
   candidate at open. Veto the fallback if configuration is unavailable, if the candidate appears
