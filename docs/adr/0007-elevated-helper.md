@@ -25,6 +25,10 @@ unavailable data when a source cannot be read with ordinary access.
 With explicit administrator consent for the first enabled elevated module, install the protected
 copy and register on-demand Task Scheduler tasks for the writer and, when qualified, automatic
 fan recovery. Each has a fixed role, absolute executable path and protected working directory.
+Enrollment covers a single interactive split-token administrator account, chosen explicitly at
+activation; the tasks run under that identity with highest privileges. Other accounts keep
+ordinary, unelevated use and see elevated modules as unavailable. Standard-user and multi-user
+privileged enrollment need a separate decision.
 The enrolled account can request a start without changing the task or supplying arguments. The
 core requests the writer only when an enabled module needs it. No sign-in trigger or resident
 service is required. Task start grants no write authority. Limit startup and connection time.
@@ -265,9 +269,7 @@ mock UI can proceed independently.
   core. Updates are verified inside the protected staging directory against the pinned keys; the
   0.x first activation is an explicit administrator procedure resting on trust in the download,
   documented as a residual risk; Authenticode is a later improvement.
-
-## Open questions for the owner
-
-- **Enrollment scope.** Start with a single explicitly enrolled interactive split-token
-  administrator account and a highest-privileges task under that identity. Defer standard-user
-  and multi-user privileged enrollment pending a separate design. Keep ordinary use available.
+- 2026-12-05, #130. Enrollment scope: a single explicitly enrolled interactive split-token
+  administrator account, with highest-privileges tasks under that identity. Standard-user and
+  multi-user privileged enrollment are deferred to a separate design; ordinary use stays
+  available to every account.
