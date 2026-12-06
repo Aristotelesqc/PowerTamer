@@ -146,7 +146,10 @@ handle use their qualified handle lifecycle and lifecycle logging.
   authorized release or recovery; otherwise yield and expose a redacted reason. If exclusion,
   visibility of outstanding claims or live authority cannot be established in the admitted
   scope, offer reads only. Take multiple gates in deterministic order, preserving ADR 0009's
-  update lock order. The existing monitor gate alone covers one account (ADR 0005).
+  update lock order. The existing monitor gate alone covers one account (ADR 0005). A
+  machine-wide target scope ships only after it passes the cross-account gate and durable-claim
+  tests on a stock install; until then it stays read-only. Ordinary reads need no resident
+  service or elevation.
 - Before release, re-resolve identity and read back the current value under the gate. For
   exact-value resources, restore only while still owned and current equals the last verified
   value PowerTamer set. Confirm the restored value before closing the obligation. An already
@@ -179,10 +182,11 @@ handle use their qualified handle lifecycle and lifecycle logging.
   issues no new writes and commits no irreversible migrations. ADR 0007 governs protected
   maintenance and helper compatibility.
 - **Uninstall (#56).** Run bounded offline restore under the same gates before deleting data
-  or removing the recovery path. Report verified, unverified or incomplete outcomes. Retain
-  or offer a redacted report for unresolved recovery, even when removal proceeds. Finish
-  verified automatic handback before removing a driver or helper still needed for manual fan
-  recovery. Protected records and any remaining privileged cleanup follow ADR 0007's
+  or removing the recovery path. Report verified, unverified or incomplete outcomes. For
+  unresolved recovery, keep the minimum local recovery store by default, even when removal
+  proceeds; a redacted export or a permitted discard happens only by explicit choice. Never
+  remove a driver or helper still needed for unresolved manual fan handback; finish verified
+  automatic handback first. Protected records and any remaining privileged cleanup follow ADR 0007's
   administrator maintenance path. An explicit forget can discard permitted core evidence
   without reporting recovery. It cannot clear protected evidence or bypass a live-write fence.
 
@@ -375,14 +379,15 @@ preview and mock UI can proceed while adapters are absent or unqualified.
   stale previews, cross-writer outcomes, recovery-only and unverified projections and fixture
   parity. #52 exercises monitor statuses and actions through the mock without native writes.
 
-## Open questions for the owner
+## Owner decisions
 
-- **First machine-wide write scope.** Recommend shipping only target scopes that pass the
-  cross-account gate and durable-claim tests on a stock install. Defer unsupported machine
-  writes without a resident service or elevation for ordinary reads.
-- **First Windows power adapter.** Settled by §7: the PowerTamer scheme. In-place AC/DC edits
+- 2026-12-05, #132. The PowerTamer power scheme (§7).
+- 2026-12-05, #132. First machine-wide write scope: ship only target scopes that pass the
+  cross-account gate and durable-claim tests on a stock install (§4). Other machine writes stay
+  read-only; ordinary reads need no resident service or elevation.
+- 2026-12-05, #132. First Windows power adapter: the PowerTamer scheme (§7). In-place AC/DC edits
   apply to that scheme only. Writable overlays still need independent effective read-back and
   rollback tests.
-- **Uninstall with unresolved recovery.** Recommend retaining the minimum local recovery store
-  by default and making redacted export or permitted discard explicit. Defer removal of any
-  component needed for unresolved manual fan handback.
+- 2026-12-05, #132. Uninstall with unresolved recovery: keep the minimum local recovery store by
+  default, with redacted export or permitted discard only by explicit choice, and never remove a
+  component needed for unresolved manual fan handback (§4).
