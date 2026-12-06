@@ -34,12 +34,12 @@ Choose one of three explicit tool scopes for headless reviews (`--mode plan`), n
 CLI 1.2.7:
 
 1. **Exact-file read-only (default):** list the exact target files or diff paths in the prompt and
-   instruct: *"Use `read_file` only; do not run terminal commands, spawn subagents or call MCP
-   tools."*
+   instruct: _"Use `read_file` only; do not run terminal commands, spawn subagents or call MCP
+   tools."_
 2. **Search-enabled read-only (`--agent`):** pass a custom read-only agent defined under
    `.agents/agents/` that explicitly declares `read_file`, `grep_search`, `find_by_name` and
-   `list_dir` ([subagents.md](subagents.md#custom-agents-and---agent)), and instruct: *"Use only
-   your configured read/search tools; do not run terminal commands or call MCP tools."*
+   `list_dir` ([subagents.md](subagents.md#custom-agents-and---agent)), and instruct: _"Use only
+   your configured read/search tools; do not run terminal commands or call MCP tools."_
 3. **Opt-in sandboxed discovery:** when broad repository search is needed without a custom agent,
    explicitly allow read-only sandboxed search commands (`rg`, `git grep`, `git diff`, `git show`)
    and pair with scoped `--settings` ([Opt-in terminal execution](#opt-in-terminal-execution)),
@@ -93,9 +93,9 @@ These prompt conventions are not permission settings.
   with `gitStateChanged: false` and no tool error in `events.ndjson` stopped at a planning gate.
   Do not switch to partial excerpts: the delegate can open the real files in `accept-edits`,
   while excerpts lead it to invent types and fields.
-- **No commands, no MCP tools (unless opted in).** By default, state in the brief: *"Use `read_file`,
+- **No commands, no MCP tools (unless opted in).** By default, state in the brief: _"Use `read_file`,
   `edit_file` and `write_file` on the exact paths listed (plus configured search tools if using
-  `--agent`); do not run terminal commands or call MCP tools — the caller runs the checks."* The
+  `--agent`); do not run terminal commands or call MCP tools — the caller runs the checks."_ The
   PowerTamer checks need `pnpm`, the network or an external `CARGO_TARGET_DIR`, which the sandbox
   blocks. The caller runs the checks in `AGENTS.md` ("Build and test"), then sends exact failures
   back through `--conversation` with the recorded ID. Budget two or three such rounds.
@@ -110,14 +110,19 @@ unit checks inside the workspace):
 
 - **List the exact permitted commands in the brief** and explain what stays off-limits (network,
   files outside `--repo`/`--add-dir`, `pnpm` shims, commits/pushes).
-- **Provide a session-only `--settings` file** under `/.agy-runs/` when `request-review` would
-  otherwise soft-deny those commands ([permissions.md](permissions.md#session-only-settings-and-terminal-opt-in)).
-  Never use `always-proceed` or `--dangerously-skip-permissions`.
+- **Provide a session-only `--settings` file** under `.agy-runs/` at the repository root when
+  `request-review` would otherwise soft-deny those commands
+  ([permissions.md](permissions.md#session-only-settings-and-terminal-opt-in)). Prefer exact
+  `command(...)` rules or narrowly anchored `^...$` regexes without program-execution or file-write
+  flags; `run_agy.py` rejects blanket escapes (`always-proceed`, disabled sandbox,
+  `allowNonWorkspaceAccess`, wildcards and shells).
 - **Escalate unsandboxed needs properly:** if the task needs network, `pnpm`, an external
   `CARGO_TARGET_DIR` or live Windows checks, either run them on the caller side or switch to
   `--prompt-interactive` ([permissions.md](permissions.md#interactive-confirmation)).
-- **Audit afterwards:** inspect `commandCount`, `toolErrors` and `permissionMode` in `run.json`,
-  plus `stderr.log`. The caller still runs the full `AGENTS.md` acceptance suite before pushing.
+- **Audit afterwards:** inspect `commandCount`, `toolsUsed` and `permissionMode` in `run.json`,
+  plus `stderr.log` and any `tool_info.error` messages in `events.ndjson` (`toolErrors` counts all
+  tool errors, not only denials). The caller still runs the full `AGENTS.md` acceptance suite before
+  pushing.
 
 ## Subagent-enabled delegation
 

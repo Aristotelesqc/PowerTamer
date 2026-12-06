@@ -21,7 +21,9 @@ Verified on Windows with Antigravity CLI **1.5.25** on 2026-12-06. Recheck `agy 
   `--agent <name>`, repeatable `--add-dir <dir>` (readable directories added to the workspace
   without disabling permission checks), `--json-schema <json|file>` (schema object on the final
   `result` in `stream-json`), and `--settings <json|file>` (session-only settings override;
-  `run_agy.py` rejects `always-proceed`). See [permissions.md](permissions.md) for rule syntax.
+  `run_agy.py` blocks blanket permission escapes such as `always-proceed`, disabling the sandbox,
+  `allowNonWorkspaceAccess`, `unsandboxed(...)`, wildcards and shells). See
+  [permissions.md](permissions.md) for rule syntax.
 - The CLI warns that `--mode` has no effect with `--disable-slash-commands`, so the helper never
   combines them. Slash and mention expansion therefore stay enabled: never begin a prompt's first
   line with `/word` (it invokes a slash command or skill, and `run_agy.py` rejects it before
@@ -41,51 +43,52 @@ Verified on Windows with Antigravity CLI **1.5.25** on 2026-12-06. Recheck `agy 
   not read credentials yourself or conclude the account is logged out.
 - AGY reads `mcp_config.json` only from `~/.gemini/config/` or enabled plugins, never from a
   workspace `.agents/` folder.
-- Pass an explicit log path under `/.agy-runs/`. Never commit account diagnostics.
+- Pass an explicit log path under `.agy-runs/` at the repository root. Never commit account
+  diagnostics.
 
 ### CLI flags reference (1.5.25)
 
-| Flag                                 | Notes                                                                                                       |
-| ------------------------------------ | ----------------------------------------------------------------------------------------------------------- |
-| `--model <slug>`                     | Pin model ID from `agy models`. Unknown models fail loudly in headless mode (`exit 1`).                     |
-| `--effort <tier>`                    | Reasoning effort (`low\|medium\|high\|xhigh\|max`), subject to model support.                               |
-| `--mode <mode>`                      | Session execution mode (`accept-edits`, `auto`, `plan`).                                                    |
-| `--agent <name>`                     | Select custom agent from `.agents/agents/` or `~/.gemini/config/agents/` (see `agy agents`).                |
-| `--add-dir <dir>`                    | Repeatable. Add a directory to the workspace.                                                               |
-| `-p`, `--print`, `--prompt <text>`   | Run one prompt non-interactively (not used with `--input-format stream-json`).                              |
-| `-i`, `--prompt-interactive <text>`  | Start an interactive TUI session with an initial prompt (human approves confirmations).                     |
-| `--input-format <fmt>`               | Headless stdin format: `text` (default) or `stream-json` (requires `--output-format stream-json`).          |
-| `--output-format <fmt>`              | Headless stdout format: `text` (default), `json` or `stream-json` (NDJSON events).                          |
-| `--json-schema <json\|file>`         | Constrain final output (`structured_output` in `json`/`stream-json` result).                                |
-| `--print-timeout <dur>`              | Time limit for print mode (default `0s`, unlimited). Cuts off turn and active subagents with exit `3`.      |
-| `--disable-slash-commands`           | Disable slash/skill expansion in print mode (disables `--mode`; avoided by `run_agy.py`).                   |
-| `--sandbox`                          | Enable OS terminal sandbox restrictions (`enableTerminalSandbox`).                                          |
-| `--settings <json\|file>`            | Session-only `settings.json` overrides, never saved to disk.                                                |
-| `--conversation`, `-r`, `--resume <id>` | Resume an owned conversation by exact ID.                                                                |
-| `--continue`, `-c`                   | Resume most recent workspace conversation (avoided by this skill due to concurrency ambiguity).             |
-| `--project <id\|name>`               | Select AGY project identity (not a filesystem path).                                                        |
-| `--new-project`                      | Create a new AGY project for this session.                                                                  |
-| `--log-file <path>`                  | Override CLI log path (keep under `/.agy-runs/`).                                                           |
-| `--remote-control`                   | Create a Remote Control web/mobile connection at startup.                                                   |
-| `--remote-agent`                     | Run conversations on Remote Agents (defaults to Always Proceed / Turbo; see [permissions.md](permissions.md)). |
-| `--dangerously-skip-permissions`     | Auto-approve all tool requests without prompting (**forbidden by this skill**).                             |
+| Flag                                    | Notes                                                                                                          |
+| --------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| `--model <slug>`                        | Pin model ID from `agy models`. Unknown models fail loudly in headless mode (`exit 1`).                        |
+| `--effort <tier>`                       | Reasoning effort (`low\|medium\|high\|xhigh\|max`), subject to model support.                                  |
+| `--mode <mode>`                         | Session execution mode (`accept-edits`, `auto`, `plan`).                                                       |
+| `--agent <name>`                        | Select custom agent from `.agents/agents/` or `~/.gemini/config/agents/` (see `agy agents`).                   |
+| `--add-dir <dir>`                       | Repeatable. Add a directory to the workspace.                                                                  |
+| `-p`, `--print`, `--prompt <text>`      | Run one prompt non-interactively (not used with `--input-format stream-json`).                                 |
+| `-i`, `--prompt-interactive <text>`     | Start an interactive TUI session with an initial prompt (human approves confirmations).                        |
+| `--input-format <fmt>`                  | Headless stdin format: `text` (default) or `stream-json` (requires `--output-format stream-json`).             |
+| `--output-format <fmt>`                 | Headless stdout format: `text` (default), `json` or `stream-json` (NDJSON events).                             |
+| `--json-schema <json\|file>`            | Constrain final output (`structured_output` in `json`/`stream-json` result).                                   |
+| `--print-timeout <dur>`                 | Time limit for print mode (default `0s`, unlimited). Cuts off turn and active subagents with exit `3`.         |
+| `--disable-slash-commands`              | Disable slash/skill expansion in print mode (disables `--mode`; avoided by `run_agy.py`).                      |
+| `--sandbox`                             | Enable OS terminal sandbox restrictions (`enableTerminalSandbox`).                                             |
+| `--settings <json\|file>`               | Session-only `settings.json` overrides, never saved to disk.                                                   |
+| `--conversation`, `-r`, `--resume <id>` | Resume an owned conversation by exact ID.                                                                      |
+| `--continue`, `-c`                      | Resume most recent workspace conversation (avoided by this skill due to concurrency ambiguity).                |
+| `--project <id\|name>`                  | Select AGY project identity (not a filesystem path).                                                           |
+| `--new-project`                         | Create a new AGY project for this session.                                                                     |
+| `--log-file <path>`                     | Override CLI log path (keep under `.agy-runs/` at the repository root).                                        |
+| `--remote-control`                      | Create a Remote Control web/mobile connection at startup.                                                      |
+| `--remote-agent`                        | Run conversations on Remote Agents (defaults to Always Proceed / Turbo; see [permissions.md](permissions.md)). |
+| `--dangerously-skip-permissions`        | Auto-approve all tool requests without prompting (**forbidden by this skill**).                                |
 
 ### Subcommands reference (1.5.25)
 
-| Subcommand        | Purpose                                                                                             |
-| ----------------- | --------------------------------------------------------------------------------------------------- |
-| `agy usage`       | Show account quota groups without a model turn (`--json`, `--output-format text\|json\|stream-json`). |
-| `agy models`      | List available model IDs and labels (`--output-format json\|stream-json` supported).                |
-| `agy agents`      | List available custom agents (`agent` alias; `--output-format json\|stream-json` supported).        |
-| `agy conversations` | Manage saved sessions: `list`, `clean` and `compact` (`--dry-run`, `--undo`, `--delete-backups`, `--yes`). |
-| `agy mcp`         | Manage MCP servers (`add`, `remove`, `list`, `enable`, `disable`).                                  |
-| `agy plugin`      | Manage plugins (`plugins` alias; `install`, `uninstall`, `list`, `enable`, `disable`).              |
-| `agy remote-control` | Manage the Remote Control daemon (`start`, `status`, `stop`).                                    |
-| `agy acp`         | Start the Agent Client Protocol stdio server.                                                       |
-| `agy changelog`   | Print release notes.                                                                                |
-| `agy install` / `update` | Configure shell paths or update the CLI.                                                     |
-| `agy mic-serve`   | Serve local microphone audio to another CLI host.                                                   |
-| `agy help`        | Show help for a subcommand (for example `agy help conversations`).                                   |
+| Subcommand               | Purpose                                                                                                    |
+| ------------------------ | ---------------------------------------------------------------------------------------------------------- |
+| `agy usage`              | Show account quota groups without a model turn (`--json`, `--output-format text\|json\|stream-json`).      |
+| `agy models`             | List available model IDs and labels (`--output-format json\|stream-json` supported).                       |
+| `agy agents`             | List available custom agents (`agent` alias; `--output-format json\|stream-json` supported).               |
+| `agy conversations`      | Manage saved sessions: `list`, `clean` and `compact` (`--dry-run`, `--undo`, `--delete-backups`, `--yes`). |
+| `agy mcp`                | Manage MCP servers (`add`, `remove`, `list`, `enable`, `disable`).                                         |
+| `agy plugin`             | Manage plugins (`plugins` alias; `install`, `uninstall`, `list`, `enable`, `disable`).                     |
+| `agy remote-control`     | Manage the Remote Control daemon (`start`, `status`, `stop`).                                              |
+| `agy acp`                | Start the Agent Client Protocol stdio server.                                                              |
+| `agy changelog`          | Print release notes.                                                                                       |
+| `agy install` / `update` | Configure shell paths or update the CLI.                                                                   |
+| `agy mic-serve`          | Serve local microphone audio to another CLI host.                                                          |
+| `agy help`               | Show help for a subcommand (for example `agy help conversations`).                                         |
 
 ## Terminal execution and the sandbox
 
@@ -165,11 +168,11 @@ The stream emits three event kinds:
 
 ### Exit codes and `run.json` telemetry
 
-| Exit code | Meaning in AGY CLI                                                                                                    |
-| --------- | --------------------------------------------------------------------------------------------------------------------- |
-| `0`       | Process exited cleanly (still verify `result.status == "SUCCESS"`, no `finished_reason` and `stderr.log` for soft-denials). |
-| `1`       | Startup, validation or argument error (unknown `--model`, `--agent`, `--conversation` or malformed `stream-json` input).   |
-| `2`       | Unsupported `stream-json` `control_request`/`control_response` or CLI-handled slash command (such as `/model`) in stream. |
+| Exit code | Meaning in AGY CLI                                                                                                                                                                                                                                        |
+| --------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `0`       | Process exited cleanly (still verify `result.status == "SUCCESS"`, no `finished_reason` and `stderr.log` for soft-denials).                                                                                                                               |
+| `1`       | Startup, validation or argument error (unknown `--model`, `--agent`, `--conversation` or malformed `stream-json` input).                                                                                                                                  |
+| `2`       | Unsupported `stream-json` `control_request`/`control_response` or CLI-handled slash command (such as `/model`) in stream.                                                                                                                                 |
 | `3`       | Either `--print-timeout` cut off the turn/subagents (`[agy] print timeout after ...` on `stderr`, `finished_reason: "print_timeout"`) **or** an agent/model API failure (`AGY_ERROR: {...}` on `stderr`, `status: "ERROR"` / `finished_reason: "error"`). |
 
 The helper keeps `events.ndjson`, `stderr.log`, `agy.log`, `input.ndjson`, `run.json` and, only
@@ -183,10 +186,11 @@ normal completion. `run_agy.py` classifies `print_timeout` or Python timeout as 
 `jsonSchema`, `inputMode`, `timeoutSeconds`), `promptSha256`, `before`/`after` Git state and
 `gitStateChanged`, plus stream audit fields (`permissionMode`, `resolvedModel`, `resolvedAgent`,
 `agentStatus`, `agentError`, `finishedReason`, `structuredOutput`, `toolsUsed`, `commandCount`,
-`toolErrors`, `subagents`, `usage`, `nonJsonLines`, `exitCode`, `conversationId`). Git snapshots
-do not fingerprint ignored or untracked contents and do not prove no tools ran; inspect the actual
-diff, `toolsUsed` and `subagents`. Success means a completed AGY response, not verified code or a
-reliable review.
+`toolErrors` (count of all `tool_info.error` entries of any kind — inspect `stderr.log` and the
+error messages in `events.ndjson` to identify soft-denials), `subagents`, `usage`, `nonJsonLines`,
+`exitCode`, `conversationId`). Git snapshots do not fingerprint ignored or untracked contents and do
+not prove no tools ran; inspect the actual diff, `toolsUsed` and `subagents`. Success means a
+completed AGY response, not verified code or a reliable review.
 
 With `--snapshot`, `--repo` names the working directory (not necessarily a Git checkout).
 Metadata records `inputMode: snapshot`, the prompt hash and null Git state; put the source
@@ -212,15 +216,15 @@ Apply the [bounded recovery policy](../SKILL.md#bound-review-and-recovery-costs)
 with `agy conversations list` (and `agy conversations clean --dry-run` / `compact --dry-run` for
 housekeeping).
 
-| Observation                                                        | Next action                                                                                                                                                   |
-| ------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Nonzero exit, authentication or launch error                       | Inspect `stderr.log`, `agy.log` and `agentError`; correct the demonstrated cause before retrying.                                                             |
-| Headless tool call denied (or soft-denied in `stderr.log` / `toolErrors`) | Stop dependent access. Use session-only `--settings` or the [interactive path](permissions.md) for a scoped grant, or caller-collected snapshots. Never repeat it unchanged in print mode. |
-| Delegate declined under its own instructions                       | Policy stop: report it to the owner. Never supply or guess the authorization it asks for.                                                                     |
-| Truncated output or no final result                                | Incomplete, even if some text looks like an answer. Keep the raw events; use the recorded conversation ID only after inspecting its state.                    |
-| Report invents file paths or cannot cite the supplied source       | Verify the inputs and ask for a bounded correction with exact source context; it is not an applied implementation.                                            |
-| Invalid generated diff                                             | Keep the original answer; ask for corrected context or integrate reviewed edits explicitly. Rerun the checks.                                                 |
-| Timeout                                                            | The helper stops its CLI process (and CLI `print-timeout` stops subagents); inspect `agy conversations list` and the owned session before another run.        |
+| Observation                                                                                    | Next action                                                                                                                                                                                |
+| ---------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Nonzero exit, authentication or launch error                                                   | Inspect `stderr.log`, `agy.log` and `agentError`; correct the demonstrated cause before retrying.                                                                                          |
+| Headless tool call denied (check `stderr.log` and `tool_info.error` messages for soft-denials) | Stop dependent access. Use session-only `--settings` or the [interactive path](permissions.md) for a scoped grant, or caller-collected snapshots. Never repeat it unchanged in print mode. |
+| Delegate declined under its own instructions                                                   | Policy stop: report it to the owner. Never supply or guess the authorization it asks for.                                                                                                  |
+| Truncated output or no final result                                                            | Incomplete, even if some text looks like an answer. Keep the raw events; use the recorded conversation ID only after inspecting its state.                                                 |
+| Report invents file paths or cannot cite the supplied source                                   | Verify the inputs and ask for a bounded correction with exact source context; it is not an applied implementation.                                                                         |
+| Invalid generated diff                                                                         | Keep the original answer; ask for corrected context or integrate reviewed edits explicitly. Rerun the checks.                                                                              |
+| Timeout                                                                                        | The helper stops its CLI process (and CLI `print-timeout` stops subagents); inspect `agy conversations list` and the owned session before another run.                                     |
 
 Resume with `--conversation ID`, never the global most recent session. Give a resumed reviewer
 the new HEAD or diff and the assumptions to discard. Use a fresh session for an independent

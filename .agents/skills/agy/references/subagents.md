@@ -39,17 +39,17 @@ agents.
 
 ### YAML frontmatter keys
 
-| Key                      | Type       | Default   | Purpose                                                                      |
-| ------------------------ | ---------- | --------- | ---------------------------------------------------------------------------- |
-| `name`                   | `string`   | Required  | Unique agent identifier passed to `--agent` or `invoke_subagent`.            |
-| `description`            | `string`   | Required  | Trigger/capability summary for planners.                                     |
+| Key                      | Type       | Default   | Purpose                                                                                         |
+| ------------------------ | ---------- | --------- | ----------------------------------------------------------------------------------------------- |
+| `name`                   | `string`   | Required  | Unique agent identifier passed to `--agent` or `invoke_subagent`.                               |
+| `description`            | `string`   | Required  | Trigger/capability summary for planners.                                                        |
 | `tools`                  | `string[]` | `[]`      | Explicit allowlist of tool names (`read_file`, `edit_file`, `write_file`, `run_command`, etc.). |
-| `mainAgent`              | `boolean`  | `true`    | Allows selection as the primary agent (`--agent` or `/agents`).              |
-| `subagent`               | `boolean`  | `true`    | Allows invocation via `invoke_subagent`.                                     |
-| `model`                  | `string`   | `inherit` | Model tier when invoked (`inherit`, `flash`, `pro`).                         |
-| `commandExecutionPolicy` | `string`   | `sandbox` | Shell execution policy (`off`, `auto`, `eager`, `sandbox`).                  |
-| `mcpServers`             | `object[]` | `[]`      | Custom MCP server entries for this agent.                                    |
-| `skills` / `plugins`     | `string[]` | `[]`      | Skill paths or plugin dependencies.                                          |
+| `mainAgent`              | `boolean`  | `true`    | Allows selection as the primary agent (`--agent` or `/agents`).                                 |
+| `subagent`               | `boolean`  | `true`    | Allows invocation via `invoke_subagent`.                                                        |
+| `model`                  | `string`   | `inherit` | Model tier when invoked (`inherit`, `flash`, `pro`).                                            |
+| `commandExecutionPolicy` | `string`   | `sandbox` | Shell execution policy (`off`, `auto`, `eager`, `sandbox`).                                     |
+| `mcpServers`             | `object[]` | `[]`      | Custom MCP server entries for this agent.                                                       |
+| `skills` / `plugins`     | `string[]` | `[]`      | Skill paths or plugin dependencies.                                                             |
 
 ### Critical 1.2.7+ baseline toolset change
 
@@ -72,13 +72,18 @@ tools:
   - find_by_name
   - list_dir
 ---
+
 You are a read-only reviewer. Inspect only the files and paths requested in the prompt, cite
 exact file paths and line numbers, and never run shell commands or modify files.
 ```
 
 > **Known tool-list hazard:** official Antigravity docs warn that an unmapped or misspelled tool
-> name in `tools:` can cause the subagent process to hang during execution. Always verify exact
-> tool names against the current `init` event's `tools` array or official docs.
+> name in `tools:` can cause the subagent process to hang during execution. In CLI 1.5.25, the
+> `init` event's `tools` array still lists retired tools (`grep_search`, `find_by_name`,
+> `list_dir`) that are unavailable in the default baseline and uses different names from recorded
+> tool calls (listing `view_file` while calls invoke `read_file`), so do not use `init.tools` as a
+> proof of availability. Verify exact tool names against official Antigravity docs plus an actual
+> tool call result in `events.ndjson`.
 
 ## Orchestrators and multi-agent modes
 

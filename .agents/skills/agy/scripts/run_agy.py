@@ -6,7 +6,8 @@ from datetime import datetime, timezone
 import hashlib
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
+import re
 import shutil
 import subprocess
 import sys
@@ -176,9 +177,67 @@ def resolve_json_schema(value):
     return _resolve_json_object(value, "--json-schema")
 
 
+_SHELL_EXECUTABLES = frozenset({
+    "cmd", "cmd.exe",
+    "powershell", "powershell.exe",
+    "pwsh", "pwsh.exe",
+    "sh", "bash", "zsh",
+    "wsl", "wsl.exe",
+})
+
+_SHELL_REGEX_RE = re.compile(
+    r"(?:^|[(|])(?:\\?[\"'])?(?:[^\s|()]*[\\/])?"
+    r"(cmd(?:\\?\.exe)?|powershell(?:\\?\.exe)?|pwsh(?:\\?\.exe)?|bash|zsh|sh|wsl(?:\\?\.exe)?)"
+    r"(?:$|[\s)|?*+.\\\/\"'])",
+    re.IGNORECASE,
+)
+
+
+def _validate_allow_rule(rule):
+    match = re.fullmatch(r"([a-zA-Z0-9_]+)\((.*)\)", rule.strip(), re.DOTALL)
+    if not match:
+        return
+    action = match.group(1).lower()
+    target = match.group(2).strip()
+    if action == "unsandboxed":
+        raise ValueError("--settings cannot allow unsandboxed(...) rules in run_agy.py")
+    if target == "*":
+        raise ValueError(f"--settings cannot allow wildcard {action}(*) rules in run_agy.py")
+    if action != "command":
+        return
+    if target.startswith("regex:"):
+        pattern = target[len("regex:"):].strip()
+        core = pattern.removeprefix("^").removesuffix("$").strip()
+        if core in ("*", ".*", ".+", "(.*)", "(.+)") or re.fullmatch(r"\(?\.[\*\+]\)?", core):
+            raise ValueError("--settings cannot allow catch-all command(regex:...) rules in run_agy.py")
+        if _SHELL_REGEX_RE.search(core):
+            raise ValueError("--settings cannot allow shell-binary command(regex:...) rules in run_agy.py")
+        return
+    if not target:
+        raise ValueError("--settings cannot allow empty command() rules in run_agy.py")
+    first_token = target.split()[0].strip("\"'")
+    binary = PureWindowsPath(first_token.replace("/", "\\")).name.lower()
+    if binary in _SHELL_EXECUTABLES or binary == "*":
+        raise ValueError("--settings cannot allow shell-binary or wildcard command() rules in run_agy.py")
+
+
 def _validate_settings_object(parsed):
     if parsed.get("toolPermission") == "always-proceed" or parsed.get("dangerouslySkipPermissions") is True:
         raise ValueError("--settings cannot enable always-proceed or dangerouslySkipPermissions in run_agy.py")
+    if parsed.get("enableTerminalSandbox") is False:
+        raise ValueError("--settings cannot disable enableTerminalSandbox in run_agy.py")
+    if parsed.get("allowNonWorkspaceAccess") is True:
+        raise ValueError(
+            "--settings cannot enable allowNonWorkspaceAccess in run_agy.py; "
+            "use --add-dir or targeted path rules"
+        )
+    permissions = parsed.get("permissions")
+    if isinstance(permissions, dict):
+        allow = permissions.get("allow")
+        if isinstance(allow, list):
+            for entry in allow:
+                if isinstance(entry, str):
+                    _validate_allow_rule(entry)
 
 
 def resolve_settings(value):
@@ -371,7 +430,7 @@ def main(argv=None):
     parser.add_argument("--mode", choices=("plan", "accept-edits"), default="plan")
     parser.add_argument("--add-dir", action="append", default=[], help="Additional readable workspace directory (repeatable)")
     parser.add_argument("--json-schema", help="Optional JSON schema object string or schema file path for the final result")
-    parser.add_argument("--settings", help="Optional session-only settings JSON object string or file path (never persisted; blocks always-proceed)")
+    parser.add_argument("--settings", help="Optional session-only settings JSON object string or file path (never persisted; blocks blanket permission escapes)")
     parser.add_argument("--timeout", type=int, default=600, help="Bounded turn budget in seconds")
     parser.add_argument("--conversation", help="Exact session to resume; never inferred from most recent")
     parser.add_argument("--snapshot", action="store_true", help="Analyze supplied sources from a working directory without Git inspection")

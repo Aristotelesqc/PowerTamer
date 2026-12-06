@@ -14,10 +14,13 @@ Separate three causes; each has a different remedy:
    workspace commands or have the caller run that command outside AGY.
 2. **Permission denial (soft-denied in print mode):** the tool call was refused because no
    confirmation UI was attached. In headless mode, AGY emits a soft-denial notice on `stderr`,
-   records the error in `events.ndjson` (`toolErrors` in `run.json`), and **continues the turn** —
-   often still exiting `0` with `SUCCESS`. Always check `stderr.log` and `toolErrors`. This says
-   nothing about the network, login or site. The remedy is a scoped session-only `--settings` rule
-   (when safe and authorized), the interactive path below, or a caller-collected snapshot.
+   records a `tool_info.error` entry in `events.ndjson`, and **continues the turn** — often still
+   exiting `0` with `SUCCESS`. Note that `toolErrors` in `run.json` counts tool errors of **any**
+   kind (including routine `file does not exist` errors from `read_file`), so inspect `stderr.log`
+   and the error messages in `events.ndjson` to distinguish permission soft-denials from benign tool
+   errors. A permission denial says nothing about the network, login or site. The remedy is a
+   scoped session-only `--settings` rule (when safe and authorized), the interactive path below, or
+   a caller-collected snapshot.
 3. **Policy stop:** the model declined under the owner's or the host's instructions, for example
    a rule requiring explicit authorization for state-changing commands. Report it to the owner.
    Never supply, guess or reproduce an authorization marker on the owner's behalf.
@@ -28,30 +31,49 @@ statement that access is granted is not evidence: require an actual tool result.
 ## Session-only settings and terminal opt-in
 
 `--settings <json|file>` applies overrides for one session without modifying
-`~/.gemini/antigravity-cli/settings.json`. Keep files under `/.agy-runs/` (git-ignored at the repo
-root). `run_agy.py --settings <file>` forwards this flag while blocking `toolPermission:
-"always-proceed"` and `dangerouslySkipPermissions: true`.
+`~/.gemini/antigravity-cli/settings.json`. Keep files under `.agy-runs/` at the repository root
+(git-ignored). `run_agy.py --settings <file>` forwards this flag while blocking blanket permission
+escapes: `toolPermission: "always-proceed"`, `dangerouslySkipPermissions: true`,
+`enableTerminalSandbox: false`, `allowNonWorkspaceAccess: true`, `unsandboxed(...)`, wildcard-all
+allow rules (`*`, `regex:.*`) and shell-binary allow rules.
 
 ### Example session settings for opt-in sandboxed commands
 
 ```json
 {
-  "toolPermission": "proceed-in-sandbox",
+  "toolPermission": "request-review",
   "enableTerminalSandbox": true,
   "allowNonWorkspaceAccess": false,
   "permissions": {
-    "allow": [
-      "command(git status)",
-      "command(regex:git (diff|show|grep)( .*)?)",
-      "command(regex:rg .*)"
-    ],
-    "deny": [
-      "command(regex:git (push|commit|reset|checkout)( .*)?)",
-      "command(regex:(curl|Invoke-WebRequest) .*)"
-    ]
+    "allow": ["command(git status)", "command(git diff --stat)", "command(git rev-parse HEAD)"],
+    "deny": ["command(regex:^git (push|commit|reset|checkout)( .*)?$)"]
   }
 }
 ```
+
+> **Do not use broad `regex:` wildcards for `rg`, `git diff` or `git show`:** patterns such as
+> `command(regex:rg .*)` or `command(regex:git (diff|show) .*)` are unsafe because `rg --pre` /
+> `--pre-glob` executes arbitrary binaries and `git diff` / `git show` accept `--output=<path>`
+> (arbitrary file write), `-c`, `--exec-path`, `--ext-diff` and `--textconv`. Prefer exact
+> `command(...)` forms; official docs do not establish whether `regex:` matches the full string or a
+> substring, so whenever a regex is unavoidable, anchor it with `^...$` and exclude flags that
+> execute programs or write files.
+
+### Legitimate outside-workspace or outside-sandbox needs
+
+Blocking blanket escapes in `run_agy.py` still leaves narrow, auditable paths open when a task
+genuinely needs resources outside the workspace or sandbox:
+
+- **Extra directory reads or writes (headless):** pass `--add-dir <dir>` (repeatable) to widen
+  readable workspace roots, or add targeted absolute-path `read_file(<abs-path>)` /
+  `write_file(<abs-path>)` rules in session-only `--settings` (never `allowNonWorkspaceAccess: true`
+  or `write_file(*)`).
+- **Specific outside-sandbox command (headless):** add an exact or strictly anchored `^...$`
+  `command(...)` rule in session-only `--settings`, remembering it allows that command both inside
+  and outside the sandbox without prompting.
+- **Unpredictable host/network/external work:** use the interactive confirmation path below
+  (`--prompt-interactive`, optionally with `--remote-control`) so the owner approves each action,
+  or run those commands on the caller side.
 
 ### Permission keys and rule precedence
 
@@ -111,7 +133,8 @@ agy --conversation <recorded-id> --model <recorded-model> --mode <recorded-mode>
 - Confirm the real result of the granted tool. A prompt shown to a human is not a grant, and a
   grant is not a completed review.
 - Keep the session attached while the delegate works, so newly needed tools can present their
-  prompts. Record the conversation ID and the approved scopes in `/.agy-runs/`.
+  prompts. Record the conversation ID and the approved scopes in `.agy-runs/` at the repository
+  root.
 
 ## Remote Agents warning (`--remote-agent`)
 
@@ -126,4 +149,4 @@ These recovery steps stay within the
 If a confirmation is denied or cannot be shown, stop the dependent work and report the gap. Use
 supplied-source reviews only as a labelled fallback; never present them as runtime verification.
 Record only reviewed facts in the repository (CLI version, scope, observable results); keep
-machine paths, prompts and raw diagnostics in `/.agy-runs/`.
+machine paths, prompts and raw diagnostics in `.agy-runs/` at the repository root.

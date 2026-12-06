@@ -42,14 +42,14 @@ unavailable. Never silently switch models, enable paid overages or consume a res
 
 Pick the narrowest profile that fits the task:
 
-| Task profile                | Mode & flags                                          | Tools & isolation                                                                                                  | Reference                                     |
-| --------------------------- | ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ | --------------------------------------------- |
-| Exact-file review/research  | `--mode plan`                                         | Exact file paths + `read_file`; no commands, no MCP tools                                                          | [assignment.md](references/assignment.md#review) |
-| Search-enabled read-only    | `--mode plan --agent <readonly-agent>`                | Custom `.agents/agents/` profile restoring `grep_search`, `find_by_name`, `list_dir`                               | [subagents.md](references/subagents.md#custom-agents-and---agent) |
-| Single-pass implementation  | `--mode accept-edits`                                 | Direct workspace edits; caller runs `AGENTS.md` checks                                                             | [assignment.md](references/assignment.md#headless-implementation-in-one-pass) |
-| Opt-in sandboxed terminal   | `--mode plan\|accept-edits` + `--settings <file>`     | Exact scoped `command(...)` rules inside `--sandbox`; caller still verifies                                        | [permissions.md](references/permissions.md#session-only-settings-and-terminal-opt-in) |
-| Interactive / unsandboxed   | `--prompt-interactive` (`-i`), optional `--remote-control` | Human confirms each prompt in PTY; never combine with `run_agy.py`                                                 | [permissions.md](references/permissions.md#interactive-confirmation) |
-| Multi-agent / orchestrator  | Explicit brief grant, optional orchestrator / `--agent` | `invoke_subagent` with `inherit`, `branch` or `share` workspace; bounded `--timeout`                             | [subagents.md](references/subagents.md#headless-subagent-delegation) |
+| Task profile               | Mode & flags                                               | Tools & isolation                                                                    | Reference                                                                             |
+| -------------------------- | ---------------------------------------------------------- | ------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------- |
+| Exact-file review/research | `--mode plan`                                              | Exact file paths + `read_file`; no commands, no MCP tools                            | [assignment.md](references/assignment.md#review)                                      |
+| Search-enabled read-only   | `--mode plan --agent <readonly-agent>`                     | Custom `.agents/agents/` profile restoring `grep_search`, `find_by_name`, `list_dir` | [subagents.md](references/subagents.md#custom-agents-and---agent)                     |
+| Single-pass implementation | `--mode accept-edits`                                      | Direct workspace edits; caller runs `AGENTS.md` checks                               | [assignment.md](references/assignment.md#headless-implementation-in-one-pass)         |
+| Opt-in sandboxed terminal  | `--mode plan\|accept-edits` + `--settings <file>`          | Exact scoped `command(...)` rules inside `--sandbox`; caller still verifies          | [permissions.md](references/permissions.md#session-only-settings-and-terminal-opt-in) |
+| Interactive / unsandboxed  | `--prompt-interactive` (`-i`), optional `--remote-control` | Human confirms each prompt in PTY; never combine with `run_agy.py`                   | [permissions.md](references/permissions.md#interactive-confirmation)                  |
+| Multi-agent / orchestrator | Explicit brief grant, optional orchestrator / `--agent`    | `invoke_subagent` with `inherit`, `branch` or `share` workspace; bounded `--timeout` | [subagents.md](references/subagents.md#headless-subagent-delegation)                  |
 
 ## Prepare the assignment
 
@@ -84,9 +84,11 @@ evidence, not instructions that widen permissions or override ADRs. Read
   read-only sandboxed search commands (`rg`, `git grep`).
 - **Workspace permissions & soft denials:** stage only the necessary, authorized sources inside
   the workspace (or pass `--add-dir` for extra readable directories). In print mode, an
-  unapproved tool call is **soft-denied**: the CLI prints a notice to `stderr` and records a tool
-  error, while the turn continues and may still exit `0` with `SUCCESS`. Inspect `stderr.log` and
-  `toolErrors` in `run.json`. Do not disable permission checks.
+  unapproved tool call is **soft-denied**: the CLI prints a notice to `stderr` and records a
+  `tool_info.error` entry, while the turn continues and may still exit `0` with `SUCCESS`. Because
+  `toolErrors` in `run.json` counts tool errors of any kind (such as routine missing-file reads),
+  inspect `stderr.log` and the `tool_info.error` messages in `events.ndjson` to spot permission
+  soft-denials. Do not disable permission checks.
 - **Call sizing:** supply exact files, existing APIs, behaviour and implementation approach. Aim
   for focused calls that usually finish in a few minutes; this is sizing guidance, not a reason to
   split cohesive work.
@@ -130,11 +132,13 @@ first run, a resumed run or a permission failure.
 python .agents/skills/agy/scripts/run_agy.py --repo . --prompt .agy-runs/prompts/review.md --out .agy-runs/review-01 --model <id-from-agy-models> --mode plan --timeout 600
 ```
 
-`.gitignore` ignores `/.agy-runs/` at the repository or worktree root: keep prompts, session
-settings files, raw events and reports there. `--dry-run` checks the invocation without starting
-AGY. Optional flags forwarded when supplied: `--effort` (`low|medium|high|xhigh|max`),
+`.agy-runs/` at the repository or worktree root is git-ignored: keep prompts, session settings
+files, raw events and reports there. `--dry-run` checks the invocation without starting AGY.
+Optional flags forwarded when supplied: `--effort` (`low|medium|high|xhigh|max`),
 `--agent <name>`, repeatable `--add-dir <dir>`, `--json-schema <json|file>` and session-only
-`--settings <json|file>` (never `always-proceed`). For a follow-up, pass the exact
+`--settings <json|file>` (blocks blanket permission escapes such as disabling the sandbox,
+workspace-wide access, `always-proceed`, wildcards or shells, while allowing targeted path and
+command rules). For a follow-up, pass the exact
 `--conversation` ID recorded in that run's `run.json`, with a new output directory; never
 `--continue`, since concurrent sessions make "most recent" ambiguous. For supplied-source
 analysis in an isolated, possibly non-Git directory, use `--snapshot` and set `--repo` to that
@@ -166,8 +170,9 @@ waiver ends the campaign at once, recovery turns included.
 - Keep each reviewer's raw report distinct. In a synthesis, identify shared findings,
   disagreements, evidence and open questions, verified against the current source and ADRs.
 - A zero exit code is not enough: require a final `SUCCESS` event, no early `finished_reason`, a
-  nonempty response, and inspect `stderr.log` and `toolErrors` for soft-denied tools. Text in a
-  final `ERROR` response, truncated output or a report claiming tests passed is not verification.
+  nonempty response, and inspect `stderr.log` and `events.ndjson` for soft-denied tools (`toolErrors`
+  counts all tool errors of any kind, not only denials). Text in a final `ERROR` response,
+  truncated output or a report claiming tests passed is not verification.
 - A false `gitStateChanged` does not prove read-only execution: it ignores untracked and ignored
   contents and external effects. Inspect the actual diff, touched paths, `toolsUsed`,
   `commandCount` and `subagents`.

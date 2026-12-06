@@ -282,6 +282,53 @@ class LauncherTests(unittest.TestCase):
         self.assertEqual(calls, 0)
         self.assertFalse(blocked_out.exists())
 
+    def test_settings_blocks_blanket_escapes_and_allows_targeted_rules(self):
+        blocked_payloads = [
+            {"enableTerminalSandbox": False},
+            {"allowNonWorkspaceAccess": True},
+            {"permissions": {"allow": ["command(*)"]}},
+            {"permissions": {"allow": ["write_file(*)"]}},
+            {"permissions": {"allow": ["unsandboxed(git push)"]}},
+            {"permissions": {"allow": ["command(regex:.*)"]}},
+            {"permissions": {"allow": ["command(regex:^.*$)"]}},
+            {"permissions": {"allow": ["command(regex:(cmd|powershell|pwsh).*)"]}},
+            {"permissions": {"allow": ["command(pwsh)"]}},
+            {"permissions": {"allow": ["command(cmd.exe /c echo)"]}},
+        ]
+        for idx, payload in enumerate(blocked_payloads):
+            with self.subTest(payload=payload):
+                out = self.root / f"run-blocked-{idx}"
+                code, _, calls = self.invoke(
+                    options=["--out", str(out), "--settings", json.dumps(payload)],
+                    event=self.result(),
+                )
+                self.assertEqual(code, 1)
+                self.assertEqual(calls, 0)
+                self.assertFalse(out.exists())
+
+        allowed_payload = {
+            "toolPermission": "request-review",
+            "enableTerminalSandbox": True,
+            "allowNonWorkspaceAccess": False,
+            "permissions": {
+                "allow": [
+                    "command(git status)",
+                    "command(git diff --stat)",
+                    "read_file(C:\\allowed\\dir)",
+                    "write_file(C:\\allowed\\out)",
+                    "command(regex:^cargo test --lib$)",
+                ]
+            },
+        }
+        allowed_out = self.root / "run-allowed-targeted"
+        code, received, calls = self.invoke(
+            options=["--out", str(allowed_out), "--settings", json.dumps(allowed_payload)],
+            event=self.result(),
+        )
+        self.assertEqual(code, 0)
+        self.assertEqual(calls, 1)
+        self.assertIn("--settings", received["command"])
+
     def test_leading_slash_prompt_fails_before_launching_cli(self):
         slash_prompt = self.root / "slash-prompt.md"
         slash_prompt.write_text("\n  /usage\n", encoding="utf-8")
