@@ -1,0 +1,70 @@
+version: 2
+
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    labels:
+      - area:platform
+    groups:
+      github-actions:
+        update-types:
+          - minor
+          - patch
+
+  - package-ecosystem: cargo
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    labels:
+      - area:platform
+    groups:
+      cargo:
+        update-types:
+          - minor
+          - patch
+
+  # The settings window is its own Cargo workspace with its own lockfile.
+  - package-ecosystem: cargo
+    directory: /apps/ui/src-tauri
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    labels:
+      - area:ui
+    groups:
+      cargo-ui:
+        update-types:
+          - minor
+          - patch
+
+  # The icon generator is its own Cargo workspace with its own lockfile.
+  - package-ecosystem: cargo
+    directory: /assets/icons/build
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    labels:
+      - area:platform
+    groups:
+      cargo-icons:
+        update-types:
+          - minor
+          - patch
+
+  # Dependabot uses the npm ecosystem for pnpm lockfiles.
+  - package-ecosystem: npm
+    directory: /apps/ui
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    labels:
+      - area:ui
+    groups:
+      npm-ui:
+        update-types:
+          - minor
+          - patch
