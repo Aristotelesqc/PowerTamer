@@ -1,0 +1,12 @@
+keep-awake-title = Keep-awake
+keep-awake-enabled = Keep the PC awake
+keep-awake-idle-sleep = This preference applies to automatic sleep after inactivity.
+keep-awake-other-tools = Other keep-awake tools
+keep-awake-none-detected = None detected
+keep-awake-tool-powertoys = PowerToys Awake
+keep-awake-tool-process-lasso = Process Lasso
+keep-awake-tool-caffeine = Caffeine
+keep-awake-tool-other = Another tool
+keep-awake-tool-active = Active
+keep-awake-tool-inactive = Inactive
+keep-awake-tool-status = { $tool }: { $state }

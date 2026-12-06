@@ -57,7 +57,7 @@ async function start(): Promise<void> {
     const locale = new URLSearchParams(location.search).get('lang') === 'en' ? 'en' : 'fr';
     mount(PrimitivePreview, { target, props: { locale } });
   } else {
-    mount(SettingsView, { target });
+    mount(SettingsView, { target, props: { systemLanguage: language } });
   }
   await tick();
 

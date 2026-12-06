@@ -4,20 +4,22 @@
   interface Props {
     label: string;
     describedBy?: string;
-    value: number;
+    value: number | null;
     min: number;
     max: number;
     step?: number;
+    allowAnyStep?: boolean;
     pageSteps?: number;
     disabled?: boolean;
     errorMessage: (issue: Issue) => string;
     rejectionMessage: (issue: Issue) => string;
     onRequestChange: (value: number) => void;
+    onEditingChange?: (editing: boolean, rejected?: boolean) => void;
   }
 
   let {
-    label, describedBy, value, min, max, step = 1, pageSteps = 10,
-    disabled = false, errorMessage, rejectionMessage, onRequestChange,
+    label, describedBy, value, min, max, step = 1, allowAnyStep = false, pageSteps = 10,
+    disabled = false, errorMessage, rejectionMessage, onRequestChange, onEditingChange,
   }: Props = $props();
   const id = $props.id();
   const errorId = `${id}-error`;
@@ -40,7 +42,7 @@
   }
 
   function restore(input: HTMLInputElement): void {
-    input.value = String(value);
+    input.value = value === null ? '' : String(value);
     editing = false;
     draftIssue = undefined;
   }
@@ -53,6 +55,7 @@
   }
 
   function updateDraft(input: HTMLInputElement): void {
+    if (!editing) onEditingChange?.(true);
     editing = true;
     rejectedIssue = undefined;
     draftIssue = validationIssue(input);
@@ -63,6 +66,7 @@
     rejectedIssue = validationIssue(input);
     if (rejectedIssue) restore(input);
     else propose(input);
+    onEditingChange?.(false, !!rejectedIssue);
   }
 
   function keydown(event: KeyboardEvent & { currentTarget: HTMLInputElement }): void {
@@ -79,6 +83,7 @@
         event.preventDefault();
         rejectedIssue = undefined;
         restore(input);
+        onEditingChange?.(false);
         return;
       case 'Home':
         input.valueAsNumber = min;
@@ -94,7 +99,10 @@
         const count = event.key.startsWith('Page') ? pageSteps : 1;
         const direction = event.key.endsWith('Up') ? 1 : -1;
         restore(input);
+        // Decimal inputs accept any precision while still supporting keyboard steps.
+        if (allowAnyStep) input.step = String(step);
         input.stepUp(direction * count);
+        if (allowAnyStep) input.step = 'any';
         break;
       }
       default:
@@ -103,6 +111,7 @@
     event.preventDefault();
     rejectedIssue = undefined;
     propose(input);
+    onEditingChange?.(false);
   }
 </script>
 
@@ -114,7 +123,7 @@
     {id}
     {min}
     {max}
-    {step}
+    step={allowAnyStep ? 'any' : step}
     {value}
     {disabled}
     required
