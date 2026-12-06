@@ -35,6 +35,10 @@ Icons are the `.pt-icon` primitive (`components/icon.css`): an element with `cla
 the icon chosen through a custom property (`style="--icon: var(--icon-chevron-right)"`), drawn as a
 `currentColor` mask. The icon variables live in `icons.css`, in the `base` layer.
 
+*Amended by proposed [ADR 0017](0017-icon-sources.md#decision): Segoe Fluent Icons glyphs are
+characters in an `aria-hidden` element using `--font-symbol`, not `.pt-icon` masks. SVG icons keep
+this primitive.*
+
 ### Layers
 
 `src/styles/index.css` is the single entry point, imported first by `main.ts`. It holds the only
