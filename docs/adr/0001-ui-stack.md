@@ -15,6 +15,9 @@ code will be written by AI agents.
 
 ## Decision
 
+*Icons row superseded by proposed [ADR 0017](0017-icon-sources.md): Segoe Fluent Icons first,
+monochrome Fluent UI System Icons SVGs where it has no glyph, custom SVGs last.*
+
 | Concern | Choice |
 |---|---|
 | Shell | Tauri 2 on evergreen WebView2, Windows 11 only |
