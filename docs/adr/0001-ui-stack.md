@@ -42,7 +42,8 @@ code will be written by AI agents.
 ## Consequences
 
 - A CSS architecture with reusable classes and enforced rules is needed (research pending; its
-  rules go into `AGENTS.md` with a follow-up ADR).
+  rules go into `AGENTS.md` with a follow-up ADR). *Settled on 2026-11-27 by
+  [ADR 0002](0002-css-architecture.md).*
 - `require-trusted-types-for 'script'` needs Svelte's `fragments: 'tree'` (Svelte 5.33+). Svelte's
   `{@html}` still writes `innerHTML`, so it is not used; if it ever becomes necessary, it needs a
   named, audited Trusted Types policy instead of `trusted-types 'none'`.
