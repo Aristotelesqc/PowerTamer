@@ -28,6 +28,8 @@ The `Status:` line in each ADR is authoritative. Implementation progress is trac
   Number 0007 is reserved for this pull request.
 - ADR 0016 — Persistent mutations beyond monitors
   ([PR #132](https://github.com/Aristotelesqc/PowerTamer/pull/132)).
+- ADR 0017 — Icon sources for the settings window
+  ([PR #145](https://github.com/Aristotelesqc/PowerTamer/pull/145)).
 
 ## Writing a new ADR
 

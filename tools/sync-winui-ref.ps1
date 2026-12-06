@@ -124,7 +124,8 @@ try {
         "/hub/apps/design/style/**/*.md",
         "/hub/apps/design/layout/**/*.md",
         "/hub/apps/design/accessibility/**/*.md",
-        "/hub/apps/design/app-settings/**/*.md"
+        "/hub/apps/design/app-settings/**/*.md",
+        "/hub/apps/design/iconography/**/*.md"
     )
     Copy-FileLf -SourcePath (Join-Path $wdDir "LICENSE") -TargetPath (Join-Path $DestRoot "LICENSE-CC-BY-4.0-windows-dev-docs.txt")
 

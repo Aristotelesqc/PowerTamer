@@ -8,7 +8,7 @@ Synced on `2026-12-02T19:54Z` via [`tools/sync-winui-ref.ps1`](../../../tools/sy
 |---|---|---|---|---|
 | `microsoft-ui-xaml/` | <https://github.com/microsoft/microsoft-ui-xaml> | `1ebb3b1bdf3b2e72b86b2b0fde9ab332fe4ac36e` | MIT ([`LICENSE-MIT-microsoft-ui-xaml.txt`](LICENSE-MIT-microsoft-ui-xaml.txt)) | 85 `controls/dev/**/*_themeresources*.xaml` files (excluding `TestUI`, `_perf*`, `*_v1.xaml`), including `Common_themeresources_any.xaml` |
 | `community-toolkit/` | <https://github.com/CommunityToolkit/Windows> | `a43f66a811a798f1294c1a36a8fff60c6cd7dc2d` | MIT ([`LICENSE-MIT-community-toolkit.md`](LICENSE-MIT-community-toolkit.md)) | `SettingsCard.xaml`, `SettingsExpander.xaml`, `Themes/Generic.xaml` |
-| `windows-design-docs/` | <https://github.com/MicrosoftDocs/windows-dev-docs> | `a3812316d9d6678be4e526ffb4b1c4f3958d956d` | CC-BY-4.0 ([`LICENSE-CC-BY-4.0-windows-dev-docs.txt`](LICENSE-CC-BY-4.0-windows-dev-docs.txt)) | Windows 11 design guidance (`motion/`, `signature-experiences/`, `style/`, `layout/`, `accessibility/`, `app-settings/`, `design-principles.md`, `guidelines-overview.md`) |
+| `windows-design-docs/` | <https://github.com/MicrosoftDocs/windows-dev-docs> | `a3812316d9d6678be4e526ffb4b1c4f3958d956d` | CC-BY-4.0 ([`LICENSE-CC-BY-4.0-windows-dev-docs.txt`](LICENSE-CC-BY-4.0-windows-dev-docs.txt)) | Windows 11 design guidance (`motion/`, `signature-experiences/`, `style/`, `layout/`, `accessibility/`, `app-settings/`, `iconography/`, `design-principles.md`, `guidelines-overview.md`) |
 
 ### Attribution Notices
 
