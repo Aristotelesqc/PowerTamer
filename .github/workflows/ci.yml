@@ -43,12 +43,12 @@ jobs:
             if [ -z "$PR_BASE_SHA" ] || ! git cat-file -e "${PR_BASE_SHA}^{commit}" 2>/dev/null; then
               run_all
             fi
-            changed=$(git diff --name-only "$PR_BASE_SHA" HEAD) || run_all
+            changed=$(git diff --no-renames --name-only "$PR_BASE_SHA" HEAD) || run_all
           elif [ "$EVENT_NAME" = "push" ]; then
             if [ -z "$PUSH_BEFORE_SHA" ] || [ "$PUSH_BEFORE_SHA" = "0000000000000000000000000000000000000000" ] || ! git cat-file -e "${PUSH_BEFORE_SHA}^{commit}" 2>/dev/null; then
               run_all
             fi
-            changed=$(git diff --name-only "$PUSH_BEFORE_SHA" "$PUSH_SHA") || run_all
+            changed=$(git diff --no-renames --name-only "$PUSH_BEFORE_SHA" "$PUSH_SHA") || run_all
           else
             run_all
           fi
