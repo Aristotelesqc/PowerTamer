@@ -130,8 +130,9 @@ Right-click, press Enter or Space on the focused icon, or use the context-menu k
 native menu. The first line shows the current status.
 
 - **Keep the PC awake** checks the saved preference. The core saves the toggle in the CLI's
-  `keep-awake.json` before applying it live. The core's shared `monitors.lock` lease excludes
-  offline edits and an exclusive `keep-awake.lock` serializes live writes across sessions.
+  `keep-awake.json` before applying it live. The tray and resident pipe use the same live apply
+  path and config lane. The core's shared `monitors.lock` lease excludes offline edits and an
+  exclusive `keep-awake.lock` serializes file edits across sessions.
 - **Turn monitors back on** queues an owned-monitor restore when there is eligible journal
   evidence or an opted-in monitor. It uses the running core's gated DDC workers and checks
   unverified restores by readback. The offline `--restore-owned` command also handles inactive

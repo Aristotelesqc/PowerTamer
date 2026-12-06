@@ -1,11 +1,16 @@
 //! Single event-driven worker for competitor probes and keep-awake diagnostics.
 
-use super::{log_competitors, log_execution_state, log_failure, read_competitors};
-use crate::keep_awake::{ExecutionObservation, Freshness, ObservedContext, PowerFailure};
+use super::{
+    execution_sample, log_competitors, log_execution_state, log_failure, read_competitors,
+};
+use crate::keep_awake::{
+    ExecutionObservation, Freshness, ObservedContext, PowerFailure, SystemExecutionState,
+};
 use crate::log::{FieldValue, Logger};
 use std::collections::VecDeque;
 use std::io;
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::{Arc, Condvar, Mutex, Weak};
+use tokio::sync::watch;
 
 const MAX_DIAGNOSTICS: usize = 32;
 
@@ -26,7 +31,10 @@ struct Work {
     generation: u64,
     in_progress: bool,
     pending: Option<Sample>,
+    section_requested: bool,
+    request_may_be_held: bool,
     latest: Option<ObservedContext>,
+    published: Option<watch::Sender<Option<ObservedContext>>>,
     unread: bool,
     diagnostics: VecDeque<Diagnostic>,
     dropped_diagnostics: u64,
@@ -38,7 +46,21 @@ impl Work {
         self.generation = self.generation.wrapping_add(1);
         self.in_progress = true;
         self.pending = Some(sample);
+        self.section_requested = false;
+        self.request_may_be_held = matches!(
+            sample.execution.value,
+            SystemExecutionState::UnknownWhileOursActive
+        );
         self.unread = false;
+        self.publish_stale();
+    }
+
+    fn publish_stale(&self) {
+        if let (Some(published), Some(latest)) = (&self.published, &self.latest) {
+            let mut retained = latest.clone();
+            mark_context_stale(&mut retained);
+            published.send_replace(Some(retained));
+        }
     }
 }
 
@@ -56,11 +78,14 @@ impl Shared {
         mut report: impl FnMut(VecDeque<Diagnostic>, u64),
     ) {
         loop {
-            let (sample, generation, diagnostics, dropped) = {
+            let (sample, section_read, generation, diagnostics, dropped) = {
                 let mut work = self
                     .wake
                     .wait_while(self.work.lock().unwrap(), |work| {
-                        !work.closed && work.pending.is_none() && work.diagnostics.is_empty()
+                        !work.closed
+                            && work.pending.is_none()
+                            && !work.section_requested
+                            && work.diagnostics.is_empty()
                     })
                     .unwrap();
                 let sample = work.pending.take();
@@ -70,19 +95,22 @@ impl Shared {
                 }
                 (
                     sample,
+                    std::mem::take(&mut work.section_requested).then_some(work.request_may_be_held),
                     work.generation,
                     diagnostics,
                     std::mem::take(&mut work.dropped_diagnostics),
                 )
             };
             report(diagnostics, dropped);
-            if let Some(sample) = sample {
+            if sample.is_some() || section_read.is_some() {
                 {
                     let work = self.work.lock().unwrap();
                     if work.closed || work.generation != generation {
                         continue;
                     }
                 }
+                let sample = sample
+                    .unwrap_or_else(|| execution_sample(section_read.unwrap(), "section_read"));
                 let result = read(sample);
                 {
                     let mut work = self.work.lock().unwrap();
@@ -92,6 +120,9 @@ impl Shared {
                     work.in_progress = false;
                     work.latest = Some(result.clone());
                     work.unread = true;
+                    if let Some(published) = &work.published {
+                        published.send_replace(Some(result.clone()));
+                    }
                 }
                 publish(sample, &result);
             }
@@ -101,9 +132,30 @@ impl Shared {
 
 pub(super) struct Sampler(Arc<Shared>);
 
+pub(crate) struct SectionRefresh(Weak<Shared>);
+
+impl SectionRefresh {
+    pub(crate) fn request(&self) {
+        if let Some(shared) = self.0.upgrade() {
+            let mut work = shared.work.lock().unwrap();
+            if !std::mem::take(&mut work.unread) && !work.in_progress && !work.closed {
+                work.generation = work.generation.wrapping_add(1);
+                work.in_progress = true;
+                work.section_requested = true;
+                work.publish_stale();
+                shared.wake.notify_one();
+            }
+        }
+    }
+}
+
 impl Sampler {
-    pub(super) fn start(logger: Arc<Logger>) -> io::Result<Self> {
+    pub(super) fn start(
+        logger: Arc<Logger>,
+        published: watch::Sender<Option<ObservedContext>>,
+    ) -> io::Result<Self> {
         Self::spawn(move |shared| {
+            shared.work.lock().unwrap().published = Some(published);
             shared.run(
                 |sample| {
                     log_execution_state(&logger, sample);
@@ -149,7 +201,12 @@ impl Sampler {
         self.0.wake.notify_one();
     }
 
+    pub(super) fn refresh_handle(&self) -> SectionRefresh {
+        SectionRefresh(Arc::downgrade(&self.0))
+    }
+
     /// Return a fresh result once, then retain stale evidence during the next probe.
+    #[cfg(test)]
     pub(super) fn read_or_schedule(&self, sample: Sample) -> Option<ObservedContext> {
         let (mut latest, unread) = {
             let mut work = self.0.work.lock().unwrap();
@@ -161,12 +218,7 @@ impl Sampler {
             (work.latest.clone()?, unread)
         };
         if !unread {
-            for tool in &mut latest.competing_keep_awake {
-                mark_stale(&mut tool.process.freshness);
-                if let Some(setting) = &mut tool.setting {
-                    mark_stale(&mut setting.freshness);
-                }
-            }
+            mark_context_stale(&mut latest);
         }
         Some(latest)
     }
@@ -176,8 +228,12 @@ impl Sampler {
         work.generation = work.generation.wrapping_add(1);
         work.in_progress = false;
         work.pending = None;
+        work.section_requested = false;
         work.latest = None;
         work.unread = false;
+        if let Some(published) = &work.published {
+            published.send_replace(None);
+        }
     }
 
     pub(super) fn report(&self, diagnostic: Diagnostic) {
@@ -196,9 +252,19 @@ impl Drop for Sampler {
         let mut work = self.0.work.lock().unwrap();
         work.closed = true;
         work.pending = None;
+        work.section_requested = false;
         work.latest = None;
         self.0.wake.notify_one();
         // A redirected profile can stall a file read. Leave the worker detached.
+    }
+}
+
+fn mark_context_stale(context: &mut ObservedContext) {
+    for tool in &mut context.competing_keep_awake {
+        mark_stale(&mut tool.process.freshness);
+        if let Some(setting) = &mut tool.setting {
+            mark_stale(&mut setting.freshness);
+        }
     }
 }
 

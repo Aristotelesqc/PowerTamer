@@ -1,0 +1,657 @@
+//! The resident pipe's published state and asynchronous config boundary.
+
+mod config;
+#[cfg(test)]
+pub(super) mod tests;
+
+use super::*;
+use crate::events::{DisplayState, Observation, PowerSource, UnknownSource, UserPresence};
+use crate::keep_awake::{Evidence, Freshness, ObservedContext, PowerFailure, SavedSetting};
+use crate::log::{FieldValue, Logger};
+use crate::platform::keep_awake::SectionRefresh;
+use crate::section_settings::*;
+use config::{Values, WRITABLE};
+use std::collections::BTreeMap;
+use tokio::sync::{OwnedSemaphorePermit, mpsc, oneshot, watch};
+
+pub(crate) use config::Config;
+
+type ApplyKeepAwake = Arc<dyn Fn(bool) -> Option<Result<(), PowerFailure>> + Send + Sync>;
+
+pub(crate) struct TraySave {
+    pub enabled: bool,
+    pub permit: OwnedSemaphorePermit,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct KeepAwakeObservation {
+    pub active: Option<bool>,
+    pub failure: Option<PowerFailure>,
+    pub write_generation: u64,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Observations {
+    pub locked: Option<bool>,
+    pub console_connected: Option<bool>,
+    pub remote_connected: Option<bool>,
+    pub logged_on: Option<bool>,
+    pub display_state: Option<DisplayState>,
+    pub power_source: Option<PowerSource>,
+    pub user_presence: Option<UserPresence>,
+    pub suspended: Option<bool>,
+    pub keep_awake: KeepAwakeObservation,
+}
+
+impl Observations {
+    pub(crate) fn record(&mut self, observation: Observation) {
+        match observation {
+            Observation::SessionLock { .. } => self.locked = Some(true),
+            Observation::SessionUnlock { .. } => self.locked = Some(false),
+            Observation::ConsoleConnect { .. } => self.console_connected = Some(true),
+            Observation::ConsoleDisconnect { .. } => self.console_connected = Some(false),
+            Observation::RemoteConnect { .. } => self.remote_connected = Some(true),
+            Observation::RemoteDisconnect { .. } => self.remote_connected = Some(false),
+            Observation::SessionLogon { .. } => self.logged_on = Some(true),
+            Observation::SessionLogoff { .. } => {
+                self.logged_on = Some(false);
+                self.locked = None;
+                self.user_presence = None;
+            }
+            Observation::DisplayState(display) => self.display_state = Some(display),
+            Observation::PowerSource(source) => self.power_source = Some(source),
+            Observation::UserPresence(presence) => self.user_presence = Some(presence),
+            Observation::Suspend | Observation::ResumeSystem | Observation::ResumeAutomatic => {
+                self.suspended = Some(matches!(observation, Observation::Suspend));
+                self.display_state = None;
+                self.user_presence = None;
+            }
+            Observation::Unknown {
+                source: UnknownSource::ConsoleDisplayState,
+                ..
+            } => self.display_state = None,
+            Observation::Unknown {
+                source: UnknownSource::PowerSource,
+                ..
+            } => self.power_source = None,
+            Observation::Unknown {
+                source: UnknownSource::UserPresence,
+                ..
+            } => self.user_presence = None,
+            _ => {}
+        }
+    }
+
+    fn context(&self) -> serde_json::Map<String, Value> {
+        object(json!({
+            "presence": self.user_presence.map_or("unknown", UserPresence::as_str),
+            "input_origin": "unknown_origin",
+            "display_state": self.display_state.map_or("unknown", DisplayState::as_str),
+            "power_source": self.power_source.map_or("unknown", PowerSource::as_str),
+            "session_locked": self.locked,
+            "console_connected": self.console_connected,
+            "remote_connected": self.remote_connected,
+            "session_logged_on": self.logged_on,
+            "suspended": self.suspended,
+            "energy_saver": null, "active_scheme": null,
+            "away_inhibitors": null, "cpu_metrics": null, "external_owners": null,
+            "pdh_sampler_state": "unavailable", "sampling_suspended": true,
+        }))
+    }
+}
+
+fn object(value: Value) -> serde_json::Map<String, Value> {
+    match value {
+        Value::Object(object) => object,
+        _ => unreachable!("static object literal"),
+    }
+}
+
+pub(crate) struct Pipe {
+    stop: oneshot::Sender<()>,
+    thread: std::thread::JoinHandle<()>,
+    pub tray_saved: mpsc::UnboundedSender<TraySave>,
+}
+
+impl Pipe {
+    pub(crate) fn start(
+        session: Option<u32>,
+        config: Option<Arc<Config>>,
+        observations: watch::Receiver<Observations>,
+        competitors: watch::Receiver<Option<ObservedContext>>,
+        refresh: Option<SectionRefresh>,
+        apply_keep_awake: ApplyKeepAwake,
+        logger: Arc<Logger>,
+    ) -> io::Result<Self> {
+        Self::start_named(
+            (windows_pipe::pipe_name(session), session),
+            config,
+            observations,
+            competitors,
+            refresh,
+            apply_keep_awake,
+            logger,
+        )
+    }
+
+    fn start_named(
+        (name, session): (String, Option<u32>),
+        config: Option<Arc<Config>>,
+        observations: watch::Receiver<Observations>,
+        competitors: watch::Receiver<Option<ObservedContext>>,
+        refresh: Option<SectionRefresh>,
+        apply_keep_awake: ApplyKeepAwake,
+        logger: Arc<Logger>,
+    ) -> io::Result<Self> {
+        let (stop, stopped) = oneshot::channel();
+        let (tray_saved, tray_updates) = mpsc::unbounded_channel();
+        let thread = std::thread::Builder::new()
+            .name("section-pipe".into())
+            .spawn(move || {
+                let result = (|| -> io::Result<()> {
+                    let runtime = tokio::runtime::Builder::new_current_thread()
+                        .enable_all()
+                        .build()?;
+                    let result = runtime.block_on(async {
+                        match race(
+                            async move {
+                                let store = tokio::task::spawn_blocking(move || {
+                                    RealStore::new(config, observations, refresh, apply_keep_awake)
+                                })
+                                .await?;
+                                let server = Arc::new(Mutex::new(Server::new(store)));
+                                serve_resident(&name, session, server, competitors, tray_updates)
+                                    .await
+                            },
+                            stopped,
+                        )
+                        .await
+                        {
+                            First::Left(result) => result,
+                            First::Right(_) => Ok(()),
+                        }
+                    });
+                    // Close the pipe without waiting for a dispatched filesystem operation.
+                    // The config adapter keeps its lease for as long as that operation can run.
+                    runtime.shutdown_background();
+                    result
+                })();
+                if let Err(error) = result {
+                    logger.error(
+                        "section_pipe_failed",
+                        &[(
+                            "os_error",
+                            FieldValue::I64(i64::from(error.raw_os_error().unwrap_or(-1))),
+                        )],
+                    );
+                }
+            })?;
+        Ok(Self {
+            stop,
+            thread,
+            tray_saved,
+        })
+    }
+
+    pub(crate) fn stop(self, ending_session: bool) {
+        let _ = self.stop.send(());
+        if !ending_session {
+            let _ = self.thread.join();
+        }
+    }
+}
+
+async fn serve_resident(
+    name: &str,
+    session: Option<u32>,
+    server: SharedServer<RealStore>,
+    mut competitors: watch::Receiver<Option<ObservedContext>>,
+    mut tray_updates: mpsc::UnboundedReceiver<TraySave>,
+) -> io::Result<()> {
+    let mut observations = server.lock().unwrap().backend.latest_observations.clone();
+    let publish_observations = async {
+        loop {
+            let current = observations.borrow_and_update().clone();
+            {
+                let mut state = server.lock().unwrap();
+                for section in state.backend.observe(current) {
+                    state.publish_observation(section);
+                }
+            }
+            if observations.changed().await.is_err() {
+                pending::<()>().await;
+            }
+        }
+    };
+    let publish_competitors = async {
+        loop {
+            let current = competitors
+                .borrow_and_update()
+                .as_ref()
+                .map(competitor_context);
+            {
+                let mut state = server.lock().unwrap();
+                if state.backend.competitors != current {
+                    state.backend.competitors = current;
+                    state.publish_observation(Section::KeepAwake);
+                }
+            }
+            if competitors.changed().await.is_err() {
+                pending::<()>().await;
+            }
+        }
+    };
+    let publish_tray_saves = async {
+        while let Some(TraySave { enabled, permit }) = tray_updates.recv().await {
+            let _permit = permit;
+            let mut state = server.lock().unwrap();
+            let live_changed = state.backend.sync_keep_awake();
+            let values = Values::from([("enabled".into(), json!(enabled))]);
+            if state.backend.refresh_settings(Section::KeepAwake, values) {
+                let snapshot = state.backend.snapshot(Section::KeepAwake);
+                state.publish(snapshot, None);
+            } else if live_changed {
+                state.publish_observation(Section::KeepAwake);
+            }
+        }
+        pending::<()>().await;
+    };
+    match race(
+        serve_shared(name, session, server.clone()),
+        race(
+            publish_observations,
+            race(publish_competitors, publish_tray_saves),
+        ),
+    )
+    .await
+    {
+        First::Left(result) => result,
+        First::Right(_) => unreachable!("publication tasks wait until the pipe stops"),
+    }
+}
+
+impl Server<RealStore> {
+    fn publish_observation(&mut self, section: Section) {
+        self.backend.sections.get_mut(&section).unwrap().revision += 1;
+        self.publish(self.backend.snapshot(section), None);
+    }
+
+    fn publish_tiers_projection(&mut self, previously_enabled: bool, request: &Request) {
+        if self.backend.tiers_enabled() != previously_enabled {
+            for section in Section::ACTIVE.into_iter().chain(Section::RESERVED) {
+                if section != Section::Tiers {
+                    self.backend.sections.get_mut(&section).unwrap().revision += 1;
+                    self.publish(
+                        self.backend.snapshot(section),
+                        Some(request.correlation_id.clone()),
+                    );
+                }
+            }
+        }
+    }
+}
+
+struct SectionState {
+    revision: u64,
+    settings: Overrides,
+    unavailable: Option<&'static str>,
+}
+
+struct RealStore {
+    config: Option<Arc<Config>>,
+    sections: BTreeMap<Section, SectionState>,
+    observations: Observations,
+    latest_observations: watch::Receiver<Observations>,
+    apply_keep_awake: ApplyKeepAwake,
+    competitors: Option<Vec<Value>>,
+    refresh: Option<SectionRefresh>,
+}
+
+impl RealStore {
+    fn new(
+        config: Option<Arc<Config>>,
+        latest_observations: watch::Receiver<Observations>,
+        refresh: Option<SectionRefresh>,
+        apply_keep_awake: ApplyKeepAwake,
+    ) -> Self {
+        let sections = Section::ACTIVE
+            .into_iter()
+            .chain(Section::RESERVED)
+            .map(|section| {
+                let (settings, unavailable) = match section {
+                    Section::Status => (Values::new(), Some("read_only_section")),
+                    section if WRITABLE.contains(&section) => match &config {
+                        Some(config) => match config.load(section) {
+                            Ok(settings) => (settings, None),
+                            Err(_) => (Values::new(), Some("config_unreadable")),
+                        },
+                        None => (Values::new(), Some("config_unavailable")),
+                    },
+                    _ => (Values::new(), Some("module_unimplemented")),
+                };
+                (
+                    section,
+                    SectionState {
+                        revision: 1,
+                        settings: with_provenance(settings, &Overrides::new(), 1),
+                        unavailable,
+                    },
+                )
+            })
+            .collect();
+        let observations = latest_observations.borrow().clone();
+        Self {
+            config,
+            sections,
+            observations,
+            latest_observations,
+            apply_keep_awake,
+            competitors: None,
+            refresh,
+        }
+    }
+
+    fn snapshot(&self, section: Section) -> SectionSnapshot {
+        let state = &self.sections[&section];
+        let mut desired = resolve(section, state.revision, &state.settings, state.unavailable);
+        if state.unavailable.is_some() {
+            for setting in desired.values.values_mut() {
+                setting.value = Value::Null;
+            }
+        }
+        let observed_context = match section {
+            Section::Status | Section::Tiers => self.observations.context(),
+            Section::KeepAwake => object(json!({
+                "active": self.observations.keep_awake.active,
+                "apply_error": self.observations.keep_awake.failure.map(|failure| failure.code),
+                "competing_keep_awake": self.competitors,
+            })),
+            Section::General => object(json!({"locale_scope": LOCALE_SCOPE})),
+            _ => Default::default(),
+        };
+        SectionSnapshot {
+            section,
+            revision: state.revision,
+            observed_context,
+            capability: Capability {
+                scope: scope(section),
+                write_role: match state.unavailable {
+                    None => WriteRole::AuthorizedWriter,
+                    Some("module_unimplemented") => WriteRole::Unsupported,
+                    Some(_) => WriteRole::ReadOnlyYielding,
+                },
+                unavailable_reason: state.unavailable.map(str::to_owned),
+                owner_hint: None,
+                simulated: false,
+            },
+            effective_tier_and_control: TierControl {
+                effective_tier: Tier::Unavailable,
+                control_mode: ControlMode::Unavailable,
+                tiers_enabled: self.tiers_enabled(),
+                passive_yielded: false,
+                cause_code: "tier_engine_unimplemented".into(),
+                manual_override: None,
+                remote_stream_leases: Vec::new(),
+                simulated: false,
+            },
+            desired_settings: desired,
+            verified_applied_settings: Vec::new(),
+            actions: actions(section, state.unavailable),
+        }
+    }
+
+    fn tiers_enabled(&self) -> bool {
+        self.sections[&Section::Tiers]
+            .settings
+            .get("enabled")
+            .is_some_and(|(value, _)| *value == true)
+    }
+
+    fn sync_keep_awake(&mut self) -> bool {
+        let current = self.latest_observations.borrow().keep_awake;
+        let previous = std::mem::replace(&mut self.observations.keep_awake, current);
+        previous.active != current.active || previous.failure != current.failure
+    }
+
+    fn observe(&mut self, mut current: Observations) -> Vec<Section> {
+        let mut changed = Vec::new();
+        // Live setting writes are published with the saved preference by their completion path.
+        let mut keep_awake = self.observations.keep_awake;
+        if current.keep_awake.write_generation == keep_awake.write_generation
+            && current.keep_awake.active != keep_awake.active
+        {
+            keep_awake.active = current.keep_awake.active;
+            changed.push(Section::KeepAwake);
+        }
+        current.keep_awake = self.observations.keep_awake;
+        if current != self.observations {
+            changed.extend([Section::Status, Section::Tiers]);
+        }
+        current.keep_awake = keep_awake;
+        self.observations = current;
+        changed
+    }
+
+    fn refresh_settings(&mut self, section: Section, values: Values) -> bool {
+        let state = self.sections.get_mut(&section).unwrap();
+        if state.unavailable.is_none() && values == values_only(&state.settings) {
+            return false;
+        }
+        state.revision += 1;
+        state.settings = with_provenance(values, &state.settings, state.revision);
+        state.unavailable = None;
+        true
+    }
+
+    fn demand(&self, section: Section) {
+        if section == Section::KeepAwake
+            && let Some(refresh) = &self.refresh
+        {
+            refresh.request();
+        }
+    }
+}
+
+impl Sections for RealStore {
+    const MODE: Mode = Mode::Real;
+
+    fn get(&self, params: GetParams) -> RpcResult<SectionSnapshot> {
+        let section = section_from_name(&params.section)?;
+        self.demand(section);
+        Ok(self.snapshot(section))
+    }
+
+    fn list(&self, params: ListParams) -> RpcResult<SectionList> {
+        Ok(SectionList {
+            sections: list_sections(params)?
+                .into_iter()
+                .map(|section| {
+                    self.demand(section);
+                    self.snapshot(section)
+                })
+                .collect(),
+        })
+    }
+
+    fn patch(&mut self, params: PatchParams) -> RpcResult<Mutation<Self>> {
+        let section = section_from_name(&params.section)?;
+        authorize_patch(section, &params.patches)?;
+        let state = &self.sections[&section];
+        if let Some(reason) = state.unavailable {
+            return Err(unavailable(reason));
+        }
+        check_revision(state.revision, params.expected_revision)?;
+        let config = self
+            .config
+            .clone()
+            .ok_or_else(|| unavailable("config_unavailable"))?;
+        let permit = config
+            .try_write()
+            .ok_or_else(|| RpcError::new(ErrorCode::QueueFull))?;
+        let before = state.settings.clone();
+        let apply_keep_awake = self.apply_keep_awake.clone();
+        Ok(Mutation::Deferred(Box::new(move || {
+            let outcome = persist(&config, section, params, before);
+            let apply_error = match &outcome {
+                Ok(Write::Saved(settings)) if section == Section::KeepAwake => {
+                    let enabled = settings
+                        .get("enabled")
+                        .is_some_and(|(value, _)| *value == true);
+                    match apply_keep_awake(enabled) {
+                        Some(Ok(())) => None,
+                        Some(Err(failure)) => Some(failure),
+                        None => Some(PowerFailure {
+                            code: "keep_awake_apply_unavailable",
+                            error_code: 0,
+                        }),
+                    }
+                }
+                _ => None,
+            };
+            Box::new(move |server, request| {
+                let _permit = permit;
+                let backend = &mut server.backend;
+                let previously_enabled = backend.tiers_enabled();
+                match outcome? {
+                    Write::Saved(mut settings) => {
+                        let state = backend.sections.get_mut(&section).unwrap();
+                        state.revision += 1;
+                        for (_, revision) in settings.values_mut() {
+                            if *revision == 0 {
+                                *revision = state.revision;
+                            }
+                        }
+                        state.settings = settings;
+                        if section == Section::KeepAwake {
+                            backend.sync_keep_awake();
+                            backend.observations.keep_awake.failure = apply_error;
+                        }
+                        let result = server.changed(request, server.backend.snapshot(section));
+                        server.publish_tiers_projection(previously_enabled, request);
+                        match apply_error {
+                            None => result,
+                            Some(failure) => Err(RpcError::with_details(
+                                ErrorCode::Degraded,
+                                json!({
+                                    "reason": failure.code, "os_error": failure.error_code,
+                                    "preference_saved": true,
+                                    "active": server.backend.observations.keep_awake.active,
+                                }),
+                            )),
+                        }
+                    }
+                    Write::ExternalChange { values, expected } => {
+                        backend.refresh_settings(section, values);
+                        let snapshot = backend.snapshot(section);
+                        let result = check_revision(snapshot.revision, Some(expected));
+                        server.publish(snapshot, None);
+                        server.publish_tiers_projection(previously_enabled, request);
+                        result.map(|()| Value::Null)
+                    }
+                }
+            })
+        })))
+    }
+
+    fn action(&mut self, params: ActionParams) -> RpcResult<Mutation<Self>> {
+        let snapshot = self.snapshot(section_from_name(&params.section)?);
+        self.patch(action_patch(&snapshot, params)?)
+    }
+}
+
+enum Write {
+    Saved(Overrides),
+    ExternalChange { values: Values, expected: u64 },
+}
+
+fn persist(
+    config: &Config,
+    section: Section,
+    params: PatchParams,
+    before: Overrides,
+) -> RpcResult<Write> {
+    let _lease = config.lock_live(section).map_err(config_error)?;
+    let disk = config.load(section).map_err(config_error)?;
+    if let Some(expected) = params.expected_revision
+        && disk != values_only(&before)
+    {
+        return Ok(Write::ExternalChange {
+            values: disk,
+            expected,
+        });
+    }
+    let mut candidate = with_provenance(disk, &before, 0);
+    apply_patch(
+        section,
+        params.patches,
+        params.profile_id,
+        0,
+        &mut candidate,
+    )?;
+    config
+        .save(section, values_only(&candidate))
+        .map_err(config_error)?;
+    Ok(Write::Saved(candidate))
+}
+
+fn config_error(error: io::Error) -> RpcError {
+    let reason = match error.kind() {
+        io::ErrorKind::WouldBlock => "config_locked",
+        io::ErrorKind::InvalidData => "config_unreadable",
+        _ => "config_io_failed",
+    };
+    RpcError::with_details(ErrorCode::Degraded, json!({"reason": reason}))
+}
+
+fn values_only(settings: &Overrides) -> Values {
+    settings
+        .iter()
+        .map(|(key, (value, _))| (key.clone(), value.clone()))
+        .collect()
+}
+
+fn with_provenance(values: Values, previous: &Overrides, revision: u64) -> Overrides {
+    values
+        .into_iter()
+        .map(|(key, value)| {
+            let source = previous
+                .get(&key)
+                .filter(|(old, _)| *old == value)
+                .map_or(revision, |(_, source)| *source);
+            (key, (value, source))
+        })
+        .collect()
+}
+
+fn competitor_context(context: &ObservedContext) -> Vec<Value> {
+    context.competing_keep_awake.iter().map(|tool| {
+        let setting = tool.setting.map(|evidence| {
+            let value = match evidence.value {
+                SavedSetting::Unknown => Value::Null,
+                SavedSetting::PowerToys { mode, keep_display_on } => json!({"mode":mode, "keep_display_on":keep_display_on}),
+                SavedSetting::ProcessLasso { per_process_pc, per_process_display } => json!({"per_process_pc":per_process_pc, "per_process_display":per_process_display}),
+            };
+            evidence_context(evidence, value)
+        });
+        let detection_source = match (tool.process.value == Some(true), tool.setting.is_some_and(|setting| setting.value != SavedSetting::Unknown)) {
+            (true, true) => Some("process_and_config"),
+            (true, false) => Some("process"),
+            (false, true) => Some("config_file"),
+            (false, false) => None,
+        };
+        json!({
+            "tool_id": tool.tool_id, "detection_source": detection_source,
+            "active": null, "process": evidence_context(tool.process, json!(tool.process.value)), "setting": setting,
+        })
+    }).collect()
+}
+
+fn evidence_context<T>(evidence: Evidence<T>, value: Value) -> Value {
+    let (freshness, at) = match evidence.freshness {
+        Freshness::Pending => ("pending", None),
+        Freshness::Unavailable => ("unavailable", None),
+        Freshness::ObservedAt(at) => ("observed", Some(at)),
+        Freshness::StaleAt(at) => ("stale", Some(at)),
+    };
+    json!({"value": value, "source": evidence.source, "confidence": evidence.confidence, "freshness": freshness, "observed_at_utc_ms": at})
+}

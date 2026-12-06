@@ -6,15 +6,17 @@ use crate::events::{
     Observation, map_console_display_state, map_end_session_flags, map_power_broadcast,
     map_power_source, map_user_presence, map_wts_session_change,
 };
+use crate::keep_awake::PowerFailure;
 use crate::log::{FieldValue, Logger};
+use crate::pipe::real::Config;
 pub use crate::platform::messages::{
     TIMER_ID_LEASE_STABILIZE, TIMER_ID_LOCK_DEADLINE, TIMER_ID_RESTORE_FOLLOWUP,
     TIMER_ID_STARTUP_RECONCILE,
 };
 use crate::platform::messages::{
-    TIMER_ID_TRAY_MENU, WM_APP_AUTOSTART_CHANGED, WM_APP_KEEP_AWAKE_LANGUAGE,
-    WM_APP_SYNC_LOCK_TIMER, WM_APP_SYNC_RESTORE_TIMER, WM_APP_TRAY_APPEARANCE,
-    WM_APP_TRAY_MENU_READY, WM_APP_TRAY_STATUS, WM_TRAY_CALLBACK,
+    TIMER_ID_TRAY_MENU, WM_APP_APPLY_KEEP_AWAKE, WM_APP_AUTOSTART_CHANGED,
+    WM_APP_KEEP_AWAKE_LANGUAGE, WM_APP_SYNC_LOCK_TIMER, WM_APP_SYNC_RESTORE_TIMER,
+    WM_APP_TRAY_APPEARANCE, WM_APP_TRAY_MENU_READY, WM_APP_TRAY_STATUS, WM_TRAY_CALLBACK,
 };
 use crate::platform::tray::{Adapter, opens_menu};
 use crate::tray::{
@@ -23,12 +25,13 @@ use crate::tray::{
 };
 use std::cell::{Cell, RefCell};
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
+use std::sync::mpsc::{self, Receiver, TryRecvError};
+use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
+use tokio::sync::{OwnedSemaphorePermit, oneshot};
 use windows_sys::Win32::Foundation::{
     GetLastError, HINSTANCE, HWND, LPARAM, LRESULT, SetLastError, TRUE, WPARAM,
 };
@@ -121,6 +124,38 @@ impl WindowNotifier {
     }
 }
 
+type ApplyResult = Result<(), PowerFailure>;
+type ApplyRequest = (bool, oneshot::Sender<ApplyResult>);
+
+/// Handoff to the window thread, which owns the resident power-request handle.
+#[derive(Default)]
+pub(crate) struct KeepAwakeApply {
+    notifier: WindowNotifier,
+    pending: Mutex<Option<ApplyRequest>>,
+}
+
+impl KeepAwakeApply {
+    pub(crate) fn apply(&self, enabled: bool, logger: &Logger) -> Option<ApplyResult> {
+        let (done, result) = oneshot::channel();
+        {
+            let mut pending = self.pending.lock().unwrap();
+            if pending.is_some() || !self.notifier.post(WM_APP_APPLY_KEEP_AWAKE, logger) {
+                return None;
+            }
+            *pending = Some((enabled, done));
+        }
+        result.blocking_recv().ok()
+    }
+
+    fn close(&self) {
+        let mut pending = self.pending.lock().unwrap();
+        self.notifier.clear();
+        pending.take();
+    }
+}
+
+pub(crate) type TrayKeepAwakeResult = (std::io::Result<bool>, OwnedSemaphorePermit);
+
 /// Window-thread timer action requested by [`WindowObserver`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WindowCommand {
@@ -166,8 +201,9 @@ pub trait WindowObserver {
 
     fn on_tray_toggle_keep_awake(
         &mut self,
-        _path: PathBuf,
-        _completion: Sender<std::io::Result<bool>>,
+        _config: Arc<Config>,
+        _permit: OwnedSemaphorePermit,
+        _completion: mpsc::Sender<TrayKeepAwakeResult>,
     ) {
     }
 }
@@ -346,7 +382,8 @@ struct WindowContext<'a> {
     tray_menu_open: Cell<bool>,
     tray_menu_query: RefCell<TrayMenuQuery>,
     autostart_change: RefCell<AutostartChange>,
-    keep_awake_toggle: RefCell<Option<Receiver<std::io::Result<bool>>>>,
+    keep_awake_toggle: RefCell<Option<Receiver<TrayKeepAwakeResult>>>,
+    keep_awake_apply: Arc<KeepAwakeApply>,
     log_path: Option<&'a Path>,
 }
 
@@ -368,16 +405,16 @@ impl WindowContext<'_> {
         let Some(receiver) = pending.as_ref() else {
             return false;
         };
-        let result = match receiver.try_recv() {
-            Ok(result) => result,
+        let (result, permit) = match receiver.try_recv() {
+            Ok((result, permit)) => (result, Some(permit)),
             Err(TryRecvError::Empty) => return false,
-            Err(TryRecvError::Disconnected) => Err(std::io::ErrorKind::BrokenPipe.into()),
+            Err(TryRecvError::Disconnected) => (Err(std::io::ErrorKind::BrokenPipe.into()), None),
         };
         *pending = None;
         drop(pending);
         self.core
             .borrow_mut()
-            .complete_keep_awake_toggle(result, self.logger);
+            .complete_keep_awake_toggle(result, permit, self.logger);
         true
     }
 
@@ -538,14 +575,23 @@ impl WindowContext<'_> {
         }
         match item {
             MenuAction::ToggleKeepAwake => {
+                let config = self.core.borrow().keep_awake_config();
                 if self.keep_awake_toggle.borrow().is_none()
-                    && let Some(path) = self.core.borrow().keep_awake_config_path()
+                    && let Some(config) = config
                 {
-                    let (completion, receiver) = mpsc::channel();
-                    self.observer
-                        .borrow_mut()
-                        .on_tray_toggle_keep_awake(path.to_owned(), completion);
-                    *self.keep_awake_toggle.borrow_mut() = Some(receiver);
+                    if let Some(permit) = config.try_write() {
+                        let (completion, receiver) = mpsc::channel();
+                        self.observer
+                            .borrow_mut()
+                            .on_tray_toggle_keep_awake(config, permit, completion);
+                        *self.keep_awake_toggle.borrow_mut() = Some(receiver);
+                    } else {
+                        self.core.borrow_mut().complete_keep_awake_toggle(
+                            Err(std::io::ErrorKind::WouldBlock.into()),
+                            None,
+                            self.logger,
+                        );
+                    }
                 }
                 self.refresh_tray(hwnd, Refresh::StateChanged);
             }
@@ -576,6 +622,7 @@ pub fn run_event_loop(
     core: &mut CoreState,
     observer: &mut dyn WindowObserver,
     log_path: Option<&Path>,
+    keep_awake_apply: Arc<KeepAwakeApply>,
 ) -> Result<u8, &'static str> {
     // SAFETY: GetModuleHandleW(null) returns the current executable's HMODULE/HINSTANCE.
     let hinstance: HINSTANCE = unsafe { GetModuleHandleW(std::ptr::null()) };
@@ -620,7 +667,7 @@ pub fn run_event_loop(
         return Err("register_class");
     }
 
-    let notifier = WindowNotifier::default();
+    let notifier = keep_awake_apply.notifier.clone();
     // Convert to a raw pointer before CreateWindowExW and only access it via shared
     // references (&WindowContext) so re-entrant wnd_proc callbacks never alias &mut.
     let ctx_ptr = Box::into_raw(Box::new(WindowContext {
@@ -639,6 +686,7 @@ pub fn run_event_loop(
         tray_menu_query: RefCell::default(),
         autostart_change: RefCell::default(),
         keep_awake_toggle: RefCell::new(None),
+        keep_awake_apply: keep_awake_apply.clone(),
         log_path,
         keep_awake_language_pending: Cell::new(false),
         tray_language: RefCell::new(crate::i18n::windows_ui_language()),
@@ -717,7 +765,8 @@ pub fn run_event_loop(
         }
     }
 
-    notifier.clear();
+    keep_awake_apply.close();
+    ctx_ref.keep_awake_toggle.take();
     // SAFETY: ctx_ptr remains valid until reclaimed below and is only accessed via shared &.
     unsafe { &*ctx_ptr }
         .registrations
@@ -1038,6 +1087,18 @@ fn handle_message(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESU
         ctx.refresh_tray(hwnd, Refresh::StateChanged);
         return 0;
     }
+
+    if msg == WM_APP_APPLY_KEEP_AWAKE {
+        let request = ctx.keep_awake_apply.pending.lock().unwrap().take();
+        if let Some((enabled, done)) = request
+            && !ctx.quit_posted.get()
+        {
+            let result = ctx.core.borrow_mut().apply_keep_awake(enabled);
+            let _ = done.send(result);
+            ctx.refresh_tray(hwnd, Refresh::StateChanged);
+        }
+        return 0;
+    }
     if msg == WM_APP_TRAY_APPEARANCE {
         ctx.tray_appearance_pending.set(false);
         ctx.refresh_tray(hwnd, Refresh::AppearanceChanged);
@@ -1237,11 +1298,22 @@ fn to_wide(s: &str) -> Vec<u16> {
 }
 
 #[cfg(test)]
+#[test]
+fn closing_the_window_cancels_a_queued_power_request_apply() {
+    let window = KeepAwakeApply::default();
+    let (done, result) = oneshot::channel();
+    *window.pending.lock().unwrap() = Some((true, done));
+    window.close();
+    assert!(result.blocking_recv().is_err());
+    assert!(window.pending.lock().unwrap().is_none());
+}
+
+#[cfg(test)]
 mod autostart_tests {
     use super::*;
     use crate::autostart::Status;
 
-    fn pending_query(deadline: Instant) -> (TrayMenuQuery, Sender<AutostartItem>) {
+    fn pending_query(deadline: Instant) -> (TrayMenuQuery, mpsc::Sender<AutostartItem>) {
         let (send, receive) = mpsc::channel();
         (
             TrayMenuQuery {

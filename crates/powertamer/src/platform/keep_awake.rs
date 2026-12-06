@@ -1,6 +1,7 @@
 //! Windows implementation of the system-required power request.
 
 mod sampler;
+pub(crate) use sampler::SectionRefresh;
 
 use crate::events::{Observation, PowerSource};
 use crate::keep_awake::{
@@ -89,6 +90,7 @@ impl PowerRequests for Win32PowerRequests {
 pub struct Runtime {
     request: Option<KeepAwake<Win32PowerRequests>>,
     locale: Option<String>,
+    #[cfg(test)]
     observed_context: ObservedContext,
     sampler: Option<Sampler>,
 }
@@ -102,8 +104,12 @@ impl std::fmt::Debug for Runtime {
 }
 
 impl Runtime {
-    pub fn start(enabled: bool, logger: Arc<Logger>) -> Self {
-        let sampler = match Sampler::start(Arc::clone(&logger)) {
+    pub fn start(
+        enabled: bool,
+        logger: Arc<Logger>,
+        published: tokio::sync::watch::Sender<Option<ObservedContext>>,
+    ) -> Self {
+        let sampler = match Sampler::start(Arc::clone(&logger), published.clone()) {
             Ok(sampler) => Some(sampler),
             Err(error) => {
                 logger.warn(
@@ -138,10 +144,16 @@ impl Runtime {
                 sampler.report(Diagnostic::Execution(baseline));
             }
             sampler.schedule(sample);
+        } else {
+            published.send_replace(Some(ObservedContext::unobserved(
+                sample.execution,
+                Freshness::Unavailable,
+            )));
         }
         Self {
             request,
             locale,
+            #[cfg(test)]
             observed_context: unobserved_context(sample, sampler.as_ref()),
             sampler,
         }
@@ -151,8 +163,9 @@ impl Runtime {
         self.request.as_ref().is_some_and(KeepAwake::active)
     }
 
-    pub fn set_live_enabled(&mut self, enabled: bool) {
+    pub fn set_live_enabled(&mut self, enabled: bool) -> Result<(), PowerFailure> {
         let was_held = self.active();
+        let mut failure = None;
         if enabled && self.request.is_none() {
             self.locale = crate::i18n::windows_ui_language();
             let reason = resolve_reason(self.locale.as_deref(), self.sampler.as_ref());
@@ -162,11 +175,12 @@ impl Runtime {
                 current_power_source(),
             ));
         } else if enabled {
-            self.refresh_language();
+            failure = self.refresh_language();
         }
         if let Some(request) = &mut self.request {
-            request.set_enabled(enabled, |failure| {
-                report_failure(self.sampler.as_ref(), failure)
+            request.set_enabled(enabled, |error| {
+                failure.get_or_insert(error);
+                report_failure(self.sampler.as_ref(), error);
             });
         }
         if self.active() != was_held {
@@ -176,8 +190,14 @@ impl Runtime {
                 "after_release"
             });
         }
+        failure.map_or(Ok(()), Err)
     }
 
+    pub(crate) fn section_refresh(&self) -> Option<SectionRefresh> {
+        self.sampler.as_ref().map(Sampler::refresh_handle)
+    }
+
+    #[cfg(test)]
     pub fn read_observed_context(&mut self) -> &ObservedContext {
         let sample = execution_sample(self.active(), "section_read");
         self.observed_context = self
@@ -190,23 +210,24 @@ impl Runtime {
         &self.observed_context
     }
 
-    pub fn refresh_language(&mut self) {
+    pub fn refresh_language(&mut self) -> Option<PowerFailure> {
         let was_held = self.active();
-        let Some(request) = &mut self.request else {
-            return;
-        };
+        let request = self.request.as_mut()?;
         let locale = crate::i18n::windows_ui_language();
         if self.locale == locale {
-            return;
+            return None;
         }
         let reason = resolve_reason(locale.as_deref(), self.sampler.as_ref());
         self.locale = locale;
-        request.set_reason(reason, |failure| {
-            report_failure(self.sampler.as_ref(), failure)
+        let mut failure = None;
+        request.set_reason(reason, |error| {
+            failure.get_or_insert(error);
+            report_failure(self.sampler.as_ref(), error);
         });
         if self.active() != was_held {
             self.schedule_sample("language_change");
         }
+        failure
     }
 
     pub fn on_observation(&mut self, observation: Observation) {
@@ -255,8 +276,6 @@ impl Runtime {
                 "quit_release"
             };
             let sample = execution_sample(request.request_may_be_held(), point);
-            self.observed_context =
-                ObservedContext::unobserved(sample.execution, Freshness::Unavailable);
             if let Some(sampler) = &self.sampler {
                 sampler.report(Diagnostic::Execution(sample));
             }
@@ -274,6 +293,7 @@ fn execution_sample(held: bool, point: &'static str) -> Sample {
     }
 }
 
+#[cfg(test)]
 fn unobserved_context(sample: Sample, sampler: Option<&Sampler>) -> ObservedContext {
     let freshness = if sampler.is_some() {
         Freshness::Pending

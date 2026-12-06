@@ -1,4 +1,53 @@
-# Mock core and section pipe
+# Resident and mock section pipe
+
+Launch `powertamer.exe` normally for real settings and observations. The resident core and
+`powertamer.exe --mock` use the same v1 session pipe, peer checks, framing and RPCs. Run one
+backend per session. The first listener owns the name. If the resident core cannot claim it,
+it logs `section_pipe_failed` and continues its existing background duties. Shut down the
+current backend before switching. `welcome.mode` identifies the connected backend.
+
+## Resident data and settings
+
+| Section | Configuration and observations |
+| --- | --- |
+| General | `locale` is the saved settings window language preference in `general.json` and defaults to `system`. The contract reports `observed_context.locale_scope: "settings_window"`. This slice persists the preference. The settings window still initializes its language from Windows, and the resident tray strings and keep-awake request reason follow the supported Windows UI language. The tray visibility value defaults to `true`, and legacy visibility overrides are ignored. |
+| Keep-awake | `enabled` is the saved preference in the existing `keep-awake.json`. A pipe patch, setter action or tray toggle saves the preference and applies it live on the resident window thread. `observed_context.active` reflects whether the resident runtime holds its system-required request, including a request that may still be held after failed cleanup. `observed_context.apply_error` carries the most recent live setting apply failure code or is `null`. |
+| Keep-awake detections | `competing_keep_awake` is `null` before the sampler publishes. Each entry carries a tool ID, observed detection source, process presence and any readable saved settings, with source, confidence, freshness and observation time. An entry's `active` is `null` because process presence and saved settings cannot attribute a live Windows request. Reads that include this section request a one-shot refresh on the existing sampler. |
+| Status and Tiers observations | `presence`, `display_state` and `power_source` come from the core's Windows notifications and are `unknown` before evidence arrives. Session lock, console connection, remote connection, logon and suspend are nullable observations. `input_origin` is `unknown_origin`. `energy_saver`, `active_scheme`, `away_inhibitors`, `external_owners` and `cpu_metrics` are `null`. `pdh_sampler_state` is `unavailable` and `sampling_suspended` is `true`. |
+| Tiers settings and control | `tiers.json` holds the enable preference and the user settings validated by the mock. Every resident snapshot projects the saved preference as `tiers_enabled`. When the projected value changes, Status and the other sections advance their revisions and emit `section.changed` alongside Tiers. The effective tier and control mode are both `unavailable`, with cause `tier_engine_unimplemented`. The slice has no tier overrides, stream leases or verified applied settings. |
+| Monitors, CPU, GPU and Profiles | The registered sections return `module_unimplemented`. The existing monitor and recovery paths continue to run independently of this pipe. |
+
+The resident backend accepts baseline patches and the setter actions for locale, keep-awake and
+tiers. It resolves inherited and released fields to defaults. A patch containing
+`tray_icon_enabled` is refused in full, and the `general.set_tray_enabled` action is unavailable.
+Both return `action_unavailable` with `unavailable_reason: "tray_visibility_unimplemented"`.
+Hiding the tray requires a reliable way to open Settings while the icon is hidden.
+Unavailable runtime actions report `action_unavailable` with a reason. If the config
+lease is missing or a settings file cannot be read, the affected section yields writes and
+reports unavailable intent. The pipe does not repair or replace an unreadable settings file.
+
+The pipe runs on its own current-thread executor. Reads use published in-memory snapshots.
+The pipe writes and local tray toggle share one config lane through persistence, live apply and
+publication. A competing pipe write receives `queue_full`. A competing tray toggle reports a
+config lock failure. An edit rechecks the file under the live lock and atomically replaces it.
+If another session changed the file, a revision-checked edit publishes the refreshed preference
+and returns `revision_conflict`. Such reconciliation refreshes saved intent. The local request
+changes on a local write or through its normal lifecycle.
+
+A keep-awake write returns its updated snapshot after live apply. If persistence fails, the
+request is left alone and the write returns `degraded` with a config reason. If persistence
+succeeds and live apply fails, the pipe publishes the new preference and observed request with
+the failure code. The RPC returns `degraded` with `details.preference_saved: true`, the reason,
+OS error code, and observed `active` value. Retrying the same preference attempts live apply
+again. The tray distinguishes a failed save from a failed live apply. Observation events also
+advance section revisions.
+
+A dispatched write can still commit after its connection closes, and remaining subscribers
+receive the result. Shutdown disconnects clients while the blocking worker retains its config
+lease and can finish the file write. Once the resident window closes, the worker cannot apply
+the preference. The bridge uses its existing uncertain-write and resync flow after a timeout.
+
+## Mock backend
 
 The Windows core's `--mock` mode serves the first-page section contracts from memory on the
 session pipe specified in [ADR 0006](adr/0006-contracts-protocol-mock.md). It starts before the
@@ -15,7 +64,8 @@ cargo run --offline --locked -p powertamer -- --mock --mock-state=tiers=conflict
 
 `--mock-state=<section>=<state>` may be repeated for distinct sections. States are `normal`,
 `degraded`, `unsupported`, `conflict`, and `unknown`. The mock keeps section revisions and
-overrides until process exit. The simulated normal tier, keep-awake and tray switches start off.
+overrides until process exit. The simulated normal tier and keep-awake switches start off, and
+the tray visibility value is true.
 Status and the other sections are independent scenarios in this slice. Capability and observed
 state carry `simulated: true`. The verified applied settings array remains empty. The mock issues
 no device or OS claims that would require read-back.
@@ -49,15 +99,16 @@ requires the user to reconfirm against fresh state. A restarted core can reuse t
 revision. The bridge never replays a patch.
 
 Launch `powertamer-ui.exe` and `powertamer.exe` from the same directory. For local builds, a
-shared `CARGO_TARGET_DIR` and build profile put the two executables together.
+shared `CARGO_TARGET_DIR` and build profile put the two executables together. Build both against
+the shared contracts that include the `unavailable` tier and control codes.
 
-## Slice choices
+## Shared protocol and mock behavior
 
 - The default list has ADR 0006's five active names. Monitors and the three reserved names
   return unsupported snapshots with `module_unimplemented`. Explicit list selection takes
   precedence over `include_reserved` and preserves the caller's order.
 - Status is read-only. Only the baseline profile is writable. A revision starts at 1 and advances
-  once per successful patch. Inherit and release both remove an override in memory and expose the
+  once per successful patch. In the mock, inherit and release remove an override in memory and expose the
   conservative default. Resolved values identify their source profile, revision and policy layer.
   The `conflict` scenario yields writes to an external owner. A stale write revision is tested
   independently on a writable section.
@@ -65,7 +116,8 @@ shared `CARGO_TARGET_DIR` and build profile put the two executables together.
   [ADR 0004](adr/0004-tier-state-machine.md). Derived sampler settings remain out of scope.
   `general.locale` accepts `system` and common BCP 47 language, optional script, and optional
   region forms. The mock stores the locale as intent.
-- An allowed action can set the tier or keep-awake switch, locale, or tray switch in memory.
+- The mock accepts the same tier, keep-awake and locale setter actions in memory. Both backends
+  refuse tray visibility patches and actions with `tray_visibility_unimplemented`.
   Runtime actions such as tier overrides, lease release, monitor recovery and core quit report
   unavailable. The Tauri bridge exposes the requested read and patch commands.
 - Control requests use nonempty identifiers of up to 128 bytes. Duplicate JSON keys are rejected
@@ -99,9 +151,13 @@ checks for the elevated helper (#47).
 ## Conformance
 
 The JSON fixture file under `crates/powertamer/tests/fixtures/` describes pipe sessions, frame
-exchange and assertions. The Windows unit-test harness runs the same server and codec as
-`--mock` on an isolated pipe name. Categories 1–3 and 5–9 run against the mock. The suite also
-checks handshake-first behavior and simulated provenance. Additional tests exercise the client
+exchange and assertions. Run `cargo test --offline --workspace` on Windows. The harness runs
+the same server and codec on isolated pipe names. Shared scenarios run against both backends,
+with a temporary config directory and a fake clock for the real backend. Mock scenario and
+simulated-provenance checks run against the mock. Resident checks inject observations, exercise
+config persistence, live keep-awake apply and failures with a fake power adapter, tray and pipe
+ordering, tier preference events, and shutdown with an in-flight write. A slow write leaves other
+clients' reads and events live. Additional tests exercise the client
 limit, the user-SID-only DACL, name retention, bounded terminal writes, slot failure and recovery,
 request queue overflow and cancellation, and non-telemetry coalescing. In-process checks cover
 mismatched sessions, different SIDs and a same-name executable at a different location. The
@@ -109,5 +165,5 @@ bridge's framed reconnect fixture starts each connection at the same revision an
 that queued and uncertain writes never reach the new connection.
 
 Category 4 needs lease RPCs and display-policy actions. The telemetry drop counters in category
-10 need a telemetry producer. A real adapter-backed fixture run, live Tauri window exercise and
-cross-account, elevated and packaged-peer checks remain open.
+10 need a telemetry producer. Live Tauri window exercise, resident footprint measurements (#37)
+and cross-account, elevated and packaged-peer checks remain open.

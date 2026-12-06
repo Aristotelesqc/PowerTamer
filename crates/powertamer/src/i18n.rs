@@ -266,6 +266,7 @@ mod tests {
         ];
         keys.extend([
             "tray-status-keep-awake-toggle-failed",
+            "tray-status-keep-awake-apply-failed",
             "tray-status-keep-awake-inactive",
             "tray-status-keep-awake-release-pending",
             "tray-status-autostart-unknown",
