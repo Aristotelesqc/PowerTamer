@@ -3,11 +3,22 @@
 ## Sources of truth
 
 1. `docs/adr/`: architecture decisions. A decision changes only through a new ADR that supersedes
-   the old one, in its own pull request.
+   the old one, in its own pull request (with no code in the ADR pull request). Distinguish
+   **`Extends`** (adds scope without altering existing rules) from **`Supersedes`** or partial
+   supersession (replaces or alters an earlier rule).
 2. `docs/spec.md`: current design of the product (tiers, modules, architecture, coexistence rules).
    It follows the ADRs; when they disagree, the ADR wins and the spec is fixed.
 3. `DESIGN.md`: visual language and tokens of the settings window.
 4. GitHub issues: needs and backlog. Issues describe needs, not decisions.
+
+**Documentation alignment rule:** On accepting an ADR, the same pull request — or an explicitly
+scheduled bounded documentation follow-up before dependent code lands — must: (a) update directly
+contradicted normative text (such as `docs/spec.md` or `AGENTS.md`); (b) add dated, scoped
+`Partially superseded by` or `Amended by` notes in affected earlier ADRs naming the exact sections
+and surviving rules, without changing original dates or historical rationale; and (c) update
+`docs/adr/README.md`. Dependent implementation must not proceed against contradictory normative
+text. `README.md` updates only to reflect actual product status (distinguishing implemented
+behavior, accepted decisions not yet implemented, and proposed features).
 
 `docs/research/` holds research inputs. They inform decisions; they are not decisions. Cite the
 ADR, not the research report. A new report goes to `docs/research/YYYY-MM-DD-<topic>.md`, its
@@ -64,7 +75,7 @@ model wrote it, except for links.
   decision (ADR), reviewed slice of implementation, or documentation change. Don't mix an ADR with
   the code that depends on it: the ADR comes first, in its own pull request.
 - Every commit is pushed to its branch. Branch names: `<type>/<short-topic>` with `type` one of
-  `feat`, `fix`, `docs`, `adr`, `chore`, `proto`.
+  `feat`, `fix`, `docs`, `adr`, `chore`, `proto`, `ci`.
 - Keep the primary checkout on `main` clean and place any additional git worktrees under a single
   sibling directory `../PowerTamer-worktrees/<short-topic>` (rather than directly beside the main
   checkout), removing them once their pull request is merged.
@@ -105,6 +116,11 @@ GitHub issues are the only tracking system.
   - `priority:p1`: needed before public distribution, or unblocks several other workstreams;
   - `priority:p2`: later;
   - `priority:p3`: someday.
+- **Milestones:** Set by the owner as a delivery dimension alongside priorities. Currently
+  milestone `v0.1.0` holds the P0 headless release scope (ADR 0009); subsequent milestones are
+  assigned only when scope is agreed, never for arbitrary dates or promised features. When an
+  issue spans releases, split its acceptance rather than widening `v0.1.0`. Parent and child
+  priorities or milestones may differ when stated explicitly.
 - Ready: before an issue moves to `status:ready`, align its acceptance criteria with the accepted
   ADRs that cover it (name them), list its dependencies, and state the evidence each criterion
   needs (test, real-hardware measurement, screenshots, owner check). Thin or outdated issues are
