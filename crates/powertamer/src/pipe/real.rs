@@ -145,37 +145,45 @@ impl Pipe {
     ) -> io::Result<Self> {
         let (stop, stopped) = oneshot::channel();
         let (tray_saved, tray_updates) = mpsc::unbounded_channel();
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()?;
+        let listener = {
+            let _entered = runtime.enter();
+            windows_pipe::listen(&name, true)?
+        };
         let thread = std::thread::Builder::new()
             .name("section-pipe".into())
             .spawn(move || {
-                let result = (|| -> io::Result<()> {
-                    let runtime = tokio::runtime::Builder::new_current_thread()
-                        .enable_all()
-                        .build()?;
-                    let result = runtime.block_on(async {
-                        match race(
-                            async move {
-                                let store = tokio::task::spawn_blocking(move || {
-                                    RealStore::new(config, observations, refresh, apply_keep_awake)
-                                })
-                                .await?;
-                                let server = Arc::new(Mutex::new(Server::new(store)));
-                                serve_resident(&name, session, server, competitors, tray_updates)
-                                    .await
-                            },
-                            stopped,
-                        )
-                        .await
-                        {
-                            First::Left(result) => result,
-                            First::Right(_) => Ok(()),
-                        }
-                    });
-                    // Close the pipe without waiting for a dispatched filesystem operation.
-                    // The config adapter keeps its lease for as long as that operation can run.
-                    runtime.shutdown_background();
-                    result
-                })();
+                let result = runtime.block_on(async {
+                    match race(
+                        async move {
+                            let store = tokio::task::spawn_blocking(move || {
+                                RealStore::new(config, observations, refresh, apply_keep_awake)
+                            })
+                            .await?;
+                            let server = Arc::new(Mutex::new(Server::new(store)));
+                            serve_resident(
+                                &name,
+                                session,
+                                listener,
+                                server,
+                                competitors,
+                                tray_updates,
+                            )
+                            .await
+                        },
+                        stopped,
+                    )
+                    .await
+                    {
+                        First::Left(result) => result,
+                        First::Right(_) => Ok(()),
+                    }
+                });
+                // Close the pipe without waiting for a dispatched filesystem operation.
+                // The config adapter keeps its lease for as long as that operation can run.
+                runtime.shutdown_background();
                 if let Err(error) = result {
                     logger.error(
                         "section_pipe_failed",
@@ -204,6 +212,7 @@ impl Pipe {
 async fn serve_resident(
     name: &str,
     session: Option<u32>,
+    listener: NamedPipeServer,
     server: SharedServer<RealStore>,
     mut competitors: watch::Receiver<Option<ObservedContext>>,
     mut tray_updates: mpsc::UnboundedReceiver<TraySave>,
@@ -257,7 +266,9 @@ async fn serve_resident(
         pending::<()>().await;
     };
     match race(
-        serve_shared(name, session, server.clone()),
+        supervise_bound(name, listener, |slot| {
+            run_slot(slot, session, server.clone())
+        }),
         race(
             publish_observations,
             race(publish_competitors, publish_tray_saves),

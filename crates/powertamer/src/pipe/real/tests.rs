@@ -9,6 +9,17 @@ use std::sync::mpsc;
 use tokio::net::windows::named_pipe::NamedPipeClient;
 use tokio::sync::mpsc as async_mpsc;
 
+async fn serve_resident(
+    name: &str,
+    session: Option<u32>,
+    server: SharedServer<RealStore>,
+    competitors: watch::Receiver<Option<ObservedContext>>,
+    tray_updates: async_mpsc::UnboundedReceiver<TraySave>,
+) -> io::Result<()> {
+    let listener = windows_pipe::listen(name, true)?;
+    super::serve_resident(name, session, listener, server, competitors, tray_updates).await
+}
+
 struct TempConfig(PathBuf);
 
 impl TempConfig {
@@ -459,6 +470,29 @@ struct SlowLock {
     start: Mutex<Option<oneshot::Sender<()>>>,
     release: Mutex<mpsc::Receiver<()>>,
     real: Win32ConfigLock,
+}
+
+#[test]
+fn start_named_reports_the_bind_result_before_returning() {
+    let dir = TempConfig::new();
+    let logger = Arc::new(Logger::open(&dir.0).unwrap());
+    let session = windows_pipe::session_id();
+    let id = windows_pipe::new_instance_id().unwrap();
+    let name = format!("{}.Test.{id}", windows_pipe::pipe_name(session));
+    let start = || {
+        Pipe::start_named(
+            (name.clone(), session),
+            None,
+            watch::channel(Observations::default()).1,
+            watch::channel(None).1,
+            None,
+            Arc::new(|_| unreachable!()),
+            logger.clone(),
+        )
+    };
+    let pipe = start().unwrap();
+    assert!(matches!(start(), Err(error) if error.kind() == io::ErrorKind::PermissionDenied));
+    pipe.stop(false);
 }
 
 impl ConfigLock for SlowLock {

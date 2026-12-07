@@ -71,13 +71,24 @@ impl Drop for Slot {
     }
 }
 
-async fn supervise<F>(name: &str, mut run: impl FnMut(Slot) -> F) -> io::Result<()>
+async fn supervise<F>(name: &str, run: impl FnMut(Slot) -> F) -> io::Result<()>
+where
+    F: Future<Output = (Slot, io::Error)> + Send + 'static,
+{
+    supervise_bound(name, windows_pipe::listen(name, true)?, run).await
+}
+
+async fn supervise_bound<F>(
+    name: &str,
+    listener: NamedPipeServer,
+    mut run: impl FnMut(Slot) -> F,
+) -> io::Result<()>
 where
     F: Future<Output = (Slot, io::Error)> + Send + 'static,
 {
     let mut slots = JoinSet::new();
     slots.spawn(run(Slot {
-        pipe: windows_pipe::listen(name, true)?,
+        pipe: listener,
         replacement_attempts: 0,
     }));
     for _ in 1..MAX_CONCURRENT_CLIENTS {

@@ -1489,7 +1489,8 @@ pub fn run(
         Arc::new(move |enabled| window.apply(enabled, &logger))
     };
     state.section_observations = Some(observation_tx);
-    let pipe = match crate::pipe::real::Pipe::start(
+    let mut pipe = None;
+    let start_pipe = |state: &mut CoreState| match crate::pipe::real::Pipe::start(
         session_id,
         section_config,
         observations,
@@ -1498,9 +1499,9 @@ pub fn run(
         apply,
         logger.clone(),
     ) {
-        Ok(pipe) => {
-            state.section_tray_saved = Some(pipe.tray_saved.clone());
-            Some(pipe)
+        Ok(started) => {
+            state.section_tray_saved = Some(started.tray_saved.clone());
+            pipe = Some(started);
         }
         Err(error) => {
             logger.error(
@@ -1510,7 +1511,6 @@ pub fn run(
                     FieldValue::I64(i64::from(error.raw_os_error().unwrap_or(-1))),
                 )],
             );
-            None
         }
     };
     logger.info(
@@ -1536,6 +1536,7 @@ pub fn run(
         &mut runtime,
         log_path,
         keep_awake_apply,
+        start_pipe,
     ) {
         Ok(0) => ExitCode::SUCCESS,
         Ok(code) => ExitCode::from(code),

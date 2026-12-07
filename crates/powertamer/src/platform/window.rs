@@ -623,6 +623,7 @@ pub fn run_event_loop(
     observer: &mut dyn WindowObserver,
     log_path: Option<&Path>,
     keep_awake_apply: Arc<KeepAwakeApply>,
+    on_ready: impl FnOnce(&mut CoreState),
 ) -> Result<u8, &'static str> {
     // SAFETY: GetModuleHandleW(null) returns the current executable's HMODULE/HINSTANCE.
     let hinstance: HINSTANCE = unsafe { GetModuleHandleW(std::ptr::null()) };
@@ -737,6 +738,9 @@ pub fn run_event_loop(
             .on_window_ready(logger, display_registered, notifier.clone());
     apply_window_commands(hwnd, logger, &init_cmds);
     ctx_ref.refresh_tray(hwnd, Refresh::StateChanged);
+    if !ctx_ref.quit_posted.get() {
+        on_ready(&mut ctx_ref.core.borrow_mut());
+    }
 
     // SAFETY: MSG is a plain C struct where zeroed initialization is valid.
     let mut msg: MSG = unsafe { std::mem::zeroed() };
@@ -1306,6 +1310,76 @@ fn closing_the_window_cancels_a_queued_power_request_apply() {
     window.close();
     assert!(result.blocking_recv().is_err());
     assert!(window.pending.lock().unwrap().is_none());
+}
+
+#[cfg(test)]
+#[test]
+fn failed_window_initialization_never_opens_pipe_admission() {
+    struct Observer;
+
+    impl WindowObserver for Observer {
+        fn on_window_ready(
+            &mut self,
+            _: &Logger,
+            _: bool,
+            _: WindowNotifier,
+        ) -> Vec<WindowCommand> {
+            unreachable!()
+        }
+
+        fn on_observation(
+            &mut self,
+            _: &Logger,
+            _: &CoreState,
+            _: Observation,
+        ) -> Vec<WindowCommand> {
+            unreachable!()
+        }
+
+        fn on_sync_lock_timer(&mut self, _: &Logger, _: &CoreState) -> Vec<WindowCommand> {
+            unreachable!()
+        }
+
+        fn on_sync_restore_timer(&mut self) -> Vec<WindowCommand> {
+            unreachable!()
+        }
+
+        fn on_end_session_true(&mut self, _: &Logger) {}
+
+        fn on_explicit_quit(&mut self, _: &Logger) {}
+    }
+
+    let dir =
+        std::env::temp_dir().join(powertamer_contracts::windows_pipe::new_instance_id().unwrap());
+    std::fs::create_dir(&dir).unwrap();
+    let logger = Arc::new(Logger::open(&dir).unwrap());
+    let class_name = to_wide(WINDOW_CLASS_NAME);
+    // SAFETY: GetModuleHandleW(null) returns this executable's module handle.
+    let module = unsafe { GetModuleHandleW(std::ptr::null()) };
+    // SAFETY: Zero is valid for unused WNDCLASSEXW fields.
+    let mut class: WNDCLASSEXW = unsafe { std::mem::zeroed() };
+    class.cbSize = std::mem::size_of::<WNDCLASSEXW>() as u32;
+    class.hInstance = module;
+    class.lpszClassName = class_name.as_ptr();
+    class.lpfnWndProc = Some(DefWindowProcW);
+    // SAFETY: The structure and class name live through registration. No window uses the class.
+    assert_ne!(unsafe { RegisterClassExW(&class) }, 0);
+    let window = Arc::new(KeepAwakeApply::default());
+    let started = Cell::new(false);
+    let result = run_event_loop(
+        &logger,
+        &mut CoreState::default(),
+        &mut Observer,
+        None,
+        window.clone(),
+        |_| started.set(true),
+    );
+    unregister_class(&class_name, module, &logger);
+    assert_eq!(result, Err("register_class"));
+    assert!(!started.get());
+    assert_eq!(window.notifier.hwnd.load(Ordering::Acquire), 0);
+    drop(logger);
+    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[cfg(test)]
