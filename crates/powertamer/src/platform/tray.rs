@@ -157,7 +157,13 @@ impl<'a> Adapter<'a> {
             self.autostart_notice,
             |key| self.text(key, locale.as_deref()),
         );
-        let result = menu::show(self.hwnd, request.anchor, request.keyboard, &items);
+        let result = menu::show(
+            self.hwnd,
+            request.anchor,
+            request.keyboard,
+            &items,
+            self.text("tray-product", locale.as_deref()),
+        );
         if let Err(failure) = notify(NIM_SETFOCUS, &self.data(), "icon_focus") {
             failure.log(self.logger);
         }

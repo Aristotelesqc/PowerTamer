@@ -2,9 +2,11 @@
 
 mod draw;
 pub(super) mod model;
+mod uia;
 
 use self::draw::{Appearance, Layout, PaintBuffer};
 use self::model::{Direction, Item, access_key, navigate};
+use self::uia::{Automation, WM_FOCUS_ITEM, WM_INVOKE_ITEM};
 use super::{callback_point, last_failure};
 use crate::tray::{Failure, MenuAction};
 use std::cell::Cell;
@@ -29,9 +31,9 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     SWP_NOZORDER, SetForegroundWindow, SetWindowLongPtrW, SetWindowPos, ShowWindow,
     TranslateMessage, UnregisterClassW, WA_INACTIVE, WM_ACTIVATE, WM_ACTIVATEAPP, WM_CANCELMODE,
     WM_CAPTURECHANGED, WM_CHAR, WM_CLOSE, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_ERASEBKGND,
-    WM_KEYDOWN, WM_KILLFOCUS, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MOUSEMOVE,
-    WM_NCDESTROY, WM_NULL, WM_PAINT, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETTINGCHANGE, WM_SYSCHAR,
-    WM_SYSCOLORCHANGE, WM_SYSKEYDOWN, WM_THEMECHANGED, WM_XBUTTONDOWN, WNDCLASSEXW,
+    WM_GETOBJECT, WM_KEYDOWN, WM_KILLFOCUS, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN,
+    WM_MOUSEMOVE, WM_NCDESTROY, WM_NULL, WM_PAINT, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETTINGCHANGE,
+    WM_SYSCHAR, WM_SYSCOLORCHANGE, WM_SYSKEYDOWN, WM_THEMECHANGED, WM_XBUTTONDOWN, WNDCLASSEXW,
     WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 use windows_sys::w;
@@ -88,6 +90,7 @@ pub(super) fn show(
     anchor: POINT,
     keyboard: bool,
     items: &[Item],
+    name: String,
 ) -> Result<Option<MenuAction>, Failure> {
     if OPEN_WINDOW.with(|open| !open.get().is_null()) {
         return Ok(None);
@@ -117,13 +120,16 @@ pub(super) fn show(
         return Err(last_failure("custom_menu_position"));
     }
     let _buffer = PaintBuffer::init()?;
+    let focus = if keyboard {
+        navigate(items, None, Direction::First)
+    } else {
+        None
+    };
+    let automation = Automation::new(hwnd, x_y, items, &layout, name, focus);
     popup.attach(State {
         keyboard,
-        focus: Cell::new(
-            keyboard
-                .then(|| navigate(items, None, Direction::First))
-                .flatten(),
-        ),
+        focus: Cell::new(focus),
+        automation,
         pressed: Cell::new(None),
         result: Cell::new(None),
         destroyed: Cell::new(false),
@@ -147,6 +153,9 @@ pub(super) fn show(
             }
             UpdateWindow(hwnd);
         }
+    }
+    if state.result.get().is_none() {
+        state.automation.opened();
     }
     run_modal(state)
 }
@@ -277,6 +286,7 @@ impl Drop for Window {
 }
 
 struct State {
+    automation: Automation,
     keyboard: bool,
     focus: Cell<Option<usize>>,
     pressed: Cell<Option<(u32, usize)>>,
@@ -293,6 +303,15 @@ impl State {
             return;
         }
         self.result.set(Some(result));
+        if let Ok(Some(action)) = result
+            && let Some(index) = self
+                .items
+                .iter()
+                .position(|item| item.action == Some(action))
+        {
+            self.automation.invoked(index);
+        }
+        self.automation.closed();
         // SAFETY: This is the owned popup. Hiding/releasing capture may reenter window_proc.
         unsafe {
             ShowWindow(hwnd, SW_HIDE);
@@ -307,6 +326,7 @@ impl State {
         if self.focus.replace(index) != index {
             // SAFETY: Invalidates only the live popup, which repaints from this state.
             unsafe { InvalidateRect(hwnd, null(), 0) };
+            self.automation.focus(index);
         }
     }
 
@@ -375,6 +395,7 @@ unsafe extern "system" fn window_proc(
     match msg {
         WM_NCDESTROY => {
             state.destroyed.set(true);
+            state.automation.closed();
             if state.result.get().is_none() {
                 state.result.set(Some(Ok(None)));
                 wake_modal();
@@ -398,6 +419,30 @@ unsafe extern "system" fn window_proc(
             return 0;
         }
         _ if state.result.get().is_some() => {}
+        WM_GETOBJECT => {
+            if let Some(result) = state.automation.get_object(wparam, lparam) {
+                return result;
+            }
+        }
+        WM_FOCUS_ITEM | WM_INVOKE_ITEM => {
+            if state.automation.accepts(wparam) {
+                let index = usize::try_from(lparam)
+                    .ok()
+                    .and_then(|encoded| encoded.checked_sub(1));
+                if msg == WM_FOCUS_ITEM && lparam == 0 {
+                    state.focus(hwnd, None);
+                } else if let Some(index) =
+                    index.filter(|&i| state.items.get(i).is_some_and(|item| item.enabled))
+                {
+                    if msg == WM_INVOKE_ITEM {
+                        state.invoke(hwnd, index);
+                    } else {
+                        state.focus(hwnd, Some(index));
+                    }
+                }
+            }
+            return 0;
+        }
         WM_ACTIVATE if wparam as u16 == WA_INACTIVE as u16 => state.close(hwnd, Ok(None)),
         WM_ACTIVATEAPP if wparam == 0 => state.close(hwnd, Ok(None)),
         WM_CANCELMODE | WM_CAPTURECHANGED | WM_KILLFOCUS | WM_CLOSE | WM_DISPLAYCHANGE
