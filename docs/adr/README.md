@@ -26,7 +26,7 @@ The `Status:` line in each ADR is authoritative. Implementation progress is trac
 
 ## Under review
 
-No ADR is under review.
+- [ADR 0018: Isolated mock core and tray instance](0018-isolated-mock-instance.md) (proposed, #180)
 
 ## Writing a new ADR
 

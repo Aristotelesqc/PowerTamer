@@ -65,6 +65,14 @@ contracts, the session-pipe trust model and section 2's no-passthrough rule stan
 sole-journal statement in section 4 (item 3) holds for v0.1 monitors; other persistent
 mutations use ADR 0016's journal. Section contracts, the pipe and the mock boundary stand.*
 
+*[ADR 0018](0018-isolated-mock-instance.md) (proposed, 2026-12-07) partially supersedes section 2
+(Pipe naming) for mock mode with the namespace `\\.\pipe\PowerTamer.Mock.v1.s<session_id>.<tag>`
+and explicit `--mock-pipe` routing in `powertamer-ui`. It extends sections 3 and 5 with an opt-in
+mock tray, a distinct mock visual identity and compile-time exclusion from `stable` builds per
+[ADR 0009](0009-releases-channels-updater.md). The real core's canonical pipe naming
+(`PowerTamer.Core.v1.s<session_id>` and its `s-unknown` fallback), ACLs, peer verification, framing,
+queues, section contracts, and the mock core's zero hardware and journal side effects stand.*
+
 ## Decision
 
 ### 1. Section contracts
