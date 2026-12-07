@@ -6,6 +6,19 @@ pub(in crate::platform::tray) struct Item {
     pub(in crate::platform::tray) action: Option<MenuAction>,
     pub(in crate::platform::tray) enabled: bool,
     pub(in crate::platform::tray) checked: Option<bool>,
+    /// A Segoe Fluent Icons glyph shown before the label.
+    pub(in crate::platform::tray) icon: Option<u16>,
+}
+
+/// Segoe Fluent Icons glyphs, also present in Segoe MDL2 Assets.
+fn glyph(action: MenuAction) -> u16 {
+    match action {
+        MenuAction::ToggleKeepAwake => 0xE706, // Brightness: the PC stays awake.
+        MenuAction::RestoreMonitors => 0xE7F4, // TVMonitor.
+        MenuAction::OpenLogs => 0xE838,        // FolderOpen.
+        MenuAction::ToggleAutostart => 0xE7E8, // PowerButton: starts with Windows.
+        MenuAction::Quit => 0xE711,            // Cancel, as in Windows 11 "Close window".
+    }
 }
 
 /// Status rows that only restate what the menu already shows: the core is running,
@@ -29,6 +42,7 @@ pub(in crate::platform::tray) fn items(
             action: None,
             enabled: false,
             checked: None,
+            icon: None,
         });
     let autostart_status =
         notice
@@ -41,6 +55,7 @@ pub(in crate::platform::tray) fn items(
                 action: None,
                 enabled: false,
                 checked: None,
+                icon: None,
             });
     let commands = MenuAction::ALL.map(|action| {
         let (key, enabled, checked) = match action {
@@ -63,6 +78,7 @@ pub(in crate::platform::tray) fn items(
             action: Some(action),
             enabled,
             checked,
+            icon: Some(glyph(action)),
         }
     });
     status.chain(autostart_status).chain(commands).collect()
@@ -196,6 +212,26 @@ mod tests {
     }
 
     #[test]
+    fn commands_have_distinct_icons_and_status_rows_have_none() {
+        let state = TrayState::from_core(MonitorStatus::default(), false, true, false);
+        let unknown = AutostartItem::default();
+        let rows = items(state, true, unknown, unknown.status_key(), str::to_owned);
+        assert!(
+            rows.iter()
+                .filter(|row| row.action.is_none())
+                .all(|row| row.icon.is_none())
+        );
+        let mut icons: Vec<_> = rows
+            .iter()
+            .filter_map(|row| row.action.and(row.icon))
+            .collect();
+        assert_eq!(icons.len(), MenuAction::ALL.len());
+        icons.sort_unstable();
+        icons.dedup();
+        assert_eq!(icons.len(), MenuAction::ALL.len());
+    }
+
+    #[test]
     fn navigation_wraps_and_skips_disabled_items() {
         let state = TrayState::from_core(MonitorStatus::default(), false, false, true);
         let rows = items(state, false, AutostartItem::default(), None, str::to_owned);
@@ -219,6 +255,7 @@ mod tests {
                 action: Some(MenuAction::Quit),
                 enabled: index != 2,
                 checked: None,
+                icon: None,
             })
             .collect();
         assert_eq!(label_parts(labels[0]), ("& É".to_owned(), Some('É')));
