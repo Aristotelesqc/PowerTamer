@@ -59,7 +59,8 @@ can proceed once the deadline response releases the shared config lane. While th
 remains unknown, `observed_context.apply_pending` is `true` and `active` is `null`. Late completion
 publishes the resulting observation. The tray distinguishes a failed save from a failed live
 apply. Observation events also advance section revisions.
-Competitor refreshes that only update observation timestamps leave the revision unchanged.
+Competitor refreshes that only update observation timestamps, or move evidence between
+`observed` and `stale` while a refresh runs, leave the revision unchanged.
 
 A dispatched write can still commit after its connection closes, and remaining subscribers
 receive the result. Shutdown closes admission and disconnects clients. A dispatched pipe write

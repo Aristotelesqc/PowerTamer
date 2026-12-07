@@ -825,12 +825,22 @@ fn same_competitor_fields(previous: &Value, current: &Value) -> bool {
                         .get(field)
                         .is_some_and(|updated| match field.as_str() {
                             "observed_at_utc_ms" => true,
+                            // Each refresh marks the retained evidence stale, then publishes the
+                            // new sample. That round trip alone must not advance the revision.
+                            "freshness" => freshness_class(value) == freshness_class(updated),
                             "process" | "setting" => same_competitor_fields(value, updated),
                             _ => value == updated,
                         })
                 })
         }
         _ => previous == current,
+    }
+}
+
+fn freshness_class(freshness: &Value) -> Option<&str> {
+    match freshness.as_str() {
+        Some("observed" | "stale") => Some("sampled"),
+        other => other,
     }
 }
 

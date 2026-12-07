@@ -1076,7 +1076,7 @@ fn slow_write_leaves_another_clients_reads_and_events_live() {
 }
 
 #[test]
-fn competitor_comparison_ignores_observation_time_but_tracks_freshness_and_data() {
+fn competitor_comparison_ignores_refresh_churn_but_tracks_sampling_state_and_data() {
     let previous = json!({
         "tool_id":"powertoys_awake", "detection_source":"process_and_config", "active":null,
         "process":{"value":true,"freshness":"observed","observed_at_utc_ms":10},
@@ -1086,9 +1086,19 @@ fn competitor_comparison_ignores_observation_time_but_tracks_freshness_and_data(
     refreshed["process"]["observed_at_utc_ms"] = json!(20);
     refreshed["setting"]["observed_at_utc_ms"] = json!(20);
     assert!(same_competitor_fields(&previous, &refreshed));
+    // A refresh first republishes the retained evidence as stale, then the new sample.
     let mut stale = refreshed.clone();
+    stale["process"]["freshness"] = json!("stale");
     stale["setting"]["freshness"] = json!("stale");
-    assert!(!same_competitor_fields(&previous, &stale));
+    assert!(same_competitor_fields(&previous, &stale));
+    assert!(same_competitor_fields(&stale, &refreshed));
+    let mut pending = refreshed.clone();
+    pending["setting"]["freshness"] = json!("pending");
+    pending["setting"]["observed_at_utc_ms"] = json!(null);
+    assert!(!same_competitor_fields(&previous, &pending));
+    let mut unavailable = refreshed.clone();
+    unavailable["process"]["freshness"] = json!("unavailable");
+    assert!(!same_competitor_fields(&previous, &unavailable));
     refreshed["process"]["value"] = json!(false);
     assert!(!same_competitor_fields(&previous, &refreshed));
 }
