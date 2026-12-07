@@ -15,7 +15,7 @@ code will be written by AI agents.
 
 ## Decision
 
-*Partially superseded by proposed [ADR 0017](0017-icon-sources.md#decision) (2026-12-05): the
+*Partially superseded by [ADR 0017](0017-icon-sources.md#decision) (2026-12-05): the
 Icons row becomes Segoe Fluent Icons first, monochrome Fluent UI System Icons SVGs where it has no
 fitting glyph, custom monoline SVGs last. All other rows of this Decision stand.*
 

@@ -35,7 +35,7 @@ Icons are the `.pt-icon` primitive (`components/icon.css`): an element with `cla
 the icon chosen through a custom property (`style="--icon: var(--icon-chevron-right)"`), drawn as a
 `currentColor` mask. The icon variables live in `icons.css`, in the `base` layer.
 
-*Partially superseded by proposed [ADR 0017](0017-icon-sources.md#decision) (2026-12-05), for
+*Partially superseded by [ADR 0017](0017-icon-sources.md#decision) (2026-12-05), for
 symbol glyphs only: they are characters in `aria-hidden="true"` markup, styled with
 `--font-symbol` by a `.pt-*` component rule, not `.pt-icon` masks. SVG icons keep this primitive,
 with `forced-color-adjust: none` under `forced-colors: active`. All layer, token, class and

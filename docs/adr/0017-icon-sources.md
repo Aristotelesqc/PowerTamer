@@ -1,6 +1,6 @@
 # ADR 0017: Icon sources for the settings window
 
-- Status: proposed
+- Status: accepted
 - Date: 2026-12-05
 - Supersedes: the Icons row of [ADR 0001](0001-ui-stack.md#decision) and, for symbol glyphs only,
   the icon paragraph of [ADR 0002](0002-css-architecture.md#decision)
