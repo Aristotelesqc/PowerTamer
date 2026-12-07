@@ -28,6 +28,15 @@ distributed, the repository needs one unambiguous contract for:
 helper security model) and `0008` is reserved for `#48` (Process Lasso migration / coexistence
 architecture).
 
+*Partially superseded by [ADR 0007](0007-elevated-helper.md) (2026-12-05): Context, the
+section 3 packaging bullet and section 3's "Elevated helper trust boundary" describe a separate
+`powertamer-elevated.exe`. The elevated roles are instead a protected Program Files copy of the
+same `powertamer.exe`, updated only by an elevated maintenance step that verifies the pinned
+Minisign signature inside protected staging. The per-user layout, safe swap, `.prev`, the rule
+never to cross the privilege boundary silently and the fail-closed version and
+`elevated_helper_protocol_version` checks stand; ADR 0007's Alignment section adds the drain
+and fan-handback conditions before either swap.*
+
 *Partially superseded by proposed [ADR 0016](0016-persistent-mutations.md) (2026-12-05), §§2, 4:
 section 3's drain before a swap and `schema_ceilings.journal` cover every journal store
 PowerTamer keeps, not only the v0.1 monitor journal. The swap, `.prev` and fail-closed

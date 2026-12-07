@@ -54,6 +54,13 @@ provenance fields and retain their simulated origin.*
 *The versioned named-pipe framing, ACLs, language-neutral error/state model, core-computed action
 eligibility, and mock provenance boundary stand.*
 
+*Partially superseded by [ADR 0007](0007-elevated-helper.md) (2026-12-05): the separate
+`powertamer-elevated` executable in Context becomes elevated roles of the same `powertamer.exe`,
+a protected copy started by fixed Task Scheduler roles over its own private pipe, never through
+the section 2 session-pipe check. The sole-journal statement in section 4 (item 3) holds for
+v0.1 monitors; privileged records live in the helper's protected store (#78). The section
+contracts, the session-pipe trust model and section 2's no-passthrough rule stand.*
+
 *Partially superseded by proposed [ADR 0016](0016-persistent-mutations.md) (2026-12-05), §2: the
 sole-journal statement in section 4 (item 3) holds for v0.1 monitors; other persistent
 mutations use ADR 0016's journal. Section contracts, the pipe and the mock boundary stand.*
