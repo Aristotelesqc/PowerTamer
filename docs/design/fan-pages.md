@@ -511,7 +511,8 @@ in the local display zone. Keep user labels, device labels and version numbers a
 
 ### Catalog map
 
-Provisional: settled with the fan section contract.
+This is a provisional Markdown inventory of proposed messages. The implementation slices
+will supply the shipping catalogs using the fan section contract.
 
 Follow [ADR 0003](../adr/0003-interface-language.md) and
 [ADR 0010](../adr/0010-message-catalogs.md). Use `fans.ftl` in each locale for module copy and
@@ -527,10 +528,18 @@ Fluent selector per plural or value family. Reuse existing shell vocabulary wher
 including `ui-on`, `ui-off`, `ui-loading`, `ui-disconnected`, `ui-disconnected-message`,
 `ui-reconnect`, `ui-simulated`, `ui-simulated-message` and `ui-unknown`.
 
-Main copy below is proposed for both catalogs. Braced arguments are localized display values
-unless identified as raw selectors. Single words separated by slashes in wireframes represent
-individually keyed choices. The compact inventory after the main copy uses exact suffixes for
-the remaining strings.
+Main copy below is proposed for both catalogs. A Fluent placeable such as `{ $index }` marks
+a placeholder. Pass localized display values unless a raw selector is specified.
+
+- `$index` and `$count` are the one-based position and total for a point or step.
+- `$unit` is the unit label. `$temperature`, `$demand`, `$min` and `$max` are formatted
+  values with units.
+- `$field` and `$action` are localized labels. `$target`, `$input` and `$owner` are the
+  resolved display names. `$versions` is the formatted list of tested versions.
+
+Slash-separated choices in wireframes are individually keyed. For each implementation slice,
+parse both actual Fluent catalogs and check matching message IDs, attributes and placeholder
+names. Check the supplied argument types against the contract.
 
 - `fans-module-name` — Cooling / Refroidissement
 - `fans-back-to-module` — Back to Cooling / Retour au refroidissement
@@ -547,36 +556,41 @@ the remaining strings.
 - `fans-backend-native` — Native / Natif
 - `fans-backend-delegated` — Fan Control delegation / Délégation à Fan Control
 - `fans-allow-control` — Allow control / Autoriser le pilotage
+- `fans-current-control` — Current control / Pilotage actuel
+- `fans-local-control-settings` — Local control settings / Réglages locaux du pilotage
 - `fans-current-owner` — Current owner / Responsable du pilotage
 - `fans-device-automatic` — Device automatic / Mode automatique de l’appareil
 - `fans-effective-mode` — Effective mode / Mode en vigueur
 - `fans-desired-target` — Desired target / Cible demandée
 - `fans-verified-target` — Verified target / Cible vérifiée
+- `fans-session-override` — Session override / Pilotage temporaire de la session
 - `fans-manual-override` — Manual override / Pilotage manuel temporaire
 - `fans-release-override` — Release override / Mettre fin au pilotage manuel
 - `fans-rearm` — Rearm / Réarmer
 - `fans-safety-floor` — Safety floor / Seuil minimal de sécurité
 - `fans-curve-preview` — Curve preview / Aperçu de la courbe
 - `fans-curve-points` — Curve points / Points de la courbe
-- `fans-temperature-axis` — Temperature ({unit}) / Température ({unit})
-- `fans-demand-axis` — Fan demand ({unit}) / Demande de ventilation ({unit})
+- `fans-temperature-axis` — Temperature (`{ $unit }`) / Température (`{ $unit }`)
+- `fans-demand-axis` — Fan demand (`{ $unit }`) / Demande de ventilation (`{ $unit }`)
 - `fans-live-operating-point` — Live operating point / Point de fonctionnement actuel
 - `fans-select-point` — Select point / Sélectionner un point
 - `fans-add-point` — Add point / Ajouter un point
-- `fans-delete-point` — Delete point / Supprimer le point
-- `fans-point-name` — Point {index} of {count}, {temperature}, {demand} /
-  Point {index} sur {count}, {temperature}, {demand}
-- `fans-point-added` — Point added at {temperature}, {demand}. /
-  Point ajouté à {temperature}, {demand}.
-- `fans-point-removed` — Point {index} deleted. / Point {index} supprimé.
-- `fans-point-limit` — Point {index} has reached the limit. /
-  Le point {index} a atteint la limite.
-- `fans-point-moved` — Point {index} moved to {temperature}, {demand}. /
-  Point {index} déplacé à {temperature}, {demand}.
-- `fans-point-number-label` — {field}, point {index} / {field}, point {index}
-- `fans-delete-point.label` — Delete point {index} / Supprimer le point {index}
-- `fans-row-action-label` — {action} for {target} / {action} pour {target}
+- `fans-point-name` — Point `{ $index }` of `{ $count }`, `{ $temperature }`, `{ $demand }` /
+  Point `{ $index }` sur `{ $count }`, `{ $temperature }`, `{ $demand }`
+- `fans-point-added` — Point added at `{ $temperature }`, `{ $demand }`. /
+  Point ajouté à `{ $temperature }`, `{ $demand }`.
+- `fans-point-removed` — Point `{ $index }` deleted. / Point `{ $index }` supprimé.
+- `fans-point-limit` — Point `{ $index }` has reached the limit. /
+  Le point `{ $index }` a atteint la limite.
+- `fans-point-moved` — Point `{ $index }` moved to `{ $temperature }`, `{ $demand }`. /
+  Point `{ $index }` déplacé à `{ $temperature }`, `{ $demand }`.
+- `fans-point-number-label` — `{ $field }`, point `{ $index }` /
+  `{ $field }`, point `{ $index }`
+- `fans-row-action-label` — `{ $action }` for `{ $target }` /
+  `{ $action }` pour `{ $target }`
 - `fans-save-revision` — Save revision / Enregistrer la révision
+- `fans-save-revision-description` — Saved revisions stay inactive until activated. /
+  Les révisions enregistrées restent inactives jusqu’à leur activation.
 - `fans-discard-changes` — Discard changes / Abandonner les modifications
 - `fans-ignore-hysteresis` — Ignore hysteresis at limits / Ignorer l’hystérésis aux limites
 - `fans-ignore-hysteresis-description` — The response timer still runs at the limits. /
@@ -600,7 +614,7 @@ the remaining strings.
 - `fans-external-keep-description` — Keep the file and create an inactive revision for review
   if the changes can be read. / Conserver le fichier et créer une révision inactive à examiner
   si les modifications peuvent être lues.
-- `fans-tested-versions` — Tested versions {versions} / Versions testées {versions}
+- `fans-tested-versions` — Tested versions `{ $versions }` / Versions testées `{ $versions }`
 - `fans-remap-sensor` — Remap sensor / Associer un autre capteur
 - `fans-save-binding` — Save binding / Enregistrer l’association
 - `fans-install-pawnio` — Install PawnIO / Installer PawnIO
@@ -615,12 +629,27 @@ the remaining strings.
 - `fans-calibrate` — Calibrate / Étalonner
 - `fans-calibration-start` — Start calibration / Démarrer l’étalonnage
 - `fans-calibration-cancel` — Cancel calibration / Annuler l’étalonnage
-- `fans-calibration-step` — Step {index} of {count} / Étape {index} sur {count}
+- `fans-calibration-step` — Step `{ $index }` of `{ $count }` /
+  Étape `{ $index }` sur `{ $count }`
 - `profiles-preview-changes` — Preview changes / Aperçu des modifications
 - `profiles-activate-manually` — Activate manually / Activer manuellement
 - `profiles-release-selection` — Release selection / Désactiver la sélection
 - `tiers-profile-bindings` — Profile bindings / Associations de profils
 - `tiers-enable-profile-bindings` — Enable profile bindings / Activer les associations de profils
+
+The English example pairs the visible Delete point text with its accessible `.label` attribute.
+
+```fluent
+fans-delete-point = Delete point
+    .label = Delete point { $index }
+```
+
+The French example uses the same structure and placeholder.
+
+```fluent
+fans-delete-point = Supprimer le point
+    .label = Supprimer le point { $index }
+```
 
 Reason keys use the `fans-reason-` prefix. The contract maps each core reason code to an exact
 key, with a generic fallback for newer codes. The same key can describe a disabled action,
@@ -647,10 +676,10 @@ an inline state or a notice body. Use the narrowest applicable reason.
 - `sample-gap` — Some readings are missing. / Certains relevés sont manquants.
 - `priming-window` — Collecting readings for the averaging window… /
   Collecte des relevés pour la période de calcul de la moyenne…
-- `missing-input` — The input {input} could not be found. /
-  L’entrée {input} est introuvable.
-- `ambiguous-input` — More than one source matches {input}. /
-  Plusieurs sources correspondent à {input}.
+- `missing-input` — The input `{ $input }` could not be found. /
+  L’entrée `{ $input }` est introuvable.
+- `ambiguous-input` — More than one source matches `{ $input }`. /
+  Plusieurs sources correspondent à `{ $input }`.
 - `inactive-definition` — This definition is inactive. / Cette définition est inactive.
 - `invalid-definition` — Check the highlighted settings. /
   Vérifiez les paramètres signalés.
@@ -662,8 +691,8 @@ an inline state or a notice body. Use the narrowest applicable reason.
 - `safe-cooling-unverified` — Read-only. Safe cooling if control or readings stop has not
   been verified for this mode. / Lecture seule. Le refroidissement sûr en cas d’arrêt du
   pilotage ou des relevés n’a pas été vérifié pour ce mode.
-- `external-owner` — {owner} controls this fan. Release it there before rearming. /
-  {owner} pilote ce ventilateur. Libérez-le dans cet outil avant de le réarmer.
+- `external-owner` — `{ $owner }` controls this fan. Release it there before rearming. /
+  `{ $owner }` pilote ce ventilateur. Libérez-le dans cet outil avant de le réarmer.
 - `owner-unknown` — The current owner is uncertain. / Le responsable du pilotage est incertain.
 - `other-session` — Another Windows session has control. /
   Une autre session Windows détient le contrôle.
@@ -683,8 +712,8 @@ an inline state or a notice body. Use the narrowest applicable reason.
 - `operation-failed` — The operation failed. / L’opération a échoué.
 - `revision-conflict` — This revision changed. Reload before saving. /
   Cette révision a changé. Rechargez-la avant d’enregistrer.
-- `bounds` — Enter a value from {min} to {max}. /
-  Entrez une valeur comprise entre {min} et {max}.
+- `bounds` — Enter a value from `{ $min }` to `{ $max }`. /
+  Entrez une valeur comprise entre `{ $min }` et `{ $max }`.
 - `point-order` — Temperatures must increase from one point to the next. /
   Les températures doivent augmenter d’un point à l’autre.
 
@@ -729,8 +758,9 @@ a Fluent selector with an unknown fallback and the same data signature in both l
   cancelling, restoring, success, cancelled, failed), `calibration-duty`, `calibration-rpm`,
   `calibration-table`, `calibration-qualification`.
 - `fans-` display units: `unit-celsius`, `unit-percent`, `unit-rpm`, `unit-points`,
-  `unit-points-per-tick`, `unit-milliseconds`, `unit-seconds`, `unit-minutes` and their
-  `.spoken` attributes. Format any additional qualified quantity with its own unit message.
+  `unit-points-per-tick`, `unit-milliseconds`, `unit-seconds`, `unit-minutes`. Each unit
+  message has a `.spoken` attribute. Format any additional qualified quantity with its own
+  unit message.
 - Additional `fans-reason-` keys: `number`, `step`, `point-limit`, `point-slot`,
   `point-minimum`, `definition-in-use`, `cycle`, `mixed-units`, `input-count`,
   `trigger-order`, `unsafe-target`, `missing-feedback`, `safety-trip`, `stalled-fan`,
@@ -739,6 +769,7 @@ a Fluent selector with an unknown fallback and the same data signature in both l
   `calibration-invalid`, `calibration-timeout`, `leader-unavailable` (missing, stale, yielded,
   failed), `no-automatic-handback`, `projection-unavailable`, `configuration-conflict`,
   `backend-missing`, `helper-unavailable`, `journal-unavailable`, `rearm-required`,
+  `recovery-incomplete`, `task-removal-deferred`,
   `pawnio-cancelled`, `pawnio-incompatible`, `pawnio-verification-failed`,
   `pawnio-install-failed`, `profile-conflict`, `revision-pinned`, `unknown`.
 - `profiles-` shared labels: `title`, `new-profile`, `type`, `select-pinned-revision`,
