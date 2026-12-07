@@ -1,6 +1,6 @@
 # ADR 0007: Privilege boundary and elevated helper
 
-- Status: proposed
+- Status: accepted
 - Date: 2026-12-05
 - Supersedes: the separate `powertamer-elevated` executable in
   [docs/spec.md](../spec.md#architecture), the Context of

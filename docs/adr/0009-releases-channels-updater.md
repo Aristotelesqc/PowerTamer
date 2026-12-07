@@ -28,7 +28,7 @@ distributed, the repository needs one unambiguous contract for:
 helper security model) and `0008` is reserved for `#48` (Process Lasso migration / coexistence
 architecture).
 
-*Partially superseded by proposed [ADR 0007](0007-elevated-helper.md) (2026-12-05): Context, the
+*Partially superseded by [ADR 0007](0007-elevated-helper.md) (2026-12-05): Context, the
 section 3 packaging bullet and section 3's "Elevated helper trust boundary" describe a separate
 `powertamer-elevated.exe`. The elevated roles are instead a protected Program Files copy of the
 same `powertamer.exe`, updated only by an elevated maintenance step that verifies the pinned
