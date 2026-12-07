@@ -42,6 +42,23 @@ use windows_sys::w;
 const ICON_ID: u16 = 1;
 const NIN_KEYSELECT: u32 = NIN_SELECT | 1;
 
+/// # Safety
+/// The lParam must be null or point to the terminated UTF-16 string from WM_SETTINGCHANGE.
+pub(super) unsafe fn is_immersive_color_set(lparam: LPARAM) -> bool {
+    if lparam == 0 {
+        return false;
+    }
+    let value = lparam as *const u16;
+    "ImmersiveColorSet"
+        .encode_utf16()
+        .chain([0])
+        .enumerate()
+        .all(|(index, ch)| {
+            // SAFETY: Compare only through the terminator or first mismatch.
+            unsafe { *value.add(index) == ch }
+        })
+}
+
 pub fn opens_menu(lparam: LPARAM) -> bool {
     (lparam >> 16) as u16 == ICON_ID
         && matches!(u32::from(lparam as u16), WM_CONTEXTMENU | NIN_KEYSELECT)

@@ -18,7 +18,9 @@ use crate::platform::messages::{
     WM_APP_KEEP_AWAKE_LANGUAGE, WM_APP_SYNC_LOCK_TIMER, WM_APP_SYNC_RESTORE_TIMER,
     WM_APP_TRAY_APPEARANCE, WM_APP_TRAY_MENU_READY, WM_APP_TRAY_STATUS, WM_TRAY_CALLBACK,
 };
-use crate::platform::tray::{Adapter, MenuRequest, dismiss_menu, opens_menu};
+use crate::platform::tray::{
+    Adapter, MenuRequest, dismiss_menu, is_immersive_color_set, opens_menu,
+};
 use crate::tray::{
     AutostartItem, MenuAction, MonitorStatus, Presentation, Refresh, TrayState,
     autostart_failure_key,
@@ -1273,7 +1275,8 @@ fn handle_message(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESU
     }
     if (matches!(msg, WM_DPICHANGED | WM_SYSCOLORCHANGE)
         || (msg == WM_SETTINGCHANGE
-            && (wparam == SPI_SETHIGHCONTRAST as usize || is_immersive_color_set(lparam))))
+            // SAFETY: This is the lParam of the active WM_SETTINGCHANGE dispatch.
+            && (wparam == SPI_SETHIGHCONTRAST as usize || unsafe { is_immersive_color_set(lparam) })))
         && !ctx.tray_appearance_pending.replace(true)
         && !ctx.notifier.post(WM_APP_TRAY_APPEARANCE, ctx.logger)
     {
@@ -1402,22 +1405,6 @@ fn dispatch_window_observation(
             0
         }
     }
-}
-
-fn is_immersive_color_set(lparam: LPARAM) -> bool {
-    if lparam == 0 {
-        return false;
-    }
-    let value = lparam as *const u16;
-    "ImmersiveColorSet"
-        .encode_utf16()
-        .chain([0])
-        .enumerate()
-        .all(|(index, ch)| {
-            // SAFETY: WM_SETTINGCHANGE supplies a terminated UTF-16 string. Comparing
-            // through the terminator or first mismatch avoids reading past it.
-            unsafe { *value.add(index) == ch }
-        })
 }
 
 fn decode_power_broadcast(event: u32, lparam: LPARAM) -> Option<Observation> {
