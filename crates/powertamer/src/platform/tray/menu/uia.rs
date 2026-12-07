@@ -455,11 +455,11 @@ mod tests {
     #[test]
     fn set_properties_include_grayed_rows_and_exclude_layout_dividers() {
         let items = super::super::model::items(
-            TrayState::from_core(MonitorStatus::default(), false, false, true),
+            &TrayState::from_core(MonitorStatus::default(), false, false, true),
             false,
             AutostartItem::default(),
             None,
-            str::to_owned,
+            |key, _| key.to_owned(),
         );
         let work = RECT {
             right: 1600,
