@@ -6,9 +6,9 @@ use std::mem::size_of;
 use std::ptr::{null, null_mut};
 use windows_sys::Win32::Foundation::{COLORREF, HWND, POINT, RECT};
 use windows_sys::Win32::Graphics::Dwm::{
-    DWMSBT_NONE, DWMSBT_TRANSIENTWINDOW, DWMWA_SYSTEMBACKDROP_TYPE, DWMWA_USE_IMMERSIVE_DARK_MODE,
-    DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND, DwmExtendFrameIntoClientArea,
-    DwmSetWindowAttribute,
+    DWMSBT_NONE, DWMSBT_TRANSIENTWINDOW, DWMWA_CLOAK, DWMWA_SYSTEMBACKDROP_TYPE,
+    DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
+    DwmExtendFrameIntoClientArea, DwmSetWindowAttribute,
 };
 use windows_sys::Win32::Graphics::Gdi::{
     BeginPaint, COLOR_GRAYTEXT, COLOR_HIGHLIGHT, COLOR_HIGHLIGHTTEXT, COLOR_MENU, COLOR_MENUTEXT,
@@ -120,6 +120,16 @@ impl Appearance {
         )
         .then(|| tint_alpha(light));
         Self { colors, acrylic }
+    }
+}
+
+/// Hides or reveals the popup in composition only. A cloaked window is still visible
+/// to USER, so it receives WM_PAINT.
+pub(super) fn cloak(hwnd: HWND, cloaked: bool) -> bool {
+    let value = i32::from(cloaked);
+    // SAFETY: hwnd is the live popup and DWMWA_CLOAK takes a 32-bit BOOL.
+    unsafe {
+        DwmSetWindowAttribute(hwnd, DWMWA_CLOAK as u32, (&value as *const i32).cast(), 4) >= 0
     }
 }
 
