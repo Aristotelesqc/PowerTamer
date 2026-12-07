@@ -852,7 +852,7 @@ fn coordinator_loop(
                     && !remote
                     && display_state != Some(DisplayState::Off)
                 {
-                    pool.request_restore_owned(false);
+                    pool.request_restore_with_followups(false);
                 }
             }
             CoordinatorJob::DisplayChangeReconcile {
@@ -1072,6 +1072,15 @@ impl crate::platform::window::WindowObserver for MonitorRuntime {
                 if let Some(cmd) = self.cancel_lock_timer(logger, "session_unlock", true) {
                     cmds.push(cmd);
                 }
+                self.send(CoordinatorJob::RequestRestore {
+                    at_lock_screen: false,
+                });
+            }
+            Observation::UserPresence(UserPresence::Present)
+                if self.startup_reconciled
+                    && state.locked() != Some(true)
+                    && self.cached_display_state != Some(DisplayState::Off) =>
+            {
                 self.send(CoordinatorJob::RequestRestore {
                     at_lock_screen: false,
                 });

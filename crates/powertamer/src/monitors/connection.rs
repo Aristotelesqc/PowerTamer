@@ -64,6 +64,7 @@ pub struct DisplayTarget {
 /// Selects which active target needs the optional serial lookup.
 #[derive(Clone, Copy)]
 pub enum ConnectionQuery<'a> {
+    Topology,
     Instance(&'a str),
     Connector(&'a ConnectionEvidence),
 }
@@ -72,6 +73,7 @@ pub enum ConnectionQuery<'a> {
 impl ConnectionQuery<'_> {
     fn matches(self, resource_id: &str, adapter_path: &str, target_id: u32) -> bool {
         match self {
+            Self::Topology => false,
             Self::Instance(instance) => resource_ids_equal(resource_id, instance),
             Self::Connector(evidence) => evidence.matches_connector(adapter_path, target_id),
         }

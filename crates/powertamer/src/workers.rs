@@ -140,6 +140,7 @@ enum WorkerIntent {
 #[derive(Debug, Clone, Copy, Default)]
 struct RestoreIntent {
     check_already_on: bool,
+    return_only: bool,
     followup: RestoreFollowup,
 }
 
@@ -148,7 +149,7 @@ enum RestoreFollowup {
     #[default]
     None,
     Schedule(FollowupAuthorization),
-    Timed(FollowupAuthorization),
+    Timed(FollowupAuthorization, usize),
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -196,6 +197,7 @@ struct MonitorSlot {
     degraded: bool,
     relinquished: bool,
     followups: Option<RestoreFollowups>,
+    lost_records: HashSet<String>,
 }
 
 type RestoreCallback = Arc<dyn Fn() + Send + Sync>;
@@ -491,7 +493,10 @@ impl MonitorWorkerPool {
                 slot.pending = Some(WorkerCommand {
                     generation: slot.generation,
                     intent: WorkerIntent::Restore(RestoreIntent {
-                        followup: RestoreFollowup::Timed(followups.authorization),
+                        followup: RestoreFollowup::Timed(
+                            followups.authorization,
+                            followups.next - 1,
+                        ),
                         ..RestoreIntent::default()
                     }),
                     max_attempts: 1,
@@ -887,6 +892,7 @@ impl MonitorWorkerPool {
 
         let mut to_restore: Vec<String> = Vec::new();
         let mut to_restore_keys: HashSet<String> = HashSet::new();
+        let mut return_keys = HashSet::new();
         let now_utc = self.shared.clock.now_utc_rfc3339();
 
         for entry in entries {
@@ -895,6 +901,30 @@ impl MonitorWorkerPool {
                 continue;
             }
             let presence = snapshot.find_monitor(&entry.resource_id);
+            if entry.missing_since_utc.is_some()
+                && entry.phase != EntryPhase::Relinquished
+                && !shutting_down
+                && can_authorize_shared(
+                    &auth,
+                    gate_held,
+                    !self.shared.journal.is_degraded(),
+                    display_yielded,
+                    false,
+                )
+                .is_ok()
+                && has_active_display_path(&self.shared, &presence)
+            {
+                if return_keys.insert(key) {
+                    self.enqueue_restore(
+                        &entry.resource_id,
+                        RestoreIntent {
+                            return_only: true,
+                            ..RestoreIntent::default()
+                        },
+                    );
+                }
+                continue;
+            }
             let is_opted_in =
                 Self::instance_settings_from_map(&instance_settings, &entry.resource_id).opted_in
                     && match &presence {
@@ -1039,7 +1069,6 @@ impl MonitorWorkerPool {
                                 target.operation = Operation::Off;
                                 target.generation = target.generation.saturating_add(1);
                                 target.observed_state = observed_state;
-                                target.missing_since_utc = None;
                                 target.updated_at_utc = now_utc.clone();
                                 if observed_state.is_none() {
                                     target.phase = EntryPhase::Applied;
@@ -1069,7 +1098,6 @@ impl MonitorWorkerPool {
                                 target.phase = EntryPhase::RecoveryOnly;
                                 target.generation = target.generation.saturating_add(1);
                                 target.observed_state = observed_state;
-                                target.missing_since_utc = None;
                                 target.updated_at_utc = now_utc.clone();
                                 return true;
                             }
@@ -1107,8 +1135,7 @@ impl MonitorWorkerPool {
         }
     }
 
-    /// Handles `WM_DISPLAYCHANGE`: clears `missing_since_utc` for reappeared monitors, retries
-    /// any pending allowed restore, and reconciles remaining entries.
+    /// Checks reappeared monitors, retries pending allowed restores, and reconciles other entries.
     pub fn on_display_change(&self, locked: Option<bool>, display_state: DisplayState) {
         if !self.shared.journal.holds_gate() {
             return;
@@ -1127,45 +1154,6 @@ impl MonitorWorkerPool {
         let entries = self.shared.journal.entries();
         if entries.is_empty() {
             return;
-        }
-
-        let now_utc = self.shared.clock.now_utc_rfc3339();
-        let mut found_ids: HashSet<String> = HashSet::new();
-        for entry in &entries {
-            if entry.missing_since_utc.is_some()
-                && matches!(
-                    snapshot.find_monitor(&entry.resource_id),
-                    MonitorPresence::Present(_)
-                )
-            {
-                let rhash = resource_hash(&entry.resource_id);
-                self.shared.logger.info(
-                    "recovery_device_found",
-                    &[
-                        ("record_id", FieldValue::Str(&entry.record_id)),
-                        ("resource_hash", FieldValue::Str(&rhash)),
-                    ],
-                );
-                found_ids.insert(entry.record_id.clone());
-            }
-        }
-        if !found_ids.is_empty() {
-            let _ = self.shared.journal.mutate_batch(
-                |list| {
-                    let mut changed = false;
-                    for target in list.iter_mut() {
-                        if found_ids.contains(&target.record_id)
-                            && target.missing_since_utc.is_some()
-                        {
-                            target.missing_since_utc = None;
-                            target.updated_at_utc = now_utc.clone();
-                            changed = true;
-                        }
-                    }
-                    changed
-                },
-                &self.shared.logger,
-            );
         }
 
         // Seed slot generations and determine which entries have a pending Restore intent.
@@ -1257,6 +1245,10 @@ impl MonitorWorkerPool {
                                 "wake_at_lock_screen_disabled"
                             },
                         });
+                    } else if matches!(presence, MonitorPresence::Missing)
+                        && (slot.worker_running || slot.followups.is_some())
+                    {
+                        // An unrelated topology change must not restart a bounded wake sequence.
                     } else if matches!(presence, MonitorPresence::Ambiguous) {
                         deferred_logs.push(DisplayChangeLog::SkipWarn {
                             record_id: entry.record_id.clone(),
@@ -1548,6 +1540,7 @@ impl MonitorWorkerPool {
                     Ok(RestoreIntent {
                         check_already_on,
                         followup,
+                        ..RestoreIntent::default()
                     })
                 }
             };
@@ -1935,7 +1928,7 @@ fn clear_restore_followups(state: &mut PoolState) {
             matches!(
                 command.intent,
                 WorkerIntent::Restore(RestoreIntent {
-                    followup: RestoreFollowup::Timed(_),
+                    followup: RestoreFollowup::Timed(..),
                     ..
                 })
             )
@@ -2059,6 +2052,10 @@ fn worker_loop(shared: &PoolShared, key: &str, resource_id: &str) {
             }
             WorkerIntent::Restore(intent) => {
                 execute_restore_command(shared, key, resource_id, &next_cmd, intent);
+                if matches!(intent.followup, RestoreFollowup::Timed(_, index) if index + 1 == RESTORE_FOLLOWUP_DELAYS_MS.len())
+                {
+                    finish_lost_monitor_check(shared, key, resource_id, &next_cmd);
+                }
             }
         }
         #[cfg(windows)]
@@ -2470,7 +2467,7 @@ fn check_restore_preconditions(
         if intent.check_already_on && state.shutting_down {
             return Err("shutting_down");
         }
-        if let RestoreFollowup::Timed(authorization) = intent.followup {
+        if let RestoreFollowup::Timed(authorization, _) = intent.followup {
             check_followup_authorization(shared, state, key, authorization)?;
         }
     }
@@ -2536,7 +2533,7 @@ fn schedule_restore_followups(
     };
     let (authorization, timed) = match intent.followup {
         RestoreFollowup::Schedule(authorization) => (authorization, false),
-        RestoreFollowup::Timed(authorization) if verification.is_some() => (authorization, true),
+        RestoreFollowup::Timed(authorization, _) if verification.is_some() => (authorization, true),
         _ => return,
     };
     let callback = {
@@ -2828,10 +2825,102 @@ fn read_exact_on(
         .acquire(&*shared.clock, cmd.deadline_ms)
         .ok_or("ddc_permit_unavailable")?;
     authorize()?;
-    let on = shared.ddc.get_vcp(resource_id, VCP_POWER_MODE) == Ok(VCP_POWER_ON);
+    let result = shared.ddc.get_vcp(resource_id, VCP_POWER_MODE);
     drop(permit);
+    log_followup_read(shared, resource_id, cmd, &result);
     authorize()?;
-    Ok(on)
+    Ok(result == Ok(VCP_POWER_ON))
+}
+
+fn log_followup_read(
+    shared: &PoolShared,
+    resource_id: &str,
+    cmd: &WorkerCommand,
+    result: &Result<u32, DdcError>,
+) {
+    let WorkerIntent::Restore(RestoreIntent {
+        followup: RestoreFollowup::Timed(_, index),
+        ..
+    }) = cmd.intent
+    else {
+        return;
+    };
+    let (code, error_code) = match result {
+        Ok(VCP_POWER_ON) => ("on", 0),
+        Ok(_) => ("non_on", 0),
+        Err(error) => (error.as_str(), error.error_code()),
+    };
+    shared.logger.info(
+        "ddc_restore_followup_read",
+        &[
+            (
+                "resource_hash",
+                FieldValue::Str(&resource_hash(resource_id)),
+            ),
+            (
+                "delay_ms",
+                FieldValue::U64(RESTORE_FOLLOWUP_DELAYS_MS[index]),
+            ),
+            ("result", FieldValue::Str(code)),
+            ("error_code", FieldValue::U64(u64::from(error_code))),
+        ],
+    );
+}
+
+fn has_active_display_path(shared: &PoolShared, presence: &MonitorPresence) -> bool {
+    let MonitorPresence::Present(monitor) = presence else {
+        return false;
+    };
+    shared
+        .discovery
+        .connection_targets(ConnectionQuery::Topology)
+        .is_ok_and(|targets| {
+            let mut exact = targets
+                .iter()
+                .filter(|target| resource_ids_equal(&target.resource_id, &monitor.resource_id));
+            exact.next().is_some_and(|target| {
+                target.available
+                    && target
+                        .display_name
+                        .eq_ignore_ascii_case(&monitor.display_name)
+            }) && exact.next().is_none()
+        })
+}
+
+fn finish_lost_monitor_check(
+    shared: &PoolShared,
+    key: &str,
+    resource_id: &str,
+    cmd: &WorkerCommand,
+) {
+    let missing: Vec<_> = shared
+        .journal
+        .entries()
+        .into_iter()
+        .filter(|entry| {
+            resource_ids_equal(&entry.resource_id, resource_id)
+                && entry.phase.authorizes_automatic_restore()
+                && entry.missing_since_utc.is_some()
+        })
+        .collect();
+    if missing.is_empty() {
+        return;
+    }
+    let Ok(snapshot) = shared.discovery.enumerate() else {
+        return;
+    };
+    let presence = snapshot.find_monitor(resource_id);
+    if has_active_display_path(shared, &presence) {
+        resolve_observed_restore(shared, key, resource_id, cmd, &missing, "active_path");
+    } else if presence == MonitorPresence::Missing {
+        let mut state = shared.state.lock().unwrap_or_else(|p| p.into_inner());
+        if check_restore_preconditions(shared, &state, key, cmd).is_ok()
+            && let Some(slot) = state.slots.get_mut(key)
+        {
+            slot.lost_records
+                .extend(missing.into_iter().map(|entry| entry.record_id));
+        }
+    }
 }
 
 fn resolve_observed_restore(
@@ -2840,7 +2929,7 @@ fn resolve_observed_restore(
     resource_id: &str,
     cmd: &WorkerCommand,
     expected: &[JournalEntry],
-    already_on: bool,
+    observation: &'static str,
 ) {
     let authorized = {
         let state = shared.state.lock().unwrap_or_else(|p| p.into_inner());
@@ -2882,13 +2971,22 @@ fn resolve_observed_restore(
         return;
     }
     let rhash = resource_hash(resource_id);
-    if already_on {
+    if observation == "already_on" {
         shared.logger.info(
             "ddc_restore_already_on",
             &[("resource_hash", FieldValue::Str(&rhash))],
         );
     }
     for id in &removed {
+        if observation == "active_path" {
+            shared.logger.info(
+                "recovery_device_found",
+                &[
+                    ("record_id", FieldValue::Str(id)),
+                    ("resource_hash", FieldValue::Str(&rhash)),
+                ],
+            );
+        }
         shared.logger.info(
             "ddc_restore_outcome",
             &[
@@ -2896,6 +2994,7 @@ fn resolve_observed_restore(
                 ("resource_hash", FieldValue::Str(&rhash)),
                 ("outcome", FieldValue::Str("verified_on")),
                 ("restore_path", FieldValue::Str("exact")),
+                ("observation", FieldValue::Str(observation)),
                 ("observed", FieldValue::U64(u64::from(VCP_POWER_ON))),
             ],
         );
@@ -2910,6 +3009,7 @@ fn resolve_observed_restore(
             return;
         };
         slot.followups = None;
+        slot.lost_records.clear();
         slot.latest_intent = None;
         state.on_restore_succeeded.clone()
     };
@@ -2925,7 +3025,7 @@ fn execute_restore_command(
     cmd: &WorkerCommand,
     intent: RestoreIntent,
 ) {
-    let timed = matches!(intent.followup, RestoreFollowup::Timed(_));
+    let timed = matches!(intent.followup, RestoreFollowup::Timed(..));
     if timed {
         let verification = {
             let state = shared.state.lock().unwrap_or_else(|p| p.into_inner());
@@ -2943,8 +3043,15 @@ fn execute_restore_command(
         };
         if let Some(expected) = verification {
             // A reopened connector match cannot prove a transition on the original write handle.
-            if read_exact_on(shared, key, cmd, resource_id) == Ok(true) {
-                resolve_observed_restore(shared, key, resource_id, cmd, &expected, false);
+            if expected
+                .iter()
+                .any(|entry| entry.missing_since_utc.is_some())
+                && let Ok(snapshot) = shared.discovery.enumerate()
+                && has_active_display_path(shared, &snapshot.find_monitor(resource_id))
+            {
+                resolve_observed_restore(shared, key, resource_id, cmd, &expected, "active_path");
+            } else if read_exact_on(shared, key, cmd, resource_id) == Ok(true) {
+                resolve_observed_restore(shared, key, resource_id, cmd, &expected, "readback");
             }
             return;
         }
@@ -2957,7 +3064,8 @@ fn execute_restore_command(
         .filter(|e| {
             e.resource_id.eq_ignore_ascii_case(resource_id)
                 && (e.phase.authorizes_automatic_restore()
-                    || intent.check_already_on && e.phase == EntryPhase::RestoreUnverified)
+                    || (intent.check_already_on || intent.return_only)
+                        && e.phase == EntryPhase::RestoreUnverified)
         })
         .partition(|e| e.phase.authorizes_automatic_restore());
     let Some(first) = prior_entries.first().or_else(|| unverified.first()) else {
@@ -3002,7 +3110,7 @@ fn execute_restore_command(
     let mut fallback_verified = false;
     let mut write_err: Option<DdcError> = None;
     let mut saw_missing = false;
-    let mut logged_found = false;
+    let mut left_device_list = false;
     let mut attempts_made: u32 = 0;
     let mut connector_allowed = !timed && !prior_entries.is_empty();
     let mut check_on_first = intent.check_already_on;
@@ -3069,6 +3177,10 @@ fn execute_restore_command(
 
         let fallback = match snapshot.find_monitor(resource_id) {
             MonitorPresence::Missing => {
+                if intent.return_only {
+                    return;
+                }
+                left_device_list = true;
                 let candidate = if connector_allowed {
                     match find_restore_fallback(shared, resource_id, &outputs, &prior_entries) {
                         Ok(candidate) => Some(candidate),
@@ -3101,6 +3213,9 @@ fn execute_restore_command(
                 candidate
             }
             MonitorPresence::Ambiguous => {
+                if intent.return_only {
+                    return;
+                }
                 shared.logger.warn(
                     "ddc_restore_attempt",
                     &[
@@ -3129,20 +3244,33 @@ fn execute_restore_command(
                 schedule_restore_followups(shared, key, cmd, verification);
                 return;
             }
-            MonitorPresence::Present(_) => {
-                if !logged_found {
-                    logged_found = true;
-                    for entry in &prior_entries {
-                        if entry.missing_since_utc.is_some() {
-                            shared.logger.info(
-                                "recovery_device_found",
-                                &[
-                                    ("record_id", FieldValue::Str(&entry.record_id)),
-                                    ("resource_hash", FieldValue::Str(&rhash)),
-                                ],
-                            );
-                        }
-                    }
+            presence @ MonitorPresence::Present(_) => {
+                if (left_device_list
+                    || prior_entries
+                        .iter()
+                        .chain(&unverified)
+                        .any(|e| e.missing_since_utc.is_some()))
+                    && has_active_display_path(shared, &presence)
+                {
+                    let expected: Vec<_> = restore_intents
+                        .as_deref()
+                        .unwrap_or(&prior_entries)
+                        .iter()
+                        .chain(&unverified)
+                        .cloned()
+                        .collect();
+                    resolve_observed_restore(
+                        shared,
+                        key,
+                        resource_id,
+                        cmd,
+                        &expected,
+                        "active_path",
+                    );
+                    return;
+                }
+                if intent.return_only {
+                    return;
                 }
                 None
             }
@@ -3176,7 +3304,14 @@ fn execute_restore_command(
                 }
                 Ok(true) => {
                     let expected: Vec<_> = prior_entries.into_iter().chain(unverified).collect();
-                    resolve_observed_restore(shared, key, resource_id, cmd, &expected, true);
+                    resolve_observed_restore(
+                        shared,
+                        key,
+                        resource_id,
+                        cmd,
+                        &expected,
+                        "already_on",
+                    );
                     return;
                 }
                 Ok(false) if prior_entries.is_empty() => {
@@ -3302,7 +3437,10 @@ fn execute_restore_command(
                     confidence: Confidence::Uncertain,
                     generation: cmd.generation,
                     updated_at_utc: now_utc.clone(),
-                    missing_since_utc: None,
+                    missing_since_utc: prior
+                        .missing_since_utc
+                        .clone()
+                        .or_else(|| left_device_list.then(|| now_utc.clone())),
                     ..prior.clone()
                 })
                 .collect();
@@ -3383,7 +3521,6 @@ fn execute_restore_command(
                     .iter()
                     .map(|prior| {
                         let mut entry = prior.clone();
-                        entry.missing_since_utc = None;
                         if is_yield_loss {
                             entry.phase = EntryPhase::Relinquished;
                         }
@@ -3489,7 +3626,7 @@ fn execute_restore_command(
             .filter(|e| e.missing_since_utc.is_none())
             .map(|e| e.record_id.as_str())
             .collect();
-        if saw_missing && !missing_ids.is_empty() {
+        if left_device_list && !missing_ids.is_empty() {
             let now_utc = shared.clock.now_utc_rfc3339();
             let _ = shared.journal.mutate_batch(
                 |list| {
@@ -3553,7 +3690,11 @@ fn execute_restore_command(
         shared
             .semaphore
             .acquire(&*shared.clock, cmd.deadline_ms)
-            .and_then(|_permit| shared.ddc.get_vcp(resource_id, VCP_POWER_MODE).ok())
+            .and_then(|_permit| {
+                let result = shared.ddc.get_vcp(resource_id, VCP_POWER_MODE);
+                log_followup_read(shared, resource_id, cmd, &result);
+                result.ok()
+            })
     } else {
         None
     };
@@ -3617,11 +3758,19 @@ fn execute_restore_command(
                 "verified_fallback_transition"
             } else {
                 // A candidate's state cannot update the owned instance's evidence.
-                if revert_restore_intents(shared, &restore_intents, &prior_entries).is_err() {
+                let missing: Vec<_> = prior_entries
+                    .into_iter()
+                    .zip(&restore_intents)
+                    .map(|(entry, intent)| JournalEntry {
+                        missing_since_utc: intent.missing_since_utc.clone(),
+                        ..entry
+                    })
+                    .collect();
+                if revert_restore_intents(shared, &restore_intents, &missing).is_err() {
                     mark_slot_degraded(shared, key);
                     return;
                 }
-                verification = Some(prior_entries);
+                verification = Some(missing);
                 "fallback_incomplete"
             };
             for id in &record_ids {
@@ -4433,6 +4582,8 @@ mod tests {
             h.pool.wait_idle_for_test();
 
             assert_eq!(h.ddc.write_count(), 2);
+            let mut prior = prior;
+            prior[0].missing_since_utc = Some(prior[0].updated_at_utc.clone());
             assert_eq!(h.journal.entries(), prior);
             assert!(restore_log(&h).contains(r#""outcome":"fallback_incomplete""#));
         }
@@ -4498,10 +4649,11 @@ mod tests {
             h.pool.wait_idle_for_test();
 
             assert_eq!(h.ddc.write_count(), 1);
-            assert_eq!(h.fs.ops().len(), before + 1);
+            let left_device_list = target != MON_A;
+            assert_eq!(h.fs.ops().len(), before + usize::from(left_device_list));
             let entries = h.journal.entries();
             assert_eq!(entries[0].operation, Operation::Off);
-            assert!(entries[0].missing_since_utc.is_some());
+            assert_eq!(entries[0].missing_since_utc.is_some(), left_device_list);
             assert!(restore_log(&h).contains(r#""reason":"missing_after_retries""#));
         }
     }
@@ -4746,6 +4898,63 @@ mod tests {
     }
 
     #[test]
+    fn lost_monitor_incident_waits_for_the_last_followup_and_closes_on_active_return() {
+        for return_early in [true, false] {
+            let h = restore_fallback_harness(if return_early {
+                "return_before_exhaustion"
+            } else {
+                "return_after_exhaustion"
+            });
+            let record_id = h.journal.entries()[0].record_id.clone();
+            let incident = || {
+                h.pool.shared.state.lock().unwrap().slots[&MonitorWorkerPool::key(MON_A)]
+                    .lost_records
+                    .contains(&record_id)
+            };
+            h.discovery.set_outputs(Vec::new());
+            h.pool.request_restore_with_followups(false);
+            h.pool.wait_idle_for_test();
+            assert!(!incident());
+
+            let return_monitor = || {
+                h.discovery
+                    .set_outputs(vec![raw_output(r"\\.\DISPLAY1", 1, MON_A, 1)]);
+                h.discovery
+                    .set_connection_targets(vec![connector_target(r"\\.\DISPLAY1", MON_A)]);
+                h.ddc.set_monitor(
+                    MON_A,
+                    FakeMonitorBehavior {
+                        post_write_readback_override: Some(Err(DdcError::DeviceNotFound)),
+                        ..FakeMonitorBehavior::default()
+                    },
+                );
+            };
+            for delay in [2_000, 3_000, 10_000] {
+                assert!(!incident());
+                assert_eq!(h.pool.next_restore_followup_delay(), Some(delay));
+                if delay == 10_000 && return_early {
+                    return_monitor();
+                }
+                h.pool.shared.clock.sleep_ms(u64::from(delay));
+                h.pool.run_due_restore_followups();
+                h.pool.wait_idle_for_test();
+            }
+            assert_eq!(incident(), !return_early);
+            if !return_early {
+                assert_eq!(h.journal.entries().len(), 1);
+                return_monitor();
+                h.pool.on_display_change(Some(false), DisplayState::On);
+                h.pool.wait_idle_for_test();
+            }
+            assert!(!incident());
+            assert!(h.journal.entries().is_empty());
+            assert_eq!(h.ddc.write_count(), 1); // Only the original Off.
+            assert_eq!(h.pool.next_restore_followup_delay(), None);
+            assert!(restore_log(&h).contains(r#""observation":"active_path""#));
+        }
+    }
+
+    #[test]
     fn timed_restore_is_exact_only_and_clears_later_one_shots_on_success() {
         let h = restore_fallback_harness("restore_followup_fallback");
         h.discovery.set_outputs(Vec::new());
@@ -4807,6 +5016,8 @@ mod tests {
         h.pool.wait_idle_for_test();
         assert_eq!(h.pool.shared.clock.now_monotonic_ms() - started, 2_000);
         assert_eq!(h.pool.next_restore_followup_delay(), Some(2_000));
+        let mut prior = prior;
+        prior[0].missing_since_utc = Some(prior[0].updated_at_utc.clone());
         assert_eq!(h.journal.entries(), prior);
 
         let call_count = h.ddc.calls().len();
@@ -4855,6 +5066,7 @@ mod tests {
         assert!(h.journal.entries().is_empty());
         assert_eq!(h.ddc.write_count(), 2);
         assert_eq!(h.pool.next_restore_followup_delay(), None);
+        assert!(restore_log(&h).contains(r#""delay_ms":2000,"result":"on","error_code":0"#));
     }
 
     #[test]
@@ -5050,6 +5262,8 @@ mod tests {
                 .iter()
                 .all(|call| call.resource_id == REAPPEARED)
         );
+        let mut prior = prior;
+        prior[0].missing_since_utc = Some(prior[0].updated_at_utc.clone());
         assert_eq!(h.journal.entries(), prior);
         assert!(restore_log(&h).contains(r#""outcome":"fallback_incomplete""#));
 
@@ -5911,7 +6125,9 @@ mod tests {
         assert!(!h.pool.has_managed_monitor_to_turn_off());
         assert_eq!(restored_callbacks.load(Ordering::SeqCst), 0);
 
-        // Step 5: MON_A briefly reappears on a different \\.\DISPLAYn through WM_DISPLAYCHANGE.
+        h.discovery
+            .set_connection_targets(vec![connector_target(r"\\.\DISPLAY3", MON_A)]);
+        // Step 5: MON_A reappears with an active display path on a different \\.\DISPLAYn through WM_DISPLAYCHANGE.
         h.discovery.set_snapshot(DiscoverySnapshot {
             monitors: vec![
                 FakeDiscovery::make_monitor(r"\\.\DISPLAY3", MON_A),
@@ -5922,7 +6138,7 @@ mod tests {
         h.ddc.set_monitor(
             MON_A,
             FakeMonitorBehavior {
-                vcp_0xd6: 5,
+                vcp_0xd6: 1,
                 missing: false,
                 ..FakeMonitorBehavior::default()
             },
@@ -5934,6 +6150,8 @@ mod tests {
         assert!(h.journal.entries().is_empty());
         assert_eq!(restored_callbacks.load(Ordering::SeqCst), 1);
         assert!(h.pool.has_managed_monitor_to_turn_off());
+
+        assert_eq!(h.ddc.write_count(), 1);
 
         // Step 6: Unlock runs cleanly; other_mon was never written.
         h.pool.request_restore_owned(false);
@@ -5955,7 +6173,7 @@ mod tests {
         assert!(log_contents.contains(r#""reason":"missing_after_retries""#));
         assert!(log_contents.contains(r#""event":"recovery_device_found""#));
         assert!(log_contents.contains(r#""event":"ddc_restore_retry_on_display_change""#));
-        assert!(log_contents.contains(r#""event":"ddc_restore_attempt""#));
+        assert!(log_contents.contains(r#""observation":"active_path""#));
         assert!(log_contents.contains(r#""event":"ddc_restore_outcome""#));
     }
 
@@ -5988,7 +6206,7 @@ mod tests {
         assert_eq!(h.journal.entries().len(), 1);
         assert_eq!(h.journal.entries()[0].operation, Operation::Off);
 
-        // 2. Reappear on \\.\DISPLAY3, but SetVCPFeature fails 3 times -> clears missing_since_utc
+        // 2. Reappear without an active path, then SetVCPFeature fails 3 times -> retains missing evidence
         //    and persists Failed with error code 31 logged on each attempt.
         h.discovery.set_snapshot(DiscoverySnapshot {
             monitors: vec![
@@ -6014,7 +6232,7 @@ mod tests {
         let entries = h.journal.entries();
         assert_eq!(entries.len(), 1);
         assert_eq!(entries[0].phase, EntryPhase::Failed);
-        assert!(entries[0].missing_since_utc.is_none());
+        assert!(entries[0].missing_since_utc.is_some());
         assert_eq!(h.ddc.current_vcp_0xd6(MON_B), Some(1));
 
         h.logger.flush();
