@@ -143,23 +143,26 @@ fn animations_enabled() -> bool {
     enabled(SPI_GETCLIENTAREAANIMATION) && enabled(SPI_GETMENUANIMATION)
 }
 
+/// Places the menu centered on the anchor and above it, `gap` away from the anchor
+/// (the icon's top edge) and from a bottom taskbar. This holds for icons on the
+/// taskbar and in its overflow flyout alike. A top taskbar opens the menu below it;
+/// a menu with no room above opens below the anchor. Screen edges push it aside.
 fn placement(anchor: POINT, work: RECT, width: i32, height: i32, gap: i32) -> POINT {
-    // Keep a gap toward a taskbar the anchor sits on, outside the work area.
-    let work = RECT {
-        left: work.left + if anchor.x < work.left { gap } else { 0 },
-        top: work.top + if anchor.y < work.top { gap } else { 0 },
-        right: work.right - if anchor.x >= work.right { gap } else { 0 },
-        bottom: work.bottom - if anchor.y >= work.bottom { gap } else { 0 },
-    };
-    let y = if anchor.y >= work.bottom {
-        anchor.y - height
+    let x = (anchor.x - width / 2).clamp(work.left, work.right - width);
+    let lowest = work.bottom - height;
+    let y = if anchor.y < work.top {
+        (work.top + gap).min(lowest)
     } else {
-        anchor.y
+        let above = (anchor.y - gap).min(work.bottom - gap) - height;
+        if above >= work.top {
+            above
+        } else {
+            (anchor.y + gap).min(lowest)
+        }
     };
     POINT {
-        // Centered on the anchor unless a screen edge pushes it aside.
-        x: (anchor.x - width / 2).clamp(work.left, work.right - width),
-        y: y.clamp(work.top, work.bottom - height),
+        x,
+        y: y.max(work.top),
     }
 }
 
@@ -235,6 +238,9 @@ pub(super) fn show(
         pointer: Cell::new(pointer),
         mouse_focus: Cell::new(false),
         painted: Cell::new(false),
+        visible_height: Cell::new(
+            slide.map_or(layout.height, |slide| slide.height - slide.distance),
+        ),
         result: Cell::new(None),
         destroyed: Cell::new(false),
         items: items.to_vec(),
@@ -432,6 +438,9 @@ struct State {
     layout: Layout,
     appearance: Appearance,
     slide: Cell<Option<Slide>>,
+    /// Client height on screen. It is shorter than the layout while the menu slides,
+    /// and rows below it are hidden, so they must not take the pointer.
+    visible_height: Cell<i32>,
 }
 
 impl State {
@@ -442,6 +451,8 @@ impl State {
         let offset = slide.offset(Instant::now());
         if offset == 0 || !slide.apply(hwnd, offset) {
             self.finish_slide(hwnd);
+        } else {
+            self.visible_height.set(slide.height - offset);
         }
     }
 
@@ -451,6 +462,7 @@ impl State {
             // SAFETY: Killing a timer that is not set is harmless.
             unsafe { KillTimer(hwnd, Slide::TIMER) };
             slide.apply(hwnd, 0);
+            self.visible_height.set(slide.height);
         }
     }
 
@@ -495,6 +507,7 @@ impl State {
     }
 
     fn enabled_at(&self, point: POINT) -> Option<usize> {
+        (point.y < self.visible_height.get()).then_some(())?;
         self.layout
             .hit(point)
             .filter(|&index| self.items[index].enabled)
@@ -661,7 +674,7 @@ unsafe extern "system" fn window_proc(
             if point.x < 0
                 || point.x >= state.layout.width
                 || point.y < 0
-                || point.y >= state.layout.height
+                || point.y >= state.visible_height.get()
             {
                 state.close(hwnd, Ok(None));
             } else if matches!(msg, WM_LBUTTONDOWN | WM_RBUTTONDOWN) {
@@ -753,13 +766,13 @@ mod tests {
         assert_eq!(place(-500, -40), (-650, -240));
         assert_eq!(place(-40, -10), (-300, -240));
         assert_eq!(place(-1300, -820), (-1200, -800));
-        assert_eq!(place(-40, -450), (-300, -450));
-        assert_eq!(place(-500, -100), (-650, -240));
-        assert_eq!(place(-800, -500), (-950, -500));
+        assert_eq!(place(-40, -450), (-300, -650));
+        assert_eq!(place(-500, -100), (-650, -300));
+        assert_eq!(place(-800, -500), (-950, -700));
     }
 
     #[test]
-    fn placement_keeps_a_gap_toward_the_taskbar_only() {
+    fn placement_opens_above_taskbar_and_overflow_icons_with_a_gap() {
         let work = RECT {
             left: 0,
             top: 0,
@@ -774,9 +787,12 @@ mod tests {
         assert_eq!(place(400, 720), (250, 488));
         // Right-edge tray anchor on a bottom taskbar: clamped inside the work area.
         assert_eq!(place(990, 720), (700, 488));
-        // Keyboard or in-area anchor: no gap.
-        assert_eq!(place(400, 400), (250, 400));
-        assert_eq!(place(400, 650), (250, 500));
+        // Overflow flyout icon, inside the work area: above the icon's top edge.
+        assert_eq!(place(400, 600), (250, 388));
+        // No room above: below the anchor.
+        assert_eq!(place(400, 150), (250, 162));
+        // Top taskbar: below it, minus the gap.
+        assert_eq!(place(400, -20), (250, 12));
     }
 
     #[test]
