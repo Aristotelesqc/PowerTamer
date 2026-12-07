@@ -22,6 +22,27 @@ session lock, display power, user presence and AC/DC changes, but emits none for
 Detecting sustained load on even one logical core while unattended therefore requires bounded,
 measured, adaptive observation that stops completely whenever nothing needs it.
 
+*Amended on 2026-12-05 by [ADR 0008](0008-process-rules.md), [ADR 0013](0013-collection-layer.md),
+[ADR 0014](0014-profiles.md), and [ADR 0015](0015-fans.md):*
+- *[ADR 0013](0013-collection-layer.md) (§§1–2, §4, Alignment): `sampling stopped` and
+  `unattended-only` rules in Context, §§1–3, §5, §7, and Consequences govern **tier sampling
+  demand**; only `Suspend` and `Shutdown` stop all collection. Section 2 freshness and §§3–5
+  cadence/reset/confirmation rules remain isolated for tier evidence under shared consumers; §6
+  quiet limits apply with extra demand off, and tier response targets still hold with it on. The
+  WMI/kernel ETW rejection applies to tier observation, not separately qualified process-lifecycle
+  sources.*
+- *[ADR 0008](0008-process-rules.md) (Alignment) and [ADR 0014](0014-profiles.md) (§§1–4,
+  Alignment): Active and tier rollback remove only transient `tier_policy` overlays; validated
+  hardware baselines and `per_process_policy` keep independent lifecycles. Section 1, §3, and
+  §§7–9 incorporate the `Active`/`Away`/`Drowsy` binding stack, independent manual profile
+  selection (distinct from §7's debug tier override, which suspends manual profile contributions),
+  required/optional activation groups, and independent module shutdown/resume cleanup.*
+- *[ADR 0015](0015-fans.md) (Alignment): adds tier-eligible `fans` intent and startup/shutdown
+  handback in §§1 and 3, distinguishes active fan-curve demand from tier sampling/budgets in
+  §§5–6, and distinguishes debug override from manual fan override in §§7–9. Core state machine
+  precedence (`Shutdown > Disabled > Pause > Manual override > Remote-stream lease > Automatic`),
+  reachability, and fail-safe normal-performance fallbacks stand.*
+
 ## Decision
 
 ### 1. Tier contract and separation of concerns
@@ -67,8 +88,9 @@ Control states (`Disabled`, `Paused`, `Shutdown`, `Manual override`, `Remote-str
 
 Modules own concrete mechanisms; leaving `Drowsy` removes only transient tier-layer restrictions.
 
-*When [ADR 0011](0011-monitor-capabilities.md#supersedes) is accepted and its replacement ships,
-instance- and connection-scoped evidence replaces model quirks in the `Away` display policy above.*
+*Once the replacement in [ADR 0011](0011-monitor-capabilities.md#supersedes) (accepted 2026-12-03)
+ships, instance- and connection-scoped evidence replaces model quirks in the `Away` display policy
+above.*
 
 **Away display policy and HPD:** Turning a monitor off over DDC/CI on DisplayPort can drop Hot Plug
 Detect (HPD), which Windows treats as an unplug and which breaks DXGI Desktop Duplication capture.
@@ -77,9 +99,9 @@ dummy plug) plus a remote-stream lease, or DDC/CI on a link that keeps HPD (e.g.
 deep sleep disabled). Per-model HPD retention feeds the monitor quirks table in `docs/spec.md` as
 detected data, never assumed.
 
-*The [Monitors section of the spec](../spec.md#monitors) describes the v0.1 quirk policy. When
-[ADR 0011](0011-monitor-capabilities.md#supersedes) is accepted and its replacement ships,
-HPD evidence is scoped to the instance and connection.*
+*The [Monitors section of the spec](../spec.md#monitors) describes the v0.1 quirk policy. Once the
+replacement in [ADR 0011](0011-monitor-capabilities.md#supersedes) (accepted 2026-12-03) ships, HPD
+evidence is scoped to the instance and connection.*
 
 ### 2. Independent inputs
 
@@ -477,8 +499,8 @@ a 10-minute (`600 s`) window**.
   against user, elevated, and service hosts; confirm fallback to unbound caller-capped leases (`<= 4 h`).
 - **Passive virtual-only display *(post-#13 extension)* & DP HPD quirks:** Verify `WM_DISPLAYCHANGE` +
   `QueryDisplayConfig` IddCx detection and per-model DP HPD behaviour under `VCP 0xD6 = 4/5`.
-  *When [ADR 0011](0011-monitor-capabilities.md#supersedes) is accepted and its replacement ships,
-  verify DP HPD behaviour per instance and connection.*
+  *Once the replacement in [ADR 0011](0011-monitor-capabilities.md#supersedes) (accepted
+  2026-12-03) ships, verify DP HPD behaviour per instance and connection.*
 - **Away inhibitors & display timeout `"never"`:** Verify `SystemExecutionState` (`PowerRequestDisplayRequired`),
   `SHQueryUserNotificationState`, and `GUID_SESSION_USER_PRESENCE` when video timeout is `0`.
 - **WTS cross-session inspection, `GUID_CONSOLE_DISPLAY_STATE` under RDP, `RegisterSuspendResumeNotification`,

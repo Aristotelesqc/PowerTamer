@@ -3,7 +3,7 @@
 - Status: accepted
 - Date: 2026-12-05
 - Builds on: [ADR 0004](0004-tier-state-machine.md), [ADR 0006](0006-contracts-protocol-mock.md)
-- Issues: #112 (this ADR), #13, #25, #32, #40, #48 (planned ADR 0008), #68, #69
+- Issues: #112 (this ADR), #13, #25, #32, #40, #48 ([ADR 0008](0008-process-rules.md)), #68, #69
 
 ## Context
 
@@ -11,6 +11,19 @@ Tiers, telemetry, widgets and process rules are being built together. The unelev
 core owns one collection layer per user session. Features ask it for observations and
 decide what to do with them. ADR 0004 owns tier decisions and planned ADR 0008 owns
 process policy. The settings window and any widget render observations from the core.
+
+*Amended on 2026-12-05 by [ADR 0008](0008-process-rules.md), [ADR 0014](0014-profiles.md), and
+[ADR 0015](0015-fans.md):*
+- *[ADR 0008](0008-process-rules.md) (§§1, 4–5, Alignment): defines rule coverage, drift/revalidation,
+  privileged-scope limits, allowed match data (excluding command lines as rule selectors), and
+  separates `#78` minimum recovery evidence into the mutation journal rather than §5 collection
+  persistence.*
+- *[ADR 0014](0014-profiles.md) (§§1–2, Alignment): adds effective tier, control, and capability
+  invalidation as profile-reevaluation triggers, confirms profile selection/preview add zero
+  periodic demand, and ties process collection demand to independently active process policy.*
+- *[ADR 0015](0015-fans.md) (§§1–2, 6, Alignment): adds fan/sensor sources (including shared NVML),
+  continuous active-curve demand, freshness, suspend teardown, bounded history, provider budgets,
+  and sensor redaction.*
 
 ## Decision
 
@@ -137,7 +150,8 @@ any quiet footprint regression against v0.1.0.
 
 Collect process identity and metadata only for the requesting feature and within
 its permitted scope. Keep full executable paths used for matching and any future
-#48-approved command-line inspection in transient core memory. Persist only the
+#48-approved command-line inspection in transient core memory *(note: [ADR 0008](0008-process-rules.md)
+§1, accepted 2026-12-05, explicitly excludes command lines as rule selectors)*. Persist only the
 explicitly saved rule selectors under #48. Catalog data travels only through
 scoped catalog reads on the local ADR 0006 pipe, with minimal fields and opaque
 instance references where possible. Restrict account and session detail to what
@@ -199,6 +213,7 @@ or lookup over the network.
   observation is needed, rule-specific reconciliation and identity verification,
   and what match data may be requested or saved. Keep authorization, rule matching,
   policy layers, ownership, restore and Lasso migration in #48.
+  *Settled on 2026-12-05 by [ADR 0008](0008-process-rules.md) (§§1, 4–5).*
 
 ## Claims to verify
 
@@ -235,7 +250,9 @@ or lookup over the network.
   cost are acceptable once #37 supplies comparable baselines?
 - If standard-user event coverage falls short, should #48 defer automatic rules for
   those targets or evaluate an opt-in helper? What process data should users be able
-  to inspect or use as a saved selector?
+  to inspect or use as a saved selector? *(Settled on 2026-12-05 by [ADR 0008](0008-process-rules.md)
+  §§1 and 4: scopes without qualifying event coverage stay unavailable with no polling fallback,
+  and selectors are restricted to verified executable paths or explicitly chosen basenames.)*
 - Which #69 surface should ship after visibility and footprint measurements, and
   is best-effort occlusion sufficient?
 
