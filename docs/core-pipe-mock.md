@@ -31,9 +31,13 @@ its own current-thread executor. Reads use published in-memory snapshots.
 The pipe writes and local tray toggle share one config lane through persistence, live apply and
 publication. A competing pipe write receives `queue_full`. A competing tray toggle reports a
 config lock failure. An edit rechecks the file under the live lock and atomically replaces it.
-If another session changed the file, a revision-checked edit publishes the refreshed preference
-and returns `revision_conflict`. Such reconciliation refreshes saved intent. The local request
-changes on a local write or through its normal lifecycle.
+The file stores an account-wide preference. Each resident core starts from one read of that
+preference and controls its own session request. If another session changed the file, a
+revision-checked edit publishes the refreshed preference and returns `revision_conflict`.
+`observed_context.session_enabled` reports the local intent that drives the tray check mark.
+It can differ from the saved setting. An external edit updates the saved setting in the
+snapshot on reconciliation. A local tray click sets the inverse of its displayed session
+intent, saves that choice, then applies it in the current session.
 
 A successful Keep-awake write returns its updated snapshot after live apply. A failed reason
 refresh can coexist with successful live apply. Both backends return the following values in

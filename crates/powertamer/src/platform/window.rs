@@ -331,6 +331,7 @@ pub trait WindowObserver {
     fn on_tray_toggle_keep_awake(
         &mut self,
         _config: Arc<Config>,
+        _enabled: bool,
         _permit: OwnedSemaphorePermit,
         _completion: mpsc::Sender<TrayKeepAwakeResult>,
     ) {
@@ -704,6 +705,7 @@ impl WindowContext<'_> {
         }
         match item {
             MenuAction::ToggleKeepAwake => {
+                let enabled = !state.keep_awake_enabled;
                 let config = self.core.borrow().keep_awake_config();
                 if self.keep_awake_toggle.borrow().is_none()
                     && let Some(config) = config
@@ -714,7 +716,7 @@ impl WindowContext<'_> {
                         let (completion, receiver) = mpsc::channel();
                         self.observer
                             .borrow_mut()
-                            .on_tray_toggle_keep_awake(config, permit, completion);
+                            .on_tray_toggle_keep_awake(config, enabled, permit, completion);
                         *self.keep_awake_toggle.borrow_mut() = Some(receiver);
                     } else {
                         self.core.borrow_mut().complete_keep_awake_toggle(

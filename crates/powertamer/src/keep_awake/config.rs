@@ -123,6 +123,7 @@ pub(crate) fn save_preference(
 
 /// The running core holds its shared config lease. This second lock serializes
 /// read/modify/write among running sessions that share a configuration directory.
+#[cfg(test)]
 pub fn toggle_live(path: &Path, lock: &dyn crate::gate::ConfigLock) -> io::Result<bool> {
     let _lease = lock.try_acquire_exclusive().map_err(|error| match error {
         crate::gate::GateError::AlreadyHeld => io::Error::from(io::ErrorKind::WouldBlock),

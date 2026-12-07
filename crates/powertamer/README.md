@@ -129,8 +129,9 @@ French Fluent catalogs. The tooltip limit is 128 UTF-16 code units including the
 Right-click, press Enter or Space on the focused icon, or use the context-menu key to open the
 native menu. The first line shows the current status.
 
-- **Keep the PC awake** checks the saved preference. The core saves the toggle in the CLI's
-  `keep-awake.json` before applying it live. The tray and resident pipe use the same live apply
+- **Keep the PC awake** checks the current session's intent. The core loads the account-wide
+  preference on startup and saves a tray change in the CLI's `keep-awake.json` before applying it
+  in this session. The tray and resident pipe use the same live apply
   path and config lane. The core's shared `monitors.lock` lease excludes offline edits and an
   exclusive `keep-awake.lock` serializes file edits across sessions.
 - **Turn monitors back on** queues an owned-monitor restore when there is eligible journal

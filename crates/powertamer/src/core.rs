@@ -425,6 +425,7 @@ impl CoreState {
     pub(crate) fn keep_awake_observation(&self) -> crate::pipe::real::KeepAwakeObservation {
         let mut observation = crate::pipe::real::KeepAwakeObservation {
             write_generation: self.keep_awake_write_generation,
+            session_enabled: Some(self.keep_awake_enabled),
             ..Default::default()
         };
         if let Some(runtime) = &self.keep_awake {
@@ -603,6 +604,7 @@ enum CoordinatorJob {
     TrayRestore,
     TrayToggleKeepAwake {
         config: Arc<Config>,
+        enabled: bool,
         permit: tokio::sync::OwnedSemaphorePermit,
         completion: std::sync::mpsc::Sender<crate::platform::window::TrayKeepAwakeResult>,
     },
@@ -876,10 +878,11 @@ fn coordinator_loop(
             }
             CoordinatorJob::TrayToggleKeepAwake {
                 config,
+                enabled,
                 permit,
                 completion,
             } => {
-                let result = config.toggle_keep_awake();
+                let result = config.set_keep_awake(enabled);
                 let _ = completion.send((result, permit));
             }
             CoordinatorJob::CancelRestoreFollowups => pool.cancel_restore_followups(),
@@ -1198,11 +1201,13 @@ impl crate::platform::window::WindowObserver for MonitorRuntime {
     fn on_tray_toggle_keep_awake(
         &mut self,
         config: Arc<Config>,
+        enabled: bool,
         permit: tokio::sync::OwnedSemaphorePermit,
         completion: std::sync::mpsc::Sender<crate::platform::window::TrayKeepAwakeResult>,
     ) {
         self.send(CoordinatorJob::TrayToggleKeepAwake {
             config,
+            enabled,
             permit,
             completion,
         });
@@ -1427,11 +1432,11 @@ pub fn run(
                 let (lease, cfg) =
                     load_monitors_config_shared_locked(&config_lock, &path, 200, &logger);
                 let lease = lease.map(Arc::<dyn crate::gate::ConfigLockLease>::from);
-                let keep_awake_enabled =
-                    load_keep_awake_enabled(&config_dir, lease.is_some(), &logger);
                 let section_config = lease
                     .as_ref()
                     .map(|lease| Arc::new(Config::new(config_dir, lease.clone())));
+                let keep_awake_enabled =
+                    load_keep_awake_enabled(section_config.as_deref(), &logger);
                 (label, lease, cfg, keep_awake_enabled, section_config)
             }
             Err(_) => {
@@ -1583,18 +1588,13 @@ pub fn run(
 }
 
 #[cfg(windows)]
-fn load_keep_awake_enabled(
-    config_dir: &std::path::Path,
-    lock_acquired: bool,
-    logger: &Logger,
-) -> bool {
-    if !lock_acquired {
+fn load_keep_awake_enabled(config: Option<&Config>, logger: &Logger) -> bool {
+    let Some(config) = config else {
         logger.warn("keep_awake_config_lock_unavailable", &[]);
         return false;
-    }
-    let path = crate::paths::keep_awake_config_path(config_dir);
-    match crate::keep_awake::config::load(&path) {
-        Ok(enabled) => enabled,
+    };
+    match config.startup_keep_awake() {
+        Ok(enabled) => enabled.unwrap_or_default(),
         Err(error) => {
             if error.kind() == std::io::ErrorKind::InvalidData {
                 logger.error("keep_awake_config_corrupt", &[]);
@@ -1663,8 +1663,13 @@ mod tests {
         crate::keep_awake::config::save(&path, true).unwrap();
         let logger = Logger::open(&dir).unwrap();
 
-        assert!(!load_keep_awake_enabled(&dir, false, &logger));
-        assert!(load_keep_awake_enabled(&dir, true, &logger));
+        assert!(!load_keep_awake_enabled(None, &logger));
+        let lock =
+            crate::gate::win32::Win32ConfigLock::new(crate::paths::monitors_config_lock_path(&dir));
+        let lease = crate::gate::ConfigLock::try_acquire_shared(&lock).unwrap();
+        let config = Config::new(dir.clone(), lease.into());
+        assert!(load_keep_awake_enabled(Some(&config), &logger));
+        drop(config);
         drop(logger);
         let contents = fs::read_to_string(dir.join("core.log")).unwrap();
         assert!(contents.contains("keep_awake_config_lock_unavailable"));

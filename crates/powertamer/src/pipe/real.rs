@@ -40,6 +40,7 @@ pub(crate) struct TraySave {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct KeepAwakeObservation {
     pub active: Option<bool>,
+    pub session_enabled: Option<bool>,
     pub failure: Option<PowerFailure>,
     pub reason_failure: Option<PowerFailure>,
     pub write_generation: u64,
@@ -348,7 +349,7 @@ impl RealStore {
                 let (settings, unavailable) = match section {
                     Section::Status => (Values::new(), Some("read_only_section")),
                     section if WRITABLE.contains(&section) => match &config {
-                        Some(config) => match config.load(section) {
+                        Some(config) => match config.load_startup(section) {
                             Ok(settings) => (settings, None),
                             Err(_) => (Values::new(), Some("config_unreadable")),
                         },
@@ -391,6 +392,7 @@ impl RealStore {
             Section::Status | Section::Tiers => self.observations.context(),
             Section::KeepAwake => object(json!({
                 "active": self.observations.keep_awake.active,
+                "session_enabled": self.observations.keep_awake.session_enabled,
                 "apply_error": self.observations.keep_awake.failure.map(|failure| failure.code),
                 "reason_error": self.observations.keep_awake.reason_failure.map(|failure| failure.code),
                 "apply_pending": self.pending_keep_awake_generation.is_some(),
@@ -443,6 +445,7 @@ impl RealStore {
         let was_pending = self.pending_keep_awake_generation.take().is_some();
         was_pending
             || previous.active != current.active
+            || previous.session_enabled != current.session_enabled
             || previous.failure != current.failure
             || previous.reason_failure != current.reason_failure
     }
@@ -455,6 +458,7 @@ impl RealStore {
             self.pending_keep_awake_generation = None;
         } else {
             self.observations.keep_awake.active = None;
+            self.observations.keep_awake.session_enabled = None;
             self.observations.keep_awake.failure = None;
             self.observations.keep_awake.reason_failure = None;
             self.pending_keep_awake_generation = Some(generation);

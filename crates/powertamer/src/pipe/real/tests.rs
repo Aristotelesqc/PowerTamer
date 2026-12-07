@@ -107,6 +107,7 @@ impl LiveRequest {
         let (observations, _) = watch::channel(Observations {
             keep_awake: KeepAwakeObservation {
                 active: Some(false),
+                session_enabled: Some(false),
                 ..Default::default()
             },
             ..Default::default()
@@ -120,6 +121,7 @@ impl LiveRequest {
             });
             publish.send_modify(|observations| {
                 observations.keep_awake.active = Some(request.active());
+                observations.keep_awake.session_enabled = Some(enabled);
                 observations.keep_awake.failure = failure;
                 observations.keep_awake.write_generation += 1;
             });
@@ -143,7 +145,13 @@ impl LiveRequest {
 
     fn toggle_tray(&self, config: &Config, updates: &async_mpsc::UnboundedSender<TraySave>) {
         let permit = config.try_write().unwrap();
-        let enabled = config.toggle_keep_awake().unwrap();
+        let enabled = !self
+            .observations
+            .borrow()
+            .keep_awake
+            .session_enabled
+            .unwrap();
+        let enabled = config.set_keep_awake(enabled).unwrap();
         assert_eq!(self.apply.apply(enabled), ApplyOutcome::Completed(Ok(())));
         updates.send(TraySave { enabled, permit }).unwrap();
     }
@@ -1197,6 +1205,73 @@ fn a_revision_checked_patch_detects_another_sessions_config_edit() {
                 other.load(Section::General).unwrap(),
                 Values::from([("locale".into(), json!("en-US"))])
             );
+        },
+    );
+}
+
+#[test]
+fn an_external_edit_refreshes_shared_intent_without_retargeting_the_local_request() {
+    let dir = TempConfig::new();
+    let path = crate::paths::keep_awake_config_path(&dir.0);
+    crate::keep_awake::config::save(&path, false).unwrap();
+    let config = Arc::new(dir.config());
+    assert_eq!(config.startup_keep_awake().unwrap(), Some(false));
+
+    // Another session changes the shared file between local initialization and pipe bind.
+    let other = dir.config();
+    other.set_keep_awake(true).unwrap();
+    let live = LiveRequest::new();
+    let server = test_server(live.store(config.clone()));
+    let (_publish, competitors) = watch::channel(None);
+    let (tray_saved, tray_updates) = async_mpsc::unbounded_channel();
+    with_pipe(
+        |name, session| async move {
+            serve_resident(&name, session, server, competitors, tray_updates).await
+        },
+        |name| async move {
+            let mut client = connect(&name).await;
+            let initial = call(
+                &mut client,
+                "initial",
+                "section.get",
+                json!({"section":"keepAwake"}),
+            )
+            .await;
+            assert_keep_awake(&initial["result"], false, false);
+            let conflict = call(
+                &mut client,
+                "conflict",
+                "section.patch",
+                keep_awake_patch(false, 1),
+            )
+            .await;
+            assert_eq!(conflict["error"]["error_code"], "revision_conflict");
+            let shared = call(
+                &mut client,
+                "shared",
+                "section.get",
+                json!({"section":"keepAwake"}),
+            )
+            .await;
+            assert_keep_awake(&shared["result"], true, false);
+            assert_eq!(
+                shared["result"]["observed_context"]["session_enabled"],
+                false
+            );
+
+            call(
+                &mut client,
+                "watch",
+                "events.subscribe",
+                json!({"topics":["section.changed"]}),
+            )
+            .await;
+            live.toggle_tray(&config, &tray_saved);
+            let event = read(&mut client).await.unwrap();
+            let snapshot = &event["payload"]["snapshot"];
+            assert_keep_awake(snapshot, true, true);
+            assert_eq!(snapshot["observed_context"]["session_enabled"], true);
+            assert!(crate::keep_awake::config::load(&path).unwrap());
         },
     );
 }

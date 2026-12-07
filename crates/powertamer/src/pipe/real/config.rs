@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::fs::File;
 use std::io::{self, Read};
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use powertamer_contracts::{Patch, Section, decode_payload};
 use serde::{Deserialize, Serialize};
@@ -21,6 +21,7 @@ pub(super) const WRITABLE: [Section; 3] = [Section::General, Section::KeepAwake,
 pub(crate) struct Config {
     dir: PathBuf,
     lane: Arc<Semaphore>,
+    startup_keep_awake: OnceLock<io::Result<Option<bool>>>,
     // The core shares this lease with the pipe worker, including an in-flight commit at shutdown.
     _resident: Arc<dyn ConfigLockLease>,
     #[cfg(test)]
@@ -45,6 +46,7 @@ impl Config {
         Self {
             dir,
             lane: Arc::new(Semaphore::new(1)),
+            startup_keep_awake: OnceLock::new(),
             _resident: resident,
             #[cfg(test)]
             test_lock: None,
@@ -55,10 +57,30 @@ impl Config {
         self.lane.clone().try_acquire_owned().ok()
     }
 
-    pub(crate) fn toggle_keep_awake(&self) -> io::Result<bool> {
-        let path = self.path(Section::KeepAwake);
-        let lock = Win32ConfigLock::new(path.with_extension("lock"));
-        crate::keep_awake::config::toggle_live(&path, &lock)
+    pub(crate) fn startup_keep_awake(&self) -> Result<Option<bool>, &io::Error> {
+        self.startup_keep_awake
+            .get_or_init(|| {
+                crate::keep_awake::config::load_preference(&self.path(Section::KeepAwake))
+            })
+            .as_ref()
+            .copied()
+    }
+
+    pub(super) fn load_startup(&self, section: Section) -> Result<Values, ()> {
+        if section == Section::KeepAwake {
+            return self
+                .startup_keep_awake()
+                .map(keep_awake_values)
+                .map_err(|_| ());
+        }
+        self.load(section).map_err(|_| ())
+    }
+
+    pub(crate) fn set_keep_awake(&self, enabled: bool) -> io::Result<bool> {
+        let _lease = self.lock_live(Section::KeepAwake)?;
+        self.load(Section::KeepAwake)?;
+        self.save(Section::KeepAwake, keep_awake_values(Some(enabled)))?;
+        Ok(enabled)
     }
 
     #[cfg(test)]
@@ -69,12 +91,7 @@ impl Config {
     pub(super) fn load(&self, section: Section) -> io::Result<Values> {
         let path = self.path(section);
         if section == Section::KeepAwake {
-            return crate::keep_awake::config::load_preference(&path).map(|value| {
-                value
-                    .into_iter()
-                    .map(|enabled| ("enabled".into(), json!(enabled)))
-                    .collect()
-            });
+            return crate::keep_awake::config::load_preference(&path).map(keep_awake_values);
         }
         let file = match File::open(path) {
             Ok(file) => file,
@@ -151,4 +168,11 @@ impl Config {
             _ => unreachable!("only writable sections have a config file"),
         }
     }
+}
+
+fn keep_awake_values(preference: Option<bool>) -> Values {
+    preference
+        .into_iter()
+        .map(|enabled| ("enabled".into(), json!(enabled)))
+        .collect()
 }
