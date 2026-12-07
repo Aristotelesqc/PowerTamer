@@ -1,8 +1,15 @@
 <script lang="ts">
+  import { untrack } from 'svelte';
+
   type Issue = 'number' | 'bounds' | 'step';
 
   interface Props {
     label: string;
+    hideLabel?: boolean;
+    inlineErrors?: boolean;
+    invalid?: boolean;
+    externalErrorId?: string;
+    element?: HTMLInputElement;
     describedBy?: string;
     value: number | null;
     min: number;
@@ -15,24 +22,32 @@
     rejectionMessage: (issue: Issue) => string;
     onRequestChange: (value: number) => void;
     onEditingChange?: (editing: boolean, rejected?: boolean) => void;
+    onIssueChange?: (draft: Issue | undefined, rejected: Issue | undefined) => void;
   }
 
   let {
-    label, describedBy, value, min, max, step = 1, allowAnyStep = false, pageSteps = 10,
+    label, hideLabel = false, inlineErrors = true, invalid, externalErrorId, element = $bindable(),
+    describedBy, value, min, max, step = 1, allowAnyStep = false, pageSteps = 10,
     disabled = false, errorMessage, rejectionMessage, onRequestChange, onEditingChange,
+    onIssueChange,
   }: Props = $props();
   const id = $props.id();
   const errorId = `${id}-error`;
-  let field = $state<HTMLInputElement>();
   let draftIssue = $state<Issue>();
   let rejectedIssue = $state<Issue>();
   let editing = $state(false);
 
   $effect(() => {
-    if (!field) return;
+    if (!element) return;
     // A new confirmed value supersedes the current edit.
-    restore(field);
+    restore(element);
     rejectedIssue = undefined;
+  });
+
+  $effect(() => {
+    const draft = draftIssue;
+    const rejected = rejectedIssue;
+    untrack(() => onIssueChange?.(draft, rejected));
   });
 
   function propose(input: HTMLInputElement): void {
@@ -116,7 +131,7 @@
 </script>
 
 <div class="pt-number-field">
-  <label for={id}>{label}</label>
+  {#if !hideLabel}<label for={id}>{label}</label>{/if}
   <input
     class="pt-number"
     type="number"
@@ -127,9 +142,10 @@
     {value}
     {disabled}
     required
-    bind:this={field}
-    aria-invalid={draftIssue ? 'true' : undefined}
-    aria-describedby={[describedBy, draftIssue && errorId].filter(Boolean).join(' ') || undefined}
+    bind:this={element}
+    aria-label={hideLabel ? label : undefined}
+    aria-invalid={(draftIssue || invalid) ? 'true' : undefined}
+    aria-describedby={[describedBy, inlineErrors && draftIssue && errorId, externalErrorId].filter(Boolean).join(' ') || undefined}
     oninput={(event) => updateDraft(event.currentTarget)}
     onchange={(event) => commit(event.currentTarget)}
     onblur={(event) => commit(event.currentTarget)}
@@ -140,10 +156,12 @@
     }}
     onkeydown={keydown}
   />
-  <div class="pt-number-error" id={errorId}>
-    {draftIssue ? errorMessage(draftIssue) : ''}
-  </div>
-  <div class="pt-number-error" aria-live="polite" aria-atomic="true">
-    {rejectedIssue ? rejectionMessage(rejectedIssue) : ''}
-  </div>
+  {#if inlineErrors}
+    <div class="pt-number-error" id={errorId}>
+      {draftIssue ? errorMessage(draftIssue) : ''}
+    </div>
+    <div class="pt-number-error" aria-live="polite" aria-atomic="true">
+      {rejectedIssue ? rejectionMessage(rejectedIssue) : ''}
+    </div>
+  {/if}
 </div>

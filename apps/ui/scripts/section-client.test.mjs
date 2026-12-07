@@ -187,6 +187,93 @@ test('a definitive rejection leaves only the confirmed value', async () => {
   h.close();
 });
 
+test('patchMany sends all overrides in one write and accepts the confirmed batch', async () => {
+  const h = harness();
+  const initial = thresholds(1);
+  await start(h, initial);
+  assert.equal(await h.patchMany(initial, {}), undefined);
+  assert.equal(h.requests.length, 1);
+
+  const patches = {
+    [exitDependencies[0]]: { op: 'override', value: 35 },
+    [exitField]: changeExit,
+  };
+  const attempt = h.patchMany(initial, patches);
+  const write = h.requests.at(-1);
+  assert.deepEqual(write.args.params, {
+    section: 'tiers', expected_revision: 1, connection_epoch: 'first', patches,
+  });
+  assert.equal(h.tiers, initial);
+  const confirmed = thresholds(2, 55, 35);
+  write.resolve(confirmed);
+  assert.equal(await attempt, 'applied');
+  assert.equal(h.tiers, confirmed);
+  assert.deepEqual(h.requests.map(({ command }) => command), ['section_list', 'section_patch']);
+  h.close();
+});
+
+test('patchMany declines a stale draft when an explicitly watched field changes', async () => {
+  const h = harness();
+  const initial = thresholds(1);
+  await start(h, initial);
+  h.change(thresholds(2, 50, 30));
+  assert.equal(await h.patchMany(initial, { [exitField]: changeExit }, [exitField, ...exitDependencies], 'drowsy_dwell_sec'),
+    'stale');
+  assert.deepEqual(h.current.notice, { section: 'tiers', field: 'drowsy_dwell_sec', kind: 'stale' });
+  assert.equal(h.requests.length, 1);
+  h.close();
+});
+
+test('patchMany defaults to watching patched fields and rebases an unrelated revision', async () => {
+  const h = harness();
+  const initial = thresholds(1);
+  await start(h, initial);
+  h.change(thresholds(2));
+  const attempt = h.patchMany(initial, { [exitField]: changeExit });
+  assert.equal(h.requests.at(-1).args.params.expected_revision, 2);
+  h.requests.at(-1).resolve(thresholds(3, 55));
+  assert.equal(await attempt, 'applied');
+  assert.equal(await h.patchMany(initial, { [exitField]: changeExit }), 'stale');
+  assert.equal(h.current.notice.field, exitField);
+  assert.equal(h.requests.length, 2);
+  h.close();
+});
+
+test('patchMany reads back an uncertain batch without replaying it', async () => {
+  const h = harness();
+  const initial = thresholds(1);
+  await start(h, initial);
+  const attempt = h.patchMany(initial, {
+    [exitDependencies[0]]: { op: 'override', value: 35 },
+    [exitField]: changeExit,
+  }, undefined, 'drowsy_dwell_sec');
+  h.requests.at(-1).reject({ details: { write_outcome: 'uncertain' } });
+  assert.equal(await attempt, 'uncertain');
+  assert.equal(h.tiers, undefined);
+
+  const confirmed = thresholds(1, 55, 35, 'second');
+  h.requests.at(-1).resolve({ sections: [confirmed] });
+  await Promise.resolve();
+  assert.equal(h.tiers, confirmed);
+  assert.deepEqual(h.current.notice, { section: 'tiers', field: 'drowsy_dwell_sec', kind: 'uncertain' });
+  assert.deepEqual(h.requests.map(({ command }) => command), ['section_list', 'section_patch', 'section_list']);
+  h.close();
+});
+
+test('patchMany keeps the rejected field with a definitive validation notice', async () => {
+  const h = harness();
+  const initial = thresholds(1);
+  await start(h, initial);
+  const attempt = h.patchMany(initial, { [exitField]: changeExit }, undefined, 'drowsy_dwell_sec');
+  h.requests.at(-1).reject({ error_code: 'invariant_violation', details: { field: exitField } });
+  assert.equal(await attempt, 'rejected');
+  assert.deepEqual(h.current.notice, {
+    section: 'tiers', field: 'drowsy_dwell_sec', kind: 'rejected', code: 'invariant_violation', errorField: exitField,
+  });
+  assert.equal(h.tiers, initial);
+  h.close();
+});
+
 test('an authorization rejection can refresh capability at the same revision', async () => {
   const h = harness();
   const initial = thresholds(1);

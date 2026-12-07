@@ -39,6 +39,13 @@
   min-inline-size: 0;
 }
 
+.pt-card-glyph {
+  font-family: var(--font-symbol);
+  font-size: var(--space-5);
+  font-weight: var(--weight-regular);
+  color: var(--icon-fill);
+}
+
 .pt-card-title,
 .pt-card-description {
   margin-block: 0;

@@ -58,6 +58,7 @@ export type PatchNotice = {
   field: string;
   kind: 'stale' | 'rejected' | WriteOutcome;
   code?: string;
+  errorField?: string;
 };
 
 interface ClientState {
@@ -76,7 +77,10 @@ interface Transport {
   ): Promise<() => void>;
 }
 
-function rpcError(error: unknown): { error_code?: string; details?: { write_outcome?: WriteOutcome } } {
+function rpcError(error: unknown): {
+  error_code?: string;
+  details?: { write_outcome?: WriteOutcome; field?: unknown };
+} {
   return typeof error === 'object' && error !== null ? error : {};
 }
 
@@ -88,9 +92,8 @@ function sameSetting(before: ResolvedSetting | undefined, after: ResolvedSetting
     before.conflict_or_skip_reason === after.conflict_or_skip_reason;
 }
 
-// Numeric fields explicitly opt into comparing evidence across section revisions.
-export function canRebaseDraft(
-  before: SectionSnapshot, after: SectionSnapshot, field: string, dependencies: readonly string[],
+export function canRebaseFields(
+  before: SectionSnapshot, after: SectionSnapshot, fields: readonly string[],
 ): boolean {
   const a = before.capability;
   const b = after.capability;
@@ -100,9 +103,16 @@ export function canRebaseDraft(
     a.scope === b.scope && a.write_role === 'authorized_writer' && a.write_role === b.write_role &&
     a.unavailable_reason === b.unavailable_reason && a.owner_hint === b.owner_hint &&
     a.simulated === b.simulated &&
-    [field, ...dependencies].every((key) =>
+    fields.every((key) =>
       sameSetting(before.desired_settings.values[key], after.desired_settings.values[key]),
     );
+}
+
+// Numeric fields explicitly opt into comparing evidence across section revisions.
+export function canRebaseDraft(
+  before: SectionSnapshot, after: SectionSnapshot, field: string, dependencies: readonly string[],
+): boolean {
+  return canRebaseFields(before, after, [field, ...dependencies]);
 }
 
 // Only definitive rejections let the window keep accepting writes without a fresh read.
@@ -195,14 +205,27 @@ export function createSectionClient({ invoke, listen }: Transport) {
     }
   }
 
-  async function patch(
-    snapshot: SectionSnapshot, field: string, operation: Patch, dependencies?: readonly string[],
+  function patch(snapshot: SectionSnapshot, field: string, operation: Patch, dependencies?: readonly string[]) {
+    return writePatch(snapshot, { [field]: operation }, field, dependencies && [field, ...dependencies]);
+  }
+
+  async function patchMany(
+    snapshot: SectionSnapshot, patches: Record<string, Patch>, watchFields?: readonly string[], noticeField?: string,
+  ): Promise<'applied' | PatchNotice['kind'] | undefined> {
+    const fields = Object.keys(patches);
+    const [first] = fields;
+    if (first === undefined) return;
+    return writePatch(snapshot, patches, noticeField ?? first, watchFields ?? fields);
+  }
+
+  async function writePatch(
+    snapshot: SectionSnapshot, patches: Record<string, Patch>, field: string, watchFields?: readonly string[],
   ): Promise<'applied' | PatchNotice['kind'] | undefined> {
     const { section } = snapshot;
     if (closed || current.connection !== 'connected' || current.pending) return;
     const latest = current.snapshots[section];
     if (!latest || (latest !== snapshot &&
-        (!dependencies || !canRebaseDraft(snapshot, latest, field, dependencies)))) {
+        (!watchFields || !canRebaseFields(snapshot, latest, watchFields)))) {
       update({ notice: { section, field, kind: 'stale' } });
       return 'stale';
     }
@@ -214,7 +237,7 @@ export function createSectionClient({ invoke, listen }: Transport) {
       const confirmed = await invoke<SectionSnapshot>('section_patch', {
         params: {
           section, expected_revision: latest.revision, connection_epoch: latest.connection_epoch,
-          patches: { [field]: operation },
+          patches,
         },
       });
       if (sameConnection()) accept(confirmed);
@@ -233,7 +256,8 @@ export function createSectionClient({ invoke, listen }: Transport) {
         return kind;
       }
       const kind = code === 'revision_conflict' ? 'stale' : 'rejected';
-      update({ notice: { section, field, kind, code } });
+      const errorField = typeof details?.field === 'string' ? details.field : undefined;
+      update({ notice: { section, field, kind, code, ...(errorField && { errorField }) } });
       if (sameConnection() &&
           (code === 'revision_conflict' || code === 'action_unavailable' || code === 'unauthorized_writer')) {
         const beforeRead = current.snapshots[section];
@@ -258,6 +282,7 @@ export function createSectionClient({ invoke, listen }: Transport) {
     state: { subscribe: state.subscribe },
     refresh,
     patch,
+    patchMany,
     dismissNotice: () => update({ notice: undefined }),
     close() {
       closed = true;
@@ -267,3 +292,4 @@ export function createSectionClient({ invoke, listen }: Transport) {
 }
 
 export type PatchSetting = ReturnType<typeof createSectionClient>['patch'];
+export type PatchSettings = ReturnType<typeof createSectionClient>['patchMany'];

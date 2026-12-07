@@ -36,6 +36,7 @@
     lastSimulated);
   // Keep the numeric draft editors mounted during navigation and reconnect.
   let lastTiers = $state.raw<SectionSnapshot>();
+  let handlingBatchValidation = $state(false);
   const tiers = $derived($sections.snapshots.tiers ?? lastTiers);
   const scenario = $derived(snapshot?.observed_context.scenario);
   const sectionNotice = $derived.by(() => {
@@ -66,7 +67,10 @@
       };
     }
     if (!snapshot) return { title: t('ui-section-missing') };
-    if (notice?.section === page) {
+    const inlineBatchError = page === 'tiers' && handlingBatchValidation &&
+      notice?.field === 'drowsy_dwell_sec' && notice.kind === 'rejected' &&
+      (notice.code === 'out_of_bounds' || notice.code === 'invariant_violation');
+    if (notice?.section === page && !inlineBatchError) {
       const message = notice.kind === 'stale' ? 'ui-patch-stale-message' :
         notice.code === 'out_of_bounds' ? 'ui-patch-bounds' :
         notice.code === 'invariant_violation' ? 'tiers-patch-gap' : 'ui-patch-rejected-message';
@@ -248,7 +252,8 @@
       {#if tiers}
         <div hidden={page !== 'tiers' || !snapshot}>
           <div class="rows">
-            <TiersPage snapshot={tiers} {busy} patch={client.patch} />
+            <TiersPage snapshot={tiers} {busy} {notice} patch={client.patch} patchMany={client.patchMany}
+              bind:handlingBatchValidation />
           </div>
         </div>
       {/if}
