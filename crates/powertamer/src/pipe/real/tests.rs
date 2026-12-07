@@ -1066,6 +1066,24 @@ fn slow_write_leaves_another_clients_reads_and_events_live() {
 }
 
 #[test]
+fn competitor_comparison_ignores_observation_time_but_tracks_freshness_and_data() {
+    let previous = json!({
+        "tool_id":"powertoys_awake", "detection_source":"process_and_config", "active":null,
+        "process":{"value":true,"freshness":"observed","observed_at_utc_ms":10},
+        "setting":{"value":{"mode":1},"freshness":"observed","observed_at_utc_ms":10}
+    });
+    let mut refreshed = previous.clone();
+    refreshed["process"]["observed_at_utc_ms"] = json!(20);
+    refreshed["setting"]["observed_at_utc_ms"] = json!(20);
+    assert!(same_competitor_fields(&previous, &refreshed));
+    let mut stale = refreshed.clone();
+    stale["setting"]["freshness"] = json!("stale");
+    assert!(!same_competitor_fields(&previous, &stale));
+    refreshed["process"]["value"] = json!(false);
+    assert!(!same_competitor_fields(&previous, &refreshed));
+}
+
+#[test]
 fn tray_save_and_competitor_evidence_are_published() {
     let dir = TempConfig::new();
     let config = Arc::new(dir.config());

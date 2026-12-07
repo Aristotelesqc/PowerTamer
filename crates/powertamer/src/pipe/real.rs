@@ -277,8 +277,19 @@ async fn serve_resident(
                 .map(competitor_context);
             {
                 let mut state = server.lock().unwrap();
-                if state.backend.competitors != current {
-                    state.backend.competitors = current;
+                let changed = match (state.backend.competitors.as_deref(), current.as_deref()) {
+                    (Some(previous), Some(next)) => {
+                        previous.len() != next.len()
+                            || !previous
+                                .iter()
+                                .zip(next)
+                                .all(|(a, b)| same_competitor_fields(a, b))
+                    }
+                    (None, None) => false,
+                    _ => true,
+                };
+                state.backend.competitors = current;
+                if changed {
                     state.publish_observation(Section::KeepAwake);
                 }
             }
@@ -803,6 +814,24 @@ fn competitor_context(context: &ObservedContext) -> Vec<Value> {
             "active": null, "process": evidence_context(tool.process, json!(tool.process.value)), "setting": setting,
         })
     }).collect()
+}
+
+fn same_competitor_fields(previous: &Value, current: &Value) -> bool {
+    match (previous.as_object(), current.as_object()) {
+        (Some(previous), Some(current)) => {
+            previous.len() == current.len()
+                && previous.iter().all(|(field, value)| {
+                    current
+                        .get(field)
+                        .is_some_and(|updated| match field.as_str() {
+                            "observed_at_utc_ms" => true,
+                            "process" | "setting" => same_competitor_fields(value, updated),
+                            _ => value == updated,
+                        })
+                })
+        }
+        _ => previous == current,
+    }
 }
 
 fn evidence_context<T>(evidence: Evidence<T>, value: Value) -> Value {
