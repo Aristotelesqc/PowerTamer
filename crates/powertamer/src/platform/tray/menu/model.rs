@@ -14,7 +14,6 @@ pub(in crate::platform::tray) struct Item {
 fn glyph(action: MenuAction) -> u16 {
     match action {
         MenuAction::ToggleKeepAwake => 0xE706, // Brightness: the PC stays awake.
-        MenuAction::RestoreMonitors => 0xE7F4, // TVMonitor.
         MenuAction::OpenLogs => 0xE838,        // FolderOpen.
         MenuAction::ToggleAutostart => 0xE7E8, // PowerButton: starts with Windows.
         MenuAction::Quit => 0xE711,            // Cancel, as in Windows 11 "Close window".
@@ -230,7 +229,9 @@ mod tests {
     fn commands_have_distinct_icons_and_status_rows_have_none() {
         let state = TrayState::from_core(MonitorStatus::default(), false, true, false);
         let unknown = AutostartItem::default();
-        let rows = items(state, true, unknown, unknown.status_key(), str::to_owned);
+        let rows = items(&state, true, unknown, unknown.status_key(), |key, _| {
+            key.to_owned()
+        });
         assert!(
             rows.iter()
                 .filter(|row| row.action.is_none())
