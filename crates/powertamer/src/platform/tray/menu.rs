@@ -249,6 +249,9 @@ pub(super) fn show(
         slide: Cell::new(slide),
     });
     let state = popup.state.as_deref().expect("popup state attached");
+    // Without a first paint, DWM can compose a new window from a stale surface, such as
+    // the last frame of the previous menu. Keep the popup cloaked until it has painted.
+    let cloaked = draw::cloak(hwnd, true);
     // SAFETY: All calls access this thread's live popup. No core state is borrowed.
     unsafe {
         if SetWindowPos(
@@ -262,6 +265,15 @@ pub(super) fn show(
         ) == 0
         {
             return Err(last_failure("custom_menu_show"));
+        }
+        if cloaked {
+            UpdateWindow(hwnd);
+            if state.result.get().is_none() && !state.painted.get() {
+                return Err(last_failure("custom_menu_first_paint"));
+            }
+            if !draw::cloak(hwnd, false) {
+                return Err(last_failure("custom_menu_uncloak"));
+            }
         }
         if state.result.get().is_none() {
             SetForegroundWindow(hwnd);
