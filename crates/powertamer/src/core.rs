@@ -1500,7 +1500,6 @@ pub fn run(
     let keep_awake_apply = Arc::new(platform::window::KeepAwakeApply::new(logger.clone()));
     let apply = keep_awake_apply.clone();
     state.section_observations = Some(observation_tx);
-    let mut pipe = None;
     let start_pipe = |state: &mut CoreState| match crate::pipe::real::Pipe::start(
         session_id,
         section_config,
@@ -1512,7 +1511,7 @@ pub fn run(
     ) {
         Ok(started) => {
             state.section_tray_saved = Some(started.tray_saved.clone());
-            pipe = Some(started);
+            Some(started)
         }
         Err(error) => {
             logger.error(
@@ -1522,6 +1521,7 @@ pub fn run(
                     FieldValue::I64(i64::from(error.raw_os_error().unwrap_or(-1))),
                 )],
             );
+            None
         }
     };
     logger.info(
@@ -1559,9 +1559,6 @@ pub fn run(
     };
 
     let ending_session = state.is_end_session_ending();
-    if let Some(pipe) = pipe {
-        pipe.stop(ending_session);
-    }
     state.keep_awake_config = None;
     if !ending_session && let Some(keep_awake) = &mut state.keep_awake {
         // Also cover a bare WM_QUIT or message-loop failure.

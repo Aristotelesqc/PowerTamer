@@ -57,9 +57,12 @@ publishes the resulting observation. The tray distinguishes a failed save from a
 apply. Observation events also advance section revisions.
 
 A dispatched write can still commit after its connection closes, and remaining subscribers
-receive the result. Shutdown disconnects clients while the blocking worker retains its config
-lease and can finish the file write. Once the resident window closes, the worker cannot apply
-the preference. The bridge uses its existing uncertain-write and resync flow after a timeout.
+receive the result. Shutdown closes admission and disconnects clients. A dispatched pipe write
+checks for shutdown before replacing the settings file. If replacement already started, the
+worker retains its config lease until it returns. Ordinary quit allows up to 1,500 ms for the
+pipe worker to drain in parallel with window teardown. Windows end-session skips that wait.
+An interrupted staging file is ignored on read and overwritten by the next save. The bridge
+uses its existing uncertain-write and resync flow after a connection timeout.
 
 ## Mock backend
 

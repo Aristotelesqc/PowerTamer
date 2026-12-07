@@ -79,7 +79,9 @@ impl Config {
     pub(crate) fn set_keep_awake(&self, enabled: bool) -> io::Result<bool> {
         let _lease = self.lock_live(Section::KeepAwake)?;
         self.load(Section::KeepAwake)?;
-        self.save(Section::KeepAwake, keep_awake_values(Some(enabled)))?;
+        self.save(Section::KeepAwake, keep_awake_values(Some(enabled)), || {
+            Ok(())
+        })?;
         Ok(enabled)
     }
 
@@ -146,18 +148,19 @@ impl Config {
         &self,
         section: Section,
         settings: Values,
+        before_replace: impl FnOnce() -> io::Result<()>,
     ) -> Result<(), AtomicReplaceError> {
         let path = self.path(section);
         if section == Section::KeepAwake {
             let preference = settings.get("enabled").and_then(Value::as_bool);
-            return crate::keep_awake::config::save_preference(&path, preference);
+            return crate::keep_awake::config::save_preference(&path, preference, before_replace);
         }
         let bytes = serde_json::to_vec(&Document {
             schema_version: 1,
             settings,
         })
         .map_err(|error| AtomicReplaceError::BeforeReplace(error.into()))?;
-        write_atomic_replace_file_tracked(&path, &temp_path_for(&path), &bytes)
+        write_atomic_replace_file_tracked(&path, &temp_path_for(&path), &bytes, before_replace)
     }
 
     fn path(&self, section: Section) -> PathBuf {

@@ -13,6 +13,7 @@ use crate::platform::keep_awake::SectionRefresh;
 use crate::section_settings::*;
 use config::{Values, WRITABLE};
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use tokio::sync::{OwnedSemaphorePermit, mpsc, oneshot, watch};
 
 pub(crate) use config::Config;
@@ -124,7 +125,8 @@ fn object(value: Value) -> serde_json::Map<String, Value> {
 }
 
 pub(crate) struct Pipe {
-    stop: oneshot::Sender<()>,
+    stop: Option<oneshot::Sender<bool>>,
+    stopping: Arc<AtomicBool>,
     thread: std::thread::JoinHandle<()>,
     pub tray_saved: mpsc::UnboundedSender<TraySave>,
 }
@@ -160,6 +162,8 @@ impl Pipe {
         logger: Arc<Logger>,
     ) -> io::Result<Self> {
         let (stop, stopped) = oneshot::channel();
+        let stopping = Arc::new(AtomicBool::new(false));
+        let worker_stopping = stopping.clone();
         let (tray_saved, tray_updates) = mpsc::unbounded_channel();
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
@@ -171,11 +175,14 @@ impl Pipe {
         let thread = std::thread::Builder::new()
             .name("section-pipe".into())
             .spawn(move || {
-                let result = runtime.block_on(async {
+                let (result, ending_session) = runtime.block_on(async {
                     match race(
                         async move {
                             let store = tokio::task::spawn_blocking(move || {
-                                RealStore::new(config, observations, refresh, apply_keep_awake)
+                                let mut store =
+                                    RealStore::new(config, observations, refresh, apply_keep_awake);
+                                store.stopping = worker_stopping;
+                                store
                             })
                             .await?;
                             let server = Arc::new(Mutex::new(Server::new(store)));
@@ -193,13 +200,19 @@ impl Pipe {
                     )
                     .await
                     {
-                        First::Left(result) => result,
-                        First::Right(_) => Ok(()),
+                        First::Left(result) => (result, false),
+                        First::Right(ending) => (Ok(()), ending.unwrap_or(true)),
                     }
                 });
-                // Close the pipe without waiting for a dispatched filesystem operation.
-                // The config adapter keeps its lease for as long as that operation can run.
-                runtime.shutdown_background();
+                // Drop listener tasks on shutdown. A dispatched filesystem operation owns
+                // its lease and may outlive the bounded ordinary drain.
+                if ending_session {
+                    runtime.shutdown_background();
+                } else {
+                    runtime.shutdown_timeout(Duration::from_millis(
+                        crate::workers::END_SESSION_BUDGET_MS,
+                    ));
+                }
                 if let Err(error) = result {
                     logger.error(
                         "section_pipe_failed",
@@ -211,14 +224,22 @@ impl Pipe {
                 }
             })?;
         Ok(Self {
-            stop,
+            stop: Some(stop),
+            stopping,
             thread,
             tray_saved,
         })
     }
 
-    pub(crate) fn stop(self, ending_session: bool) {
-        let _ = self.stop.send(());
+    pub(crate) fn begin_shutdown(&mut self, ending_session: bool) {
+        self.stopping.store(true, Ordering::Release);
+        if let Some(stop) = self.stop.take() {
+            let _ = stop.send(ending_session);
+        }
+    }
+
+    pub(crate) fn stop(mut self, ending_session: bool) {
+        self.begin_shutdown(ending_session);
         if !ending_session {
             let _ = self.thread.join();
         }
@@ -329,6 +350,7 @@ struct RealStore {
     sections: BTreeMap<Section, SectionState>,
     observations: Observations,
     pending_keep_awake_generation: Option<u64>,
+    stopping: Arc<AtomicBool>,
     latest_observations: watch::Receiver<Observations>,
     apply_keep_awake: ApplyKeepAwake,
     competitors: Option<Vec<Value>>,
@@ -373,6 +395,7 @@ impl RealStore {
             sections,
             observations,
             pending_keep_awake_generation: None,
+            stopping: Arc::default(),
             latest_observations,
             apply_keep_awake,
             competitors: None,
@@ -533,6 +556,12 @@ impl Sections for RealStore {
     fn patch(&mut self, params: PatchParams) -> RpcResult<Mutation<Self>> {
         let section = section_from_name(&params.section)?;
         authorize_patch(section, &params.patches)?;
+        if self.stopping.load(Ordering::Acquire) {
+            return Err(config_error(
+                io::ErrorKind::Interrupted.into(),
+                WriteOutcome::NotPersisted,
+            ));
+        }
         let state = &self.sections[&section];
         if let Some(reason) = state.unavailable {
             return Err(unavailable(reason));
@@ -556,14 +585,19 @@ impl Sections for RealStore {
             .write_generation
             + 1;
         let apply_keep_awake = self.apply_keep_awake.clone();
+        let stopping = self.stopping.clone();
         Ok(Mutation::Deferred(Box::new(move || {
-            let outcome = persist(&config, section, params, before);
+            let outcome = persist(&config, section, params, before, &stopping);
             let apply_outcome = match &outcome {
                 Ok(Write::Saved(settings)) if section == Section::KeepAwake => {
                     let enabled = settings
                         .get("enabled")
                         .is_some_and(|(value, _)| *value == true);
-                    apply_keep_awake.apply(enabled)
+                    if stopping.load(Ordering::Acquire) {
+                        ApplyOutcome::NotApplied("keep_awake_apply_unavailable")
+                    } else {
+                        apply_keep_awake.apply(enabled)
+                    }
                 }
                 _ => ApplyOutcome::Completed(Ok(())),
             };
@@ -664,7 +698,16 @@ fn persist(
     section: Section,
     params: PatchParams,
     before: Overrides,
+    stopping: &AtomicBool,
 ) -> RpcResult<Write> {
+    let ensure_running = || {
+        if stopping.load(Ordering::Acquire) {
+            Err(io::Error::from(io::ErrorKind::Interrupted))
+        } else {
+            Ok(())
+        }
+    };
+    ensure_running().map_err(|error| config_error(error, WriteOutcome::NotPersisted))?;
     let _lease = config
         .lock_live(section)
         .map_err(|error| config_error(error, WriteOutcome::NotPersisted))?;
@@ -688,7 +731,7 @@ fn persist(
         &mut candidate,
     )
     .map_err(not_persisted)?;
-    match config.save(section, values_only(&candidate)) {
+    match config.save(section, values_only(&candidate), ensure_running) {
         Ok(()) => Ok(Write::Saved(candidate)),
         Err(AtomicReplaceError::BeforeReplace(error)) => {
             Err(config_error(error, WriteOutcome::NotPersisted))
@@ -708,6 +751,7 @@ fn config_error(error: io::Error, outcome: WriteOutcome) -> RpcError {
     let reason = match error.kind() {
         io::ErrorKind::WouldBlock => "config_locked",
         io::ErrorKind::InvalidData => "config_unreadable",
+        io::ErrorKind::Interrupted => "config_write_interrupted",
         _ => "config_io_failed",
     };
     let details = if outcome == WriteOutcome::NotPersisted {

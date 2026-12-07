@@ -174,7 +174,7 @@ pub(crate) fn write_atomic_replace_file(
     tmp: &Path,
     contents: &[u8],
 ) -> io::Result<()> {
-    write_atomic_replace_file_tracked(target, tmp, contents).map_err(Into::into)
+    write_atomic_replace_file_tracked(target, tmp, contents, || Ok(())).map_err(Into::into)
 }
 
 #[derive(Debug)]
@@ -195,6 +195,7 @@ pub(crate) fn write_atomic_replace_file_tracked(
     target: &Path,
     tmp: &Path,
     contents: &[u8],
+    before_replace: impl FnOnce() -> io::Result<()>,
 ) -> Result<(), AtomicReplaceError> {
     {
         use std::io::Write as _;
@@ -208,6 +209,7 @@ pub(crate) fn write_atomic_replace_file_tracked(
             .map_err(AtomicReplaceError::BeforeReplace)?;
         file.sync_all().map_err(AtomicReplaceError::BeforeReplace)?;
     }
+    before_replace().map_err(AtomicReplaceError::BeforeReplace)?;
     replace_file_durably(tmp, target, true).map_err(AtomicReplaceError::Replace)
 }
 

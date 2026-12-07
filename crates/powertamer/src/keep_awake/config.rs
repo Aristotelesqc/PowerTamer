@@ -100,12 +100,13 @@ fn parse(text: &str) -> Result<Option<bool>, CodecError> {
 }
 
 pub fn save(path: &Path, enabled: bool) -> io::Result<()> {
-    save_preference(path, Some(enabled)).map_err(Into::into)
+    save_preference(path, Some(enabled), || Ok(())).map_err(Into::into)
 }
 
 pub(crate) fn save_preference(
     path: &Path,
     preference: Option<bool>,
+    before_replace: impl FnOnce() -> io::Result<()>,
 ) -> Result<(), AtomicReplaceError> {
     if let Some(parent) = path.parent()
         && !parent.as_os_str().is_empty()
@@ -118,7 +119,7 @@ pub(crate) fn save_preference(
             format!(r#"{{"schema_version":{SCHEMA_VERSION},"enabled":false,"inherited":true}}"#)
         }
     };
-    write_atomic_replace_file_tracked(path, &temp_path_for(path), json.as_bytes())
+    write_atomic_replace_file_tracked(path, &temp_path_for(path), json.as_bytes(), before_replace)
 }
 
 /// The running core holds its shared config lease. This second lock serializes

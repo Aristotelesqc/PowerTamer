@@ -791,7 +791,7 @@ impl ConfigLock for SlowLock {
 }
 
 #[test]
-fn stopping_the_pipe_does_not_wait_for_an_in_flight_keep_awake_write() {
+fn ordinary_stop_bounds_the_drain_and_fences_a_write_before_replacement() {
     let dir = TempConfig::new();
     let path = crate::paths::keep_awake_config_path(&dir.0);
     let resident_lock = Win32ConfigLock::new(crate::paths::monitors_config_lock_path(&dir.0));
@@ -809,8 +809,7 @@ fn stopping_the_pipe_does_not_wait_for_an_in_flight_keep_awake_write() {
     let id = windows_pipe::new_instance_id().unwrap();
     let name = format!("{}.Test.{id}", windows_pipe::pipe_name(session));
     let logger = Arc::new(Logger::open(&dir.0).unwrap());
-    let (apply_finished, applied) = mpsc::channel();
-    let window = crate::platform::window::KeepAwakeApply::new(logger.clone());
+    let applied = Arc::new(AtomicBool::default());
     let pipe = Pipe::start_named(
         (name.clone(), session),
         Some(Arc::new(config)),
@@ -818,13 +817,13 @@ fn stopping_the_pipe_does_not_wait_for_an_in_flight_keep_awake_write() {
         competitors,
         None,
         Arc::new(TestApply({
-            move |enabled| {
-                let result = window.apply(enabled);
-                apply_finished.send(result).unwrap();
-                result
+            let applied = applied.clone();
+            move |_| {
+                applied.store(true, Ordering::SeqCst);
+                ApplyOutcome::Completed(Ok(()))
             }
         })),
-        logger.clone(),
+        logger,
     )
     .unwrap();
     let runtime = tokio::runtime::Builder::new_current_thread()
@@ -832,13 +831,6 @@ fn stopping_the_pipe_does_not_wait_for_an_in_flight_keep_awake_write() {
         .build()
         .unwrap();
     runtime.block_on(async {
-        timeout(TEST_DEADLINE, async {
-            while windows_pipe::open(&name).is_err() {
-                sleep(Duration::from_millis(10)).await;
-            }
-        })
-        .await
-        .unwrap();
         let mut client = connect(&name).await;
         send(
             &mut client,
@@ -866,11 +858,6 @@ fn stopping_the_pipe_does_not_wait_for_an_in_flight_keep_awake_write() {
         assert!(!path.exists());
     });
     release.send(()).unwrap();
-    assert_eq!(
-        applied.recv_timeout(TEST_DEADLINE).unwrap(),
-        ApplyOutcome::NotApplied("keep_awake_apply_unavailable")
-    );
-    assert!(crate::keep_awake::config::load(&path).unwrap());
     runtime.block_on(async {
         timeout(TEST_DEADLINE, async {
             while resident_lock.try_acquire_exclusive().is_err() {
@@ -879,6 +866,81 @@ fn stopping_the_pipe_does_not_wait_for_an_in_flight_keep_awake_write() {
         })
         .await
         .unwrap();
+    });
+    assert!(!applied.load(Ordering::SeqCst));
+    assert!(!path.exists());
+    let stale = crate::journal::store::temp_path_for(&path);
+    assert!(stale.exists());
+    assert_eq!(
+        crate::keep_awake::config::load_preference(&path).unwrap(),
+        None
+    );
+    dir.config().set_keep_awake(false).unwrap();
+    assert!(!stale.exists());
+    assert_eq!(
+        crate::keep_awake::config::load_preference(&path).unwrap(),
+        Some(false)
+    );
+}
+
+#[test]
+fn ordinary_stop_disconnects_clients_and_drains_a_write_past_replacement() {
+    let dir = TempConfig::new();
+    let path = crate::paths::keep_awake_config_path(&dir.0);
+    let session = windows_pipe::session_id();
+    let id = windows_pipe::new_instance_id().unwrap();
+    let name = format!("{}.Test.{id}", windows_pipe::pipe_name(session));
+    let (start, started) = oneshot::channel();
+    let start = Mutex::new(Some(start));
+    let (release, released) = mpsc::channel();
+    let released = Mutex::new(released);
+    let logger = Arc::new(Logger::open(&dir.0).unwrap());
+    let pipe = Pipe::start_named(
+        (name.clone(), session),
+        Some(Arc::new(dir.config())),
+        watch::channel(Observations::default()).1,
+        watch::channel(None).1,
+        None,
+        Arc::new(TestApply(move |_| {
+            start.lock().unwrap().take().unwrap().send(()).unwrap();
+            released
+                .lock()
+                .unwrap()
+                .recv_timeout(TEST_DEADLINE)
+                .unwrap();
+            ApplyOutcome::Completed(Ok(()))
+        })),
+        logger,
+    )
+    .unwrap();
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    runtime.block_on(async {
+        let mut client = connect(&name).await;
+        send(
+            &mut client,
+            &request("write", "section.patch", keep_awake_patch(true, 1)),
+        )
+        .await
+        .unwrap();
+        timeout(TEST_DEADLINE, started).await.unwrap().unwrap();
+        assert!(crate::keep_awake::config::load(&path).unwrap());
+        let (stopped, mut stop_done) = oneshot::channel();
+        let stop_thread = std::thread::spawn(move || {
+            pipe.stop(false);
+            stopped.send(()).unwrap();
+        });
+        assert!(read(&mut client).await.is_err());
+        assert!(matches!(
+            stop_done.try_recv(),
+            Err(oneshot::error::TryRecvError::Empty)
+        ));
+        release.send(()).unwrap();
+        timeout(TEST_DEADLINE, stop_done).await.unwrap().unwrap();
+        stop_thread.join().unwrap();
+        assert!(crate::keep_awake::config::load(&path).unwrap());
     });
 }
 
@@ -1087,7 +1149,9 @@ fn persisted_preferences_preserve_legacy_keep_awake_and_reject_unknown_config() 
     assert_eq!(config.load(Section::KeepAwake).unwrap()["enabled"], true);
     {
         let _lease = config.lock_live(Section::KeepAwake).unwrap();
-        config.save(Section::KeepAwake, Values::new()).unwrap();
+        config
+            .save(Section::KeepAwake, Values::new(), || Ok(()))
+            .unwrap();
     }
     assert_eq!(
         crate::keep_awake::config::load_preference(&path).unwrap(),
@@ -1181,6 +1245,7 @@ fn a_revision_checked_patch_detects_another_sessions_config_edit() {
                     .save(
                         Section::General,
                         Values::from([("locale".into(), json!("fr-CA"))]),
+                        || Ok(()),
                     )
                     .unwrap();
             }

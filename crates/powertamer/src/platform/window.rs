@@ -8,7 +8,7 @@ use crate::events::{
 };
 use crate::keep_awake::PowerFailure;
 use crate::log::{FieldValue, Logger};
-use crate::pipe::real::{ApplyOutcome, Config, KeepAwakeWriter};
+use crate::pipe::real::{ApplyOutcome, Config, KeepAwakeWriter, Pipe};
 pub use crate::platform::messages::{
     TIMER_ID_LEASE_STABILIZE, TIMER_ID_LOCK_DEADLINE, TIMER_ID_RESTORE_FOLLOWUP,
     TIMER_ID_STARTUP_RECONCILE,
@@ -514,10 +514,18 @@ struct WindowContext<'a> {
     autostart_change: RefCell<AutostartChange>,
     keep_awake_toggle: RefCell<Option<Receiver<TrayKeepAwakeResult>>>,
     keep_awake_apply: Arc<KeepAwakeApply>,
+    section_pipe: RefCell<Option<Pipe>>,
     log_path: Option<&'a Path>,
 }
 
 impl WindowContext<'_> {
+    fn begin_section_shutdown(&self, ending_session: bool) {
+        self.keep_awake_apply.close();
+        if let Some(pipe) = self.section_pipe.borrow_mut().as_mut() {
+            pipe.begin_shutdown(ending_session);
+        }
+    }
+
     fn tray_adapter(&self, hwnd: HWND) -> Adapter<'_> {
         Adapter::new(hwnd, self.logger)
             .with_autostart_notice(self.autostart_change.borrow().notice_key())
@@ -756,7 +764,7 @@ pub fn run_event_loop(
     observer: &mut dyn WindowObserver,
     log_path: Option<&Path>,
     keep_awake_apply: Arc<KeepAwakeApply>,
-    on_ready: impl FnOnce(&mut CoreState),
+    on_ready: impl FnOnce(&mut CoreState) -> Option<Pipe>,
 ) -> Result<u8, &'static str> {
     // SAFETY: GetModuleHandleW(null) returns the current executable's HMODULE/HINSTANCE.
     let hinstance: HINSTANCE = unsafe { GetModuleHandleW(std::ptr::null()) };
@@ -821,6 +829,7 @@ pub fn run_event_loop(
         autostart_change: RefCell::default(),
         keep_awake_toggle: RefCell::new(None),
         keep_awake_apply: keep_awake_apply.clone(),
+        section_pipe: RefCell::default(),
         log_path,
         keep_awake_language_pending: Cell::new(false),
         tray_language: RefCell::new(crate::i18n::windows_ui_language()),
@@ -873,7 +882,9 @@ pub fn run_event_loop(
     ctx_ref.refresh_tray(hwnd, Refresh::StateChanged);
     if !ctx_ref.quit_posted.get() {
         keep_awake_apply.queue.set_ready(true);
-        on_ready(&mut ctx_ref.core.borrow_mut());
+        ctx_ref
+            .section_pipe
+            .replace(on_ready(&mut ctx_ref.core.borrow_mut()));
     }
 
     // SAFETY: MSG is a plain C struct where zeroed initialization is valid.
@@ -903,7 +914,7 @@ pub fn run_event_loop(
         }
     }
 
-    keep_awake_apply.close();
+    ctx_ref.begin_section_shutdown(ctx_ref.core.borrow().is_end_session_ending());
     ctx_ref.keep_awake_toggle.take();
     // SAFETY: ctx_ptr remains valid until reclaimed below and is only accessed via shared &.
     unsafe { &*ctx_ptr }
@@ -929,6 +940,9 @@ pub fn run_event_loop(
     // SAFETY: The context is still live. The message loop and window callbacks have returned.
     let ctx = unsafe { &*ctx_ptr };
     let panicked = ctx.panicked.get();
+    if let Some(pipe) = ctx.section_pipe.take() {
+        pipe.stop(ctx.core.borrow().is_end_session_ending());
+    }
     if !ctx.core.borrow().is_end_session_ending()
         && let AutostartChange::Pending { worker, .. } = ctx.autostart_change.take()
     {
@@ -1083,7 +1097,7 @@ unsafe extern "system" fn wnd_proc(
                 // SAFETY: ptr was installed in WM_NCCREATE and outlives the message loop;
                 // only shared references (&WindowContext) are derived from it.
                 let ctx = unsafe { &*ptr };
-                ctx.keep_awake_apply.close();
+                ctx.begin_section_shutdown(false);
                 if let Ok(mut core) = ctx.core.try_borrow_mut() {
                     core.set_stop_reason("panic");
                 }
@@ -1145,7 +1159,7 @@ fn handle_message(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESU
     let ctx = unsafe { &*ptr };
 
     if msg == WM_NCDESTROY {
-        ctx.keep_awake_apply.close();
+        ctx.begin_section_shutdown(false);
         // SAFETY: Clear GWLP_USERDATA before Box::from_raw reclaims WindowContext so no
         // subsequent message can reach freed memory.
         unsafe {
@@ -1166,7 +1180,7 @@ fn handle_message(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESU
     }
 
     if msg == WM_DESTROY {
-        ctx.keep_awake_apply.close();
+        ctx.begin_section_shutdown(false);
         ctx.window_destroyed.set(true);
         ctx.tray_menu_query.borrow_mut().pending_tray_menu = None;
         // SAFETY: The window and its timer belong to this thread.
@@ -1324,7 +1338,7 @@ fn dispatch_window_observation(
         obs,
         Observation::Close | Observation::EndSession { ending: true, .. }
     ) {
-        ctx.keep_awake_apply.close();
+        ctx.begin_section_shutdown(matches!(obs, Observation::EndSession { ending: true, .. }));
     }
     // Bind `action` and observer commands first so RefCell borrows are dropped before Win32 calls.
     let (action, cmds, keep_awake_changed) = {
@@ -1590,7 +1604,10 @@ fn failed_window_initialization_never_opens_pipe_admission() {
         &mut Observer,
         None,
         window.clone(),
-        |_| started.set(true),
+        |_| {
+            started.set(true);
+            None
+        },
     );
     unregister_class(&class_name, module, &logger);
     assert_eq!(result, Err("register_class"));
