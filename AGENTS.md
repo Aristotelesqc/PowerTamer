@@ -2,10 +2,10 @@
 
 ## Sources of truth
 
-1. `docs/adr/`: architecture decisions. A decision changes only through a new ADR that supersedes
-   the old one, in its own pull request (with no code in the ADR pull request). Distinguish
-   **`Extends`** (adds scope without altering existing rules) from **`Supersedes`** or partial
-   supersession (replaces or alters an earlier rule).
+1. The [ADR index](docs/adr/README.md) lists architecture decisions in `docs/adr/`. A decision
+   changes only through a new ADR that supersedes the old one, in its own pull request (with no
+   code in the ADR pull request). Distinguish **`Extends`** (adds scope without altering existing
+   rules) from **`Supersedes`** or partial supersession (replaces or alters an earlier rule).
 2. `docs/spec.md`: current design of the product (tiers, modules, architecture, coexistence rules).
    It follows the ADRs; when they disagree, the ADR wins and the spec is fixed.
 3. `DESIGN.md`: visual language and tokens of the settings window.
@@ -192,6 +192,8 @@ See [ADR 0001](docs/adr/0001-ui-stack.md).
 - One writer at a time for overlapping files.
 - A delegate's report is evidence, not a decision: the coordinator verifies its claims before
   anything enters an ADR or the spec.
+- Delegation to Gemini through the Antigravity CLI (`agy`) follows
+  [the agy skill](.agents/skills/agy/SKILL.md).
 
 ## Build and test
 

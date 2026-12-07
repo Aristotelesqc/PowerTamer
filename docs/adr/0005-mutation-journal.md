@@ -31,6 +31,11 @@ implementation and hardware verification clauses with per-instance evidence. Unt
 replacement ships, the v0.1 model-quirk guards stand; the journal remains authoritative for
 recovery.*
 
+*Partially superseded by [ADR 0016](0016-persistent-mutations.md) (2026-12-05), §4: with
+unresolved recovery, uninstall keeps the minimum local recovery store by default instead of
+deleting `%LOCALAPPDATA%\PowerTamer\`; explicit discard stays available. Section 6's three
+outcomes, `--restore-owned` and the v0.1 monitor journal (schema 1) stand.*
+
 ## Decision
 
 ### 1. Ownership confidence, pre-write checks and yield
