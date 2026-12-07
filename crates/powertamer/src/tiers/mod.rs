@@ -117,16 +117,30 @@ impl Frame {
 }
 
 #[derive(Default)]
-pub struct Machine {
-    settings: Settings,
-    context: Context,
-    gate: Slot<Gate>,
-    lifecycle: Lifecycle,
+struct LifecycleState {
+    phase: Lifecycle,
     boundary: Millis,
     resume_at: Option<Millis>,
     automatic_resume: bool,
     interactive_resume_seen: bool,
-    stabilize: Option<Millis>,
+    stabilize_until: Option<Millis>,
+}
+
+impl LifecycleState {
+    fn suspend(&mut self) {
+        self.phase = Lifecycle::Suspended;
+        self.resume_at = None;
+        self.automatic_resume = false;
+        self.interactive_resume_seen = false;
+    }
+}
+
+#[derive(Default)]
+pub struct Machine {
+    settings: Settings,
+    context: Context,
+    gate: Slot<Gate>,
+    lifecycle: LifecycleState,
     wake_floor: Millis,
     idle_evidence_since: Millis,
     idle: Idle,
@@ -209,7 +223,10 @@ impl Machine {
             ..Frame::default()
         };
         for &Observation { at, signal } in observations {
-            if at <= now && at >= self.boundary && self.lifecycle != Lifecycle::Shutdown {
+            if at <= now
+                && at >= self.lifecycle.boundary
+                && self.lifecycle.phase != Lifecycle::Shutdown
+            {
                 if idle_read_since.is_some_and(|since| at < since)
                     && matches!(
                         signal,
@@ -262,7 +279,7 @@ impl Machine {
         }
 
         let cause = if before.is_none()
-            && self.lifecycle == Lifecycle::Running
+            && self.lifecycle.phase == Lifecycle::Running
             && self.gate.value == Gate::Enabled
             && self.manual.is_none()
             && self.leases.is_empty()
@@ -340,7 +357,7 @@ impl Machine {
                 }
             }
             Signal::QueryEndSession | Signal::EndSession(false) => {}
-            _ if self.lifecycle == Lifecycle::Suspended => {}
+            _ if self.lifecycle.phase == Lifecycle::Suspended => {}
             Signal::Lock(value) => {
                 let previous = self.context.locked.value;
                 if self.context.locked.put(at, value) {
@@ -349,7 +366,7 @@ impl Machine {
                     self.fence_idle(at, frame);
                     if value == Some(false)
                         && self.leases.is_empty()
-                        && (!self.automatic_resume || previous.is_some())
+                        && (!self.lifecycle.automatic_resume || previous.is_some())
                     {
                         frame.wake(at, Cause::SessionUnlocked, InputOrigin::Unknown);
                     } else {
@@ -369,7 +386,7 @@ impl Machine {
                     self.fence_idle(at, frame);
                     if value == Some(true)
                         && self.leases.is_empty()
-                        && (!self.automatic_resume || previous.is_some())
+                        && (!self.lifecycle.automatic_resume || previous.is_some())
                     {
                         frame.wake(at, Cause::ConsoleConnected, InputOrigin::Unknown);
                     } else {
@@ -436,7 +453,7 @@ impl Machine {
                 frame.input_read |= at >= frame.idle_read_since;
                 if let Some(origin) =
                     self.idle
-                        .observe(at, value, self.resume_at, !self.leases.is_empty())
+                        .observe(at, value, self.lifecycle.resume_at, !self.leases.is_empty())
                     && origin != InputOrigin::RemoteOrInjected
                     && (origin == InputOrigin::ProbableLocal
                         || frame
@@ -554,14 +571,14 @@ impl Machine {
     }
 
     fn lifecycle_event(&mut self, at: Millis, signal: Signal<'_>, frame: &mut Frame) {
-        if matches!(signal, Signal::ResumeAutomatic) && self.resume_at.is_some()
-            || matches!(signal, Signal::ResumeInteractive) && self.interactive_resume_seen
+        if matches!(signal, Signal::ResumeAutomatic) && self.lifecycle.resume_at.is_some()
+            || matches!(signal, Signal::ResumeInteractive) && self.lifecycle.interactive_resume_seen
         {
             return;
         }
         // Automatic then interactive resume is one observation epoch. Retain the first resume
         // time for clamping, but discard its input and load baselines on the interactive signal.
-        self.boundary = at;
+        self.lifecycle.boundary = at;
         self.wake_floor = at;
         let shutdown = matches!(signal, Signal::EndSession(true) | Signal::Quit);
         if !shutdown {
@@ -583,7 +600,7 @@ impl Machine {
         self.flap_count = 0;
         self.drowsy_at = None;
         self.apply.reset();
-        self.stabilize = None;
+        self.lifecycle.stabilize_until = None;
         self.next_deadline = None;
         frame.wake = None;
         frame.local_wake = None;
@@ -591,26 +608,23 @@ impl Machine {
         frame.apply_context_changed = true;
         match signal {
             Signal::Suspend => {
-                self.lifecycle = Lifecycle::Suspended;
-                self.resume_at = None;
-                self.automatic_resume = false;
-                self.interactive_resume_seen = false;
+                self.lifecycle.suspend();
                 frame.control = Some(Cause::Suspend);
             }
             Signal::EndSession(true) | Signal::Quit => {
-                self.lifecycle = Lifecycle::Shutdown;
+                self.lifecycle.phase = Lifecycle::Shutdown;
                 frame.control = Some(Cause::Shutdown);
             }
             Signal::ResumeAutomatic | Signal::ResumeInteractive => {
-                self.lifecycle = Lifecycle::Running;
-                self.automatic_resume = matches!(signal, Signal::ResumeAutomatic);
-                if self.automatic_resume {
-                    self.resume_at = Some(at);
-                    self.stabilize =
+                self.lifecycle.phase = Lifecycle::Running;
+                self.lifecycle.automatic_resume = matches!(signal, Signal::ResumeAutomatic);
+                if self.lifecycle.automatic_resume {
+                    self.lifecycle.resume_at = Some(at);
+                    self.lifecycle.stabilize_until =
                         Some(at.saturating_add(self.settings.values().resume_stabilize_ms));
                 } else {
-                    self.resume_at.get_or_insert(at);
-                    self.interactive_resume_seen = true;
+                    self.lifecycle.resume_at.get_or_insert(at);
+                    self.lifecycle.interactive_resume_seen = true;
                 }
                 frame.resume = true;
                 frame.control = Some(Cause::Resume);
@@ -647,9 +661,9 @@ impl Machine {
         self.idle.reset(now);
         self.idle_floor = None;
         self.fence_idle(at, frame);
-        self.automatic_resume = false;
+        self.lifecycle.automatic_resume = false;
         if origin == InputOrigin::ProbableLocal {
-            self.stabilize = None;
+            self.lifecycle.stabilize_until = None;
             if !self.leases.is_empty() {
                 self.leased_active = true;
             }
@@ -889,8 +903,8 @@ impl Machine {
 
     fn select(&mut self, now: Millis, threshold: Option<Millis>, frame: &Frame) -> (Tier, Cause) {
         let context_cause = frame.cause.unwrap_or(Cause::ContextChanged);
-        if self.lifecycle != Lifecycle::Running {
-            let cause = match self.lifecycle {
+        if self.lifecycle.phase != Lifecycle::Running {
+            let cause = match self.lifecycle.phase {
                 Lifecycle::Shutdown => Cause::Shutdown,
                 _ => Cause::Suspend,
             };
@@ -906,10 +920,14 @@ impl Machine {
         if self.context.access.value == SessionAccess::OtherLocalConsole {
             return (Tier::Active, Cause::OtherSession);
         }
-        if self.stabilize.is_some_and(|until| now < until) {
+        if self
+            .lifecycle
+            .stabilize_until
+            .is_some_and(|until| now < until)
+        {
             return (Tier::Active, Cause::Resume);
         }
-        self.stabilize = None;
+        self.lifecycle.stabilize_until = None;
 
         let (tier, cause) = if let Some(manual) = self.manual {
             let can_force_drowsy = self.context.access.value == SessionAccess::Authorized
@@ -978,7 +996,7 @@ impl Machine {
                 return (Tier::Active, Cause::RemoteConnected);
             }
             Some(Cause::RemoteConnected)
-        } else if self.automatic_resume
+        } else if self.lifecycle.automatic_resume
             && self.context.unlocked_local()
             && matches!(
                 self.context.presence.value,
@@ -1137,9 +1155,9 @@ impl Machine {
     }
 
     fn effective_state(&self, tier: Tier, now: Millis) -> Effective {
-        let allowed = self.lifecycle == Lifecycle::Running
+        let allowed = self.lifecycle.phase == Lifecycle::Running
             && self.gate.value == Gate::Enabled
-            && self.stabilize.is_none();
+            && self.lifecycle.stabilize_until.is_none();
         let leased = !self.leases.is_empty();
         let authorized = self.context.access.value == SessionAccess::Authorized;
         let sampling = if self.wants_load(tier, now) && !self.sampler_recovery.backing_off(now) {
@@ -1190,7 +1208,7 @@ impl Machine {
         };
         Effective {
             tier,
-            lifecycle: self.lifecycle,
+            lifecycle: self.lifecycle.phase,
             gate: self.gate.value,
             session_access: self.context.access.value,
             manual_override: self.manual.map(|manual| manual.target),
@@ -1203,9 +1221,9 @@ impl Machine {
     }
 
     fn wants_load(&self, tier: Tier, now: Millis) -> bool {
-        self.lifecycle == Lifecycle::Running
+        self.lifecycle.phase == Lifecycle::Running
             && self.gate.value == Gate::Enabled
-            && self.stabilize.is_none()
+            && self.lifecycle.stabilize_until.is_none()
             && self.context.access.value == SessionAccess::Authorized
             && self.leases.is_empty()
             && self.manual.is_none()
@@ -1231,10 +1249,10 @@ impl Machine {
             self.leases.values().filter_map(|lease| lease.expires).min(),
             Reconcile,
         );
-        if self.lifecycle == Lifecycle::Running && self.gate.value == Gate::Enabled {
+        if self.lifecycle.phase == Lifecycle::Running && self.gate.value == Gate::Enabled {
             consider(self.manual.map(|manual| manual.expires), Reconcile);
             if self.context.access.value != SessionAccess::OtherLocalConsole {
-                consider(self.stabilize, Reconcile);
+                consider(self.lifecycle.stabilize_until, Reconcile);
                 consider(self.handoff_until, Reconcile);
                 if self.manual.is_none() && self.leases.is_empty() {
                     if effective.tier == Tier::Active && self.context.unlocked_local() {
@@ -1264,7 +1282,7 @@ impl Machine {
             }
         }
         if effective.tier == Tier::Active
-            && self.lifecycle == Lifecycle::Running
+            && self.lifecycle.phase == Lifecycle::Running
             && self.gate.value == Gate::Enabled
             && self.manual.is_none()
             && self.leases.is_empty()
