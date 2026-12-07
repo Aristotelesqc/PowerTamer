@@ -8,14 +8,74 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
-permissions:
-  contents: read
+permissions: {}
 
 jobs:
+  changes:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      ui: ${{ steps.filter.outputs.ui }}
+      icons: ${{ steps.filter.outputs.icons }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: filter
+        name: Detect changed paths
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE_SHA: ${{ github.event.before }}
+          PUSH_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+
+          run_all() {
+            echo "ui=true" >> "$GITHUB_OUTPUT"
+            echo "icons=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          }
+
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            if [ -z "$PR_BASE_SHA" ] || ! git cat-file -e "${PR_BASE_SHA}^{commit}" 2>/dev/null; then
+              run_all
+            fi
+            changed=$(git diff --no-renames --name-only "$PR_BASE_SHA" HEAD) || run_all
+          elif [ "$EVENT_NAME" = "push" ]; then
+            if [ -z "$PUSH_BEFORE_SHA" ] || [ "$PUSH_BEFORE_SHA" = "0000000000000000000000000000000000000000" ] || ! git cat-file -e "${PUSH_BEFORE_SHA}^{commit}" 2>/dev/null; then
+              run_all
+            fi
+            changed=$(git diff --no-renames --name-only "$PUSH_BEFORE_SHA" "$PUSH_SHA") || run_all
+          else
+            run_all
+          fi
+
+          ui_regex='^(apps/ui/|locales/|crates/powertamer-contracts/|Cargo\.toml$|DESIGN\.md$|\.github/workflows/ci\.yml$|\.node-version$|rust-toolchain\.toml$|assets/icons/generated/app/app-32\.png$|assets/icons/generated/app/powertamer\.ico$)'
+          icons_regex='^(assets/brand/|assets/icons/|\.github/workflows/ci\.yml$|rust-toolchain\.toml$)'
+
+          if grep -Eq "$ui_regex" <<< "$changed"; then
+            echo "ui=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "ui=false" >> "$GITHUB_OUTPUT"
+          fi
+
+          if grep -Eq "$icons_regex" <<< "$changed"; then
+            echo "icons=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "icons=false" >> "$GITHUB_OUTPUT"
+          fi
+
   rust:
     runs-on: windows-latest
+    permissions:
+      contents: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Install Rust toolchain
         run: rustup show
       - name: Check formatting
@@ -26,3 +86,111 @@ jobs:
         run: cargo test --locked --workspace
       - name: Build release
         run: cargo build --locked --release
+
+  ui:
+    needs: changes
+    if: ${{ needs.changes.outputs.ui == 'true' }}
+    runs-on: windows-latest
+    permissions:
+      contents: read
+    timeout-minutes: 45
+    env:
+      CARGO_TARGET_DIR: C:\t\pt-ui
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          package_json_file: apps/ui/package.json
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+          cache-dependency-path: apps/ui/pnpm-lock.yaml
+      - name: Install Rust toolchain
+        run: rustup show
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            C:\t\pt-ui
+          key: ui-cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', 'apps/ui/src-tauri/Cargo.lock') }}
+      - name: Install frontend dependencies
+        run: pnpm --dir apps/ui install --frozen-lockfile
+      - name: Lint CSS
+        run: pnpm --dir apps/ui run lint
+      - name: Check Svelte and TypeScript
+        run: pnpm --dir apps/ui run check
+      - name: Check CSS architecture
+        run: pnpm --dir apps/ui run check:architecture
+      - name: Check design token sync
+        run: pnpm --dir apps/ui run check:tokens
+      - name: Lint DESIGN.md
+        run: pnpm --dir apps/ui run lint:design
+      - name: Test accent refresh
+        run: pnpm --dir apps/ui run test:frontend
+      - name: Check formatting
+        run: cargo fmt --manifest-path apps/ui/src-tauri/Cargo.toml --check
+      - name: Lint with Clippy
+        run: cargo clippy --manifest-path apps/ui/src-tauri/Cargo.toml --locked --all-targets -- -D warnings
+      - name: Run tests
+        run: cargo test --manifest-path apps/ui/src-tauri/Cargo.toml --locked
+      - name: Build Windows executable
+        run: pnpm --dir apps/ui exec tauri build --no-bundle '--' --locked
+
+  icons:
+    needs: changes
+    if: ${{ needs.changes.outputs.icons == 'true' }}
+    runs-on: windows-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Rust toolchain
+        run: rustup show
+      - name: Check formatting
+        run: cargo fmt --manifest-path assets/icons/build/Cargo.toml --check
+      - name: Lint with Clippy
+        run: cargo clippy --manifest-path assets/icons/build/Cargo.toml --all-targets --locked -- -D warnings
+      - name: Run tests
+        run: cargo test --manifest-path assets/icons/build/Cargo.toml --locked
+      - name: Verify generated icons
+        run: cargo run --release --locked --manifest-path assets/icons/build/Cargo.toml -- --check
+
+  gate:
+    name: CI Gate
+    needs: [changes, rust, ui, icons]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    env:
+      CHANGES_RESULT: ${{ needs.changes.result }}
+      RUST_RESULT: ${{ needs.rust.result }}
+      UI_TRIGGERED: ${{ needs.changes.outputs.ui }}
+      UI_RESULT: ${{ needs.ui.result }}
+      ICONS_TRIGGERED: ${{ needs.changes.outputs.icons }}
+      ICONS_RESULT: ${{ needs.icons.result }}
+    steps:
+      - name: Verify required job results
+        run: |
+          set -euo pipefail
+
+          echo "changes=${CHANGES_RESULT} rust=${RUST_RESULT} ui=${UI_RESULT}(triggered=${UI_TRIGGERED}) icons=${ICONS_RESULT}(triggered=${ICONS_TRIGGERED})"
+
+          [ "$CHANGES_RESULT" = "success" ] || exit 1
+          [ "$RUST_RESULT" = "success" ] || exit 1
+
+          if [ "$UI_TRIGGERED" = "true" ]; then
+            [ "$UI_RESULT" = "success" ] || exit 1
+          else
+            [ "$UI_RESULT" = "skipped" ] || exit 1
+          fi
+
+          if [ "$ICONS_TRIGGERED" = "true" ]; then
+            [ "$ICONS_RESULT" = "success" ] || exit 1
+          else
+            [ "$ICONS_RESULT" = "skipped" ] || exit 1
+          fi

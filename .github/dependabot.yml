@@ -1,0 +1,97 @@
+version: 2
+
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 2
+    labels:
+      - area:platform
+    groups:
+      github-actions:
+        update-types:
+          - minor
+          - patch
+      # Review the release upload and download majors together.
+      github-actions-major:
+        update-types:
+          - major
+
+  - package-ecosystem: cargo
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 2
+    labels:
+      - area:platform
+    groups:
+      cargo:
+        update-types:
+          - minor
+          - patch
+      cargo-major:
+        update-types:
+          - major
+    ignore:
+      # Upgrade shared contracts and both workspace lockfiles in one PR.
+      - dependency-name: windows-sys
+        versions: [">= 0.62.0"]
+
+  # The settings window is its own Cargo workspace with its own lockfile.
+  - package-ecosystem: cargo
+    directory: /apps/ui/src-tauri
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 2
+    labels:
+      - area:ui
+    groups:
+      cargo-ui:
+        update-types:
+          - minor
+          - patch
+      cargo-ui-major:
+        update-types:
+          - major
+    ignore:
+      # Keep the direct Windows bindings on Tauri's 0.62 line.
+      - dependency-name: windows
+        versions: [">= 0.63.0"]
+      # Upgrade shared contracts and both workspace lockfiles in one PR.
+      - dependency-name: windows-sys
+        versions: [">= 0.62.0"]
+
+  # The icon generator is its own Cargo workspace with its own lockfile.
+  - package-ecosystem: cargo
+    directory: /assets/icons/build
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 2
+    labels:
+      - area:platform
+    groups:
+      cargo-icons:
+        update-types:
+          - minor
+          - patch
+      cargo-icons-major:
+        update-types:
+          - major
+
+  # Dependabot uses the npm ecosystem for pnpm lockfiles.
+  - package-ecosystem: npm
+    directory: /apps/ui
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 2
+    labels:
+      - area:ui
+    groups:
+      npm-ui:
+        update-types:
+          - minor
+          - patch
+      npm-ui-major:
+        update-types:
+          - major

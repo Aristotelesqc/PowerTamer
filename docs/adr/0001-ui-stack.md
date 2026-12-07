@@ -15,6 +15,10 @@ code will be written by AI agents.
 
 ## Decision
 
+*Partially superseded by [ADR 0017](0017-icon-sources.md#decision) (2026-12-05): the
+Icons row becomes Segoe Fluent Icons first, monochrome Fluent UI System Icons SVGs where it has no
+fitting glyph, custom monoline SVGs last. All other rows of this Decision stand.*
+
 | Concern | Choice |
 |---|---|
 | Shell | Tauri 2 on evergreen WebView2, Windows 11 only |
@@ -42,7 +46,8 @@ code will be written by AI agents.
 ## Consequences
 
 - A CSS architecture with reusable classes and enforced rules is needed (research pending; its
-  rules go into `AGENTS.md` with a follow-up ADR).
+  rules go into `AGENTS.md` with a follow-up ADR). *Settled on 2026-11-27 by
+  [ADR 0002](0002-css-architecture.md).*
 - `require-trusted-types-for 'script'` needs Svelte's `fragments: 'tree'` (Svelte 5.33+). Svelte's
   `{@html}` still writes `innerHTML`, so it is not used; if it ever becomes necessary, it needs a
   named, audited Trusted Types policy instead of `trusted-types 'none'`.
