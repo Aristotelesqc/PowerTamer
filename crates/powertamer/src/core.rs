@@ -1482,12 +1482,8 @@ pub fn run(
         ..Default::default()
     };
     let (observation_tx, observations) = tokio::sync::watch::channel(initial_observations);
-    let keep_awake_apply = Arc::new(platform::window::KeepAwakeApply::default());
-    let apply = {
-        let window = keep_awake_apply.clone();
-        let logger = logger.clone();
-        Arc::new(move |enabled| window.apply(enabled, &logger))
-    };
+    let keep_awake_apply = Arc::new(platform::window::KeepAwakeApply::new(logger.clone()));
+    let apply = keep_awake_apply.clone();
     state.section_observations = Some(observation_tx);
     let mut pipe = None;
     let start_pipe = |state: &mut CoreState| match crate::pipe::real::Pipe::start(

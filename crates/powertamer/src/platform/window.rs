@@ -8,7 +8,7 @@ use crate::events::{
 };
 use crate::keep_awake::PowerFailure;
 use crate::log::{FieldValue, Logger};
-use crate::pipe::real::Config;
+use crate::pipe::real::{ApplyOutcome, Config, KeepAwakeWriter};
 pub use crate::platform::messages::{
     TIMER_ID_LEASE_STABILIZE, TIMER_ID_LOCK_DEADLINE, TIMER_ID_RESTORE_FOLLOWUP,
     TIMER_ID_STARTUP_RECONCILE,
@@ -28,10 +28,10 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
-use tokio::sync::{OwnedSemaphorePermit, oneshot};
+use tokio::sync::OwnedSemaphorePermit;
 use windows_sys::Win32::Foundation::{
     GetLastError, HINSTANCE, HWND, LPARAM, LRESULT, SetLastError, TRUE, WPARAM,
 };
@@ -99,13 +99,17 @@ impl WindowNotifier {
     }
 
     fn post(&self, message: u32, logger: &Logger) -> bool {
+        self.post_with_wparam(message, 0, logger)
+    }
+
+    fn post_with_wparam(&self, message: u32, wparam: WPARAM, logger: &Logger) -> bool {
         let raw = self.hwnd.load(Ordering::Acquire);
         if raw == 0 {
             return false;
         }
         let hwnd = raw as HWND;
         // SAFETY: `hwnd` is a live top-level window handle until cleared before DestroyWindow.
-        if unsafe { PostMessageW(hwnd, message, 0, 0) } == 0 {
+        if unsafe { PostMessageW(hwnd, message, wparam, 0) } == 0 {
             // SAFETY: GetLastError has no preconditions.
             let err = unsafe { GetLastError() };
             let log = if matches!(message, WM_APP_SYNC_LOCK_TIMER | WM_APP_SYNC_RESTORE_TIMER) {
@@ -125,32 +129,157 @@ impl WindowNotifier {
 }
 
 type ApplyResult = Result<(), PowerFailure>;
-type ApplyRequest = (bool, oneshot::Sender<ApplyResult>);
+
+#[derive(Default)]
+enum ApplyPhase {
+    #[default]
+    Idle,
+    Queued {
+        enabled: bool,
+    },
+    Started {
+        abandoned: bool,
+    },
+    Completed(ApplyResult),
+}
+
+#[derive(Default)]
+struct ApplyState {
+    ready: bool,
+    generation: usize,
+    phase: ApplyPhase,
+}
+
+#[derive(Default)]
+struct ApplyQueue {
+    state: Mutex<ApplyState>,
+    changed: Condvar,
+}
+
+impl ApplyQueue {
+    fn set_ready(&self, ready: bool) {
+        self.state.lock().unwrap().ready = ready;
+        self.changed.notify_all();
+    }
+
+    fn available(&self) -> bool {
+        let state = self.state.lock().unwrap();
+        state.ready && matches!(state.phase, ApplyPhase::Idle)
+    }
+
+    fn request(
+        &self,
+        enabled: bool,
+        budget: Duration,
+        post: impl FnOnce(usize) -> bool,
+    ) -> ApplyOutcome {
+        let generation = {
+            let mut state = self.state.lock().unwrap();
+            if !state.ready || !matches!(state.phase, ApplyPhase::Idle) {
+                return ApplyOutcome::NotApplied("keep_awake_apply_unavailable");
+            }
+            state.generation += 1;
+            state.phase = ApplyPhase::Queued { enabled };
+            state.generation
+        };
+        let posted = post(generation);
+        let budget = if posted { budget } else { Duration::ZERO };
+        let (mut state, _) = self
+            .changed
+            .wait_timeout_while(self.state.lock().unwrap(), budget, |state| {
+                state.ready && !matches!(state.phase, ApplyPhase::Completed(_))
+            })
+            .unwrap();
+        match state.phase {
+            ApplyPhase::Completed(result) => {
+                state.phase = ApplyPhase::Idle;
+                ApplyOutcome::Completed(result)
+            }
+            ApplyPhase::Queued { .. } => {
+                state.phase = ApplyPhase::Idle;
+                ApplyOutcome::NotApplied(if posted && state.ready {
+                    "keep_awake_apply_cancelled"
+                } else {
+                    "keep_awake_apply_unavailable"
+                })
+            }
+            ApplyPhase::Started { .. } => {
+                // Keep the native lane fenced until this generation publishes its observation.
+                state.phase = ApplyPhase::Started { abandoned: true };
+                ApplyOutcome::Uncertain(if state.ready {
+                    "keep_awake_apply_timeout"
+                } else {
+                    "keep_awake_completion_lost"
+                })
+            }
+            ApplyPhase::Idle => unreachable!("only the waiter can take its completion"),
+        }
+    }
+
+    fn begin(&self, generation: usize) -> Option<bool> {
+        let mut state = self.state.lock().unwrap();
+        if state.ready
+            && state.generation == generation
+            && let ApplyPhase::Queued { enabled } = state.phase
+        {
+            state.phase = ApplyPhase::Started { abandoned: false };
+            return Some(enabled);
+        }
+        None
+    }
+
+    fn finish(&self, generation: usize, result: ApplyResult) {
+        let mut state = self.state.lock().unwrap();
+        if state.generation == generation
+            && let ApplyPhase::Started { abandoned } = state.phase
+        {
+            state.phase = if abandoned {
+                ApplyPhase::Idle
+            } else {
+                ApplyPhase::Completed(result)
+            };
+            self.changed.notify_all();
+        }
+    }
+}
 
 /// Handoff to the window thread, which owns the resident power-request handle.
-#[derive(Default)]
 pub(crate) struct KeepAwakeApply {
     notifier: WindowNotifier,
-    pending: Mutex<Option<ApplyRequest>>,
+    queue: ApplyQueue,
+    logger: Arc<Logger>,
 }
 
 impl KeepAwakeApply {
-    pub(crate) fn apply(&self, enabled: bool, logger: &Logger) -> Option<ApplyResult> {
-        let (done, result) = oneshot::channel();
-        {
-            let mut pending = self.pending.lock().unwrap();
-            if pending.is_some() || !self.notifier.post(WM_APP_APPLY_KEEP_AWAKE, logger) {
-                return None;
-            }
-            *pending = Some((enabled, done));
+    pub(crate) fn new(logger: Arc<Logger>) -> Self {
+        Self {
+            notifier: WindowNotifier::default(),
+            queue: ApplyQueue::default(),
+            logger,
         }
-        result.blocking_recv().ok()
     }
 
     fn close(&self) {
-        let mut pending = self.pending.lock().unwrap();
+        self.queue.set_ready(false);
         self.notifier.clear();
-        pending.take();
+    }
+}
+
+impl KeepAwakeWriter for KeepAwakeApply {
+    fn available(&self) -> bool {
+        self.queue.available()
+    }
+
+    fn apply(&self, enabled: bool) -> ApplyOutcome {
+        // Leave time inside the connection's control deadline to publish the outcome.
+        self.queue.request(
+            enabled,
+            powertamer_contracts::CONTROL_TIMEOUT / 2,
+            |generation| {
+                self.notifier
+                    .post_with_wparam(WM_APP_APPLY_KEEP_AWAKE, generation, &self.logger)
+            },
+        )
     }
 }
 
@@ -579,7 +708,9 @@ impl WindowContext<'_> {
                 if self.keep_awake_toggle.borrow().is_none()
                     && let Some(config) = config
                 {
-                    if let Some(permit) = config.try_write() {
+                    if let Some(permit) = config.try_write()
+                        && self.keep_awake_apply.available()
+                    {
                         let (completion, receiver) = mpsc::channel();
                         self.observer
                             .borrow_mut()
@@ -739,6 +870,7 @@ pub fn run_event_loop(
     apply_window_commands(hwnd, logger, &init_cmds);
     ctx_ref.refresh_tray(hwnd, Refresh::StateChanged);
     if !ctx_ref.quit_posted.get() {
+        keep_awake_apply.queue.set_ready(true);
         on_ready(&mut ctx_ref.core.borrow_mut());
     }
 
@@ -949,6 +1081,7 @@ unsafe extern "system" fn wnd_proc(
                 // SAFETY: ptr was installed in WM_NCCREATE and outlives the message loop;
                 // only shared references (&WindowContext) are derived from it.
                 let ctx = unsafe { &*ptr };
+                ctx.keep_awake_apply.close();
                 if let Ok(mut core) = ctx.core.try_borrow_mut() {
                     core.set_stop_reason("panic");
                 }
@@ -1010,7 +1143,7 @@ fn handle_message(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESU
     let ctx = unsafe { &*ptr };
 
     if msg == WM_NCDESTROY {
-        ctx.notifier.clear();
+        ctx.keep_awake_apply.close();
         // SAFETY: Clear GWLP_USERDATA before Box::from_raw reclaims WindowContext so no
         // subsequent message can reach freed memory.
         unsafe {
@@ -1031,7 +1164,7 @@ fn handle_message(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESU
     }
 
     if msg == WM_DESTROY {
-        ctx.notifier.clear();
+        ctx.keep_awake_apply.close();
         ctx.window_destroyed.set(true);
         ctx.tray_menu_query.borrow_mut().pending_tray_menu = None;
         // SAFETY: The window and its timer belong to this thread.
@@ -1093,12 +1226,9 @@ fn handle_message(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESU
     }
 
     if msg == WM_APP_APPLY_KEEP_AWAKE {
-        let request = ctx.keep_awake_apply.pending.lock().unwrap().take();
-        if let Some((enabled, done)) = request
-            && !ctx.quit_posted.get()
-        {
+        if let Some(enabled) = ctx.keep_awake_apply.queue.begin(wparam) {
             let result = ctx.core.borrow_mut().apply_keep_awake(enabled);
-            let _ = done.send(result);
+            ctx.keep_awake_apply.queue.finish(wparam, result);
             ctx.refresh_tray(hwnd, Refresh::StateChanged);
         }
         return 0;
@@ -1188,6 +1318,12 @@ fn dispatch_window_observation(
     msg: u32,
     obs: Observation,
 ) -> LRESULT {
+    if matches!(
+        obs,
+        Observation::Close | Observation::EndSession { ending: true, .. }
+    ) {
+        ctx.keep_awake_apply.close();
+    }
     // Bind `action` and observer commands first so RefCell borrows are dropped before Win32 calls.
     let (action, cmds, keep_awake_changed) = {
         let mut core = ctx.core.borrow_mut();
@@ -1304,12 +1440,92 @@ fn to_wide(s: &str) -> Vec<u16> {
 #[cfg(test)]
 #[test]
 fn closing_the_window_cancels_a_queued_power_request_apply() {
-    let window = KeepAwakeApply::default();
-    let (done, result) = oneshot::channel();
-    *window.pending.lock().unwrap() = Some((true, done));
-    window.close();
-    assert!(result.blocking_recv().is_err());
-    assert!(window.pending.lock().unwrap().is_none());
+    let queue = ApplyQueue::default();
+    queue.set_ready(true);
+    assert_eq!(
+        queue.request(true, Duration::from_secs(1), |generation| {
+            queue.set_ready(false);
+            assert_eq!(queue.begin(generation), None);
+            true
+        }),
+        ApplyOutcome::NotApplied("keep_awake_apply_unavailable")
+    );
+    assert!(!queue.available());
+}
+
+#[cfg(test)]
+#[test]
+fn timed_out_queued_apply_and_stale_completion_cannot_affect_the_next_generation() {
+    let queue = ApplyQueue::default();
+    queue.set_ready(true);
+    let old = Cell::new(0);
+    assert_eq!(
+        queue.request(true, Duration::ZERO, |generation| {
+            old.set(generation);
+            true
+        }),
+        ApplyOutcome::NotApplied("keep_awake_apply_cancelled")
+    );
+    assert!(queue.available());
+    assert_eq!(
+        queue.request(false, Duration::ZERO, |generation| {
+            assert_ne!(old.get(), generation);
+            assert_eq!(queue.begin(old.get()), None);
+            assert_eq!(queue.begin(generation), Some(false));
+            queue.finish(
+                old.get(),
+                Err(PowerFailure {
+                    code: "stale",
+                    error_code: 0,
+                }),
+            );
+            queue.finish(generation, Ok(()));
+            true
+        }),
+        ApplyOutcome::Completed(Ok(()))
+    );
+}
+
+#[cfg(test)]
+#[test]
+fn started_apply_fences_retries_until_its_late_completion() {
+    let queue = ApplyQueue::default();
+    queue.set_ready(true);
+    let started = Cell::new(0);
+    assert_eq!(
+        queue.request(true, Duration::ZERO, |generation| {
+            started.set(generation);
+            assert_eq!(queue.begin(generation), Some(true));
+            true
+        }),
+        ApplyOutcome::Uncertain("keep_awake_apply_timeout")
+    );
+    assert!(!queue.available());
+    assert_eq!(
+        queue.request(false, Duration::ZERO, |_| unreachable!()),
+        ApplyOutcome::NotApplied("keep_awake_apply_unavailable")
+    );
+    queue.finish(started.get(), Ok(()));
+    assert!(queue.available());
+}
+
+#[cfg(test)]
+#[test]
+fn closing_after_dispatch_returns_uncertain_and_keeps_admission_closed() {
+    let queue = ApplyQueue::default();
+    queue.set_ready(true);
+    let started = Cell::new(0);
+    assert_eq!(
+        queue.request(true, Duration::from_secs(1), |generation| {
+            started.set(generation);
+            assert_eq!(queue.begin(generation), Some(true));
+            queue.set_ready(false);
+            true
+        }),
+        ApplyOutcome::Uncertain("keep_awake_completion_lost")
+    );
+    queue.finish(started.get(), Ok(()));
+    assert!(!queue.available());
 }
 
 #[cfg(test)]
@@ -1364,7 +1580,7 @@ fn failed_window_initialization_never_opens_pipe_admission() {
     class.lpfnWndProc = Some(DefWindowProcW);
     // SAFETY: The structure and class name live through registration. No window uses the class.
     assert_ne!(unsafe { RegisterClassExW(&class) }, 0);
-    let window = Arc::new(KeepAwakeApply::default());
+    let window = Arc::new(KeepAwakeApply::new(logger.clone()));
     let started = Cell::new(false);
     let result = run_event_loop(
         &logger,
@@ -1378,6 +1594,7 @@ fn failed_window_initialization_never_opens_pipe_admission() {
     assert_eq!(result, Err("register_class"));
     assert!(!started.get());
     assert_eq!(window.notifier.hwnd.load(Ordering::Acquire), 0);
+    drop(window);
     drop(logger);
     std::fs::remove_dir_all(dir).unwrap();
 }

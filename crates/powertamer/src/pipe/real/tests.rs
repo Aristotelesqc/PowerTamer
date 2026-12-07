@@ -9,6 +9,18 @@ use std::sync::mpsc;
 use tokio::net::windows::named_pipe::NamedPipeClient;
 use tokio::sync::mpsc as async_mpsc;
 
+struct TestApply<F>(F);
+
+impl<F: Fn(bool) -> ApplyOutcome + Send + Sync> KeepAwakeWriter for TestApply<F> {
+    fn available(&self) -> bool {
+        true
+    }
+
+    fn apply(&self, enabled: bool) -> ApplyOutcome {
+        (self.0)(enabled)
+    }
+}
+
 async fn serve_resident(
     name: &str,
     session: Option<u32>,
@@ -100,7 +112,7 @@ impl LiveRequest {
             ..Default::default()
         });
         let publish = observations.clone();
-        let apply = Arc::new(move |enabled| {
+        let apply = Arc::new(TestApply(move |enabled| {
             let mut request = request.lock().unwrap();
             let mut failure = None;
             request.set_enabled(enabled, |error| {
@@ -111,8 +123,8 @@ impl LiveRequest {
                 observations.keep_awake.failure = failure;
                 observations.keep_awake.write_generation += 1;
             });
-            Some(failure.map_or(Ok(()), Err))
-        });
+            ApplyOutcome::Completed(failure.map_or(Ok(()), Err))
+        }));
         Self {
             power,
             apply,
@@ -132,7 +144,7 @@ impl LiveRequest {
     fn toggle_tray(&self, config: &Config, updates: &async_mpsc::UnboundedSender<TraySave>) {
         let permit = config.try_write().unwrap();
         let enabled = config.toggle_keep_awake().unwrap();
-        (self.apply)(enabled).unwrap().unwrap();
+        assert_eq!(self.apply.apply(enabled), ApplyOutcome::Completed(Ok(())));
         updates.send(TraySave { enabled, permit }).unwrap();
     }
 }
@@ -296,6 +308,128 @@ fn keep_awake_patch_applies_and_reports_a_failed_live_request() {
                 recovered["result"]["observed_context"]["apply_error"],
                 Value::Null
             );
+        },
+    );
+}
+
+#[test]
+fn timed_out_apply_releases_the_config_lane_and_publishes_its_late_observation() {
+    struct StalledApply {
+        live: ApplyKeepAwake,
+        first: AtomicBool,
+        busy: AtomicBool,
+    }
+
+    impl KeepAwakeWriter for StalledApply {
+        fn available(&self) -> bool {
+            !self.busy.load(Ordering::SeqCst)
+        }
+
+        fn apply(&self, enabled: bool) -> ApplyOutcome {
+            if self.first.swap(false, Ordering::SeqCst) {
+                self.busy.store(true, Ordering::SeqCst);
+                ApplyOutcome::Uncertain("keep_awake_apply_timeout")
+            } else {
+                self.live.apply(enabled)
+            }
+        }
+    }
+
+    let dir = TempConfig::new();
+    let config = Arc::new(dir.config());
+    let live = LiveRequest::new();
+    let stalled = Arc::new(StalledApply {
+        live: live.apply.clone(),
+        first: AtomicBool::new(true),
+        busy: AtomicBool::new(false),
+    });
+    let server = test_server(RealStore::new(
+        Some(config.clone()),
+        live.observations.subscribe(),
+        None,
+        stalled.clone(),
+    ));
+    let (_publish, competitors) = watch::channel(None);
+    let (_tray_saved, tray_updates) = async_mpsc::unbounded_channel();
+    with_pipe(
+        |name, session| async move {
+            serve_resident(&name, session, server, competitors, tray_updates).await
+        },
+        |name| async move {
+            let mut writer = connect(&name).await;
+            let mut reader = connect(&name).await;
+            let timed_out = call(
+                &mut writer,
+                "first",
+                "section.patch",
+                keep_awake_patch(true, 1),
+            )
+            .await;
+            assert_eq!(
+                timed_out["error"]["details"]["reason"],
+                "keep_awake_apply_timeout"
+            );
+            let read_back = call(
+                &mut reader,
+                "read",
+                "section.get",
+                json!({"section":"keepAwake"}),
+            )
+            .await;
+            assert_eq!(
+                read_back["result"]["observed_context"]["apply_pending"],
+                true
+            );
+            assert_eq!(
+                read_back["result"]["observed_context"]["active"],
+                Value::Null
+            );
+            assert_eq!(
+                read_back["result"]["desired_settings"]["values"]["enabled"]["value"],
+                true
+            );
+            let blocked = call(
+                &mut reader,
+                "blocked",
+                "section.patch",
+                keep_awake_patch(false, 2),
+            )
+            .await;
+            assert_eq!(blocked["error"]["error_code"], "queue_full");
+            assert_eq!(config.load(Section::KeepAwake).unwrap()["enabled"], true);
+
+            let general = call(
+                &mut reader,
+                "general",
+                "section.patch",
+                json!({
+                    "section":"general", "expected_revision":1,
+                    "patches":{"locale":{"op":"override","value":"fr-CA"}},
+                }),
+            )
+            .await;
+            assert_eq!(general["ok"], true);
+            call(
+                &mut reader,
+                "watch",
+                "events.subscribe",
+                json!({"topics":["section.changed"]}),
+            )
+            .await;
+            assert_eq!(live.apply.apply(true), ApplyOutcome::Completed(Ok(())));
+            stalled.busy.store(false, Ordering::SeqCst);
+            let event = read(&mut reader).await.unwrap();
+            let snapshot = &event["payload"]["snapshot"];
+            assert_keep_awake(snapshot, true, true);
+            assert_eq!(snapshot["observed_context"]["apply_pending"], false);
+            let retry = call(
+                &mut writer,
+                "retry",
+                "section.patch",
+                keep_awake_patch(false, 3),
+            )
+            .await;
+            assert_keep_awake(&retry["result"], false, false);
         },
     );
 }
@@ -486,7 +620,7 @@ fn start_named_reports_the_bind_result_before_returning() {
             watch::channel(Observations::default()).1,
             watch::channel(None).1,
             None,
-            Arc::new(|_| unreachable!()),
+            Arc::new(TestApply(|_| unreachable!())),
             logger.clone(),
         )
     };
@@ -533,21 +667,20 @@ fn stopping_the_pipe_does_not_wait_for_an_in_flight_keep_awake_write() {
     let name = format!("{}.Test.{id}", windows_pipe::pipe_name(session));
     let logger = Arc::new(Logger::open(&dir.0).unwrap());
     let (apply_finished, applied) = mpsc::channel();
-    let window = crate::platform::window::KeepAwakeApply::default();
+    let window = crate::platform::window::KeepAwakeApply::new(logger.clone());
     let pipe = Pipe::start_named(
         (name.clone(), session),
         Some(Arc::new(config)),
         observations,
         competitors,
         None,
-        Arc::new({
-            let logger = logger.clone();
+        Arc::new(TestApply({
             move |enabled| {
-                let result = window.apply(enabled, &logger);
+                let result = window.apply(enabled);
                 apply_finished.send(result).unwrap();
                 result
             }
-        }),
+        })),
         logger.clone(),
     )
     .unwrap();
@@ -590,7 +723,10 @@ fn stopping_the_pipe_does_not_wait_for_an_in_flight_keep_awake_write() {
         assert!(!path.exists());
     });
     release.send(()).unwrap();
-    assert_eq!(applied.recv_timeout(TEST_DEADLINE).unwrap(), None);
+    assert_eq!(
+        applied.recv_timeout(TEST_DEADLINE).unwrap(),
+        ApplyOutcome::NotApplied("keep_awake_apply_unavailable")
+    );
     assert!(crate::keep_awake::config::load(&path).unwrap());
     runtime.block_on(async {
         timeout(TEST_DEADLINE, async {

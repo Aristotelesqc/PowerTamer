@@ -16,7 +16,20 @@ use tokio::sync::{OwnedSemaphorePermit, mpsc, oneshot, watch};
 
 pub(crate) use config::Config;
 
-type ApplyKeepAwake = Arc<dyn Fn(bool) -> Option<Result<(), PowerFailure>> + Send + Sync>;
+type ApplyKeepAwake = Arc<dyn KeepAwakeWriter>;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ApplyOutcome {
+    Completed(Result<(), PowerFailure>),
+    NotApplied(&'static str),
+    Uncertain(&'static str),
+}
+
+pub(crate) trait KeepAwakeWriter: Send + Sync {
+    // The config permit serializes admission with other local writers.
+    fn available(&self) -> bool;
+    fn apply(&self, enabled: bool) -> ApplyOutcome;
+}
 
 pub(crate) struct TraySave {
     pub enabled: bool,
@@ -312,6 +325,7 @@ struct RealStore {
     config: Option<Arc<Config>>,
     sections: BTreeMap<Section, SectionState>,
     observations: Observations,
+    pending_keep_awake_generation: Option<u64>,
     latest_observations: watch::Receiver<Observations>,
     apply_keep_awake: ApplyKeepAwake,
     competitors: Option<Vec<Value>>,
@@ -355,6 +369,7 @@ impl RealStore {
             config,
             sections,
             observations,
+            pending_keep_awake_generation: None,
             latest_observations,
             apply_keep_awake,
             competitors: None,
@@ -375,6 +390,7 @@ impl RealStore {
             Section::KeepAwake => object(json!({
                 "active": self.observations.keep_awake.active,
                 "apply_error": self.observations.keep_awake.failure.map(|failure| failure.code),
+                "apply_pending": self.pending_keep_awake_generation.is_some(),
                 "competing_keep_awake": self.competitors,
             })),
             Section::General => object(json!({"locale_scope": LOCALE_SCOPE})),
@@ -421,14 +437,33 @@ impl RealStore {
     fn sync_keep_awake(&mut self) -> bool {
         let current = self.latest_observations.borrow().keep_awake;
         let previous = std::mem::replace(&mut self.observations.keep_awake, current);
-        previous.active != current.active || previous.failure != current.failure
+        let was_pending = self.pending_keep_awake_generation.take().is_some();
+        was_pending || previous.active != current.active || previous.failure != current.failure
+    }
+
+    fn await_keep_awake_observation(&mut self, generation: u64) {
+        let latest = self.latest_observations.borrow().keep_awake;
+        if latest.write_generation == generation {
+            // The window finished after the deadline but before this publication.
+            self.observations.keep_awake = latest;
+            self.pending_keep_awake_generation = None;
+        } else {
+            self.observations.keep_awake.active = None;
+            self.observations.keep_awake.failure = None;
+            self.pending_keep_awake_generation = Some(generation);
+        }
     }
 
     fn observe(&mut self, mut current: Observations) -> Vec<Section> {
         let mut changed = Vec::new();
         // Live setting writes are published with the saved preference by their completion path.
         let mut keep_awake = self.observations.keep_awake;
-        if current.keep_awake.write_generation == keep_awake.write_generation
+        if self.pending_keep_awake_generation == Some(current.keep_awake.write_generation) {
+            keep_awake = current.keep_awake;
+            self.pending_keep_awake_generation = None;
+            changed.push(Section::KeepAwake);
+        } else if self.pending_keep_awake_generation.is_none()
+            && current.keep_awake.write_generation == keep_awake.write_generation
             && current.keep_awake.active != keep_awake.active
         {
             keep_awake.active = current.keep_awake.active;
@@ -499,25 +534,27 @@ impl Sections for RealStore {
         let permit = config
             .try_write()
             .ok_or_else(|| RpcError::new(ErrorCode::QueueFull))?;
+        if section == Section::KeepAwake && !self.apply_keep_awake.available() {
+            return Err(RpcError::new(ErrorCode::QueueFull));
+        }
         let before = state.settings.clone();
+        let apply_generation = self
+            .latest_observations
+            .borrow()
+            .keep_awake
+            .write_generation
+            + 1;
         let apply_keep_awake = self.apply_keep_awake.clone();
         Ok(Mutation::Deferred(Box::new(move || {
             let outcome = persist(&config, section, params, before);
-            let apply_error = match &outcome {
+            let apply_outcome = match &outcome {
                 Ok(Write::Saved(settings)) if section == Section::KeepAwake => {
                     let enabled = settings
                         .get("enabled")
                         .is_some_and(|(value, _)| *value == true);
-                    match apply_keep_awake(enabled) {
-                        Some(Ok(())) => None,
-                        Some(Err(failure)) => Some(failure),
-                        None => Some(PowerFailure {
-                            code: "keep_awake_apply_unavailable",
-                            error_code: 0,
-                        }),
-                    }
+                    apply_keep_awake.apply(enabled)
                 }
-                _ => None,
+                _ => ApplyOutcome::Completed(Ok(())),
             };
             Box::new(move |server, request| {
                 let _permit = permit;
@@ -534,22 +571,30 @@ impl Sections for RealStore {
                         }
                         state.settings = settings;
                         if section == Section::KeepAwake {
-                            backend.sync_keep_awake();
-                            backend.observations.keep_awake.failure = apply_error;
+                            if matches!(apply_outcome, ApplyOutcome::Uncertain(_)) {
+                                backend.await_keep_awake_observation(apply_generation);
+                            } else {
+                                backend.sync_keep_awake();
+                            }
                         }
                         let result = server.changed(request, server.backend.snapshot(section));
                         server.publish_tiers_projection(previously_enabled, request);
-                        match apply_error {
-                            None => result,
-                            Some(failure) => Err(RpcError::with_details(
-                                ErrorCode::Degraded,
-                                json!({
-                                    "reason": failure.code, "os_error": failure.error_code,
-                                    "preference_saved": true,
-                                    "active": server.backend.observations.keep_awake.active,
-                                }),
-                            )),
-                        }
+                        let (reason, os_error) = match apply_outcome {
+                            ApplyOutcome::Completed(Ok(())) => return result,
+                            ApplyOutcome::Completed(Err(failure)) => {
+                                (failure.code, failure.error_code)
+                            }
+                            ApplyOutcome::NotApplied(reason) | ApplyOutcome::Uncertain(reason) => {
+                                (reason, 0)
+                            }
+                        };
+                        Err(RpcError::with_details(
+                            ErrorCode::Degraded,
+                            json!({
+                                "reason": reason, "os_error": os_error, "preference_saved": true,
+                                "active": server.backend.observations.keep_awake.active,
+                            }),
+                        ))
                     }
                     Write::ExternalChange { values, expected } => {
                         backend.refresh_settings(section, values);
