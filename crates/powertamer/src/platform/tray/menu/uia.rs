@@ -13,6 +13,9 @@ use windows::Win32::System::Variant::{VARIANT, VT_I4};
 use windows::Win32::UI::Accessibility::*;
 use windows_core::{Error, HRESULT, IUnknown, IUnknownImpl, Interface, Result, implement};
 use windows_sys::Win32::Foundation::{HWND as RawHwnd, POINT, RECT};
+use windows_sys::Win32::System::Com::{
+    COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx, CoUninitialize,
+};
 use windows_sys::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_APP};
 
 pub(super) const WM_FOCUS_ITEM: u32 = WM_APP + 1;
@@ -25,6 +28,7 @@ pub(super) struct Automation {
     data: Arc<Snapshot>,
     root: IRawElementProviderSimple,
     opened: Cell<bool>,
+    _com: ComApartment,
 }
 
 impl Automation {
@@ -70,6 +74,7 @@ impl Automation {
             data,
             root,
             opened: Cell::new(false),
+            _com: ComApartment::enter(),
         }
     }
 
@@ -122,6 +127,9 @@ impl Automation {
     }
 
     fn raise(&self, index: Option<usize>, event: UIA_EVENT_ID) {
+        if !self.data.alive.load(Ordering::Acquire) {
+            return;
+        }
         if let Some(index) = index {
             // SAFETY: Checks for event listeners without passing any window state.
             if unsafe { UiaClientsAreListening().as_bool() } {
@@ -147,6 +155,31 @@ fn raise(provider: &IRawElementProviderSimple, event: UIA_EVENT_ID) {
     unsafe {
         if UiaClientsAreListening().as_bool() {
             let _ = UiaRaiseAutomationEvent(provider, event);
+        }
+    }
+}
+
+struct ComApartment(bool);
+
+impl ComApartment {
+    fn enter() -> Self {
+        // SAFETY: Initializes COM only on this thread for the provider's lifetime.
+        let status = unsafe {
+            CoInitializeEx(
+                std::ptr::null(),
+                (COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) as u32,
+            )
+        };
+        // A thread that already has another apartment can continue using it.
+        Self(status >= 0)
+    }
+}
+
+impl Drop for ComApartment {
+    fn drop(&mut self) {
+        if self.0 {
+            // SAFETY: Balances a successful CoInitializeEx on this thread.
+            unsafe { CoUninitialize() };
         }
     }
 }

@@ -1,4 +1,4 @@
-use super::super::{high_contrast, last_failure, registry};
+use super::super::{accent_shade, high_contrast, last_failure, registry};
 use super::model::Item;
 use crate::tray::Failure;
 use crate::tray::render::{Rgb, contrast};
@@ -16,7 +16,7 @@ use windows_sys::Win32::Graphics::Gdi::{
     DT_SINGLELINE, DT_VCENTER, DeleteObject, DrawTextW, EndPaint, FillRect, GetDC, GetSysColor,
     HDC, HFONT, PAINTSTRUCT, ReleaseDC, SelectObject, SetBkMode, SetTextColor, TRANSPARENT,
 };
-use windows_sys::Win32::System::Registry::{RRF_RT_REG_BINARY, RRF_RT_REG_DWORD};
+use windows_sys::Win32::System::Registry::RRF_RT_REG_DWORD;
 use windows_sys::Win32::UI::Controls::{
     BPBF_TOPDOWNDIB, BeginBufferedPaint, BufferedPaintInit, BufferedPaintUnInit, EndBufferedPaint,
     GetBufferedPaintBits, MARGINS,
@@ -84,15 +84,11 @@ impl Appearance {
         };
         let light = enabled(w!("AppsUseLightTheme"));
         let high_contrast = high_contrast();
-        let accent = registry::<32>(
-            w!("Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Accent"),
-            w!("AccentPalette"),
-            RRF_RT_REG_BINARY,
-        )
-        .map(|palette| {
-            let offset = if light { 5 * 4 } else { 4 };
-            [palette[offset], palette[offset + 1], palette[offset + 2]]
-        });
+        let accent = if high_contrast {
+            None
+        } else {
+            accent_shade(light)
+        };
         // SAFETY: These are documented system color indices.
         let system_color = |index| {
             let [r, g, b, _] = unsafe { GetSysColor(index) }.to_le_bytes();
@@ -444,8 +440,16 @@ fn draw_rows(
             && items.iter().enumerate().all(|(index, item)| {
                 let row = layout.rows[index];
                 let highlighted = selected == Some(index);
-                if highlighted && !fill(dc, &row, colors.highlight) {
-                    return false;
+                if highlighted {
+                    let stripe = RECT {
+                        right: row.left + (layout.padding / 2).max(1),
+                        ..row
+                    };
+                    if !fill(dc, &row, colors.highlight)
+                        || (!appearance.high_contrast && !fill(dc, &stripe, colors.accent))
+                    {
+                        return false;
+                    }
                 }
                 let text = if !item.enabled {
                     colors.disabled

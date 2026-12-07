@@ -9,6 +9,7 @@ use crate::log::{FieldValue, Logger};
 use crate::platform::messages::WM_TRAY_CALLBACK;
 use crate::tray::render::{Palette, Rgb, icon_size};
 use crate::tray::{AutostartItem, Failure, MenuAction, Shell, TrayState};
+use std::cell::Cell;
 use std::os::windows::ffi::OsStrExt;
 use std::path::Path;
 use std::ptr::{null, null_mut};
@@ -31,10 +32,10 @@ use windows_sys::Win32::UI::Shell::{
     NOTIFYICONIDENTIFIER, Shell_NotifyIconGetRect, Shell_NotifyIconW, ShellExecuteW,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    AppendMenuW, CreatePopupMenu, DestroyMenu, FindWindowW, HMENU, MF_CHECKED, MF_GRAYED,
-    MF_STRING, PostMessageW, SPI_GETHIGHCONTRAST, SW_SHOWNORMAL, SetForegroundWindow,
-    SystemParametersInfoW, TPM_BOTTOMALIGN, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu,
-    WM_CONTEXTMENU, WM_NULL,
+    AppendMenuW, CreatePopupMenu, DestroyMenu, EndMenu, FindWindowW, GetCursorPos, HMENU,
+    MF_CHECKED, MF_GRAYED, MF_STRING, PostMessageW, SPI_GETHIGHCONTRAST, SW_SHOWNORMAL,
+    SetForegroundWindow, SystemParametersInfoW, TPM_BOTTOMALIGN, TPM_RETURNCMD, TPM_RIGHTBUTTON,
+    TrackPopupMenu, WM_CONTEXTMENU, WM_NULL,
 };
 use windows_sys::w;
 
@@ -67,11 +68,11 @@ impl MenuRequest {
         // SAFETY: Key state applies to this thread's input queue. Sample it before
         // waiting on the scheduler.
         let key_down = |key| unsafe { GetKeyState(i32::from(key)) < 0 };
-        let keyboard = u32::from(lparam as u16) == NIN_KEYSELECT
+        let mut keyboard = u32::from(lparam as u16) == NIN_KEYSELECT
             || missing_point
             || key_down(VK_APPS)
             || (key_down(VK_SHIFT) && key_down(VK_F10));
-        if missing_point {
+        if missing_point || !keyboard {
             let id = NOTIFYICONIDENTIFIER {
                 cbSize: std::mem::size_of::<NOTIFYICONIDENTIFIER>() as u32,
                 hWnd: hwnd,
@@ -80,22 +81,88 @@ impl MenuRequest {
             };
             let mut icon = RECT::default();
             // SAFETY: The identifier names this notification icon and icon is an output rect.
-            if unsafe { Shell_NotifyIconGetRect(&id, &mut icon) } >= 0 {
+            let has_icon = unsafe { Shell_NotifyIconGetRect(&id, &mut icon) } >= 0;
+            if missing_point && has_icon {
                 anchor = POINT {
                     x: icon.left + (icon.right - icon.left) / 2,
                     y: icon.top + (icon.bottom - icon.top) / 2,
                 };
-            } else {
+            } else if missing_point {
                 // SAFETY: anchor is writable. Keep the shell point if the cursor is unavailable.
-                unsafe { windows_sys::Win32::UI::WindowsAndMessaging::GetCursorPos(&mut anchor) };
+                unsafe { GetCursorPos(&mut anchor) };
+            } else if has_icon && anchor.x == icon.left && anchor.y == icon.top {
+                // The shell can use the icon corner for a keyboard-generated anchor.
+                let mut cursor = POINT::default();
+                // SAFETY: cursor is writable.
+                keyboard = unsafe { GetCursorPos(&mut cursor) } != 0
+                    && (cursor.x != anchor.x || cursor.y != anchor.y);
             }
         }
         Self { anchor, keyboard }
     }
 }
 
-pub fn dismiss_menu() {
-    menu::dismiss();
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Tracking {
+    Idle,
+    Custom,
+    Native,
+    Cancelled,
+}
+
+thread_local! {
+    static TRACKING: Cell<Tracking> = const { Cell::new(Tracking::Idle) };
+}
+
+struct MenuTracking;
+
+impl MenuTracking {
+    fn begin() -> Option<Self> {
+        TRACKING.with(|tracking| {
+            if tracking.get() != Tracking::Idle {
+                return None;
+            }
+            tracking.set(Tracking::Custom);
+            Some(Self)
+        })
+    }
+}
+
+impl Drop for MenuTracking {
+    fn drop(&mut self) {
+        TRACKING.with(|tracking| tracking.set(Tracking::Idle));
+    }
+}
+
+fn menu_cancelled() -> bool {
+    TRACKING.with(|tracking| tracking.get() == Tracking::Cancelled)
+}
+
+pub fn dismiss_menu(cancel_native: bool) {
+    TRACKING.with(|tracking| match tracking.get() {
+        Tracking::Custom => {
+            tracking.set(Tracking::Cancelled);
+            menu::dismiss();
+        }
+        Tracking::Native if cancel_native => {
+            tracking.set(Tracking::Cancelled);
+            // SAFETY: EndMenu cancels the classic menu on this thread.
+            unsafe { EndMenu() };
+        }
+        _ => {}
+    });
+}
+
+fn on_custom_failure(
+    result: Result<Option<MenuAction>, Failure>,
+    cancelled: bool,
+    report: impl FnOnce(Failure),
+    fallback: impl FnOnce() -> Result<Option<MenuAction>, Failure>,
+) -> Result<Option<MenuAction>, Failure> {
+    result.or_else(|failure| {
+        report(failure);
+        if cancelled { Ok(None) } else { fallback() }
+    })
 }
 
 pub struct Adapter<'a> {
@@ -149,6 +216,9 @@ impl<'a> Adapter<'a> {
         has_logs_path: bool,
         autostart: AutostartItem,
     ) -> Result<Option<MenuAction>, Failure> {
+        let Some(_tracking) = MenuTracking::begin() else {
+            return Ok(None);
+        };
         let locale = crate::i18n::windows_ui_language();
         let items = menu::model::items(
             state,
@@ -164,13 +234,24 @@ impl<'a> Adapter<'a> {
             &items,
             self.text("tray-product", locale.as_deref()),
         );
+        let result = on_custom_failure(
+            result,
+            menu_cancelled(),
+            |failure| failure.log(self.logger),
+            || {
+                if menu_cancelled() {
+                    return Ok(None);
+                }
+                TRACKING.with(|tracking| tracking.set(Tracking::Native));
+                self.show_native_menu(request.anchor, &items)
+            },
+        );
         if let Err(failure) = notify(NIM_SETFOCUS, &self.data(), "icon_focus") {
             failure.log(self.logger);
         }
         result
     }
 
-    #[allow(dead_code)] // Called by the fallback in the last implementation step.
     fn show_native_menu(
         &self,
         anchor: POINT,
@@ -203,6 +284,9 @@ impl<'a> Adapter<'a> {
         // The caller holds no mutable borrow of core state during that loop.
         let (command, error) = unsafe {
             SetForegroundWindow(self.hwnd);
+            if menu_cancelled() {
+                return Ok(None);
+            }
             SetLastError(0);
             let command = TrackPopupMenu(
                 menu.0,
@@ -394,13 +478,20 @@ fn read_palette() -> Palette {
         Palette::DARK_BACKGROUND
     };
 
-    let accent =
-        registry::<32>(accent_key, w!("AccentPalette"), RRF_RT_REG_BINARY).map(|palette| {
-            // Explorer's palette stores RGBA swatches from lightest through darkest.
-            let offset = if light { 5 * 4 } else { 4 };
-            [palette[offset], palette[offset + 1], palette[offset + 2]]
-        });
-    Palette::new(light, background, accent, None)
+    Palette::new(light, background, accent_shade(light), None)
+}
+
+fn accent_shade(light: bool) -> Option<Rgb> {
+    registry::<32>(
+        w!("Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Accent"),
+        w!("AccentPalette"),
+        RRF_RT_REG_BINARY,
+    )
+    .map(|palette| {
+        // Explorer stores RGBA swatches from lightest through darkest.
+        let offset = if light { 5 * 4 } else { 4 };
+        [palette[offset], palette[offset + 1], palette[offset + 2]]
+    })
 }
 
 fn high_contrast() -> bool {
@@ -470,6 +561,44 @@ mod tests {
         let coordinates = (usize::from((-250i16) as u16) << 16) | usize::from((-1600i16) as u16);
         let point = callback_point(coordinates);
         assert_eq!((point.x, point.y), (-1600, -250));
+    }
+
+    #[test]
+    fn only_custom_failure_uses_the_classic_menu() {
+        for choice in [None, Some(MenuAction::Quit)] {
+            assert_eq!(
+                on_custom_failure(
+                    Ok(choice),
+                    false,
+                    |_| panic!("logged a failure after success"),
+                    || panic!("fallback after success"),
+                )
+                .unwrap(),
+                choice
+            );
+        }
+        let failure = Failure {
+            stage: "custom_menu_draw",
+            error_code: 7,
+        };
+        for cancelled in [false, true] {
+            let selected = on_custom_failure(
+                Err(failure),
+                cancelled,
+                |reported| {
+                    assert_eq!(reported.stage, failure.stage);
+                    assert_eq!(reported.error_code, failure.error_code);
+                },
+                || {
+                    assert!(!cancelled);
+                    Ok(Some(MenuAction::OpenLogs))
+                },
+            );
+            assert_eq!(
+                selected.unwrap(),
+                (!cancelled).then_some(MenuAction::OpenLogs)
+            );
+        }
     }
 
     #[cfg(target_env = "msvc")]

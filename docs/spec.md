@@ -84,9 +84,14 @@ Two executables; only the first one runs all the time. It also has optional elev
 
 | Executable | Runs | Role |
 |---|---|---|
-| `powertamer` (core) | Always, as the user | State, rules, tiers, keep-awake, DDC/CI, plan switching. Owns the tray icon: native `Shell_NotifyIcon` with a native popup menu (current tier, keep-awake toggle, open settings, quit) |
+| `powertamer` (core) | Always, as the user | State, rules, tiers, keep-awake, DDC/CI, plan switching. Owns the `Shell_NotifyIcon` tray icon and draws its context menu in a short-lived Win32 window. Uses the classic Windows menu if the custom popup fails |
 | `powertamer-ui` | Only while the settings window is open | Tauri 2 + WebView2, Svelte 5, plain CSS ([ADR 0001](adr/0001-ui-stack.md)). Holds no logic: its Rust side is the only client of the core's named pipe and exposes Tauri commands and a telemetry channel to the page. Closing the window ends the process; it has no tray icon of its own |
 | `powertamer` (elevated roles) | On demand, optional | Admin-only actions for any module that needs them (writing plan values for the CPU module, GPU limits, fan handback). The same executable, installed as a protected copy under Program Files and started in a fixed writer or fan-recovery role by on-demand scheduled tasks with highest privileges: UAC at enrollment and for protected updates, none for ordinary starts. Security model in [ADR 0007](adr/0007-elevated-helper.md) (#47) |
+
+In v0.1.0, the tray menu shows status and offers keep-awake, monitor restore, the log folder,
+start with Windows, and quit. The core reads the Windows app theme, accent, high-contrast
+settings and per-monitor menu metrics on opening. The menu supports mouse, keyboard and UI
+Automation. The core continues to process events while the menu is open.
 
 Rules for the UI process:
 - Local content only, no remote pages, strict CSP: a web view that can reach a process able to

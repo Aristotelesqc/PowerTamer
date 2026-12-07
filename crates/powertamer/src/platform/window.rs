@@ -50,7 +50,7 @@ use windows_sys::Win32::System::SystemServices::{
 use windows_sys::Win32::UI::WindowsAndMessaging::SetForegroundWindow;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CREATESTRUCTW, CreateWindowExW, DEVICE_NOTIFY_WINDOW_HANDLE, DefWindowProcW, DestroyWindow,
-    DispatchMessageW, EndMenu, GWLP_USERDATA, GetMessageW, GetWindowLongPtrW, KillTimer, MSG,
+    DispatchMessageW, GWLP_USERDATA, GetMessageW, GetWindowLongPtrW, KillTimer, MSG,
     PBT_POWERSETTINGCHANGE, PostMessageW, PostQuitMessage, RegisterClassExW,
     RegisterWindowMessageW, SPI_SETHIGHCONTRAST, SetTimer, SetWindowLongPtrW, TranslateMessage,
     UnregisterClassW, WM_CANCELMODE, WM_CLOSE, WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED,
@@ -623,7 +623,7 @@ impl WindowContext<'_> {
         }
     }
 
-    fn cancel_tray_menu(&self, hwnd: HWND) {
+    fn cancel_tray_menu(&self, hwnd: HWND, cancel_native: bool) {
         if self
             .tray_menu_query
             .borrow_mut()
@@ -635,7 +635,7 @@ impl WindowContext<'_> {
             unsafe { KillTimer(hwnd, TIMER_ID_TRAY_MENU) };
         }
         if self.tray_menu_open.get() {
-            dismiss_menu();
+            dismiss_menu(cancel_native);
         }
     }
 
@@ -1198,9 +1198,7 @@ fn handle_message(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESU
     if msg == WM_DESTROY {
         ctx.begin_section_shutdown(false);
         ctx.window_destroyed.set(true);
-        ctx.tray_menu_query.borrow_mut().pending_tray_menu = None;
-        // SAFETY: The window and its timer belong to this thread.
-        unsafe { KillTimer(hwnd, TIMER_ID_TRAY_MENU) };
+        ctx.cancel_tray_menu(hwnd, true);
         if !ctx.core.borrow().is_end_session_ending() {
             ctx.tray.remove(&Adapter::new(hwnd, ctx.logger), ctx.logger);
         }
@@ -1271,7 +1269,7 @@ fn handle_message(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESU
         return 0;
     }
     if matches!(msg, WM_DPICHANGED | WM_CANCELMODE) {
-        ctx.cancel_tray_menu(hwnd);
+        ctx.cancel_tray_menu(hwnd, msg != WM_CANCELMODE);
     }
     if (matches!(msg, WM_DPICHANGED | WM_SYSCOLORCHANGE)
         || (msg == WM_SETTINGCHANGE
@@ -1361,7 +1359,7 @@ fn dispatch_window_observation(
             | Observation::Close
             | Observation::EndSession { ending: true, .. }
     ) {
-        ctx.cancel_tray_menu(hwnd);
+        ctx.cancel_tray_menu(hwnd, true);
     }
     if matches!(
         obs,
@@ -1397,13 +1395,9 @@ fn dispatch_window_observation(
             // wParam TRUE) because Windows may terminate the process as soon as WM_ENDSESSION
             // returns; if the message loop drains WM_QUIT normally, run_event_loop unregisters.
             if !ctx.quit_posted.replace(true) {
+                ctx.cancel_tray_menu(hwnd, true);
                 // SAFETY: PostQuitMessage(0) exits the thread's GetMessageW loop with code 0.
-                unsafe {
-                    if ctx.tray_menu_open.get() {
-                        EndMenu();
-                    }
-                    PostQuitMessage(0);
-                }
+                unsafe { PostQuitMessage(0) };
             }
             0
         }

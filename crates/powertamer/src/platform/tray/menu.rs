@@ -7,7 +7,7 @@ mod uia;
 use self::draw::{Appearance, Layout, PaintBuffer};
 use self::model::{Direction, Item, access_key, navigate};
 use self::uia::{Automation, WM_FOCUS_ITEM, WM_INVOKE_ITEM};
-use super::{callback_point, last_failure};
+use super::{callback_point, last_failure, menu_cancelled};
 use crate::tray::{Failure, MenuAction};
 use std::cell::Cell;
 use std::mem::size_of;
@@ -21,20 +21,20 @@ use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::System::Threading::GetCurrentThreadId;
 use windows_sys::Win32::UI::HiDpi::GetDpiForWindow;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-    GetCapture, ReleaseCapture, SetCapture, SetFocus, VK_DOWN, VK_END, VK_ESCAPE, VK_F10, VK_HOME,
-    VK_MENU, VK_RETURN, VK_SPACE, VK_UP,
+    GetCapture, GetFocus, ReleaseCapture, SetCapture, SetFocus, VK_DOWN, VK_END, VK_ESCAPE, VK_F10,
+    VK_HOME, VK_MENU, VK_RETURN, VK_SPACE, VK_UP,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CS_DROPSHADOW, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GWLP_USERDATA,
-    GetForegroundWindow, GetMessageW, GetWindowLongPtrW, IDC_ARROW, LoadCursorW, MSG,
-    PostQuitMessage, PostThreadMessageW, RegisterClassExW, SW_HIDE, SW_SHOWNORMAL, SWP_NOACTIVATE,
-    SWP_NOZORDER, SetForegroundWindow, SetWindowLongPtrW, SetWindowPos, ShowWindow,
-    TranslateMessage, UnregisterClassW, WA_INACTIVE, WM_ACTIVATE, WM_ACTIVATEAPP, WM_CANCELMODE,
-    WM_CAPTURECHANGED, WM_CHAR, WM_CLOSE, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_ERASEBKGND,
-    WM_GETOBJECT, WM_KEYDOWN, WM_KILLFOCUS, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN,
-    WM_MOUSEMOVE, WM_NCDESTROY, WM_NULL, WM_PAINT, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETTINGCHANGE,
-    WM_SYSCHAR, WM_SYSCOLORCHANGE, WM_SYSKEYDOWN, WM_THEMECHANGED, WM_XBUTTONDOWN, WNDCLASSEXW,
-    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    GetCursorPos, GetForegroundWindow, GetMessageW, GetWindowLongPtrW, IDC_ARROW, LoadCursorW, MSG,
+    PostQuitMessage, PostThreadMessageW, RegisterClassExW, SWP_HIDEWINDOW, SWP_NOACTIVATE,
+    SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SetForegroundWindow, SetWindowLongPtrW,
+    SetWindowPos, TranslateMessage, UnregisterClassW, WA_INACTIVE, WM_ACTIVATE, WM_ACTIVATEAPP,
+    WM_CANCELMODE, WM_CAPTURECHANGED, WM_CHAR, WM_CLOSE, WM_DISPLAYCHANGE, WM_DPICHANGED,
+    WM_ERASEBKGND, WM_GETOBJECT, WM_KEYDOWN, WM_KILLFOCUS, WM_LBUTTONDOWN, WM_LBUTTONUP,
+    WM_MBUTTONDOWN, WM_MOUSEMOVE, WM_NCDESTROY, WM_NULL, WM_PAINT, WM_RBUTTONDOWN, WM_RBUTTONUP,
+    WM_SETTINGCHANGE, WM_SYSCHAR, WM_SYSCOLORCHANGE, WM_SYSKEYDOWN, WM_THEMECHANGED,
+    WM_XBUTTONDOWN, WNDCLASSEXW, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 use windows_sys::w;
 
@@ -92,7 +92,7 @@ pub(super) fn show(
     items: &[Item],
     name: String,
 ) -> Result<Option<MenuAction>, Failure> {
-    if OPEN_WINDOW.with(|open| !open.get().is_null()) {
+    if menu_cancelled() {
         return Ok(None);
     }
     let monitor = work_area(anchor)?;
@@ -101,6 +101,9 @@ pub(super) fn show(
     let hwnd = popup.hwnd;
     // SAFETY: The hidden popup starts on the anchor monitor under per-monitor v2.
     let dpi = unsafe { GetDpiForWindow(hwnd) };
+    if dpi == 0 {
+        return Err(last_failure("custom_menu_dpi"));
+    }
     let layout = Layout::measure(hwnd, dpi, monitor.rcWork, items)?;
     let appearance = Appearance::read(hwnd);
     let x_y = placement(anchor, monitor.rcWork, layout.width, layout.height);
@@ -126,11 +129,21 @@ pub(super) fn show(
         None
     };
     let automation = Automation::new(hwnd, x_y, items, &layout, name, focus);
+    let mut cursor = POINT::default();
+    // SAFETY: cursor is writable. Save its location so capture alone cannot move focus.
+    let pointer =
+        (unsafe { GetCursorPos(&mut cursor) } != 0).then_some((cursor.x - x_y.x, cursor.y - x_y.y));
+    if menu_cancelled() {
+        return Ok(None);
+    }
     popup.attach(State {
         keyboard,
         focus: Cell::new(focus),
         automation,
         pressed: Cell::new(None),
+        pointer: Cell::new(pointer),
+        mouse_focus: Cell::new(false),
+        painted: Cell::new(false),
         result: Cell::new(None),
         destroyed: Cell::new(false),
         items: items.to_vec(),
@@ -140,18 +153,37 @@ pub(super) fn show(
     let state = popup.state.as_deref().expect("popup state attached");
     // SAFETY: All calls access this thread's live popup. No core state is borrowed.
     unsafe {
-        ShowWindow(hwnd, SW_SHOWNORMAL);
+        if SetWindowPos(
+            hwnd,
+            null_mut(),
+            0,
+            0,
+            0,
+            0,
+            SWP_SHOWWINDOW | SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOMOVE | SWP_NOSIZE,
+        ) == 0
+        {
+            return Err(last_failure("custom_menu_show"));
+        }
         if state.result.get().is_none() {
             SetForegroundWindow(hwnd);
-            if GetForegroundWindow() != hwnd {
+            SetFocus(hwnd);
+        }
+        if state.result.get().is_none() {
+            if GetForegroundWindow() != hwnd || GetFocus() != hwnd {
                 return Err(last_failure("custom_menu_foreground"));
             }
-            SetFocus(hwnd);
             SetCapture(hwnd);
+        }
+        if state.result.get().is_none() {
             if GetCapture() != hwnd {
                 return Err(last_failure("custom_menu_capture"));
             }
+            InvalidateRect(hwnd, null(), 0);
             UpdateWindow(hwnd);
+            if state.result.get().is_none() && !state.painted.get() {
+                return Err(last_failure("custom_menu_first_paint"));
+            }
         }
     }
     if state.result.get().is_none() {
@@ -290,6 +322,9 @@ struct State {
     keyboard: bool,
     focus: Cell<Option<usize>>,
     pressed: Cell<Option<(u32, usize)>>,
+    pointer: Cell<Option<(i32, i32)>>,
+    mouse_focus: Cell<bool>,
+    painted: Cell<bool>,
     result: Cell<Option<Result<Option<MenuAction>, Failure>>>,
     destroyed: Cell<bool>,
     items: Vec<Item>,
@@ -314,7 +349,15 @@ impl State {
         self.automation.closed();
         // SAFETY: This is the owned popup. Hiding/releasing capture may reenter window_proc.
         unsafe {
-            ShowWindow(hwnd, SW_HIDE);
+            SetWindowPos(
+                hwnd,
+                null_mut(),
+                0,
+                0,
+                0,
+                0,
+                SWP_HIDEWINDOW | SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOMOVE | SWP_NOSIZE,
+            );
             if GetCapture() == hwnd {
                 ReleaseCapture();
             }
@@ -363,6 +406,7 @@ impl State {
             }
             _ => return false,
         };
+        self.mouse_focus.set(false);
         self.focus(hwnd, navigate(&self.items, self.focus.get(), direction));
         true
     }
@@ -395,7 +439,6 @@ unsafe extern "system" fn window_proc(
     match msg {
         WM_NCDESTROY => {
             state.destroyed.set(true);
-            state.automation.closed();
             if state.result.get().is_none() {
                 state.result.set(Some(Ok(None)));
                 wake_modal();
@@ -403,9 +446,10 @@ unsafe extern "system" fn window_proc(
             OPEN_WINDOW.with(|open| open.set(null_mut()));
             // SAFETY: Detach the pointer before the window and state go away.
             unsafe { SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0) };
+            state.automation.closed();
         }
         WM_ERASEBKGND => return 1,
-        WM_PAINT => {
+        WM_PAINT if state.result.get().is_none() => {
             if let Err(failure) = draw::paint(
                 hwnd,
                 &state.layout,
@@ -415,6 +459,8 @@ unsafe extern "system" fn window_proc(
                 state.keyboard,
             ) {
                 state.close(hwnd, Err(failure));
+            } else {
+                state.painted.set(true);
             }
             return 0;
         }
@@ -451,7 +497,15 @@ unsafe extern "system" fn window_proc(
             return 0;
         }
         WM_MOUSEMOVE => {
-            state.focus(hwnd, state.enabled_at(callback_point(lparam as WPARAM)));
+            let point = callback_point(lparam as WPARAM);
+            let position = Some((point.x, point.y));
+            if state.pointer.replace(position) != position {
+                let index = state.enabled_at(point);
+                if index.is_some() || state.mouse_focus.replace(false) {
+                    state.mouse_focus.set(index.is_some());
+                    state.focus(hwnd, index);
+                }
+            }
             return 0;
         }
         WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN | WM_XBUTTONDOWN => {
@@ -487,6 +541,7 @@ unsafe extern "system" fn window_proc(
                 && !ch.is_control()
                 && let Some((index, invoke)) = access_key(&state.items, state.focus.get(), ch)
             {
+                state.mouse_focus.set(false);
                 state.focus(hwnd, Some(index));
                 if invoke {
                     state.invoke(hwnd, index);
