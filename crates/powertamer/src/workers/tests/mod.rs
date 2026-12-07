@@ -1,11 +1,16 @@
+use super::worker::log_missing_restore_attempt;
 use super::*;
 use crate::clock::test_support::FakeClock;
 use crate::gate::MutationGate;
 use crate::gate::test_support::FakeGate;
+use crate::journal::model::{MutationKind, PolicyLayer};
 use crate::journal::store::test_support::FakeJournalFs;
+use crate::monitors::VCP_POWER_ON;
 use crate::monitors::connection::{DisplayTarget, EdidSerial};
+use crate::monitors::ddc::DdcError;
 use crate::monitors::ddc::test_support::{FakeDdcBackend, FakeMonitorBehavior};
 use crate::monitors::discovery::test_support::FakeDiscovery;
+use crate::monitors::identity::{RawDisplayOutput, resource_ids_equal};
 use crate::monitors::quirks::{Capability, ProtectivePolicy};
 use std::path::PathBuf;
 

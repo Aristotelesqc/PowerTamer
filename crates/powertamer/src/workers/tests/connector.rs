@@ -1,4 +1,5 @@
 use super::*;
+use crate::monitors::connection::evidence_for_instance;
 
 fn assert_fallback_rejected(h: &Harness, reason: &str) {
     assert_eq!(h.ddc.write_count(), 1);
