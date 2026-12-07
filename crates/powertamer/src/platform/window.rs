@@ -326,8 +326,6 @@ pub trait WindowObserver {
         MonitorStatus::default()
     }
 
-    fn on_tray_restore_monitors(&mut self) {}
-
     fn on_tray_toggle_keep_awake(
         &mut self,
         _config: Arc<Config>,
@@ -751,9 +749,6 @@ impl WindowContext<'_> {
                     }
                 }
                 self.refresh_tray(hwnd, Refresh::StateChanged);
-            }
-            MenuAction::RestoreMonitors => {
-                self.observer.borrow_mut().on_tray_restore_monitors();
             }
             MenuAction::OpenLogs => {
                 if let Some(path) = self.log_path

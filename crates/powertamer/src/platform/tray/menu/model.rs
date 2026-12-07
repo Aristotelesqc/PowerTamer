@@ -40,7 +40,6 @@ pub(in crate::platform::tray) fn items(
                 state.can_toggle_keep_awake,
                 Some(state.keep_awake_enabled),
             ),
-            MenuAction::RestoreMonitors => (state.restore_item_key(), state.can_restore, None),
             MenuAction::OpenLogs => (action.key(), has_logs_path, None),
             MenuAction::ToggleAutostart => (
                 action.key(),
@@ -161,12 +160,17 @@ mod tests {
         );
         assert_eq!(
             rows.iter().filter_map(|row| row.action).collect::<Vec<_>>(),
-            MenuAction::ALL
+            [
+                MenuAction::ToggleKeepAwake,
+                MenuAction::OpenLogs,
+                MenuAction::ToggleAutostart,
+                MenuAction::Quit
+            ]
         );
         assert_eq!(rows[3].checked, Some(true));
-        assert_eq!(rows[6].checked, Some(false));
-        assert!(rows[..7].iter().all(|row| !row.enabled));
-        assert!(rows[7].enabled);
+        assert_eq!(rows[5].checked, Some(false));
+        assert!(rows[..6].iter().all(|row| !row.enabled));
+        assert!(rows[6].enabled);
 
         let degraded = TrayState::from_core(
             MonitorStatus {
@@ -185,8 +189,19 @@ mod tests {
             |key, _| key.to_owned(),
         );
         assert_eq!(rows[1].label, "tray-status-autostart-pending");
-        assert_eq!(rows[3].label, "tray-restore-monitors-journal-degraded");
-        assert!(!rows[3].enabled);
+        assert_eq!(rows[0].label, "tray-status-journal-degraded");
+        assert_eq!(
+            rows.iter()
+                .skip(2)
+                .map(|row| row.label.as_str())
+                .collect::<Vec<_>>(),
+            [
+                "tray-keep-awake",
+                "tray-open-logs",
+                "tray-autostart",
+                "tray-quit"
+            ]
+        );
     }
 
     #[test]
@@ -196,11 +211,11 @@ mod tests {
             key.to_owned()
         });
         assert_eq!(navigate(&rows, None, Direction::First), Some(2));
-        assert_eq!(navigate(&rows, None, Direction::Last), Some(6));
-        assert_eq!(navigate(&rows, Some(6), Direction::Next), Some(2));
-        assert_eq!(navigate(&rows, Some(2), Direction::Next), Some(6));
-        assert_eq!(navigate(&rows, Some(2), Direction::Previous), Some(6));
-        assert_eq!(navigate(&rows, None, Direction::Previous), Some(6));
+        assert_eq!(navigate(&rows, None, Direction::Last), Some(5));
+        assert_eq!(navigate(&rows, Some(5), Direction::Next), Some(2));
+        assert_eq!(navigate(&rows, Some(2), Direction::Next), Some(5));
+        assert_eq!(navigate(&rows, Some(2), Direction::Previous), Some(5));
+        assert_eq!(navigate(&rows, None, Direction::Previous), Some(5));
         assert_eq!(navigate(&[], None, Direction::Next), None);
     }
 

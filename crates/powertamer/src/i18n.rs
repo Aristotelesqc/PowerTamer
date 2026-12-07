@@ -327,7 +327,6 @@ mod tests {
         ]);
         let status_count = keys.len();
         keys.extend(MenuAction::ALL.map(MenuAction::key));
-        keys.push("tray-restore-monitors-journal-degraded");
         keys.extend(MONITOR_MESSAGES);
         for catalog in [Catalog::English, Catalog::French] {
             let tag = catalog.tag();
@@ -358,14 +357,6 @@ mod tests {
                 assert!(access_key.is_ascii_alphabetic());
                 assert!(mnemonics.insert(access_key.to_ascii_lowercase()));
             }
-            let text = |key| tray_text(key, Some(tag), |locale, code| panic!("{locale}: {code}"));
-            let unavailable = text("tray-restore-monitors-journal-degraded");
-            assert_eq!(unavailable.matches('&').count(), 1, "{tag}: {unavailable}");
-            let ordinary = text(MenuAction::RestoreMonitors.key());
-            assert_eq!(
-                unavailable.split_once('&').unwrap().1.chars().next(),
-                ordinary.split_once('&').unwrap().1.chars().next(),
-            );
         }
     }
 

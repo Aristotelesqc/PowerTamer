@@ -26,11 +26,12 @@ and write-ahead crash recovery (ADR 0005), replacing `prototypes/pa278qv-guard/`
     one-shot `SetTimer` deadline at `timeout - lead_time` (or `max(1, timeout / 2)` for short
     timeouts). Distinguishes `"never"` (`0`) from unreadable values.
   - On `GUID_CONSOLE_DISPLAY_STATE == Off`: turns managed monitors off (`0xD6 = 5`).
-  - On `GUID_CONSOLE_DISPLAY_STATE == On` or session unlock: restores owned monitors (`0xD6 = 1`),
-    respecting per-instance `wake_at_lock_screen` when locked. A missing restore gets one-shot
-    follow-ups at approximately +2 s, +5 s, and +15 s after retry exhaustion. A newer intent,
-    session lock, lock deadline, display Off, or shutdown cancels them. `WM_DISPLAYCHANGE` can
-    still trigger a restore.
+  - On display On, session unlock, or user presence when the display and lock state permit waking,
+    attempts to restore owned monitors, respecting per-instance `wake_at_lock_screen` when locked.
+    A missing restore gets one-shot follow-ups at approximately +2 s, +5 s, and +15 s after retry
+    exhaustion. The log includes the result and error code of each follow-up DDC read. A newer
+    intent, session lock, lock deadline, display Off, or shutdown cancels the follow-ups.
+    `WM_DISPLAYCHANGE` can resolve a returning monitor or trigger a pending restore.
   - On `PBT_APMSUSPEND`: cancels queued writes and keeps journal entries on disk; on
     `PBT_APMRESUMEAUTOMATIC` / `PBT_APMRESUMESUSPEND`: reconciles using fresh post-resume WTS and
     display observations.
@@ -121,10 +122,15 @@ remain hardware checks for #12. [Windows power request semantics](https://learn.
 
 The core adds a `NOTIFYICON_VERSION_4` icon to its hidden top-level window and re-adds it on
 `TaskbarCreated`. The enabled glyph carries at most one badge, in order of precedence. A
-degraded journal or unresolved monitor failure shows an error, an unverified restore shows a
-warning, and an active keep-awake request shows a keep-awake badge. The tooltip combines the
-product name and current status. Both the tooltip and menu use the embedded English and
-French Fluent catalogs. The tooltip limit is 128 UTF-16 code units including the terminator.
+degraded journal, unresolved monitor failure, or monitor still missing after bounded attempts
+on return shows an error. An active keep-awake request shows a keep-awake badge when no
+higher-priority status applies. A missing monitor gets a named status and one notification balloon
+asking the owner to use its power button. When the exact monitor reappears on an available active
+display path, the record closes and the alert clears without another DDC write. A successful restore
+with unavailable read-back can retain an unverified journal record without an attention badge.
+The tooltip combines the product name and current status. The tooltip, balloon and menu use the
+embedded English and French Fluent catalogs. The tooltip limit is 128 UTF-16 code units including
+the terminator.
 [Tray contract](../../docs/adr/0006-contracts-protocol-mock.md#3-tray-status--badge-contract-14-63)
 
 Right-click, press Enter or Space on the focused icon, or use the context-menu key to open the
@@ -135,10 +141,6 @@ native menu. The first line shows the current status.
   in this session. The tray and resident pipe use the same live apply
   path and config lane. The core's shared `monitors.lock` lease excludes offline edits and an
   exclusive `keep-awake.lock` serializes file edits across sessions.
-- **Turn monitors back on** queues an owned-monitor restore when there is eligible journal
-  evidence or an opted-in monitor. It uses the running core's gated DDC workers and checks
-  unverified restores by readback. The offline `--restore-owned` command also handles inactive
-  session migration and explicit recovery of relinquished records under its offline checks.
 - **Open the log folder** opens the resolved per-session log directory, including a
   `--log-dir` override.
 - **Start with Windows** reads the current user's scheduled task when the menu opens. Turning
@@ -146,6 +148,9 @@ native menu. The first line shows the current status.
   unchecked, and selecting the item repairs the path.
 - **Quit** dispatches the existing window-close path for keep-awake release and bounded
   monitor restoration.
+
+The offline `--restore-owned` command also handles inactive session migration and explicit
+recovery of relinquished records under its offline checks.
 
 The Windows GDI+ PNG codec decodes the embedded white-alpha layers. The core picks the closest
 16, 20, 24 or 32 px size for the primary taskbar DPI, applies the role colors, cuts the badge

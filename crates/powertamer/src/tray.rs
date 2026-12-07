@@ -62,13 +62,12 @@ pub struct MonitorStatus {
     pub journal_degraded: bool,
     pub failed: bool,
     pub alerts: Vec<MonitorAlert>,
-    pub can_restore: bool,
     pub readonly: bool,
 }
 
 impl MonitorStatus {
     pub fn from_journal(
-        phases: impl IntoIterator<Item = (EntryPhase, bool)>,
+        phases: impl IntoIterator<Item = EntryPhase>,
         journal_degraded: bool,
         yielded: bool,
     ) -> Self {
@@ -77,12 +76,9 @@ impl MonitorStatus {
             readonly: yielded,
             ..Self::default()
         };
-        for (phase, authorized) in phases {
+        for phase in phases {
             status.readonly |= phase == EntryPhase::Relinquished;
             status.failed |= phase == EntryPhase::Failed;
-            status.can_restore |= !journal_degraded
-                && authorized
-                && (phase.authorizes_automatic_restore() || phase == EntryPhase::RestoreUnverified);
         }
         status
     }
@@ -97,7 +93,6 @@ pub struct TrayState {
     pub can_toggle_keep_awake: bool,
     pub keep_awake_toggle_failed: bool,
     pub keep_awake_apply_failed: bool,
-    pub can_restore: bool,
     journal_degraded: bool,
     alerts: Vec<MonitorAlert>,
 }
@@ -123,7 +118,6 @@ impl TrayState {
             can_toggle_keep_awake,
             keep_awake_toggle_failed: false,
             keep_awake_apply_failed: false,
-            can_restore: monitors.can_restore,
             journal_degraded: monitors.journal_degraded,
             alerts: monitors.alerts,
         }
@@ -140,14 +134,6 @@ impl TrayState {
             }
             Badge::KeepAwake => "tray-status-keep-awake",
             Badge::None => "tray-status-ready",
-        }
-    }
-
-    pub fn restore_item_key(&self) -> &'static str {
-        if self.journal_degraded {
-            "tray-restore-monitors-journal-degraded"
-        } else {
-            MenuAction::RestoreMonitors.key()
         }
     }
 
@@ -233,16 +219,14 @@ pub fn tray_utf16<const N: usize>(text: &str) -> [u16; N] {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MenuAction {
     ToggleKeepAwake,
-    RestoreMonitors,
     OpenLogs,
     ToggleAutostart,
     Quit,
 }
 
 impl MenuAction {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 4] = [
         Self::ToggleKeepAwake,
-        Self::RestoreMonitors,
         Self::OpenLogs,
         Self::ToggleAutostart,
         Self::Quit,
@@ -251,7 +235,6 @@ impl MenuAction {
     pub const fn key(self) -> &'static str {
         match self {
             Self::ToggleKeepAwake => "tray-keep-awake",
-            Self::RestoreMonitors => "tray-restore-monitors",
             Self::OpenLogs => "tray-open-logs",
             Self::ToggleAutostart => "tray-autostart",
             Self::Quit => "tray-quit",
@@ -261,7 +244,6 @@ impl MenuAction {
     pub const fn code(self) -> &'static str {
         match self {
             Self::ToggleKeepAwake => "toggle_keep_awake",
-            Self::RestoreMonitors => "restore_monitors",
             Self::OpenLogs => "open_logs",
             Self::ToggleAutostart => "toggle_autostart",
             Self::Quit => "quit",
@@ -504,13 +486,12 @@ mod tests {
 
     #[test]
     fn derives_tray_state_from_monitor_phases_and_live_request() {
-        for (phases, degraded, yielded, restore_enabled, expected) in [
-            (&[][..], false, false, false, Badge::KeepAwake),
-            (&[][..], true, false, false, Badge::Error),
-            (&[][..], false, true, false, Badge::Readonly),
+        for (phases, degraded, yielded, expected) in [
+            (&[][..], false, false, Badge::KeepAwake),
+            (&[][..], true, false, Badge::Error),
+            (&[][..], false, true, Badge::Readonly),
             (
                 &[EntryPhase::Relinquished][..],
-                false,
                 false,
                 false,
                 Badge::Readonly,
@@ -519,33 +500,25 @@ mod tests {
                 &[EntryPhase::RecoveryOnly][..],
                 false,
                 false,
-                true,
                 Badge::KeepAwake,
             ),
             (
                 &[EntryPhase::RestoreUnverified][..],
                 false,
                 false,
-                true,
                 Badge::KeepAwake,
             ),
             (
                 &[EntryPhase::RestoreUnverified, EntryPhase::Failed][..],
                 false,
                 false,
-                true,
                 Badge::Error,
             ),
         ] {
-            let monitors = MonitorStatus::from_journal(
-                phases.iter().map(|&phase| (phase, true)),
-                degraded,
-                yielded,
-            );
+            let monitors = MonitorStatus::from_journal(phases.iter().copied(), degraded, yielded);
             let state = TrayState::from_core(monitors, true, true, true);
             assert!(state.tiers_enabled);
             assert_eq!(state.badge, expected);
-            assert_eq!(state.can_restore, restore_enabled);
         }
         let rejected = TrayState::from_core(MonitorStatus::default(), false, true, true);
         assert_eq!(rejected.badge, Badge::None);

@@ -601,7 +601,6 @@ enum CoordinatorJob {
     RequestRestore {
         at_lock_screen: bool,
     },
-    TrayRestore,
     TrayToggleKeepAwake {
         config: Arc<Config>,
         enabled: bool,
@@ -873,9 +872,6 @@ fn coordinator_loop(
             CoordinatorJob::RequestRestore { at_lock_screen } => {
                 pool.request_restore_with_followups(at_lock_screen);
             }
-            CoordinatorJob::TrayRestore => {
-                pool.request_tray_restore();
-            }
             CoordinatorJob::TrayToggleKeepAwake {
                 config,
                 enabled,
@@ -1078,11 +1074,12 @@ impl crate::platform::window::WindowObserver for MonitorRuntime {
             }
             Observation::UserPresence(UserPresence::Present)
                 if self.startup_reconciled
-                    && state.locked() != Some(true)
+                    && (state.locked() != Some(true)
+                        || self.cached_display_state == Some(DisplayState::On))
                     && self.cached_display_state != Some(DisplayState::Off) =>
             {
                 self.send(CoordinatorJob::RequestRestore {
-                    at_lock_screen: false,
+                    at_lock_screen: state.locked() == Some(true),
                 });
             }
             Observation::PowerSource(_) | Observation::PowerStatusChange => {
@@ -1196,15 +1193,6 @@ impl crate::platform::window::WindowObserver for MonitorRuntime {
 
     fn tray_monitor_status(&self) -> crate::tray::MonitorStatus {
         self.pool.tray_status()
-    }
-
-    fn on_tray_restore_monitors(&mut self) {
-        if self.tx.send(CoordinatorJob::TrayRestore).is_err() {
-            self.logger.try_warn(
-                "ddc_restore_skipped",
-                &[("reason", FieldValue::Str("coordinator_unavailable"))],
-            );
-        }
     }
 
     fn on_tray_toggle_keep_awake(
@@ -1999,7 +1987,6 @@ mod tests {
         );
         let mut state = CoreState::new(Some(false), false);
         let tray = state.tray_state(pool.tray_status());
-        assert!(tray.can_restore);
         assert_eq!(tray.badge, Badge::None);
         let (action, commands) = dispatch_observation(
             &mut state,
