@@ -2,6 +2,14 @@
 
 - Status: proposed
 - Date: 2026-12-05
+- Supersedes: the separate `powertamer-elevated` executable in
+  [docs/spec.md](../spec.md#architecture), the Context of
+  [ADR 0006](0006-contracts-protocol-mock.md#context) (and scopes its section 4 sole-journal
+  statement to v0.1 monitors), and the Context and section 3 helper packaging of
+  [ADR 0009](0009-releases-channels-updater.md)
+- Builds on: [ADR 0004](0004-tier-state-machine.md), [ADR 0005](0005-mutation-journal.md),
+  [ADR 0006](0006-contracts-protocol-mock.md), [ADR 0009](0009-releases-channels-updater.md),
+  [ADR 0012](0012-connector-scoped-monitor-recovery.md), [ADR 0015](0015-fans.md)
 - Issues: #47 (this ADR), #24 (implementation), #78 (journal extension)
 
 ## Context
@@ -17,19 +25,20 @@ and a qualified fan mode must be able to hand back control when its writer dies 
 ### 1. Roles and lifetime
 
 Use the same `powertamer.exe` for the unelevated core and the elevated roles. An elevated process
-enters only the fixed role selected at launch or exits. It starts no tray, window, UI settings
-server or updater. The core and UI never run elevated. Read-only inventory and telemetry never
-start a helper or change Windows group membership, provider permissions or privileges. Show
+enters only the fixed role selected at launch or exits. It starts no tray, visible window, UI
+settings server or updater. The core and UI never run elevated. Read-only inventory and telemetry
+never start a helper or change Windows group membership, provider permissions or privileges. Show
 unavailable data when a source cannot be read with ordinary access.
 
 With explicit administrator consent for the first enabled elevated module, install the protected
 copy and register on-demand Task Scheduler tasks for the writer and, when qualified, automatic
 fan recovery. Each has a fixed role, absolute executable path and protected working directory.
 Enrollment covers a single interactive split-token administrator account, chosen explicitly at
-activation; the tasks run under that identity with highest privileges. Other accounts keep
-ordinary, unelevated use and see elevated modules as unavailable. Standard-user and multi-user
-privileged enrollment need a separate decision.
-The enrolled account can request a start without changing the task or supplying arguments. The
+activation; the tasks run under that identity's interactive token with highest privileges.
+Other accounts keep ordinary, unelevated use and see elevated modules as unavailable.
+Standard-user and multi-user privileged enrollment need a separate decision.
+The enrolled account gets start-only access: it cannot change, stop or preempt a running task
+or supply arguments. Queue or retry a recovery start if an earlier instance is exiting. The
 core requests the writer only when an enabled module needs it. No sign-in trigger or resident
 service is required. Task start grants no write authority. Limit startup and connection time.
 Keep the writer alive only for active work or an owned setting that needs supervision or restore.
@@ -37,19 +46,23 @@ Keep the writer alive only for active work or an owned setting that needs superv
 On disable, quit, logoff, suspend or loss of authority, fence new work and run bounded, authorized
 cleanup off the event loop. On resume or restart, reconcile owned records before new conflicting
 writes. When the last elevated module is disabled, revoke new writes, finish the bounded cleanup
-and remove both tasks through the administrator maintenance path. Retain and report unresolved
-records if cleanup fails. Subsequent privileged recovery then requires explicit administrator
-maintenance. Uninstall follows the same drain and fence before removing tasks and binaries. It
-reports verified, unverified or incomplete recovery and preserves unresolved evidence even if
-binary removal proceeds. Surface pending task removal if administrator maintenance is deferred.
+and, once no manual fan handback remains unresolved, remove both tasks through the administrator
+maintenance path. Retain and report unresolved records if cleanup fails. Keep the helper binary
+and the fan recovery task until verified automatic fan handback completes; other privileged
+recovery then requires explicit administrator maintenance. Uninstall follows the same drain,
+fence and fan-handback hold before removing tasks and binaries. It reports verified, unverified
+or incomplete recovery and preserves unresolved evidence even if other binary removal proceeds.
+Surface pending task removal if administrator maintenance is deferred.
 
 ### 2. Protected deployment and release verification
 
 Register tasks only against a verified copy in an administrator-writable subtree of Program
 Files. Protect the task and its folder, executable and DLLs, all relevant parent directories,
 working directory, staging and backups, privileged configuration, and the durable recovery
-store and its lock. Validate effective ownership and permissions, including inherited rights and
-path redirection. Elevated code takes no authority or load paths from user settings, environment,
+store and its lock. Restrict ownership and write, stop or delete rights to `SYSTEM` and
+`BUILTIN\Administrators`, never the enrolled user's individual SID, which the unelevated
+split token shares. Validate effective permissions, inherited rights and path redirection.
+Elevated code takes no authority or load paths from user settings, environment,
 registry or current directory. Qualify static imports, explicit loads and transitive DLLs. Use
 Windows system locations or explicitly approved protected paths for vendor DLLs.
 
@@ -115,34 +128,38 @@ location can narrow the protected policy; only an administrator-approved change 
 
 Peer checks are routing and defense in depth, not authentication of same-user code. The writer's
 pipe is local, created first with explicit least-rights security descriptors that admit only the
-enrolled user's logon session, rejects remote clients and grants no impersonation beyond
-identification. The writer checks the kernel-reported client: enrolled user, logon, session and
-an unelevated token. The core checks the kernel-reported server against the protected image and
-role. An image path, basename, SID, PID or claimed build is insufficient by itself, and the
+enrolled user's linked unelevated logon session, rejects remote clients and grants no impersonation
+beyond identification. The writer checks the kernel-reported client against that linked unelevated
+logon session, the enrolled user, the active interactive session and an unelevated token, and grants
+read-only `TOKEN_QUERY` on its own token to that logon SID. The core checks the kernel-reported
+server's protected file identity, session and elevated token, and verifies the role in the
+handshake. An image path, basename, SID, PID or claimed build is insufficient by itself, and the
 ordinary session-pipe check of ADR 0006 is never reused for this channel. Refuse missing or
 unverifiable identity. The fixed recovery task has its own launch authorization and accepts only
-protected recovery state and live evidence, even if any enrolled same-user process can request
-the task start. Loss of peer verification blocks new writes and preserves authorized cleanup.
+protected recovery state and live evidence, even if any enrolled same-user process can request the
+task start. Loss of peer verification blocks new writes and preserves authorized cleanup.
 
 ### 5. Recovery-only fan role
 
-For a supervised mode under proposed ADR 0015, the writer monitors core liveness and progress
+For a supervised mode under [ADR 0015](0015-fans.md), the writer monitors core liveness and progress
 independently of native calls and starts handback within the mode's deadline when the core stops.
-The surviving core watches writer exit and progress and can start a fresh recovery process on
-death or stall. That role can only return recorded, still-owned devices to their qualified
-automatic mode. It cannot set manual duty, apply profiles or accept targets from the caller.
-It independently establishes writer loss, a protected progress deadline expiry or an authorized
-lifecycle handback before acting. Resolve the exact device and approved backend again and verify
-actual automatic mode by read-back. Test recovery without the former writer's memory or cooperation.
+The surviving core watches writer exit and progress and can start a fresh recovery process on death
+or stall. That role can only return recorded, still-owned devices to their qualified automatic mode.
+It cannot set manual duty, apply profiles or accept targets from the caller. It independently
+establishes writer loss, a protected progress deadline expiry or an authorized lifecycle handback
+before acting. Resolve the exact device and approved backend again and verify actual automatic mode
+by read-back. Test recovery without the former writer's memory or cooperation.
 
 Maintain one writer across accounts, sessions and roles for each affected physical resource or
 coupled set. On takeover, revoke the old generation, fence its queued work, and establish that
 the stalled writer cannot resume and that submitted native work cannot land after handback.
 Require positive exclusion before opening the device for recovery. Candidate mechanisms include
 a protected interprocess gate held through native completion and a verified process or job
-handle for terminating a stalled writer. A timeout, cancellation request or process death alone
-does not establish that a driver has drained pending work. If fencing cannot be established in
-time, report unresolved recovery and do not admit writes for that mode.
+handle for terminating a stalled writer. A timeout, cancellation request or unconfirmed kill
+request alone does not establish that a driver has drained pending work: require confirmed
+kernel process and handle rundown, then verified automatic-mode read-back across the mode's
+settle window. If fencing cannot be established in time, report unresolved recovery and do not
+admit writes for that mode.
 
 Qualify the whole deadline from loss or stall detection through fencing, launch, restore and
 verified automatic mode against the thermal margin under the worst admitted load. Include the
@@ -218,17 +235,21 @@ mock UI can proceed independently.
   to unelevated monitor On. #78 defines privileged record schemas, resource-specific restore and
   arbitration, grouped transactions and UI states, including offline recovery and uninstall
   reporting.
-- **Proposed ADRs 0008, 0013, 0014 and 0015.** Qualify process observation unelevated and use
-  exact instance and per-setting recovery for approved process rules. Profiles can request only
-  already approved writes. Keep fan safety independent of collection and UI cadence. Qualify
-  native fan handback per mode without changing the delegated Fan Control boundary.
+- **[ADR 0008](0008-process-rules.md), [ADR 0013](0013-collection-layer.md),
+  [ADR 0014](0014-profiles.md) and [ADR 0015](0015-fans.md).** Qualify process observation
+  unelevated and use exact instance and per-setting recovery for approved process rules. Profiles
+  can request only already approved writes. Keep fan safety independent of collection and UI
+  cadence. Qualify native fan handback per mode without changing the delegated Fan Control
+  boundary.
 
 ## Claims to verify
 
 - **Task Scheduler (#24, #56).** Verify fixed executable, role, principal and working directory,
   task and folder ACLs and start-only rights, including argument rejection, concurrent starts,
   split tokens, logon and session transitions, bounded stop, disable and uninstall. Confirm that
-  supported launches need no recurring UAC prompt and cannot start the normal core elevated.
+  an unelevated process of the enrolled account cannot update, stop or delete a task, and that
+  a recovery start requested while an instance is exiting is not lost. Confirm that supported
+  launches need no recurring UAC prompt and cannot start the normal core elevated.
 - **Files and ACL inheritance (#24, #56, #57).** Verify effective ownership, inherited DACLs,
   replacement and deletion rights through every parent, reparse-point redirection, temporary
   files, backups, journal locks and read-only status access. Exercise failed and interrupted
@@ -245,8 +266,11 @@ mock UI can proceed independently.
 - **Private pipe and peers (#24, #15).** Qualify `CreateNamedPipeW` security descriptors,
   first-instance and remote-reject flags, logon SID and individual rights, client impersonation
   level and `GetNamedPipeClientProcessId` / `GetNamedPipeServerProcessId`, with token, image and
-  session queries. Test PID reuse, inaccessible peers, squatting, other users and sessions, and
-  that a same-user caller cannot obtain an operation outside the protected policy. Exercise
+  session queries. Confirm that the elevated and unelevated tokens of a split-token account
+  have distinct, linked logon sessions, and that the core can query the writer's token only
+  through the `TOKEN_QUERY` grant. Test PID reuse, inaccessible peers, squatting, other users
+  and sessions, and that a same-user caller cannot obtain an operation outside the protected
+  policy. Exercise
   malformed frames, stale epochs, replay, lost replies and saturation alongside a healthy
   settings client.
 - **Durability and fencing (#24, #78, #125).** Qualify protected locks and write-through replace
