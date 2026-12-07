@@ -1,10 +1,12 @@
 > **Provenance.** Gemini 4 Neon (Deep Research), revision 2.1, received 2026-12-06. Prompt for
 > revision 1: [2026-12-06-locked-session-display-prompt.md](2026-12-06-locked-session-display-prompt.md).
 > The prompts for revisions 2 and 2.1 were GPT-6.2's peer reviews of revisions 1 and 2; revision
-> 2.1 answers the second review (Appendix A
-> takes each item in turn, Appendix B lists the changes). Revisions 1 and 2 and both reviews are
-> not stored here. The model read the repository at `40813ef` (Appendix C lists what it fetched).
-> GPT-6.2's verdict on revision 2.1: accept as a research input, with no change to the ADRs. The
+> 2.1 answers the second review (Appendix A takes each item in turn, Appendix B lists the
+> changes). Revisions 1 and 2 are not stored. Both reviews and GPT-6.2's final review of this
+> integration are archived as comments on
+> [pull request #166](https://github.com/Aristotelesqc/PowerTamer/pull/166). The model read the
+> repository at `40813ef` (Appendix C lists what it fetched). GPT-6.2's verdict on revision 2.1:
+> accept as a research input, with no change to the ADRs. The
 > report covers Windows 11 23H2 to 25H2; its conclusions do not carry over to later releases
 > without new evidence.
 >
@@ -27,12 +29,16 @@
 >   plan at each lock) with a reactive path (off on the display-off notification). When the
 >   displays come back on while the session is still locked, it turns the monitor back on, so that
 >   a Windows Hello webcam on the monitor's USB hub gets power, then arms the lock timer again.
+>   Its success does not tell which path, preventive or reactive, prevented the loop. Recovery
+>   must not depend on the unlock event alone.
 > - **T1.6 changes two variables at once.** Arm B tests `0x04` first, while the prototype used
->   `0x05`. Compare native, preventive and reactive Off at the same VCP value, so that timing is the
->   only variable. Trials with `0x05` stay limited to the validated reference monitor, with explicit
->   authorization and physical recovery at hand. In arm C, record separately the reuse of a
->   physical monitor handle acquired before display-off and the acquisition of a new handle after
->   it (the prototype acquires a new handle for each command).
+>   `0x05`. Compare native Off with preventive and reactive Off at `0x04`. Separately, compare
+>   preventive and reactive Off at `0x05`, only on the validated reference monitor, with explicit
+>   authorization and physical recovery at hand. Timing is then the only variable within each set.
+>   Keep the native arm free of DDC/CI, since even reads can keep a monitor out of standby. In
+>   reactive trials, record separately the reuse of a physical monitor handle acquired before
+>   display-off and the acquisition of a new handle after it (the prototype acquires a new handle
+>   for each command).
 > - **Godot #125810 labels its build inconsistently.** The issue says "Windows 11 Pro 26200
 >   (24H2)"; build 26200 is 25H2, and 24H2 is build 26100. The report repeats the source's label;
 >   the reporter's installation is not verified. The observation is of a focused window in an
