@@ -1,15 +1,16 @@
 # Cooling settings pages
 
-Design brief for #127, part of #119. It follows the accepted [ADR 0015](../adr/0015-fans.md)
-for control, safety and recovery. The core owns all decisions about
-capabilities, ownership, profile resolution and hardware writes.
+Design brief for #127, part of #119. [ADR 0015](../adr/0015-fans.md) governs fan control.
+[ADR 0007][helper-lifecycle] governs the elevated roles. [ADR 0016][fan-handback] governs
+persistent mutations and fan handback. The core owns decisions about capabilities, ownership,
+profile resolution and hardware writes.
 
 **Durable and provisional parts.** Page structure, accessible curve editing, draft/confirmed
 separation, capability, ownership, safety and recovery states are the durable design. The catalog
 map, the contract needs and the proposed slices are provisional: the fan section contract and
-the qualified backend capabilities settle them. Safety semantics are ADR 0015's; where this brief
-restates them, ADR 0015 wins. The mock-backed UI and the Fan Control delegation path do not wait
-for the native motherboard prototype (#125). Real writes stay gated by their adapter, #78 and #47.
+the qualified backend capabilities settle them. The mock-backed UI and the Fan Control
+delegation path do not wait for the native motherboard prototype (#125). Real writes stay gated
+by their adapter and #78. Elevated paths also require #47.
 
 ## Navigation and enablement
 
@@ -23,8 +24,11 @@ for the native motherboard prototype (#125). Real writes stay gated by their ada
   any unresolved recovery. A direct child link while off opens the landing page. If the module
   itself is unavailable, show the core's reason in the switch card. Keep the landing entry
   reachable. Turning off fences new writes, clears overrides, ends fan-module collection and
-  releases owned control through the core's recovery path. Show pending or unverified handback
-  until the core reports its outcome.
+  starts authorized handback. Keep recovery visible with the switch off. Disable and uninstall
+  retain the helper, fan recovery task and any driver or capability path needed for unresolved
+  manual fan handback until automatic mode is verified. Report pending, unverified or
+  incomplete recovery and any deferred task removal.
+  [ADR 0007 §1][helper-lifecycle], [ADR 0015 §5][fan-ownership], [ADR 0016 §4][mutation-lifecycle]
 - Child pages begin with their own heading followed by a Back to Cooling action. Returning via that
   action restores focus to the destination card. If the module turns off on a child page, return to
   the landing heading and show the outcome. Live updates preserve focused controls and expanded
@@ -335,10 +339,13 @@ input/output values in labeled rows, without inventing graph points.
    backend is selected and which actually controls the fan. Include relevant unavailable
    choices with a readable reason beside the Select. When authority spans a device or
    configuration, the confirmation lists the affected fans and the unrelated controls to preserve.
-   A confirmed switch first verifies release from the previous backend, then stores the new
-   choice with control off. The user opts in again after fresh checks. A blocked or unverified
-   handback leaves the switch incomplete and surfaces recovery. Keep unrelated settings out
-   of the transaction unless the core can preserve and verify them at whole-file scope.
+   A confirmed switch first verifies release from the previous backend, including automatic
+   handback for owned control, then stores the new choice with control off. The user opts in
+   again after fresh checks. A blocked or unverified handback leaves the switch incomplete.
+   Keep the previous capability path available for recovery and surface the outcome. Keep
+   unrelated settings out of the transaction unless the core can preserve and verify them at
+   whole-file scope.
+   [ADR 0015 §5][fan-ownership], [ADR 0016 §4][mutation-lifecycle], [§5][fan-handback]
 2. **Report the current owner and yield.** Show PowerTamer (native), Fan Control (delegated),
    Fan Control (external), iCUE, Corsair Service, a vendor tool, device automatic or unknown.
    Add an owner reason for a conflicting or ambiguous tool or another session. Cancel new
@@ -346,23 +353,30 @@ input/output values in labeled rows, without inventing graph points.
    where available. Explain how to release the current owner in that tool and show Rearm only
    through its core descriptor. Rearm always rechecks current hardware and authority. A return
    to device automatic is a safety handback, and the UI reports its confirmation separately.
-3. **Explain the native read-only gate.** Put the reason under the affected mode. Identify the
-   qualified cooling mechanism in the fan's details: autonomous return to automatic, validated
-   retained cooling, or independent supervised restore within a validated deadline. When
-   supervised restore is the qualified path, explain before opt-in that it requires Windows
-   and a surviving supervisor. A whole-system freeze or crash, or loss of both processes,
-   prevents supervised restore. For motherboard recovery after writer loss, show the core's
-   restore progress and deadline outcome. Present safe-cooling requested, restoring, verified
-   automatic, deadline missed and unresolved recovery as distinct states.
+3. **Explain the native read-only gate.** Show which device, backend and mode the evidence
+   covers. Put a read-only reason under each unqualified mode. The qualified mechanism can
+   be autonomous return to automatic, validated retained cooling or independent supervised
+   restore within a validated deadline. Before opt-in to a supervised mode, explain that it
+   needs Windows and a surviving supervisor. Show restore progress and distinguish safe cooling
+   requested, restoring, verified automatic mode, deadline missed and unresolved recovery.
+
+   Before opening the device, the recovery role needs positive fencing. Confirm the former
+   writer cannot resume and submitted native I/O cannot land after handback. A timeout or
+   cancellation alone leaves exclusion unproven. If fencing misses the qualified deadline,
+   report unresolved recovery and keep the mode read-only. Privileged gates and durable claims
+   live in the ADR 0007 protected store.
+   [ADR 0007 §5][fan-recovery-role], [§6][helper-journal], [ADR 0015 §5][fan-ownership],
+   [ADR 0016 §4][mutation-lifecycle], [§5][fan-handback]
 4. **Disclose delegation on opt-in.** Before confirming Allow control with Fan Control selected,
-   show ADR 0015 §5's limitation, the exact qualifying app version and its recorded behavior for
-   freeze, clean exit, crash and sensor loss, with unknown observations labeled accordingly.
-   Include reported warm-restart and sleep limitations in the version detail if applicable.
+   disclose that fans stay at their last speed if Fan Control crashes. Show the exact qualifying
+   app version and its recorded behavior for freeze, clean exit, crash and sensor loss. Label
+   unknown observations. Include reported warm-restart and sleep limitations when applicable.
    Continue confirms delegation for the listed targets. The independent thermal-safety
    curve and validated floors apply to every delegated control, including flat demand and a
    manual override. If any required setting cannot be translated safely or the switch cannot
    preserve unrelated ownership, show the core's blocking reason and leave control off.
    Unsupported zero-speed stop and stall handling are unavailable for delegation.
+   [ADR 0015 §5][fan-ownership], [ADR 0016 §5][fan-handback]
 5. **Review external edits.** Show a persistent caution InfoBar and Review external changes
    for the affected profile/configuration. The dialog names the profile and shows both
    consequences. Overwrite backs up the changed content and asks the core to generate a fresh
@@ -389,8 +403,10 @@ input/output values in labeled rows, without inventing graph points.
    installer for this operation. The core verifies it before requesting elevation. Show
    verification and installation progress, UAC cancellation, incompatible version and failure
    with reasons. On success refresh capabilities and return to the enablement card. Device
-   control still needs separate opt-in. Removal instructions start with releasing owned fans
-   and confirming their restoration before detaching the driver.
+   control still needs separate opt-in. Removal instructions require verified automatic handback
+   before detaching PawnIO or removing the capability path. While a manual handback is unresolved,
+   explain which components must stay and show the recovery outcome.
+   [ADR 0015 §4][native-adapters], [ADR 0016 §4][mutation-lifecycle]
 8. **Calibrate one fan under supervision.** From its fan row open a Dialog naming the fan,
    paired tachometer, bounded running range and automatic handback. Start calibration requires
    opt-in, current ownership, verified safety and fresh feedback. Show step count, commanded
@@ -784,7 +800,9 @@ file or real journal mutations. The Svelte UI uses its normal client for every s
   rearm, denied handoff, native read-only mode, authority loss to each competing owner, helper
   loss, sensor loss, successful safe cooling and unresolved recovery. Pending, presumed and
   verified states produce distinct copy. For supervised restore, simulate a fresh recovery-only
-  helper, automatic restore within deadline, a missed deadline and loss of supervision.
+  helper, automatic restore within deadline, a missed deadline and loss of supervision. Include
+  unconfirmed fencing of a former writer or native I/O. Show deferred removal and retained
+  recovery when manual handback remains unresolved.
 - Qualified delegation with version-specific disclosure, unqualified version or format,
   unsupported projection and whole-file conflict. External changes: Overwrite, readable
   Keep, unreadable Keep, changed conflict generation, and remap with explicit reacquisition.
@@ -804,7 +822,7 @@ file or real journal mutations. The Svelte UI uses its normal client for every s
 
 Provisional: the first slice is a small executable one; slices do not have to ship together.
 
-Each slice needs accepted ADR 0015, its relevant section contracts and a release-ready subset
+Each slice follows its relevant ADRs and needs section contracts and a release-ready subset
 of the primitives from #31/#55 and shell from #51. Gate actual writes on their qualified backend
 and #78. Carry bilingual catalog parity, keyboard, Narrator, six themes, large text, narrow
 layout and reduced motion checks through each slice.
@@ -836,9 +854,10 @@ layout and reduced motion checks through each slice.
    #123–#125, #126 for PawnIO, #47 for elevated paths, #78 and operation contracts. Turn on
    eligible controls individually. Verify the native safe-cooling gate by device and mode,
    owner yield, accessible progress and cancellation, valid calibration and bounded automatic
-   handback. For #125 measure supervised restore from writer loss to verified automatic mode
-   within the admitted thermal margin. Verify journal-backed restore from the recovery-only
-   role without the dead writer's in-memory state. Unsupported modes remain inspectable.
+   handback. For #125 measure from writer loss or stall through fencing, restore and verified
+   automatic mode against the admitted thermal margin. Verify journal-backed restore from the
+   recovery-only role without the dead writer's in-memory state. Unsupported modes remain
+   inspectable. Verify the removal hold with #56 and #126.
 
 ## Owner decisions
 
@@ -846,17 +865,27 @@ layout and reduced motion checks through each slice.
   cooling control; upstream levers such as power limits stay with Tiers. The name lives in the
   single `fans-module-name` key and never uses a third-party product name.
 
-## Owner questions
+## Open qualification questions
 
-1. Which exact Fan Control versions should #122 qualify first, and which owner-selected setup
-   may #122 use locally to verify automatic handback?
-2. Which additional derived sensor kinds should the first parity slice prioritize after
-   #121/#122 inventory and qualify them?
-3. What active CPU, memory and wake-up budgets should this module adopt once #37, #112 and
-   backend measurements are available?
+1. **#122.** Which Fan Control versions should qualify first? Which owner-selected local setup
+   may be used to verify automatic handback?
+2. **#121 and #122.** Which additional derived sensor kinds should the first parity slice
+   prioritize after inventory and qualification?
+3. **#37 and #112.** What active CPU, memory and wake-up budgets should the module adopt once
+   the backend measurements are available?
+4. **#47, #78 and #125.** Which protected mechanism establishes positive fencing of the former
+   writer and submitted native I/O? Which device, backend and mode combinations pass the
+   end-to-end restore deadline?
 
 [contracts]: ../adr/0006-contracts-protocol-mock.md
+[helper-lifecycle]: ../adr/0007-elevated-helper.md#1-roles-and-lifetime
+[fan-recovery-role]: ../adr/0007-elevated-helper.md#5-recovery-only-fan-role
+[helper-journal]: ../adr/0007-elevated-helper.md#6-journal-audit-and-status
 [collection]: ../adr/0013-collection-layer.md
+[native-adapters]: ../adr/0015-fans.md#4-backend-b-native-adapters
+[fan-ownership]: ../adr/0015-fans.md#5-ownership-privilege-and-recovery
+[mutation-lifecycle]: ../adr/0016-persistent-mutations.md#4-ownership-and-lifecycle-recovery
+[fan-handback]: ../adr/0016-persistent-mutations.md#5-fan-handback-adrs-0007-and-0015
 [toolkit]: ../references/winui3/community-toolkit/
 [winui]: ../references/winui3/microsoft-ui-xaml/
 [settings]: ../references/winui3/windows-design-docs/app-settings/guidelines-for-app-settings.md
