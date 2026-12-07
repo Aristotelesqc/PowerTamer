@@ -154,7 +154,16 @@ impl TrayState {
     }
 
     pub fn status_lines(&self, text: impl Fn(&str, Option<&str>) -> String) -> Vec<String> {
-        let [primary, failure, keep_awake] = self.status_keys();
+        self.status_lines_where(text, |_| true)
+    }
+
+    /// Status lines whose static key passes `keep`. Monitor alerts always stay.
+    pub fn status_lines_where(
+        &self,
+        text: impl Fn(&str, Option<&str>) -> String,
+        keep: impl Fn(&str) -> bool,
+    ) -> Vec<String> {
+        let [primary, failure, keep_awake] = self.status_keys().map(|key| key.filter(|&k| keep(k)));
         let mut lines = Vec::new();
         if let Some(primary) = primary.filter(|_| self.journal_degraded || self.alerts.is_empty()) {
             lines.push(text(primary, None));

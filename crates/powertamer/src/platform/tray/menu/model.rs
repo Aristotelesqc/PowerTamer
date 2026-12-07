@@ -8,6 +8,10 @@ pub(in crate::platform::tray) struct Item {
     pub(in crate::platform::tray) checked: Option<bool>,
 }
 
+/// Status rows that only restate what the menu already shows: the core is running,
+/// and the keep-awake check mark. The tooltip keeps them, since it has no check mark.
+const CONFIRMATION_ONLY: [&str; 2] = ["tray-status-ready", "tray-status-keep-awake"];
+
 pub(in crate::platform::tray) fn items(
     state: &TrayState,
     has_logs_path: bool,
@@ -15,12 +19,15 @@ pub(in crate::platform::tray) fn items(
     notice: Option<&str>,
     text: impl Fn(&str, Option<&str>) -> String,
 ) -> Vec<Item> {
-    let status = state.status_lines(&text).into_iter().map(|label| Item {
-        label: label.replace('&', "&&"),
-        action: None,
-        enabled: false,
-        checked: None,
-    });
+    let status = state
+        .status_lines_where(&text, |key| !CONFIRMATION_ONLY.contains(&key))
+        .into_iter()
+        .map(|label| Item {
+            label: label.replace('&', "&&"),
+            action: None,
+            enabled: false,
+            checked: None,
+        });
     let autostart_status =
         notice
             .into_iter()
@@ -153,7 +160,6 @@ mod tests {
                 .map(|row| row.label.as_str())
                 .collect::<Vec<_>>(),
             [
-                "tray-status-ready",
                 "tray-status-keep-awake-inactive",
                 "tray-status-autostart-unknown",
             ]
@@ -167,10 +173,10 @@ mod tests {
                 MenuAction::Quit
             ]
         );
-        assert_eq!(rows[3].checked, Some(true));
-        assert_eq!(rows[5].checked, Some(false));
-        assert!(rows[..6].iter().all(|row| !row.enabled));
-        assert!(rows[6].enabled);
+        assert_eq!(rows[2].checked, Some(true));
+        assert_eq!(rows[4].checked, Some(false));
+        assert!(rows[..5].iter().all(|row| !row.enabled));
+        assert!(rows[5].enabled);
 
         let degraded = TrayState::from_core(
             MonitorStatus {
@@ -210,12 +216,12 @@ mod tests {
         let rows = items(&state, false, AutostartItem::default(), None, |key, _| {
             key.to_owned()
         });
-        assert_eq!(navigate(&rows, None, Direction::First), Some(2));
-        assert_eq!(navigate(&rows, None, Direction::Last), Some(5));
-        assert_eq!(navigate(&rows, Some(5), Direction::Next), Some(2));
-        assert_eq!(navigate(&rows, Some(2), Direction::Next), Some(5));
-        assert_eq!(navigate(&rows, Some(2), Direction::Previous), Some(5));
-        assert_eq!(navigate(&rows, None, Direction::Previous), Some(5));
+        assert_eq!(navigate(&rows, None, Direction::First), Some(1));
+        assert_eq!(navigate(&rows, None, Direction::Last), Some(4));
+        assert_eq!(navigate(&rows, Some(4), Direction::Next), Some(1));
+        assert_eq!(navigate(&rows, Some(1), Direction::Next), Some(4));
+        assert_eq!(navigate(&rows, Some(1), Direction::Previous), Some(4));
+        assert_eq!(navigate(&rows, None, Direction::Previous), Some(4));
         assert_eq!(navigate(&[], None, Direction::Next), None);
     }
 

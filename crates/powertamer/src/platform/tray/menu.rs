@@ -4,7 +4,7 @@ mod draw;
 pub(super) mod model;
 mod uia;
 
-use self::draw::{Appearance, Layout, PaintBuffer};
+use self::draw::{Appearance, Layout, PaintBuffer, scale};
 use self::model::{Direction, Item, access_key, navigate};
 use self::uia::{Automation, WM_FOCUS_ITEM, WM_INVOKE_ITEM};
 use super::{callback_point, is_immersive_color_set, last_failure, menu_cancelled};
@@ -12,6 +12,7 @@ use crate::tray::{Failure, MenuAction};
 use std::cell::Cell;
 use std::mem::size_of;
 use std::ptr::{null, null_mut};
+use std::time::{Duration, Instant};
 use windows_sys::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{
     GetMonitorInfoW, InvalidateRect, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint,
@@ -36,6 +37,10 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MOUSEMOVE, WM_NCDESTROY, WM_NULL, WM_PAINT, WM_RBUTTONDOWN,
     WM_RBUTTONUP, WM_SETCURSOR, WM_SETTINGCHANGE, WM_SYSCHAR, WM_SYSCOLORCHANGE, WM_SYSKEYDOWN,
     WM_THEMECHANGED, WM_XBUTTONDOWN, WNDCLASSEXW, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+};
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    KillTimer, SPI_GETCLIENTAREAANIMATION, SPI_GETMENUANIMATION, SetTimer, SystemParametersInfoW,
+    USER_TIMER_MINIMUM, WM_TIMER,
 };
 use windows_sys::w;
 
@@ -74,14 +79,86 @@ pub(super) fn work_area(anchor: POINT) -> Result<MONITORINFO, Failure> {
     Ok(monitor)
 }
 
-fn placement(anchor: POINT, work: RECT, width: i32, height: i32) -> POINT {
+/// Space between the menu and a taskbar outside the work area, in effective pixels.
+const TASKBAR_GAP: i32 = 12;
+
+/// Windows 11 menus slide out of the taskbar side. The bottom edge stays put while the
+/// top edge rises, so the content slides up inside its final bounds.
+#[derive(Clone, Copy)]
+struct Slide {
+    start: Instant,
+    distance: i32,
+    origin: POINT,
+    width: i32,
+    height: i32,
+}
+
+impl Slide {
+    const DURATION: Duration = Duration::from_millis(200);
+    const DISTANCE: i32 = 48;
+    const TIMER: usize = 1;
+
+    fn new(origin: POINT, width: i32, height: i32, dpi: u32) -> Option<Self> {
+        animations_enabled().then(|| Self {
+            start: Instant::now(),
+            distance: scale(Self::DISTANCE, dpi).min(height / 2),
+            origin,
+            width,
+            height,
+        })
+    }
+
+    /// Remaining offset on a decelerating curve, close to WinUI's fast-out, slow-in spline.
+    fn offset(&self, now: Instant) -> i32 {
+        let t = (now.saturating_duration_since(self.start).as_secs_f32()
+            / Self::DURATION.as_secs_f32())
+        .clamp(0.0, 1.0);
+        (self.distance as f32 * (1.0 - t).powi(3)).round() as i32
+    }
+
+    fn apply(&self, hwnd: HWND, offset: i32) -> bool {
+        // SAFETY: hwnd is the live popup; the rectangle stays inside its final bounds.
+        unsafe {
+            SetWindowPos(
+                hwnd,
+                null_mut(),
+                self.origin.x,
+                self.origin.y + offset,
+                self.width,
+                self.height - offset,
+                SWP_NOACTIVATE | SWP_NOZORDER,
+            ) != 0
+        }
+    }
+}
+
+fn animations_enabled() -> bool {
+    let enabled = |action| {
+        let mut value = 1;
+        // SAFETY: Both actions write a BOOL to the provided pointer.
+        let read =
+            unsafe { SystemParametersInfoW(action, 0, (&mut value as *mut i32).cast(), 0) != 0 };
+        read && value != 0
+    };
+    enabled(SPI_GETCLIENTAREAANIMATION) && enabled(SPI_GETMENUANIMATION)
+}
+
+fn placement(anchor: POINT, work: RECT, width: i32, height: i32, gap: i32) -> POINT {
+    // Keep a gap toward a taskbar the anchor sits on, outside the work area.
+    let work = RECT {
+        left: work.left + if anchor.x < work.left { gap } else { 0 },
+        top: work.top + if anchor.y < work.top { gap } else { 0 },
+        right: work.right - if anchor.x >= work.right { gap } else { 0 },
+        bottom: work.bottom - if anchor.y >= work.bottom { gap } else { 0 },
+    };
     let y = if anchor.y >= work.bottom {
         anchor.y - height
     } else {
         anchor.y
     };
     POINT {
-        x: anchor.x.clamp(work.left, work.right - width),
+        // Centered on the anchor unless a screen edge pushes it aside.
+        x: (anchor.x - width / 2).clamp(work.left, work.right - width),
         y: y.clamp(work.top, work.bottom - height),
     }
 }
@@ -107,20 +184,33 @@ pub(super) fn show(
     }
     let layout = Layout::measure(hwnd, dpi, monitor.rcWork, items)?;
     let appearance = Appearance::read(hwnd);
-    let x_y = placement(anchor, monitor.rcWork, layout.width, layout.height);
-    // SAFETY: The size fits the selected monitor and the window is still hidden.
-    if unsafe {
-        SetWindowPos(
-            hwnd,
-            null_mut(),
-            x_y.x,
-            x_y.y,
-            layout.width,
-            layout.height,
-            SWP_NOACTIVATE | SWP_NOZORDER,
-        )
-    } == 0
-    {
+    let x_y = placement(
+        anchor,
+        monitor.rcWork,
+        layout.width,
+        layout.height,
+        scale(TASKBAR_GAP, dpi),
+    );
+    // Slide only when the menu opens above its anchor, as from a bottom taskbar.
+    let slide = (anchor.y >= x_y.y + layout.height)
+        .then(|| Slide::new(x_y, layout.width, layout.height, dpi))
+        .flatten();
+    let positioned = match slide {
+        Some(slide) => slide.apply(hwnd, slide.distance),
+        // SAFETY: The size fits the selected monitor and the window is still hidden.
+        None => unsafe {
+            SetWindowPos(
+                hwnd,
+                null_mut(),
+                x_y.x,
+                x_y.y,
+                layout.width,
+                layout.height,
+                SWP_NOACTIVATE | SWP_NOZORDER,
+            ) != 0
+        },
+    };
+    if !positioned {
         return Err(last_failure("custom_menu_position"));
     }
     let _buffer = PaintBuffer::init()?;
@@ -150,6 +240,7 @@ pub(super) fn show(
         items: items.to_vec(),
         layout,
         appearance,
+        slide: Cell::new(slide),
     });
     let state = popup.state.as_deref().expect("popup state attached");
     // SAFETY: All calls access this thread's live popup. No core state is borrowed.
@@ -189,6 +280,15 @@ pub(super) fn show(
     }
     if state.result.get().is_none() {
         state.automation.opened();
+        if let Some(mut slide) = state.slide.get() {
+            // Time the slide from the first frame on screen.
+            slide.start = Instant::now();
+            state.slide.set(Some(slide));
+            // SAFETY: The timer belongs to the live popup and dies with it.
+            if unsafe { SetTimer(hwnd, Slide::TIMER, USER_TIMER_MINIMUM, None) } == 0 {
+                state.finish_slide(hwnd);
+            }
+        }
     }
     run_modal(state)
 }
@@ -331,9 +431,29 @@ struct State {
     items: Vec<Item>,
     layout: Layout,
     appearance: Appearance,
+    slide: Cell<Option<Slide>>,
 }
 
 impl State {
+    fn step_slide(&self, hwnd: HWND) {
+        let Some(slide) = self.slide.get() else {
+            return;
+        };
+        let offset = slide.offset(Instant::now());
+        if offset == 0 || !slide.apply(hwnd, offset) {
+            self.finish_slide(hwnd);
+        }
+    }
+
+    /// Ends the slide at the final bounds, whatever stopped it.
+    fn finish_slide(&self, hwnd: HWND) {
+        if let Some(slide) = self.slide.take() {
+            // SAFETY: Killing a timer that is not set is harmless.
+            unsafe { KillTimer(hwnd, Slide::TIMER) };
+            slide.apply(hwnd, 0);
+        }
+    }
+
     fn close(&self, hwnd: HWND, result: Result<Option<MenuAction>, Failure>) {
         if self.result.get().is_some() {
             return;
@@ -461,6 +581,10 @@ unsafe extern "system" fn window_proc(
             state.automation.closed();
         }
         WM_ERASEBKGND => return 1,
+        WM_TIMER if wparam == Slide::TIMER => {
+            state.step_slide(hwnd);
+            return 0;
+        }
         WM_PAINT if state.result.get().is_none() => {
             if let Err(failure) = draw::paint(
                 hwnd,
@@ -615,7 +739,7 @@ mod tests {
     }
 
     #[test]
-    fn placement_uses_shell_alignment_and_clamps_to_signed_work_area() {
+    fn placement_centers_on_the_anchor_and_clamps_to_signed_work_area() {
         let work = RECT {
             left: -1200,
             top: -800,
@@ -623,14 +747,51 @@ mod tests {
             bottom: -40,
         };
         let place = |x, y| {
-            let p = placement(POINT { x, y }, work, 300, 200);
+            let p = placement(POINT { x, y }, work, 300, 200, 0);
             (p.x, p.y)
         };
-        assert_eq!(place(-500, -40), (-500, -240));
+        assert_eq!(place(-500, -40), (-650, -240));
         assert_eq!(place(-40, -10), (-300, -240));
         assert_eq!(place(-1300, -820), (-1200, -800));
         assert_eq!(place(-40, -450), (-300, -450));
-        assert_eq!(place(-500, -100), (-500, -240));
-        assert_eq!(place(-800, -500), (-800, -500));
+        assert_eq!(place(-500, -100), (-650, -240));
+        assert_eq!(place(-800, -500), (-950, -500));
+    }
+
+    #[test]
+    fn placement_keeps_a_gap_toward_the_taskbar_only() {
+        let work = RECT {
+            left: 0,
+            top: 0,
+            right: 1000,
+            bottom: 700,
+        };
+        let place = |x, y| {
+            let p = placement(POINT { x, y }, work, 300, 200, 12);
+            (p.x, p.y)
+        };
+        // Bottom taskbar: centered above the taskbar edge, minus the gap.
+        assert_eq!(place(400, 720), (250, 488));
+        // Right-edge tray anchor on a bottom taskbar: clamped inside the work area.
+        assert_eq!(place(990, 720), (700, 488));
+        // Keyboard or in-area anchor: no gap.
+        assert_eq!(place(400, 400), (250, 400));
+        assert_eq!(place(400, 650), (250, 500));
+    }
+
+    #[test]
+    fn slide_decelerates_to_its_final_bounds() {
+        let start = Instant::now();
+        let slide = Slide {
+            start,
+            distance: 48,
+            origin: POINT::default(),
+            width: 300,
+            height: 200,
+        };
+        assert_eq!(slide.offset(start), 48);
+        let half = slide.offset(start + Slide::DURATION / 2);
+        assert!(half > 0 && half < 12, "{half}");
+        assert_eq!(slide.offset(start + Slide::DURATION), 0);
     }
 }

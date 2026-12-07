@@ -467,14 +467,14 @@ mod tests {
             ..Default::default()
         };
         let layout = Layout::measure(null_mut(), 96, work, &items).unwrap();
-        assert_eq!(
-            layout
-                .rows
-                .windows(2)
-                .filter(|pair| pair[0].bottom < pair[1].top)
-                .count(),
-            2,
-        );
+        // Rows are spaced by their margins; dividers add a wider gap.
+        let gaps: Vec<_> = layout
+            .rows
+            .windows(2)
+            .map(|pair| pair[1].top - pair[0].bottom)
+            .collect();
+        let margin = gaps.iter().copied().min().unwrap();
+        assert_eq!(gaps.iter().filter(|&&gap| gap > margin).count(), 2);
         assert!(
             items
                 .iter()
