@@ -198,6 +198,29 @@ impl ManualOverrideState {
 }
 
 #[derive(Default)]
+struct LoadState {
+    history: LoadHistory,
+    recovery: SamplerRecovery,
+    generation: u64,
+    since: Millis,
+    drowsy_at: Option<Millis>,
+    flap_count: u32,
+}
+
+impl LoadState {
+    fn invalidate(&mut self) {
+        self.history = LoadHistory::default();
+        self.generation += 1;
+    }
+
+    fn expire_through(&mut self, through: Millis, now: Millis) {
+        if self.history.expire(through) {
+            self.recovery.record_fault(now);
+        }
+    }
+}
+
+#[derive(Default)]
 pub struct Machine {
     settings: Settings,
     context: Context,
@@ -207,12 +230,7 @@ pub struct Machine {
     idle: Idle,
     manual: ManualOverrideState,
     leases: LeaseState,
-    load: LoadHistory,
-    sampler_recovery: SamplerRecovery,
-    load_generation: u64,
-    load_since: Millis,
-    drowsy_at: Option<Millis>,
-    flap_count: u32,
+    load: LoadState,
     apply: ApplyGuard,
     effective: Option<Effective>,
     now: Millis,
@@ -264,7 +282,7 @@ impl Machine {
     ) -> Decision {
         let now = now.max(self.now);
         let before = self.effective;
-        let previous_load_generation = self.load_generation;
+        let previous_load_generation = self.load.generation;
         let old_threshold = self.threshold();
         let mut frame = Frame {
             idle_read_since: idle_read_since
@@ -290,7 +308,7 @@ impl Machine {
             }
         }
         self.expire(now, &mut frame);
-        self.expire_load(now, now);
+        self.load.expire_through(now, now);
         let threshold = self.threshold();
         if before.is_some() && old_threshold != threshold {
             self.invalidate_idle();
@@ -320,12 +338,12 @@ impl Machine {
         let effective = self.effective_state(tier, now);
         if effective.sampling == Sampling::Stopped
             && before.is_some_and(|prior| prior.sampling != Sampling::Stopped)
-            && self.load_generation == previous_load_generation
+            && self.load.generation == previous_load_generation
         {
             self.invalidate_load();
         }
-        if self.load_generation != previous_load_generation {
-            self.load_since = now;
+        if self.load.generation != previous_load_generation {
+            self.load.since = now;
         }
 
         let cause = if before.is_none()
@@ -374,7 +392,7 @@ impl Machine {
             effective,
             transition,
             next_deadline: self.next_deadline,
-            load_generation: self.load_generation,
+            load_generation: self.load.generation,
             compute_generation: self.compute_generation,
         }
     }
@@ -608,8 +626,7 @@ impl Machine {
     }
 
     fn invalidate_load(&mut self) {
-        self.load = LoadHistory::default();
-        self.load_generation += 1;
+        self.load.invalidate();
         if self
             .next_deadline
             .is_some_and(|due| due.purpose == DeadlinePurpose::LoadConfirmation)
@@ -636,12 +653,12 @@ impl Machine {
         self.idle_state.floor = None;
         self.fence_idle(at, frame);
         self.invalidate_load();
-        self.sampler_recovery = SamplerRecovery::default();
+        self.load.recovery = SamplerRecovery::default();
         self.manual.clear_at(at);
         self.leases.clear_for_lifecycle(shutdown);
         self.idle_state.mouse = None;
-        self.flap_count = 0;
-        self.drowsy_at = None;
+        self.load.flap_count = 0;
+        self.load.drowsy_at = None;
         self.apply.reset();
         self.lifecycle.stabilize_until = None;
         self.next_deadline = None;
@@ -897,10 +914,10 @@ impl Machine {
         interval: Millis,
         cores: Option<&[f64]>,
     ) {
-        if generation != self.load_generation
-            || at < self.load_since
-            || self.sampler_recovery.backing_off(at)
-            || self.load.at.is_some_and(|prior| at <= prior)
+        if generation != self.load.generation
+            || at < self.load.since
+            || self.load.recovery.backing_off(at)
+            || self.load.history.at.is_some_and(|prior| at <= prior)
             || self
                 .effective
                 .is_none_or(|state| state.sampling == Sampling::Stopped)
@@ -908,9 +925,9 @@ impl Machine {
             return;
         }
         // Count a lapse before a newer sample can replace the expired evidence.
-        self.expire_load(at, now);
-        if self.sampler_recovery.backing_off(now)
-            || (self.drowsy_at.is_some() && self.load.fault.is_some())
+        self.load.expire_through(at, now);
+        if self.load.recovery.backing_off(now)
+            || (self.load.drowsy_at.is_some() && self.load.history.fault.is_some())
         {
             return;
         }
@@ -920,15 +937,10 @@ impl Machine {
             .filter(|_| (1_000..=15_000).contains(&interval))
             .and_then(|cores| Load::from_cores(cores, p.busy_core_floor_pct));
         self.load
-            .observe(at, expires, load, self.drowsy_at.is_some(), p);
+            .history
+            .observe(at, expires, load, self.load.drowsy_at.is_some(), p);
         if load.is_none() {
-            self.sampler_recovery.record_fault(now);
-        }
-    }
-
-    fn expire_load(&mut self, through: Millis, now: Millis) {
-        if self.load.expire(through) {
-            self.sampler_recovery.record_fault(now);
+            self.load.recovery.record_fault(now);
         }
     }
 
@@ -1087,16 +1099,19 @@ impl Machine {
             return (Tier::Away, Cause::ApplyFailed);
         }
 
-        if let Some(entered) = self.drowsy_at {
-            if !self.load.expires.is_some_and(|expiry| now < expiry) {
-                return (Tier::Away, self.load.fault.unwrap_or(Cause::StaleEvidence));
+        if let Some(entered) = self.load.drowsy_at {
+            if !self.load.history.expires.is_some_and(|expiry| now < expiry) {
+                return (
+                    Tier::Away,
+                    self.load.history.fault.unwrap_or(Cause::StaleEvidence),
+                );
             }
-            if self.load.busy_samples >= self.settings.values().load_exit_confirm_samples {
+            if self.load.history.busy_samples >= self.settings.values().load_exit_confirm_samples {
                 let stay = now.saturating_sub(entered);
                 if stay >= seconds(self.settings.values().drowsy_stable_stay_sec) {
-                    self.flap_count = 0;
+                    self.load.flap_count = 0;
                 } else if stay < seconds(self.settings.values().drowsy_short_stay_sec) {
-                    self.flap_count = self.flap_count.saturating_add(1);
+                    self.load.flap_count = self.load.flap_count.saturating_add(1);
                 }
                 return (Tier::Away, Cause::SustainedLoad);
             }
@@ -1105,13 +1120,14 @@ impl Machine {
 
         let dwell_complete = self
             .load
+            .history
             .quiet_since
-            .zip(self.load.at)
+            .zip(self.load.history.at)
             .is_some_and(|(start, latest)| latest.saturating_sub(start) >= self.dwell());
         if prior == Some(Tier::Away)
             && dwell_complete
-            && self.load.expires.is_some_and(|expiry| now < expiry)
-            && !self.sampler_recovery.backing_off(now)
+            && self.load.history.expires.is_some_and(|expiry| now < expiry)
+            && !self.load.recovery.backing_off(now)
         {
             return (Tier::Drowsy, Cause::LowLoad);
         }
@@ -1121,7 +1137,7 @@ impl Machine {
             Some(Cause::RemoteDisconnected | Cause::PowerChanged | Cause::LeaseHandoff) => {
                 frame.cause.unwrap()
             }
-            _ => self.load.fault.unwrap_or(away_cause),
+            _ => self.load.history.fault.unwrap_or(away_cause),
         };
         (Tier::Away, cause)
     }
@@ -1178,31 +1194,32 @@ impl Machine {
         let p = self.settings.values();
         let base = seconds(p.drowsy_dwell_sec);
         let cap = seconds(p.drowsy_backoff_max_sec).max(base);
-        base.saturating_mul(1 << self.flap_count.min(32)).min(cap)
+        base.saturating_mul(1 << self.load.flap_count.min(32))
+            .min(cap)
     }
 
     fn track_tier(&mut self, now: Millis, tier: Tier, cause: Cause) {
         let prior = self.effective.map(|state| state.tier);
         if tier == Tier::Active && prior != Some(Tier::Active) {
-            self.flap_count = 0;
+            self.load.flap_count = 0;
             self.apply.reset();
         }
         if tier == Tier::Drowsy && self.manual.current.is_none() {
-            let entered = *self.drowsy_at.get_or_insert(now);
+            let entered = *self.load.drowsy_at.get_or_insert(now);
             if now.saturating_sub(entered) >= seconds(self.settings.values().drowsy_stable_stay_sec)
             {
-                self.flap_count = 0;
+                self.load.flap_count = 0;
                 // A full healthy stay requalifies the sampler. A single good read or
                 // completing the entry dwell can still be followed by another dropout.
-                self.sampler_recovery = SamplerRecovery::default();
+                self.load.recovery = SamplerRecovery::default();
             }
         } else {
-            self.drowsy_at = None;
+            self.load.drowsy_at = None;
         }
         if prior != Some(tier) && tier != Tier::Drowsy {
             let busy_exit = cause == Cause::SustainedLoad;
             self.invalidate_load();
-            self.load.busy = busy_exit;
+            self.load.history.busy = busy_exit;
             if tier == Tier::Active && cause != Cause::IdleNever {
                 self.idle_state.admitted = false;
             }
@@ -1215,14 +1232,21 @@ impl Machine {
             && self.lifecycle.stabilize_until.is_none();
         let leased = !self.leases.live.is_empty();
         let authorized = self.context.access.value == SessionAccess::Authorized;
-        let sampling = if self.wants_load(tier, now) && !self.sampler_recovery.backing_off(now) {
+        let sampling = if self.wants_load(tier, now) && !self.load.recovery.backing_off(now) {
             let p = self.settings.values();
-            if let Some(at) = self.load.confirm_at.filter(|_| tier == Tier::Drowsy) {
+            if let Some(at) = self
+                .load
+                .history
+                .confirm_at
+                .filter(|_| tier == Tier::Drowsy)
+            {
                 Sampling::Confirm { at }
             } else {
                 let interval = match tier {
                     Tier::Drowsy => p.drowsy_sample_interval_sec,
-                    _ if self.load.busy && self.load.expires.is_none_or(|expiry| now < expiry) => {
+                    _ if self.load.history.busy
+                        && self.load.history.expires.is_none_or(|expiry| now < expiry) =>
+                    {
                         (2 * p.away_sample_interval_sec).min(15)
                     }
                     _ => p.away_sample_interval_sec,
@@ -1330,12 +1354,12 @@ impl Machine {
                         consider(self.apply.cooldown, Reconcile);
                     }
                     if effective.sampling != Sampling::Stopped {
-                        consider(self.load.expires, Reconcile);
+                        consider(self.load.history.expires, Reconcile);
                         if let Sampling::Confirm { at } = effective.sampling {
                             consider(Some(at), LoadConfirmation);
                         }
                     } else if self.wants_load(effective.tier, now) {
-                        consider(self.sampler_recovery.retry_at, Reconcile);
+                        consider(self.load.recovery.retry_at, Reconcile);
                     }
                 }
             }
