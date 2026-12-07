@@ -244,7 +244,10 @@ additionally needs a connected AGY installation.
 
 Canonical location: `.agents/skills/agy/`. Codex and AGY itself both auto-discover skills there;
 other agents can reach it through `AGENTS.md`. A thin `.claude/skills/agy/SKILL.md` exposes
-`/agy` in Claude Code and points to this entrypoint instead of copying its procedure. Because AGY
-also discovers `.agents/skills/agy/`, delegated AGY runs should not re-invoke `agy` via shell
-commands; when multi-agent work is authorized, AGY delegates through `invoke_subagent`
-([subagents.md](subagents.md)).
+`/agy` in Claude Code and points to this entrypoint instead of copying its procedure. Because
+Antigravity (both the IDE and the `agy` CLI) also discovers `.agents/skills/agy/`, any session
+already running inside Antigravity — interactive IDE, `agy` CLI, delegated/headless runs, or
+orchestrator models — should not re-invoke `agy` via shell commands by default; use native
+delegation (`invoke_subagent`, or `/swarm` when explicitly invoked by the owner; see
+[subagents.md](subagents.md)), unless the owner explicitly asks for the `agy` CLI or `run_agy.py`
+harness.
