@@ -6,9 +6,10 @@ persistent mutations and fan handback. The core owns decisions about capabilitie
 profile resolution and hardware writes.
 
 **Durable and provisional parts.** Page structure, accessible curve editing, draft/confirmed
-separation, capability, ownership, safety and recovery states are the durable design. The catalog
-map, the contract needs and the proposed slices are provisional: the fan section contract and
-the qualified backend capabilities settle them. The mock-backed UI and the Fan Control
+separation, capability, ownership, safety and recovery states are the durable design. The sketched
+pipe keys, section payload shapes and Fluent keys are provisional until the implementation ADRs
+and `powertamer-contracts` PRs land. The proposed slices are provisional and depend on the fan
+section contract and qualified backend capabilities. The mock-backed UI and the Fan Control
 delegation path do not wait for the native motherboard prototype (#125). Real writes stay gated
 by their adapter and #78. Elevated paths also require #47.
 
@@ -197,11 +198,13 @@ Custom sensors
     [Save revision]  [Discard changes]  [More actions]
 ```
 
-Mix requires at least one fresh input of the same quantity and unit. Difference is first minus
-second and requires exactly two ordered inputs. A time average requires a positive trailing
-window and complete fresh coverage. Show progress as collecting coverage until the window fills,
-and show gaps or invalid inputs with their own reason. Derived readings expire with their
-earliest expiring input. Show only engine-registered, qualified kinds in the create form.
+Mix requires a nonempty input list. Every input must be fresh and valid, and all inputs must
+share the same quantity and unit. Any missing, invalid or stale input makes the derived Mix
+reading unavailable. Difference is first minus second and requires exactly two ordered inputs.
+A time average requires a positive trailing window and complete fresh coverage. Show progress
+as collecting coverage until the window fills, and show gaps or invalid inputs with their own
+reason. Derived readings expire with their earliest expiring input. Show only engine-registered,
+qualified kinds in the create form.
 An unknown saved kind is inert and read-only. Duplicate and delete follow the Curves pattern.
 
 ### Profiles and Tiers
@@ -511,8 +514,9 @@ in the local display zone. Keep user labels, device labels and version numbers a
 
 ### Catalog map
 
-This is a provisional Markdown inventory of proposed messages. The implementation slices
-will supply the shipping catalogs using the fan section contract.
+The Fluent keys sketched here are provisional until the implementation ADRs and
+`powertamer-contracts` PRs land. The implementation slices will supply the shipping catalogs
+using the fan section contract.
 
 Follow [ADR 0003](../adr/0003-interface-language.md) and
 [ADR 0010](../adr/0010-message-catalogs.md). Use `fans.ftl` in each locale for module copy and
@@ -785,11 +789,11 @@ exposure. Test locale switches with an editor and a dialog open.
 
 ## Contract needs for #46
 
-Provisional: input to the contracts work, not a contract.
+The pipe keys and section payload shapes sketched here are provisional until the implementation
+ADRs and `powertamer-contracts` PRs land.
 
-These are inputs to the contracts work. The current wire format supplies the envelope, action
-authorization and delivery rules. Add the following through [ADR 0006][contracts] and
-[ADR 0013][collection].
+The current wire format supplies the envelope, action authorization and delivery rules. Add the
+following through [ADR 0006][contracts] and [ADR 0013][collection].
 
 1. **Sections and identity.** Add one `fans` section, advertised in the handshake, even when
    disabled or unsupported. Use it for all four child pages and module enablement. Extend
@@ -870,6 +874,10 @@ file or real journal mutations. The Svelte UI uses its normal client for every s
   units, cycles and incomplete average windows. Operating marker appears for matching
   effective values and disappears for draft changes, stale or yielded control. Exercise RPM
   bounds, override release and watchdog behavior via synthetic outcomes.
+- Start with a Maximum Mix sensor using two fresh, valid temperature readings. Advance the
+  virtual clock until the hotter reading expires and verify that the Mix result becomes
+  unavailable while the cooler reading stays fresh. Repeat with the hotter reading invalid
+  or missing and verify the same result.
 - Existing PawnIO, informed consent, cancellation, failed verification, incompatible install
   and success. Calibration starts, progresses, completes and aborts, including timeout,
   thermal trip, stall, supervision loss, owner takeover and failed restore. Retain the old
