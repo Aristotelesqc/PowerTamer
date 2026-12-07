@@ -281,7 +281,8 @@ fn keep_awake_patch_applies_and_reports_a_failed_live_request() {
             assert_eq!(
                 failed["error"]["details"],
                 json!({
-                    "reason":"power_set_request_failed", "os_error":5, "preference_saved":true, "active":false
+                    "reason":"power_set_request_failed", "os_error":5, "preference_saved":true,
+                    "active":false, "write_outcome":"persisted_apply_failed"
                 })
             );
             let event = read(&mut watcher).await.unwrap();
@@ -369,6 +370,8 @@ fn timed_out_apply_releases_the_config_lane_and_publishes_its_late_observation()
                 timed_out["error"]["details"]["reason"],
                 "keep_awake_apply_timeout"
             );
+            assert_eq!(timed_out["error"]["details"]["write_outcome"], "uncertain");
+            assert_eq!(timed_out["error"]["details"]["preference_saved"], true);
             let read_back = call(
                 &mut reader,
                 "read",
@@ -617,6 +620,8 @@ fn a_failed_config_write_leaves_the_live_request_and_revision_untouched() {
             .await;
             assert_eq!(error["error"]["error_code"], "degraded");
             assert_eq!(error["error"]["details"]["reason"], "config_io_failed");
+            assert_eq!(error["error"]["details"]["write_outcome"], "not_persisted");
+            assert_eq!(error["error"]["details"]["preference_saved"], false);
             let after = call(
                 &mut client,
                 "read",
@@ -628,6 +633,104 @@ fn a_failed_config_write_leaves_the_live_request_and_revision_untouched() {
             assert_eq!(after["result"]["revision"], 1);
             assert!(!live.power.held.load(Ordering::SeqCst));
             assert!(!crate::keep_awake::config::load(&path).unwrap());
+        },
+    );
+}
+
+#[test]
+fn config_lock_or_unreadable_input_rejects_the_write_on_the_same_connection() {
+    let dir = TempConfig::new();
+    let path = crate::paths::keep_awake_config_path(&dir.0);
+    let live = LiveRequest::new();
+    let config = Arc::new(dir.config());
+    let server = test_server(live.store(config.clone()));
+    with_pipe(
+        |name, session| async move { serve_shared(&name, session, server).await },
+        |name| async move {
+            let mut client = connect(&name).await;
+            let lease = config.lock_live(Section::KeepAwake).unwrap();
+            let blocked = call(
+                &mut client,
+                "locked",
+                "section.patch",
+                keep_awake_patch(true, 1),
+            )
+            .await;
+            assert_eq!(blocked["error"]["details"]["reason"], "config_locked");
+            assert_eq!(
+                blocked["error"]["details"]["write_outcome"],
+                "not_persisted"
+            );
+            assert!(!path.exists());
+            drop(lease);
+
+            std::fs::write(&path, "invalid").unwrap();
+            let invalid = call(
+                &mut client,
+                "invalid",
+                "section.patch",
+                keep_awake_patch(true, 1),
+            )
+            .await;
+            assert_eq!(invalid["error"]["details"]["reason"], "config_unreadable");
+            assert_eq!(
+                invalid["error"]["details"]["write_outcome"],
+                "not_persisted"
+            );
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), "invalid");
+            let snapshot = call(
+                &mut client,
+                "read",
+                "section.get",
+                json!({"section":"keepAwake"}),
+            )
+            .await;
+            assert_eq!(snapshot["result"]["revision"], 1);
+            assert_keep_awake(&snapshot["result"], false, false);
+        },
+    );
+}
+
+#[test]
+fn failed_replacement_returns_uncertain_and_reads_back_the_preference() {
+    use std::os::windows::fs::OpenOptionsExt;
+    use windows_sys::Win32::Storage::FileSystem::FILE_SHARE_READ;
+
+    let dir = TempConfig::new();
+    let path = crate::paths::keep_awake_config_path(&dir.0);
+    crate::keep_awake::config::save(&path, false).unwrap();
+    let original = std::fs::OpenOptions::new()
+        .read(true)
+        .share_mode(FILE_SHARE_READ)
+        .open(&path)
+        .unwrap();
+    let live = LiveRequest::new();
+    let server = test_server(live.store(Arc::new(dir.config())));
+    with_pipe(
+        |name, session| async move { serve_shared(&name, session, server).await },
+        |name| async move {
+            let mut client = connect(&name).await;
+            let failed = call(
+                &mut client,
+                "replace",
+                "section.patch",
+                keep_awake_patch(true, 1),
+            )
+            .await;
+            assert_eq!(failed["error"]["details"]["reason"], "config_io_failed");
+            assert_eq!(failed["error"]["details"]["write_outcome"], "uncertain");
+            assert!(failed["error"]["details"].get("preference_saved").is_none());
+            let read_back = call(
+                &mut client,
+                "read-back",
+                "section.get",
+                json!({"section":"keepAwake"}),
+            )
+            .await;
+            assert_keep_awake(&read_back["result"], false, false);
+            assert_eq!(read_back["result"]["revision"], 1);
+            assert!(!live.power.held.load(Ordering::SeqCst));
+            drop(original);
         },
     );
 }

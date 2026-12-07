@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 use crate::gate::{ConfigLock, ConfigLockLease, GateError, win32::Win32ConfigLock};
-use crate::journal::store::{temp_path_for, write_atomic_replace_file};
+use crate::journal::store::{AtomicReplaceError, temp_path_for, write_atomic_replace_file_tracked};
 use crate::section_settings::{Overrides, apply_patch};
 
 pub(super) type Values = BTreeMap<String, Value>;
@@ -125,7 +125,11 @@ impl Config {
         })
     }
 
-    pub(super) fn save(&self, section: Section, settings: Values) -> io::Result<()> {
+    pub(super) fn save(
+        &self,
+        section: Section,
+        settings: Values,
+    ) -> Result<(), AtomicReplaceError> {
         let path = self.path(section);
         if section == Section::KeepAwake {
             let preference = settings.get("enabled").and_then(Value::as_bool);
@@ -134,8 +138,9 @@ impl Config {
         let bytes = serde_json::to_vec(&Document {
             schema_version: 1,
             settings,
-        })?;
-        write_atomic_replace_file(&path, &temp_path_for(&path), &bytes)
+        })
+        .map_err(|error| AtomicReplaceError::BeforeReplace(error.into()))?;
+        write_atomic_replace_file_tracked(&path, &temp_path_for(&path), &bytes)
     }
 
     fn path(&self, section: Section) -> PathBuf {

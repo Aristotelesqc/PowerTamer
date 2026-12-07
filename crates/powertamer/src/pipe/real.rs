@@ -6,6 +6,7 @@ pub(super) mod tests;
 
 use super::*;
 use crate::events::{DisplayState, Observation, PowerSource, UnknownSource, UserPresence};
+use crate::journal::store::AtomicReplaceError;
 use crate::keep_awake::{Evidence, Freshness, ObservedContext, PowerFailure, SavedSetting};
 use crate::log::{FieldValue, Logger};
 use crate::platform::keep_awake::SectionRefresh;
@@ -585,14 +586,17 @@ impl Sections for RealStore {
                         }
                         let result = server.changed(request, server.backend.snapshot(section));
                         server.publish_tiers_projection(previously_enabled, request);
-                        let (reason, os_error) = match apply_outcome {
+                        let (reason, os_error, write_outcome) = match apply_outcome {
                             ApplyOutcome::Completed(Ok(())) => return result,
-                            ApplyOutcome::Completed(Err(failure)) => {
-                                (failure.code, failure.error_code)
+                            ApplyOutcome::Completed(Err(failure)) => (
+                                failure.code,
+                                failure.error_code,
+                                WriteOutcome::PersistedApplyFailed,
+                            ),
+                            ApplyOutcome::NotApplied(reason) => {
+                                (reason, 0, WriteOutcome::PersistedApplyFailed)
                             }
-                            ApplyOutcome::NotApplied(reason) | ApplyOutcome::Uncertain(reason) => {
-                                (reason, 0)
-                            }
+                            ApplyOutcome::Uncertain(reason) => (reason, 0, WriteOutcome::Uncertain),
                         };
                         Err(RpcError::with_details(
                             ErrorCode::Degraded,
@@ -600,15 +604,33 @@ impl Sections for RealStore {
                                 "reason": reason, "os_error": os_error, "preference_saved": true,
                                 "active": server.backend.observations.keep_awake.active,
                             }),
-                        ))
+                        )
+                        .with_write_outcome(write_outcome))
                     }
                     Write::ExternalChange { values, expected } => {
                         backend.refresh_settings(section, values);
                         let snapshot = backend.snapshot(section);
-                        let result = check_revision(snapshot.revision, Some(expected));
+                        let result = check_revision(snapshot.revision, Some(expected))
+                            .map_err(not_persisted);
                         server.publish(snapshot, None);
                         server.publish_tiers_projection(previously_enabled, request);
                         result.map(|()| Value::Null)
+                    }
+                    Write::PersistenceUncertain { values, error } => {
+                        // Read-back was attempted under the same live config lease.
+                        let changed = if let Some(values) = values {
+                            backend.refresh_settings(section, values)
+                        } else {
+                            let state = backend.sections.get_mut(&section).unwrap();
+                            state.unavailable = Some("config_unreadable");
+                            state.revision += 1;
+                            true
+                        };
+                        if changed {
+                            server.publish(server.backend.snapshot(section), None);
+                            server.publish_tiers_projection(previously_enabled, request);
+                        }
+                        Err(error)
                     }
                 }
             })
@@ -623,7 +645,14 @@ impl Sections for RealStore {
 
 enum Write {
     Saved(Overrides),
-    ExternalChange { values: Values, expected: u64 },
+    ExternalChange {
+        values: Values,
+        expected: u64,
+    },
+    PersistenceUncertain {
+        values: Option<Values>,
+        error: RpcError,
+    },
 }
 
 fn persist(
@@ -632,8 +661,12 @@ fn persist(
     params: PatchParams,
     before: Overrides,
 ) -> RpcResult<Write> {
-    let _lease = config.lock_live(section).map_err(config_error)?;
-    let disk = config.load(section).map_err(config_error)?;
+    let _lease = config
+        .lock_live(section)
+        .map_err(|error| config_error(error, WriteOutcome::NotPersisted))?;
+    let disk = config
+        .load(section)
+        .map_err(|error| config_error(error, WriteOutcome::NotPersisted))?;
     if let Some(expected) = params.expected_revision
         && disk != values_only(&before)
     {
@@ -649,20 +682,36 @@ fn persist(
         params.profile_id,
         0,
         &mut candidate,
-    )?;
-    config
-        .save(section, values_only(&candidate))
-        .map_err(config_error)?;
-    Ok(Write::Saved(candidate))
+    )
+    .map_err(not_persisted)?;
+    match config.save(section, values_only(&candidate)) {
+        Ok(()) => Ok(Write::Saved(candidate)),
+        Err(AtomicReplaceError::BeforeReplace(error)) => {
+            Err(config_error(error, WriteOutcome::NotPersisted))
+        }
+        Err(AtomicReplaceError::Replace(error)) => Ok(Write::PersistenceUncertain {
+            values: config.load(section).ok(),
+            error: config_error(error, WriteOutcome::Uncertain),
+        }),
+    }
 }
 
-fn config_error(error: io::Error) -> RpcError {
+fn not_persisted(error: RpcError) -> RpcError {
+    error.with_write_outcome(WriteOutcome::NotPersisted)
+}
+
+fn config_error(error: io::Error, outcome: WriteOutcome) -> RpcError {
     let reason = match error.kind() {
         io::ErrorKind::WouldBlock => "config_locked",
         io::ErrorKind::InvalidData => "config_unreadable",
         _ => "config_io_failed",
     };
-    RpcError::with_details(ErrorCode::Degraded, json!({"reason": reason}))
+    let details = if outcome == WriteOutcome::NotPersisted {
+        json!({"reason": reason, "preference_saved": false})
+    } else {
+        json!({"reason": reason})
+    };
+    RpcError::with_details(ErrorCode::Degraded, details).with_write_outcome(outcome)
 }
 
 fn values_only(settings: &Overrides) -> Values {

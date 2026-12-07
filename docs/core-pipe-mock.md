@@ -11,7 +11,7 @@ current backend before switching. `welcome.mode` identifies the connected backen
 | Section | Configuration and observations |
 | --- | --- |
 | General | `locale` is the saved settings window language preference in `general.json` and defaults to `system`. The contract reports `observed_context.locale_scope: "settings_window"`. This slice persists the preference. The settings window still initializes its language from Windows, and the resident tray strings and keep-awake request reason follow the supported Windows UI language. The tray visibility value defaults to `true`, and legacy visibility overrides are ignored. |
-| Keep-awake | `enabled` is the saved preference in the existing `keep-awake.json`. A pipe patch, setter action or tray toggle saves the preference and applies it live on the resident window thread. `observed_context.active` reflects whether the resident runtime holds its system-required request, including a request that may still be held after failed cleanup. `observed_context.apply_error` carries the most recent live setting apply failure code or is `null`. |
+| Keep-awake | `enabled` is the saved preference in the existing `keep-awake.json`. A pipe patch, setter action or tray toggle saves the preference and applies it live on the resident window thread. `observed_context.active` reflects whether the resident runtime holds its system-required request, including a request that may still be held after failed cleanup. `apply_error` reports a power-request operation failure and `reason_error` reports a reason refresh failure. Each is `null` when clear. |
 | Keep-awake detections | `competing_keep_awake` is `null` before the sampler publishes. Each entry carries a tool ID, observed detection source, process presence and any readable saved settings, with source, confidence, freshness and observation time. An entry's `active` is `null` because process presence and saved settings cannot attribute a live Windows request. Reads that include this section request a one-shot refresh on the existing sampler. |
 | Status and Tiers observations | `presence`, `display_state` and `power_source` come from the core's Windows notifications and are `unknown` before evidence arrives. Session lock, console connection, remote connection, logon and suspend are nullable observations. `input_origin` is `unknown_origin`. `energy_saver`, `active_scheme`, `away_inhibitors`, `external_owners` and `cpu_metrics` are `null`. `pdh_sampler_state` is `unavailable` and `sampling_suspended` is `true`. |
 | Tiers settings and control | `tiers.json` holds the enable preference and the user settings validated by the mock. Every resident snapshot projects the saved preference as `tiers_enabled`. When the projected value changes, Status and the other sections advance their revisions and emit `section.changed` alongside Tiers. The effective tier and control mode are both `unavailable`, with cause `tier_engine_unimplemented`. The slice has no tier overrides, stream leases or verified applied settings. |
@@ -26,7 +26,8 @@ Unavailable runtime actions report `action_unavailable` with a reason. If the co
 lease is missing or a settings file cannot be read, the affected section yields writes and
 reports unavailable intent. The pipe does not repair or replace an unreadable settings file.
 
-The pipe runs on its own current-thread executor. Reads use published in-memory snapshots.
+The resident pipe binds after the hidden window and apply handoff are ready. The pipe runs on
+its own current-thread executor. Reads use published in-memory snapshots.
 The pipe writes and local tray toggle share one config lane through persistence, live apply and
 publication. A competing pipe write receives `queue_full`. A competing tray toggle reports a
 config lock failure. An edit rechecks the file under the live lock and atomically replaces it.
@@ -34,13 +35,22 @@ If another session changed the file, a revision-checked edit publishes the refre
 and returns `revision_conflict`. Such reconciliation refreshes saved intent. The local request
 changes on a local write or through its normal lifecycle.
 
-A keep-awake write returns its updated snapshot after live apply. If persistence fails, the
-request is left alone and the write returns `degraded` with a config reason. If persistence
-succeeds and live apply fails, the pipe publishes the new preference and observed request with
-the failure code. The RPC returns `degraded` with `details.preference_saved: true`, the reason,
-OS error code, and observed `active` value. Retrying the same preference attempts live apply
-again. The tray distinguishes a failed save from a failed live apply. Observation events also
-advance section revisions.
+A successful Keep-awake write returns its updated snapshot after live apply. A failed reason
+refresh can coexist with successful live apply. Both backends return the following values in
+`error.details.write_outcome` when applicable.
+
+| Value | Meaning |
+| --- | --- |
+| `not_persisted` | The mutation was rejected before committing. Examples include revision conflicts, lock or read failures, and failure while staging a replacement. On a config error the response is `degraded`, with a config reason and `preference_saved: false`. The connection can still serve requests. |
+| `persisted_apply_failed` | The preference was saved and live application either failed or was definitively cancelled before dispatch. The response is `degraded` and carries `preference_saved: true`, `active`, `reason`, and `os_error`. The pipe also publishes the saved preference and observed request. |
+| `uncertain` | Replacement returned an error after reaching the replacement call, or a started live apply missed its deadline or lost its completion. A known save still carries `preference_saved: true`. An uncertain replacement omits that field and the core attempts to read the file back under the live config lock. Read fresh section state before asking the user to retry. |
+
+A queued native apply is cancelled at its deadline. A started apply remains fenced against
+conflicting Keep-awake writes until the window publishes its outcome. General and Tiers writes
+can proceed once the deadline response releases the shared config lane. While the outcome
+remains unknown, `observed_context.apply_pending` is `true` and `active` is `null`. Late completion
+publishes the resulting observation. The tray distinguishes a failed save from a failed live
+apply. Observation events also advance section revisions.
 
 A dispatched write can still commit after its connection closes, and remaining subscribers
 receive the result. Shutdown disconnects clients while the blocking worker retains its config

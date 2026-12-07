@@ -34,7 +34,7 @@
       {"client":"reader","send":{"envelope":"request","id":"read","correlation_id":"c-read","method":"section.get","params":{"section":"tiers"}}},
       {"client":"reader","expect":{"/envelope":"response","/id":"read","/correlation_id":"c-read","/ok":true,"/result/revision":2,"/result/desired_settings/values/drowsy_dwell_sec/value":180}},
       {"client":"writer","send":{"envelope":"request","id":"conflict","correlation_id":"c-conflict","method":"section.patch","params":{"section":"tiers","expected_revision":1,"patches":{"drowsy_dwell_sec":{"op":"override","value":360}}}}},
-      {"client":"writer","expect":{"/envelope":"response","/id":"conflict","/correlation_id":"c-conflict","/ok":false,"/error/error_code":"revision_conflict","/error/details/expected_revision":1,"/error/details/current_revision":2}},
+      {"client":"writer","expect":{"/envelope":"response","/id":"conflict","/correlation_id":"c-conflict","/ok":false,"/error/error_code":"revision_conflict","/error/details/expected_revision":1,"/error/details/current_revision":2,"/error/details/write_outcome":"not_persisted"}},
       {"client":"writer","send":{"envelope":"request","id":"inherit","correlation_id":"c-inherit","method":"section.patch","params":{"section":"tiers","expected_revision":2,"patches":{"drowsy_dwell_sec":{"op":"inherit"}}}}},
       {"client":"writer","expect":{"/envelope":"response","/id":"inherit","/correlation_id":"c-inherit","/ok":true,"/result/revision":3,"/result/desired_settings/values/drowsy_dwell_sec/value":120}},
       {"client":"watcher","expect":{"/envelope":"event","/topic":"section.changed","/payload/section":"tiers","/payload/revision":3,"/payload/snapshot/desired_settings/values/drowsy_dwell_sec/source_profile_id":"defaults"}},

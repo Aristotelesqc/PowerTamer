@@ -174,17 +174,41 @@ pub(crate) fn write_atomic_replace_file(
     tmp: &Path,
     contents: &[u8],
 ) -> io::Result<()> {
+    write_atomic_replace_file_tracked(target, tmp, contents).map_err(Into::into)
+}
+
+#[derive(Debug)]
+pub(crate) enum AtomicReplaceError {
+    BeforeReplace(io::Error),
+    Replace(io::Error),
+}
+
+impl From<AtomicReplaceError> for io::Error {
+    fn from(error: AtomicReplaceError) -> Self {
+        match error {
+            AtomicReplaceError::BeforeReplace(error) | AtomicReplaceError::Replace(error) => error,
+        }
+    }
+}
+
+pub(crate) fn write_atomic_replace_file_tracked(
+    target: &Path,
+    tmp: &Path,
+    contents: &[u8],
+) -> Result<(), AtomicReplaceError> {
     {
         use std::io::Write as _;
         let mut file = std::fs::OpenOptions::new()
             .create(true)
             .write(true)
             .truncate(true)
-            .open(tmp)?;
-        file.write_all(contents)?;
-        file.sync_all()?;
+            .open(tmp)
+            .map_err(AtomicReplaceError::BeforeReplace)?;
+        file.write_all(contents)
+            .map_err(AtomicReplaceError::BeforeReplace)?;
+        file.sync_all().map_err(AtomicReplaceError::BeforeReplace)?;
     }
-    replace_file_durably(tmp, target, true)
+    replace_file_durably(tmp, target, true).map_err(AtomicReplaceError::Replace)
 }
 
 #[cfg(not(windows))]

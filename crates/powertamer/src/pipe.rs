@@ -337,7 +337,8 @@ impl Link {
             self.input_ready.notify_one();
         } else {
             drop(input);
-            self.reply(request.response(Err(RpcError::new(ErrorCode::QueueFull))));
+            let error = rejected_request(&request, RpcError::new(ErrorCode::QueueFull));
+            self.reply(request.response(Err(error)));
         }
     }
 
@@ -500,15 +501,24 @@ fn cancel(state: &Link, request: Request) {
                 .and_then(|index| input.remove(index))
         };
         if let Some(target) = &removed {
-            state.reply(
-                target
-                    .request
-                    .response(Err(RpcError::new(ErrorCode::Cancelled))),
-            );
+            let error = rejected_request(&target.request, RpcError::new(ErrorCode::Cancelled));
+            state.reply(target.request.response(Err(error)));
         }
         json!({"cancelled": removed.is_some()})
     });
     state.reply(request.response(result));
+}
+
+fn rejected_request(request: &Request, error: RpcError) -> RpcError {
+    if matches!(request.method.as_str(), "section.patch" | "section.action") {
+        error.with_write_outcome(WriteOutcome::NotPersisted)
+    } else {
+        error
+    }
+}
+
+fn lost_write_result() -> RpcError {
+    RpcError::new(ErrorCode::InternalError).with_write_outcome(WriteOutcome::Uncertain)
 }
 
 async fn dispatch<B: Sections>(server: &SharedServer<B>, state: &Link) {
@@ -526,7 +536,7 @@ async fn dispatch<B: Sections>(server: &SharedServer<B>, state: &Link) {
             };
             let result = match result {
                 Ok(Reply::Ready(value)) => Ok(value),
-                Err(error) => Err(error),
+                Err(error) => Err(rejected_request(&queued.request, error)),
                 Ok(Reply::Write(write)) => {
                     // The write and its publication outlive this connection once admitted.
                     let server = Arc::clone(server);
@@ -534,7 +544,7 @@ async fn dispatch<B: Sections>(server: &SharedServer<B>, state: &Link) {
                     let work = tokio::spawn(async move {
                         let publish = tokio::task::spawn_blocking(write)
                             .await
-                            .map_err(|_| RpcError::new(ErrorCode::InternalError))?;
+                            .map_err(|_| lost_write_result())?;
                         publish(&mut server.lock().unwrap(), &request)
                     });
                     match timeout(
@@ -543,9 +553,7 @@ async fn dispatch<B: Sections>(server: &SharedServer<B>, state: &Link) {
                     )
                     .await
                     {
-                        Ok(result) => {
-                            result.unwrap_or_else(|_| Err(RpcError::new(ErrorCode::InternalError)))
-                        }
+                        Ok(result) => result.unwrap_or_else(|_| Err(lost_write_result())),
                         // No definitive outcome yet. Closing lets the client resync.
                         Err(_) => return,
                     }

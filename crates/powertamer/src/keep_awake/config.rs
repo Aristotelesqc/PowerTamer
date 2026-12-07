@@ -2,7 +2,9 @@
 
 use crate::clock::{Clock, SystemClock};
 use crate::journal::codec::{CodecError, JsonValue, parse_json_document, req_bool, req_u64};
-use crate::journal::store::{quarantine_path_for, temp_path_for, write_atomic_replace_file};
+use crate::journal::store::{
+    AtomicReplaceError, quarantine_path_for, temp_path_for, write_atomic_replace_file_tracked,
+};
 use std::io::{self, Write as _};
 use std::path::Path;
 
@@ -98,15 +100,17 @@ fn parse(text: &str) -> Result<Option<bool>, CodecError> {
 }
 
 pub fn save(path: &Path, enabled: bool) -> io::Result<()> {
-    save_preference(path, Some(enabled))
+    save_preference(path, Some(enabled)).map_err(Into::into)
 }
 
-#[cfg_attr(not(windows), allow(dead_code))]
-pub(crate) fn save_preference(path: &Path, preference: Option<bool>) -> io::Result<()> {
+pub(crate) fn save_preference(
+    path: &Path,
+    preference: Option<bool>,
+) -> Result<(), AtomicReplaceError> {
     if let Some(parent) = path.parent()
         && !parent.as_os_str().is_empty()
     {
-        std::fs::create_dir_all(parent)?;
+        std::fs::create_dir_all(parent).map_err(AtomicReplaceError::BeforeReplace)?;
     }
     let json = match preference {
         Some(enabled) => format!(r#"{{"schema_version":{SCHEMA_VERSION},"enabled":{enabled}}}"#),
@@ -114,7 +118,7 @@ pub(crate) fn save_preference(path: &Path, preference: Option<bool>) -> io::Resu
             format!(r#"{{"schema_version":{SCHEMA_VERSION},"enabled":false,"inherited":true}}"#)
         }
     };
-    write_atomic_replace_file(path, &temp_path_for(path), json.as_bytes())
+    write_atomic_replace_file_tracked(path, &temp_path_for(path), json.as_bytes())
 }
 
 /// The running core holds its shared config lease. This second lock serializes
