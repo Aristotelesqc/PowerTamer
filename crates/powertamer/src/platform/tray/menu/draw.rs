@@ -32,6 +32,8 @@ use windows_sys::w;
 struct Colors {
     surface: Rgb,
     text: Rgb,
+    /// Status rows: informative, but not commands.
+    secondary: Rgb,
     disabled: Rgb,
     highlight: Rgb,
     highlight_text: Rgb,
@@ -46,7 +48,8 @@ impl Colors {
         }
         // Classic menu colors predate the Windows 11 menus and have no dark equivalents.
         // Both themes use WinUI's menu flyout roles: the AcrylicInAppFillColorDefault
-        // fallback surface, SubtleFillColorSecondary hover, TextFillColorDisabled and
+        // fallback surface, SubtleFillColorSecondary hover, TextFillColorSecondary for
+        // status rows, TextFillColorDisabled for unavailable commands and
         // DividerStrokeColorDefault, each as a share of the text color over the surface.
         let (surface, text) = if light {
             ([0xf9; 3], system.text)
@@ -63,6 +66,7 @@ impl Colors {
         Self {
             surface,
             text,
+            secondary: if light { blend(62) } else { blend(77) },
             disabled: if light { system.disabled } else { blend(36) },
             highlight,
             highlight_text: text,
@@ -114,6 +118,7 @@ impl Appearance {
         let system = Colors {
             surface: system_color(COLOR_MENU),
             text: system_color(COLOR_MENUTEXT),
+            secondary: system_color(COLOR_GRAYTEXT),
             disabled: system_color(COLOR_GRAYTEXT),
             highlight: system_color(COLOR_HIGHLIGHT),
             highlight_text: system_color(COLOR_HIGHLIGHTTEXT),
@@ -470,7 +475,9 @@ fn draw_rows(
                         return false;
                     }
                 }
-                let text = if !item.enabled {
+                let text = if item.action.is_none() {
+                    colors.secondary
+                } else if !item.enabled {
                     colors.disabled
                 } else if highlighted {
                     colors.highlight_text
@@ -551,6 +558,7 @@ mod tests {
         let system = Colors {
             surface: [11; 3],
             text: [22; 3],
+            secondary: [22; 3],
             disabled: [33; 3],
             highlight: [44; 3],
             highlight_text: [55; 3],
@@ -567,6 +575,7 @@ mod tests {
         let system = Colors {
             surface: [245; 3],
             text: [10; 3],
+            secondary: [10; 3],
             disabled: [106; 3],
             highlight: [80; 3],
             highlight_text: [255; 3],
@@ -586,6 +595,7 @@ mod tests {
         let system = Colors {
             surface: [240; 3],
             text: [0; 3],
+            secondary: [0; 3],
             disabled: [109; 3],
             highlight: [0, 120, 215],
             highlight_text: [255; 3],
@@ -596,6 +606,7 @@ mod tests {
         // White at 6 %, 36 % and 8 % over #2C2C2C.
         assert_eq!(dark.highlight, [0x39; 3]);
         assert_eq!(dark.disabled, [0x78; 3]);
+        assert_eq!(dark.secondary, [0xce; 3]);
         assert_eq!(dark.divider, [0x3d; 3]);
         assert_eq!(dark.text, [0xff; 3]);
     }
