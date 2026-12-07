@@ -173,6 +173,9 @@ mod metric {
     pub(super) const ITEM_PADDING_BOTTOM: i32 = 5;
     pub(super) const CHECK_PLACEHOLDER: i32 = 28;
     pub(super) const CHECK_GLYPH: i32 = 12;
+    /// MenuFlyoutItem's IconRoot is 16 x 16; with a check column, the icon moves one
+    /// placeholder right (`MenuFlyoutItemDoublePlaceholderThemeThickness`, 56).
+    pub(super) const ICON_GLYPH: i32 = 16;
     pub(super) const SEPARATOR: i32 = 1;
     pub(super) const SEPARATOR_PADDING_Y: i32 = 1;
     pub(super) const CORNER_RADIUS: i32 = 4;
@@ -190,6 +193,21 @@ const SYMBOL_FACES: [&str; 2] = ["Segoe Fluent Icons", "Segoe MDL2 Assets"];
 /// `ToggleMenuFlyoutItem`'s CheckGlyph (`&#xE73E;`).
 const CHECK_GLYPH: u16 = 0xE73E;
 
+fn symbol_font(
+    hwnd: HWND,
+    mut font: LOGFONTW,
+    size: i32,
+    wanted: bool,
+) -> Result<Option<Font>, Failure> {
+    if !wanted {
+        return Ok(None);
+    }
+    font.lfHeight = -size;
+    font.lfWeight = 400;
+    font.lfItalic = 0;
+    create_font(hwnd, font, &SYMBOL_FACES)
+}
+
 pub(super) fn scale(epx: i32, dpi: u32) -> i32 {
     (epx * dpi as i32 + 48) / 96
 }
@@ -204,10 +222,13 @@ pub(super) struct Layout {
     text_right: i32,
     check_left: i32,
     check_size: i32,
+    icon_left: i32,
+    icon_size: i32,
     radius: i32,
     labels: Vec<Vec<u16>>,
     font: Font,
     symbols: Option<Font>,
+    icons: Option<Font>,
 }
 
 impl Layout {
@@ -244,15 +265,20 @@ impl Layout {
             None => create_font(hwnd, text_font, &[])?
                 .ok_or_else(|| last_failure("custom_menu_font"))?,
         };
-        let mut symbol_font = metrics.lfMenuFont;
-        symbol_font.lfHeight = -px(metric::CHECK_GLYPH);
-        symbol_font.lfWeight = 400;
-        symbol_font.lfItalic = 0;
-        let symbols = if items.iter().any(|item| item.checked.is_some()) {
-            create_font(hwnd, symbol_font, &SYMBOL_FACES)?
-        } else {
-            None
-        };
+        let has_checks = items.iter().any(|item| item.checked.is_some());
+        let symbols = symbol_font(
+            hwnd,
+            metrics.lfMenuFont,
+            px(metric::CHECK_GLYPH),
+            has_checks,
+        )?;
+        // Without a symbol font, rows keep their text and the icon column closes.
+        let icons = symbol_font(
+            hwnd,
+            metrics.lfMenuFont,
+            px(metric::ICON_GLYPH),
+            items.iter().any(|item| item.icon.is_some()),
+        )?;
         let labels: Vec<Vec<_>> = items
             .iter()
             .map(|item| item.label.encode_utf16().collect())
@@ -261,12 +287,15 @@ impl Layout {
         let margin_x = px(metric::ITEM_MARGIN_X);
         let margin_y = px(metric::ITEM_MARGIN_Y);
         let check_left = margin_x + px(metric::ITEM_PADDING_LEFT);
-        let placeholder = if items.iter().any(|item| item.checked.is_some()) {
-            px(metric::CHECK_PLACEHOLDER)
-        } else {
-            0
+        let placeholder = |present: bool| {
+            if present {
+                px(metric::CHECK_PLACEHOLDER)
+            } else {
+                0
+            }
         };
-        let text_left = check_left + placeholder;
+        let icon_left = check_left + placeholder(has_checks);
+        let text_left = icon_left + placeholder(icons.is_some());
         let text_right = px(metric::ITEM_PADDING_RIGHT) + margin_x;
         let row_height = px(metric::ITEM_PADDING_TOP)
             + label_size.y.max(px(metric::LINE_HEIGHT))
@@ -317,10 +346,13 @@ impl Layout {
             text_right,
             check_left,
             check_size: px(metric::CHECK_GLYPH),
+            icon_left,
+            icon_size: px(metric::ICON_GLYPH),
             radius: px(metric::CORNER_RADIUS),
             labels,
             font,
             symbols,
+            icons,
         })
     }
 
@@ -619,6 +651,16 @@ fn draw_rows(
                 {
                     return false;
                 }
+                if let (Some(glyph), Some(icons)) = (item.icon, &layout.icons) {
+                    let cell = RECT {
+                        left: layout.icon_left,
+                        right: layout.icon_left + layout.icon_size,
+                        ..row
+                    };
+                    if !draw_glyph(dc, icons, glyph, cell) {
+                        return false;
+                    }
+                }
                 if item.checked == Some(true) {
                     return draw_check(dc, &row, layout);
                 }
@@ -665,30 +707,35 @@ fn fill_rounded(dc: HDC, rect: &RECT, radius: i32, color: Rgb) -> bool {
 /// Draws the check in the row's text color, as WinUI's ToggleMenuFlyoutItem does.
 /// The text color is already selected into the DC.
 fn draw_check(dc: HDC, row: &RECT, layout: &Layout) -> bool {
-    let mut cell = RECT {
+    let cell = RECT {
         left: layout.check_left,
         right: layout.check_left + layout.check_size,
         ..*row
     };
-    if let Some(symbols) = &layout.symbols {
-        // SAFETY: dc and the symbol font are live; the text font is restored afterwards.
-        unsafe {
-            let previous = SelectObject(dc, symbols.0);
-            if previous.is_null() {
-                return false;
-            }
-            let drawn = DrawTextW(
-                dc,
-                &CHECK_GLYPH,
-                1,
-                &mut cell,
-                DT_SINGLELINE | DT_VCENTER | DT_CENTER | DT_NOCLIP | DT_NOPREFIX,
-            ) != 0;
-            SelectObject(dc, previous);
-            return drawn;
-        }
+    match &layout.symbols {
+        Some(symbols) => draw_glyph(dc, symbols, CHECK_GLYPH, cell),
+        None => draw_check_lines(dc, &cell, layout.check_size),
     }
-    draw_check_lines(dc, &cell, layout.check_size)
+}
+
+/// Draws one symbol glyph centered in `cell`, in the DC's current text color.
+fn draw_glyph(dc: HDC, font: &Font, glyph: u16, mut cell: RECT) -> bool {
+    // SAFETY: dc and the symbol font are live; the previous font is restored afterwards.
+    unsafe {
+        let previous = SelectObject(dc, font.0);
+        if previous.is_null() {
+            return false;
+        }
+        let drawn = DrawTextW(
+            dc,
+            &glyph,
+            1,
+            &mut cell,
+            DT_SINGLELINE | DT_VCENTER | DT_CENTER | DT_NOCLIP | DT_NOPREFIX,
+        ) != 0;
+        SelectObject(dc, previous);
+        drawn
+    }
 }
 
 /// Fallback when no symbol font is installed.
