@@ -53,6 +53,7 @@ fn serial_text(value: Option<&str>) -> Option<&str> {
 pub struct DisplayTarget {
     pub resource_id: String,
     pub display_name: String,
+    pub monitor_name: Option<String>,
     pub available: bool,
     pub adapter_path: String,
     pub target_id: u32,

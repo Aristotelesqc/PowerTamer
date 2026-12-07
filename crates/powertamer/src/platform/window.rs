@@ -710,7 +710,7 @@ impl WindowContext<'_> {
             self.refresh_tray(hwnd, Refresh::StateChanged);
         }
         let state = self.tray_state();
-        let selected = shell.show_menu(state, request, self.log_path.is_some(), autostart);
+        let selected = shell.show_menu(&state, request, self.log_path.is_some(), autostart);
         self.tray_menu_open.set(false);
         if self.quit_posted.get() || self.window_destroyed.get() {
             return 0;
@@ -1236,6 +1236,10 @@ fn handle_message(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESU
         return if opens_menu(lparam) {
             ctx.request_tray_menu(hwnd, MenuRequest::from_callback(hwnd, wparam, lparam))
         } else {
+            if crate::platform::tray::balloon_finished(lparam) {
+                ctx.tray.balloon_finished();
+                ctx.refresh_tray(hwnd, Refresh::StateChanged);
+            }
             0
         };
     }

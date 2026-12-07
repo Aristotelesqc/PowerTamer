@@ -198,6 +198,7 @@ struct MonitorSlot {
     relinquished: bool,
     followups: Option<RestoreFollowups>,
     lost_records: HashSet<String>,
+    monitor_name: Option<String>,
 }
 
 type RestoreCallback = Arc<dyn Fn() + Send + Sync>;
@@ -392,8 +393,8 @@ impl MonitorWorkerPool {
                 false,
             )
             .is_ok();
-        crate::tray::MonitorStatus::from_journal(
-            entries.into_iter().map(|entry| {
+        let mut status = crate::tray::MonitorStatus::from_journal(
+            entries.iter().map(|entry| {
                 let key = Self::key(&entry.resource_id);
                 let blocked = relinquished_keys.contains(&key)
                     || state
@@ -404,7 +405,44 @@ impl MonitorWorkerPool {
             }),
             degraded,
             yielded,
-        )
+        );
+        let mut named = HashMap::new();
+        for entry in entries {
+            use crate::tray::{MonitorAlert, MonitorAlertKind};
+            let key = Self::key(&entry.resource_id);
+            let slot = state.slots.get(&key);
+            let lost = entry.missing_since_utc.is_some()
+                && entry.phase != EntryPhase::Relinquished
+                && !relinquished_keys.contains(&key)
+                && slot.is_some_and(|slot| slot.lost_records.contains(&entry.record_id));
+            let kind = if lost {
+                MonitorAlertKind::Lost
+            } else if entry.phase == EntryPhase::Failed {
+                MonitorAlertKind::Failed
+            } else {
+                continue;
+            };
+            if let Some(name) = slot
+                .and_then(|slot| slot.monitor_name.clone())
+                .or_else(|| extract_edid_model_id(&entry.resource_id))
+            {
+                let alert = MonitorAlert {
+                    record_id: entry.record_id,
+                    name,
+                    kind,
+                };
+                let selected = named.entry(key).or_insert_with(|| alert.clone());
+                // A resource may have multiple journal lineages. Prefer its lost incident.
+                if (alert.kind, &alert.record_id) < (selected.kind, &selected.record_id) {
+                    *selected = alert;
+                }
+            }
+        }
+        status.alerts = named.into_values().collect();
+        status
+            .alerts
+            .sort_by(|a, b| (a.kind, &a.record_id).cmp(&(b.kind, &b.record_id)));
+        status
     }
 
     #[cfg(any(windows, test))]
@@ -2151,11 +2189,21 @@ fn execute_off_command(
     };
 
     // 3. Capture the connection while the exact interface is available, then persist intent.
-    let connection = shared
+    let targets = shared
         .discovery
         .connection_targets(ConnectionQuery::Instance(resource_id))
-        .ok()
-        .and_then(|targets| evidence_for_instance(&targets, resource_id));
+        .unwrap_or_default();
+    let connection = evidence_for_instance(&targets, resource_id);
+    let monitor_name = targets
+        .into_iter()
+        .find(|target| target.available && resource_ids_equal(&target.resource_id, resource_id))
+        .and_then(|target| target.monitor_name);
+    {
+        let mut state = shared.state.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some(slot) = state.slots.get_mut(key) {
+            slot.monitor_name = monitor_name;
+        }
+    }
     let record_id = shared.journal.next_record_id();
     let intent_entry = JournalEntry {
         record_id: record_id.clone(),
@@ -4128,6 +4176,7 @@ mod tests {
         DisplayTarget {
             resource_id: resource_id.to_string(),
             display_name: display_name.to_string(),
+            monitor_name: None,
             available: true,
             adapter_path: TEST_ADAPTER.to_string(),
             target_id: 17,
@@ -4911,6 +4960,9 @@ mod tests {
                     .lost_records
                     .contains(&record_id)
             };
+            let badge = || {
+                crate::tray::TrayState::from_core(h.pool.tray_status(), false, false, true).badge
+            };
             h.discovery.set_outputs(Vec::new());
             h.pool.request_restore_with_followups(false);
             h.pool.wait_idle_for_test();
@@ -4931,6 +4983,7 @@ mod tests {
             };
             for delay in [2_000, 3_000, 10_000] {
                 assert!(!incident());
+                assert_eq!(badge(), crate::tray::Badge::None);
                 assert_eq!(h.pool.next_restore_followup_delay(), Some(delay));
                 if delay == 10_000 && return_early {
                     return_monitor();
@@ -4941,12 +4994,15 @@ mod tests {
             }
             assert_eq!(incident(), !return_early);
             if !return_early {
+                assert_eq!(badge(), crate::tray::Badge::Error);
+                assert_eq!(h.pool.tray_status().alerts[0].name, "AUS2700");
                 assert_eq!(h.journal.entries().len(), 1);
                 return_monitor();
                 h.pool.on_display_change(Some(false), DisplayState::On);
                 h.pool.wait_idle_for_test();
             }
             assert!(!incident());
+            assert_eq!(badge(), crate::tray::Badge::None);
             assert!(h.journal.entries().is_empty());
             assert_eq!(h.ddc.write_count(), 1); // Only the original Off.
             assert_eq!(h.pool.next_restore_followup_delay(), None);
@@ -5067,6 +5123,69 @@ mod tests {
         assert_eq!(h.ddc.write_count(), 2);
         assert_eq!(h.pool.next_restore_followup_delay(), None);
         assert!(restore_log(&h).contains(r#""delay_ms":2000,"result":"on","error_code":0"#));
+    }
+
+    #[test]
+    fn unavailable_followup_reads_are_logged_and_leave_no_badge_or_retry() {
+        let h = restore_fallback_harness("unavailable_followup_reads");
+        h.ddc.set_monitor(
+            MON_A,
+            FakeMonitorBehavior {
+                post_write_readback_override: Some(Err(DdcError::ApiError {
+                    op: "GetVCPFeatureAndVCPFeatureReply",
+                    code: 31,
+                })),
+                ..FakeMonitorBehavior::default()
+            },
+        );
+        h.pool.request_restore_with_followups(false);
+        h.pool.wait_idle_for_test();
+        for delay in [2_000, 3_000, 10_000] {
+            assert_eq!(h.pool.next_restore_followup_delay(), Some(delay));
+            h.pool.shared.clock.sleep_ms(u64::from(delay));
+            h.pool.run_due_restore_followups();
+            h.pool.wait_idle_for_test();
+        }
+        assert_eq!(h.pool.next_restore_followup_delay(), None);
+        assert_eq!(h.journal.entries()[0].phase, EntryPhase::RestoreUnverified);
+        assert_eq!(h.ddc.write_count(), 2);
+        assert_eq!(
+            crate::tray::TrayState::from_core(h.pool.tray_status(), false, false, true).badge,
+            crate::tray::Badge::None
+        );
+        let log = restore_log(&h);
+        for delay in [2_000, 5_000, 15_000] {
+            assert!(log.contains(&format!(
+                r#""delay_ms":{delay},"result":"win32_api_error","error_code":31"#
+            )));
+        }
+    }
+
+    #[test]
+    fn a_failed_restore_while_present_names_the_monitor() {
+        let h = restore_fallback_harness("present_restore_failed");
+        h.ddc.set_monitor(
+            MON_A,
+            FakeMonitorBehavior {
+                vcp_0xd6: 5,
+                write_error: Some(DdcError::ApiError {
+                    op: "SetVCPFeature",
+                    code: 31,
+                }),
+                ..FakeMonitorBehavior::default()
+            },
+        );
+        h.pool.request_restore_with_followups(false);
+        h.pool.wait_idle_for_test();
+        assert_eq!(h.journal.entries()[0].phase, EntryPhase::Failed);
+        let status = h.pool.tray_status();
+        assert_eq!(status.alerts.len(), 1);
+        assert_eq!(status.alerts[0].kind, crate::tray::MonitorAlertKind::Failed);
+        assert_eq!(status.alerts[0].name, "AUS2700");
+        assert_eq!(
+            crate::tray::TrayState::from_core(status, false, false, true).badge,
+            crate::tray::Badge::Error
+        );
     }
 
     #[test]

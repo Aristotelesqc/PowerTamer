@@ -9,14 +9,14 @@ pub(in crate::platform::tray) struct Item {
 }
 
 pub(in crate::platform::tray) fn items(
-    state: TrayState,
+    state: &TrayState,
     has_logs_path: bool,
     autostart: AutostartItem,
     notice: Option<&str>,
-    text: impl Fn(&str) -> String,
+    text: impl Fn(&str, Option<&str>) -> String,
 ) -> Vec<Item> {
-    let status = state.status_keys().into_iter().flatten().map(|key| Item {
-        label: text(key),
+    let status = state.status_lines(&text).into_iter().map(|label| Item {
+        label: label.replace('&', "&&"),
         action: None,
         enabled: false,
         checked: None,
@@ -28,7 +28,7 @@ pub(in crate::platform::tray) fn items(
                 notice != Some("tray-status-autostart-pending") && notice != Some(*key)
             }))
             .map(|key| Item {
-                label: text(key),
+                label: text(key, None),
                 action: None,
                 enabled: false,
                 checked: None,
@@ -50,7 +50,7 @@ pub(in crate::platform::tray) fn items(
             MenuAction::Quit => (action.key(), true, None),
         };
         Item {
-            label: text(key),
+            label: text(key, None),
             action: Some(action),
             enabled,
             checked,
@@ -145,7 +145,9 @@ mod tests {
     fn menu_preserves_status_order_actions_and_check_state() {
         let state = TrayState::from_core(MonitorStatus::default(), false, true, false);
         let unknown = AutostartItem::default();
-        let rows = items(state, false, unknown, unknown.status_key(), str::to_owned);
+        let rows = items(&state, false, unknown, unknown.status_key(), |key, _| {
+            key.to_owned()
+        });
         assert_eq!(
             rows.iter()
                 .take_while(|row| row.action.is_none())
@@ -176,11 +178,11 @@ mod tests {
             true,
         );
         let rows = items(
-            degraded,
+            &degraded,
             true,
             unknown,
             Some("tray-status-autostart-pending"),
-            str::to_owned,
+            |key, _| key.to_owned(),
         );
         assert_eq!(rows[1].label, "tray-status-autostart-pending");
         assert_eq!(rows[3].label, "tray-restore-monitors-journal-degraded");
@@ -190,7 +192,9 @@ mod tests {
     #[test]
     fn navigation_wraps_and_skips_disabled_items() {
         let state = TrayState::from_core(MonitorStatus::default(), false, false, true);
-        let rows = items(state, false, AutostartItem::default(), None, str::to_owned);
+        let rows = items(&state, false, AutostartItem::default(), None, |key, _| {
+            key.to_owned()
+        });
         assert_eq!(navigate(&rows, None, Direction::First), Some(2));
         assert_eq!(navigate(&rows, None, Direction::Last), Some(6));
         assert_eq!(navigate(&rows, Some(6), Direction::Next), Some(2));

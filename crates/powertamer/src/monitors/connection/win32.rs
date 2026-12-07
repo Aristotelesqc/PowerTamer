@@ -23,6 +23,7 @@ use windows_sys::Win32::System::Registry::{
     HKEY, KEY_QUERY_VALUE, REG_BINARY, RegCloseKey, RegQueryValueExW,
 };
 
+const FRIENDLY_NAME_FROM_EDID: u32 = 1;
 const EDID_IDS_VALID: u32 = 1 << 2;
 const EDID_BLOCK_SIZE: usize = 128;
 const MAX_EDID_SIZE: usize = EDID_BLOCK_SIZE * 256;
@@ -132,6 +133,11 @@ fn display_target(
     Ok(DisplayTarget {
         resource_id,
         display_name: wide_string(&source_name.viewGdiDeviceName)?,
+        monitor_name: (flags & FRIENDLY_NAME_FROM_EDID != 0)
+            .then(|| wide_string(&target_name.monitorFriendlyDeviceName).ok())
+            .flatten()
+            .map(|name| name.trim().replace(char::is_control, " "))
+            .filter(|name| !name.is_empty()),
         available,
         adapter_path,
         target_id: target.id,

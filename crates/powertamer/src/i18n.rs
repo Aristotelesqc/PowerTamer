@@ -1,6 +1,6 @@
 //! Embedded Fluent messages for native core surfaces.
 
-use fluent_bundle::{FluentBundle, FluentResource};
+use fluent_bundle::{FluentArgs, FluentBundle, FluentResource};
 use unic_langid::LanguageIdentifier;
 
 const CLI_HELP: &str = "cli-help";
@@ -59,7 +59,22 @@ pub fn keep_awake_reason(tag: Option<&str>, report: impl FnMut(&str, &str)) -> S
 
 #[cfg(any(windows, test))]
 pub fn tray_text(key: &str, tag: Option<&str>, report: impl FnMut(&str, &str)) -> String {
-    resolve(key, catalog_for(tag), tray_source, report)
+    tray_text_with_monitor(key, tag, None, report)
+}
+
+#[cfg(any(windows, test))]
+pub fn tray_text_with_monitor(
+    key: &str,
+    tag: Option<&str>,
+    monitor: Option<&str>,
+    report: impl FnMut(&str, &str),
+) -> String {
+    let args = monitor.map(|monitor| {
+        let mut args = FluentArgs::new();
+        args.set("monitor", monitor);
+        args
+    });
+    resolve_args(key, catalog_for(tag), tray_source, args.as_ref(), report)
 }
 
 #[cfg(any(windows, test))]
@@ -82,9 +97,19 @@ fn resolve(
     key: &str,
     catalog: Catalog,
     source: impl Fn(Catalog) -> &'static str,
+    report: impl FnMut(&str, &str),
+) -> String {
+    resolve_args(key, catalog, source, None, report)
+}
+
+fn resolve_args(
+    key: &str,
+    catalog: Catalog,
+    source: impl Fn(Catalog) -> &'static str,
+    args: Option<&FluentArgs<'_>>,
     mut report: impl FnMut(&str, &str),
 ) -> String {
-    let mut attempt = |catalog: Catalog| match render(key, catalog.tag(), source(catalog)) {
+    let mut attempt = |catalog: Catalog| match render(key, catalog.tag(), source(catalog), args) {
         Ok(text) => Some(text),
         Err(code) => {
             report(catalog.tag(), code);
@@ -102,7 +127,12 @@ fn resolve(
     key.to_owned()
 }
 
-fn render(key: &str, tag: &str, source: &str) -> Result<String, &'static str> {
+fn render(
+    key: &str,
+    tag: &str,
+    source: &str,
+    args: Option<&FluentArgs<'_>>,
+) -> Result<String, &'static str> {
     let language = tag.parse().map_err(|_| "locale_invalid")?;
     let resource = FluentResource::try_new(source.to_owned()).map_err(|_| "catalog_syntax")?;
     let mut bundle = FluentBundle::new(vec![language]);
@@ -113,7 +143,7 @@ fn render(key: &str, tag: &str, source: &str) -> Result<String, &'static str> {
     let message = bundle.get_message(key).ok_or("message_missing")?;
     let value = message.value().ok_or("message_value_missing")?;
     let mut errors = Vec::new();
-    let formatted = bundle.format_pattern(value, None, &mut errors);
+    let formatted = bundle.format_pattern(value, args, &mut errors);
     if !errors.is_empty() || formatted.contains('\0') {
         return Err("message_resolution_failed");
     }
@@ -169,7 +199,13 @@ fn preferred_supported_language(languages: &[u16]) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use fluent_syntax::ast::{Entry, PatternElement};
+    use fluent_syntax::ast::{Entry, Expression, InlineExpression, PatternElement};
+
+    const MONITOR_MESSAGES: [&str; 3] = [
+        "tray-status-monitor-lost",
+        "tray-status-monitor-failed",
+        "tray-balloon-monitor-lost",
+    ];
 
     #[test]
     fn windows_preferences_use_the_first_supported_base_language() {
@@ -185,8 +221,7 @@ mod tests {
         }
     }
 
-    /// Native keys have a value, zero attributes and an empty argument signature.
-    /// Reject any placeable in this contract, including nested expressions and references.
+    /// Native keys have a value, zero attributes and only their declared arguments.
     fn validate(source: &str) -> Result<(), &'static str> {
         validate_native(source, &[KEEP_AWAKE_REASON])
     }
@@ -206,8 +241,19 @@ mod tests {
                 return Err("duplicate_id");
             }
             let value = message.value.as_ref().ok_or("missing_value")?;
+            let mut arguments = value.elements.iter().filter_map(|element| match element {
+                PatternElement::TextElement { .. } => None,
+                PatternElement::Placeable {
+                    expression: Expression::Inline(InlineExpression::VariableReference { id }),
+                } => Some(id.name),
+                PatternElement::Placeable { .. } => Some(""),
+            });
+            let expected = MONITOR_MESSAGES
+                .contains(&message.id.name)
+                .then_some("monitor");
             if !message.attributes.is_empty()
-                || value.elements.iter().any(|element| matches!(element, PatternElement::Placeable { .. }))
+                || arguments.next() != expected
+                || arguments.next().is_some()
                 || value.elements.iter().any(|element| {
                     matches!(element, PatternElement::TextElement { value } if value.contains('\0'))
                 })
@@ -282,6 +328,7 @@ mod tests {
         let status_count = keys.len();
         keys.extend(MenuAction::ALL.map(MenuAction::key));
         keys.push("tray-restore-monitors-journal-degraded");
+        keys.extend(MONITOR_MESSAGES);
         for catalog in [Catalog::English, Catalog::French] {
             let tag = catalog.tag();
             assert_eq!(
@@ -290,6 +337,14 @@ mod tests {
                 "locales/{tag}/tray.ftl"
             );
             let mut mnemonics = HashSet::new();
+            for key in MONITOR_MESSAGES {
+                let message =
+                    tray_text_with_monitor(key, Some(tag), Some("Panel X"), |locale, code| {
+                        panic!("{locale}: {code}")
+                    });
+                assert!(message.contains("Panel X"));
+                assert!(!message.contains(['&', '\n']));
+            }
             for key in keys.iter().take(status_count) {
                 let text = tray_text(key, Some(tag), |locale, code| panic!("{locale}: {code}"));
                 assert!(!text.contains(['&', '\n']));
@@ -341,8 +396,8 @@ mod tests {
     #[test]
     fn windows_language_uses_the_matching_base_catalog_or_english() {
         let no_error = |locale: &str, code: &str| panic!("{locale}: {code}");
-        let french = render(KEEP_AWAKE_REASON, "fr", FR).unwrap();
-        let english = render(KEEP_AWAKE_REASON, "en", EN).unwrap();
+        let french = render(KEEP_AWAKE_REASON, "fr", FR, None).unwrap();
+        let english = render(KEEP_AWAKE_REASON, "en", EN, None).unwrap();
         assert_ne!(french, english);
         for tag in ["FR-ca", "fr-FR", "fr-Latn-CA"] {
             assert_eq!(keep_awake_reason(Some(tag), no_error), french);
@@ -380,7 +435,7 @@ mod tests {
                     errors.push((locale.to_owned(), error.to_owned()));
                 },
             );
-            assert_eq!(text, render(KEEP_AWAKE_REASON, "en", EN).unwrap());
+            assert_eq!(text, render(KEEP_AWAKE_REASON, "en", EN, None).unwrap());
             assert_eq!(errors, [("fr".to_owned(), code.to_owned())]);
             assert_eq!(
                 resolve(KEEP_AWAKE_REASON, Catalog::French, |_| broken, |_, _| {}),
@@ -393,7 +448,7 @@ mod tests {
     fn win32_text_has_no_fluent_isolation_marks() {
         let source = "keep-awake-reason = Texte { 12 } ici";
         assert_eq!(
-            render(KEEP_AWAKE_REASON, "fr", source).unwrap(),
+            render(KEEP_AWAKE_REASON, "fr", source, None).unwrap(),
             "Texte 12 ici",
         );
     }

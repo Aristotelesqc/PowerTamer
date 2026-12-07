@@ -8,7 +8,7 @@ use menu::model::Item;
 use crate::log::{FieldValue, Logger};
 use crate::platform::messages::WM_TRAY_CALLBACK;
 use crate::tray::render::{Palette, Rgb, icon_size};
-use crate::tray::{AutostartItem, Failure, MenuAction, Shell, TrayState};
+use crate::tray::{AutostartItem, Failure, MenuAction, Shell, TrayState, tray_utf16};
 use std::cell::Cell;
 use std::os::windows::ffi::OsStrExt;
 use std::path::Path;
@@ -27,8 +27,9 @@ use windows_sys::Win32::UI::Accessibility::{HCF_HIGHCONTRASTON, HIGHCONTRASTW};
 use windows_sys::Win32::UI::HiDpi::{GetDpiForSystem, GetDpiForWindow};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_APPS, VK_F10, VK_SHIFT};
 use windows_sys::Win32::UI::Shell::{
-    NIF_ICON, NIF_MESSAGE, NIF_SHOWTIP, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY, NIM_SETFOCUS,
-    NIM_SETVERSION, NIN_SELECT, NOTIFY_ICON_MESSAGE, NOTIFYICON_VERSION_4, NOTIFYICONDATAW,
+    NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_SHOWTIP, NIF_TIP, NIIF_ERROR, NIM_ADD, NIM_DELETE,
+    NIM_MODIFY, NIM_SETFOCUS, NIM_SETVERSION, NIN_BALLOONHIDE, NIN_BALLOONTIMEOUT,
+    NIN_BALLOONUSERCLICK, NIN_SELECT, NOTIFY_ICON_MESSAGE, NOTIFYICON_VERSION_4, NOTIFYICONDATAW,
     NOTIFYICONIDENTIFIER, Shell_NotifyIconGetRect, Shell_NotifyIconW, ShellExecuteW,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
@@ -45,6 +46,14 @@ const NIN_KEYSELECT: u32 = NIN_SELECT | 1;
 pub fn opens_menu(lparam: LPARAM) -> bool {
     (lparam >> 16) as u16 == ICON_ID
         && matches!(u32::from(lparam as u16), WM_CONTEXTMENU | NIN_KEYSELECT)
+}
+
+pub fn balloon_finished(lparam: LPARAM) -> bool {
+    (lparam >> 16) as u16 == ICON_ID
+        && matches!(
+            u32::from(lparam as u16),
+            NIN_BALLOONHIDE | NIN_BALLOONTIMEOUT | NIN_BALLOONUSERCLICK
+        )
 }
 
 fn callback_point(wparam: WPARAM) -> POINT {
@@ -211,7 +220,7 @@ impl<'a> Adapter<'a> {
 
     pub fn show_menu(
         &self,
-        state: TrayState,
+        state: &TrayState,
         request: MenuRequest,
         has_logs_path: bool,
         autostart: AutostartItem,
@@ -225,14 +234,14 @@ impl<'a> Adapter<'a> {
             has_logs_path,
             autostart,
             self.autostart_notice,
-            |key| self.text(key, locale.as_deref()),
+            |key, monitor| self.text(key, locale.as_deref(), monitor),
         );
         let result = menu::show(
             self.hwnd,
             request.anchor,
             request.keyboard,
             &items,
-            self.text("tray-product", locale.as_deref()),
+            self.text("tray-product", locale.as_deref(), None),
         );
         let result = on_custom_failure(
             result,
@@ -318,8 +327,8 @@ impl<'a> Adapter<'a> {
             .and_then(|item| item.action))
     }
 
-    fn text(&self, key: &str, locale: Option<&str>) -> String {
-        crate::i18n::tray_text(key, locale, |catalog, code| {
+    fn text(&self, key: &str, locale: Option<&str>, monitor: Option<&str>) -> String {
+        crate::i18n::tray_text_with_monitor(key, locale, monitor, |catalog, code| {
             self.logger.warn(
                 "message_fallback",
                 &[
@@ -360,14 +369,10 @@ impl<'a> Adapter<'a> {
 impl Shell for Adapter<'_> {
     type Icon = RenderedIcon;
 
-    fn render(&self, state: TrayState) -> Result<RenderedIcon, Failure> {
+    fn render(&self, state: &TrayState) -> Result<RenderedIcon, Failure> {
         let locale = crate::i18n::windows_ui_language();
-        let text = |key: &str| self.text(key, locale.as_deref());
-        let tooltip = if self.autostart_notice.is_some() {
-            state.tooltip_with_notice(text, self.autostart_notice)
-        } else {
-            state.tooltip(text)
-        };
+        let text = |key: &str, monitor: Option<&str>| self.text(key, locale.as_deref(), monitor);
+        let tooltip = state.tooltip_with_notice(text, self.autostart_notice);
         let icon = image::render(state, icon_size(taskbar_dpi()), read_palette())?;
         Ok(RenderedIcon { icon, tooltip })
     }
@@ -388,6 +393,31 @@ impl Shell for Adapter<'_> {
 
     fn remove(&self) -> Result<(), Failure> {
         notify(NIM_DELETE, &self.data(), "icon_delete")
+    }
+
+    fn show_monitor_balloon(&self, name: &str) -> Result<(), Failure> {
+        let locale = crate::i18n::windows_ui_language();
+        let data = NOTIFYICONDATAW {
+            uFlags: NIF_INFO,
+            dwInfoFlags: NIIF_ERROR,
+            szInfoTitle: tray_utf16(&self.text("tray-product", locale.as_deref(), None)),
+            szInfo: tray_utf16(&self.text(
+                "tray-balloon-monitor-lost",
+                locale.as_deref(),
+                Some(name),
+            )),
+            ..self.data()
+        };
+        notify(NIM_MODIFY, &data, "monitor_balloon_show")
+    }
+
+    fn hide_monitor_balloon(&self) -> Result<(), Failure> {
+        // NIF_INFO with an empty szInfo removes the balloon for this icon.
+        let data = NOTIFYICONDATAW {
+            uFlags: NIF_INFO,
+            ..self.data()
+        };
+        notify(NIM_MODIFY, &data, "monitor_balloon_hide")
     }
 }
 
