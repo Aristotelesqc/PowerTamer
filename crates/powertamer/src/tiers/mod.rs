@@ -185,6 +185,19 @@ impl LeaseState {
 }
 
 #[derive(Default)]
+struct ManualOverrideState {
+    current: Option<Override>,
+    command_at: Option<Millis>,
+}
+
+impl ManualOverrideState {
+    fn clear_at(&mut self, at: Millis) {
+        self.current = None;
+        self.command_at = Some(at);
+    }
+}
+
+#[derive(Default)]
 pub struct Machine {
     settings: Settings,
     context: Context,
@@ -192,8 +205,7 @@ pub struct Machine {
     lifecycle: LifecycleState,
     idle_state: IdleState,
     idle: Idle,
-    manual: Option<Override>,
-    manual_at: Option<Millis>,
+    manual: ManualOverrideState,
     leases: LeaseState,
     load: LoadHistory,
     sampler_recovery: SamplerRecovery,
@@ -319,7 +331,7 @@ impl Machine {
         let cause = if before.is_none()
             && self.lifecycle.phase == Lifecycle::Running
             && self.gate.value == Gate::Enabled
-            && self.manual.is_none()
+            && self.manual.current.is_none()
             && self.leases.live.is_empty()
         {
             match (effective.session_access, tier) {
@@ -382,8 +394,7 @@ impl Machine {
                 if self.gate.put(at, gate) {
                     frame.apply_context_changed = true;
                     if gate != Gate::Enabled {
-                        self.manual = None;
-                        self.manual_at = Some(at);
+                        self.manual.clear_at(at);
                     }
                     self.invalidate_load();
                     self.fence_idle(at, frame);
@@ -626,8 +637,7 @@ impl Machine {
         self.fence_idle(at, frame);
         self.invalidate_load();
         self.sampler_recovery = SamplerRecovery::default();
-        self.manual = None;
-        self.manual_at = Some(at);
+        self.manual.clear_at(at);
         self.leases.clear_for_lifecycle(shutdown);
         self.idle_state.mouse = None;
         self.flap_count = 0;
@@ -730,8 +740,12 @@ impl Machine {
     }
 
     fn expire(&mut self, now: Millis, frame: &mut Frame) {
-        if self.manual.is_some_and(|manual| now >= manual.expires) {
-            self.manual = None;
+        if self
+            .manual
+            .current
+            .is_some_and(|manual| now >= manual.expires)
+        {
+            self.manual.current = None;
             self.invalidate_load();
             self.fence_idle(now, frame);
             frame.control = Some(Cause::OverrideExpired);
@@ -844,18 +858,18 @@ impl Machine {
 
     fn override_command(&mut self, at: Millis, signal: Signal<'_>, frame: &mut Frame) {
         if at < self.now
-            || self.manual_at.is_some_and(|prior| at < prior)
+            || self.manual.command_at.is_some_and(|prior| at < prior)
             || self.gate.value != Gate::Enabled
         {
             return;
         }
-        self.manual_at = Some(at);
+        self.manual.command_at = Some(at);
         match signal {
             Signal::Force(target) => {
                 // A fresh Drowsy request can retry a tripped breaker after cooldown.
                 let blocked =
                     self.apply.structural || self.apply.cooldown.is_some_and(|until| at < until);
-                self.manual = Some(Override {
+                self.manual.current = Some(Override {
                     target,
                     expires: at
                         .saturating_add(seconds(self.settings.values().manual_override_ttl_sec)),
@@ -866,7 +880,7 @@ impl Machine {
                     Target::Drowsy => Cause::ForceDrowsy,
                 });
             }
-            Signal::ReleaseOverride if self.manual.take().is_some() => {
+            Signal::ReleaseOverride if self.manual.current.take().is_some() => {
                 frame.control = Some(Cause::OverrideReleased);
             }
             _ => return,
@@ -932,7 +946,7 @@ impl Machine {
                 self.apply.tripped = self.apply.failures >= p.apply_fail_breaker_threshold;
             }
         }
-        if let Some(manual) = &mut self.manual {
+        if let Some(manual) = &mut self.manual.current {
             manual.failed = true;
         }
         self.invalidate_load();
@@ -967,7 +981,7 @@ impl Machine {
         }
         self.lifecycle.stabilize_until = None;
 
-        let (tier, cause) = if let Some(manual) = self.manual {
+        let (tier, cause) = if let Some(manual) = self.manual.current {
             let can_force_drowsy = self.context.access.value == SessionAccess::Authorized
                 && self.context.power.value.is_some()
                 && !manual.failed
@@ -1173,7 +1187,7 @@ impl Machine {
             self.flap_count = 0;
             self.apply.reset();
         }
-        if tier == Tier::Drowsy && self.manual.is_none() {
+        if tier == Tier::Drowsy && self.manual.current.is_none() {
             let entered = *self.drowsy_at.get_or_insert(now);
             if now.saturating_sub(entered) >= seconds(self.settings.values().drowsy_stable_stay_sec)
             {
@@ -1228,7 +1242,7 @@ impl Machine {
             || self.leases.shutdown_display_yield
         {
             DisplayPolicy::Yielded
-        } else if !allowed || self.manual.is_some() {
+        } else if !allowed || self.manual.current.is_some() {
             DisplayPolicy::Held
         } else if tier == Tier::Active {
             DisplayPolicy::Baseline
@@ -1252,12 +1266,12 @@ impl Machine {
             lifecycle: self.lifecycle.phase,
             gate: self.gate.value,
             session_access: self.context.access.value,
-            manual_override: self.manual.map(|manual| manual.target),
+            manual_override: self.manual.current.map(|manual| manual.target),
             live_leases: self.leases.live.len(),
             display,
             raw_input: allowed && tier != Tier::Active && self.context.unlocked_local(),
             sampling,
-            throttles_stream: leased && tier == Tier::Drowsy && self.manual.is_some(),
+            throttles_stream: leased && tier == Tier::Drowsy && self.manual.current.is_some(),
         }
     }
 
@@ -1267,7 +1281,7 @@ impl Machine {
             && self.lifecycle.stabilize_until.is_none()
             && self.context.access.value == SessionAccess::Authorized
             && self.leases.live.is_empty()
-            && self.manual.is_none()
+            && self.manual.current.is_none()
             && self.context.rdp.value == Some(false)
             && self.context.local.value.is_some()
             && self.context.power.value.is_some()
@@ -1295,11 +1309,11 @@ impl Machine {
             Reconcile,
         );
         if self.lifecycle.phase == Lifecycle::Running && self.gate.value == Gate::Enabled {
-            consider(self.manual.map(|manual| manual.expires), Reconcile);
+            consider(self.manual.current.map(|manual| manual.expires), Reconcile);
             if self.context.access.value != SessionAccess::OtherLocalConsole {
                 consider(self.lifecycle.stabilize_until, Reconcile);
                 consider(self.leases.handoff_until, Reconcile);
-                if self.manual.is_none() && self.leases.live.is_empty() {
+                if self.manual.current.is_none() && self.leases.live.is_empty() {
                     if effective.tier == Tier::Active && self.context.unlocked_local() {
                         consider(
                             threshold.map(|threshold| {
@@ -1329,7 +1343,7 @@ impl Machine {
         if effective.tier == Tier::Active
             && self.lifecycle.phase == Lifecycle::Running
             && self.gate.value == Gate::Enabled
-            && self.manual.is_none()
+            && self.manual.current.is_none()
             && self.leases.live.is_empty()
             && self.context.access.value != SessionAccess::OtherLocalConsole
             && self.context.unlocked_local()
