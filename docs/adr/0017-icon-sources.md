@@ -30,7 +30,8 @@ Telemetry, Diagnostics, Widgets and Energy. It found none for:
 | Temperature | only the generic `Sensor` | `temperature` |
 | Fans | none | none |
 
-The search was by glyph name; each glyph's rendering is checked when its page is built.
+The search was by glyph name in the pinned reference; each glyph's rendering and presence on
+the Windows 11 builds PowerTamer supports are checked when its page is built.
 
 ## Decision
 
@@ -39,13 +40,17 @@ The search was by glyph name; each glyph's rendering is checked when its page is
 2. **Source order.** Each icon comes from the first of these that has a fitting symbol:
    1. **Segoe Fluent Icons**, through the `--font-symbol` token
       (`"Segoe Fluent Icons", "Segoe MDL2 Assets"`). The font ships with Windows 11; it is used from
-      the system and never bundled.
+      the system and never bundled. Legacy `E0xx`–`E5xx` code points, which the pinned reference
+      marks deprecated, are not used, nor glyphs missing from a supported Windows 11 build (a
+      missing code point falls through to another Private Use Area font).
    2. **Fluent UI System Icons**, regular or filled SVGs only, bundled one by one as in ADR 0001.
    3. **A custom monoline SVG**, drawn to the pinned iconography guidance and the same grid and
       stroke as the Fluent SVGs. Fans need one.
-3. **Rendering.** A glyph is a character in markup, inside an element with `aria-hidden="true"` and
-   `font-family: var(--font-symbol)`. It never goes in CSS `content`. SVG icons keep ADR 0002's
-   `.pt-icon` mask primitive.
+3. **Rendering.** A glyph is a character in markup, inside an element with `aria-hidden="true"`,
+   styled with `font-family: var(--font-symbol)` by a `.pt-*` component rule (never an inline
+   `style`, never CSS `content`). SVG icons keep ADR 0002's `.pt-icon` mask primitive, which sets
+   `forced-color-adjust: none` under `forced-colors: active` so that its
+   `background-color: currentcolor` is not forced to `Canvas`.
 4. **Excluded.** The `Game` controller glyph is not used for GPU or performance.
 5. **Color later.** Color navigation icons, as in Windows Settings, may replace the monochrome
    navigation icons in a later ADR. The monochrome set then stays the rendering under
