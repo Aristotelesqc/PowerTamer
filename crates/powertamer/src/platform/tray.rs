@@ -78,13 +78,14 @@ fn callback_point(wparam: WPARAM) -> POINT {
     }
 }
 
-/// Windows 11 centers tray menus on the icon. A point on the icon moves to its
-/// horizontal center; the menu placement then clamps to the screen edges.
-fn center_on_icon(anchor: POINT, icon: RECT) -> POINT {
+/// Windows 11 centers tray menus on the icon and opens them above it. A point on the
+/// icon moves to the middle of its top edge, on the taskbar and in its overflow flyout
+/// alike; the menu placement then keeps a gap and clamps to the screen edges.
+fn anchor_on_icon(anchor: POINT, icon: RECT) -> POINT {
     if (icon.left..icon.right).contains(&anchor.x) && (icon.top..icon.bottom).contains(&anchor.y) {
         POINT {
             x: icon.left + (icon.right - icon.left) / 2,
-            ..anchor
+            y: icon.top,
         }
     } else {
         anchor
@@ -134,7 +135,7 @@ impl MenuRequest {
                     && (cursor.x != anchor.x || cursor.y != anchor.y);
             }
             if has_icon {
-                anchor = center_on_icon(anchor, icon);
+                anchor = anchor_on_icon(anchor, icon);
             }
         }
         Self { anchor, keyboard }
@@ -316,8 +317,9 @@ impl<'a> Adapter<'a> {
             menu.append(flags, index + 1, &item.label)?;
         }
         let alignment = match menu::work_area(anchor) {
-            Ok(info) if anchor.y >= info.rcWork.bottom => TPM_BOTTOMALIGN,
-            _ => 0, // TPM_TOPALIGN
+            // A top taskbar opens downward; otherwise the menu opens above the icon.
+            Ok(info) if anchor.y < info.rcWork.top => 0, // TPM_TOPALIGN
+            _ => TPM_BOTTOMALIGN,
         };
         // SAFETY: hwnd belongs to this thread and the menu lives through the modal loop.
         // The caller holds no mutable borrow of core state during that loop.
@@ -613,16 +615,16 @@ mod tests {
     }
 
     #[test]
-    fn menu_anchor_centers_on_the_icon_it_falls_on() {
+    fn menu_anchor_moves_to_the_top_center_of_the_icon_it_falls_on() {
         let icon = RECT {
             left: 100,
             top: 1040,
             right: 132,
             bottom: 1080,
         };
-        let on = center_on_icon(POINT { x: 104, y: 1070 }, icon);
-        assert_eq!((on.x, on.y), (116, 1070));
-        let off = center_on_icon(POINT { x: 90, y: 1070 }, icon);
+        let on = anchor_on_icon(POINT { x: 104, y: 1070 }, icon);
+        assert_eq!((on.x, on.y), (116, 1040));
+        let off = anchor_on_icon(POINT { x: 90, y: 1070 }, icon);
         assert_eq!((off.x, off.y), (90, 1070));
     }
 
