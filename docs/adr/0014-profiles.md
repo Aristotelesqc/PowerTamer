@@ -16,6 +16,10 @@ meta-profile. The owner's decision in #59 puts acyclic nesting in the first reso
 validation and ownership remain with the module. The first slice can run headless and use mock
 adapters while hardware backends are still unavailable.
 
+*Extended on 2026-12-05 by [ADR 0015](0015-fans.md) (§1, Alignment): registers the `fans` module
+profile type under ADR 0014 §§1–5 (with fan-specific merge, group, and cooling-safety rules),
+preserving independent hardware-baseline authority.*
+
 ## Decision
 
 ### 1. Profiles, references and module registration
