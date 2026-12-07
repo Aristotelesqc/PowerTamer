@@ -73,38 +73,62 @@ Sensors
 
 ### Fans and controls
 
-List one SettingsExpander per core-deduplicated fan in device groups. A collapsed header shows fan
-name, measured speed or reason, and current owner. In the body, show selected backend,
-effective mode, desired target and last verified target separately. An observed RPM never
-confirms a command. Surface recovery and competing owners even on opted-out rows.
+Answer who controls each fan and how fast it is running. List one SettingsExpander per
+core-deduplicated fan. The collapsed header shows its name, measured speed or reason, and
+current owner. Keep the first fan's summary in the first viewport at 960 × 760 and 600 × 760
+in English and French, subject to the safety, text scaling and translation exceptions in
+[DESIGN.md, Page Organization][page-organization]. Use device groups with Body Strong headings
+when the page has more than three cards and at most five top-level cards per group by default.
+Put an actionable recovery or ownership InfoBar above the list, including when the affected
+fan is opted out. Keep unresolved recovery visible with the row collapsed.
 
-Backend Select and Allow control switch change local settings through the core. The profile
-selector in the editor chooses a saved profile revision as the source for a new draft. Edits to
-curve assignment and tuning save a new inactive revision. A separate Manual override dialog uses
-a Slider and NumberInput linked to one draft target in the current command unit. Open without
-applying a target. Only Apply requests a session override. Show the effective override and its
-authorized Release override action inline. Release re-resolves the current profile. Show when
-the core ends an override due to a plan change, tier Pause/Disable, debug override, profile/module
-disable, safe start, yield, fault, suspend, exit or restart.
+Use one level of expansion. The fan is a complex control under Page Organization. Its
+expanded card can have multiple labeled rows so the user can see the evidence and edit
+coupled settings together. Keep secondary actions below the editing and override groups.
+
+- **Current control.** Show the actual writer, effective mode with reason and start time,
+  desired target and last verified target. Observed RPM is a separate reading.
+- **Local control settings.** Backend and Allow control are local to the fan. Ordinary
+  preferences commit immediately through the core. Backend switching and consent follow the
+  preflight, handback and confirmation gates below. They use no profile Save action.
+- **Profile revision.** Select a saved revision as the draft base. Edit curve assignment
+  and tuning together. Label the action Save revision and explain beside it that the new
+  revision is inactive until separately selected and activated through Profiles or Tiers.
+  Saving preserves current pins and running control.
+- **Session override.** Open a separate Manual override dialog with a Slider and NumberInput
+  for one draft target in the current command unit. Only Apply requests a session override,
+  subject to the core's current authorization and safety gates. Show the effective override
+  and authorized Release override action inline. Release re-resolves the current profile.
+  Show when the core ends an override due to a plan change, tier Pause/Disable, debug
+  override, profile/module disable, safe start, yield, fault, suspend, exit or restart.
 
 ```text
 Fans and controls
   [Back to Cooling]
-  (InfoBar for an actionable safety, ownership or recovery condition)
+  (InfoBar for actionable safety, ownership or recovery, visible with rows collapsed)
   <device>
     Case fan 1                         820 RPM · Device automatic (SettingsExpander)
-      Backend                          [Select backend]
-      Allow control                    [Off / On]
-      Current owner <owner>   Effective mode <mode>
-      Desired target <value>   Verified target <value>
-      Profile revision [Select]        [Edit]
-      (Profile draft, expanded)
-        Control mode [Inherit / Device automatic / Curve]
-        Curve [Select]   Command unit [Percent / RPM]   Paired speed sensor [Select]
-        Minimum, offset, step up/down, start/stop [NumberInput for each]
-        Allow zero-speed stop [Off / On]   Safety floor <value>
-        [Save revision]  [Discard changes]
-      [Manual override]  [Calibrate]  [More actions] (PopupMenu)
+      Current control
+        Current owner <owner>   Effective mode <mode, reason, since>
+        Desired target <value>   Verified target <value>   Safety floor <value>
+      Local control settings
+        Backend                        [Select backend]
+        Allow control                  [Off / On]
+      Profile revision                 [Select]  [Edit]
+        (When editing)
+          Control mode [Inherit / Device automatic / Curve]
+          Curve [Select]   Command unit [Percent / RPM]   Paired speed sensor [Select]
+          Minimum, offset, step up/down, start/stop [NumberInput for each]
+          Allow zero-speed stop [Off / On]
+          Saved revisions stay inactive until activated.
+          [Save revision]  [Discard changes]
+      Session override                 [Manual override]
+        (When active) <effective override>  [Release override]
+      [Calibrate]  [More actions] (PopupMenu)
+
+Manual override (Dialog)
+  <fan>   Target [Slider] [NumberInput]
+  [Apply]  [Cancel]
 ```
 
 Mode `Device automatic` explicitly masks lower-ranked commands. Curve and feedback fields are
@@ -275,6 +299,8 @@ and feedback separately on Fans and controls. Never derive a verified value from
   decreases/increases temperature, Down/Up decreases/increases demand. Shift with an arrow
   moves ten steps. Stop at the nearest legal value along that axis. Keep these shortcuts on
   handle focus only. Let Tab leave the chart in document order.
+  Tests must verify focus isolation from table and dialog inputs, no global interception,
+  Tab exit, keyboard-only editing, Narrator announcements and chart/table synchronization.
 - Add point opens a dialog with two NumberInputs. Without a plot coordinate, prefill the
   midpoint of the first available legal gap in temperature order, including outside the
   endpoints when space allows, snapped within the gap, with the draft demand at that
@@ -451,7 +477,10 @@ InfoBar for actionable conditions. Apply the local resource references for these
 
 Use restrained line work, visible focus, text and distinct marker shapes. Exclude neon, RGB,
 speedometer gauges, dark-only styling and “boost” wording. Feature parity covers concepts and
-behavior. Use PowerTamer's own layout, text, icons and implementation.
+behavior. Follow the [ADR 0017 decision][icon-sources] for monochrome icons. Use supported
+Segoe Fluent Icons glyphs first, then Fluent UI System Icons SVGs, then custom monoline SVGs.
+Exclude deprecated `E0xx`–`E5xx` glyphs. The Cooling navigation icon uses the custom fan SVG
+specified by the ADR, with owner review before shipping.
 
 Keep one heading and a named main landmark per page. Keyboard order is the shell skip link and
 navigation, page heading on navigation, Back, page actions in reading order, notice actions,
@@ -886,6 +915,8 @@ layout and reduced motion checks through each slice.
 [fan-ownership]: ../adr/0015-fans.md#5-ownership-privilege-and-recovery
 [mutation-lifecycle]: ../adr/0016-persistent-mutations.md#4-ownership-and-lifecycle-recovery
 [fan-handback]: ../adr/0016-persistent-mutations.md#5-fan-handback-adrs-0007-and-0015
+[icon-sources]: ../adr/0017-icon-sources.md#decision
+[page-organization]: ../../DESIGN.md#page-organization
 [toolkit]: ../references/winui3/community-toolkit/
 [winui]: ../references/winui3/microsoft-ui-xaml/
 [settings]: ../references/winui3/windows-design-docs/app-settings/guidelines-for-app-settings.md
