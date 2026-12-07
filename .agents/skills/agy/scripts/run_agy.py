@@ -316,7 +316,7 @@ def _validate_command_regex(pattern):
 
 
 def _validate_path_rule(action, target):
-    if not target or target == "*" or "**" in target:
+    if not target.strip() or target != target.strip() or target == "*" or "**" in target:
         raise ValueError(f"--settings cannot allow {action}({target}) in run_agy.py; name a directory or file")
     segments = target.replace("\\", "/").rstrip("/").split("/")
     if any("*" in segment for segment in segments[:-1]):

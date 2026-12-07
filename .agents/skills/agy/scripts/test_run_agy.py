@@ -385,6 +385,9 @@ class LauncherTests(unittest.TestCase):
             "command(git status && del x)",
             "command()",
             # Path and other wildcards, unknown actions and malformed rules.
+            "read_file()",
+            "read_file(   )",
+            "write_file( out )",
             "write_file(*)",
             "write_file(**)",
             r"write_file(C:\**)",
