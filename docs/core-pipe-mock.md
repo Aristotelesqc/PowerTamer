@@ -26,6 +26,10 @@ Unavailable runtime actions report `action_unavailable` with a reason. If the co
 lease is missing or a settings file cannot be read, the affected section yields writes and
 reports unavailable intent. The pipe does not repair or replace an unreadable settings file.
 
+Keep-awake reads the existing version 1 preference and preserves unfamiliar top-level members
+verbatim when it saves. Legacy files can omit the `inherited` marker. A newer schema requires
+a compatible writer. General and Tiers continue to validate their own document format.
+
 The resident pipe binds after the hidden window and apply handoff are ready. The pipe runs on
 its own current-thread executor. Reads use published in-memory snapshots.
 The pipe writes and local tray toggle share one config lane through persistence, live apply and

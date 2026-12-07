@@ -1183,6 +1183,53 @@ fn persisted_preferences_preserve_legacy_keep_awake_and_reject_unknown_config() 
 }
 
 #[test]
+fn keep_awake_preserves_same_version_extensions_and_refuses_newer_documents() {
+    use crate::keep_awake::config as preference;
+
+    let dir = TempConfig::new();
+    let path = crate::paths::keep_awake_config_path(&dir.0);
+    let extension = r#""extension" : {"ratio":1.00000000000000001, "nested":{"enabled":true}}"#;
+    let legacy = format!(r#"{{"schema_version":1,"enabled":true,{extension}}}"#);
+    std::fs::write(&path, legacy).unwrap();
+    let config = dir.config();
+    assert!(preference::load(&path).unwrap());
+    {
+        let _lease = config.lock_live(Section::KeepAwake).unwrap();
+        config
+            .save(Section::KeepAwake, Values::new(), || Ok(()))
+            .unwrap();
+    }
+    assert_eq!(preference::load_preference(&path).unwrap(), None);
+    assert!(std::fs::read_to_string(&path).unwrap().contains(extension));
+    config.set_keep_awake(true).unwrap();
+    assert_eq!(preference::load_preference(&path).unwrap(), Some(true));
+    assert!(std::fs::read_to_string(&path).unwrap().contains(extension));
+    assert_eq!(
+        preference::backup_before_edit(&path).unwrap_or_else(|_| panic!("valid document")),
+        None
+    );
+    preference::save(&path, false).unwrap();
+    assert!(!preference::load(&path).unwrap());
+    assert!(std::fs::read_to_string(&path).unwrap().contains(extension));
+
+    let future = r#"{"schema_version":2,"enabled":true,"extension":{"schema":2}}"#;
+    std::fs::write(&path, future).unwrap();
+    assert_eq!(
+        config.set_keep_awake(false).unwrap_err().kind(),
+        io::ErrorKind::InvalidData
+    );
+    assert!(matches!(
+        preference::backup_before_edit(&path),
+        Err(preference::PrepareEditError::UnsupportedVersion)
+    ));
+    assert_eq!(
+        preference::save(&path, false).unwrap_err().kind(),
+        io::ErrorKind::InvalidData
+    );
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), future);
+}
+
+#[test]
 fn legacy_tray_visibility_does_not_hide_the_tray_or_block_locale_saves() {
     let dir = TempConfig::new();
     let config = Arc::new(dir.config());

@@ -78,7 +78,6 @@ impl Config {
 
     pub(crate) fn set_keep_awake(&self, enabled: bool) -> io::Result<bool> {
         let _lease = self.lock_live(Section::KeepAwake)?;
-        self.load(Section::KeepAwake)?;
         self.save(Section::KeepAwake, keep_awake_values(Some(enabled)), || {
             Ok(())
         })?;

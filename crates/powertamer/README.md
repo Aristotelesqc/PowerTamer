@@ -68,7 +68,8 @@ the same `monitors.lock`. Start the core after an offline edit to use the new se
 unreadable, or invalid preference or an unavailable config lock starts keep-awake off.
 An offline edit backs up corrupt or UTF-8 BOM-prefixed content to
 `keep-awake.json.corrupt-<UTC timestamp>` before replacement and reports the suffix in its output.
-An unsupported schema version requires a compatible writer.
+Edits preserve unfamiliar top-level fields in valid version 1 files. An unsupported schema
+version requires a compatible writer.
 
 The core samples `CallNtPowerInformation(SystemExecutionState, …)` before acquiring its request
 at startup, after release, and on demand while its request is off. The

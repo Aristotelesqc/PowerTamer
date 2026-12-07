@@ -1,7 +1,9 @@
-//! Offline keep-awake preference stored under the core config lock.
+//! Keep-awake preference shared by the resident core and offline CLI.
 
 use crate::clock::{Clock, SystemClock};
-use crate::journal::codec::{CodecError, JsonValue, parse_json_document, req_bool, req_u64};
+use crate::journal::codec::{
+    CodecError, JsonValue, parse_json_document, parse_json_with_members, req_bool, req_u64,
+};
 use crate::journal::store::{
     AtomicReplaceError, quarantine_path_for, temp_path_for, write_atomic_replace_file_tracked,
 };
@@ -11,23 +13,30 @@ use std::path::Path;
 const SCHEMA_VERSION: u64 = 1;
 const UTF8_BOM: &[u8] = &[0xef, 0xbb, 0xbf];
 
+#[cfg(test)]
 pub fn load(path: &Path) -> io::Result<bool> {
     load_preference(path).map(Option::unwrap_or_default)
 }
 
 pub(crate) fn load_preference(path: &Path) -> io::Result<Option<bool>> {
     match std::fs::read(path) {
-        Ok(bytes) => parse_bytes(&bytes)
-            .map_err(|err| io::Error::new(io::ErrorKind::InvalidData, err.as_str())),
+        Ok(bytes) => parse_bytes(&bytes).map_err(config_data_error),
         Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(None),
         Err(err) => Err(err),
     }
 }
 
 fn parse_bytes(bytes: &[u8]) -> Result<Option<bool>, CodecError> {
-    let text = std::str::from_utf8(bytes.strip_prefix(UTF8_BOM).unwrap_or(bytes))
-        .map_err(|_| CodecError::Corrupt("invalid_utf8"))?;
-    parse(text)
+    parse_preference(parse_json_document(config_text(bytes)?)?)
+}
+
+fn config_text(bytes: &[u8]) -> Result<&str, CodecError> {
+    std::str::from_utf8(bytes.strip_prefix(UTF8_BOM).unwrap_or(bytes))
+        .map_err(|_| CodecError::Corrupt("invalid_utf8"))
+}
+
+fn config_data_error(error: CodecError) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, error.as_str())
 }
 
 pub(crate) enum PrepareEditError {
@@ -83,8 +92,8 @@ fn write_backup(path: &Path, bytes: &[u8], timestamp: &str) -> io::Result<String
     ))
 }
 
-fn parse(text: &str) -> Result<Option<bool>, CodecError> {
-    let JsonValue::Object(fields) = parse_json_document(text)? else {
+fn parse_preference(document: JsonValue) -> Result<Option<bool>, CodecError> {
+    let JsonValue::Object(fields) = document else {
         return Err(CodecError::Corrupt("root_not_object"));
     };
     let version = req_u64(&fields, "schema_version")?;
@@ -100,12 +109,23 @@ fn parse(text: &str) -> Result<Option<bool>, CodecError> {
 }
 
 pub fn save(path: &Path, enabled: bool) -> io::Result<()> {
-    save_preference(path, Some(enabled), || Ok(())).map_err(Into::into)
+    // The offline command has already backed up a corrupt document before repair.
+    write_preference(path, Some(enabled), true, || Ok(())).map_err(Into::into)
 }
 
+#[cfg(any(windows, test))]
 pub(crate) fn save_preference(
     path: &Path,
     preference: Option<bool>,
+    before_replace: impl FnOnce() -> io::Result<()>,
+) -> Result<(), AtomicReplaceError> {
+    write_preference(path, preference, false, before_replace)
+}
+
+fn write_preference(
+    path: &Path,
+    preference: Option<bool>,
+    allow_repair: bool,
     before_replace: impl FnOnce() -> io::Result<()>,
 ) -> Result<(), AtomicReplaceError> {
     if let Some(parent) = path.parent()
@@ -113,13 +133,43 @@ pub(crate) fn save_preference(
     {
         std::fs::create_dir_all(parent).map_err(AtomicReplaceError::BeforeReplace)?;
     }
-    let json = match preference {
-        Some(enabled) => format!(r#"{{"schema_version":{SCHEMA_VERSION},"enabled":{enabled}}}"#),
-        None => {
-            format!(r#"{{"schema_version":{SCHEMA_VERSION},"enabled":false,"inherited":true}}"#)
+    let enabled = preference.unwrap_or_default();
+    let mut json = format!(r#"{{"schema_version":{SCHEMA_VERSION},"enabled":{enabled}"#);
+    if preference.is_none() {
+        json.push_str(r#","inherited":true"#);
+    }
+    match std::fs::read(path) {
+        Ok(bytes) => {
+            let preserved = append_extensions(&mut json, &bytes);
+            match preserved {
+                Ok(()) => {}
+                Err(CodecError::Corrupt(_)) if allow_repair => {}
+                Err(error) => {
+                    return Err(AtomicReplaceError::BeforeReplace(config_data_error(error)));
+                }
+            }
         }
-    };
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) => return Err(AtomicReplaceError::BeforeReplace(error)),
+    }
+    json.push('}');
     write_atomic_replace_file_tracked(path, &temp_path_for(path), json.as_bytes(), before_replace)
+}
+
+fn append_extensions(output: &mut String, bytes: &[u8]) -> Result<(), CodecError> {
+    let text = config_text(bytes)?;
+    let (document, members) = parse_json_with_members(text)?;
+    parse_preference(document)?;
+    for member in members {
+        if !matches!(
+            member.name.as_str(),
+            "schema_version" | "enabled" | "inherited"
+        ) {
+            output.push(',');
+            output.push_str(&text[member.span]);
+        }
+    }
+    Ok(())
 }
 
 /// The running core holds its shared config lease. This second lock serializes
@@ -131,6 +181,6 @@ pub fn toggle_live(path: &Path, lock: &dyn crate::gate::ConfigLock) -> io::Resul
         crate::gate::GateError::IoError { code } => io::Error::from_raw_os_error(code as i32),
     })?;
     let enabled = !load(path)?;
-    save(path, enabled)?;
+    save_preference(path, Some(enabled), || Ok(()))?;
     Ok(enabled)
 }
