@@ -1,18 +1,28 @@
-use super::worker::log_missing_restore_attempt;
-use super::*;
+use super::reconcile::log_missing_restore_attempt;
+use super::{DEFAULT_MAX_CONCURRENT_DDC, END_SESSION_BUDGET_MS, MonitorWorkerPool};
 use crate::clock::test_support::FakeClock;
+use crate::events::DisplayState;
 use crate::gate::MutationGate;
 use crate::gate::test_support::FakeGate;
-use crate::journal::model::{MutationKind, PolicyLayer};
+use crate::journal::model::{
+    Confidence, EntryPhase, JournalEntry, MutationKind, Operation, PolicyLayer, resource_hash,
+};
+use crate::journal::store::JournalWriter;
 use crate::journal::store::test_support::FakeJournalFs;
-use crate::monitors::VCP_POWER_ON;
+use crate::log::Logger;
 use crate::monitors::connection::{DisplayTarget, EdidSerial};
 use crate::monitors::ddc::DdcError;
 use crate::monitors::ddc::test_support::{FakeDdcBackend, FakeMonitorBehavior};
 use crate::monitors::discovery::test_support::FakeDiscovery;
-use crate::monitors::identity::{RawDisplayOutput, resource_ids_equal};
-use crate::monitors::quirks::{Capability, ProtectivePolicy};
+use crate::monitors::identity::{DiscoverySnapshot, RawDisplayOutput, resource_ids_equal};
+use crate::monitors::policy::{MonitorInstanceSettings, OffTrigger, SessionAuth, YieldCause};
+use crate::monitors::quirks::{Capability, MonitorQuirk, ProtectivePolicy, QUIRKS_TABLE};
+use crate::monitors::{VCP_POWER_MODE, VCP_POWER_ON};
+use std::collections::HashSet;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::{Duration, Instant};
 
 mod connector;
 mod followups;

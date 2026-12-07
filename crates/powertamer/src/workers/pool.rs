@@ -1,0 +1,831 @@
+use super::reconcile::clear_restore_followups;
+use super::worker::worker_loop;
+use super::{
+    DesiredIntent, FollowupAuthorization, MonitorSlot, NORMAL_DDC_MAX_ATTEMPTS, PoolShared,
+    PoolState, RestoreCallback, RestoreFollowup, RestoreIntent, WorkerCommand, WorkerDone,
+    WorkerIntent,
+};
+use crate::journal::model::{EntryPhase, resource_hash};
+use crate::log::FieldValue;
+use crate::monitors::policy::{
+    ControlMode, MonitorInstanceSettings, OffTrigger, can_authorize_shared,
+};
+use crate::monitors::quirks::{MonitorQuirk, allows_protective_off, lookup_quirk_in};
+use std::collections::HashSet;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::{Duration, Instant};
+
+/// Coordinates serial per-monitor DDC workers, global concurrency, yields, and reconciliation.
+pub struct MonitorWorkerPool {
+    pub(super) shared: Arc<PoolShared>,
+}
+
+impl MonitorWorkerPool {
+    /// Registers a callback invoked whenever a DDC restore succeeds or ends `restore_unverified`.
+    #[cfg(any(windows, test))]
+    pub fn set_on_restore_succeeded(&self, cb: RestoreCallback) {
+        let mut state = self.shared.state.lock().unwrap_or_else(|p| p.into_inner());
+        state.on_restore_succeeded = Some(cb);
+    }
+
+    #[cfg(windows)]
+    pub fn set_on_tray_status_changed(&self, cb: RestoreCallback) {
+        let _ = self.shared.on_tray_status_changed.set(cb);
+    }
+
+    #[cfg(windows)]
+    pub fn notify_tray_status_changed(&self) {
+        self.shared.notify_tray_status_changed();
+    }
+
+    #[cfg(any(windows, test))]
+    pub fn tray_status(&self) -> crate::tray::MonitorStatus {
+        let entries = self.shared.journal.entries();
+        let relinquished_keys: HashSet<_> = entries
+            .iter()
+            .filter(|entry| entry.phase == EntryPhase::Relinquished)
+            .map(|entry| Self::key(&entry.resource_id))
+            .collect();
+        let degraded = self.shared.journal.is_degraded();
+        let state = self.shared.state.lock().unwrap_or_else(|p| p.into_inner());
+        let foreign_console = state
+            .auth
+            .own_session_id
+            .zip(state.auth.active_console_session_id)
+            .is_some_and(|(own, console)| own != console);
+        let yielded = foreign_console
+            || state.display_yielded
+            || state.slots.values().any(|s| s.relinquished);
+        let authorized = !state.shutting_down
+            && can_authorize_shared(
+                &state.auth,
+                self.shared.journal.holds_gate(),
+                !degraded,
+                state.display_yielded,
+                false,
+            )
+            .is_ok();
+        crate::tray::MonitorStatus::from_journal(
+            entries.into_iter().map(|entry| {
+                let key = Self::key(&entry.resource_id);
+                let blocked = relinquished_keys.contains(&key)
+                    || state
+                        .slots
+                        .get(&key)
+                        .is_some_and(|slot| slot.degraded || slot.relinquished);
+                (entry.phase, authorized && !blocked)
+            }),
+            degraded,
+            yielded,
+        )
+    }
+
+    /// Returns whether any managed, opted-in monitor is currently active (not already owned off).
+    pub fn has_managed_monitor_to_turn_off(&self) -> bool {
+        let active_owned_keys: HashSet<String> = self
+            .shared
+            .journal
+            .entries()
+            .into_iter()
+            .filter(|e| e.phase.is_active_owned())
+            .map(|e| Self::key(&e.resource_id))
+            .collect();
+        let state = self.shared.state.lock().unwrap_or_else(|p| p.into_inner());
+        state.latest_snapshot.monitors.iter().any(|mon| {
+            if active_owned_keys.contains(&Self::key(&mon.resource_id)) {
+                return false;
+            }
+            let settings =
+                Self::instance_settings_from_map(&state.instance_settings, &mon.resource_id);
+            if !settings.opted_in {
+                return false;
+            }
+            mon.edid_model_id
+                .as_deref()
+                .and_then(|m| lookup_quirk_in(self.shared.quirks, m))
+                .is_some_and(allows_protective_off)
+        })
+    }
+
+    /// Returns whether the journal currently holds any active owned-off record.
+    pub fn has_any_owned_off_record(&self) -> bool {
+        self.shared
+            .journal
+            .entries()
+            .into_iter()
+            .any(|e| e.phase.is_active_owned())
+    }
+
+    /// Updates per-instance settings for `resource_id` (keyed independently of model ID).
+    pub fn set_instance_settings(&self, resource_id: &str, settings: MonitorInstanceSettings) {
+        let mut state = self.shared.state.lock().unwrap_or_else(|p| p.into_inner());
+        state
+            .instance_settings
+            .insert(Self::key(resource_id), settings);
+    }
+
+    /// Updates the module control mode (`Active`, `Paused`, `Disabled`, `ManualOverride`).
+    #[allow(dead_code)]
+    pub fn set_control_mode(&self, mode: ControlMode) {
+        let mut state = self.shared.state.lock().unwrap_or_else(|p| p.into_inner());
+        state.control_mode = mode;
+    }
+
+    /// Cancels queued writes without touching hardware (used on `PBT_APMSUSPEND`).
+    pub fn cancel_queued_writes(&self) {
+        let mut state = self.shared.state.lock().unwrap_or_else(|p| p.into_inner());
+        for slot in state.slots.values_mut() {
+            slot.generation = slot.generation.saturating_add(1);
+            slot.pending = None;
+        }
+        drop(state);
+        self.cancel_restore_followups();
+    }
+
+    /// Clears `shutting_down` flag when `WM_ENDSESSION(FALSE)` cancels shutdown.
+    pub fn cancel_shutdown(&self) {
+        let mut state = self.shared.state.lock().unwrap_or_else(|p| p.into_inner());
+        state.shutting_down = false;
+    }
+
+    /// Returns the shortest protective lead time (seconds) across managed monitors, defaulting to `10`.
+    #[cfg(any(windows, test))]
+    pub fn min_protective_lead_time_sec(&self) -> u64 {
+        let state = self.shared.state.lock().unwrap_or_else(|p| p.into_inner());
+        state
+            .latest_snapshot
+            .monitors
+            .iter()
+            .filter_map(|mon| {
+                let settings =
+                    Self::instance_settings_from_map(&state.instance_settings, &mon.resource_id);
+                if !settings.opted_in {
+                    return None;
+                }
+                let quirk = mon
+                    .edid_model_id
+                    .as_deref()
+                    .and_then(|m| lookup_quirk_in(self.shared.quirks, m))?;
+                if !allows_protective_off(quirk) {
+                    return None;
+                }
+                quirk.protective_lead_time_sec
+            })
+            .min()
+            .unwrap_or(10)
+    }
+
+    /// Requests protective Off on all managed, opted-in, unambiguous monitors.
+    pub fn request_off_managed(&self, trigger: OffTrigger) {
+        self.cancel_restore_followups();
+        let existing = self.shared.journal.entries();
+        let active_owned_keys: HashSet<String> = existing
+            .iter()
+            .filter(|e| e.phase.is_active_owned())
+            .map(|e| Self::key(&e.resource_id))
+            .collect();
+
+        let targets_res: Result<Vec<(String, MonitorQuirk)>, &'static str> = {
+            let mut state = self.shared.state.lock().unwrap_or_else(|p| p.into_inner());
+            // Entering DisplayOff supersedes any stale pending On intent on already-owned-off slots.
+            for key in &active_owned_keys {
+                if let Some(slot) = state.slots.get_mut(key)
+                    && matches!(slot.latest_intent, Some(DesiredIntent::On))
+                {
+                    slot.generation = slot.generation.saturating_add(1);
+                    slot.latest_intent = None;
+                    slot.pending = None;
+                }
+            }
+
+            if !self.shared.journal.holds_gate() {
+                Err("gate_not_held")
+            } else if self.shared.journal.is_degraded() {
+                Err("journal_degraded")
+            } else if !state.auth.holds_physical_console() {
+                Err("not_console_session")
+            } else if state.display_yielded {
+                Err("display_yielded")
+            } else if state.shutting_down {
+                Err("shutting_down")
+            } else if state.control_mode != ControlMode::Active {
+                Err(match state.control_mode {
+                    ControlMode::Active => "active",
+                    #[cfg(test)]
+                    ControlMode::Paused => "policy_paused",
+                    #[cfg(test)]
+                    ControlMode::Disabled => "policy_disabled",
+                    #[cfg(test)]
+                    ControlMode::ManualOverride => "manual_override",
+                })
+            } else {
+                let list = state
+                    .latest_snapshot
+                    .monitors
+                    .iter()
+                    .filter_map(|mon| {
+                        let settings = Self::instance_settings_from_map(
+                            &state.instance_settings,
+                            &mon.resource_id,
+                        );
+                        if !settings.opted_in {
+                            return None;
+                        }
+                        let quirk = mon
+                            .edid_model_id
+                            .as_deref()
+                            .and_then(|m| lookup_quirk_in(self.shared.quirks, m))?;
+                        if !allows_protective_off(quirk) {
+                            return None;
+                        }
+                        Some((mon.resource_id.clone(), *quirk))
+                    })
+                    .collect();
+                Ok(list)
+            }
+        };
+
+        let targets = match targets_res {
+            Ok(list) => list,
+            Err(reason) => {
+                self.shared.logger.info(
+                    "ddc_off_skipped",
+                    &[
+                        ("trigger", FieldValue::Str(trigger.as_str())),
+                        ("reason", FieldValue::Str(reason)),
+                    ],
+                );
+                return;
+            }
+        };
+
+        if targets.is_empty() {
+            let reason = if active_owned_keys.is_empty() {
+                "no_managed_monitors"
+            } else {
+                "already_owned"
+            };
+            self.shared.logger.info(
+                "ddc_off_skipped",
+                &[
+                    ("trigger", FieldValue::Str(trigger.as_str())),
+                    ("reason", FieldValue::Str(reason)),
+                ],
+            );
+            return;
+        }
+
+        for (resource_id, quirk) in targets {
+            let already_owned = active_owned_keys.contains(&Self::key(&resource_id));
+            if already_owned {
+                let rhash = resource_hash(&resource_id);
+                self.shared.logger.info(
+                    "ddc_off_skipped",
+                    &[
+                        ("resource_hash", FieldValue::Str(&rhash)),
+                        ("trigger", FieldValue::Str(trigger.as_str())),
+                        ("reason", FieldValue::Str("already_owned")),
+                    ],
+                );
+                continue;
+            }
+            self.enqueue_off(&resource_id, trigger, quirk);
+        }
+    }
+
+    /// Requests restoration (`0xD6 = 1`) for all monitors with an authorizing journal record.
+    ///
+    /// When `at_lock_screen` is `true`, monitors with effective `wake_at_lock_screen == false`
+    /// are skipped until unlock.
+    pub fn request_restore_owned(&self, at_lock_screen: bool) {
+        self.request_restore(at_lock_screen, false, false);
+    }
+
+    /// Runs explicit recovery under the live core's ownership checks and workers.
+    /// As in offline recovery, confirmed On resolves the record without a write.
+    #[cfg(any(windows, test))]
+    pub fn request_tray_restore(&self) {
+        self.request_restore(false, true, true);
+    }
+
+    /// Display-on and unlock can warrant a few later retries or read-only verification checks.
+    #[cfg(any(windows, test))]
+    pub fn request_restore_with_followups(&self, at_lock_screen: bool) {
+        self.request_restore(at_lock_screen, true, false);
+    }
+
+    fn request_restore(&self, at_lock_screen: bool, followups: bool, check_already_on: bool) {
+        let entries = self.shared.journal.entries();
+        if entries.is_empty() {
+            if check_already_on {
+                self.shared.logger.info(
+                    "ddc_restore_skipped",
+                    &[("reason", FieldValue::Str("no_authorizing_record"))],
+                );
+            }
+            return;
+        }
+
+        let mut seen = HashSet::new();
+        for entry in entries {
+            let key = Self::key(&entry.resource_id);
+            let rhash = resource_hash(&entry.resource_id);
+            if !(entry.phase.authorizes_automatic_restore()
+                || check_already_on && entry.phase == EntryPhase::RestoreUnverified)
+            {
+                self.shared.logger.info(
+                    "ddc_restore_skipped",
+                    &[
+                        ("record_id", FieldValue::Str(&entry.record_id)),
+                        ("resource_hash", FieldValue::Str(&rhash)),
+                        ("reason", FieldValue::Str(entry.phase.as_str())),
+                    ],
+                );
+                continue;
+            }
+            if !seen.insert(key.clone()) {
+                continue;
+            }
+
+            let decision = {
+                let state = self.shared.state.lock().unwrap_or_else(|p| p.into_inner());
+                let wake_at_lock = Self::effective_wake_at_lock_screen(
+                    &state.instance_settings,
+                    self.shared.quirks,
+                    &entry.resource_id,
+                );
+                let relinquished = state.slots.get(&key).is_some_and(|s| s.relinquished)
+                    || self.shared.journal.has_relinquished_record(&key);
+                if let Err(reason) = can_authorize_shared(
+                    &state.auth,
+                    self.shared.journal.holds_gate(),
+                    !self.shared.journal.is_degraded(),
+                    state.display_yielded,
+                    relinquished,
+                ) {
+                    Err(reason)
+                } else if state.shutting_down {
+                    Err("shutting_down")
+                } else if at_lock_screen && !wake_at_lock {
+                    Err("wake_at_lock_screen_disabled")
+                } else {
+                    let followup = if followups && state.followups_enabled {
+                        let observations = self
+                            .shared
+                            .restore_observations
+                            .lock()
+                            .unwrap_or_else(|p| p.into_inner());
+                        RestoreFollowup::Schedule(FollowupAuthorization {
+                            epoch: state.followup_epoch,
+                            observation_generation: observations.generation,
+                            at_lock_screen,
+                        })
+                    } else {
+                        RestoreFollowup::None
+                    };
+                    Ok(RestoreIntent {
+                        check_already_on,
+                        followup,
+                    })
+                }
+            };
+
+            match decision {
+                Ok(intent) => self.enqueue_restore(&entry.resource_id, intent),
+                Err(reason) => {
+                    self.shared.logger.info(
+                        "ddc_restore_skipped",
+                        &[
+                            ("record_id", FieldValue::Str(&entry.record_id)),
+                            ("resource_hash", FieldValue::Str(&rhash)),
+                            ("reason", FieldValue::Str(reason)),
+                        ],
+                    );
+                }
+            }
+        }
+    }
+
+    fn lock_state_until(&self, deadline: Instant) -> Option<std::sync::MutexGuard<'_, PoolState>> {
+        loop {
+            match self.shared.state.try_lock() {
+                Ok(guard) => return Some(guard),
+                Err(std::sync::TryLockError::Poisoned(p)) => return Some(p.into_inner()),
+                Err(std::sync::TryLockError::WouldBlock) => {
+                    if Instant::now() >= deadline {
+                        return None;
+                    }
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+            }
+        }
+    }
+
+    /// Bounded synchronous `WM_ENDSESSION(TRUE)` cleanup (`<= 1500 ms` total path budget).
+    ///
+    /// Executes zero synchronous disk logging on the `WndProc` critical shutdown path, never
+    /// writes to monitors yielded to `display_yielded` (`stream_lease`) or a foreign owner
+    /// (`Passive / Yielded` / `relinquished`), never depends on the Win32 message loop, and leaves
+    /// unfinished recovery records durably on disk for the next startup.
+    pub fn shutdown_restore_bounded(&self, budget_ms: u64) {
+        let wall_deadline = Instant::now() + Duration::from_millis(budget_ms);
+        let mono_deadline = self
+            .shared
+            .clock
+            .now_monotonic_ms()
+            .saturating_add(budget_ms);
+
+        let gate_held = self.shared.journal.holds_gate();
+        let journal_healthy = !self.shared.journal.is_degraded();
+        let mut spawn_failed_count = 0usize;
+
+        {
+            let Some(mut state) = self.lock_state_until(wall_deadline) else {
+                return;
+            };
+            state.shutting_down = true;
+            clear_restore_followups(&mut state);
+            let shared_auth_ok = can_authorize_shared(
+                &state.auth,
+                gate_held,
+                journal_healthy,
+                state.display_yielded,
+                false,
+            )
+            .is_ok();
+
+            let mut handled_keys = HashSet::new();
+            let entries = if shared_auth_ok {
+                self.shared.journal.entries()
+            } else {
+                Vec::new()
+            };
+
+            // Cancel queued Off writes immediately; for already-running eligible slots
+            // (including an in-flight Off worker that has not yet persisted its intent),
+            // chain a bounded Restore on that same worker without spawning a duplicate.
+            for (key, slot) in state.slots.iter_mut() {
+                slot.generation = slot.generation.saturating_add(1);
+                slot.pending = None;
+                if shared_auth_ok && slot.worker_running && !slot.relinquished && !slot.degraded {
+                    let persisted_max = self.shared.journal.max_generation_for_resource(key);
+                    slot.generation = slot.generation.max(persisted_max).saturating_add(1);
+                    let generation = slot.generation;
+                    slot.latest_intent = Some(DesiredIntent::On);
+                    slot.pending = Some(WorkerCommand {
+                        generation,
+                        intent: WorkerIntent::Restore(RestoreIntent::default()),
+                        max_attempts: 1,
+                        deadline_ms: Some(mono_deadline),
+                    });
+                    handled_keys.insert(key.clone());
+                }
+            }
+
+            if shared_auth_ok {
+                for entry in entries {
+                    if !entry.phase.authorizes_automatic_restore() {
+                        continue;
+                    }
+                    let key = Self::key(&entry.resource_id);
+                    if !handled_keys.insert(key.clone()) {
+                        continue;
+                    }
+                    let persisted_max = self
+                        .shared
+                        .journal
+                        .max_generation_for_resource(&entry.resource_id);
+                    let slot = state.slots.entry(key.clone()).or_default();
+                    if slot.relinquished || slot.degraded || slot.worker_running {
+                        continue;
+                    }
+                    slot.generation = slot.generation.max(persisted_max).saturating_add(1);
+                    let generation = slot.generation;
+                    slot.latest_intent = Some(DesiredIntent::On);
+                    slot.pending = Some(WorkerCommand {
+                        generation,
+                        intent: WorkerIntent::Restore(RestoreIntent::default()),
+                        max_attempts: 1,
+                        deadline_ms: Some(mono_deadline),
+                    });
+                    if !try_start_slot_worker(&self.shared, slot, key, entry.resource_id) {
+                        spawn_failed_count += 1;
+                    }
+                }
+            }
+        }
+
+        for _ in 0..spawn_failed_count {
+            notify_worker_exited(&self.shared.active_workers, &self.shared.done);
+        }
+
+        let _ = self.wait_all_workers_until(wall_deadline);
+    }
+
+    /// Explicit quit (`WM_CLOSE`): restores eligible owned monitors with normal bounded retries
+    /// and calls [`Self::quit_restore_with_budget`] with a `10_000 ms` wait budget.
+    ///
+    /// The 10-second timeout bounds software waiting on worker completion (it is not an OS
+    /// real-time scheduling guarantee and excludes brief peripheral work before or after the wait).
+    #[cfg(any(windows, test))]
+    pub fn quit_restore(&self) {
+        self.quit_restore_with_budget(10_000);
+    }
+
+    /// Bounded explicit quit (`WM_CLOSE`): restores eligible owned monitors, waits up to `wait_ms`
+    /// for workers to complete, and only calls `close_clean` when all workers quiesced before the
+    /// wait expired.
+    ///
+    /// `wait_ms` bounds software waiting on worker completion (distinct from OS real-time
+    /// scheduling guarantees and peripheral work before or after the wait, such as
+    /// `request_restore_owned`, logging on timeout, or `close_clean`).
+    #[cfg(any(windows, test))]
+    pub fn quit_restore_with_budget(&self, wait_ms: u64) {
+        if !self.shared.journal.holds_gate() {
+            return;
+        }
+        {
+            let mut state = self.shared.state.lock().unwrap_or_else(|p| p.into_inner());
+            state.followups_enabled = false;
+            clear_restore_followups(&mut state);
+        }
+        self.request_restore_owned(false);
+        let quiesced = self.wait_all_workers_until(Instant::now() + Duration::from_millis(wait_ms));
+        if !quiesced {
+            let remaining = self.shared.active_workers.load(Ordering::SeqCst);
+            self.shared.logger.warn(
+                "quit_restore_timeout",
+                &[
+                    ("wait_ms", FieldValue::U64(wait_ms)),
+                    ("pending_workers", FieldValue::U64(remaining as u64)),
+                ],
+            );
+            return;
+        }
+        self.shared.journal.close_clean(&self.shared.logger);
+    }
+
+    /// Waits on the lock-independent `done` completion primitive until
+    /// `active_workers == 0` or `deadline` expires, without ever acquiring `state`, `journal`,
+    /// `ddc`, or `logger`.
+    pub(crate) fn wait_all_workers_until(&self, deadline: Instant) -> bool {
+        if self.shared.active_workers.load(Ordering::SeqCst) == 0 {
+            return true;
+        }
+        let mut done = self
+            .shared
+            .done
+            .mu
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
+        loop {
+            if self.shared.active_workers.load(Ordering::SeqCst) == 0 {
+                return true;
+            }
+            let now = Instant::now();
+            if now >= deadline {
+                return false;
+            }
+            let (next, _) = self
+                .shared
+                .done
+                .cv
+                .wait_timeout(done, deadline.saturating_duration_since(now))
+                .unwrap_or_else(|p| p.into_inner());
+            done = next;
+        }
+    }
+
+    fn enqueue_off(&self, resource_id: &str, trigger: OffTrigger, quirk: MonitorQuirk) {
+        let key = Self::key(resource_id);
+        let rhash = resource_hash(resource_id);
+        let mut spawn_failed = false;
+        let outcome: Option<(&'static str, bool)> = {
+            let mut state = self.shared.state.lock().unwrap_or_else(|p| p.into_inner());
+            let persisted_max = self.shared.journal.max_generation_for_resource(resource_id);
+            let slot = state.slots.entry(key.clone()).or_default();
+            if slot.degraded || slot.relinquished {
+                Some((
+                    if slot.degraded {
+                        "slot_degraded"
+                    } else {
+                        "relinquished"
+                    },
+                    false,
+                ))
+            } else {
+                slot.generation = slot.generation.max(persisted_max).saturating_add(1);
+                let generation = slot.generation;
+                slot.latest_intent = Some(DesiredIntent::Off { trigger, quirk });
+                slot.pending = Some(WorkerCommand {
+                    generation,
+                    intent: WorkerIntent::Off { trigger, quirk },
+                    max_attempts: NORMAL_DDC_MAX_ATTEMPTS,
+                    deadline_ms: None,
+                });
+
+                if !slot.worker_running {
+                    if !try_start_slot_worker(&self.shared, slot, key, resource_id.to_string()) {
+                        spawn_failed = true;
+                        Some(("worker_spawn_failed", true))
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                }
+            }
+        };
+        if spawn_failed {
+            notify_worker_exited(&self.shared.active_workers, &self.shared.done);
+        }
+        if let Some((reason, is_error)) = outcome {
+            if is_error {
+                self.shared.logger.error(
+                    "ddc_off_skipped",
+                    &[
+                        ("resource_hash", FieldValue::Str(&rhash)),
+                        ("trigger", FieldValue::Str(trigger.as_str())),
+                        ("reason", FieldValue::Str(reason)),
+                    ],
+                );
+            } else {
+                self.shared.logger.info(
+                    "ddc_off_skipped",
+                    &[
+                        ("resource_hash", FieldValue::Str(&rhash)),
+                        ("trigger", FieldValue::Str(trigger.as_str())),
+                        ("reason", FieldValue::Str(reason)),
+                    ],
+                );
+            }
+        }
+    }
+
+    pub(super) fn enqueue_restore(&self, resource_id: &str, intent: RestoreIntent) {
+        let key = Self::key(resource_id);
+        let rhash = resource_hash(resource_id);
+        let mut spawn_failed = false;
+        let mut followup_callback = None;
+        let outcome: Option<(&'static str, bool)> = {
+            let mut state = self.shared.state.lock().unwrap_or_else(|p| p.into_inner());
+            let persisted_max = self.shared.journal.max_generation_for_resource(resource_id);
+            let on_followups_changed = state.on_followups_changed.clone();
+            let slot = state.slots.entry(key.clone()).or_default();
+            if slot.degraded || slot.relinquished {
+                Some((
+                    if slot.degraded {
+                        "slot_degraded"
+                    } else {
+                        "relinquished"
+                    },
+                    false,
+                ))
+            } else {
+                if slot.followups.take().is_some() {
+                    followup_callback = on_followups_changed;
+                }
+                slot.generation = slot.generation.max(persisted_max).saturating_add(1);
+                let generation = slot.generation;
+                slot.latest_intent = Some(DesiredIntent::On);
+                slot.pending = Some(WorkerCommand {
+                    generation,
+                    intent: WorkerIntent::Restore(intent),
+                    max_attempts: NORMAL_DDC_MAX_ATTEMPTS,
+                    deadline_ms: None,
+                });
+
+                if !slot.worker_running {
+                    if !try_start_slot_worker(&self.shared, slot, key, resource_id.to_string()) {
+                        spawn_failed = true;
+                        Some(("worker_spawn_failed", true))
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                }
+            }
+        };
+        if spawn_failed {
+            notify_worker_exited(&self.shared.active_workers, &self.shared.done);
+        }
+        if let Some(callback) = followup_callback {
+            callback();
+        }
+        if let Some((reason, is_error)) = outcome {
+            if is_error {
+                self.shared.logger.error(
+                    "ddc_restore_skipped",
+                    &[
+                        ("resource_hash", FieldValue::Str(&rhash)),
+                        ("reason", FieldValue::Str(reason)),
+                    ],
+                );
+            } else {
+                self.shared.logger.info(
+                    "ddc_restore_skipped",
+                    &[
+                        ("resource_hash", FieldValue::Str(&rhash)),
+                        ("reason", FieldValue::Str(reason)),
+                    ],
+                );
+            }
+        }
+    }
+
+    /// Test helper returning whether a worker thread is currently active for `resource_id`.
+    #[cfg(test)]
+    pub fn is_worker_running(&self, resource_id: &str) -> bool {
+        self.shared
+            .state
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .slots
+            .get(&Self::key(resource_id))
+            .is_some_and(|s| s.worker_running)
+    }
+
+    /// Test helper waiting until all monitor workers finish.
+    #[cfg(test)]
+    pub fn wait_idle_for_test(&self) {
+        let _ = self.wait_all_workers_until(Instant::now() + Duration::from_secs(5));
+    }
+
+    /// Test helper returning whether the slot for `resource_id` is marked degraded.
+    #[cfg(test)]
+    pub fn is_slot_degraded(&self, resource_id: &str) -> bool {
+        self.shared
+            .state
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .slots
+            .get(&Self::key(resource_id))
+            .is_some_and(|s| s.degraded)
+    }
+}
+
+pub(super) fn try_start_slot_worker(
+    shared: &Arc<PoolShared>,
+    slot: &mut MonitorSlot,
+    key: String,
+    resource_id: String,
+) -> bool {
+    slot.worker_running = true;
+    shared.active_workers.fetch_add(1, Ordering::SeqCst);
+    if spawn_worker(Arc::clone(shared), key, resource_id) {
+        true
+    } else {
+        // No worker means no write: keep the intent pending and mark the slot degraded.
+        slot.worker_running = false;
+        slot.degraded = true;
+        false
+    }
+}
+
+pub(super) fn notify_worker_exited(active_workers: &AtomicUsize, done: &WorkerDone) {
+    let _done = done.mu.lock().unwrap_or_else(|p| p.into_inner());
+    active_workers.fetch_sub(1, Ordering::SeqCst);
+    done.cv.notify_all();
+}
+
+/// Ends a worker: releases its pool reference first, then signals completion (also on panic).
+///
+/// A waiter that observes zero active workers therefore also observes every worker-held
+/// `Arc<PoolShared>` released, so dropping the pool afterwards releases the journal's gate lease
+/// synchronously.
+struct WorkerExitGuard {
+    shared: Option<Arc<PoolShared>>,
+    active_workers: Arc<AtomicUsize>,
+    done: Arc<WorkerDone>,
+}
+
+impl Drop for WorkerExitGuard {
+    fn drop(&mut self) {
+        drop(self.shared.take());
+        notify_worker_exited(&self.active_workers, &self.done);
+    }
+}
+
+/// Starts a worker thread; returns false if the OS refused the thread.
+///
+/// Called with the pool state locked, so a failure is reported to the caller rather than
+/// handled here (re-locking would deadlock).
+fn spawn_worker(shared: Arc<PoolShared>, key: String, resource_id: String) -> bool {
+    let active_workers = Arc::clone(&shared.active_workers);
+    let done = Arc::clone(&shared.done);
+    std::thread::Builder::new()
+        .name("powertamer-ddc".to_string())
+        .spawn(move || {
+            let guard = WorkerExitGuard {
+                shared: Some(shared),
+                active_workers,
+                done,
+            };
+            if let Some(shared) = guard.shared.as_deref() {
+                worker_loop(shared, &key, &resource_id);
+            }
+        })
+        .is_ok()
+}

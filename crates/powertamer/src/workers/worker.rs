@@ -1,21 +1,19 @@
+use super::reconcile::{
+    check_fallback_instance, check_followup_authorization, find_restore_fallback,
+    log_fallback_rejection, log_missing_restore_attempt, schedule_restore_followups,
+};
 use super::{
     DesiredIntent, FALLBACK_VERIFY_INTERVAL_MS, FALLBACK_VERIFY_MAX_READS,
-    FALLBACK_VERIFY_WINDOW_MS, FollowupAuthorization, MonitorWorkerPool, NORMAL_DDC_MAX_ATTEMPTS,
-    PoolShared, PoolState, RestoreFollowup, RestoreFollowups, RestoreIntent,
-    SNAPSHOT_OUTPUTS_MAX_BYTES, SNAPSHOT_RECORD_ID_MAX_BYTES, WorkerCommand, WorkerIntent,
+    FALLBACK_VERIFY_WINDOW_MS, MonitorWorkerPool, NORMAL_DDC_MAX_ATTEMPTS, PoolShared, PoolState,
+    RestoreFollowup, RestoreIntent, WorkerCommand, WorkerIntent,
 };
 use crate::journal::model::{
     Confidence, EntryPhase, JournalEntry, MutationKind, Operation, PolicyLayer, resource_hash,
 };
-use crate::log::{FieldValue, Logger, push_json_string};
-use crate::monitors::connection::{
-    ConnectionEvidence, ConnectionQuery, ConnectorCandidate, evidence_for_instance,
-    find_connector_candidate,
-};
+use crate::log::FieldValue;
+use crate::monitors::connection::{ConnectionQuery, evidence_for_instance};
 use crate::monitors::ddc::{DdcError, RestoreMonitor};
-use crate::monitors::identity::{
-    MonitorPresence, RawDisplayOutput, extract_edid_model_id, resource_ids_equal,
-};
+use crate::monitors::identity::{MonitorPresence, resource_ids_equal};
 use crate::monitors::policy::{
     ControlMode, OffTrigger, PreCheckDecision, can_authorize_new_off, can_authorize_shared,
     evaluate_off_hardware_precheck,
@@ -26,8 +24,6 @@ use crate::monitors::quirks::{
 };
 use crate::monitors::{VCP_POWER_MODE, VCP_POWER_ON};
 use std::collections::HashSet;
-use std::fmt::Write as _;
-use std::sync::Arc;
 
 pub(super) fn worker_loop(shared: &PoolShared, key: &str, resource_id: &str) {
     loop {
@@ -448,7 +444,7 @@ fn reconcile_late_off_completion(
     }
 }
 
-fn check_restore_preconditions(
+pub(super) fn check_restore_preconditions(
     shared: &PoolShared,
     state: &PoolState,
     key: &str,
@@ -488,168 +484,6 @@ fn check_restore_preconditions(
     Ok(())
 }
 
-fn check_followup_authorization(
-    shared: &PoolShared,
-    state: &PoolState,
-    key: &str,
-    authorization: FollowupAuthorization,
-) -> Result<(), &'static str> {
-    let observations = shared
-        .restore_observations
-        .lock()
-        .unwrap_or_else(|p| p.into_inner());
-    if authorization.epoch != state.followup_epoch
-        || authorization.observation_generation != observations.generation
-        || state.shutting_down
-        || !state.followups_enabled
-        || observations.display_off
-        || observations.remote_or_disconnected
-        || observations
-            .locked
-            .is_some_and(|locked| locked != authorization.at_lock_screen)
-    {
-        return Err("followup_cancelled");
-    }
-    drop(observations);
-    if authorization.at_lock_screen
-        && !MonitorWorkerPool::effective_wake_at_lock_screen(
-            &state.instance_settings,
-            shared.quirks,
-            key,
-        )
-    {
-        return Err("wake_at_lock_screen_disabled");
-    }
-    Ok(())
-}
-
-fn schedule_restore_followups(
-    shared: &PoolShared,
-    key: &str,
-    cmd: &WorkerCommand,
-    verification: Option<Vec<JournalEntry>>,
-) {
-    let WorkerIntent::Restore(intent) = cmd.intent else {
-        return;
-    };
-    let (authorization, timed) = match intent.followup {
-        RestoreFollowup::Schedule(authorization) => (authorization, false),
-        RestoreFollowup::Timed(authorization) if verification.is_some() => (authorization, true),
-        _ => return,
-    };
-    let callback = {
-        let mut state = shared.state.lock().unwrap_or_else(|p| p.into_inner());
-        if check_followup_authorization(shared, &state, key, authorization).is_err()
-            || check_restore_preconditions(shared, &state, key, cmd).is_err()
-        {
-            return;
-        }
-        let Some(slot) = state.slots.get_mut(key) else {
-            return;
-        };
-        let verification = verification.map(Arc::from);
-        if timed {
-            // Keep the original deadlines, including any follow-up already queued.
-            if let Some(followups) = &mut slot.followups {
-                followups.verification = verification;
-            }
-        } else {
-            slot.followups = Some(RestoreFollowups {
-                generation: cmd.generation,
-                authorization,
-                started_ms: shared.clock.now_monotonic_ms(),
-                next: 0,
-                verification,
-            });
-        }
-        state.on_followups_changed.clone()
-    };
-    if let Some(callback) = callback {
-        callback();
-    }
-}
-
-fn check_fallback_instance(
-    shared: &PoolShared,
-    state: &PoolState,
-    resource_id: &str,
-    evidence: &ConnectionEvidence,
-    candidate: &ConnectorCandidate,
-) -> Result<(), &'static str> {
-    if !state.fallback_config_known {
-        return Err("config_unavailable");
-    }
-    let entries = shared.journal.entries();
-    let mut other_known_ids = state
-        .instance_settings
-        .keys()
-        .map(String::as_str)
-        .chain(entries.iter().map(|entry| entry.resource_id.as_str()))
-        .filter(|id| !resource_ids_equal(id, resource_id));
-    if other_known_ids
-        .clone()
-        .any(|id| resource_ids_equal(id, &candidate.resource_id))
-    {
-        return Err("known_other_instance");
-    }
-    let same_model_journal_entry = entries.iter().any(|entry| {
-        !resource_ids_equal(&entry.resource_id, resource_id)
-            && entry
-                .connection
-                .as_ref()
-                .is_some_and(|other| other.edid_model == evidence.edid_model)
-    });
-    // Config and legacy journal entries still use the existing inventory model classification.
-    let same_model_inventory_entry = extract_edid_model_id(resource_id).is_some_and(|model| {
-        other_known_ids.any(|id| extract_edid_model_id(id).as_deref() == Some(&model))
-    });
-    if same_model_journal_entry || same_model_inventory_entry {
-        return Err("multiple_known_instances");
-    }
-    Ok(())
-}
-
-fn find_restore_fallback(
-    shared: &PoolShared,
-    resource_id: &str,
-    outputs: &[RawDisplayOutput],
-    prior_entries: &[JournalEntry],
-) -> Result<(ConnectionEvidence, ConnectorCandidate), &'static str> {
-    let evidence = prior_entries[0]
-        .connection
-        .as_ref()
-        .ok_or("missing_connection_evidence")?;
-    for prior in &prior_entries[1..] {
-        match &prior.connection {
-            None => return Err("missing_connection_evidence"),
-            Some(other) if other != evidence => return Err("conflicting_connection_evidence"),
-            Some(_) => {}
-        }
-    }
-    let targets = shared
-        .discovery
-        .connection_targets(ConnectionQuery::Connector(evidence))
-        .map_err(|_| "connector_query_failed")?;
-    let candidate = find_connector_candidate(outputs, &targets, evidence)?;
-    if resource_ids_equal(resource_id, &candidate.resource_id) {
-        return Err("exact_identity_unavailable");
-    }
-    let state = shared.state.lock().unwrap_or_else(|p| p.into_inner());
-    check_fallback_instance(shared, &state, resource_id, evidence, &candidate)?;
-    Ok((evidence.clone(), candidate))
-}
-
-fn log_fallback_rejection(logger: &Logger, record_id: &str, hash: &str, reason: &str) {
-    logger.warn(
-        "ddc_restore_fallback_rejected",
-        &[
-            ("record_id", FieldValue::Str(record_id)),
-            ("resource_hash", FieldValue::Str(hash)),
-            ("reason", FieldValue::Str(reason)),
-        ],
-    );
-}
-
 fn revert_restore_intents(
     shared: &PoolShared,
     intents: &[JournalEntry],
@@ -669,90 +503,6 @@ fn revert_restore_intents(
         },
         &shared.logger,
     )
-}
-
-pub(super) fn log_missing_restore_attempt(
-    logger: &Logger,
-    record_id: &str,
-    hash: &str,
-    attempt: u32,
-    max_attempts: u32,
-    outputs: &[RawDisplayOutput],
-) {
-    logger.info(
-        "ddc_restore_attempt",
-        &[
-            ("record_id", FieldValue::Str(record_id)),
-            ("resource_hash", FieldValue::Str(hash)),
-            ("attempt", FieldValue::U64(u64::from(attempt))),
-            ("max_attempts", FieldValue::U64(u64::from(max_attempts))),
-            ("result", FieldValue::Str("device_missing")),
-            ("error_code", FieldValue::U64(0)),
-        ],
-    );
-    let mut json = String::from("[");
-    let mut truncated = false;
-    for (i, output) in outputs.iter().enumerate() {
-        let output_start = json.len();
-        if i != 0 {
-            json.push(',');
-        }
-        json.push_str(r#"{"display_name":"#);
-        push_json_string(&mut json, &output.display_name);
-        let _ = write!(
-            json,
-            r#","physical_monitor_count":{},"children":["#,
-            output.physical_monitor_count,
-        );
-        // Leave space for the closing bracket and brace of this output and the final bracket.
-        if json.len() + 3 > SNAPSHOT_OUTPUTS_MAX_BYTES {
-            json.truncate(output_start);
-            truncated = true;
-            break;
-        }
-        for (i, child) in output.devices.iter().enumerate() {
-            let child_start = json.len();
-            if i != 0 {
-                json.push(',');
-            }
-            json.push_str(r#"{"edid_model_id":"#);
-            if let Some(model) = extract_edid_model_id(&child.device_interface_id) {
-                push_json_string(&mut json, &model);
-            } else {
-                json.push_str("null");
-            }
-            let _ = write!(
-                json,
-                r#","device_hash":"{}","state_flags":{}}}"#,
-                resource_hash(&child.device_interface_id),
-                child.state_flags,
-            );
-            if json.len() + 3 > SNAPSHOT_OUTPUTS_MAX_BYTES {
-                json.truncate(child_start);
-                truncated = true;
-                break;
-            }
-        }
-        json.push_str("]}");
-        if truncated {
-            break;
-        }
-    }
-    json.push(']');
-    let record_id_end = record_id.floor_char_boundary(SNAPSHOT_RECORD_ID_MAX_BYTES);
-    logger.info(
-        "ddc_restore_missing_snapshot",
-        &[
-            ("record_id", FieldValue::Str(&record_id[..record_id_end])),
-            ("resource_hash", FieldValue::Str(hash)),
-            ("attempt", FieldValue::U64(u64::from(attempt))),
-            ("outputs", FieldValue::Json(&json)),
-            (
-                "truncated",
-                FieldValue::Bool(truncated || record_id_end < record_id.len()),
-            ),
-        ],
-    );
 }
 
 fn restore_observation_generation(shared: &PoolShared) -> u64 {
