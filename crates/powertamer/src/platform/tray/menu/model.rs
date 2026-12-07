@@ -8,6 +8,10 @@ pub(in crate::platform::tray) struct Item {
     pub(in crate::platform::tray) checked: Option<bool>,
 }
 
+/// Status rows that only restate what the menu already shows: the core is running,
+/// and the keep-awake check mark. The tooltip keeps them, since it has no check mark.
+const CONFIRMATION_ONLY: [&str; 2] = ["tray-status-ready", "tray-status-keep-awake"];
+
 pub(in crate::platform::tray) fn items(
     state: TrayState,
     has_logs_path: bool,
@@ -15,12 +19,17 @@ pub(in crate::platform::tray) fn items(
     notice: Option<&str>,
     text: impl Fn(&str) -> String,
 ) -> Vec<Item> {
-    let status = state.status_keys().into_iter().flatten().map(|key| Item {
-        label: text(key),
-        action: None,
-        enabled: false,
-        checked: None,
-    });
+    let status = state
+        .status_keys()
+        .into_iter()
+        .flatten()
+        .filter(|key| !CONFIRMATION_ONLY.contains(key))
+        .map(|key| Item {
+            label: text(key),
+            action: None,
+            enabled: false,
+            checked: None,
+        });
     let autostart_status =
         notice
             .into_iter()
@@ -152,7 +161,6 @@ mod tests {
                 .map(|row| row.label.as_str())
                 .collect::<Vec<_>>(),
             [
-                "tray-status-ready",
                 "tray-status-keep-awake-inactive",
                 "tray-status-autostart-unknown",
             ]
@@ -161,10 +169,10 @@ mod tests {
             rows.iter().filter_map(|row| row.action).collect::<Vec<_>>(),
             MenuAction::ALL
         );
-        assert_eq!(rows[3].checked, Some(true));
-        assert_eq!(rows[6].checked, Some(false));
-        assert!(rows[..7].iter().all(|row| !row.enabled));
-        assert!(rows[7].enabled);
+        assert_eq!(rows[2].checked, Some(true));
+        assert_eq!(rows[5].checked, Some(false));
+        assert!(rows[..6].iter().all(|row| !row.enabled));
+        assert!(rows[6].enabled);
 
         let degraded = TrayState::from_core(
             MonitorStatus {
@@ -191,12 +199,12 @@ mod tests {
     fn navigation_wraps_and_skips_disabled_items() {
         let state = TrayState::from_core(MonitorStatus::default(), false, false, true);
         let rows = items(state, false, AutostartItem::default(), None, str::to_owned);
-        assert_eq!(navigate(&rows, None, Direction::First), Some(2));
-        assert_eq!(navigate(&rows, None, Direction::Last), Some(6));
-        assert_eq!(navigate(&rows, Some(6), Direction::Next), Some(2));
-        assert_eq!(navigate(&rows, Some(2), Direction::Next), Some(6));
-        assert_eq!(navigate(&rows, Some(2), Direction::Previous), Some(6));
-        assert_eq!(navigate(&rows, None, Direction::Previous), Some(6));
+        assert_eq!(navigate(&rows, None, Direction::First), Some(1));
+        assert_eq!(navigate(&rows, None, Direction::Last), Some(5));
+        assert_eq!(navigate(&rows, Some(5), Direction::Next), Some(1));
+        assert_eq!(navigate(&rows, Some(1), Direction::Next), Some(5));
+        assert_eq!(navigate(&rows, Some(1), Direction::Previous), Some(5));
+        assert_eq!(navigate(&rows, None, Direction::Previous), Some(5));
         assert_eq!(navigate(&[], None, Direction::Next), None);
     }
 

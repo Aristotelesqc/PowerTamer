@@ -31,8 +31,8 @@ use windows_sys::Win32::UI::Shell::{
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreatePopupMenu, DestroyMenu, EndMenu, FindWindowW, GetCursorPos, HMENU,
     MF_CHECKED, MF_GRAYED, MF_STRING, PostMessageW, SPI_GETHIGHCONTRAST, SW_SHOWNORMAL,
-    SetForegroundWindow, SystemParametersInfoW, TPM_BOTTOMALIGN, TPM_RETURNCMD, TPM_RIGHTBUTTON,
-    TrackPopupMenu, WM_CONTEXTMENU, WM_NULL,
+    SetForegroundWindow, SystemParametersInfoW, TPM_BOTTOMALIGN, TPM_CENTERALIGN, TPM_RETURNCMD,
+    TPM_RIGHTBUTTON, TrackPopupMenu, WM_CONTEXTMENU, WM_NULL,
 };
 use windows_sys::w;
 
@@ -66,6 +66,19 @@ fn callback_point(wparam: WPARAM) -> POINT {
     POINT {
         x: i32::from(wparam as i16),
         y: i32::from((wparam >> 16) as i16),
+    }
+}
+
+/// Windows 11 centers tray menus on the icon. A point on the icon moves to its
+/// horizontal center; the menu placement then clamps to the screen edges.
+fn center_on_icon(anchor: POINT, icon: RECT) -> POINT {
+    if (icon.left..icon.right).contains(&anchor.x) && (icon.top..icon.bottom).contains(&anchor.y) {
+        POINT {
+            x: icon.left + (icon.right - icon.left) / 2,
+            ..anchor
+        }
+    } else {
+        anchor
     }
 }
 
@@ -110,6 +123,9 @@ impl MenuRequest {
                 // SAFETY: cursor is writable.
                 keyboard = unsafe { GetCursorPos(&mut cursor) } != 0
                     && (cursor.x != anchor.x || cursor.y != anchor.y);
+            }
+            if has_icon {
+                anchor = center_on_icon(anchor, icon);
             }
         }
         Self { anchor, keyboard }
@@ -304,7 +320,7 @@ impl<'a> Adapter<'a> {
             SetLastError(0);
             let command = TrackPopupMenu(
                 menu.0,
-                TPM_RETURNCMD | TPM_RIGHTBUTTON | alignment,
+                TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_CENTERALIGN | alignment,
                 anchor.x,
                 anchor.y,
                 0,
@@ -564,6 +580,20 @@ mod tests {
         assert!(opens_menu(event(ICON_ID, NIN_KEYSELECT)));
         assert!(!opens_menu(event(ICON_ID, WM_RBUTTONUP)));
         assert!(!opens_menu(event(ICON_ID + 1, WM_CONTEXTMENU)));
+    }
+
+    #[test]
+    fn menu_anchor_centers_on_the_icon_it_falls_on() {
+        let icon = RECT {
+            left: 100,
+            top: 1040,
+            right: 132,
+            bottom: 1080,
+        };
+        let on = center_on_icon(POINT { x: 104, y: 1070 }, icon);
+        assert_eq!((on.x, on.y), (116, 1070));
+        let off = center_on_icon(POINT { x: 90, y: 1070 }, icon);
+        assert_eq!((off.x, off.y), (90, 1070));
     }
 
     #[test]

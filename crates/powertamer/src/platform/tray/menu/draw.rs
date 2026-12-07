@@ -1,31 +1,29 @@
-use super::super::{accent_shade, high_contrast, last_failure, registry};
+use super::super::{high_contrast, last_failure, registry};
 use super::model::Item;
 use crate::tray::Failure;
-use crate::tray::render::{Rgb, contrast};
+use crate::tray::render::Rgb;
 use std::mem::size_of;
 use std::ptr::{null, null_mut};
 use windows_sys::Win32::Foundation::{COLORREF, HWND, POINT, RECT};
 use windows_sys::Win32::Graphics::Dwm::{
     DWMSBT_NONE, DWMSBT_TRANSIENTWINDOW, DWMWA_SYSTEMBACKDROP_TYPE, DWMWA_USE_IMMERSIVE_DARK_MODE,
-    DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUNDSMALL, DwmExtendFrameIntoClientArea,
+    DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND, DwmExtendFrameIntoClientArea,
     DwmSetWindowAttribute,
 };
 use windows_sys::Win32::Graphics::Gdi::{
     BeginPaint, COLOR_GRAYTEXT, COLOR_HIGHLIGHT, COLOR_HIGHLIGHTTEXT, COLOR_MENU, COLOR_MENUTEXT,
-    CreateFontIndirectW, CreateSolidBrush, DT_CALCRECT, DT_END_ELLIPSIS, DT_HIDEPREFIX,
-    DT_SINGLELINE, DT_VCENTER, DeleteObject, DrawTextW, EndPaint, FillRect, GetDC, GetSysColor,
-    HDC, HFONT, PAINTSTRUCT, ReleaseDC, SelectObject, SetBkMode, SetTextColor, TRANSPARENT,
+    CreateFontIndirectW, CreateSolidBrush, DT_CALCRECT, DT_CENTER, DT_END_ELLIPSIS, DT_HIDEPREFIX,
+    DT_NOCLIP, DT_NOPREFIX, DT_SINGLELINE, DT_VCENTER, DeleteObject, DrawTextW, EndPaint, FillRect,
+    GetDC, GetSysColor, GetTextFaceW, HDC, HFONT, LOGFONTW, PAINTSTRUCT, ReleaseDC, SelectObject,
+    SetBkMode, SetTextColor, TRANSPARENT,
 };
 use windows_sys::Win32::System::Registry::RRF_RT_REG_DWORD;
 use windows_sys::Win32::UI::Controls::{
     BPBF_TOPDOWNDIB, BeginBufferedPaint, BufferedPaintInit, BufferedPaintUnInit, EndBufferedPaint,
     GetBufferedPaintBits, MARGINS,
 };
-use windows_sys::Win32::UI::HiDpi::{GetSystemMetricsForDpi, SystemParametersInfoForDpi};
-use windows_sys::Win32::UI::WindowsAndMessaging::{
-    NONCLIENTMETRICSW, SM_CXEDGE, SM_CXMENUCHECK, SM_CYEDGE, SM_CYMENU, SM_CYMENUCHECK,
-    SPI_GETNONCLIENTMETRICS,
-};
+use windows_sys::Win32::UI::HiDpi::SystemParametersInfoForDpi;
+use windows_sys::Win32::UI::WindowsAndMessaging::{NONCLIENTMETRICSW, SPI_GETNONCLIENTMETRICS};
 use windows_sys::w;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -37,12 +35,11 @@ struct Colors {
     disabled: Rgb,
     highlight: Rgb,
     highlight_text: Rgb,
-    accent: Rgb,
     divider: Rgb,
 }
 
 impl Colors {
-    fn select(light: bool, system: Self, high_contrast: bool, accent: Option<Rgb>) -> Self {
+    fn select(light: bool, system: Self, high_contrast: bool) -> Self {
         if high_contrast {
             return system;
         }
@@ -70,9 +67,6 @@ impl Colors {
             disabled: if light { system.disabled } else { blend(36) },
             highlight,
             highlight_text: text,
-            accent: accent
-                .filter(|&rgb| contrast(rgb, highlight) >= 3.0)
-                .unwrap_or(text),
             divider: if light { blend(6) } else { blend(8) },
         }
     }
@@ -93,7 +87,6 @@ pub(super) struct Appearance {
     colors: Colors,
     /// The tint opacity when the acrylic backdrop is active.
     acrylic: Option<u8>,
-    high_contrast: bool,
 }
 
 impl Appearance {
@@ -105,11 +98,6 @@ impl Appearance {
         };
         let light = enabled(w!("AppsUseLightTheme"));
         let high_contrast = high_contrast();
-        let accent = if high_contrast {
-            None
-        } else {
-            accent_shade(light)
-        };
         // SAFETY: These are documented system color indices.
         let system_color = |index| {
             let [r, g, b, _] = unsafe { GetSysColor(index) }.to_le_bytes();
@@ -122,21 +110,16 @@ impl Appearance {
             disabled: system_color(COLOR_GRAYTEXT),
             highlight: system_color(COLOR_HIGHLIGHT),
             highlight_text: system_color(COLOR_HIGHLIGHTTEXT),
-            accent: system_color(COLOR_HIGHLIGHTTEXT),
             divider: system_color(COLOR_GRAYTEXT),
         };
-        let colors = Colors::select(light, system, high_contrast, accent);
+        let colors = Colors::select(light, system, high_contrast);
         let acrylic = configure_frame(
             hwnd,
             light,
             !high_contrast && enabled(w!("EnableTransparency")),
         )
         .then(|| tint_alpha(light));
-        Self {
-            colors,
-            acrylic,
-            high_contrast,
-        }
+        Self { colors, acrylic }
     }
 }
 
@@ -147,7 +130,7 @@ fn configure_frame(hwnd: HWND, light: bool, transparency: bool) -> bool {
             DwmSetWindowAttribute(hwnd, attribute as u32, (&value as *const i32).cast(), 4) >= 0
         }
     };
-    set(DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUNDSMALL);
+    set(DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND);
     // A dark app preference enables dark chrome. The composition attributes are optional.
     let themed = set(DWMWA_USE_IMMERSIVE_DARK_MODE, i32::from(!light));
     if transparency && themed && set(DWMWA_SYSTEMBACKDROP_TYPE, DWMSBT_TRANSIENTWINDOW) {
@@ -166,15 +149,55 @@ fn configure_frame(hwnd: HWND, light: bool, transparency: bool) -> bool {
     false
 }
 
+/// WinUI MenuFlyout metrics, in effective pixels, from the pinned
+/// `MenuFlyout_themeresources.xaml`: presenter padding `0,2,0,2`, item margin `4,2,4,2`,
+/// narrow item padding `11,4,11,5`, check placeholder `28`, 12 px check glyph,
+/// 1 px separator with `1` padding, and `ControlCornerRadius` on the hover fill.
+mod metric {
+    pub(super) const PRESENTER_PADDING_Y: i32 = 2;
+    pub(super) const ITEM_MARGIN_X: i32 = 4;
+    pub(super) const ITEM_MARGIN_Y: i32 = 2;
+    pub(super) const ITEM_PADDING_LEFT: i32 = 11;
+    pub(super) const ITEM_PADDING_TOP: i32 = 4;
+    pub(super) const ITEM_PADDING_RIGHT: i32 = 11;
+    pub(super) const ITEM_PADDING_BOTTOM: i32 = 5;
+    pub(super) const CHECK_PLACEHOLDER: i32 = 28;
+    pub(super) const CHECK_GLYPH: i32 = 12;
+    pub(super) const SEPARATOR: i32 = 1;
+    pub(super) const SEPARATOR_PADDING_Y: i32 = 1;
+    pub(super) const CORNER_RADIUS: i32 = 4;
+    /// `ControlContentThemeFontSize` (14) over the classic menu font size (12):
+    /// keeps the user's text-size setting while matching WinUI's body size.
+    pub(super) const FONT_SCALE: (i32, i32) = (7, 6);
+    /// Body line height for 14 px text.
+    pub(super) const LINE_HEIGHT: i32 = 20;
+}
+
+/// Preferred faces, matching WinUI's `ContentControlThemeFontFamily` and
+/// `SymbolThemeFontFamily`. Each falls back when the face is not installed.
+const TEXT_FACE: &str = "Segoe UI Variable Text";
+const SYMBOL_FACES: [&str; 2] = ["Segoe Fluent Icons", "Segoe MDL2 Assets"];
+/// `ToggleMenuFlyoutItem`'s CheckGlyph (`&#xE73E;`).
+const CHECK_GLYPH: u16 = 0xE73E;
+
+pub(super) fn scale(epx: i32, dpi: u32) -> i32 {
+    (epx * dpi as i32 + 48) / 96
+}
+
 pub(super) struct Layout {
     pub(super) width: i32,
     pub(super) height: i32,
     pub(super) rows: Vec<RECT>,
     dividers: Vec<RECT>,
-    padding: i32,
-    check: POINT,
+    margin_y: i32,
+    text_left: i32,
+    text_right: i32,
+    check_left: i32,
+    check_size: i32,
+    radius: i32,
     labels: Vec<Vec<u16>>,
     font: Font,
+    symbols: Option<Font>,
 }
 
 impl Layout {
@@ -201,27 +224,47 @@ impl Layout {
         {
             return Err(last_failure("custom_menu_metrics"));
         }
-        // SAFETY: lfMenuFont is populated by Windows.
-        let font = Font(unsafe { CreateFontIndirectW(&metrics.lfMenuFont) });
-        if font.0.is_null() {
-            return Err(last_failure("custom_menu_font"));
-        }
+        let px = |epx| scale(epx, dpi);
+        let mut text_font = metrics.lfMenuFont;
+        let (num, den) = metric::FONT_SCALE;
+        text_font.lfHeight =
+            (text_font.lfHeight * num + text_font.lfHeight.signum() * den / 2) / den;
+        let font = match create_font(hwnd, text_font, &[TEXT_FACE])? {
+            Some(font) => font,
+            None => create_font(hwnd, text_font, &[])?
+                .ok_or_else(|| last_failure("custom_menu_font"))?,
+        };
+        let mut symbol_font = metrics.lfMenuFont;
+        symbol_font.lfHeight = -px(metric::CHECK_GLYPH);
+        symbol_font.lfWeight = 400;
+        symbol_font.lfItalic = 0;
+        let symbols = if items.iter().any(|item| item.checked.is_some()) {
+            create_font(hwnd, symbol_font, &SYMBOL_FACES)?
+        } else {
+            None
+        };
         let labels: Vec<Vec<_>> = items
             .iter()
             .map(|item| item.label.encode_utf16().collect())
             .collect();
         let label_size = measure_labels(hwnd, &font, &labels)?;
-        // SAFETY: These metrics are expressed in pixels for the window's DPI.
-        let metric = |index| unsafe { GetSystemMetricsForDpi(index, dpi) }.max(1);
-        let padding = metric(SM_CXEDGE) * 2;
-        let inset_y = metric(SM_CYEDGE);
-        let check = POINT {
-            x: metric(SM_CXMENUCHECK),
-            y: metric(SM_CYMENUCHECK),
+        let margin_x = px(metric::ITEM_MARGIN_X);
+        let margin_y = px(metric::ITEM_MARGIN_Y);
+        let check_left = margin_x + px(metric::ITEM_PADDING_LEFT);
+        let placeholder = if items.iter().any(|item| item.checked.is_some()) {
+            px(metric::CHECK_PLACEHOLDER)
+        } else {
+            0
         };
-        let row_height = metric(SM_CYMENU).max(label_size.y.max(check.y) + 2 * inset_y);
-        let width = (label_size.x + check.x + 5 * padding).min(work.right - work.left);
-        let mut y = inset_y;
+        let text_left = check_left + placeholder;
+        let text_right = px(metric::ITEM_PADDING_RIGHT) + margin_x;
+        let row_height = px(metric::ITEM_PADDING_TOP)
+            + label_size.y.max(px(metric::LINE_HEIGHT))
+            + px(metric::ITEM_PADDING_BOTTOM);
+        let width = (text_left + label_size.x + text_right).min(work.right - work.left);
+        let separator = px(metric::SEPARATOR).max(1);
+        let separator_padding = px(metric::SEPARATOR_PADDING_Y);
+        let mut y = px(metric::PRESENTER_PADDING_Y);
         let mut rows = Vec::with_capacity(items.len());
         let mut dividers = Vec::new();
         for (index, item) in items.iter().enumerate() {
@@ -230,23 +273,24 @@ impl Layout {
                     || (item.action.is_some() && items[index - 1].action.is_none()))
             {
                 dividers.push(RECT {
-                    left: 2 * padding,
-                    top: y + inset_y,
-                    right: width - 2 * padding,
-                    bottom: y + 2 * inset_y,
+                    left: 0,
+                    top: y + separator_padding,
+                    right: width,
+                    bottom: y + separator_padding + separator,
                 });
-                y += 3 * inset_y;
+                y += 2 * separator_padding + separator;
             }
+            y += margin_y;
             rows.push(RECT {
-                left: padding,
+                left: margin_x,
                 top: y,
-                right: width - padding,
+                right: width - margin_x,
                 bottom: y + row_height,
             });
-            y += row_height;
+            y += row_height + margin_y;
         }
-        let height = y + inset_y;
-        if width <= check.x + 5 * padding || height > work.bottom - work.top {
+        let height = y + px(metric::PRESENTER_PADDING_Y);
+        if width <= text_left + text_right || height > work.bottom - work.top {
             // The classic menu can scroll on work areas too short for the full list.
             return Err(Failure {
                 stage: "custom_menu_work_area",
@@ -258,17 +302,85 @@ impl Layout {
             height,
             rows,
             dividers,
-            padding,
-            check,
+            margin_y,
+            text_left,
+            text_right,
+            check_left,
+            check_size: px(metric::CHECK_GLYPH),
+            radius: px(metric::CORNER_RADIUS),
             labels,
             font,
+            symbols,
         })
     }
 
+    /// Rows own their margins too, so the pointer never falls between two rows.
     pub(super) fn hit(&self, point: POINT) -> Option<usize> {
+        (point.x >= 0 && point.x < self.width).then_some(())?;
         self.rows.iter().position(|row| {
-            point.x >= row.left && point.x < row.right && point.y >= row.top && point.y < row.bottom
+            point.y >= row.top - self.margin_y && point.y < row.bottom + self.margin_y
         })
+    }
+}
+
+/// Creates the font with the first installed face of `faces`, or with the face already
+/// in `font` when `faces` is empty. Returns `None` when no listed face is installed.
+fn create_font(hwnd: HWND, mut font: LOGFONTW, faces: &[&str]) -> Result<Option<Font>, Failure> {
+    let wanted: Vec<Vec<u16>> = if faces.is_empty() {
+        vec![
+            font.lfFaceName
+                .iter()
+                .copied()
+                .take_while(|&unit| unit != 0)
+                .collect(),
+        ]
+    } else {
+        faces
+            .iter()
+            .map(|face| face.encode_utf16().collect())
+            .collect()
+    };
+    for face in wanted {
+        if face.len() >= font.lfFaceName.len() {
+            continue;
+        }
+        font.lfFaceName = [0; 32];
+        font.lfFaceName[..face.len()].copy_from_slice(&face);
+        // SAFETY: font is a complete LOGFONTW with a NUL-terminated face name.
+        let created = Font(unsafe { CreateFontIndirectW(&font) });
+        if created.0.is_null() {
+            return Err(last_failure("custom_menu_font"));
+        }
+        // GDI silently substitutes a missing face, so compare the face it selected.
+        if faces.is_empty() || selected_face(hwnd, &created)? == face {
+            return Ok(Some(created));
+        }
+    }
+    Ok(None)
+}
+
+fn selected_face(hwnd: HWND, font: &Font) -> Result<Vec<u16>, Failure> {
+    // SAFETY: The DC and font are live for the duration of the query.
+    unsafe {
+        let dc = GetDC(hwnd);
+        if dc.is_null() {
+            return Err(last_failure("custom_menu_measure_dc"));
+        }
+        let previous = SelectObject(dc, font.0);
+        let mut face = [0u16; 32];
+        let len = if previous.is_null() {
+            0
+        } else {
+            let len = GetTextFaceW(dc, face.len() as i32, face.as_mut_ptr());
+            SelectObject(dc, previous);
+            len
+        };
+        ReleaseDC(hwnd, dc);
+        Ok(face[..usize::try_from(len).unwrap_or(0).min(face.len())]
+            .iter()
+            .copied()
+            .take_while(|&unit| unit != 0)
+            .collect())
     }
 }
 
@@ -464,16 +576,8 @@ fn draw_rows(
             && items.iter().enumerate().all(|(index, item)| {
                 let row = layout.rows[index];
                 let highlighted = selected == Some(index);
-                if highlighted {
-                    let stripe = RECT {
-                        right: row.left + (layout.padding / 2).max(1),
-                        ..row
-                    };
-                    if !fill(dc, &row, colors.highlight)
-                        || (!appearance.high_contrast && !fill(dc, &stripe, colors.accent))
-                    {
-                        return false;
-                    }
+                if highlighted && !fill_rounded(dc, &row, layout.radius, colors.highlight) {
+                    return false;
                 }
                 let text = if item.action.is_none() {
                     colors.secondary
@@ -485,8 +589,8 @@ fn draw_rows(
                     colors.text
                 };
                 let mut label_rect = RECT {
-                    left: row.left + 2 * layout.padding + layout.check.x,
-                    right: row.right - layout.padding,
+                    left: layout.text_left,
+                    right: layout.width - layout.text_right,
                     ..row
                 };
                 SetTextColor(dc, colorref(text));
@@ -506,12 +610,7 @@ fn draw_rows(
                     return false;
                 }
                 if item.checked == Some(true) {
-                    let mark = if appearance.high_contrast || !item.enabled {
-                        text
-                    } else {
-                        colors.accent
-                    };
-                    return draw_check(dc, &row, layout, mark);
+                    return draw_check(dc, &row, layout);
                 }
                 true
             });
@@ -520,27 +619,84 @@ fn draw_rows(
     }
 }
 
-fn draw_check(dc: HDC, row: &RECT, layout: &Layout, color: Rgb) -> bool {
-    use windows_sys::Win32::Graphics::Gdi::{CreatePen, LineTo, MoveToEx, PS_SOLID};
-    let x = row.left + layout.padding;
-    let y = (row.top + row.bottom) / 2;
-    let size = layout.check.x.min(layout.check.y);
-    // The points define the check's shape within Windows' menu-check metric.
+fn fill_rounded(dc: HDC, rect: &RECT, radius: i32, color: Rgb) -> bool {
+    use windows_sys::Win32::Graphics::Gdi::{GetStockObject, NULL_PEN, RoundRect};
+    // SAFETY: The brush is owned here and deselected before deletion; the pen is stock.
+    unsafe {
+        let brush = CreateSolidBrush(colorref(color));
+        if brush.is_null() {
+            return false;
+        }
+        let old_brush = SelectObject(dc, brush);
+        let old_pen = SelectObject(dc, GetStockObject(NULL_PEN));
+        // With a null pen, RoundRect fills up to but excluding the right and bottom edges.
+        let drawn = !old_brush.is_null()
+            && !old_pen.is_null()
+            && RoundRect(
+                dc,
+                rect.left,
+                rect.top,
+                rect.right + 1,
+                rect.bottom + 1,
+                2 * radius,
+                2 * radius,
+            ) != 0;
+        if !old_pen.is_null() {
+            SelectObject(dc, old_pen);
+        }
+        if !old_brush.is_null() {
+            SelectObject(dc, old_brush);
+        }
+        DeleteObject(brush);
+        drawn
+    }
+}
+
+/// Draws the check in the row's text color, as WinUI's ToggleMenuFlyoutItem does.
+/// The text color is already selected into the DC.
+fn draw_check(dc: HDC, row: &RECT, layout: &Layout) -> bool {
+    let mut cell = RECT {
+        left: layout.check_left,
+        right: layout.check_left + layout.check_size,
+        ..*row
+    };
+    if let Some(symbols) = &layout.symbols {
+        // SAFETY: dc and the symbol font are live; the text font is restored afterwards.
+        unsafe {
+            let previous = SelectObject(dc, symbols.0);
+            if previous.is_null() {
+                return false;
+            }
+            let drawn = DrawTextW(
+                dc,
+                &CHECK_GLYPH,
+                1,
+                &mut cell,
+                DT_SINGLELINE | DT_VCENTER | DT_CENTER | DT_NOCLIP | DT_NOPREFIX,
+            ) != 0;
+            SelectObject(dc, previous);
+            return drawn;
+        }
+    }
+    draw_check_lines(dc, &cell, layout.check_size)
+}
+
+/// Fallback when no symbol font is installed.
+fn draw_check_lines(dc: HDC, cell: &RECT, size: i32) -> bool {
+    use windows_sys::Win32::Graphics::Gdi::{CreatePen, GetTextColor, LineTo, MoveToEx, PS_SOLID};
+    let x = cell.left;
+    let y = (cell.top + cell.bottom) / 2;
     // SAFETY: The pen is deselected before deletion.
     unsafe {
-        let pen = CreatePen(
-            PS_SOLID,
-            layout.padding.div_euclid(2).max(1),
-            colorref(color),
-        );
+        let pen = CreatePen(PS_SOLID, (size / 8).max(1), GetTextColor(dc));
         if pen.is_null() {
             return false;
         }
         let old = SelectObject(dc, pen);
         let drawn = !old.is_null()
-            && MoveToEx(dc, x + size / 4, y, null_mut()) != 0
-            && LineTo(dc, x + size / 2, y + size / 4) != 0
-            && LineTo(dc, x + size, y - size / 4) != 0;
+            && MoveToEx(dc, x, y, null_mut()) != 0
+            && LineTo(dc, x + size / 3, y + size / 3) != 0
+            && LineTo(dc, x + size, y - size / 3) != 0;
         if !old.is_null() {
             SelectObject(dc, old);
         }
@@ -554,7 +710,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn high_contrast_uses_system_colors_and_ignores_theme_and_accent() {
+    fn high_contrast_uses_system_colors_and_ignores_theme() {
         let system = Colors {
             surface: [11; 3],
             text: [22; 3],
@@ -562,16 +718,15 @@ mod tests {
             disabled: [33; 3],
             highlight: [44; 3],
             highlight_text: [55; 3],
-            accent: [55; 3],
             divider: [33; 3],
         };
         for light in [false, true] {
-            assert_eq!(Colors::select(light, system, true, Some([66; 3])), system);
+            assert_eq!(Colors::select(light, system, true), system);
         }
     }
 
     #[test]
-    fn app_theme_selects_surface_and_checks_accent_contrast() {
+    fn app_theme_selects_winui_menu_surface() {
         let system = Colors {
             surface: [245; 3],
             text: [10; 3],
@@ -579,15 +734,12 @@ mod tests {
             disabled: [106; 3],
             highlight: [80; 3],
             highlight_text: [255; 3],
-            accent: [255; 3],
             divider: [106; 3],
         };
-        let dark = Colors::select(false, system, false, Some([240; 3]));
-        let light = Colors::select(true, system, false, Some([240; 3]));
+        let dark = Colors::select(false, system, false);
+        let light = Colors::select(true, system, false);
         assert_eq!(dark.surface, [0x2c; 3]);
-        assert_eq!(dark.accent, [240; 3]);
         assert_eq!(light.surface, [0xf9; 3]);
-        assert_eq!(light.accent, system.text);
     }
 
     #[test]
@@ -599,16 +751,23 @@ mod tests {
             disabled: [109; 3],
             highlight: [0, 120, 215],
             highlight_text: [255; 3],
-            accent: [255; 3],
             divider: [109; 3],
         };
-        let dark = Colors::select(false, system, false, None);
+        let dark = Colors::select(false, system, false);
         // White at 6 %, 36 % and 8 % over #2C2C2C.
         assert_eq!(dark.highlight, [0x39; 3]);
         assert_eq!(dark.disabled, [0x78; 3]);
         assert_eq!(dark.secondary, [0xce; 3]);
         assert_eq!(dark.divider, [0x3d; 3]);
         assert_eq!(dark.text, [0xff; 3]);
+    }
+
+    #[test]
+    fn winui_metrics_scale_with_dpi() {
+        assert_eq!(scale(metric::ITEM_PADDING_LEFT, 96), 11);
+        assert_eq!(scale(metric::ITEM_PADDING_LEFT, 144), 17);
+        assert_eq!(scale(metric::ITEM_MARGIN_Y, 120), 3);
+        assert_eq!(scale(metric::LINE_HEIGHT, 192), 40);
     }
 
     #[test]
