@@ -1,6 +1,7 @@
-> Prompt given to Gemini Deep Research for the first revision of
-> [the locked-session display report](2026-12-06-locked-session-display.md). Revision 2.1, the
-> version kept in the repository, follows two GPT-6.2 peer reviews whose texts are not stored here.
+> Prompt given to Gemini 4 Neon (Deep Research) for the first revision of
+> [the locked-session display report](2026-12-06-locked-session-display.md). The prompts for
+> revisions 2 and 2.1 were the two GPT-6.2 peer reviews, whose texts are not stored here.
+> Revision 2.1 is the version kept in the repository.
 
 ```text
 # Research: what Windows 11 does with displays in a locked session

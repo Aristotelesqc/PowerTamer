@@ -1,6 +1,7 @@
-> **Provenance.** Gemini Deep Research, revision 2.1, received 2026-12-06. Prompt:
-> [2026-12-06-locked-session-display-prompt.md](2026-12-06-locked-session-display-prompt.md).
-> GPT-6.2 peer-reviewed revisions 1 and 2; revision 2.1 answers the second review (Appendix A
+> **Provenance.** Gemini 4 Neon (Deep Research), revision 2.1, received 2026-12-06. Prompt for
+> revision 1: [2026-12-06-locked-session-display-prompt.md](2026-12-06-locked-session-display-prompt.md).
+> The prompts for revisions 2 and 2.1 were GPT-6.2's peer reviews of revisions 1 and 2; revision
+> 2.1 answers the second review (Appendix A
 > takes each item in turn, Appendix B lists the changes). Revisions 1 and 2 and both reviews are
 > not stored here. The model read the repository at `40813ef` (Appendix C lists what it fetched).
 > GPT-6.2's verdict on revision 2.1: accept as a research input, with no change to the ADRs. The
