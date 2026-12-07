@@ -2,6 +2,7 @@ mod app;
 mod brand;
 mod ico;
 mod json;
+mod menu;
 mod tray;
 
 use std::collections::BTreeMap;
@@ -46,11 +47,13 @@ fn run() -> Result<(), String> {
     let app_dir = icons_dir.join("app");
     let brand_dir = assets_dir.join("brand");
     let tray_dir = icons_dir.join("tray");
+    let menu_dir = icons_dir.join("menu");
     let generated_dir = icons_dir.join("generated");
 
     let app_out = app::build_app_icons(&app_dir)?;
     let brand_out = brand::build_brand_assets(&brand_dir, &app_dir.join("app-256.svg"))?;
     let tray_out = tray::build_tray_icons(&tray_dir)?;
+    let menu_out = menu::build_menu_icons(&menu_dir)?;
 
     let summary = &tray_out.tint_summary;
     println!(
@@ -63,11 +66,12 @@ fn run() -> Result<(), String> {
         brand_out.font_faces
     );
 
-    let manifest = serialize_manifest(&app_out, &brand_out, &tray_out);
+    let manifest = serialize_manifest(&app_out, &brand_out, &menu_out, &tray_out);
     let mut expected = BTreeMap::new();
     expected.extend(app_out.files);
     expected.extend(brand_out.files);
     expected.extend(tray_out.files);
+    expected.extend(menu_out.files);
     expected.insert("manifest.json".to_string(), manifest.into_bytes());
 
     match mode {
@@ -87,12 +91,13 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Mode, String> {
 fn serialize_manifest(
     app_out: &app::AppBuildOutput,
     brand_out: &brand::BrandBuildOutput,
+    menu_out: &menu::MenuBuildOutput,
     tray_out: &tray::TrayBuildOutput,
 ) -> String {
     let mut out = String::new();
     out.push_str("{\n");
 
-    // Top-level keys are written in alphabetical order: app, brand, rings, roles, tray.
+    // Top-level keys are written in alphabetical order: app, brand, menu, rings, roles, tray.
     out.push_str("  \"app\": [\n");
     for (idx, (size, source)) in app_out.manifest_entries.iter().enumerate() {
         let comma = if idx + 1 < app_out.manifest_entries.len() {
@@ -123,6 +128,22 @@ fn serialize_manifest(
             entry.width,
             entry.height,
             json::escape_string(&entry.source)
+        );
+    }
+    out.push_str("  ],\n");
+
+    out.push_str("  \"menu\": [\n");
+    for (idx, (output, size, source)) in menu_out.manifest_entries.iter().enumerate() {
+        let comma = if idx + 1 < menu_out.manifest_entries.len() {
+            ","
+        } else {
+            ""
+        };
+        let _ = writeln!(
+            out,
+            "    {{ \"output\": {}, \"size\": {size}, \"source\": {} }}{comma}",
+            json::escape_string(output),
+            json::escape_string(source)
         );
     }
     out.push_str("  ],\n");

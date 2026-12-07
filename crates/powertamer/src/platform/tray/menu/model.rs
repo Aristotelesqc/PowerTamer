@@ -6,17 +6,25 @@ pub(in crate::platform::tray) struct Item {
     pub(in crate::platform::tray) action: Option<MenuAction>,
     pub(in crate::platform::tray) enabled: bool,
     pub(in crate::platform::tray) checked: Option<bool>,
-    /// A Segoe Fluent Icons glyph shown before the label.
-    pub(in crate::platform::tray) icon: Option<u16>,
+    /// The icon shown before the label.
+    pub(in crate::platform::tray) icon: Option<Icon>,
 }
 
-/// Segoe Fluent Icons glyphs, also present in Segoe MDL2 Assets.
-fn glyph(action: MenuAction) -> u16 {
+/// Menu icons, by ADR 0017's source order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(in crate::platform::tray) enum Icon {
+    /// A Segoe Fluent Icons glyph, also present in Segoe MDL2 Assets.
+    Glyph(u16),
+    /// Fluent UI System Icons `drink_coffee`, a pre-rendered mask (owner decision on #63).
+    Coffee,
+}
+
+fn icon(action: MenuAction) -> Icon {
     match action {
-        MenuAction::ToggleKeepAwake => 0xE706, // Brightness: the PC stays awake.
-        MenuAction::OpenLogs => 0xE838,        // FolderOpen.
-        MenuAction::ToggleAutostart => 0xE7E8, // PowerButton: starts with Windows.
-        MenuAction::Quit => 0xE711,            // Cancel, as in Windows 11 "Close window".
+        MenuAction::ToggleKeepAwake => Icon::Coffee,
+        MenuAction::OpenLogs => Icon::Glyph(0xE838), // FolderOpen.
+        MenuAction::ToggleAutostart => Icon::Glyph(0xE7E8), // PowerButton: starts with Windows.
+        MenuAction::Quit => Icon::Glyph(0xE711),     // Cancel, as in Windows 11 "Close window".
     }
 }
 
@@ -74,7 +82,7 @@ pub(in crate::platform::tray) fn items(
             action: Some(action),
             enabled,
             checked,
-            icon: Some(glyph(action)),
+            icon: Some(icon(action)),
         }
     });
     status.chain(autostart_status).chain(commands).collect()

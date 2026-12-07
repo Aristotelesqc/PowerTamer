@@ -22,6 +22,13 @@
     { "output": "brand/banner-light@2x.png", "width": 2560, "height": 640, "source": "banner-light.svg" },
     { "output": "brand/social-preview.png", "width": 1280, "height": 640, "source": "social-preview.svg" }
   ],
+  "menu": [
+    { "output": "menu/drink-coffee-16.png", "size": 16, "source": "drink_coffee_16_regular.svg" },
+    { "output": "menu/drink-coffee-20.png", "size": 20, "source": "drink_coffee_20_regular.svg" },
+    { "output": "menu/drink-coffee-24.png", "size": 24, "source": "drink_coffee_24_regular.svg" },
+    { "output": "menu/drink-coffee-28.png", "size": 28, "source": "drink_coffee_24_regular.svg" },
+    { "output": "menu/drink-coffee-32.png", "size": 32, "source": "drink_coffee_24_regular.svg" }
+  ],
   "rings": [
     "tray/badge-ring-16.png",
     "tray/badge-ring-20.png",
