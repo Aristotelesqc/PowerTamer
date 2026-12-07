@@ -60,6 +60,24 @@
 >   secondary monitors to the arbitration gate suggest that both are inputs to Windows' display
 >   arbitration. Nothing shows that. Read them as observations made in parallel with the lock.
 > - Unverified: the other claims of the report. No experiment in section 7 has been run.
+>
+> Reviewer's recommendation on display control (GPT-6.2's final review, archived on
+> [pull request #166](https://github.com/Aristotelesqc/PowerTamer/pull/166); the coordinator
+> agrees). It is input for later decisions, not a decision:
+>
+> - Keep ADR 0004's console display notification and the mutation, recovery and per-instance
+>   safety rules of ADR 0005 and ADR 0011 until experiments justify a change. Research alone does
+>   not set a new default strategy.
+> - Reactive Off respects Windows' arbitration but can come too late to prevent a monitor-specific
+>   hardware problem. Preventive Off can prevent it but can override another application's display
+>   request. T1.1 and T1.6 measure that trade-off.
+> - An unknown observation is not permission to assume that no other application wants the
+>   display on.
+> - A permanent privileged observer, an undocumented Native API or a cross-process ETW session
+>   needs a concrete unmet requirement first.
+> - The main case is a single-user local desktop. Modern Standby, Remote Desktop, presence sensors
+>   and other optional features get studied in proportion to product needs, and the research
+>   backlog does not become a release gate.
 
 # Windows 11 Display Behavior in a Locked Session — Revision 2.1
 
