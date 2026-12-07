@@ -1,6 +1,6 @@
 # ADR 0016: Persistent mutations beyond monitors
 
-- Status: proposed
+- Status: accepted
 - Date: 2026-12-05
 - Extends: [ADR 0005](0005-mutation-journal.md), including its Deferred section
 - Supersedes, in part: Principle 1, the CPU drowsy profile and Process Lasso plan switching in
