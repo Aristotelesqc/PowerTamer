@@ -18,12 +18,15 @@ use crate::platform::messages::{
     WM_APP_KEEP_AWAKE_LANGUAGE, WM_APP_SYNC_LOCK_TIMER, WM_APP_SYNC_RESTORE_TIMER,
     WM_APP_TRAY_APPEARANCE, WM_APP_TRAY_MENU_READY, WM_APP_TRAY_STATUS, WM_TRAY_CALLBACK,
 };
-use crate::platform::tray::{Adapter, MenuRequest, dismiss_menu, opens_menu};
+use crate::platform::tray::{
+    Adapter, MenuRequest, dismiss_menu, is_immersive_color_set, opens_menu,
+};
 use crate::tray::{
     AutostartItem, MenuAction, MonitorStatus, Presentation, Refresh, TrayState,
     autostart_failure_key,
 };
 use std::cell::{Cell, RefCell};
+use std::marker::PhantomData;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -34,6 +37,9 @@ use std::time::{Duration, Instant};
 use tokio::sync::OwnedSemaphorePermit;
 use windows_sys::Win32::Foundation::{
     GetLastError, HINSTANCE, HWND, LPARAM, LRESULT, SetLastError, TRUE, WPARAM,
+};
+use windows_sys::Win32::System::Com::{
+    COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx, CoUninitialize,
 };
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::System::Power::{
@@ -768,6 +774,59 @@ impl WindowContext<'_> {
     }
 }
 
+// COM must be uninitialized on the thread that acquired it.
+struct MessageThreadCom(PhantomData<*mut ()>);
+
+impl MessageThreadCom {
+    fn enter() -> Option<Self> {
+        // SAFETY: Initializes the calling thread's apartment.
+        let status = unsafe {
+            CoInitializeEx(
+                std::ptr::null(),
+                (COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) as u32,
+            )
+        };
+        if status < 0 {
+            // The caller's existing apartment, if any, stays in place.
+            return None;
+        }
+        Some(Self(PhantomData))
+    }
+}
+
+impl Drop for MessageThreadCom {
+    fn drop(&mut self) {
+        // SAFETY: This guard owns one successful initialization on this thread.
+        unsafe { CoUninitialize() };
+    }
+}
+
+#[test]
+fn message_thread_com_balances_sta_initialization_and_preserves_an_existing_mta() {
+    use windows_sys::Win32::Foundation::{RPC_E_CHANGED_MODE, S_FALSE};
+    use windows_sys::Win32::System::Com::COINIT_MULTITHREADED;
+
+    std::thread::spawn(|| {
+        // SAFETY: Initializes only this test thread. Each success is balanced below.
+        let enter_mta = || unsafe { CoInitializeEx(std::ptr::null(), COINIT_MULTITHREADED as u32) };
+        let sta = MessageThreadCom::enter().unwrap();
+        drop(MessageThreadCom::enter().unwrap());
+        assert_eq!(enter_mta(), RPC_E_CHANGED_MODE);
+        drop(sta);
+
+        assert!(enter_mta() >= 0);
+        assert!(MessageThreadCom::enter().is_none());
+        assert_eq!(enter_mta(), S_FALSE);
+        // SAFETY: Balances the two successful MTA initializations above.
+        unsafe {
+            CoUninitialize();
+            CoUninitialize();
+        }
+    })
+    .join()
+    .unwrap();
+}
+
 /// Creates the hidden top-level notification window and runs the Win32 message loop until exit.
 pub fn run_event_loop(
     logger: &Arc<Logger>,
@@ -777,6 +836,8 @@ pub fn run_event_loop(
     keep_awake_apply: Arc<KeepAwakeApply>,
     on_ready: impl FnOnce(&mut CoreState) -> Option<Pipe>,
 ) -> Result<u8, &'static str> {
+    // UI Automation and ShellExecute share this STA across every popup and nested dispatch.
+    let _com = MessageThreadCom::enter();
     // SAFETY: GetModuleHandleW(null) returns the current executable's HMODULE/HINSTANCE.
     let hinstance: HINSTANCE = unsafe { GetModuleHandleW(std::ptr::null()) };
     if hinstance.is_null() {
@@ -1272,7 +1333,8 @@ fn handle_message(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESU
     }
     if (matches!(msg, WM_DPICHANGED | WM_SYSCOLORCHANGE)
         || (msg == WM_SETTINGCHANGE
-            && (wparam == SPI_SETHIGHCONTRAST as usize || is_immersive_color_set(lparam))))
+            // SAFETY: This is the lParam of the active WM_SETTINGCHANGE dispatch.
+            && (wparam == SPI_SETHIGHCONTRAST as usize || unsafe { is_immersive_color_set(lparam) })))
         && !ctx.tray_appearance_pending.replace(true)
         && !ctx.notifier.post(WM_APP_TRAY_APPEARANCE, ctx.logger)
     {
@@ -1401,22 +1463,6 @@ fn dispatch_window_observation(
             0
         }
     }
-}
-
-fn is_immersive_color_set(lparam: LPARAM) -> bool {
-    if lparam == 0 {
-        return false;
-    }
-    let value = lparam as *const u16;
-    "ImmersiveColorSet"
-        .encode_utf16()
-        .chain([0])
-        .enumerate()
-        .all(|(index, ch)| {
-            // SAFETY: WM_SETTINGCHANGE supplies a terminated UTF-16 string. Comparing
-            // through the terminator or first mismatch avoids reading past it.
-            unsafe { *value.add(index) == ch }
-        })
 }
 
 fn decode_power_broadcast(event: u32, lparam: LPARAM) -> Option<Observation> {

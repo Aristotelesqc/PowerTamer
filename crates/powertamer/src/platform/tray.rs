@@ -17,9 +17,6 @@ use windows_sys::Win32::Foundation::{
     GetLastError, HWND, LPARAM, POINT, RECT, SetLastError, WPARAM,
 };
 use windows_sys::Win32::Graphics::Gdi::{COLOR_WINDOWTEXT, GetSysColor};
-use windows_sys::Win32::System::Com::{
-    COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx, CoUninitialize,
-};
 use windows_sys::Win32::System::Registry::{
     HKEY_CURRENT_USER, RRF_RT_REG_BINARY, RRF_RT_REG_DWORD, RegGetValueW,
 };
@@ -42,6 +39,23 @@ use windows_sys::w;
 
 const ICON_ID: u16 = 1;
 const NIN_KEYSELECT: u32 = NIN_SELECT | 1;
+
+/// # Safety
+/// The lParam must be null or point to the terminated UTF-16 string from WM_SETTINGCHANGE.
+pub(super) unsafe fn is_immersive_color_set(lparam: LPARAM) -> bool {
+    if lparam == 0 {
+        return false;
+    }
+    let value = lparam as *const u16;
+    "ImmersiveColorSet"
+        .encode_utf16()
+        .chain([0])
+        .enumerate()
+        .all(|(index, ch)| {
+            // SAFETY: Compare only through the terminator or first mismatch.
+            unsafe { *value.add(index) == ch }
+        })
+}
 
 pub fn opens_menu(lparam: LPARAM) -> bool {
     (lparam >> 16) as u16 == ICON_ID
@@ -342,12 +356,9 @@ impl<'a> Adapter<'a> {
 
     pub fn open_logs(&self, path: &Path) -> Result<(), Failure> {
         let path: Vec<_> = path.as_os_str().encode_wide().chain([0]).collect();
-        // SAFETY: COM initialization is thread-local and balanced on success.
+        // SAFETY: The message loop owns the thread's COM initialization, and the path is
+        // terminated UTF-16 and remains live through ShellExecuteW.
         unsafe {
-            let hr = CoInitializeEx(
-                null(),
-                (COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) as u32,
-            );
             SetLastError(0);
             let result = ShellExecuteW(
                 self.hwnd,
@@ -357,11 +368,10 @@ impl<'a> Adapter<'a> {
                 null(),
                 SW_SHOWNORMAL,
             ) as isize;
-            let error = (result <= 32).then(|| last_failure("open_logs"));
-            if hr >= 0 {
-                CoUninitialize();
+            if result <= 32 {
+                return Err(last_failure("open_logs"));
             }
-            error.map_or(Ok(()), Err)
+            Ok(())
         }
     }
 }

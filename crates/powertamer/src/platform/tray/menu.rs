@@ -7,7 +7,7 @@ mod uia;
 use self::draw::{Appearance, Layout, PaintBuffer};
 use self::model::{Direction, Item, access_key, navigate};
 use self::uia::{Automation, WM_FOCUS_ITEM, WM_INVOKE_ITEM};
-use super::{callback_point, last_failure, menu_cancelled};
+use super::{callback_point, is_immersive_color_set, last_failure, menu_cancelled};
 use crate::tray::{Failure, MenuAction};
 use std::cell::Cell;
 use std::mem::size_of;
@@ -27,11 +27,12 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CS_DROPSHADOW, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GWLP_USERDATA,
     GetCursorPos, GetForegroundWindow, GetMessageW, GetWindowLongPtrW, IDC_ARROW, LoadCursorW, MSG,
-    PostQuitMessage, PostThreadMessageW, RegisterClassExW, SWP_HIDEWINDOW, SWP_NOACTIVATE,
-    SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SetForegroundWindow, SetWindowLongPtrW,
-    SetWindowPos, TranslateMessage, UnregisterClassW, WA_INACTIVE, WM_ACTIVATE, WM_ACTIVATEAPP,
-    WM_CANCELMODE, WM_CAPTURECHANGED, WM_CHAR, WM_CLOSE, WM_DISPLAYCHANGE, WM_DPICHANGED,
-    WM_ERASEBKGND, WM_GETOBJECT, WM_KEYDOWN, WM_KILLFOCUS, WM_LBUTTONDOWN, WM_LBUTTONUP,
+    PostQuitMessage, PostThreadMessageW, RegisterClassExW, SPI_SETHIGHCONTRAST,
+    SPI_SETNONCLIENTMETRICS, SPI_SETWORKAREA, SWP_HIDEWINDOW, SWP_NOACTIVATE, SWP_NOMOVE,
+    SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SetForegroundWindow, SetWindowLongPtrW, SetWindowPos,
+    TranslateMessage, UnregisterClassW, WA_INACTIVE, WM_ACTIVATE, WM_ACTIVATEAPP, WM_CANCELMODE,
+    WM_CAPTURECHANGED, WM_CHAR, WM_CLOSE, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_ERASEBKGND,
+    WM_FONTCHANGE, WM_GETOBJECT, WM_KEYDOWN, WM_KILLFOCUS, WM_LBUTTONDOWN, WM_LBUTTONUP,
     WM_MBUTTONDOWN, WM_MOUSEMOVE, WM_NCDESTROY, WM_NULL, WM_PAINT, WM_RBUTTONDOWN, WM_RBUTTONUP,
     WM_SETTINGCHANGE, WM_SYSCHAR, WM_SYSCOLORCHANGE, WM_SYSKEYDOWN, WM_THEMECHANGED,
     WM_XBUTTONDOWN, WNDCLASSEXW, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
@@ -425,6 +426,17 @@ unsafe fn window_state<'a>(hwnd: HWND) -> Option<&'a State> {
     unsafe { (GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const State).as_ref() }
 }
 
+/// # Safety
+/// The lParam must be null or point to the terminated UTF-16 string from WM_SETTINGCHANGE.
+unsafe fn menu_settings_changed(wparam: WPARAM, lparam: LPARAM) -> bool {
+    let affects_metrics_or_contrast = matches!(
+        wparam as u32,
+        SPI_SETHIGHCONTRAST | SPI_SETNONCLIENTMETRICS | SPI_SETWORKAREA
+    );
+    // SAFETY: The caller supplies the WM_SETTINGCHANGE string or a null pointer.
+    affects_metrics_or_contrast || unsafe { is_immersive_color_set(lparam) }
+}
+
 unsafe extern "system" fn window_proc(
     hwnd: HWND,
     msg: u32,
@@ -492,7 +504,12 @@ unsafe extern "system" fn window_proc(
         WM_ACTIVATE if wparam as u16 == WA_INACTIVE as u16 => state.close(hwnd, Ok(None)),
         WM_ACTIVATEAPP if wparam == 0 => state.close(hwnd, Ok(None)),
         WM_CANCELMODE | WM_CAPTURECHANGED | WM_KILLFOCUS | WM_CLOSE | WM_DISPLAYCHANGE
-        | WM_DPICHANGED | WM_SETTINGCHANGE | WM_SYSCOLORCHANGE | WM_THEMECHANGED => {
+        | WM_DPICHANGED | WM_FONTCHANGE | WM_SYSCOLORCHANGE | WM_THEMECHANGED => {
+            state.close(hwnd, Ok(None));
+            return 0;
+        }
+        // SAFETY: The guard passes the parameters of this WM_SETTINGCHANGE dispatch.
+        WM_SETTINGCHANGE if unsafe { menu_settings_changed(wparam, lparam) } => {
             state.close(hwnd, Ok(None));
             return 0;
         }
@@ -558,6 +575,32 @@ unsafe extern "system" fn window_proc(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_menu_related_setting_changes_dismiss_the_popup() {
+        use windows_sys::Win32::UI::WindowsAndMessaging::SPI_SETMOUSE;
+
+        // SAFETY: Each lParam is null or a terminated UTF-16 string.
+        unsafe {
+            for action in [
+                SPI_SETHIGHCONTRAST,
+                SPI_SETNONCLIENTMETRICS,
+                SPI_SETWORKAREA,
+            ] {
+                assert!(menu_settings_changed(action as WPARAM, 0));
+            }
+            assert!(menu_settings_changed(0, w!("ImmersiveColorSet") as LPARAM));
+            assert!(!menu_settings_changed(0, 0));
+            assert!(!menu_settings_changed(SPI_SETMOUSE as WPARAM, 0));
+            for name in [
+                w!("Environment"),
+                w!("Policy"),
+                w!("ImmersiveColorSetOther"),
+            ] {
+                assert!(!menu_settings_changed(0, name as LPARAM));
+            }
+        }
+    }
 
     #[test]
     fn placement_uses_shell_alignment_and_clamps_to_signed_work_area() {
