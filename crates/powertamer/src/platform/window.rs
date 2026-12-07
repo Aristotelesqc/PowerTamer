@@ -18,7 +18,7 @@ use crate::platform::messages::{
     WM_APP_KEEP_AWAKE_LANGUAGE, WM_APP_SYNC_LOCK_TIMER, WM_APP_SYNC_RESTORE_TIMER,
     WM_APP_TRAY_APPEARANCE, WM_APP_TRAY_MENU_READY, WM_APP_TRAY_STATUS, WM_TRAY_CALLBACK,
 };
-use crate::platform::tray::{Adapter, opens_menu};
+use crate::platform::tray::{Adapter, MenuRequest, dismiss_menu, opens_menu};
 use crate::tray::{
     AutostartItem, MenuAction, MonitorStatus, Presentation, Refresh, TrayState,
     autostart_failure_key,
@@ -53,10 +53,10 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     DispatchMessageW, EndMenu, GWLP_USERDATA, GetMessageW, GetWindowLongPtrW, KillTimer, MSG,
     PBT_POWERSETTINGCHANGE, PostMessageW, PostQuitMessage, RegisterClassExW,
     RegisterWindowMessageW, SPI_SETHIGHCONTRAST, SetTimer, SetWindowLongPtrW, TranslateMessage,
-    UnregisterClassW, WM_CLOSE, WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_ENDSESSION,
-    WM_NCCREATE, WM_NCDESTROY, WM_POWERBROADCAST, WM_QUERYENDSESSION, WM_SETTINGCHANGE,
-    WM_SYSCOLORCHANGE, WM_TIMER, WM_WTSSESSION_CHANGE, WNDCLASSEXW, WS_EX_TOOLWINDOW,
-    WS_OVERLAPPED,
+    UnregisterClassW, WM_CANCELMODE, WM_CLOSE, WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED,
+    WM_ENDSESSION, WM_NCCREATE, WM_NCDESTROY, WM_POWERBROADCAST, WM_QUERYENDSESSION,
+    WM_SETTINGCHANGE, WM_SYSCOLORCHANGE, WM_TIMER, WM_WTSSESSION_CHANGE, WNDCLASSEXW,
+    WS_EX_TOOLWINDOW, WS_OVERLAPPED,
 };
 use windows_sys::core::GUID;
 
@@ -425,7 +425,7 @@ impl Registrations {
 
 #[derive(Clone, Copy)]
 struct PendingTrayMenu {
-    wparam: WPARAM,
+    request: MenuRequest,
     deadline: Instant,
 }
 
@@ -447,7 +447,7 @@ impl TrayMenuQuery {
         Some(item)
     }
 
-    fn finish(&mut self, now: Instant) -> Option<(WPARAM, AutostartItem)> {
+    fn finish(&mut self, now: Instant) -> Option<(MenuRequest, AutostartItem)> {
         let menu = self.pending_tray_menu?;
         let item = if now >= menu.deadline {
             AutostartItem::default()
@@ -455,7 +455,7 @@ impl TrayMenuQuery {
             self.collect_result()?
         };
         self.pending_tray_menu = None;
-        Some((menu.wparam, item))
+        Some((menu.request, item))
     }
 }
 
@@ -568,7 +568,7 @@ impl WindowContext<'_> {
         }
     }
 
-    fn request_tray_menu(&self, hwnd: HWND, wparam: WPARAM) -> LRESULT {
+    fn request_tray_menu(&self, hwnd: HWND, request: MenuRequest) -> LRESULT {
         if self.quit_posted.get()
             || self.tray_menu_open.get()
             || self.tray_menu_query.borrow().pending_tray_menu.is_some()
@@ -589,13 +589,13 @@ impl WindowContext<'_> {
             )
         {
             drop(query);
-            return self.tray_menu(hwnd, wparam, AutostartItem::default());
+            return self.tray_menu(hwnd, request, AutostartItem::default());
         }
         let deadline = Instant::now() + Duration::from_millis(u64::from(TRAY_MENU_WAIT_MS));
         // SAFETY: The window belongs to this thread and uses WM_TIMER, with no callback pointer.
         if unsafe { SetTimer(hwnd, TIMER_ID_TRAY_MENU, TRAY_MENU_WAIT_MS, None) } == 0 {
             drop(query);
-            return self.tray_menu(hwnd, wparam, AutostartItem::default());
+            return self.tray_menu(hwnd, request, AutostartItem::default());
         }
         let logger = Arc::clone(self.logger);
         let notifier = self.notifier.clone();
@@ -610,7 +610,7 @@ impl WindowContext<'_> {
         }) {
             Ok(_) => {
                 query.in_flight = Some(autostart);
-                query.pending_tray_menu = Some(PendingTrayMenu { wparam, deadline });
+                query.pending_tray_menu = Some(PendingTrayMenu { request, deadline });
                 0
             }
             Err(err) => {
@@ -618,20 +618,36 @@ impl WindowContext<'_> {
                 // SAFETY: The window and its timer belong to this thread.
                 unsafe { KillTimer(hwnd, TIMER_ID_TRAY_MENU) };
                 self.log_autostart_worker_error(Action::Status, &err);
-                self.tray_menu(hwnd, wparam, AutostartItem::default())
+                self.tray_menu(hwnd, request, AutostartItem::default())
             }
+        }
+    }
+
+    fn cancel_tray_menu(&self, hwnd: HWND) {
+        if self
+            .tray_menu_query
+            .borrow_mut()
+            .pending_tray_menu
+            .take()
+            .is_some()
+        {
+            // SAFETY: This is the timer on the core's window.
+            unsafe { KillTimer(hwnd, TIMER_ID_TRAY_MENU) };
+        }
+        if self.tray_menu_open.get() {
+            dismiss_menu();
         }
     }
 
     fn finish_tray_menu(&self, hwnd: HWND) -> LRESULT {
         let ready = self.tray_menu_query.borrow_mut().finish(Instant::now());
-        let Some((wparam, item)) = ready else {
+        let Some((request, item)) = ready else {
             return 0;
         };
         // SAFETY: The window and its timer belong to this thread. Leave an active
         // timer in place if a stale message arrives before the current deadline.
         unsafe { KillTimer(hwnd, TIMER_ID_TRAY_MENU) };
-        self.tray_menu(hwnd, wparam, item)
+        self.tray_menu(hwnd, request, item)
     }
 
     fn log_autostart_worker_error(&self, action: Action, err: &std::io::Error) {
@@ -682,7 +698,7 @@ impl WindowContext<'_> {
         self.refresh_tray(hwnd, Refresh::AppearanceChanged);
     }
 
-    fn tray_menu(&self, hwnd: HWND, wparam: WPARAM, autostart: AutostartItem) -> LRESULT {
+    fn tray_menu(&self, hwnd: HWND, request: MenuRequest, autostart: AutostartItem) -> LRESULT {
         if self.quit_posted.get()
             || self.window_destroyed.get()
             || self.tray_menu_open.replace(true)
@@ -694,7 +710,7 @@ impl WindowContext<'_> {
             self.refresh_tray(hwnd, Refresh::StateChanged);
         }
         let state = self.tray_state();
-        let selected = shell.show_menu(state, wparam, self.log_path.is_some(), autostart);
+        let selected = shell.show_menu(state, request, self.log_path.is_some(), autostart);
         self.tray_menu_open.set(false);
         if self.quit_posted.get() || self.window_destroyed.get() {
             return 0;
@@ -1220,7 +1236,7 @@ fn handle_message(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESU
 
     if msg == WM_TRAY_CALLBACK {
         return if opens_menu(lparam) {
-            ctx.request_tray_menu(hwnd, wparam)
+            ctx.request_tray_menu(hwnd, MenuRequest::from_callback(hwnd, wparam, lparam))
         } else {
             0
         };
@@ -1253,6 +1269,9 @@ fn handle_message(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESU
         ctx.tray_appearance_pending.set(false);
         ctx.refresh_tray(hwnd, Refresh::AppearanceChanged);
         return 0;
+    }
+    if matches!(msg, WM_DPICHANGED | WM_CANCELMODE) {
+        ctx.cancel_tray_menu(hwnd);
     }
     if (matches!(msg, WM_DPICHANGED | WM_SYSCOLORCHANGE)
         || (msg == WM_SETTINGCHANGE
@@ -1334,6 +1353,16 @@ fn dispatch_window_observation(
     msg: u32,
     obs: Observation,
 ) -> LRESULT {
+    if matches!(
+        obs,
+        Observation::SessionLock { .. }
+            | Observation::DisplayChange
+            | Observation::TaskbarCreated
+            | Observation::Close
+            | Observation::EndSession { ending: true, .. }
+    ) {
+        ctx.cancel_tray_menu(hwnd);
+    }
     if matches!(
         obs,
         Observation::Close | Observation::EndSession { ending: true, .. }
@@ -1628,7 +1657,10 @@ mod autostart_tests {
         (
             TrayMenuQuery {
                 pending_tray_menu: Some(PendingTrayMenu {
-                    wparam: 42,
+                    request: MenuRequest {
+                        anchor: windows_sys::Win32::Foundation::POINT { x: 42, y: 0 },
+                        keyboard: true,
+                    },
                     deadline,
                 }),
                 in_flight: Some(receive),
@@ -1643,12 +1675,15 @@ mod autostart_tests {
         for result in [Ok(Status::On), Err(Failure::os("query_task", 5))] {
             let (mut query, send) = pending_query(now + Duration::from_secs(1));
             let item = AutostartItem::on_menu_open(|| result);
-            assert_eq!(query.finish(now), None);
+            assert!(query.finish(now).is_none());
             send.send(item).unwrap();
-            assert_eq!(query.finish(now), Some((42, item)));
+            let (request, selected) = query.finish(now).unwrap();
+            assert_eq!(request.anchor.x, 42);
+            assert!(request.keyboard);
+            assert_eq!(selected, item);
             assert!(query.pending_tray_menu.is_none());
             assert!(query.in_flight.is_none());
-            assert_eq!(query.finish(now), None);
+            assert!(query.finish(now).is_none());
         }
     }
 
@@ -1656,14 +1691,17 @@ mod autostart_tests {
     fn tray_menu_times_out_without_releasing_the_in_flight_query_or_reopening() {
         let deadline = Instant::now();
         let (mut query, send) = pending_query(deadline);
-        assert_eq!(query.finish(deadline), Some((42, AutostartItem::default())));
+        let (request, item) = query.finish(deadline).unwrap();
+        assert_eq!(request.anchor.x, 42);
+        assert!(request.keyboard);
+        assert_eq!(item, AutostartItem::default());
         assert!(query.pending_tray_menu.is_none());
         assert_eq!(query.collect_result(), None);
         assert!(query.in_flight.is_some());
 
         let late = AutostartItem::on_menu_open(|| Ok(Status::On));
         send.send(late).unwrap();
-        assert_eq!(query.finish(deadline), None);
+        assert!(query.finish(deadline).is_none());
         assert_eq!(query.collect_result(), Some(late));
         assert!(query.in_flight.is_none());
     }
@@ -1678,7 +1716,10 @@ mod autostart_tests {
                     .unwrap();
             }
             drop(send);
-            assert_eq!(query.finish(deadline), Some((42, AutostartItem::default())));
+            let (request, item) = query.finish(deadline).unwrap();
+            assert_eq!(request.anchor.x, 42);
+            assert!(request.keyboard);
+            assert_eq!(item, AutostartItem::default());
             assert!(query.pending_tray_menu.is_none());
             assert!(query.collect_result().is_some());
             assert!(query.in_flight.is_none());

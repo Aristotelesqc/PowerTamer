@@ -293,7 +293,7 @@ pub trait Shell {
     fn remove(&self) -> Result<(), Failure>;
 }
 
-#[derive(Debug)]
+#[derive(Clone, Copy, Debug)]
 pub struct Failure {
     pub stage: &'static str,
     pub error_code: u32,
