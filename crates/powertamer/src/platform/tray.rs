@@ -17,9 +17,6 @@ use windows_sys::Win32::Foundation::{
     GetLastError, HWND, LPARAM, POINT, RECT, SetLastError, WPARAM,
 };
 use windows_sys::Win32::Graphics::Gdi::{COLOR_WINDOWTEXT, GetSysColor};
-use windows_sys::Win32::System::Com::{
-    COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx, CoUninitialize,
-};
 use windows_sys::Win32::System::Registry::{
     HKEY_CURRENT_USER, RRF_RT_REG_BINARY, RRF_RT_REG_DWORD, RegGetValueW,
 };
@@ -350,12 +347,9 @@ impl<'a> Adapter<'a> {
 
     pub fn open_logs(&self, path: &Path) -> Result<(), Failure> {
         let path: Vec<_> = path.as_os_str().encode_wide().chain([0]).collect();
-        // SAFETY: COM initialization is thread-local and balanced on success.
+        // SAFETY: The message loop owns the thread's COM initialization, and the path is
+        // terminated UTF-16 and remains live through ShellExecuteW.
         unsafe {
-            let hr = CoInitializeEx(
-                null(),
-                (COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) as u32,
-            );
             SetLastError(0);
             let result = ShellExecuteW(
                 self.hwnd,
@@ -365,11 +359,10 @@ impl<'a> Adapter<'a> {
                 null(),
                 SW_SHOWNORMAL,
             ) as isize;
-            let error = (result <= 32).then(|| last_failure("open_logs"));
-            if hr >= 0 {
-                CoUninitialize();
+            if result <= 32 {
+                return Err(last_failure("open_logs"));
             }
-            error.map_or(Ok(()), Err)
+            Ok(())
         }
     }
 }

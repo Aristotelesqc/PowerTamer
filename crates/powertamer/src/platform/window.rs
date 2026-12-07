@@ -26,6 +26,7 @@ use crate::tray::{
     autostart_failure_key,
 };
 use std::cell::{Cell, RefCell};
+use std::marker::PhantomData;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -36,6 +37,9 @@ use std::time::{Duration, Instant};
 use tokio::sync::OwnedSemaphorePermit;
 use windows_sys::Win32::Foundation::{
     GetLastError, HINSTANCE, HWND, LPARAM, LRESULT, SetLastError, TRUE, WPARAM,
+};
+use windows_sys::Win32::System::Com::{
+    COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx, CoUninitialize,
 };
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::System::Power::{
@@ -775,6 +779,59 @@ impl WindowContext<'_> {
     }
 }
 
+// COM must be uninitialized on the thread that acquired it.
+struct MessageThreadCom(PhantomData<*mut ()>);
+
+impl MessageThreadCom {
+    fn enter() -> Option<Self> {
+        // SAFETY: Initializes the calling thread's apartment.
+        let status = unsafe {
+            CoInitializeEx(
+                std::ptr::null(),
+                (COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) as u32,
+            )
+        };
+        if status < 0 {
+            // The caller's existing apartment, if any, stays in place.
+            return None;
+        }
+        Some(Self(PhantomData))
+    }
+}
+
+impl Drop for MessageThreadCom {
+    fn drop(&mut self) {
+        // SAFETY: This guard owns one successful initialization on this thread.
+        unsafe { CoUninitialize() };
+    }
+}
+
+#[test]
+fn message_thread_com_balances_sta_initialization_and_preserves_an_existing_mta() {
+    use windows_sys::Win32::Foundation::{RPC_E_CHANGED_MODE, S_FALSE};
+    use windows_sys::Win32::System::Com::COINIT_MULTITHREADED;
+
+    std::thread::spawn(|| {
+        // SAFETY: Initializes only this test thread. Each success is balanced below.
+        let enter_mta = || unsafe { CoInitializeEx(std::ptr::null(), COINIT_MULTITHREADED as u32) };
+        let sta = MessageThreadCom::enter().unwrap();
+        drop(MessageThreadCom::enter().unwrap());
+        assert_eq!(enter_mta(), RPC_E_CHANGED_MODE);
+        drop(sta);
+
+        assert!(enter_mta() >= 0);
+        assert!(MessageThreadCom::enter().is_none());
+        assert_eq!(enter_mta(), S_FALSE);
+        // SAFETY: Balances the two successful MTA initializations above.
+        unsafe {
+            CoUninitialize();
+            CoUninitialize();
+        }
+    })
+    .join()
+    .unwrap();
+}
+
 /// Creates the hidden top-level notification window and runs the Win32 message loop until exit.
 pub fn run_event_loop(
     logger: &Arc<Logger>,
@@ -784,6 +841,8 @@ pub fn run_event_loop(
     keep_awake_apply: Arc<KeepAwakeApply>,
     on_ready: impl FnOnce(&mut CoreState) -> Option<Pipe>,
 ) -> Result<u8, &'static str> {
+    // UI Automation and ShellExecute share this STA across every popup and nested dispatch.
+    let _com = MessageThreadCom::enter();
     // SAFETY: GetModuleHandleW(null) returns the current executable's HMODULE/HINSTANCE.
     let hinstance: HINSTANCE = unsafe { GetModuleHandleW(std::ptr::null()) };
     if hinstance.is_null() {
