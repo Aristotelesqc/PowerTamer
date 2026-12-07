@@ -435,6 +435,38 @@ fn timed_out_apply_releases_the_config_lane_and_publishes_its_late_observation()
 }
 
 #[test]
+fn reason_and_apply_errors_change_observations_while_the_request_stays_active() {
+    let live = LiveRequest::new();
+    assert_eq!(live.apply.apply(true), ApplyOutcome::Completed(Ok(())));
+    let dir = TempConfig::new();
+    let mut store = live.store(Arc::new(dir.config()));
+    let mut latest = live.observations.borrow().clone();
+    let failure = PowerFailure {
+        code: "power_set_request_failed",
+        error_code: 5,
+    };
+    latest.keep_awake.reason_failure = Some(failure);
+    assert_eq!(store.observe(latest.clone()), [Section::KeepAwake]);
+    let broken = store.snapshot(Section::KeepAwake).observed_context;
+    assert_eq!(broken["active"], true);
+    assert_eq!(broken["apply_error"], Value::Null);
+    assert_eq!(broken["reason_error"], failure.code);
+    latest.keep_awake.failure = Some(failure);
+    assert_eq!(store.observe(latest.clone()), [Section::KeepAwake]);
+    assert_eq!(
+        store.snapshot(Section::KeepAwake).observed_context["apply_error"],
+        failure.code
+    );
+    latest.keep_awake.failure = None;
+    latest.keep_awake.reason_failure = None;
+    assert_eq!(store.observe(latest), [Section::KeepAwake]);
+    let recovered = store.snapshot(Section::KeepAwake).observed_context;
+    assert_eq!(recovered["active"], true);
+    assert_eq!(recovered["apply_error"], Value::Null);
+    assert_eq!(recovered["reason_error"], Value::Null);
+}
+
+#[test]
 fn tray_and_pipe_writes_converge_in_both_orders() {
     let dir = TempConfig::new();
     let config = Arc::new(dir.config());

@@ -1328,10 +1328,10 @@ fn dispatch_window_observation(
     let (action, cmds, keep_awake_changed) = {
         let mut core = ctx.core.borrow_mut();
         let mut observer = ctx.observer.borrow_mut();
-        let before = core.keep_awake_active();
+        let before = core.keep_awake_observation();
         let (action, cmds) =
             crate::core::dispatch_observation(&mut core, &mut **observer, ctx.logger, obs);
-        (action, cmds, before != core.keep_awake_active())
+        (action, cmds, before != core.keep_awake_observation())
     };
     apply_window_commands(hwnd, ctx.logger, &cmds);
 

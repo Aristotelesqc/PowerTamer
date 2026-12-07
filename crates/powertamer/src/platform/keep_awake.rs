@@ -31,7 +31,7 @@ use windows_sys::Win32::System::Threading::{
 };
 
 #[derive(Debug)]
-struct Win32PowerRequests;
+pub(crate) struct Win32PowerRequests;
 
 impl PowerRequests for Win32PowerRequests {
     type Handle = HANDLE;
@@ -87,15 +87,17 @@ impl PowerRequests for Win32PowerRequests {
     }
 }
 
-pub struct Runtime {
-    request: Option<KeepAwake<Win32PowerRequests>>,
+pub(crate) struct Runtime<A: PowerRequests = Win32PowerRequests> {
+    request: KeepAwake<A>,
     locale: Option<String>,
+    apply_failure: Option<PowerFailure>,
+    reason_failure: Option<PowerFailure>,
     #[cfg(test)]
     observed_context: ObservedContext,
     sampler: Option<Sampler>,
 }
 
-impl std::fmt::Debug for Runtime {
+impl<A: PowerRequests> std::fmt::Debug for Runtime<A> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("KeepAwakeRuntime")
             .field("keep_awake_active", &self.active())
@@ -123,17 +125,20 @@ impl Runtime {
             }
         };
         let baseline = execution_sample(false, "startup_before_request");
-        let locale = enabled.then(crate::i18n::windows_ui_language).flatten();
-        let request = enabled.then(|| {
-            let reason = resolve_reason(locale.as_deref(), sampler.as_ref());
-            let mut request = KeepAwake::new(Win32PowerRequests, reason, current_power_source());
-            request.set_enabled(true, |failure| match &sampler {
-                Some(sampler) => sampler.report(Diagnostic::Failure(failure)),
-                None => log_failure(&logger, failure),
+        let locale = crate::i18n::windows_ui_language();
+        let reason = resolve_reason(locale.as_deref(), sampler.as_ref());
+        let mut request = KeepAwake::new(Win32PowerRequests, reason, current_power_source());
+        let mut apply_failure = None;
+        if enabled {
+            request.set_enabled(true, |failure| {
+                apply_failure.get_or_insert(failure);
+                match &sampler {
+                    Some(sampler) => sampler.report(Diagnostic::Failure(failure)),
+                    None => log_failure(&logger, failure),
+                }
             });
-            request
-        });
-        let held = request.as_ref().is_some_and(KeepAwake::request_may_be_held);
+        }
+        let held = request.request_may_be_held();
         let sample = if held {
             execution_sample(true, "request_active")
         } else {
@@ -153,35 +158,53 @@ impl Runtime {
         Self {
             request,
             locale,
+            apply_failure,
+            reason_failure: None,
             #[cfg(test)]
             observed_context: unobserved_context(sample, sampler.as_ref()),
             sampler,
         }
     }
+}
 
+impl<A: PowerRequests> Runtime<A> {
     pub fn active(&self) -> bool {
-        self.request.as_ref().is_some_and(KeepAwake::active)
+        self.request.active()
+    }
+
+    pub(crate) fn apply_failure(&self) -> Option<PowerFailure> {
+        self.apply_failure
+    }
+
+    pub(crate) fn reason_failure(&self) -> Option<PowerFailure> {
+        self.reason_failure
     }
 
     pub fn set_live_enabled(&mut self, enabled: bool) -> Result<(), PowerFailure> {
+        let locale = enabled.then(crate::i18n::windows_ui_language).flatten();
+        self.set_live_enabled_for(enabled, locale)
+    }
+
+    fn set_live_enabled_for(
+        &mut self,
+        enabled: bool,
+        locale: Option<String>,
+    ) -> Result<(), PowerFailure> {
         let was_held = self.active();
-        let mut failure = None;
-        if enabled && self.request.is_none() {
-            self.locale = crate::i18n::windows_ui_language();
-            let reason = resolve_reason(self.locale.as_deref(), self.sampler.as_ref());
-            self.request = Some(KeepAwake::new(
-                Win32PowerRequests,
-                reason,
-                current_power_source(),
-            ));
-        } else if enabled {
-            failure = self.refresh_language();
+        let was_enabled = self.request.enabled();
+        if enabled && !was_enabled {
+            // The first acquisition uses the current reason.
+            self.refresh_language_for(locale.clone());
         }
-        if let Some(request) = &mut self.request {
-            request.set_enabled(enabled, |error| {
-                failure.get_or_insert(error);
-                report_failure(self.sampler.as_ref(), error);
-            });
+        self.apply_failure = None;
+        self.request.set_enabled(enabled, |error| {
+            self.apply_failure.get_or_insert(error);
+            report_failure(self.sampler.as_ref(), error);
+        });
+        if enabled && was_enabled {
+            self.refresh_language_for(locale);
+        } else if !enabled {
+            self.reason_failure = None;
         }
         if self.active() != was_held {
             self.schedule_sample(if self.active() {
@@ -190,7 +213,7 @@ impl Runtime {
                 "after_release"
             });
         }
-        failure.map_or(Ok(()), Err)
+        self.apply_failure.map_or(Ok(()), Err)
     }
 
     pub(crate) fn section_refresh(&self) -> Option<SectionRefresh> {
@@ -210,33 +233,45 @@ impl Runtime {
         &self.observed_context
     }
 
-    pub fn refresh_language(&mut self) -> Option<PowerFailure> {
+    pub fn refresh_language(&mut self) {
+        self.refresh_language_for(crate::i18n::windows_ui_language());
+    }
+
+    fn refresh_language_for(&mut self, locale: Option<String>) {
         let was_held = self.active();
-        let request = self.request.as_mut()?;
-        let locale = crate::i18n::windows_ui_language();
-        if self.locale == locale {
-            return None;
+        if self.locale == locale && self.reason_failure.is_none() {
+            return;
         }
         let reason = resolve_reason(locale.as_deref(), self.sampler.as_ref());
         self.locale = locale;
-        let mut failure = None;
-        request.set_reason(reason, |error| {
-            failure.get_or_insert(error);
+        self.reason_failure = None;
+        let replaced = self.request.set_reason(reason, |error| {
+            self.reason_failure.get_or_insert(error);
             report_failure(self.sampler.as_ref(), error);
         });
+        if replaced && self.active() && self.reason_failure.is_none() {
+            self.apply_failure = None;
+        }
         if self.active() != was_held {
             self.schedule_sample("language_change");
         }
-        failure
     }
 
     pub fn on_observation(&mut self, observation: Observation) {
-        if let Some(request) = &mut self.request {
-            request.on_observation_with_release(
-                observation,
-                |failure| report_failure(self.sampler.as_ref(), failure),
-                || {},
-            );
+        let mut failure = None;
+        let attempted = self.request.on_observation_with_release(
+            observation,
+            |error| {
+                failure.get_or_insert(error);
+                report_failure(self.sampler.as_ref(), error);
+            },
+            || {},
+        );
+        if attempted {
+            self.apply_failure = failure;
+            if failure.is_none() {
+                self.reason_failure = None;
+            }
         }
         if matches!(
             observation,
@@ -262,9 +297,7 @@ impl Runtime {
         if let Some(sampler) = &self.sampler {
             sampler.cancel_sample();
         }
-        let Some(request) = &mut self.request else {
-            return;
-        };
+        let request = &mut self.request;
         let was_held = request.request_may_be_held();
         request.set_enabled(false, |failure| {
             report_failure(self.sampler.as_ref(), failure)
@@ -280,6 +313,86 @@ impl Runtime {
                 sampler.report(Diagnostic::Execution(sample));
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    struct FakePower(Rc<Cell<bool>>);
+
+    impl PowerRequests for FakePower {
+        type Handle = ();
+
+        fn create(&mut self, _: &str) -> Result<(), u32> {
+            Ok(())
+        }
+
+        fn set_system_required(&mut self, _: &()) -> Result<(), u32> {
+            if self.0.get() { Err(5) } else { Ok(()) }
+        }
+
+        fn clear_system_required(&mut self, _: &()) -> Result<(), u32> {
+            Ok(())
+        }
+
+        fn close(&mut self, _: &()) -> Result<(), u32> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn a_failed_reason_change_preserves_live_success_and_can_retry_the_same_locale() {
+        let fail = Rc::new(Cell::new(false));
+        let mut runtime = Runtime {
+            request: KeepAwake::new(
+                FakePower(fail.clone()),
+                resolve_reason(Some("en"), None),
+                None,
+            ),
+            locale: Some("en".into()),
+            apply_failure: None,
+            reason_failure: None,
+            observed_context: ObservedContext::unobserved(
+                ExecutionObservation::execution(SystemExecutionState::Unavailable(0)),
+                Freshness::Unavailable,
+            ),
+            sampler: None,
+        };
+        assert_eq!(
+            runtime.set_live_enabled_for(true, Some("en".into())),
+            Ok(())
+        );
+        fail.set(true);
+        assert_eq!(
+            runtime.set_live_enabled_for(true, Some("fr".into())),
+            Ok(())
+        );
+        assert!(runtime.active());
+        assert_eq!(runtime.apply_failure(), None);
+        assert_eq!(
+            runtime.reason_failure().unwrap().code,
+            "power_set_request_failed"
+        );
+
+        runtime.on_observation(Observation::ResumeAutomatic);
+        assert!(runtime.active());
+        assert_eq!(
+            runtime.apply_failure().unwrap().code,
+            "power_set_request_failed"
+        );
+        assert!(runtime.reason_failure().is_some());
+        runtime.on_observation(Observation::DisplayState(crate::events::DisplayState::On));
+        assert!(runtime.apply_failure().is_some());
+
+        fail.set(false);
+        runtime.refresh_language_for(Some("fr".into()));
+        assert!(runtime.active());
+        assert_eq!(runtime.reason_failure(), None);
+        assert_eq!(runtime.apply_failure(), None);
     }
 }
 

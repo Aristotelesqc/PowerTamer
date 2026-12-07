@@ -43,8 +43,6 @@ pub struct CoreState {
     #[cfg(windows)]
     keep_awake_toggle_failed: bool,
     #[cfg(windows)]
-    keep_awake_apply_failure: Option<PowerFailure>,
-    #[cfg(windows)]
     keep_awake_write_generation: u64,
     #[cfg(windows)]
     section_observations: Option<tokio::sync::watch::Sender<crate::pipe::real::Observations>>,
@@ -347,7 +345,7 @@ impl CoreState {
             self.keep_awake_config.is_some(),
         );
         state.keep_awake_toggle_failed = self.keep_awake_toggle_failed;
-        state.keep_awake_apply_failed = self.keep_awake_apply_failure.is_some();
+        state.keep_awake_apply_failed = self.keep_awake_observation().failure.is_some();
         state
     }
 
@@ -359,14 +357,10 @@ impl CoreState {
     #[cfg(windows)]
     pub(crate) fn apply_keep_awake(&mut self, enabled: bool) -> Result<(), PowerFailure> {
         self.keep_awake_enabled = enabled;
-        let result = self.keep_awake.as_mut().map_or(
-            Err(PowerFailure {
-                code: "keep_awake_apply_unavailable",
-                error_code: 0,
-            }),
+        let result = self.keep_awake.as_mut().map_or_else(
+            || Err(Self::keep_awake_unavailable()),
             |runtime| runtime.set_live_enabled(enabled),
         );
-        self.keep_awake_apply_failure = result.err();
         self.keep_awake_toggle_failed = false;
         self.keep_awake_write_generation += 1;
         self.publish_section_observations(None);
@@ -414,9 +408,33 @@ impl CoreState {
     #[cfg(windows)]
     pub(crate) fn refresh_keep_awake_language(&mut self) {
         if let Some(runtime) = &mut self.keep_awake {
-            let _ = runtime.refresh_language();
+            runtime.refresh_language();
         }
         self.publish_section_observations(None);
+    }
+
+    #[cfg(windows)]
+    fn keep_awake_unavailable() -> PowerFailure {
+        PowerFailure {
+            code: "keep_awake_apply_unavailable",
+            error_code: 0,
+        }
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn keep_awake_observation(&self) -> crate::pipe::real::KeepAwakeObservation {
+        let mut observation = crate::pipe::real::KeepAwakeObservation {
+            write_generation: self.keep_awake_write_generation,
+            ..Default::default()
+        };
+        if let Some(runtime) = &self.keep_awake {
+            observation.active = Some(runtime.active());
+            observation.failure = runtime.apply_failure();
+            observation.reason_failure = runtime.reason_failure();
+        } else if self.keep_awake_write_generation != 0 {
+            observation.failure = Some(Self::keep_awake_unavailable());
+        }
+        observation
     }
 
     #[cfg(windows)]
@@ -427,12 +445,7 @@ impl CoreState {
                 if let Some(observation) = observation {
                     next.record(observation);
                 }
-                next.keep_awake.active = self
-                    .keep_awake
-                    .as_ref()
-                    .map(crate::platform::keep_awake::Runtime::active);
-                next.keep_awake.failure = self.keep_awake_apply_failure;
-                next.keep_awake.write_generation = self.keep_awake_write_generation;
+                next.keep_awake = self.keep_awake_observation();
                 if *last == next {
                     return false;
                 }
@@ -1475,10 +1488,7 @@ pub fn run(
             .zip(auth.active_console_session_id)
             .map(|(own, console)| own == console),
         remote_connected: Some(remote_session),
-        keep_awake: crate::pipe::real::KeepAwakeObservation {
-            active: Some(state.keep_awake_active()),
-            ..Default::default()
-        },
+        keep_awake: state.keep_awake_observation(),
         ..Default::default()
     };
     let (observation_tx, observations) = tokio::sync::watch::channel(initial_observations);

@@ -378,8 +378,14 @@ mod tests {
         let startup = sample("startup", -1);
         sampler.schedule(startup);
         let mut runtime = Runtime {
-            request: None,
+            request: super::super::KeepAwake::new(
+                super::super::Win32PowerRequests,
+                String::new(),
+                None,
+            ),
             locale: None,
+            apply_failure: None,
+            reason_failure: None,
             observed_context: ObservedContext::unobserved(startup.execution, Freshness::Pending),
             sampler: Some(sampler),
         };

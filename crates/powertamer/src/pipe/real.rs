@@ -40,6 +40,7 @@ pub(crate) struct TraySave {
 pub(crate) struct KeepAwakeObservation {
     pub active: Option<bool>,
     pub failure: Option<PowerFailure>,
+    pub reason_failure: Option<PowerFailure>,
     pub write_generation: u64,
 }
 
@@ -390,6 +391,7 @@ impl RealStore {
             Section::KeepAwake => object(json!({
                 "active": self.observations.keep_awake.active,
                 "apply_error": self.observations.keep_awake.failure.map(|failure| failure.code),
+                "reason_error": self.observations.keep_awake.reason_failure.map(|failure| failure.code),
                 "apply_pending": self.pending_keep_awake_generation.is_some(),
                 "competing_keep_awake": self.competitors,
             })),
@@ -438,7 +440,10 @@ impl RealStore {
         let current = self.latest_observations.borrow().keep_awake;
         let previous = std::mem::replace(&mut self.observations.keep_awake, current);
         let was_pending = self.pending_keep_awake_generation.take().is_some();
-        was_pending || previous.active != current.active || previous.failure != current.failure
+        was_pending
+            || previous.active != current.active
+            || previous.failure != current.failure
+            || previous.reason_failure != current.reason_failure
     }
 
     fn await_keep_awake_observation(&mut self, generation: u64) {
@@ -450,6 +455,7 @@ impl RealStore {
         } else {
             self.observations.keep_awake.active = None;
             self.observations.keep_awake.failure = None;
+            self.observations.keep_awake.reason_failure = None;
             self.pending_keep_awake_generation = Some(generation);
         }
     }
@@ -464,9 +470,9 @@ impl RealStore {
             changed.push(Section::KeepAwake);
         } else if self.pending_keep_awake_generation.is_none()
             && current.keep_awake.write_generation == keep_awake.write_generation
-            && current.keep_awake.active != keep_awake.active
+            && current.keep_awake != keep_awake
         {
-            keep_awake.active = current.keep_awake.active;
+            keep_awake = current.keep_awake;
             changed.push(Section::KeepAwake);
         }
         current.keep_awake = self.observations.keep_awake;
