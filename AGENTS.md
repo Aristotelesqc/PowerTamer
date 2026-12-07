@@ -192,6 +192,8 @@ See [ADR 0001](docs/adr/0001-ui-stack.md).
 - One writer at a time for overlapping files.
 - A delegate's report is evidence, not a decision: the coordinator verifies its claims before
   anything enters an ADR or the spec.
+- Delegation to Gemini through the Antigravity CLI (`agy`) follows
+  [the agy skill](.agents/skills/agy/SKILL.md).
 
 ## Build and test
 
