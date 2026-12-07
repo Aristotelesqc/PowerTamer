@@ -136,9 +136,9 @@ python .agents/skills/agy/scripts/run_agy.py --repo . --prompt .agy-runs/prompts
 files, raw events and reports there. `--dry-run` checks the invocation without starting AGY.
 Optional flags forwarded when supplied: `--effort` (`low|medium|high|xhigh|max`),
 `--agent <name>`, repeatable `--add-dir <dir>`, `--json-schema <json|file>` and session-only
-`--settings <json|file>` (blocks blanket permission escapes such as disabling the sandbox,
-workspace-wide access, `always-proceed`, wildcards or shells, while allowing targeted path and
-command rules). For a follow-up, pass the exact
+`--settings <json|file>` (accepts only known safe rule shapes, listed in
+[permissions.md](references/permissions.md#what-run_agypy-accepts-in---settings)). For a
+follow-up, pass the exact
 `--conversation` ID recorded in that run's `run.json`, with a new output directory; never
 `--continue`, since concurrent sessions make "most recent" ambiguous. For supplied-source
 analysis in an isolated, possibly non-Git directory, use `--snapshot` and set `--repo` to that

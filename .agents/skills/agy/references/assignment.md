@@ -112,10 +112,9 @@ unit checks inside the workspace):
   files outside `--repo`/`--add-dir`, `pnpm` shims, commits/pushes).
 - **Provide a session-only `--settings` file** under `.agy-runs/` at the repository root when
   `request-review` would otherwise soft-deny those commands
-  ([permissions.md](permissions.md#session-only-settings-and-terminal-opt-in)). Prefer exact
-  `command(...)` rules or narrowly anchored `^...$` regexes without program-execution or file-write
-  flags; `run_agy.py` rejects blanket escapes (`always-proceed`, disabled sandbox,
-  `allowNonWorkspaceAccess`, wildcards and shells).
+  ([permissions.md](permissions.md#session-only-settings-and-terminal-opt-in)). Use exact
+  `command(...)` rules or anchored `^...$` regexes of literal alternatives; `run_agy.py` refuses
+  any other shape ([what it accepts](permissions.md#what-run_agypy-accepts-in---settings)).
 - **Escalate unsandboxed needs properly:** if the task needs network, `pnpm`, an external
   `CARGO_TARGET_DIR` or live Windows checks, either run them on the caller side or switch to
   `--prompt-interactive` ([permissions.md](permissions.md#interactive-confirmation)).

@@ -177,67 +177,196 @@ def resolve_json_schema(value):
     return _resolve_json_object(value, "--json-schema")
 
 
-_SHELL_EXECUTABLES = frozenset({
-    "cmd", "cmd.exe",
-    "powershell", "powershell.exe",
-    "pwsh", "pwsh.exe",
-    "sh", "bash", "zsh",
-    "wsl", "wsl.exe",
-})
+# Allowlist for session-only --settings. A rule that does not match a known safe shape is refused:
+# a blocklist of patterns cannot be complete (catch-all regexes, shells and interpreters have too
+# many spellings). This guards against caller mistakes; it does not replace reviewing each rule.
+_TOOL_PERMISSIONS = frozenset({"request-review", "proceed-in-sandbox", "strict"})
+_PERMISSION_LISTS = ("allow", "ask", "deny")
+_PATH_ACTIONS = frozenset({"read_file", "write_file"})
+_OTHER_ACTIONS = frozenset({"read_url", "execute_url", "mcp"})
+_SHELL_METACHARACTERS = frozenset("&|;<>`$%^\r\n")
+_REGEX_MAX_EXPANSIONS = 64
 
-_SHELL_REGEX_RE = re.compile(
-    r"(?:^|[(|])(?:\\?[\"'])?(?:[^\s|()]*[\\/])?"
-    r"(cmd(?:\\?\.exe)?|powershell(?:\\?\.exe)?|pwsh(?:\\?\.exe)?|bash|zsh|sh|wsl(?:\\?\.exe)?)"
-    r"(?:$|[\s)|?*+.\\\/\"'])",
-    re.IGNORECASE,
-)
+# Programs a command rule may start with, the subcommands allowed for each, and the options refused
+# because they run another program, write a file or read outside the workspace. Cargo builds and
+# runs project code (build scripts, tests): allow it only for the project under review.
+_COMMAND_PROGRAMS = {
+    "git": {
+        "subcommands": frozenset({"status", "diff", "show", "log", "grep", "rev-parse", "ls-files", "blame"}),
+        "options": ("--output", "--ext-diff", "--textconv", "--no-index", "--open-files-in-pager", "-O"),
+        "short_flags": "",
+    },
+    "rg": {
+        "subcommands": None,
+        "options": ("--pre", "--pre-glob", "--search-zip", "--hostname-bin"),
+        "short_flags": "z",
+    },
+    "cargo": {
+        "subcommands": frozenset({"test", "check", "clippy", "build", "fmt"}),
+        "options": ("--config", "--target-dir", "--manifest-path", "-Z"),
+        "short_flags": "Z",
+    },
+}
+
+
+def _validate_exact_command(command):
+    if not command or command != command.strip():
+        raise ValueError("--settings command() rules must be a non-empty exact command in run_agy.py")
+    if any(ch in _SHELL_METACHARACTERS for ch in command) or '"' in command or "'" in command:
+        raise ValueError("--settings command() rules cannot contain quotes or shell metacharacters in run_agy.py")
+    tokens = command.split()
+    program = PureWindowsPath(tokens[0]).name.lower().removesuffix(".exe")
+    if tokens[0] != PureWindowsPath(tokens[0]).name or program not in _COMMAND_PROGRAMS:
+        allowed = ", ".join(sorted(_COMMAND_PROGRAMS))
+        raise ValueError(f"--settings command() rules must start with one of: {allowed} (bare name) in run_agy.py")
+    spec = _COMMAND_PROGRAMS[program]
+    args = tokens[1:]
+    if spec["subcommands"] is not None:
+        if not args or args[0] not in spec["subcommands"]:
+            allowed = ", ".join(sorted(spec["subcommands"]))
+            raise ValueError(f"--settings {program} rules must name one of these subcommands first: {allowed}")
+        args = args[1:]
+    for arg in args:
+        for option in spec["options"]:
+            if arg == option or (option.startswith("--") and arg.startswith(option + "=")) or (
+                not option.startswith("--") and arg.startswith(option)
+            ):
+                raise ValueError(f"--settings {program} rules cannot use {option} in run_agy.py")
+        if spec["short_flags"] and arg.startswith("-") and not arg.startswith("--"):
+            if any(flag in arg[1:] for flag in spec["short_flags"]):
+                raise ValueError(f"--settings {program} rules cannot use -{spec['short_flags']} in run_agy.py")
+
+
+class _RegexShapeError(ValueError):
+    pass
+
+
+def _expand_literal_regex(pattern):
+    """Expand a regex made only of literals, groups, alternation and `?` into its finite strings."""
+    pos = 0
+
+    def parse_alternation():
+        nonlocal pos
+        branches = [parse_sequence()]
+        while pos < len(pattern) and pattern[pos] == "|":
+            pos += 1
+            branches.append(parse_sequence())
+        out = []
+        for branch in branches:
+            out.extend(branch)
+        return out
+
+    def parse_sequence():
+        nonlocal pos
+        results = [""]
+        while pos < len(pattern) and pattern[pos] not in "|)":
+            atom = parse_atom()
+            if pos < len(pattern) and pattern[pos] == "?":
+                pos += 1
+                atom = atom + [""]
+            results = [left + right for left in results for right in atom]
+            if len(results) > _REGEX_MAX_EXPANSIONS:
+                raise _RegexShapeError("expands to too many commands")
+        return results
+
+    def parse_atom():
+        nonlocal pos
+        ch = pattern[pos]
+        if ch == "(":
+            pos += 1
+            if pattern.startswith("?:", pos):
+                pos += 2
+            elif pos < len(pattern) and pattern[pos] == "?":
+                raise _RegexShapeError("uses a group modifier")
+            inner = parse_alternation()
+            if pos >= len(pattern) or pattern[pos] != ")":
+                raise _RegexShapeError("has an unbalanced group")
+            pos += 1
+            return inner
+        if ch == "\\":
+            if pos + 1 >= len(pattern) or pattern[pos + 1].isalnum():
+                raise _RegexShapeError("uses a character class or escape sequence")
+            pos += 2
+            return [pattern[pos - 1]]
+        if ch in ".[]{}*+?^$":
+            raise _RegexShapeError(f"uses {ch!r}")
+        pos += 1
+        return [ch]
+
+    expanded = parse_alternation()
+    if pos != len(pattern):
+        raise _RegexShapeError("has an unbalanced group")
+    if len(expanded) > _REGEX_MAX_EXPANSIONS:
+        raise _RegexShapeError("expands to too many commands")
+    return expanded
+
+
+def _validate_command_regex(pattern):
+    if not (pattern.startswith("^") and pattern.endswith("$") and not pattern.endswith("\\$")):
+        raise ValueError("--settings command(regex:...) rules must be anchored with ^ and $ in run_agy.py")
+    try:
+        commands = _expand_literal_regex(pattern[1:-1])
+    except _RegexShapeError as error:
+        raise ValueError(
+            f"--settings command(regex:...) rule {error}; run_agy.py accepts only literals, "
+            "groups, | and ? so that every matching command can be checked"
+        ) from None
+    for command in commands:
+        _validate_exact_command(command)
+
+
+def _validate_path_rule(action, target):
+    if not target or target == "*" or "**" in target:
+        raise ValueError(f"--settings cannot allow {action}({target}) in run_agy.py; name a directory or file")
+    segments = target.replace("\\", "/").rstrip("/").split("/")
+    if any("*" in segment for segment in segments[:-1]):
+        raise ValueError(f"--settings {action}() rules may use * only in the last path segment in run_agy.py")
 
 
 def _validate_allow_rule(rule):
-    match = re.fullmatch(r"([a-zA-Z0-9_]+)\((.*)\)", rule.strip(), re.DOTALL)
+    match = re.fullmatch(r"([a-z_]+)\((.*)\)", rule, re.DOTALL)
     if not match:
-        return
-    action = match.group(1).lower()
-    target = match.group(2).strip()
-    if action == "unsandboxed":
-        raise ValueError("--settings cannot allow unsandboxed(...) rules in run_agy.py")
-    if target == "*":
-        raise ValueError(f"--settings cannot allow wildcard {action}(*) rules in run_agy.py")
-    if action != "command":
-        return
-    if target.startswith("regex:"):
-        pattern = target[len("regex:"):].strip()
-        core = pattern.removeprefix("^").removesuffix("$").strip()
-        if core in ("*", ".*", ".+", "(.*)", "(.+)") or re.fullmatch(r"\(?\.[\*\+]\)?", core):
-            raise ValueError("--settings cannot allow catch-all command(regex:...) rules in run_agy.py")
-        if _SHELL_REGEX_RE.search(core):
-            raise ValueError("--settings cannot allow shell-binary command(regex:...) rules in run_agy.py")
-        return
-    if not target:
-        raise ValueError("--settings cannot allow empty command() rules in run_agy.py")
-    first_token = target.split()[0].strip("\"'")
-    binary = PureWindowsPath(first_token.replace("/", "\\")).name.lower()
-    if binary in _SHELL_EXECUTABLES or binary == "*":
-        raise ValueError("--settings cannot allow shell-binary or wildcard command() rules in run_agy.py")
+        raise ValueError(f"--settings allow rule {rule!r} is not of the form action(target) in run_agy.py")
+    action, target = match.group(1), match.group(2)
+    if action == "command":
+        if target.startswith("regex:"):
+            _validate_command_regex(target[len("regex:"):])
+        else:
+            _validate_exact_command(target)
+    elif action in _PATH_ACTIONS:
+        _validate_path_rule(action, target)
+    elif action in _OTHER_ACTIONS:
+        if not target.strip() or target.strip() in ("*", "**"):
+            raise ValueError(f"--settings cannot allow wildcard {action}({target}) rules in run_agy.py")
+    else:
+        raise ValueError(f"--settings cannot allow {action}(...) rules in run_agy.py")
 
 
 def _validate_settings_object(parsed):
-    if parsed.get("toolPermission") == "always-proceed" or parsed.get("dangerouslySkipPermissions") is True:
-        raise ValueError("--settings cannot enable always-proceed or dangerouslySkipPermissions in run_agy.py")
-    if parsed.get("enableTerminalSandbox") is False:
+    if "dangerouslySkipPermissions" in parsed and parsed["dangerouslySkipPermissions"] is not False:
+        raise ValueError("--settings cannot enable dangerouslySkipPermissions in run_agy.py")
+    if "toolPermission" in parsed and parsed["toolPermission"] not in _TOOL_PERMISSIONS:
+        allowed = ", ".join(sorted(_TOOL_PERMISSIONS))
+        raise ValueError(f"--settings toolPermission must be one of: {allowed} in run_agy.py")
+    if "enableTerminalSandbox" in parsed and parsed["enableTerminalSandbox"] is not True:
         raise ValueError("--settings cannot disable enableTerminalSandbox in run_agy.py")
-    if parsed.get("allowNonWorkspaceAccess") is True:
+    if "allowNonWorkspaceAccess" in parsed and parsed["allowNonWorkspaceAccess"] is not False:
         raise ValueError(
             "--settings cannot enable allowNonWorkspaceAccess in run_agy.py; "
             "use --add-dir or targeted path rules"
         )
-    permissions = parsed.get("permissions")
-    if isinstance(permissions, dict):
-        allow = permissions.get("allow")
-        if isinstance(allow, list):
-            for entry in allow:
-                if isinstance(entry, str):
-                    _validate_allow_rule(entry)
+    if "permissions" not in parsed:
+        return
+    permissions = parsed["permissions"]
+    if not isinstance(permissions, dict):
+        raise ValueError("--settings permissions must be an object in run_agy.py")
+    for key in _PERMISSION_LISTS:
+        if key in permissions and not (
+            isinstance(permissions[key], list) and all(isinstance(entry, str) for entry in permissions[key])
+        ):
+            raise ValueError(f"--settings permissions.{key} must be a list of strings in run_agy.py")
+    for entry in permissions.get("allow", []):
+        _validate_allow_rule(entry)
 
 
 def resolve_settings(value):
@@ -430,7 +559,7 @@ def main(argv=None):
     parser.add_argument("--mode", choices=("plan", "accept-edits"), default="plan")
     parser.add_argument("--add-dir", action="append", default=[], help="Additional readable workspace directory (repeatable)")
     parser.add_argument("--json-schema", help="Optional JSON schema object string or schema file path for the final result")
-    parser.add_argument("--settings", help="Optional session-only settings JSON object string or file path (never persisted; blocks blanket permission escapes)")
+    parser.add_argument("--settings", help="Optional session-only settings JSON object string or file path (never persisted; only known safe rule shapes, see references/permissions.md)")
     parser.add_argument("--timeout", type=int, default=600, help="Bounded turn budget in seconds")
     parser.add_argument("--conversation", help="Exact session to resume; never inferred from most recent")
     parser.add_argument("--snapshot", action="store_true", help="Analyze supplied sources from a working directory without Git inspection")

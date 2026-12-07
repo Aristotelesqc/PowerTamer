@@ -329,6 +329,102 @@ class LauncherTests(unittest.TestCase):
         self.assertEqual(calls, 1)
         self.assertIn("--settings", received["command"])
 
+    def test_settings_guard_accepts_only_known_safe_rule_shapes(self):
+        accepted = [
+            "command(git status)",
+            "command(git diff --stat)",
+            "command(git rev-parse HEAD)",
+            "command(git.exe log --oneline -5)",
+            "command(rg TODO src)",
+            "command(cargo test --lib)",
+            "command(regex:^git status$)",
+            "command(regex:^git (status|diff --stat)$)",
+            "command(regex:^cargo test( --lib)?$)",
+            "command(regex:^(?:git status|rg -n TODO src)$)",
+            r"read_file(C:\allowed\dir)",
+            r"write_file(C:\allowed\out\*.md)",
+            "read_url(https://learn.microsoft.com/en-us/windows/win32/power/)",
+            "mcp(server/tool)",
+        ]
+        for rule in accepted:
+            with self.subTest(rule=rule):
+                run_agy._validate_settings_object({"permissions": {"allow": [rule]}})
+
+        rejected = [
+            # Catch-all regexes in other spellings, and unanchored or alternated anchors.
+            "command(regex:.*?)",
+            r"command(regex:[\s\S]*)",
+            "command(regex:.{0,})",
+            "command(regex:(?s).*)",
+            "command(regex:^git status$|.*)",
+            "command(regex:.*git.*)",
+            "command(regex:git status)",
+            "command(regex:^cargo test( .*)?$)",
+            r"command(regex:^git status\s$)",
+            "command(regex:^git (status|push)$)",
+            # Shells, interpreters and programs outside the list, however spelled.
+            "command(regex:[p]wsh.*)",
+            "command(regex:p.?wsh .*)",
+            r'command("C:\Program Files\PowerShell\7\pwsh.exe" -c x)',
+            "command(pwsh)",
+            "command(cmd.exe /c echo)",
+            "command(python -c x)",
+            "command(node -e x)",
+            "command(cscript x.js)",
+            r"command(C:\tools\git.exe status)",
+            # Options that run a program, write a file or read outside the workspace.
+            "command(git -c core.pager=x log)",
+            "command(git diff --output=x)",
+            "command(git diff --no-index a b)",
+            "command(git grep -Ofoo bar)",
+            "command(git push)",
+            "command(rg --pre x foo)",
+            "command(rg -uz foo)",
+            "command(cargo test --config x)",
+            "command(cargo +nightly test)",
+            "command(git status && del x)",
+            "command()",
+            # Path and other wildcards, unknown actions and malformed rules.
+            "write_file(*)",
+            "write_file(**)",
+            r"write_file(C:\**)",
+            r"write_file(C:\*\out)",
+            "read_file(*)",
+            "read_url(*)",
+            "unsandboxed(git status)",
+            "Command(git status)",
+            "run(git status)",
+            "git status",
+        ]
+        for rule in rejected:
+            with self.subTest(rule=rule):
+                with self.assertRaises(ValueError):
+                    run_agy._validate_settings_object({"permissions": {"allow": [rule]}})
+
+    def test_settings_guard_rejects_non_canonical_values(self):
+        for payload in [
+            {"toolPermission": "always-proceed"},
+            {"toolPermission": "ALWAYS-PROCEED"},
+            {"dangerouslySkipPermissions": True},
+            {"dangerouslySkipPermissions": "true"},
+            {"enableTerminalSandbox": "false"},
+            {"allowNonWorkspaceAccess": 1},
+            {"permissions": []},
+            {"permissions": {"allow": "command(*)"}},
+            {"permissions": {"allow": [["command(*)"]]}},
+            {"permissions": {"deny": "command(git push)"}},
+        ]:
+            with self.subTest(payload=payload):
+                with self.assertRaises(ValueError):
+                    run_agy._validate_settings_object(payload)
+        run_agy._validate_settings_object({
+            "toolPermission": "proceed-in-sandbox",
+            "dangerouslySkipPermissions": False,
+            "enableTerminalSandbox": True,
+            "allowNonWorkspaceAccess": False,
+            "permissions": {"allow": [], "deny": ["command(regex:^git (push|commit)( .*)?$)"]},
+        })
+
     def test_leading_slash_prompt_fails_before_launching_cli(self):
         slash_prompt = self.root / "slash-prompt.md"
         slash_prompt.write_text("\n  /usage\n", encoding="utf-8")

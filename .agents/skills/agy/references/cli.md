@@ -21,9 +21,8 @@ Verified on Windows with Antigravity CLI **1.5.25** on 2026-12-06. Recheck `agy 
   `--agent <name>`, repeatable `--add-dir <dir>` (readable directories added to the workspace
   without disabling permission checks), `--json-schema <json|file>` (schema object on the final
   `result` in `stream-json`), and `--settings <json|file>` (session-only settings override;
-  `run_agy.py` blocks blanket permission escapes such as `always-proceed`, disabling the sandbox,
-  `allowNonWorkspaceAccess`, `unsandboxed(...)`, wildcards and shells). See
-  [permissions.md](permissions.md) for rule syntax.
+  `run_agy.py` accepts only known safe rule shapes; see
+  [permissions.md](permissions.md#what-run_agypy-accepts-in---settings)).
 - The CLI warns that `--mode` has no effect with `--disable-slash-commands`, so the helper never
   combines them. Slash and mention expansion therefore stay enabled: never begin a prompt's first
   line with `/word` (it invokes a slash command or skill, and `run_agy.py` rejects it before

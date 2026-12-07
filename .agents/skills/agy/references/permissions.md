@@ -32,10 +32,8 @@ statement that access is granted is not evidence: require an actual tool result.
 
 `--settings <json|file>` applies overrides for one session without modifying
 `~/.gemini/antigravity-cli/settings.json`. Keep files under `.agy-runs/` at the repository root
-(git-ignored). `run_agy.py --settings <file>` forwards this flag while blocking blanket permission
-escapes: `toolPermission: "always-proceed"`, `dangerouslySkipPermissions: true`,
-`enableTerminalSandbox: false`, `allowNonWorkspaceAccess: true`, `unsandboxed(...)`, wildcard-all
-allow rules (`*`, `regex:.*`) and shell-binary allow rules.
+(git-ignored). `run_agy.py --settings <file>` forwards this flag only when every value and
+allow rule has a known safe shape ([below](#what-run_agypy-accepts-in---settings)).
 
 ### Example session settings for opt-in sandboxed commands
 
@@ -59,10 +57,40 @@ allow rules (`*`, `regex:.*`) and shell-binary allow rules.
 > substring, so whenever a regex is unavoidable, anchor it with `^...$` and exclude flags that
 > execute programs or write files.
 
+### What `run_agy.py` accepts in `--settings`
+
+The helper checks an allowlist of shapes, because a blocklist cannot catch every spelling of a
+catch-all regex, a shell or an interpreter. It guards against the caller's mistakes; the caller
+still reviews each rule before the run.
+
+- `toolPermission`: `request-review`, `proceed-in-sandbox` or `strict`. `enableTerminalSandbox`
+  only `true`; `allowNonWorkspaceAccess` and `dangerouslySkipPermissions` only `false`.
+- `permissions` is an object; `allow`, `ask` and `deny` are lists of strings. Only `allow` rules
+  are checked further.
+- `command(<exact command>)`: no quotes or shell metacharacters; the first word is `git`, `rg` or
+  `cargo` (bare name). `git` must name `status`, `diff`, `show`, `log`, `grep`, `rev-parse`,
+  `ls-files` or `blame` first, and `cargo` must name `test`, `check`, `clippy`, `build` or `fmt`.
+  Options that run a program, write a file or read outside the workspace are refused: for `git`,
+  `--output`, `--ext-diff`, `--textconv`, `--no-index`, `-O` / `--open-files-in-pager`; for
+  `rg`, `--pre`, `--pre-glob`, `-z` / `--search-zip`, `--hostname-bin`; for `cargo`,
+  `--config`, `--target-dir`, `--manifest-path`, `-Z`. Cargo still builds and runs project code
+  (build scripts and tests), outside the sandbox too when an allow rule matches.
+- `command(regex:^...$)`: anchored at both ends and made only of literals, groups, `|` and `?`,
+  so that it stands for a finite list of commands (at most 64), each checked as above. For
+  example `command(regex:^git (status|diff --stat)$)` or `command(regex:^cargo test( --lib)?$)`.
+  `.`, `*`, `+`, `[...]`, `{...}` and escapes such as `\s` are refused.
+- `read_file(...)` and `write_file(...)`: a named path; `*` only in the last segment, never `**`
+  or a bare `*`.
+- `read_url(...)`, `execute_url(...)` and `mcp(...)`: any target except a bare wildcard.
+- Any other action, including `unsandboxed(...)`, is refused.
+
+A task that needs a rule outside these shapes goes through the interactive path below or runs on
+the caller side.
+
 ### Legitimate outside-workspace or outside-sandbox needs
 
-Blocking blanket escapes in `run_agy.py` still leaves narrow, auditable paths open when a task
-genuinely needs resources outside the workspace or sandbox:
+The allowlist in `run_agy.py` still leaves narrow, auditable paths open when a task genuinely
+needs resources outside the workspace or sandbox:
 
 - **Extra directory reads or writes (headless):** pass `--add-dir <dir>` (repeatable) to widen
   readable workspace roots, or add targeted absolute-path `read_file(<abs-path>)` /
@@ -91,9 +119,9 @@ genuinely needs resources outside the workspace or sandbox:
   `read_url(...)`, `execute_url(...)`, `mcp(<server>/<tool>)` (and `unsandboxed(...)` for
   business/enterprise sandbox bypasses).
 - **Windows `regex:` requirement:** on Windows PowerShell or Command Prompt, command rules require
-  exact matches unless prefixed with `regex:` (for example `command(regex:cargo test( .*)?)`).
-  Relative `read_file`/`write_file` paths resolve against workspace roots; prefer absolute paths
-  or `*` inside sandboxed configurations.
+  exact matches unless prefixed with `regex:` (for example `command(regex:^cargo test( --lib)?$)`;
+  avoid open arguments such as `( .*)?`). Relative `read_file`/`write_file` paths resolve against
+  workspace roots; prefer absolute paths.
 - **Outside-sandbox implication:** a matching `command(...)` `allow` rule lets that command run
   without prompting **both inside and outside the sandbox** (except business/enterprise accounts,
   which require `unsandboxed(...)` for outside-sandbox execution). Keep patterns narrowly anchored
