@@ -136,19 +136,37 @@ impl LifecycleState {
 }
 
 #[derive(Default)]
+struct IdleState {
+    wake_floor: Millis,
+    evidence_since: Millis,
+    mouse: Option<(Millis, Millis, u32)>,
+    admitted: bool,
+    floor: Option<Millis>,
+    retry_at: Option<Millis>,
+    recheck_at: Option<Millis>,
+}
+
+impl IdleState {
+    fn fence_wake(&mut self, at: Millis) {
+        self.wake_floor = self.wake_floor.max(at);
+        self.mouse = None;
+    }
+
+    fn invalidate_admission(&mut self) {
+        self.admitted = false;
+        self.retry_at = None;
+        self.recheck_at = None;
+    }
+}
+
+#[derive(Default)]
 pub struct Machine {
     settings: Settings,
     context: Context,
     gate: Slot<Gate>,
     lifecycle: LifecycleState,
-    wake_floor: Millis,
-    idle_evidence_since: Millis,
+    idle_state: IdleState,
     idle: Idle,
-    mouse: Option<(Millis, Millis, u32)>,
-    idle_admitted: bool,
-    idle_floor: Option<Millis>,
-    idle_retry: Option<Millis>,
-    idle_recheck_at: Option<Millis>,
     manual: Option<Override>,
     manual_at: Option<Millis>,
     leases: BTreeMap<u64, Lease>,
@@ -198,8 +216,8 @@ impl Machine {
         }
         self.next_deadline = None;
         if deadline.purpose == DeadlinePurpose::IdleRead {
-            self.idle_recheck_at = None;
-            self.idle_retry = None;
+            self.idle_state.recheck_at = None;
+            self.idle_state.retry_at = None;
         }
         let idle_read_since =
             (deadline.purpose == DeadlinePurpose::IdleRead).then_some(deadline.at);
@@ -219,7 +237,7 @@ impl Machine {
         let mut frame = Frame {
             idle_read_since: idle_read_since
                 .unwrap_or(self.now)
-                .max(self.idle_evidence_since),
+                .max(self.idle_state.evidence_since),
             ..Frame::default()
         };
         for &Observation { at, signal } in observations {
@@ -244,7 +262,7 @@ impl Machine {
         let threshold = self.threshold();
         if before.is_some() && old_threshold != threshold {
             self.invalidate_idle();
-            self.idle_floor = threshold
+            self.idle_state.floor = threshold
                 .filter(|&value| !frame.resume && old_threshold.is_none_or(|old| value < old))
                 .map(|_| now.saturating_add(seconds(self.settings.values().acdc_grace_sec)));
         }
@@ -361,8 +379,7 @@ impl Machine {
             Signal::Lock(value) => {
                 let previous = self.context.locked.value;
                 if self.context.locked.put(at, value) {
-                    self.wake_floor = self.wake_floor.max(at);
-                    self.mouse = None;
+                    self.idle_state.fence_wake(at);
                     self.fence_idle(at, frame);
                     if value == Some(false)
                         && self.leases.is_empty()
@@ -381,8 +398,7 @@ impl Machine {
             Signal::LocalConsole(value) => {
                 let previous = self.context.local.value;
                 if self.context.local.put(at, value) {
-                    self.wake_floor = self.wake_floor.max(at);
-                    self.mouse = None;
+                    self.idle_state.fence_wake(at);
                     self.fence_idle(at, frame);
                     if value == Some(true)
                         && self.leases.is_empty()
@@ -396,8 +412,7 @@ impl Machine {
             }
             Signal::Rdp(value) => {
                 if self.context.rdp.put(at, value) {
-                    self.wake_floor = self.wake_floor.max(at);
-                    self.mouse = None;
+                    self.idle_state.fence_wake(at);
                     self.fence_idle(at, frame);
                     self.invalidate_load();
                     frame.cause = Some(match value {
@@ -423,7 +438,7 @@ impl Machine {
                     } else {
                         if value == Some(UserPresence::Inactive) {
                             frame.idle_recheck = true;
-                            self.idle_retry = None;
+                            self.idle_state.retry_at = None;
                         }
                         frame.cause = Some(Cause::ContextChanged);
                     }
@@ -433,7 +448,7 @@ impl Machine {
                 if self.context.display.put(at, value) {
                     if value == Some(DisplayState::Off) {
                         frame.idle_recheck = true;
-                        self.idle_retry = None;
+                        self.idle_state.retry_at = None;
                     }
                     frame.cause = Some(Cause::DisplayChanged);
                 }
@@ -443,13 +458,15 @@ impl Machine {
                 frame.inhibitor_read |= current && self.context.inhibited.accepts(at);
                 if self.context.inhibited.put(at, value)
                     && value == Some(false)
-                    && at >= self.idle_evidence_since
+                    && at >= self.idle_state.evidence_since
                 {
                     frame.idle_recheck = true;
-                    self.idle_retry = None;
+                    self.idle_state.retry_at = None;
                 }
             }
-            Signal::InputTick(value) if at >= self.idle_evidence_since && self.idle.accepts(at) => {
+            Signal::InputTick(value)
+                if at >= self.idle_state.evidence_since && self.idle.accepts(at) =>
+            {
                 frame.input_read |= at >= frame.idle_read_since;
                 if let Some(origin) =
                     self.idle
@@ -536,9 +553,7 @@ impl Machine {
     }
 
     fn invalidate_idle(&mut self) {
-        self.idle_admitted = false;
-        self.idle_retry = None;
-        self.idle_recheck_at = None;
+        self.idle_state.invalidate_admission();
         if self
             .next_deadline
             .is_some_and(|due| due.purpose == DeadlinePurpose::IdleRead)
@@ -549,8 +564,8 @@ impl Machine {
 
     fn fence_idle(&mut self, at: Millis, frame: &mut Frame) {
         // Cancel the request token and fence timestamped observations outside the callback.
-        self.idle_evidence_since = self.idle_evidence_since.max(at);
-        frame.idle_read_since = frame.idle_read_since.max(self.idle_evidence_since);
+        self.idle_state.evidence_since = self.idle_state.evidence_since.max(at);
+        frame.idle_read_since = frame.idle_read_since.max(self.idle_state.evidence_since);
         frame.input_read = false;
         frame.power_read = false;
         frame.inhibitor_read = false;
@@ -579,13 +594,13 @@ impl Machine {
         // Automatic then interactive resume is one observation epoch. Retain the first resume
         // time for clamping, but discard its input and load baselines on the interactive signal.
         self.lifecycle.boundary = at;
-        self.wake_floor = at;
+        self.idle_state.wake_floor = at;
         let shutdown = matches!(signal, Signal::EndSession(true) | Signal::Quit);
         if !shutdown {
             self.context = Context::default();
         }
         self.idle = Idle::default();
-        self.idle_floor = None;
+        self.idle_state.floor = None;
         self.fence_idle(at, frame);
         self.invalidate_load();
         self.sampler_recovery = SamplerRecovery::default();
@@ -596,7 +611,7 @@ impl Machine {
         self.leases.clear();
         self.leased_active = false;
         self.handoff_until = None;
-        self.mouse = None;
+        self.idle_state.mouse = None;
         self.flap_count = 0;
         self.drowsy_at = None;
         self.apply.reset();
@@ -639,7 +654,7 @@ impl Machine {
             return;
         }
         let usable = |(at, cause, _): (Millis, Cause, InputOrigin)| {
-            at >= self.wake_floor
+            at >= self.idle_state.wake_floor
                 && at >= self.now
                 && (self.effective.is_some() || cause == Cause::LocalInput)
                 && !(frame.resume
@@ -648,7 +663,7 @@ impl Machine {
         frame.local_wake = frame.local_wake.filter(|&wake| usable(wake));
         frame.wake = frame.wake.filter(|&wake| usable(wake));
         if let Some((at, origin)) = frame.tick_wake
-            && at >= self.wake_floor
+            && at >= self.idle_state.wake_floor
         {
             frame.wake(at, Cause::LocalInput, origin);
         }
@@ -659,7 +674,7 @@ impl Machine {
             return;
         };
         self.idle.reset(now);
-        self.idle_floor = None;
+        self.idle_state.floor = None;
         self.fence_idle(at, frame);
         self.lifecycle.automatic_resume = false;
         if origin == InputOrigin::ProbableLocal {
@@ -672,22 +687,26 @@ impl Machine {
 
     fn mouse_motion(&mut self, at: Millis, counts: u32, frame: &mut Frame) {
         if counts == 0
-            || at < self.wake_floor
+            || at < self.idle_state.wake_floor
             || at < self.now
             || !self.context.unlocked_local()
-            || self.mouse.is_some_and(|(_, latest, _)| at < latest)
+            || self
+                .idle_state
+                .mouse
+                .is_some_and(|(_, latest, _)| at < latest)
         {
             return;
         }
         let p = self.settings.values();
         let (start, _, total) = self
+            .idle_state
             .mouse
             .filter(|&(start, _, _)| at - start <= p.mouse_wake_window_ms)
             .unwrap_or((at, at, 0));
         let total = total.saturating_add(counts);
-        self.mouse = Some((start, at, total));
+        self.idle_state.mouse = Some((start, at, total));
         if total >= p.mouse_wake_min_counts {
-            self.mouse = None;
+            self.idle_state.mouse = None;
             frame.wake(at, Cause::LocalInput, InputOrigin::ProbableLocal);
         }
     }
@@ -1080,42 +1099,45 @@ impl Machine {
         };
         if !self.context.unlocked_local()
             || self.idle.age(now) < threshold
-            || self.idle_floor.is_some_and(|floor| now < floor)
+            || self.idle_state.floor.is_some_and(|floor| now < floor)
         {
             return false;
         }
-        if self.idle_admitted && self.context.inhibited.value == Some(false) && self.idle.valid {
+        if self.idle_state.admitted
+            && self.context.inhibited.value == Some(false)
+            && self.idle.valid
+        {
             return true;
         }
-        self.idle_admitted = false;
-        if self.idle_retry.is_some_and(|retry| now < retry) {
+        self.idle_state.admitted = false;
+        if self.idle_state.retry_at.is_some_and(|retry| now < retry) {
             return false;
         }
         let refreshed = frame.input_read
             && frame.inhibitor_read
             && (frame.power_read || self.settings.values().away_idle_override_sec.is_some());
         if refreshed {
-            self.idle_recheck_at = None;
+            self.idle_state.recheck_at = None;
         } else if let Some(pending) = self
             .next_deadline
             .filter(|due| due.purpose == DeadlinePurpose::IdleRead && due.at <= now)
         {
             // Another source advanced dispatch time while the idle read was outstanding.
-            self.idle_recheck_at = Some(pending.at);
+            self.idle_state.recheck_at = Some(pending.at);
             return false;
         } else if frame.idle_recheck {
-            self.idle_recheck_at = Some(now);
+            self.idle_state.recheck_at = Some(now);
         }
         if refreshed && self.idle.valid && self.context.inhibited.value == Some(false) {
             if self.effective.is_none() && self.context.display.value != Some(DisplayState::Off) {
-                self.idle_floor =
+                self.idle_state.floor =
                     Some(now.saturating_add(seconds(self.settings.values().acdc_grace_sec)));
                 return false;
             }
-            self.idle_admitted = true;
+            self.idle_state.admitted = true;
             return true;
         }
-        self.idle_retry = Some(now.saturating_add(threshold.max(60_000)));
+        self.idle_state.retry_at = Some(now.saturating_add(threshold.max(60_000)));
         false
     }
 
@@ -1149,7 +1171,7 @@ impl Machine {
             self.invalidate_load();
             self.load.busy = busy_exit;
             if tier == Tier::Active && cause != Cause::IdleNever {
-                self.idle_admitted = false;
+                self.idle_state.admitted = false;
             }
         }
     }
@@ -1260,8 +1282,8 @@ impl Machine {
                             threshold.map(|threshold| {
                                 let due = now
                                     .saturating_add(threshold.saturating_sub(self.idle.age(now)));
-                                due.max(self.idle_floor.unwrap_or(0))
-                                    .max(self.idle_retry.unwrap_or(0))
+                                due.max(self.idle_state.floor.unwrap_or(0))
+                                    .max(self.idle_state.retry_at.unwrap_or(0))
                             }),
                             IdleRead,
                         );
@@ -1289,7 +1311,7 @@ impl Machine {
             && self.context.access.value != SessionAccess::OtherLocalConsole
             && self.context.unlocked_local()
             && threshold.is_some()
-            && let Some(at) = self.idle_recheck_at
+            && let Some(at) = self.idle_state.recheck_at
         {
             next = Some((at, IdleRead));
         }
