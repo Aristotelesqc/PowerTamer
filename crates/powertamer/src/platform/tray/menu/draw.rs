@@ -1,5 +1,6 @@
+use super::super::image::{Mask, coffee_mask};
 use super::super::{high_contrast, last_failure, registry};
-use super::model::Item;
+use super::model::{Icon, Item};
 use crate::tray::Failure;
 use crate::tray::render::Rgb;
 use std::mem::size_of;
@@ -229,6 +230,7 @@ pub(super) struct Layout {
     font: Font,
     symbols: Option<Font>,
     icons: Option<Font>,
+    coffee: Option<Mask>,
 }
 
 impl Layout {
@@ -272,13 +274,21 @@ impl Layout {
             px(metric::CHECK_GLYPH),
             has_checks,
         )?;
-        // Without a symbol font, rows keep their text and the icon column closes.
+        // Without a symbol font or mask, rows keep their text and the icon column closes.
         let icons = symbol_font(
             hwnd,
             metrics.lfMenuFont,
             px(metric::ICON_GLYPH),
-            items.iter().any(|item| item.icon.is_some()),
+            items
+                .iter()
+                .any(|item| matches!(item.icon, Some(Icon::Glyph(_)))),
         )?;
+        // A mask that fails to decode leaves its row without an icon.
+        let coffee = items
+            .iter()
+            .any(|item| item.icon == Some(Icon::Coffee))
+            .then(|| coffee_mask(px(metric::ICON_GLYPH)).ok())
+            .flatten();
         let labels: Vec<Vec<_>> = items
             .iter()
             .map(|item| item.label.encode_utf16().collect())
@@ -295,7 +305,7 @@ impl Layout {
             }
         };
         let icon_left = check_left + placeholder(has_checks);
-        let text_left = icon_left + placeholder(icons.is_some());
+        let text_left = icon_left + placeholder(icons.is_some() || coffee.is_some());
         let text_right = px(metric::ITEM_PADDING_RIGHT) + margin_x;
         let row_height = px(metric::ITEM_PADDING_TOP)
             + label_size.y.max(px(metric::LINE_HEIGHT))
@@ -353,6 +363,7 @@ impl Layout {
             font,
             symbols,
             icons,
+            coffee,
         })
     }
 
@@ -651,15 +662,20 @@ fn draw_rows(
                 {
                     return false;
                 }
-                if let (Some(glyph), Some(icons)) = (item.icon, &layout.icons) {
-                    let cell = RECT {
-                        left: layout.icon_left,
-                        right: layout.icon_left + layout.icon_size,
-                        ..row
-                    };
-                    if !draw_glyph(dc, icons, glyph, cell) {
-                        return false;
+                let cell = RECT {
+                    left: layout.icon_left,
+                    right: layout.icon_left + layout.icon_size,
+                    ..row
+                };
+                let icon_drawn = match (item.icon, &layout.icons, &layout.coffee) {
+                    (Some(Icon::Glyph(glyph)), Some(icons), _) => {
+                        draw_glyph(dc, icons, glyph, cell)
                     }
+                    (Some(Icon::Coffee), _, Some(mask)) => draw_mask(dc, mask, cell, text),
+                    _ => true,
+                };
+                if !icon_drawn {
+                    return false;
                 }
                 if item.checked == Some(true) {
                     return draw_check(dc, &row, layout);
@@ -715,6 +731,79 @@ fn draw_check(dc: HDC, row: &RECT, layout: &Layout) -> bool {
     match &layout.symbols {
         Some(symbols) => draw_glyph(dc, symbols, CHECK_GLYPH, cell),
         None => draw_check_lines(dc, &cell, layout.check_size),
+    }
+}
+
+/// Draws an alpha mask centered in `cell`, tinted with `color`.
+fn draw_mask(dc: HDC, mask: &Mask, cell: RECT, color: Rgb) -> bool {
+    use windows_sys::Win32::Graphics::Gdi::{
+        AC_SRC_ALPHA, AC_SRC_OVER, AlphaBlend, BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BLENDFUNCTION,
+        CreateCompatibleDC, CreateDIBSection, DIB_RGB_COLORS, DeleteDC,
+    };
+    let size = mask.size;
+    let info = BITMAPINFO {
+        bmiHeader: BITMAPINFOHEADER {
+            biSize: size_of::<BITMAPINFOHEADER>() as u32,
+            biWidth: size,
+            biHeight: -size,
+            biPlanes: 1,
+            biBitCount: 32,
+            biCompression: BI_RGB,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let [r, g, b] = color;
+    // SAFETY: The DIB, its bits and the memory DC are owned here and released before return.
+    unsafe {
+        let mut bits = null_mut();
+        let bitmap = CreateDIBSection(dc, &info, DIB_RGB_COLORS, &mut bits, null_mut(), 0);
+        if bitmap.is_null() || bits.is_null() {
+            return false;
+        }
+        // AlphaBlend takes premultiplied BGRA.
+        let pixels = std::slice::from_raw_parts_mut(bits.cast::<[u8; 4]>(), mask.alpha.len());
+        for (pixel, &alpha) in pixels.iter_mut().zip(&mask.alpha) {
+            *pixel = [
+                premultiply(b, alpha),
+                premultiply(g, alpha),
+                premultiply(r, alpha),
+                alpha,
+            ];
+        }
+        let source = CreateCompatibleDC(dc);
+        let previous = if source.is_null() {
+            null_mut()
+        } else {
+            SelectObject(source, bitmap)
+        };
+        let drawn = !previous.is_null()
+            && AlphaBlend(
+                dc,
+                cell.left + (cell.right - cell.left - size) / 2,
+                cell.top + (cell.bottom - cell.top - size) / 2,
+                size,
+                size,
+                source,
+                0,
+                0,
+                size,
+                size,
+                BLENDFUNCTION {
+                    BlendOp: AC_SRC_OVER as u8,
+                    BlendFlags: 0,
+                    SourceConstantAlpha: 255,
+                    AlphaFormat: AC_SRC_ALPHA as u8,
+                },
+            ) != 0;
+        if !previous.is_null() {
+            SelectObject(source, previous);
+        }
+        if !source.is_null() {
+            DeleteDC(source);
+        }
+        DeleteObject(bitmap);
+        drawn
     }
 }
 
@@ -825,6 +914,17 @@ mod tests {
         assert_eq!(scale(metric::ITEM_PADDING_LEFT, 144), 17);
         assert_eq!(scale(metric::ITEM_MARGIN_Y, 120), 3);
         assert_eq!(scale(metric::LINE_HEIGHT, 192), 40);
+    }
+
+    #[test]
+    fn coffee_masks_decode_at_each_scale_and_pick_the_closest_size() {
+        for (wanted, expected) in [(16, 16), (18, 16), (20, 20), (24, 24), (28, 28), (40, 32)] {
+            let mask = coffee_mask(wanted).unwrap();
+            assert_eq!(mask.size, expected);
+            assert_eq!(mask.alpha.len(), (expected * expected) as usize);
+            assert!(mask.alpha.contains(&255));
+            assert!(mask.alpha.contains(&0));
+        }
     }
 
     #[test]
