@@ -321,6 +321,7 @@ impl IRawElementProviderSimple_Impl for Element_Impl {
             UIA_ToggleToggleStatePropertyId => child
                 .and_then(|child| child.check)
                 .map_or_else(VARIANT::default, |checked| toggle_state(checked).0.into()),
+            // Native menus expose grayed rows as menu items. Layout dividers have no child.
             UIA_PositionInSetPropertyId => self
                 .index
                 .map_or_else(VARIANT::default, |index| (index as i32 + 1).into()),
@@ -479,6 +480,78 @@ fn uia_error(code: u32) -> Error {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::tray::{AutostartItem, MonitorStatus, TrayState};
+
+    #[test]
+    fn set_properties_include_grayed_rows_and_exclude_layout_dividers() {
+        let items = super::super::model::items(
+            TrayState::from_core(MonitorStatus::default(), false, false, true),
+            false,
+            AutostartItem::default(),
+            None,
+            str::to_owned,
+        );
+        let work = RECT {
+            right: 1600,
+            bottom: 1200,
+            ..Default::default()
+        };
+        let layout = Layout::measure(null_mut(), 96, work, &items).unwrap();
+        assert_eq!(
+            layout
+                .rows
+                .windows(2)
+                .filter(|pair| pair[0].bottom < pair[1].top)
+                .count(),
+            2,
+        );
+        assert!(
+            items
+                .iter()
+                .any(|item| item.action.is_none() && !item.enabled)
+        );
+        assert!(
+            items
+                .iter()
+                .any(|item| item.action.is_some() && !item.enabled)
+        );
+
+        let automation = Automation::new(
+            null_mut(),
+            POINT::default(),
+            &items,
+            &layout,
+            "Menu".into(),
+            None,
+        );
+        let root = automation
+            .root
+            .cast::<IRawElementProviderFragment>()
+            .unwrap();
+        // SAFETY: The fixture calls the local provider interfaces without posting window messages.
+        unsafe {
+            let mut child = root.Navigate(NavigateDirection_FirstChild).unwrap();
+            for (index, item) in items.iter().enumerate() {
+                let props = child.cast::<IRawElementProviderSimple>().unwrap();
+                let property = |id| props.GetPropertyValue(id).unwrap();
+                assert_eq!(
+                    bool::try_from(&property(UIA_IsEnabledPropertyId)).unwrap(),
+                    item.enabled
+                );
+                assert_eq!(
+                    i32::try_from(&property(UIA_PositionInSetPropertyId)).unwrap(),
+                    index as i32 + 1
+                );
+                assert_eq!(
+                    i32::try_from(&property(UIA_SizeOfSetPropertyId)).unwrap(),
+                    items.len() as i32
+                );
+                if index + 1 < items.len() {
+                    child = child.Navigate(NavigateDirection_NextSibling).unwrap();
+                }
+            }
+        }
+    }
 
     #[test]
     fn providers_expose_menu_order_focus_toggle_and_enabled_state() {
