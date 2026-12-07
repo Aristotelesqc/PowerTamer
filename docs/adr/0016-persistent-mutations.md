@@ -3,10 +3,18 @@
 - Status: proposed
 - Date: 2026-12-05
 - Extends: [ADR 0005](0005-mutation-journal.md), including its Deferred section
+- Supersedes, in part: Principle 1, the CPU drowsy profile and Process Lasso plan switching in
+  [docs/spec.md](../spec.md) (§7); the default "active Windows plan as-is" in
+  [ADR 0004](0004-tier-state-machine.md) §1 (§7); the uninstall deletion default in
+  [ADR 0005](0005-mutation-journal.md) §6 (§4); the sole-journal statement in
+  [ADR 0006](0006-contracts-protocol-mock.md) §4 (§2); and the single-journal drain and
+  schema ceilings in [ADR 0009](0009-releases-channels-updater.md) §3 (§§2, 4)
 - Builds on: [ADR 0004](0004-tier-state-machine.md), [ADR 0006](0006-contracts-protocol-mock.md),
+  [ADR 0007](0007-elevated-helper.md), [ADR 0008](0008-process-rules.md),
   [ADR 0009](0009-releases-channels-updater.md),
-  [ADR 0012](0012-connector-scoped-monitor-recovery.md), [ADR 0013](0013-collection-layer.md),
-  and ADRs 0007 (#47), 0008 (#48), 0014 (#59), 0015 (#120)
+  [ADR 0012](0012-connector-scoped-monitor-recovery.md),
+  [ADR 0013](0013-collection-layer.md), [ADR 0014](0014-profiles.md),
+  [ADR 0015](0015-fans.md)
 - Issues: #78 (this ADR), #36 (journal), #46 (contracts), #13, #40, #47, #59, #119
 
 ## Context
@@ -138,10 +146,14 @@ handle use their qualified handle lifecycle and lifecycle logging.
 - Apply or restore only with the live resource and the authority its scope requires. Session
   resources use account and session identity, with intersession exclusion for any shared
   target. Machine resources require the eligible interactive console under ADR 0004 and
-  a machine-wide gate keyed to the resource or coupled set. The gate spans accounts, sessions,
-  core, helper and offline tools. Publish a durable shared claim or fence under the gate before
-  dispatch and clear it only after verified release or authorized transfer. This keeps an
-  unresolved operation fenced across account changes and writer exit. A new console holder gains
+  machine-wide exclusion keyed to the resource or coupled set, across accounts, sessions,
+  core, helper and offline tools. Privileged helper gates and durable claims live in ADR 0007's
+  protected store; elevated roles and the fan handback of §5 never open, write or wait on a
+  path or lock that unelevated code can write or hold. For unelevated machine scopes, publish
+  a durable claim or fence under a gate that cannot be redirected, where no unelevated account
+  can change or clear another account's claim, before dispatch, and clear it only after
+  verified release or authorized transfer. This keeps an unresolved operation fenced across
+  account changes and writer exit. A new console holder gains
   no authority over foreign recovery values. Transfer only after a verified drain and
   authorized release or recovery; otherwise yield and expose a redacted reason. If exclusion,
   visibility of outstanding claims or live authority cannot be established in the admitted
@@ -158,8 +170,9 @@ handle use their qualified handle lifecycle and lifecycle logging.
   without overwriting it. Check live Process Lasso, application, vendor or OEM ownership where
   applicable. Unreadable identity, access, state or uncertain causation stays unresolved and
   cannot authorize an exact-value restore. Re-arm after conflict requires explicit action
-  and fresh checks. Retrying recovery never overrides those checks. Keep unresolved evidence
-  visible until verified resolution or an authorized disposition, including across restart.
+  (or the selection of the PowerTamer scheme, §7.4) and fresh checks. Retrying recovery never
+  overrides those checks. Keep unresolved evidence visible until verified resolution or an
+  authorized disposition, including across restart.
 - **Restart and resume.** Reconcile before conflicting new work even if policy is disabled or
   in safe start. Invalidate pre-suspend and prior-writer evidence. Use fresh session, scheme,
   topology and target reads. Unwind eligible abandoned changes and transient claims; re-admit
@@ -271,26 +284,33 @@ dynamic: enabled modules write their owned values into it as tiers and profiles 
    never overwritten. Each owned setting has a base value that is restored when its module stops.
 2. **Management follows the active scheme.** The power management module is active exactly when
    the PowerTamer scheme is the active Windows scheme. Enabling the module in the app activates
-   the scheme. Disabling it in the app switches back to the scheme that was active just before
-   the PowerTamer scheme was last activated.
+   the scheme. While the PowerTamer scheme is active, disabling the module in the app switches
+   back to the scheme that was active just before the PowerTamer scheme was last activated,
+   or to a built-in Windows scheme if that one was deleted.
 3. **Switch away.** A switch to another scheme by any other actor (the user, Process Lasso, a
    vendor tool, a script) disables the module. PowerTamer yields and shows a notification and a
    banner in the window. The notification names the actor only when it is reliably known.
    PowerTamer recognizes and ignores the change notifications caused by its own switches.
 4. **Switch back.** Selecting the PowerTamer scheme in Windows re-enables the module, the same as
-   enabling it in the app. While PowerTamer is not running the scheme holds base values, and the
-   module becomes active at core start. Notifications are coalesced when a tool switches schemes
-   repeatedly (for example on idle); the banner always shows the current state.
-5. **Crash and restart.** Journal the intent before each write (§2). At core start, before any
-   other work, reset the scheme's owned settings to base values. A crash without a core restart
-   leaves the last written values active until the next start. This residual risk is documented.
+   enabling it in the app. After a clean stop the scheme holds base values. At core start, once
+   startup reconciliation is done, the module becomes active if the PowerTamer scheme is active
+   and the session is neither in safe start nor yielded (§4). Notifications are coalesced when
+   a tool switches schemes repeatedly (for example on idle); the banner always shows the
+   current state.
+5. **Crash and restart.** Journal the intent before each write (§2). At core start, once it
+   holds the eligible console and the machine gate (§4, item 6) and before any new policy work,
+   reset the owned settings with unresolved claims in the PowerTamer scheme to base values. A
+   crash without an eligible core restart leaves the last written values active until the next
+   eligible start. This residual risk is documented.
 6. **Machine scope.** The active scheme is machine-wide. One PowerTamer instance drives it at a
    time under the machine gate (§4), and the console session decides.
 7. **Modules.** Each module owns a disjoint set of settings. Tiers write caps such as maximum
    processor state. A later cores module that manages cores itself sets those Windows caps back
    to 100 % in the scheme while it is active; voltage management follows the same rule.
-8. **Uninstall.** Switch back to the recorded prior scheme, verify the switch, then delete the
-   PowerTamer scheme.
+8. **Uninstall.** If the PowerTamer scheme is active, switch to the recorded prior scheme (or a
+   built-in Windows scheme if that one was deleted) and verify the switch; if another scheme is
+   already active, leave it. Delete the PowerTamer scheme only once it is verified inactive;
+   otherwise report incomplete recovery.
 
 ## Rejected
 
@@ -338,8 +358,10 @@ preview and mock UI can proceed while adapters are absent or unqualified.
 - **ADR 0014 §§3–5 and ADR 0015 §§3, 5–6.** Link pinned provenance, required/optional commits
   and compensation to this contract. Specify fan owner and configuration evidence, qualified
   mode handback and positive fencing. Preserve the delegated safety and failure boundary.
-- **Spec.** Align principles 2, 8 and 9, Architecture, Tiers and module lifecycle descriptions
-  with scope, privilege, exact restore and the cooling exception. Use ADR 0007's role terminology.
+- **Spec.** Principle 1, the CPU drowsy profile and Process Lasso coexistence now describe the
+  PowerTamer scheme (§7). Align principles 2, 8 and 9, Architecture, Tiers and module lifecycle
+  descriptions with scope, privilege, exact restore and the cooling exception. Use ADR 0007's
+  role terminology.
 
 ## Claims to verify
 
@@ -355,9 +377,9 @@ preview and mock UI can proceed while adapters are absent or unqualified.
   delete the scheme, or whether these operations need ADR 0007. Check whether a written value
   applies without reactivation and whether hidden settings (processor energy performance
   preference, core parking) are reachable. On Modern Standby systems, check OEMs that hide or
-  ignore custom schemes and the precedence of the Windows 11 power mode overlay. Verify that the
-  actor of an external switch can be attributed and that PowerTamer's own switches are
-  recognized.
+  ignore custom schemes and the precedence of the Windows 11 power mode overlay. Check whether the
+  actor of an external switch can be attributed. Verify that PowerTamer recognizes its own
+  switches from the active-scheme GUID, without hiding a concurrent external switch.
 - **Process identity and policy (#40, #48, #68).** Verify handle rights, creation time and live
   owner/session/image, handle signaling on exit, PID reuse, reboot and Fast Startup identity.
   Round-trip priority, memory priority, all EcoQoS states, CPU Sets and supported affinity,

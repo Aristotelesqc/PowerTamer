@@ -54,6 +54,10 @@ provenance fields and retain their simulated origin.*
 *The versioned named-pipe framing, ACLs, language-neutral error/state model, core-computed action
 eligibility, and mock provenance boundary stand.*
 
+*Partially superseded by proposed [ADR 0016](0016-persistent-mutations.md) (2026-12-05), §2: the
+sole-journal statement in section 4 (item 3) holds for v0.1 monitors; other persistent
+mutations use ADR 0016's journal. Section contracts, the pipe and the mock boundary stand.*
+
 ## Decision
 
 ### 1. Section contracts

@@ -43,6 +43,12 @@ measured, adaptive observation that stops completely whenever nothing needs it.
   precedence (`Shutdown > Disabled > Pause > Manual override > Remote-stream lease > Automatic`),
   reachability, and fail-safe normal-performance fallbacks stand.*
 
+*Partially superseded by proposed [ADR 0016](0016-persistent-mutations.md) (2026-12-05), §7: the
+default Active baseline is no longer the active Windows plan as-is. While the power
+management module is enabled, tiers write their owned values into the PowerTamer scheme, a
+copy of the user's active scheme; every other setting stays the user's. The tier contract,
+inputs, transitions and safety rules stand.*
+
 ## Decision
 
 ### 1. Tier contract and separation of concerns

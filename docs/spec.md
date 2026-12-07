@@ -6,8 +6,10 @@ and on the [PA278QV guard prototype](../prototypes/pa278qv-guard/).
 ## Principles
 
 1. **Start from Windows settings.** Read timeouts and plan values from the active power plan at the
-   moment they matter; never hardcode a duration. PowerTamer adds tiers on top, it does not replace
-   the plan.
+   moment they matter; never hardcode a duration. PowerTamer adds tiers on top through its own
+   scheme, a copy of the user's active plan in which it writes only the settings its enabled
+   modules own; every other setting stays the user's
+   ([ADR 0016](adr/0016-persistent-mutations.md), section 7).
 2. **One owner per setting.** Before touching a setting, check whether another tool owns it
    (Process Lasso first). If it does, leave it alone and say so in the UI.
 3. **Reachable at every tier.** PowerTamer never puts the PC into S3, S0ix, hibernation or Away
@@ -174,7 +176,8 @@ still wake on demand. Each setting is a hypothesis to measure (energy to complet
 latency), not an assumed gain.
 
 Open points:
-- The drowsy plan is derived from the user's current plan: only the CPU values PowerTamer owns
+- Drowsy values go into the PowerTamer scheme, a copy of the user's plan
+  ([ADR 0016](adr/0016-persistent-mutations.md), section 7): only the CPU values PowerTamer owns
   change (#21). Switching between existing plans works without admin; which writes need admin is
   measured, not assumed.
 - `PowerSetActiveOverlayScheme` only applies when the base plan is Balanced. On a High Performance
@@ -199,8 +202,10 @@ will fight.
   its location, governor and service mode, registry policies where relevant), not only from
   `ProcessGovernor.exe` (#22). Its selective JSON rule export is for deliberate migration (#40),
   not for detection: a saved export may be stale or incomplete.
-- If Lasso manages plans, or the state is uncertain, PowerTamer does not switch plans and says so;
-  the user can change Lasso's settings.
+- If Lasso manages plans, or the state is uncertain, PowerTamer does not activate its scheme and
+  says so; the user can change Lasso's settings. A switch away from the PowerTamer scheme, by
+  Lasso or another tool, disables power management until the PowerTamer scheme is selected
+  again ([ADR 0016](adr/0016-persistent-mutations.md), section 7).
 - Any external change of the active plan, from Lasso or another tool, is reconciled through the
   ownership journal (#36).
 - Coexistence remains the default. PowerTamer yields shared settings when Lasso owns them or
