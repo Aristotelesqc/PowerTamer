@@ -221,6 +221,47 @@ impl LoadState {
 }
 
 #[derive(Default)]
+struct EvaluationState {
+    effective: Option<Effective>,
+    now: Millis,
+    compute_generation: u64,
+    reported_apply: Option<u64>,
+    next_deadline: Option<Deadline>,
+    deadline_generation: u64,
+}
+
+impl EvaluationState {
+    fn acknowledge_deadline(&mut self, now: Millis, deadline: Deadline) -> bool {
+        if self.next_deadline != Some(deadline) || now < deadline.at {
+            return false;
+        }
+        self.next_deadline = None;
+        true
+    }
+
+    fn cancel_deadline(&mut self, purpose: DeadlinePurpose) {
+        if self.next_deadline.is_some_and(|due| due.purpose == purpose) {
+            self.next_deadline = None;
+        }
+    }
+
+    fn schedule(&mut self, next: Option<(Millis, DeadlinePurpose)>) {
+        if self
+            .next_deadline
+            .map(|deadline| (deadline.at, deadline.purpose))
+            != next
+        {
+            self.deadline_generation += 1;
+            self.next_deadline = next.map(|(at, purpose)| Deadline {
+                at,
+                generation: self.deadline_generation,
+                purpose,
+            });
+        }
+    }
+}
+
+#[derive(Default)]
 pub struct Machine {
     settings: Settings,
     context: Context,
@@ -232,12 +273,7 @@ pub struct Machine {
     leases: LeaseState,
     load: LoadState,
     apply: ApplyGuard,
-    effective: Option<Effective>,
-    now: Millis,
-    compute_generation: u64,
-    reported_apply: Option<u64>,
-    next_deadline: Option<Deadline>,
-    deadline_generation: u64,
+    evaluation: EvaluationState,
 }
 
 impl Machine {
@@ -261,10 +297,9 @@ impl Machine {
         observations: &[Observation<'_>],
     ) -> Option<Decision> {
         let now = clock.now_monotonic_ms();
-        if self.next_deadline != Some(deadline) || now < deadline.at {
+        if !self.evaluation.acknowledge_deadline(now, deadline) {
             return None;
         }
-        self.next_deadline = None;
         if deadline.purpose == DeadlinePurpose::IdleRead {
             self.idle_state.recheck_at = None;
             self.idle_state.retry_at = None;
@@ -280,13 +315,13 @@ impl Machine {
         observations: &[Observation<'_>],
         idle_read_since: Option<Millis>,
     ) -> Decision {
-        let now = now.max(self.now);
-        let before = self.effective;
+        let now = now.max(self.evaluation.now);
+        let before = self.evaluation.effective;
         let previous_load_generation = self.load.generation;
         let old_threshold = self.threshold();
         let mut frame = Frame {
             idle_read_since: idle_read_since
-                .unwrap_or(self.now)
+                .unwrap_or(self.evaluation.now)
                 .max(self.idle_state.evidence_since),
             ..Frame::default()
         };
@@ -303,7 +338,7 @@ impl Machine {
                 {
                     continue;
                 }
-                self.expire(at.max(self.now), &mut frame);
+                self.expire(at.max(self.evaluation.now), &mut frame);
                 self.ingest(at, now, signal, &mut frame);
             }
         }
@@ -320,15 +355,15 @@ impl Machine {
 
         let (mut tier, mut cause) = self.select(now, threshold, &frame);
         if let Some((at, generation, outcome)) = frame.apply
-            && at >= self.now
-            && generation == self.compute_generation
-            && self.reported_apply != Some(generation)
+            && at >= self.evaluation.now
+            && generation == self.evaluation.compute_generation
+            && self.evaluation.reported_apply != Some(generation)
             && !frame.apply_context_changed
             && before.is_some_and(|state| state.tier == Tier::Drowsy)
             && tier != Tier::Active
             && self.context.access.value == SessionAccess::Authorized
         {
-            self.reported_apply = Some(generation);
+            self.evaluation.reported_apply = Some(generation);
             self.apply_outcome(now, outcome, &mut frame);
             if !matches!(outcome, ApplyOutcome::Verified) && tier == Tier::Drowsy {
                 (tier, cause) = (Tier::Away, Cause::ApplyFailed);
@@ -382,18 +417,18 @@ impl Machine {
                 )
         });
         if intent_changed || frame.apply_context_changed {
-            self.compute_generation += 1;
+            self.evaluation.compute_generation += 1;
         }
 
-        self.effective = Some(effective);
-        self.now = now;
+        self.evaluation.effective = Some(effective);
+        self.evaluation.now = now;
         self.set_deadline(now, effective, threshold);
         Decision {
             effective,
             transition,
-            next_deadline: self.next_deadline,
+            next_deadline: self.evaluation.next_deadline,
             load_generation: self.load.generation,
-            compute_generation: self.compute_generation,
+            compute_generation: self.evaluation.compute_generation,
         }
     }
 
@@ -404,7 +439,7 @@ impl Machine {
             | Signal::ResumeInteractive
             | Signal::EndSession(true)
             | Signal::Quit => {
-                if at >= self.now {
+                if at >= self.evaluation.now {
                     self.lifecycle_event(at, signal, frame);
                 }
             }
@@ -552,7 +587,9 @@ impl Machine {
                     frame.cause = Some(Cause::PowerChanged);
                 }
             }
-            Signal::Settings(settings) if at >= self.now && settings != self.settings => {
+            Signal::Settings(settings)
+                if at >= self.evaluation.now && settings != self.settings =>
+            {
                 self.settings = settings;
                 self.apply = ApplyGuard::default();
                 self.invalidate_load();
@@ -570,12 +607,12 @@ impl Machine {
             Signal::Apply {
                 generation,
                 outcome,
-            } if generation == self.compute_generation => {
+            } if generation == self.evaluation.compute_generation => {
                 if frame.apply.is_none_or(|(prior, _, _)| at > prior) {
                     frame.apply = Some((at, generation, outcome));
                 }
             }
-            Signal::ApplyContextChanged if at >= self.now => {
+            Signal::ApplyContextChanged if at >= self.evaluation.now => {
                 self.apply = ApplyGuard::default();
                 self.invalidate_load();
                 frame.apply_context_changed = true;
@@ -605,12 +642,7 @@ impl Machine {
 
     fn invalidate_idle(&mut self) {
         self.idle_state.invalidate_admission();
-        if self
-            .next_deadline
-            .is_some_and(|due| due.purpose == DeadlinePurpose::IdleRead)
-        {
-            self.next_deadline = None;
-        }
+        self.evaluation.cancel_deadline(DeadlinePurpose::IdleRead);
     }
 
     fn fence_idle(&mut self, at: Millis, frame: &mut Frame) {
@@ -627,12 +659,8 @@ impl Machine {
 
     fn invalidate_load(&mut self) {
         self.load.invalidate();
-        if self
-            .next_deadline
-            .is_some_and(|due| due.purpose == DeadlinePurpose::LoadConfirmation)
-        {
-            self.next_deadline = None;
-        }
+        self.evaluation
+            .cancel_deadline(DeadlinePurpose::LoadConfirmation);
     }
 
     fn lifecycle_event(&mut self, at: Millis, signal: Signal<'_>, frame: &mut Frame) {
@@ -661,7 +689,7 @@ impl Machine {
         self.load.drowsy_at = None;
         self.apply.reset();
         self.lifecycle.stabilize_until = None;
-        self.next_deadline = None;
+        self.evaluation.next_deadline = None;
         frame.wake = None;
         frame.local_wake = None;
         frame.apply = None;
@@ -700,8 +728,8 @@ impl Machine {
         }
         let usable = |(at, cause, _): (Millis, Cause, InputOrigin)| {
             at >= self.idle_state.wake_floor
-                && at >= self.now
-                && (self.effective.is_some() || cause == Cause::LocalInput)
+                && at >= self.evaluation.now
+                && (self.evaluation.effective.is_some() || cause == Cause::LocalInput)
                 && !(frame.resume
                     && matches!(cause, Cause::SessionUnlocked | Cause::ConsoleConnected))
         };
@@ -733,7 +761,7 @@ impl Machine {
     fn mouse_motion(&mut self, at: Millis, counts: u32, frame: &mut Frame) {
         if counts == 0
             || at < self.idle_state.wake_floor
-            || at < self.now
+            || at < self.evaluation.now
             || !self.context.unlocked_local()
             || self
                 .idle_state
@@ -791,7 +819,7 @@ impl Machine {
     }
 
     fn lease_command(&mut self, at: Millis, now: Millis, action: LeaseAction, frame: &mut Frame) {
-        if at < self.now || self.leases.action_at.is_some_and(|prior| at < prior) {
+        if at < self.evaluation.now || self.leases.action_at.is_some_and(|prior| at < prior) {
             return;
         }
         self.leases.action_at = Some(at);
@@ -874,7 +902,7 @@ impl Machine {
     }
 
     fn override_command(&mut self, at: Millis, signal: Signal<'_>, frame: &mut Frame) {
-        if at < self.now
+        if at < self.evaluation.now
             || self.manual.command_at.is_some_and(|prior| at < prior)
             || self.gate.value != Gate::Enabled
         {
@@ -919,6 +947,7 @@ impl Machine {
             || self.load.recovery.backing_off(at)
             || self.load.history.at.is_some_and(|prior| at <= prior)
             || self
+                .evaluation
                 .effective
                 .is_none_or(|state| state.sampling == Sampling::Stopped)
         {
@@ -1041,7 +1070,7 @@ impl Machine {
         threshold: Option<Millis>,
         frame: &Frame,
     ) -> (Tier, Cause) {
-        let prior = self.effective.map(|effective| effective.tier);
+        let prior = self.evaluation.effective.map(|effective| effective.tier);
         let rdp = self.context.rdp.value;
         let unattended = if self.context.locked.value.is_none() {
             None
@@ -1168,6 +1197,7 @@ impl Machine {
         if refreshed {
             self.idle_state.recheck_at = None;
         } else if let Some(pending) = self
+            .evaluation
             .next_deadline
             .filter(|due| due.purpose == DeadlinePurpose::IdleRead && due.at <= now)
         {
@@ -1178,7 +1208,9 @@ impl Machine {
             self.idle_state.recheck_at = Some(now);
         }
         if refreshed && self.idle.valid && self.context.inhibited.value == Some(false) {
-            if self.effective.is_none() && self.context.display.value != Some(DisplayState::Off) {
+            if self.evaluation.effective.is_none()
+                && self.context.display.value != Some(DisplayState::Off)
+            {
                 self.idle_state.floor =
                     Some(now.saturating_add(seconds(self.settings.values().acdc_grace_sec)));
                 return false;
@@ -1199,7 +1231,7 @@ impl Machine {
     }
 
     fn track_tier(&mut self, now: Millis, tier: Tier, cause: Cause) {
-        let prior = self.effective.map(|state| state.tier);
+        let prior = self.evaluation.effective.map(|state| state.tier);
         if tier == Tier::Active && prior != Some(Tier::Active) {
             self.load.flap_count = 0;
             self.apply.reset();
@@ -1376,17 +1408,6 @@ impl Machine {
         {
             next = Some((at, IdleRead));
         }
-        if self
-            .next_deadline
-            .map(|deadline| (deadline.at, deadline.purpose))
-            != next
-        {
-            self.deadline_generation += 1;
-            self.next_deadline = next.map(|(at, purpose)| Deadline {
-                at,
-                generation: self.deadline_generation,
-                purpose,
-            });
-        }
+        self.evaluation.schedule(next);
     }
 }
