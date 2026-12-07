@@ -36,6 +36,7 @@ struct Colors {
     highlight: Rgb,
     highlight_text: Rgb,
     accent: Rgb,
+    divider: Rgb,
 }
 
 impl Colors {
@@ -43,35 +44,51 @@ impl Colors {
         if high_contrast {
             return system;
         }
-        // Windows exposes classic menu colors, but has no dark equivalents for these roles.
-        // The dark opaque surface and text use WinUI's base background and primary text.
+        // Classic menu colors predate the Windows 11 menus and have no dark equivalents.
+        // Both themes use WinUI's menu flyout roles: the AcrylicInAppFillColorDefault
+        // fallback surface, SubtleFillColorSecondary hover, TextFillColorDisabled and
+        // DividerStrokeColorDefault, each as a share of the text color over the surface.
         let (surface, text) = if light {
-            (system.surface, system.text)
+            ([0xf9; 3], system.text)
         } else {
-            ([0x20; 3], [0xff; 3])
+            ([0x2c; 3], [0xff; 3])
         };
         let blend = |weight: u16| {
             std::array::from_fn(|i| {
-                ((u16::from(surface[i]) * (100 - weight) + u16::from(text[i]) * weight) / 100) as u8
+                ((u16::from(surface[i]) * (100 - weight) + u16::from(text[i]) * weight + 50) / 100)
+                    as u8
             })
         };
-        let highlight = blend(10);
+        let highlight = if light { blend(4) } else { blend(6) };
         Self {
             surface,
             text,
-            disabled: if light { system.disabled } else { blend(55) },
+            disabled: if light { system.disabled } else { blend(36) },
             highlight,
             highlight_text: text,
             accent: accent
                 .filter(|&rgb| contrast(rgb, highlight) >= 3.0)
                 .unwrap_or(text),
+            divider: if light { blend(6) } else { blend(8) },
         }
     }
 }
 
+/// Opacity of the WinUI in-app acrylic tint over the transient backdrop.
+/// Without it the raw backdrop reads lighter than Windows 11 menus.
+fn tint_alpha(light: bool) -> u8 {
+    if light { 0xd9 } else { 0xf6 }
+}
+
+/// DWM composes the extended frame from premultiplied BGRA pixels.
+fn premultiply(channel: u8, alpha: u8) -> u8 {
+    ((u16::from(channel) * u16::from(alpha) + 127) / 255) as u8
+}
+
 pub(super) struct Appearance {
     colors: Colors,
-    acrylic: bool,
+    /// The tint opacity when the acrylic backdrop is active.
+    acrylic: Option<u8>,
     high_contrast: bool,
 }
 
@@ -101,13 +118,15 @@ impl Appearance {
             highlight: system_color(COLOR_HIGHLIGHT),
             highlight_text: system_color(COLOR_HIGHLIGHTTEXT),
             accent: system_color(COLOR_HIGHLIGHTTEXT),
+            divider: system_color(COLOR_GRAYTEXT),
         };
         let colors = Colors::select(light, system, high_contrast, accent);
         let acrylic = configure_frame(
             hwnd,
             light,
             !high_contrast && enabled(w!("EnableTransparency")),
-        );
+        )
+        .then(|| tint_alpha(light));
         Self {
             colors,
             acrylic,
@@ -358,8 +377,8 @@ fn paint_buffer(
         && draw_rows(dc, layout, appearance, items, selected, keyboard_open);
 
     // GDI draws RGB channels. Set alpha explicitly for the extended DWM frame.
-    // The surface color on unpainted pixels is the key for the acrylic backdrop.
-    let composited = if drawn && appearance.acrylic {
+    // The surface color on unpainted pixels is the key for the tinted acrylic backdrop.
+    let composited = if drawn && let Some(alpha) = appearance.acrylic {
         let mut bits = null_mut();
         let mut stride = 0;
         // SAFETY: These outputs describe the owned top-down 32-bpp buffer.
@@ -380,11 +399,11 @@ fn paint_buffer(
                 };
                 for pixel in row {
                     let surface = [pixel.rgbRed, pixel.rgbGreen, pixel.rgbBlue] == [r, g, b];
-                    pixel.rgbReserved = if surface { 0 } else { 255 };
+                    pixel.rgbReserved = if surface { alpha } else { 255 };
                     if surface {
-                        pixel.rgbRed = 0;
-                        pixel.rgbGreen = 0;
-                        pixel.rgbBlue = 0;
+                        pixel.rgbRed = premultiply(r, alpha);
+                        pixel.rgbGreen = premultiply(g, alpha);
+                        pixel.rgbBlue = premultiply(b, alpha);
                     }
                 }
             }
@@ -436,7 +455,7 @@ fn draw_rows(
         let drawn = layout
             .dividers
             .iter()
-            .all(|rect| fill(dc, rect, colors.disabled))
+            .all(|rect| fill(dc, rect, colors.divider))
             && items.iter().enumerate().all(|(index, item)| {
                 let row = layout.rows[index];
                 let highlighted = selected == Some(index);
@@ -536,6 +555,7 @@ mod tests {
             highlight: [44; 3],
             highlight_text: [55; 3],
             accent: [55; 3],
+            divider: [33; 3],
         };
         for light in [false, true] {
             assert_eq!(Colors::select(light, system, true, Some([66; 3])), system);
@@ -551,12 +571,40 @@ mod tests {
             highlight: [80; 3],
             highlight_text: [255; 3],
             accent: [255; 3],
+            divider: [106; 3],
         };
         let dark = Colors::select(false, system, false, Some([240; 3]));
         let light = Colors::select(true, system, false, Some([240; 3]));
-        assert_eq!(dark.surface, [0x20; 3]);
+        assert_eq!(dark.surface, [0x2c; 3]);
         assert_eq!(dark.accent, [240; 3]);
-        assert_eq!(light.surface, system.surface);
+        assert_eq!(light.surface, [0xf9; 3]);
         assert_eq!(light.accent, system.text);
+    }
+
+    #[test]
+    fn dark_roles_follow_winui_menu_flyout_shares() {
+        let system = Colors {
+            surface: [240; 3],
+            text: [0; 3],
+            disabled: [109; 3],
+            highlight: [0, 120, 215],
+            highlight_text: [255; 3],
+            accent: [255; 3],
+            divider: [109; 3],
+        };
+        let dark = Colors::select(false, system, false, None);
+        // White at 6 %, 36 % and 8 % over #2C2C2C.
+        assert_eq!(dark.highlight, [0x39; 3]);
+        assert_eq!(dark.disabled, [0x78; 3]);
+        assert_eq!(dark.divider, [0x3d; 3]);
+        assert_eq!(dark.text, [0xff; 3]);
+    }
+
+    #[test]
+    fn acrylic_tint_is_nearly_opaque_and_premultiplied() {
+        assert_eq!(tint_alpha(false), 0xf6);
+        assert_eq!(premultiply(0x2c, tint_alpha(false)), 0x2a);
+        assert_eq!(premultiply(0xff, 0xff), 0xff);
+        assert_eq!(premultiply(0xff, 0), 0);
     }
 }
