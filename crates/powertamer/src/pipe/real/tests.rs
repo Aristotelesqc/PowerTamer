@@ -756,6 +756,15 @@ fn start_named_reports_the_bind_result_before_returning() {
     let session = windows_pipe::session_id();
     let id = windows_pipe::new_instance_id().unwrap();
     let name = format!("{}.Test.{id}", windows_pipe::pipe_name(session));
+    let client_runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_io()
+        .build()
+        .unwrap();
+    let _entered = client_runtime.enter();
+    assert!(matches!(
+        windows_pipe::open(&name),
+        Err(error) if error.kind() == io::ErrorKind::NotFound
+    ));
     let start = || {
         Pipe::start_named(
             (name.clone(), session),
@@ -768,6 +777,7 @@ fn start_named_reports_the_bind_result_before_returning() {
         )
     };
     let pipe = start().unwrap();
+    assert!(windows_pipe::open(&name).is_ok());
     assert!(matches!(start(), Err(error) if error.kind() == io::ErrorKind::PermissionDenied));
     pipe.stop(false);
 }

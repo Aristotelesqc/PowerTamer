@@ -316,86 +316,6 @@ impl<A: PowerRequests> Runtime<A> {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::cell::Cell;
-    use std::rc::Rc;
-
-    struct FakePower(Rc<Cell<bool>>);
-
-    impl PowerRequests for FakePower {
-        type Handle = ();
-
-        fn create(&mut self, _: &str) -> Result<(), u32> {
-            Ok(())
-        }
-
-        fn set_system_required(&mut self, _: &()) -> Result<(), u32> {
-            if self.0.get() { Err(5) } else { Ok(()) }
-        }
-
-        fn clear_system_required(&mut self, _: &()) -> Result<(), u32> {
-            Ok(())
-        }
-
-        fn close(&mut self, _: &()) -> Result<(), u32> {
-            Ok(())
-        }
-    }
-
-    #[test]
-    fn a_failed_reason_change_preserves_live_success_and_can_retry_the_same_locale() {
-        let fail = Rc::new(Cell::new(false));
-        let mut runtime = Runtime {
-            request: KeepAwake::new(
-                FakePower(fail.clone()),
-                resolve_reason(Some("en"), None),
-                None,
-            ),
-            locale: Some("en".into()),
-            apply_failure: None,
-            reason_failure: None,
-            observed_context: ObservedContext::unobserved(
-                ExecutionObservation::execution(SystemExecutionState::Unavailable(0)),
-                Freshness::Unavailable,
-            ),
-            sampler: None,
-        };
-        assert_eq!(
-            runtime.set_live_enabled_for(true, Some("en".into())),
-            Ok(())
-        );
-        fail.set(true);
-        assert_eq!(
-            runtime.set_live_enabled_for(true, Some("fr".into())),
-            Ok(())
-        );
-        assert!(runtime.active());
-        assert_eq!(runtime.apply_failure(), None);
-        assert_eq!(
-            runtime.reason_failure().unwrap().code,
-            "power_set_request_failed"
-        );
-
-        runtime.on_observation(Observation::ResumeAutomatic);
-        assert!(runtime.active());
-        assert_eq!(
-            runtime.apply_failure().unwrap().code,
-            "power_set_request_failed"
-        );
-        assert!(runtime.reason_failure().is_some());
-        runtime.on_observation(Observation::DisplayState(crate::events::DisplayState::On));
-        assert!(runtime.apply_failure().is_some());
-
-        fail.set(false);
-        runtime.refresh_language_for(Some("fr".into()));
-        assert!(runtime.active());
-        assert_eq!(runtime.reason_failure(), None);
-        assert_eq!(runtime.apply_failure(), None);
-    }
-}
-
 fn execution_sample(held: bool, point: &'static str) -> Sample {
     Sample {
         execution: ExecutionObservation::execution(sample_execution_state(
@@ -668,4 +588,84 @@ fn process_names() -> Result<Vec<String>, u32> {
         }
     }
     Ok(names)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    struct FakePower(Rc<Cell<bool>>);
+
+    impl PowerRequests for FakePower {
+        type Handle = ();
+
+        fn create(&mut self, _: &str) -> Result<(), u32> {
+            Ok(())
+        }
+
+        fn set_system_required(&mut self, _: &()) -> Result<(), u32> {
+            if self.0.get() { Err(5) } else { Ok(()) }
+        }
+
+        fn clear_system_required(&mut self, _: &()) -> Result<(), u32> {
+            Ok(())
+        }
+
+        fn close(&mut self, _: &()) -> Result<(), u32> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn a_failed_reason_change_preserves_live_success_and_can_retry_the_same_locale() {
+        let fail = Rc::new(Cell::new(false));
+        let mut runtime = Runtime {
+            request: KeepAwake::new(
+                FakePower(fail.clone()),
+                resolve_reason(Some("en"), None),
+                None,
+            ),
+            locale: Some("en".into()),
+            apply_failure: None,
+            reason_failure: None,
+            observed_context: ObservedContext::unobserved(
+                ExecutionObservation::execution(SystemExecutionState::Unavailable(0)),
+                Freshness::Unavailable,
+            ),
+            sampler: None,
+        };
+        assert_eq!(
+            runtime.set_live_enabled_for(true, Some("en".into())),
+            Ok(())
+        );
+        fail.set(true);
+        assert_eq!(
+            runtime.set_live_enabled_for(true, Some("fr".into())),
+            Ok(())
+        );
+        assert!(runtime.active());
+        assert_eq!(runtime.apply_failure(), None);
+        assert_eq!(
+            runtime.reason_failure().unwrap().code,
+            "power_set_request_failed"
+        );
+
+        runtime.on_observation(Observation::ResumeAutomatic);
+        assert!(runtime.active());
+        assert_eq!(
+            runtime.apply_failure().unwrap().code,
+            "power_set_request_failed"
+        );
+        assert!(runtime.reason_failure().is_some());
+        runtime.on_observation(Observation::DisplayState(crate::events::DisplayState::On));
+        assert!(runtime.apply_failure().is_some());
+
+        fail.set(false);
+        runtime.refresh_language_for(Some("fr".into()));
+        assert!(runtime.active());
+        assert_eq!(runtime.reason_failure(), None);
+        assert_eq!(runtime.apply_failure(), None);
+    }
 }

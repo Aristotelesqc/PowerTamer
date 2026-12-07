@@ -1509,7 +1509,7 @@ fn started_apply_fences_retries_until_its_late_completion() {
     queue.set_ready(true);
     let started = Cell::new(0);
     assert_eq!(
-        queue.request(true, Duration::ZERO, |generation| {
+        queue.request(true, Duration::from_millis(20), |generation| {
             started.set(generation);
             assert_eq!(queue.begin(generation), Some(true));
             true
