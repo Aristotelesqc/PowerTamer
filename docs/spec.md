@@ -29,8 +29,8 @@ and on the [PA278QV guard prototype](../prototypes/pa278qv-guard/).
    the tier engine is off).
 7. **Detect, never assume the machine.** Topology, devices, vendors and capabilities are read at
    runtime. Hardware named in this document comes from the reference PC and is an example or a
-   measurement, never a default. [Proposed ADR 0011](adr/0011-monitor-capabilities.md) would
-   replace the v0.1 model table with locally learned monitor behaviour once accepted and implemented.
+   measurement, never a default. [ADR 0011](adr/0011-monitor-capabilities.md) (accepted, not yet
+   implemented) specifies replacing the v0.1 model table with locally learned monitor behaviour.
 8. **Patch what Windows already does, more granular and better.** Where Windows already has a
    control for something PowerTamer does, PowerTamer builds on it and makes it finer-grained,
    persistent across restarts, or safer. Such controls include power requests, display timeouts,
@@ -160,13 +160,13 @@ than `SetThreadExecutionState`, so `powercfg /requests` shows why the PC stays u
 - Waking at the lock screen is a per-monitor option, not a global behaviour: for example when a
   Windows Hello webcam is plugged into the monitor's USB hub, which has no power while the monitor
   is off over DDC. If nobody unlocks, turn it off again before the lock-screen timeout.
-- The proposed ADR 0011 design discovers advertised DDC/CI capabilities and transport at runtime
-  and keeps observations and consent separate. It detects loops when outputs go dark, including after
-  display reconfiguration. Pre-timeout Off requires a verified per-monitor wake path to protect
-  users during the gap before Windows turns all displays off.
+- ADR 0011 (accepted, not yet implemented) calls for discovering advertised DDC/CI capabilities
+  and transport at runtime and keeping observations and consent separate. The design detects loops
+  when outputs go dark, including after display reconfiguration. Pre-timeout Off requires a verified
+  per-monitor wake path to protect users during the gap before Windows turns all displays off.
 - Every power change is an owned, journaled mutation ([ADR 0005](adr/0005-mutation-journal.md),
-  #36). DDC writes never block the message loop. Under the proposed ADR 0011 design, learned
-  evidence never gates authorized recovery.
+  #36). DDC writes never block the message loop. ADR 0011 specifies that learned evidence must
+  never gate authorized recovery.
 
 ### CPU drowsy profile
 Candidate settings: `PERFBOOSTMODE`, `PERFEPP`, `CPMINCORES`, `PROCTHROTTLEMAX`, and on hybrid
@@ -209,8 +209,9 @@ will fight.
 - Any external change of the active plan, from Lasso or another tool, is reconciled through the
   ownership journal (#36).
 - Coexistence remains the default. PowerTamer yields shared settings when Lasso owns them or
-  ownership is uncertain. [Proposed ADR 0008](adr/0008-process-rules.md#7-process-lasso-coexistence-and-migration)
-  defines opt-in migration for supported process rules and reversible handback (#40).
+  ownership is uncertain.
+  [ADR 0008](adr/0008-process-rules.md#7-process-lasso-coexistence-and-migration) (accepted, not yet
+  implemented) defines opt-in migration for supported process rules and reversible handback (#40).
 
 ## Non-goals
 

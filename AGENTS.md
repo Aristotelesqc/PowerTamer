@@ -2,10 +2,10 @@
 
 ## Sources of truth
 
-1. `docs/adr/`: architecture decisions. A decision changes only through a new ADR that supersedes
-   the old one, in its own pull request (with no code in the ADR pull request). Distinguish
-   **`Extends`** (adds scope without altering existing rules) from **`Supersedes`** or partial
-   supersession (replaces or alters an earlier rule).
+1. The [ADR index](docs/adr/README.md) lists architecture decisions in `docs/adr/`. A decision
+   changes only through a new ADR that supersedes the old one, in its own pull request (with no
+   code in the ADR pull request). Distinguish **`Extends`** (adds scope without altering existing
+   rules) from **`Supersedes`** or partial supersession (replaces or alters an earlier rule).
 2. `docs/spec.md`: current design of the product (tiers, modules, architecture, coexistence rules).
    It follows the ADRs; when they disagree, the ADR wins and the spec is fixed.
 3. `DESIGN.md`: visual language and tokens of the settings window.
