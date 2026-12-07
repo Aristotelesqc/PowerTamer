@@ -1,10 +1,12 @@
 async (page, {
   out = 'target/live-window',
   scenario = 'default',
+  extras = false,
 } = {}) => {
   // Playwright CLI run-code supplies only page and has no process or fs. For custom
   // LIVE_OUT/LIVE_SCENARIO, wrap this function in a temporary run-code file and pass
-  // { out, scenario } as its second argument. Save the CLI --json result field as the report.
+  // { out, scenario, extras: true } as its second argument for additional Tiers
+  // captures. Save the CLI --json result field as the report.
   if (!out || !/^[a-zA-Z0-9_-]+$/.test(scenario)) {
     throw new Error('Provide an output directory and a scenario using only letters, digits, underscores or hyphens.');
   }
@@ -24,14 +26,28 @@ async (page, {
       navigation: 'Settings navigation', menu: 'Menu', closeMenu: 'Close menu', simulated: 'Simulated data',
       statusRows: ['Effective tier', 'Windows and device settings'],
       language: 'Language', tray: 'Show the PowerTamer tray icon', startup: 'Start with Windows',
-      awake: 'Keep the PC awake', competitors: 'Other keep-awake tools', tiers: 'Use automatic tiers',
+      awake: 'Keep the PC awake', competitors: 'Other keep-awake tools', tiers: 'Automatic tiers',
+      awayIdle: 'Switch to Away after', followWindows: 'Same as display timeout',
+      drowsyPreset: 'When to use Drowsy', customLimits: 'Custom Drowsy limits',
+      dwell: 'Low load needed for', confirm: 'Confirm before leaving',
+      pairs: ['Busiest core', 'All cores', 'Busy cores'],
+      save: 'Save custom Drowsy limits', resetBalanced: 'Reset to Balanced',
+      columns: ['Enter when below', 'Leave when at or above'], directions: ['Enter', 'Leave'],
+      obsoleteTiers: /Manual test lasts|Current value:|Source:/,
     },
     fr: {
       headings: { status: 'État', general: 'Général', 'keep-awake': 'Maintien en éveil', tiers: 'Paliers' },
       navigation: 'Navigation dans les paramètres', menu: 'Menu', closeMenu: 'Fermer le menu', simulated: 'Données simulées',
       statusRows: ['Palier en cours', 'Paramètres de Windows et des appareils'],
       language: 'Langue', tray: 'Afficher l’icône PowerTamer dans la zone de notification', startup: 'Démarrer avec Windows',
-      awake: 'Garder le PC éveillé', competitors: 'Autres outils de maintien en éveil', tiers: 'Utiliser les paliers automatiques',
+      awake: 'Garder le PC éveillé', competitors: 'Autres outils de maintien en éveil', tiers: 'Paliers automatiques',
+      awayIdle: 'Passer en Absence après', followWindows: 'Comme l’extinction de l’écran',
+      drowsyPreset: 'Quand passer en Somnolence', customLimits: 'Limites personnalisées de Somnolence',
+      dwell: 'Faible charge pendant', confirm: 'Confirmer avant de quitter',
+      pairs: ['Cœur le plus chargé', 'Tous les cœurs', 'Cœurs occupés'],
+      save: 'Enregistrer les limites personnalisées de Somnolence', resetBalanced: 'Rétablir Équilibré',
+      columns: ['Entrer sous', 'Quitter à partir de'], directions: ['Entrer', 'Quitter'],
+      obsoleteTiers: /Durée d’un test manuel|Valeur actuelle|Source\s*:/,
     },
   };
   const destinationOrder = ['status', 'tiers', 'keep-awake', 'general'];
@@ -41,10 +57,6 @@ async (page, {
   const languageRow = page.locator('[data-setting="locale"]');
   const locale = languageRow.getByRole('combobox');
   const trayRow = page.locator('[data-setting="tray_icon_enabled"]');
-  const dwellRow = page.locator('[data-setting="drowsy_dwell_sec"]');
-  const dwell = dwellRow.getByRole('spinbutton');
-  const apply = dwellRow.getByRole('button', { name: /^Apply/ });
-  const current = dwellRow.getByRole('status');
   let initialViewport;
   let initialLocale;
   let initialLocaleWasDefault;
@@ -65,7 +77,7 @@ async (page, {
       report.passed.push(position);
       return true;
     } catch (error) {
-      report.failed.push({ ...position, message: error?.message ?? String(error) });
+      report.failed.push({ ...position, message: error?.message ?? error?.error_code ?? String(error) });
       return false;
     }
   }
@@ -138,6 +150,16 @@ async (page, {
     return page.locator('html').getAttribute('lang', options);
   }
 
+  function readTiers() {
+    return page.evaluate(async () => {
+      try {
+        return await window.__TAURI_INTERNALS__.invoke('section_get', { params: { section: 'tiers' } });
+      } catch (error) {
+        throw new Error(error?.error_code ?? error?.message ?? String(error));
+      }
+    });
+  }
+
   async function changeLanguage(value, expectedLanguage) {
     if (await locale.inputValue(options) !== value) await locale.selectOption(value, options);
     await visible(heading('general', expectedLanguage));
@@ -173,15 +195,17 @@ async (page, {
       status: labels.statusRows.map((name) => ['region', name]),
       general: [['combobox', labels.language], ['switch', labels.tray], ['region', labels.startup]],
       'keep-awake': [['switch', labels.awake], ['region', labels.competitors]],
-      tiers: [['switch', labels.tiers]],
+      tiers: [
+        ['switch', labels.tiers], ['combobox', labels.awayIdle], ['combobox', labels.drowsyPreset],
+        ['button', labels.customLimits],
+      ],
     };
     for (const [role, name] of controls[id]) {
       await check(id, `${role} ${name}`, () => visible(main.getByRole(role, { name, exact: true })), variant);
     }
     if (id === 'tiers') {
-      await check(id, 'Ten numeric editors', async () => equal(await main.getByRole('spinbutton').count(), 10), variant);
-      await check(id, 'Ten Apply actions', async () => {
-        equal(await main.getByRole('button', { name: /^(Apply|Appliquer)/ }).count(), 10);
+      await check(id, 'Tiers shows no manual test, current value, or source line', async () => {
+        equal(await main.getByText(labels.obsoleteTiers).count(), 0);
       }, variant);
     }
     await check(id, 'Content fits viewport width', async () => {
@@ -341,72 +365,218 @@ async (page, {
   }
 
   async function exerciseTiers() {
-    if (!(await check('tiers', 'Open page for numeric checks', () => navigate('tiers', 'en')))) return;
+    const labels = copy.en;
+    const control = (role, name) => main.getByRole(role, { name, exact: true });
+    const away = control('combobox', labels.awayIdle);
+    const preset = control('combobox', labels.drowsyPreset);
+    const expander = control('button', labels.customLimits);
+    const dwell = control('combobox', labels.dwell);
+    const confirm = control('combobox', labels.confirm);
+    const save = control('button', labels.save);
+    const reset = control('button', labels.resetBalanced);
+    const busiest = control('group', labels.pairs[0]);
+    const enter = busiest.getByRole('spinbutton', { name: 'Single-core load limit for entering Drowsy' });
+    const exit = busiest.getByRole('spinbutton', { name: 'Single-core load threshold for leaving Drowsy' });
+    const announcement = main.locator('[aria-live="polite"]');
+    const editedFields = [
+      'away_idle_override_sec', 'drowsy_dwell_sec', 'load_exit_confirm_samples', 'drowsy_enter_core_pct',
+      'drowsy_exit_core_pct', 'drowsy_enter_total_pct', 'drowsy_exit_total_pct', 'drowsy_enter_busy_cores',
+      'drowsy_exit_busy_cores',
+    ];
     let original;
-    let next;
-    let confirmedBefore;
-    let clicked = false;
-    const reset = dwellRow.getByRole('button', { name: /^Reset/ });
-    const wasOverride = await reset.isVisible();
-    const readable = await check('tiers', 'Read the confirmed numeric value', async () => {
-      original = await dwell.inputValue(options);
-      confirmedBefore = await current.textContent(options);
-    });
-    if (!readable) return;
-    const drafted = await check('tiers', 'Enter produces a draft without changing the confirmed value', async () => {
-      const max = Number(await dwell.getAttribute('max', options));
-      next = String(Number(original) === max ? max - 1 : Number(original) + 1);
-      await dwell.fill(next, options);
-      await dwell.press('Enter', options);
-      equal(await dwell.inputValue(options), next);
-      equal(await current.textContent(options), confirmedBefore);
-      equal(await apply.isEnabled(options), true);
-    });
-    if (drafted) {
-      await check('tiers', 'Explicit Apply updates the confirmed value', async () => {
-        await apply.click(options);
-        clicked = true;
-        const formatted = new Intl.NumberFormat('en', { style: 'unit', unit: 'second' }).format(Number(next));
-        // Fluent can surround an interpolated value with bidi isolation marks.
-        await visible(current.filter({ hasText: new RegExp(`Current value:\\s*\u2068?${formatted}\u2069?$`) }));
-        equal(await current.textContent(options) === confirmedBefore, false);
-      });
-    }
-    if (clicked) {
-      await check('tiers', 'Restore the original numeric setting', async () => {
-        if (!wasOverride && await reset.isVisible()) await reset.click(options);
-        if (wasOverride && await current.textContent(options) !== confirmedBefore) {
-          await dwell.fill(original, options);
-          await dwell.press('Enter', options);
-          await apply.click(options);
+    let originalExpanded;
+    let originalPreset;
+    let originalAway;
+    const restore = async () => {
+      // Restore through the bridge so unlisted values and inherited fields can
+      // be reinstated even when there is no UI option for them.
+      await page.evaluate(async (settings) => {
+        const section = 'tiers';
+        const invoke = (command, params) => window.__TAURI_INTERNALS__.invoke(command, { params });
+        const before = await invoke('section_get', { section });
+        const patches = {};
+        for (const [field, saved] of Object.entries(settings)) {
+          const current = before.desired_settings.values[field];
+          if (current.value === saved.value && current.source_profile_id === saved.source_profile_id) continue;
+          patches[field] = saved.source_profile_id === 'defaults'
+            ? { op: 'inherit' }
+            : { op: 'override', value: saved.value };
         }
-        await waitForValue(current, 'textContent', confirmedBefore);
-        await waitForValue(dwell, 'value', original);
-      });
+        if (Object.keys(patches).length) {
+          await invoke('section_patch', {
+            section, connection_epoch: before.connection_epoch, expected_revision: before.revision, patches,
+          });
+        }
+      }, original);
+      const restored = (await readTiers()).desired_settings.values;
+      for (const [field, saved] of Object.entries(original)) {
+        equal(restored[field].value, saved.value);
+        equal(restored[field].source_profile_id, saved.source_profile_id);
+      }
+    };
+
+    async function select(locator, value) {
+      await locator.selectOption(value, options);
+      await waitForValue(locator, 'value', value);
     }
-    const validation = 'Enter a number within the range shown.';
-    const announcement = dwellRow.locator('[aria-live="polite"][aria-atomic="true"]');
-    const error = dwellRow.getByText(validation, { exact: true });
-    let invalidEntered = false;
-    await check('tiers', 'Out-of-bounds draft shows an associated inline error', async () => {
-      const min = Number(await dwell.getAttribute('min', options));
-      await dwell.fill(String(min - 1), options);
-      invalidEntered = true;
-      equal(await dwell.getAttribute('aria-invalid', options), 'true');
+
+    async function inlineError(message, detail, field) {
+      const plain = (text) => text.replace(/[\u2068\u2069]/g, '').trim();
+      const error = busiest.getByText(detail);
       await visible(error);
-      const errorId = await error.getAttribute('id', options);
-      equal((await dwell.getAttribute('aria-describedby', options)).split(' ').includes(errorId), true);
-    });
-    if (invalidEntered) {
-      await check('tiers', 'Blur restores the confirmed number and clears inline error', async () => {
-        await dwell.press('Tab', options);
-        equal(await dwell.inputValue(options), original);
-        equal(await dwell.getAttribute('aria-invalid', options), null);
-        equal(await current.textContent(options), confirmedBefore);
-      });
-      await check('tiers', 'Rejected draft updates the polite live region on blur',
-        () => visible(announcement.filter({ hasText: validation })));
+      equal(await field.getAttribute('aria-invalid', options), 'true');
+      const id = await error.getAttribute('id', options);
+      equal((await field.getAttribute('aria-describedby', options)).split(' ').includes(id), true);
+      await announcement.filter({ hasText: detail }).waitFor({ state: 'attached', timeout });
+      equal(plain(await error.textContent(options)), message);
+      equal(plain(await announcement.textContent(options)), message);
     }
+
+    const ready = await check('tiers', 'Read original Tiers settings and inheritance', async () => {
+      await navigate('tiers', 'en');
+      const snapshot = await readTiers();
+      equal(snapshot.capability.simulated, true);
+      equal(snapshot.capability.write_role, 'authorized_writer');
+      originalExpanded = await expander.getAttribute('aria-expanded', options);
+      originalPreset = await preset.inputValue(options);
+      originalAway = await away.inputValue(options);
+      original = Object.fromEntries(editedFields.map((field) => [field, snapshot.desired_settings.values[field]]));
+    });
+    if (!ready) return;
+
+    try {
+      await check('tiers', 'Set a ten-minute Away delay, then follow the Windows timeout', async () => {
+        if (originalAway === '600') await select(away, 'inherit');
+        await select(away, '600');
+        equal((await readTiers()).desired_settings.values.away_idle_override_sec.value, 600);
+        await select(away, 'inherit');
+        equal(await away.locator('option:checked').textContent(options), labels.followWindows);
+        equal((await readTiers()).desired_settings.values.away_idle_override_sec.value, null);
+      });
+
+      const cautious = await check('tiers', 'Choose Cautious and see the core-confirmed preset', async () => {
+        if (originalPreset === 'cautious') await select(preset, 'balanced');
+        await select(preset, 'cautious');
+        await visible(expander.getByText(/Cautious.* · after .*5 min/));
+        equal((await readTiers()).desired_settings.values.drowsy_dwell_sec.value, 300);
+        equal(await preset.locator('option[value="custom"]').count(), 0);
+      });
+      if (!cautious) return;
+
+      const opened = await check('tiers', 'Open custom limits and check the three paired input rows', async () => {
+        if (originalExpanded === 'false') await expander.click(options);
+        for (const name of labels.pairs) {
+          const inputs = control('group', name).getByRole('spinbutton');
+          equal(await inputs.count(), 2);
+          for (const input of await inputs.all()) await visible(input);
+        }
+        await visible(dwell);
+        await visible(confirm);
+        equal(await announcement.count(), 1);
+      });
+      if (!opened) return;
+      if (extras) {
+        await check('tiers', 'Capture the open custom limits', () =>
+          capture('tiers', 'en', 'dark', `${page.viewportSize().width}-limits-open`));
+      }
+
+      const before = await readTiers();
+      await check('tiers', 'An out-of-range blur describes the inline error and announces it', async () => {
+        await enter.fill('51', options);
+        await enter.press('Tab', options);
+        await inlineError('Single-core load limit for entering Drowsy: enter a number from 5 to 50.',
+          'enter a number from', enter);
+        equal(await enter.inputValue(options), '15');
+        equal((await readTiers()).revision, before.revision);
+      });
+
+      const gap = await check('tiers', 'Save focuses the gap error without committing', async () => {
+        await enter.fill('45', options);
+        await enter.press('Tab', options);
+        await exit.fill('50', options);
+        await save.click(options);
+        await inlineError('Busiest core: Leave must be at least 10 percentage points higher than Enter.',
+          'percentage points higher than Enter', exit);
+        await focused(exit);
+        equal((await readTiers()).revision, before.revision);
+      });
+      if (gap && extras) {
+        await check('tiers', 'Capture the inline gap error', () =>
+          capture('tiers', 'en', 'dark', `${page.viewportSize().width}-limits-gap`));
+      }
+
+      await check('tiers', 'Save custom limits in one core revision', async () => {
+        await select(dwell, '600');
+        await enter.fill('30', options);
+        await enter.press('Tab', options);
+        await exit.fill('55', options);
+        await save.click(options);
+        await waitForValue(preset, 'value', 'custom');
+        await visible(expander.getByText('Modified', { exact: true }));
+        const after = await readTiers();
+        equal(after.revision, before.revision + 1);
+        equal(after.desired_settings.values.drowsy_dwell_sec.value, 600);
+        equal(after.desired_settings.values.drowsy_enter_core_pct.value, 30);
+        equal(after.desired_settings.values.drowsy_exit_core_pct.value, 55);
+      });
+
+      await check('tiers', 'Reset to Balanced and clear the Modified note', async () => {
+        await reset.click(options);
+        await waitForValue(preset, 'value', 'balanced');
+        await visible(expander.getByText(/Balanced.* · after .*2 min/));
+        equal(await expander.getByText('Modified', { exact: true }).count(), 0);
+        equal((await readTiers()).desired_settings.values.drowsy_dwell_sec.value, 120);
+      });
+    } finally {
+      if (await save.isVisible() && await save.isEnabled(options)) {
+        await check('tiers', 'Clear an uncommitted draft before restoration', async () => {
+          await reset.click(options);
+          await waitForValue(preset, 'value', 'balanced');
+        });
+      }
+      await check('tiers', 'Restore original Tiers values and inheritance', async () => {
+        await restore();
+        await waitForValue(away, 'value', originalAway);
+        await waitForValue(preset, 'value', originalPreset);
+      });
+      await check('tiers', 'Restore original custom limits expansion', async () => {
+        if (await expander.getAttribute('aria-expanded', options) !== originalExpanded) await expander.click(options);
+        equal(await expander.getAttribute('aria-expanded', options), originalExpanded);
+      });
+    }
+  }
+
+  async function captureScaledFrenchTiers() {
+    const labels = copy.fr;
+    await check('tiers', 'Capture French custom limits at 600 px and 200% text', async () => {
+      await navigate('tiers', 'fr');
+      const expander = main.getByRole('button', { name: labels.customLimits, exact: true });
+      const wasOpen = await expander.getAttribute('aria-expanded', options) === 'true';
+      const font = await page.evaluate(() => {
+        const style = document.documentElement.style;
+        const old = [style.getPropertyValue('font-size'), style.getPropertyPriority('font-size')];
+        style.setProperty('font-size', '200%');
+        return old;
+      });
+      try {
+        await page.setViewportSize({ width: 600, height: report.defaultViewport.height });
+        if (!wasOpen) await expander.click(options);
+        for (const label of labels.columns) {
+          await main.getByText(label, { exact: true }).waitFor({ state: 'hidden', timeout });
+        }
+        for (const name of labels.pairs) {
+          const pair = main.getByRole('group', { name, exact: true });
+          for (const label of labels.directions) await visible(pair.getByText(label, { exact: true }));
+        }
+        equal(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth), true);
+        await capture('tiers', 'fr', 'dark', '600-limits-text-200');
+      } finally {
+        await page.evaluate(([value, priority]) => {
+          document.documentElement.style.setProperty('font-size', value, priority);
+        }, font);
+        if (!wasOpen && await expander.getAttribute('aria-expanded', options) === 'true') await expander.click(options);
+      }
+    }, { lang: 'fr', scheme: 'dark', width: 600, textScale: '200%' });
   }
 
   page.on('console', onConsole);
@@ -422,9 +592,12 @@ async (page, {
       initialPage = Object.keys(headings).find((id) => headings[id] === initialHeading);
     });
     if (ready) {
-      await check('window', 'Tauri bridge is present', async () => {
+      const mockReady = await check('window', 'Tauri bridge connects to the simulated mock core', async () => {
         equal(await page.evaluate(() => '__TAURI_INTERNALS__' in window), true);
+        const snapshot = await readTiers();
+        equal(snapshot.capability.simulated, true);
       });
+      if (!mockReady) return report;
       await check('general', 'Read the original language preference', async () => {
         await navigate('general', initialLanguage);
         initialLocale = await locale.inputValue(options);
@@ -441,7 +614,10 @@ async (page, {
         await navigate('general', await documentLanguage());
         await changeLanguage('fr', 'fr');
       });
-      if (await documentLanguage() === 'fr') await matrix('fr');
+      if (await documentLanguage() === 'fr') {
+        await matrix('fr');
+        if (extras) await captureScaledFrenchTiers();
+      }
       await check('general', 'Switch back to English and confirm', async () => {
         await navigate('general', await documentLanguage());
         await changeLanguage('en', 'en');

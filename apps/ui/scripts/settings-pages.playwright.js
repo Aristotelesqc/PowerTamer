@@ -70,70 +70,328 @@ async (page) => {
   passed.push('General uses the confirmed language and presents the tray preference according to capability');
 
   await navigate('Tiers');
-  const writesBeforeTiers = await page.evaluate(() => window.settingsFixture.requests.length);
-  const away = main.getByRole('group', { name: 'Idle time before entering Away' });
-  equal(await away.getByRole('spinbutton').inputValue(), '', 'Follow Windows starts with an empty override editor');
-  const row = main.getByRole('group', { name: 'Single-core load threshold for leaving Drowsy' });
-  const field = row.getByRole('spinbutton');
-  const apply = row.getByRole('button', { name: /^Apply/ });
-  const review = row.getByRole('button', { name: /^Review the draft/ });
-  const dialog = page.getByRole('dialog', { name: 'Single-core load threshold for leaving Drowsy' });
-  const current = (value) => row.getByText(new RegExp(`Current value:.*${value}`));
-  const requests = () => page.evaluate((count) => window.settingsFixture.requests.slice(count), writesBeforeTiers);
+  const enabled = main.getByRole('switch', { name: 'Automatic tiers', exact: true });
+  const away = main.getByRole('combobox', { name: 'Switch to Away after', exact: true });
+  const preset = main.getByRole('combobox', { name: 'When to use Drowsy', exact: true });
+  const expander = main.getByRole('button', { name: 'Custom Drowsy limits', exact: true });
+  const modified = expander.getByText('Modified', { exact: true });
+  const live = main.locator('[aria-live="polite"]');
+  const busiest = main.getByRole('group', { name: 'Busiest core', exact: true });
+  const enter = busiest.getByRole('spinbutton', { name: 'Single-core load limit for entering Drowsy' });
+  const exit = busiest.getByRole('spinbutton', { name: 'Single-core load threshold for leaving Drowsy' });
+  const dwell = main.getByRole('combobox', { name: 'Low load needed for', exact: true });
+  const confirm = main.getByRole('combobox', { name: 'Confirm before leaving', exact: true });
+  const save = main.getByRole('button', { name: 'Save custom Drowsy limits', exact: true });
+  const review = main.getByRole('button', { name: 'Review custom Drowsy limits draft', exact: true });
+  const reset = main.getByRole('button', { name: 'Reset to Balanced', exact: true });
+  const dialog = page.getByRole('dialog', { name: 'Custom Drowsy limits', exact: true });
+  const keep = dialog.getByRole('button', { name: 'Keep draft', exact: true });
+  const discard = dialog.getByRole('button', { name: 'Discard draft', exact: true });
+  const tierTarget = { section: 'tiers' };
+  const requests = () => page.evaluate(() => window.settingsFixture.requests.filter(({ section }) => section === 'tiers'));
   const setTier = (field, value) => page.evaluate(([field, value]) => window.settingsFixture.setTier(field, value),
     [field, value]);
+  const getTier = () => page.evaluate((params) => window.__TAURI_INTERNALS__.invoke('section_get', { params }), tierTarget);
+  const overrides = (values) => Object.fromEntries(Object.entries(values).map(([field, value]) =>
+    [field, { op: 'override', value }]));
+  const balanced = {
+    drowsy_dwell_sec: 120,
+    drowsy_enter_core_pct: 25,
+    drowsy_exit_core_pct: 50,
+    drowsy_enter_total_pct: 10,
+    drowsy_exit_total_pct: 20,
+    drowsy_enter_busy_cores: 0.5,
+    drowsy_exit_busy_cores: 0.8,
+    load_exit_confirm_samples: 2,
+  };
+  const cautious = {
+    drowsy_dwell_sec: 300,
+    drowsy_enter_core_pct: 15,
+    drowsy_exit_core_pct: 40,
+    drowsy_enter_total_pct: 5,
+    drowsy_exit_total_pct: 15,
+    drowsy_enter_busy_cores: 0.3,
+    drowsy_exit_busy_cores: 0.65,
+    load_exit_confirm_samples: 1,
+  };
+  const obsolete = /Current value:|Source:|New value for|Allowed range:|Manual test lasts/;
+  const plain = (message) => message.replace(/[\u2068\u2069]/g, '');
+  let writes = 0;
 
-  await field.fill('55');
-  await setTier('enabled', true);
-  equal(await field.inputValue(), '55', 'An unrelated update preserves typed text');
-  await field.press('Enter');
-  equal((await requests()).length, 0, 'Enter only proposes');
-  await apply.click();
-  await current(55).waitFor();
-  equal((await requests())[0].expected_revision, 2, 'Apply sends the latest unrelated revision');
+  async function expectPatch(patches, revision) {
+    const sent = await requests();
+    equal(sent.length, ++writes, 'The action sends one Tiers patch');
+    const last = sent.at(-1);
+    equal(Object.keys(last.patches).sort().join(), Object.keys(patches).sort().join(), 'Patched fields');
+    for (const [field, operation] of Object.entries(patches)) {
+      equal(last.patches[field].op, operation.op, `${field} operation`);
+      equal(last.patches[field].value, operation.value, `${field} patch value`);
+    }
+    if (revision !== undefined) equal(last.expected_revision, revision, 'Patch uses the latest unrelated revision');
+  }
 
-  await field.fill('58');
-  await field.press('Tab');
-  equal((await requests()).length, 1, 'Blur only proposes');
-  await setTier('drowsy_exit_core_pct', 60);
-  equal(await field.inputValue(), '58', 'Same-field update preserves the rejected draft');
-  await review.click();
-  await dialog.getByText(/Current value:.*60/).waitFor();
-  await dialog.getByText(/Draft value:.*58/).waitFor();
-  await dialog.getByRole('button', { name: 'Keep draft' }).click();
-  await focused(review);
-  equal(await field.inputValue(), '58', 'Closing review preserves the draft');
-  await review.click();
-  await dialog.getByRole('button', { name: 'Discard draft' }).click();
-  await current(60).waitFor();
-  equal(await field.inputValue(), '60', 'Discard uses the confirmed value');
+  async function expectValues(values) {
+    const { desired_settings } = await getTier();
+    for (const [field, value] of Object.entries(values)) {
+      equal(desired_settings.values[field].value, value, `${field} confirmed value`);
+    }
+  }
 
-  await field.fill('70');
+  async function selectValue(locator, value) {
+    await locator.locator(`option[value="${value}"]:checked`).waitFor({ state: 'attached' });
+    equal(await locator.inputValue(), value, 'Confirmed selection');
+  }
+
+  async function expectSummary(presetName, duration) {
+    const summary = expander.getByText(new RegExp(`${presetName}.* · after .*${duration}`));
+    await summary.waitFor();
+    equal(plain(await summary.textContent()), `${presetName} · after ${duration}`, 'Expander summary');
+  }
+
+  async function expectPairError(message, detail, field) {
+    const inline = busiest.getByText(detail);
+    await inline.waitFor();
+    const errorId = await inline.getAttribute('id');
+    equal((await field.getAttribute('aria-describedby')).split(' ').includes(errorId), true,
+      'The input describes its inline error');
+    equal(await field.getAttribute('aria-invalid'), 'true', 'The failing input is marked invalid');
+    await live.filter({ hasText: detail }).waitFor({ state: 'attached' });
+    equal(plain(await inline.textContent()).trim(), message, 'Inline error text');
+    equal(plain(await live.textContent()).trim(), message, 'The live region repeats the inline error');
+  }
+
+  await enabled.waitFor();
+  equal(await enabled.isChecked(), false, 'Automatic tiers starts off');
+  equal(await main.getByText(obsolete).count(), 0, 'Obsolete Tiers labels are absent');
+  equal(await live.count(), 1, 'Tiers has a single polite live region');
+  await enabled.click();
+  await expectPatch(overrides({ enabled: true }));
+  equal(await enabled.isChecked(), true, 'Automatic tiers can be enabled');
+  await enabled.click();
+  await expectPatch(overrides({ enabled: false }));
+  equal(await enabled.isChecked(), false, 'Automatic tiers can be disabled');
+  for (const control of [away, preset, expander]) {
+    equal(await control.isEnabled(), true, 'Sub-settings remain available with Automatic tiers off');
+  }
+  passed.push('Automatic tiers toggles independently of its sub-settings');
+
+  await selectValue(away, 'inherit');
+  equal(await away.locator('option:checked').textContent(), 'Same as display timeout', 'Default Away label');
+  await away.selectOption({ label: '10 min' });
+  await selectValue(away, '600');
+  await expectPatch(overrides({ away_idle_override_sec: 600 }));
+  await expectValues({ away_idle_override_sec: 600 });
+  await away.selectOption('inherit');
+  await selectValue(away, 'inherit');
+  await expectPatch({ away_idle_override_sec: { op: 'inherit' } });
+  await expectValues({ away_idle_override_sec: null });
+  await setTier('away_idle_override_sec', 450);
+  await selectValue(away, '450');
+  equal(await away.locator('option:checked').isDisabled(), true, 'Unlisted Away duration is selected and disabled');
+  await away.selectOption('inherit');
+  await selectValue(away, 'inherit');
+  await expectPatch({ away_idle_override_sec: { op: 'inherit' } });
+  await expectValues({ away_idle_override_sec: null });
+  passed.push('Away delay writes overrides and inheritance and preserves an unlisted confirmed value');
+
+  await selectValue(preset, 'balanced');
+  await preset.selectOption('cautious');
+  await selectValue(preset, 'cautious');
+  await expectPatch(overrides(cautious));
+  await expectValues(cautious);
+  equal(await preset.locator('option[value="custom"]').count(), 0, 'Custom is absent for an exact preset');
+  await expectSummary('Cautious', '5 min');
+  equal(await modified.count(), 0, 'An exact preset is unmodified');
+  await setTier('drowsy_exit_core_pct', 50);
+  await selectValue(preset, 'custom');
+  equal(await preset.locator('option:checked').isDisabled(), true, 'The displayed Custom option is disabled');
+  await expectSummary('Custom', '5 min');
+  await modified.waitFor();
+  passed.push('Cautious commits all eight fields at once and an external departure displays Custom and Modified');
+
+  await expander.click();
+  equal(await expander.getAttribute('aria-expanded'), 'true', 'Custom limits open');
+  const pairs = [busiest, ...['All cores', 'Busy cores'].map((name) => main.getByRole('group', { name, exact: true }))];
+  for (const pair of pairs) {
+    const inputs = pair.getByRole('spinbutton');
+    equal(await inputs.count(), 2, 'Each metric has an Enter and a Leave input');
+    for (const input of await inputs.all()) equal(await input.isEnabled(), true, 'Limits remain editable with tiers off');
+  }
+  await selectValue(dwell, '300');
+  await selectValue(confirm, '1');
+  const confirmOptions = await confirm.locator('option').evaluateAll((options) =>
+    options.map(({ value, label }) => `${value}=${label}`));
+  equal(confirmOptions.join(), '1=0 sec,2=1 sec,3=2 sec,4=3 sec,5=4 sec',
+    'Confirmation options map one to five samples to zero through four seconds');
+  equal(await main.getByText(obsolete).count(), 0, 'Custom limits omit obsolete labels');
+  equal(await live.count(), 1, 'Opening the expander still shows exactly one polite live region');
+
+  await enter.fill('51');
+  await enter.press('Tab');
+  await expectPairError('Single-core load limit for entering Drowsy: enter a number from 5 to 50.', 'enter a number from', enter);
+  equal(await enter.inputValue(), '15', 'Out-of-range text restores the confirmed number on blur');
+  equal((await requests()).length, writes, 'Out-of-range blur leaves IPC untouched');
+  await enter.fill('45');
+  await save.click();
+  await expectPairError('Busiest core: Leave must be at least 10 percentage points higher than Enter.',
+    'percentage points higher than Enter', exit);
+  await focused(exit);
+  equal((await requests()).length, writes, 'Invalid hysteresis leaves IPC untouched');
+  await expectValues({ drowsy_enter_core_pct: 15, drowsy_exit_core_pct: 50 });
+  passed.push('Range and gap errors appear inline and in one polite live region, and Save focuses the gap input');
+
+  const batch = { drowsy_dwell_sec: 600, drowsy_enter_core_pct: 30, drowsy_exit_core_pct: 55 };
+  await dwell.selectOption('600');
+  await enter.fill('30');
+  await enter.press('Enter');
+  await exit.fill('55');
+  await exit.press('Tab');
+  const { revision } = await setTier('enabled', true);
+  equal(await enabled.isChecked(), true, 'The unrelated setting is updated');
+  equal(await enter.inputValue(), '30', 'The unrelated update preserves the Enter draft');
+  equal(await exit.inputValue(), '55', 'The unrelated update preserves the Leave draft');
+  equal((await requests()).length, writes, 'Draft edits leave IPC untouched');
+  await save.click();
+  await expectSummary('Custom', '10 min');
+  await expectPatch(overrides(batch), revision);
+  await expectValues(batch);
+  await selectValue(preset, 'custom');
+  await modified.waitFor();
+  equal(await save.isDisabled(), true, 'A successful batch clears the draft');
+  passed.push('Save commits the full batch using the latest unrelated revision');
+
+  await exit.fill('70');
+  await exit.press('Tab');
   await setTier('drowsy_enter_core_pct', 35);
-  await field.press('Tab');
+  await review.getByText('Review draft', { exact: true }).waitFor();
   await review.click();
-  await dialog.getByText(/Single-core load limit for entering Drowsy.*35/).waitFor();
-  await dialog.getByRole('button', { name: 'Discard draft' }).click();
+  await dialog.and(page.locator('dialog[open]')).waitFor();
+  await dialog.getByText('Single-core load limit for entering Drowsy', { exact: true }).waitFor();
+  await dialog.getByText(/35\s*%/).waitFor();
+  await dialog.getByText(/Draft value:.*70/).waitFor();
+  await keep.click();
+  await dialog.waitFor({ state: 'hidden' });
+  await focused(review);
+  equal(await exit.inputValue(), '70', 'Keep draft preserves the typed value');
+  await review.click();
+  await discard.click();
+  await dialog.waitFor({ state: 'hidden' });
+  equal(await enter.inputValue(), '35', 'Discard shows the latest external Enter value');
+  equal(await exit.inputValue(), '55', 'Discard shows the confirmed Leave value');
 
-  await field.fill('75');
-  await field.press('Enter');
+  await dwell.selectOption('900');
   await page.evaluate(() => window.settingsFixture.reconnect());
   await review.click();
-  await dialog.getByText(/Draft value:.*75/).waitFor();
-  await dialog.getByRole('button', { name: 'Discard draft' }).click();
-  equal((await requests()).length, 1, 'Conflicting and old-epoch drafts never reach IPC');
-  passed.push('Numeric proposals stay local and require an explicit Apply against compatible evidence');
+  await dialog.getByText(/Draft value:.*15 min/).waitFor();
+  await discard.click();
+  await dialog.waitFor({ state: 'hidden' });
+  await selectValue(dwell, '600');
+  equal((await requests()).length, writes, 'Field conflicts and old-epoch drafts leave IPC untouched');
+  passed.push('Changed evidence opens draft review and lets the user keep or discard the draft');
 
   await page.evaluate(() => window.settingsFixture.loseReply());
-  await field.fill('80');
-  await apply.click();
-  await main.getByText('The change could not be confirmed').waitFor();
-  await main.getByRole('button', { name: 'Review current value' }).click();
-  await focused(row);
-  await current(80).waitFor();
-  await review.waitFor();
+  await exit.fill('80');
+  await save.click();
+  await main.getByText('The change could not be confirmed', { exact: true }).waitFor();
+  await main.getByRole('button', { name: 'Review current value', exact: true }).click();
+  await focused(main.locator('[data-setting="drowsy_dwell_sec"]'));
+  await review.click();
+  await dialog.getByText(/Draft value:.*80/).waitFor();
+  await discard.click();
+  await dialog.waitFor({ state: 'hidden' });
+  equal(await exit.inputValue(), '80', 'The uncertain write is read back from the server');
+  await expectPatch(overrides({ drowsy_exit_core_pct: 80 }));
+  await expectValues({ drowsy_exit_core_pct: 80 });
   await main.getByText('Simulated data', { exact: true }).waitFor();
-  equal((await requests()).length, 2, 'The uncertain write is never resent');
-  passed.push('An uncertain result offers the re-read value and keeps the draft in review');
+  passed.push('An uncertain reply offers the confirmed value and never resends the write');
+
+  await reset.click();
+  await selectValue(preset, 'balanced');
+  await expectPatch(overrides(balanced));
+  await expectValues(balanced);
+  await expectSummary('Balanced', '2 min');
+  equal(await modified.count(), 0, 'Balanced clears the Modified note');
+  equal(await preset.locator('option[value="custom"]').count(), 0, 'Balanced removes the Custom option');
+  equal(await reset.isDisabled(), true, 'Reset is disabled when already Balanced');
+  passed.push('Reset restores Balanced in a single eight-field patch');
+
+  const baseline = await getTier();
+  for (const [field, value, code] of [
+    ['manual_override_ttl_sec', 299, 'out_of_bounds'],
+    ['drowsy_exit_core_pct', 34, 'invariant_violation'],
+    ['drowsy_exit_total_pct', 14, 'invariant_violation'],
+    ['drowsy_exit_busy_cores', 0.74, 'invariant_violation'],
+  ]) {
+    // Send a valid companion field to check that rejection leaves the whole batch intact.
+    const patches = overrides({ drowsy_dwell_sec: 600, [field]: value });
+    const error = await page.evaluate(async (params) => {
+      try {
+        await window.__TAURI_INTERNALS__.invoke('section_patch', { params });
+      } catch (error) {
+        return error;
+      }
+    }, { ...tierTarget, expected_revision: baseline.revision, connection_epoch: baseline.connection_epoch, patches });
+    equal(error?.error_code, code, `${field} is rejected by fixture IPC`);
+    equal(error?.details?.field, field, 'The rejection identifies the offending field');
+    await expectPatch(patches);
+    const after = await getTier();
+    equal(after.revision, baseline.revision, 'Rejected batches leave the revision unchanged');
+    equal(JSON.stringify(after.desired_settings), JSON.stringify(baseline.desired_settings), 'Rejected batches are atomic');
+  }
+  passed.push('Fixture IPC rejects a bounds error and all three gap violations atomically');
+
+  const originalViewport = page.viewportSize();
+  const originalFont = await page.evaluate(() => [
+    document.documentElement.style.getPropertyValue('font-size'),
+    document.documentElement.style.getPropertyPriority('font-size'),
+  ]);
+  const setLocale = (value) => page.evaluate((value) => window.settingsFixture.setLocale(value), value);
+  try {
+    await setLocale('fr');
+    await main.getByRole('heading', { name: 'Paliers', exact: true, level: 1 }).waitFor();
+    await page.evaluate(() => { document.documentElement.style.fontSize = '200%'; });
+    const metricNames = ['Cœur le plus chargé', 'Tous les cœurs', 'Cœurs occupés'];
+    for (const width of [600, 480]) {
+      await page.setViewportSize({ width, height: originalViewport.height });
+      for (const header of ['Entrer sous', 'Quitter à partir de']) {
+        const column = main.getByText(header, { exact: true });
+        equal(await column.count(), 1, `Desktop header exists at ${width} px`);
+        await column.waitFor({ state: 'hidden' });
+      }
+      for (const name of metricNames) {
+        const pair = main.getByRole('group', { name, exact: true });
+        for (const [index, label] of ['Entrer', 'Quitter'].entries()) {
+          const direction = pair.getByText(label, { exact: true });
+          await direction.waitFor();
+          const labelBox = await direction.boundingBox();
+          const inputBox = await pair.getByRole('spinbutton').nth(index).boundingBox();
+          equal(labelBox !== null && inputBox !== null && labelBox.y + labelBox.height <= inputBox.y, true,
+            `${name}: ${label} sits above its input at ${width} px`);
+        }
+      }
+      equal(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth),
+        true, `French at 200% has no horizontal overflow at ${width} px`);
+    }
+  } finally {
+    await page.evaluate(([value, priority]) => {
+      document.documentElement.style.setProperty('font-size', value, priority);
+    }, originalFont);
+    await page.setViewportSize(originalViewport);
+    await setLocale('en');
+    await main.getByRole('heading', { name: 'Tiers', exact: true, level: 1 }).waitFor();
+  }
+  passed.push('French Tiers at 200% shows labels above all paired inputs with no overflow at 600 and 480 px');
+
+  await dwell.selectOption('300');
+  await page.evaluate(() => window.settingsFixture.yieldTiers());
+  await main.getByText('Another tool manages this setting.', { exact: true }).waitFor();
+  await review.click();
+  await discard.click();
+  await dialog.waitFor({ state: 'hidden' });
+  for (const control of [enabled, away, preset, dwell, confirm, save, reset, ...await main.getByRole('spinbutton').all()]) {
+    equal(await control.isDisabled(), true, 'Tiers editing is disabled while another tool owns it');
+  }
+  equal((await requests()).length, writes, 'Yielding takes the draft through review without IPC');
+  passed.push('Tiers becomes read-only when another tool owns it and offers review of an existing draft');
   return passed;
 }
