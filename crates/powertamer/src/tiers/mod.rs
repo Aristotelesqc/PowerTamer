@@ -160,6 +160,31 @@ impl IdleState {
 }
 
 #[derive(Default)]
+struct LeaseState {
+    live: BTreeMap<u64, Lease>,
+    last_id: Option<u64>,
+    action_at: Option<Millis>,
+    active_override: bool,
+    handoff_until: Option<Millis>,
+    shutdown_display_yield: bool,
+}
+
+impl LeaseState {
+    fn clear_for_lifecycle(&mut self, shutdown: bool) {
+        self.shutdown_display_yield =
+            shutdown && (!self.live.is_empty() || self.handoff_until.is_some());
+        self.live.clear();
+        self.active_override = false;
+        self.handoff_until = None;
+    }
+
+    fn start_handoff(&mut self, until: Millis) {
+        self.active_override = false;
+        self.handoff_until = Some(until);
+    }
+}
+
+#[derive(Default)]
 pub struct Machine {
     settings: Settings,
     context: Context,
@@ -169,12 +194,7 @@ pub struct Machine {
     idle: Idle,
     manual: Option<Override>,
     manual_at: Option<Millis>,
-    leases: BTreeMap<u64, Lease>,
-    last_lease_id: Option<u64>,
-    lease_action_at: Option<Millis>,
-    leased_active: bool,
-    handoff_until: Option<Millis>,
-    shutdown_display_yield: bool,
+    leases: LeaseState,
     load: LoadHistory,
     sampler_recovery: SamplerRecovery,
     load_generation: u64,
@@ -300,7 +320,7 @@ impl Machine {
             && self.lifecycle.phase == Lifecycle::Running
             && self.gate.value == Gate::Enabled
             && self.manual.is_none()
-            && self.leases.is_empty()
+            && self.leases.live.is_empty()
         {
             match (effective.session_access, tier) {
                 (SessionAccess::OtherLocalConsole, _) => Cause::StartupOtherSession,
@@ -382,7 +402,7 @@ impl Machine {
                     self.idle_state.fence_wake(at);
                     self.fence_idle(at, frame);
                     if value == Some(false)
-                        && self.leases.is_empty()
+                        && self.leases.live.is_empty()
                         && (!self.lifecycle.automatic_resume || previous.is_some())
                     {
                         frame.wake(at, Cause::SessionUnlocked, InputOrigin::Unknown);
@@ -401,7 +421,7 @@ impl Machine {
                     self.idle_state.fence_wake(at);
                     self.fence_idle(at, frame);
                     if value == Some(true)
-                        && self.leases.is_empty()
+                        && self.leases.live.is_empty()
                         && (!self.lifecycle.automatic_resume || previous.is_some())
                     {
                         frame.wake(at, Cause::ConsoleConnected, InputOrigin::Unknown);
@@ -468,10 +488,12 @@ impl Machine {
                 if at >= self.idle_state.evidence_since && self.idle.accepts(at) =>
             {
                 frame.input_read |= at >= frame.idle_read_since;
-                if let Some(origin) =
-                    self.idle
-                        .observe(at, value, self.lifecycle.resume_at, !self.leases.is_empty())
-                    && origin != InputOrigin::RemoteOrInjected
+                if let Some(origin) = self.idle.observe(
+                    at,
+                    value,
+                    self.lifecycle.resume_at,
+                    !self.leases.live.is_empty(),
+                ) && origin != InputOrigin::RemoteOrInjected
                     && (origin == InputOrigin::ProbableLocal
                         || frame
                             .tick_wake
@@ -606,11 +628,7 @@ impl Machine {
         self.sampler_recovery = SamplerRecovery::default();
         self.manual = None;
         self.manual_at = Some(at);
-        self.shutdown_display_yield =
-            shutdown && (!self.leases.is_empty() || self.handoff_until.is_some());
-        self.leases.clear();
-        self.leased_active = false;
-        self.handoff_until = None;
+        self.leases.clear_for_lifecycle(shutdown);
         self.idle_state.mouse = None;
         self.flap_count = 0;
         self.drowsy_at = None;
@@ -669,7 +687,7 @@ impl Machine {
         }
         frame.wake = frame
             .local_wake
-            .or_else(|| frame.wake.filter(|_| self.leases.is_empty()));
+            .or_else(|| frame.wake.filter(|_| self.leases.live.is_empty()));
         let Some((at, _, origin)) = frame.wake else {
             return;
         };
@@ -679,8 +697,8 @@ impl Machine {
         self.lifecycle.automatic_resume = false;
         if origin == InputOrigin::ProbableLocal {
             self.lifecycle.stabilize_until = None;
-            if !self.leases.is_empty() {
-                self.leased_active = true;
+            if !self.leases.live.is_empty() {
+                self.leases.active_override = true;
             }
         }
     }
@@ -718,35 +736,35 @@ impl Machine {
             self.fence_idle(now, frame);
             frame.control = Some(Cause::OverrideExpired);
         }
-        let previous_count = self.leases.len();
+        let previous_count = self.leases.live.len();
         self.leases
+            .live
             .retain(|_, lease| lease.expires.is_none_or(|expiry| now < expiry));
-        if self.leases.len() != previous_count {
+        if self.leases.live.len() != previous_count {
             frame.control = Some(Cause::LeaseExpired);
-            if self.leases.is_empty() {
+            if self.leases.live.is_empty() {
                 self.end_lease(now, frame);
             }
         }
-        if self.handoff_until.is_some_and(|until| now >= until) {
-            self.handoff_until = None;
+        if self.leases.handoff_until.is_some_and(|until| now >= until) {
+            self.leases.handoff_until = None;
             frame.cause = Some(Cause::LeaseHandoff);
         }
     }
 
     fn end_lease(&mut self, at: Millis, frame: &mut Frame) {
-        self.leased_active = false;
-        self.handoff_until =
-            Some(at.saturating_add(self.settings.values().lease_handoff_stabilize_ms));
+        self.leases
+            .start_handoff(at.saturating_add(self.settings.values().lease_handoff_stabilize_ms));
         self.invalidate_load();
         self.fence_idle(at, frame);
     }
 
     fn lease_command(&mut self, at: Millis, now: Millis, action: LeaseAction, frame: &mut Frame) {
-        if at < self.now || self.lease_action_at.is_some_and(|prior| at < prior) {
+        if at < self.now || self.leases.action_at.is_some_and(|prior| at < prior) {
             return;
         }
-        self.lease_action_at = Some(at);
-        let leased = !self.leases.is_empty();
+        self.leases.action_at = Some(at);
+        let leased = !self.leases.live.is_empty();
         let expires = |ttl: Option<u32>| {
             at.saturating_add(seconds(
                 ttl.unwrap_or(self.settings.values().remote_stream_lease_ttl_sec)
@@ -755,22 +773,22 @@ impl Machine {
         };
         let cause = match action {
             LeaseAction::Acquire(key, kind) => {
-                if self.last_lease_id.is_some_and(|last| key.id <= last) {
+                if self.leases.last_id.is_some_and(|last| key.id <= last) {
                     return;
                 }
-                self.last_lease_id = Some(key.id);
+                self.leases.last_id = Some(key.id);
                 let expires = match kind {
                     LeaseKind::Bound => None,
                     LeaseKind::Unbound { ttl_sec } => Some(expires(ttl_sec)),
                 };
-                self.leases.insert(
+                self.leases.live.insert(
                     key.id,
                     Lease {
                         owner: key.owner,
                         expires,
                     },
                 );
-                self.handoff_until = None;
+                self.leases.handoff_until = None;
                 self.invalidate_load();
                 self.fence_idle(at, frame);
                 Cause::LeaseAcquired
@@ -779,6 +797,7 @@ impl Machine {
                 let until = expires(ttl);
                 if let Some(lease) = self
                     .leases
+                    .live
                     .get_mut(&key.id)
                     .filter(|lease| lease.owner == key.owner)
                     && let Some(previous) = lease.expires
@@ -789,13 +808,13 @@ impl Machine {
             }
             LeaseAction::Release(key) | LeaseAction::ProcessExited(key) => {
                 let process_exited = matches!(action, LeaseAction::ProcessExited(_));
-                let authorized = self.leases.get(&key.id).is_some_and(|lease| {
+                let authorized = self.leases.live.get(&key.id).is_some_and(|lease| {
                     lease.owner == key.owner && (!process_exited || lease.expires.is_none())
                 });
                 if !authorized {
                     return;
                 }
-                self.leases.remove(&key.id);
+                self.leases.live.remove(&key.id);
                 if process_exited {
                     Cause::LeaseProcessExited
                 } else {
@@ -803,7 +822,7 @@ impl Machine {
                 }
             }
             LeaseAction::ReleaseAll if leased => {
-                self.leases.clear();
+                self.leases.live.clear();
                 Cause::LeaseReleased
             }
             LeaseAction::LocalTakeover
@@ -811,13 +830,13 @@ impl Machine {
                     && self.gate.value == Gate::Enabled
                     && self.context.access.value == SessionAccess::Authorized =>
             {
-                self.leased_active = true;
+                self.leases.active_override = true;
                 self.idle.reset(at);
                 Cause::LeaseOverridden
             }
             _ => return,
         };
-        if leased && self.leases.is_empty() {
+        if leased && self.leases.live.is_empty() {
             self.end_lease(now, frame);
         }
         frame.control = Some(cause);
@@ -962,8 +981,8 @@ impl Machine {
                 }
                 Target::Drowsy => (Tier::Away, Cause::StaleEvidence),
             }
-        } else if !self.leases.is_empty() {
-            if self.leased_active {
+        } else if !self.leases.live.is_empty() {
+            if self.leases.active_override {
                 (
                     Tier::Active,
                     frame
@@ -1180,7 +1199,7 @@ impl Machine {
         let allowed = self.lifecycle.phase == Lifecycle::Running
             && self.gate.value == Gate::Enabled
             && self.lifecycle.stabilize_until.is_none();
-        let leased = !self.leases.is_empty();
+        let leased = !self.leases.live.is_empty();
         let authorized = self.context.access.value == SessionAccess::Authorized;
         let sampling = if self.wants_load(tier, now) && !self.sampler_recovery.backing_off(now) {
             let p = self.settings.values();
@@ -1205,8 +1224,8 @@ impl Machine {
             || !authorized
             || self.context.local.value != Some(true)
             || self.context.rdp.value != Some(false)
-            || self.handoff_until.is_some()
-            || self.shutdown_display_yield
+            || self.leases.handoff_until.is_some()
+            || self.leases.shutdown_display_yield
         {
             DisplayPolicy::Yielded
         } else if !allowed || self.manual.is_some() {
@@ -1234,7 +1253,7 @@ impl Machine {
             gate: self.gate.value,
             session_access: self.context.access.value,
             manual_override: self.manual.map(|manual| manual.target),
-            live_leases: self.leases.len(),
+            live_leases: self.leases.live.len(),
             display,
             raw_input: allowed && tier != Tier::Active && self.context.unlocked_local(),
             sampling,
@@ -1247,7 +1266,7 @@ impl Machine {
             && self.gate.value == Gate::Enabled
             && self.lifecycle.stabilize_until.is_none()
             && self.context.access.value == SessionAccess::Authorized
-            && self.leases.is_empty()
+            && self.leases.live.is_empty()
             && self.manual.is_none()
             && self.context.rdp.value == Some(false)
             && self.context.local.value.is_some()
@@ -1268,15 +1287,19 @@ impl Machine {
             }
         };
         consider(
-            self.leases.values().filter_map(|lease| lease.expires).min(),
+            self.leases
+                .live
+                .values()
+                .filter_map(|lease| lease.expires)
+                .min(),
             Reconcile,
         );
         if self.lifecycle.phase == Lifecycle::Running && self.gate.value == Gate::Enabled {
             consider(self.manual.map(|manual| manual.expires), Reconcile);
             if self.context.access.value != SessionAccess::OtherLocalConsole {
                 consider(self.lifecycle.stabilize_until, Reconcile);
-                consider(self.handoff_until, Reconcile);
-                if self.manual.is_none() && self.leases.is_empty() {
+                consider(self.leases.handoff_until, Reconcile);
+                if self.manual.is_none() && self.leases.live.is_empty() {
                     if effective.tier == Tier::Active && self.context.unlocked_local() {
                         consider(
                             threshold.map(|threshold| {
@@ -1307,7 +1330,7 @@ impl Machine {
             && self.lifecycle.phase == Lifecycle::Running
             && self.gate.value == Gate::Enabled
             && self.manual.is_none()
-            && self.leases.is_empty()
+            && self.leases.live.is_empty()
             && self.context.access.value != SessionAccess::OtherLocalConsole
             && self.context.unlocked_local()
             && threshold.is_some()
