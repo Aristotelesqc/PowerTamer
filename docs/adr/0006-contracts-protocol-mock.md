@@ -76,6 +76,12 @@ local-client checks, initial pipe ownership and peer executable verification, sa
 model, framing, queues, and section contracts stand. So do the mock provenance requirements and
 the prohibitions on real hardware and journal writes.*
 
+*Partially superseded by and extended by [ADR 0020](0020-real-core-contract-extensions.md)
+(2026-12-08, proposed): §1 adds `"unavailable"` to the closed v1 `effective_tier` and
+`control_mode` sets and adds per-session keep-awake observations. §2 adds typed outcomes for
+failed section writes. Versioned framing, ACLs, the section structure, and mock provenance
+rules still apply.*
+
 ## Decision
 
 ### 1. Section contracts

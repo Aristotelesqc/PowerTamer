@@ -28,7 +28,7 @@ The `Status:` line in each ADR is authoritative. Implementation progress is trac
 
 ## Under review
 
-No ADR is under review.
+- [ADR 0020: Real core contract extensions](0020-real-core-contract-extensions.md) (proposed, 2026-12-08, #15, #12, #50)
 
 ## Writing a new ADR
 
