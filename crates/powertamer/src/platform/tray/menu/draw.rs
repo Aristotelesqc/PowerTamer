@@ -7,16 +7,16 @@ use std::mem::size_of;
 use std::ptr::{null, null_mut};
 use windows_sys::Win32::Foundation::{COLORREF, HWND, POINT, RECT};
 use windows_sys::Win32::Graphics::Dwm::{
-    DWMSBT_NONE, DWMSBT_TRANSIENTWINDOW, DWMWA_CLOAK, DWMWA_SYSTEMBACKDROP_TYPE,
-    DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
-    DwmExtendFrameIntoClientArea, DwmSetWindowAttribute,
+    DWMSBT_NONE, DWMSBT_TRANSIENTWINDOW, DWMWA_BORDER_COLOR, DWMWA_CLOAK,
+    DWMWA_SYSTEMBACKDROP_TYPE, DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWA_WINDOW_CORNER_PREFERENCE,
+    DWMWCP_ROUND, DwmExtendFrameIntoClientArea, DwmSetWindowAttribute,
 };
 use windows_sys::Win32::Graphics::Gdi::{
     BeginPaint, COLOR_GRAYTEXT, COLOR_HIGHLIGHT, COLOR_HIGHLIGHTTEXT, COLOR_MENU, COLOR_MENUTEXT,
-    CreateFontIndirectW, CreateSolidBrush, DT_CALCRECT, DT_CENTER, DT_END_ELLIPSIS, DT_HIDEPREFIX,
-    DT_NOCLIP, DT_NOPREFIX, DT_SINGLELINE, DT_VCENTER, DeleteObject, DrawTextW, EndPaint, FillRect,
-    GetDC, GetSysColor, GetTextFaceW, HDC, HFONT, LOGFONTW, PAINTSTRUCT, ReleaseDC, SelectObject,
-    SetBkMode, SetTextColor, TRANSPARENT,
+    COLOR_WINDOWTEXT, CreateFontIndirectW, CreateSolidBrush, DT_CALCRECT, DT_CENTER,
+    DT_END_ELLIPSIS, DT_HIDEPREFIX, DT_NOCLIP, DT_NOPREFIX, DT_SINGLELINE, DT_VCENTER,
+    DeleteObject, DrawTextW, EndPaint, FillRect, GetDC, GetSysColor, GetTextFaceW, HDC, HFONT,
+    LOGFONTW, PAINTSTRUCT, ReleaseDC, SelectObject, SetBkMode, SetTextColor, TRANSPARENT,
 };
 use windows_sys::Win32::System::Registry::RRF_RT_REG_DWORD;
 use windows_sys::Win32::UI::Controls::{
@@ -37,6 +37,8 @@ struct Colors {
     highlight: Rgb,
     highlight_text: Rgb,
     divider: Rgb,
+    /// The 1 px outline DWM draws around the popup.
+    stroke: Rgb,
 }
 
 impl Colors {
@@ -61,6 +63,11 @@ impl Colors {
             })
         };
         let highlight = if light { blend(4) } else { blend(6) };
+        // SurfaceStrokeColorFlyout, the presenter's border brush, is black at alpha 0x0F
+        // in light and 0x33 in dark. DWM takes an opaque color, so it is laid over the
+        // fallback surface.
+        let alpha = if light { 0x0f } else { 0x33 };
+        let stroke = surface.map(|c| ((u16::from(c) * (255 - alpha) + 127) / 255) as u8);
         Self {
             surface,
             text,
@@ -69,6 +76,7 @@ impl Colors {
             highlight,
             highlight_text: text,
             divider: if light { blend(6) } else { blend(8) },
+            stroke,
         }
     }
 }
@@ -112,6 +120,9 @@ impl Appearance {
             highlight: system_color(COLOR_HIGHLIGHT),
             highlight_text: system_color(COLOR_HIGHLIGHTTEXT),
             divider: system_color(COLOR_GRAYTEXT),
+            // WinUI's high contrast border is SystemColorWindowTextColor. DWM draws 1 px,
+            // not WinUI's 2 px.
+            stroke: system_color(COLOR_WINDOWTEXT),
         };
         let colors = Colors::select(light, system, high_contrast);
         let acrylic = configure_frame(
@@ -120,6 +131,7 @@ impl Appearance {
             !high_contrast && enabled(w!("EnableTransparency")),
         )
         .then(|| tint_alpha(light));
+        set_border(hwnd, colors.stroke);
         Self { colors, acrylic }
     }
 }
@@ -131,6 +143,22 @@ pub(super) fn cloak(hwnd: HWND, cloaked: bool) -> bool {
     // SAFETY: hwnd is the live popup and DWMWA_CLOAK takes a 32-bit BOOL.
     unsafe {
         DwmSetWindowAttribute(hwnd, DWMWA_CLOAK as u32, (&value as *const i32).cast(), 4) >= 0
+    }
+}
+
+/// Replaces DWM's default gray window outline with the menu flyout stroke, as in
+/// WinUI's `MenuFlyoutPresenterBorderBrush`. `DWMWA_BORDER_COLOR` takes a COLORREF and
+/// needs Windows 11; older systems keep the default outline.
+fn set_border(hwnd: HWND, [r, g, b]: Rgb) -> bool {
+    let color: COLORREF = u32::from_le_bytes([r, g, b, 0]);
+    // SAFETY: hwnd is the live popup and DWMWA_BORDER_COLOR takes a 32-bit COLORREF.
+    unsafe {
+        DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_BORDER_COLOR as u32,
+            (&color as *const COLORREF).cast(),
+            size_of::<COLORREF>() as u32,
+        ) >= 0
     }
 }
 
@@ -865,6 +893,7 @@ mod tests {
             highlight: [44; 3],
             highlight_text: [55; 3],
             divider: [33; 3],
+            stroke: [33; 3],
         };
         for light in [false, true] {
             assert_eq!(Colors::select(light, system, true), system);
@@ -881,6 +910,7 @@ mod tests {
             highlight: [80; 3],
             highlight_text: [255; 3],
             divider: [106; 3],
+            stroke: [106; 3],
         };
         let dark = Colors::select(false, system, false);
         let light = Colors::select(true, system, false);
@@ -898,6 +928,7 @@ mod tests {
             highlight: [0, 120, 215],
             highlight_text: [255; 3],
             divider: [109; 3],
+            stroke: [109; 3],
         };
         let dark = Colors::select(false, system, false);
         // White at 6 %, 36 % and 8 % over #2C2C2C.
@@ -906,6 +937,9 @@ mod tests {
         assert_eq!(dark.secondary, [0xce; 3]);
         assert_eq!(dark.divider, [0x3d; 3]);
         assert_eq!(dark.text, [0xff; 3]);
+        // SurfaceStrokeColorFlyout: black at 0x33 over #2C2C2C, and at 0x0F over #F9F9F9.
+        assert_eq!(dark.stroke, [0x23; 3]);
+        assert_eq!(Colors::select(true, system, false).stroke, [0xea; 3]);
     }
 
     #[test]
