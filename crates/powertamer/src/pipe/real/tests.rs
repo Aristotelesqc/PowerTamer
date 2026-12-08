@@ -1,0 +1,1602 @@
+use super::*;
+use crate::clock::test_support::FakeClock;
+use crate::gate::{ConfigLock, ConfigLockLease, GateError, win32::Win32ConfigLock};
+use crate::keep_awake::{KeepAwake, PowerRequests, SettingsFile, SystemExecutionState};
+use crate::pipe::tests::{Step, TEST_DEADLINE, read, steps, with_pipe};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc;
+use tokio::net::windows::named_pipe::NamedPipeClient;
+use tokio::sync::mpsc as async_mpsc;
+
+struct TestApply<F>(F);
+
+impl<F: Fn(bool) -> ApplyOutcome + Send + Sync> SectionWindow for TestApply<F> {
+    fn available(&self) -> bool {
+        true
+    }
+
+    fn apply(&self, enabled: bool) -> ApplyOutcome {
+        (self.0)(enabled)
+    }
+
+    fn locale_changed(&self, _: LocalePreference) {}
+}
+
+async fn serve_resident(
+    name: &str,
+    session: Option<u32>,
+    server: SharedServer<RealStore>,
+    competitors: watch::Receiver<Option<ObservedContext>>,
+    tray_updates: async_mpsc::UnboundedReceiver<TraySave>,
+) -> io::Result<()> {
+    let listener = windows_pipe::listen(name, true)?;
+    super::serve_resident(name, session, listener, server, competitors, tray_updates).await
+}
+
+struct TempConfig(PathBuf);
+
+impl TempConfig {
+    fn new() -> Self {
+        let id = windows_pipe::new_instance_id().unwrap();
+        let path = std::env::temp_dir().join(format!("powertamer-section-test-{id}"));
+        std::fs::create_dir(&path).unwrap();
+        Self(path)
+    }
+
+    fn config(&self) -> Config {
+        let lock = Win32ConfigLock::new(crate::paths::monitors_config_lock_path(&self.0));
+        let lease = lock.try_acquire_shared().unwrap();
+        Config::new(self.0.clone(), lease.into())
+    }
+}
+
+impl Drop for TempConfig {
+    fn drop(&mut self) {
+        // Only this unique fixture directory and its files were created by the test.
+        for file in std::fs::read_dir(&self.0).unwrap().flatten() {
+            if file.file_type().is_ok_and(|kind| kind.is_dir()) {
+                let _ = std::fs::remove_dir(file.path());
+            } else {
+                let _ = std::fs::remove_file(file.path());
+            }
+        }
+        let _ = std::fs::remove_dir(&self.0);
+    }
+}
+
+#[derive(Default)]
+struct FakePower {
+    held: AtomicBool,
+    fail_set: AtomicBool,
+}
+
+impl PowerRequests for Arc<FakePower> {
+    type Handle = ();
+
+    fn create(&mut self, _reason: &str) -> Result<(), u32> {
+        Ok(())
+    }
+
+    fn set_system_required(&mut self, _handle: &()) -> Result<(), u32> {
+        if self.fail_set.load(Ordering::SeqCst) {
+            return Err(5);
+        }
+        self.held.store(true, Ordering::SeqCst);
+        Ok(())
+    }
+
+    fn clear_system_required(&mut self, _handle: &()) -> Result<(), u32> {
+        self.held.store(false, Ordering::SeqCst);
+        Ok(())
+    }
+
+    fn close(&mut self, _handle: &()) -> Result<(), u32> {
+        Ok(())
+    }
+}
+
+struct LiveRequest {
+    power: Arc<FakePower>,
+    apply: Window,
+    observations: watch::Sender<Observations>,
+}
+
+impl LiveRequest {
+    fn new() -> Self {
+        let power = Arc::new(FakePower::default());
+        let request = Mutex::new(KeepAwake::new(power.clone(), String::new(), None));
+        let (observations, _) = watch::channel(Observations {
+            keep_awake: KeepAwakeObservation {
+                active: Some(false),
+                session_enabled: Some(false),
+                ..Default::default()
+            },
+            ..Default::default()
+        });
+        let publish = observations.clone();
+        let apply = Arc::new(TestApply(move |enabled| {
+            let mut request = request.lock().unwrap();
+            let mut failure = None;
+            request.set_enabled(enabled, |error| {
+                failure.get_or_insert(error);
+            });
+            publish.send_modify(|observations| {
+                observations.keep_awake.active = Some(request.active());
+                observations.keep_awake.session_enabled = Some(enabled);
+                observations.keep_awake.failure = failure;
+                observations.keep_awake.write_generation += 1;
+            });
+            ApplyOutcome::Completed(failure.map_or(Ok(()), Err))
+        }));
+        Self {
+            power,
+            apply,
+            observations,
+        }
+    }
+
+    fn store(&self, config: Arc<Config>) -> RealStore {
+        RealStore::new(
+            Some(config),
+            self.observations.subscribe(),
+            None,
+            self.apply.clone(),
+        )
+    }
+
+    fn toggle_tray(&self, config: &Config, updates: &async_mpsc::UnboundedSender<TraySave>) {
+        let _ = self.try_toggle_tray(config, updates).unwrap();
+    }
+
+    fn try_toggle_tray(
+        &self,
+        config: &Config,
+        updates: &async_mpsc::UnboundedSender<TraySave>,
+    ) -> io::Result<config::KeepAwakeSave> {
+        let permit = config.try_write().unwrap();
+        let enabled = !self
+            .observations
+            .borrow()
+            .keep_awake
+            .session_enabled
+            .unwrap();
+        let saved = config.set_keep_awake(enabled)?;
+        assert_eq!(
+            self.apply.apply(saved.enabled),
+            ApplyOutcome::Completed(Ok(()))
+        );
+        updates
+            .send(TraySave {
+                enabled: saved.enabled,
+                permit,
+            })
+            .unwrap();
+        Ok(saved)
+    }
+}
+
+fn test_server(store: RealStore) -> SharedServer<RealStore> {
+    let mut server = Server::new(store);
+    server.clock = Box::new(FakeClock::new(0));
+    Arc::new(Mutex::new(server))
+}
+
+pub(in crate::pipe) fn run_fixture(script: Vec<Step>) {
+    let dir = TempConfig::new();
+    let live = LiveRequest::new();
+    let server = test_server(live.store(Arc::new(dir.config())));
+    let (_competitors, competitors) = watch::channel(None);
+    let (_tray_saved, tray_updates) = async_mpsc::unbounded_channel();
+    with_pipe(
+        |name, session| async move {
+            serve_resident(&name, session, server, competitors, tray_updates).await
+        },
+        |name| steps(name, script),
+    );
+}
+
+async fn connect(name: &str) -> NamedPipeClient {
+    let mut client = windows_pipe::open(name).unwrap();
+    send(
+        &mut client,
+        &Hello {
+            kind: HelloType::Hello,
+            protocol_version: VERSION,
+            supported_versions: vec![VERSION],
+            client_name: "conformance".into(),
+            client_version: "0.1.0".into(),
+            client_instance_id: windows_pipe::new_instance_id().unwrap(),
+        },
+    )
+    .await
+    .unwrap();
+    let welcome = read(&mut client).await.unwrap();
+    assert_eq!(welcome["type"], "welcome");
+    assert_eq!(welcome["mode"], "real");
+    assert!(welcome["capabilities"].get("simulated").is_none());
+    client
+}
+
+fn request(id: &str, method: &str, params: Value) -> Request {
+    Request {
+        envelope: RequestType::Request,
+        id: id.into(),
+        correlation_id: id.into(),
+        method: method.into(),
+        params,
+    }
+}
+
+async fn call(client: &mut NamedPipeClient, id: &str, method: &str, params: Value) -> Value {
+    send(client, &request(id, method, params)).await.unwrap();
+    let response = read(client).await.unwrap();
+    assert_eq!(response["id"], id);
+    response
+}
+
+fn keep_awake_patch(enabled: bool, revision: u64) -> Value {
+    json!({"section":"keepAwake", "expected_revision":revision,
+        "patches":{"enabled":{"op":"override", "value":enabled}}})
+}
+
+fn assert_keep_awake(snapshot: &Value, enabled: bool, active: bool) {
+    assert_eq!(snapshot["section"], "keepAwake");
+    assert_eq!(
+        snapshot["desired_settings"]["values"]["enabled"]["value"],
+        enabled
+    );
+    assert_eq!(snapshot["observed_context"]["active"], active);
+}
+
+#[test]
+fn keep_awake_patch_applies_and_reports_a_failed_live_request() {
+    let dir = TempConfig::new();
+    let config = Arc::new(dir.config());
+    let live = LiveRequest::new();
+    let server = test_server(live.store(config.clone()));
+    with_pipe(
+        |name, session| async move { serve_shared(&name, session, server).await },
+        |name| async move {
+            let mut client = connect(&name).await;
+            for (revision, enabled) in [(1, true), (2, false)] {
+                let result = call(
+                    &mut client,
+                    "patch",
+                    "section.patch",
+                    keep_awake_patch(enabled, revision),
+                )
+                .await;
+                assert_eq!(result["ok"], true);
+                assert_eq!(result["result"]["revision"], revision + 1);
+                assert_keep_awake(&result["result"], enabled, enabled);
+                assert_eq!(
+                    result["result"]["observed_context"]["apply_error"],
+                    Value::Null
+                );
+                assert_eq!(live.power.held.load(Ordering::SeqCst), enabled);
+                assert_eq!(config.load(Section::KeepAwake).unwrap()["enabled"], enabled);
+            }
+
+            let stale = call(
+                &mut client,
+                "stale",
+                "section.patch",
+                keep_awake_patch(true, 2),
+            )
+            .await;
+            assert_eq!(stale["error"]["error_code"], "revision_conflict");
+            assert_eq!(stale["error"]["details"]["current_revision"], 3);
+
+            let mut watcher = connect(&name).await;
+            call(
+                &mut watcher,
+                "sub",
+                "events.subscribe",
+                json!({"topics":["section.changed"]}),
+            )
+            .await;
+            live.power.fail_set.store(true, Ordering::SeqCst);
+            let failed = call(
+                &mut client,
+                "fail",
+                "section.patch",
+                keep_awake_patch(true, 3),
+            )
+            .await;
+            assert_eq!(failed["error"]["error_code"], "degraded");
+            assert_eq!(
+                failed["error"]["details"],
+                json!({
+                    "reason":"power_set_request_failed", "os_error":5, "preference_saved":true,
+                    "active":false, "write_outcome":"persisted_apply_failed"
+                })
+            );
+            let event = read(&mut watcher).await.unwrap();
+            assert_eq!(event["correlation_id"], "fail");
+            let snapshot = &event["payload"]["snapshot"];
+            assert_keep_awake(snapshot, true, false);
+            assert_eq!(
+                snapshot["observed_context"]["apply_error"],
+                "power_set_request_failed"
+            );
+            assert!(!live.power.held.load(Ordering::SeqCst));
+            assert_eq!(config.load(Section::KeepAwake).unwrap()["enabled"], true);
+
+            live.power.fail_set.store(false, Ordering::SeqCst);
+            let recovered = call(
+                &mut client,
+                "retry",
+                "section.patch",
+                keep_awake_patch(true, 4),
+            )
+            .await;
+            assert_keep_awake(&recovered["result"], true, true);
+            assert_eq!(
+                recovered["result"]["observed_context"]["apply_error"],
+                Value::Null
+            );
+        },
+    );
+}
+
+#[test]
+fn timed_out_apply_releases_the_config_lane_and_publishes_its_late_observation() {
+    struct StalledApply {
+        live: Window,
+        first: AtomicBool,
+        busy: AtomicBool,
+    }
+
+    impl SectionWindow for StalledApply {
+        fn available(&self) -> bool {
+            !self.busy.load(Ordering::SeqCst)
+        }
+
+        fn apply(&self, enabled: bool) -> ApplyOutcome {
+            if self.first.swap(false, Ordering::SeqCst) {
+                self.busy.store(true, Ordering::SeqCst);
+                ApplyOutcome::Uncertain("keep_awake_apply_timeout")
+            } else {
+                self.live.apply(enabled)
+            }
+        }
+
+        fn locale_changed(&self, preference: LocalePreference) {
+            self.live.locale_changed(preference);
+        }
+    }
+
+    let dir = TempConfig::new();
+    let config = Arc::new(dir.config());
+    let live = LiveRequest::new();
+    let stalled = Arc::new(StalledApply {
+        live: live.apply.clone(),
+        first: AtomicBool::new(true),
+        busy: AtomicBool::new(false),
+    });
+    let server = test_server(RealStore::new(
+        Some(config.clone()),
+        live.observations.subscribe(),
+        None,
+        stalled.clone(),
+    ));
+    let (_publish, competitors) = watch::channel(None);
+    let (_tray_saved, tray_updates) = async_mpsc::unbounded_channel();
+    with_pipe(
+        |name, session| async move {
+            serve_resident(&name, session, server, competitors, tray_updates).await
+        },
+        |name| async move {
+            let mut writer = connect(&name).await;
+            let mut reader = connect(&name).await;
+            let timed_out = call(
+                &mut writer,
+                "first",
+                "section.patch",
+                keep_awake_patch(true, 1),
+            )
+            .await;
+            assert_eq!(
+                timed_out["error"]["details"]["reason"],
+                "keep_awake_apply_timeout"
+            );
+            assert_eq!(timed_out["error"]["details"]["write_outcome"], "uncertain");
+            assert_eq!(timed_out["error"]["details"]["preference_saved"], true);
+            let read_back = call(
+                &mut reader,
+                "read",
+                "section.get",
+                json!({"section":"keepAwake"}),
+            )
+            .await;
+            assert_eq!(
+                read_back["result"]["observed_context"]["apply_pending"],
+                true
+            );
+            assert_eq!(
+                read_back["result"]["observed_context"]["active"],
+                Value::Null
+            );
+            assert_eq!(
+                read_back["result"]["desired_settings"]["values"]["enabled"]["value"],
+                true
+            );
+            let blocked = call(
+                &mut reader,
+                "blocked",
+                "section.patch",
+                keep_awake_patch(false, 2),
+            )
+            .await;
+            assert_eq!(blocked["error"]["error_code"], "queue_full");
+            assert_eq!(config.load(Section::KeepAwake).unwrap()["enabled"], true);
+
+            let general = call(
+                &mut reader,
+                "general",
+                "section.patch",
+                json!({
+                    "section":"general", "expected_revision":1,
+                    "patches":{"locale":{"op":"override","value":"fr-CA"}},
+                }),
+            )
+            .await;
+            assert_eq!(general["ok"], true);
+            call(
+                &mut reader,
+                "watch",
+                "events.subscribe",
+                json!({"topics":["section.changed"]}),
+            )
+            .await;
+            assert_eq!(live.apply.apply(true), ApplyOutcome::Completed(Ok(())));
+            stalled.busy.store(false, Ordering::SeqCst);
+            let event = read(&mut reader).await.unwrap();
+            let snapshot = &event["payload"]["snapshot"];
+            assert_keep_awake(snapshot, true, true);
+            assert_eq!(snapshot["observed_context"]["apply_pending"], false);
+            let retry = call(
+                &mut writer,
+                "retry",
+                "section.patch",
+                keep_awake_patch(false, 3),
+            )
+            .await;
+            assert_keep_awake(&retry["result"], false, false);
+        },
+    );
+}
+
+#[test]
+fn reason_and_apply_errors_change_observations_while_the_request_stays_active() {
+    let live = LiveRequest::new();
+    assert_eq!(live.apply.apply(true), ApplyOutcome::Completed(Ok(())));
+    let dir = TempConfig::new();
+    let mut store = live.store(Arc::new(dir.config()));
+    let mut latest = live.observations.borrow().clone();
+    let failure = PowerFailure {
+        code: "power_set_request_failed",
+        error_code: 5,
+    };
+    latest.keep_awake.reason_failure = Some(failure);
+    assert_eq!(store.observe(latest.clone()), [Section::KeepAwake]);
+    let broken = store.snapshot(Section::KeepAwake).observed_context;
+    assert_eq!(broken["active"], true);
+    assert_eq!(broken["apply_error"], Value::Null);
+    assert_eq!(broken["reason_error"], failure.code);
+    latest.keep_awake.failure = Some(failure);
+    assert_eq!(store.observe(latest.clone()), [Section::KeepAwake]);
+    assert_eq!(
+        store.snapshot(Section::KeepAwake).observed_context["apply_error"],
+        failure.code
+    );
+    latest.keep_awake.failure = None;
+    latest.keep_awake.reason_failure = None;
+    assert_eq!(store.observe(latest), [Section::KeepAwake]);
+    let recovered = store.snapshot(Section::KeepAwake).observed_context;
+    assert_eq!(recovered["active"], true);
+    assert_eq!(recovered["apply_error"], Value::Null);
+    assert_eq!(recovered["reason_error"], Value::Null);
+}
+
+#[test]
+fn tray_and_pipe_writes_converge_in_both_orders() {
+    let dir = TempConfig::new();
+    let config = Arc::new(dir.config());
+    let live = LiveRequest::new();
+    let server = test_server(live.store(config.clone()));
+    let (_publish, competitors) = watch::channel(None);
+    let (tray_saved, tray_updates) = async_mpsc::unbounded_channel();
+    with_pipe(
+        |name, session| async move {
+            serve_resident(&name, session, server, competitors, tray_updates).await
+        },
+        |name| async move {
+            let mut writer = connect(&name).await;
+            let mut watcher = connect(&name).await;
+            call(
+                &mut watcher,
+                "sub",
+                "events.subscribe",
+                json!({"topics":["section.changed"]}),
+            )
+            .await;
+            for (tray_first, revision) in [(true, 1), (false, 3)] {
+                if tray_first {
+                    live.toggle_tray(&config, &tray_saved);
+                } else {
+                    let response = call(
+                        &mut writer,
+                        "enable",
+                        "section.patch",
+                        keep_awake_patch(true, revision),
+                    )
+                    .await;
+                    assert_keep_awake(&response["result"], true, true);
+                }
+                let event = read(&mut watcher).await.unwrap();
+                assert_eq!(event["payload"]["revision"], revision + 1);
+                assert_keep_awake(&event["payload"]["snapshot"], true, true);
+                assert!(live.power.held.load(Ordering::SeqCst));
+                assert_eq!(config.load(Section::KeepAwake).unwrap()["enabled"], true);
+
+                if tray_first {
+                    let response = call(
+                        &mut writer,
+                        "disable",
+                        "section.patch",
+                        keep_awake_patch(false, revision + 1),
+                    )
+                    .await;
+                    assert_keep_awake(&response["result"], false, false);
+                } else {
+                    live.toggle_tray(&config, &tray_saved);
+                }
+                let event = read(&mut watcher).await.unwrap();
+                assert_eq!(event["payload"]["revision"], revision + 2);
+                assert_keep_awake(&event["payload"]["snapshot"], false, false);
+                assert!(!live.power.held.load(Ordering::SeqCst));
+                assert_eq!(config.load(Section::KeepAwake).unwrap()["enabled"], false);
+            }
+        },
+    );
+}
+
+#[test]
+fn tiers_preference_projects_to_status_and_all_other_sections() {
+    let dir = TempConfig::new();
+    let config = Arc::new(dir.config());
+    let live = LiveRequest::new();
+    let server = test_server(live.store(config.clone()));
+    with_pipe(
+        |name, session| async move { serve_shared(&name, session, server).await },
+        |name| async move {
+            let mut client = connect(&name).await;
+            let mut watcher = connect(&name).await;
+            call(
+                &mut watcher,
+                "sub",
+                "events.subscribe",
+                json!({"topics":["section.changed"]}),
+            )
+            .await;
+            for (revision, enabled) in [(1, true), (2, false)] {
+                let result = call(&mut client, "enabled", "section.action", json!({
+                    "section":"tiers", "expected_revision":revision, "action_id":"tiers.set_enabled",
+                    "params":{"enabled":enabled}
+                })).await;
+                assert_eq!(
+                    result["result"]["effective_tier_and_control"]["tiers_enabled"],
+                    enabled
+                );
+                let mut sections = std::collections::BTreeSet::new();
+                for _ in 0..Section::ACTIVE.len() + Section::RESERVED.len() {
+                    let event = read(&mut watcher).await.unwrap();
+                    assert_eq!(event["correlation_id"], "enabled");
+                    assert_eq!(event["payload"]["revision"], revision + 1);
+                    let control = &event["payload"]["snapshot"]["effective_tier_and_control"];
+                    assert_eq!(control["tiers_enabled"], enabled);
+                    assert_eq!(control["effective_tier"], "unavailable");
+                    assert_eq!(control["control_mode"], "unavailable");
+                    assert_eq!(control["cause_code"], "tier_engine_unimplemented");
+                    sections.insert(
+                        section_from_name(event["payload"]["section"].as_str().unwrap()).unwrap(),
+                    );
+                }
+                assert!(sections.contains(&Section::Status));
+                let list = call(
+                    &mut client,
+                    "list",
+                    "section.list",
+                    json!({"include_reserved":true}),
+                )
+                .await;
+                for snapshot in list["result"]["sections"].as_array().unwrap() {
+                    assert_eq!(
+                        snapshot["effective_tier_and_control"]["tiers_enabled"],
+                        enabled
+                    );
+                }
+                assert_eq!(
+                    live.store(config.clone())
+                        .snapshot(Section::Status)
+                        .effective_tier_and_control
+                        .tiers_enabled,
+                    enabled
+                );
+            }
+        },
+    );
+}
+
+#[test]
+fn a_failed_config_write_leaves_the_live_request_and_revision_untouched() {
+    let dir = TempConfig::new();
+    let path = crate::paths::keep_awake_config_path(&dir.0);
+    crate::keep_awake::config::save(&path, false).unwrap();
+    std::fs::create_dir(crate::journal::store::temp_path_for(&path)).unwrap();
+    let live = LiveRequest::new();
+    let server = test_server(live.store(Arc::new(dir.config())));
+    with_pipe(
+        |name, session| async move { serve_shared(&name, session, server).await },
+        |name| async move {
+            let mut client = connect(&name).await;
+            let error = call(
+                &mut client,
+                "write",
+                "section.patch",
+                keep_awake_patch(true, 1),
+            )
+            .await;
+            assert_eq!(error["error"]["error_code"], "degraded");
+            assert_eq!(error["error"]["details"]["reason"], "config_io_failed");
+            assert_eq!(error["error"]["details"]["write_outcome"], "not_persisted");
+            assert_eq!(error["error"]["details"]["preference_saved"], false);
+            let after = call(
+                &mut client,
+                "read",
+                "section.get",
+                json!({"section":"keepAwake"}),
+            )
+            .await;
+            assert_keep_awake(&after["result"], false, false);
+            assert_eq!(after["result"]["revision"], 1);
+            assert!(!live.power.held.load(Ordering::SeqCst));
+            assert!(!crate::keep_awake::config::load(&path).unwrap());
+        },
+    );
+}
+
+#[test]
+fn config_lock_or_unreadable_input_rejects_the_write_on_the_same_connection() {
+    let dir = TempConfig::new();
+    let path = crate::paths::keep_awake_config_path(&dir.0);
+    let live = LiveRequest::new();
+    let config = Arc::new(dir.config());
+    let server = test_server(live.store(config.clone()));
+    with_pipe(
+        |name, session| async move { serve_shared(&name, session, server).await },
+        |name| async move {
+            let mut client = connect(&name).await;
+            let lease = config.lock_live(Section::KeepAwake).unwrap();
+            let blocked = call(
+                &mut client,
+                "locked",
+                "section.patch",
+                keep_awake_patch(true, 1),
+            )
+            .await;
+            assert_eq!(blocked["error"]["details"]["reason"], "config_locked");
+            assert_eq!(
+                blocked["error"]["details"]["write_outcome"],
+                "not_persisted"
+            );
+            assert!(!path.exists());
+            drop(lease);
+
+            std::fs::write(&path, "invalid").unwrap();
+            let invalid = call(
+                &mut client,
+                "invalid",
+                "section.patch",
+                keep_awake_patch(true, 1),
+            )
+            .await;
+            assert_eq!(invalid["error"]["details"]["reason"], "config_unreadable");
+            assert_eq!(
+                invalid["error"]["details"]["write_outcome"],
+                "not_persisted"
+            );
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), "invalid");
+            let snapshot = call(
+                &mut client,
+                "read",
+                "section.get",
+                json!({"section":"keepAwake"}),
+            )
+            .await;
+            assert_eq!(snapshot["result"]["revision"], 1);
+            assert_keep_awake(&snapshot["result"], false, false);
+        },
+    );
+}
+
+#[test]
+fn failed_replacement_with_old_preference_leaves_pipe_and_tray_live_state_unchanged() {
+    use std::os::windows::fs::OpenOptionsExt;
+    use windows_sys::Win32::Storage::FileSystem::FILE_SHARE_READ;
+
+    let dir = TempConfig::new();
+    let path = crate::paths::keep_awake_config_path(&dir.0);
+    crate::keep_awake::config::save(&path, false).unwrap();
+    let original = std::fs::OpenOptions::new()
+        .read(true)
+        .share_mode(FILE_SHARE_READ)
+        .open(&path)
+        .unwrap();
+    let live = LiveRequest::new();
+    let config = Arc::new(dir.config());
+    let server = test_server(live.store(config.clone()));
+    with_pipe(
+        |name, session| async move { serve_shared(&name, session, server).await },
+        |name| async move {
+            let mut client = connect(&name).await;
+            let failed = call(
+                &mut client,
+                "replace",
+                "section.patch",
+                keep_awake_patch(true, 1),
+            )
+            .await;
+            assert_eq!(failed["error"]["details"]["reason"], "config_io_failed");
+            assert_eq!(failed["error"]["details"]["write_outcome"], "uncertain");
+            assert!(failed["error"]["details"].get("preference_saved").is_none());
+            let read_back = call(
+                &mut client,
+                "read-back",
+                "section.get",
+                json!({"section":"keepAwake"}),
+            )
+            .await;
+            assert_keep_awake(&read_back["result"], false, false);
+            assert_eq!(read_back["result"]["revision"], 1);
+            assert!(!live.power.held.load(Ordering::SeqCst));
+            let (updates, mut tray_changes) = async_mpsc::unbounded_channel();
+            assert!(live.try_toggle_tray(&config, &updates).is_err());
+            assert!(matches!(
+                tray_changes.try_recv(),
+                Err(async_mpsc::error::TryRecvError::Empty)
+            ));
+            assert!(!live.power.held.load(Ordering::SeqCst));
+            assert!(!crate::keep_awake::config::load(&path).unwrap());
+            drop(original);
+        },
+    );
+}
+
+#[test]
+fn replacement_error_with_saved_preference_applies_and_publishes_for_pipe_and_tray() {
+    for through_tray in [false, true] {
+        let dir = TempConfig::new();
+        let path = crate::paths::keep_awake_config_path(&dir.0);
+        crate::keep_awake::config::save(&path, false).unwrap();
+        let mut config = dir.config();
+        config.replace_for_test(|path| {
+            crate::keep_awake::config::save(path, true).unwrap();
+            Err(io::ErrorKind::PermissionDenied.into())
+        });
+        let config = Arc::new(config);
+        let live = LiveRequest::new();
+        let server = test_server(live.store(config.clone()));
+        let (_publish, competitors) = watch::channel(None);
+        let (updates, tray_changes) = async_mpsc::unbounded_channel();
+        with_pipe(
+            |name, session| async move {
+                serve_resident(&name, session, server, competitors, tray_changes).await
+            },
+            |name| async move {
+                let mut watcher = connect(&name).await;
+                assert_eq!(
+                    call(
+                        &mut watcher,
+                        "sub",
+                        "events.subscribe",
+                        json!({"topics":["section.changed"]})
+                    )
+                    .await["ok"],
+                    true
+                );
+                if through_tray {
+                    let saved = live.try_toggle_tray(&config, &updates).unwrap();
+                    assert!(saved.enabled);
+                    assert_eq!(
+                        saved.recovered_error.unwrap().kind(),
+                        io::ErrorKind::PermissionDenied
+                    );
+                } else {
+                    let mut client = connect(&name).await;
+                    let saved = call(
+                        &mut client,
+                        "patch",
+                        "section.patch",
+                        keep_awake_patch(true, 1),
+                    )
+                    .await;
+                    assert_eq!(saved["ok"], true);
+                    assert_keep_awake(&saved["result"], true, true);
+                }
+                loop {
+                    let event = read(&mut watcher).await.unwrap();
+                    let snapshot = &event["payload"]["snapshot"];
+                    // The runtime observation may be published ahead of the tray save.
+                    if snapshot["desired_settings"]["values"]["enabled"]["value"] == true {
+                        assert_keep_awake(snapshot, true, true);
+                        break;
+                    }
+                }
+                assert!(live.power.held.load(Ordering::SeqCst));
+                assert!(crate::keep_awake::config::load(&path).unwrap());
+            },
+        );
+    }
+}
+
+struct SlowLock {
+    start: Mutex<Option<oneshot::Sender<()>>>,
+    release: Mutex<mpsc::Receiver<()>>,
+    real: Win32ConfigLock,
+}
+
+#[test]
+fn start_named_reports_the_bind_result_before_returning() {
+    let dir = TempConfig::new();
+    let logger = Arc::new(Logger::open(&dir.0).unwrap());
+    let session = windows_pipe::session_id();
+    let id = windows_pipe::new_instance_id().unwrap();
+    let name = format!("{}.Test.{id}", windows_pipe::pipe_name(session));
+    let client_runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_io()
+        .build()
+        .unwrap();
+    let _entered = client_runtime.enter();
+    assert!(matches!(
+        windows_pipe::open(&name),
+        Err(error) if error.kind() == io::ErrorKind::NotFound
+    ));
+    let start = || {
+        Pipe::start_named(
+            (name.clone(), session),
+            None,
+            watch::channel(Observations::default()).1,
+            watch::channel(None).1,
+            None,
+            Arc::new(TestApply(|_| unreachable!())),
+            logger.clone(),
+        )
+    };
+    let pipe = start().unwrap();
+    assert!(windows_pipe::open(&name).is_ok());
+    assert!(matches!(start(), Err(error) if error.kind() == io::ErrorKind::PermissionDenied));
+    pipe.stop(false);
+}
+
+impl ConfigLock for SlowLock {
+    fn try_acquire_shared(&self) -> Result<Box<dyn ConfigLockLease>, GateError> {
+        self.real.try_acquire_shared()
+    }
+
+    fn try_acquire_exclusive(&self) -> Result<Box<dyn ConfigLockLease>, GateError> {
+        if let Some(start) = self.start.lock().unwrap().take() {
+            start.send(()).unwrap();
+            self.release
+                .lock()
+                .unwrap()
+                .recv_timeout(TEST_DEADLINE)
+                .unwrap();
+        }
+        self.real.try_acquire_exclusive()
+    }
+}
+
+#[test]
+fn ordinary_stop_bounds_the_drain_and_fences_a_write_before_replacement() {
+    let dir = TempConfig::new();
+    let path = crate::paths::keep_awake_config_path(&dir.0);
+    let resident_lock = Win32ConfigLock::new(crate::paths::monitors_config_lock_path(&dir.0));
+    let mut config = dir.config();
+    let (start, started) = oneshot::channel();
+    let (release, released) = mpsc::channel();
+    config.replace_live_lock(Box::new(SlowLock {
+        start: Mutex::new(Some(start)),
+        release: Mutex::new(released),
+        real: Win32ConfigLock::new(path.with_extension("lock")),
+    }));
+    let (_publish, observations) = watch::channel(Observations::default());
+    let (_competitors, competitors) = watch::channel(None);
+    let session = windows_pipe::session_id();
+    let id = windows_pipe::new_instance_id().unwrap();
+    let name = format!("{}.Test.{id}", windows_pipe::pipe_name(session));
+    let logger = Arc::new(Logger::open(&dir.0).unwrap());
+    let applied = Arc::new(AtomicBool::default());
+    let pipe = Pipe::start_named(
+        (name.clone(), session),
+        Some(Arc::new(config)),
+        observations,
+        competitors,
+        None,
+        Arc::new(TestApply({
+            let applied = applied.clone();
+            move |_| {
+                applied.store(true, Ordering::SeqCst);
+                ApplyOutcome::Completed(Ok(()))
+            }
+        })),
+        logger,
+    )
+    .unwrap();
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    runtime.block_on(async {
+        let mut client = connect(&name).await;
+        send(
+            &mut client,
+            &request("write", "section.patch", keep_awake_patch(true, 1)),
+        )
+        .await
+        .unwrap();
+        timeout(TEST_DEADLINE, started).await.unwrap().unwrap();
+
+        let (stopped, stop_done) = oneshot::channel();
+        let stop_thread = std::thread::spawn(move || {
+            pipe.stop(false);
+            let _ = stopped.send(());
+        });
+        timeout(TEST_DEADLINE / 2, stop_done)
+            .await
+            .unwrap()
+            .unwrap();
+        stop_thread.join().unwrap();
+        assert!(read(&mut client).await.is_err());
+        assert!(matches!(
+            resident_lock.try_acquire_exclusive(),
+            Err(GateError::AlreadyHeld)
+        ));
+        assert!(!path.exists());
+    });
+    release.send(()).unwrap();
+    runtime.block_on(async {
+        timeout(TEST_DEADLINE, async {
+            while resident_lock.try_acquire_exclusive().is_err() {
+                sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap();
+    });
+    assert!(!applied.load(Ordering::SeqCst));
+    assert!(!path.exists());
+    let stale = crate::journal::store::temp_path_for(&path);
+    assert!(stale.exists());
+    assert_eq!(
+        crate::keep_awake::config::load_preference(&path).unwrap(),
+        None
+    );
+    dir.config().set_keep_awake(false).unwrap();
+    assert!(!stale.exists());
+    assert_eq!(
+        crate::keep_awake::config::load_preference(&path).unwrap(),
+        Some(false)
+    );
+}
+
+#[test]
+fn ordinary_stop_disconnects_clients_and_drains_a_write_past_replacement() {
+    let dir = TempConfig::new();
+    let path = crate::paths::keep_awake_config_path(&dir.0);
+    let session = windows_pipe::session_id();
+    let id = windows_pipe::new_instance_id().unwrap();
+    let name = format!("{}.Test.{id}", windows_pipe::pipe_name(session));
+    let (start, started) = oneshot::channel();
+    let start = Mutex::new(Some(start));
+    let (release, released) = mpsc::channel();
+    let released = Mutex::new(released);
+    let logger = Arc::new(Logger::open(&dir.0).unwrap());
+    let pipe = Pipe::start_named(
+        (name.clone(), session),
+        Some(Arc::new(dir.config())),
+        watch::channel(Observations::default()).1,
+        watch::channel(None).1,
+        None,
+        Arc::new(TestApply(move |_| {
+            start.lock().unwrap().take().unwrap().send(()).unwrap();
+            released
+                .lock()
+                .unwrap()
+                .recv_timeout(TEST_DEADLINE)
+                .unwrap();
+            ApplyOutcome::Completed(Ok(()))
+        })),
+        logger,
+    )
+    .unwrap();
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    runtime.block_on(async {
+        let mut client = connect(&name).await;
+        send(
+            &mut client,
+            &request("write", "section.patch", keep_awake_patch(true, 1)),
+        )
+        .await
+        .unwrap();
+        timeout(TEST_DEADLINE, started).await.unwrap().unwrap();
+        assert!(crate::keep_awake::config::load(&path).unwrap());
+        let (stopped, mut stop_done) = oneshot::channel();
+        let stop_thread = std::thread::spawn(move || {
+            pipe.stop(false);
+            stopped.send(()).unwrap();
+        });
+        assert!(read(&mut client).await.is_err());
+        assert!(matches!(
+            stop_done.try_recv(),
+            Err(oneshot::error::TryRecvError::Empty)
+        ));
+        release.send(()).unwrap();
+        timeout(TEST_DEADLINE, stop_done).await.unwrap().unwrap();
+        stop_thread.join().unwrap();
+        assert!(crate::keep_awake::config::load(&path).unwrap());
+    });
+}
+
+#[test]
+fn slow_write_leaves_another_clients_reads_and_events_live() {
+    let dir = TempConfig::new();
+    let mut config = dir.config();
+    let (start, started) = oneshot::channel();
+    let (release, released) = mpsc::channel();
+    config.replace_live_lock(Box::new(SlowLock {
+        start: Mutex::new(Some(start)),
+        release: Mutex::new(released),
+        real: Win32ConfigLock::new(dir.0.join("general.lock")),
+    }));
+    let live = LiveRequest::new();
+    let server = test_server(live.store(Arc::new(config)));
+    let publish = live.observations;
+    let (_competitors, competitors) = watch::channel(None);
+    let (_tray_saved, tray_updates) = async_mpsc::unbounded_channel();
+    with_pipe(
+        |name, session| async move {
+            serve_resident(&name, session, server, competitors, tray_updates).await
+        },
+        |name| async move {
+            let mut writer = connect(&name).await;
+            let mut reader = connect(&name).await;
+            let mut watcher = connect(&name).await;
+            assert_eq!(
+                call(
+                    &mut watcher,
+                    "sub",
+                    "events.subscribe",
+                    json!({"topics":["section.changed"]})
+                )
+                .await["ok"],
+                true
+            );
+            let patch = json!({"section":"general", "expected_revision":1,
+                "patches":{"locale":{"op":"override", "value":"fr-CA"}}});
+            send(
+                &mut writer,
+                &request("slow", "section.patch", patch.clone()),
+            )
+            .await
+            .unwrap();
+            timeout(TEST_DEADLINE, started).await.unwrap().unwrap();
+
+            let response = call(
+                &mut reader,
+                "get",
+                "section.get",
+                json!({"section":"general"}),
+            )
+            .await;
+            assert_eq!(response["result"]["revision"], 1);
+            assert_eq!(
+                response.pointer("/result/desired_settings/values/locale/value"),
+                Some(&json!("system"))
+            );
+            assert_eq!(
+                call(&mut reader, "bounded", "section.patch", patch).await["error"]["error_code"],
+                "queue_full"
+            );
+
+            publish.send_modify(|observations| {
+                observations.record(Observation::SessionLock { session_id: 1 });
+                observations.record(Observation::DisplayState(DisplayState::Off));
+                observations.record(Observation::PowerSource(PowerSource::Dc));
+                observations.record(Observation::UserPresence(UserPresence::Absent));
+            });
+            let event = read(&mut watcher).await.unwrap();
+            assert_eq!(event["origin"], "real");
+            assert_eq!(event["source"], "core");
+            assert_eq!(event["ts"], "1970-01-01T00:00:00.000Z");
+            assert_eq!(event["payload"]["section"], "status");
+            let status = &event["payload"]["snapshot"];
+            assert_eq!(status["observed_context"]["display_state"], "off");
+            assert_eq!(status["observed_context"]["power_source"], "dc");
+            assert_eq!(status["observed_context"]["session_locked"], true);
+            assert_eq!(status["observed_context"]["presence"], "absent");
+            assert_eq!(
+                status["effective_tier_and_control"]["effective_tier"],
+                "unavailable"
+            );
+            assert_eq!(
+                status["effective_tier_and_control"]["cause_code"],
+                "tier_engine_unimplemented"
+            );
+            assert_eq!(status["verified_applied_settings"], json!([]));
+            assert_eq!(
+                read(&mut watcher).await.unwrap()["payload"]["section"],
+                "tiers"
+            );
+
+            // The admitted write must publish even if its original connection disappears.
+            drop(writer);
+            release.send(()).unwrap();
+            let event = read(&mut watcher).await.unwrap();
+            assert_eq!(event["payload"]["section"], "general");
+            assert_eq!(event["payload"]["revision"], 2);
+            assert_eq!(event["correlation_id"], "slow");
+            let response = call(
+                &mut reader,
+                "committed",
+                "section.get",
+                json!({"section":"general"}),
+            )
+            .await;
+            assert_eq!(
+                response.pointer("/result/desired_settings/values/locale/value"),
+                Some(&json!("fr-CA"))
+            );
+        },
+    );
+    let restarted = LiveRequest::new().store(Arc::new(dir.config()));
+    let general = restarted.snapshot(Section::General);
+    assert_eq!(general.revision, 1);
+    assert_eq!(general.desired_settings.values["locale"].value, "fr-CA");
+    assert_eq!(
+        general.desired_settings.values["locale"].source_profile_id,
+        "baseline"
+    );
+}
+
+#[test]
+fn competitor_comparison_ignores_refresh_churn_but_tracks_sampling_state_and_data() {
+    let previous = json!({
+        "tool_id":"powertoys_awake", "detection_source":"process_and_config", "active":null,
+        "process":{"value":true,"freshness":"observed","observed_at_utc_ms":10},
+        "setting":{"value":{"mode":1},"freshness":"observed","observed_at_utc_ms":10}
+    });
+    let mut refreshed = previous.clone();
+    refreshed["process"]["observed_at_utc_ms"] = json!(20);
+    refreshed["setting"]["observed_at_utc_ms"] = json!(20);
+    assert!(same_competitor_fields(&previous, &refreshed));
+    // A refresh first republishes the retained evidence as stale, then the new sample.
+    let mut stale = refreshed.clone();
+    stale["process"]["freshness"] = json!("stale");
+    stale["setting"]["freshness"] = json!("stale");
+    assert!(same_competitor_fields(&previous, &stale));
+    assert!(same_competitor_fields(&stale, &refreshed));
+    let mut pending = refreshed.clone();
+    pending["setting"]["freshness"] = json!("pending");
+    pending["setting"]["observed_at_utc_ms"] = json!(null);
+    assert!(!same_competitor_fields(&previous, &pending));
+    let mut unavailable = refreshed.clone();
+    unavailable["process"]["freshness"] = json!("unavailable");
+    assert!(!same_competitor_fields(&previous, &unavailable));
+    refreshed["process"]["value"] = json!(false);
+    assert!(!same_competitor_fields(&previous, &refreshed));
+}
+
+#[test]
+fn tray_save_and_competitor_evidence_are_published() {
+    let dir = TempConfig::new();
+    let config = Arc::new(dir.config());
+    let live = LiveRequest::new();
+    let server = test_server(live.store(config.clone()));
+    let (publish, competitors) = watch::channel(None);
+    let (tray_saved, tray_updates) = async_mpsc::unbounded_channel();
+    with_pipe(
+        |name, session| async move {
+            serve_resident(&name, session, server, competitors, tray_updates).await
+        },
+        |name| async move {
+            let mut client = connect(&name).await;
+            assert_eq!(
+                call(
+                    &mut client,
+                    "sub",
+                    "events.subscribe",
+                    json!({"topics":["section.changed"]})
+                )
+                .await["ok"],
+                true
+            );
+            let before = call(
+                &mut client,
+                "read",
+                "section.get",
+                json!({"section":"keepAwake"}),
+            )
+            .await;
+            assert_eq!(
+                before["result"]["observed_context"]["competing_keep_awake"],
+                Value::Null
+            );
+
+            let fake = ObservedContext::read(
+                SystemExecutionState::UnknownWhileOursActive,
+                || Some(vec!["PowerToys.Awake.exe".into()]),
+                |file| {
+                    (file == SettingsFile::PowerToysAwake).then(|| {
+                        r#"{"name":"Awake","version":"1.0","properties":{"mode":1}}"#.into()
+                    })
+                },
+            );
+            publish.send_replace(Some(fake));
+            let event = read(&mut client).await.unwrap();
+            let tools = event
+                .pointer("/payload/snapshot/observed_context/competing_keep_awake")
+                .unwrap()
+                .as_array()
+                .unwrap();
+            let awake = tools
+                .iter()
+                .find(|tool| tool["tool_id"] == "powertoys_awake")
+                .unwrap();
+            assert_eq!(awake["process"]["value"], true);
+            assert_eq!(awake["detection_source"], "process_and_config");
+            assert_eq!(awake["active"], Value::Null);
+
+            live.toggle_tray(&config, &tray_saved);
+            let event = read(&mut client).await.unwrap();
+            assert_eq!(event["payload"]["revision"], 3);
+            assert_eq!(
+                event.pointer("/payload/snapshot/desired_settings/values/enabled/value"),
+                Some(&json!(true))
+            );
+            assert_eq!(
+                event.pointer("/payload/snapshot/observed_context/active"),
+                Some(&json!(true))
+            );
+        },
+    );
+}
+
+#[test]
+fn persisted_preferences_preserve_legacy_keep_awake_and_reject_unknown_config() {
+    let dir = TempConfig::new();
+    let config = dir.config();
+    let path = crate::paths::keep_awake_config_path(&dir.0);
+    crate::keep_awake::config::save(&path, true).unwrap();
+    assert_eq!(config.load(Section::KeepAwake).unwrap()["enabled"], true);
+    {
+        let _lease = config.lock_live(Section::KeepAwake).unwrap();
+        config
+            .save(Section::KeepAwake, Values::new(), || Ok(()))
+            .unwrap();
+    }
+    assert_eq!(
+        crate::keep_awake::config::load_preference(&path).unwrap(),
+        None
+    );
+    assert!(!crate::keep_awake::config::load(&path).unwrap());
+
+    let tiers = dir.0.join("tiers.json");
+    let unknown = r#"{"schema_version":2,"settings":{}}"#;
+    std::fs::write(&tiers, unknown).unwrap();
+    let mut store = LiveRequest::new().store(Arc::new(config));
+    let snapshot = store.snapshot(Section::Tiers);
+    assert_eq!(
+        snapshot.capability.unavailable_reason.as_deref(),
+        Some("config_unreadable")
+    );
+    assert_eq!(
+        snapshot.desired_settings.values["enabled"].value,
+        Value::Null
+    );
+    let result = store.patch(PatchParams {
+        section: "tiers".into(),
+        expected_revision: Some(snapshot.revision),
+        profile_id: None,
+        patches: BTreeMap::from([("enabled".into(), Patch::Override { value: json!(true) })]),
+    });
+    assert!(matches!(result, Err(error) if error.error_code == ErrorCode::ActionUnavailable));
+    assert_eq!(std::fs::read_to_string(tiers).unwrap(), unknown);
+}
+
+#[test]
+fn keep_awake_preserves_same_version_extensions_and_refuses_newer_documents() {
+    use crate::keep_awake::config as preference;
+
+    let dir = TempConfig::new();
+    let path = crate::paths::keep_awake_config_path(&dir.0);
+    let extension = r#""extension" : {"ratio":1.00000000000000001, "nested":{"enabled":true}}"#;
+    let legacy = format!(r#"{{"schema_version":1,"enabled":true,{extension}}}"#);
+    std::fs::write(&path, legacy).unwrap();
+    let config = dir.config();
+    assert!(preference::load(&path).unwrap());
+    {
+        let _lease = config.lock_live(Section::KeepAwake).unwrap();
+        config
+            .save(Section::KeepAwake, Values::new(), || Ok(()))
+            .unwrap();
+    }
+    assert_eq!(preference::load_preference(&path).unwrap(), None);
+    assert!(std::fs::read_to_string(&path).unwrap().contains(extension));
+    config.set_keep_awake(true).unwrap();
+    assert_eq!(preference::load_preference(&path).unwrap(), Some(true));
+    assert!(std::fs::read_to_string(&path).unwrap().contains(extension));
+    assert_eq!(
+        preference::backup_before_edit(&path).unwrap_or_else(|_| panic!("valid document")),
+        None
+    );
+    preference::save(&path, false).unwrap();
+    assert!(!preference::load(&path).unwrap());
+    assert!(std::fs::read_to_string(&path).unwrap().contains(extension));
+
+    let future = r#"{"schema_version":2,"enabled":true,"extension":{"schema":2}}"#;
+    std::fs::write(&path, future).unwrap();
+    assert_eq!(
+        config.set_keep_awake(false).unwrap_err().kind(),
+        io::ErrorKind::InvalidData
+    );
+    assert!(matches!(
+        preference::backup_before_edit(&path),
+        Err(preference::PrepareEditError::UnsupportedVersion)
+    ));
+    assert_eq!(
+        preference::save(&path, false).unwrap_err().kind(),
+        io::ErrorKind::InvalidData
+    );
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), future);
+}
+
+#[test]
+fn legacy_tray_visibility_does_not_hide_the_tray_or_block_locale_saves() {
+    let dir = TempConfig::new();
+    let config = Arc::new(dir.config());
+    let path = dir.0.join("general.json");
+    std::fs::write(
+        &path,
+        r#"{"schema_version":1,"settings":{"locale":"en-US","tray_icon_enabled":false}}"#,
+    )
+    .unwrap();
+    let server = test_server(LiveRequest::new().store(config.clone()));
+    with_pipe(
+        |name, session| async move { serve_shared(&name, session, server).await },
+        |name| async move {
+            let mut client = connect(&name).await;
+            let before = call(
+                &mut client,
+                "read",
+                "section.get",
+                json!({"section":"general"}),
+            )
+            .await;
+            assert_eq!(
+                before["result"]["desired_settings"]["values"]["tray_icon_enabled"]["value"],
+                true
+            );
+            assert_eq!(
+                before["result"]["desired_settings"]["values"]["locale"]["value"],
+                "en-US"
+            );
+            let saved = call(&mut client, "locale", "section.action", json!({
+                "section":"general", "action_id":"general.set_locale", "params":{"locale":"fr-CA"}
+            })).await;
+            assert_eq!(saved["ok"], true);
+            let document: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+            assert_eq!(document["settings"], json!({"locale":"fr-CA"}));
+        },
+    );
+}
+
+#[test]
+fn general_locale_patches_publish_the_saved_choice_and_notify_the_window() {
+    struct LocaleUpdates(mpsc::Sender<LocalePreference>);
+
+    impl SectionWindow for LocaleUpdates {
+        fn available(&self) -> bool {
+            unreachable!()
+        }
+
+        fn apply(&self, _: bool) -> ApplyOutcome {
+            unreachable!()
+        }
+
+        fn locale_changed(&self, preference: LocalePreference) {
+            self.0.send(preference).unwrap();
+        }
+    }
+
+    let dir = TempConfig::new();
+    let config = Arc::new(dir.config());
+    let (notify, updates) = mpsc::channel();
+    let server = test_server(RealStore::new(
+        Some(config.clone()),
+        watch::channel(Observations::default()).1,
+        None,
+        Arc::new(LocaleUpdates(notify)),
+    ));
+    with_pipe(
+        |name, session| async move { serve_shared(&name, session, server).await },
+        |name| async move {
+            let mut client = connect(&name).await;
+            let mut watcher = connect(&name).await;
+            assert_eq!(
+                call(
+                    &mut watcher,
+                    "sub",
+                    "events.subscribe",
+                    json!({"topics":["section.changed"]})
+                )
+                .await["ok"],
+                true
+            );
+            for (revision, saved, effective) in [(2, "fr", "fr"), (3, "system", "en")] {
+                let result = call(
+                    &mut client,
+                    "locale",
+                    "section.patch",
+                    json!({
+                        "section":"general", "expected_revision":revision - 1,
+                        "patches":{"locale":{"op":"override", "value":saved}}
+                    }),
+                )
+                .await;
+                assert_eq!(result["ok"], true);
+                let snapshot = &result["result"];
+                assert_eq!(snapshot["revision"], revision);
+                assert_eq!(snapshot["observed_context"]["locale_scope"], "all_surfaces");
+                assert_eq!(
+                    snapshot["desired_settings"]["values"]["locale"]["value"],
+                    saved
+                );
+                let event = read(&mut watcher).await.unwrap();
+                assert_eq!(&event["payload"]["snapshot"], snapshot);
+                assert_eq!(
+                    updates
+                        .try_recv()
+                        .unwrap()
+                        .effective(|| Some("en-US".into())),
+                    effective
+                );
+                assert_eq!(config.load(Section::General).unwrap()["locale"], saved);
+            }
+        },
+    );
+}
+
+#[test]
+fn a_revision_checked_patch_detects_another_sessions_config_edit() {
+    let dir = TempConfig::new();
+    let server = test_server(LiveRequest::new().store(Arc::new(dir.config())));
+    let other = dir.config();
+    with_pipe(
+        |name, session| async move { serve_shared(&name, session, server).await },
+        |name| async move {
+            let mut client = connect(&name).await;
+            let before = call(
+                &mut client,
+                "get",
+                "section.get",
+                json!({"section":"general"}),
+            )
+            .await;
+            assert_eq!(before["result"]["revision"], 1);
+            {
+                let _lease = other.lock_live(Section::General).unwrap();
+                other
+                    .save(
+                        Section::General,
+                        Values::from([("locale".into(), json!("fr-CA"))]),
+                        || Ok(()),
+                    )
+                    .unwrap();
+            }
+            let patch = |expected_revision| {
+                json!({"section":"general", "expected_revision":expected_revision,
+                "patches":{"locale":{"op":"override", "value":"en-US"}}})
+            };
+            let error = call(&mut client, "stale", "section.patch", patch(1)).await;
+            assert_eq!(error["error"]["error_code"], "revision_conflict");
+            assert_eq!(error["error"]["details"]["current_revision"], 2);
+            let saved = call(&mut client, "retry", "section.patch", patch(2)).await;
+            assert_eq!(saved["result"]["revision"], 3);
+            assert_eq!(
+                saved.pointer("/result/desired_settings/values/locale/value"),
+                Some(&json!("en-US"))
+            );
+            assert_eq!(
+                saved.pointer("/result/desired_settings/values/locale/source_revision"),
+                Some(&json!(3))
+            );
+            assert_eq!(
+                other.load(Section::General).unwrap(),
+                Values::from([("locale".into(), json!("en-US"))])
+            );
+        },
+    );
+}
+
+#[test]
+fn an_external_edit_refreshes_shared_intent_without_retargeting_the_local_request() {
+    let dir = TempConfig::new();
+    let path = crate::paths::keep_awake_config_path(&dir.0);
+    crate::keep_awake::config::save(&path, false).unwrap();
+    let config = Arc::new(dir.config());
+    assert_eq!(config.startup_keep_awake().unwrap(), Some(false));
+
+    // Another session changes the shared file between local initialization and pipe bind.
+    let other = dir.config();
+    other.set_keep_awake(true).unwrap();
+    let live = LiveRequest::new();
+    let server = test_server(live.store(config.clone()));
+    let (_publish, competitors) = watch::channel(None);
+    let (tray_saved, tray_updates) = async_mpsc::unbounded_channel();
+    with_pipe(
+        |name, session| async move {
+            serve_resident(&name, session, server, competitors, tray_updates).await
+        },
+        |name| async move {
+            let mut client = connect(&name).await;
+            let initial = call(
+                &mut client,
+                "initial",
+                "section.get",
+                json!({"section":"keepAwake"}),
+            )
+            .await;
+            assert_keep_awake(&initial["result"], false, false);
+            let conflict = call(
+                &mut client,
+                "conflict",
+                "section.patch",
+                keep_awake_patch(false, 1),
+            )
+            .await;
+            assert_eq!(conflict["error"]["error_code"], "revision_conflict");
+            let shared = call(
+                &mut client,
+                "shared",
+                "section.get",
+                json!({"section":"keepAwake"}),
+            )
+            .await;
+            assert_keep_awake(&shared["result"], true, false);
+            assert_eq!(
+                shared["result"]["observed_context"]["session_enabled"],
+                false
+            );
+
+            call(
+                &mut client,
+                "watch",
+                "events.subscribe",
+                json!({"topics":["section.changed"]}),
+            )
+            .await;
+            live.toggle_tray(&config, &tray_saved);
+            let event = read(&mut client).await.unwrap();
+            let snapshot = &event["payload"]["snapshot"];
+            assert_keep_awake(snapshot, true, true);
+            assert_eq!(snapshot["observed_context"]["session_enabled"], true);
+            assert!(crate::keep_awake::config::load(&path).unwrap());
+        },
+    );
+}

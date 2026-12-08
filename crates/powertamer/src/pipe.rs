@@ -1,4 +1,4 @@
-//! The session pipe hosts a control backend. The v1 mock is the first backend.
+//! The session pipe hosts a mock or resident control backend.
 
 use std::collections::VecDeque;
 use std::future::{Future, pending};
@@ -23,6 +23,7 @@ use windows_sys::Win32::Storage::FileSystem::FlushFileBuffers;
 use crate::clock::{Clock, SystemClock};
 use crate::mock::{MockStore, Scenarios};
 
+pub(crate) mod real;
 #[cfg(test)]
 mod tests;
 
@@ -40,6 +41,14 @@ pub(crate) fn run(scenarios: Scenarios) -> io::Result<()> {
 
 async fn serve(name: &str, session: Option<u32>, backend: impl Sections) -> io::Result<()> {
     let server = Arc::new(Mutex::new(Server::new(backend)));
+    serve_shared(name, session, server).await
+}
+
+async fn serve_shared(
+    name: &str,
+    session: Option<u32>,
+    server: SharedServer<impl Sections>,
+) -> io::Result<()> {
     supervise(name, |slot| run_slot(slot, session, server.clone())).await
 }
 
@@ -54,13 +63,32 @@ struct Slot {
     replacement_attempts: usize,
 }
 
-async fn supervise<F>(name: &str, mut run: impl FnMut(Slot) -> F) -> io::Result<()>
+impl Drop for Slot {
+    fn drop(&mut self) {
+        // Disconnect pending client I/O even if the runtime's driver outlives this task
+        // while a dispatched blocking operation finishes during shutdown.
+        let _ = disconnect(&self.pipe);
+    }
+}
+
+async fn supervise<F>(name: &str, run: impl FnMut(Slot) -> F) -> io::Result<()>
+where
+    F: Future<Output = (Slot, io::Error)> + Send + 'static,
+{
+    supervise_bound(name, windows_pipe::listen(name, true)?, run).await
+}
+
+async fn supervise_bound<F>(
+    name: &str,
+    listener: NamedPipeServer,
+    mut run: impl FnMut(Slot) -> F,
+) -> io::Result<()>
 where
     F: Future<Output = (Slot, io::Error)> + Send + 'static,
 {
     let mut slots = JoinSet::new();
     slots.spawn(run(Slot {
-        pipe: windows_pipe::listen(name, true)?,
+        pipe: listener,
         replacement_attempts: 0,
     }));
     for _ in 1..MAX_CONCURRENT_CLIENTS {
@@ -191,12 +219,25 @@ async fn drain_terminal_frame(pipe: &NamedPipeServer) -> io::Result<()> {
     Ok(())
 }
 
-trait Sections: Send + 'static {
+trait Sections: Send + Sized + 'static {
     const MODE: Mode;
     fn get(&self, params: GetParams) -> Result<SectionSnapshot, RpcError>;
     fn list(&self, params: ListParams) -> Result<SectionList, RpcError>;
-    fn patch(&mut self, params: PatchParams) -> Result<SectionSnapshot, RpcError>;
-    fn action(&mut self, params: ActionParams) -> Result<SectionSnapshot, RpcError>;
+    fn patch(&mut self, params: PatchParams) -> Result<Mutation<Self>, RpcError>;
+    fn action(&mut self, params: ActionParams) -> Result<Mutation<Self>, RpcError>;
+}
+
+type PublishWrite<B> = Box<dyn FnOnce(&mut Server<B>, &Request) -> Result<Value, RpcError> + Send>;
+type DeferredWrite<B> = Box<dyn FnOnce() -> PublishWrite<B> + Send>;
+
+enum Mutation<B> {
+    Ready(Box<SectionSnapshot>),
+    Deferred(DeferredWrite<B>),
+}
+
+enum Reply<B> {
+    Ready(Value),
+    Write(DeferredWrite<B>),
 }
 
 impl Sections for MockStore {
@@ -208,11 +249,11 @@ impl Sections for MockStore {
     fn list(&self, params: ListParams) -> Result<SectionList, RpcError> {
         self.list(params)
     }
-    fn patch(&mut self, params: PatchParams) -> Result<SectionSnapshot, RpcError> {
-        self.patch(params)
+    fn patch(&mut self, params: PatchParams) -> Result<Mutation<Self>, RpcError> {
+        self.patch(params).map(Box::new).map(Mutation::Ready)
     }
-    fn action(&mut self, params: ActionParams) -> Result<SectionSnapshot, RpcError> {
-        self.action(params)
+    fn action(&mut self, params: ActionParams) -> Result<Mutation<Self>, RpcError> {
+        self.action(params).map(Box::new).map(Mutation::Ready)
     }
 }
 
@@ -220,7 +261,7 @@ type SharedServer<B> = Arc<Mutex<Server<B>>>;
 
 struct Server<B> {
     backend: B,
-    clock: SystemClock,
+    clock: Box<dyn Clock>,
     peers: Vec<Weak<Link>>,
     next_subscription: u64,
     seq: u64,
@@ -296,7 +337,8 @@ impl Link {
             self.input_ready.notify_one();
         } else {
             drop(input);
-            self.reply(request.response(Err(RpcError::new(ErrorCode::QueueFull))));
+            let error = rejected_request(&request, RpcError::new(ErrorCode::QueueFull));
+            self.reply(request.response(Err(error)));
         }
     }
 
@@ -459,15 +501,24 @@ fn cancel(state: &Link, request: Request) {
                 .and_then(|index| input.remove(index))
         };
         if let Some(target) = &removed {
-            state.reply(
-                target
-                    .request
-                    .response(Err(RpcError::new(ErrorCode::Cancelled))),
-            );
+            let error = rejected_request(&target.request, RpcError::new(ErrorCode::Cancelled));
+            state.reply(target.request.response(Err(error)));
         }
         json!({"cancelled": removed.is_some()})
     });
     state.reply(request.response(result));
+}
+
+fn rejected_request(request: &Request, error: RpcError) -> RpcError {
+    if matches!(request.method.as_str(), "section.patch" | "section.action") {
+        error.with_write_outcome(WriteOutcome::NotPersisted)
+    } else {
+        error
+    }
+}
+
+fn lost_write_result() -> RpcError {
+    RpcError::new(ErrorCode::InternalError).with_write_outcome(WriteOutcome::Uncertain)
 }
 
 async fn dispatch<B: Sections>(server: &SharedServer<B>, state: &Link) {
@@ -482,6 +533,31 @@ async fn dispatch<B: Sections>(server: &SharedServer<B>, state: &Link) {
                 Err(RpcError::new(ErrorCode::Timeout))
             } else {
                 server.lock().unwrap().request(state, &queued.request)
+            };
+            let result = match result {
+                Ok(Reply::Ready(value)) => Ok(value),
+                Err(error) => Err(rejected_request(&queued.request, error)),
+                Ok(Reply::Write(write)) => {
+                    // The write and its publication outlive this connection once admitted.
+                    let server = Arc::clone(server);
+                    let request = queued.request.clone();
+                    let work = tokio::spawn(async move {
+                        let publish = tokio::task::spawn_blocking(write)
+                            .await
+                            .map_err(|_| lost_write_result())?;
+                        publish(&mut server.lock().unwrap(), &request)
+                    });
+                    match timeout(
+                        CONTROL_TIMEOUT.saturating_sub(queued.accepted.elapsed()),
+                        work,
+                    )
+                    .await
+                    {
+                        Ok(result) => result.unwrap_or_else(|_| Err(lost_write_result())),
+                        // No definitive outcome yet. Closing lets the client resync.
+                        Err(_) => return,
+                    }
+                }
             };
             state.reply(queued.request.response(result));
         } else {
@@ -550,25 +626,25 @@ impl<B: Sections> Server<B> {
     fn new(backend: B) -> Self {
         Self {
             backend,
-            clock: SystemClock::new(),
+            clock: Box::new(SystemClock::new()),
             peers: Vec::new(),
             next_subscription: 0,
             seq: 0,
         }
     }
 
-    fn request(&mut self, link: &Link, request: &Request) -> Result<Value, RpcError> {
+    fn request(&mut self, link: &Link, request: &Request) -> Result<Reply<B>, RpcError> {
         let params = &request.params;
         match request.method.as_str() {
-            "section.get" => to_value(self.backend.get(parse(params)?)?),
-            "section.list" => to_value(self.backend.list(parse(params)?)?),
+            "section.get" => to_value(self.backend.get(parse(params)?)?).map(Reply::Ready),
+            "section.list" => to_value(self.backend.list(parse(params)?)?).map(Reply::Ready),
             "section.patch" => {
-                let snapshot = self.backend.patch(parse(params)?)?;
-                self.changed(request, snapshot)
+                let mutation = self.backend.patch(parse(params)?)?;
+                self.mutation_reply(request, mutation)
             }
             "section.action" => {
-                let snapshot = self.backend.action(parse(params)?)?;
-                self.changed(request, snapshot)
+                let mutation = self.backend.action(parse(params)?)?;
+                self.mutation_reply(request, mutation)
             }
             "events.subscribe" => {
                 let params: SubscribeParams = parse(params)?;
@@ -590,7 +666,7 @@ impl<B: Sections> Server<B> {
                 let mut output = link.output.lock().unwrap();
                 output.events.clear();
                 output.subscription = Some(subscription);
-                Ok(result)
+                Ok(Reply::Ready(result))
             }
             "events.unsubscribe" => {
                 let params: UnsubscribeParams = parse(params)?;
@@ -603,14 +679,30 @@ impl<B: Sections> Server<B> {
                     output.subscription = None;
                     output.events.clear();
                 }
-                Ok(json!({}))
+                Ok(Reply::Ready(json!({})))
             }
             _ => Err(RpcError::new(ErrorCode::UnknownMethod)),
         }
     }
 
+    fn mutation_reply(
+        &mut self,
+        request: &Request,
+        mutation: Mutation<B>,
+    ) -> Result<Reply<B>, RpcError> {
+        match mutation {
+            Mutation::Ready(snapshot) => self.changed(request, *snapshot).map(Reply::Ready),
+            Mutation::Deferred(write) => Ok(Reply::Write(write)),
+        }
+    }
+
     fn changed(&mut self, request: &Request, snapshot: SectionSnapshot) -> Result<Value, RpcError> {
         let result = to_value(&snapshot)?;
+        self.publish(snapshot, Some(request.correlation_id.clone()));
+        Ok(result)
+    }
+
+    fn publish(&mut self, snapshot: SectionSnapshot, correlation_id: Option<String>) {
         self.seq += 1;
         let (origin, source) = match B::MODE {
             Mode::Real => (Origin::Real, Source::Core),
@@ -622,7 +714,7 @@ impl<B: Sections> Server<B> {
             seq: self.seq,
             ts: self.clock.now_utc_rfc3339(),
             mono_ms: self.clock.now_monotonic_ms(),
-            correlation_id: Some(request.correlation_id.clone()),
+            correlation_id,
             origin,
             source,
             topic: Topic::SectionChanged,
@@ -640,6 +732,5 @@ impl<B: Sections> Server<B> {
             peer.notify_changed(event.clone());
             true
         });
-        Ok(result)
     }
 }

@@ -52,6 +52,13 @@ and write-ahead crash recovery (ADR 0005), replacing `prototypes/pa278qv-guard/`
     readback requirements in [ADR 0012](../../docs/adr/0012-connector-scoped-monitor-recovery.md).
     Off requires the exact interface.
 
+### General and Keep-awake settings
+
+| Section | Saved settings and live behavior |
+| --- | --- |
+| General | `general.json` stores `General.locale`. The core reports `locale_scope: "all_surfaces"`. At startup and immediately after a patch, the locale applies to the settings window, tray menu and tooltip, and the Keep-awake reason shown by `powercfg /requests`. The `system` setting follows the Windows display language. An explicit locale stays in effect when Windows changes its display language. |
+| Keep-awake | `keep-awake.json` stores the startup default for the Windows user account. Each running session controls its own `PowerRequestSystemRequired` request. Windows combines active requests across concurrent sessions with a logical OR, so a session with Keep-awake disabled leaves other sessions' active requests in effect. |
+
 ### Keep-awake
 
 Keep-awake is off by default. When enabled, the core holds a Windows
@@ -68,7 +75,8 @@ the same `monitors.lock`. Start the core after an offline edit to use the new se
 unreadable, or invalid preference or an unavailable config lock starts keep-awake off.
 An offline edit backs up corrupt or UTF-8 BOM-prefixed content to
 `keep-awake.json.corrupt-<UTC timestamp>` before replacement and reports the suffix in its output.
-An unsupported schema version requires a compatible writer.
+Edits preserve unfamiliar top-level fields in valid version 1 files. An unsupported schema
+version requires a compatible writer.
 
 The core samples `CallNtPowerInformation(SystemExecutionState, …)` before acquiring its request
 at startup, after release, and on demand while its request is off. The
@@ -129,9 +137,11 @@ French Fluent catalogs. The tooltip limit is 128 UTF-16 code units including the
 Right-click, press Enter or Space on the focused icon, or use the context-menu key to open the
 native menu. The first line shows the current status.
 
-- **Keep the PC awake** checks the saved preference. The core saves the toggle in the CLI's
-  `keep-awake.json` before applying it live. The core's shared `monitors.lock` lease excludes
-  offline edits and an exclusive `keep-awake.lock` serializes live writes across sessions.
+- **Keep the PC awake** checks the current session's intent. The core loads the account-wide
+  preference on startup and saves a tray change in the CLI's `keep-awake.json` before applying it
+  in this session. The tray and resident pipe use the same live apply
+  path and config lane. The core's shared `monitors.lock` lease excludes offline edits and an
+  exclusive `keep-awake.lock` serializes file edits across sessions.
 - **Turn monitors back on** queues an owned-monitor restore when there is eligible journal
   evidence or an opted-in monitor. It uses the running core's gated DDC workers and checks
   unverified restores by readback. The offline `--restore-owned` command also handles inactive

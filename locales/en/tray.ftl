@@ -4,6 +4,7 @@ tray-status-keep-awake = Keep-awake request active
 tray-status-keep-awake-inactive = Keep-awake on, request inactive
 tray-status-keep-awake-release-pending = Keep-awake off, request may remain
 tray-status-keep-awake-toggle-failed = Keep-awake setting not saved
+tray-status-keep-awake-apply-failed = Keep-awake setting could not be applied
 tray-status-monitor-attention = A monitor needs attention
 tray-status-journal-degraded = Monitor recovery is unavailable
 tray-status-readonly = Read-only
