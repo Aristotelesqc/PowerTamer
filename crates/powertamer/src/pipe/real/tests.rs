@@ -11,7 +11,7 @@ use tokio::sync::mpsc as async_mpsc;
 
 struct TestApply<F>(F);
 
-impl<F: Fn(bool) -> ApplyOutcome + Send + Sync> KeepAwakeWriter for TestApply<F> {
+impl<F: Fn(bool) -> ApplyOutcome + Send + Sync> SectionWindow for TestApply<F> {
     fn available(&self) -> bool {
         true
     }
@@ -19,6 +19,8 @@ impl<F: Fn(bool) -> ApplyOutcome + Send + Sync> KeepAwakeWriter for TestApply<F>
     fn apply(&self, enabled: bool) -> ApplyOutcome {
         (self.0)(enabled)
     }
+
+    fn locale_changed(&self, _: LocalePreference) {}
 }
 
 async fn serve_resident(
@@ -96,7 +98,7 @@ impl PowerRequests for Arc<FakePower> {
 
 struct LiveRequest {
     power: Arc<FakePower>,
-    apply: ApplyKeepAwake,
+    apply: Window,
     observations: watch::Sender<Observations>,
 }
 
@@ -144,6 +146,14 @@ impl LiveRequest {
     }
 
     fn toggle_tray(&self, config: &Config, updates: &async_mpsc::UnboundedSender<TraySave>) {
+        let _ = self.try_toggle_tray(config, updates).unwrap();
+    }
+
+    fn try_toggle_tray(
+        &self,
+        config: &Config,
+        updates: &async_mpsc::UnboundedSender<TraySave>,
+    ) -> io::Result<config::KeepAwakeSave> {
         let permit = config.try_write().unwrap();
         let enabled = !self
             .observations
@@ -151,9 +161,18 @@ impl LiveRequest {
             .keep_awake
             .session_enabled
             .unwrap();
-        let enabled = config.set_keep_awake(enabled).unwrap();
-        assert_eq!(self.apply.apply(enabled), ApplyOutcome::Completed(Ok(())));
-        updates.send(TraySave { enabled, permit }).unwrap();
+        let saved = config.set_keep_awake(enabled)?;
+        assert_eq!(
+            self.apply.apply(saved.enabled),
+            ApplyOutcome::Completed(Ok(()))
+        );
+        updates
+            .send(TraySave {
+                enabled: saved.enabled,
+                permit,
+            })
+            .unwrap();
+        Ok(saved)
     }
 }
 
@@ -324,12 +343,12 @@ fn keep_awake_patch_applies_and_reports_a_failed_live_request() {
 #[test]
 fn timed_out_apply_releases_the_config_lane_and_publishes_its_late_observation() {
     struct StalledApply {
-        live: ApplyKeepAwake,
+        live: Window,
         first: AtomicBool,
         busy: AtomicBool,
     }
 
-    impl KeepAwakeWriter for StalledApply {
+    impl SectionWindow for StalledApply {
         fn available(&self) -> bool {
             !self.busy.load(Ordering::SeqCst)
         }
@@ -341,6 +360,10 @@ fn timed_out_apply_releases_the_config_lane_and_publishes_its_late_observation()
             } else {
                 self.live.apply(enabled)
             }
+        }
+
+        fn locale_changed(&self, preference: LocalePreference) {
+            self.live.locale_changed(preference);
         }
     }
 
@@ -700,7 +723,7 @@ fn config_lock_or_unreadable_input_rejects_the_write_on_the_same_connection() {
 }
 
 #[test]
-fn failed_replacement_returns_uncertain_and_reads_back_the_preference() {
+fn failed_replacement_with_old_preference_leaves_pipe_and_tray_live_state_unchanged() {
     use std::os::windows::fs::OpenOptionsExt;
     use windows_sys::Win32::Storage::FileSystem::FILE_SHARE_READ;
 
@@ -713,7 +736,8 @@ fn failed_replacement_returns_uncertain_and_reads_back_the_preference() {
         .open(&path)
         .unwrap();
     let live = LiveRequest::new();
-    let server = test_server(live.store(Arc::new(dir.config())));
+    let config = Arc::new(dir.config());
+    let server = test_server(live.store(config.clone()));
     with_pipe(
         |name, session| async move { serve_shared(&name, session, server).await },
         |name| async move {
@@ -738,9 +762,84 @@ fn failed_replacement_returns_uncertain_and_reads_back_the_preference() {
             assert_keep_awake(&read_back["result"], false, false);
             assert_eq!(read_back["result"]["revision"], 1);
             assert!(!live.power.held.load(Ordering::SeqCst));
+            let (updates, mut tray_changes) = async_mpsc::unbounded_channel();
+            assert!(live.try_toggle_tray(&config, &updates).is_err());
+            assert!(matches!(
+                tray_changes.try_recv(),
+                Err(async_mpsc::error::TryRecvError::Empty)
+            ));
+            assert!(!live.power.held.load(Ordering::SeqCst));
+            assert!(!crate::keep_awake::config::load(&path).unwrap());
             drop(original);
         },
     );
+}
+
+#[test]
+fn replacement_error_with_saved_preference_applies_and_publishes_for_pipe_and_tray() {
+    for through_tray in [false, true] {
+        let dir = TempConfig::new();
+        let path = crate::paths::keep_awake_config_path(&dir.0);
+        crate::keep_awake::config::save(&path, false).unwrap();
+        let mut config = dir.config();
+        config.replace_for_test(|path| {
+            crate::keep_awake::config::save(path, true).unwrap();
+            Err(io::ErrorKind::PermissionDenied.into())
+        });
+        let config = Arc::new(config);
+        let live = LiveRequest::new();
+        let server = test_server(live.store(config.clone()));
+        let (_publish, competitors) = watch::channel(None);
+        let (updates, tray_changes) = async_mpsc::unbounded_channel();
+        with_pipe(
+            |name, session| async move {
+                serve_resident(&name, session, server, competitors, tray_changes).await
+            },
+            |name| async move {
+                let mut watcher = connect(&name).await;
+                assert_eq!(
+                    call(
+                        &mut watcher,
+                        "sub",
+                        "events.subscribe",
+                        json!({"topics":["section.changed"]})
+                    )
+                    .await["ok"],
+                    true
+                );
+                if through_tray {
+                    let saved = live.try_toggle_tray(&config, &updates).unwrap();
+                    assert!(saved.enabled);
+                    assert_eq!(
+                        saved.recovered_error.unwrap().kind(),
+                        io::ErrorKind::PermissionDenied
+                    );
+                } else {
+                    let mut client = connect(&name).await;
+                    let saved = call(
+                        &mut client,
+                        "patch",
+                        "section.patch",
+                        keep_awake_patch(true, 1),
+                    )
+                    .await;
+                    assert_eq!(saved["ok"], true);
+                    assert_keep_awake(&saved["result"], true, true);
+                }
+                loop {
+                    let event = read(&mut watcher).await.unwrap();
+                    let snapshot = &event["payload"]["snapshot"];
+                    // The runtime observation may be published ahead of the tray save.
+                    if snapshot["desired_settings"]["values"]["enabled"]["value"] == true {
+                        assert_keep_awake(snapshot, true, true);
+                        break;
+                    }
+                }
+                assert!(live.power.held.load(Ordering::SeqCst));
+                assert!(crate::keep_awake::config::load(&path).unwrap());
+            },
+        );
+    }
 }
 
 struct SlowLock {
@@ -1303,6 +1402,82 @@ fn legacy_tray_visibility_does_not_hide_the_tray_or_block_locale_saves() {
             assert_eq!(saved["ok"], true);
             let document: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
             assert_eq!(document["settings"], json!({"locale":"fr-CA"}));
+        },
+    );
+}
+
+#[test]
+fn general_locale_patches_publish_the_saved_choice_and_notify_the_window() {
+    struct LocaleUpdates(mpsc::Sender<LocalePreference>);
+
+    impl SectionWindow for LocaleUpdates {
+        fn available(&self) -> bool {
+            unreachable!()
+        }
+
+        fn apply(&self, _: bool) -> ApplyOutcome {
+            unreachable!()
+        }
+
+        fn locale_changed(&self, preference: LocalePreference) {
+            self.0.send(preference).unwrap();
+        }
+    }
+
+    let dir = TempConfig::new();
+    let config = Arc::new(dir.config());
+    let (notify, updates) = mpsc::channel();
+    let server = test_server(RealStore::new(
+        Some(config.clone()),
+        watch::channel(Observations::default()).1,
+        None,
+        Arc::new(LocaleUpdates(notify)),
+    ));
+    with_pipe(
+        |name, session| async move { serve_shared(&name, session, server).await },
+        |name| async move {
+            let mut client = connect(&name).await;
+            let mut watcher = connect(&name).await;
+            assert_eq!(
+                call(
+                    &mut watcher,
+                    "sub",
+                    "events.subscribe",
+                    json!({"topics":["section.changed"]})
+                )
+                .await["ok"],
+                true
+            );
+            for (revision, saved, effective) in [(2, "fr", "fr"), (3, "system", "en")] {
+                let result = call(
+                    &mut client,
+                    "locale",
+                    "section.patch",
+                    json!({
+                        "section":"general", "expected_revision":revision - 1,
+                        "patches":{"locale":{"op":"override", "value":saved}}
+                    }),
+                )
+                .await;
+                assert_eq!(result["ok"], true);
+                let snapshot = &result["result"];
+                assert_eq!(snapshot["revision"], revision);
+                assert_eq!(snapshot["observed_context"]["locale_scope"], "all_surfaces");
+                assert_eq!(
+                    snapshot["desired_settings"]["values"]["locale"]["value"],
+                    saved
+                );
+                let event = read(&mut watcher).await.unwrap();
+                assert_eq!(&event["payload"]["snapshot"], snapshot);
+                assert_eq!(
+                    updates
+                        .try_recv()
+                        .unwrap()
+                        .effective(|| Some("en-US".into())),
+                    effective
+                );
+                assert_eq!(config.load(Section::General).unwrap()["locale"], saved);
+            }
         },
     );
 }

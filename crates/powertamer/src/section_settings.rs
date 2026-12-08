@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 pub(crate) type RpcResult<T> = Result<T, RpcError>;
 pub(crate) type Overrides = BTreeMap<String, (Value, u64)>;
 pub(crate) const TRAY_VISIBILITY_UNAVAILABLE: &str = "tray_visibility_unimplemented";
-pub(crate) const LOCALE_SCOPE: &str = "settings_window";
+pub(crate) const LOCALE_SCOPE: &str = "all_surfaces";
 
 pub(crate) fn authorize_patch(
     section: Section,

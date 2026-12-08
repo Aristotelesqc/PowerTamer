@@ -1,14 +1,23 @@
 ---
 name: agy
-description: Delegate scoped reviews, research or implementation to Gemini through the Antigravity (agy) CLI; collect distinct reports and verify the result. Use for requests naming AGY, Gemini reviewers or Gemini implementers.
+description: For external coordinating hosts (Claude Code, Codex, etc.) to delegate scoped reviews, research or implementation to Gemini through the Antigravity (agy) CLI; collect distinct reports and verify the result. Do not trigger when already running inside Antigravity (IDE or agy CLI, including orchestrator models) — use native subagents instead unless the user explicitly asks for the agy CLI or run_agy.py harness.
 ---
 
 # AGY Gemini delegation
 
-Use the actual `agy` CLI. A native subagent of the coordinating host (Claude, Codex or another)
-is not an AGY/Gemini reviewer; do not silently substitute providers. The caller owns
-integration, acceptance and the final report. This skill follows [AGENTS.md](../../../AGENTS.md);
-where they disagree, `AGENTS.md` wins.
+This skill is for **external (non-Antigravity) coordinating hosts** such as Claude Code or Codex.
+External hosts must use the actual `agy` CLI rather than substituting their own native subagents
+(a Claude or Codex subagent is not an AGY/Gemini reviewer; do not silently substitute providers).
+
+When you are **already running inside Antigravity** (Antigravity IDE or an `agy` CLI session —
+interactive, headless, or an orchestrator model), do **not** use this skill to spawn recursive
+`agy` CLI shells. Use Antigravity's native delegation instead (`invoke_subagent`, letting
+orchestrator models pick the appropriate subagent, or `/swarm` when explicitly invoked by the
+owner), unless the owner explicitly requests the `agy` CLI or `run_agy.py` harness (for example,
+for a `--snapshot` blind-review corpus or `run.json` audit trail).
+
+The caller owns integration, acceptance and the final report. This skill follows
+[AGENTS.md](../../../AGENTS.md); where they disagree, `AGENTS.md` wins.
 
 Reference map (read before using an unfamiliar capability):
 

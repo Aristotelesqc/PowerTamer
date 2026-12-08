@@ -208,6 +208,7 @@ fn on_custom_failure(
 pub struct Adapter<'a> {
     hwnd: HWND,
     logger: &'a Logger,
+    locale: &'static str,
     autostart_notice: Option<&'static str>,
 }
 
@@ -217,10 +218,11 @@ pub struct RenderedIcon {
 }
 
 impl<'a> Adapter<'a> {
-    pub fn new(hwnd: HWND, logger: &'a Logger) -> Self {
+    pub fn new(hwnd: HWND, logger: &'a Logger, locale: &'static str) -> Self {
         Self {
             hwnd,
             logger,
+            locale,
             autostart_notice: None,
         }
     }
@@ -259,20 +261,19 @@ impl<'a> Adapter<'a> {
         let Some(_tracking) = MenuTracking::begin() else {
             return Ok(None);
         };
-        let locale = crate::i18n::windows_ui_language();
         let items = menu::model::items(
             state,
             has_logs_path,
             autostart,
             self.autostart_notice,
-            |key, monitor| self.text(key, locale.as_deref(), monitor),
+            |key, monitor| self.text(key, monitor),
         );
         let result = menu::show(
             self.hwnd,
             request.anchor,
             request.keyboard,
             &items,
-            self.text("tray-product", locale.as_deref(), None),
+            self.text("tray-product", None),
         );
         let result = on_custom_failure(
             result,
@@ -359,8 +360,8 @@ impl<'a> Adapter<'a> {
             .and_then(|item| item.action))
     }
 
-    fn text(&self, key: &str, locale: Option<&str>, monitor: Option<&str>) -> String {
-        crate::i18n::tray_text_with_monitor(key, locale, monitor, |catalog, code| {
+    pub(super) fn text(&self, key: &str, monitor: Option<&str>) -> String {
+        crate::i18n::tray_text_with_monitor(key, Some(self.locale), monitor, |catalog, code| {
             self.logger.warn(
                 "message_fallback",
                 &[
@@ -398,8 +399,7 @@ impl Shell for Adapter<'_> {
     type Icon = RenderedIcon;
 
     fn render(&self, state: &TrayState) -> Result<RenderedIcon, Failure> {
-        let locale = crate::i18n::windows_ui_language();
-        let text = |key: &str, monitor: Option<&str>| self.text(key, locale.as_deref(), monitor);
+        let text = |key: &str, monitor: Option<&str>| self.text(key, monitor);
         let tooltip = state.tooltip_with_notice(text, self.autostart_notice);
         let icon = image::render(state, icon_size(taskbar_dpi()), read_palette())?;
         Ok(RenderedIcon { icon, tooltip })
@@ -424,16 +424,11 @@ impl Shell for Adapter<'_> {
     }
 
     fn show_monitor_balloon(&self, name: &str) -> Result<(), Failure> {
-        let locale = crate::i18n::windows_ui_language();
         let data = NOTIFYICONDATAW {
             uFlags: NIF_INFO,
             dwInfoFlags: NIIF_ERROR,
-            szInfoTitle: tray_utf16(&self.text("tray-product", locale.as_deref(), None)),
-            szInfo: tray_utf16(&self.text(
-                "tray-balloon-monitor-lost",
-                locale.as_deref(),
-                Some(name),
-            )),
+            szInfoTitle: tray_utf16(&self.text("tray-product", None)),
+            szInfo: tray_utf16(&self.text("tray-balloon-monitor-lost", Some(name))),
             ..self.data()
         };
         notify(NIM_MODIFY, &data, "monitor_balloon_show")

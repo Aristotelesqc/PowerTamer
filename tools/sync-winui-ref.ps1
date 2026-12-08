@@ -1,7 +1,7 @@
 <#
 .SYNOPSIS
-Syncs the pinned read-only WinUI 3 XAML and Windows design documentation
-subset into docs/references/winui3/.
+Syncs the pinned read-only WinUI 3 XAML, MenuFlyout C++ sources and Windows
+design documentation subset into docs/references/winui3/.
 #>
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
@@ -17,6 +17,29 @@ $ToolkitSha = "a43f66a811a798f1294c1a36a8fff60c6cd7dc2d"
 
 $WinDocsUrl = "https://github.com/MicrosoftDocs/windows-dev-docs.git"
 $WinDocsSha = "a3812316d9d6678be4e526ffb4b1c4f3958d956d"
+
+# MenuFlyout behaviour that the XAML templates leave to code, such as when the
+# check and icon columns are reserved. Read by the native tray menu.
+$MenuSourceDir = "dxaml/xcp/dxaml/lib"
+$MenuSourceFiles = @(
+    "MenuFlyout_Partial.cpp",
+    "MenuFlyout_Partial.h",
+    "MenuFlyoutPresenter_Partial.cpp",
+    "MenuFlyoutPresenter_Partial.h",
+    "MenuFlyoutItem_Partial.cpp",
+    "MenuFlyoutItem_Partial.h",
+    "ToggleMenuFlyoutItem_Partial.cpp",
+    "ToggleMenuFlyoutItem_Partial.h",
+    "MenuFlyoutItemAutomationPeer_Partial.cpp",
+    "MenuFlyoutItemAutomationPeer_Partial.h",
+    "ToggleMenuFlyoutItemAutomationPeer_Partial.cpp",
+    "ToggleMenuFlyoutItemAutomationPeer_Partial.h"
+)
+
+# Control guidance pages outside hub/apps/design, copied under windows-design-docs/controls/.
+$ControlDocs = @(
+    "hub/apps/develop/ui/controls/menus-and-context-menus.md"
+)
 
 function Invoke-Git {
     param(
@@ -74,10 +97,10 @@ try {
 
     # 1. microsoft/microsoft-ui-xaml
     $muxDir = Join-Path $TempBase "mux"
-    Fetch-SparseCommit -TempDir $muxDir -RepoUrl $WinUiXamlUrl -Sha $WinUiXamlSha -SparsePaths @(
+    Fetch-SparseCommit -TempDir $muxDir -RepoUrl $WinUiXamlUrl -Sha $WinUiXamlSha -SparsePaths (@(
         "/LICENSE",
         "/controls/dev/**/*_themeresources*.xaml"
-    )
+    ) + ($MenuSourceFiles | ForEach-Object { "/$MenuSourceDir/$_" }))
     Copy-FileLf -SourcePath (Join-Path $muxDir "LICENSE") -TargetPath (Join-Path $DestRoot "LICENSE-MIT-microsoft-ui-xaml.txt")
 
     $muxSrcRoot = Join-Path $muxDir "controls/dev"
@@ -91,6 +114,15 @@ try {
         $rel = $f.FullName.Substring($muxSrcRoot.Length + 1)
         $dest = Join-Path $muxDestRoot $rel
         Copy-FileLf -SourcePath $f.FullName -TargetPath $dest
+        $muxBytes += (Get-Item $dest).Length
+    }
+    foreach ($name in $MenuSourceFiles) {
+        $source = Join-Path $muxDir "$MenuSourceDir/$name"
+        if (-not (Test-Path $source)) {
+            throw "Missing $MenuSourceDir/$name at $WinUiXamlSha"
+        }
+        $dest = Join-Path $muxDestRoot "$MenuSourceDir/$name"
+        Copy-FileLf -SourcePath $source -TargetPath $dest
         $muxBytes += (Get-Item $dest).Length
     }
 
@@ -115,7 +147,7 @@ try {
 
     # 3. MicrosoftDocs/windows-dev-docs
     $wdDir = Join-Path $TempBase "wd"
-    Fetch-SparseCommit -TempDir $wdDir -RepoUrl $WinDocsUrl -Sha $WinDocsSha -SparsePaths @(
+    Fetch-SparseCommit -TempDir $wdDir -RepoUrl $WinDocsUrl -Sha $WinDocsSha -SparsePaths (@(
         "/LICENSE",
         "/hub/apps/design/design-principles.md",
         "/hub/apps/design/guidelines-overview.md",
@@ -126,7 +158,7 @@ try {
         "/hub/apps/design/accessibility/**/*.md",
         "/hub/apps/design/app-settings/**/*.md",
         "/hub/apps/design/iconography/**/*.md"
-    )
+    ) + ($ControlDocs | ForEach-Object { "/$_" }))
     Copy-FileLf -SourcePath (Join-Path $wdDir "LICENSE") -TargetPath (Join-Path $DestRoot "LICENSE-CC-BY-4.0-windows-dev-docs.txt")
 
     $wdSrcRoot = Join-Path $wdDir "hub/apps/design"
@@ -139,10 +171,19 @@ try {
         Copy-FileLf -SourcePath $f.FullName -TargetPath $dest
         $wdBytes += (Get-Item $dest).Length
     }
+    foreach ($page in $ControlDocs) {
+        $source = Join-Path $wdDir $page
+        if (-not (Test-Path $source)) {
+            throw "Missing $page at $WinDocsSha"
+        }
+        $dest = Join-Path $wdDestRoot ("controls/" + (Split-Path -Leaf $page))
+        Copy-FileLf -SourcePath $source -TargetPath $dest
+        $wdBytes += (Get-Item $dest).Length
+    }
 
-    Write-Output "Synced microsoft-ui-xaml: $($muxFiles.Count) files ($muxBytes bytes)"
+    Write-Output "Synced microsoft-ui-xaml: $($muxFiles.Count + $MenuSourceFiles.Count) files ($muxBytes bytes)"
     Write-Output "Synced community-toolkit: $($ctFiles.Count) files ($ctBytes bytes)"
-    Write-Output "Synced windows-design-docs: $($wdFiles.Count) files ($wdBytes bytes)"
+    Write-Output "Synced windows-design-docs: $($wdFiles.Count + $ControlDocs.Count) files ($wdBytes bytes)"
 }
 finally {
     if (Test-Path $TempBase) {

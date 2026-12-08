@@ -1,0 +1,343 @@
+//! Per-monitor serial workers, bounded global DDC concurrency, and write-ahead transactions.
+
+mod pool;
+mod reconcile;
+mod worker;
+
+pub use self::pool::MonitorWorkerPool;
+use crate::clock::Clock;
+use crate::journal::model::JournalEntry;
+use crate::journal::store::JournalWriter;
+use crate::log::Logger;
+use crate::monitors::ddc::DdcBackend;
+use crate::monitors::discovery::MonitorDiscovery;
+use crate::monitors::identity::{DiscoverySnapshot, extract_edid_model_id};
+use crate::monitors::policy::{
+    ControlMode, MonitorInstanceSettings, OffTrigger, SessionAuth, YieldCause,
+};
+use crate::monitors::quirks::{MonitorQuirk, QUIRKS_TABLE, lookup_quirk_in};
+use std::collections::{HashMap, HashSet};
+use std::sync::atomic::AtomicUsize;
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::Duration;
+
+/// Maximum concurrent in-flight DDC/CI calls across all monitors (shared I2C/DDC buses).
+pub const DEFAULT_MAX_CONCURRENT_DDC: usize = 2;
+
+/// Normal bounded retry count for runtime DDC/CI writes.
+pub const NORMAL_DDC_MAX_ATTEMPTS: u32 = 3;
+
+/// Retry backoff between normal runtime DDC/CI attempts.
+pub const NORMAL_DDC_RETRY_BACKOFF_MS: u64 = 500;
+
+const RESTORE_FOLLOWUP_DELAYS_MS: [u64; 3] = [2_000, 5_000, 15_000];
+const FALLBACK_VERIFY_MAX_READS: u32 = 3;
+const FALLBACK_VERIFY_WINDOW_MS: u64 = 3_000;
+const FALLBACK_VERIFY_INTERVAL_MS: u64 = 1_000;
+// Reserve the remaining space in an 8 KiB log line for the envelope and record ID.
+const SNAPSHOT_OUTPUTS_MAX_BYTES: usize = 6 * 1024;
+const SNAPSHOT_RECORD_ID_MAX_BYTES: usize = 128;
+
+/// Total synchronous budget for `WM_ENDSESSION(TRUE)` cleanup (ADR 0005 section 4).
+#[cfg(any(windows, test))]
+pub const END_SESSION_BUDGET_MS: u64 = 1_500;
+
+struct DdcSemaphore {
+    permits: Mutex<usize>,
+    cv: Condvar,
+}
+
+struct SemaphorePermit<'a> {
+    sem: &'a DdcSemaphore,
+}
+
+impl Drop for SemaphorePermit<'_> {
+    fn drop(&mut self) {
+        let mut count = self.sem.permits.lock().unwrap_or_else(|p| p.into_inner());
+        *count = count.saturating_add(1);
+        self.sem.cv.notify_one();
+    }
+}
+
+impl DdcSemaphore {
+    fn new(max_permits: usize) -> Self {
+        Self {
+            permits: Mutex::new(max_permits.max(1)),
+            cv: Condvar::new(),
+        }
+    }
+
+    fn acquire(&self, clock: &dyn Clock, deadline_ms: Option<u64>) -> Option<SemaphorePermit<'_>> {
+        let mut count = self.permits.lock().unwrap_or_else(|p| p.into_inner());
+        loop {
+            if *count > 0 {
+                *count -= 1;
+                return Some(SemaphorePermit { sem: self });
+            }
+            if let Some(deadline) = deadline_ms {
+                let now = clock.now_monotonic_ms();
+                if now >= deadline {
+                    return None;
+                }
+                let slice = (deadline - now).min(25);
+                let (next, _) = self
+                    .cv
+                    .wait_timeout(count, Duration::from_millis(slice))
+                    .unwrap_or_else(|p| p.into_inner());
+                count = next;
+            } else {
+                count = self.cv.wait(count).unwrap_or_else(|p| p.into_inner());
+            }
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+enum DesiredIntent {
+    On,
+    Off {
+        trigger: OffTrigger,
+        quirk: MonitorQuirk,
+    },
+    LeaseYield,
+    YieldLoss {
+        #[allow(dead_code)]
+        cause: YieldCause,
+    },
+}
+
+#[derive(Debug, Clone)]
+struct WorkerCommand {
+    generation: u64,
+    intent: WorkerIntent,
+    max_attempts: u32,
+    deadline_ms: Option<u64>,
+}
+
+#[derive(Debug, Clone)]
+enum WorkerIntent {
+    Off {
+        trigger: OffTrigger,
+        quirk: MonitorQuirk,
+    },
+    Restore(RestoreIntent),
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+struct RestoreIntent {
+    return_only: bool,
+    followup: RestoreFollowup,
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+enum RestoreFollowup {
+    #[default]
+    None,
+    Schedule(FollowupAuthorization),
+    Timed(FollowupAuthorization, usize),
+}
+
+#[derive(Debug, Clone, Copy)]
+struct FollowupAuthorization {
+    epoch: u64,
+    observation_generation: u64,
+    at_lock_screen: bool,
+}
+
+#[derive(Default)]
+struct RestoreObservations {
+    generation: u64,
+    locked: Option<bool>,
+    display_off: bool,
+    remote_or_disconnected: bool,
+}
+
+#[derive(Debug)]
+struct RestoreFollowups {
+    generation: u64,
+    authorization: FollowupAuthorization,
+    started_ms: u64,
+    next: usize,
+    verification: Option<Arc<[JournalEntry]>>,
+}
+
+impl RestoreFollowups {
+    fn deadline(&self, slot_generation: u64) -> Option<u64> {
+        if self.generation != slot_generation {
+            return None;
+        }
+        RESTORE_FOLLOWUP_DELAYS_MS
+            .get(self.next)
+            .map(|delay| self.started_ms.saturating_add(*delay))
+    }
+}
+
+#[derive(Debug, Default)]
+struct MonitorSlot {
+    generation: u64,
+    latest_intent: Option<DesiredIntent>,
+    pending: Option<WorkerCommand>,
+    worker_running: bool,
+    in_flight: bool,
+    degraded: bool,
+    relinquished: bool,
+    followups: Option<RestoreFollowups>,
+    lost_records: HashSet<String>,
+    monitor_name: Option<String>,
+}
+
+type RestoreCallback = Arc<dyn Fn() + Send + Sync>;
+
+struct PoolState {
+    auth: SessionAuth,
+    control_mode: ControlMode,
+    display_yielded: bool,
+    shutting_down: bool,
+    instance_settings: HashMap<String, MonitorInstanceSettings>,
+    fallback_config_known: bool,
+    latest_snapshot: DiscoverySnapshot,
+    slots: HashMap<String, MonitorSlot>,
+    on_restore_succeeded: Option<RestoreCallback>,
+    on_followups_changed: Option<RestoreCallback>,
+    followup_epoch: u64,
+    followups_enabled: bool,
+}
+
+struct PoolShared {
+    journal: Arc<JournalWriter>,
+    ddc: Arc<dyn DdcBackend>,
+    discovery: Arc<dyn MonitorDiscovery>,
+    clock: Arc<dyn Clock>,
+    logger: Arc<Logger>,
+    semaphore: DdcSemaphore,
+    quirks: &'static [MonitorQuirk],
+    retry_backoff_ms: u64,
+    #[cfg(windows)]
+    on_tray_status_changed: std::sync::OnceLock<RestoreCallback>,
+    state: Mutex<PoolState>,
+    restore_observations: Mutex<RestoreObservations>,
+    active_workers: Arc<AtomicUsize>,
+    done: Arc<WorkerDone>,
+}
+
+/// Lock-independent completion signal for worker threads.
+///
+/// Kept outside `PoolShared` so an exiting worker can release its `Arc<PoolShared>` (and with it
+/// the journal and its gate lease) before it signals completion.
+struct WorkerDone {
+    mu: Mutex<()>,
+    cv: Condvar,
+}
+
+impl MonitorWorkerPool {
+    /// Creates a new worker pool backed by `journal` (which owns the per-user gate lease).
+    #[cfg(any(windows, test))]
+    pub fn new(
+        auth: SessionAuth,
+        journal: Arc<JournalWriter>,
+        ddc: Arc<dyn DdcBackend>,
+        discovery: Arc<dyn MonitorDiscovery>,
+        clock: Arc<dyn Clock>,
+        logger: Arc<Logger>,
+    ) -> Self {
+        Self::with_options(
+            auth,
+            journal,
+            ddc,
+            discovery,
+            clock,
+            logger,
+            DEFAULT_MAX_CONCURRENT_DDC,
+            QUIRKS_TABLE,
+            NORMAL_DDC_RETRY_BACKOFF_MS,
+        )
+    }
+
+    /// Creates a worker pool with custom concurrency, quirk table, and retry backoff (for tests).
+    #[allow(clippy::too_many_arguments)]
+    pub fn with_options(
+        auth: SessionAuth,
+        journal: Arc<JournalWriter>,
+        ddc: Arc<dyn DdcBackend>,
+        discovery: Arc<dyn MonitorDiscovery>,
+        clock: Arc<dyn Clock>,
+        logger: Arc<Logger>,
+        max_concurrent_ddc: usize,
+        quirks: &'static [MonitorQuirk],
+        retry_backoff_ms: u64,
+    ) -> Self {
+        Self {
+            shared: Arc::new(PoolShared {
+                journal,
+                ddc,
+                discovery,
+                clock,
+                logger,
+                semaphore: DdcSemaphore::new(max_concurrent_ddc),
+                quirks,
+                retry_backoff_ms,
+                #[cfg(windows)]
+                on_tray_status_changed: std::sync::OnceLock::new(),
+                state: Mutex::new(PoolState {
+                    auth,
+                    control_mode: ControlMode::Active,
+                    display_yielded: false,
+                    shutting_down: false,
+                    instance_settings: HashMap::new(),
+                    fallback_config_known: true,
+                    latest_snapshot: DiscoverySnapshot::default(),
+                    slots: HashMap::new(),
+                    on_restore_succeeded: None,
+                    on_followups_changed: None,
+                    followup_epoch: 0,
+                    followups_enabled: true,
+                }),
+                restore_observations: Mutex::default(),
+                active_workers: Arc::new(AtomicUsize::new(0)),
+                done: Arc::new(WorkerDone {
+                    mu: Mutex::new(()),
+                    cv: Condvar::new(),
+                }),
+            }),
+        }
+    }
+
+    fn key(resource_id: &str) -> String {
+        resource_id.to_ascii_uppercase()
+    }
+
+    fn instance_settings_from_map(
+        map: &HashMap<String, MonitorInstanceSettings>,
+        resource_id: &str,
+    ) -> MonitorInstanceSettings {
+        map.get(&Self::key(resource_id))
+            .copied()
+            .unwrap_or_default()
+    }
+
+    fn effective_wake_at_lock_screen(
+        map: &HashMap<String, MonitorInstanceSettings>,
+        quirks: &[MonitorQuirk],
+        resource_id: &str,
+    ) -> bool {
+        if let Some(settings) = map.get(&Self::key(resource_id)) {
+            return settings.wake_at_lock_screen;
+        }
+        extract_edid_model_id(resource_id)
+            .as_deref()
+            .and_then(|m| lookup_quirk_in(quirks, m))
+            .is_some_and(|q| q.default_wake_at_lock_screen)
+    }
+}
+
+#[cfg(windows)]
+impl PoolShared {
+    fn notify_tray_status_changed(&self) {
+        if let Some(notify) = self.on_tray_status_changed.get() {
+            notify();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;
