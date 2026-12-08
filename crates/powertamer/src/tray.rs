@@ -227,23 +227,25 @@ pub fn tray_utf16<const N: usize>(text: &str) -> [u16; N] {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MenuAction {
-    ToggleKeepAwake,
+    SetKeepAwake(bool),
     OpenLogs,
     ToggleAutostart,
     Quit,
 }
 
 impl MenuAction {
-    pub const ALL: [Self; 4] = [
-        Self::ToggleKeepAwake,
-        Self::OpenLogs,
-        Self::ToggleAutostart,
-        Self::Quit,
-    ];
+    pub const fn all(keep_awake_enabled: bool) -> [Self; 4] {
+        [
+            Self::SetKeepAwake(!keep_awake_enabled),
+            Self::OpenLogs,
+            Self::ToggleAutostart,
+            Self::Quit,
+        ]
+    }
 
     pub const fn key(self) -> &'static str {
         match self {
-            Self::ToggleKeepAwake => "tray-keep-awake",
+            Self::SetKeepAwake(_) => "tray-keep-awake",
             Self::OpenLogs => "tray-open-logs",
             Self::ToggleAutostart => "tray-autostart",
             Self::Quit => "tray-quit",
@@ -252,7 +254,7 @@ impl MenuAction {
 
     pub const fn code(self) -> &'static str {
         match self {
-            Self::ToggleKeepAwake => "toggle_keep_awake",
+            Self::SetKeepAwake(_) => "toggle_keep_awake",
             Self::OpenLogs => "open_logs",
             Self::ToggleAutostart => "toggle_autostart",
             Self::Quit => "quit",
@@ -327,7 +329,7 @@ pub trait Shell {
     fn hide_monitor_balloon(&self) -> Result<(), Failure>;
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Failure {
     pub stage: &'static str,
     pub error_code: u32,

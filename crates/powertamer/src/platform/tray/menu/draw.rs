@@ -138,11 +138,23 @@ impl Appearance {
 
 /// Hides or reveals the popup in composition only. A cloaked window is still visible
 /// to USER, so it receives WM_PAINT.
-pub(super) fn cloak(hwnd: HWND, cloaked: bool) -> bool {
+pub(super) fn cloak(hwnd: HWND, cloaked: bool) -> Result<(), Failure> {
     let value = i32::from(cloaked);
     // SAFETY: hwnd is the live popup and DWMWA_CLOAK takes a 32-bit BOOL.
-    unsafe {
-        DwmSetWindowAttribute(hwnd, DWMWA_CLOAK as u32, (&value as *const i32).cast(), 4) >= 0
+    let hr = unsafe {
+        DwmSetWindowAttribute(hwnd, DWMWA_CLOAK as u32, (&value as *const i32).cast(), 4)
+    };
+    if hr < 0 {
+        Err(Failure {
+            stage: if cloaked {
+                "custom_menu_cloak"
+            } else {
+                "custom_menu_uncloak"
+            },
+            error_code: hr as u32,
+        })
+    } else {
+        Ok(())
     }
 }
 

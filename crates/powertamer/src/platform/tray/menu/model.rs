@@ -1,6 +1,6 @@
 use crate::tray::{AutostartItem, MenuAction, TrayState};
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Eq)]
 pub(in crate::platform::tray) struct Item {
     pub(in crate::platform::tray) label: String,
     pub(in crate::platform::tray) action: Option<MenuAction>,
@@ -8,6 +8,12 @@ pub(in crate::platform::tray) struct Item {
     pub(in crate::platform::tray) checked: Option<bool>,
     /// The icon shown before the label.
     pub(in crate::platform::tray) icon: Option<Icon>,
+}
+
+impl Item {
+    pub(in crate::platform::tray) fn selection(&self) -> Option<MenuAction> {
+        self.action.filter(|_| self.enabled)
+    }
 }
 
 /// Menu icons, by ADR 0017's source order.
@@ -21,7 +27,7 @@ pub(in crate::platform::tray) enum Icon {
 
 fn icon(action: MenuAction) -> Icon {
     match action {
-        MenuAction::ToggleKeepAwake => Icon::Coffee,
+        MenuAction::SetKeepAwake(_) => Icon::Coffee,
         MenuAction::OpenLogs => Icon::Glyph(0xE838), // FolderOpen.
         MenuAction::ToggleAutostart => Icon::Glyph(0xE7E8), // PowerButton: starts with Windows.
         MenuAction::Quit => Icon::Glyph(0xE711),     // Cancel, as in Windows 11 "Close window".
@@ -62,9 +68,9 @@ pub(in crate::platform::tray) fn items(
                 checked: None,
                 icon: None,
             });
-    let commands = MenuAction::ALL.map(|action| {
+    let commands = MenuAction::all(state.keep_awake_enabled).map(|action| {
         let (key, enabled, checked) = match action {
-            MenuAction::ToggleKeepAwake => (
+            MenuAction::SetKeepAwake(_) => (
                 action.key(),
                 state.can_toggle_keep_awake,
                 Some(state.keep_awake_enabled),
@@ -189,12 +195,7 @@ mod tests {
         );
         assert_eq!(
             rows.iter().filter_map(|row| row.action).collect::<Vec<_>>(),
-            [
-                MenuAction::ToggleKeepAwake,
-                MenuAction::OpenLogs,
-                MenuAction::ToggleAutostart,
-                MenuAction::Quit
-            ]
+            MenuAction::all(state.keep_awake_enabled)
         );
         assert_eq!(rows[2].checked, Some(true));
         assert_eq!(rows[4].checked, Some(false));
@@ -249,10 +250,10 @@ mod tests {
             .iter()
             .filter_map(|row| row.action.and(row.icon))
             .collect();
-        assert_eq!(icons.len(), MenuAction::ALL.len());
+        assert_eq!(icons.len(), MenuAction::all(false).len());
         icons.sort_unstable();
         icons.dedup();
-        assert_eq!(icons.len(), MenuAction::ALL.len());
+        assert_eq!(icons.len(), MenuAction::all(false).len());
     }
 
     #[test]

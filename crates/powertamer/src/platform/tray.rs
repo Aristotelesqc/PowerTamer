@@ -194,15 +194,25 @@ pub fn dismiss_menu(cancel_native: bool) {
 }
 
 fn on_custom_failure(
-    result: Result<Option<MenuAction>, Failure>,
+    outcome: menu::Outcome,
     cancelled: bool,
     report: impl FnOnce(Failure),
     fallback: impl FnOnce() -> Result<Option<MenuAction>, Failure>,
 ) -> Result<Option<MenuAction>, Failure> {
-    result.or_else(|failure| {
+    outcome.result.or_else(|failure| {
         report(failure);
-        if cancelled { Ok(None) } else { fallback() }
+        if cancelled || !outcome.retired {
+            Ok(None)
+        } else {
+            fallback()
+        }
     })
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub(super) struct MenuModel {
+    locale: &'static str,
+    items: Vec<Item>,
 }
 
 pub struct Adapter<'a> {
@@ -251,29 +261,39 @@ impl<'a> Adapter<'a> {
         }
     }
 
-    pub fn show_menu(
+    pub(super) fn menu_model(
         &self,
         state: &TrayState,
-        request: MenuRequest,
         has_logs_path: bool,
         autostart: AutostartItem,
+    ) -> MenuModel {
+        MenuModel {
+            locale: self.locale,
+            items: menu::model::items(
+                state,
+                has_logs_path,
+                autostart,
+                self.autostart_notice,
+                |key, monitor| self.text(key, monitor),
+            ),
+        }
+    }
+
+    pub(super) fn show_menu(
+        &self,
+        model: &MenuModel,
+        request: MenuRequest,
     ) -> Result<Option<MenuAction>, Failure> {
         let Some(_tracking) = MenuTracking::begin() else {
             return Ok(None);
         };
-        let items = menu::model::items(
-            state,
-            has_logs_path,
-            autostart,
-            self.autostart_notice,
-            |key, monitor| self.text(key, monitor),
-        );
         let result = menu::show(
             self.hwnd,
             request.anchor,
             request.keyboard,
-            &items,
+            &model.items,
             self.text("tray-product", None),
+            self.logger,
         );
         let result = on_custom_failure(
             result,
@@ -284,7 +304,7 @@ impl<'a> Adapter<'a> {
                     return Ok(None);
                 }
                 TRACKING.with(|tracking| tracking.set(Tracking::Native));
-                self.show_native_menu(request.anchor, &items)
+                self.show_native_menu(request.anchor, &model.items)
             },
         );
         if let Err(failure) = notify(NIM_SETFOCUS, &self.data(), "icon_focus") {
@@ -343,6 +363,9 @@ impl<'a> Adapter<'a> {
             PostMessageW(self.hwnd, WM_NULL, 0, 0);
             (command, error)
         };
+        if menu_cancelled() {
+            return Ok(None);
+        }
         if command == 0 {
             // TPM_RETURNCMD uses zero for both cancellation and failure.
             return if error == 0 {
@@ -354,10 +377,7 @@ impl<'a> Adapter<'a> {
                 })
             };
         }
-        Ok(items
-            .get(command as usize - 1)
-            .filter(|item| item.enabled)
-            .and_then(|item| item.action))
+        Ok(items.get(command as usize - 1).and_then(Item::selection))
     }
 
     pub(super) fn text(&self, key: &str, monitor: Option<&str>) -> String {
@@ -635,7 +655,10 @@ mod tests {
         for choice in [None, Some(MenuAction::Quit)] {
             assert_eq!(
                 on_custom_failure(
-                    Ok(choice),
+                    menu::Outcome {
+                        result: Ok(choice),
+                        retired: true
+                    },
                     false,
                     |_| panic!("logged a failure after success"),
                     || panic!("fallback after success"),
@@ -649,22 +672,24 @@ mod tests {
             error_code: 7,
         };
         for cancelled in [false, true] {
-            let selected = on_custom_failure(
-                Err(failure),
-                cancelled,
-                |reported| {
-                    assert_eq!(reported.stage, failure.stage);
-                    assert_eq!(reported.error_code, failure.error_code);
-                },
-                || {
-                    assert!(!cancelled);
-                    Ok(Some(MenuAction::OpenLogs))
-                },
-            );
-            assert_eq!(
-                selected.unwrap(),
-                (!cancelled).then_some(MenuAction::OpenLogs)
-            );
+            for retired in [false, true] {
+                let selected = on_custom_failure(
+                    menu::Outcome {
+                        result: Err(failure),
+                        retired,
+                    },
+                    cancelled,
+                    |reported| assert_eq!(reported, failure),
+                    || {
+                        assert!(!cancelled && retired);
+                        Ok(Some(MenuAction::OpenLogs))
+                    },
+                );
+                assert_eq!(
+                    selected.unwrap(),
+                    (!cancelled && retired).then_some(MenuAction::OpenLogs)
+                );
+            }
         }
     }
 
