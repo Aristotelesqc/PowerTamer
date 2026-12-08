@@ -406,9 +406,9 @@ impl CoreState {
     }
 
     #[cfg(windows)]
-    pub(crate) fn refresh_keep_awake_language(&mut self) {
+    pub(crate) fn refresh_keep_awake_language(&mut self, locale: &'static str) {
         if let Some(runtime) = &mut self.keep_awake {
-            runtime.refresh_language();
+            runtime.refresh_language(locale);
         }
         self.publish_section_observations(None);
     }
@@ -882,7 +882,18 @@ fn coordinator_loop(
                 permit,
                 completion,
             } => {
-                let result = config.set_keep_awake(enabled);
+                let result = config.set_keep_awake(enabled).map(|saved| {
+                    if let Some(error) = saved.recovered_error {
+                        logger.warn(
+                            "tray_keep_awake_save_verified_after_replace_error",
+                            &[(
+                                "os_error",
+                                FieldValue::I64(i64::from(error.raw_os_error().unwrap_or(-1))),
+                            )],
+                        );
+                    }
+                    saved.enabled
+                });
                 let _ = completion.send((result, permit));
             }
             CoordinatorJob::CancelRestoreFollowups => pool.cancel_restore_followups(),
@@ -1478,9 +1489,14 @@ pub fn run(
     let mut state = CoreState::new(initial_locked, remote_session);
     state.keep_awake_config = section_config.clone();
     state.keep_awake_enabled = keep_awake_enabled;
+    let language = platform::window::WindowLanguage::startup(
+        section_config.as_deref(),
+        crate::i18n::windows_ui_language,
+    );
     let (competitor_tx, competitors) = tokio::sync::watch::channel(None);
     let keep_awake = platform::keep_awake::Runtime::start(
         keep_awake_enabled,
+        language.effective(),
         Arc::clone(&logger),
         competitor_tx,
     );
@@ -1498,7 +1514,7 @@ pub fn run(
     };
     let (observation_tx, observations) = tokio::sync::watch::channel(initial_observations);
     let keep_awake_apply = Arc::new(platform::window::KeepAwakeApply::new(logger.clone()));
-    let apply = keep_awake_apply.clone();
+    let window = keep_awake_apply.clone();
     state.section_observations = Some(observation_tx);
     let start_pipe = |state: &mut CoreState| match crate::pipe::real::Pipe::start(
         session_id,
@@ -1506,7 +1522,7 @@ pub fn run(
         observations,
         competitors,
         refresh,
-        apply,
+        window,
         logger.clone(),
     ) {
         Ok(started) => {
@@ -1546,6 +1562,7 @@ pub fn run(
         &mut state,
         &mut runtime,
         log_path,
+        language,
         keep_awake_apply,
         start_pipe,
     ) {
@@ -1676,13 +1693,18 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn keep_awake_apply_reports_an_unavailable_runtime_for_both_entry_points() {
+        use crate::gate::{ConfigLock, win32::Win32ConfigLock};
         use crate::pipe::real::Observations;
 
         let dir = temp_test_dir("keep-awake-apply");
         let logger = Logger::open(&dir).unwrap();
+        let lock = Win32ConfigLock::new(crate::paths::monitors_config_lock_path(&dir));
+        let config = Config::new(dir.clone(), lock.try_acquire_shared().unwrap().into());
         let (publish, observations) = tokio::sync::watch::channel(Observations::default());
+        let (tray_saved, mut tray_changes) = tokio::sync::mpsc::unbounded_channel();
         let mut core = CoreState::new(None, false);
         core.section_observations = Some(publish);
+        core.section_tray_saved = Some(tray_saved);
         let failure = core.apply_keep_awake(true).unwrap_err();
         assert_eq!(failure.code, "keep_awake_apply_unavailable");
         assert!(core.keep_awake_enabled);
@@ -1694,18 +1716,24 @@ mod tests {
 
         core.complete_keep_awake_toggle(
             Err(std::io::ErrorKind::PermissionDenied.into()),
-            None,
+            config.try_write(),
             &logger,
         );
         assert!(core.keep_awake_enabled);
         assert!(core.keep_awake_toggle_failed);
         assert_eq!(observations.borrow().keep_awake.write_generation, 1);
-        core.complete_keep_awake_toggle(Ok(false), None, &logger);
+        assert!(matches!(
+            tray_changes.try_recv(),
+            Err(tokio::sync::mpsc::error::TryRecvError::Empty)
+        ));
+        core.complete_keep_awake_toggle(Ok(false), Some(config.try_write().unwrap()), &logger);
         assert!(!core.keep_awake_enabled);
         assert!(core.tray_state(Default::default()).keep_awake_apply_failed);
         assert!(!core.keep_awake_toggle_failed);
         assert_eq!(observations.borrow().keep_awake.failure, Some(failure));
         assert_eq!(observations.borrow().keep_awake.write_generation, 2);
+        assert!(!tray_changes.try_recv().unwrap().enabled);
+        drop(config);
         drop(logger);
         fs::remove_dir_all(dir).unwrap();
     }

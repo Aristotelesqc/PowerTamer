@@ -6,19 +6,19 @@ pub(super) mod tests;
 
 use super::*;
 use crate::events::{DisplayState, Observation, PowerSource, UnknownSource, UserPresence};
-use crate::journal::store::AtomicReplaceError;
+use crate::i18n::LocalePreference;
 use crate::keep_awake::{Evidence, Freshness, ObservedContext, PowerFailure, SavedSetting};
 use crate::log::{FieldValue, Logger};
 use crate::platform::keep_awake::SectionRefresh;
 use crate::section_settings::*;
-use config::{Values, WRITABLE};
+use config::{SaveError, Values, WRITABLE};
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use tokio::sync::{OwnedSemaphorePermit, mpsc, oneshot, watch};
 
 pub(crate) use config::Config;
 
-type ApplyKeepAwake = Arc<dyn KeepAwakeWriter>;
+type Window = Arc<dyn SectionWindow>;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ApplyOutcome {
@@ -27,10 +27,11 @@ pub(crate) enum ApplyOutcome {
     Uncertain(&'static str),
 }
 
-pub(crate) trait KeepAwakeWriter: Send + Sync {
+pub(crate) trait SectionWindow: Send + Sync {
     // The config permit serializes admission with other local writers.
     fn available(&self) -> bool;
     fn apply(&self, enabled: bool) -> ApplyOutcome;
+    fn locale_changed(&self, preference: LocalePreference);
 }
 
 pub(crate) struct TraySave {
@@ -138,7 +139,7 @@ impl Pipe {
         observations: watch::Receiver<Observations>,
         competitors: watch::Receiver<Option<ObservedContext>>,
         refresh: Option<SectionRefresh>,
-        apply_keep_awake: ApplyKeepAwake,
+        window: Window,
         logger: Arc<Logger>,
     ) -> io::Result<Self> {
         Self::start_named(
@@ -147,7 +148,7 @@ impl Pipe {
             observations,
             competitors,
             refresh,
-            apply_keep_awake,
+            window,
             logger,
         )
     }
@@ -158,7 +159,7 @@ impl Pipe {
         observations: watch::Receiver<Observations>,
         competitors: watch::Receiver<Option<ObservedContext>>,
         refresh: Option<SectionRefresh>,
-        apply_keep_awake: ApplyKeepAwake,
+        window: Window,
         logger: Arc<Logger>,
     ) -> io::Result<Self> {
         let (stop, stopped) = oneshot::channel();
@@ -180,7 +181,7 @@ impl Pipe {
                         async move {
                             let store = tokio::task::spawn_blocking(move || {
                                 let mut store =
-                                    RealStore::new(config, observations, refresh, apply_keep_awake);
+                                    RealStore::new(config, observations, refresh, window);
                                 store.stopping = worker_stopping;
                                 store
                             })
@@ -363,7 +364,7 @@ struct RealStore {
     pending_keep_awake_generation: Option<u64>,
     stopping: Arc<AtomicBool>,
     latest_observations: watch::Receiver<Observations>,
-    apply_keep_awake: ApplyKeepAwake,
+    window: Window,
     competitors: Option<Vec<Value>>,
     refresh: Option<SectionRefresh>,
 }
@@ -373,7 +374,7 @@ impl RealStore {
         config: Option<Arc<Config>>,
         latest_observations: watch::Receiver<Observations>,
         refresh: Option<SectionRefresh>,
-        apply_keep_awake: ApplyKeepAwake,
+        window: Window,
     ) -> Self {
         let sections = Section::ACTIVE
             .into_iter()
@@ -408,7 +409,7 @@ impl RealStore {
             pending_keep_awake_generation: None,
             stopping: Arc::default(),
             latest_observations,
-            apply_keep_awake,
+            window,
             competitors: None,
             refresh,
         }
@@ -534,6 +535,17 @@ impl RealStore {
         true
     }
 
+    fn notify_locale_changed(&self, section: Section) {
+        if section == Section::General {
+            let saved = self.sections[&section]
+                .settings
+                .get("locale")
+                .and_then(|(value, _)| value.as_str());
+            self.window
+                .locale_changed(LocalePreference::from_saved(saved));
+        }
+    }
+
     fn demand(&self, section: Section) {
         if section == Section::KeepAwake
             && let Some(refresh) = &self.refresh
@@ -585,7 +597,7 @@ impl Sections for RealStore {
         let permit = config
             .try_write()
             .ok_or_else(|| RpcError::new(ErrorCode::QueueFull))?;
-        if section == Section::KeepAwake && !self.apply_keep_awake.available() {
+        if section == Section::KeepAwake && !self.window.available() {
             return Err(RpcError::new(ErrorCode::QueueFull));
         }
         let before = state.settings.clone();
@@ -595,7 +607,7 @@ impl Sections for RealStore {
             .keep_awake
             .write_generation
             + 1;
-        let apply_keep_awake = self.apply_keep_awake.clone();
+        let window = self.window.clone();
         let stopping = self.stopping.clone();
         Ok(Mutation::Deferred(Box::new(move || {
             let outcome = persist(&config, section, params, before, &stopping);
@@ -607,7 +619,7 @@ impl Sections for RealStore {
                     if stopping.load(Ordering::Acquire) {
                         ApplyOutcome::NotApplied("keep_awake_apply_unavailable")
                     } else {
-                        apply_keep_awake.apply(enabled)
+                        window.apply(enabled)
                     }
                 }
                 _ => ApplyOutcome::Completed(Ok(())),
@@ -634,6 +646,7 @@ impl Sections for RealStore {
                             }
                         }
                         let result = server.changed(request, server.backend.snapshot(section));
+                        server.backend.notify_locale_changed(section);
                         server.publish_tiers_projection(previously_enabled, request);
                         let (reason, os_error, write_outcome) = match apply_outcome {
                             ApplyOutcome::Completed(Ok(())) => return result,
@@ -662,6 +675,7 @@ impl Sections for RealStore {
                         let result = check_revision(snapshot.revision, Some(expected))
                             .map_err(not_persisted);
                         server.publish(snapshot, None);
+                        server.backend.notify_locale_changed(section);
                         server.publish_tiers_projection(previously_enabled, request);
                         result.map(|()| Value::Null)
                     }
@@ -677,6 +691,7 @@ impl Sections for RealStore {
                         };
                         if changed {
                             server.publish(server.backend.snapshot(section), None);
+                            server.backend.notify_locale_changed(section);
                             server.publish_tiers_projection(previously_enabled, request);
                         }
                         Err(error)
@@ -733,7 +748,7 @@ fn persist(
             expected,
         });
     }
-    let mut candidate = with_provenance(disk, &before, 0);
+    let mut candidate = with_provenance(disk.clone(), &before, 0);
     apply_patch(
         section,
         params.patches,
@@ -742,13 +757,13 @@ fn persist(
         &mut candidate,
     )
     .map_err(not_persisted)?;
-    match config.save(section, values_only(&candidate), ensure_running) {
-        Ok(()) => Ok(Write::Saved(candidate)),
-        Err(AtomicReplaceError::BeforeReplace(error)) => {
+    match config.save_verified(section, &disk, values_only(&candidate), ensure_running) {
+        Ok(_) => Ok(Write::Saved(candidate)),
+        Err(SaveError::BeforeReplace(error)) => {
             Err(config_error(error, WriteOutcome::NotPersisted))
         }
-        Err(AtomicReplaceError::Replace(error)) => Ok(Write::PersistenceUncertain {
-            values: config.load(section).ok(),
+        Err(SaveError::Replace { error, read_back }) => Ok(Write::PersistenceUncertain {
+            values: read_back,
             error: config_error(error, WriteOutcome::Uncertain),
         }),
     }
