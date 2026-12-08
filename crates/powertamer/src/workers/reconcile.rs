@@ -2,8 +2,9 @@ use super::pool::{notify_worker_exited, try_start_slot_worker};
 use super::worker::{check_restore_preconditions, has_active_display_path};
 use super::{
     DesiredIntent, FollowupAuthorization, MonitorSlot, MonitorWorkerPool, PoolShared, PoolState,
-    RestoreCallback, RestoreFollowup, RestoreFollowups, RestoreIntent, SNAPSHOT_OUTPUTS_MAX_BYTES,
-    SNAPSHOT_RECORD_ID_MAX_BYTES, WorkerCommand, WorkerIntent,
+    RESTORE_FOLLOWUP_DELAYS_MS, RestoreCallback, RestoreFollowup, RestoreIntent,
+    SNAPSHOT_OUTPUTS_MAX_BYTES, SNAPSHOT_RECORD_ID_MAX_BYTES, TERMINAL_CHECK_GRACE_MS,
+    TerminalCheck, WorkerCommand, WorkerIntent,
 };
 use crate::events::DisplayState;
 use crate::journal::model::{Confidence, EntryPhase, JournalEntry, Operation, resource_hash};
@@ -23,7 +24,6 @@ use crate::monitors::policy::{SessionAuth, YieldCause, can_authorize_shared};
 use crate::monitors::quirks::{allows_protective_off, lookup_quirk_in};
 use std::collections::HashSet;
 use std::fmt::Write as _;
-use std::sync::Arc;
 
 impl MonitorWorkerPool {
     #[cfg(any(windows, test))]
@@ -65,17 +65,31 @@ impl MonitorWorkerPool {
             .restore_observations
             .lock()
             .unwrap_or_else(|p| p.into_inner());
-        let display_off = display == Some(DisplayState::Off);
+        if current.locked != locked || current.display != display {
+            // Equivalent return triggers can share an episode even when they refine the
+            // lock or display evidence used to decide whether a record can be retired.
+            current.topology_generation = current.topology_generation.wrapping_add(1);
+        }
         if invalidate
-            || current.locked != locked
-            || current.display_off != display_off
+            || (current.locked == Some(true)) != (locked == Some(true))
+            || (current.display == Some(DisplayState::Off)) != (display == Some(DisplayState::Off))
             || current.remote_or_disconnected != remote_or_disconnected
         {
             current.generation = current.generation.wrapping_add(1);
         }
         current.locked = locked;
-        current.display_off = display_off;
+        current.display = display;
         current.remote_or_disconnected = remote_or_disconnected;
+    }
+
+    #[cfg(any(windows, test))]
+    pub fn observe_topology_change(&self) {
+        let mut observations = self
+            .shared
+            .restore_observations
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
+        observations.topology_generation = observations.topology_generation.wrapping_add(1);
     }
 
     /// Returns the delay for the window's one-shot timer, using the earliest current slot deadline.
@@ -94,50 +108,123 @@ impl MonitorWorkerPool {
     /// Dispatches due one-shots via the existing serial workers without creating a new intent.
     #[cfg(any(windows, test))]
     pub fn run_due_restore_followups(&self) {
-        let mut spawn_failures = Vec::new();
+        let mut spawn_failures = 0;
+        let mut unknown = Vec::new();
         let callback = {
             let mut state = self.shared.state.lock().unwrap_or_else(|p| p.into_inner());
             let now_ms = self.shared.clock.now_monotonic_ms();
-            for (key, slot) in &mut state.slots {
-                if !restore_followup_deadline(slot).is_some_and(|deadline| deadline <= now_ms) {
+            let due: Vec<_> = state
+                .slots
+                .iter()
+                .filter_map(|(key, slot)| {
+                    restore_followup_deadline(slot)
+                        .filter(|deadline| *deadline <= now_ms)
+                        .zip(slot.followups.as_ref())
+                        .map(|(_, followups)| (key.clone(), followups.authorization))
+                })
+                .collect();
+            if due.is_empty() {
+                return;
+            }
+            for (key, authorization) in due {
+                let authorized =
+                    check_followup_authorization(&self.shared, &state, &key, authorization);
+                let Some(slot) = state.slots.get_mut(&key) else {
                     continue;
-                }
+                };
                 let Some(followups) = &mut slot.followups else {
                     continue;
                 };
-                followups.next += 1;
-                if slot.pending.is_some() {
+                if let Err(reason) = authorized {
+                    slot.followups = None;
+                    self.shared.logger.info(
+                        "ddc_restore_skipped",
+                        &[
+                            ("resource_hash", FieldValue::Str(&resource_hash(&key))),
+                            ("reason", FieldValue::Str(reason)),
+                        ],
+                    );
                     continue;
                 }
-                slot.pending = Some(WorkerCommand {
-                    generation: slot.generation,
-                    intent: WorkerIntent::Restore(RestoreIntent {
-                        followup: RestoreFollowup::Timed(
-                            followups.authorization,
-                            followups.next - 1,
-                        ),
-                        ..RestoreIntent::default()
-                    }),
-                    max_attempts: 1,
-                    deadline_ms: None,
-                });
-                if !slot.worker_running
+                if followups.initial_deadline_ms.is_some() || followups.terminal.is_some() {
+                    let reason = if followups.initial_deadline_ms.is_some() {
+                        "initial_restore_timed_out"
+                    } else {
+                        "terminal_check_timed_out"
+                    };
+                    end_followups_unknown(&self.shared, &key, slot, reason, &mut unknown);
+                    continue;
+                }
+                let Some((index, deadline)) = RESTORE_FOLLOWUP_DELAYS_MS
+                    .iter()
+                    .enumerate()
+                    .skip(followups.next)
+                    .map(|(index, delay)| (index, followups.started_ms.saturating_add(*delay)))
+                    .take_while(|&(_, deadline)| deadline <= now_ms)
+                    .last()
+                else {
+                    continue;
+                };
+                followups.next = index + 1;
+                if is_terminal_followup(index) {
+                    let expires_ms = deadline.saturating_add(TERMINAL_CHECK_GRACE_MS);
+                    followups.terminal = Some(TerminalCheck {
+                        expires_ms,
+                        claimed: false,
+                    });
+                    if now_ms >= expires_ms {
+                        end_followups_unknown(
+                            &self.shared,
+                            &key,
+                            slot,
+                            "terminal_check_timed_out",
+                            &mut unknown,
+                        );
+                        continue;
+                    }
+                    if !slot.worker_running {
+                        slot.pending = claim_terminal_check(slot, now_ms);
+                    } else if slot.pending.as_ref().is_some_and(|command| {
+                        matches!(
+                            command.intent,
+                            WorkerIntent::Restore(RestoreIntent {
+                                followup: RestoreFollowup::Timed(..),
+                                ..
+                            })
+                        )
+                    }) {
+                        // The terminal observation supersedes any earlier queued one-shot.
+                        slot.pending = None;
+                    }
+                } else if slot.pending.is_none() {
+                    slot.pending = Some(timed_restore_command(
+                        slot.generation,
+                        authorization,
+                        index,
+                        None,
+                    ));
+                }
+                if slot.pending.is_some()
+                    && !slot.worker_running
                     && !try_start_slot_worker(&self.shared, slot, key.clone(), key.clone())
                 {
-                    spawn_failures.push(resource_hash(key));
+                    spawn_failures += 1;
+                    end_followups_unknown(
+                        &self.shared,
+                        &key,
+                        slot,
+                        "worker_spawn_failed",
+                        &mut unknown,
+                    );
                 }
             }
             state.on_followups_changed.clone()
         };
-        for hash in spawn_failures {
+        for _ in 0..spawn_failures {
             notify_worker_exited(&self.shared.active_workers, &self.shared.done);
-            self.shared.logger.error(
-                "ddc_restore_skipped",
-                &[
-                    ("resource_hash", FieldValue::Str(&hash)),
-                    ("reason", FieldValue::Str("worker_spawn_failed")),
-                ],
-            );
+        }
+        for (entry, reason) in unknown {
+            crate::log::log_monitor_discovery_unknown(&self.shared.logger, &entry, reason, None);
         }
         if let Some(callback) = callback {
             callback();
@@ -170,21 +257,25 @@ impl MonitorWorkerPool {
     /// Enabling cancels queued writes, bumps generations, keeps owned-off records intact,
     /// and prevents any new DDC writes while active. Disabling re-allows reconciliation.
     pub fn set_display_yield(&self, active: bool) {
-        let changed = {
+        let (changed, callback) = {
             let mut state = self.shared.state.lock().unwrap_or_else(|p| p.into_inner());
             let prev = state.display_yielded;
             state.display_yielded = active;
             if active {
+                clear_restore_followups(&mut state);
                 for slot in state.slots.values_mut() {
                     slot.generation = slot.generation.saturating_add(1);
                     slot.latest_intent = Some(DesiredIntent::LeaseYield);
                     slot.pending = None;
                 }
             }
-            prev != active
+            (prev != active, state.on_followups_changed.clone())
         };
 
         if changed {
+            if active && let Some(callback) = callback {
+                callback();
+            }
             self.shared.logger.info(
                 if active {
                     "display_yield_enabled"
@@ -217,6 +308,7 @@ impl MonitorWorkerPool {
                 slot.relinquished = true;
             }
         }
+        self.cancel_restore_followups();
 
         if !self.shared.journal.holds_gate() {
             return;
@@ -257,13 +349,19 @@ impl MonitorWorkerPool {
         confirmed_on: bool,
     ) {
         let key = Self::key(resource_id);
-        {
+        let callback = {
             let mut state = self.shared.state.lock().unwrap_or_else(|p| p.into_inner());
             let slot = state.slots.entry(key).or_default();
             slot.generation = slot.generation.saturating_add(1);
             slot.latest_intent = Some(DesiredIntent::YieldLoss { cause });
             slot.pending = None;
             slot.relinquished = !confirmed_on;
+            slot.followups
+                .take()
+                .and(state.on_followups_changed.clone())
+        };
+        if let Some(callback) = callback {
+            callback();
         }
 
         if !self.shared.journal.holds_gate() {
@@ -356,6 +454,13 @@ impl MonitorWorkerPool {
                     "monitor_discovery_failed",
                     &[("error_code", FieldValue::U64(u64::from(err)))],
                 );
+                if is_startup && locked != Some(true) && display_state == Some(DisplayState::On) {
+                    for entry in self.shared.journal.entries().into_iter().filter(|entry| {
+                        entry.phase.has_unresolved_restore() && entry.missing_since_utc.is_some()
+                    }) {
+                        self.enqueue_startup_incident(&entry.resource_id);
+                    }
+                }
                 return;
             }
         };
@@ -393,8 +498,8 @@ impl MonitorWorkerPool {
                     .slots
                     .entry(Self::key(&entry.resource_id))
                     .or_default();
-                if slot.generation <= entry.generation {
-                    slot.generation = entry.generation.saturating_add(1);
+                if !slot.worker_running && slot.followups.is_none() {
+                    slot.generation = slot.generation.max(entry.generation);
                 }
                 if entry.phase == EntryPhase::Relinquished {
                     slot.relinquished = true;
@@ -426,8 +531,10 @@ impl MonitorWorkerPool {
             }
             let presence = snapshot.find_monitor(&entry.resource_id);
             if entry.missing_since_utc.is_some()
-                && entry.phase != EntryPhase::Relinquished
+                && entry.phase.has_unresolved_restore()
                 && !shutting_down
+                && locked != Some(true)
+                && display_state == Some(DisplayState::On)
                 && can_authorize_shared(
                     &auth,
                     gate_held,
@@ -436,17 +543,47 @@ impl MonitorWorkerPool {
                     false,
                 )
                 .is_ok()
-                && has_active_display_path(&self.shared, &presence)
+                && (has_active_display_path(&self.shared, &presence)
+                    || entry.phase == EntryPhase::RestoreUnverified
+                        && matches!(presence, MonitorPresence::Present(_)))
             {
                 if return_keys.insert(key) {
-                    self.enqueue_restore(
-                        &entry.resource_id,
-                        RestoreIntent {
-                            return_only: true,
-                            ..RestoreIntent::default()
-                        },
-                    );
+                    if is_startup {
+                        self.enqueue_startup_incident(&entry.resource_id);
+                    } else {
+                        self.enqueue_restore(
+                            &entry.resource_id,
+                            RestoreIntent {
+                                return_only: true,
+                                ..RestoreIntent::default()
+                            },
+                        );
+                    }
                 }
+                continue;
+            }
+            let startup_incident = is_startup
+                && entry.phase.has_unresolved_restore()
+                && locked != Some(true)
+                && display_state == Some(DisplayState::On)
+                && (presence == MonitorPresence::Missing
+                    || presence == MonitorPresence::Ambiguous && entry.missing_since_utc.is_some());
+            if self
+                .shared
+                .state
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .slots
+                .get(&key)
+                .is_some_and(|slot| {
+                    slot.worker_running
+                        || matches!(presence, MonitorPresence::Present(_))
+                            && slot
+                                .followups
+                                .as_ref()
+                                .is_some_and(|followups| followups.verification_only)
+                })
+            {
                 continue;
             }
             let is_opted_in =
@@ -535,34 +672,56 @@ impl MonitorWorkerPool {
                             ("resource_hash", FieldValue::Str(&rhash)),
                         ],
                     );
+                    if startup_incident && return_keys.insert(key) {
+                        self.enqueue_startup_incident(&entry.resource_id);
+                    }
                 }
                 ReconcileAction::MarkMissing {
                     increment_unseen_startups,
                 } => {
-                    let mut logged_entry = entry.clone();
-                    let _ = self.shared.journal.mutate_batch(
+                    let mut logged_entry = None;
+                    let result = self.shared.journal.mutate_batch(
                         |list| {
-                            if let Some(target) =
-                                list.iter_mut().find(|e| e.record_id == entry.record_id)
-                            {
+                            if let Some(target) = list.iter_mut().find(|target| **target == entry) {
                                 if target.missing_since_utc.is_none() {
                                     target.missing_since_utc = Some(now_utc.clone());
+                                } else if !increment_unseen_startups {
+                                    return false;
                                 }
                                 if increment_unseen_startups {
                                     target.unseen_startups =
                                         target.unseen_startups.saturating_add(1);
                                 }
                                 target.updated_at_utc = now_utc.clone();
-                                logged_entry = target.clone();
+                                logged_entry = Some(target.clone());
                                 return true;
                             }
                             false
                         },
                         &self.shared.logger,
                     );
-                    log_recovery_device_missing(&self.shared.logger, &logged_entry);
+                    if result.is_ok()
+                        && let Some(logged_entry) = logged_entry
+                    {
+                        log_recovery_device_missing(&self.shared.logger, &logged_entry);
+                    }
+                    if startup_incident && return_keys.insert(key) {
+                        self.enqueue_startup_incident(&entry.resource_id);
+                    }
                 }
                 ReconcileAction::DropConfirmedOn => {
+                    if entry.missing_since_utc.is_some() {
+                        if return_keys.insert(key) {
+                            self.enqueue_restore(
+                                &entry.resource_id,
+                                RestoreIntent {
+                                    return_only: true,
+                                    ..RestoreIntent::default()
+                                },
+                            );
+                        }
+                        continue;
+                    }
                     let rhash = resource_hash(&entry.resource_id);
                     self.shared.logger.info(
                         "reconcile_confirmed_on",
@@ -659,6 +818,29 @@ impl MonitorWorkerPool {
         }
     }
 
+    fn enqueue_startup_incident(&self, resource_id: &str) {
+        let authorization = {
+            let state = self.shared.state.lock().unwrap_or_else(|p| p.into_inner());
+            let observations = self
+                .shared
+                .restore_observations
+                .lock()
+                .unwrap_or_else(|p| p.into_inner());
+            FollowupAuthorization {
+                epoch: state.followup_epoch,
+                observation_generation: observations.generation,
+                at_lock_screen: false,
+            }
+        };
+        self.enqueue_restore(
+            resource_id,
+            RestoreIntent {
+                return_only: true,
+                followup: RestoreFollowup::Schedule(authorization),
+            },
+        );
+    }
+
     /// Checks reappeared monitors, retries pending allowed restores, and reconciles other entries.
     pub fn on_display_change(&self, locked: Option<bool>, display_state: DisplayState) {
         if !self.shared.journal.holds_gate() {
@@ -712,8 +894,8 @@ impl MonitorWorkerPool {
             for entry in &entries {
                 let key = Self::key(&entry.resource_id);
                 let slot = state.slots.entry(key.clone()).or_default();
-                if slot.generation <= entry.generation {
-                    slot.generation = entry.generation.saturating_add(1);
+                if !slot.worker_running && slot.followups.is_none() {
+                    slot.generation = slot.generation.max(entry.generation);
                 }
                 if entry.phase == EntryPhase::Relinquished {
                     slot.relinquished = true;
@@ -769,8 +951,8 @@ impl MonitorWorkerPool {
                                 "wake_at_lock_screen_disabled"
                             },
                         });
-                    } else if matches!(presence, MonitorPresence::Missing)
-                        && (slot.worker_running || slot.followups.is_some())
+                    } else if slot.followups.is_some()
+                        || matches!(presence, MonitorPresence::Missing) && slot.worker_running
                     {
                         // An unrelated topology change must not restart a bounded wake sequence.
                     } else if matches!(presence, MonitorPresence::Ambiguous) {
@@ -862,7 +1044,7 @@ pub(super) fn clear_restore_followups(state: &mut PoolState) {
             matches!(
                 command.intent,
                 WorkerIntent::Restore(RestoreIntent {
-                    followup: RestoreFollowup::Timed(..),
+                    followup: RestoreFollowup::Schedule(..) | RestoreFollowup::Timed(..),
                     ..
                 })
             )
@@ -877,12 +1059,81 @@ fn restore_followup_deadline(slot: &MonitorSlot) -> Option<u64> {
     let followups = slot.followups.as_ref()?;
     if slot.degraded
         || slot.relinquished
-        || (followups.verification.is_none()
-            && !matches!(slot.latest_intent, Some(DesiredIntent::On)))
+        || (!followups.verification_only && !matches!(slot.latest_intent, Some(DesiredIntent::On)))
     {
         return None;
     }
     followups.deadline(slot.generation)
+}
+
+pub(super) fn is_terminal_followup(index: usize) -> bool {
+    index == RESTORE_FOLLOWUP_DELAYS_MS.len() - 1
+}
+
+pub(super) fn end_followups_unknown(
+    shared: &PoolShared,
+    key: &str,
+    slot: &mut MonitorSlot,
+    reason: &'static str,
+    unknown: &mut Vec<(JournalEntry, &'static str)>,
+) {
+    let lineages = slot
+        .followups
+        .take()
+        .map(|followups| followups.lineages)
+        .unwrap_or_default();
+    if slot.pending.as_ref().is_some_and(|cmd| {
+        matches!(
+            cmd.intent,
+            WorkerIntent::Restore(RestoreIntent {
+                followup: RestoreFollowup::Schedule(..) | RestoreFollowup::Timed(..),
+                ..
+            })
+        )
+    }) {
+        slot.pending = None;
+    }
+    for entry in shared.journal.entries().into_iter().filter(|entry| {
+        entry.phase.has_unresolved_restore()
+            && lineages.contains(&entry.record_id)
+            && resource_ids_equal(&entry.resource_id, key)
+    }) {
+        slot.unknown_records.insert(entry.record_id.clone());
+        unknown.push((entry, reason));
+    }
+}
+
+fn timed_restore_command(
+    generation: u64,
+    authorization: FollowupAuthorization,
+    index: usize,
+    deadline_ms: Option<u64>,
+) -> WorkerCommand {
+    WorkerCommand {
+        generation,
+        intent: WorkerIntent::Restore(RestoreIntent {
+            followup: RestoreFollowup::Timed(authorization, index),
+            ..RestoreIntent::default()
+        }),
+        max_attempts: 1,
+        deadline_ms,
+    }
+}
+
+pub(super) fn claim_terminal_check(slot: &mut MonitorSlot, now_ms: u64) -> Option<WorkerCommand> {
+    let followups = slot.followups.as_mut()?;
+    let terminal = followups.terminal.as_mut()?;
+    if followups.generation != slot.generation || terminal.claimed || now_ms >= terminal.expires_ms
+    {
+        return None;
+    }
+    terminal.claimed = true;
+    Some(timed_restore_command(
+        slot.generation,
+        followups.authorization,
+        RESTORE_FOLLOWUP_DELAYS_MS.len() - 1,
+        Some(terminal.expires_ms),
+    ))
 }
 
 pub(super) fn check_followup_authorization(
@@ -899,7 +1150,7 @@ pub(super) fn check_followup_authorization(
         || authorization.observation_generation != observations.generation
         || state.shutting_down
         || !state.followups_enabled
-        || observations.display_off
+        || observations.display == Some(DisplayState::Off)
         || observations.remote_or_disconnected
         || observations
             .locked
@@ -924,14 +1175,14 @@ pub(super) fn schedule_restore_followups(
     shared: &PoolShared,
     key: &str,
     cmd: &WorkerCommand,
-    verification: Option<Vec<JournalEntry>>,
+    verification_only: bool,
 ) {
     let WorkerIntent::Restore(intent) = cmd.intent else {
         return;
     };
     let (authorization, timed) = match intent.followup {
         RestoreFollowup::Schedule(authorization) => (authorization, false),
-        RestoreFollowup::Timed(authorization, _) if verification.is_some() => (authorization, true),
+        RestoreFollowup::Timed(authorization, _) if verification_only => (authorization, true),
         _ => return,
     };
     let callback = {
@@ -941,24 +1192,20 @@ pub(super) fn schedule_restore_followups(
         {
             return;
         }
-        let Some(slot) = state.slots.get_mut(key) else {
+        let Some(followups) = state
+            .slots
+            .get_mut(key)
+            .and_then(|slot| slot.followups.as_mut())
+        else {
             return;
         };
-        let verification = verification.map(Arc::from);
+        followups.verification_only |= verification_only;
         if timed {
-            // Keep the original deadlines, including any follow-up already queued.
-            if let Some(followups) = &mut slot.followups {
-                followups.verification = verification;
-            }
-        } else {
-            slot.followups = Some(RestoreFollowups {
-                generation: cmd.generation,
-                authorization,
-                started_ms: shared.clock.now_monotonic_ms(),
-                next: 0,
-                verification,
-            });
+            // The scheduled offsets already reflect the original recovery window.
+            return;
         }
+        followups.initial_deadline_ms = None;
+        followups.started_ms = shared.clock.now_monotonic_ms();
         state.on_followups_changed.clone()
     };
     if let Some(callback) = callback {

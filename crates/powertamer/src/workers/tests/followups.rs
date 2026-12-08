@@ -1,5 +1,286 @@
 use super::*;
 
+fn advance_followup(pool: &MonitorWorkerPool, delay_ms: u32) {
+    assert_eq!(pool.next_restore_followup_delay(), Some(delay_ms));
+    pool.shared.clock.sleep_ms(u64::from(delay_ms));
+    pool.run_due_restore_followups();
+    pool.wait_idle_for_test();
+}
+
+#[test]
+fn terminal_check_is_retained_while_busy_and_bounded_if_the_worker_stalls() {
+    for end in ["completion", "generation_change", "stall"] {
+        let h = restore_fallback_harness(&format!("terminal_{end}"));
+        let notifications = Arc::new(AtomicUsize::new(0));
+        let callback_count = notifications.clone();
+        h.pool.set_on_followups_changed(Arc::new(move || {
+            callback_count.fetch_add(1, Ordering::SeqCst);
+        }));
+        h.discovery.set_outputs(vec![]);
+        h.pool.request_restore_with_followups(false);
+        h.pool.wait_idle_for_test();
+
+        h.discovery
+            .set_outputs(vec![raw_output(r"\\.\DISPLAY1", 1, MON_A, 1)]);
+        h.ddc.set_monitor(
+            MON_A,
+            FakeMonitorBehavior {
+                vcp_0xd6: 5,
+                read_result_override: Some(Err(DdcError::DeviceNotFound)),
+                ..FakeMonitorBehavior::default()
+            },
+        );
+        h.ddc.block_writes_for(MON_A);
+        h.pool.shared.clock.sleep_ms(2_000);
+        h.pool.run_due_restore_followups();
+        h.ddc.wait_until_write_entered(MON_A);
+        h.discovery.set_outputs(vec![]);
+
+        h.pool.shared.clock.sleep_ms(3_000);
+        h.pool.run_due_restore_followups();
+        h.pool.shared.clock.sleep_ms(10_000);
+        h.pool.run_due_restore_followups();
+        let grace = super::super::TERMINAL_CHECK_GRACE_MS as u32;
+        assert_eq!(h.pool.next_restore_followup_delay(), Some(grace));
+        let rearm_count = notifications.load(Ordering::SeqCst);
+        let generation =
+            h.pool.shared.state.lock().unwrap().slots[&MonitorWorkerPool::key(MON_A)].generation;
+        for _ in 0..4 {
+            h.pool.request_restore_with_followups(false);
+            h.pool.run_due_restore_followups();
+            assert_eq!(h.pool.next_restore_followup_delay(), Some(grace));
+        }
+        assert_eq!(notifications.load(Ordering::SeqCst), rearm_count);
+        assert_eq!(
+            h.pool.shared.state.lock().unwrap().slots[&MonitorWorkerPool::key(MON_A)].generation,
+            generation
+        );
+        match end {
+            "generation_change" => h.pool.cancel_queued_writes(),
+            "stall" => {
+                h.pool.shared.clock.sleep_ms(u64::from(grace));
+                h.pool.run_due_restore_followups();
+                assert_eq!(h.pool.next_restore_followup_delay(), None);
+                assert_eq!(
+                    h.pool.tray_status().notices[0].kind,
+                    crate::tray::MonitorAlertKind::Unknown
+                );
+            }
+            _ => {}
+        }
+        h.ddc.release_writes_for(MON_A);
+        h.pool.wait_idle_for_test();
+        assert_eq!(h.pool.next_restore_followup_delay(), None);
+        assert_eq!(h.ddc.write_count(), 2);
+        assert_eq!(
+            h.pool.tray_status().alerts.len(),
+            usize::from(end == "completion")
+        );
+        assert_eq!(
+            restore_log(&h).matches("terminal_check_timed_out").count(),
+            usize::from(end == "stall")
+        );
+    }
+}
+
+#[test]
+fn terminal_spawn_failure_reports_unknown_and_consumes_the_obligation() {
+    let h = restore_fallback_harness("terminal_spawn_failure");
+    h.discovery.set_outputs(vec![]);
+    h.pool.request_restore_with_followups(false);
+    h.pool.wait_idle_for_test();
+    advance_followup(&h.pool, 2_000);
+    advance_followup(&h.pool, 3_000);
+    h.pool
+        .shared
+        .fail_worker_spawn
+        .store(true, Ordering::SeqCst);
+    advance_followup(&h.pool, 10_000);
+    assert!(h.pool.is_slot_degraded(MON_A));
+    assert_eq!(h.pool.next_restore_followup_delay(), None);
+    assert!(h.pool.tray_status().alerts.is_empty());
+    assert_eq!(
+        h.pool.tray_status().notices[0].kind,
+        crate::tray::MonitorAlertKind::Unknown
+    );
+    assert_eq!(h.ddc.write_count(), 1);
+    assert!(restore_log(&h).contains(r#""outcome":"unknown","reason":"worker_spawn_failed""#));
+}
+
+#[test]
+fn late_timer_dispatch_runs_the_terminal_offset_without_replaying_expired_offsets() {
+    let h = restore_fallback_harness("terminal_late_timer");
+    h.discovery.set_outputs(vec![]);
+    h.pool.request_restore_with_followups(false);
+    h.pool.wait_idle_for_test();
+    h.pool.shared.clock.sleep_ms(15_000);
+    h.pool.run_due_restore_followups();
+    h.pool.wait_idle_for_test();
+    assert_eq!(h.pool.next_restore_followup_delay(), None);
+    assert_eq!(h.pool.tray_status().alerts.len(), 1);
+    assert_eq!(h.ddc.write_count(), 1);
+    assert_eq!(
+        restore_log(&h)
+            .matches(r#""event":"ddc_restore_missing_snapshot""#)
+            .count(),
+        4
+    );
+}
+
+#[test]
+fn stalled_initial_restore_reports_unknown_without_starting_more_writes() {
+    let h = restore_fallback_harness("initial_restore_stall");
+    h.ddc.block_writes_for(MON_A);
+    h.pool.request_restore_with_followups(false);
+    h.ddc.wait_until_write_entered(MON_A);
+    let budget = super::super::INITIAL_RESTORE_BUDGET_MS;
+    assert_eq!(h.pool.next_restore_followup_delay(), Some(budget as u32));
+    h.pool.shared.clock.sleep_ms(budget);
+    h.pool.run_due_restore_followups();
+    assert_eq!(h.pool.next_restore_followup_delay(), None);
+    assert_eq!(
+        h.pool.tray_status().notices[0].kind,
+        crate::tray::MonitorAlertKind::Unknown
+    );
+    h.ddc.release_writes_for(MON_A);
+    h.pool.wait_idle_for_test();
+    assert_eq!(h.ddc.write_count(), 2);
+    assert_eq!(h.pool.next_restore_followup_delay(), None);
+    assert!(h.pool.tray_status().alerts.is_empty());
+    assert!(restore_log(&h).contains("initial_restore_timed_out"));
+}
+
+#[test]
+fn unverified_monitor_disappears_and_returns_without_another_ddc_write() {
+    use crate::tray::{
+        Badge, MonitorAlertKind, Presentation, Refresh, TrayState, tests::FakeShell,
+    };
+
+    let h = restore_fallback_harness("unverified_dropout");
+    h.ddc.set_monitor(
+        MON_A,
+        FakeMonitorBehavior {
+            read_result_override: Some(Err(DdcError::DeviceNotFound)),
+            ..FakeMonitorBehavior::default()
+        },
+    );
+    h.pool.request_restore_with_followups(false);
+    h.pool.wait_idle_for_test();
+    let record = h.journal.entries().remove(0);
+    assert_eq!(record.phase, EntryPhase::RestoreUnverified);
+    assert!(record.missing_since_utc.is_none());
+
+    let presenter = Presentation::default();
+    let shell = FakeShell::default();
+    let tray = || TrayState::from_core(h.pool.tray_status(), false, false, true);
+    assert_eq!(tray().badge, Badge::None);
+    h.discovery.set_outputs(vec![]);
+    advance_followup(&h.pool, 2_000);
+    let missing = h.journal.entries().remove(0);
+    assert_eq!(missing.record_id, record.record_id);
+    assert_eq!(missing.phase, EntryPhase::RestoreUnverified);
+    assert!(missing.missing_since_utc.is_some());
+    advance_followup(&h.pool, 3_000);
+    assert!(h.pool.tray_status().alerts.is_empty());
+    advance_followup(&h.pool, 10_000);
+    assert_eq!(h.pool.tray_status().alerts[0].kind, MonitorAlertKind::Lost);
+    assert_eq!(tray().badge, Badge::Error);
+    presenter.refresh(&shell, &h.logger, tray(), Refresh::StateChanged);
+    assert_eq!(shell.balloon_ids.borrow().len(), 1);
+
+    h.discovery
+        .set_outputs(vec![raw_output(r"\\.\DISPLAY1", 1, MON_A, 1)]);
+    h.discovery
+        .set_connection_targets(vec![connector_target(r"\\.\DISPLAY1", MON_A)]);
+    h.pool.on_display_change(Some(false), DisplayState::On);
+    h.pool.wait_idle_for_test();
+    presenter.refresh(&shell, &h.logger, tray(), Refresh::StateChanged);
+    assert_eq!(shell.calls.borrow().last(), Some(&"hide"));
+    assert_eq!(tray().badge, Badge::None);
+    assert!(h.journal.entries().is_empty());
+    assert_eq!(h.ddc.write_count(), 2);
+}
+
+#[test]
+fn terminal_discovery_failure_and_ambiguity_report_unknown_with_or_without_absence() {
+    for had_absence in [false, true] {
+        for ambiguous in [false, true] {
+            let h =
+                restore_fallback_harness(&format!("terminal_unknown_{had_absence}_{ambiguous}"));
+            h.ddc.set_monitor(
+                MON_A,
+                FakeMonitorBehavior {
+                    read_result_override: Some(Err(DdcError::DeviceNotFound)),
+                    ..FakeMonitorBehavior::default()
+                },
+            );
+            h.pool.request_restore_with_followups(false);
+            h.pool.wait_idle_for_test();
+            if had_absence {
+                h.discovery.set_outputs(vec![]);
+            }
+            advance_followup(&h.pool, 2_000);
+            advance_followup(&h.pool, 3_000);
+            let before = h.journal.entries();
+            assert_eq!(before[0].missing_since_utc.is_some(), had_absence);
+            let reason = if ambiguous {
+                h.discovery
+                    .set_outputs(vec![raw_output(r"\\.\DISPLAY1", 2, MON_A, 1)]);
+                "ambiguous_identity"
+            } else {
+                h.discovery
+                    .set_outputs(vec![raw_output(r"\\.\DISPLAY1", 1, MON_A, 1)]);
+                h.discovery.set_enumerate_error(Some(31));
+                "discovery_failed"
+            };
+            advance_followup(&h.pool, 10_000);
+            assert_eq!(h.pool.next_restore_followup_delay(), None);
+            let status = h.pool.tray_status();
+            assert!(status.alerts.is_empty());
+            assert_eq!(
+                status.notices[0].kind,
+                crate::tray::MonitorAlertKind::Unknown
+            );
+            assert_eq!(h.journal.entries(), before);
+            assert_eq!(h.ddc.write_count(), 2);
+            let log = restore_log(&h);
+            let evidence = log
+                .lines()
+                .find(|line| line.contains(r#""outcome":"unknown""#))
+                .unwrap();
+            assert!(evidence.contains(&format!(r#""reason":"{reason}""#)));
+            assert_eq!(evidence.contains("missing_since_utc"), had_absence);
+        }
+    }
+}
+
+#[test]
+fn invalid_followup_index_does_not_log_or_panic() {
+    use super::super::{
+        FollowupAuthorization, RestoreFollowup, RestoreIntent, WorkerCommand, WorkerIntent,
+    };
+
+    let h = restore_fallback_harness("invalid_followup_index");
+    let cmd = WorkerCommand {
+        generation: 1,
+        intent: WorkerIntent::Restore(RestoreIntent {
+            return_only: false,
+            followup: RestoreFollowup::Timed(
+                FollowupAuthorization {
+                    epoch: 0,
+                    observation_generation: 0,
+                    at_lock_screen: false,
+                },
+                usize::MAX,
+            ),
+        }),
+        max_attempts: 1,
+        deadline_ms: None,
+    };
+    super::super::worker::log_followup_read(&h.pool.shared, MON_A, &cmd, &Ok(1));
+    assert!(!restore_log(&h).contains("ddc_restore_followup_read"));
+}
+
 #[test]
 fn missing_restore_schedules_three_one_shots_and_never_reschedules_from_them() {
     let h = restore_fallback_harness("restore_followup_offsets");
@@ -11,7 +292,7 @@ fn missing_restore_schedules_three_one_shots_and_never_reschedules_from_them() {
     h.discovery.set_outputs(Vec::new());
     h.pool.request_restore_with_followups(false);
     h.pool.wait_idle_for_test();
-    assert_eq!(notifications.load(Ordering::SeqCst), 1);
+    assert_eq!(notifications.load(Ordering::SeqCst), 2);
 
     for delay in [2_000, 3_000, 10_000] {
         assert_eq!(h.pool.next_restore_followup_delay(), Some(delay));
@@ -41,7 +322,7 @@ fn lost_monitor_incident_waits_for_the_last_followup_and_closes_on_active_return
         let incident = || {
             h.pool.shared.state.lock().unwrap().slots[&MonitorWorkerPool::key(MON_A)]
                 .lost_records
-                .contains(&record_id)
+                .contains_key(&record_id)
         };
         let badge =
             || crate::tray::TrayState::from_core(h.pool.tray_status(), false, false, true).badge;
@@ -58,7 +339,7 @@ fn lost_monitor_incident_waits_for_the_last_followup_and_closes_on_active_return
             h.ddc.set_monitor(
                 MON_A,
                 FakeMonitorBehavior {
-                    post_write_readback_override: Some(Err(DdcError::DeviceNotFound)),
+                    read_result_override: Some(Err(DdcError::DeviceNotFound)),
                     ..FakeMonitorBehavior::default()
                 },
             );
@@ -95,6 +376,8 @@ fn lost_monitor_incident_waits_for_the_last_followup_and_closes_on_active_return
 #[test]
 fn timed_restore_is_exact_only_and_clears_later_one_shots_on_success() {
     let h = restore_fallback_harness("restore_followup_fallback");
+    h.pool
+        .observe_restore_context(Some(true), Some(DisplayState::On), false, false);
     h.discovery.set_outputs(Vec::new());
     h.pool.request_restore_with_followups(true);
     h.pool.wait_idle_for_test();

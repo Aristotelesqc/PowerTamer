@@ -24,10 +24,11 @@ use windows_sys::Win32::UI::Accessibility::{HCF_HIGHCONTRASTON, HIGHCONTRASTW};
 use windows_sys::Win32::UI::HiDpi::{GetDpiForSystem, GetDpiForWindow};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_APPS, VK_F10, VK_SHIFT};
 use windows_sys::Win32::UI::Shell::{
-    NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_SHOWTIP, NIF_TIP, NIIF_ERROR, NIM_ADD, NIM_DELETE,
-    NIM_MODIFY, NIM_SETFOCUS, NIM_SETVERSION, NIN_BALLOONHIDE, NIN_BALLOONTIMEOUT,
-    NIN_BALLOONUSERCLICK, NIN_SELECT, NOTIFY_ICON_MESSAGE, NOTIFYICON_VERSION_4, NOTIFYICONDATAW,
-    NOTIFYICONIDENTIFIER, Shell_NotifyIconGetRect, Shell_NotifyIconW, ShellExecuteW,
+    NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_SHOWTIP, NIF_STATE, NIF_TIP, NIIF_ERROR, NIM_ADD,
+    NIM_DELETE, NIM_MODIFY, NIM_SETFOCUS, NIM_SETVERSION, NIN_BALLOONHIDE, NIN_BALLOONTIMEOUT,
+    NIN_BALLOONUSERCLICK, NIN_SELECT, NIS_HIDDEN, NOTIFY_ICON_MESSAGE, NOTIFYICON_VERSION_4,
+    NOTIFYICONDATAW, NOTIFYICONIDENTIFIER, Shell_NotifyIconGetRect, Shell_NotifyIconW,
+    ShellExecuteW,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreatePopupMenu, DestroyMenu, EndMenu, FindWindowW, GetCursorPos, HMENU,
@@ -62,12 +63,12 @@ pub fn opens_menu(lparam: LPARAM) -> bool {
         && matches!(u32::from(lparam as u16), WM_CONTEXTMENU | NIN_KEYSELECT)
 }
 
-pub fn balloon_finished(lparam: LPARAM) -> bool {
-    (lparam >> 16) as u16 == ICON_ID
-        && matches!(
-            u32::from(lparam as u16),
-            NIN_BALLOONHIDE | NIN_BALLOONTIMEOUT | NIN_BALLOONUSERCLICK
-        )
+pub fn finished_balloon_id(lparam: LPARAM) -> Option<u16> {
+    matches!(
+        u32::from(lparam as u16),
+        NIN_BALLOONHIDE | NIN_BALLOONTIMEOUT | NIN_BALLOONUSERCLICK
+    )
+    .then_some((lparam >> 16) as u16)
 }
 
 fn callback_point(wparam: WPARAM) -> POINT {
@@ -443,24 +444,43 @@ impl Shell for Adapter<'_> {
         notify(NIM_DELETE, &self.data(), "icon_delete")
     }
 
-    fn show_monitor_balloon(&self, name: &str) -> Result<(), Failure> {
+    fn show_monitor_balloon(&self, id: u16, name: &str) -> Result<(), Failure> {
+        // Version 4 reports the shell icon ID in balloon callbacks. A hidden icon
+        // per submission carries its own ID and leaves the interactive icon in place.
+        let registration = NOTIFYICONDATAW {
+            uID: u32::from(id),
+            uFlags: NIF_MESSAGE | NIF_STATE,
+            uCallbackMessage: WM_TRAY_CALLBACK,
+            dwState: NIS_HIDDEN,
+            dwStateMask: NIS_HIDDEN,
+            ..self.data()
+        };
+        notify(NIM_ADD, &registration, "monitor_balloon_add")?;
+        let mut version = registration;
+        version.Anonymous.uVersion = NOTIFYICON_VERSION_4;
         let data = NOTIFYICONDATAW {
             uFlags: NIF_INFO,
             dwInfoFlags: NIIF_ERROR,
             szInfoTitle: tray_utf16(&self.text("tray-product", None)),
             szInfo: tray_utf16(&self.text("tray-balloon-monitor-lost", Some(name))),
-            ..self.data()
+            ..registration
         };
-        notify(NIM_MODIFY, &data, "monitor_balloon_show")
+        let result = notify(NIM_SETVERSION, &version, "monitor_balloon_set_version")
+            .and_then(|()| notify(NIM_MODIFY, &data, "monitor_balloon_show"));
+        if result.is_err()
+            && let Err(failure) = self.hide_monitor_balloon(id)
+        {
+            failure.log(self.logger);
+        }
+        result
     }
 
-    fn hide_monitor_balloon(&self) -> Result<(), Failure> {
-        // NIF_INFO with an empty szInfo removes the balloon for this icon.
+    fn hide_monitor_balloon(&self, id: u16) -> Result<(), Failure> {
         let data = NOTIFYICONDATAW {
-            uFlags: NIF_INFO,
+            uID: u32::from(id),
             ..self.data()
         };
-        notify(NIM_MODIFY, &data, "monitor_balloon_hide")
+        notify(NIM_DELETE, &data, "monitor_balloon_hide")
     }
 }
 
@@ -618,6 +638,20 @@ fn registry<const N: usize>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn version_four_balloon_callbacks_keep_the_submitted_icon_identity() {
+        for event in [NIN_BALLOONHIDE, NIN_BALLOONTIMEOUT, NIN_BALLOONUSERCLICK] {
+            assert_eq!(
+                finished_balloon_id(((17 << 16) | event) as LPARAM),
+                Some(17)
+            );
+        }
+        assert_eq!(
+            finished_balloon_id(((17 << 16) | WM_CONTEXTMENU) as LPARAM),
+            None
+        );
+    }
     use windows_sys::Win32::UI::WindowsAndMessaging::WM_RBUTTONUP;
 
     #[test]

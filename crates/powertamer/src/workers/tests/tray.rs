@@ -112,7 +112,7 @@ fn active_return_during_an_in_flight_restore_closes_without_another_write() {
         MON_A,
         FakeMonitorBehavior {
             vcp_0xd6: 5,
-            next_read_result: Some(Err(DdcError::DeviceNotFound)),
+            read_result_override: Some(Err(DdcError::DeviceNotFound)),
             ..FakeMonitorBehavior::default()
         },
     );
@@ -133,7 +133,7 @@ fn active_return_during_an_in_flight_restore_closes_without_another_write() {
             .iter()
             .map(|call| call.kind)
             .collect::<Vec<_>>(),
-        ["set", "get"]
+        ["set", "get", "get"]
     );
     assert_eq!(h.ddc.max_concurrent_observed(), 1);
     assert!(h.journal.entries().is_empty());
@@ -274,4 +274,247 @@ fn recovery_test_record(h: &Harness, resource: &str, phase: EntryPhase) -> Journ
         unseen_startups: 0,
         connection: None,
     }
+}
+
+#[test]
+fn active_path_retirement_uses_exact_fresh_authorized_evidence_and_is_durable() {
+    for scenario in [
+        "unreadable",
+        "on",
+        "non_on",
+        "unrelated_connector",
+        "topology",
+        "topology_event",
+        "session",
+        "generation",
+        "lineage",
+        "write_failure",
+    ] {
+        let h = make_harness(
+            &format!("active_path_{scenario}"),
+            &[(r"\\.\DISPLAY1", MON_A)],
+            QUIRKS_TABLE,
+        );
+        let mut record = recovery_test_record(&h, MON_A, EntryPhase::RestoreUnverified);
+        record.missing_since_utc = Some(record.updated_at_utc.clone());
+        h.journal
+            .persist_outcome(record.clone(), &h.logger)
+            .unwrap();
+        let connection_id = if scenario == "unrelated_connector" {
+            MON_B
+        } else {
+            MON_A
+        };
+        h.discovery
+            .set_connection_targets(vec![connector_target(r"\\.\DISPLAY1", connection_id)]);
+        let readback = match scenario {
+            "on" => Ok(VCP_POWER_ON),
+            "non_on" => Ok(4),
+            _ => Err(DdcError::DeviceNotFound),
+        };
+        h.ddc.set_monitor(
+            MON_A,
+            FakeMonitorBehavior {
+                read_result_override: Some(readback),
+                ..FakeMonitorBehavior::default()
+            },
+        );
+        let pool = MonitorWorkerPool {
+            shared: h.pool.shared.clone(),
+        };
+        let discovery = h.discovery.clone();
+        let logger = h.logger.clone();
+        let journal = h.journal.clone();
+        let fs = h.fs.clone();
+        h.ddc.before_next_read(Box::new(move || match scenario {
+            "topology" => {
+                let mut replacement = connector_target(r"\\.\DISPLAY1", MON_A);
+                replacement.target_id += 1;
+                discovery.set_connection_targets(vec![replacement]);
+            }
+            "topology_event" => pool.observe_topology_change(),
+            "session" => {
+                pool.observe_restore_context(Some(true), Some(DisplayState::On), false, false)
+            }
+            "generation" => pool.cancel_queued_writes(),
+            "lineage" => journal
+                .mutate_batch(
+                    |entries| {
+                        entries[0].generation += 1;
+                        true
+                    },
+                    &logger,
+                )
+                .unwrap(),
+            "write_failure" => fs.queue_write_failures(&[true]),
+            _ => {}
+        }));
+
+        h.pool.request_restore_with_followups(false);
+        h.pool.wait_idle_for_test();
+        assert_eq!(h.ddc.write_count(), 0, "{scenario}");
+        let log = restore_log(&h);
+        let retired = log
+            .lines()
+            .find(|line| line.contains(r#""event":"ddc_restore_outcome""#));
+        match scenario {
+            "unreadable" => {
+                assert!(h.journal.entries().is_empty());
+                let retired = retired.unwrap();
+                assert!(retired.contains(r#""outcome":"resolved_by_active_path""#));
+                assert!(!retired.contains(r#""observed":"#));
+            }
+            "on" => {
+                assert!(h.journal.entries().is_empty());
+                assert!(retired.unwrap().contains(r#""outcome":"verified_on","restore_path":"exact","observation":"readback","observed":1"#));
+            }
+            _ => {
+                assert!(retired.is_none(), "{scenario}");
+                let mut expected = record;
+                if scenario == "lineage" {
+                    expected.generation += 1;
+                }
+                assert_eq!(h.journal.entries(), [expected], "{scenario}");
+            }
+        }
+        if scenario == "non_on" {
+            let veto = log
+                .lines()
+                .find(|line| line.contains("ddc_restore_active_path_veto"))
+                .unwrap();
+            assert!(veto.contains(r#""observed":4"#));
+        }
+        if scenario == "write_failure" {
+            assert!(h.journal.is_degraded());
+            assert!(h.pool.is_slot_degraded(MON_A));
+        }
+    }
+}
+
+#[test]
+fn unresolved_phases_block_off_at_admission_and_if_a_lineage_arrives_after_admission() {
+    for phase in [EntryPhase::RestoreUnverified, EntryPhase::RecoveryOnly] {
+        for queued_first in [false, true] {
+            let h = make_harness(
+                &format!("block_off_{}_{}", phase.as_str(), queued_first),
+                &[(r"\\.\DISPLAY1", MON_A)],
+                QUIRKS_TABLE,
+            );
+            opt_in(&h.pool, MON_A);
+            let record = recovery_test_record(&h, MON_A, phase);
+            if queued_first {
+                let journal = h.journal.clone();
+                let logger = h.logger.clone();
+                let record = record.clone();
+                h.ddc.before_next_read(Box::new(move || {
+                    journal.persist_outcome(record, &logger).unwrap()
+                }));
+            } else {
+                h.journal
+                    .persist_outcome(record.clone(), &h.logger)
+                    .unwrap();
+                assert!(!h.pool.has_managed_monitor_to_turn_off());
+            }
+            h.pool.request_off_managed(OffTrigger::DisplayOff);
+            h.pool.wait_idle_for_test();
+            assert_eq!(h.journal.entries(), [record]);
+            assert_eq!(h.ddc.write_count(), 0);
+            assert_eq!(h.ddc.calls().len(), usize::from(queued_first));
+        }
+    }
+}
+
+#[test]
+fn startup_reestablishes_a_lost_incident_from_the_reopened_journal() {
+    let h = restore_fallback_harness("lost_restart");
+    h.discovery.set_outputs(vec![]);
+    h.pool.request_restore_with_followups(false);
+    h.pool.wait_idle_for_test();
+    for delay in [2_000, 3_000, 10_000] {
+        h.pool.shared.clock.sleep_ms(delay);
+        h.pool.run_due_restore_followups();
+        h.pool.wait_idle_for_test();
+    }
+    let incident = h.pool.tray_status().alerts.remove(0);
+    let journal_dir = h.journal.journal_dir().to_owned();
+    let prior = h.journal.entries();
+    let (gate, fs, clock) = (h._gate.clone(), h.fs.clone(), h.journal.clock().clone());
+    let (discovery, ddc) = (h.discovery.clone(), h.ddc.clone());
+    drop(h);
+
+    let logger = Arc::new(Logger::open_or_degraded(None));
+    let journal = Arc::new(JournalWriter::open(
+        gate.try_acquire().expect("restart should acquire the gate"),
+        journal_dir,
+        Some(1),
+        fs,
+        clock.clone(),
+        &logger,
+    ));
+    assert_eq!(journal.entries(), prior);
+    let pool = MonitorWorkerPool::new(
+        auth_console(1),
+        journal.clone(),
+        ddc.clone(),
+        discovery.clone(),
+        clock.clone(),
+        logger.clone(),
+    );
+    pool.observe_restore_context(Some(false), Some(DisplayState::On), false, false);
+    pool.refresh_discovery_and_reconcile(Some(false), Some(DisplayState::On), true, None);
+    pool.wait_idle_for_test();
+    assert!(pool.tray_status().alerts.is_empty());
+    for delay in [2_000, 3_000, 10_000] {
+        clock.sleep_ms(delay);
+        pool.run_due_restore_followups();
+        pool.wait_idle_for_test();
+    }
+    let status = pool.tray_status();
+    assert_eq!(status.alerts, [incident]);
+    assert_eq!(
+        crate::tray::TrayState::from_core(status, false, false, false).badge,
+        crate::tray::Badge::Error
+    );
+    assert_eq!(
+        journal.entries()[0].missing_since_utc,
+        prior[0].missing_since_utc
+    );
+    assert_eq!(ddc.write_count(), 1);
+}
+
+#[test]
+fn lost_alerts_sort_by_exhaustion_then_exact_identity() {
+    let h = make_harness("lost_ordering", &[], QUIRKS_TABLE);
+    let mut a = recovery_test_record(&h, MON_A, EntryPhase::RecoveryOnly);
+    let mut b = recovery_test_record(&h, MON_B, EntryPhase::RestoreUnverified);
+    a.record_id = "second-id".into();
+    b.record_id = "first-id".into();
+    a.missing_since_utc = Some(a.updated_at_utc.clone());
+    b.missing_since_utc = Some(b.updated_at_utc.clone());
+    h.journal
+        .persist_outcomes(&[b.clone(), a.clone()], &h.logger)
+        .unwrap();
+
+    let sorted = || {
+        h.pool
+            .tray_status()
+            .alerts
+            .into_iter()
+            .map(|alert| alert.record_id)
+            .collect::<Vec<_>>()
+    };
+    let exhaust_at = |a_time, b_time| {
+        let mut state = h.pool.shared.state.lock().unwrap();
+        for (entry, time) in [(&a, a_time), (&b, b_time)] {
+            let slot = state
+                .slots
+                .entry(MonitorWorkerPool::key(&entry.resource_id))
+                .or_default();
+            slot.lost_records.insert(entry.record_id.clone(), time);
+        }
+    };
+    exhaust_at(20, 10);
+    assert_eq!(sorted(), [b.record_id.clone(), a.record_id.clone()]);
+    exhaust_at(20, 20);
+    assert_eq!(sorted(), [a.record_id, b.record_id]);
 }

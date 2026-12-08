@@ -252,6 +252,7 @@ fn case_8_hpd_loss_on_off_never_writes_other_monitor_and_retains_missing_record(
     assert!(missing_entry.missing_since_utc.is_some());
     assert_eq!(missing_entry.unseen_startups, 1);
     assert_eq!(h.ddc.write_count(), 1);
+    h.pool.wait_idle_for_test();
 
     // On WM_DISPLAYCHANGE after monitor reconnects, reconciliation restores it.
     h.discovery.set_snapshot(DiscoverySnapshot {
@@ -568,7 +569,7 @@ fn real_test_1_scenario_lock_off_hpd_drop_display_on_reappear_unlock() {
     assert!(log_contents.contains(r#""reason":"missing_after_retries""#));
     assert!(log_contents.contains(r#""event":"recovery_device_found""#));
     assert!(log_contents.contains(r#""event":"ddc_restore_retry_on_display_change""#));
-    assert!(log_contents.contains(r#""observation":"active_path""#));
+    assert!(log_contents.contains(r#""observation":"readback","observed":1"#));
     assert!(log_contents.contains(r#""event":"ddc_restore_outcome""#));
 }
 

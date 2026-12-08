@@ -6,7 +6,7 @@ mod worker;
 
 pub use self::pool::MonitorWorkerPool;
 use crate::clock::Clock;
-use crate::journal::model::JournalEntry;
+use crate::events::DisplayState;
 use crate::journal::store::JournalWriter;
 use crate::log::Logger;
 use crate::monitors::ddc::DdcBackend;
@@ -31,6 +31,8 @@ pub const NORMAL_DDC_MAX_ATTEMPTS: u32 = 3;
 pub const NORMAL_DDC_RETRY_BACKOFF_MS: u64 = 500;
 
 const RESTORE_FOLLOWUP_DELAYS_MS: [u64; 3] = [2_000, 5_000, 15_000];
+const INITIAL_RESTORE_BUDGET_MS: u64 = 15_000;
+const TERMINAL_CHECK_GRACE_MS: u64 = 3_000;
 const FALLBACK_VERIFY_MAX_READS: u32 = 3;
 const FALLBACK_VERIFY_WINDOW_MS: u64 = 3_000;
 const FALLBACK_VERIFY_INTERVAL_MS: u64 = 1_000;
@@ -137,7 +139,7 @@ enum RestoreFollowup {
     Timed(FollowupAuthorization, usize),
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct FollowupAuthorization {
     epoch: u64,
     observation_generation: u64,
@@ -147,8 +149,9 @@ struct FollowupAuthorization {
 #[derive(Default)]
 struct RestoreObservations {
     generation: u64,
+    topology_generation: u64,
     locked: Option<bool>,
-    display_off: bool,
+    display: Option<DisplayState>,
     remote_or_disconnected: bool,
 }
 
@@ -156,15 +159,30 @@ struct RestoreObservations {
 struct RestoreFollowups {
     generation: u64,
     authorization: FollowupAuthorization,
+    initial_deadline_ms: Option<u64>,
     started_ms: u64,
     next: usize,
-    verification: Option<Arc<[JournalEntry]>>,
+    terminal: Option<TerminalCheck>,
+    lineages: Vec<String>,
+    verification_only: bool,
+}
+
+#[derive(Debug)]
+struct TerminalCheck {
+    expires_ms: u64,
+    claimed: bool,
 }
 
 impl RestoreFollowups {
     fn deadline(&self, slot_generation: u64) -> Option<u64> {
         if self.generation != slot_generation {
             return None;
+        }
+        if let Some(deadline) = self.initial_deadline_ms {
+            return Some(deadline);
+        }
+        if let Some(terminal) = &self.terminal {
+            return Some(terminal.expires_ms);
         }
         RESTORE_FOLLOWUP_DELAYS_MS
             .get(self.next)
@@ -182,7 +200,8 @@ struct MonitorSlot {
     degraded: bool,
     relinquished: bool,
     followups: Option<RestoreFollowups>,
-    lost_records: HashSet<String>,
+    lost_records: HashMap<String, u64>,
+    unknown_records: HashSet<String>,
     monitor_name: Option<String>,
 }
 
@@ -218,6 +237,8 @@ struct PoolShared {
     restore_observations: Mutex<RestoreObservations>,
     active_workers: Arc<AtomicUsize>,
     done: Arc<WorkerDone>,
+    #[cfg(test)]
+    fail_worker_spawn: std::sync::atomic::AtomicBool,
 }
 
 /// Lock-independent completion signal for worker threads.
@@ -298,6 +319,8 @@ impl MonitorWorkerPool {
                     mu: Mutex::new(()),
                     cv: Condvar::new(),
                 }),
+                #[cfg(test)]
+                fail_worker_spawn: std::sync::atomic::AtomicBool::new(false),
             }),
         }
     }

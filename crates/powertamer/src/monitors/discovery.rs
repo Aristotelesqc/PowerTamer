@@ -211,6 +211,7 @@ pub mod test_support {
     pub struct FakeDiscovery {
         topology: Arc<Mutex<(DiscoverySnapshot, Vec<RawDisplayOutput>)>>,
         connection_targets: Arc<Mutex<Vec<DisplayTarget>>>,
+        enumerate_error: Arc<Mutex<Option<u32>>>,
     }
 
     impl FakeDiscovery {
@@ -219,6 +220,7 @@ pub mod test_support {
             Self {
                 topology: Arc::new(Mutex::new((DiscoverySnapshot::default(), Vec::new()))),
                 connection_targets: Arc::default(),
+                enumerate_error: Arc::default(),
             }
             .with_snapshot(snapshot)
         }
@@ -272,6 +274,10 @@ pub mod test_support {
                 .unwrap_or_else(|p| p.into_inner()) = targets;
         }
 
+        pub fn set_enumerate_error(&self, error: Option<u32>) {
+            *self.enumerate_error.lock().unwrap() = error;
+        }
+
         /// Convenience helper to construct a single-monitor `DiscoveredMonitor`.
         pub fn make_monitor(display_name: &str, resource_id: &str) -> DiscoveredMonitor {
             DiscoveredMonitor {
@@ -286,6 +292,9 @@ pub mod test_support {
 
     impl MonitorDiscovery for FakeDiscovery {
         fn enumerate(&self) -> Result<DiscoverySnapshot, u32> {
+            if let Some(code) = *self.enumerate_error.lock().unwrap() {
+                return Err(code);
+            }
             Ok(self
                 .topology
                 .lock()

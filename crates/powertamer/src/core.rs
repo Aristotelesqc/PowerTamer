@@ -968,9 +968,14 @@ impl crate::platform::window::WindowObserver for MonitorRuntime {
             Observation::Suspend => None,
             _ => self.cached_display_state,
         };
+        if obs == Observation::DisplayChange {
+            self.pool.observe_topology_change();
+        }
         if matches!(
             obs,
             Observation::DisplayState(_)
+                | Observation::StartupReconcileTimeout
+                | Observation::UserPresence(UserPresence::Present)
                 | Observation::SessionLock { .. }
                 | Observation::SessionUnlock { .. }
                 | Observation::SessionLogoff { .. }
@@ -1079,9 +1084,11 @@ impl crate::platform::window::WindowObserver for MonitorRuntime {
                 if let Some(cmd) = self.cancel_lock_timer(logger, "session_unlock", true) {
                     cmds.push(cmd);
                 }
-                self.send(CoordinatorJob::RequestRestore {
-                    at_lock_screen: false,
-                });
+                if self.cached_display_state != Some(DisplayState::Off) {
+                    self.send(CoordinatorJob::RequestRestore {
+                        at_lock_screen: false,
+                    });
+                }
             }
             Observation::UserPresence(UserPresence::Present)
                 if self.startup_reconciled
@@ -1917,16 +1924,20 @@ mod tests {
     }
 
     #[cfg(windows)]
+    type TestPool = (
+        std::sync::Arc<crate::workers::MonitorWorkerPool>,
+        std::sync::Arc<crate::journal::store::JournalWriter>,
+        std::sync::Arc<crate::monitors::ddc::test_support::FakeDdcBackend>,
+        std::sync::Arc<crate::monitors::discovery::test_support::FakeDiscovery>,
+        crate::gate::test_support::FakeGate,
+    );
+
+    #[cfg(windows)]
     fn make_test_pool(
         dir: &std::path::Path,
         clock: std::sync::Arc<crate::clock::test_support::FakeClock>,
         logger: std::sync::Arc<Logger>,
-    ) -> (
-        std::sync::Arc<crate::workers::MonitorWorkerPool>,
-        std::sync::Arc<crate::journal::store::JournalWriter>,
-        std::sync::Arc<crate::monitors::ddc::test_support::FakeDdcBackend>,
-        crate::gate::test_support::FakeGate,
-    ) {
+    ) -> TestPool {
         use crate::gate::MutationGate;
         use crate::gate::test_support::FakeGate;
         use crate::journal::store::JournalWriter;
@@ -1969,7 +1980,7 @@ mod tests {
             auth,
             Arc::clone(&journal),
             Arc::clone(&ddc) as Arc<dyn crate::monitors::ddc::DdcBackend>,
-            discovery,
+            discovery.clone(),
             clock,
             logger,
             DEFAULT_MAX_CONCURRENT_DDC,
@@ -1984,7 +1995,7 @@ mod tests {
             },
         );
         let _ = pool.refresh_discovery_only();
-        (pool, journal, ddc, gate)
+        (pool, journal, ddc, discovery, gate)
     }
 
     #[cfg(windows)]
@@ -1999,7 +2010,7 @@ mod tests {
         let dir = temp_test_dir("tray_quit");
         let logger = Arc::new(Logger::open(&dir).unwrap());
         let clock = Arc::new(FakeClock::new(1_709_210_096_789));
-        let (pool, journal, ddc, _gate) = make_test_pool(&dir, clock.clone(), logger.clone());
+        let (pool, journal, ddc, _, _gate) = make_test_pool(&dir, clock.clone(), logger.clone());
         pool.request_off_managed(OffTrigger::DisplayOff);
         pool.wait_idle_for_test();
         assert!(!journal.entries().is_empty());
@@ -2055,7 +2066,7 @@ mod tests {
         let dir = temp_test_dir("resume_auto_unknown_ds");
         let logger = Arc::new(Logger::open(&dir).expect("open logger"));
         let clock = Arc::new(FakeClock::new(1_709_210_096_789));
-        let (pool, journal, ddc, _gate) =
+        let (pool, journal, ddc, _, _gate) =
             make_test_pool(&dir, Arc::clone(&clock), Arc::clone(&logger));
 
         journal
@@ -2146,7 +2157,7 @@ mod tests {
         let dir = temp_test_dir("restore_timer");
         let logger = Arc::new(Logger::open(&dir).expect("open logger"));
         let clock = Arc::new(FakeClock::new(1_709_210_096_789));
-        let (pool, journal, ddc, _gate) = make_test_pool(&dir, clock.clone(), logger.clone());
+        let (pool, journal, ddc, _, _gate) = make_test_pool(&dir, clock.clone(), logger.clone());
         pool.request_off_managed(OffTrigger::LockDeadline);
         pool.wait_idle_for_test();
         assert_eq!(journal.entries().len(), 1);
@@ -2240,6 +2251,108 @@ mod tests {
 
     #[cfg(windows)]
     #[test]
+    fn return_burst_permutations_preserve_in_flight_restore_and_retained_terminal_check() {
+        use crate::clock::test_support::FakeClock;
+        use crate::monitors::ddc::{DdcError, test_support::FakeMonitorBehavior};
+        use crate::monitors::discovery::test_support::FakeDiscovery;
+        use crate::monitors::identity::DiscoverySnapshot;
+        use crate::monitors::policy::{EffectiveLockTimeout, OffTrigger};
+        use crate::tray::MonitorAlertKind;
+        use std::sync::{Arc, mpsc};
+
+        let events = [
+            Observation::UserPresence(UserPresence::Present),
+            Observation::SessionUnlock { session_id: 1 },
+            Observation::DisplayState(DisplayState::On),
+        ];
+        for (case, order) in [
+            [0, 1, 2],
+            [0, 2, 1],
+            [1, 0, 2],
+            [1, 2, 0],
+            [2, 0, 1],
+            [2, 1, 0],
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let dir = temp_test_dir(&format!("restore_burst_{case}"));
+            let logger = Arc::new(Logger::open(&dir).unwrap());
+            let clock = Arc::new(FakeClock::new(1_709_210_096_789));
+            let (pool, journal, ddc, discovery, _gate) =
+                make_test_pool(&dir, clock.clone(), logger.clone());
+            pool.request_off_managed(OffTrigger::DisplayOff);
+            pool.wait_idle_for_test();
+            let monitor = journal.entries()[0].resource_id.clone();
+            discovery.set_snapshot(DiscoverySnapshot::default());
+
+            let (tx, rx) = mpsc::channel();
+            let mut core = CoreState::new(Some(false), false);
+            let mut runtime = MonitorRuntime::with_test_channel(
+                pool.clone(),
+                tx,
+                clock.clone(),
+                Some(false),
+                logger.clone(),
+                Box::new(|_, _| EffectiveLockTimeout::Never),
+            );
+            let mut dispatch_return = |event| {
+                dispatch_observation(&mut core, &mut runtime, &logger, event);
+                let CoordinatorJob::RequestRestore { at_lock_screen } = rx.try_recv().unwrap()
+                else {
+                    panic!("expected a return request");
+                };
+                pool.request_restore_with_followups(at_lock_screen);
+            };
+            dispatch_return(events[order[0]]);
+            pool.wait_idle_for_test();
+            discovery.set_snapshot(DiscoverySnapshot {
+                monitors: vec![FakeDiscovery::make_monitor(r"\\.\DISPLAY1", &monitor)],
+                ..DiscoverySnapshot::default()
+            });
+            ddc.set_monitor(
+                &monitor,
+                FakeMonitorBehavior {
+                    vcp_0xd6: 5,
+                    read_result_override: Some(Err(DdcError::DeviceNotFound)),
+                    ..FakeMonitorBehavior::default()
+                },
+            );
+            ddc.block_writes_for(&monitor);
+            clock.advance_ms(2_000);
+            pool.run_due_restore_followups();
+            ddc.wait_until_write_entered(&monitor);
+            discovery.set_snapshot(DiscoverySnapshot::default());
+            for index in order {
+                dispatch_return(events[index]);
+            }
+            assert_eq!(pool.next_restore_followup_delay(), Some(3_000));
+            clock.advance_ms(3_000);
+            pool.run_due_restore_followups();
+            clock.advance_ms(10_000);
+            pool.run_due_restore_followups();
+            let retained = pool
+                .next_restore_followup_delay()
+                .expect("terminal grace deadline");
+            for index in order {
+                dispatch_return(events[index]);
+            }
+            assert_eq!(pool.next_restore_followup_delay(), Some(retained));
+            ddc.release_writes_for(&monitor);
+            pool.wait_idle_for_test();
+            assert_eq!(pool.next_restore_followup_delay(), None);
+            assert_eq!(pool.tray_status().alerts[0].kind, MonitorAlertKind::Lost);
+            assert_eq!(ddc.write_count(), 2);
+            drop(runtime);
+            drop(pool);
+            drop(journal);
+            drop(logger);
+            let _ = fs::remove_dir_all(dir);
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
     fn ac_dc_change_while_locked_rearms_lock_timer_with_remaining_delay() {
         use crate::clock::test_support::FakeClock;
         use crate::monitors::policy::{EffectiveLockTimeout, TimeoutSource};
@@ -2250,7 +2363,7 @@ mod tests {
         let logger = Arc::new(Logger::open(&dir).expect("open logger"));
         let clock = Arc::new(FakeClock::new(1_709_210_096_789));
         clock.advance_ms(1_000);
-        let (pool, _journal, _ddc, _gate) =
+        let (pool, _journal, _ddc, _, _gate) =
             make_test_pool(&dir, Arc::clone(&clock), Arc::clone(&logger));
 
         let (tx, _rx) = std::sync::mpsc::channel();

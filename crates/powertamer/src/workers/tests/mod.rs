@@ -125,6 +125,7 @@ fn make_harness(name: &str, monitors: &[(&str, &str)], quirks: &'static [Monitor
         quirks,
         0,
     );
+    pool.observe_restore_context(Some(false), Some(DisplayState::On), false, false);
     let _ = pool.refresh_discovery_only();
 
     Harness {

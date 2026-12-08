@@ -877,8 +877,11 @@ impl WindowContext<'_> {
         };
         let live = self.tray_state();
         let shell = self.tray_adapter(hwnd);
-        if !open.accepts_selection(&shell.menu_model(&live, self.log_path.is_some(), open.autostart))
-        {
+        if !open.accepts_selection(&shell.menu_model(
+            &live,
+            self.log_path.is_some(),
+            open.autostart,
+        )) {
             return 0;
         }
         item.log(self.logger);
@@ -1447,8 +1450,11 @@ fn handle_message(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESU
         return if opens_menu(lparam) {
             ctx.request_tray_menu(hwnd, MenuRequest::from_callback(hwnd, wparam, lparam))
         } else {
-            if crate::platform::tray::balloon_finished(lparam) {
-                ctx.tray.balloon_finished();
+            if let Some(id) = crate::platform::tray::finished_balloon_id(lparam)
+                && ctx
+                    .tray
+                    .balloon_finished(&ctx.tray_adapter(hwnd), ctx.logger, id)
+            {
                 ctx.refresh_tray(hwnd, Refresh::StateChanged);
             }
             0
@@ -1925,8 +1931,9 @@ fn startup_and_locale_notifications_use_the_same_language_for_tray_and_active_re
     let mut runtime = power.runtime(language.effective());
     assert_eq!(runtime.set_live_enabled(true), Ok(()));
     let reason = |locale| crate::i18n::keep_awake_reason(Some(locale), |_, code| panic!("{code}"));
-    let tray_text =
-        |locale| Adapter::new(hwnd, &logger, locale).text(MenuAction::SetKeepAwake(true).key(), None);
+    let tray_text = |locale| {
+        Adapter::new(hwnd, &logger, locale).text(MenuAction::SetKeepAwake(true).key(), None)
+    };
     assert_eq!(language.effective(), "fr");
     assert_eq!(*power.reasons.borrow(), [reason("fr")]);
     let french_menu = tray_text(language.effective());

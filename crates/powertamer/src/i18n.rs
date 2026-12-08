@@ -227,9 +227,11 @@ mod tests {
     use super::*;
     use fluent_syntax::ast::{Entry, Expression, InlineExpression, PatternElement};
 
-    const MONITOR_MESSAGES: [&str; 3] = [
+    const MONITOR_MESSAGES: [&str; 5] = [
         "tray-status-monitor-lost",
         "tray-status-monitor-failed",
+        "tray-status-monitor-unknown",
+        "tray-status-monitor-restore-unverified",
         "tray-balloon-monitor-lost",
     ];
 

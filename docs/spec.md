@@ -154,13 +154,13 @@ than `SetThreadExecutionState`, so `powercfg /requests` shows why the PC stays u
   authorize a new management write.
 - Power over DDC/CI with VCP `0xD6` (1 = on, 4 = standby, 5 = off); retry, and don't filter on
   `DISPLAY_DEVICE_ACTIVE` (a monitor turned off over DDC must still be found to turn it back on).
-- Under [ADR 0019](adr/0019-monitor-loss-at-return.md), on owner return, if an owned monitor is still missing after bounded restore attempts, show the
-  tray error badge, name the monitor in the status, and show one balloon asking the owner to use its
-  power button. A restore failure while the monitor is present also shows a named error status.
-  Seeing the exact missing monitor on an available active display path is a reliable On observation.
-  Close its recovery record and clear its alert and balloon without another DDC write. A monitor
-  that returns before attempts end needs no alert. A successful restore without read-back can retain
-  `restore_unverified` without raising the tray attention badge.
+- Under [ADR 0019](adr/0019-monitor-loss-at-return.md), an owned monitor confirmed still missing
+  after bounded restore attempts at return gets a tray error badge, a status line naming it, and
+  one balloon per incident per core session asking the user to press its power button. Exact
+  reappearance on an available, active display path after a recorded disappearance can durably
+  retire that Off lineage as `resolved_by_active_path` without a DDC write or fabricated numeric
+  VCP read-back, clearing its alert. Early return suppresses the alert. `restore_unverified`
+  stays visible in status and diagnostics without raising a standalone warning badge.
 - Never read a monitor's DDC/CI capability string (`GetCapabilitiesStringLength`,
   `CapabilitiesRequestAndCapabilitiesReply`). On some monitors, reading a malformed string can
   trigger a Windows kernel bug that crashes the system, and nothing in user mode (worker thread,

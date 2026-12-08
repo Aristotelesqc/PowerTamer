@@ -49,7 +49,7 @@ fn serial_text(value: Option<&str>) -> Option<&str> {
 }
 
 /// One active CCD path. An unavailable or unnamed path can still make a mapping ambiguous.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DisplayTarget {
     pub resource_id: String,
     pub display_name: String,
