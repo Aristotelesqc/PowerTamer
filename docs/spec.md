@@ -88,6 +88,10 @@ Two executables; only the first one runs all the time. It also has optional elev
 | `powertamer-ui` | Only while the settings window is open | Tauri 2 + WebView2, Svelte 5, plain CSS ([ADR 0001](adr/0001-ui-stack.md)). Holds no logic: its Rust side is the only client of the core's named pipe and exposes Tauri commands and a telemetry channel to the page. Closing the window ends the process; it has no tray icon of its own |
 | `powertamer` (elevated roles) | On demand, optional | Admin-only actions for any module that needs them (writing plan values for the CPU module, GPU limits, fan handback). The same executable, installed as a protected copy under Program Files and started in a fixed writer or fan-recovery role by on-demand scheduled tasks with highest privileges: UAC at enrollment and for protected updates, none for ordinary starts. Security model in [ADR 0007](adr/0007-elevated-helper.md) (#47) |
 
+For the headless v0.1 tray, [ADR 0019](adr/0019-monitor-loss-at-return.md) specifies a status
+line and four commands: keep-awake, open the log folder, start with Windows, and quit (dropping
+“Turn monitors back on”).
+
 Rules for the UI process:
 - Local content only, no remote pages, strict CSP: a web view that can reach a process able to
   change power settings must load nothing but its own files.
@@ -148,6 +152,13 @@ than `SetThreadExecutionState`, so `powercfg /requests` shows why the PC stays u
   authorize a new management write.
 - Power over DDC/CI with VCP `0xD6` (1 = on, 4 = standby, 5 = off); retry, and don't filter on
   `DISPLAY_DEVICE_ACTIVE` (a monitor turned off over DDC must still be found to turn it back on).
+- Under [ADR 0019](adr/0019-monitor-loss-at-return.md), an owned monitor confirmed still missing
+  after bounded restore attempts at return gets a tray error badge, a status line naming it, and
+  one balloon per incident per core session asking the user to press its power button. Exact
+  reappearance on an available, active display path after a recorded disappearance can durably
+  retire that Off lineage as `resolved_by_active_path` without a DDC write or fabricated numeric
+  VCP read-back, clearing its alert. Early return suppresses the alert. `restore_unverified`
+  stays visible in status and diagnostics without raising a standalone warning badge.
 - Never read a monitor's DDC/CI capability string (`GetCapabilitiesStringLength`,
   `CapabilitiesRequestAndCapabilitiesReply`). On some monitors, reading a malformed string can
   trigger a Windows kernel bug that crashes the system, and nothing in user mode (worker thread,

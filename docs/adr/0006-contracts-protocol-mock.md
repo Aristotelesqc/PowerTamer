@@ -528,6 +528,14 @@ Aligned with ADR 0004 (sections 2 and 4):
 
 ### 3. Tray status & badge contract (`#14`, `#63`)
 
+*Partially superseded by [ADR 0019](0019-monitor-loss-at-return.md#decision) (2026-12-07):* In
+badge precedence and the Consequences badge mapping, confirmed loss at recovery exhaustion
+qualifies for `error`, while `restore_unverified` stays visible in status and diagnostics and loses
+its standalone `warning` trigger. Tooltip and menu data support a named loss status and one
+localized balloon per incident per core session, cleared on confirmed return. Both ordinary tray
+menus drop “Turn monitors back on”. The other badge triggers, glyphs, single-badge order, Fluent
+formatting, shared tray state and hide-tray fallback still apply.
+
 #### Glyphs and single-most-severe badge precedence
 
 The tray icon separates **base glyph** (tier engine enabled state) from a **single-most-severe badge
