@@ -40,7 +40,6 @@ async (page, {
   const main = page.getByRole('main');
   const languageRow = page.locator('[data-setting="locale"]');
   const locale = languageRow.getByRole('combobox');
-  const trayRow = page.locator('[data-setting="tray_icon_enabled"]');
   const dwellRow = page.locator('[data-setting="drowsy_dwell_sec"]');
   const dwell = dwellRow.getByRole('spinbutton');
   const apply = dwellRow.getByRole('button', { name: /^Apply/ });
@@ -171,7 +170,7 @@ async (page, {
     await check(id, 'Simulated provenance', () => visible(main.getByText(labels.simulated, { exact: true })), variant);
     const controls = {
       status: labels.statusRows.map((name) => ['region', name]),
-      general: [['combobox', labels.language], ['switch', labels.tray], ['region', labels.startup]],
+      general: [['combobox', labels.language], ['region', labels.tray], ['region', labels.startup]],
       'keep-awake': [['switch', labels.awake], ['region', labels.competitors]],
       tiers: [['switch', labels.tiers]],
     };
@@ -296,18 +295,16 @@ async (page, {
   }
 
   async function exerciseGeneral() {
-    const opened = await check('general', 'Open page for focus and toggle checks', async () => {
+    const opened = await check('general', 'Open page for focus and capability checks', async () => {
       // Changing destinations moves focus to the heading. Reselecting the current
       // destination in the drawer returns focus to the hamburger.
       await navigate('status', 'en');
       await navigate('general', 'en');
     });
     if (!opened) return;
-    const tray = trayRow.getByRole('switch', { name: copy.en.tray, exact: true });
     const localeReset = languageRow.getByRole('button', { name: /^Reset/ });
     const order = [locale];
     if (await localeReset.isVisible()) order.push(localeReset);
-    order.push(tray);
     await check('general', 'Tab and Shift+Tab follow the settings order', async () => {
       await focused(heading('general', 'en'));
       for (const control of order) {
@@ -320,24 +317,11 @@ async (page, {
       }
     });
 
-    let original;
-    let clicked = false;
-    const reset = trayRow.getByRole('button', { name: /^Reset/ });
-    const wasOverride = await reset.isVisible();
-    await check('general', 'Toggle the tray setting and see the core-confirmed state', async () => {
-      original = await tray.isChecked(options);
-      await tray.click(options);
-      clicked = true;
-      await waitForValue(tray, 'checked', !original);
-      await visible(reset);
+    await check('general', 'Show the unavailable tray setting without a write control', async () => {
+      const tray = main.getByRole('region', { name: copy.en.tray, exact: true });
+      await visible(tray.getByText('Changing tray icon visibility is unavailable.'));
+      equal(await tray.getByRole('switch').count(), 0);
     });
-    if (clicked) {
-      await check('general', 'Restore the original tray setting', async () => {
-        if (wasOverride && await tray.isChecked(options) !== original) await tray.click(options);
-        if (!wasOverride && await reset.isVisible()) await reset.click(options);
-        await waitForValue(tray, 'checked', original);
-      });
-    }
   }
 
   async function exerciseTiers() {

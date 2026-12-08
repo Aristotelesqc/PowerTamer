@@ -7,3 +7,4 @@ general-language-fr = Français
 general-tray-icon = Afficher l’icône PowerTamer dans la zone de notification
 general-startup = Démarrer avec Windows
 general-startup-unavailable = Le moteur ne permet pas de consulter ou de modifier le démarrage automatique dans cette fenêtre.
+general-language-all-surfaces = S’applique à la fenêtre des paramètres, au menu de notification et aux autres écrans et messages de PowerTamer.

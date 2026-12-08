@@ -3,7 +3,12 @@
 use crate::events::{DisplayState, Observation, PowerSource, UserPresence};
 use crate::log::{FieldValue, Logger};
 #[cfg(windows)]
-use std::sync::mpsc::Sender;
+use crate::{
+    keep_awake::PowerFailure,
+    pipe::real::{Config, TraySave},
+};
+#[cfg(windows)]
+use std::sync::Arc;
 
 /// Action requested from the platform event loop after handling an observation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -32,11 +37,17 @@ pub struct CoreState {
     #[cfg(windows)]
     keep_awake: Option<crate::platform::keep_awake::Runtime>,
     #[cfg(windows)]
-    keep_awake_config: Option<std::path::PathBuf>,
+    keep_awake_config: Option<Arc<Config>>,
     #[cfg(windows)]
     keep_awake_enabled: bool,
     #[cfg(windows)]
     keep_awake_toggle_failed: bool,
+    #[cfg(windows)]
+    keep_awake_write_generation: u64,
+    #[cfg(windows)]
+    section_observations: Option<tokio::sync::watch::Sender<crate::pipe::real::Observations>>,
+    #[cfg(windows)]
+    section_tray_saved: Option<tokio::sync::mpsc::UnboundedSender<TraySave>>,
 }
 
 impl CoreState {
@@ -334,22 +345,43 @@ impl CoreState {
             self.keep_awake_config.is_some(),
         );
         state.keep_awake_toggle_failed = self.keep_awake_toggle_failed;
+        state.keep_awake_apply_failed = self.keep_awake_observation().failure.is_some();
         state
     }
 
     #[cfg(windows)]
-    pub fn keep_awake_config_path(&self) -> Option<&std::path::Path> {
-        self.keep_awake_config.as_deref()
+    pub fn keep_awake_config(&self) -> Option<Arc<Config>> {
+        self.keep_awake_config.clone()
     }
 
     #[cfg(windows)]
-    pub fn complete_keep_awake_toggle(&mut self, result: std::io::Result<bool>, logger: &Logger) {
+    pub(crate) fn apply_keep_awake(&mut self, enabled: bool) -> Result<(), PowerFailure> {
+        self.keep_awake_enabled = enabled;
+        let result = self.keep_awake.as_mut().map_or_else(
+            || Err(Self::keep_awake_unavailable()),
+            |runtime| runtime.set_live_enabled(enabled),
+        );
+        self.keep_awake_toggle_failed = false;
+        self.keep_awake_write_generation += 1;
+        self.publish_section_observations(None);
+        result
+    }
+
+    #[cfg(windows)]
+    pub fn complete_keep_awake_toggle(
+        &mut self,
+        result: std::io::Result<bool>,
+        permit: Option<tokio::sync::OwnedSemaphorePermit>,
+        logger: &Logger,
+    ) {
         self.keep_awake_toggle_failed = result.is_err();
         match result {
             Ok(enabled) => {
-                self.keep_awake_enabled = enabled;
-                if let Some(runtime) = &mut self.keep_awake {
-                    runtime.set_live_enabled(enabled);
+                let _ = self.apply_keep_awake(enabled);
+                if let Some(changed) = &self.section_tray_saved
+                    && let Some(permit) = permit
+                {
+                    let _ = changed.send(TraySave { enabled, permit });
                 }
             }
             Err(error) => {
@@ -374,19 +406,54 @@ impl CoreState {
     }
 
     #[cfg(windows)]
-    pub(crate) fn refresh_keep_awake_language(&mut self) {
+    pub(crate) fn refresh_keep_awake_language(&mut self, locale: &'static str) {
         if let Some(runtime) = &mut self.keep_awake {
-            runtime.refresh_language();
+            runtime.refresh_language(locale);
+        }
+        self.publish_section_observations(None);
+    }
+
+    #[cfg(windows)]
+    fn keep_awake_unavailable() -> PowerFailure {
+        PowerFailure {
+            code: "keep_awake_apply_unavailable",
+            error_code: 0,
         }
     }
 
-    /// Refreshes the keep-awake section on demand for the section-read transport.
     #[cfg(windows)]
-    #[allow(dead_code)] // The core's section-read transport is not wired yet.
-    pub fn read_keep_awake_context(&mut self) -> Option<&crate::keep_awake::ObservedContext> {
-        self.keep_awake
-            .as_mut()
-            .map(crate::platform::keep_awake::Runtime::read_observed_context)
+    pub(crate) fn keep_awake_observation(&self) -> crate::pipe::real::KeepAwakeObservation {
+        let mut observation = crate::pipe::real::KeepAwakeObservation {
+            write_generation: self.keep_awake_write_generation,
+            session_enabled: Some(self.keep_awake_enabled),
+            ..Default::default()
+        };
+        if let Some(runtime) = &self.keep_awake {
+            observation.active = Some(runtime.active());
+            observation.failure = runtime.apply_failure();
+            observation.reason_failure = runtime.reason_failure();
+        } else if self.keep_awake_write_generation != 0 {
+            observation.failure = Some(Self::keep_awake_unavailable());
+        }
+        observation
+    }
+
+    #[cfg(windows)]
+    fn publish_section_observations(&self, observation: Option<Observation>) {
+        if let Some(sender) = &self.section_observations {
+            sender.send_if_modified(|last| {
+                let mut next = last.clone();
+                if let Some(observation) = observation {
+                    next.record(observation);
+                }
+                next.keep_awake = self.keep_awake_observation();
+                if *last == next {
+                    return false;
+                }
+                *last = next;
+                true
+            });
+        }
     }
 
     /// Returns the last observed lock state, if known.
@@ -447,6 +514,9 @@ pub(crate) fn dispatch_observation(
     }
 
     let action = core.handle_observation(logger, obs);
+    if action == EventAction::Continue {
+        core.publish_section_observations(Some(obs));
+    }
     let cmds = if matches!(action, EventAction::Continue) {
         observer.on_observation(logger, core, obs)
     } else {
@@ -533,8 +603,10 @@ enum CoordinatorJob {
     },
     TrayRestore,
     TrayToggleKeepAwake {
-        path: std::path::PathBuf,
-        completion: Sender<std::io::Result<bool>>,
+        config: Arc<Config>,
+        enabled: bool,
+        permit: tokio::sync::OwnedSemaphorePermit,
+        completion: std::sync::mpsc::Sender<crate::platform::window::TrayKeepAwakeResult>,
     },
     CancelRestoreFollowups,
     RunRestoreFollowups,
@@ -804,10 +876,25 @@ fn coordinator_loop(
             CoordinatorJob::TrayRestore => {
                 pool.request_tray_restore();
             }
-            CoordinatorJob::TrayToggleKeepAwake { path, completion } => {
-                let lock = crate::gate::win32::Win32ConfigLock::new(path.with_extension("lock"));
-                let result = crate::keep_awake::config::toggle_live(&path, &lock);
-                let _ = completion.send(result);
+            CoordinatorJob::TrayToggleKeepAwake {
+                config,
+                enabled,
+                permit,
+                completion,
+            } => {
+                let result = config.set_keep_awake(enabled).map(|saved| {
+                    if let Some(error) = saved.recovered_error {
+                        logger.warn(
+                            "tray_keep_awake_save_verified_after_replace_error",
+                            &[(
+                                "os_error",
+                                FieldValue::I64(i64::from(error.raw_os_error().unwrap_or(-1))),
+                            )],
+                        );
+                    }
+                    saved.enabled
+                });
+                let _ = completion.send((result, permit));
             }
             CoordinatorJob::CancelRestoreFollowups => pool.cancel_restore_followups(),
             CoordinatorJob::RunRestoreFollowups => pool.run_due_restore_followups(),
@@ -1124,10 +1211,17 @@ impl crate::platform::window::WindowObserver for MonitorRuntime {
 
     fn on_tray_toggle_keep_awake(
         &mut self,
-        path: std::path::PathBuf,
-        completion: Sender<std::io::Result<bool>>,
+        config: Arc<Config>,
+        enabled: bool,
+        permit: tokio::sync::OwnedSemaphorePermit,
+        completion: std::sync::mpsc::Sender<crate::platform::window::TrayKeepAwakeResult>,
     ) {
-        self.send(CoordinatorJob::TrayToggleKeepAwake { path, completion });
+        self.send(CoordinatorJob::TrayToggleKeepAwake {
+            config,
+            enabled,
+            permit,
+            completion,
+        });
     }
 }
 
@@ -1335,7 +1429,7 @@ pub fn run(
     }
 
     let config_custom = config_dir_override.is_some();
-    let (config_label, config_lock_lease, monitors_config, keep_awake_config, keep_awake_enabled) =
+    let (config_label, config_lock_lease, monitors_config, keep_awake_enabled, section_config) =
         match paths::resolve_config_dir(config_dir_override) {
             Ok(config_dir) => {
                 let label = if config_custom {
@@ -1348,16 +1442,17 @@ pub fn run(
                 let config_lock = crate::gate::win32::Win32ConfigLock::new(lock_path);
                 let (lease, cfg) =
                     load_monitors_config_shared_locked(&config_lock, &path, 200, &logger);
-                let keep_awake_config = lease
+                let lease = lease.map(Arc::<dyn crate::gate::ConfigLockLease>::from);
+                let section_config = lease
                     .as_ref()
-                    .map(|_| paths::keep_awake_config_path(&config_dir));
+                    .map(|lease| Arc::new(Config::new(config_dir, lease.clone())));
                 let keep_awake_enabled =
-                    load_keep_awake_enabled(&config_dir, lease.is_some(), &logger);
-                (label, lease, cfg, keep_awake_config, keep_awake_enabled)
+                    load_keep_awake_enabled(section_config.as_deref(), &logger);
+                (label, lease, cfg, keep_awake_enabled, section_config)
             }
             Err(_) => {
                 logger.error("monitor_config_dir_unavailable", &[]);
-                ("unavailable", None, MonitorsConfig::default(), None, false)
+                ("unavailable", None, MonitorsConfig::default(), false, None)
             }
         };
 
@@ -1392,12 +1487,59 @@ pub fn run(
     logger.info("start", &start_fields);
 
     let mut state = CoreState::new(initial_locked, remote_session);
-    state.keep_awake_config = keep_awake_config;
+    state.keep_awake_config = section_config.clone();
     state.keep_awake_enabled = keep_awake_enabled;
-    state.keep_awake = Some(platform::keep_awake::Runtime::start(
+    let language = platform::window::WindowLanguage::startup(
+        section_config.as_deref(),
+        crate::i18n::windows_ui_language,
+    );
+    let (competitor_tx, competitors) = tokio::sync::watch::channel(None);
+    let keep_awake = platform::keep_awake::Runtime::start(
         keep_awake_enabled,
+        language.effective(),
         Arc::clone(&logger),
-    ));
+        competitor_tx,
+    );
+    let refresh = keep_awake.section_refresh();
+    state.keep_awake = Some(keep_awake);
+    let initial_observations = crate::pipe::real::Observations {
+        locked: initial_locked,
+        console_connected: auth
+            .own_session_id
+            .zip(auth.active_console_session_id)
+            .map(|(own, console)| own == console),
+        remote_connected: Some(remote_session),
+        keep_awake: state.keep_awake_observation(),
+        ..Default::default()
+    };
+    let (observation_tx, observations) = tokio::sync::watch::channel(initial_observations);
+    let keep_awake_apply = Arc::new(platform::window::KeepAwakeApply::new(logger.clone()));
+    let window = keep_awake_apply.clone();
+    state.section_observations = Some(observation_tx);
+    let start_pipe = |state: &mut CoreState| match crate::pipe::real::Pipe::start(
+        session_id,
+        section_config,
+        observations,
+        competitors,
+        refresh,
+        window,
+        logger.clone(),
+    ) {
+        Ok(started) => {
+            state.section_tray_saved = Some(started.tray_saved.clone());
+            Some(started)
+        }
+        Err(error) => {
+            logger.error(
+                "section_pipe_start_failed",
+                &[(
+                    "os_error",
+                    FieldValue::I64(i64::from(error.raw_os_error().unwrap_or(-1))),
+                )],
+            );
+            None
+        }
+    };
     logger.info(
         "keep_awake_start",
         &[
@@ -1415,18 +1557,26 @@ pub fn run(
         clock,
         Arc::clone(&logger),
     );
-    let exit_code =
-        match platform::window::run_event_loop(&logger, &mut state, &mut runtime, log_path) {
-            Ok(0) => ExitCode::SUCCESS,
-            Ok(code) => ExitCode::from(code),
-            Err(err) => {
-                logger.error("event_loop_failed", &[("stage", FieldValue::Str(err))]);
-                state.set_stop_reason("event_loop_error");
-                ExitCode::from(1)
-            }
-        };
+    let exit_code = match platform::window::run_event_loop(
+        &logger,
+        &mut state,
+        &mut runtime,
+        log_path,
+        language,
+        keep_awake_apply,
+        start_pipe,
+    ) {
+        Ok(0) => ExitCode::SUCCESS,
+        Ok(code) => ExitCode::from(code),
+        Err(err) => {
+            logger.error("event_loop_failed", &[("stage", FieldValue::Str(err))]);
+            state.set_stop_reason("event_loop_error");
+            ExitCode::from(1)
+        }
+    };
 
     let ending_session = state.is_end_session_ending();
+    state.keep_awake_config = None;
     if !ending_session && let Some(keep_awake) = &mut state.keep_awake {
         // Also cover a bare WM_QUIT or message-loop failure.
         keep_awake.stop(false);
@@ -1452,18 +1602,13 @@ pub fn run(
 }
 
 #[cfg(windows)]
-fn load_keep_awake_enabled(
-    config_dir: &std::path::Path,
-    lock_acquired: bool,
-    logger: &Logger,
-) -> bool {
-    if !lock_acquired {
+fn load_keep_awake_enabled(config: Option<&Config>, logger: &Logger) -> bool {
+    let Some(config) = config else {
         logger.warn("keep_awake_config_lock_unavailable", &[]);
         return false;
-    }
-    let path = crate::paths::keep_awake_config_path(config_dir);
-    match crate::keep_awake::config::load(&path) {
-        Ok(enabled) => enabled,
+    };
+    match config.startup_keep_awake() {
+        Ok(enabled) => enabled.unwrap_or_default(),
         Err(error) => {
             if error.kind() == std::io::ErrorKind::InvalidData {
                 logger.error("keep_awake_config_corrupt", &[]);
@@ -1532,11 +1677,64 @@ mod tests {
         crate::keep_awake::config::save(&path, true).unwrap();
         let logger = Logger::open(&dir).unwrap();
 
-        assert!(!load_keep_awake_enabled(&dir, false, &logger));
-        assert!(load_keep_awake_enabled(&dir, true, &logger));
+        assert!(!load_keep_awake_enabled(None, &logger));
+        let lock =
+            crate::gate::win32::Win32ConfigLock::new(crate::paths::monitors_config_lock_path(&dir));
+        let lease = crate::gate::ConfigLock::try_acquire_shared(&lock).unwrap();
+        let config = Config::new(dir.clone(), lease.into());
+        assert!(load_keep_awake_enabled(Some(&config), &logger));
+        drop(config);
         drop(logger);
         let contents = fs::read_to_string(dir.join("core.log")).unwrap();
         assert!(contents.contains("keep_awake_config_lock_unavailable"));
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn keep_awake_apply_reports_an_unavailable_runtime_for_both_entry_points() {
+        use crate::gate::{ConfigLock, win32::Win32ConfigLock};
+        use crate::pipe::real::Observations;
+
+        let dir = temp_test_dir("keep-awake-apply");
+        let logger = Logger::open(&dir).unwrap();
+        let lock = Win32ConfigLock::new(crate::paths::monitors_config_lock_path(&dir));
+        let config = Config::new(dir.clone(), lock.try_acquire_shared().unwrap().into());
+        let (publish, observations) = tokio::sync::watch::channel(Observations::default());
+        let (tray_saved, mut tray_changes) = tokio::sync::mpsc::unbounded_channel();
+        let mut core = CoreState::new(None, false);
+        core.section_observations = Some(publish);
+        core.section_tray_saved = Some(tray_saved);
+        let failure = core.apply_keep_awake(true).unwrap_err();
+        assert_eq!(failure.code, "keep_awake_apply_unavailable");
+        assert!(core.keep_awake_enabled);
+        assert!(core.tray_state(Default::default()).keep_awake_apply_failed);
+        assert!(!core.keep_awake_toggle_failed);
+        assert!(!core.keep_awake_active());
+        assert_eq!(observations.borrow().keep_awake.failure, Some(failure));
+        assert_eq!(observations.borrow().keep_awake.write_generation, 1);
+
+        core.complete_keep_awake_toggle(
+            Err(std::io::ErrorKind::PermissionDenied.into()),
+            config.try_write(),
+            &logger,
+        );
+        assert!(core.keep_awake_enabled);
+        assert!(core.keep_awake_toggle_failed);
+        assert_eq!(observations.borrow().keep_awake.write_generation, 1);
+        assert!(matches!(
+            tray_changes.try_recv(),
+            Err(tokio::sync::mpsc::error::TryRecvError::Empty)
+        ));
+        core.complete_keep_awake_toggle(Ok(false), Some(config.try_write().unwrap()), &logger);
+        assert!(!core.keep_awake_enabled);
+        assert!(core.tray_state(Default::default()).keep_awake_apply_failed);
+        assert!(!core.keep_awake_toggle_failed);
+        assert_eq!(observations.borrow().keep_awake.failure, Some(failure));
+        assert_eq!(observations.borrow().keep_awake.write_generation, 2);
+        assert!(!tray_changes.try_recv().unwrap().enabled);
+        drop(config);
+        drop(logger);
         fs::remove_dir_all(dir).unwrap();
     }
 

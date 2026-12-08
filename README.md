@@ -22,9 +22,9 @@ Its engine follows explicit, deterministic rules, with traceable causes, reversi
 - **Per-monitor handling.** PowerTamer started when the owner's DisplayPort monitor entered a
   hot-plug loop whenever the output went dark. Explorer, DWM and the GPU container leaked memory
   until the PC crashed. Opt-in DDC/CI control helps prevent that kind of failure and offers finer
-  per-monitor power choices. [Proposed ADR 0011](docs/adr/0011-monitor-capabilities.md) describes
-  how PowerTamer would learn each monitor's behaviour on its connection. Windows' own handling
-  is enough for most users.
+  per-monitor power choices. [ADR 0011](docs/adr/0011-monitor-capabilities.md) (accepted, not yet
+  implemented) describes how PowerTamer will learn each monitor's behaviour on its connection.
+  Windows' own handling is enough for most users.
 - **CPU limits when idle.** A drowsy processor profile (boost off, EPP towards efficiency, E-core
   preference) that still lets cores wake on demand.
 - **Optional GPU module.** NVIDIA idle limits and refresh-rate lowering, through an elevated helper
@@ -40,8 +40,8 @@ Its engine follows explicit, deterministic rules, with traceable causes, reversi
 | [`assets/icons/`](assets/icons/) | App and tray SVG sources, icon builder crate, and generated assets |
 | [`tools/icon-tuner/`](tools/icon-tuner/) | Browser-based geometry explorer for tuning icon sources |
 | [`docs/spec.md`](docs/spec.md) | Design notes: tiers, modules, coexistence rules |
-| [`docs/adr/`](docs/adr/) | Architecture decisions (UI stack, CSS architecture, interface language, tier state machine, mutation journal) |
-| [`docs/research/`](docs/research/) | Research inputs with their prompts: market, UI stack, CSS architecture (in French), Windows platform behaviour (in English) |
+| [`docs/adr/`](docs/adr/README.md) | Architecture decision index |
+| [`docs/research/`](docs/research/) | Research inputs with their prompts: market, UI stack, CSS architecture (in French), Windows platform behaviour and displays in a locked session (in English) |
 | [`prototypes/pa278qv-guard/`](prototypes/pa278qv-guard/) | The frozen prototype that started the project |
 
 ## Origin

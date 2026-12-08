@@ -8,12 +8,12 @@
   import InfoBar from '../components/InfoBar.svelte';
   import NavigationView from '../components/NavigationView.svelte';
   import { setLocale, t } from '../i18n.svelte';
-  import { createSectionClient, settingsPages, type SectionSnapshot, type SettingsPage } from '../section-client';
+  import { createSectionClient, settingsPages, type SettingsPage } from '../section-client';
   import GeneralPage from './GeneralPage.svelte';
   import KeepAwakePage from './KeepAwakePage.svelte';
   import StatusPage from './StatusPage.svelte';
   import TiersPage from './TiersPage.svelte';
-  import { reasonKey } from './section-presentation';
+  import { reasonKey, sectionNoticeKey } from './section-presentation';
 
   let { systemLanguage }: { systemLanguage: string } = $props();
   const client = createSectionClient({ invoke, listen });
@@ -30,50 +30,46 @@
   const snapshot = $derived($sections.snapshots[page]);
   const busy = $derived($sections.pending !== undefined || $sections.connection !== 'connected');
   const notice = $derived($sections.notice);
-  let lastSimulated = $state(false);
-  const simulated = $derived(snapshot ? snapshot.capability.simulated === true ||
-    snapshot.observed_context.simulated === true || snapshot.effective_tier_and_control.simulated === true :
-    lastSimulated);
+  const simulated = $derived(snapshot?.capability.simulated === true ||
+    snapshot?.observed_context.simulated === true || snapshot?.effective_tier_and_control.simulated === true);
   // Keep the numeric draft editors mounted during navigation and reconnect.
-  let lastTiers = $state.raw<SectionSnapshot>();
-  const tiers = $derived($sections.snapshots.tiers ?? lastTiers);
-  const scenario = $derived(snapshot?.observed_context.scenario);
-  const sectionNotice = $derived.by(() => {
-    switch (scenario) {
-      case 'degraded': return 'ui-section-degraded';
-      case 'unsupported': return 'ui-section-unsupported';
-      case 'conflict': return 'ui-section-conflict';
-      case 'unknown': return 'ui-section-unknown';
-      default: return snapshot?.capability.write_role === 'unsupported' ? 'ui-section-unsupported' : undefined;
-    }
-  });
-  const writeOutcome = $derived(notice?.kind === 'uncertain' || notice?.kind === 'not_dispatched' ? notice : undefined);
-  const writeOutcomeKey = $derived(writeOutcome?.kind === 'uncertain'
-    ? 'ui-patch-uncertain' : 'ui-patch-not-dispatched');
+  const tiers = $derived($sections.snapshots.tiers);
+  const sectionNotice = $derived(snapshot && sectionNoticeKey(snapshot));
+  const reviewNotice = $derived(notice?.kind === 'uncertain' ? notice : undefined);
+  const outcomeKeys = {
+    not_dispatched: 'ui-patch-not-dispatched',
+    not_persisted: 'ui-patch-not-persisted',
+    persisted_apply_failed: 'ui-patch-persisted-apply-failed',
+    uncertain: 'ui-patch-uncertain',
+  };
+  const outcomeKey = $derived(notice && notice.kind !== 'stale' && notice.kind !== 'rejected'
+    ? outcomeKeys[notice.kind] : undefined);
   const pageNotice = $derived.by(() => {
-    if ($sections.connection === 'disconnected') {
+    if ($sections.connection === 'disconnected' || $sections.connection === 'degraded') {
       return {
-        title: writeOutcome ? t(writeOutcomeKey) : t('ui-disconnected'),
-        message: t(writeOutcome ? 'ui-patch-reconnect-message' : 'ui-disconnected-message'),
+        title: t(outcomeKey ?? ($sections.connection === 'degraded' ? 'ui-invalid-baseline' : 'ui-disconnected')),
+        message: t(snapshot ? 'ui-stale-settings' : outcomeKey ? 'ui-patch-reconnect-message' :
+          $sections.connection === 'degraded' ? 'ui-invalid-baseline-message' : 'ui-disconnected-message'),
         tone: 'caution' as const, action: 'reconnect',
       };
     }
-    if ($sections.connection === 'loading') return { title: t('ui-loading') };
-    if (writeOutcome) {
+    if ($sections.connection === 'loading') {
+      return { title: t('ui-loading'), message: snapshot ? t('ui-stale-settings') : undefined };
+    }
+    if (notice && (outcomeKey || notice.section === page)) {
+      const fallback = outcomeKey ? `${outcomeKey}-message` : 'ui-patch-rejected-message';
+      const message = notice.kind === 'stale' ? 'ui-patch-stale-message' :
+        notice.code === 'out_of_bounds' ? 'ui-patch-bounds' :
+        notice.code === 'invariant_violation' ? 'tiers-patch-gap' :
+        reasonKey(notice.reason ?? notice.code, fallback);
       return {
-        title: t(writeOutcomeKey), message: t(`${writeOutcomeKey}-message`),
-        tone: 'caution' as const, action: 'review', dismissible: true,
+        title: t(outcomeKey ?? `ui-patch-${notice.kind}`), message: t(message),
+        tone: 'caution' as const, action: reviewNotice ? 'review' : undefined, dismissible: true,
       };
     }
     if (!snapshot) return { title: t('ui-section-missing') };
-    if (notice?.section === page) {
-      const message = notice.kind === 'stale' ? 'ui-patch-stale-message' :
-        notice.code === 'out_of_bounds' ? 'ui-patch-bounds' :
-        notice.code === 'invariant_violation' ? 'tiers-patch-gap' : 'ui-patch-rejected-message';
-      return { title: t(`ui-patch-${notice.kind}`), message: t(message), tone: 'caution' as const, dismissible: true };
-    }
     if (sectionNotice) {
-      const reason = reasonKey(snapshot.capability.unavailable_reason);
+      const reason = reasonKey(snapshot.capability.unavailable_reason ?? snapshot.capability.owner_hint);
       return {
         title: t(sectionNotice), message: reason === 'ui-reason-read-only' ? undefined : t(reason),
         tone: 'caution' as const,
@@ -84,7 +80,7 @@
 
   let drawer: HTMLDialogElement;
   let drawerOpen = $state(false);
-  let menuButton: HTMLButtonElement;
+  let menuButton = $state<HTMLButtonElement>();
   let heading: HTMLHeadingElement;
   let main: HTMLElement;
   const drawerId = $props.id();
@@ -101,12 +97,6 @@
       wide.removeEventListener('change', closeOnResize);
       client.close();
     };
-  });
-
-  $effect(() => {
-    if ($sections.snapshots.tiers) lastTiers = $sections.snapshots.tiers;
-    if (snapshot) lastSimulated = snapshot.capability.simulated === true ||
-      snapshot.observed_context.simulated === true || snapshot.effective_tier_and_control.simulated === true;
   });
 
   $effect(() => {
@@ -132,8 +122,11 @@
     void notice;
     const focused = document.activeElement;
     if (focused && main?.contains(focused)) {
+      const setting = focused.closest<HTMLElement>('[data-setting]');
       void tick().then(() => {
-        if (document.activeElement === document.body) heading.focus();
+        if (document.activeElement === document.body) {
+          (setting?.checkVisibility() ? setting : heading).focus();
+        }
       });
     }
   });
@@ -156,7 +149,7 @@
     drawerOpen = false;
     // Heading text changes with the page, so announce it after Svelte renders.
     if (focusHeading) await tick();
-    if (!drawer.open) (focusHeading ? heading : menuButton).focus();
+    if (!drawer.open) (focusHeading ? heading : menuButton)?.focus();
   }
 
   function dismissDrawer(event: Event): void {
@@ -167,14 +160,15 @@
   }
 
   async function reviewWrite(): Promise<void> {
-    if (!writeOutcome) return;
-    const { section, field } = writeOutcome;
+    if (!reviewNotice) return;
+    const { section, field } = reviewNotice;
     await selectPage(section);
     main.querySelector<HTMLElement>(`[data-setting="${CSS.escape(field)}"]`)?.focus();
   }
 
   function openDrawer(): void {
     if (drawer.open) return;
+    menuButton?.focus();
     drawer.showModal();
     drawerOpen = true;
     drawer.querySelector<HTMLButtonElement>('[aria-current="page"]')?.focus();
@@ -205,7 +199,8 @@
     </div>
   </div>
   <dialog class="pt-nav-drawer" id={drawerId} aria-label={t('ui-navigation')} closedby="any"
-    bind:this={drawer} oncancel={dismissDrawer}>
+    bind:this={drawer} oncancel={dismissDrawer}
+    onclose={() => { if (!drawer.open) drawerOpen = false; }}>
     <div class="pt-nav-header">
       <button class="pt-hamburger" type="button" aria-label={t('ui-close-menu')} onclick={() => closeDrawer()}>
         {@render hamburger()}
@@ -230,8 +225,8 @@
               onclick={() => { void client.refresh(); }}>
               {t('ui-reconnect')}
             </Button>
-          {:else if pageNotice?.action === 'review' && writeOutcome &&
-              $sections.snapshots[writeOutcome.section]?.desired_settings.values[writeOutcome.field]}
+          {:else if pageNotice?.action === 'review' && reviewNotice &&
+              $sections.snapshots[reviewNotice.section]?.desired_settings.values[reviewNotice.field]}
             <Button onclick={reviewWrite}>{t('ui-review-current-value')}</Button>
           {/if}
         {/snippet}

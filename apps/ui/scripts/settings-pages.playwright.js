@@ -11,8 +11,7 @@ async (page) => {
   }
 
   async function focused(locator) {
-    const element = await locator.elementHandle();
-    await page.waitForFunction((element) => document.activeElement === element, element);
+    await locator.and(page.locator(':focus')).waitFor({ timeout: 6000 });
   }
 
   async function closeToMenu() {
@@ -29,13 +28,21 @@ async (page) => {
   }
 
   await page.setViewportSize({ width: 600, height: 800 });
-  await main.getByText('This section’s state is unknown').waitFor();
-  await main.getByText('Simulated data', { exact: true }).waitFor();
-  equal(await main.locator('aside').count(), 1, 'Simulation shares the page with one notice');
+  await main.getByRole('region', { name: 'Effective tier' }).getByText('Unavailable').waitFor();
+  await main.getByRole('region', { name: 'Control mode' }).getByText('Unavailable').waitFor();
+  await main.getByText('On short-term power').waitFor();
+  equal(await main.locator('aside strong').count(), 0, 'The real Status section is normally read-only');
+  passed.push('Real Status shows unavailable tiers and short-term power without a false error');
 
   await menu.press('Enter');
   await focused(drawer.getByRole('button', { name: 'Status', exact: true }));
+  await drawer.evaluate((dialog) => {
+    const menu = document.querySelector(`button[aria-controls="${CSS.escape(dialog.id)}"]`);
+    dialog.addEventListener('cancel', () => { window.drawerCancelFocusedMenu = document.activeElement === menu; },
+      { once: true });
+  });
   await page.keyboard.press('Escape');
+  equal(await page.evaluate(() => window.drawerCancelFocusedMenu), true, 'Escape restores focus during cancel');
   await closeToMenu();
   await menu.click();
   await drawer.waitFor();
@@ -44,16 +51,49 @@ async (page) => {
   await menu.click();
   await drawer.getByRole('button', { name: 'Status', exact: true }).click();
   await closeToMenu();
+  await menu.click();
+  await drawer.getByRole('button', { name: 'Close menu' }).click();
+  await closeToMenu();
   await navigate('Keep-awake');
-  passed.push('Drawer restores menu focus on Escape, backdrop and same-page selection, and heading focus on page change');
+  passed.push('Drawer restores menu focus on Escape, backdrop, Close and same-page selection, and heading focus on page change');
 
-  const competitors = main.getByRole('listitem');
+  const live = main.getByRole('region', { name: 'Current Windows session' });
+  equal(await main.getByRole('switch', { name: 'Keep the PC awake' }).isChecked(), false, 'Saved preference is off');
+  await live.getByText(/Keep-awake for this session:.*On/).waitFor();
+  await live.getByText(/Windows power request:.*Unknown/).waitFor();
+  await live.getByText(/could not update the language/).waitFor();
+  const setKeepAwake = (fields) => page.evaluate((fields) => window.settingsFixture.setKeepAwake(fields), fields);
+  await setKeepAwake({ active: null, session_enabled: null, reason_error: null, apply_pending: true });
+  await live.getByText(/Keep-awake for this session:.*Unknown/).waitFor();
+  await live.getByText(/Waiting for Windows/).waitFor();
+  await setKeepAwake({ active: false, session_enabled: true, apply_pending: false, apply_error: 'power_set_request_failed' });
+  await live.getByText(/Windows power request:.*Inactive/).waitFor();
+  await live.getByText(/could not update the Windows power request/).waitFor();
+  await setKeepAwake({ active: true, apply_error: null });
+  await live.getByText(/Windows power request:.*Active/).waitFor();
+  passed.push('Keep-awake distinguishes account preference, session intent, pending apply, errors and Windows request state');
+
+  const nextWrite = (outcome) => page.evaluate((outcome) => window.settingsFixture.nextWrite(outcome), outcome);
+  const preference = main.getByRole('switch', { name: 'Keep the PC awake' });
+  await nextWrite('persisted_apply_failed');
+  await preference.click();
+  await main.getByText('The change was saved but could not be applied').waitFor();
+  equal(await preference.isChecked(), true, 'Saved Keep-awake preference is confirmed');
+  await live.getByText(/Windows power request:.*Inactive/).waitFor();
+  await main.getByRole('button', { name: 'Dismiss change notice' }).click();
+  passed.push('Persisted apply failure shows the saved preference alongside the failed live request');
+
+  const otherTools = main.getByRole('region', { name: 'Other keep-awake tools' });
+  const competitors = otherTools.locator('ul > li').filter({ has: page.locator('ul') });
+  await otherTools.getByText(/PowerToys Awake.*Unknown/).waitFor();
+  await otherTools.getByText(/Detected from:.*Running process and configuration file/).waitFor();
+  await otherTools.getByText(/Saved settings evidence:.*Out of date/).waitFor();
   const previousFirst = await competitors.first().elementHandle();
   await page.evaluate(() => window.settingsFixture.reorder());
   equal((await competitors.first().textContent()).includes('Caffeine'), true, 'Competitor order updates');
   equal(await competitors.last().evaluate((node, previous) => node === previous, previousFirst), true,
     'The existing PowerToys competitor node moves with its tool identity');
-  passed.push('Competitor reordering preserves DOM identity');
+  passed.push('Real competitor evidence shows source, freshness and unknown live state while preserving DOM identity');
 
   await navigate('General');
   const locale = main.getByRole('combobox');
@@ -61,13 +101,16 @@ async (page) => {
   await main.getByRole('heading', { name: 'Général', exact: true }).waitFor();
   await locale.selectOption('en');
   await main.getByRole('heading', { name: 'General', exact: true }).waitFor();
-  const tray = main.getByRole('switch', { name: 'Show the PowerTamer tray icon' });
-  await tray.click();
-  await page.waitForFunction(() => document.querySelector('[data-setting="tray_icon_enabled"] input')?.checked);
-  await page.evaluate(() => window.settingsFixture.yieldGeneral());
-  await tray.waitFor({ state: 'hidden' });
-  await main.getByText('Another tool manages this setting.').first().waitFor();
-  passed.push('General uses the confirmed language and presents the tray preference according to capability');
+  await main.getByText(/Applies to the settings window, tray menu/).waitFor();
+  await main.getByText('Changing tray icon visibility is unavailable.').waitFor();
+  equal(await main.getByRole('switch').count(), 0, 'The unsupported tray setting cannot be written');
+  await page.evaluate(() => window.settingsFixture.yieldGeneral('config_unreadable'));
+  await locale.waitFor({ state: 'hidden' });
+  await main.getByText('This section has limited functionality').waitFor();
+  await main.getByText('PowerTamer could not read the saved settings.').first().waitFor();
+  await page.evaluate(() => window.settingsFixture.yieldGeneral('config_unavailable'));
+  await main.getByText('This section is unavailable').waitFor();
+  passed.push('General shows confirmed locale scope, the unsupported tray action and real config notices');
 
   await navigate('Tiers');
   const writesBeforeTiers = await page.evaluate(() => window.settingsFixture.requests.length);
@@ -77,6 +120,7 @@ async (page) => {
   const field = row.getByRole('spinbutton');
   const apply = row.getByRole('button', { name: /^Apply/ });
   const review = row.getByRole('button', { name: /^Review the draft/ });
+  const reset = row.getByRole('button', { name: /^Reset/ });
   const dialog = page.getByRole('dialog', { name: 'Single-core load threshold for leaving Drowsy' });
   const current = (value) => row.getByText(new RegExp(`Current value:.*${value}`));
   const requests = () => page.evaluate((count) => window.settingsFixture.requests.slice(count), writesBeforeTiers);
@@ -117,14 +161,22 @@ async (page) => {
 
   await field.fill('75');
   await field.press('Enter');
-  await page.evaluate(() => window.settingsFixture.reconnect());
+  await page.evaluate(() => window.settingsFixture.emptyBaseline());
+  await main.getByText('PowerTamer could not read the settings').waitFor();
+  await main.getByText(/These are the last settings received/).waitFor();
+  equal(await field.inputValue(), '75', 'Empty baseline preserves the visible draft');
+  equal(await field.isDisabled(), true, 'Empty baseline closes write admission');
+  await page.evaluate(() => window.settingsFixture.disconnect());
+  await main.getByText('PowerTamer is disconnected').waitFor();
+  equal(await field.inputValue(), '75', 'Disconnect preserves the visible draft');
+  await page.evaluate(() => window.settingsFixture.resync());
   await review.click();
   await dialog.getByText(/Draft value:.*75/).waitFor();
   await dialog.getByRole('button', { name: 'Discard draft' }).click();
   equal((await requests()).length, 1, 'Conflicting and old-epoch drafts never reach IPC');
-  passed.push('Numeric proposals stay local and require an explicit Apply against compatible evidence');
+  passed.push('Numeric proposals stay local and survive stale baselines, disconnects and conflicting evidence');
 
-  await page.evaluate(() => window.settingsFixture.loseReply());
+  await nextWrite('uncertain');
   await field.fill('80');
   await apply.click();
   await main.getByText('The change could not be confirmed').waitFor();
@@ -132,8 +184,57 @@ async (page) => {
   await focused(row);
   await current(80).waitFor();
   await review.waitFor();
-  await main.getByText('Simulated data', { exact: true }).waitFor();
   equal((await requests()).length, 2, 'The uncertain write is never resent');
   passed.push('An uncertain result offers the re-read value and keeps the draft in review');
+  await review.click();
+  await dialog.getByRole('button', { name: 'Discard draft' }).click();
+
+  await field.fill('77');
+  await field.press('Enter');
+  await field.fill('100');
+  await nextWrite('not_persisted');
+  await reset.click();
+  await main.getByText('The change was not saved').waitFor();
+  await focused(reset);
+  equal(await field.inputValue(), '77', 'Failed Reset retains the draft');
+  await row.getByText('Enter a number within the range shown.').waitFor();
+  await current(80).waitFor();
+  passed.push('Failed Reset retains the draft, validation and focus');
+
+  await nextWrite('uncertain_before_save');
+  await reset.click();
+  await main.getByText('The change could not be confirmed').waitFor();
+  await focused(reset);
+  equal(await field.inputValue(), '77', 'Uncertain Reset retains the draft');
+  await row.getByText('Enter a number within the range shown.').waitFor();
+  await review.waitFor();
+  await current(80).waitFor();
+  passed.push('Uncertain Reset keeps the draft and validation in review and preserves focus');
+
+  await nextWrite('old_epoch');
+  await reset.click();
+  await review.waitFor();
+  equal(await field.inputValue(), '77', 'A late successful Reset from the old epoch retains the draft');
+  await focused(reset);
+  passed.push('A late old-epoch Reset cannot clear the draft');
+
+  await nextWrite('uncertain');
+  await reset.click();
+  await main.getByText('The change could not be confirmed').waitFor();
+  await current(50).waitFor();
+  await reset.waitFor({ state: 'hidden' });
+  await focused(row);
+  equal(await field.inputValue(), '77', 'Uncertain saved Reset still retains the draft');
+  passed.push('Uncertain Reset moves focus to the setting if the Reset control disappears');
+
+  await setTier('drowsy_exit_core_pct', 80);
+  await reset.click();
+  await current(50).waitFor();
+  equal(await field.inputValue(), '50', 'Confirmed Reset restores the default editor value');
+  await row.getByText('Enter a number within the range shown.').waitFor({ state: 'hidden' });
+  await reset.waitFor({ state: 'hidden' });
+  await focused(row);
+  equal((await requests()).length, 7, 'One IPC write per deliberate Apply or Reset');
+  passed.push('Confirmed Reset clears the numeric draft and validation and restores focus to the setting');
   return passed;
 }

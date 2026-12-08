@@ -135,17 +135,19 @@ test('a more recent change event wins over a delayed patch reply', async () => {
   const latest = settings(3, false);
   h.change(latest);
   h.requests.at(-1).resolve(settings(2, true));
-  await patch;
+  assert.equal(await patch, 'applied');
   assert.equal(h.tiers, latest);
   h.close();
 });
 
-test('stale revision refreshes the section without replaying the patch', async () => {
+test('a typed revision conflict refreshes the section without replaying the patch', async () => {
   const h = harness();
   const initial = settings(1, false);
   await start(h, initial);
   const patch = h.patch(initial, 'enabled', enable);
-  h.requests.at(-1).reject({ error_code: 'revision_conflict' });
+  h.requests.at(-1).reject({
+    error_code: 'revision_conflict', details: { write_outcome: 'not_persisted', current_revision: 2 },
+  });
   await Promise.resolve();
   const read = h.requests.at(-1);
   assert.equal(read.command, 'section_get');
@@ -203,16 +205,18 @@ test('an authorization rejection can refresh capability at the same revision', a
   h.close();
 });
 
-test('an uncertain patch re-reads the actual value without replaying the write', async () => {
+test('an interrupted pipe write reconnects with cached values and never replays', async () => {
   const h = harness();
   const initial = thresholds(1);
   await start(h, initial);
   const patch = h.patch(initial, exitField, changeExit, exitDependencies);
   h.disconnect();
-  h.requests.at(-1).reject({ error_code: 'degraded', details: { write_outcome: 'uncertain' } });
+  h.requests.at(-1).reject({
+    error_code: 'degraded', details: { write_outcome: 'uncertain', unavailable_reason: 'pipe_unavailable' },
+  });
   assert.equal(await patch, 'uncertain');
   assert.equal(h.current.connection, 'loading');
-  assert.equal(h.tiers, undefined);
+  assert.equal(h.tiers, initial);
   assert.equal(h.current.notice.kind, 'uncertain');
   await h.patch(initial, exitField, changeExit, exitDependencies);
   assert.equal(h.requests.at(-1).command, 'section_list');
@@ -224,18 +228,74 @@ test('an uncertain patch re-reads the actual value without replaying the write',
   h.close();
 });
 
-test('a queued write reports not dispatched and a failed read leaves it visible on disconnect', async () => {
+for (const [outcome, details, reason] of [
+  ['not_dispatched', { unavailable_reason: 'pipe_unavailable' }, 'pipe_unavailable'],
+  ['not_persisted', { reason: 'config_unreadable' }, 'config_unreadable'],
+]) {
+  test(`${outcome} with degraded retains the healthy baseline and reports the reason`, async () => {
+    const h = harness();
+    const initial = thresholds(1);
+    const status = snapshot('status', 1);
+    await start(h, initial, status);
+    const result = h.patch(initial, exitField, changeExit, exitDependencies);
+    h.requests.at(-1).reject({ error_code: 'degraded', details: { ...details, write_outcome: outcome } });
+    assert.equal(await result, outcome);
+    assert.equal(h.current.connection, 'connected');
+    assert.equal(h.tiers, initial);
+    assert.equal(h.current.snapshots.status, status);
+    assert.equal(h.current.notice.reason, reason);
+    assert.deepEqual(h.requests.map(({ command }) => command), ['section_list', 'section_patch']);
+    h.close();
+  });
+}
+
+for (const outcome of ['persisted_apply_failed', 'uncertain', undefined]) {
+  test(`${outcome ?? 'untyped degraded'} reads the affected section on the healthy connection`, async () => {
+    const h = harness();
+    const initial = snapshot('keepAwake', 1, false);
+    const status = snapshot('status', 1);
+    await start(h, initial, status);
+    const result = h.patch(initial, 'enabled', enable);
+    const saved = {
+      ...snapshot('keepAwake', 2, true),
+      observed_context: { active: null, session_enabled: null, apply_pending: true },
+    };
+    const error = { error_code: 'degraded', details: { write_outcome: outcome } };
+    if (outcome === 'persisted_apply_failed') h.change(saved);
+    h.requests.at(-1).reject(error);
+    await Promise.resolve();
+    assert.equal(h.requests.at(-1).command, 'section_get');
+    assert.equal(await h.patch(initial, 'enabled', enable), undefined);
+    h.requests.at(-1).resolve(saved);
+    assert.equal(await result, outcome ?? 'uncertain');
+    assert.equal(h.current.connection, 'connected');
+    assert.equal(h.current.snapshots.status, status);
+    assert.equal(h.current.snapshots.keepAwake, saved);
+    assert.equal(h.current.snapshots.keepAwake.observed_context.apply_pending, true);
+    const live = {
+      ...saved, revision: 3,
+      observed_context: { active: true, session_enabled: true, apply_pending: false },
+    };
+    h.change(live);
+    assert.equal(h.current.snapshots.keepAwake, live);
+    assert.deepEqual(h.requests.map(({ command }) => command), ['section_list', 'section_patch', 'section_get']);
+    h.close();
+  });
+}
+
+test('a later event updates the live state after a successful reply', async () => {
   const h = harness();
-  const initial = settings(1, false);
+  const initial = snapshot('keepAwake', 1, false);
   await start(h, initial);
-  const patch = h.patch(initial, 'enabled', enable);
-  h.requests.at(-1).reject({ error_code: 'degraded', details: { write_outcome: 'not_dispatched' } });
-  assert.equal(await patch, 'not_dispatched');
-  assert.equal(h.requests.at(-1).command, 'section_list');
-  h.requests.at(-1).reject({ error_code: 'degraded' });
-  await Promise.resolve();
-  assert.equal(h.current.connection, 'disconnected');
-  assert.equal(h.current.notice.kind, 'not_dispatched');
+  const result = h.patch(initial, 'enabled', enable);
+  const confirmed = snapshot('keepAwake', 2, true);
+  h.requests.at(-1).resolve(confirmed);
+  assert.equal(await result, 'applied');
+  h.change({ ...confirmed, observed_context: { active: false } });
+  assert.equal(h.current.snapshots.keepAwake, confirmed);
+  const updated = { ...confirmed, revision: 3, observed_context: { active: true } };
+  h.change(updated);
+  assert.equal(h.current.snapshots.keepAwake, updated);
   h.close();
 });
 
@@ -245,11 +305,47 @@ test('a disconnect during a patch invalidates any late response', async () => {
   await start(h, initial);
   const patch = h.patch(initial, 'enabled', enable);
   h.disconnect();
-  assert.equal(h.tiers, undefined);
+  assert.equal(h.tiers, initial);
   h.requests.at(-1).resolve(settings(2, true));
-  await patch;
+  assert.equal(await patch, undefined);
   assert.equal(h.current.connection, 'disconnected');
-  assert.deepEqual(h.current.snapshots, {});
+  assert.deepEqual(h.current.snapshots, { tiers: initial });
+  h.close();
+});
+
+for (const rejects of [false, true]) {
+  test(`an old epoch's late write ${rejects ? 'error' : 'success'} cannot change drafts or notices`, async () => {
+    const h = harness();
+    const initial = thresholds(1);
+    await start(h, initial);
+    const write = h.patch(initial, exitField, changeExit, exitDependencies);
+    const request = h.requests.at(-1);
+    const baseline = thresholds(1, 60, 25, 'second');
+    h.resync(baseline);
+    if (rejects) request.reject({ error_code: 'degraded', details: { write_outcome: 'persisted_apply_failed' } });
+    else request.resolve(thresholds(2, 55));
+    assert.equal(await write, undefined);
+    assert.equal(h.current.notice, undefined);
+    assert.equal(h.tiers, baseline);
+    assert.equal(h.requests.length, 2);
+    h.close();
+  });
+}
+
+test('a late read-back cannot return an outcome for a newer epoch', async () => {
+  const h = harness();
+  const initial = thresholds(1);
+  await start(h, initial);
+  const write = h.patch(initial, exitField, changeExit, exitDependencies);
+  h.requests.at(-1).reject({ error_code: 'degraded', details: { write_outcome: 'uncertain' } });
+  await Promise.resolve();
+  const read = h.requests.at(-1);
+  const baseline = thresholds(1, 50, 25, 'second');
+  h.resync(baseline);
+  read.resolve(thresholds(2, 55));
+  assert.equal(await write, undefined);
+  assert.equal(h.tiers, baseline);
+  assert.equal(h.current.notice, undefined);
   h.close();
 });
 
@@ -306,15 +402,15 @@ for (const [name, latest] of [
   });
 }
 
-test('an idle disconnect clears snapshots and ignores section changes until reconnect', async () => {
+test('an idle disconnect holds cached snapshots and ignores section changes until reconnect', async () => {
   const h = harness();
   await start(h, settings(2, true));
   h.disconnect();
   h.change(settings(3, false));
   assert.equal(h.current.connection, 'disconnected');
-  assert.equal(h.tiers, undefined);
+  assert.equal(h.tiers.revision, 2);
   assert.equal(h.current.notice, undefined);
-  await start(h, settings(1, false));
+  await start(h, settings(1, false, 'second'));
   assert.equal(h.current.connection, 'connected');
   assert.equal(h.tiers.revision, 1);
   h.close();
@@ -325,10 +421,58 @@ test('a failed initial read leaves the client disconnected and can be retried', 
   const refresh = h.refresh();
   await Promise.resolve();
   await Promise.resolve();
-  h.requests[0].reject({ error_code: 'degraded', details: { unavailable_reason: 'pipe_unavailable' } });
+  h.requests[0].reject({ error_code: 'unauthorized_writer' });
   await refresh;
   assert.equal(h.current.connection, 'disconnected');
   await start(h, settings(1, false));
   assert.equal(h.current.connection, 'connected');
+  h.close();
+});
+
+test('an empty resync blocks dispatch and retains cached values until a valid baseline arrives', async () => {
+  const h = harness();
+  const initial = thresholds(1);
+  await start(h, initial);
+  h.resync();
+  assert.equal(h.current.connection, 'degraded');
+  assert.equal(h.tiers, initial);
+  h.change(thresholds(2));
+  assert.equal(await h.patch(initial, exitField, changeExit, exitDependencies), undefined);
+  assert.equal(h.requests.length, 1);
+  const next = thresholds(1, 50, 25, 'second');
+  h.resync(next);
+  assert.equal(h.current.connection, 'connected');
+  assert.equal(h.tiers, next);
+  assert.equal(await h.patch(initial, exitField, changeExit, exitDependencies), 'stale');
+  assert.equal(h.requests.length, 1);
+  h.close();
+});
+
+test('an empty list reply degrades the client and permits a bounded, deliberate retry', async () => {
+  const h = harness();
+  await start(h);
+  assert.equal(h.current.connection, 'degraded');
+  assert.deepEqual(h.current.snapshots, {});
+  const initial = thresholds(1);
+  assert.equal(await h.patch(initial, exitField, changeExit, exitDependencies), undefined);
+  assert.equal(h.requests.length, 1);
+  await start(h, initial);
+  assert.equal(h.current.connection, 'connected');
+  assert.equal(h.tiers, initial);
+  assert.equal(h.requests.length, 2);
+  h.close();
+});
+
+test('a degraded list reply marks cached values stale without treating the pipe as disconnected', async () => {
+  const h = harness();
+  const initial = thresholds(1);
+  await start(h, initial);
+  const refresh = h.refresh();
+  h.requests.at(-1).reject({ error_code: 'degraded' });
+  await refresh;
+  assert.equal(h.current.connection, 'degraded');
+  assert.equal(h.tiers, initial);
+  assert.equal(await h.patch(initial, exitField, changeExit, exitDependencies), undefined);
+  assert.equal(h.requests.length, 2);
   h.close();
 });

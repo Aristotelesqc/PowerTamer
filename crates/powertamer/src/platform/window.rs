@@ -6,15 +6,18 @@ use crate::events::{
     Observation, map_console_display_state, map_end_session_flags, map_power_broadcast,
     map_power_source, map_user_presence, map_wts_session_change,
 };
+use crate::i18n::{LocalePreference, windows_ui_language};
+use crate::keep_awake::PowerFailure;
 use crate::log::{FieldValue, Logger};
+use crate::pipe::real::{ApplyOutcome, Config, Pipe, SectionWindow};
 pub use crate::platform::messages::{
     TIMER_ID_LEASE_STABILIZE, TIMER_ID_LOCK_DEADLINE, TIMER_ID_RESTORE_FOLLOWUP,
     TIMER_ID_STARTUP_RECONCILE,
 };
 use crate::platform::messages::{
-    TIMER_ID_TRAY_MENU, WM_APP_AUTOSTART_CHANGED, WM_APP_KEEP_AWAKE_LANGUAGE,
-    WM_APP_SYNC_LOCK_TIMER, WM_APP_SYNC_RESTORE_TIMER, WM_APP_TRAY_APPEARANCE,
-    WM_APP_TRAY_MENU_READY, WM_APP_TRAY_STATUS, WM_TRAY_CALLBACK,
+    TIMER_ID_TRAY_MENU, WM_APP_APPLY_KEEP_AWAKE, WM_APP_AUTOSTART_CHANGED,
+    WM_APP_KEEP_AWAKE_LANGUAGE, WM_APP_SYNC_LOCK_TIMER, WM_APP_SYNC_RESTORE_TIMER,
+    WM_APP_TRAY_APPEARANCE, WM_APP_TRAY_MENU_READY, WM_APP_TRAY_STATUS, WM_TRAY_CALLBACK,
 };
 use crate::platform::tray::{Adapter, opens_menu};
 use crate::tray::{
@@ -23,12 +26,13 @@ use crate::tray::{
 };
 use std::cell::{Cell, RefCell};
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
+use std::sync::mpsc::{self, Receiver, TryRecvError};
+use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
+use tokio::sync::OwnedSemaphorePermit;
 use windows_sys::Win32::Foundation::{
     GetLastError, HINSTANCE, HWND, LPARAM, LRESULT, SetLastError, TRUE, WPARAM,
 };
@@ -68,6 +72,7 @@ const TRAY_MENU_WAIT_MS: u32 = 500;
 pub struct WindowNotifier {
     hwnd: Arc<AtomicUsize>,
     tray_status_pending: Arc<AtomicBool>,
+    pending_locale: Arc<Mutex<Option<LocalePreference>>>,
 }
 
 impl WindowNotifier {
@@ -95,14 +100,23 @@ impl WindowNotifier {
         }
     }
 
+    fn notify_locale_changed(&self, preference: LocalePreference, logger: &Logger) {
+        *self.pending_locale.lock().unwrap() = Some(preference);
+        self.post(WM_APP_KEEP_AWAKE_LANGUAGE, logger);
+    }
+
     fn post(&self, message: u32, logger: &Logger) -> bool {
+        self.post_with_wparam(message, 0, logger)
+    }
+
+    fn post_with_wparam(&self, message: u32, wparam: WPARAM, logger: &Logger) -> bool {
         let raw = self.hwnd.load(Ordering::Acquire);
         if raw == 0 {
             return false;
         }
         let hwnd = raw as HWND;
         // SAFETY: `hwnd` is a live top-level window handle until cleared before DestroyWindow.
-        if unsafe { PostMessageW(hwnd, message, 0, 0) } == 0 {
+        if unsafe { PostMessageW(hwnd, message, wparam, 0) } == 0 {
             // SAFETY: GetLastError has no preconditions.
             let err = unsafe { GetLastError() };
             let log = if matches!(message, WM_APP_SYNC_LOCK_TIMER | WM_APP_SYNC_RESTORE_TIMER) {
@@ -120,6 +134,168 @@ impl WindowNotifier {
         true
     }
 }
+
+type ApplyResult = Result<(), PowerFailure>;
+
+#[derive(Default)]
+enum ApplyPhase {
+    #[default]
+    Idle,
+    Queued {
+        enabled: bool,
+    },
+    Started {
+        abandoned: bool,
+    },
+    Completed(ApplyResult),
+}
+
+#[derive(Default)]
+struct ApplyState {
+    ready: bool,
+    generation: usize,
+    phase: ApplyPhase,
+}
+
+#[derive(Default)]
+struct ApplyQueue {
+    state: Mutex<ApplyState>,
+    changed: Condvar,
+}
+
+impl ApplyQueue {
+    fn set_ready(&self, ready: bool) {
+        self.state.lock().unwrap().ready = ready;
+        self.changed.notify_all();
+    }
+
+    fn available(&self) -> bool {
+        let state = self.state.lock().unwrap();
+        state.ready && matches!(state.phase, ApplyPhase::Idle)
+    }
+
+    fn request(
+        &self,
+        enabled: bool,
+        budget: Duration,
+        post: impl FnOnce(usize) -> bool,
+    ) -> ApplyOutcome {
+        let generation = {
+            let mut state = self.state.lock().unwrap();
+            if !state.ready || !matches!(state.phase, ApplyPhase::Idle) {
+                return ApplyOutcome::NotApplied("keep_awake_apply_unavailable");
+            }
+            state.generation += 1;
+            state.phase = ApplyPhase::Queued { enabled };
+            state.generation
+        };
+        let posted = post(generation);
+        let budget = if posted { budget } else { Duration::ZERO };
+        let (mut state, _) = self
+            .changed
+            .wait_timeout_while(self.state.lock().unwrap(), budget, |state| {
+                state.ready && !matches!(state.phase, ApplyPhase::Completed(_))
+            })
+            .unwrap();
+        match state.phase {
+            ApplyPhase::Completed(result) => {
+                state.phase = ApplyPhase::Idle;
+                ApplyOutcome::Completed(result)
+            }
+            ApplyPhase::Queued { .. } => {
+                state.phase = ApplyPhase::Idle;
+                ApplyOutcome::NotApplied(if posted && state.ready {
+                    "keep_awake_apply_cancelled"
+                } else {
+                    "keep_awake_apply_unavailable"
+                })
+            }
+            ApplyPhase::Started { .. } => {
+                // Keep the native lane fenced until this generation publishes its observation.
+                state.phase = ApplyPhase::Started { abandoned: true };
+                ApplyOutcome::Uncertain(if state.ready {
+                    "keep_awake_apply_timeout"
+                } else {
+                    "keep_awake_completion_lost"
+                })
+            }
+            ApplyPhase::Idle => unreachable!("only the waiter can take its completion"),
+        }
+    }
+
+    fn begin(&self, generation: usize) -> Option<bool> {
+        let mut state = self.state.lock().unwrap();
+        if state.ready
+            && state.generation == generation
+            && let ApplyPhase::Queued { enabled } = state.phase
+        {
+            state.phase = ApplyPhase::Started { abandoned: false };
+            return Some(enabled);
+        }
+        None
+    }
+
+    fn finish(&self, generation: usize, result: ApplyResult) {
+        let mut state = self.state.lock().unwrap();
+        if state.generation == generation
+            && let ApplyPhase::Started { abandoned } = state.phase
+        {
+            state.phase = if abandoned {
+                ApplyPhase::Idle
+            } else {
+                ApplyPhase::Completed(result)
+            };
+            self.changed.notify_all();
+        }
+    }
+}
+
+/// Handoff to the window thread, which owns the resident power-request handle and tray.
+pub(crate) struct KeepAwakeApply {
+    notifier: WindowNotifier,
+    queue: ApplyQueue,
+    logger: Arc<Logger>,
+}
+
+impl KeepAwakeApply {
+    pub(crate) fn new(logger: Arc<Logger>) -> Self {
+        Self {
+            notifier: WindowNotifier::default(),
+            queue: ApplyQueue::default(),
+            logger,
+        }
+    }
+
+    fn close(&self) {
+        self.queue.set_ready(false);
+        self.notifier.clear();
+    }
+}
+
+impl SectionWindow for KeepAwakeApply {
+    fn available(&self) -> bool {
+        self.queue.available()
+    }
+
+    fn apply(&self, enabled: bool) -> ApplyOutcome {
+        // Leave time inside the connection's control deadline to publish the outcome.
+        self.queue.request(
+            enabled,
+            powertamer_contracts::CONTROL_TIMEOUT / 2,
+            |generation| {
+                self.notifier
+                    .post_with_wparam(WM_APP_APPLY_KEEP_AWAKE, generation, &self.logger)
+            },
+        )
+    }
+
+    fn locale_changed(&self, preference: LocalePreference) {
+        self.notifier
+            .notify_locale_changed(preference, &self.logger);
+    }
+}
+
+pub(crate) type TrayKeepAwakeResult = (std::io::Result<bool>, OwnedSemaphorePermit);
 
 /// Window-thread timer action requested by [`WindowObserver`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -166,8 +342,10 @@ pub trait WindowObserver {
 
     fn on_tray_toggle_keep_awake(
         &mut self,
-        _path: PathBuf,
-        _completion: Sender<std::io::Result<bool>>,
+        _config: Arc<Config>,
+        _enabled: bool,
+        _permit: OwnedSemaphorePermit,
+        _completion: mpsc::Sender<TrayKeepAwakeResult>,
     ) {
     }
 }
@@ -329,6 +507,45 @@ impl AutostartChange {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct WindowLanguage {
+    preference: LocalePreference,
+    effective: &'static str,
+}
+
+impl WindowLanguage {
+    pub(crate) fn startup(
+        config: Option<&Config>,
+        system_language: impl FnOnce() -> Option<String>,
+    ) -> Self {
+        let preference = config.map(Config::startup_locale).unwrap_or_default();
+        Self {
+            preference,
+            effective: preference.effective(system_language),
+        }
+    }
+
+    pub(crate) fn effective(self) -> &'static str {
+        self.effective
+    }
+
+    fn refresh(
+        &mut self,
+        notifier: &WindowNotifier,
+        system_language: impl FnOnce() -> Option<String>,
+    ) -> Refresh {
+        if let Some(preference) = notifier.pending_locale.lock().unwrap().take() {
+            self.preference = preference;
+        }
+        let locale = self.preference.effective(system_language);
+        if std::mem::replace(&mut self.effective, locale) == locale {
+            Refresh::StateChanged
+        } else {
+            Refresh::AppearanceChanged
+        }
+    }
+}
+
 struct WindowContext<'a> {
     logger: &'a Arc<Logger>,
     core: RefCell<&'a mut CoreState>,
@@ -340,20 +557,43 @@ struct WindowContext<'a> {
     quit_posted: Cell<bool>,
     panicked: Cell<bool>,
     keep_awake_language_pending: Cell<bool>,
-    tray_language: RefCell<Option<String>>,
+    language: Cell<WindowLanguage>,
     tray: Presentation,
     tray_appearance_pending: Cell<bool>,
     tray_menu_open: Cell<bool>,
     tray_menu_query: RefCell<TrayMenuQuery>,
     autostart_change: RefCell<AutostartChange>,
-    keep_awake_toggle: RefCell<Option<Receiver<std::io::Result<bool>>>>,
+    keep_awake_toggle: RefCell<Option<Receiver<TrayKeepAwakeResult>>>,
+    keep_awake_apply: Arc<KeepAwakeApply>,
+    section_pipe: RefCell<Option<Pipe>>,
     log_path: Option<&'a Path>,
 }
 
 impl WindowContext<'_> {
+    fn begin_section_shutdown(&self, ending_session: bool) {
+        self.keep_awake_apply.close();
+        if let Some(pipe) = self.section_pipe.borrow_mut().as_mut() {
+            pipe.begin_shutdown(ending_session);
+        }
+    }
+
     fn tray_adapter(&self, hwnd: HWND) -> Adapter<'_> {
-        Adapter::new(hwnd, self.logger)
+        Adapter::new(hwnd, self.logger, self.language.get().effective())
             .with_autostart_notice(self.autostart_change.borrow().notice_key())
+    }
+
+    fn refresh_language(&self, hwnd: HWND) {
+        let mut language = self.language.get();
+        let cause = language.refresh(&self.notifier, windows_ui_language);
+        self.language.set(language);
+        self.core
+            .borrow_mut()
+            .refresh_keep_awake_language(language.effective());
+        if cause == Refresh::AppearanceChanged && self.tray_menu_open.get() {
+            // SAFETY: The open tray menu belongs to this thread and will be rebuilt on opening.
+            unsafe { EndMenu() };
+        }
+        self.refresh_tray(hwnd, cause);
     }
 
     fn tray_state(&self) -> TrayState {
@@ -368,16 +608,16 @@ impl WindowContext<'_> {
         let Some(receiver) = pending.as_ref() else {
             return false;
         };
-        let result = match receiver.try_recv() {
-            Ok(result) => result,
+        let (result, permit) = match receiver.try_recv() {
+            Ok((result, permit)) => (result, Some(permit)),
             Err(TryRecvError::Empty) => return false,
-            Err(TryRecvError::Disconnected) => Err(std::io::ErrorKind::BrokenPipe.into()),
+            Err(TryRecvError::Disconnected) => (Err(std::io::ErrorKind::BrokenPipe.into()), None),
         };
         *pending = None;
         drop(pending);
         self.core
             .borrow_mut()
-            .complete_keep_awake_toggle(result, self.logger);
+            .complete_keep_awake_toggle(result, permit, self.logger);
         true
     }
 
@@ -538,14 +778,26 @@ impl WindowContext<'_> {
         }
         match item {
             MenuAction::ToggleKeepAwake => {
+                let enabled = !state.keep_awake_enabled;
+                let config = self.core.borrow().keep_awake_config();
                 if self.keep_awake_toggle.borrow().is_none()
-                    && let Some(path) = self.core.borrow().keep_awake_config_path()
+                    && let Some(config) = config
                 {
-                    let (completion, receiver) = mpsc::channel();
-                    self.observer
-                        .borrow_mut()
-                        .on_tray_toggle_keep_awake(path.to_owned(), completion);
-                    *self.keep_awake_toggle.borrow_mut() = Some(receiver);
+                    if let Some(permit) = config.try_write()
+                        && self.keep_awake_apply.available()
+                    {
+                        let (completion, receiver) = mpsc::channel();
+                        self.observer
+                            .borrow_mut()
+                            .on_tray_toggle_keep_awake(config, enabled, permit, completion);
+                        *self.keep_awake_toggle.borrow_mut() = Some(receiver);
+                    } else {
+                        self.core.borrow_mut().complete_keep_awake_toggle(
+                            Err(std::io::ErrorKind::WouldBlock.into()),
+                            None,
+                            self.logger,
+                        );
+                    }
                 }
                 self.refresh_tray(hwnd, Refresh::StateChanged);
             }
@@ -571,11 +823,14 @@ impl WindowContext<'_> {
 }
 
 /// Creates the hidden top-level notification window and runs the Win32 message loop until exit.
-pub fn run_event_loop(
+pub(crate) fn run_event_loop(
     logger: &Arc<Logger>,
     core: &mut CoreState,
     observer: &mut dyn WindowObserver,
     log_path: Option<&Path>,
+    language: WindowLanguage,
+    keep_awake_apply: Arc<KeepAwakeApply>,
+    on_ready: impl FnOnce(&mut CoreState) -> Option<Pipe>,
 ) -> Result<u8, &'static str> {
     // SAFETY: GetModuleHandleW(null) returns the current executable's HMODULE/HINSTANCE.
     let hinstance: HINSTANCE = unsafe { GetModuleHandleW(std::ptr::null()) };
@@ -620,7 +875,7 @@ pub fn run_event_loop(
         return Err("register_class");
     }
 
-    let notifier = WindowNotifier::default();
+    let notifier = keep_awake_apply.notifier.clone();
     // Convert to a raw pointer before CreateWindowExW and only access it via shared
     // references (&WindowContext) so re-entrant wnd_proc callbacks never alias &mut.
     let ctx_ptr = Box::into_raw(Box::new(WindowContext {
@@ -639,9 +894,11 @@ pub fn run_event_loop(
         tray_menu_query: RefCell::default(),
         autostart_change: RefCell::default(),
         keep_awake_toggle: RefCell::new(None),
+        keep_awake_apply: keep_awake_apply.clone(),
+        section_pipe: RefCell::default(),
         log_path,
         keep_awake_language_pending: Cell::new(false),
-        tray_language: RefCell::new(crate::i18n::windows_ui_language()),
+        language: Cell::new(language),
     }));
 
     let empty_title = [0u16; 1];
@@ -689,6 +946,12 @@ pub fn run_event_loop(
             .on_window_ready(logger, display_registered, notifier.clone());
     apply_window_commands(hwnd, logger, &init_cmds);
     ctx_ref.refresh_tray(hwnd, Refresh::StateChanged);
+    if !ctx_ref.quit_posted.get() {
+        keep_awake_apply.queue.set_ready(true);
+        ctx_ref
+            .section_pipe
+            .replace(on_ready(&mut ctx_ref.core.borrow_mut()));
+    }
 
     // SAFETY: MSG is a plain C struct where zeroed initialization is valid.
     let mut msg: MSG = unsafe { std::mem::zeroed() };
@@ -717,7 +980,8 @@ pub fn run_event_loop(
         }
     }
 
-    notifier.clear();
+    ctx_ref.begin_section_shutdown(ctx_ref.core.borrow().is_end_session_ending());
+    ctx_ref.keep_awake_toggle.take();
     // SAFETY: ctx_ptr remains valid until reclaimed below and is only accessed via shared &.
     unsafe { &*ctx_ptr }
         .registrations
@@ -742,6 +1006,9 @@ pub fn run_event_loop(
     // SAFETY: The context is still live. The message loop and window callbacks have returned.
     let ctx = unsafe { &*ctx_ptr };
     let panicked = ctx.panicked.get();
+    if let Some(pipe) = ctx.section_pipe.take() {
+        pipe.stop(ctx.core.borrow().is_end_session_ending());
+    }
     if !ctx.core.borrow().is_end_session_ending()
         && let AutostartChange::Pending { worker, .. } = ctx.autostart_change.take()
     {
@@ -896,6 +1163,7 @@ unsafe extern "system" fn wnd_proc(
                 // SAFETY: ptr was installed in WM_NCCREATE and outlives the message loop;
                 // only shared references (&WindowContext) are derived from it.
                 let ctx = unsafe { &*ptr };
+                ctx.begin_section_shutdown(false);
                 if let Ok(mut core) = ctx.core.try_borrow_mut() {
                     core.set_stop_reason("panic");
                 }
@@ -957,7 +1225,7 @@ fn handle_message(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESU
     let ctx = unsafe { &*ptr };
 
     if msg == WM_NCDESTROY {
-        ctx.notifier.clear();
+        ctx.begin_section_shutdown(false);
         // SAFETY: Clear GWLP_USERDATA before Box::from_raw reclaims WindowContext so no
         // subsequent message can reach freed memory.
         unsafe {
@@ -978,13 +1246,13 @@ fn handle_message(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESU
     }
 
     if msg == WM_DESTROY {
-        ctx.notifier.clear();
+        ctx.begin_section_shutdown(false);
         ctx.window_destroyed.set(true);
         ctx.tray_menu_query.borrow_mut().pending_tray_menu = None;
         // SAFETY: The window and its timer belong to this thread.
         unsafe { KillTimer(hwnd, TIMER_ID_TRAY_MENU) };
         if !ctx.core.borrow().is_end_session_ending() {
-            ctx.tray.remove(&Adapter::new(hwnd, ctx.logger), ctx.logger);
+            ctx.tray.remove(&ctx.tray_adapter(hwnd), ctx.logger);
         }
         ctx.registrations.unregister_all(hwnd, ctx.logger);
         // Drop the RefCell borrow before PostQuitMessage so no borrow spans a Win32 call.
@@ -1038,6 +1306,15 @@ fn handle_message(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESU
         ctx.refresh_tray(hwnd, Refresh::StateChanged);
         return 0;
     }
+
+    if msg == WM_APP_APPLY_KEEP_AWAKE {
+        if let Some(enabled) = ctx.keep_awake_apply.queue.begin(wparam) {
+            let result = ctx.core.borrow_mut().apply_keep_awake(enabled);
+            ctx.keep_awake_apply.queue.finish(wparam, result);
+            ctx.refresh_tray(hwnd, Refresh::StateChanged);
+        }
+        return 0;
+    }
     if msg == WM_APP_TRAY_APPEARANCE {
         ctx.tray_appearance_pending.set(false);
         ctx.refresh_tray(hwnd, Refresh::AppearanceChanged);
@@ -1054,28 +1331,15 @@ fn handle_message(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESU
 
     if msg == WM_APP_KEEP_AWAKE_LANGUAGE {
         ctx.keep_awake_language_pending.set(false);
-        ctx.core.borrow_mut().refresh_keep_awake_language();
-        let locale = crate::i18n::windows_ui_language();
-        let changed = *ctx.tray_language.borrow() != locale;
-        if changed {
-            ctx.tray_language.replace(locale);
-        }
-        ctx.refresh_tray(
-            hwnd,
-            if changed {
-                Refresh::AppearanceChanged
-            } else {
-                Refresh::StateChanged
-            },
-        );
+        ctx.refresh_language(hwnd);
         return 0;
     }
     // The broadcast can be reentrant. Coalesce it and recheck after returning to the loop.
-    if msg == WM_SETTINGCHANGE && !ctx.keep_awake_language_pending.replace(true) {
-        // SAFETY: The window is live. The private message carries no pointer payload.
-        if unsafe { PostMessageW(hwnd, WM_APP_KEEP_AWAKE_LANGUAGE, 0, 0) } == 0 {
-            ctx.keep_awake_language_pending.set(false);
-        }
+    if msg == WM_SETTINGCHANGE
+        && !ctx.keep_awake_language_pending.replace(true)
+        && !ctx.notifier.post(WM_APP_KEEP_AWAKE_LANGUAGE, ctx.logger)
+    {
+        ctx.keep_awake_language_pending.set(false);
     }
 
     if msg == WM_TIMER {
@@ -1123,14 +1387,20 @@ fn dispatch_window_observation(
     msg: u32,
     obs: Observation,
 ) -> LRESULT {
+    if matches!(
+        obs,
+        Observation::Close | Observation::EndSession { ending: true, .. }
+    ) {
+        ctx.begin_section_shutdown(matches!(obs, Observation::EndSession { ending: true, .. }));
+    }
     // Bind `action` and observer commands first so RefCell borrows are dropped before Win32 calls.
     let (action, cmds, keep_awake_changed) = {
         let mut core = ctx.core.borrow_mut();
         let mut observer = ctx.observer.borrow_mut();
-        let before = core.keep_awake_active();
+        let before = core.keep_awake_observation();
         let (action, cmds) =
             crate::core::dispatch_observation(&mut core, &mut **observer, ctx.logger, obs);
-        (action, cmds, before != core.keep_awake_active())
+        (action, cmds, before != core.keep_awake_observation())
     };
     apply_window_commands(hwnd, ctx.logger, &cmds);
 
@@ -1237,11 +1507,291 @@ fn to_wide(s: &str) -> Vec<u16> {
 }
 
 #[cfg(test)]
+#[test]
+fn closing_the_window_cancels_a_queued_power_request_apply() {
+    let queue = ApplyQueue::default();
+    queue.set_ready(true);
+    assert_eq!(
+        queue.request(true, Duration::from_secs(1), |generation| {
+            queue.set_ready(false);
+            assert_eq!(queue.begin(generation), None);
+            true
+        }),
+        ApplyOutcome::NotApplied("keep_awake_apply_unavailable")
+    );
+    assert!(!queue.available());
+}
+
+#[cfg(test)]
+#[test]
+fn timed_out_queued_apply_and_stale_completion_cannot_affect_the_next_generation() {
+    let queue = ApplyQueue::default();
+    queue.set_ready(true);
+    let old = Cell::new(0);
+    assert_eq!(
+        queue.request(true, Duration::ZERO, |generation| {
+            old.set(generation);
+            true
+        }),
+        ApplyOutcome::NotApplied("keep_awake_apply_cancelled")
+    );
+    assert!(queue.available());
+    assert_eq!(
+        queue.request(false, Duration::ZERO, |generation| {
+            assert_ne!(old.get(), generation);
+            assert_eq!(queue.begin(old.get()), None);
+            assert_eq!(queue.begin(generation), Some(false));
+            queue.finish(
+                old.get(),
+                Err(PowerFailure {
+                    code: "stale",
+                    error_code: 0,
+                }),
+            );
+            queue.finish(generation, Ok(()));
+            true
+        }),
+        ApplyOutcome::Completed(Ok(()))
+    );
+}
+
+#[cfg(test)]
+#[test]
+fn started_apply_fences_retries_until_its_late_completion() {
+    let queue = ApplyQueue::default();
+    queue.set_ready(true);
+    let started = Cell::new(0);
+    assert_eq!(
+        queue.request(true, Duration::from_millis(20), |generation| {
+            started.set(generation);
+            assert_eq!(queue.begin(generation), Some(true));
+            true
+        }),
+        ApplyOutcome::Uncertain("keep_awake_apply_timeout")
+    );
+    assert!(!queue.available());
+    assert_eq!(
+        queue.request(false, Duration::ZERO, |_| unreachable!()),
+        ApplyOutcome::NotApplied("keep_awake_apply_unavailable")
+    );
+    queue.finish(started.get(), Ok(()));
+    assert!(queue.available());
+}
+
+#[cfg(test)]
+#[test]
+fn closing_after_dispatch_returns_uncertain_and_keeps_admission_closed() {
+    let queue = ApplyQueue::default();
+    queue.set_ready(true);
+    let started = Cell::new(0);
+    assert_eq!(
+        queue.request(true, Duration::from_secs(1), |generation| {
+            started.set(generation);
+            assert_eq!(queue.begin(generation), Some(true));
+            queue.set_ready(false);
+            true
+        }),
+        ApplyOutcome::Uncertain("keep_awake_completion_lost")
+    );
+    queue.finish(started.get(), Ok(()));
+    assert!(!queue.available());
+}
+
+#[cfg(test)]
+#[test]
+fn startup_and_locale_notifications_use_the_same_language_for_tray_and_active_request() {
+    use crate::gate::{ConfigLock, win32::Win32ConfigLock};
+    use crate::platform::keep_awake::tests::FakePower;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{HWND_MESSAGE, PM_REMOVE, PeekMessageW};
+
+    let dir =
+        std::env::temp_dir().join(powertamer_contracts::windows_pipe::new_instance_id().unwrap());
+    std::fs::create_dir(&dir).unwrap();
+    std::fs::write(
+        dir.join("general.json"),
+        r#"{"schema_version":1,"settings":{"locale":"fr"}}"#,
+    )
+    .unwrap();
+    let lock = Win32ConfigLock::new(crate::paths::monitors_config_lock_path(&dir));
+    let config = Config::new(dir.clone(), lock.try_acquire_shared().unwrap().into());
+    let logger = Arc::new(Logger::open(&dir).unwrap());
+    let bridge = KeepAwakeApply::new(logger.clone());
+    // SAFETY: STATIC is a system class. The message-only test window is owned by this thread.
+    let hwnd = unsafe {
+        CreateWindowExW(
+            0,
+            windows_sys::w!("STATIC"),
+            std::ptr::null(),
+            0,
+            0,
+            0,
+            0,
+            0,
+            HWND_MESSAGE,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            std::ptr::null(),
+        )
+    };
+    assert!(!hwnd.is_null());
+    bridge.notifier.set_hwnd(hwnd);
+
+    let english = || Some("en-US".into());
+    let mut language = WindowLanguage::startup(Some(&config), english);
+    let power = FakePower::default();
+    let mut runtime = power.runtime(language.effective());
+    assert_eq!(runtime.set_live_enabled(true), Ok(()));
+    let reason = |locale| crate::i18n::keep_awake_reason(Some(locale), |_, code| panic!("{code}"));
+    let tray_text =
+        |locale| Adapter::new(hwnd, &logger, locale).text(MenuAction::ToggleKeepAwake.key());
+    assert_eq!(language.effective(), "fr");
+    assert_eq!(*power.reasons.borrow(), [reason("fr")]);
+    let french_menu = tray_text(language.effective());
+    assert_ne!(french_menu, tray_text("en"));
+
+    for (saved, resolved) in [("system", "en"), ("fr", "fr"), ("system", "en")] {
+        bridge.locale_changed(LocalePreference::from_saved(Some(saved)));
+        let mut msg = MSG::default();
+        // SAFETY: The live window belongs to this thread and msg has writable storage.
+        assert_ne!(
+            unsafe {
+                PeekMessageW(
+                    &mut msg,
+                    hwnd,
+                    WM_APP_KEEP_AWAKE_LANGUAGE,
+                    WM_APP_KEEP_AWAKE_LANGUAGE,
+                    PM_REMOVE,
+                )
+            },
+            0
+        );
+        assert_eq!(
+            language.refresh(&bridge.notifier, english),
+            Refresh::AppearanceChanged
+        );
+        runtime.refresh_language(language.effective());
+        assert!(runtime.active());
+        assert_eq!(language.effective(), resolved);
+        assert_eq!(power.reasons.borrow().last(), Some(&reason(resolved)));
+        assert_eq!(
+            tray_text(language.effective()) == french_menu,
+            resolved == "fr"
+        );
+        if saved == "fr" {
+            assert_eq!(
+                language.refresh(&bridge.notifier, || panic!("pinned locale queried Windows")),
+                Refresh::StateChanged
+            );
+        }
+    }
+    assert_eq!(
+        language.refresh(&bridge.notifier, || Some("fr-CA".into())),
+        Refresh::AppearanceChanged
+    );
+    runtime.refresh_language(language.effective());
+    assert!(runtime.active());
+    assert_eq!(tray_text(language.effective()), french_menu);
+    assert_eq!(
+        *power.reasons.borrow(),
+        [
+            reason("fr"),
+            reason("en"),
+            reason("fr"),
+            reason("en"),
+            reason("fr")
+        ]
+    );
+
+    bridge.close();
+    // SAFETY: This thread owns the test window and the notifier has been cleared.
+    assert_ne!(unsafe { DestroyWindow(hwnd) }, 0);
+    drop(config);
+    drop(bridge);
+    drop(logger);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[cfg(test)]
+#[test]
+fn failed_window_initialization_never_opens_pipe_admission() {
+    struct Observer;
+
+    impl WindowObserver for Observer {
+        fn on_window_ready(
+            &mut self,
+            _: &Logger,
+            _: bool,
+            _: WindowNotifier,
+        ) -> Vec<WindowCommand> {
+            unreachable!()
+        }
+
+        fn on_observation(
+            &mut self,
+            _: &Logger,
+            _: &CoreState,
+            _: Observation,
+        ) -> Vec<WindowCommand> {
+            unreachable!()
+        }
+
+        fn on_sync_lock_timer(&mut self, _: &Logger, _: &CoreState) -> Vec<WindowCommand> {
+            unreachable!()
+        }
+
+        fn on_sync_restore_timer(&mut self) -> Vec<WindowCommand> {
+            unreachable!()
+        }
+
+        fn on_end_session_true(&mut self, _: &Logger) {}
+
+        fn on_explicit_quit(&mut self, _: &Logger) {}
+    }
+
+    let dir =
+        std::env::temp_dir().join(powertamer_contracts::windows_pipe::new_instance_id().unwrap());
+    std::fs::create_dir(&dir).unwrap();
+    let logger = Arc::new(Logger::open(&dir).unwrap());
+    let class_name = to_wide(WINDOW_CLASS_NAME);
+    // SAFETY: GetModuleHandleW(null) returns this executable's module handle.
+    let module = unsafe { GetModuleHandleW(std::ptr::null()) };
+    // SAFETY: Zero is valid for unused WNDCLASSEXW fields.
+    let mut class: WNDCLASSEXW = unsafe { std::mem::zeroed() };
+    class.cbSize = std::mem::size_of::<WNDCLASSEXW>() as u32;
+    class.hInstance = module;
+    class.lpszClassName = class_name.as_ptr();
+    class.lpfnWndProc = Some(DefWindowProcW);
+    // SAFETY: The structure and class name live through registration. No window uses the class.
+    assert_ne!(unsafe { RegisterClassExW(&class) }, 0);
+    let window = Arc::new(KeepAwakeApply::new(logger.clone()));
+    let started = Cell::new(false);
+    let result = run_event_loop(
+        &logger,
+        &mut CoreState::default(),
+        &mut Observer,
+        None,
+        WindowLanguage::startup(None, || None),
+        window.clone(),
+        |_| {
+            started.set(true);
+            None
+        },
+    );
+    unregister_class(&class_name, module, &logger);
+    assert_eq!(result, Err("register_class"));
+    assert!(!started.get());
+    assert_eq!(window.notifier.hwnd.load(Ordering::Acquire), 0);
+    drop(window);
+    drop(logger);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[cfg(test)]
 mod autostart_tests {
     use super::*;
     use crate::autostart::Status;
 
-    fn pending_query(deadline: Instant) -> (TrayMenuQuery, Sender<AutostartItem>) {
+    fn pending_query(deadline: Instant) -> (TrayMenuQuery, mpsc::Sender<AutostartItem>) {
         let (send, receive) = mpsc::channel();
         (
             TrayMenuQuery {

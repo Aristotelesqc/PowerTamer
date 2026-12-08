@@ -2,6 +2,11 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { FluentBundle, FluentResource } from '@fluent/bundle';
+import { realSettingsSnapshots } from './fixtures/settings-snapshots.js';
+import {
+  codedKey, controlKeys, detectionSourceKeys, freshnessKeys, keepAwakeActiveKey, powerSourceKeys,
+  readOnlyReason, reasonKey, sectionNoticeKey, tierKeys,
+} from '../src/views/section-presentation.ts';
 
 const files = ['ui', 'status', 'general', 'keep-awake-settings', 'tiers'];
 
@@ -32,4 +37,57 @@ function signatures(locale) {
 
 test('page catalogs parse and have matching English and French message keys and arguments', () => {
   assert.deepEqual(signatures('fr'), signatures('en'));
+});
+
+test('real Status and General snapshots select the expected messages', () => {
+  const { status, general } = realSettingsSnapshots();
+  const control = status.effective_tier_and_control;
+  assert.equal(codedKey(control.effective_tier, tierKeys), 'status-tier-unavailable');
+  assert.equal(codedKey(control.control_mode, controlKeys), 'status-mode-unavailable');
+  assert.equal(codedKey(status.observed_context.power_source, powerSourceKeys), 'status-power-short-term');
+  assert.equal(sectionNoticeKey(status), undefined);
+  assert.equal(reasonKey(status.capability.unavailable_reason), 'ui-reason-read-only-section');
+  assert.equal(general.observed_context.locale_scope, 'all_surfaces');
+  assert.equal(readOnlyReason(general, general.desired_settings.values.locale, 'general.set_locale'), undefined);
+  assert.equal(readOnlyReason(general, general.desired_settings.values.tray_icon_enabled, 'general.set_tray_enabled'),
+    'ui-reason-tray-visibility-unimplemented');
+  for (const [reason, noticeKey] of [
+    ['config_unreadable', 'ui-section-degraded'],
+    ['config_unavailable', 'ui-section-missing'],
+    ['degraded', 'ui-section-degraded'],
+    ['unavailable', 'ui-section-missing'],
+  ]) {
+    assert.equal(sectionNoticeKey({
+      ...general, capability: { ...general.capability, write_role: 'read_only_yielding', unavailable_reason: reason },
+    }), noticeKey);
+  }
+});
+
+test('real Keep-awake values and evidence retain unknown request state in both catalogs', () => {
+  const { keepAwake } = realSettingsSnapshots();
+  const context = keepAwake.observed_context;
+  const [tool] = context.competing_keep_awake;
+  assert.equal(keepAwake.desired_settings.values.enabled.value, false);
+  assert.equal(context.session_enabled, true);
+  assert.equal(keepAwakeActiveKey(context.active), 'ui-unknown');
+  assert.equal(keepAwakeActiveKey(tool.active), 'ui-unknown');
+  assert.equal(keepAwakeActiveKey(true), 'keep-awake-tool-active');
+  assert.equal(keepAwakeActiveKey(false), 'keep-awake-tool-inactive');
+  assert.equal(codedKey(tool.detection_source, detectionSourceKeys), 'keep-awake-detection-process-and-config');
+  assert.equal(codedKey(tool.process.freshness, freshnessKeys), 'keep-awake-freshness-observed');
+  assert.equal(codedKey(tool.setting.freshness, freshnessKeys), 'keep-awake-freshness-stale');
+  for (const locale of ['en', 'fr']) {
+    const keys = signatures(locale);
+    for (const [key, variables] of [
+      ['status-tier-unavailable', []], ['status-mode-unavailable', []], ['status-power-short-term', []],
+      ['ui-reason-config-unreadable', []], ['ui-reason-config-unavailable', []], ['ui-reason-read-only-section', []],
+      ['ui-reason-tray-visibility-unimplemented', []], ['general-language-all-surfaces', []],
+      ['ui-patch-not-persisted', []], ['ui-patch-not-persisted-message', []],
+      ['ui-patch-persisted-apply-failed', []], ['ui-patch-persisted-apply-failed-message', []],
+      ['keep-awake-session-intent', ['state']], ['keep-awake-windows-request', ['state']],
+      ['keep-awake-apply-pending', []], ['keep-awake-apply-error', []], ['keep-awake-reason-error', []],
+      ['keep-awake-tool-source', ['source']], ['keep-awake-tool-process-freshness', ['freshness']],
+      ['keep-awake-tool-config-freshness', ['freshness']],
+    ]) assert.deepEqual(keys.get(key), variables, `${locale}/${key}`);
+  }
 });

@@ -74,6 +74,7 @@ pub struct TrayState {
     pub keep_awake_enabled: bool,
     pub can_toggle_keep_awake: bool,
     pub keep_awake_toggle_failed: bool,
+    pub keep_awake_apply_failed: bool,
     pub can_restore: bool,
     journal_degraded: bool,
 }
@@ -98,6 +99,7 @@ impl TrayState {
             keep_awake_enabled,
             can_toggle_keep_awake,
             keep_awake_toggle_failed: false,
+            keep_awake_apply_failed: false,
             can_restore: monitors.can_restore,
             journal_degraded: monitors.journal_degraded,
         }
@@ -153,10 +155,15 @@ impl TrayState {
             (false, true) => Some("tray-status-keep-awake-release-pending"),
             (false, false) => None,
         };
+        let failure = if self.keep_awake_toggle_failed {
+            Some("tray-status-keep-awake-toggle-failed")
+        } else {
+            self.keep_awake_apply_failed
+                .then_some("tray-status-keep-awake-apply-failed")
+        };
         [
             Some(primary),
-            self.keep_awake_toggle_failed
-                .then_some("tray-status-keep-awake-toggle-failed"),
+            failure,
             keep_awake.filter(|&key| key != primary),
         ]
     }

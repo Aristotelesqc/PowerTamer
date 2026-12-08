@@ -21,6 +21,8 @@ mod pipe;
 #[cfg(windows)]
 mod platform;
 #[cfg(windows)]
+mod section_settings;
+#[cfg(windows)]
 mod singleton;
 #[allow(dead_code, reason = "the pure tier engine is wired in a later slice")]
 mod tiers;
