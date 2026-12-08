@@ -1,8 +1,8 @@
 # ADR 0020: Real core contract extensions
 
-- Status: proposed
+- Status: accepted
 - Date: 2026-12-08
-- Partially supersedes: the closed v1 `effective_tier` and `control_mode` value sets in [ADR 0006](0006-contracts-protocol-mock.md#1-section-contracts) §1
+- Partially supersedes: the closed v1 `effective_tier` and `control_mode` value sets in [ADR 0006](0006-contracts-protocol-mock.md#1-section-contracts) §1 (and the matching `TrayState` fields in [§3](0006-contracts-protocol-mock.md#3-tray-status--badge-contract-14-63))
 - Extends: [ADR 0006](0006-contracts-protocol-mock.md) §1 (keep-awake runtime observations) and §2 (section write outcomes and error reporting)
 - Builds on: [ADR 0003](0003-interface-language.md), [ADR 0004](0004-tier-state-machine.md), [ADR 0005](0005-mutation-journal.md), [ADR 0006](0006-contracts-protocol-mock.md)
 - Issues: #15, #12, #50, #51, #46
@@ -64,7 +64,7 @@ live request to the detected third-party tool.
 
 ## Consequences & Claims to verify
 
-- At acceptance, align ADR 0006 §§1–2 and the tray fields that repeat §1. In the dependent
+- ADR 0006 §§1–3 (including the `TrayState` fields repeating §1) are aligned with this decision. In the dependent
   implementation, align the UI `WriteOutcome` type and run real-core, mock-core, and UI parity
   tests for unavailable tiers, all write outcomes, draft resync on a healthy connection, and
   unknown Keep-awake observations.

@@ -25,10 +25,11 @@ The `Status:` line in each ADR is authoritative. Implementation progress is trac
 | 0017 | [Icon sources for the settings window](0017-icon-sources.md) | accepted | 2026-12-05 | [ADR 0001](0001-ui-stack.md), [ADR 0002](0002-css-architecture.md) | the Icons row of [ADR 0001](0001-ui-stack.md#decision) and, for symbol glyphs only, the icon paragraph of [ADR 0002](0002-css-architecture.md#decision) | #133, #141 |
 | 0018 | [Isolated mock core and tray instance](0018-isolated-mock-instance.md) | accepted | 2026-12-07 | [ADR 0001](0001-ui-stack.md), [ADR 0003](0003-interface-language.md), [ADR 0005](0005-mutation-journal.md), [ADR 0006](0006-contracts-protocol-mock.md), [ADR 0009](0009-releases-channels-updater.md) | in part: section 2 mock pipe naming and session-ID fallback of [ADR 0006](0006-contracts-protocol-mock.md#2-versioned-named-pipe-protocol--hardening-15) (also extends §2 handshake, §3 tray, and §5 mock boundary) | #180, #50, #14, #63, #133 |
 | 0019 | [Monitor loss at return](0019-monitor-loss-at-return.md) | accepted | 2026-12-07 | [ADR 0012](0012-connector-scoped-monitor-recovery.md#consequences) | in part: [ADR 0005](0005-mutation-journal.md#3-crash-and-restart-recovery) §§3–4 recovery evidence rules, [ADR 0006](0006-contracts-protocol-mock.md#3-tray-status--badge-contract-14-63) §3 tray status/badge rules, and [ADR 0009](0009-releases-channels-updater.md#3-signed-native-auto-updater) §3 gate 4 | #179, #109, #14, #178 |
+| 0020 | [Real core contract extensions](0020-real-core-contract-extensions.md) | accepted | 2026-12-08 | [ADR 0003](0003-interface-language.md), [ADR 0004](0004-tier-state-machine.md), [ADR 0005](0005-mutation-journal.md), [ADR 0006](0006-contracts-protocol-mock.md) | in part: the closed v1 `effective_tier` and `control_mode` value sets in [ADR 0006](0006-contracts-protocol-mock.md#1-section-contracts) §1 and §3 (also extends §1 keep-awake observations and §2 section write outcomes) | #15, #12, #50, #51, #46 |
 
 ## Under review
 
-- [ADR 0020: Real core contract extensions](0020-real-core-contract-extensions.md) (proposed, 2026-12-08, #15, #12, #50)
+No ADR is under review.
 
 ## Writing a new ADR
 
