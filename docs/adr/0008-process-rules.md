@@ -177,6 +177,13 @@ mechanism.
 
 ### 6. Policy layers and profiles
 
+*Amended on 2026-12-05 by [ADR 0014](0014-profiles.md) (Alignment) and
+[ADR 0015](0015-fans.md) (Alignment): generic profile graph, pinned revisions, trigger precedence,
+resolution, dry-run, and lifecycle rules in this section are governed by
+[ADR 0014](0014-profiles.md) (§§1–5), and [ADR 0015](0015-fans.md) adds `fans` targets to reversible
+`tier_policy`. Process selectors, path/basename matching, `Left to Windows`, and policy-layer
+ownership remain governed by ADR 0008; persistent process writes await `#78`.*
+
 Resolve each resource and setting within its owning layer.
 
 1. **Hardware baseline (`hardware_baseline`, #43).** A validated CPU or GPU hardware

@@ -1,7 +1,9 @@
 async (page) => {
   const main = page.getByRole('main');
-  const menu = page.getByRole('button', { name: 'Menu', exact: true });
+  const menu = page.getByRole('button', { name: 'Menu', exact: true, includeHidden: true });
   const drawer = page.getByRole('dialog', { name: 'Settings navigation' });
+  const sidebar = page.getByRole('navigation', { name: 'Settings navigation' });
+  const heading = (name) => main.getByRole('heading', { name, exact: true, level: 1 });
   const passed = [];
 
   function equal(actual, expected, description) {
@@ -11,49 +13,161 @@ async (page) => {
   }
 
   async function focused(locator) {
-    const element = await locator.elementHandle();
-    await page.waitForFunction((element) => document.activeElement === element, element);
+    await locator.and(page.locator(':focus')).waitFor({ timeout: 6000 });
   }
 
-  async function closeToMenu() {
+  async function closedWithFocus(target) {
     await drawer.waitFor({ state: 'hidden' });
-    await focused(menu);
-    await page.waitForFunction((button) => button.getAttribute('aria-expanded') === 'false', await menu.elementHandle());
+    await focused(target);
+    await menu.and(page.locator('[aria-expanded="false"]')).waitFor({ state: 'attached' });
   }
 
   async function navigate(name) {
     await menu.click();
     await drawer.getByRole('button', { name, exact: true }).click();
-    await drawer.waitFor({ state: 'hidden' });
-    await focused(main.getByRole('heading', { name, exact: true, level: 1 }));
+    await closedWithFocus(heading(name));
   }
 
+  await page.setViewportSize({ width: 760, height: 800 });
+  await sidebar.waitFor();
+  equal(await menu.isVisible(), false, 'The desktop sidebar starts at 760 px');
+  equal(await sidebar.evaluate((nav) => nav.parentElement.getBoundingClientRect().width), 280, 'Sidebar width');
+  await sidebar.locator('..').locator('img').evaluate((img) => img.decode());
+  const destinations = ['Status', 'Tiers', 'Keep-awake', 'General'];
+  const buttons = sidebar.getByRole('button');
+  equal(await buttons.count(), destinations.length, 'Desktop navigation destination count');
+  for (const [index, name] of destinations.entries()) {
+    await buttons.nth(index).and(sidebar.getByRole('button', { name, exact: true })).waitFor();
+  }
+  await sidebar.getByRole('button', { name: 'Status' }).focus();
+  await page.keyboard.press('End');
+  await focused(sidebar.getByRole('button', { name: 'General' }));
+  await page.keyboard.press('Home');
+  await page.keyboard.press('ArrowDown');
+  await focused(sidebar.getByRole('button', { name: 'Tiers' }));
+  await page.keyboard.press('Enter');
+  await focused(heading('Tiers'));
+  equal(await sidebar.getByRole('button', { name: 'Tiers' }).getAttribute('aria-current'), 'page',
+    'Keyboard selection marks the current page');
+  await sidebar.getByRole('button', { name: 'Status' }).click();
+  await focused(heading('Status'));
+  passed.push('Desktop sidebar stays 280 px wide at 760 px and supports keyboard navigation');
+
   await page.setViewportSize({ width: 600, height: 800 });
-  await main.getByText('This section’s state is unknown').waitFor();
-  await main.getByText('Simulated data', { exact: true }).waitFor();
-  equal(await main.locator('aside').count(), 1, 'Simulation shares the page with one notice');
+  await main.getByRole('region', { name: 'Effective tier' }).getByText('Unavailable').waitFor();
+  await main.getByRole('region', { name: 'Control mode' }).getByText('Unavailable').waitFor();
+  await main.getByText('On short-term power').waitFor();
+  equal(await main.locator('aside strong').count(), 0, 'The real Status section is normally read-only');
+  passed.push('Real Status shows unavailable tiers and short-term power without a false error');
 
   await menu.press('Enter');
   await focused(drawer.getByRole('button', { name: 'Status', exact: true }));
+  equal(await menu.getAttribute('aria-expanded'), 'true', 'Opening expands the accessible trigger');
+  equal(await menu.getAttribute('aria-controls'), await drawer.getAttribute('id'), 'The trigger identifies the drawer');
+  await drawer.evaluate((dialog) => {
+    const menu = document.querySelector(`button[aria-controls="${CSS.escape(dialog.id)}"]`);
+    dialog.addEventListener('cancel', () => { window.drawerCancelFocusedMenu = document.activeElement === menu; },
+      { once: true });
+  });
   await page.keyboard.press('Escape');
-  await closeToMenu();
+  equal(await page.evaluate(() => window.drawerCancelFocusedMenu), true, 'Escape restores focus during cancel');
+  await closedWithFocus(menu);
   await menu.click();
   await drawer.waitFor();
   await page.mouse.click(570, 420);
-  await closeToMenu();
+  await closedWithFocus(menu);
   await menu.click();
   await drawer.getByRole('button', { name: 'Status', exact: true }).click();
-  await closeToMenu();
-  await navigate('Keep-awake');
-  passed.push('Drawer restores menu focus on Escape, backdrop and same-page selection, and heading focus on page change');
+  await closedWithFocus(menu);
+  await menu.click();
+  await drawer.getByRole('button', { name: 'Close menu' }).click();
+  await closedWithFocus(menu);
 
-  const competitors = main.getByRole('listitem');
+  await menu.click();
+  await drawer.evaluate((dialog) => {
+    dialog.close();
+    // Simulate the browser losing the original focus target before the queued close event.
+    document.activeElement.blur();
+  });
+  await closedWithFocus(menu);
+  await menu.click();
+  await drawer.evaluate((dialog) => {
+    dialog.close();
+    document.querySelector('main h1').focus();
+  });
+  await closedWithFocus(heading('Status'));
+  passed.push('Programmatic dismissal recovers lost focus and preserves focus already moved into the page');
+
+  await menu.click();
+  await drawer.evaluate((dialog) => new Promise((resolve) => {
+    const button = document.querySelector(`button[aria-controls="${CSS.escape(dialog.id)}"]`);
+    dialog.addEventListener('close', () => resolve(), { once: true });
+    dialog.close();
+    button.click();
+  }));
+  await focused(drawer.getByRole('button', { name: 'Status', exact: true }));
+  equal(await menu.getAttribute('aria-expanded'), 'true', 'A queued close leaves the reopened drawer expanded');
+  await page.keyboard.press('Escape');
+  await closedWithFocus(menu);
+  passed.push('Rapid reopen retains the current destination focus and expanded state through a queued close');
+
+  await page.setViewportSize({ width: 759, height: 800 });
+  await menu.click();
+  await drawer.waitFor();
+  await page.setViewportSize({ width: 760, height: 800 });
+  await closedWithFocus(heading('Status'));
+  await sidebar.waitFor();
+  equal(await menu.isVisible(), false, 'The hamburger is hidden at the desktop threshold');
+  await page.setViewportSize({ width: 759, height: 800 });
+  await menu.waitFor();
+  await sidebar.waitFor({ state: 'hidden' });
+  await closedWithFocus(heading('Status'));
+  await menu.click();
+  await focused(drawer.getByRole('button', { name: 'Status', exact: true }));
+  await page.keyboard.press('Escape');
+  await closedWithFocus(menu);
+  passed.push('Resizing across 759 and 760 px closes the drawer, restores visible focus and allows reopening');
+
+  await navigate('Keep-awake');
+  passed.push('Drawer restores menu focus on Escape, backdrop, Close and same-page selection, and heading focus on page change');
+
+  const live = main.getByRole('region', { name: 'Current Windows session' });
+  equal(await main.getByRole('switch', { name: 'Keep the PC awake' }).isChecked(), false, 'Saved preference is off');
+  await live.getByText(/Keep-awake for this session:.*On/).waitFor();
+  await live.getByText(/Windows power request:.*Unknown/).waitFor();
+  await live.getByText(/could not update the language/).waitFor();
+  const setKeepAwake = (fields) => page.evaluate((fields) => window.settingsFixture.setKeepAwake(fields), fields);
+  await setKeepAwake({ active: null, session_enabled: null, reason_error: null, apply_pending: true });
+  await live.getByText(/Keep-awake for this session:.*Unknown/).waitFor();
+  await live.getByText(/Waiting for Windows/).waitFor();
+  await setKeepAwake({ active: false, session_enabled: true, apply_pending: false, apply_error: 'power_set_request_failed' });
+  await live.getByText(/Windows power request:.*Inactive/).waitFor();
+  await live.getByText(/could not update the Windows power request/).waitFor();
+  await setKeepAwake({ active: true, apply_error: null });
+  await live.getByText(/Windows power request:.*Active/).waitFor();
+  passed.push('Keep-awake distinguishes account preference, session intent, pending apply, errors and Windows request state');
+
+  const nextWrite = (outcome) => page.evaluate((outcome) => window.settingsFixture.nextWrite(outcome), outcome);
+  const preference = main.getByRole('switch', { name: 'Keep the PC awake' });
+  await nextWrite('persisted_apply_failed');
+  await preference.click();
+  await main.getByText('The change was saved but could not be applied').waitFor();
+  equal(await preference.isChecked(), true, 'Saved Keep-awake preference is confirmed');
+  await live.getByText(/Windows power request:.*Inactive/).waitFor();
+  await main.getByRole('button', { name: 'Dismiss change notice' }).click();
+  passed.push('Persisted apply failure shows the saved preference alongside the failed live request');
+
+  const otherTools = main.getByRole('region', { name: 'Other keep-awake tools' });
+  const competitors = otherTools.locator('ul > li').filter({ has: page.locator('ul') });
+  await otherTools.getByText(/PowerToys Awake.*Unknown/).waitFor();
+  await otherTools.getByText(/Detected from:.*Running process and configuration file/).waitFor();
+  await otherTools.getByText(/Saved settings evidence:.*Out of date/).waitFor();
   const previousFirst = await competitors.first().elementHandle();
   await page.evaluate(() => window.settingsFixture.reorder());
   equal((await competitors.first().textContent()).includes('Caffeine'), true, 'Competitor order updates');
   equal(await competitors.last().evaluate((node, previous) => node === previous, previousFirst), true,
     'The existing PowerToys competitor node moves with its tool identity');
-  passed.push('Competitor reordering preserves DOM identity');
+  passed.push('Real competitor evidence shows source, freshness and unknown live state while preserving DOM identity');
 
   await navigate('General');
   const locale = main.getByRole('combobox');
@@ -61,13 +175,18 @@ async (page) => {
   await main.getByRole('heading', { name: 'Général', exact: true }).waitFor();
   await locale.selectOption('en');
   await main.getByRole('heading', { name: 'General', exact: true }).waitFor();
-  const tray = main.getByRole('switch', { name: 'Show the PowerTamer tray icon' });
-  await tray.click();
-  await page.waitForFunction(() => document.querySelector('[data-setting="tray_icon_enabled"] input')?.checked);
-  await page.evaluate(() => window.settingsFixture.yieldGeneral());
-  await tray.waitFor({ state: 'hidden' });
-  await main.getByText('Another tool manages this setting.').first().waitFor();
-  passed.push('General uses the confirmed language and presents the tray preference according to capability');
+  await main.getByText(/Applies to the settings window, tray menu/).waitFor();
+  await main.getByText('Changing tray icon visibility is unavailable.').waitFor();
+  equal(await main.getByRole('switch').count(), 0, 'The unsupported tray setting cannot be written');
+  await locale.focus();
+  await page.evaluate(() => window.settingsFixture.yieldGeneral('config_unreadable'));
+  await locale.waitFor({ state: 'hidden' });
+  await focused(main.locator('[data-setting="locale"]'));
+  await main.getByText('This section has limited functionality').waitFor();
+  await main.getByText('PowerTamer could not read the saved settings.').first().waitFor();
+  await page.evaluate(() => window.settingsFixture.yieldGeneral('config_unavailable'));
+  await main.getByText('This section is unavailable').waitFor();
+  passed.push('General shows confirmed locale scope, the unsupported tray action and real config notices');
 
   await navigate('Tiers');
   const enabled = main.getByRole('switch', { name: 'Automatic tiers', exact: true });
@@ -88,7 +207,11 @@ async (page) => {
   const keep = dialog.getByRole('button', { name: 'Keep draft', exact: true });
   const discard = dialog.getByRole('button', { name: 'Discard draft', exact: true });
   const tierTarget = { section: 'tiers' };
-  const requests = () => page.evaluate(() => window.settingsFixture.requests.filter(({ section }) => section === 'tiers'));
+  const writesBeforeTiers = await page.evaluate(() => window.settingsFixture.requests.length);
+  const requests = () => page.evaluate(
+    (count) => window.settingsFixture.requests.slice(count).filter(({ section }) => section === 'tiers'),
+    writesBeforeTiers,
+  );
   const setTier = (field, value) => page.evaluate(([field, value]) => window.settingsFixture.setTier(field, value),
     [field, value]);
   const getTier = () => page.evaluate((params) => window.__TAURI_INTERNALS__.invoke('section_get', { params }), tierTarget);
@@ -289,7 +412,7 @@ async (page) => {
   equal((await requests()).length, writes, 'Field conflicts and old-epoch drafts leave IPC untouched');
   passed.push('Changed evidence opens draft review and lets the user keep or discard the draft');
 
-  await page.evaluate(() => window.settingsFixture.loseReply());
+  await page.evaluate(() => window.settingsFixture.nextWrite('uncertain'));
   await exit.fill('80');
   await save.click();
   await main.getByText('The change could not be confirmed', { exact: true }).waitFor();
@@ -302,7 +425,6 @@ async (page) => {
   equal(await exit.inputValue(), '80', 'The uncertain write is read back from the server');
   await expectPatch(overrides({ drowsy_exit_core_pct: 80 }));
   await expectValues({ drowsy_exit_core_pct: 80 });
-  await main.getByText('Simulated data', { exact: true }).waitFor();
   passed.push('An uncertain reply offers the confirmed value and never resends the write');
 
   await reset.click();
@@ -393,5 +515,22 @@ async (page) => {
   }
   equal((await requests()).length, writes, 'Yielding takes the draft through review without IPC');
   passed.push('Tiers becomes read-only when another tool owns it and offers review of an existing draft');
+
+  const simulatedFixture = new URL(page.url());
+  simulatedFixture.searchParams.set('simulated', 'true');
+  await page.goto(simulatedFixture.href);
+  await main.getByText('Simulated data', { exact: true }).waitFor();
+  await main.getByRole('region', { name: 'Effective tier' }).getByText('Active', { exact: true }).waitFor();
+  await navigate('Tiers');
+  await main.getByText('Simulated data', { exact: true }).waitFor();
+  await main.getByRole('switch', { name: 'Automatic tiers', exact: true }).waitFor();
+  await navigate('Keep-awake');
+  await main.getByText('Simulated data', { exact: true }).waitFor();
+  await main.getByRole('region', { name: 'Current Windows session' })
+    .getByText(/Windows power request:.*Unknown/).waitFor();
+  await navigate('General');
+  await main.getByText('Simulated data', { exact: true }).waitFor();
+  await main.getByRole('combobox').waitFor();
+  passed.push('Simulated snapshots remain labeled and render all four pages through the drawer');
   return passed;
 }

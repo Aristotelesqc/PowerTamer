@@ -97,6 +97,14 @@ attempt to undo PowerTamer's own Off.
   measurement so development is not blocked; #109 tracks it, and a result that contradicts these
   assumptions changes this ADR through a new pull request.
 
+*Amended by [ADR 0019](0019-monitor-loss-at-return.md#decision) (2026-12-07):*
+For Consequences, #109 found that the reference PC's original connector stayed listed as
+unavailable (`targetAvailable = 0`) with no usable `HMONITOR` during the measured loss. Section 2's
+exact-identity follow-ups remain bounded, with implementation-specific timing. Active-path return
+can resolve only the exact instance after recorded disappearance. Connector recovery still
+requires a live candidate on the recorded connector and a verified non-On to On transition on
+the same handle. Offline `--restore-owned` still requires exact identity.
+
 [target-id]: https://learn.microsoft.com/en-us/uwp/api/windows.devices.display.core.displaytarget
 [luid]: https://learn.microsoft.com/en-us/windows/win32/api/dxcore_interface/ne-dxcore_interface-dxcoreadapterproperty
 [setupapi]: https://learn.microsoft.com/en-us/windows/win32/api/setupapi/nf-setupapi-setupdigetdeviceinterfacedetailw

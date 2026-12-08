@@ -85,4 +85,6 @@ The library and catalog format. Criteria:
 ## Consequences
 
 - The first page already goes through message keys; no retrofit later.
-- Each section's contract (ADR to come) lists the codes the core may send for that section.
+- Each section's contract (ADR to come) lists the codes the core may send for that section. *Settled
+  on 2026-12-02 by [ADR 0006](0006-contracts-protocol-mock.md); extended with fan catalog
+  namespaces by [ADR 0015](0015-fans.md) (2026-12-05).*

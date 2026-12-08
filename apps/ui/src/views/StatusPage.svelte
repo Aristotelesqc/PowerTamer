@@ -2,14 +2,14 @@
   import SettingsCard from '../components/SettingsCard.svelte';
   import { t } from '../i18n.svelte';
   import type { SectionSnapshot } from '../section-client';
+  import { codedKey, controlKeys, powerSourceKeys, tierKeys } from './section-presentation';
 
   let { snapshot }: { snapshot: SectionSnapshot } = $props();
   const context = $derived(snapshot.observed_context);
   const control = $derived(snapshot.effective_tier_and_control);
 
   function coded(value: unknown, keys: Record<string, string>): string {
-    const key = typeof value === 'string' && Object.hasOwn(keys, value) ? keys[value] : undefined;
-    return t(key ?? 'ui-unknown');
+    return t(codedKey(value, keys));
   }
 
   function onOff(value: unknown): string {
@@ -22,13 +22,10 @@
 </script>
 
 <SettingsCard title={t('status-tier')}>
-  {coded(control.effective_tier, { active: 'status-tier-active', away: 'status-tier-away', drowsy: 'status-tier-drowsy' })}
+  {coded(control.effective_tier, tierKeys)}
 </SettingsCard>
 <SettingsCard title={t('status-control')}>
-  {coded(control.control_mode, {
-    automatic: 'status-mode-automatic', disabled: 'status-mode-disabled', paused: 'status-mode-paused',
-    manual_override: 'status-mode-manual', remote_stream_lease: 'status-mode-stream', shutdown: 'status-mode-shutdown',
-  })}
+  {coded(control.control_mode, controlKeys)}
 </SettingsCard>
 <SettingsCard title={t('status-tiers-enabled')}>{onOff(control.tiers_enabled)}</SettingsCard>
 <SettingsCard title={t('status-yielded')}>
@@ -44,7 +41,7 @@
   {coded(context.display_state, { on: 'ui-on', off: 'ui-off', dimmed: 'status-display-dimmed' })}
 </SettingsCard>
 <SettingsCard title={t('status-power')}>
-  {coded(context.power_source, { ac: 'status-power-ac', dc: 'status-power-dc' })}
+  {coded(context.power_source, powerSourceKeys)}
 </SettingsCard>
 <SettingsCard title={t('status-energy-saver')}>{onOff(context.energy_saver)}</SettingsCard>
 <SettingsCard title={t('status-plan')}>

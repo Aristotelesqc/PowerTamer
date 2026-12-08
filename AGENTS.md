@@ -2,12 +2,23 @@
 
 ## Sources of truth
 
-1. `docs/adr/`: architecture decisions. A decision changes only through a new ADR that supersedes
-   the old one, in its own pull request.
+1. The [ADR index](docs/adr/README.md) lists architecture decisions in `docs/adr/`. A decision
+   changes only through a new ADR that supersedes the old one, in its own pull request (with no
+   code in the ADR pull request). Distinguish **`Extends`** (adds scope without altering existing
+   rules) from **`Supersedes`** or partial supersession (replaces or alters an earlier rule).
 2. `docs/spec.md`: current design of the product (tiers, modules, architecture, coexistence rules).
    It follows the ADRs; when they disagree, the ADR wins and the spec is fixed.
 3. `DESIGN.md`: visual language and tokens of the settings window.
 4. GitHub issues: needs and backlog. Issues describe needs, not decisions.
+
+**Documentation alignment rule:** On accepting an ADR, the same pull request — or an explicitly
+scheduled bounded documentation follow-up before dependent code lands — must: (a) update directly
+contradicted normative text (such as `docs/spec.md` or `AGENTS.md`); (b) add dated, scoped
+`Partially superseded by` or `Amended by` notes in affected earlier ADRs naming the exact sections
+and surviving rules, without changing original dates or historical rationale; and (c) update
+`docs/adr/README.md`. Dependent implementation must not proceed against contradictory normative
+text. `README.md` updates only to reflect actual product status (distinguishing implemented
+behavior, accepted decisions not yet implemented, and proposed features).
 
 `docs/research/` holds research inputs. They inform decisions; they are not decisions. Cite the
 ADR, not the research report. A new report goes to `docs/research/YYYY-MM-DD-<topic>.md`, its
@@ -64,7 +75,7 @@ model wrote it, except for links.
   decision (ADR), reviewed slice of implementation, or documentation change. Don't mix an ADR with
   the code that depends on it: the ADR comes first, in its own pull request.
 - Every commit is pushed to its branch. Branch names: `<type>/<short-topic>` with `type` one of
-  `feat`, `fix`, `docs`, `adr`, `chore`, `proto`.
+  `feat`, `fix`, `docs`, `adr`, `chore`, `proto`, `ci`.
 - Keep the primary checkout on `main` clean and place any additional git worktrees under a single
   sibling directory `../PowerTamer-worktrees/<short-topic>` (rather than directly beside the main
   checkout), removing them once their pull request is merged.
@@ -91,7 +102,7 @@ GitHub issues are the only tracking system.
 
 - Status, exactly one per open issue:
   - `status:backlog`: accepted, not planned;
-  - `status:ready`: acceptance and evidence are clear, work can start;
+  - `status:ready`: acceptance and evidence are clear, work can start (see "Ready" below);
   - `status:in-progress`: someone works on it;
   - `status:review`: its pull request awaits review;
   - `status:blocked`: say why in a comment;
@@ -101,6 +112,19 @@ GitHub issues are the only tracking system.
 - Area, at least one per issue: `area:core`, `area:monitors`, `area:cpu`, `area:gpu`, `area:ui`,
   `area:platform` (build, CI, dependencies, packaging), `area:docs`, `area:governance`.
 - `priority:p0` to `priority:p3`: set by the owner only; an agent may propose one in a comment.
+  - `priority:p0`: needed for the next release (currently v0.1.0);
+  - `priority:p1`: needed before public distribution, or unblocks several other workstreams;
+  - `priority:p2`: later;
+  - `priority:p3`: someday.
+- **Milestones:** Set by the owner as a delivery dimension alongside priorities. Currently
+  milestone `v0.1.0` holds the P0 headless release scope (ADR 0009); subsequent milestones are
+  assigned only when scope is agreed, never for arbitrary dates or promised features. When an
+  issue spans releases, split its acceptance rather than widening `v0.1.0`. Parent and child
+  priorities or milestones may differ when stated explicitly.
+- Ready: before an issue moves to `status:ready`, align its acceptance criteria with the accepted
+  ADRs that cover it (name them), list its dependencies, and state the evidence each criterion
+  needs (test, real-hardware measurement, screenshots, owner check). Thin or outdated issues are
+  completed when they are picked up, not in bulk.
 - Workstreams are parent issues; a slice that one pull request can deliver is a GitHub sub-issue
   of its parent, one level deep. A sub-issue's body names its parent (`Parent #N`). A parent is
   done when its own acceptance is shown, not because its sub-issues are closed.
@@ -121,7 +145,7 @@ See [ADR 0001](docs/adr/0001-ui-stack.md).
   raise it only in a pull request after reviewing the new release.
 - No Tailwind, no CSS-in-JS, no component library. Plain CSS on the project's tokens.
 - Local WinUI 3 reference (mandatory): `docs/references/winui3/` holds a pinned, read-only subset
-  of Microsoft's WinUI 3 theme resources (`microsoft-ui-xaml/`), `SettingsCard`/`SettingsExpander`
+  of Microsoft's WinUI 3 theme resources and MenuFlyout C++ sources (`microsoft-ui-xaml/`), `SettingsCard`/`SettingsExpander`
   XAML (`community-toolkit/`), and Windows 11 design guidance (`windows-design-docs/`). Before
   creating or modifying any `.pt-*` component or token, consult `DESIGN.md` and the matching files
   in `docs/references/winui3/` — never invent unverified WinUI 3 colours, opacities, sizes, radii,
@@ -168,6 +192,11 @@ See [ADR 0001](docs/adr/0001-ui-stack.md).
 - One writer at a time for overlapping files.
 - A delegate's report is evidence, not a decision: the coordinator verifies its claims before
   anything enters an ADR or the spec.
+- External hosts (Claude Code, Codex, etc.) delegating to Gemini through the Antigravity CLI
+  (`agy`) follow [the agy skill](.agents/skills/agy/SKILL.md). Sessions already running inside
+  Antigravity (Antigravity IDE or `agy` CLI, including orchestrator models) use Antigravity's
+  native subagent capabilities instead of invoking `agy` recursively, unless the owner
+  explicitly asks for the CLI harness.
 
 ## Build and test
 

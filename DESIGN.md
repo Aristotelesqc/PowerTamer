@@ -379,7 +379,7 @@ Use **Segoe UI Variable** optical families. Never set `font-size` on `html` or `
 | `caption` | Caption | Text | `0.75rem` (`12 px`) | `400` | `1.333` (`16 px`) | `SettingsCard` descriptions, secondary metadata, unavailable reason lines, slider bounds |
 | `body` | Body | Text | `0.875rem` (`14 px`) | `400` | `1.429` (`20 px`) | `SettingsCard` titles, navigation items (including selected), buttons, combo boxes, radio and checkbox labels, `InfoBar` body |
 | `body-strong` | Body Strong | Text | `0.875rem` (`14 px`) | `600` | `1.429` (`20 px`) | Section headers above card groups, app title in navigation pane, `InfoBar` titles |
-| `subtitle` | Subtitle | Display | `1.25rem` (`20 px`) | `600` | `1.4` (`28 px`) | `ContentDialog` titles |
+| `subtitle` | Subtitle | Display | `1.25rem` (`20 px`) | `600` | `1.4` (`28 px`) | `ContentDialog` titles, Status summary card tier name |
 | `title` | Title | Display | `1.75rem` (`28 px`) | `600` | `1.286` (`36 px`) | Page `<h1>` (always first at the top of the content column) |
 
 ### Typographic Rules
@@ -405,6 +405,23 @@ Use **Segoe UI Variable** optical families. Never set `font-size` on `html` or `
 - **Content column:** Left-aligned inside the remaining track with `max-inline-size: 62.5rem` (`1000 px`). Padding is `padding-inline: 2.25rem` (`36 px`) and `padding-block: 1.5rem 2.5rem` at `>= 760 px`, dropping to `padding-inline: 1rem` (`16 px`) below `760 px`.
 - **Responsive component adaptation:** Card control slots and `.pt-infobar` actions wrap based on their content and available inline size. `.pt-expander` headers, `.pt-slider` rows, action button groups (`.u-cluster`), and comparison tables use `@container` inline-size queries for layout changes. Check layouts at `760 px` (where the sidebar leaves a `480 px` track), `501 px`, and narrower split panes.
 - **Page header:** The `<h1>` (`Title`) always comes first at the top of the content column (`tabindex="-1"` so drawer navigation can focus it). Do not place a descriptive subtitle paragraph under `<h1>`. Place essential page-level actions inline with or directly below `<h1>`, and essential warnings in an `InfoBar` below `<h1>`.
+
+### Page Organization
+
+Windows conventions set the look; these rules set the structure. Each page answers one main question: Status, "what is PowerTamer doing now, and why?"; Tiers, "when does it act, and how hard?"; Keep awake, "will my PC stay awake?"; General, "how does PowerTamer itself behave?". Navigation order is Status, Tiers, Keep awake, General: app-level settings come last.
+
+1. **Answer first.** By default, the first viewport of each page (`960 × 760` and `600 × 760`, English and French) answers the page's main question without scrolling. Users come for one answer. Documented exceptions apply for accessibility text scaling, longer translations, and safety notices.
+2. **Quiet when normal.** A read-only value that is nominal ("No", "None", "Off") and offers no action is not a top-level card; it goes into a details expander. Exceptions become `InfoBar` notices. By default in the nominal Status scenario, the page has at most four top-level blocks, with documented exceptions for safety notices, accessibility scaling, and translations. "Quiet when normal" never hides degraded state, unverified recovery, or unresolved safety and ownership faults: exceptions must stand out.
+3. **One card, one idea, one control.** A card has a title, a one- or two-line description by default (with documented exceptions for complex controls, accessibility scaling, translations, and safety notices), and one control or one paired row. The control shows the current value: no "Current value:" echo and no visible repetition of the title.
+4. **Group, then order by use.** A page with more than three cards uses `Body Strong` group headings (`.pt-group`). Within a page: master switch, then common settings, then an advanced expander, then troubleshooting and About. Use at most five top-level cards per group by default, with documented exceptions for complex controls, accessibility scaling, translations, and safety notices. Hierarchy comes from structure, not styling.
+5. **Related values together.** Values that constrain each other, such as enter and leave thresholds, sit in one row, are saved as one patch and show one error.
+6. **Human units.** Durations in s, min or h (seconds only below 2 min), loads in %, no sample counts or internal parameter names. Prefer a `ComboBox` of sensible values over a free number for durations.
+7. **Explain the effect, not the mechanism.** Primary text says what the user will notice. Internal nouns (core, engine, profile, baseline, sampler, PDH, lease) appear only in Technical details.
+8. **Provenance only when it helps.** Show "Modified" and a reset only on values that differ from their default or preset; never "Source: Default". Revisit when profile composition ships.
+9. **State has a cause.** Every tier or mode shown to the user carries its cause and since when it has applied.
+10. **Commit like Windows.** Ordinary preferences (toggles, combo boxes, and presets with no hardware hazard or coupling) apply immediately without a confirmation button. Coupled values that depend on each other use a single Save patch. Hazardous hardware actions, calibration, explicit risk acceptance, and profile activation require preview, confirmation, or verified transactions as defined by their governing ADRs.
+11. **Numbers follow the interface language, inputs included.** Format with `Intl` in the interface locale and parse input in the same locale. A number shown as `0.5` must never sit next to an input showing `0,5`.
+12. **Wrap predictably.** Every control slot in a group aligns to the same inline edge at `>= 760 px`; below `760 px` every slot wraps under its title. No row changes layout because of the length of its caption.
 
 ### Spacing Scale (4 px Grid)
 
@@ -493,11 +510,12 @@ Shapes follow Fluent 2's restrained geometry: crisp rectangular containers with 
 
 ### Iconography
 
-- Use **Fluent UI System Icons**, bundling only the SVGs actually referenced ([ADR 0001](docs/adr/0001-ui-stack.md)).
+- Use monochrome, `currentcolor` symbols for navigation, commands, status, and cards. Choose the first fitting source in [ADR 0017](docs/adr/0017-icon-sources.md#decision): system **Segoe Fluent Icons** via `--font-symbol`, then regular or filled **Fluent UI System Icons** SVGs, then a custom monoline SVG on the Fluent grid and stroke. Bundle only SVGs the UI uses.
+- Put symbol glyphs in `aria-hidden="true"` markup and apply `font-family: var(--font-symbol)` in the owning `.pt-*` rule. Use glyphs available on supported Windows 11 builds and avoid deprecated `U+E0xx`–`U+E5xx` code points.
 - The navigation shell uses the Windows symbol font stack for **GlobalNavigationButton** (`U+E700`), **Info** (`U+E946`, Status), **PowerButton** (`U+E7E8`, Tiers), **QuietHours** (`U+E708`, Keep-awake), and **Settings** (`U+E713`, General). The app icon reuses the Tauri bundle's `app-32.png` at 20 px.
-- Render icons through `.pt-icon` (`components/icon.css`) as `currentColor` masks driven by custom properties (`--icon`) declared in `src/styles/icons.css` ([ADR 0002](docs/adr/0002-css-architecture.md)).
+- Render SVG icons through `.pt-icon` (`components/icon.css`) as `currentcolor` masks selected through `--icon` from the variables in `src/styles/icons.css`. The mask keeps `forced-color-adjust: none` under `forced-colors: active` so it follows the surrounding system text color ([ADR 0002](docs/adr/0002-css-architecture.md), as partially superseded by ADR 0017).
 - Standard sizes: `1rem` (`16 px`) in navigation rows and `InfoBar`s, `1.25rem` (`20 px`) in `SettingsCard`s and the pane header, and `0.75rem` (`12 px`) for expander and combo-box chevrons.
-- Navigation icons stay `--text-primary` even when the row is selected. Monochrome SVGs use `--icon-fill` (`currentcolor`) to follow their surrounding text or signal color. Never inject decorative Unicode glyphs (`▾`, `▸`) via CSS `content`; use `aria-hidden="true"` SVGs.
+- Navigation icons stay `--text-primary` even when the row is selected. Inline monochrome SVGs use `--icon-fill` (`currentcolor`) to follow their surrounding text or signal color. Decorative icons belong in `aria-hidden="true"` markup. Keep glyphs out of CSS `content`.
 
 ## Components
 
@@ -519,6 +537,11 @@ The settings window uses 10–12 in-house Svelte 5 components built on native HT
 
 - **Anatomy:** A `Body Strong` (`14 px` Semibold `600`) section heading (`margin-block: 1.25rem 0.5rem`) followed by a vertical stack of independent `.pt-card` rows separated by `0.25rem` (`4 px`) gaps.
 - **Rule:** Never merge independent top-level settings into a single divider-separated box.
+
+### Status Summary Card
+
+- **Anatomy:** The first block under the Status `<h1>`: a `.pt-card` with a `2rem` (`32 px`) tier icon, the tier name in `Subtitle`, one or two `Body` lines giving the cause, since when, and the effect the user will notice, and at most one state-dependent action (for example Turn on or Resume).
+- **Rule:** It is a card, not an `InfoBar` and not a subtitle under `<h1>`. Exceptions (yielded, stream lease, sampling failure, another tool in control, apply failure) still use `InfoBar` notices below it.
 
 ### Expander Card (`.pt-expander`)
 
@@ -554,6 +577,7 @@ The settings window uses 10–12 in-house Svelte 5 components built on native HT
 ### NumberBox (`.pt-number`)
 
 - Native `<input type="number">` with `--number-padding-inline-start` (`0.625rem` / `10 px`), from `TextControlThemePadding` in `Common_themeresources.xaml`. It uses the form-control minimum height and radius and native inline spin buttons. While a draft is invalid, the field describes its localized inline error. On blur or commit, the field replaces an invalid draft with the confirmed value and announces the reason in a polite live region.
+- The native widget displays numbers in the Windows locale, which breaks Page Organization rule 11 when the interface language differs. Display and parsing move to the interface locale; until then, prefer a `ComboBox` where rule 6 allows one.
 
 ### MenuFlyout (`.pt-menu`)
 

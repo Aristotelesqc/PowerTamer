@@ -7,3 +7,4 @@ general-language-fr = French
 general-tray-icon = Show the PowerTamer tray icon
 general-startup = Start with Windows
 general-startup-unavailable = The core does not report or change startup settings from this window.
+general-language-all-surfaces = Applies to the settings window, tray menu, and other PowerTamer screens and messages.

@@ -28,6 +28,20 @@ distributed, the repository needs one unambiguous contract for:
 helper security model) and `0008` is reserved for `#48` (Process Lasso migration / coexistence
 architecture).
 
+*Partially superseded by [ADR 0007](0007-elevated-helper.md) (2026-12-05): Context, the
+section 3 packaging bullet and section 3's "Elevated helper trust boundary" describe a separate
+`powertamer-elevated.exe`. The elevated roles are instead a protected Program Files copy of the
+same `powertamer.exe`, updated only by an elevated maintenance step that verifies the pinned
+Minisign signature inside protected staging. The per-user layout, safe swap, `.prev`, the rule
+never to cross the privilege boundary silently and the fail-closed version and
+`elevated_helper_protocol_version` checks stand; ADR 0007's Alignment section adds the drain
+and fan-handback conditions before either swap.*
+
+*Partially superseded by [ADR 0016](0016-persistent-mutations.md) (2026-12-05), §§2, 4:
+section 3's drain before a swap and `schema_ceilings.journal` cover every journal store
+PowerTamer keeps, not only the v0.1 monitor journal. The swap, `.prev` and fail-closed
+readiness rules stand.*
+
 ## Decision
 
 ### 1. Versioning and build identity
@@ -345,6 +359,13 @@ a monitor off, drop a streaming host's display yield, or collide across same-acc
      or explicitly forgotten via `monitors.forget_record` / `--forget`; by contrast, `relinquished`
      carries no active PowerTamer hardware ownership and does **not** permanently block manual or
      safe updates);
+
+     *Partially superseded by [ADR 0019](0019-monitor-loss-at-return.md#3-apply-the-updater-gate)
+     (2026-12-07):* A durably retired `resolved_by_active_path` record following a recorded
+     disappearance also clears that monitor's unresolved obligation for `auto_stage_and_apply`.
+     All other updater gates, compatible handoff rules, retained `restore_unverified` or lost
+     record holds, and the distinction between semantic VCP `verified_on` and topology resolution
+     stand.
   5. Another same-account Windows session is running `powertamer` or `powertamer-ui` against the
      shared `%LOCALAPPDATA%\PowerTamer\bin\` directory (fail closed with
      `update_other_session_active` rather than colliding on `.prev` file locks or leaving stale

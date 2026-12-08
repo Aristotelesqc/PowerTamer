@@ -51,7 +51,7 @@ interface SectionChangeEvent {
 export type Patch = { op: 'override'; value: string | number | boolean | null } |
   { op: 'inherit' | 'release' };
 
-type WriteOutcome = 'not_dispatched' | 'uncertain';
+type WriteOutcome = 'not_dispatched' | 'not_persisted' | 'persisted_apply_failed' | 'uncertain';
 
 export type PatchNotice = {
   section: Section;
@@ -59,10 +59,11 @@ export type PatchNotice = {
   kind: 'stale' | 'rejected' | WriteOutcome;
   code?: string;
   errorField?: string;
+  reason?: string;
 };
 
 interface ClientState {
-  connection: 'loading' | 'connected' | 'disconnected';
+  connection: 'loading' | 'connected' | 'disconnected' | 'degraded';
   snapshots: Partial<Record<Section, SectionSnapshot>>;
   pending?: Section;
   notice?: PatchNotice;
@@ -77,11 +78,27 @@ interface Transport {
   ): Promise<() => void>;
 }
 
-function rpcError(error: unknown): {
+interface RpcFailure {
   error_code?: string;
-  details?: { write_outcome?: WriteOutcome; field?: unknown };
-} {
+  details?: { write_outcome?: WriteOutcome; unavailable_reason?: string; reason?: string; field?: unknown };
+}
+
+function rpcError(error: unknown): RpcFailure {
   return typeof error === 'object' && error !== null ? error : {};
+}
+
+function writeFailure({ error_code: code, details }: RpcFailure): PatchNotice['kind'] {
+  switch (details?.write_outcome) {
+    case 'not_dispatched':
+    case 'persisted_apply_failed':
+    case 'uncertain':
+      return details.write_outcome;
+    case 'not_persisted':
+      return code === 'revision_conflict' ? 'stale' : 'not_persisted';
+  }
+  if (code === 'revision_conflict') return 'stale';
+  if (code && rejections.has(code)) return 'rejected';
+  return 'uncertain';
 }
 
 function sameSetting(before: ResolvedSetting | undefined, after: ResolvedSetting | undefined): boolean {
@@ -118,7 +135,7 @@ export function canRebaseDraft(
 // Only definitive rejections let the window keep accepting writes without a fresh read.
 const rejections = new Set([
   'invalid_params', 'out_of_bounds', 'invariant_violation', 'action_unavailable',
-  'unauthorized_writer', 'unknown_section', 'unknown_method', 'queue_full',
+  'unauthorized_writer', 'read_only_yielding', 'unavailable', 'unknown_section', 'unknown_method', 'queue_full',
 ]);
 
 export function createSectionClient({ invoke, listen }: Transport) {
@@ -146,19 +163,29 @@ export function createSectionClient({ invoke, listen }: Transport) {
     }
   }
 
-  function disconnect(): void {
+  function invalidate(connection: 'disconnected' | 'degraded'): void {
+    if (current.connection === connection) return;
     generation += 1;
     epoch = undefined;
-    update({ connection: 'disconnected', snapshots: {} });
+    update({ connection });
+  }
+
+  function disconnectedSince(requestedGeneration: number): boolean {
+    return current.connection === 'disconnected' && generation === requestedGeneration + 1;
   }
 
   function resync(list: SectionList | null): void {
     if (closed) return;
     if (list === null) {
-      disconnect();
+      invalidate('disconnected');
       return;
     }
     const nextEpoch = list.sections[0]?.connection_epoch;
+    if (typeof nextEpoch !== 'string' || !nextEpoch ||
+        list.sections.some((snapshot) => snapshot.connection_epoch !== nextEpoch)) {
+      invalidate('degraded');
+      return;
+    }
     if (current.connection === 'connected' && epoch === nextEpoch) {
       for (const snapshot of list.sections) accept(snapshot);
       return;
@@ -189,12 +216,14 @@ export function createSectionClient({ invoke, listen }: Transport) {
       if (closed) return;
       const list = await invoke<SectionList>('section_list', { params: { sections: settingsPages } });
       if (closed || generation !== requestedGeneration) return;
-      epoch ??= list.sections[0]?.connection_epoch;
-      for (const snapshot of list.sections) accept(snapshot);
-      update({ connection: 'connected' });
-    } catch {
+      resync(list);
+    } catch (error) {
       if (listeners.length < 2) listeners.splice(0).forEach((unlisten) => unlisten());
-      if (!closed && generation === requestedGeneration) disconnect();
+      if (!closed && generation === requestedGeneration) {
+        const { error_code: code, details } = rpcError(error);
+        invalidate(code === 'degraded' && details?.unavailable_reason !== 'pipe_unavailable'
+          ? 'degraded' : 'disconnected');
+      }
     } finally {
       readingList = false;
       if (closed) listeners.splice(0).forEach((unlisten) => unlisten());
@@ -229,8 +258,9 @@ export function createSectionClient({ invoke, listen }: Transport) {
       update({ notice: { section, field, kind: 'stale' } });
       return 'stale';
     }
+    if (latest.capability.write_role !== 'authorized_writer') return;
     const requestedGeneration = generation;
-    const sameConnection = () => !closed && generation === requestedGeneration;
+    const sameConnection = () => !closed && generation === requestedGeneration && epoch === latest.connection_epoch;
     let reread = false;
     update({ pending: section, notice: undefined });
     try {
@@ -240,34 +270,45 @@ export function createSectionClient({ invoke, listen }: Transport) {
           patches,
         },
       });
-      if (sameConnection()) accept(confirmed);
+      if (!sameConnection() || confirmed.connection_epoch !== epoch || confirmed.section !== section) return;
+      accept(confirmed);
       return 'applied';
     } catch (error) {
       if (closed) return;
-      const { error_code: code, details } = rpcError(error);
-      const outcome = details?.write_outcome;
-      if (outcome === 'not_dispatched' || outcome === 'uncertain' ||
-          (code !== 'revision_conflict' && (!code || !rejections.has(code)))) {
-        const kind = outcome === 'not_dispatched' ? outcome : 'uncertain';
-        if (sameConnection()) disconnect();
-        update({ notice: { section, field, kind } });
-        // A resync from a newer epoch may already have supplied the read-back.
-        reread = current.connection !== 'connected';
-        return kind;
-      }
-      const kind = code === 'revision_conflict' ? 'stale' : 'rejected';
+      const failure = rpcError(error);
+      const { error_code: code, details } = failure;
+      const kind = writeFailure(failure);
+      const interrupted = details?.unavailable_reason === 'pipe_unavailable';
+      // The null event and interrupted RPC can reach the window in either order.
+      const justDisconnected = disconnectedSince(requestedGeneration);
+      if (!sameConnection() && !(interrupted && justDisconnected)) return;
+      const reason = details?.reason ?? details?.unavailable_reason;
       const errorField = typeof details?.field === 'string' ? details.field : undefined;
-      update({ notice: { section, field, kind, code, ...(errorField && { errorField }) } });
-      if (sameConnection() &&
-          (code === 'revision_conflict' || code === 'action_unavailable' || code === 'unauthorized_writer')) {
+      if (interrupted && kind !== 'not_dispatched') {
+        invalidate('disconnected');
+        reread = true;
+      } else if (interrupted && justDisconnected) {
+        reread = true;
+      } else if (kind === 'stale' || kind === 'persisted_apply_failed' || kind === 'uncertain' ||
+          ((kind === 'rejected' || kind === 'not_persisted') &&
+            (code === 'action_unavailable' || code === 'unavailable' ||
+              code === 'unauthorized_writer' || code === 'read_only_yielding'))) {
         const beforeRead = current.snapshots[section];
         try {
           const fresh = await invoke<SectionSnapshot>('section_get', { params: { section } });
-          if (sameConnection()) accept(fresh, beforeRead);
-        } catch {
-          if (sameConnection()) disconnect();
+          if (!sameConnection() || fresh.connection_epoch !== epoch || fresh.section !== section) return;
+          accept(fresh, beforeRead);
+        } catch (readError) {
+          if (!sameConnection()) return;
+          if (rpcError(readError).details?.unavailable_reason === 'pipe_unavailable') {
+            invalidate('disconnected');
+            reread = true;
+          }
         }
       }
+      update({
+        notice: { section, field, kind, code, ...(errorField && { errorField }), ...(reason && { reason }) },
+      });
       return kind;
     } finally {
       if (!closed) update({ pending: undefined });
