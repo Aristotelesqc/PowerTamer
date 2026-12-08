@@ -171,6 +171,15 @@ outcomes, `--restore-owned` and the v0.1 monitor journal (schema 1) stand.*
 
 ### 3. Crash and restart recovery
 
+*Partially superseded by [ADR 0019](0019-monitor-loss-at-return.md#decision) (2026-12-07):*
+For the authorized local-console startup row, the missing-monitor and exact-instance DDC-read
+edge cases, §4 resume, and the HPD-loss and unverified-restore matrix rows, exact active-path
+return after a recorded disappearance can retire that Off lineage as `resolved_by_active_path`
+without a DDC write or numeric `observed` value. Genuine semantic On reads still use
+`verified_on`. The locked/remote/displays-Off rules, session and ownership guards, and ADR 0012
+connector verification still apply. Track `restore_unverified` disappearance independently of
+write eligibility. It remains non-authorizing, and a new Off cannot replace unresolved evidence.
+
 - **Startup ordering:** Reconciliation runs right after the hidden window registers power-setting
   notifications and receives the initial `GUID_CONSOLE_DISPLAY_STATE` callback (or defaults to `On`
   per ADR 0004 on registration failure/timeout), **before** arming any display policy, and only
