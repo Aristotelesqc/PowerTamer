@@ -40,8 +40,9 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     WM_THEMECHANGED, WM_XBUTTONDOWN, WNDCLASSEXW, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    GA_ROOT, GetAncestor, KillTimer, SPI_GETCLIENTAREAANIMATION, SPI_GETMENUANIMATION, SetTimer,
-    SystemParametersInfoW, USER_TIMER_MINIMUM, WM_TIMER, WindowFromPoint,
+    GA_ROOT, GetAncestor, GetClassNameW, KillTimer, SPI_GETCLIENTAREAANIMATION,
+    SPI_GETMENUANIMATION, SetTimer, SystemParametersInfoW, USER_TIMER_MINIMUM, WM_TIMER,
+    WindowFromPoint,
 };
 use windows_sys::w;
 
@@ -84,8 +85,9 @@ pub(super) fn work_area(anchor: POINT) -> Result<MONITORINFO, Failure> {
 const TASKBAR_GAP: i32 = 12;
 
 /// Windows 11 menus slide out of the taskbar side. The window keeps its final size and
-/// rises from just below the window that holds the icon (the taskbar or its overflow
-/// flyout), so the menu comes out from behind it.
+/// moves up. From a taskbar icon it rises from just below the taskbar in the z-order, so
+/// it comes out from behind it. From the overflow flyout it stays on top, since the
+/// final menu can overlap the flyout's other rows.
 ///
 /// Resizing the window instead shows a band of bare backdrop at the bottom of each frame:
 /// DWM resizes the acrylic backdrop at once but composes GDI content a frame later.
@@ -96,7 +98,7 @@ struct Slide {
     origin: POINT,
     width: i32,
     height: i32,
-    /// The window holding the icon. The menu stays just below it in the z-order.
+    /// The taskbar holding the icon, if any. The menu stays just below it in the z-order.
     behind: HWND,
 }
 
@@ -145,8 +147,9 @@ impl Slide {
     }
 }
 
-/// The top-level window under the icon, which the sliding menu rises from behind.
-fn window_under(anchor: POINT) -> HWND {
+/// The taskbar under the icon, which the sliding menu rises from behind. Null for any
+/// other window, such as the overflow flyout, which the menu must stay above.
+fn taskbar_under(anchor: POINT) -> HWND {
     // The anchor is the icon's top edge, so probe one pixel inside the icon.
     let inside = POINT {
         x: anchor.x,
@@ -155,12 +158,28 @@ fn window_under(anchor: POINT) -> HWND {
     // SAFETY: Both calls only read window manager state for a screen point.
     unsafe {
         let hit = WindowFromPoint(inside);
-        if hit.is_null() {
+        let root = if hit.is_null() {
             null_mut()
         } else {
             GetAncestor(hit, GA_ROOT)
+        };
+        let mut class = [0u16; 32];
+        let length = if root.is_null() {
+            0
+        } else {
+            GetClassNameW(root, class.as_mut_ptr(), class.len() as i32)
+        };
+        let class = String::from_utf16_lossy(&class[..length.max(0) as usize]);
+        if is_taskbar_class(&class) {
+            root
+        } else {
+            null_mut()
         }
     }
+}
+
+fn is_taskbar_class(class: &str) -> bool {
+    matches!(class, "Shell_TrayWnd" | "Shell_SecondaryTrayWnd")
 }
 
 fn animations_enabled() -> bool {
@@ -227,7 +246,7 @@ pub(super) fn show(
     );
     // Slide only when the menu opens above its anchor, as from a bottom taskbar.
     let slide = (anchor.y >= x_y.y + layout.height)
-        .then(|| Slide::new(x_y, layout.width, layout.height, dpi, window_under(anchor)))
+        .then(|| Slide::new(x_y, layout.width, layout.height, dpi, taskbar_under(anchor)))
         .flatten();
     let positioned = match slide {
         Some(slide) => slide.apply(hwnd, slide.distance),
@@ -847,6 +866,16 @@ mod tests {
         assert_eq!(place(400, 150), (250, 162));
         // Top taskbar: below it, minus the gap.
         assert_eq!(place(400, -20), (250, 12));
+    }
+
+    #[test]
+    fn only_taskbars_hide_the_sliding_menu() {
+        assert!(super::is_taskbar_class("Shell_TrayWnd"));
+        assert!(super::is_taskbar_class("Shell_SecondaryTrayWnd"));
+        assert!(!super::is_taskbar_class(
+            "TopLevelWindowForOverflowXamlIsland"
+        ));
+        assert!(!super::is_taskbar_class(""));
     }
 
     #[test]
