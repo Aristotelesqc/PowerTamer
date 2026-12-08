@@ -27,17 +27,18 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     VK_HOME, VK_MENU, VK_RETURN, VK_SPACE, VK_UP,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    CS_DROPSHADOW, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GWLP_USERDATA,
-    GetCursorPos, GetForegroundWindow, GetMessageW, GetWindowLongPtrW, IDC_ARROW, LoadCursorW, MSG,
-    PostQuitMessage, PostThreadMessageW, RegisterClassExW, SPI_SETHIGHCONTRAST,
-    SPI_SETNONCLIENTMETRICS, SPI_SETWORKAREA, SWP_HIDEWINDOW, SWP_NOACTIVATE, SWP_NOMOVE,
-    SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SetCursor, SetForegroundWindow, SetWindowLongPtrW,
-    SetWindowPos, TranslateMessage, UnregisterClassW, WA_INACTIVE, WM_ACTIVATE, WM_ACTIVATEAPP,
-    WM_CANCELMODE, WM_CAPTURECHANGED, WM_CHAR, WM_CLOSE, WM_DISPLAYCHANGE, WM_DPICHANGED,
-    WM_ERASEBKGND, WM_FONTCHANGE, WM_GETOBJECT, WM_KEYDOWN, WM_KILLFOCUS, WM_LBUTTONDOWN,
-    WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MOUSEMOVE, WM_NCDESTROY, WM_NULL, WM_PAINT, WM_RBUTTONDOWN,
-    WM_RBUTTONUP, WM_SETCURSOR, WM_SETTINGCHANGE, WM_SYSCHAR, WM_SYSCOLORCHANGE, WM_SYSKEYDOWN,
-    WM_THEMECHANGED, WM_XBUTTONDOWN, WNDCLASSEXW, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    CS_DROPSHADOW, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GWL_EXSTYLE,
+    GWLP_USERDATA, GetCursorPos, GetForegroundWindow, GetMessageW, GetWindowLongPtrW,
+    GetWindowRect, IDC_ARROW, LoadCursorW, MSG, PostQuitMessage, PostThreadMessageW,
+    RegisterClassExW, SPI_SETHIGHCONTRAST, SPI_SETNONCLIENTMETRICS, SPI_SETWORKAREA,
+    SWP_HIDEWINDOW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW,
+    SetCursor, SetForegroundWindow, SetWindowLongPtrW, SetWindowPos, TranslateMessage,
+    UnregisterClassW, WA_INACTIVE, WM_ACTIVATE, WM_ACTIVATEAPP, WM_CANCELMODE, WM_CAPTURECHANGED,
+    WM_CHAR, WM_CLOSE, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_ERASEBKGND, WM_FONTCHANGE, WM_GETOBJECT,
+    WM_KEYDOWN, WM_KILLFOCUS, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MOUSEMOVE,
+    WM_NCDESTROY, WM_NULL, WM_PAINT, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETCURSOR, WM_SETTINGCHANGE,
+    WM_SYSCHAR, WM_SYSCOLORCHANGE, WM_SYSKEYDOWN, WM_THEMECHANGED, WM_XBUTTONDOWN, WNDCLASSEXW,
+    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     GA_ROOT, GetAncestor, GetClassNameW, KillTimer, SPI_GETCLIENTAREAANIMATION,
@@ -147,22 +148,21 @@ impl Slide {
     }
 }
 
-/// The taskbar under the icon, which the sliding menu rises from behind. Null for any
-/// other window, such as the overflow flyout, which the menu must stay above.
-fn taskbar_under(anchor: POINT) -> HWND {
+/// The top-level window that holds the icon, and whether it is a taskbar.
+fn icon_host(anchor: POINT) -> (HWND, bool) {
     // The anchor is the icon's top edge, so probe one pixel inside the icon.
     let inside = POINT {
         x: anchor.x,
         y: anchor.y + 1,
     };
-    // SAFETY: Both calls only read window manager state for a screen point.
+    // SAFETY: These calls only read window manager state for a screen point and the
+    // window found there.
     unsafe {
         let hit = WindowFromPoint(inside);
-        let root = if hit.is_null() {
-            null_mut()
-        } else {
-            GetAncestor(hit, GA_ROOT)
-        };
+        if hit.is_null() {
+            return (null_mut(), false);
+        }
+        let root = GetAncestor(hit, GA_ROOT);
         let mut class = [0u16; 32];
         let length = if root.is_null() {
             0
@@ -170,11 +170,23 @@ fn taskbar_under(anchor: POINT) -> HWND {
             GetClassNameW(root, class.as_mut_ptr(), class.len() as i32)
         };
         let class = String::from_utf16_lossy(&class[..length.max(0) as usize]);
-        if is_taskbar_class(&class) {
-            root
-        } else {
-            null_mut()
-        }
+        (root, is_taskbar_class(&class))
+    }
+}
+
+/// The top of the topmost flyout that holds the icon, such as the taskbar overflow, so
+/// the menu opens above the whole flyout like it does above the taskbar. Without this
+/// the menu sits a gap above the icon, over the flyout's top edge, and its acrylic blur
+/// picks up the icons beneath.
+fn flyout_top(host: HWND) -> Option<i32> {
+    if host.is_null() {
+        return None;
+    }
+    let mut rect = RECT::default();
+    // SAFETY: These calls only read the style and bounds of a live top-level window.
+    unsafe {
+        let topmost = GetWindowLongPtrW(host, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST != 0;
+        (topmost && GetWindowRect(host, &mut rect) != 0).then_some(rect.top)
     }
 }
 
@@ -237,16 +249,25 @@ pub(super) fn show(
     }
     let layout = Layout::measure(hwnd, dpi, monitor.rcWork, items)?;
     let appearance = Appearance::read(hwnd);
+    let (host, on_taskbar) = icon_host(anchor);
+    let above = match flyout_top(host) {
+        Some(top) if !on_taskbar && top < anchor.y && top >= monitor.rcWork.top => POINT {
+            x: anchor.x,
+            y: top,
+        },
+        _ => anchor,
+    };
     let x_y = placement(
-        anchor,
+        above,
         monitor.rcWork,
         layout.width,
         layout.height,
         scale(TASKBAR_GAP, dpi),
     );
     // Slide only when the menu opens above its anchor, as from a bottom taskbar.
-    let slide = (anchor.y >= x_y.y + layout.height)
-        .then(|| Slide::new(x_y, layout.width, layout.height, dpi, taskbar_under(anchor)))
+    let behind = if on_taskbar { host } else { null_mut() };
+    let slide = (above.y >= x_y.y + layout.height)
+        .then(|| Slide::new(x_y, layout.width, layout.height, dpi, behind))
         .flatten();
     let positioned = match slide {
         Some(slide) => slide.apply(hwnd, slide.distance),
