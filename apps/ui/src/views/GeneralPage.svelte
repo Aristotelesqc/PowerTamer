@@ -9,12 +9,15 @@
     busy: boolean;
     patch: PatchSetting;
   } = $props();
+  const trayAction = $derived(snapshot.actions.find(({ action_id }) => action_id === 'general.set_tray_enabled'));
 </script>
 
 <SettingRow {snapshot} {busy} {patch} name="locale" title={t('general-language')}
+  description={snapshot.observed_context.locale_scope === 'all_surfaces' ? t('general-language-all-surfaces') : undefined}
   field={{ kind: 'language', action: 'general.set_locale' }} />
-{#if typeof snapshot.desired_settings.values.tray_icon_enabled?.value === 'boolean' &&
-    snapshot.actions.some(({ action_id }) => action_id === 'general.set_tray_enabled')}
+{#if trayAction?.unavailable_reason === 'tray_visibility_unimplemented'}
+  <SettingsCard title={t('general-tray-icon')} description={t('ui-reason-tray-visibility-unimplemented')} />
+{:else if trayAction && typeof snapshot.desired_settings.values.tray_icon_enabled?.value === 'boolean'}
   <SettingRow {snapshot} {busy} {patch} name="tray_icon_enabled" title={t('general-tray-icon')}
     field={{ kind: 'switch', action: 'general.set_tray_enabled' }} />
 {/if}

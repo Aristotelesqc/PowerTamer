@@ -17,7 +17,36 @@ export function reasonKey(reason: string | null | undefined, fallback = 'ui-reas
     case 'module_unimplemented':
       return 'ui-reason-unimplemented';
     case 'subsystem_degraded':
+    case 'degraded':
       return 'ui-reason-degraded';
+    case 'unavailable':
+      return 'ui-section-missing';
+    case 'config_unreadable':
+      return 'ui-reason-config-unreadable';
+    case 'config_unavailable':
+      return 'ui-reason-config-unavailable';
+    case 'config_locked':
+      return 'ui-reason-config-locked';
+    case 'config_write_interrupted':
+      return 'ui-reason-config-write-interrupted';
+    case 'config_io_failed':
+      return 'ui-reason-config-io-failed';
+    case 'tray_visibility_unimplemented':
+      return 'ui-reason-tray-visibility-unimplemented';
+    case 'read_only_section':
+      return 'ui-reason-read-only-section';
+    case 'read_only_yielding':
+      return 'ui-reason-read-only';
+    case 'pipe_unavailable':
+      return 'ui-reason-pipe-unavailable';
+    case 'keep_awake_apply_timeout':
+      return 'keep-awake-apply-pending';
+    case 'keep_awake_apply_unavailable':
+    case 'keep_awake_apply_cancelled':
+    case 'power_create_request_failed':
+    case 'power_set_request_failed':
+    case 'power_clear_request_failed':
+      return 'keep-awake-apply-error';
     case 'evidence_unknown':
       return 'ui-reason-unknown';
     case 'guardrail_blocked':
@@ -30,6 +59,60 @@ export function reasonKey(reason: string | null | undefined, fallback = 'ui-reas
       return fallback;
   }
 }
+
+export function sectionNoticeKey(snapshot: SectionSnapshot): string | undefined {
+  const { write_role, unavailable_reason, owner_hint } = snapshot.capability;
+  if (snapshot.section === 'status' && unavailable_reason === 'read_only_section') return;
+  switch (unavailable_reason ?? owner_hint) {
+    case 'external_owner':
+    case 'yielded_external_owner':
+      return 'ui-section-conflict';
+    case 'subsystem_degraded':
+    case 'degraded':
+    case 'config_unreadable':
+      return 'ui-section-degraded';
+    case 'config_unavailable':
+    case 'unavailable':
+      return 'ui-section-missing';
+    case 'evidence_unknown':
+      return 'ui-section-unknown';
+  }
+  if (write_role === 'unsupported') return 'ui-section-unsupported';
+  if (write_role === 'read_only_yielding') return 'ui-section-read-only';
+}
+
+export function codedKey(value: unknown, keys: Readonly<Record<string, string>>): string {
+  return typeof value === 'string' && Object.hasOwn(keys, value) ? keys[value]! : 'ui-unknown';
+}
+
+export const tierKeys = {
+  active: 'status-tier-active', away: 'status-tier-away', drowsy: 'status-tier-drowsy',
+  unavailable: 'status-tier-unavailable',
+};
+
+export const controlKeys = {
+  automatic: 'status-mode-automatic', disabled: 'status-mode-disabled', paused: 'status-mode-paused',
+  manual_override: 'status-mode-manual', remote_stream_lease: 'status-mode-stream',
+  shutdown: 'status-mode-shutdown', unavailable: 'status-mode-unavailable',
+};
+
+export const powerSourceKeys = {
+  ac: 'status-power-ac', dc: 'status-power-dc', short_term: 'status-power-short-term',
+};
+
+export function keepAwakeActiveKey(value: unknown): string {
+  return value === true ? 'keep-awake-tool-active' : value === false ? 'keep-awake-tool-inactive' : 'ui-unknown';
+}
+
+export const detectionSourceKeys = {
+  process: 'keep-awake-detection-process', config_file: 'keep-awake-detection-config',
+  process_and_config: 'keep-awake-detection-process-and-config',
+};
+
+export const freshnessKeys = {
+  pending: 'keep-awake-freshness-pending', unavailable: 'keep-awake-freshness-unavailable',
+  observed: 'keep-awake-freshness-observed', stale: 'keep-awake-freshness-stale',
+};
 
 export function readOnlyReason(snapshot: SectionSnapshot, setting: ResolvedSetting, actionId?: string) {
   const capability = snapshot.capability;

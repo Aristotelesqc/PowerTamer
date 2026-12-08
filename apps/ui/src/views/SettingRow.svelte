@@ -53,13 +53,13 @@
 
   const valueLabel = $derived(formatValue(value));
   const helpId = $props.id();
-  let group = $state<HTMLDivElement>();
   let applyButton = $state<HTMLButtonElement>();
   let editingSnapshot = $state.raw<SectionSnapshot>();
   let draft = $state.raw<{ value: number; snapshot: SectionSnapshot }>();
   let rejectedEdit = $state(false);
   let uncertainDraft = $state(false);
   let reviewing = $state(false);
+  let editorVersion = $state(0);
   const editorValue = $derived(draft?.value ??
     (editingSnapshot ? editingSnapshot.desired_settings.values[name]?.value : value));
   const needsReview = $derived(!!draft &&
@@ -91,8 +91,10 @@
       reviewing = true;
       return;
     }
-    const result = await patch(draft.snapshot, name, { op: 'override', value: draft.value }, dependencies);
-    if (result === 'applied') draft = undefined;
+    const submitted = draft;
+    const result = await patch(submitted.snapshot, name, { op: 'override', value: submitted.value }, dependencies);
+    if ((result === 'applied' || result === 'persisted_apply_failed') &&
+        snapshot.connection_epoch === submitted.snapshot.connection_epoch) draft = undefined;
     if (result === 'uncertain') uncertainDraft = true;
   }
 
@@ -107,13 +109,18 @@
     if (applyButton?.checkVisibility()) applyButton.focus();
   }
 
-  async function reset(event: MouseEvent): Promise<void> {
+  async function reset(): Promise<void> {
     if (busy) return;
-    const trigger = event.currentTarget;
-    await patch(snapshot, name, { op: 'inherit' });
-    await tick();
-    if (trigger instanceof Element && !trigger.isConnected && document.activeElement === document.body) {
-      group?.focus();
+    const submitted = snapshot;
+    const result = await patch(submitted, name, { op: 'inherit' });
+    if (result === 'applied' && snapshot.connection_epoch === submitted.connection_epoch) {
+      draft = undefined;
+      editingSnapshot = undefined;
+      rejectedEdit = false;
+      uncertainDraft = false;
+      editorVersion += 1;
+    } else if (result === 'uncertain' && draft) {
+      uncertainDraft = true;
     }
   }
 </script>
@@ -121,25 +128,27 @@
 {#if setting || draft}
   <SettingsCard {title} {description}>
     {#snippet children(titleId, descriptionId)}
-      <div class="setting" role="group" aria-labelledby={titleId} data-setting={name} tabindex="-1" bind:this={group}>
+      <div class="setting" role="group" aria-labelledby={titleId} data-setting={name} tabindex="-1">
         {#if bounded}
           <span role="status">{t('ui-current-value', { value: valueLabel })}</span>
           {#if !reason || draft || editingSnapshot}
             <div class="number-edit">
-              <NumberInput
-                label={t('ui-new-value', { setting: title })}
-                describedBy={helpId}
-                value={typeof editorValue === 'number' ? editorValue : null}
-                min={bounded.min}
-                max={bounded.max}
-                step={bounded.decimal ? 0.01 : 1}
-                allowAnyStep={bounded.decimal}
-                disabled={busy || !!reason || needsReview}
-                errorMessage={() => t('tiers-invalid-number')}
-                rejectionMessage={() => t('tiers-invalid-number')}
-                onEditingChange={editNumber}
-                onRequestChange={proposeNumber}
-              />
+              {#key editorVersion}
+                <NumberInput
+                  label={t('ui-new-value', { setting: title })}
+                  describedBy={helpId}
+                  value={typeof editorValue === 'number' ? editorValue : null}
+                  min={bounded.min}
+                  max={bounded.max}
+                  step={bounded.decimal ? 0.01 : 1}
+                  allowAnyStep={bounded.decimal}
+                  disabled={busy || !!reason || needsReview}
+                  errorMessage={() => t('tiers-invalid-number')}
+                  rejectionMessage={() => t('tiers-invalid-number')}
+                  onEditingChange={editNumber}
+                  onRequestChange={proposeNumber}
+                />
+              {/key}
               <Button bind:element={applyButton} aria-disabled={applyUnavailable || undefined}
                 aria-label={t(needsReview ? 'ui-review-setting' : 'ui-apply-setting', { setting: title })}
                 onclick={applyNumber}>
