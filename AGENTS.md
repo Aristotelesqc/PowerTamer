@@ -145,7 +145,7 @@ See [ADR 0001](docs/adr/0001-ui-stack.md).
   raise it only in a pull request after reviewing the new release.
 - No Tailwind, no CSS-in-JS, no component library. Plain CSS on the project's tokens.
 - Local WinUI 3 reference (mandatory): `docs/references/winui3/` holds a pinned, read-only subset
-  of Microsoft's WinUI 3 theme resources (`microsoft-ui-xaml/`), `SettingsCard`/`SettingsExpander`
+  of Microsoft's WinUI 3 theme resources and MenuFlyout C++ sources (`microsoft-ui-xaml/`), `SettingsCard`/`SettingsExpander`
   XAML (`community-toolkit/`), and Windows 11 design guidance (`windows-design-docs/`). Before
   creating or modifying any `.pt-*` component or token, consult `DESIGN.md` and the matching files
   in `docs/references/winui3/` — never invent unverified WinUI 3 colours, opacities, sizes, radii,
@@ -192,8 +192,11 @@ See [ADR 0001](docs/adr/0001-ui-stack.md).
 - One writer at a time for overlapping files.
 - A delegate's report is evidence, not a decision: the coordinator verifies its claims before
   anything enters an ADR or the spec.
-- Delegation to Gemini through the Antigravity CLI (`agy`) follows
-  [the agy skill](.agents/skills/agy/SKILL.md).
+- External hosts (Claude Code, Codex, etc.) delegating to Gemini through the Antigravity CLI
+  (`agy`) follow [the agy skill](.agents/skills/agy/SKILL.md). Sessions already running inside
+  Antigravity (Antigravity IDE or `agy` CLI, including orchestrator models) use Antigravity's
+  native subagent capabilities instead of invoking `agy` recursively, unless the owner
+  explicitly asks for the CLI harness.
 
 ## Build and test
 

@@ -41,6 +41,32 @@ impl Catalog {
     }
 }
 
+#[cfg(any(windows, test))]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct LocalePreference(Option<Catalog>);
+
+#[cfg(any(windows, test))]
+impl LocalePreference {
+    pub(crate) fn from_saved(saved: Option<&str>) -> Self {
+        Self(
+            saved
+                .filter(|&tag| tag != "system")
+                .and_then(|tag| tag.parse().ok())
+                .as_ref()
+                .map(Catalog::for_locale),
+        )
+    }
+
+    pub(crate) fn effective(
+        self,
+        system_language: impl FnOnce() -> Option<String>,
+    ) -> &'static str {
+        self.0
+            .unwrap_or_else(|| catalog_for(system_language().as_deref()))
+            .tag()
+    }
+}
+
 pub fn cli_help(tag: Option<&str>) -> String {
     resolve(CLI_HELP, catalog_for(tag), cli_source, |_, _| {})
 }
@@ -170,6 +196,24 @@ fn preferred_supported_language(languages: &[u16]) -> Option<String> {
 mod tests {
     use super::*;
     use fluent_syntax::ast::{Entry, PatternElement};
+
+    #[test]
+    fn effective_locale_uses_windows_for_system_and_catalog_fallback_for_pinned_tags() {
+        for saved in [None, Some("system"), Some("invalid!")] {
+            let preference = LocalePreference::from_saved(saved);
+            assert_eq!(preference.effective(|| Some("fr-CA".into())), "fr");
+            assert_eq!(preference.effective(|| Some("en-US".into())), "en");
+            assert_eq!(preference.effective(|| None), "en");
+        }
+        for (saved, expected) in [("fr", "fr"), ("fr-CA", "fr"), ("de-DE", "en")] {
+            let preference = LocalePreference::from_saved(Some(saved));
+            assert_eq!(preference.effective(|| Some("en-US".into())), expected);
+            assert_eq!(
+                preference.effective(|| panic!("pinned locale queried Windows")),
+                expected
+            );
+        }
+    }
 
     #[test]
     fn windows_preferences_use_the_first_supported_base_language() {

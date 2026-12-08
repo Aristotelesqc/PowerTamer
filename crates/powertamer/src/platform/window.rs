@@ -6,9 +6,10 @@ use crate::events::{
     Observation, map_console_display_state, map_end_session_flags, map_power_broadcast,
     map_power_source, map_user_presence, map_wts_session_change,
 };
+use crate::i18n::{LocalePreference, windows_ui_language};
 use crate::keep_awake::PowerFailure;
 use crate::log::{FieldValue, Logger};
-use crate::pipe::real::{ApplyOutcome, Config, KeepAwakeWriter, Pipe};
+use crate::pipe::real::{ApplyOutcome, Config, Pipe, SectionWindow};
 pub use crate::platform::messages::{
     TIMER_ID_LEASE_STABILIZE, TIMER_ID_LOCK_DEADLINE, TIMER_ID_RESTORE_FOLLOWUP,
     TIMER_ID_STARTUP_RECONCILE,
@@ -77,6 +78,7 @@ const TRAY_MENU_WAIT_MS: u32 = 500;
 pub struct WindowNotifier {
     hwnd: Arc<AtomicUsize>,
     tray_status_pending: Arc<AtomicBool>,
+    pending_locale: Arc<Mutex<Option<LocalePreference>>>,
 }
 
 impl WindowNotifier {
@@ -102,6 +104,11 @@ impl WindowNotifier {
         {
             self.tray_status_pending.store(false, Ordering::Release);
         }
+    }
+
+    fn notify_locale_changed(&self, preference: LocalePreference, logger: &Logger) {
+        *self.pending_locale.lock().unwrap() = Some(preference);
+        self.post(WM_APP_KEEP_AWAKE_LANGUAGE, logger);
     }
 
     fn post(&self, message: u32, logger: &Logger) -> bool {
@@ -249,7 +256,7 @@ impl ApplyQueue {
     }
 }
 
-/// Handoff to the window thread, which owns the resident power-request handle.
+/// Handoff to the window thread, which owns the resident power-request handle and tray.
 pub(crate) struct KeepAwakeApply {
     notifier: WindowNotifier,
     queue: ApplyQueue,
@@ -271,7 +278,7 @@ impl KeepAwakeApply {
     }
 }
 
-impl KeepAwakeWriter for KeepAwakeApply {
+impl SectionWindow for KeepAwakeApply {
     fn available(&self) -> bool {
         self.queue.available()
     }
@@ -286,6 +293,11 @@ impl KeepAwakeWriter for KeepAwakeApply {
                     .post_with_wparam(WM_APP_APPLY_KEEP_AWAKE, generation, &self.logger)
             },
         )
+    }
+
+    fn locale_changed(&self, preference: LocalePreference) {
+        self.notifier
+            .notify_locale_changed(preference, &self.logger);
     }
 }
 
@@ -501,6 +513,45 @@ impl AutostartChange {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct WindowLanguage {
+    preference: LocalePreference,
+    effective: &'static str,
+}
+
+impl WindowLanguage {
+    pub(crate) fn startup(
+        config: Option<&Config>,
+        system_language: impl FnOnce() -> Option<String>,
+    ) -> Self {
+        let preference = config.map(Config::startup_locale).unwrap_or_default();
+        Self {
+            preference,
+            effective: preference.effective(system_language),
+        }
+    }
+
+    pub(crate) fn effective(self) -> &'static str {
+        self.effective
+    }
+
+    fn refresh(
+        &mut self,
+        notifier: &WindowNotifier,
+        system_language: impl FnOnce() -> Option<String>,
+    ) -> Refresh {
+        if let Some(preference) = notifier.pending_locale.lock().unwrap().take() {
+            self.preference = preference;
+        }
+        let locale = self.preference.effective(system_language);
+        if std::mem::replace(&mut self.effective, locale) == locale {
+            Refresh::StateChanged
+        } else {
+            Refresh::AppearanceChanged
+        }
+    }
+}
+
 struct WindowContext<'a> {
     logger: &'a Arc<Logger>,
     core: RefCell<&'a mut CoreState>,
@@ -512,7 +563,7 @@ struct WindowContext<'a> {
     quit_posted: Cell<bool>,
     panicked: Cell<bool>,
     keep_awake_language_pending: Cell<bool>,
-    tray_language: RefCell<Option<String>>,
+    language: Cell<WindowLanguage>,
     tray: Presentation,
     tray_appearance_pending: Cell<bool>,
     tray_menu_open: Cell<bool>,
@@ -533,8 +584,22 @@ impl WindowContext<'_> {
     }
 
     fn tray_adapter(&self, hwnd: HWND) -> Adapter<'_> {
-        Adapter::new(hwnd, self.logger)
+        Adapter::new(hwnd, self.logger, self.language.get().effective())
             .with_autostart_notice(self.autostart_change.borrow().notice_key())
+    }
+
+    fn refresh_language(&self, hwnd: HWND) {
+        let mut language = self.language.get();
+        let cause = language.refresh(&self.notifier, windows_ui_language);
+        self.language.set(language);
+        self.core
+            .borrow_mut()
+            .refresh_keep_awake_language(language.effective());
+        if cause == Refresh::AppearanceChanged && self.tray_menu_open.get() {
+            // The open tray menu, custom or native, is rebuilt in the new language on opening.
+            dismiss_menu(true);
+        }
+        self.refresh_tray(hwnd, cause);
     }
 
     fn tray_state(&self) -> TrayState {
@@ -833,11 +898,12 @@ fn message_thread_com_balances_sta_initialization_and_preserves_an_existing_mta(
 }
 
 /// Creates the hidden top-level notification window and runs the Win32 message loop until exit.
-pub fn run_event_loop(
+pub(crate) fn run_event_loop(
     logger: &Arc<Logger>,
     core: &mut CoreState,
     observer: &mut dyn WindowObserver,
     log_path: Option<&Path>,
+    language: WindowLanguage,
     keep_awake_apply: Arc<KeepAwakeApply>,
     on_ready: impl FnOnce(&mut CoreState) -> Option<Pipe>,
 ) -> Result<u8, &'static str> {
@@ -909,7 +975,7 @@ pub fn run_event_loop(
         section_pipe: RefCell::default(),
         log_path,
         keep_awake_language_pending: Cell::new(false),
-        tray_language: RefCell::new(crate::i18n::windows_ui_language()),
+        language: Cell::new(language),
     }));
 
     let empty_title = [0u16; 1];
@@ -1261,7 +1327,7 @@ fn handle_message(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESU
         ctx.window_destroyed.set(true);
         ctx.cancel_tray_menu(hwnd, true);
         if !ctx.core.borrow().is_end_session_ending() {
-            ctx.tray.remove(&Adapter::new(hwnd, ctx.logger), ctx.logger);
+            ctx.tray.remove(&ctx.tray_adapter(hwnd), ctx.logger);
         }
         ctx.registrations.unregister_all(hwnd, ctx.logger);
         // Drop the RefCell borrow before PostQuitMessage so no borrow spans a Win32 call.
@@ -1344,28 +1410,15 @@ fn handle_message(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESU
 
     if msg == WM_APP_KEEP_AWAKE_LANGUAGE {
         ctx.keep_awake_language_pending.set(false);
-        ctx.core.borrow_mut().refresh_keep_awake_language();
-        let locale = crate::i18n::windows_ui_language();
-        let changed = *ctx.tray_language.borrow() != locale;
-        if changed {
-            ctx.tray_language.replace(locale);
-        }
-        ctx.refresh_tray(
-            hwnd,
-            if changed {
-                Refresh::AppearanceChanged
-            } else {
-                Refresh::StateChanged
-            },
-        );
+        ctx.refresh_language(hwnd);
         return 0;
     }
     // The broadcast can be reentrant. Coalesce it and recheck after returning to the loop.
-    if msg == WM_SETTINGCHANGE && !ctx.keep_awake_language_pending.replace(true) {
-        // SAFETY: The window is live. The private message carries no pointer payload.
-        if unsafe { PostMessageW(hwnd, WM_APP_KEEP_AWAKE_LANGUAGE, 0, 0) } == 0 {
-            ctx.keep_awake_language_pending.set(false);
-        }
+    if msg == WM_SETTINGCHANGE
+        && !ctx.keep_awake_language_pending.replace(true)
+        && !ctx.notifier.post(WM_APP_KEEP_AWAKE_LANGUAGE, ctx.logger)
+    {
+        ctx.keep_awake_language_pending.set(false);
     }
 
     if msg == WM_TIMER {
@@ -1615,6 +1668,120 @@ fn closing_after_dispatch_returns_uncertain_and_keeps_admission_closed() {
 
 #[cfg(test)]
 #[test]
+fn startup_and_locale_notifications_use_the_same_language_for_tray_and_active_request() {
+    use crate::gate::{ConfigLock, win32::Win32ConfigLock};
+    use crate::platform::keep_awake::tests::FakePower;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{HWND_MESSAGE, PM_REMOVE, PeekMessageW};
+
+    let dir =
+        std::env::temp_dir().join(powertamer_contracts::windows_pipe::new_instance_id().unwrap());
+    std::fs::create_dir(&dir).unwrap();
+    std::fs::write(
+        dir.join("general.json"),
+        r#"{"schema_version":1,"settings":{"locale":"fr"}}"#,
+    )
+    .unwrap();
+    let lock = Win32ConfigLock::new(crate::paths::monitors_config_lock_path(&dir));
+    let config = Config::new(dir.clone(), lock.try_acquire_shared().unwrap().into());
+    let logger = Arc::new(Logger::open(&dir).unwrap());
+    let bridge = KeepAwakeApply::new(logger.clone());
+    // SAFETY: STATIC is a system class. The message-only test window is owned by this thread.
+    let hwnd = unsafe {
+        CreateWindowExW(
+            0,
+            windows_sys::w!("STATIC"),
+            std::ptr::null(),
+            0,
+            0,
+            0,
+            0,
+            0,
+            HWND_MESSAGE,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            std::ptr::null(),
+        )
+    };
+    assert!(!hwnd.is_null());
+    bridge.notifier.set_hwnd(hwnd);
+
+    let english = || Some("en-US".into());
+    let mut language = WindowLanguage::startup(Some(&config), english);
+    let power = FakePower::default();
+    let mut runtime = power.runtime(language.effective());
+    assert_eq!(runtime.set_live_enabled(true), Ok(()));
+    let reason = |locale| crate::i18n::keep_awake_reason(Some(locale), |_, code| panic!("{code}"));
+    let tray_text =
+        |locale| Adapter::new(hwnd, &logger, locale).text(MenuAction::ToggleKeepAwake.key());
+    assert_eq!(language.effective(), "fr");
+    assert_eq!(*power.reasons.borrow(), [reason("fr")]);
+    let french_menu = tray_text(language.effective());
+    assert_ne!(french_menu, tray_text("en"));
+
+    for (saved, resolved) in [("system", "en"), ("fr", "fr"), ("system", "en")] {
+        bridge.locale_changed(LocalePreference::from_saved(Some(saved)));
+        let mut msg = MSG::default();
+        // SAFETY: The live window belongs to this thread and msg has writable storage.
+        assert_ne!(
+            unsafe {
+                PeekMessageW(
+                    &mut msg,
+                    hwnd,
+                    WM_APP_KEEP_AWAKE_LANGUAGE,
+                    WM_APP_KEEP_AWAKE_LANGUAGE,
+                    PM_REMOVE,
+                )
+            },
+            0
+        );
+        assert_eq!(
+            language.refresh(&bridge.notifier, english),
+            Refresh::AppearanceChanged
+        );
+        runtime.refresh_language(language.effective());
+        assert!(runtime.active());
+        assert_eq!(language.effective(), resolved);
+        assert_eq!(power.reasons.borrow().last(), Some(&reason(resolved)));
+        assert_eq!(
+            tray_text(language.effective()) == french_menu,
+            resolved == "fr"
+        );
+        if saved == "fr" {
+            assert_eq!(
+                language.refresh(&bridge.notifier, || panic!("pinned locale queried Windows")),
+                Refresh::StateChanged
+            );
+        }
+    }
+    assert_eq!(
+        language.refresh(&bridge.notifier, || Some("fr-CA".into())),
+        Refresh::AppearanceChanged
+    );
+    runtime.refresh_language(language.effective());
+    assert!(runtime.active());
+    assert_eq!(tray_text(language.effective()), french_menu);
+    assert_eq!(
+        *power.reasons.borrow(),
+        [
+            reason("fr"),
+            reason("en"),
+            reason("fr"),
+            reason("en"),
+            reason("fr")
+        ]
+    );
+
+    bridge.close();
+    // SAFETY: This thread owns the test window and the notifier has been cleared.
+    assert_ne!(unsafe { DestroyWindow(hwnd) }, 0);
+    drop(config);
+    drop(bridge);
+    drop(logger);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[cfg(test)]
+#[test]
 fn failed_window_initialization_never_opens_pipe_admission() {
     struct Observer;
 
@@ -1672,6 +1839,7 @@ fn failed_window_initialization_never_opens_pipe_admission() {
         &mut CoreState::default(),
         &mut Observer,
         None,
+        WindowLanguage::startup(None, || None),
         window.clone(),
         |_| {
             started.set(true);

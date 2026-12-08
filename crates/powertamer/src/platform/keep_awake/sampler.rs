@@ -383,7 +383,7 @@ mod tests {
                 String::new(),
                 None,
             ),
-            locale: None,
+            locale: "en",
             apply_failure: None,
             reason_failure: None,
             observed_context: ObservedContext::unobserved(startup.execution, Freshness::Pending),

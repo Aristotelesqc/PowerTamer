@@ -89,7 +89,7 @@ impl PowerRequests for Win32PowerRequests {
 
 pub(crate) struct Runtime<A: PowerRequests = Win32PowerRequests> {
     request: KeepAwake<A>,
-    locale: Option<String>,
+    locale: &'static str,
     apply_failure: Option<PowerFailure>,
     reason_failure: Option<PowerFailure>,
     #[cfg(test)]
@@ -108,6 +108,7 @@ impl<A: PowerRequests> std::fmt::Debug for Runtime<A> {
 impl Runtime {
     pub fn start(
         enabled: bool,
+        locale: &'static str,
         logger: Arc<Logger>,
         published: tokio::sync::watch::Sender<Option<ObservedContext>>,
     ) -> Self {
@@ -125,8 +126,7 @@ impl Runtime {
             }
         };
         let baseline = execution_sample(false, "startup_before_request");
-        let locale = crate::i18n::windows_ui_language();
-        let reason = resolve_reason(locale.as_deref(), sampler.as_ref());
+        let reason = resolve_reason(Some(locale), sampler.as_ref());
         let mut request = KeepAwake::new(Win32PowerRequests, reason, current_power_source());
         let mut apply_failure = None;
         if enabled {
@@ -181,28 +181,15 @@ impl<A: PowerRequests> Runtime<A> {
     }
 
     pub fn set_live_enabled(&mut self, enabled: bool) -> Result<(), PowerFailure> {
-        let locale = enabled.then(crate::i18n::windows_ui_language).flatten();
-        self.set_live_enabled_for(enabled, locale)
-    }
-
-    fn set_live_enabled_for(
-        &mut self,
-        enabled: bool,
-        locale: Option<String>,
-    ) -> Result<(), PowerFailure> {
         let was_held = self.active();
         let was_enabled = self.request.enabled();
-        if enabled && !was_enabled {
-            // The first acquisition uses the current reason.
-            self.refresh_language_for(locale.clone());
-        }
         self.apply_failure = None;
         self.request.set_enabled(enabled, |error| {
             self.apply_failure.get_or_insert(error);
             report_failure(self.sampler.as_ref(), error);
         });
         if enabled && was_enabled {
-            self.refresh_language_for(locale);
+            self.refresh_language(self.locale);
         } else if !enabled {
             self.reason_failure = None;
         }
@@ -233,16 +220,12 @@ impl<A: PowerRequests> Runtime<A> {
         &self.observed_context
     }
 
-    pub fn refresh_language(&mut self) {
-        self.refresh_language_for(crate::i18n::windows_ui_language());
-    }
-
-    fn refresh_language_for(&mut self, locale: Option<String>) {
+    pub fn refresh_language(&mut self, locale: &'static str) {
         let was_held = self.active();
         if self.locale == locale && self.reason_failure.is_none() {
             return;
         }
-        let reason = resolve_reason(locale.as_deref(), self.sampler.as_ref());
+        let reason = resolve_reason(Some(locale), self.sampler.as_ref());
         self.locale = locale;
         self.reason_failure = None;
         let replaced = self.request.set_reason(reason, |error| {
@@ -591,22 +574,27 @@ fn process_names() -> Result<Vec<String>, u32> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
-    use std::cell::Cell;
+    use std::cell::{Cell, RefCell};
     use std::rc::Rc;
 
-    struct FakePower(Rc<Cell<bool>>);
+    #[derive(Clone, Default)]
+    pub(in crate::platform) struct FakePower {
+        fail: Rc<Cell<bool>>,
+        pub(in crate::platform) reasons: Rc<RefCell<Vec<String>>>,
+    }
 
     impl PowerRequests for FakePower {
         type Handle = ();
 
-        fn create(&mut self, _: &str) -> Result<(), u32> {
+        fn create(&mut self, reason: &str) -> Result<(), u32> {
+            self.reasons.borrow_mut().push(reason.to_owned());
             Ok(())
         }
 
         fn set_system_required(&mut self, _: &()) -> Result<(), u32> {
-            if self.0.get() { Err(5) } else { Ok(()) }
+            if self.fail.get() { Err(5) } else { Ok(()) }
         }
 
         fn clear_system_required(&mut self, _: &()) -> Result<(), u32> {
@@ -618,33 +606,29 @@ mod tests {
         }
     }
 
+    impl FakePower {
+        pub(in crate::platform) fn runtime(&self, locale: &'static str) -> Runtime<Self> {
+            Runtime {
+                request: KeepAwake::new(self.clone(), resolve_reason(Some(locale), None), None),
+                locale,
+                apply_failure: None,
+                reason_failure: None,
+                observed_context: ObservedContext::unobserved(
+                    ExecutionObservation::execution(SystemExecutionState::Unavailable(0)),
+                    Freshness::Unavailable,
+                ),
+                sampler: None,
+            }
+        }
+    }
+
     #[test]
     fn a_failed_reason_change_preserves_live_success_and_can_retry_the_same_locale() {
-        let fail = Rc::new(Cell::new(false));
-        let mut runtime = Runtime {
-            request: KeepAwake::new(
-                FakePower(fail.clone()),
-                resolve_reason(Some("en"), None),
-                None,
-            ),
-            locale: Some("en".into()),
-            apply_failure: None,
-            reason_failure: None,
-            observed_context: ObservedContext::unobserved(
-                ExecutionObservation::execution(SystemExecutionState::Unavailable(0)),
-                Freshness::Unavailable,
-            ),
-            sampler: None,
-        };
-        assert_eq!(
-            runtime.set_live_enabled_for(true, Some("en".into())),
-            Ok(())
-        );
-        fail.set(true);
-        assert_eq!(
-            runtime.set_live_enabled_for(true, Some("fr".into())),
-            Ok(())
-        );
+        let power = FakePower::default();
+        let mut runtime = power.runtime("en");
+        assert_eq!(runtime.set_live_enabled(true), Ok(()));
+        power.fail.set(true);
+        runtime.refresh_language("fr");
         assert!(runtime.active());
         assert_eq!(runtime.apply_failure(), None);
         assert_eq!(
@@ -662,8 +646,8 @@ mod tests {
         runtime.on_observation(Observation::DisplayState(crate::events::DisplayState::On));
         assert!(runtime.apply_failure().is_some());
 
-        fail.set(false);
-        runtime.refresh_language_for(Some("fr".into()));
+        power.fail.set(false);
+        runtime.refresh_language("fr");
         assert!(runtime.active());
         assert_eq!(runtime.reason_failure(), None);
         assert_eq!(runtime.apply_failure(), None);

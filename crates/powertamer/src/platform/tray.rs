@@ -199,6 +199,7 @@ fn on_custom_failure(
 pub struct Adapter<'a> {
     hwnd: HWND,
     logger: &'a Logger,
+    locale: &'static str,
     autostart_notice: Option<&'static str>,
 }
 
@@ -208,10 +209,11 @@ pub struct RenderedIcon {
 }
 
 impl<'a> Adapter<'a> {
-    pub fn new(hwnd: HWND, logger: &'a Logger) -> Self {
+    pub fn new(hwnd: HWND, logger: &'a Logger, locale: &'static str) -> Self {
         Self {
             hwnd,
             logger,
+            locale,
             autostart_notice: None,
         }
     }
@@ -250,20 +252,19 @@ impl<'a> Adapter<'a> {
         let Some(_tracking) = MenuTracking::begin() else {
             return Ok(None);
         };
-        let locale = crate::i18n::windows_ui_language();
         let items = menu::model::items(
             state,
             has_logs_path,
             autostart,
             self.autostart_notice,
-            |key| self.text(key, locale.as_deref()),
+            |key| self.text(key),
         );
         let result = menu::show(
             self.hwnd,
             request.anchor,
             request.keyboard,
             &items,
-            self.text("tray-product", locale.as_deref()),
+            self.text("tray-product"),
         );
         let result = on_custom_failure(
             result,
@@ -350,8 +351,8 @@ impl<'a> Adapter<'a> {
             .and_then(|item| item.action))
     }
 
-    fn text(&self, key: &str, locale: Option<&str>) -> String {
-        crate::i18n::tray_text(key, locale, |catalog, code| {
+    pub(super) fn text(&self, key: &str) -> String {
+        crate::i18n::tray_text(key, Some(self.locale), |catalog, code| {
             self.logger.warn(
                 "message_fallback",
                 &[
@@ -389,8 +390,7 @@ impl Shell for Adapter<'_> {
     type Icon = RenderedIcon;
 
     fn render(&self, state: TrayState) -> Result<RenderedIcon, Failure> {
-        let locale = crate::i18n::windows_ui_language();
-        let text = |key: &str| self.text(key, locale.as_deref());
+        let text = |key: &str| self.text(key);
         let tooltip = if self.autostart_notice.is_some() {
             state.tooltip_with_notice(text, self.autostart_notice)
         } else {
