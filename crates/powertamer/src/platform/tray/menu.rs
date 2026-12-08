@@ -14,6 +14,7 @@ use std::mem::size_of;
 use std::ptr::{null, null_mut};
 use std::time::{Duration, Instant};
 use windows_sys::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+use windows_sys::Win32::Graphics::Dwm::DwmFlush;
 use windows_sys::Win32::Graphics::Gdi::{
     GetMonitorInfoW, InvalidateRect, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint,
     UpdateWindow,
@@ -39,8 +40,8 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     WM_THEMECHANGED, WM_XBUTTONDOWN, WNDCLASSEXW, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    KillTimer, SPI_GETCLIENTAREAANIMATION, SPI_GETMENUANIMATION, SetTimer, SystemParametersInfoW,
-    USER_TIMER_MINIMUM, WM_TIMER,
+    GA_ROOT, GetAncestor, KillTimer, SPI_GETCLIENTAREAANIMATION, SPI_GETMENUANIMATION, SetTimer,
+    SystemParametersInfoW, USER_TIMER_MINIMUM, WM_TIMER, WindowFromPoint,
 };
 use windows_sys::w;
 
@@ -82,8 +83,12 @@ pub(super) fn work_area(anchor: POINT) -> Result<MONITORINFO, Failure> {
 /// Space between the menu and a taskbar outside the work area, in effective pixels.
 const TASKBAR_GAP: i32 = 12;
 
-/// Windows 11 menus slide out of the taskbar side. The bottom edge stays put while the
-/// top edge rises, so the content slides up inside its final bounds.
+/// Windows 11 menus slide out of the taskbar side. The window keeps its final size and
+/// rises from just below the window that holds the icon (the taskbar or its overflow
+/// flyout), so the menu comes out from behind it.
+///
+/// Resizing the window instead shows a band of bare backdrop at the bottom of each frame:
+/// DWM resizes the acrylic backdrop at once but composes GDI content a frame later.
 #[derive(Clone, Copy)]
 struct Slide {
     start: Instant,
@@ -91,6 +96,8 @@ struct Slide {
     origin: POINT,
     width: i32,
     height: i32,
+    /// The window holding the icon. The menu stays just below it in the z-order.
+    behind: HWND,
 }
 
 impl Slide {
@@ -98,13 +105,14 @@ impl Slide {
     const DISTANCE: i32 = 48;
     const TIMER: usize = 1;
 
-    fn new(origin: POINT, width: i32, height: i32, dpi: u32) -> Option<Self> {
+    fn new(origin: POINT, width: i32, height: i32, dpi: u32, behind: HWND) -> Option<Self> {
         animations_enabled().then(|| Self {
             start: Instant::now(),
             distance: scale(Self::DISTANCE, dpi).min(height / 2),
             origin,
             width,
             height,
+            behind,
         })
     }
 
@@ -117,17 +125,40 @@ impl Slide {
     }
 
     fn apply(&self, hwnd: HWND, offset: i32) -> bool {
-        // SAFETY: hwnd is the live popup; the rectangle stays inside its final bounds.
+        let flags = if self.behind.is_null() {
+            SWP_NOACTIVATE | SWP_NOZORDER
+        } else {
+            SWP_NOACTIVATE
+        };
+        // SAFETY: hwnd is the live popup. A stale `behind` handle only fails the z-order step.
         unsafe {
             SetWindowPos(
                 hwnd,
-                null_mut(),
+                self.behind,
                 self.origin.x,
                 self.origin.y + offset,
                 self.width,
-                self.height - offset,
-                SWP_NOACTIVATE | SWP_NOZORDER,
+                self.height,
+                flags,
             ) != 0
+        }
+    }
+}
+
+/// The top-level window under the icon, which the sliding menu rises from behind.
+fn window_under(anchor: POINT) -> HWND {
+    // The anchor is the icon's top edge, so probe one pixel inside the icon.
+    let inside = POINT {
+        x: anchor.x,
+        y: anchor.y + 1,
+    };
+    // SAFETY: Both calls only read window manager state for a screen point.
+    unsafe {
+        let hit = WindowFromPoint(inside);
+        if hit.is_null() {
+            null_mut()
+        } else {
+            GetAncestor(hit, GA_ROOT)
         }
     }
 }
@@ -196,7 +227,7 @@ pub(super) fn show(
     );
     // Slide only when the menu opens above its anchor, as from a bottom taskbar.
     let slide = (anchor.y >= x_y.y + layout.height)
-        .then(|| Slide::new(x_y, layout.width, layout.height, dpi))
+        .then(|| Slide::new(x_y, layout.width, layout.height, dpi, window_under(anchor)))
         .flatten();
     let positioned = match slide {
         Some(slide) => slide.apply(hwnd, slide.distance),
@@ -249,8 +280,10 @@ pub(super) fn show(
         slide: Cell::new(slide),
     });
     let state = popup.state.as_deref().expect("popup state attached");
-    // Without a first paint, DWM can compose a new window from a stale surface, such as
-    // the last frame of the previous menu. Keep the popup cloaked until it has painted.
+    // DWM can compose a new window from a stale surface, such as the last frame of the
+    // previous menu, or from its bare acrylic backdrop before the first GDI frame lands.
+    // Keep the popup cloaked until it is painted, active and in its z-order slot, and
+    // until DWM has composed that frame.
     let cloaked = draw::cloak(hwnd, true);
     // SAFETY: All calls access this thread's live popup. No core state is borrowed.
     unsafe {
@@ -266,14 +299,9 @@ pub(super) fn show(
         {
             return Err(last_failure("custom_menu_show"));
         }
-        if cloaked {
-            UpdateWindow(hwnd);
-            if state.result.get().is_none() && !state.painted.get() {
-                return Err(last_failure("custom_menu_first_paint"));
-            }
-            if !draw::cloak(hwnd, false) {
-                return Err(last_failure("custom_menu_uncloak"));
-            }
+        UpdateWindow(hwnd);
+        if state.result.get().is_none() && !state.painted.get() {
+            return Err(last_failure("custom_menu_first_paint"));
         }
         if state.result.get().is_none() {
             SetForegroundWindow(hwnd);
@@ -289,10 +317,24 @@ pub(super) fn show(
             if GetCapture() != hwnd {
                 return Err(last_failure("custom_menu_capture"));
             }
+            // Activation raises a topmost popup above the taskbar. Put it back below the
+            // window that holds the icon before the first frame is shown.
+            if let Some(slide) = state.slide.get()
+                && !slide.apply(hwnd, slide.distance)
+            {
+                return Err(last_failure("custom_menu_position"));
+            }
             InvalidateRect(hwnd, null(), 0);
             UpdateWindow(hwnd);
             if state.result.get().is_none() && !state.painted.get() {
                 return Err(last_failure("custom_menu_first_paint"));
+            }
+        }
+        if cloaked {
+            // Wait for DWM to compose the painted frame, so it is the first one on screen.
+            DwmFlush();
+            if !draw::cloak(hwnd, false) {
+                return Err(last_failure("custom_menu_uncloak"));
             }
         }
     }
@@ -450,8 +492,8 @@ struct State {
     layout: Layout,
     appearance: Appearance,
     slide: Cell<Option<Slide>>,
-    /// Client height on screen. It is shorter than the layout while the menu slides,
-    /// and rows below it are hidden, so they must not take the pointer.
+    /// Client height above the menu's final bottom edge. While the menu slides, rows
+    /// below it are still behind the taskbar, so they must not take the pointer.
     visible_height: Cell<i32>,
 }
 
@@ -816,6 +858,7 @@ mod tests {
             origin: POINT::default(),
             width: 300,
             height: 200,
+            behind: null_mut(),
         };
         assert_eq!(slide.offset(start), 48);
         let half = slide.offset(start + Slide::DURATION / 2);
