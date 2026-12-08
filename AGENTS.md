@@ -145,7 +145,7 @@ See [ADR 0001](docs/adr/0001-ui-stack.md).
   raise it only in a pull request after reviewing the new release.
 - No Tailwind, no CSS-in-JS, no component library. Plain CSS on the project's tokens.
 - Local WinUI 3 reference (mandatory): `docs/references/winui3/` holds a pinned, read-only subset
-  of Microsoft's WinUI 3 theme resources (`microsoft-ui-xaml/`), `SettingsCard`/`SettingsExpander`
+  of Microsoft's WinUI 3 theme resources and MenuFlyout C++ sources (`microsoft-ui-xaml/`), `SettingsCard`/`SettingsExpander`
   XAML (`community-toolkit/`), and Windows 11 design guidance (`windows-design-docs/`). Before
   creating or modifying any `.pt-*` component or token, consult `DESIGN.md` and the matching files
   in `docs/references/winui3/` — never invent unverified WinUI 3 colours, opacities, sizes, radii,
