@@ -65,16 +65,16 @@ contracts, the session-pipe trust model and section 2's no-passthrough rule stan
 sole-journal statement in section 4 (item 3) holds for v0.1 monitors; other persistent
 mutations use ADR 0016's journal. Section contracts, the pipe and the mock boundary stand.*
 
-*Partially superseded by [ADR 0018](0018-isolated-mock-instance.md) (proposed, 2026-12-07), if
-accepted. Section 2's pipe naming and session-ID fallback would change for mock mode only. Mock
-targets would use `\\.\pipe\PowerTamer.Mock.v1.s<session_id>.<tag>` with canonical lowercase tags
-and require a successful session-ID lookup. ADR 0018 would also extend section 2 with symmetric
-UI handshake mode enforcement, section 3 with an opt-in mock tray and distinct visual identity,
-and section 5 with isolated Settings activation and profiles, a wider side-effect boundary, and
-compile-time exclusion from `stable` builds. The real pipe and its `s-unknown` fallback, the
-user SID DACL, local-client checks, initial pipe ownership and peer executable verification,
-same-user trust model, framing, queues, and section contracts stand. So do the mock provenance
-requirements and the prohibitions on real hardware and journal writes.*
+*Partially superseded by [ADR 0018](0018-isolated-mock-instance.md) (2026-12-07): section 2's
+pipe naming and session-ID fallback change for mock mode only. Mock targets use
+`\\.\pipe\PowerTamer.Mock.v1.s<session_id>.<tag>` with canonical lowercase tags and require a
+successful session-ID lookup. ADR 0018 extends section 2 with symmetric UI handshake mode
+enforcement, section 3 with an opt-in mock tray and distinct visual identity, and section 5 with
+isolated Settings activation and profiles, read-only presentation boundaries, and compile-time
+exclusion from `stable` builds. The real pipe and its `s-unknown` fallback, the user SID DACL,
+local-client checks, initial pipe ownership and peer executable verification, same-user trust
+model, framing, queues, and section contracts stand. So do the mock provenance requirements and
+the prohibitions on real hardware and journal writes.*
 
 ## Decision
 

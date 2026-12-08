@@ -1,6 +1,6 @@
 # ADR 0018: Isolated mock core and tray instance
 
-- Status: proposed
+- Status: accepted
 - Date: 2026-12-07
 - Partially supersedes: section 2 (pipe naming and session-ID fallback for mock mode) of
   [ADR 0006](0006-contracts-protocol-mock.md)
@@ -46,9 +46,13 @@ and emits `POWERTAMER_BUILD_CHANNEL` for the core to read at compile time. The
   Validate the entire tag against the ASCII pattern `[a-zA-Z0-9_-]{1,32}` and convert it to
   ASCII lowercase. Windows pipe names are case-insensitive, so `TAG-A` and `tag-a` identify the
   same target. The core, UI, and helper scripts must use that canonical tag for pipe names,
-  tray labels and tooltips, UI instance keys, and WebView2 profile selection. A second mock
-  core for the same session and canonical tag fails without displacing the first core or
-  claiming the real-core single-instance lock.
+  `\\.\pipe\PowerTamer.Mock.v1.s<session_id>.<tag>` with canonical lowercase tags, UI instance
+  keys, and WebView2 profile selection. A second mock core for the same session and canonical tag
+  fails without displacing the first core or claiming the real-core single-instance lock.
+- Side-by-side development mocks must run from development binaries outside the installed real
+  program directory, or retain [ADR 0009's](0009-releases-channels-updater.md) shared
+  install/update lock wherever applicable. Mock isolation must never bypass installation
+  protection.
 - If Windows session-ID lookup fails, the mock core and mock-targeted UI fail startup with an
   error before claiming or opening a pipe, registering a tray icon, or activating a window.
   Mock targets have no `s-unknown` fallback in either namespace.
@@ -114,16 +118,19 @@ and emits `POWERTAMER_BUILD_CHANNEL` for the core to read at compile time. The
 
 ### 5. Build-channel gate
 
-- Use one shared, validated `POWERTAMER_BUILD_CHANNEL` input with the channels defined in
-  [ADR 0009](0009-releases-channels-updater.md). The build entry point supplies the same channel
-  to `powertamer`, `apps/ui/src-tauri`, and the Vite frontend asset and icon pipeline. Each
-  boundary uses it at compile or asset build time. Release builds fail on missing or unknown
-  channel metadata, and bundle assembly rejects channel disagreement between outputs.
+- Use one shared, validated `POWERTAMER_BUILD_CHANNEL` input matching the channels defined in
+  [ADR 0009](0009-releases-channels-updater.md). The core build script derives
+  `POWERTAMER_BUILD_CHANNEL` from `VersionIdentity` and the release tag. The shared channel
+  input across `powertamer`, `apps/ui/src-tauri`, and the Vite frontend asset and icon pipeline
+  must agree with that resolved identity rather than acting as an independent override of release
+  provenance. Release builds fail on missing or unknown channel metadata or on inconsistent
+  channel, tag, or version metadata across core, Tauri host, and Vite outputs.
 - Mock support is enabled in `local`, `pr`, and `dev`. Local development entry points supply
-  `local` for debug builds and Vite development runs. An optimized local build can opt in by
-  explicitly selecting `local`. Mock support is determined by the selected channel independently
-  of Git branch names. Pure frontend unit and browser suites retain fast offline, test-only
-  fixtures. Live Settings integration tests use the named-pipe boundary.
+  `local` for debug builds and Vite development runs. An optimized local build is distinct from a
+  published release and can opt into `local` explicitly without changing release provenance. Mock
+  support is determined by the selected channel independently of Git branch names. Pure frontend
+  unit and browser suites retain fast offline, test-only fixtures. Live Settings integration tests
+  use the named-pipe boundary.
 - Compile mock support out of `stable`. The assembled bundle contains no `--mock`, `--mock-pipe`,
   `--mock-state`, or mock `--tray` support, mock UI redirection, mock tray or window icon assets,
   or frontend code, assets, or catalog entries for the “Simulated data” banner. Stable Settings
@@ -142,6 +149,9 @@ and emits `POWERTAMER_BUILD_CHANNEL` for the core to read at compile time. The
   Mock autostart controls use simulated state without querying or modifying the real Run key
   or scheduled tasks. The mock “Open log folder” action is unavailable and has no access to
   real logs.
+- Mock mode may read Windows presentation settings required for UI rendering (such as system theme,
+  Contrast Themes, text scale, and system fonts), without opening real PowerTamer stores or
+  product mutation adapters.
 - WebView2 may persist its runtime and cache data inside the mock target's isolated profile.
   Mock configuration and simulated product state stay in memory.
 
