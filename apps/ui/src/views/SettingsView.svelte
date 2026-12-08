@@ -87,14 +87,17 @@
   const headingId = `${drawerId}-heading`;
 
   onMount(() => {
-    const wide = matchMedia('(width >= 760px)');
+    // Keep this query identical to the shell layout rule below.
+    const narrow = matchMedia('(width < 760px)');
     const closeOnResize = () => {
-      if (wide.matches && drawer.open) void closeDrawer(true);
+      if (!narrow.matches && (drawer.open || drawerOpen || document.activeElement === menuButton)) {
+        void closeDrawer();
+      }
     };
-    wide.addEventListener('change', closeOnResize);
+    narrow.addEventListener('change', closeOnResize);
     void client.refresh();
     return () => {
-      wide.removeEventListener('change', closeOnResize);
+      narrow.removeEventListener('change', closeOnResize);
       client.close();
     };
   });
@@ -149,7 +152,21 @@
     drawerOpen = false;
     // Heading text changes with the page, so announce it after Svelte renders.
     if (focusHeading) await tick();
-    if (!drawer.open) (focusHeading ? heading : menuButton)?.focus();
+    if (!drawer.open) focusAfterDrawerClose(focusHeading);
+  }
+
+  function focusAfterDrawerClose(focusHeading = false): void {
+    (focusHeading || !menuButton?.checkVisibility() ? heading : menuButton).focus();
+  }
+
+  function reconcileDrawerClose(): void {
+    // A queued close event can arrive after an explicit close or a subsequent open.
+    if (drawer.open || !drawerOpen) return;
+    drawerOpen = false;
+    const focused = document.activeElement;
+    if (!focused || focused === document.body || drawer.contains(focused) || !focused.checkVisibility()) {
+      focusAfterDrawerClose();
+    }
   }
 
   function dismissDrawer(event: Event): void {
@@ -167,8 +184,8 @@
   }
 
   function openDrawer(): void {
-    if (drawer.open) return;
-    menuButton?.focus();
+    if (drawer.open || !menuButton?.checkVisibility()) return;
+    menuButton.focus();
     drawer.showModal();
     drawerOpen = true;
     drawer.querySelector<HTMLButtonElement>('[aria-current="page"]')?.focus();
@@ -199,8 +216,7 @@
     </div>
   </div>
   <dialog class="pt-nav-drawer" id={drawerId} aria-label={t('ui-navigation')} closedby="any"
-    bind:this={drawer} oncancel={dismissDrawer}
-    onclose={() => { if (!drawer.open) drawerOpen = false; }}>
+    bind:this={drawer} oncancel={dismissDrawer} onclose={reconcileDrawerClose}>
     <div class="pt-nav-header">
       <button class="pt-hamburger" type="button" aria-label={t('ui-close-menu')} onclick={() => closeDrawer()}>
         {@render hamburger()}

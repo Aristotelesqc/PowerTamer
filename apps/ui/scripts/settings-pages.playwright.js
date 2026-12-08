@@ -1,7 +1,9 @@
 async (page) => {
   const main = page.getByRole('main');
-  const menu = page.getByRole('button', { name: 'Menu', exact: true });
+  const menu = page.getByRole('button', { name: 'Menu', exact: true, includeHidden: true });
   const drawer = page.getByRole('dialog', { name: 'Settings navigation' });
+  const sidebar = page.getByRole('navigation', { name: 'Settings navigation' });
+  const heading = (name) => main.getByRole('heading', { name, exact: true, level: 1 });
   const passed = [];
 
   function equal(actual, expected, description) {
@@ -14,18 +16,42 @@ async (page) => {
     await locator.and(page.locator(':focus')).waitFor({ timeout: 6000 });
   }
 
-  async function closeToMenu() {
+  async function closedWithFocus(target) {
     await drawer.waitFor({ state: 'hidden' });
-    await focused(menu);
-    await page.waitForFunction((button) => button.getAttribute('aria-expanded') === 'false', await menu.elementHandle());
+    await focused(target);
+    await menu.and(page.locator('[aria-expanded="false"]')).waitFor({ state: 'attached' });
   }
 
   async function navigate(name) {
     await menu.click();
     await drawer.getByRole('button', { name, exact: true }).click();
-    await drawer.waitFor({ state: 'hidden' });
-    await focused(main.getByRole('heading', { name, exact: true, level: 1 }));
+    await closedWithFocus(heading(name));
   }
+
+  await page.setViewportSize({ width: 760, height: 800 });
+  await sidebar.waitFor();
+  equal(await menu.isVisible(), false, 'The desktop sidebar starts at 760 px');
+  equal(await sidebar.evaluate((nav) => nav.parentElement.getBoundingClientRect().width), 280, 'Sidebar width');
+  await sidebar.locator('..').locator('img').evaluate((img) => img.decode());
+  const destinations = ['Status', 'Tiers', 'Keep-awake', 'General'];
+  const buttons = sidebar.getByRole('button');
+  equal(await buttons.count(), destinations.length, 'Desktop navigation destination count');
+  for (const [index, name] of destinations.entries()) {
+    await buttons.nth(index).and(sidebar.getByRole('button', { name, exact: true })).waitFor();
+  }
+  await sidebar.getByRole('button', { name: 'Status' }).focus();
+  await page.keyboard.press('End');
+  await focused(sidebar.getByRole('button', { name: 'General' }));
+  await page.keyboard.press('Home');
+  await page.keyboard.press('ArrowDown');
+  await focused(sidebar.getByRole('button', { name: 'Tiers' }));
+  await page.keyboard.press('Enter');
+  await focused(heading('Tiers'));
+  equal(await sidebar.getByRole('button', { name: 'Tiers' }).getAttribute('aria-current'), 'page',
+    'Keyboard selection marks the current page');
+  await sidebar.getByRole('button', { name: 'Status' }).click();
+  await focused(heading('Status'));
+  passed.push('Desktop sidebar stays 280 px wide at 760 px and supports keyboard navigation');
 
   await page.setViewportSize({ width: 600, height: 800 });
   await main.getByRole('region', { name: 'Effective tier' }).getByText('Unavailable').waitFor();
@@ -36,6 +62,8 @@ async (page) => {
 
   await menu.press('Enter');
   await focused(drawer.getByRole('button', { name: 'Status', exact: true }));
+  equal(await menu.getAttribute('aria-expanded'), 'true', 'Opening expands the accessible trigger');
+  equal(await menu.getAttribute('aria-controls'), await drawer.getAttribute('id'), 'The trigger identifies the drawer');
   await drawer.evaluate((dialog) => {
     const menu = document.querySelector(`button[aria-controls="${CSS.escape(dialog.id)}"]`);
     dialog.addEventListener('cancel', () => { window.drawerCancelFocusedMenu = document.activeElement === menu; },
@@ -43,17 +71,63 @@ async (page) => {
   });
   await page.keyboard.press('Escape');
   equal(await page.evaluate(() => window.drawerCancelFocusedMenu), true, 'Escape restores focus during cancel');
-  await closeToMenu();
+  await closedWithFocus(menu);
   await menu.click();
   await drawer.waitFor();
   await page.mouse.click(570, 420);
-  await closeToMenu();
+  await closedWithFocus(menu);
   await menu.click();
   await drawer.getByRole('button', { name: 'Status', exact: true }).click();
-  await closeToMenu();
+  await closedWithFocus(menu);
   await menu.click();
   await drawer.getByRole('button', { name: 'Close menu' }).click();
-  await closeToMenu();
+  await closedWithFocus(menu);
+
+  await menu.click();
+  await drawer.evaluate((dialog) => {
+    dialog.close();
+    // Simulate the browser losing the original focus target before the queued close event.
+    document.activeElement.blur();
+  });
+  await closedWithFocus(menu);
+  await menu.click();
+  await drawer.evaluate((dialog) => {
+    dialog.close();
+    document.querySelector('main h1').focus();
+  });
+  await closedWithFocus(heading('Status'));
+  passed.push('Programmatic dismissal recovers lost focus and preserves focus already moved into the page');
+
+  await menu.click();
+  await drawer.evaluate((dialog) => new Promise((resolve) => {
+    const button = document.querySelector(`button[aria-controls="${CSS.escape(dialog.id)}"]`);
+    dialog.addEventListener('close', () => resolve(), { once: true });
+    dialog.close();
+    button.click();
+  }));
+  await focused(drawer.getByRole('button', { name: 'Status', exact: true }));
+  equal(await menu.getAttribute('aria-expanded'), 'true', 'A queued close leaves the reopened drawer expanded');
+  await page.keyboard.press('Escape');
+  await closedWithFocus(menu);
+  passed.push('Rapid reopen retains the current destination focus and expanded state through a queued close');
+
+  await page.setViewportSize({ width: 759, height: 800 });
+  await menu.click();
+  await drawer.waitFor();
+  await page.setViewportSize({ width: 760, height: 800 });
+  await closedWithFocus(heading('Status'));
+  await sidebar.waitFor();
+  equal(await menu.isVisible(), false, 'The hamburger is hidden at the desktop threshold');
+  await page.setViewportSize({ width: 759, height: 800 });
+  await menu.waitFor();
+  await sidebar.waitFor({ state: 'hidden' });
+  await closedWithFocus(heading('Status'));
+  await menu.click();
+  await focused(drawer.getByRole('button', { name: 'Status', exact: true }));
+  await page.keyboard.press('Escape');
+  await closedWithFocus(menu);
+  passed.push('Resizing across 759 and 760 px closes the drawer, restores visible focus and allows reopening');
+
   await navigate('Keep-awake');
   passed.push('Drawer restores menu focus on Escape, backdrop, Close and same-page selection, and heading focus on page change');
 
@@ -104,8 +178,10 @@ async (page) => {
   await main.getByText(/Applies to the settings window, tray menu/).waitFor();
   await main.getByText('Changing tray icon visibility is unavailable.').waitFor();
   equal(await main.getByRole('switch').count(), 0, 'The unsupported tray setting cannot be written');
+  await locale.focus();
   await page.evaluate(() => window.settingsFixture.yieldGeneral('config_unreadable'));
   await locale.waitFor({ state: 'hidden' });
+  await focused(main.locator('[data-setting="locale"]'));
   await main.getByText('This section has limited functionality').waitFor();
   await main.getByText('PowerTamer could not read the saved settings.').first().waitFor();
   await page.evaluate(() => window.settingsFixture.yieldGeneral('config_unavailable'));
@@ -236,5 +312,22 @@ async (page) => {
   await focused(row);
   equal((await requests()).length, 7, 'One IPC write per deliberate Apply or Reset');
   passed.push('Confirmed Reset clears the numeric draft and validation and restores focus to the setting');
+
+  const simulatedFixture = new URL(page.url());
+  simulatedFixture.searchParams.set('simulated', 'true');
+  await page.goto(simulatedFixture.href);
+  await main.getByText('Simulated data', { exact: true }).waitFor();
+  await main.getByRole('region', { name: 'Effective tier' }).getByText('Active', { exact: true }).waitFor();
+  await navigate('Tiers');
+  await main.getByText('Simulated data', { exact: true }).waitFor();
+  await main.getByRole('switch', { name: 'Use automatic tiers' }).waitFor();
+  await navigate('Keep-awake');
+  await main.getByText('Simulated data', { exact: true }).waitFor();
+  await main.getByRole('region', { name: 'Current Windows session' })
+    .getByText(/Windows power request:.*Unknown/).waitFor();
+  await navigate('General');
+  await main.getByText('Simulated data', { exact: true }).waitFor();
+  await main.getByRole('combobox').waitFor();
+  passed.push('Simulated snapshots remain labeled and render all four pages through the drawer');
   return passed;
 }

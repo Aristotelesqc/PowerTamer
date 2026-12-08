@@ -8,7 +8,17 @@ import '../../src/styles/index.css';
 let epoch = 1;
 const requests = [];
 const defaults = realSettingsSnapshots();
-const sections = new Map(Object.entries(realSettingsSnapshots()));
+if (new URLSearchParams(location.search).get('simulated') === 'true') {
+  // Mirror the mock core's simulated provenance and distinct tier and session observations.
+  for (const snapshot of Object.values(defaults)) {
+    snapshot.capability.simulated = true;
+    Object.assign(snapshot.effective_tier_and_control, {
+      simulated: true, effective_tier: 'active', control_mode: 'disabled', cause_code: 'tiers_disabled',
+    });
+  }
+  defaults.keepAwake.observed_context = { simulated: true, competing_keep_awake: null };
+}
+const sections = new Map(Object.entries(structuredClone(defaults)));
 
 async function change(section, update) {
   const next = structuredClone(sections.get(section));

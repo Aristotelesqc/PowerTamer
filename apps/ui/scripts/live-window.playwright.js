@@ -249,7 +249,7 @@ async (page, {
     };
     const closedWithFocus = async (target) => {
       await focused(target);
-      await visible(menu.and(page.locator('[aria-expanded="false"]')));
+      await menu.and(page.locator('[aria-expanded="false"]')).waitFor({ state: 'attached', timeout });
       await panel.waitFor({ state: 'hidden', timeout });
     };
     await check('status', 'Open drawer with Enter and focus the current destination', async () => {
@@ -284,6 +284,40 @@ async (page, {
       await open();
       await status.click(options);
       await closedWithFocus(menu);
+    }, variant);
+    await check('status', 'Programmatic close recovers lost focus', async () => {
+      await open();
+      await panel.evaluate((dialog) => {
+        dialog.close();
+        document.activeElement.blur();
+      });
+      await closedWithFocus(menu);
+    }, variant);
+    await check('status', 'A queued close event preserves a reopened drawer', async () => {
+      await open();
+      await panel.evaluate((dialog) => new Promise((resolve) => {
+        const button = document.querySelector(`button[aria-controls="${CSS.escape(dialog.id)}"]`);
+        dialog.addEventListener('close', () => resolve(), { once: true });
+        dialog.close();
+        button.click();
+      }));
+      equal(await menu.getAttribute('aria-expanded', options), 'true');
+      await focused(status);
+      await page.keyboard.press('Escape');
+      await closedWithFocus(menu);
+    }, variant);
+    await check('status', 'Crossing 760 px closes the drawer and keeps visible focus', async () => {
+      const { width, height } = page.viewportSize();
+      try {
+        await page.setViewportSize({ width: 759, height });
+        await open();
+        await page.setViewportSize({ width: 760, height });
+        await closedWithFocus(heading('status', 'en'));
+        await visible(navigation('en'));
+        equal(await menu.isVisible(), false);
+      } finally {
+        await page.setViewportSize({ width, height });
+      }
     }, variant);
     await check('tiers', 'ArrowDown and Enter select Tiers and focus its heading', async () => {
       await open();
