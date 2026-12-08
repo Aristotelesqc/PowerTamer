@@ -1,6 +1,7 @@
 //! Windows implementation of the system-required power request.
 
 mod sampler;
+pub(crate) use sampler::SectionRefresh;
 
 use crate::events::{Observation, PowerSource};
 use crate::keep_awake::{
@@ -30,7 +31,7 @@ use windows_sys::Win32::System::Threading::{
 };
 
 #[derive(Debug)]
-struct Win32PowerRequests;
+pub(crate) struct Win32PowerRequests;
 
 impl PowerRequests for Win32PowerRequests {
     type Handle = HANDLE;
@@ -86,14 +87,17 @@ impl PowerRequests for Win32PowerRequests {
     }
 }
 
-pub struct Runtime {
-    request: Option<KeepAwake<Win32PowerRequests>>,
-    locale: Option<String>,
+pub(crate) struct Runtime<A: PowerRequests = Win32PowerRequests> {
+    request: KeepAwake<A>,
+    locale: &'static str,
+    apply_failure: Option<PowerFailure>,
+    reason_failure: Option<PowerFailure>,
+    #[cfg(test)]
     observed_context: ObservedContext,
     sampler: Option<Sampler>,
 }
 
-impl std::fmt::Debug for Runtime {
+impl<A: PowerRequests> std::fmt::Debug for Runtime<A> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("KeepAwakeRuntime")
             .field("keep_awake_active", &self.active())
@@ -102,8 +106,13 @@ impl std::fmt::Debug for Runtime {
 }
 
 impl Runtime {
-    pub fn start(enabled: bool, logger: Arc<Logger>) -> Self {
-        let sampler = match Sampler::start(Arc::clone(&logger)) {
+    pub fn start(
+        enabled: bool,
+        locale: &'static str,
+        logger: Arc<Logger>,
+        published: tokio::sync::watch::Sender<Option<ObservedContext>>,
+    ) -> Self {
+        let sampler = match Sampler::start(Arc::clone(&logger), published.clone()) {
             Ok(sampler) => Some(sampler),
             Err(error) => {
                 logger.warn(
@@ -117,17 +126,19 @@ impl Runtime {
             }
         };
         let baseline = execution_sample(false, "startup_before_request");
-        let locale = enabled.then(crate::i18n::windows_ui_language).flatten();
-        let request = enabled.then(|| {
-            let reason = resolve_reason(locale.as_deref(), sampler.as_ref());
-            let mut request = KeepAwake::new(Win32PowerRequests, reason, current_power_source());
-            request.set_enabled(true, |failure| match &sampler {
-                Some(sampler) => sampler.report(Diagnostic::Failure(failure)),
-                None => log_failure(&logger, failure),
+        let reason = resolve_reason(Some(locale), sampler.as_ref());
+        let mut request = KeepAwake::new(Win32PowerRequests, reason, current_power_source());
+        let mut apply_failure = None;
+        if enabled {
+            request.set_enabled(true, |failure| {
+                apply_failure.get_or_insert(failure);
+                match &sampler {
+                    Some(sampler) => sampler.report(Diagnostic::Failure(failure)),
+                    None => log_failure(&logger, failure),
+                }
             });
-            request
-        });
-        let held = request.as_ref().is_some_and(KeepAwake::request_may_be_held);
+        }
+        let held = request.request_may_be_held();
         let sample = if held {
             execution_sample(true, "request_active")
         } else {
@@ -138,36 +149,49 @@ impl Runtime {
                 sampler.report(Diagnostic::Execution(baseline));
             }
             sampler.schedule(sample);
+        } else {
+            published.send_replace(Some(ObservedContext::unobserved(
+                sample.execution,
+                Freshness::Unavailable,
+            )));
         }
         Self {
             request,
             locale,
+            apply_failure,
+            reason_failure: None,
+            #[cfg(test)]
             observed_context: unobserved_context(sample, sampler.as_ref()),
             sampler,
         }
     }
+}
 
+impl<A: PowerRequests> Runtime<A> {
     pub fn active(&self) -> bool {
-        self.request.as_ref().is_some_and(KeepAwake::active)
+        self.request.active()
     }
 
-    pub fn set_live_enabled(&mut self, enabled: bool) {
+    pub(crate) fn apply_failure(&self) -> Option<PowerFailure> {
+        self.apply_failure
+    }
+
+    pub(crate) fn reason_failure(&self) -> Option<PowerFailure> {
+        self.reason_failure
+    }
+
+    pub fn set_live_enabled(&mut self, enabled: bool) -> Result<(), PowerFailure> {
         let was_held = self.active();
-        if enabled && self.request.is_none() {
-            self.locale = crate::i18n::windows_ui_language();
-            let reason = resolve_reason(self.locale.as_deref(), self.sampler.as_ref());
-            self.request = Some(KeepAwake::new(
-                Win32PowerRequests,
-                reason,
-                current_power_source(),
-            ));
-        } else if enabled {
-            self.refresh_language();
-        }
-        if let Some(request) = &mut self.request {
-            request.set_enabled(enabled, |failure| {
-                report_failure(self.sampler.as_ref(), failure)
-            });
+        let was_enabled = self.request.enabled();
+        self.apply_failure = None;
+        self.request.set_enabled(enabled, |error| {
+            self.apply_failure.get_or_insert(error);
+            report_failure(self.sampler.as_ref(), error);
+        });
+        if enabled && was_enabled {
+            self.refresh_language(self.locale);
+        } else if !enabled {
+            self.reason_failure = None;
         }
         if self.active() != was_held {
             self.schedule_sample(if self.active() {
@@ -176,8 +200,14 @@ impl Runtime {
                 "after_release"
             });
         }
+        self.apply_failure.map_or(Ok(()), Err)
     }
 
+    pub(crate) fn section_refresh(&self) -> Option<SectionRefresh> {
+        self.sampler.as_ref().map(Sampler::refresh_handle)
+    }
+
+    #[cfg(test)]
     pub fn read_observed_context(&mut self) -> &ObservedContext {
         let sample = execution_sample(self.active(), "section_read");
         self.observed_context = self
@@ -190,32 +220,41 @@ impl Runtime {
         &self.observed_context
     }
 
-    pub fn refresh_language(&mut self) {
+    pub fn refresh_language(&mut self, locale: &'static str) {
         let was_held = self.active();
-        let Some(request) = &mut self.request else {
-            return;
-        };
-        let locale = crate::i18n::windows_ui_language();
-        if self.locale == locale {
+        if self.locale == locale && self.reason_failure.is_none() {
             return;
         }
-        let reason = resolve_reason(locale.as_deref(), self.sampler.as_ref());
+        let reason = resolve_reason(Some(locale), self.sampler.as_ref());
         self.locale = locale;
-        request.set_reason(reason, |failure| {
-            report_failure(self.sampler.as_ref(), failure)
+        self.reason_failure = None;
+        let replaced = self.request.set_reason(reason, |error| {
+            self.reason_failure.get_or_insert(error);
+            report_failure(self.sampler.as_ref(), error);
         });
+        if replaced && self.active() && self.reason_failure.is_none() {
+            self.apply_failure = None;
+        }
         if self.active() != was_held {
             self.schedule_sample("language_change");
         }
     }
 
     pub fn on_observation(&mut self, observation: Observation) {
-        if let Some(request) = &mut self.request {
-            request.on_observation_with_release(
-                observation,
-                |failure| report_failure(self.sampler.as_ref(), failure),
-                || {},
-            );
+        let mut failure = None;
+        let attempted = self.request.on_observation_with_release(
+            observation,
+            |error| {
+                failure.get_or_insert(error);
+                report_failure(self.sampler.as_ref(), error);
+            },
+            || {},
+        );
+        if attempted {
+            self.apply_failure = failure;
+            if failure.is_none() {
+                self.reason_failure = None;
+            }
         }
         if matches!(
             observation,
@@ -241,9 +280,7 @@ impl Runtime {
         if let Some(sampler) = &self.sampler {
             sampler.cancel_sample();
         }
-        let Some(request) = &mut self.request else {
-            return;
-        };
+        let request = &mut self.request;
         let was_held = request.request_may_be_held();
         request.set_enabled(false, |failure| {
             report_failure(self.sampler.as_ref(), failure)
@@ -255,8 +292,6 @@ impl Runtime {
                 "quit_release"
             };
             let sample = execution_sample(request.request_may_be_held(), point);
-            self.observed_context =
-                ObservedContext::unobserved(sample.execution, Freshness::Unavailable);
             if let Some(sampler) = &self.sampler {
                 sampler.report(Diagnostic::Execution(sample));
             }
@@ -274,6 +309,7 @@ fn execution_sample(held: bool, point: &'static str) -> Sample {
     }
 }
 
+#[cfg(test)]
 fn unobserved_context(sample: Sample, sampler: Option<&Sampler>) -> ObservedContext {
     let freshness = if sampler.is_some() {
         Freshness::Pending
@@ -535,4 +571,85 @@ fn process_names() -> Result<Vec<String>, u32> {
         }
     }
     Ok(names)
+}
+
+#[cfg(test)]
+pub(super) mod tests {
+    use super::*;
+    use std::cell::{Cell, RefCell};
+    use std::rc::Rc;
+
+    #[derive(Clone, Default)]
+    pub(in crate::platform) struct FakePower {
+        fail: Rc<Cell<bool>>,
+        pub(in crate::platform) reasons: Rc<RefCell<Vec<String>>>,
+    }
+
+    impl PowerRequests for FakePower {
+        type Handle = ();
+
+        fn create(&mut self, reason: &str) -> Result<(), u32> {
+            self.reasons.borrow_mut().push(reason.to_owned());
+            Ok(())
+        }
+
+        fn set_system_required(&mut self, _: &()) -> Result<(), u32> {
+            if self.fail.get() { Err(5) } else { Ok(()) }
+        }
+
+        fn clear_system_required(&mut self, _: &()) -> Result<(), u32> {
+            Ok(())
+        }
+
+        fn close(&mut self, _: &()) -> Result<(), u32> {
+            Ok(())
+        }
+    }
+
+    impl FakePower {
+        pub(in crate::platform) fn runtime(&self, locale: &'static str) -> Runtime<Self> {
+            Runtime {
+                request: KeepAwake::new(self.clone(), resolve_reason(Some(locale), None), None),
+                locale,
+                apply_failure: None,
+                reason_failure: None,
+                observed_context: ObservedContext::unobserved(
+                    ExecutionObservation::execution(SystemExecutionState::Unavailable(0)),
+                    Freshness::Unavailable,
+                ),
+                sampler: None,
+            }
+        }
+    }
+
+    #[test]
+    fn a_failed_reason_change_preserves_live_success_and_can_retry_the_same_locale() {
+        let power = FakePower::default();
+        let mut runtime = power.runtime("en");
+        assert_eq!(runtime.set_live_enabled(true), Ok(()));
+        power.fail.set(true);
+        runtime.refresh_language("fr");
+        assert!(runtime.active());
+        assert_eq!(runtime.apply_failure(), None);
+        assert_eq!(
+            runtime.reason_failure().unwrap().code,
+            "power_set_request_failed"
+        );
+
+        runtime.on_observation(Observation::ResumeAutomatic);
+        assert!(runtime.active());
+        assert_eq!(
+            runtime.apply_failure().unwrap().code,
+            "power_set_request_failed"
+        );
+        assert!(runtime.reason_failure().is_some());
+        runtime.on_observation(Observation::DisplayState(crate::events::DisplayState::On));
+        assert!(runtime.apply_failure().is_some());
+
+        power.fail.set(false);
+        runtime.refresh_language("fr");
+        assert!(runtime.active());
+        assert_eq!(runtime.reason_failure(), None);
+        assert_eq!(runtime.apply_failure(), None);
+    }
 }

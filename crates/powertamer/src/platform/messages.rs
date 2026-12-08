@@ -10,6 +10,7 @@ pub const WM_APP_TRAY_MENU_READY: u32 = WM_APP + 5;
 pub const WM_APP_KEEP_AWAKE_LANGUAGE: u32 = WM_APP + 6;
 pub const WM_TRAY_CALLBACK: u32 = WM_APP + 7;
 pub const WM_APP_AUTOSTART_CHANGED: u32 = WM_APP + 8;
+pub const WM_APP_APPLY_KEEP_AWAKE: u32 = WM_APP + 9;
 
 // Win32 one-shot timer IDs owned by the hidden core window.
 pub const TIMER_ID_LOCK_DEADLINE: usize = 1;
@@ -34,6 +35,7 @@ mod tests {
             WM_APP_KEEP_AWAKE_LANGUAGE,
             WM_TRAY_CALLBACK,
             WM_APP_AUTOSTART_CHANGED,
+            WM_APP_APPLY_KEEP_AWAKE,
         ];
         assert_eq!(ids.into_iter().collect::<HashSet<_>>().len(), ids.len());
     }

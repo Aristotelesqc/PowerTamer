@@ -227,6 +227,21 @@ pub(crate) fn parse_json_document(input: &str) -> Result<JsonValue, CodecError> 
     parser.parse_document()
 }
 
+pub(crate) struct JsonMember {
+    pub name: String,
+    pub span: std::ops::Range<usize>,
+}
+
+/// Validate the document and retain the byte spans of members of its root object.
+pub(crate) fn parse_json_with_members(
+    input: &str,
+) -> Result<(JsonValue, Vec<JsonMember>), CodecError> {
+    let mut parser = JsonParser::new(input);
+    parser.members = Some(Vec::new());
+    let document = parser.parse_document()?;
+    Ok((document, parser.members.unwrap()))
+}
+
 pub(crate) fn req_str<'a>(
     map: &'a HashMap<String, JsonValue>,
     key: &str,
@@ -302,6 +317,7 @@ pub(crate) enum JsonValue {
 struct JsonParser<'a> {
     bytes: &'a [u8],
     pos: usize,
+    members: Option<Vec<JsonMember>>,
 }
 
 impl<'a> JsonParser<'a> {
@@ -309,6 +325,7 @@ impl<'a> JsonParser<'a> {
         Self {
             bytes: input.as_bytes(),
             pos: 0,
+            members: None,
         }
     }
 
@@ -383,6 +400,7 @@ impl<'a> JsonParser<'a> {
 
         loop {
             self.skip_ws();
+            let start = self.pos;
             if self.peek() != Some(b'"') {
                 return Err(CodecError::Corrupt("expected_object_key"));
             }
@@ -392,6 +410,14 @@ impl<'a> JsonParser<'a> {
                 return Err(CodecError::Corrupt("expected_colon"));
             }
             let val = self.parse_value(depth)?;
+            if depth == 1
+                && let Some(members) = &mut self.members
+            {
+                members.push(JsonMember {
+                    name: key.clone(),
+                    span: start..self.pos,
+                });
+            }
             map.insert(key, val);
 
             self.skip_ws();

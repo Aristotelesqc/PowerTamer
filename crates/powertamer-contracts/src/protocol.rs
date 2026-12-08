@@ -39,6 +39,15 @@ pub enum ErrorCode {
     InternalError,
 }
 
+/// Outcome of a failed section mutation when the server can return a response.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WriteOutcome {
+    NotPersisted,
+    PersistedApplyFailed,
+    Uncertain,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RpcError {
     pub error_code: ErrorCode,
@@ -59,6 +68,12 @@ impl RpcError {
             error_code,
             details: Some(details),
         }
+    }
+
+    pub fn with_write_outcome(mut self, outcome: WriteOutcome) -> Self {
+        let details = self.details.get_or_insert_with(|| json!({}));
+        details["write_outcome"] = json!(outcome);
+        self
     }
 }
 
