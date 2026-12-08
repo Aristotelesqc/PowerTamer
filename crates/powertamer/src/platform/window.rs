@@ -20,7 +20,7 @@ use crate::platform::messages::{
     WM_APP_TRAY_APPEARANCE, WM_APP_TRAY_MENU_READY, WM_APP_TRAY_STATUS, WM_TRAY_CALLBACK,
 };
 use crate::platform::tray::{
-    Adapter, MenuRequest, dismiss_menu, is_immersive_color_set, opens_menu,
+    Adapter, MenuModel, MenuRequest, dismiss_menu, is_immersive_color_set, opens_menu,
 };
 use crate::tray::{
     AutostartItem, MenuAction, MonitorStatus, Presentation, Refresh, TrayState,
@@ -454,6 +454,26 @@ struct TrayMenuQuery {
     in_flight: Option<Receiver<AutostartItem>>,
 }
 
+struct OpenTrayMenu {
+    model: MenuModel,
+    autostart: AutostartItem,
+    invalidated: bool,
+}
+
+impl OpenTrayMenu {
+    fn invalidate(&mut self) -> bool {
+        !std::mem::replace(&mut self.invalidated, true)
+    }
+
+    fn invalidate_if_changed(&mut self, current: &MenuModel) -> bool {
+        self.model != *current && self.invalidate()
+    }
+
+    fn accepts_selection(&self, current: &MenuModel) -> bool {
+        !self.invalidated && self.model == *current
+    }
+}
+
 impl TrayMenuQuery {
     fn collect_result(&mut self) -> Option<AutostartItem> {
         let item = match self.in_flight.as_ref()?.try_recv() {
@@ -566,7 +586,7 @@ struct WindowContext<'a> {
     language: Cell<WindowLanguage>,
     tray: Presentation,
     tray_appearance_pending: Cell<bool>,
-    tray_menu_open: Cell<bool>,
+    open_tray_menu: RefCell<Option<OpenTrayMenu>>,
     tray_menu_query: RefCell<TrayMenuQuery>,
     autostart_change: RefCell<AutostartChange>,
     keep_awake_toggle: RefCell<Option<Receiver<TrayKeepAwakeResult>>>,
@@ -595,10 +615,6 @@ impl WindowContext<'_> {
         self.core
             .borrow_mut()
             .refresh_keep_awake_language(language.effective());
-        if cause == Refresh::AppearanceChanged && self.tray_menu_open.get() {
-            // The open tray menu, custom or native, is rebuilt in the new language on opening.
-            dismiss_menu(true);
-        }
         self.refresh_tray(hwnd, cause);
     }
 
@@ -630,18 +646,39 @@ impl WindowContext<'_> {
     fn refresh_tray(&self, hwnd: HWND, cause: Refresh) {
         if !self.quit_posted.get() && !self.window_destroyed.get() {
             self.collect_keep_awake_toggle();
-            self.tray.refresh(
-                &self.tray_adapter(hwnd),
-                self.logger,
-                self.tray_state(),
-                cause,
-            );
+            let shell = self.tray_adapter(hwnd);
+            let state = self.tray_state();
+            let invalidated = self
+                .open_tray_menu
+                .borrow_mut()
+                .as_mut()
+                .is_some_and(|open| {
+                    !open.invalidated
+                        && open.invalidate_if_changed(&shell.menu_model(
+                            state,
+                            self.log_path.is_some(),
+                            open.autostart,
+                        ))
+                });
+            if invalidated {
+                dismiss_menu(true);
+                if self.quit_posted.get() || self.window_destroyed.get() {
+                    return;
+                }
+            }
+            // Ending a popup can dispatch more window messages before returning.
+            let (shell, state) = if invalidated {
+                (self.tray_adapter(hwnd), self.tray_state())
+            } else {
+                (shell, state)
+            };
+            self.tray.refresh(&shell, self.logger, state, cause);
         }
     }
 
     fn request_tray_menu(&self, hwnd: HWND, request: MenuRequest) -> LRESULT {
         if self.quit_posted.get()
-            || self.tray_menu_open.get()
+            || self.open_tray_menu.borrow().is_some()
             || self.tray_menu_query.borrow().pending_tray_menu.is_some()
         {
             return 0;
@@ -705,7 +742,17 @@ impl WindowContext<'_> {
             // SAFETY: This is the timer on the core's window.
             unsafe { KillTimer(hwnd, TIMER_ID_TRAY_MENU) };
         }
-        if self.tray_menu_open.get() {
+        let active = self
+            .open_tray_menu
+            .borrow_mut()
+            .as_mut()
+            .is_some_and(|open| {
+                if cancel_native {
+                    open.invalidate();
+                }
+                true
+            });
+        if active {
             dismiss_menu(cancel_native);
         }
     }
@@ -713,12 +760,27 @@ impl WindowContext<'_> {
     fn finish_tray_menu(&self, hwnd: HWND) -> LRESULT {
         let ready = self.tray_menu_query.borrow_mut().finish(Instant::now());
         let Some((request, item)) = ready else {
+            if self.collect_late_autostart_status() {
+                self.refresh_tray(hwnd, Refresh::StateChanged);
+            }
             return 0;
         };
         // SAFETY: The window and its timer belong to this thread. Leave an active
         // timer in place if a stale message arrives before the current deadline.
         unsafe { KillTimer(hwnd, TIMER_ID_TRAY_MENU) };
         self.tray_menu(hwnd, request, item)
+    }
+
+    fn collect_late_autostart_status(&self) -> bool {
+        let mut query = self.tray_menu_query.borrow_mut();
+        if query.pending_tray_menu.is_none()
+            && let Some(item) = query.collect_result()
+            && let Some(open) = self.open_tray_menu.borrow_mut().as_mut()
+        {
+            open.autostart = item;
+            return true;
+        }
+        false
     }
 
     fn log_autostart_worker_error(&self, action: Action, err: &std::io::Error) {
@@ -772,17 +834,38 @@ impl WindowContext<'_> {
     fn tray_menu(&self, hwnd: HWND, request: MenuRequest, autostart: AutostartItem) -> LRESULT {
         if self.quit_posted.get()
             || self.window_destroyed.get()
-            || self.tray_menu_open.replace(true)
+            || self.open_tray_menu.borrow().is_some()
         {
             return 0;
         }
+        let completed = self.collect_keep_awake_toggle();
         let shell = self.tray_adapter(hwnd);
-        if self.collect_keep_awake_toggle() {
+        let model = shell.menu_model(self.tray_state(), self.log_path.is_some(), autostart);
+        self.open_tray_menu.replace(Some(OpenTrayMenu {
+            model: model.clone(),
+            autostart,
+            invalidated: false,
+        }));
+        if completed {
             self.refresh_tray(hwnd, Refresh::StateChanged);
         }
-        let state = self.tray_state();
-        let selected = shell.show_menu(state, request, self.log_path.is_some(), autostart);
-        self.tray_menu_open.set(false);
+        let invalidated = self
+            .open_tray_menu
+            .borrow()
+            .as_ref()
+            .is_some_and(|open| open.invalidated);
+        let selected = if invalidated {
+            Ok(None)
+        } else {
+            shell.show_menu(&model, request)
+        };
+        if !self.quit_posted.get()
+            && !self.window_destroyed.get()
+            && (self.collect_late_autostart_status() || self.collect_keep_awake_toggle())
+        {
+            self.refresh_tray(hwnd, Refresh::StateChanged);
+        }
+        let open = self.open_tray_menu.take().expect("tracked tray menu");
         if self.quit_posted.get() || self.window_destroyed.get() {
             return 0;
         }
@@ -794,15 +877,21 @@ impl WindowContext<'_> {
                 return 0;
             }
         };
+        let live = self.tray_state();
+        let shell = self.tray_adapter(hwnd);
+        if !open.accepts_selection(&shell.menu_model(live, self.log_path.is_some(), open.autostart))
+        {
+            return 0;
+        }
         item.log(self.logger);
         if let Some(observation) = item.observation() {
             return dispatch_window_observation(self, hwnd, WM_CLOSE, observation);
         }
         match item {
-            MenuAction::ToggleKeepAwake => {
-                let enabled = !state.keep_awake_enabled;
+            MenuAction::SetKeepAwake(enabled) => {
                 let config = self.core.borrow().keep_awake_config();
-                if self.keep_awake_toggle.borrow().is_none()
+                if live.can_toggle_keep_awake
+                    && live.keep_awake_enabled != enabled
                     && let Some(config) = config
                 {
                     if let Some(permit) = config.try_write()
@@ -834,7 +923,7 @@ impl WindowContext<'_> {
                 }
             }
             MenuAction::ToggleAutostart => {
-                if let Some(action) = autostart.action() {
+                if let Some(action) = open.autostart.action() {
                     self.change_autostart(hwnd, action);
                 }
             }
@@ -967,7 +1056,7 @@ pub(crate) fn run_event_loop(
         panicked: Cell::new(false),
         tray: Presentation::default(),
         tray_appearance_pending: Cell::new(false),
-        tray_menu_open: Cell::new(false),
+        open_tray_menu: RefCell::default(),
         tray_menu_query: RefCell::default(),
         autostart_change: RefCell::default(),
         keep_awake_toggle: RefCell::new(None),
@@ -1466,14 +1555,7 @@ fn dispatch_window_observation(
     msg: u32,
     obs: Observation,
 ) -> LRESULT {
-    if matches!(
-        obs,
-        Observation::SessionLock { .. }
-            | Observation::DisplayChange
-            | Observation::TaskbarCreated
-            | Observation::Close
-            | Observation::EndSession { ending: true, .. }
-    ) {
+    if observation_dismisses_tray_menu(obs) {
         ctx.cancel_tray_menu(hwnd, true);
     }
     if matches!(
@@ -1517,6 +1599,17 @@ fn dispatch_window_observation(
             0
         }
     }
+}
+
+fn observation_dismisses_tray_menu(obs: Observation) -> bool {
+    matches!(
+        obs,
+        Observation::SessionLock { .. }
+            | Observation::DisplayChange
+            | Observation::TaskbarCreated
+            | Observation::Close
+            | Observation::EndSession { ending: true, .. }
+    )
 }
 
 fn decode_power_broadcast(event: u32, lparam: LPARAM) -> Option<Observation> {
@@ -1668,6 +1761,128 @@ fn closing_after_dispatch_returns_uncertain_and_keeps_admission_closed() {
 
 #[cfg(test)]
 #[test]
+fn queued_ipc_and_late_keep_awake_changes_invalidate_only_the_affected_menu() {
+    let logger = Logger::open_or_degraded(None);
+    let shell = Adapter::new(std::ptr::null_mut(), &logger, "en");
+    let autostart = AutostartItem::default();
+    let model = |core: &CoreState, tray_pending: bool| {
+        let mut state = core.tray_state(MonitorStatus::default());
+        // Give the fixture a configured Keep-awake lane without using a machine config.
+        state.can_toggle_keep_awake = !tray_pending;
+        shell.menu_model(state, true, autostart)
+    };
+    let mut core = CoreState::new(None, false);
+    let mut open = OpenTrayMenu {
+        model: model(&core, false),
+        autostart,
+        invalidated: false,
+    };
+    let queue = ApplyQueue::default();
+    queue.set_ready(true);
+    let late = Cell::new(0);
+    assert_eq!(
+        queue.request(true, Duration::ZERO, |generation| {
+            assert!(!queue.available());
+            assert!(open.accepts_selection(&model(&core, false)));
+            assert_eq!(queue.begin(generation), Some(true));
+            late.set(generation);
+            true
+        }),
+        ApplyOutcome::Uncertain("keep_awake_apply_timeout")
+    );
+    assert!(!queue.available());
+    let applied = core.apply_keep_awake(true);
+    queue.finish(late.get(), applied);
+    assert!(queue.available());
+    assert!(open.invalidate_if_changed(&model(&core, false)));
+    assert!(!open.accepts_selection(&model(&core, false)));
+
+    let mut open = OpenTrayMenu {
+        model: model(&core, false),
+        autostart,
+        invalidated: false,
+    };
+    assert!(
+        open.invalidate_if_changed(&model(&core, true)),
+        "tray save pending"
+    );
+    assert!(
+        !open.accepts_selection(&model(&core, false)),
+        "completion cannot revive an old menu"
+    );
+    let mut open = OpenTrayMenu {
+        model: model(&core, true),
+        autostart,
+        invalidated: false,
+    };
+    assert!(
+        open.invalidate_if_changed(&model(&core, false)),
+        "tray save completed"
+    );
+    let mut open = OpenTrayMenu {
+        model: model(&core, false),
+        autostart,
+        invalidated: false,
+    };
+    let _ = core.handle_observation(
+        &logger,
+        Observation::UserPresence(crate::events::UserPresence::Present),
+    );
+    assert!(
+        !open.invalidate_if_changed(&model(&core, false)),
+        "unrelated observation"
+    );
+    assert!(open.accepts_selection(&model(&core, false)));
+}
+
+#[cfg(test)]
+#[test]
+fn autostart_status_locale_lock_and_quit_invalidate_tracked_selections() {
+    use crate::autostart::Status;
+
+    let logger = Logger::open_or_degraded(None);
+    let hwnd = std::ptr::null_mut();
+    let off = AutostartItem::on_menu_open(|| Ok(Status::Off));
+    let on = AutostartItem::on_menu_open(|| Ok(Status::On));
+    let state = TrayState::from_core(MonitorStatus::default(), false, false, true);
+    let shell = Adapter::new(hwnd, &logger, "en");
+    let open = || OpenTrayMenu {
+        model: shell.menu_model(state, true, off),
+        autostart: off,
+        invalidated: false,
+    };
+
+    let mut error = state;
+    error.keep_awake_toggle_failed = true;
+    for current in [
+        shell.menu_model(state, true, on),
+        shell.menu_model(state, true, AutostartItem::default()),
+        shell.menu_model(error, true, off),
+        Adapter::new(hwnd, &logger, "en")
+            .with_autostart_notice(Some("tray-status-autostart-failed"))
+            .menu_model(state, true, off),
+        Adapter::new(hwnd, &logger, "fr").menu_model(state, true, off),
+    ] {
+        let mut open = open();
+        assert!(!open.accepts_selection(&current));
+        assert!(open.invalidate_if_changed(&current));
+        assert!(!open.invalidate_if_changed(&current));
+    }
+    for observation in [
+        Observation::SessionLock { session_id: 1 },
+        MenuAction::Quit.observation().unwrap(),
+    ] {
+        let mut open = open();
+        let current = shell.menu_model(state, true, off);
+        assert!(open.accepts_selection(&current));
+        assert!(observation_dismisses_tray_menu(observation));
+        assert!(open.invalidate());
+        assert!(!open.accepts_selection(&current));
+    }
+}
+
+#[cfg(test)]
+#[test]
 fn startup_and_locale_notifications_use_the_same_language_for_tray_and_active_request() {
     use crate::gate::{ConfigLock, win32::Win32ConfigLock};
     use crate::platform::keep_awake::tests::FakePower;
@@ -1712,7 +1927,7 @@ fn startup_and_locale_notifications_use_the_same_language_for_tray_and_active_re
     assert_eq!(runtime.set_live_enabled(true), Ok(()));
     let reason = |locale| crate::i18n::keep_awake_reason(Some(locale), |_, code| panic!("{code}"));
     let tray_text =
-        |locale| Adapter::new(hwnd, &logger, locale).text(MenuAction::ToggleKeepAwake.key());
+        |locale| Adapter::new(hwnd, &logger, locale).text(MenuAction::SetKeepAwake(true).key());
     assert_eq!(language.effective(), "fr");
     assert_eq!(*power.reasons.borrow(), [reason("fr")]);
     let french_menu = tray_text(language.effective());

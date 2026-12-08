@@ -1,11 +1,11 @@
-//! UI Automation sees an immutable menu snapshot and posts actions to the owner thread.
+//! UI Automation reads a menu snapshot with live geometry and posts actions to the owner thread.
 
 use super::draw::Layout;
 use super::model::{Item, label_parts};
 use std::cell::Cell;
 use std::ptr::null_mut;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use windows::Win32::Foundation::{E_OUTOFMEMORY, HWND, LPARAM, WPARAM};
 use windows::Win32::System::Com::SAFEARRAY;
 use windows::Win32::System::Ole::{SafeArrayCreateVector, SafeArrayDestroy, SafeArrayPutElement};
@@ -27,10 +27,98 @@ pub(super) struct Automation {
     opened: Cell<bool>,
 }
 
+#[derive(Clone, Copy, Default)]
+pub(super) struct Geometry {
+    pub(super) origin: POINT,
+    pub(super) monitor: RECT,
+    pub(super) taskbar: RECT,
+}
+
+impl Geometry {
+    fn visible(self, rect: RECT) -> [RECT; 4] {
+        let origin = self.origin;
+        let screen = RECT {
+            left: (origin.x + rect.left).max(self.monitor.left),
+            top: (origin.y + rect.top).max(self.monitor.top),
+            right: (origin.x + rect.right).min(self.monitor.right),
+            bottom: (origin.y + rect.bottom).min(self.monitor.bottom),
+        };
+        let empty = RECT::default();
+        let taskbar = self.taskbar;
+        let overlap = RECT {
+            left: screen.left.max(taskbar.left),
+            top: screen.top.max(taskbar.top),
+            right: screen.right.min(taskbar.right),
+            bottom: screen.bottom.min(taskbar.bottom),
+        };
+        if !nonempty(overlap) {
+            return [screen, empty, empty, empty];
+        }
+        // The taskbar can cover only part of the width on some layouts.
+        [
+            RECT {
+                bottom: overlap.top,
+                ..screen
+            },
+            RECT {
+                top: overlap.bottom,
+                ..screen
+            },
+            RECT {
+                top: overlap.top,
+                bottom: overlap.bottom,
+                right: overlap.left,
+                ..screen
+            },
+            RECT {
+                top: overlap.top,
+                bottom: overlap.bottom,
+                left: overlap.right,
+                ..screen
+            },
+        ]
+    }
+
+    fn contains(self, rect: RECT, x: f64, y: f64) -> bool {
+        self.visible(rect).iter().any(|r| {
+            x >= f64::from(r.left)
+                && x < f64::from(r.right)
+                && y >= f64::from(r.top)
+                && y < f64::from(r.bottom)
+        })
+    }
+
+    fn bounds(self, rect: RECT) -> UiaRect {
+        let Some(r) = self
+            .visible(rect)
+            .into_iter()
+            .filter(|r| nonempty(*r))
+            .reduce(|a, b| RECT {
+                left: a.left.min(b.left),
+                top: a.top.min(b.top),
+                right: a.right.max(b.right),
+                bottom: a.bottom.max(b.bottom),
+            })
+        else {
+            return UiaRect::default();
+        };
+        UiaRect {
+            left: f64::from(r.left),
+            top: f64::from(r.top),
+            width: f64::from(r.right - r.left),
+            height: f64::from(r.bottom - r.top),
+        }
+    }
+}
+
+fn nonempty(rect: RECT) -> bool {
+    rect.left < rect.right && rect.top < rect.bottom
+}
+
 impl Automation {
     pub(super) fn new(
         hwnd: RawHwnd,
-        origin: POINT,
+        geometry: Geometry,
         items: &[Item],
         layout: &Layout,
         name: String,
@@ -55,9 +143,9 @@ impl Automation {
             name,
             hwnd: hwnd as usize,
             id: NEXT_MENU.fetch_add(1, Ordering::Relaxed),
-            alive: AtomicBool::new(true),
+            alive: AtomicBool::new(false),
             focused: AtomicUsize::new(focused.unwrap_or(NO_ITEM)),
-            origin,
+            geometry: Mutex::new(geometry),
             client: RECT {
                 right: layout.width,
                 bottom: layout.height,
@@ -90,10 +178,29 @@ impl Automation {
     }
 
     pub(super) fn accepts(&self, menu_id: usize) -> bool {
-        self.data.id == menu_id
+        self.data.id == menu_id && self.data.alive.load(Ordering::Acquire)
+    }
+
+    #[cfg(test)]
+    pub(super) fn token(&self) -> usize {
+        self.data.id
+    }
+
+    pub(super) fn moved(&self, origin: POINT) {
+        self.data.geometry.lock().unwrap().origin = origin;
+    }
+
+    pub(super) fn contains_client_point(&self, point: POINT) -> bool {
+        let geometry = self.data.geometry();
+        geometry.contains(
+            self.data.client,
+            f64::from(geometry.origin.x + point.x),
+            f64::from(geometry.origin.y + point.y),
+        )
     }
 
     pub(super) fn opened(&self) {
+        self.data.alive.store(true, Ordering::Release);
         self.opened.set(true);
         raise(&self.root, UIA_MenuOpenedEventId);
         let focused = self.data.focused.load(Ordering::Acquire);
@@ -110,15 +217,15 @@ impl Automation {
         self.raise(index, UIA_AutomationFocusChangedEventId);
     }
 
-    pub(super) fn invoked(&self, index: usize) {
-        self.raise(Some(index), UIA_Invoke_InvokedEventId);
-    }
-
-    pub(super) fn closed(&self) {
+    pub(super) fn closed(&self, invoked: Option<usize>) {
+        self.data.alive.store(false, Ordering::Release);
         if self.opened.replace(false) {
+            if let Some(index) = invoked {
+                let child: IRawElementProviderSimple = self.data.element(Some(index)).into();
+                raise(&child, UIA_Invoke_InvokedEventId);
+            }
             raise(&self.root, UIA_MenuClosedEventId);
         }
-        self.data.alive.store(false, Ordering::Release);
     }
 
     fn raise(&self, index: Option<usize>, event: UIA_EVENT_ID) {
@@ -139,7 +246,7 @@ impl Automation {
 
 impl Drop for Automation {
     fn drop(&mut self) {
-        self.closed();
+        self.closed(None);
         // SAFETY: The provider is owned here. UIA may retain it past the window's lifetime.
         let _ = unsafe { UiaDisconnectProvider(&self.root) };
     }
@@ -169,7 +276,7 @@ struct Snapshot {
     id: usize,
     alive: AtomicBool,
     focused: AtomicUsize,
-    origin: POINT,
+    geometry: Mutex<Geometry>,
     client: RECT,
     children: Vec<Child>,
 }
@@ -194,13 +301,8 @@ impl Snapshot {
         }
     }
 
-    fn bounds(&self, rect: RECT) -> UiaRect {
-        UiaRect {
-            left: f64::from(self.origin.x + rect.left),
-            top: f64::from(self.origin.y + rect.top),
-            width: f64::from(rect.right - rect.left),
-            height: f64::from(rect.bottom - rect.top),
-        }
+    fn geometry(&self) -> Geometry {
+        *self.geometry.lock().unwrap()
     }
 }
 
@@ -219,6 +321,12 @@ struct Element {
 impl Element {
     fn child(&self) -> Option<&Child> {
         self.index.map(|index| &self.data.children[index])
+    }
+
+    fn bounds(&self) -> UiaRect {
+        self.data
+            .geometry()
+            .bounds(self.child().map_or(self.data.client, |child| child.rect))
     }
 
     fn post(&self, message: u32) -> Result<()> {
@@ -282,6 +390,7 @@ impl IRawElementProviderSimple_Impl for Element_Impl {
             }
             UIA_HasKeyboardFocusPropertyId => (focused == self.index.unwrap_or(NO_ITEM)).into(),
             UIA_IsControlElementPropertyId | UIA_IsContentElementPropertyId => true.into(),
+            UIA_IsOffscreenPropertyId => (self.bounds().height == 0.0).into(),
             UIA_IsInvokePatternAvailablePropertyId => {
                 child.is_some_and(|child| child.has_action).into()
             }
@@ -355,9 +464,7 @@ impl IRawElementProviderFragment_Impl for Element_Impl {
 
     fn BoundingRectangle(&self) -> Result<UiaRect> {
         self.data.check_alive()?;
-        Ok(self
-            .data
-            .bounds(self.child().map_or(self.data.client, |child| child.rect)))
+        Ok(self.bounds())
     }
 
     fn GetEmbeddedFragmentRoots(&self) -> Result<*mut SAFEARRAY> {
@@ -383,10 +490,8 @@ impl IRawElementProviderFragment_Impl for Element_Impl {
 impl IRawElementProviderFragmentRoot_Impl for Element_Impl {
     fn ElementProviderFromPoint(&self, x: f64, y: f64) -> Result<IRawElementProviderFragment> {
         self.data.check_alive()?;
-        let contains = |rect| {
-            let b = self.data.bounds(rect);
-            x >= b.left && x < b.left + b.width && y >= b.top && y < b.top + b.height
-        };
+        let geometry = self.data.geometry();
+        let contains = |rect| geometry.contains(rect, x, y);
         if !contains(self.data.client) {
             return Err(Error::empty());
         }
@@ -449,8 +554,150 @@ fn uia_error(code: u32) -> Error {
 
 #[cfg(test)]
 mod tests {
+    use super::super::Slide;
     use super::*;
     use crate::tray::{AutostartItem, MonitorStatus, TrayState};
+    use std::time::Instant;
+
+    fn geometry_fixture(origin: POINT) -> Arc<Snapshot> {
+        let rect = |left, top, right, bottom| RECT {
+            left,
+            top,
+            right,
+            bottom,
+        };
+        let child = |top, bottom| Child {
+            name: "Row".into(),
+            access_key: None,
+            enabled: true,
+            check: None,
+            has_action: true,
+            rect: rect(10, top, 190, bottom),
+        };
+        Arc::new(Snapshot {
+            name: "Menu".into(),
+            hwnd: 0,
+            id: 1,
+            alive: AtomicBool::new(true),
+            focused: AtomicUsize::new(NO_ITEM),
+            geometry: Mutex::new(Geometry {
+                origin,
+                monitor: rect(-400, 0, 0, 240),
+                taskbar: rect(-400, 200, 0, 240),
+            }),
+            client: rect(0, 0, 200, 100),
+            children: vec![child(50, 75), child(90, 100)],
+        })
+    }
+
+    fn rect_values(rect: UiaRect) -> [f64; 4] {
+        [rect.left, rect.top, rect.width, rect.height]
+    }
+
+    #[test]
+    fn animated_bounds_and_hit_testing_follow_the_visible_rows_at_each_frame() {
+        let start = Instant::now();
+        let slide = Slide {
+            start,
+            distance: 40,
+            origin: POINT { x: -200, y: 100 },
+            width: 200,
+            height: 100,
+            behind: null_mut(),
+        };
+        let snapshot = geometry_fixture(slide.position(slide.distance));
+        let root: IRawElementProviderFragmentRoot = snapshot.element(None).into();
+        let root_fragment: IRawElementProviderFragment = snapshot.element(None).into();
+        let first: IRawElementProviderFragment = snapshot.element(Some(0)).into();
+        let last: IRawElementProviderFragment = snapshot.element(Some(1)).into();
+
+        for (elapsed, top, first_height, last_height) in [
+            (std::time::Duration::ZERO, 140.0, 10.0, 0.0),
+            (Slide::DURATION / 2, 105.0, 25.0, 5.0),
+            (Slide::DURATION, 100.0, 25.0, 10.0),
+        ] {
+            snapshot.geometry.lock().unwrap().origin =
+                slide.position(slide.offset(start + elapsed));
+            // SAFETY: Each method call uses the test's live in-process providers.
+            unsafe {
+                let menu = [-200.0, top, 200.0, 200.0 - top];
+                let first_row = [-190.0, top + 50.0, 180.0, first_height];
+                assert_eq!(
+                    rect_values(root_fragment.BoundingRectangle().unwrap()),
+                    menu
+                );
+                assert_eq!(rect_values(first.BoundingRectangle().unwrap()), first_row);
+                assert_eq!(
+                    rect_values(
+                        root.ElementProviderFromPoint(-180.0, top + 50.0)
+                            .unwrap()
+                            .BoundingRectangle()
+                            .unwrap()
+                    ),
+                    first_row
+                );
+                assert_eq!(
+                    rect_values(
+                        root.ElementProviderFromPoint(-195.0, top + 50.0)
+                            .unwrap()
+                            .BoundingRectangle()
+                            .unwrap()
+                    ),
+                    menu
+                );
+                assert!(root.ElementProviderFromPoint(-180.0, top - 1.0).is_err());
+                assert!(root.ElementProviderFromPoint(-180.0, 200.0).is_err());
+                let bounds = rect_values(last.BoundingRectangle().unwrap());
+                if last_height == 0.0 {
+                    assert_eq!(bounds, [0.0; 4]);
+                    assert!(root.ElementProviderFromPoint(-180.0, top + 90.0).is_err());
+                } else {
+                    assert_eq!(bounds, [-190.0, top + 90.0, 180.0, last_height]);
+                    assert_eq!(
+                        rect_values(
+                            root.ElementProviderFromPoint(-180.0, 199.0)
+                                .unwrap()
+                                .BoundingRectangle()
+                                .unwrap()
+                        ),
+                        bounds
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn immediate_open_exposes_final_bounds_and_half_open_hit_edges() {
+        let snapshot = geometry_fixture(POINT { x: -200, y: 100 });
+        let root: IRawElementProviderFragmentRoot = snapshot.element(None).into();
+        let fragment: IRawElementProviderFragment = snapshot.element(None).into();
+        // SAFETY: Each method call uses the test's live in-process providers.
+        unsafe {
+            let menu = [-200.0, 100.0, 200.0, 100.0];
+            assert_eq!(rect_values(fragment.BoundingRectangle().unwrap()), menu);
+            assert_eq!(
+                rect_values(
+                    root.ElementProviderFromPoint(-190.0, 190.0)
+                        .unwrap()
+                        .BoundingRectangle()
+                        .unwrap()
+                ),
+                [-190.0, 190.0, 180.0, 10.0]
+            );
+            assert_eq!(
+                rect_values(
+                    root.ElementProviderFromPoint(-10.0, 190.0)
+                        .unwrap()
+                        .BoundingRectangle()
+                        .unwrap()
+                ),
+                menu
+            );
+            assert!(root.ElementProviderFromPoint(0.0, 190.0).is_err());
+            assert!(root.ElementProviderFromPoint(-190.0, 200.0).is_err());
+        }
+    }
 
     #[test]
     fn set_properties_include_grayed_rows_and_exclude_layout_dividers() {
@@ -488,12 +735,13 @@ mod tests {
 
         let automation = Automation::new(
             null_mut(),
-            POINT::default(),
+            Geometry::default(),
             &items,
             &layout,
             "Menu".into(),
             None,
         );
+        automation.opened();
         let root = automation
             .root
             .cast::<IRawElementProviderFragment>()
@@ -531,7 +779,7 @@ mod tests {
             id: 1,
             alive: AtomicBool::new(true),
             focused: AtomicUsize::new(1),
-            origin: POINT::default(),
+            geometry: Mutex::new(Geometry::default()),
             client: RECT::default(),
             children: vec![
                 Child {
