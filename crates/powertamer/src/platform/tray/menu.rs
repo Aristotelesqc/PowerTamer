@@ -27,9 +27,9 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     VK_HOME, VK_MENU, VK_RETURN, VK_SPACE, VK_UP,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    CS_DROPSHADOW, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GWLP_USERDATA,
-    GetCursorPos, GetForegroundWindow, GetMessageW, GetWindowLongPtrW, IDC_ARROW, LoadCursorW, MSG,
-    PostQuitMessage, PostThreadMessageW, RegisterClassExW, SPI_SETHIGHCONTRAST,
+    CS_DROPSHADOW, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GWL_EXSTYLE,
+    GWLP_USERDATA, GetCursorPos, GetForegroundWindow, GetMessageW, GetWindowLongPtrW, IDC_ARROW,
+    LoadCursorW, MSG, PostQuitMessage, PostThreadMessageW, RegisterClassExW, SPI_SETHIGHCONTRAST,
     SPI_SETNONCLIENTMETRICS, SPI_SETWORKAREA, SWP_HIDEWINDOW, SWP_NOACTIVATE, SWP_NOMOVE,
     SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SetCursor, SetForegroundWindow, SetWindowLongPtrW,
     SetWindowPos, TranslateMessage, UnregisterClassW, WA_INACTIVE, WM_ACTIVATE, WM_ACTIVATEAPP,
@@ -83,6 +83,11 @@ pub(super) fn work_area(anchor: POINT) -> Result<MONITORINFO, Failure> {
 
 /// Space between the menu and a taskbar outside the work area, in effective pixels.
 const TASKBAR_GAP: i32 = 12;
+
+/// Space between the menu and an icon in the taskbar overflow flyout, in effective
+/// pixels. It keeps the menu's bottom edge in the empty space between icon rows, so the
+/// row above is fully covered instead of showing its last pixels under the menu.
+const FLYOUT_GAP: i32 = 4;
 
 /// Windows 11 menus slide out of the taskbar side. The window keeps its final size and
 /// moves up. From a taskbar icon it rises from just below the taskbar in the z-order, so
@@ -147,15 +152,24 @@ impl Slide {
     }
 }
 
-/// The taskbar under the icon, which the sliding menu rises from behind. Null for any
-/// other window, such as the overflow flyout, which the menu must stay above.
-fn taskbar_under(anchor: POINT) -> HWND {
+/// Where the icon lives: the taskbar, the overflow flyout, or an unknown window.
+#[derive(Clone, Copy)]
+enum Host {
+    /// The sliding menu rises from just below the taskbar in the z-order.
+    Taskbar(HWND),
+    /// A topmost window that is not the taskbar, such as the overflow flyout.
+    Flyout,
+    Unknown,
+}
+
+fn icon_host(anchor: POINT) -> Host {
     // The anchor is the icon's top edge, so probe one pixel inside the icon.
     let inside = POINT {
         x: anchor.x,
         y: anchor.y + 1,
     };
-    // SAFETY: Both calls only read window manager state for a screen point.
+    // SAFETY: These calls only read window manager state for a screen point and the
+    // top-level window found there.
     unsafe {
         let hit = WindowFromPoint(inside);
         let root = if hit.is_null() {
@@ -163,17 +177,18 @@ fn taskbar_under(anchor: POINT) -> HWND {
         } else {
             GetAncestor(hit, GA_ROOT)
         };
+        if root.is_null() {
+            return Host::Unknown;
+        }
         let mut class = [0u16; 32];
-        let length = if root.is_null() {
-            0
-        } else {
-            GetClassNameW(root, class.as_mut_ptr(), class.len() as i32)
-        };
+        let length = GetClassNameW(root, class.as_mut_ptr(), class.len() as i32);
         let class = String::from_utf16_lossy(&class[..length.max(0) as usize]);
         if is_taskbar_class(&class) {
-            root
+            Host::Taskbar(root)
+        } else if GetWindowLongPtrW(root, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST != 0 {
+            Host::Flyout
         } else {
-            null_mut()
+            Host::Unknown
         }
     }
 }
@@ -237,16 +252,25 @@ pub(super) fn show(
     }
     let layout = Layout::measure(hwnd, dpi, monitor.rcWork, items)?;
     let appearance = Appearance::read(hwnd);
+    let host = icon_host(anchor);
+    let gap = match host {
+        Host::Flyout => FLYOUT_GAP,
+        Host::Taskbar(_) | Host::Unknown => TASKBAR_GAP,
+    };
     let x_y = placement(
         anchor,
         monitor.rcWork,
         layout.width,
         layout.height,
-        scale(TASKBAR_GAP, dpi),
+        scale(gap, dpi),
     );
     // Slide only when the menu opens above its anchor, as from a bottom taskbar.
+    let behind = match host {
+        Host::Taskbar(taskbar) => taskbar,
+        Host::Flyout | Host::Unknown => null_mut(),
+    };
     let slide = (anchor.y >= x_y.y + layout.height)
-        .then(|| Slide::new(x_y, layout.width, layout.height, dpi, taskbar_under(anchor)))
+        .then(|| Slide::new(x_y, layout.width, layout.height, dpi, behind))
         .flatten();
     let positioned = match slide {
         Some(slide) => slide.apply(hwnd, slide.distance),
