@@ -32,7 +32,7 @@ async (page) => {
   await sidebar.waitFor();
   equal(await menu.isVisible(), false, 'The desktop sidebar starts at 760 px');
   equal(await sidebar.evaluate((nav) => nav.parentElement.getBoundingClientRect().width), 280, 'Sidebar width');
-  await sidebar.locator('..').locator('img').evaluate((img) => img.decode());
+  equal(await sidebar.locator('..').locator('img').count(), 0, 'The desktop rail has no branding image');
   const destinations = ['Status', 'Tiers', 'Keep-awake', 'General'];
   const buttons = sidebar.getByRole('button');
   equal(await buttons.count(), destinations.length, 'Desktop navigation destination count');

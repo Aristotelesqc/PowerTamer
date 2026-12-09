@@ -3,7 +3,6 @@
   import { listen } from '@tauri-apps/api/event';
   import { getCurrentWindow } from '@tauri-apps/api/window';
   import { onMount, tick } from 'svelte';
-  import appIcon from '../../../../assets/icons/generated/app/app-32.png?no-inline';
   import Button from '../components/Button.svelte';
   import InfoBar from '../components/InfoBar.svelte';
   import NavigationView from '../components/NavigationView.svelte';
@@ -192,37 +191,25 @@
   }
 </script>
 
-{#snippet brand()}
-  <img class="pt-nav-app-icon" src={appIcon} alt="" />
-  {t('ui-app-name')}
-{/snippet}
-
 {#snippet hamburger()}
   <span class="pt-nav-icon pt-nav-glyph" aria-hidden="true">&#xE700;</span>
 {/snippet}
 
 <div class="shell">
   <div class="navigation">
-    <div class="pt-nav-header">{@render brand()}</div>
     <NavigationView label={t('ui-navigation')} {items} current={page} onSelect={selectPage} />
   </div>
   <div class="top-bar">
-    <div class="pt-nav-header">
-      <button class="pt-hamburger" type="button" bind:this={menuButton} aria-label={t('ui-menu')}
-        aria-expanded={drawerOpen} aria-controls={drawerId} aria-haspopup="dialog" onclick={openDrawer}>
-        {@render hamburger()}
-      </button>
-      {@render brand()}
-    </div>
+    <button class="pt-hamburger" type="button" bind:this={menuButton} aria-label={t('ui-menu')}
+      aria-expanded={drawerOpen} aria-controls={drawerId} aria-haspopup="dialog" onclick={openDrawer}>
+      {@render hamburger()}
+    </button>
   </div>
   <dialog class="pt-nav-drawer" id={drawerId} aria-label={t('ui-navigation')} closedby="any"
     bind:this={drawer} oncancel={dismissDrawer} onclose={reconcileDrawerClose}>
-    <div class="pt-nav-header">
-      <button class="pt-hamburger" type="button" aria-label={t('ui-close-menu')} onclick={() => closeDrawer()}>
-        {@render hamburger()}
-      </button>
-      {@render brand()}
-    </div>
+    <button class="pt-hamburger" type="button" aria-label={t('ui-close-menu')} onclick={() => closeDrawer()}>
+      {@render hamburger()}
+    </button>
     <NavigationView label={t('ui-navigation')} {items} current={page} onSelect={selectPage} />
   </dialog>
 
