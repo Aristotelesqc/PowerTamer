@@ -3,6 +3,7 @@
   import Button from '../components/Button.svelte';
   import Dialog from '../components/Dialog.svelte';
   import NumberInput from '../components/NumberInput.svelte';
+  import RadioGroup from '../components/RadioGroup.svelte';
   import Select from '../components/Select.svelte';
   import SettingsCard from '../components/SettingsCard.svelte';
   import SettingsExpander from '../components/SettingsExpander.svelte';
@@ -33,6 +34,7 @@
   const dwellField = 'drowsy_dwell_sec';
   const confirmField = 'load_exit_confirm_samples';
   const presetNames = Object.keys(DROWSY_PRESETS) as DrowsyPreset[];
+  const tierNames = ['active', 'away', 'drowsy'] as const;
 
   let expanded = $state(false);
   let draftSnapshot = $state.raw<SectionSnapshot>();
@@ -84,8 +86,16 @@
     ...numberOptions(AWAY_IDLE_OPTIONS_SEC, away, formatDuration),
   ]);
   const presetOptions = $derived([
-    ...presetNames.map((preset) => ({ value: preset, label: t(`tiers-preset-${preset}`) })),
-    ...(!matchedPreset ? [{ value: 'custom', label: t('tiers-preset-custom'), disabled: true }] : []),
+    ...presetNames.map((preset) => ({
+      value: preset,
+      title: t(`tiers-preset-${preset}`),
+      description: t(`tiers-preset-${preset}-description`, {
+        duration: formatDuration(DROWSY_PRESETS[preset][dwellField]),
+      }),
+    })),
+    ...(drowsyAvailable && !matchedPreset ? [{
+      value: 'custom', title: t('tiers-preset-custom'), description: t('tiers-preset-custom-description'), disabled: true,
+    }] : []),
   ]);
   const dwellOptions = $derived(numberOptions(DROWSY_DWELL_OPTIONS_SEC, confirmed[dwellField], formatDuration, values[dwellField]));
   const confirmOptions = $derived(numberOptions(CONFIRM_SAMPLES_OPTIONS, confirmed[confirmField], formatConfirm, values[confirmField]));
@@ -95,7 +105,7 @@
   }) : t('tiers-setting-unavailable'));
   const modifiedNote = $derived(!drowsyAvailable ? undefined : replacement
     ? t('ui-draft-value', { value: t(replacement.label) })
-    : !matchedPreset || hasDraftChanges ? t('tiers-modified') : undefined);
+    : hasDraftChanges ? t('tiers-draft-unsaved') : !matchedPreset ? t('tiers-modified') : undefined);
 
   $effect(() => {
     if (busy) reviewing = false;
@@ -330,6 +340,18 @@
   {/snippet}
 </SettingsCard>
 
+<SettingsCard title={t('tiers-overview')} variant="stacked">
+  {#snippet icon()}<span class="pt-card-glyph">&#xE946;</span>{/snippet}
+  <dl class="tier-overview">
+    {#each tierNames as tier (tier)}
+      <div>
+        <dt>{t(`status-tier-${tier}`)}</dt>
+        <dd>{t(`tiers-effect-${tier}`)}</dd>
+      </div>
+    {/each}
+  </dl>
+</SettingsCard>
+
 <h2 class="group-heading">{t('tiers-group-away')}</h2>
 <div class="away-card">
   <SettingsCard title={t('tiers-away-idle')} description={t('tiers-away-description')}>
@@ -352,20 +374,17 @@
 </div>
 
 <h2 class="group-heading">{t('tiers-group-drowsy')}</h2>
-<SettingsCard title={t('tiers-drowsy-preset')} description={t('tiers-drowsy-preset-description')}>
-  {#snippet icon()}<span class="pt-card-glyph">&#xE9E9;</span>{/snippet}
-  {#snippet children(_titleId, descriptionId)}
-    <div class="card-select">
-      <Select hideLabel label={t('tiers-drowsy-preset')} describedBy={describe(descriptionId)}
-        value={drowsyAvailable ? matchedPreset ?? 'custom' : ''} options={drowsyAvailable ? presetOptions : []}
-        placeholder={drowsyAvailable ? undefined : t('tiers-setting-unavailable')} disabled={editorDisabled}
-        onRequestChange={(value) => {
-          const preset = presetNames.find((name) => name === value);
-          if (preset) void replaceBatch(buildPresetPatches(preset), `tiers-preset-${preset}`);
-        }} />
-    </div>
-  {/snippet}
-</SettingsCard>
+<div class="presets" data-setting="drowsy-preset" tabindex="-1">
+  <RadioGroup title={t('tiers-drowsy-preset')}
+    description={t(drowsyAvailable ? 'tiers-drowsy-preset-description' : 'tiers-setting-unavailable')}
+    value={drowsyAvailable ? matchedPreset ?? 'custom' : undefined}
+    options={presetOptions} disabled={editorDisabled} {busy}
+    onRequestChange={(value) => {
+      const preset = presetNames.find((name) => name === value);
+      if (preset) void replaceBatch(buildPresetPatches(preset), `tiers-preset-${preset}`);
+    }} />
+</div>
+
 
 {#snippet thresholdCell(pair: DrowsyPair, field: Threshold, direction: string, errorId: string | undefined)}
   {@const value = values[field.field]}
@@ -480,7 +499,39 @@
   </Dialog>
 {/if}
 
+<h2 class="group-heading">{t('tiers-manual-heading')}</h2>
+<SettingsCard title={t('tiers-manual-title')} description={t('tiers-manual-unavailable')}>
+  {#snippet icon()}<span class="pt-card-glyph">&#xE769;</span>{/snippet}
+</SettingsCard>
+
 <style>
+  .tier-overview {
+    display: grid;
+    gap: var(--space-2);
+    margin: 0;
+  }
+
+  .tier-overview > div {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-1) var(--space-3);
+  }
+
+  .tier-overview dt {
+    flex: 1 1 min-content;
+    font-weight: var(--weight-semibold);
+  }
+
+  .tier-overview dd {
+    flex: 3 1 var(--select-inline-size);
+    margin-inline-start: 0;
+  }
+
+  .presets {
+    padding-inline: var(--space-4);
+    padding-block: var(--space-1);
+  }
+
   .group-heading {
     margin-block: var(--space-5) var(--space-2);
   }

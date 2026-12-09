@@ -533,6 +533,10 @@ The settings window uses 10–12 in-house Svelte 5 components built on native HT
   3. Inline-end control slot (`flex-shrink: 0`): `ToggleSwitch`, `ComboBox`, `Button`, or concise status value. Flex wrapping moves the slot below the header and its icon as available space narrows. The preferred header basis is `--settings-card-content-min-inline-size` (`7.5rem` / `120 px`, adapted from `SettingsCardContentMinWidth` in `SettingsCard.xaml`).
 - **Usage:** Any standalone setting or status item.
 
+A `SettingsCard` can stack its content below the heading for a single structured read-only
+explanation. Use this for related definitions that should stay visible and could not fit
+in a trailing control slot.
+
 ### Settings Group (`.pt-group`)
 
 - **Anatomy:** A `Body Strong` (`14 px` Semibold `600`) section heading (`margin-block: 1.25rem 0.5rem`) followed by a vertical stack of independent `.pt-card` rows separated by `0.25rem` (`4 px`) gaps.
