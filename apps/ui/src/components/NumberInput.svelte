@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { untrack } from 'svelte';
+
   type Issue = 'number' | 'bounds' | 'step';
 
   interface Props {
@@ -7,31 +9,46 @@
     value: number;
     min: number;
     max: number;
-    step?: number;
+    step?: number | 'any';
+    allowAnyStep?: boolean;
     pageSteps?: number;
     disabled?: boolean;
+    element?: HTMLInputElement;
     errorMessage: (issue: Issue) => string;
     rejectionMessage: (issue: Issue) => string;
+    onEditingChange?: (editing: boolean) => void;
     onRequestChange: (value: number) => void;
   }
 
   let {
-    label, describedBy, value, min, max, step = 1, pageSteps = 10,
-    disabled = false, errorMessage, rejectionMessage, onRequestChange,
+    label, describedBy, value, min, max, step = 1, allowAnyStep = false, pageSteps = 10,
+    disabled = false, element = $bindable(), errorMessage, rejectionMessage,
+    onEditingChange, onRequestChange,
   }: Props = $props();
   const id = $props.id();
   const errorId = `${id}-error`;
-  let field = $state<HTMLInputElement>();
   let draftIssue = $state<Issue>();
   let rejectedIssue = $state<Issue>();
   let editing = $state(false);
 
   $effect(() => {
-    if (!field) return;
+    if (!element) return;
     // A new confirmed value supersedes the current edit.
-    restore(field);
+    element.value = String(value);
     rejectedIssue = undefined;
+    untrack(finishEditing);
   });
+
+  function setEditing(next: boolean): void {
+    if (editing === next) return;
+    editing = next;
+    onEditingChange?.(next);
+  }
+
+  function finishEditing(): void {
+    draftIssue = undefined;
+    setEditing(false);
+  }
 
   function propose(input: HTMLInputElement): void {
     const proposed = input.valueAsNumber;
@@ -41,8 +58,7 @@
 
   function restore(input: HTMLInputElement): void {
     input.value = String(value);
-    editing = false;
-    draftIssue = undefined;
+    finishEditing();
   }
 
   function validationIssue(input: HTMLInputElement): Issue | undefined {
@@ -53,9 +69,9 @@
   }
 
   function updateDraft(input: HTMLInputElement): void {
-    editing = true;
     rejectedIssue = undefined;
     draftIssue = validationIssue(input);
+    setEditing(true);
   }
 
   function commit(input: HTMLInputElement): void {
@@ -63,6 +79,20 @@
     rejectedIssue = validationIssue(input);
     if (rejectedIssue) restore(input);
     else propose(input);
+  }
+
+  function stepBy(input: HTMLInputElement | undefined, steps: number): void {
+    if (!input || disabled) return;
+    input.value = String(value);
+    const allowsAny = input.step === 'any';
+    if (allowsAny) input.step = String(step === 'any' ? 1 : step);
+    try {
+      input.stepUp(steps);
+    } finally {
+      if (allowsAny) input.step = 'any';
+    }
+    rejectedIssue = undefined;
+    propose(input);
   }
 
   function keydown(event: KeyboardEvent & { currentTarget: HTMLInputElement }): void {
@@ -93,9 +123,9 @@
       case 'PageDown': {
         const count = event.key.startsWith('Page') ? pageSteps : 1;
         const direction = event.key.endsWith('Up') ? 1 : -1;
-        restore(input);
-        input.stepUp(direction * count);
-        break;
+        event.preventDefault();
+        stepBy(input, direction * count);
+        return;
       }
       default:
         return;
@@ -108,29 +138,51 @@
 
 <div class="pt-number-field">
   <label for={id}>{label}</label>
-  <input
-    class="pt-number"
-    type="number"
-    {id}
-    {min}
-    {max}
-    {step}
-    {value}
-    {disabled}
-    required
-    bind:this={field}
-    aria-invalid={draftIssue ? 'true' : undefined}
-    aria-describedby={[describedBy, draftIssue && errorId].filter(Boolean).join(' ') || undefined}
-    oninput={(event) => updateDraft(event.currentTarget)}
-    onchange={(event) => commit(event.currentTarget)}
-    onblur={(event) => commit(event.currentTarget)}
-    oninvalid={(event) => {
-      // Show the localized inline error in place of the browser validation bubble.
-      event.preventDefault();
-      updateDraft(event.currentTarget);
-    }}
-    onkeydown={keydown}
-  />
+  <div class="pt-number-frame">
+    <input
+      class="pt-number"
+      type="number"
+      {id}
+      {min}
+      {max}
+      step={allowAnyStep ? 'any' : step}
+      {value}
+      {disabled}
+      required
+      bind:this={element}
+      aria-invalid={draftIssue ? 'true' : undefined}
+      aria-describedby={[describedBy, draftIssue && errorId].filter(Boolean).join(' ') || undefined}
+      oninput={(event) => updateDraft(event.currentTarget)}
+      onchange={(event) => commit(event.currentTarget)}
+      onblur={(event) => commit(event.currentTarget)}
+      oninvalid={(event) => {
+        // Show the localized inline error in place of the browser validation bubble.
+        event.preventDefault();
+        updateDraft(event.currentTarget);
+      }}
+      onkeydown={keydown}
+    />
+    <div class="pt-number-steppers">
+      <button
+        class="pt-number-step"
+        type="button"
+        aria-hidden="true"
+        tabindex="-1"
+        {disabled}
+        onmousedown={(event) => event.preventDefault()}
+        onclick={() => stepBy(element, 1)}
+      >&#xE70E;</button>
+      <button
+        class="pt-number-step"
+        type="button"
+        aria-hidden="true"
+        tabindex="-1"
+        {disabled}
+        onmousedown={(event) => event.preventDefault()}
+        onclick={() => stepBy(element, -1)}
+      >&#xE70D;</button>
+    </div>
+  </div>
   <div class="pt-number-error" id={errorId}>
     {draftIssue ? errorMessage(draftIssue) : ''}
   </div>

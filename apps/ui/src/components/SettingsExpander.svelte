@@ -57,7 +57,9 @@
       </svg>
     </span>
   </button>
-  <div class="pt-expander-body" id={bodyId} hidden={!expanded} inert={disabled} bind:this={body}>
-    {@render children()}
+  <div class="pt-expander-body" id={bodyId} hidden={!expanded} inert={!expanded || disabled || undefined} bind:this={body}>
+    <div class="pt-expander-content">
+      {@render children()}
+    </div>
   </div>
 </div>

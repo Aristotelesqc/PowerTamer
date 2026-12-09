@@ -19,6 +19,8 @@
      Windows typography.md supplies line metrics; DESIGN.md selects the CSS optical stacks. */
   --font-text: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
   --font-display: "Segoe UI Variable Display", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  /* ADR 0017: system symbol glyphs. */
+  --font-symbol: "Segoe Fluent Icons", "Segoe MDL2 Assets";
   /* Monochrome SVGs follow their surrounding text or signal color. */
   --icon-fill: currentcolor;
   /* CaptionTextBlockStyle and BodyTextBlockStyle: Normal */
@@ -112,8 +114,17 @@
   --dialog-enter-scale: 1.05;
   /* ComboBox_themeresources.xaml: ComboBoxPadding, block-end */
   --select-padding-block-end: 0.4375rem;
-  /* Common_themeresources.xaml: TextControlThemePadding, inline-start */
+  /* DESIGN.md: stable trigger width with room for translated labels. */
+  --select-inline-size: 12rem;
+  /* ComboBox_themeresources.xaml: ComboBoxItemPillWidth / Height. */
+  --select-pill-inline-size: 0.1875rem;
+  --select-pill-block-size: 1rem;
+  /* Settings mockup slide offset and DESIGN.md picker entrance scale. */
+  --select-picker-enter-offset: 0.375rem;
+  --select-picker-enter-scale: 0.9;
+  /* Common_themeresources.xaml: TextControlThemePadding, inline-start and inline-end */
   --number-padding-inline-start: 0.625rem;
+  --number-padding-inline-end: 0.375rem;
   /* Slider_themeresources.xaml: SliderHorizontalThumbWidth and pressed inner thumb. */
   --slider-thumb-size: 1.125rem;
   --slider-dot-pressed-size: 0.625rem;
@@ -159,6 +170,9 @@
   --stroke-card: light-dark(#0000000f, #00000019);
   /* SurfaceStrokeColorFlyout */
   --stroke-flyout: light-dark(#0000000f, #0003);
+  /* Fluent 2 depth 16 directional blur and theme-specific neutral key opacity.
+     The flyout stroke supplies the contour as in Windows. */
+  --shadow-flyout: 0 0.5rem 1rem light-dark(rgb(0 0 0 / 14%), rgb(0 0 0 / 28%));
   /* DividerStrokeColorDefault */
   --stroke-divider: light-dark(#0000000f, #ffffff15);
   /* ControlStrokeColorDefault */
@@ -252,6 +266,7 @@
     --surface-scrim: color-mix(in srgb, Canvas 80%, transparent);
     --stroke-card: CanvasText;
     --stroke-flyout: CanvasText;
+    --shadow-flyout: none;
     --stroke-divider: CanvasText;
     --stroke-control: ButtonText;
     --stroke-control-elevation: ButtonText;
