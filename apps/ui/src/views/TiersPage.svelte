@@ -316,7 +316,7 @@
     <div class="card-control" role="group" aria-labelledby={titleId} aria-busy={busy || undefined}
       data-setting="enabled" tabindex="-1">
       {#if typeof enabled === 'boolean'}
-        <ToggleSwitch checked={enabled} disabled={!!reason} labelledBy={titleId}
+        <ToggleSwitch checked={enabled} {busy} disabled={!!reason} labelledBy={titleId}
           describedBy={describe(descriptionId)} onLabel={t('ui-on')} offLabel={t('ui-off')}
           onRequestChange={(value) => {
             if (busy || reason) return;
