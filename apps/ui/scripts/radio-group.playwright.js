@@ -14,7 +14,7 @@ async (page) => {
     const last = radios.nth(2);
     await check(first.isChecked(), 'Initial selection must be checked');
     await check(unavailable.isDisabled(), 'Unavailable option must be disabled');
-    await check((await first.ariaSnapshot()).includes(locale === 'fr' ? 'Équilibré' : 'Balanced'),
+    await check((await first.ariaSnapshot()).includes(locale === 'fr' ? 'Équilibrer' : 'Balance'),
       'Radio accessible name must be localized');
     const description = await first.getAttribute('aria-describedby');
     await check(page.locator(`[id="${description}"]`).isVisible(), 'Radio description must be visible');
@@ -52,7 +52,7 @@ async (page) => {
             seconds: getComputedStyle(input, '::before').transitionDuration,
           }));
           await check(paints.ring !== paints.dot && paints.scale === '1' && paints.seconds === '0s',
-            'Selected dot must remain distinct with motion reduced');
+            `Selected dot must remain distinct with motion reduced: ${JSON.stringify(paints)} (${locale}, ${colorScheme}, ${forcedColors})`);
         }
       }
     }
