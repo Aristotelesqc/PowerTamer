@@ -34,6 +34,8 @@
   // Keep the numeric draft editors mounted during navigation and reconnect.
   let handlingBatchValidation = $state(false);
   const tiers = $derived($sections.snapshots.tiers);
+  const keepAwake = $derived($sections.snapshots.keepAwake);
+  const onPageNotice = $derived(notice?.section === page || (page === 'status' && notice?.section === 'keepAwake'));
   const sectionNotice = $derived(snapshot && sectionNoticeKey(snapshot));
   const reviewNotice = $derived(notice?.kind === 'uncertain' ? notice : undefined);
   const noticeKind = $derived(notice?.kind === 'not_persisted' && notice.code === 'revision_conflict'
@@ -64,7 +66,7 @@
     if ($sections.connection === 'loading') {
       return { title: t('ui-loading'), message: snapshot ? t('ui-stale-settings') : undefined };
     }
-    if (notice && !inlineBatchError && (outcomeKey || notice.section === page)) {
+    if (notice && !inlineBatchError && (outcomeKey || onPageNotice)) {
       const fallback = outcomeKey ? `${outcomeKey}-message` : 'ui-patch-rejected-message';
       const message = noticeKind === 'stale' ? 'ui-patch-stale-message' :
         validationKey ?? reasonKey(notice.reason ?? (outcomeKey ? undefined : notice.code), fallback);
@@ -243,7 +245,7 @@
       </InfoBar>
       {#if snapshot}
         {#if page === 'status'}
-          <StatusPage {snapshot} />
+          <StatusPage {snapshot} {keepAwake} {busy} patch={client.patch} />
         {:else if page === 'general'}
           <GeneralPage {snapshot} {busy} patch={client.patch} />
         {:else if page === 'keepAwake'}

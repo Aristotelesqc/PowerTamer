@@ -26,3 +26,14 @@ keep-awake-freshness-pending = Checking
 keep-awake-freshness-unavailable = Unavailable
 keep-awake-freshness-observed = Current
 keep-awake-freshness-stale = Out of date
+
+keep-awake-request-active = PowerTamer is asking Windows to prevent idle sleep in this session.
+keep-awake-request-inactive = Windows follows its sleep settings and any requests from other apps or sessions.
+keep-awake-request-unknown = PowerTamer cannot confirm whether this session has an active request.
+keep-awake-request-pending = Updating Keep-awake
+keep-awake-request-problem = Keep-awake request problem
+keep-awake-reason-problem = Request description unavailable
+keep-awake-windows-title = How Windows sleep works with Keep-awake
+keep-awake-windows-description = You can still choose Sleep or Hibernate, and the display can still turn off. Keep-awake works independently of the tiers, including when they are paused.
+keep-awake-other-tools-description = Windows can honor requests from several apps or sessions at once.
+keep-awake-tools-unknown = No information is available about other apps’ requests.

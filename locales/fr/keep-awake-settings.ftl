@@ -26,3 +26,14 @@ keep-awake-freshness-pending = Vérification en cours
 keep-awake-freshness-unavailable = Indisponibles
 keep-awake-freshness-observed = À jour
 keep-awake-freshness-stale = Périmées
+
+keep-awake-request-active = PowerTamer demande à Windows d’empêcher la mise en veille pour inactivité dans cette session.
+keep-awake-request-inactive = Windows suit ses réglages de mise en veille et les demandes d’autres applications ou sessions.
+keep-awake-request-unknown = PowerTamer ne peut pas confirmer si une demande est active dans cette session.
+keep-awake-request-pending = Mise à jour du maintien en éveil
+keep-awake-request-problem = Problème de maintien en éveil
+keep-awake-reason-problem = Motif de la demande indisponible
+keep-awake-windows-title = Mise en veille de Windows et maintien en éveil
+keep-awake-windows-description = Vous pouvez toujours choisir la veille ou la veille prolongée. L’écran peut encore s’éteindre. Le maintien en éveil fonctionne même si les paliers sont en pause.
+keep-awake-other-tools-description = Windows peut respecter les demandes de plusieurs applications ou sessions à la fois.
+keep-awake-tools-unknown = Aucune information n’est disponible sur les demandes des autres applications.

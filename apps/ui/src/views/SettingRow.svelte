@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { tick } from 'svelte';
+  import { tick, type Snippet } from 'svelte';
   import Button from '../components/Button.svelte';
   import Dialog from '../components/Dialog.svelte';
   import NumberInput from '../components/NumberInput.svelte';
@@ -20,12 +20,13 @@
     name: string;
     title: string;
     description?: string;
+    icon?: Snippet;
     field: Field;
     busy: boolean;
     patch: PatchSetting;
   }
 
-  let { snapshot, name, title, description, field, busy, patch }: Props = $props();
+  let { snapshot, name, title, description, icon, field, busy, patch }: Props = $props();
   const setting = $derived(snapshot.desired_settings.values[name]);
   const value = $derived(setting?.value);
   const reason = $derived(setting
@@ -126,7 +127,7 @@
 </script>
 
 {#if setting || draft}
-  <SettingsCard {title} {description}>
+  <SettingsCard {title} {description} {icon}>
     {#snippet children(titleId, descriptionId)}
       <div class="setting" role="group" aria-labelledby={titleId} data-setting={name} tabindex="-1">
         {#if bounded}
@@ -192,18 +193,7 @@
         {:else if setting?.conflict_or_skip_reason}
           <small>{t(reasonKey(setting.conflict_or_skip_reason, 'ui-reason-skipped'))}</small>
         {/if}
-        {#if setting}
-          <small>
-            {#if setting.source_profile_id === 'defaults'}
-              {t('ui-source-default')}
-            {:else if setting.source_profile_id === 'baseline'}
-              {t('ui-source-baseline')}
-            {:else}
-              {t('ui-source-profile', { profile: setting.source_profile_id })}
-            {/if}
-          </small>
-        {/if}
-        {#if !reason && baselineOverride}
+        {#if !reason && baselineOverride && field.kind !== 'language'}
           <div>
             <Button variant="subtle" aria-disabled={busy || undefined}
               aria-label={t('ui-reset-setting', { setting: title })} onclick={reset}>

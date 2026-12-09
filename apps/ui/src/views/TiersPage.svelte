@@ -523,7 +523,7 @@
   }
 
   .tier-overview dd {
-    flex: 3 1 var(--select-inline-size);
+    flex: 3 1 var(--settings-card-content-min-inline-size);
     margin-inline-start: 0;
   }
 
