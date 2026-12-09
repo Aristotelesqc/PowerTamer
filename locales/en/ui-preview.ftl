@@ -95,3 +95,8 @@ preview-menu-options = Review the settings for the active power profile
 preview-menu-unavailable = Export is unavailable while diagnostics are running
 preview-menu-displays = Include the currently connected displays in the report
 preview-menu-timers = Include the automatic dimming and restoration delays in the report
+
+preview-radio-title = Power preference
+preview-radio-balanced = Let Windows balance normal performance and energy use for everyday tasks.
+preview-radio-unavailable = This option is unavailable on the current device.
+preview-radio-efficient = Prefer lower energy use while leaving enough performance for background tasks.

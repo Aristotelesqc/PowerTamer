@@ -485,7 +485,7 @@ Keep motion fast, subtle, and purely functional, aligned with `docs/references/w
 | `ComboBox` (`.pt-select`, `::picker(select)`, `::picker-icon`) | Picker fades through `@starting-style` with discrete `display` and `overlay` transitions. The chevron rotates `180deg`. | Fade `83ms` and chevron `167ms`, both standard | Chevron changes direction instantly and the fade remains |
 | `ContentDialog` (`.pt-dialog`) | Dialog fades through `@starting-style` with discrete `display` and `overlay` transitions. It enters at `--dialog-enter-scale` (`1.05`, from the XAML showing keyframes). | Open scale `250ms` decelerate and opacity `83ms` standard in both directions | Fade only |
 | `NavigationView` & pages (`.pt-nav-item[aria-current="page"]::before`, page container, narrow `< 760px` drawer & scrim) | Selection pill `scaleY(0.4) -> 1`; page entrance on section switch only (`translateY(0.75rem) -> 0` + `opacity`); narrow drawer `translateX(-100%) -> 0` + scrim fade via `@starting-style` + `transition-behavior: allow-discrete` | Pill `167ms` standard; page switch `250ms` decelerate; drawer `250ms` decelerate open / `167ms` accelerate close | Spatial pill, page slide, and drawer slide disabled; drawer/scrim keeps `83ms` opacity fade |
-| `RadioButton`, `CheckBox`, `Slider` (`.pt-radio`, `.pt-checkbox`, `.pt-slider`) | Radio dot `12 px` rest (`14 px` hover, `10 px` pressed) + `scale(0) -> 1`; checkbox SVG checkmark stroke-dashoffset draw (component-private `--_mark-delay: 40ms`, `pathLength="1"`); slider inner thumb changes diameter on hover and press | Radio `167ms` decelerate; checkbox stroke `167ms` decelerate after `40ms` delay; slider diameter changes instantly | Slider keeps its resting thumb diameter. Spatial scales and stroke animation are disabled. |
+| `RadioButton`, `CheckBox`, `Slider` (`.pt-radio`, `.pt-checkbox`, `.pt-slider`) | Radio dot `12 px` rest (`14 px` hover, `10 px` pressed) + `scale(0) -> 1`; checkbox SVG checkmark stroke-dashoffset draw (component-private `--_mark-delay: 40ms`, `pathLength="1"`); slider inner thumb changes diameter on hover and press | Radio `250ms` decelerate; checkbox stroke `167ms` decelerate after `40ms` delay; slider diameter changes instantly | Slider keeps its resting thumb diameter. Spatial scales and stroke animation are disabled. |
 
 #### Reduced-Motion and CSS Guardrails
 
@@ -570,7 +570,15 @@ The settings window uses 10–12 in-house Svelte 5 components built on native HT
 
 ### Radio Buttons, Checkboxes and Sliders (`.pt-radio`, `.pt-checkbox`, `.pt-slider`)
 
-- **Radio buttons (`.pt-radio`):** Plain vertical rows (`min-block-size: 2.25rem` / `36 px`, `padding-block: 0.375rem`), **never** bordered tile boxes. Each row has a `1.25rem` (`20 px`) circular control (`1px` border per `RadioButtonBorderThemeThickness`, `0.75rem` / `12 px` inner accent dot when checked, `14 px` hover, `10 px` pressed per `RadioButton_themeresources.xaml`), `Body` label, optional muted `"Recommended"` label (`--accent-text` or `--text-secondary`, never a pill), one-line `Caption` description, and when unavailable on the machine, a disabled state with a single-line plain-words reason linked via `aria-describedby`.
+- **Radio group (`.pt-radio-group`, `.pt-radio-row`, `.pt-radio`):** A native fieldset and named
+  radio inputs support Tab, Space, and arrow keys. The browser's arrows wrap at the ends of the
+  group. Titles provide accessible names and separately associated descriptions explain options.
+  Long labels wrap and the radio stays aligned with the first line. Selection follows the
+  confirmed value while a change is pending. An unavailable option uses native `disabled`.
+  The XAML `OuterEllipse` maps to `--radio-size` (20 px); `--radio-dot-size`,
+  `--radio-dot-hover-size`, and `--radio-dot-pressed-size` map to its 12, 14, and 10 px check glyphs.
+  Reuse the normal WinUI control strokes, alternate fills and accent palette. In forced colors,
+  preserve both ring and dot with system colors, and use GrayText for disabled options.
 - **Checkboxes (`.pt-checkbox`):** `1.25rem × 1.25rem` (`20 × 20 px`), `0.25rem` (`4 px`) radius, `1px` border, `ControlAltFillColorSecondary/Tertiary/Quarternary` unchecked rest/hover/pressed fills, `AnimatedIcon`-style SVG checkmark stroke draw when checked, inline `Body` label, and a shared Windows Settings row focus ring (`.pt-check-item:has(> .pt-checkbox:focus-visible)` matching `CheckBoxFocusVisualMargin`) — never chip boxes or bordered strikethroughs.
 - **Sliders (`.pt-slider`):** Native `<input type="range">` with a `--space-1` (`4 px`) `--stroke-control-strong` track and `--accent-fill-default` active fill. `--slider-thumb-size` is `1.125rem` (`18 px`) from `SliderHorizontalThumbWidth`. The accent dot uses the existing 12 px and 14 px thumb dimensions and `--slider-dot-pressed-size` (`0.625rem` / `10 px`), based on the XAML pressed keyframes. The track spans the field width and the label and tabular readout wrap as needed. The readout supplies localized `aria-valuetext` with units.
 

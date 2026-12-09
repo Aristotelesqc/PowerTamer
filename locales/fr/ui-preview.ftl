@@ -95,3 +95,8 @@ preview-menu-options = Consulter les réglages du profil d’alimentation actif
 preview-menu-unavailable = L’exportation est indisponible pendant le diagnostic
 preview-menu-displays = Inclure les écrans actuellement connectés dans le rapport
 preview-menu-timers = Inclure les délais de réduction de la luminosité et de rétablissement dans le rapport
+
+preview-radio-title = Préférence d’alimentation
+preview-radio-balanced = Laisser Windows équilibrer les performances habituelles et la consommation d’énergie pour les tâches quotidiennes.
+preview-radio-unavailable = Cette option n’est pas disponible sur l’appareil actuellement connecté.
+preview-radio-efficient = Privilégier une consommation d’énergie plus faible tout en conservant assez de performances pour les tâches effectuées en arrière-plan.

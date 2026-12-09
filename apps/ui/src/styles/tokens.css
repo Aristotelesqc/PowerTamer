@@ -98,6 +98,10 @@
   --button-padding-block-end: 0.375rem;
   /* DESIGN.md radio row height; the XAML RadioButton layout sizes the glyph separately. */
   --radio-row-min-block-size: var(--space-9);
+  --radio-size: 1.25rem;
+  --radio-dot-size: 0.75rem;
+  --radio-dot-hover-size: 0.875rem;
+  --radio-dot-pressed-size: 0.625rem;
   /* CheckBox_themeresources.xaml: CheckBoxSize */
   --checkbox-size: 1.25rem;
   /* InfoBar_themeresources.xaml: InfoBarMinHeight and InfoBarIconFontSize */
