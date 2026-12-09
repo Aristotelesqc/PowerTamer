@@ -71,9 +71,15 @@ model wrote it, except for links.
 
 ## Pull requests
 
-- Never push to `main`. Every change lands through a focused pull request into `main`: one per
-  decision (ADR), reviewed slice of implementation, or documentation change. Don't mix an ADR with
-  the code that depends on it: the ADR comes first, in its own pull request.
+- Never push to `main` or `dev`. Every change lands through a focused pull request into `dev`,
+  the default integration branch ([ADR 0021](docs/adr/0021-dev-before-first-release.md); into
+  `main` until `dev` exists): one per decision (ADR), reviewed slice of implementation, or
+  documentation change. Don't mix an ADR with the code that depends on it: the ADR comes first, in
+  its own pull request.
+- `main` is the trusted dogfood line. It changes only through a `dev -> main` promotion pull
+  request or a hotfix pull request merged back `main -> dev`, both with a merge commit and the
+  owner's approval. Before the first official release, a promotion carries no tag and no version
+  bump, and no merge publishes a release or update manifest.
 - Every commit is pushed to its branch. Branch names: `<type>/<short-topic>` with `type` one of
   `feat`, `fix`, `docs`, `adr`, `chore`, `proto`, `ci`.
 - Keep the primary checkout on `main` clean and place any additional git worktrees under a single
@@ -86,7 +92,7 @@ model wrote it, except for links.
   merge it before its base. Merge with a merge commit (no squash, no rebase-merge) so the stack
   stays valid. Merge the base without deleting its branch (no `gh pr merge --delete-branch`; the
   repository's automatic deletion of head branches stays off). Then retarget the pull request
-  stacked directly on it to the merged pull request's base (usually `main`), and only then delete
+  stacked directly on it to the merged pull request's base (usually `dev`), and only then delete
   the merged branch. Deleting a base branch through the CLI or the API makes GitHub close the
   pull requests that target it instead of retargeting them.
 - Merging into `main` needs the owner's explicit approval for that pull request. With it, an agent
@@ -112,15 +118,16 @@ GitHub issues are the only tracking system.
 - Area, at least one per issue: `area:core`, `area:monitors`, `area:cpu`, `area:gpu`, `area:ui`,
   `area:platform` (build, CI, dependencies, packaging), `area:docs`, `area:governance`.
 - `priority:p0` to `priority:p3`: set by the owner only; an agent may propose one in a comment.
-  - `priority:p0`: needed for the next release (currently v0.1.0);
+  - `priority:p0`: safety, recovery or reliability work the trusted dogfood baseline needs;
   - `priority:p1`: needed before public distribution, or unblocks several other workstreams;
   - `priority:p2`: later;
   - `priority:p3`: someday.
-- **Milestones:** Set by the owner as a delivery dimension alongside priorities. Currently
-  milestone `v0.1.0` holds the P0 headless release scope (ADR 0009); subsequent milestones are
-  assigned only when scope is agreed, never for arbitrary dates or promised features. When an
-  issue spans releases, split its acceptance rather than widening `v0.1.0`. Parent and child
-  priorities or milestones may differ when stated explicitly.
+- **Milestones:** Set by the owner as a delivery dimension alongside priorities. No milestone
+  holds a release scope until the owner opens one for a planned release
+  ([ADR 0021](docs/adr/0021-dev-before-first-release.md)); the owner re-triages the existing
+  `v0.1.0` milestone. Milestones are never assigned for arbitrary dates or promised features. When
+  an issue spans releases, split its acceptance rather than widening a release milestone. Parent
+  and child priorities or milestones may differ when stated explicitly.
 - Ready: before an issue moves to `status:ready`, align its acceptance criteria with the accepted
   ADRs that cover it (name them), list its dependencies, and state the evidence each criterion
   needs (test, real-hardware measurement, screenshots, owner check). Thin or outdated issues are

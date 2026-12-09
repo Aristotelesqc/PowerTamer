@@ -29,7 +29,7 @@ The `Status:` line in each ADR is authoritative. Implementation progress is trac
 
 ## Under review
 
-No ADR is under review.
+- [ADR 0021: Integration branch before the first official release](0021-dev-before-first-release.md) (proposed, 2026-12-09, #191)
 
 ## Writing a new ADR
 
