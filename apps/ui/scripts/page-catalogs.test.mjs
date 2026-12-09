@@ -64,6 +64,18 @@ const tiersSignatures = {
   'tiers-exit-gap': ['gap'],
   'tiers-exit-gap-points': ['gap'],
   'tiers-patch-gap': [],
+  'tiers-overview': [],
+  'tiers-effect-active': [],
+  'tiers-effect-away': [],
+  'tiers-effect-drowsy': [],
+  'tiers-preset-cautious-description': ['duration'],
+  'tiers-preset-balanced-description': ['duration'],
+  'tiers-preset-saver-description': ['duration'],
+  'tiers-preset-custom-description': [],
+  'tiers-draft-unsaved': [],
+  'tiers-manual-heading': [],
+  'tiers-manual-title': [],
+  'tiers-manual-unavailable': [],
 };
 
 function signatures(locale) {

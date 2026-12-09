@@ -313,8 +313,8 @@ async (page) => {
 
   const automatic = main.getByRole('region', { name: 'Automatic tiers', exact: true });
   const awayCard = main.getByRole('region', { name: 'Switch to Away after', exact: true });
-  const presetCard = main.getByRole('region', { name: 'Drowsy profile', exact: true });
-  for (const [card, codepoint] of [[automatic, 0xE7E8], [awayCard, 0xE917], [presetCard, 0xE9E9], [expander, 0xE713]]) {
+  const overview = main.getByRole('region', { name: 'How the three tiers work', exact: true });
+  for (const [card, codepoint] of [[automatic, 0xE7E8], [awayCard, 0xE917], [overview, 0xE946], [expander, 0xE713]]) {
     const glyph = card.locator('[aria-hidden="true"] > .pt-card-glyph');
     await glyph.waitFor();
     equal((await glyph.textContent()).codePointAt(0), codepoint, 'The decorative glyph matches the Windows reference');

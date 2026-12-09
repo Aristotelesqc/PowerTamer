@@ -24,7 +24,7 @@ async (page, {
     en: {
       headings: { status: 'Status', general: 'General', 'keep-awake': 'Keep-awake', tiers: 'Tiers' },
       navigation: 'Settings navigation', menu: 'Menu', closeMenu: 'Close menu', simulated: 'Simulated data',
-      statusRows: ['Effective tier', 'Windows and device settings'],
+      statusTier: 'Effective tier', signals: 'System signals', tierOverview: 'How the three tiers work',
       language: 'Language', tray: 'Show the PowerTamer tray icon', startup: 'Start with Windows',
       awake: 'Keep the PC awake', competitors: 'Other keep-awake tools', tiers: 'Automatic tiers',
       awayIdle: 'Switch to Away after', followWindows: 'Match display turn-off timeout',
@@ -39,7 +39,7 @@ async (page, {
     fr: {
       headings: { status: 'État', general: 'Général', 'keep-awake': 'Maintien en éveil', tiers: 'Paliers' },
       navigation: 'Navigation dans les paramètres', menu: 'Menu', closeMenu: 'Fermer le menu', simulated: 'Données simulées',
-      statusRows: ['Palier en cours', 'Paramètres de Windows et des appareils'],
+      statusTier: 'Palier en cours', signals: 'Signaux système', tierOverview: 'Fonctionnement des trois paliers',
       language: 'Langue', tray: 'Afficher l’icône PowerTamer dans la zone de notification', startup: 'Démarrer avec Windows',
       awake: 'Garder le PC éveillé', competitors: 'Autres outils de maintien en éveil', tiers: 'Paliers automatiques',
       awayIdle: 'Passer en Absence après', followWindows: 'Selon le délai d’extinction de l’écran',
@@ -194,11 +194,11 @@ async (page, {
     await check(id, 'Heading', () => visible(heading(id, lang)), variant);
     await check(id, 'Simulated provenance', () => visible(main.getByText(labels.simulated, { exact: true })), variant);
     const controls = {
-      status: labels.statusRows.map((name) => ['region', name]),
+      status: [['region', labels.statusTier], ['switch', labels.awake], ['button', labels.signals]],
       general: [['combobox', labels.language], ['region', labels.tray], ['region', labels.startup]],
       'keep-awake': [['switch', labels.awake], ['region', labels.competitors]],
       tiers: [
-        ['switch', labels.tiers], ['combobox', labels.awayIdle], ['combobox', labels.drowsyPreset],
+        ['switch', labels.tiers], ['combobox', labels.awayIdle], ['radiogroup', labels.drowsyPreset],
         ['button', labels.customLimits],
       ],
     };
@@ -209,7 +209,7 @@ async (page, {
       await check(id, 'Cards and expander show decorative Segoe Fluent glyphs', async () => {
         for (const [role, name, codepoint] of [
           ['region', labels.tiers, 0xE7E8], ['region', labels.awayIdle, 0xE917],
-          ['region', labels.drowsyPreset, 0xE9E9], ['button', labels.customLimits, 0xE713],
+          ['region', labels.tierOverview, 0xE946], ['button', labels.customLimits, 0xE713],
         ]) {
           const glyph = main.getByRole(role, { name, exact: true }).locator('[aria-hidden="true"] > .pt-card-glyph');
           await visible(glyph);

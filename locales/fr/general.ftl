@@ -18,5 +18,5 @@ general-tray-description = Afficher PowerTamer dans la zone de notification de W
 general-about = À propos
 general-build-title = Build et diagnostics
 general-build-version = Version des paramètres { $version }
-general-build-description = un’un problème avec la fenêtre des paramètres.
+general-build-description = Indiquez la version des paramètres lorsque vous donnez votre avis. Les aperçus locaux incluent aussi un manifeste de compilation.
 general-diagnostics-description = Consultez la page État pour voir les signaux système et les problèmes signalés.
