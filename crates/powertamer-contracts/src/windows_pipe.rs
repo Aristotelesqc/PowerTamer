@@ -37,7 +37,10 @@ use windows_sys::Win32::System::Threading::{
     PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
 };
 
-use crate::{FrameError, MAX_CONCURRENT_CLIENTS, decode_payload, encode_frame, payload_length};
+pub use crate::{DEFAULT_MOCK_TAG, MockPipeTag};
+use crate::{
+    FrameError, MAX_CONCURRENT_CLIENTS, Mode, decode_payload, encode_frame, payload_length,
+};
 
 // FILE_APPEND_DATA is also FILE_CREATE_PIPE_INSTANCE for a pipe. The DACL
 // includes it for the owner to create follow-on instances. Clients request
@@ -53,6 +56,42 @@ pub fn session_id() -> Option<u32> {
 pub fn pipe_name(session: Option<u32>) -> String {
     let suffix = session.map_or_else(|| "-unknown".into(), |id| id.to_string());
     format!(r"\\.\pipe\PowerTamer.Core.v1.s{suffix}")
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PipeTarget {
+    Real,
+    Mock(MockPipeTag),
+}
+
+impl PipeTarget {
+    pub fn expected_mode(&self) -> Mode {
+        match self {
+            Self::Real => Mode::Real,
+            Self::Mock(_) => Mode::Mock,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MissingSessionId;
+
+pub fn mock_pipe_name(session: Option<u32>, tag: &MockPipeTag) -> Result<String, MissingSessionId> {
+    let session = session.ok_or(MissingSessionId)?;
+    Ok(format!(
+        r"\\.\pipe\PowerTamer.Mock.v1.s{session}.{}",
+        tag.as_str()
+    ))
+}
+
+pub fn resolve_pipe_name(
+    target: &PipeTarget,
+    session: Option<u32>,
+) -> Result<String, MissingSessionId> {
+    match target {
+        PipeTarget::Real => Ok(pipe_name(session)),
+        PipeTarget::Mock(tag) => mock_pipe_name(session, tag),
+    }
 }
 
 struct LocalAllocation(*mut c_void);
@@ -338,6 +377,45 @@ mod tests {
     fn pipe_names_include_decimal_session_or_explicit_unknown() {
         assert_eq!(pipe_name(Some(42)), r"\\.\pipe\PowerTamer.Core.v1.s42");
         assert_eq!(pipe_name(None), r"\\.\pipe\PowerTamer.Core.v1.s-unknown");
+    }
+
+    #[test]
+    fn validates_and_canonicalizes_the_entire_mock_tag() {
+        assert_eq!(MockPipeTag::default().as_str(), DEFAULT_MOCK_TAG);
+        assert_eq!(MockPipeTag::parse("TAG-A"), MockPipeTag::parse("tag-a"));
+        assert_eq!(MockPipeTag::parse("A").unwrap().as_str(), "a");
+        assert_eq!(MockPipeTag::parse("TAG_09").unwrap().as_str(), "tag_09");
+        assert!(MockPipeTag::parse(&"A".repeat(32)).is_ok());
+        assert!(MockPipeTag::parse(&"A".repeat(33)).is_err());
+        for invalid in [
+            "", " tag", "tag ", "a\tb", "a\n", "a\0", "ä", "Ｔ", "a/b", "a\\b", "a.b", "..", "a:b",
+        ] {
+            assert_eq!(
+                MockPipeTag::parse(invalid),
+                Err(crate::InvalidMockPipeTag),
+                "{invalid:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn pipe_targets_select_the_namespace_and_expected_mode() {
+        let real = PipeTarget::Real;
+        let tag = MockPipeTag::parse("TAG-A").unwrap();
+        let mock = PipeTarget::Mock(tag.clone());
+        assert_eq!(real.expected_mode(), Mode::Real);
+        assert_eq!(mock.expected_mode(), Mode::Mock);
+        assert_eq!(
+            resolve_pipe_name(&real, Some(42)).unwrap(),
+            pipe_name(Some(42))
+        );
+        assert_eq!(resolve_pipe_name(&real, None).unwrap(), pipe_name(None));
+        assert_eq!(
+            resolve_pipe_name(&mock, Some(42)).unwrap(),
+            r"\\.\pipe\PowerTamer.Mock.v1.s42.tag-a"
+        );
+        assert_eq!(mock_pipe_name(None, &tag), Err(MissingSessionId));
+        assert_eq!(resolve_pipe_name(&mock, None), Err(MissingSessionId));
     }
 
     #[test]

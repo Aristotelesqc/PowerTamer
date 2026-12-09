@@ -210,6 +210,62 @@ fn mock_provenance() {
 }
 
 #[test]
+fn mock_pipe_coexists_with_real_namespace_and_rejects_a_duplicate_canonical_tag() {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    runtime.block_on(async {
+        let session = Some(windows_pipe::session_id().unwrap());
+        let id = windows_pipe::new_instance_id().unwrap();
+        let raw_tag = id.replace('-', "");
+        let tag = MockPipeTag::parse(&raw_tag).unwrap();
+        let name = windows_pipe::mock_pipe_name(session, &tag).unwrap();
+        let duplicate = MockPipeTag::parse(&raw_tag.to_ascii_uppercase()).unwrap();
+        let duplicate_name = windows_pipe::mock_pipe_name(session, &duplicate).unwrap();
+        assert_eq!(name, duplicate_name);
+
+        // Keep the real-namespace fixture off the resident core's canonical name.
+        let real_name = format!("{}.Test.{id}", windows_pipe::pipe_name(session));
+        let _real_listener = windows_pipe::listen(&real_name, true).unwrap();
+        let server =
+            tokio::spawn(
+                async move { serve(&name, session, MockStore::new(Scenarios::new())).await },
+            );
+        tokio::task::yield_now().await;
+        assert_eq!(
+            windows_pipe::listen(&duplicate_name, true)
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::PermissionDenied
+        );
+        let mut client = windows_pipe::open(&duplicate_name).unwrap();
+        let hello = Hello {
+            kind: HelloType::Hello,
+            protocol_version: VERSION,
+            supported_versions: vec![VERSION],
+            client_name: "conformance".into(),
+            client_version: "0.1.0".into(),
+            client_instance_id: id,
+        };
+        send(&mut client, &hello).await.unwrap();
+        let welcome: Welcome = serde_json::from_value(read(&mut client).await.unwrap()).unwrap();
+        assert_eq!(welcome.mode, Mode::Mock);
+        assert_eq!(welcome.session_id, session);
+        server.abort();
+    });
+}
+
+#[cfg(powertamer_mock)]
+#[test]
+fn mock_startup_requires_a_windows_session() {
+    assert!(matches!(
+        run_mock(Scenarios::new(), MockPipeTag::default(), None),
+        Err(MockPipeError::MissingSession)
+    ));
+}
+
+#[test]
 fn first_instance_remains_exclusive_with_eight_clients_and_reconnect() {
     with_mock(Scenarios::new(), |name| async move {
         assert!(windows_pipe::listen(&name, true).is_err());
