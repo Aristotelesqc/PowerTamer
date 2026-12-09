@@ -191,7 +191,7 @@ async (page) => {
   await navigate('Tiers');
   const enabled = main.getByRole('switch', { name: 'Automatic tiers', exact: true });
   const away = main.getByRole('combobox', { name: 'Switch to Away after', exact: true });
-  const preset = main.getByRole('combobox', { name: 'When to use Drowsy', exact: true });
+  const preset = main.getByRole('combobox', { name: 'Drowsy profile', exact: true });
   const expander = main.getByRole('button', { name: 'Custom Drowsy limits', exact: true });
   const modified = expander.getByText('Modified', { exact: true });
   const announcement = main.locator('.u-sr-only[aria-live="polite"]');
@@ -199,10 +199,10 @@ async (page) => {
   const enter = busiest.getByRole('spinbutton', { name: 'Single-core load limit for entering Drowsy' });
   const exit = busiest.getByRole('spinbutton', { name: 'Single-core load threshold for leaving Drowsy' });
   const dwell = main.getByRole('combobox', { name: 'Low load needed for', exact: true });
-  const confirm = main.getByRole('combobox', { name: 'Confirm before leaving', exact: true });
+  const confirm = main.getByRole('combobox', { name: 'Exit confirmation delay', exact: true });
   const save = main.getByRole('button', { name: 'Save custom Drowsy limits', exact: true });
   const review = main.getByRole('button', { name: 'Review custom Drowsy limits draft', exact: true });
-  const reset = main.getByRole('button', { name: 'Reset to Balanced', exact: true });
+  const reset = main.getByRole('button', { name: 'Reset to Balanced profile', exact: true });
   const dialog = page.getByRole('dialog', { name: 'Custom Drowsy limits', exact: true });
   const keep = dialog.getByRole('button', { name: 'Keep draft', exact: true });
   const discard = dialog.getByRole('button', { name: 'Discard draft', exact: true });
@@ -292,6 +292,17 @@ async (page) => {
   }
 
   const automatic = main.getByRole('region', { name: 'Automatic tiers', exact: true });
+  const awayCard = main.getByRole('region', { name: 'Switch to Away after', exact: true });
+  const presetCard = main.getByRole('region', { name: 'Drowsy profile', exact: true });
+  for (const [card, codepoint] of [[automatic, 0xE7E8], [awayCard, 0xE917], [presetCard, 0xE9E9], [expander, 0xE713]]) {
+    const glyph = card.locator('[aria-hidden="true"] > .pt-card-glyph');
+    await glyph.waitFor();
+    equal((await glyph.textContent()).codePointAt(0), codepoint, 'The decorative glyph matches the Windows reference');
+    equal(await glyph.evaluate((node) => getComputedStyle(node).fontFamily.includes('Segoe Fluent Icons')), true,
+      'The glyph uses the Segoe Fluent Icons stack');
+  }
+  passed.push('Every Tiers card and the custom limits expander render a decorative Segoe Fluent glyph');
+
   const runtimeUnavailable = 'Automatic tier switching is currently unavailable.';
   await automatic.getByText(runtimeUnavailable, { exact: false }).waitFor();
   async function expectUnavailableSettings() {
@@ -324,9 +335,67 @@ async (page) => {
   equal(await enabled.isChecked(), false, 'Automatic tiers starts off');
   equal(await main.getByText(obsolete).count(), 0, 'Obsolete Tiers labels are absent');
   equal(await announcement.count(), 1, 'Tiers has a single polite validation region');
-  await enabled.click();
+  await expander.click();
+  await dwell.selectOption('300');
+  equal(await save.isEnabled(), true, 'Save is available for the draft before the write');
+  equal(await reset.isEnabled(), true, 'Reset is available for the draft before the write');
+  await expander.click();
+  await page.evaluate(() => {
+    const bridge = window.__TAURI_INTERNALS__;
+    const invoke = bridge.invoke;
+    const { promise, resolve } = Promise.withResolvers();
+    window.heldTierWrites = 0;
+    bridge.invoke = async (command, args, options) => {
+      if (command === 'section_patch' && args.params.section === 'tiers') {
+        window.heldTierWrites += 1;
+        await promise;
+      }
+      return invoke(command, args, options);
+    };
+    window.releaseTierWrites = () => {
+      bridge.invoke = invoke;
+      resolve();
+    };
+  });
+  try {
+    await enabled.click();
+    await automatic.locator('[data-setting="enabled"][aria-busy="true"]').waitFor();
+    for (const control of [enabled, away, preset, expander]) {
+      equal(await control.isEnabled(), true, 'Tiers controls retain their enabled appearance during IPC');
+    }
+    await focused(enabled);
+    await enabled.press('Space');
+    await away.selectOption('600');
+    await preset.selectOption('cautious');
+    equal(await enabled.isChecked(), false, 'The switch still shows the confirmed setting');
+    equal(await away.inputValue(), 'inherit', 'Away ignores changes during the write');
+    equal(await preset.inputValue(), 'balanced', 'Drowsy ignores changes during the write');
+    await expander.click();
+    equal(await expander.getAttribute('aria-expanded'), 'true', 'Custom limits can open during the write');
+    await dwell.selectOption('600');
+    await confirm.selectOption('3');
+    equal(await dwell.inputValue(), '300', 'The draft dwell value is preserved during the write');
+    equal(await confirm.inputValue(), '2', 'The confirmation delay is preserved during the write');
+    for (const input of await main.getByRole('spinbutton').all()) {
+      equal(await input.isEnabled(), true, 'Numeric inputs stay enabled during an in-flight write');
+    }
+    equal(await reset.isDisabled(), false, 'Reset retains its enabled appearance during an in-flight write');
+    equal(await save.isDisabled(), false, 'Save retains its enabled appearance for the active draft during an in-flight write');
+    await enter.focus();
+    await focused(enter);
+    await reset.click();
+    await save.click();
+    equal(await page.evaluate(() => window.heldTierWrites), 1, 'Only the first action dispatches an IPC write');
+  } finally {
+    await page.evaluate(() => window.releaseTierWrites());
+  }
+  await enabled.and(page.locator(':checked')).waitFor();
+  await automatic.locator('[data-setting="enabled"][aria-busy="true"]').waitFor({ state: 'hidden' });
   await expectPatch(overrides({ enabled: true }));
-  equal(await enabled.isChecked(), true, 'Automatic tiers can be enabled');
+  await dwell.selectOption('120');
+  equal(await save.isDisabled(), true, 'Discarding the edit leaves no draft to save');
+  await expander.click();
+  passed.push('An in-flight write preserves focus and enabled controls while guarding duplicate submissions');
   await enabled.click();
   await expectPatch(overrides({ enabled: false }));
   equal(await enabled.isChecked(), false, 'Automatic tiers can be disabled');
@@ -336,11 +405,13 @@ async (page) => {
   passed.push('Automatic tiers toggles independently of its sub-settings');
 
   await selectValue(away, 'inherit');
-  equal(await away.locator('option:checked').textContent(), 'Same as display timeout', 'Default Away label');
-  await away.selectOption({ label: '10 min' });
-  await selectValue(away, '600');
-  await expectPatch(overrides({ away_idle_override_sec: 600 }));
-  await expectValues({ away_idle_override_sec: 600 });
+  equal(await away.locator('option:checked').textContent(), 'Match display turn-off timeout', 'Default Away label');
+  const awayWidth = (await away.boundingBox()).width;
+  await away.selectOption({ label: '30 min' });
+  await selectValue(away, '1800');
+  equal((await away.boundingBox()).width, awayWidth, 'Away keeps its width for a short option');
+  await expectPatch(overrides({ away_idle_override_sec: 1800 }));
+  await expectValues({ away_idle_override_sec: 1800 });
   await away.selectOption('inherit');
   await selectValue(away, 'inherit');
   await expectPatch({ away_idle_override_sec: { op: 'inherit' } });
@@ -355,6 +426,7 @@ async (page) => {
   passed.push('Away delay writes overrides and inheritance and preserves an unlisted confirmed value');
 
   await selectValue(preset, 'balanced');
+  const presetWidth = (await preset.boundingBox()).width;
   await preset.selectOption('cautious');
   await selectValue(preset, 'cautious');
   await expectPatch(overrides(cautious));
@@ -364,6 +436,7 @@ async (page) => {
   equal(await modified.count(), 0, 'An exact preset is unmodified');
   await setTier('drowsy_exit_core_pct', 50);
   await selectValue(preset, 'custom');
+  equal((await preset.boundingBox()).width, presetWidth, 'Drowsy keeps its width when Custom is added');
   equal(await preset.locator('option:checked').isDisabled(), true, 'The displayed Custom option is disabled');
   await expectSummary('Custom', '5 min');
   await modified.waitFor();
@@ -371,11 +444,21 @@ async (page) => {
 
   await expander.click();
   equal(await expander.getAttribute('aria-expanded'), 'true', 'Custom limits open');
-  const pairs = [busiest, ...['All cores', 'Busy cores'].map((name) => main.getByRole('group', { name, exact: true }))];
+  const busyCores = main.getByRole('group', { name: 'Busy cores', exact: true });
+  const busyCoresExample = 'Sum of loads from cores above the floor (e.g., 2 cores at 15% = 0.3).';
+  const pairs = [busiest, main.getByRole('group', { name: 'Total CPU load', exact: true }), busyCores];
   for (const pair of pairs) {
     const inputs = pair.getByRole('spinbutton');
     equal(await inputs.count(), 2, 'Each metric has an Enter and a Leave input');
     for (const input of await inputs.all()) equal(await input.isEnabled(), true, 'Limits remain editable with tiers off');
+  }
+  const busyCoresHelp = busyCores.locator('small').filter({ hasText: busyCoresExample });
+  await busyCoresHelp.waitFor();
+  const busyCoresHelpId = await busyCoresHelp.getAttribute('id');
+  for (const input of await busyCores.getByRole('spinbutton').all()) {
+    const describedBy = (await input.getAttribute('aria-describedby')) ?? '';
+    equal(describedBy.split(/\s+/).includes(busyCoresHelpId), true,
+      'Busy cores spinbutton references the visible explanation');
   }
   await selectValue(dwell, '300');
   await selectValue(confirm, '1');
@@ -627,9 +710,22 @@ async (page) => {
     await setLocale('fr');
     await main.getByRole('heading', { name: 'Paliers', exact: true, level: 1 }).waitFor();
     await page.evaluate(() => { document.documentElement.style.fontSize = '200%'; });
-    const metricNames = ['Cœur le plus chargé', 'Tous les cœurs', 'Cœurs occupés'];
+    const metricNames = ['Cœur le plus chargé', 'Charge CPU globale', 'Cœurs occupés'];
+    const awayFr = main.getByRole('combobox', { name: 'Passer en Absence après', exact: true });
+    const presetFr = main.getByRole('combobox', { name: 'Profil de Somnolence', exact: true });
+    const exampleFr = main.getByRole('group', { name: 'Cœurs occupés', exact: true }).locator('small')
+      .filter({ hasText: 'Somme de la charge des cœurs actifs au-delà du seuil (ex. 2 cœurs à 15 % = 0,3).' });
+    equal(await awayFr.locator('option:checked').textContent(), 'Selon le délai d’extinction de l’écran',
+      'French default Away label');
+    await main.getByRole('combobox', { name: 'Délai de confirmation avant la sortie', exact: true }).waitFor();
+    await main.getByRole('button', { name: 'Rétablir le profil Équilibré', exact: true }).waitFor();
     for (const width of [600, 480]) {
       await page.setViewportSize({ width, height: originalViewport.height });
+      for (const element of [awayFr, presetFr, exampleFr]) {
+        const box = await element.boundingBox();
+        equal(box !== null && box.x >= 0 && box.x + box.width <= width, true,
+          `French dropdowns and Busy cores caption fit at ${width} px`);
+      }
       for (const header of ['Entrer sous', 'Quitter à partir de']) {
         const column = main.getByText(header, { exact: true });
         equal(await column.count(), 1, `Desktop header exists at ${width} px`);
@@ -657,7 +753,7 @@ async (page) => {
     await setLocale('en');
     await main.getByRole('heading', { name: 'Tiers', exact: true, level: 1 }).waitFor();
   }
-  passed.push('French Tiers at 200% shows labels above all paired inputs with no overflow at 600 and 480 px');
+  passed.push('French Tiers at 200% fits both dropdowns, the Busy cores caption and all paired inputs at 600 and 480 px');
 
   await dwell.selectOption('300');
   await page.evaluate(() => window.settingsFixture.yieldTiers());

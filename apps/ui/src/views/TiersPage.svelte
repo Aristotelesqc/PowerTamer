@@ -71,13 +71,12 @@
     Object.keys(numberIssues).length > 0);
   const needsReview = $derived(!!draftSnapshot && hasDraftChanges &&
     (outcomeNeedsReview || !canRebaseFields(draftSnapshot, snapshot, DROWSY_FIELDS)));
-  const unavailable = $derived(busy || !!reason);
-  const drowsyDisabled = $derived(unavailable || !drowsyAvailable);
+  const drowsyDisabled = $derived(!!reason || !drowsyAvailable);
   const editorDisabled = $derived(drowsyDisabled || needsReview);
   const inheritedBalanced = $derived(matchedPreset === 'balanced' &&
     DROWSY_FIELDS.every((field) => settings[field]?.source_profile_id === 'defaults'));
   const resetUnavailable = $derived(drowsyDisabled || (inheritedBalanced && !hasDraftChanges));
-  const saveUnavailable = $derived(!hasDraftChanges || busy || (!needsReview && drowsyDisabled));
+  const saveUnavailable = $derived(!hasDraftChanges || (!needsReview && drowsyDisabled));
   const validation = $derived(validateDrowsyBatch(values));
 
   const awayOptions = $derived([
@@ -157,6 +156,7 @@
   }
 
   function stage(field: DrowsyField, value: number): void {
+    if (busy) return;
     replacement = undefined;
     draftSnapshot ??= snapshot;
     if (value === draftSnapshot.desired_settings.values[field]?.value) delete changes[field];
@@ -220,6 +220,7 @@
   }
 
   async function writeBatch(base: SectionSnapshot, patches: Record<string, Patch>, custom: boolean): Promise<void> {
+    if (busy) return;
     handlingBatchValidation = custom;
     const result = await patchMany(base, patches, DROWSY_FIELDS, dwellField);
     if (snapshot.connection_epoch !== base.connection_epoch) return;
@@ -244,9 +245,10 @@
   }
 
   async function replaceBatch(patches: Record<DrowsyField, Patch>, label: string): Promise<void> {
+    if (busy) return;
     const finishingEdit = finishNumberEdit();
     if (finishingEdit) await finishingEdit;
-    if (drowsyDisabled) return;
+    if (busy || drowsyDisabled) return;
     if (needsReview) {
       reviewing = true;
       return;
@@ -257,15 +259,15 @@
   }
 
   async function reset(): Promise<void> {
-    if (resetUnavailable) return;
+    if (busy || resetUnavailable) return;
     await replaceBatch(buildResetPatches(), 'tiers-reset-balanced');
   }
 
   async function save(): Promise<void> {
-    if (saveUnavailable) return;
+    if (busy || saveUnavailable) return;
     const finishingEdit = finishNumberEdit();
     if (finishingEdit) await finishingEdit;
-    if (saveUnavailable || !draftSnapshot) return;
+    if (busy || saveUnavailable || !draftSnapshot) return;
     if (needsReview) {
       reviewing = true;
       return;
@@ -309,12 +311,17 @@
 </script>
 
 <SettingsCard title={t('tiers-enabled')} description={enabledDescription || undefined}>
+  {#snippet icon()}<span class="pt-card-glyph">&#xE7E8;</span>{/snippet}
   {#snippet children(titleId, descriptionId)}
-    <div class="card-control" role="group" aria-labelledby={titleId} data-setting="enabled" tabindex="-1">
+    <div class="card-control" role="group" aria-labelledby={titleId} aria-busy={busy || undefined}
+      data-setting="enabled" tabindex="-1">
       {#if typeof enabled === 'boolean'}
-        <ToggleSwitch checked={enabled} {busy} disabled={!!reason} labelledBy={titleId}
+        <ToggleSwitch checked={enabled} disabled={!!reason} labelledBy={titleId}
           describedBy={describe(descriptionId)} onLabel={t('ui-on')} offLabel={t('ui-off')}
-          onRequestChange={(value) => { void patch(snapshot, 'enabled', { op: 'override', value }); }} />
+          onRequestChange={(value) => {
+            if (busy || reason) return;
+            void patch(snapshot, 'enabled', { op: 'override', value });
+          }} />
       {:else}
         <span>{t('tiers-setting-unavailable')}</span>
       {/if}
@@ -324,33 +331,39 @@
 </SettingsCard>
 
 <h2 class="group-heading">{t('tiers-group-away')}</h2>
-<SettingsCard title={t('tiers-away-idle')} description={t('tiers-away-description')}>
-  {#snippet icon()}<span class="pt-card-glyph">&#xE917;</span>{/snippet}
-  {#snippet children(titleId, descriptionId)}
-    <div role="group" aria-labelledby={titleId} data-setting="away_idle_override_sec" tabindex="-1">
-      <Select hideLabel label={t('tiers-away-idle')} describedBy={describe(descriptionId)}
-        value={awayAvailable ? away === null ? 'inherit' : optionValue(away) : ''}
-        options={awayAvailable ? awayOptions : []}
-        placeholder={awayAvailable ? undefined : t('tiers-setting-unavailable')} disabled={unavailable || !awayAvailable}
-        onRequestChange={(value) => {
-          void patch(snapshot, 'away_idle_override_sec', value === 'inherit' ?
-            { op: 'inherit' } : { op: 'override', value: Number(value) });
-        }} />
-    </div>
-  {/snippet}
-</SettingsCard>
+<div class="away-card">
+  <SettingsCard title={t('tiers-away-idle')} description={t('tiers-away-description')}>
+    {#snippet icon()}<span class="pt-card-glyph">&#xE917;</span>{/snippet}
+    {#snippet children(titleId, descriptionId)}
+      <div class="card-select away-select" role="group" aria-labelledby={titleId}
+        data-setting="away_idle_override_sec" tabindex="-1">
+        <Select hideLabel label={t('tiers-away-idle')} describedBy={describe(descriptionId)}
+          value={awayAvailable ? away === null ? 'inherit' : optionValue(away) : ''}
+          options={awayAvailable ? awayOptions : []}
+          placeholder={awayAvailable ? undefined : t('tiers-setting-unavailable')} disabled={!!reason || !awayAvailable}
+          onRequestChange={(value) => {
+            if (busy || reason) return;
+            void patch(snapshot, 'away_idle_override_sec', value === 'inherit' ?
+              { op: 'inherit' } : { op: 'override', value: Number(value) });
+          }} />
+      </div>
+    {/snippet}
+  </SettingsCard>
+</div>
 
 <h2 class="group-heading">{t('tiers-group-drowsy')}</h2>
 <SettingsCard title={t('tiers-drowsy-preset')} description={t('tiers-drowsy-preset-description')}>
   {#snippet icon()}<span class="pt-card-glyph">&#xE9E9;</span>{/snippet}
   {#snippet children(_titleId, descriptionId)}
-    <Select hideLabel label={t('tiers-drowsy-preset')} describedBy={describe(descriptionId)}
-      value={drowsyAvailable ? matchedPreset ?? 'custom' : ''} options={drowsyAvailable ? presetOptions : []}
-      placeholder={drowsyAvailable ? undefined : t('tiers-setting-unavailable')} disabled={editorDisabled}
-      onRequestChange={(value) => {
-        const preset = presetNames.find((name) => name === value);
-        if (preset) void replaceBatch(buildPresetPatches(preset), `tiers-preset-${preset}`);
-      }} />
+    <div class="card-select">
+      <Select hideLabel label={t('tiers-drowsy-preset')} describedBy={describe(descriptionId)}
+        value={drowsyAvailable ? matchedPreset ?? 'custom' : ''} options={drowsyAvailable ? presetOptions : []}
+        placeholder={drowsyAvailable ? undefined : t('tiers-setting-unavailable')} disabled={editorDisabled}
+        onRequestChange={(value) => {
+          const preset = presetNames.find((name) => name === value);
+          if (preset) void replaceBatch(buildPresetPatches(preset), `tiers-preset-${preset}`);
+        }} />
+    </div>
   {/snippet}
 </SettingsCard>
 
@@ -376,6 +389,7 @@
 <div role="group" aria-label={t('tiers-custom-limits')} data-setting={dwellField} tabindex="-1">
   <SettingsExpander title={t('tiers-custom-limits')} {summary} note={modifiedNote}
     {expanded} onRequestExpanded={(value) => { expanded = value; }}>
+    {#snippet icon()}<span class="pt-card-glyph">&#xE713;</span>{/snippet}
     <div class="limits-container">
       <div class="limits-layout">
         <div class="duration-row">
@@ -383,7 +397,7 @@
           <Select hideLabel label={t('tiers-drowsy-dwell')} value={optionValue(values[dwellField])}
             options={dwellOptions} placeholder={optionValue(values[dwellField]) === '' ? t('tiers-setting-unavailable') : undefined}
             disabled={editorDisabled}
-            onRequestChange={(value) => stage(dwellField, Number(value))} />
+            onRequestChange={(value) => { if (!busy) stage(dwellField, Number(value)); }} />
         </div>
 
         <div class="thresholds" role="group" aria-label={t('tiers-custom-limits')}>
@@ -398,13 +412,14 @@
                   <span id={`${id}-${pair.id}`}>{t(pair.metric)}</span>
                   {#if pair.decimal}
                     <small class="caption" id={busyCoresHelpId}>
+                      {t('tiers-metric-busy-cores-description')}<br />
                       {t('tiers-busy-cores-help', { floor: formatNumber(BUSY_CORE_FLOOR_PCT, 'percent') })}
                     </small>
                   {/if}
                 </div>
                 {@render thresholdCell(pair, pair.enter, 'tiers-label-enter', errorId)}
                 {@render thresholdCell(pair, pair.exit, 'tiers-label-leave', errorId)}
-                {#if error}<p class="pair-error pt-number-error" data-tone="critical" id={errorId}>{errorText(error)}</p>{/if}
+                {#if error}<p class="pair-error pt-number-error" id={errorId}>{errorText(error)}</p>{/if}
               </div>
             {/each}
           {/key}
@@ -415,11 +430,11 @@
           <Select hideLabel label={t('tiers-confirm-leave')} value={optionValue(values[confirmField])}
             options={confirmOptions} placeholder={optionValue(values[confirmField]) === '' ? t('tiers-setting-unavailable') : undefined}
             disabled={editorDisabled}
-            onRequestChange={(value) => stage(confirmField, Number(value))} />
+            onRequestChange={(value) => { if (!busy) stage(confirmField, Number(value)); }} />
         </div>
         <small class="caption">{t('tiers-gap-rule')}</small>
         {#if typeof serverError === 'string'}
-          <p class="pair-error pt-number-error" data-tone="critical">{errorText(serverError)}</p>
+          <p class="pair-error pt-number-error">{errorText(serverError)}</p>
         {/if}
         <div class="u-sr-only" role="status" aria-live="polite" aria-atomic="true">
           {liveError ? errorText(liveError) : ''}
@@ -478,6 +493,19 @@
 
   .card-control {
     justify-items: start;
+  }
+
+  .card-select {
+    inline-size: var(--settings-card-content-min-inline-size);
+    max-inline-size: 100%;
+  }
+
+  .away-card {
+    contain: inline-size;
+  }
+
+  .away-select {
+    inline-size: calc(2 * var(--settings-card-content-min-inline-size) + var(--space-6));
   }
 
   .limits-container {
@@ -573,6 +601,12 @@
 
     .cell-label {
       display: block;
+    }
+  }
+
+  @container drowsy-limits (inline-size < 18rem) {
+    .thresholds {
+      grid-template-columns: minmax(0, 1fr);
     }
   }
 </style>

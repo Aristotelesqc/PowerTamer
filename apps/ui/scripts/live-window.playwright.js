@@ -27,11 +27,12 @@ async (page, {
       statusRows: ['Effective tier', 'Windows and device settings'],
       language: 'Language', tray: 'Show the PowerTamer tray icon', startup: 'Start with Windows',
       awake: 'Keep the PC awake', competitors: 'Other keep-awake tools', tiers: 'Automatic tiers',
-      awayIdle: 'Switch to Away after', followWindows: 'Same as display timeout',
-      drowsyPreset: 'When to use Drowsy', customLimits: 'Custom Drowsy limits',
-      dwell: 'Low load needed for', confirm: 'Confirm before leaving',
-      pairs: ['Busiest core', 'All cores', 'Busy cores'],
-      save: 'Save custom Drowsy limits', resetBalanced: 'Reset to Balanced',
+      awayIdle: 'Switch to Away after', followWindows: 'Match display turn-off timeout',
+      drowsyPreset: 'Drowsy profile', customLimits: 'Custom Drowsy limits',
+      dwell: 'Low load needed for', confirm: 'Exit confirmation delay',
+      pairs: ['Busiest core', 'Total CPU load', 'Busy cores'],
+      busyCoresExample: 'Sum of loads from cores above the floor (e.g., 2 cores at 15% = 0.3).',
+      save: 'Save custom Drowsy limits', resetBalanced: 'Reset to Balanced profile',
       columns: ['Enter when below', 'Leave when at or above'], directions: ['Enter', 'Leave'],
       obsoleteTiers: /Manual test lasts|Current value:|Source:/,
     },
@@ -41,11 +42,12 @@ async (page, {
       statusRows: ['Palier en cours', 'Paramètres de Windows et des appareils'],
       language: 'Langue', tray: 'Afficher l’icône PowerTamer dans la zone de notification', startup: 'Démarrer avec Windows',
       awake: 'Garder le PC éveillé', competitors: 'Autres outils de maintien en éveil', tiers: 'Paliers automatiques',
-      awayIdle: 'Passer en Absence après', followWindows: 'Comme l’extinction de l’écran',
-      drowsyPreset: 'Quand passer en Somnolence', customLimits: 'Limites personnalisées de Somnolence',
-      dwell: 'Faible charge pendant', confirm: 'Confirmer avant de quitter',
-      pairs: ['Cœur le plus chargé', 'Tous les cœurs', 'Cœurs occupés'],
-      save: 'Enregistrer les limites personnalisées de Somnolence', resetBalanced: 'Rétablir Équilibré',
+      awayIdle: 'Passer en Absence après', followWindows: 'Selon le délai d’extinction de l’écran',
+      drowsyPreset: 'Profil de Somnolence', customLimits: 'Limites personnalisées de Somnolence',
+      dwell: 'Faible charge pendant', confirm: 'Délai de confirmation avant la sortie',
+      pairs: ['Cœur le plus chargé', 'Charge CPU globale', 'Cœurs occupés'],
+      busyCoresExample: 'Somme de la charge des cœurs actifs au-delà du seuil (ex. 2 cœurs à 15 % = 0,3).',
+      save: 'Enregistrer les limites personnalisées de Somnolence', resetBalanced: 'Rétablir le profil Équilibré',
       columns: ['Entrer sous', 'Quitter à partir de'], directions: ['Entrer', 'Quitter'],
       obsoleteTiers: /Durée d’un test manuel|Valeur actuelle|Source\s*:/,
     },
@@ -204,6 +206,17 @@ async (page, {
       await check(id, `${role} ${name}`, () => visible(main.getByRole(role, { name, exact: true })), variant);
     }
     if (id === 'tiers') {
+      await check(id, 'Cards and expander show decorative Segoe Fluent glyphs', async () => {
+        for (const [role, name, codepoint] of [
+          ['region', labels.tiers, 0xE7E8], ['region', labels.awayIdle, 0xE917],
+          ['region', labels.drowsyPreset, 0xE9E9], ['button', labels.customLimits, 0xE713],
+        ]) {
+          const glyph = main.getByRole(role, { name, exact: true }).locator('[aria-hidden="true"] > .pt-card-glyph');
+          await visible(glyph);
+          equal((await glyph.textContent(options)).codePointAt(0), codepoint);
+          equal(await glyph.evaluate((node) => getComputedStyle(node).fontFamily.includes('Segoe Fluent Icons')), true);
+        }
+      }, variant);
       await check(id, 'Tiers shows no manual test, current value, or source line', async () => {
         equal(await main.getByText(labels.obsoleteTiers).count(), 0);
       }, variant);
@@ -386,6 +399,7 @@ async (page, {
   async function exerciseTiers() {
     const labels = copy.en;
     const control = (role, name) => main.getByRole(role, { name, exact: true });
+    const enabled = control('switch', labels.tiers);
     const away = control('combobox', labels.awayIdle);
     const preset = control('combobox', labels.drowsyPreset);
     const expander = control('button', labels.customLimits);
@@ -464,13 +478,37 @@ async (page, {
     if (!ready) return;
 
     try {
-      await check('tiers', 'Set a ten-minute Away delay, then follow the Windows timeout', async () => {
-        if (originalAway === '600') await select(away, 'inherit');
-        await select(away, '600');
-        equal((await readTiers()).desired_settings.values.away_idle_override_sec.value, 600);
+      await check('tiers', 'Away writes keep the tier controls enabled and the trigger width stable', async () => {
         await select(away, 'inherit');
-        equal(await away.locator('option:checked').textContent(options), labels.followWindows);
         equal((await readTiers()).desired_settings.values.away_idle_override_sec.value, null);
+        equal(await away.locator('option:checked').textContent(options), labels.followWindows);
+        const width = (await away.boundingBox(options)).width;
+        const nodes = await Promise.all([enabled, away, preset, expander].map((locator) => locator.elementHandle(options)));
+        const observer = await page.evaluateHandle((nodes) => {
+          const records = [];
+          const observer = new MutationObserver((mutations) => records.push(...mutations));
+          for (const node of nodes) {
+            observer.observe(node, { attributeFilter: ['disabled', 'aria-disabled'] });
+          }
+          return {
+            stop() {
+              const count = records.length + observer.takeRecords().length;
+              observer.disconnect();
+              return count;
+            },
+          };
+        }, nodes);
+        let mutations;
+        try {
+          await select(away, '600');
+          equal((await readTiers()).desired_settings.values.away_idle_override_sec.value, 600);
+          equal((await away.boundingBox(options)).width, width);
+        } finally {
+          mutations = await observer.evaluate((watch) => watch.stop());
+          await observer.dispose();
+          await Promise.all(nodes.map((node) => node.dispose()));
+        }
+        equal(mutations, 0);
       });
 
       const cautious = await check('tiers', 'Choose Cautious and see the core-confirmed preset', async () => {
@@ -488,6 +526,14 @@ async (page, {
           const inputs = control('group', name).getByRole('spinbutton');
           equal(await inputs.count(), 2);
           for (const input of await inputs.all()) await visible(input);
+        }
+        const busyCores = control('group', labels.pairs[2]);
+        const busyCoresHelp = busyCores.locator('small').filter({ hasText: labels.busyCoresExample });
+        await visible(busyCoresHelp);
+        const busyCoresHelpId = await busyCoresHelp.getAttribute('id');
+        for (const input of await busyCores.getByRole('spinbutton').all()) {
+          const describedBy = (await input.getAttribute('aria-describedby')) ?? '';
+          equal(describedBy.split(/\s+/).includes(busyCoresHelpId), true);
         }
         await visible(dwell);
         await visible(confirm);
@@ -570,7 +616,7 @@ async (page, {
 
   async function captureScaledFrenchTiers() {
     const labels = copy.fr;
-    await check('tiers', 'Capture French custom limits at 600 px and 200% text', async () => {
+    await check('tiers', 'Capture French custom limits at 600 and 480 px with 200% text', async () => {
       await navigate('tiers', 'fr');
       const expander = main.getByRole('button', { name: labels.customLimits, exact: true });
       const wasOpen = await expander.getAttribute('aria-expanded', options) === 'true';
@@ -581,24 +627,29 @@ async (page, {
         return old;
       });
       try {
-        await page.setViewportSize({ width: 600, height: report.defaultViewport.height });
         if (!wasOpen) await expander.click(options);
-        for (const label of labels.columns) {
-          await main.getByText(label, { exact: true }).waitFor({ state: 'hidden', timeout });
+        for (const width of [600, 480]) {
+          await page.setViewportSize({ width, height: report.defaultViewport.height });
+          for (const label of labels.columns) {
+            await main.getByText(label, { exact: true }).waitFor({ state: 'hidden', timeout });
+          }
+          for (const name of labels.pairs) {
+            const pair = main.getByRole('group', { name, exact: true });
+            for (const label of labels.directions) await visible(pair.getByText(label, { exact: true }));
+          }
+          await visible(main.locator('small').filter({ hasText: labels.busyCoresExample }));
+          await visible(main.getByRole('combobox', { name: labels.confirm, exact: true }));
+          await visible(main.getByRole('button', { name: labels.resetBalanced, exact: true }));
+          equal(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth), true);
+          await capture('tiers', 'fr', 'dark', `${width}-limits-text-200`);
         }
-        for (const name of labels.pairs) {
-          const pair = main.getByRole('group', { name, exact: true });
-          for (const label of labels.directions) await visible(pair.getByText(label, { exact: true }));
-        }
-        equal(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth), true);
-        await capture('tiers', 'fr', 'dark', '600-limits-text-200');
       } finally {
         await page.evaluate(([value, priority]) => {
           document.documentElement.style.setProperty('font-size', value, priority);
         }, font);
         if (!wasOpen && await expander.getAttribute('aria-expanded', options) === 'true') await expander.click(options);
       }
-    }, { lang: 'fr', scheme: 'dark', width: 600, textScale: '200%' });
+    }, { lang: 'fr', scheme: 'dark', textScale: '200%' });
   }
 
   page.on('console', onConsole);
