@@ -35,8 +35,8 @@ if (new URLSearchParams(location.search).get('simulated') === 'true') {
   }
   defaults.keepAwake.observed_context = { simulated: true, competing_keep_awake: null };
 }
-}
 const sections = new Map(Object.entries(structuredClone(defaults)));
+const reads = [];
 
 function validateTierPatch(values, patches) {
   for (const field of Object.keys(patches)) {
@@ -46,23 +46,23 @@ function validateTierPatch(values, patches) {
     const [min, max] = tierBounds[field] ?? [];
     const decimal = field.endsWith('_busy_cores');
     if (!(Number.isFinite(value) && (decimal || Number.isInteger(value)) && value >= min && value <= max)) {
-      throw { error_code: 'out_of_bounds', details: { field } };
+      throw { error_code: 'out_of_bounds', details: { write_outcome: 'not_persisted', field } };
     }
   }
   for (const [enter, exit, gap] of tierGaps) {
     if (values[exit].value < values[enter].value + gap) {
-      throw { error_code: 'invariant_violation', details: { field: exit } };
+      throw { error_code: 'invariant_violation', details: { write_outcome: 'not_persisted', field: exit } };
     }
   }
 }
 
-function yieldSection(section) {
+function yieldSection(section, reason) {
   return change(section, (snapshot) => {
     snapshot.capability.write_role = 'read_only_yielding';
-    snapshot.capability.unavailable_reason = 'external_owner';
+    snapshot.capability.owner_hint = reason;
     snapshot.actions.forEach((action) => {
       action.allowed = false;
-      action.unavailable_reason = 'external_owner';
+      action.unavailable_reason ??= reason;
     });
   });
 }
@@ -89,8 +89,10 @@ const resync = () => emit('sections-resynced', { sections: [...sections.values()
 
 let nextWrite;
 mockIPC(async (command, { params } = {}) => {
-  if (command === 'section_list') return { sections: [...sections.values()] };
-  if (command === 'section_get') return sections.get(params.section);
+  if (command === 'section_list' || command === 'section_get') {
+    reads.push({ command, params });
+    return command === 'section_list' ? { sections: [...sections.values()] } : sections.get(params.section);
+  }
   if (command === 'section_patch') {
     requests.push(params);
     const before = sections.get(params.section);
@@ -102,6 +104,14 @@ mockIPC(async (command, { params } = {}) => {
     }
     const outcome = nextWrite;
     nextWrite = undefined;
+    if (outcome === 'not_dispatched') {
+      throw { error_code: 'degraded', details: { write_outcome: outcome, unavailable_reason: 'pipe_unavailable' } };
+    }
+    if (outcome === 'validation_rejected') {
+      throw { error_code: 'invariant_violation', details: {
+        write_outcome: 'not_persisted', field: 'drowsy_exit_core_pct',
+      } };
+    }
     if (outcome === 'not_persisted' || outcome === 'uncertain_before_save') {
       throw { error_code: 'degraded', details: {
         write_outcome: outcome === 'not_persisted' ? outcome : 'uncertain', reason: 'config_io_failed',
@@ -118,7 +128,7 @@ mockIPC(async (command, { params } = {}) => {
         snapshot.desired_settings.values[field] = operation.op === 'inherit' ? initial :
           setting(operation.value, snapshot.revision, initial.policy_layer);
       }
-      if (outcome === 'persisted_apply_failed') {
+      if (outcome === 'persisted_apply_failed' && params.section === 'keepAwake') {
         Object.assign(snapshot.observed_context, {
           session_enabled: true, active: false, apply_error: 'power_set_request_failed',
         });
@@ -128,9 +138,16 @@ mockIPC(async (command, { params } = {}) => {
     if (outcome === 'uncertain') {
       throw { error_code: 'degraded', details: { write_outcome: 'uncertain' } };
     }
-    if (outcome === 'persisted_apply_failed') {
+    if (outcome === 'persisted_apply_failed_superseded') {
+      await change(params.section, (snapshot) => {
+        const field = 'drowsy_exit_core_pct';
+        snapshot.desired_settings.values[field] = setting(before.desired_settings.values[field].value, snapshot.revision);
+      });
+    }
+    if (outcome === 'persisted_apply_failed' || outcome === 'persisted_apply_failed_superseded') {
       throw { error_code: 'degraded', details: {
-        write_outcome: outcome, reason: 'power_set_request_failed', preference_saved: true, active: false,
+        write_outcome: 'persisted_apply_failed',
+        ...(params.section === 'keepAwake' && { reason: 'power_set_request_failed' }),
       } };
     }
     return next;
@@ -140,17 +157,35 @@ mockIPC(async (command, { params } = {}) => {
 
 window.settingsFixture = {
   requests,
+  reads,
   reorder: () => change('keepAwake', (snapshot) => snapshot.observed_context.competing_keep_awake.reverse()),
   setKeepAwake: (fields) => change('keepAwake', (snapshot) => Object.assign(snapshot.observed_context, fields)),
   setTier: (field, value) => change('tiers', (snapshot) => {
     snapshot.desired_settings.values[field] = setting(value, snapshot.revision);
   }),
   yieldTiers: (reason = 'external_owner') => yieldSection('tiers', reason),
+  setTiersUnavailable: (reason) => change('tiers', (snapshot) => {
+    snapshot.capability.unavailable_reason = reason;
+    snapshot.capability.write_role = reason ? 'read_only_yielding' : 'authorized_writer';
+    for (const [field, initial] of Object.entries(defaults.tiers.desired_settings.values)) {
+      snapshot.desired_settings.values[field] = reason ? { ...initial, value: null } : initial;
+    }
+    snapshot.actions[0] = { ...snapshot.actions[0], allowed: reason === null, unavailable_reason: reason };
+  }),
+  omitTierSettings: (fields) => change('tiers', (snapshot) => {
+    for (const field of fields) delete snapshot.desired_settings.values[field];
+  }),
   yieldGeneral: (reason) => change('general', (snapshot) => {
     snapshot.capability.write_role = 'read_only_yielding';
     snapshot.capability.unavailable_reason = reason;
     snapshot.actions[0] = { ...snapshot.actions[0], allowed: false, unavailable_reason: reason };
     snapshot.desired_settings.values.locale = setting(null, 0, 'hardware_baseline', reason);
+  }),
+  setLocale: (value) => change('general', (snapshot) => {
+    snapshot.capability.write_role = 'authorized_writer';
+    snapshot.capability.unavailable_reason = null;
+    snapshot.actions[0] = defaults.general.actions[0];
+    snapshot.desired_settings.values.locale = setting(value, snapshot.revision, 'hardware_baseline');
   }),
   disconnect,
   resync,

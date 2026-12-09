@@ -539,12 +539,15 @@ async (page, {
         equal(after.desired_settings.values.drowsy_exit_core_pct.value, 55);
       });
 
-      await check('tiers', 'Reset to Balanced and clear the Modified note', async () => {
+      await check('tiers', 'Reset to inherited Balanced and clear the Modified note', async () => {
         await reset.click(options);
         await waitForValue(preset, 'value', 'balanced');
         await visible(expander.getByText(/Balanced.* · after .*2 min/));
         equal(await expander.getByText('Modified', { exact: true }).count(), 0);
-        equal((await readTiers()).desired_settings.values.drowsy_dwell_sec.value, 120);
+        const { values } = (await readTiers()).desired_settings;
+        equal(values.drowsy_dwell_sec.value, 120);
+        for (const field of editedFields.slice(1)) equal(values[field].source_profile_id, 'defaults');
+        equal(await reset.isDisabled(options), true);
       });
     } finally {
       if (await save.isVisible() && await save.isEnabled(options)) {

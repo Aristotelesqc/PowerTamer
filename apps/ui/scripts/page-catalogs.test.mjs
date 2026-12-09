@@ -14,6 +14,8 @@ const tiersSignatures = {
   'tiers-title': [],
   'tiers-enabled': [],
   'tiers-enabled-description': [],
+  'tiers-runtime-unavailable': [],
+  'tiers-setting-unavailable': [],
   'tiers-group-away': [],
   'tiers-away-idle': [],
   'tiers-away-description': [],
@@ -46,6 +48,7 @@ const tiersSignatures = {
   'tiers-confirm-leave': [],
   'tiers-gap-rule': [],
   'tiers-reset-balanced': [],
+  'tiers-draft-inherit': [],
   'tiers-save': [],
   'tiers-save-limits': [],
   'tiers-review-limits': [],
@@ -94,6 +97,15 @@ function signatures(locale) {
 
 test('page catalogs parse and have matching English and French message keys and arguments', () => {
   assert.deepEqual(signatures('fr'), signatures('en'));
+});
+
+test('real Tiers distinguishes the saved preference and the unavailable runtime', () => {
+  const { tiers } = realSettingsSnapshots();
+  assert.equal(tiers.desired_settings.values.enabled.value, false);
+  assert.equal(tiers.desired_settings.values.away_idle_override_sec.value, null);
+  assert.equal(tiers.capability.unavailable_reason, null);
+  assert.equal(tiers.effective_tier_and_control.effective_tier, 'unavailable');
+  assert.equal(tiers.effective_tier_and_control.cause_code, 'tier_engine_unimplemented');
 });
 
 test('real Status and General snapshots select the expected messages', () => {

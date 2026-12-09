@@ -60,6 +60,7 @@ export type PatchNotice = {
   code?: string;
   errorField?: string;
   reason?: string;
+  readback?: SectionSnapshot;
 };
 
 interface ClientState {
@@ -92,9 +93,8 @@ function writeFailure({ error_code: code, details }: RpcFailure): PatchNotice['k
     case 'not_dispatched':
     case 'persisted_apply_failed':
     case 'uncertain':
-      return details.write_outcome;
     case 'not_persisted':
-      return code === 'revision_conflict' ? 'stale' : 'not_persisted';
+      return details.write_outcome;
   }
   if (code === 'revision_conflict') return 'stale';
   if (code && rejections.has(code)) return 'rejected';
@@ -284,6 +284,7 @@ export function createSectionClient({ invoke, listen }: Transport) {
       if (!sameConnection() && !(interrupted && justDisconnected)) return;
       const reason = details?.reason ?? details?.unavailable_reason;
       const errorField = typeof details?.field === 'string' ? details.field : undefined;
+      let readback: SectionSnapshot | undefined;
       if (interrupted && kind !== 'not_dispatched') {
         invalidate('disconnected');
         reread = true;
@@ -291,13 +292,14 @@ export function createSectionClient({ invoke, listen }: Transport) {
         reread = true;
       } else if (kind === 'stale' || kind === 'persisted_apply_failed' || kind === 'uncertain' ||
           ((kind === 'rejected' || kind === 'not_persisted') &&
-            (code === 'action_unavailable' || code === 'unavailable' ||
+            (code === 'revision_conflict' || code === 'action_unavailable' || code === 'unavailable' ||
               code === 'unauthorized_writer' || code === 'read_only_yielding'))) {
         const beforeRead = current.snapshots[section];
         try {
           const fresh = await invoke<SectionSnapshot>('section_get', { params: { section } });
           if (!sameConnection() || fresh.connection_epoch !== epoch || fresh.section !== section) return;
           accept(fresh, beforeRead);
+          if (kind === 'persisted_apply_failed' || kind === 'uncertain') readback = fresh;
         } catch (readError) {
           if (!sameConnection()) return;
           if (rpcError(readError).details?.unavailable_reason === 'pipe_unavailable') {
@@ -307,7 +309,8 @@ export function createSectionClient({ invoke, listen }: Transport) {
         }
       }
       update({
-        notice: { section, field, kind, code, ...(errorField && { errorField }), ...(reason && { reason }) },
+        notice: { section, field, kind, code, ...(errorField && { errorField }), ...(reason && { reason }),
+          ...(readback && { readback }) },
       });
       return kind;
     } finally {

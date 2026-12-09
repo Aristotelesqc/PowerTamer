@@ -194,7 +194,7 @@ async (page) => {
   const preset = main.getByRole('combobox', { name: 'When to use Drowsy', exact: true });
   const expander = main.getByRole('button', { name: 'Custom Drowsy limits', exact: true });
   const modified = expander.getByText('Modified', { exact: true });
-  const live = main.locator('[aria-live="polite"]');
+  const announcement = main.locator('.u-sr-only[aria-live="polite"]');
   const busiest = main.getByRole('group', { name: 'Busiest core', exact: true });
   const enter = busiest.getByRole('spinbutton', { name: 'Single-core load limit for entering Drowsy' });
   const exit = busiest.getByRole('spinbutton', { name: 'Single-core load threshold for leaving Drowsy' });
@@ -227,6 +227,7 @@ async (page) => {
     drowsy_exit_busy_cores: 0.8,
     load_exit_confirm_samples: 2,
   };
+  const inheritBalanced = Object.fromEntries(Object.keys(balanced).map((field) => [field, { op: 'inherit' }]));
   const cautious = {
     drowsy_dwell_sec: 300,
     drowsy_enter_core_pct: 15,
@@ -260,6 +261,13 @@ async (page) => {
     }
   }
 
+  async function expectBalancedSource(source) {
+    const { desired_settings } = await getTier();
+    for (const field of Object.keys(balanced)) {
+      equal(desired_settings.values[field].source_profile_id, source, `${field} source profile`);
+    }
+  }
+
   async function selectValue(locator, value) {
     await locator.locator(`option[value="${value}"]:checked`).waitFor({ state: 'attached' });
     equal(await locator.inputValue(), value, 'Confirmed selection');
@@ -278,15 +286,44 @@ async (page) => {
     equal((await field.getAttribute('aria-describedby')).split(' ').includes(errorId), true,
       'The input describes its inline error');
     equal(await field.getAttribute('aria-invalid'), 'true', 'The failing input is marked invalid');
-    await live.filter({ hasText: detail }).waitFor({ state: 'attached' });
+    await announcement.filter({ hasText: detail }).waitFor({ state: 'attached' });
     equal(plain(await inline.textContent()).trim(), message, 'Inline error text');
-    equal(plain(await live.textContent()).trim(), message, 'The live region repeats the inline error');
+    equal(plain(await announcement.textContent()).trim(), message, 'The live region repeats the inline error');
   }
 
+  const automatic = main.getByRole('region', { name: 'Automatic tiers', exact: true });
+  const runtimeUnavailable = 'Automatic tier switching is currently unavailable.';
+  await automatic.getByText(runtimeUnavailable, { exact: false }).waitFor();
+  async function expectUnavailableSettings() {
+    await automatic.getByText('Unavailable', { exact: true }).waitFor();
+    equal(await enabled.count(), 0, 'The unavailable switch has a read-only value');
+    for (const select of [away, preset]) {
+      await selectValue(select, '');
+      equal(await select.locator('option').allTextContents().then((labels) => labels.join()), 'Unavailable',
+        'Unavailable values offer only the read-only placeholder');
+      equal(await select.isDisabled(), true, 'Unavailable settings cannot be edited');
+    }
+    await expander.getByText('Unavailable', { exact: true }).waitFor();
+    equal(await modified.count(), 0, 'Unavailable limits are not flagged as modified');
+    equal((await requests()).length, writes, 'Unavailable values leave IPC untouched');
+  }
+  for (const reason of ['config_unreadable', 'config_unavailable']) {
+    await page.evaluate((reason) => window.settingsFixture.setTiersUnavailable(reason), reason);
+    await expectUnavailableSettings();
+  }
+  await page.evaluate(async () => {
+    await window.settingsFixture.setTiersUnavailable(null);
+    await window.settingsFixture.omitTierSettings(['enabled', 'away_idle_override_sec', 'drowsy_exit_core_pct']);
+  });
+  await expectUnavailableSettings();
+  await page.evaluate(() => window.settingsFixture.setTiersUnavailable(null));
   await enabled.waitFor();
+  await selectValue(away, 'inherit');
+  passed.push('Unavailable tier settings render read-only while usable null Away settings inherit the Windows timeout');
+
   equal(await enabled.isChecked(), false, 'Automatic tiers starts off');
   equal(await main.getByText(obsolete).count(), 0, 'Obsolete Tiers labels are absent');
-  equal(await live.count(), 1, 'Tiers has a single polite live region');
+  equal(await announcement.count(), 1, 'Tiers has a single polite validation region');
   await enabled.click();
   await expectPatch(overrides({ enabled: true }));
   equal(await enabled.isChecked(), true, 'Automatic tiers can be enabled');
@@ -347,7 +384,7 @@ async (page) => {
   equal(confirmOptions.join(), '1=0 sec,2=1 sec,3=2 sec,4=3 sec,5=4 sec',
     'Confirmation options map one to five samples to zero through four seconds');
   equal(await main.getByText(obsolete).count(), 0, 'Custom limits omit obsolete labels');
-  equal(await live.count(), 1, 'Opening the expander still shows exactly one polite live region');
+  equal(await announcement.count(), 1, 'Opening the expander still shows exactly one polite validation region');
 
   await enter.fill('51');
   await enter.press('Tab');
@@ -412,7 +449,80 @@ async (page) => {
   equal((await requests()).length, writes, 'Field conflicts and old-epoch drafts leave IPC untouched');
   passed.push('Changed evidence opens draft review and lets the user keep or discard the draft');
 
-  await page.evaluate(() => window.settingsFixture.nextWrite('uncertain'));
+  const partialBatch = { drowsy_dwell_sec: 900, drowsy_exit_core_pct: 75 };
+  const beforePartial = await getTier();
+  await dwell.selectOption('900');
+  await exit.fill('75');
+  await nextWrite('validation_rejected');
+  await save.click();
+  await expectPairError('Busiest core: Leave must be at least 10 percentage points higher than Enter.',
+    'percentage points higher than Enter', exit);
+  await expectPatch(overrides(partialBatch));
+  equal((await getTier()).revision, beforePartial.revision, 'Typed validation rejection commits no fields');
+  for (const [outcome, title] of [
+    ['not_dispatched', 'The change was never sent'], ['not_persisted', 'The change was not saved'],
+  ]) {
+    await nextWrite(outcome);
+    await save.click();
+    await main.getByText(title, { exact: true }).waitFor();
+    await expectPatch(overrides(partialBatch));
+    await selectValue(dwell, '900');
+    equal(await exit.inputValue(), '75', 'Both staged values survive an unsuccessful write');
+    equal((await getTier()).revision, beforePartial.revision, 'The server retains the original batch');
+    equal(await save.isEnabled(), true, 'Only a deliberate Save retries the draft');
+  }
+  passed.push('Typed validation, pre-dispatch failure and persistence failure preserve the full draft');
+
+  const readLog = () => page.evaluate(() => window.settingsFixture.reads.slice());
+  let readsBeforeWrite = (await readLog()).length;
+  await nextWrite('persisted_apply_failed');
+  await save.click();
+  await main.getByText('The change was saved but could not be applied', { exact: true }).waitFor();
+  await expectPatch(overrides(partialBatch));
+  equal((await readLog()).slice(readsBeforeWrite).map(({ command }) => command).join(), 'section_get',
+    'Apply failure rereads the section on the same connection');
+  await expectValues(partialBatch);
+  equal(await save.isDisabled(), true, 'Matching saved readback clears the draft');
+  await main.getByRole('button', { name: 'Dismiss change notice' }).click();
+  passed.push('Persisted apply failure resyncs saved limits and shows the apply failure without replay');
+
+  await exit.fill('77');
+  await nextWrite('persisted_apply_failed_superseded');
+  await save.click();
+  await main.getByText('The change was saved but could not be applied', { exact: true }).waitFor();
+  await review.click();
+  await dialog.getByText(/Draft value:.*77/).waitFor();
+  await discard.click();
+  await dialog.waitFor({ state: 'hidden' });
+  await expectPatch(overrides({ drowsy_exit_core_pct: 77 }));
+  equal(await exit.inputValue(), '75', 'Review retains the newer confirmed value');
+  passed.push('An apply failure keeps the draft when a concurrent edit supersedes the saved intent');
+
+  await enter.fill('37');
+  await enter.press('Tab');
+  await nextWrite('not_persisted');
+  await reset.click();
+  await main.getByText('The change was not saved', { exact: true }).waitFor();
+  await expander.getByText(/Draft value:.*Reset to Balanced/).waitFor();
+  await expectPatch(inheritBalanced);
+  await expectValues(partialBatch);
+  equal(await enter.inputValue(), '37', 'An unsuccessful Reset keeps the local Enter edit');
+  passed.push('An unsuccessful Reset shows its pending intent and preserves the local draft');
+
+  await nextWrite('old_epoch');
+  await reset.click();
+  await review.click();
+  await dialog.getByText(/Draft value:.*37/).waitFor();
+  await dialog.getByText('Draft value: inherit the default.', { exact: true }).first().waitFor();
+  await discard.click();
+  await dialog.waitFor({ state: 'hidden' });
+  await expectPatch(inheritBalanced);
+  await expectValues(partialBatch);
+  equal(await enter.inputValue(), '35', 'The new connection retains its confirmed Enter value');
+  passed.push('A late Reset reply from the old epoch leaves both the local edit and the reset intent in review');
+
+  readsBeforeWrite = (await readLog()).length;
+  await nextWrite('uncertain');
   await exit.fill('80');
   await save.click();
   await main.getByText('The change could not be confirmed', { exact: true }).waitFor();
@@ -424,18 +534,63 @@ async (page) => {
   await dialog.waitFor({ state: 'hidden' });
   equal(await exit.inputValue(), '80', 'The uncertain write is read back from the server');
   await expectPatch(overrides({ drowsy_exit_core_pct: 80 }));
+  equal((await readLog()).slice(readsBeforeWrite).map(({ command }) => command).join(), 'section_get',
+    'Uncertainty rereads the section on the same connection');
   await expectValues({ drowsy_exit_core_pct: 80 });
   passed.push('An uncertain reply offers the confirmed value and never resends the write');
 
+  await expander.click();
+  await nextWrite('uncertain_before_save');
+  await preset.selectOption('cautious');
+  await review.click();
+  await dialog.getByText(/Draft value:.*5 min/).waitFor();
+  await selectValue(preset, 'custom');
+  await discard.click();
+  await dialog.waitFor({ state: 'hidden' });
+  await expectPatch(overrides(cautious));
+  await expectValues({ drowsy_dwell_sec: 900, drowsy_exit_core_pct: 80 });
+  passed.push('An uncertain preset retains the proposed limits when readback shows the saved values are unchanged');
+
   await reset.click();
   await selectValue(preset, 'balanced');
-  await expectPatch(overrides(balanced));
+  await expectPatch(inheritBalanced);
   await expectValues(balanced);
+  await expectBalancedSource('defaults');
   await expectSummary('Balanced', '2 min');
   equal(await modified.count(), 0, 'Balanced clears the Modified note');
   equal(await preset.locator('option[value="custom"]').count(), 0, 'Balanced removes the Custom option');
-  equal(await reset.isDisabled(), true, 'Reset is disabled when already Balanced');
-  passed.push('Reset restores Balanced in a single eight-field patch');
+  equal(await reset.isDisabled(), true, 'Reset is disabled for clean inherited Balanced values');
+
+  for (const [name, values] of [['cautious', cautious], ['balanced', balanced]]) {
+    await preset.selectOption(name);
+    await selectValue(preset, name);
+    await expectPatch(overrides(values));
+  }
+  await expectBalancedSource('baseline');
+  equal(await reset.isEnabled(), true, 'Equal explicit Balanced values can be reset');
+  await reset.click();
+  await expectPatch(inheritBalanced);
+  await expectBalancedSource('defaults');
+  equal(await reset.isDisabled(), true, 'Equal inherited Balanced values cannot be reset again');
+
+  await dwell.selectOption('300');
+  await reset.click();
+  await expectPatch(inheritBalanced);
+  await selectValue(dwell, '120');
+  equal(await reset.isDisabled(), true, 'A confirmed Reset clears a partial draft');
+  passed.push('Reset inherits all eight fields from Custom, explicit Balanced and partial drafts');
+
+  await dwell.selectOption('300');
+  await setTier('drowsy_enter_core_pct', 25);
+  await reset.click();
+  await dialog.getByText(/Draft value:.*5 min/).waitFor();
+  equal((await requests()).length, writes, 'Reset cannot overwrite an intervening equal-value override');
+  await discard.click();
+  await dialog.waitFor({ state: 'hidden' });
+  await reset.click();
+  await expectPatch(inheritBalanced);
+  await expectBalancedSource('defaults');
+  passed.push('Reset reviews concurrent provenance changes before clearing overrides');
 
   const baseline = await getTier();
   for (const [field, value, code] of [
@@ -506,7 +661,7 @@ async (page) => {
 
   await dwell.selectOption('300');
   await page.evaluate(() => window.settingsFixture.yieldTiers());
-  await main.getByText('Another tool manages this setting.', { exact: true }).waitFor();
+  await automatic.getByText('Another tool manages this setting.', { exact: true }).waitFor();
   await review.click();
   await discard.click();
   await dialog.waitFor({ state: 'hidden' });
@@ -524,6 +679,7 @@ async (page) => {
   await navigate('Tiers');
   await main.getByText('Simulated data', { exact: true }).waitFor();
   await main.getByRole('switch', { name: 'Automatic tiers', exact: true }).waitFor();
+  equal(await main.getByText(runtimeUnavailable, { exact: false }).count(), 0, 'Active simulated tiers have no unavailable note');
   await navigate('Keep-awake');
   await main.getByText('Simulated data', { exact: true }).waitFor();
   await main.getByRole('region', { name: 'Current Windows session' })

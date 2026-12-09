@@ -156,9 +156,10 @@ test('a typed revision conflict refreshes the section without replaying the patc
   assert.equal(h.current.pending, 'tiers');
   const fresh = settings(2, false);
   read.resolve(fresh);
-  await patch;
+  assert.equal(await patch, 'not_persisted');
   assert.equal(h.tiers, fresh);
-  assert.equal(h.current.notice.kind, 'stale');
+  assert.equal(h.current.notice.kind, 'not_persisted');
+  assert.equal(h.current.notice.code, 'revision_conflict');
   assert.equal(h.requests.length, 3);
   h.close();
 });
@@ -241,24 +242,47 @@ test('patchMany defaults to watching patched fields and rebases an unrelated rev
   h.close();
 });
 
-test('patchMany reads back an uncertain batch without replaying it', async () => {
+for (const outcome of ['uncertain', 'persisted_apply_failed']) {
+  test(`patchMany reads back ${outcome} on the healthy connection without replay`, async () => {
+    const h = harness();
+    const initial = thresholds(1);
+    await start(h, initial);
+    const attempt = h.patchMany(initial, {
+      [exitDependencies[0]]: { op: 'override', value: 35 },
+      [exitField]: changeExit,
+    }, undefined, 'drowsy_dwell_sec');
+    h.requests.at(-1).reject({ error_code: 'invariant_violation', details: { write_outcome: outcome, field: exitField } });
+    await Promise.resolve();
+    assert.equal(h.tiers, initial);
+    assert.equal(h.requests.at(-1).command, 'section_get');
+    const confirmed = thresholds(2, 55, 35);
+    h.requests.at(-1).resolve(confirmed);
+    assert.equal(await attempt, outcome);
+    assert.equal(h.current.connection, 'connected');
+    assert.equal(h.tiers, confirmed);
+    assert.deepEqual(h.current.notice, {
+      section: 'tiers', field: 'drowsy_dwell_sec', kind: outcome, code: 'invariant_violation',
+      errorField: exitField, readback: confirmed,
+    });
+    assert.deepEqual(h.requests.map(({ command }) => command), ['section_list', 'section_patch', 'section_get']);
+    h.close();
+  });
+}
+
+test('patchMany keeps the newer event when a batch reply arrives out of order', async () => {
   const h = harness();
   const initial = thresholds(1);
   await start(h, initial);
-  const attempt = h.patchMany(initial, {
+  const write = h.patchMany(initial, {
     [exitDependencies[0]]: { op: 'override', value: 35 },
     [exitField]: changeExit,
-  }, undefined, 'drowsy_dwell_sec');
-  h.requests.at(-1).reject({ details: { write_outcome: 'uncertain' } });
-  assert.equal(await attempt, 'uncertain');
-  assert.equal(h.tiers, undefined);
-
-  const confirmed = thresholds(1, 55, 35, 'second');
-  h.requests.at(-1).resolve({ sections: [confirmed] });
-  await Promise.resolve();
-  assert.equal(h.tiers, confirmed);
-  assert.deepEqual(h.current.notice, { section: 'tiers', field: 'drowsy_dwell_sec', kind: 'uncertain' });
-  assert.deepEqual(h.requests.map(({ command }) => command), ['section_list', 'section_patch', 'section_list']);
+  });
+  const latest = thresholds(3, 60, 35);
+  h.change(latest);
+  h.requests.at(-1).resolve(thresholds(2, 55, 35));
+  assert.equal(await write, 'applied');
+  h.change(thresholds(2, 55, 35));
+  assert.equal(h.tiers, latest);
   h.close();
 });
 
@@ -266,11 +290,15 @@ test('patchMany keeps the rejected field with a definitive validation notice', a
   const h = harness();
   const initial = thresholds(1);
   await start(h, initial);
-  const attempt = h.patchMany(initial, { [exitField]: changeExit }, undefined, 'drowsy_dwell_sec');
-  h.requests.at(-1).reject({ error_code: 'invariant_violation', details: { field: exitField } });
-  assert.equal(await attempt, 'rejected');
+  const attempt = h.patchMany(initial, {
+    [exitDependencies[0]]: { op: 'override', value: 35 }, [exitField]: changeExit,
+  }, undefined, 'drowsy_dwell_sec');
+  h.requests.at(-1).reject({
+    error_code: 'invariant_violation', details: { write_outcome: 'not_persisted', field: exitField },
+  });
+  assert.equal(await attempt, 'not_persisted');
   assert.deepEqual(h.current.notice, {
-    section: 'tiers', field: 'drowsy_dwell_sec', kind: 'rejected', code: 'invariant_violation', errorField: exitField,
+    section: 'tiers', field: 'drowsy_dwell_sec', kind: 'not_persisted', code: 'invariant_violation', errorField: exitField,
   });
   assert.equal(h.tiers, initial);
   h.close();
@@ -405,7 +433,7 @@ for (const rejects of [false, true]) {
     const h = harness();
     const initial = thresholds(1);
     await start(h, initial);
-    const write = h.patch(initial, exitField, changeExit, exitDependencies);
+    const write = h.patchMany(initial, { [exitField]: changeExit }, [exitField, ...exitDependencies]);
     const request = h.requests.at(-1);
     const baseline = thresholds(1, 60, 25, 'second');
     h.resync(baseline);

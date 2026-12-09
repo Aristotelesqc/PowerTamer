@@ -118,6 +118,10 @@ export function buildPresetPatches(preset: DrowsyPreset): Record<DrowsyField, Pa
   )) as Record<DrowsyField, Patch>;
 }
 
+export function buildResetPatches(): Record<DrowsyField, Patch> {
+  return Object.fromEntries(DROWSY_FIELDS.map((field) => [field, { op: 'inherit' }])) as Record<DrowsyField, Patch>;
+}
+
 function withinBounds(value: unknown, { min, max }: Threshold, decimal: boolean): value is number {
   return typeof value === 'number' && Number.isFinite(value) &&
     value >= min && value <= max && (decimal || Number.isInteger(value));

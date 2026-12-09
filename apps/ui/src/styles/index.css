@@ -14,3 +14,4 @@
 @import "./components/number-input.css" layer(components);
 @import "./components/dialog.css" layer(components);
 @import "./components/popup-menu.css" layer(components);
+@import "./utilities.css" layer(utilities);

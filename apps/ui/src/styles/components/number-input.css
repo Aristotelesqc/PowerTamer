@@ -54,6 +54,10 @@
   line-height: var(--leading-caption);
   color: var(--text-primary);
 
+  &[data-tone="critical"] {
+    color: var(--status-critical-fg);
+  }
+
   &:empty {
     position: absolute;
   }

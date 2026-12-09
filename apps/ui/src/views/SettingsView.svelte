@@ -37,17 +37,22 @@
   const tiers = $derived($sections.snapshots.tiers);
   const sectionNotice = $derived(snapshot && sectionNoticeKey(snapshot));
   const reviewNotice = $derived(notice?.kind === 'uncertain' ? notice : undefined);
+  const noticeKind = $derived(notice?.kind === 'not_persisted' && notice.code === 'revision_conflict'
+    ? 'stale' : notice?.kind);
   const outcomeKeys = {
     not_dispatched: 'ui-patch-not-dispatched',
     not_persisted: 'ui-patch-not-persisted',
     persisted_apply_failed: 'ui-patch-persisted-apply-failed',
     uncertain: 'ui-patch-uncertain',
   };
-  const outcomeKey = $derived(notice && notice.kind !== 'stale' && notice.kind !== 'rejected'
-    ? outcomeKeys[notice.kind] : undefined);
+  const outcomeKey = $derived(noticeKind && noticeKind !== 'stale' && noticeKind !== 'rejected'
+    ? outcomeKeys[noticeKind] : undefined);
+  const validationKey = $derived(notice?.kind === 'rejected' || notice?.kind === 'not_persisted'
+    ? notice.code === 'out_of_bounds' ? 'ui-patch-bounds' :
+      notice.code === 'invariant_violation' ? 'tiers-patch-gap' : undefined
+    : undefined);
   const inlineBatchError = $derived(page === 'tiers' && handlingBatchValidation &&
-    notice?.field === 'drowsy_dwell_sec' && notice.kind === 'rejected' &&
-    (notice.code === 'out_of_bounds' || notice.code === 'invariant_violation'));
+    notice?.section === 'tiers' && notice.field === 'drowsy_dwell_sec' && !!validationKey);
   const pageNotice = $derived.by(() => {
     if ($sections.connection === 'disconnected' || $sections.connection === 'degraded') {
       return {
@@ -60,14 +65,12 @@
     if ($sections.connection === 'loading') {
       return { title: t('ui-loading'), message: snapshot ? t('ui-stale-settings') : undefined };
     }
-    if (notice && (outcomeKey || (notice.section === page && !inlineBatchError))) {
+    if (notice && !inlineBatchError && (outcomeKey || notice.section === page)) {
       const fallback = outcomeKey ? `${outcomeKey}-message` : 'ui-patch-rejected-message';
-      const message = notice.kind === 'stale' ? 'ui-patch-stale-message' :
-        notice.code === 'out_of_bounds' ? 'ui-patch-bounds' :
-        notice.code === 'invariant_violation' ? 'tiers-patch-gap' :
-        reasonKey(notice.reason ?? notice.code, fallback);
+      const message = noticeKind === 'stale' ? 'ui-patch-stale-message' :
+        validationKey ?? reasonKey(notice.reason ?? (outcomeKey ? undefined : notice.code), fallback);
       return {
-        title: t(outcomeKey ?? `ui-patch-${notice.kind}`), message: t(message),
+        title: t(outcomeKey ?? `ui-patch-${noticeKind}`), message: t(message),
         tone: 'caution' as const, action: reviewNotice ? 'review' : undefined, dismissible: true,
       };
     }

@@ -20,6 +20,12 @@ h1 {
   line-height: var(--leading-title);
 }
 
+h2.group-heading {
+  font-size: var(--text-size-body-strong);
+  font-weight: var(--weight-semibold);
+  line-height: var(--leading-body-strong);
+}
+
 small {
   color: var(--text-secondary);
   font-size: var(--text-size-caption);
