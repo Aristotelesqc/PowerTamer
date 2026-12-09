@@ -783,7 +783,7 @@ async (page) => {
   await review.click();
   await discard.click();
   await dialog.waitFor({ state: 'hidden' });
-  for (const control of [enabled, away, preset, dwell, confirm, save, reset, ...await main.getByRole('spinbutton').all()]) {
+  for (const control of [enabled, away, ...await preset.getByRole('radio').all(), dwell, confirm, save, reset, ...await main.getByRole('spinbutton').all()]) {
     equal(await control.isDisabled(), true, 'Tiers editing is disabled while another tool owns it');
   }
   equal((await requests()).length, writes, 'Yielding takes the draft through review without IPC');
