@@ -1,0 +1,48 @@
+name: ADR summary
+
+# Fails when a pull request adds or changes an ADR without updating the consolidated summary
+# of decisions in force (docs/adr/CURRENT.md). See AGENTS.md, documentation alignment rule.
+# For a change that cannot affect the summary (a typo, a link), add the label
+# `adr-summary-not-needed`.
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+
+permissions: {}
+
+jobs:
+  adr-summary:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Require summary update with ADR changes
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          SKIP: ${{ contains(github.event.pull_request.labels.*.name, 'adr-summary-not-needed') }}
+        run: |
+          set -euo pipefail
+          changed="$(git diff --name-only "$BASE_SHA...$HEAD_SHA" -- 'docs/adr/')"
+          adrs="$(printf '%s\n' "$changed" | grep -E '^docs/adr/[0-9]{4}-[^/]+\.md$' || true)"
+          if [ -z "$adrs" ]; then
+            echo "No ADR changed."
+            exit 0
+          fi
+          if printf '%s\n' "$changed" | grep -qx 'docs/adr/CURRENT.md'; then
+            echo "ADR changes come with a summary update."
+            exit 0
+          fi
+          if [ "$SKIP" = "true" ]; then
+            echo "Label adr-summary-not-needed set; skipping."
+            exit 0
+          fi
+          echo "::error file=docs/adr/CURRENT.md::These ADRs changed without an update to docs/adr/CURRENT.md:"
+          printf '%s\n' "$adrs"
+          echo "Update the consolidated summary in this pull request, or add the label adr-summary-not-needed if the change cannot affect it."
+          exit 1

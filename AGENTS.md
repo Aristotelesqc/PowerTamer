@@ -15,9 +15,11 @@
 scheduled bounded documentation follow-up before dependent code lands — must: (a) update directly
 contradicted normative text (such as `docs/spec.md` or `AGENTS.md`); (b) add dated, scoped
 `Partially superseded by` or `Amended by` notes in affected earlier ADRs naming the exact sections
-and surviving rules, without changing original dates or historical rationale; and (c) update
-`docs/adr/README.md`. Dependent implementation must not proceed against contradictory normative
-text. `README.md` updates only to reflect actual product status (distinguishing implemented
+and surviving rules, without changing original dates or historical rationale; (c) update
+`docs/adr/README.md`; and (d) update the [consolidated summary](docs/adr/CURRENT.md) of decisions
+in force. Rule (d) also applies to any pull request that adds or changes an ADR, and CI enforces
+it. The summary is derived: when it disagrees with an ADR, the ADR wins and the summary is
+fixed. Dependent implementation must not proceed against contradictory normative text. `README.md` updates only to reflect actual product status (distinguishing implemented
 behavior, accepted decisions not yet implemented, and proposed features).
 
 `docs/research/` holds research inputs. They inform decisions; they are not decisions. Cite the

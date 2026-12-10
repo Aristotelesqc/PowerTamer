@@ -11,6 +11,8 @@ the issue. If it advances no issue, write `No issue:` and a one-line reason.
 
 ADRs added or superseded (in their own pull request first), or "No decision change".
 
+- [ ] ADR added or changed: consolidated summary (`docs/adr/CURRENT.md`) updated
+
 ## Test plan
 
 - [ ] Checks for the touched area

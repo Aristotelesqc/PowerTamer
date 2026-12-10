@@ -4,6 +4,10 @@ An architecture decision record (ADR) documents a PowerTamer design decision and
 The `Status:` line in each ADR is authoritative. Implementation progress is tracked in
 [GitHub Issues](https://github.com/Aristotelesqc/PowerTamer/issues).
 
+For what is decided today, with superseded rules removed, read the
+[consolidated summary of decisions in force](CURRENT.md). It is derived from the ADRs and updated
+with each of them.
+
 | ADR | Title | Status | Date | Builds on | Supersedes | Issues |
 |---|---|---|---|---|---|---|
 | 0001 | [Settings window stack](0001-ui-stack.md) | accepted | 2026-11-27 | — | — | — |
