@@ -26,6 +26,58 @@ prompt to `YYYY-MM-DD-<topic>-prompt.md`, and the report starts with a provenanc
 date, revision examined) and the coordinator's verification notes. The report body stays as the
 model wrote it, except for links.
 
+## UI-first product design
+
+| Source | What it governs |
+| --- | --- |
+| Accepted ADRs, section contracts and [product specification](docs/spec.md) | ADRs and contracts govern consequential software architecture, authority, protocols, persistence, safety, and the meaning of observed, saved and applied state. The specification governs functional requirements within those constraints. |
+| [Historical settings mockup](https://github.com/Aristotelesqc/PowerTamer/blob/13334361b5769ee983b7d8a525fc2ed69242f7b0/prototypes/settings-mockup/index.html) | Complementary UX evidence for product intent, information architecture, tasks and mental models. Evaluate its ideas against current needs. Hardware claims and obsolete behavior require independent evidence. |
+| Pinned Microsoft references | The WinUI 3 Gallery revision, the local reference subset in `docs/references/winui3/`, and Windows Settings inform component appearance, interaction and accessibility. |
+| [DESIGN.md](DESIGN.md) and linked design briefs | Information architecture, navigation, page patterns, accepted UX interactions, owner decisions and tokens. Explore alternatives in the isolated shared Svelte mock within its accepted boundary. |
+
+Start with the owner's needs and representative scenarios. Explore them in the shared Svelte
+interface, review the workflow with the owner, then refine feasibility and contracts, implement
+and verify the real capability, and explicitly promote each slice. Run focused feasibility
+research earlier when it can resolve a design question. Use the historical mockup to identify
+intent and compare alternatives. Record deliberate departures and owner decisions in the review.
+Avoid exposing contract fields merely because they exist. Design navigation and cross-module
+tasks early, independently of engineering implementation order.
+
+Keep Svelte and Tauri shared across modes. Work within the accepted mock and isolation boundaries
+([ADR 0006](docs/adr/0006-contracts-protocol-mock.md#5-mock-core-boundary-38),
+[ADR 0018](docs/adr/0018-isolated-mock-instance.md)). The core owns authorization, persistence and
+system actions. Changes to accepted architectural invariants require a separate accepted ADR
+before dependent work. Update the design reference and review evidence for ordinary owner-approved
+UX changes, including control placement, labels and navigation. A decision to change the shared
+window's architectural role is separate from approval of its navigation tree (#198).
+
+Distinguish four kinds of acceptance in tickets and reviews:
+
+- **UX acceptance** requires the owner's review of the tasks, wording, interactions and state
+  explanations in the shared UI. This can precede real feature implementation.
+- **Mock conformance** requires evidence that shared contracts, codecs, fixtures, states and
+  isolated transport match the corresponding real implementation at the reviewed revision.
+- **Real integration acceptance** requires evidence that the integrated operation works, including
+  applicable authorization, system effects, recovery, accessibility and hardware checks.
+- **Release acceptance** requires the applicable distribution and release gates in
+  [ADR 0009](docs/adr/0009-releases-channels-updater.md) and the owner's approval.
+
+### Visual review evidence
+
+For each UI slice or pull request with a user-visible visual or interaction change, publish
+representative Windows Tauri/WebView2 screenshots of the revision under review. Link them from
+the pull request and relevant UX issue. Refresh evidence after material changes and before asking
+the owner for UX acceptance. Follow [the screenshot branch convention](https://github.com/Aristotelesqc/PowerTamer/blob/ui-screenshots/README.md)
+for `ui-screenshots/pr-<number>/<commit>/`, scenario and file names, checks report, and README index.
+Keep the image branch separate from product branches.
+
+Push every functional change used in a composed preview to reviewable product branches before
+capturing acceptance evidence. Record the actual source or integration commit, the constituent
+pushed pull request heads, and the commands needed to assemble and rebuild it. Identify composed
+captures as such. Purely nonvisual changes are exempt. If native capture is blocked, record the
+blocker and keep visual acceptance pending. See [DESIGN.md](DESIGN.md#visual-evidence) for
+representative cases and labeling.
+
 ## Rules
 
 - English everywhere in the repository and on GitHub: code, comments, docs, commit messages,

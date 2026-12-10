@@ -422,6 +422,35 @@ Windows conventions set the look; these rules set the structure. Each page answe
 11. **Numbers follow the interface language, inputs included.** Format with `Intl` in the interface locale and parse input in the same locale. A number shown as `0.5` must never sit next to an input showing `0,5`.
 12. **Wrap predictably.** Every control slot in a group aligns to the same inline edge at `>= 760 px`; below `760 px` every slot wraps under its title. No row changes layout because of the length of its caption.
 
+### Product UX Review
+
+Use the [pinned historical mockup](https://github.com/Aristotelesqc/PowerTamer/blob/13334361b5769ee983b7d8a525fc2ed69242f7b0/prototypes/settings-mockup/index.html)
+to recover the user's tasks, vocabulary and mental model. Compare the shared Svelte views with
+that reference and record deliberate departures. Derive component appearance and behavior from
+the pinned WinUI references, technical behavior and scope from the accepted ADRs and contracts,
+and settled product UX from this document and the owner's review decisions.
+
+Explore representative workflows in Svelte before requesting production plumbing. When a design
+needs more evidence, identify which part depends on Windows behavior, an implementation or an
+authorization decision. Keep unavailable or uncertain states explicit. User intent, effective
+behavior and verified system effects each need their own evidence. Use
+[the four acceptance stages](AGENTS.md#ui-first-product-design) when reviewing a slice.
+
+### Visual Evidence
+
+Capture the reviewed Windows Tauri/WebView2 build for visual acceptance. For substantial
+redesigns, include before and after views with a representative mix of English and French,
+light and dark, and widths and text scaling relevant to the work. Capture meaningful expanded,
+disabled, error, or interaction states. Choose cases that exercise the change. Small changes
+usually need only the affected states. Link the captures and checks report according to the
+[repository visual review rule](AGENTS.md#visual-review-evidence).
+
+Label the solid WinUI background when it stands in for transparent Mica. Record native
+Contrast Themes, keyboard, animation, or Narrator evidence when relevant, with any remaining
+checks identified. Browser and headless illustrations can support exploration and regression
+testing. Visual acceptance requires actual Windows Tauri/WebView2 evidence. Automated checks
+support the owner's visual review.
+
 ### Spacing Scale (4 px Grid)
 
 | Token | Value | px (100%) | Primary Usage |
