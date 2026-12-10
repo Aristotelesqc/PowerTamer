@@ -20,3 +20,6 @@ general-build-title = Build and diagnostics
 general-build-version = Settings version { $version }
 general-build-description = Include the settings version when sharing feedback. Local previews also include a build manifest.
 general-diagnostics-description = System signals and reported policy problems are available under Status.
+
+general-language-inherit = Use inherited language
+general-language-inherited = Inherited ({ $language })

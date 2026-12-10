@@ -381,7 +381,7 @@
     options={presetOptions} disabled={editorDisabled} {busy}
     onRequestChange={(value) => {
       const preset = presetNames.find((name) => name === value);
-      if (preset) void replaceBatch(buildPresetPatches(preset), `tiers-preset-${preset}`);
+      if (preset) return replaceBatch(buildPresetPatches(preset), `tiers-preset-${preset}`);
     }} />
 </div>
 

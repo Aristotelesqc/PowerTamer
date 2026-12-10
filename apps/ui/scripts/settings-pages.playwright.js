@@ -62,7 +62,18 @@ async (page) => {
   await main.getByText('On short-term power').waitFor();
   await systemSignals.click();
   equal(await main.locator('aside strong').count(), 0, 'The real Status section is normally read-only');
-  passed.push('Real Status explains the unavailable tier and corrals nominal Windows signals');
+  for (const [cause_code, effective_tier, message] of [
+    ['startup_initial_active', 'active', 'PowerTamer started in Active.'],
+    ['system_resumed', 'away', 'Windows resumed from sleep.'],
+    ['apply_failed', 'away', 'PowerTamer recorded a failure applying a tier policy.'],
+    ['future_cause', 'active', 'PowerTamer reported a reason this window cannot explain.'],
+    [null, 'active', 'No reason was reported for this state.'],
+  ]) {
+    await page.evaluate((state) => window.settingsFixture.setStatusState(state),
+      { cause_code, effective_tier, control_mode: 'automatic' });
+    await main.getByText(message, { exact: true }).waitFor();
+  }
+  passed.push('Status distinguishes normal, degraded, unrecognized and absent causes');
 
   const quickAwake = main.getByRole('switch', { name: 'Keep the PC awake', exact: true });
   await page.evaluate(() => window.settingsFixture.nextWrite('validation_rejected'));
@@ -192,6 +203,24 @@ async (page) => {
   await main.getByRole('heading', { name: 'Général', exact: true }).waitFor();
   await locale.selectOption('en');
   await main.getByRole('heading', { name: 'General', exact: true }).waitFor();
+  const localeContract = () => page.evaluate(async () => {
+    const snapshot = await window.__TAURI_INTERNALS__.invoke('section_get', { params: { section: 'general' } });
+    return {
+      patch: window.settingsFixture.requests.filter((request) => request.section === 'general').at(-1).patches.locale,
+      source: snapshot.desired_settings.values.locale.source_profile_id,
+      value: snapshot.desired_settings.values.locale.value,
+    };
+  });
+  await locale.selectOption('system');
+  await locale.locator('option[value="system"]:checked').waitFor({ state: 'attached' });
+  equal(JSON.stringify(await localeContract()),
+    JSON.stringify({ patch: { op: 'override', value: 'system' }, source: 'baseline', value: 'system' }),
+    'Using Windows explicitly overrides the inherited language');
+  await locale.selectOption(':inherit');
+  await locale.locator('option[value=":inherit"]:checked').waitFor({ state: 'attached' });
+  equal(JSON.stringify(await localeContract()),
+    JSON.stringify({ patch: { op: 'inherit' }, source: 'defaults', value: 'system' }),
+    'Restoring inheritance retains the resolved value and clears explicit provenance');
   await main.getByText(/Applies to the settings window, tray menu/).waitFor();
   await main.getByText('Changing tray icon visibility is unavailable.').waitFor();
   equal(await main.getByRole('switch').count(), 0, 'The unsupported tray setting cannot be written');

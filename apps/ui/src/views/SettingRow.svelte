@@ -37,7 +37,15 @@
   const baselineOverride = $derived(setting?.source_profile_id === 'baseline' &&
     snapshot.desired_settings.profile_id === 'baseline');
   const choice = $derived(typeof value === 'string' ? value : undefined);
+  const inheritedLanguage = ':inherit';
+  const chosenLanguage = $derived(baselineOverride ? (choice ?? '') : inheritedLanguage);
   const options = $derived([
+    {
+      value: inheritedLanguage,
+      label: choice !== undefined && !baselineOverride
+        ? t('general-language-inherited', { language: formatValue(choice) })
+        : t('general-language-inherit'),
+    },
     ...(choice !== undefined && !languageKey(choice) ? [{ value: choice, label: choice, disabled: true }] : []),
     ...languages.map((language) => ({ value: language, label: t(`general-language-${language}`) })),
   ]);
@@ -180,10 +188,13 @@
           <Select
             label={t('general-language-choice')}
             describedBy={descriptionId}
-            value={choice}
+            value={chosenLanguage}
             {options}
             disabled={busy}
-            onRequestChange={(requested) => { void patch(snapshot, name, { op: 'override', value: requested }); }}
+            onRequestChange={(requested) => {
+              if (requested === inheritedLanguage) void reset();
+              else void patch(snapshot, name, { op: 'override', value: requested });
+            }}
           />
         {:else}
           <span>{valueLabel}</span>

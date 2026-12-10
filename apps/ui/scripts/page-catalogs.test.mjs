@@ -5,7 +5,7 @@ import { FluentBundle, FluentResource } from '@fluent/bundle';
 import { realSettingsSnapshots } from './fixtures/settings-snapshots.js';
 import {
   codedKey, controlKeys, detectionSourceKeys, freshnessKeys, keepAwakeActiveKey, powerSourceKeys,
-  readOnlyReason, reasonKey, sectionNoticeKey, tierKeys,
+  readOnlyReason, reasonKey, sectionNoticeKey, statusCauseKey, tierKeys,
 } from '../src/views/section-presentation.ts';
 
 const files = ['ui', 'status', 'general', 'keep-awake-settings', 'tiers'];
@@ -120,6 +120,24 @@ test('real Tiers distinguishes the saved preference and the unavailable runtime'
   assert.equal(tiers.capability.unavailable_reason, null);
   assert.equal(tiers.effective_tier_and_control.effective_tier, 'unavailable');
   assert.equal(tiers.effective_tier_and_control.cause_code, 'tier_engine_unimplemented');
+});
+
+test('every authoritative tier cause has a localized Status explanation', () => {
+  const model = readFileSync(new URL('../../../crates/powertamer/src/tiers/model.rs', import.meta.url), 'utf8');
+  const causes = model.match(/^causes!\(([\s\S]*?)^\);/m)?.[1];
+  assert.ok(causes, 'Find the authoritative Cause declaration');
+  const codes = [...causes.matchAll(/^\s*\w+\s*=>\s*"([a-z_]+)",?\s*$/gm)].map((match) => match[1]);
+  assert.equal(codes.length, causes.trim().split(/\r?\n/).length, 'Read every Cause variant');
+
+  const catalogs = signatures('en');
+  for (const code of [...codes, 'tier_engine_unimplemented', 'tiers_disabled', 'probable_local']) {
+    const key = statusCauseKey(code);
+    assert.notEqual(key, 'status-cause-unrecognized', code);
+    assert.ok(catalogs.has(key), code);
+  }
+  assert.equal(statusCauseKey('future_code'), 'status-cause-unrecognized');
+  assert.equal(statusCauseKey('constructor'), 'status-cause-unrecognized');
+  assert.equal(statusCauseKey(undefined), 'status-cause-absent');
 });
 
 test('real Status and General snapshots select the expected messages', () => {

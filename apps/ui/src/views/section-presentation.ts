@@ -96,6 +96,62 @@ export const controlKeys = {
   shutdown: 'status-mode-shutdown', unavailable: 'status-mode-unavailable',
 };
 
+const statusCauseKeys: Readonly<Record<string, string>> = {
+  apply_failed: 'status-cause-apply-failed',
+  away_idle_timeout_never: 'status-cause-idle-never',
+  console_connected: 'status-cause-console-connected',
+  console_disconnected: 'status-cause-console-disconnected',
+  core_shutdown: 'status-cause-shutdown',
+  display_state_changed: 'status-cause-display-changed',
+  evidence_unknown: 'status-cause-context-unavailable',
+  external_owner: 'status-cause-external-owner',
+  idle_timeout: 'status-cause-idle',
+  local_input: 'status-cause-local',
+  low_load_dwell: 'status-cause-low-load',
+  manual_override_away: 'status-cause-manual',
+  manual_override_drowsy: 'status-cause-manual',
+  manual_override_expired: 'status-cause-manual-expired',
+  manual_override_released: 'status-cause-manual-released',
+  module_unimplemented: 'status-cause-unavailable',
+  observed_context_changed: 'status-cause-context-changed',
+  other_session_active: 'status-cause-yielded',
+  pdh_unavailable: 'status-cause-load-unavailable',
+  policy_disabled: 'status-cause-disabled',
+  policy_enabled: 'status-cause-enabled',
+  policy_paused: 'status-cause-paused',
+  power_context_changed: 'status-cause-power-changed',
+  probable_local: 'status-cause-local',
+  remote_session_connected: 'status-cause-remote',
+  remote_session_disconnected: 'status-cause-remote-ended',
+  remote_stream_lease_acquired: 'status-cause-stream',
+  remote_stream_lease_expired: 'status-cause-stream-expired',
+  remote_stream_lease_handoff_complete: 'status-cause-stream-handoff',
+  remote_stream_lease_overridden: 'status-cause-stream-overridden',
+  remote_stream_lease_released: 'status-cause-stream-released',
+  remote_stream_process_exited: 'status-cause-stream-process-exited',
+  session_locked: 'status-cause-locked',
+  session_unlocked: 'status-cause-unlocked',
+  stale_evidence: 'status-cause-stale',
+  startup_initial_active: 'status-cause-startup-active',
+  startup_initial_away: 'status-cause-startup-away',
+  startup_other_session: 'status-cause-yielded',
+  subsystem_degraded: 'status-cause-degraded',
+  sustained_load: 'status-cause-load',
+  system_resumed: 'status-cause-resumed',
+  system_suspended: 'status-cause-suspended',
+  tier_engine_unimplemented: 'status-cause-unavailable',
+  tiers_disabled: 'status-cause-disabled',
+  unsupported_hardware: 'status-cause-unsupported',
+  user_present: 'status-cause-local',
+};
+
+export function statusCauseKey(value: unknown): string {
+  if (value === undefined || value === null || value === '') return 'status-cause-absent';
+  return typeof value === 'string' && Object.hasOwn(statusCauseKeys, value)
+    ? statusCauseKeys[value]!
+    : 'status-cause-unrecognized';
+}
+
 export const powerSourceKeys = {
   ac: 'status-power-ac', dc: 'status-power-dc', short_term: 'status-power-short-term',
 };

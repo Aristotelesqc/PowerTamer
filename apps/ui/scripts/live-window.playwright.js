@@ -61,7 +61,6 @@ async (page, {
   const dwellRow = page.locator('[data-setting="drowsy_dwell_sec"]');
   let initialViewport;
   let initialLocale;
-  let initialLocaleWasDefault;
   let initialPage;
   let initialLanguage;
   let position = { page: 'window', step: 'prepare' };
@@ -270,6 +269,19 @@ async (page, {
             await page.evaluate(() => window.scrollTo(0, 0));
             await capture(id, lang, scheme, width);
           }, captureVariant);
+          if (extras && id === 'status' && ((lang === 'en' && scheme === 'light' && width >= 760) ||
+              (lang === 'fr' && scheme === 'dark' && width === 600))) {
+            await check('status', 'Capture expanded system signals', async () => {
+              const signals = main.getByRole('button', { name: copy[lang].signals, exact: true });
+              await signals.click(options);
+              try {
+                equal(await signals.getAttribute('aria-expanded', options), 'true');
+                await capture('status-signals', lang, scheme, width);
+              } finally {
+                await signals.click(options);
+              }
+            }, captureVariant);
+          }
         }
       }
     }
@@ -374,9 +386,7 @@ async (page, {
       await navigate('general', 'en');
     });
     if (!opened) return;
-    const localeReset = languageRow.getByRole('button', { name: /^Reset/ });
-    const order = [locale];
-    if (await localeReset.isVisible()) order.push(localeReset);
+    const order = [locale, main.getByRole('button', { name: 'Build and diagnostics', exact: true })];
     await check('general', 'Tab and Shift+Tab follow the settings order', async () => {
       await focused(heading('general', 'en'));
       for (const control of order) {
@@ -386,6 +396,24 @@ async (page, {
       for (const control of order.slice(0, -1).reverse()) {
         await page.keyboard.press('Shift+Tab');
         await focused(control);
+      }
+    });
+
+    await check('general', 'Explicit Windows language and inherited language use distinct provenance', async () => {
+      const read = () => page.evaluate(async () => {
+        const snapshot = await window.__TAURI_INTERNALS__.invoke('section_get', { params: { section: 'general' } });
+        return snapshot.desired_settings.values.locale;
+      });
+      try {
+        await locale.selectOption('system', options);
+        await waitForValue(locale, 'value', 'system');
+        equal((await read()).source_profile_id, 'baseline');
+        equal((await read()).value, 'system');
+        await locale.selectOption(':inherit', options);
+        await waitForValue(locale, 'value', ':inherit');
+        equal((await read()).source_profile_id, 'defaults');
+      } finally {
+        await changeLanguage('en', 'en');
       }
     });
 
@@ -591,6 +619,14 @@ async (page, {
         equal(after.desired_settings.values.drowsy_exit_core_pct.value, 55);
       });
 
+      if (extras) {
+        await check('tiers', 'Capture the checked and disabled Custom preset and expanded limits', async () => {
+          await waitForPreset('custom');
+          equal(await presetRadio('custom').isDisabled(options), true);
+          await capture('tiers-custom', 'en', 'dark', page.viewportSize().width);
+        });
+      }
+
       await check('tiers', 'Reset to inherited Balanced and clear the Modified note', async () => {
         await reset.click(options);
         await waitForPreset('balanced');
@@ -680,7 +716,6 @@ async (page, {
       await check('general', 'Read the original language preference', async () => {
         await navigate('general', initialLanguage);
         initialLocale = await locale.inputValue(options);
-        initialLocaleWasDefault = !(await languageRow.getByRole('button', { name: /^(Reset|Rétablir)/ }).isVisible());
       });
       await check('general', 'Select and confirm English', () => changeLanguage('en', 'en'));
       if (await documentLanguage() === 'en') {
@@ -722,11 +757,7 @@ async (page, {
       await check('general', 'Restore the original language preference', async () => {
         await navigate('general', await documentLanguage());
         if (await locale.inputValue(options) === initialLocale) return;
-        if (initialLocaleWasDefault) {
-          await languageRow.getByRole('button', { name: /^(Reset|Rétablir)/ }).click(options);
-        } else {
-          await locale.selectOption(initialLocale, options);
-        }
+        await locale.selectOption(initialLocale, options);
         await waitForValue(locale, 'value', initialLocale);
         equal(await documentLanguage(), initialLanguage);
       });

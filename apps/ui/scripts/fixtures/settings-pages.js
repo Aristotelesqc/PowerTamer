@@ -159,6 +159,7 @@ window.settingsFixture = {
   requests,
   reads,
   reorder: () => change('keepAwake', (snapshot) => snapshot.observed_context.competing_keep_awake.reverse()),
+  setStatusState: (state) => change('status', (snapshot) => Object.assign(snapshot.effective_tier_and_control, state)),
   setKeepAwake: (fields) => change('keepAwake', (snapshot) => Object.assign(snapshot.observed_context, fields)),
   setTier: (field, value) => change('tiers', (snapshot) => {
     snapshot.desired_settings.values[field] = setting(value, snapshot.revision);

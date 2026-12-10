@@ -4,7 +4,7 @@
   import SettingsExpander from '../components/SettingsExpander.svelte';
   import { t } from '../i18n.svelte';
   import type { PatchSetting, SectionSnapshot } from '../section-client';
-  import { codedKey, controlKeys, keepAwakeActiveKey, powerSourceKeys, tierKeys } from './section-presentation';
+  import { codedKey, controlKeys, keepAwakeActiveKey, powerSourceKeys, statusCauseKey, tierKeys } from './section-presentation';
   import SettingRow from './SettingRow.svelte';
 
   let { snapshot, keepAwake, busy, patch }: {
@@ -36,20 +36,7 @@
       starting: 'status-sampling-starting', failed: 'status-sampling-unavailable', unavailable: 'status-sampling-unavailable',
     }) },
   ]);
-  const causes = {
-    tier_engine_unimplemented: 'status-cause-unavailable',
-    tiers_disabled: 'status-cause-disabled', policy_disabled: 'status-cause-disabled',
-    policy_paused: 'status-cause-paused', policy_enabled: 'status-cause-enabled',
-    probable_local: 'status-cause-local', user_present: 'status-cause-local', local_input: 'status-cause-local',
-    session_unlocked: 'status-cause-unlocked', session_locked: 'status-cause-locked',
-    idle_timeout: 'status-cause-idle', low_load_dwell: 'status-cause-low-load', sustained_load: 'status-cause-load',
-    remote_session_connected: 'status-cause-remote', remote_stream_lease_acquired: 'status-cause-stream',
-    manual_override_away: 'status-cause-manual', manual_override_drowsy: 'status-cause-manual',
-    other_session_active: 'status-cause-yielded',
-    stale_evidence: 'status-cause-stale', pdh_unavailable: 'status-cause-stale', apply_failed: 'status-cause-apply-failed',
-  };
-  const cause = $derived(t(Object.hasOwn(causes, control.cause_code)
-    ? codedKey(control.cause_code, causes) : 'status-cause-unknown'));
+  const cause = $derived(t(statusCauseKey(control.cause_code)));
   const policyIssue = $derived(snapshot.verified_applied_settings.some((item) =>
     item !== null && typeof item === 'object' && 'resource_state' in item &&
     (item.resource_state === 'failed' || item.resource_state === 'degraded' || item.resource_state === 'restore_unverified'),
