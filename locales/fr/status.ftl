@@ -68,11 +68,11 @@ status-system-signals-description = Activité de Windows, source d’alimentatio
 status-keep-awake-unavailable = La préférence de maintien en éveil est indisponible.
 
 status-cause-startup-active = PowerTamer a démarré au palier Actif.
-status-cause-startup-away = PowerTamer a démarré au palier Absent.
+status-cause-startup-away = PowerTamer a démarré au palier Absence.
 status-cause-console-disconnected = La console Windows locale a été déconnectée.
 status-cause-remote-ended = Une session Windows distante a été déconnectée.
 status-cause-console-connected = La console Windows locale a été connectée.
-status-cause-idle-never = Aucun délai d’inactivité ne déclenche le palier Absent.
+status-cause-idle-never = Aucun délai d’inactivité ne déclenche le palier Absence.
 status-cause-load-unavailable = La mesure de la charge du processeur est indisponible.
 status-cause-stream-released = Une demande de diffusion à distance a été levée.
 status-cause-stream-expired = Une demande de diffusion à distance a expiré.

@@ -68,16 +68,16 @@ function Invoke-WebViewReview([string]$testCode) {
         } while (!$expected -and [DateTime]::UtcNow -lt $deadline)
         if (!$expected) { throw 'Could not verify the mock WebView2 debugging endpoint.' }
 
-        npx.cmd -y --package @playwright/cli playwright-cli -s=$cliSession attach --cdp "http://127.0.0.1:$port" | Out-Host
+        npx.cmd -y --package @playwright/cli playwright-cli "-s=$cliSession" attach --cdp "http://127.0.0.1:$port" | Out-Host
         if ($LASTEXITCODE -ne 0) { throw 'Playwright could not attach to the mock window.' }
         $attached = $true
         [IO.File]::WriteAllText($fixture, $testCode.TrimEnd() + "`n")
-        $lines = @(npx.cmd -y --package @playwright/cli playwright-cli --raw -s=$cliSession run-code "--filename=$fixture")
+        $lines = @(npx.cmd -y --package @playwright/cli playwright-cli --raw "-s=$cliSession" run-code "--filename=$fixture")
         if ($LASTEXITCODE -ne 0) { throw ($lines -join "`n") }
         return ($lines -join "`n") | ConvertFrom-Json
     } finally {
         try {
-            if ($attached) { npx.cmd -y --package @playwright/cli playwright-cli -s=$cliSession detach | Out-Host }
+            if ($attached) { npx.cmd -y --package @playwright/cli playwright-cli "-s=$cliSession" detach | Out-Host }
         } finally { Close-OwnedProcess $window $uiPath $true }
     }
 }
