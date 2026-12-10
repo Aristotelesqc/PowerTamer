@@ -1,8 +1,8 @@
 use super::*;
-use std::future::{poll_fn, ready};
+use std::future::poll_fn;
 use std::pin::Pin;
 use std::task::Poll;
-use tokio::io::{DuplexStream, duplex};
+use tokio::io::duplex;
 
 fn snapshot(revision: u64) -> Value {
     json!({
@@ -27,13 +27,13 @@ fn patch(snapshot: &Value, enabled: bool) -> PatchInput {
     .unwrap()
 }
 
-async fn request(core: &mut DuplexStream, method: &str) -> Request {
+async fn request(core: &mut (impl AsyncRead + Unpin), method: &str) -> Request {
     let request: Request = decode(receive(core).await.unwrap()).unwrap();
     assert_eq!(request.method, method);
     request
 }
 
-async fn baseline(core: &mut DuplexStream) {
+async fn baseline(core: &mut (impl AsyncRead + AsyncWrite + Unpin)) {
     let subscribe = request(core, "events.subscribe").await;
     send(
         core,
@@ -50,7 +50,7 @@ async fn baseline(core: &mut DuplexStream) {
         .unwrap();
 }
 
-async fn list(core: &mut DuplexStream) {
+async fn list(core: &mut (impl AsyncRead + AsyncWrite + Unpin)) {
     let list = request(core, "section.list").await;
     assert!(list.params.get("include_reserved").is_none());
     send(core, &list.response(Ok(json!({"sections":[snapshot(1)]}))))
@@ -72,19 +72,136 @@ async fn enqueue(mut call: Pin<&mut impl Future>) {
     );
 }
 
+fn welcome(mode: Option<&str>, session: Option<u32>) -> Value {
+    let mut frame = json!({
+        "type": "welcome", "protocol_version": VERSION, "supported_versions": [VERSION],
+        "core_version": "0.1.0", "session_id": session,
+        "capabilities": {
+            "max_frame_bytes": MAX_FRAME_BYTES, "sections": ["general"],
+            "supports_leases": false, "supports_telemetry": false
+        }
+    });
+    if let Some(mode) = mode {
+        frame["mode"] = json!(mode);
+    }
+    frame
+}
+
+async fn greet(core: &mut (impl AsyncRead + AsyncWrite + Unpin), frame: &Value) {
+    let _: Hello = decode(receive(core).await.unwrap()).unwrap();
+    send(core, frame).await.unwrap();
+}
+
+#[test]
+fn named_pipe_handshake_requires_a_matching_mode_for_each_target() {
+    tauri::async_runtime::block_on(async {
+        let session = Some(windows_pipe::session_id().unwrap());
+        for (target, matching, mismatched) in [
+            (PipeTarget::Real, "real", "mock"),
+            (PipeTarget::Mock(MockPipeTag::default()), "mock", "real"),
+        ] {
+            for (mode, expected_error) in [
+                (Some(matching), None),
+                (Some(mismatched), Some(ErrorCode::VersionMismatch)),
+                (None, Some(ErrorCode::InvalidFrame)),
+                (Some("unknown"), Some(ErrorCode::InvalidFrame)),
+            ] {
+                timeout(CONTROL_TIMEOUT * 2, async {
+                    let name = format!(
+                        "{}.Test.{}",
+                        windows_pipe::resolve_pipe_name(&target, session).unwrap(),
+                        windows_pipe::new_instance_id().unwrap()
+                    );
+                    let mut core = windows_pipe::listen(&name, true).unwrap();
+                    let frame = welcome(mode, session);
+                    let server = tokio::spawn(async move {
+                        core.connect().await.unwrap();
+                        greet(&mut core, &frame).await;
+                        if expected_error.is_none() {
+                            baseline(&mut core).await;
+                            list(&mut core).await;
+                        }
+                        assert!(matches!(receive(&mut core).await, Err(FrameError::Io(_))));
+                    });
+                    let (bridge, jobs, epoch) = Bridge::channel();
+                    let expected_mode = target.expected_mode();
+                    let task = tokio::spawn(worker(
+                        jobs,
+                        epoch,
+                        move || {
+                            let name = name.clone();
+                            async move {
+                                let mut pipe = windows_pipe::open(&name).unwrap();
+                                handshake(&mut pipe, "initial", session, expected_mode).await?;
+                                Ok((pipe, "initial".into()))
+                            }
+                        },
+                        |_, _| {},
+                    ));
+                    if let Some(code) = expected_error {
+                        let error = bridge.call(Method::List, json!({})).await.unwrap_err();
+                        assert_eq!(error.error_code, code);
+                        assert!(bridge.epoch.borrow().is_none());
+                        let mut guessed = snapshot(1);
+                        guessed["connection_epoch"] = json!("initial");
+                        assert_interrupted(
+                            bridge.patch(patch(&guessed, true)).await,
+                            "not_dispatched",
+                        );
+                    } else {
+                        let list = bridge.call(Method::List, json!({})).await.unwrap();
+                        assert_eq!(list["sections"][0]["connection_epoch"], "initial");
+                    }
+                    drop(bridge);
+                    task.await.unwrap();
+                    server.await.unwrap();
+                })
+                .await
+                .unwrap();
+            }
+        }
+    });
+}
+
 #[test]
 fn reconnect_with_equal_revisions_requires_fresh_evidence_and_never_replays() {
+    for mode in [Mode::Real, Mode::Mock] {
+        check_reconnect(mode);
+    }
+}
+
+fn check_reconnect(mode: Mode) {
+    let (matching, mismatched, origin, source) = match mode {
+        Mode::Real => ("real", "mock", "real", "core"),
+        Mode::Mock => ("mock", "real", "mock", "mock_core"),
+    };
     tauri::async_runtime::block_on(async {
         timeout(CONTROL_TIMEOUT * 5, async {
             let (old_pipe, mut old_core) = duplex(4096);
+            let (wrong_pipe, mut wrong_core) = duplex(4096);
+            let (missing_pipe, mut missing_core) = duplex(4096);
+            let (invalid_pipe, mut invalid_core) = duplex(4096);
             let (new_pipe, mut new_core) = duplex(4096);
-            let mut connections = [(old_pipe, "old".into()), (new_pipe, "new".into())].into_iter();
+            let mut connections = [
+                (old_pipe, "old"),
+                (wrong_pipe, "wrong"),
+                (missing_pipe, "missing"),
+                (invalid_pipe, "invalid"),
+                (new_pipe, "new"),
+            ]
+            .into_iter();
             let (bridge, jobs, epoch) = Bridge::channel();
             let (events, mut notices) = mpsc::unbounded_channel();
             let worker = tokio::spawn(worker(
                 jobs,
                 epoch,
-                move || ready(Ok(connections.next().unwrap())),
+                move || {
+                    let (mut pipe, id) = connections.next().unwrap();
+                    async move {
+                        handshake(&mut pipe, id, Some(42), mode).await?;
+                        Ok((pipe, id.into()))
+                    }
+                },
                 move |event, payload| {
                     events.send((event.to_owned(), payload)).unwrap();
                 },
@@ -92,6 +209,7 @@ fn reconnect_with_equal_revisions_requires_fresh_evidence_and_never_replays() {
 
             let mut initial = std::pin::pin!(bridge.call(Method::List, json!({})));
             enqueue(initial.as_mut()).await;
+            greet(&mut old_core, &welcome(Some(matching), Some(42))).await;
             baseline(&mut old_core).await;
             let (notice, old_resync) = notices.recv().await.unwrap();
             assert_eq!(notice, "sections-resynced");
@@ -106,8 +224,8 @@ fn reconnect_with_equal_revisions_requires_fresh_evidence_and_never_replays() {
             assert!(write.params.get("connection_epoch").is_none());
 
             // A read ahead of the queued patches can start the next connection.
-            let mut reread = std::pin::pin!(bridge.call(Method::List, json!({})));
-            enqueue(reread.as_mut()).await;
+            let mut wrong = std::pin::pin!(bridge.call(Method::List, json!({})));
+            enqueue(wrong.as_mut()).await;
             let mut queued = std::pin::pin!(bridge.patch(patch(&old, false)));
             enqueue(queued.as_mut()).await;
             let mut queued_unpolled = std::pin::pin!(bridge.patch(patch(&old, false)));
@@ -120,6 +238,32 @@ fn reconnect_with_equal_revisions_requires_fresh_evidence_and_never_replays() {
                 notices.recv().await.unwrap(),
                 ("sections-resynced".into(), Value::Null)
             );
+            greet(&mut wrong_core, &welcome(Some(mismatched), Some(42))).await;
+            assert_eq!(
+                wrong.await.unwrap_err().error_code,
+                ErrorCode::VersionMismatch
+            );
+            assert!(matches!(
+                receive(&mut wrong_core).await,
+                Err(FrameError::Io(_))
+            ));
+            for (core, mode) in [
+                (&mut missing_core, None),
+                (&mut invalid_core, Some("unknown")),
+            ] {
+                let mut read = std::pin::pin!(bridge.call(Method::List, json!({})));
+                enqueue(read.as_mut()).await;
+                greet(core, &welcome(mode, Some(42))).await;
+                assert_eq!(read.await.unwrap_err().error_code, ErrorCode::InvalidFrame);
+                assert!(matches!(receive(core).await, Err(FrameError::Io(_))));
+                assert!(bridge.epoch.borrow().is_none());
+                assert_interrupted(bridge.patch(patch(&old, true)).await, "not_dispatched");
+            }
+
+            let mut reread = std::pin::pin!(bridge.call(Method::List, json!({})));
+            enqueue(reread.as_mut()).await;
+            greet(&mut new_core, &welcome(Some(matching), Some(42))).await;
+            assert!(bridge.epoch.borrow().is_none());
             baseline(&mut new_core).await;
             let (notice, new_resync) = notices.recv().await.unwrap();
             assert_eq!(notice, "sections-resynced");
@@ -144,7 +288,7 @@ fn reconnect_with_equal_revisions_requires_fresh_evidence_and_never_replays() {
                 &mut new_core,
                 &json!({
                     "envelope":"event", "schema_version":VERSION, "topic":"section.changed",
-                    "seq":1, "ts":"", "mono_ms":0, "origin":"mock", "source":"mock_core",
+                    "seq":1, "ts":"", "mono_ms":0, "origin":origin, "source":source,
                     "payload": {"section":"general", "revision":2, "snapshot":snapshot(2)}
                 }),
             )
