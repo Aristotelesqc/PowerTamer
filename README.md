@@ -5,11 +5,18 @@ debugging port, against the core in `--mock` mode. All data is simulated; nothin
 real machine. The window uses Mica, so each capture paints WinUI's `SolidBackgroundFillColorBase`
 (#F3F3F3 light, #202020 dark) behind the page as a stand-in.
 
-This branch holds images only and is never merged. Folders: `pr-<number>/<commit>/`.
+This branch holds screenshots and their review evidence and is never merged. Folders: `pr-<number>/<commit>/`.
 File names: `<scenario>-<page>-<lang>-<scheme>-<width>.png`; `<scenario>-report.json` lists
 the checks that passed and failed.
 
 ## Runs
+
+- [pr-197/d41e475](pr-197/d41e475/) — Pass 3 native Windows settings review, scenario default, 2026-12-10.
+  332 checks passed, 0 failed. Includes all four pages in English and French,
+  wide and narrow, plus state and keyboard examples. Compare the [prior settings shell](pr-141/a67f27b/).
+  [Published source and executable hashes](pr-197/d41e475/MANIFEST.md).
+- [pr-196/d41e475](pr-196/d41e475/) — Shared radio primitive in the actual Tiers page on the same
+  composed #197 build. Includes the checked disabled Custom option and French text at 200 percent.
 
 - [pr-114/4681bf8](pr-114/4681bf8/) — PR #114, first settings pages, scenario `default`, 2026-12-05:
   276 checks passed, 1 failed (focus after Escape in the narrow drawer).

@@ -1,0 +1,716 @@
+{
+  "scenario": "default",
+  "assemblyCommit": "d41e475b1c355fed5fcacff84f408286e224ac1b",
+  "primitiveCommit": "6e6120d4b8d4e7c4cf5935cd0e0953216c63a357",
+  "scope": "Tiers-page subset of the composed native WebView2 run. The images exercise the shared radio primitive in its actual #197 consumer.",
+  "defaultViewport": {
+    "width": 960,
+    "height": 760
+  },
+  "screenshotBackdrop": "Temporary WinUI SolidBackgroundFillColorBase on html for CDP captures of Mica (#F3F3F3 light, #202020 dark). Removed after each capture.",
+  "screenshots": [
+    "default-tiers-en-light-960.png",
+    "default-tiers-en-dark-960.png",
+    "default-tiers-en-light-600.png",
+    "default-tiers-en-dark-600.png",
+    "default-tiers-en-dark-600-limits-open.png",
+    "default-tiers-en-dark-600-limits-gap.png",
+    "default-tiers-custom-en-dark-600.png",
+    "default-tiers-fr-light-960.png",
+    "default-tiers-fr-dark-960.png",
+    "default-tiers-fr-light-600.png",
+    "default-tiers-fr-dark-600.png",
+    "default-tiers-fr-dark-600-limits-text-200.png",
+    "default-tiers-fr-dark-480-limits-text-200.png"
+  ],
+  "passed": [
+    {
+      "page": "tiers",
+      "step": "Navigate by click",
+      "lang": "en",
+      "width": 960,
+      "scheme": "light"
+    },
+    {
+      "page": "tiers",
+      "step": "Heading",
+      "lang": "en",
+      "width": 960,
+      "scheme": "light"
+    },
+    {
+      "page": "tiers",
+      "step": "Simulated provenance",
+      "lang": "en",
+      "width": 960,
+      "scheme": "light"
+    },
+    {
+      "page": "tiers",
+      "step": "switch Automatic tiers",
+      "lang": "en",
+      "width": 960,
+      "scheme": "light"
+    },
+    {
+      "page": "tiers",
+      "step": "combobox Switch to Away after",
+      "lang": "en",
+      "width": 960,
+      "scheme": "light"
+    },
+    {
+      "page": "tiers",
+      "step": "radiogroup Drowsy sensitivity",
+      "lang": "en",
+      "width": 960,
+      "scheme": "light"
+    },
+    {
+      "page": "tiers",
+      "step": "button Custom Drowsy limits",
+      "lang": "en",
+      "width": 960,
+      "scheme": "light"
+    },
+    {
+      "page": "tiers",
+      "step": "Cards and expander show decorative Segoe Fluent glyphs",
+      "lang": "en",
+      "width": 960,
+      "scheme": "light"
+    },
+    {
+      "page": "tiers",
+      "step": "Tiers shows no manual test, current value, or source line",
+      "lang": "en",
+      "width": 960,
+      "scheme": "light"
+    },
+    {
+      "page": "tiers",
+      "step": "Content fits viewport width",
+      "lang": "en",
+      "width": 960,
+      "scheme": "light"
+    },
+    {
+      "page": "tiers",
+      "step": "Capture page",
+      "lang": "en",
+      "width": 960,
+      "scheme": "light"
+    },
+    {
+      "page": "tiers",
+      "step": "Navigate by click",
+      "lang": "en",
+      "width": 960,
+      "scheme": "dark"
+    },
+    {
+      "page": "tiers",
+      "step": "Heading",
+      "lang": "en",
+      "width": 960,
+      "scheme": "dark"
+    },
+    {
+      "page": "tiers",
+      "step": "Simulated provenance",
+      "lang": "en",
+      "width": 960,
+      "scheme": "dark"
+    },
+    {
+      "page": "tiers",
+      "step": "switch Automatic tiers",
+      "lang": "en",
+      "width": 960,
+      "scheme": "dark"
+    },
+    {
+      "page": "tiers",
+      "step": "combobox Switch to Away after",
+      "lang": "en",
+      "width": 960,
+      "scheme": "dark"
+    },
+    {
+      "page": "tiers",
+      "step": "radiogroup Drowsy sensitivity",
+      "lang": "en",
+      "width": 960,
+      "scheme": "dark"
+    },
+    {
+      "page": "tiers",
+      "step": "button Custom Drowsy limits",
+      "lang": "en",
+      "width": 960,
+      "scheme": "dark"
+    },
+    {
+      "page": "tiers",
+      "step": "Cards and expander show decorative Segoe Fluent glyphs",
+      "lang": "en",
+      "width": 960,
+      "scheme": "dark"
+    },
+    {
+      "page": "tiers",
+      "step": "Tiers shows no manual test, current value, or source line",
+      "lang": "en",
+      "width": 960,
+      "scheme": "dark"
+    },
+    {
+      "page": "tiers",
+      "step": "Content fits viewport width",
+      "lang": "en",
+      "width": 960,
+      "scheme": "dark"
+    },
+    {
+      "page": "tiers",
+      "step": "Capture page",
+      "lang": "en",
+      "width": 960,
+      "scheme": "dark"
+    },
+    {
+      "page": "tiers",
+      "step": "Navigate by click",
+      "lang": "en",
+      "width": 600,
+      "scheme": "light"
+    },
+    {
+      "page": "tiers",
+      "step": "Heading",
+      "lang": "en",
+      "width": 600,
+      "scheme": "light"
+    },
+    {
+      "page": "tiers",
+      "step": "Simulated provenance",
+      "lang": "en",
+      "width": 600,
+      "scheme": "light"
+    },
+    {
+      "page": "tiers",
+      "step": "switch Automatic tiers",
+      "lang": "en",
+      "width": 600,
+      "scheme": "light"
+    },
+    {
+      "page": "tiers",
+      "step": "combobox Switch to Away after",
+      "lang": "en",
+      "width": 600,
+      "scheme": "light"
+    },
+    {
+      "page": "tiers",
+      "step": "radiogroup Drowsy sensitivity",
+      "lang": "en",
+      "width": 600,
+      "scheme": "light"
+    },
+    {
+      "page": "tiers",
+      "step": "button Custom Drowsy limits",
+      "lang": "en",
+      "width": 600,
+      "scheme": "light"
+    },
+    {
+      "page": "tiers",
+      "step": "Cards and expander show decorative Segoe Fluent glyphs",
+      "lang": "en",
+      "width": 600,
+      "scheme": "light"
+    },
+    {
+      "page": "tiers",
+      "step": "Tiers shows no manual test, current value, or source line",
+      "lang": "en",
+      "width": 600,
+      "scheme": "light"
+    },
+    {
+      "page": "tiers",
+      "step": "Content fits viewport width",
+      "lang": "en",
+      "width": 600,
+      "scheme": "light"
+    },
+    {
+      "page": "tiers",
+      "step": "Capture page",
+      "lang": "en",
+      "width": 600,
+      "scheme": "light"
+    },
+    {
+      "page": "tiers",
+      "step": "Navigate by click",
+      "lang": "en",
+      "width": 600,
+      "scheme": "dark"
+    },
+    {
+      "page": "tiers",
+      "step": "Heading",
+      "lang": "en",
+      "width": 600,
+      "scheme": "dark"
+    },
+    {
+      "page": "tiers",
+      "step": "Simulated provenance",
+      "lang": "en",
+      "width": 600,
+      "scheme": "dark"
+    },
+    {
+      "page": "tiers",
+      "step": "switch Automatic tiers",
+      "lang": "en",
+      "width": 600,
+      "scheme": "dark"
+    },
+    {
+      "page": "tiers",
+      "step": "combobox Switch to Away after",
+      "lang": "en",
+      "width": 600,
+      "scheme": "dark"
+    },
+    {
+      "page": "tiers",
+      "step": "radiogroup Drowsy sensitivity",
+      "lang": "en",
+      "width": 600,
+      "scheme": "dark"
+    },
+    {
+      "page": "tiers",
+      "step": "button Custom Drowsy limits",
+      "lang": "en",
+      "width": 600,
+      "scheme": "dark"
+    },
+    {
+      "page": "tiers",
+      "step": "Cards and expander show decorative Segoe Fluent glyphs",
+      "lang": "en",
+      "width": 600,
+      "scheme": "dark"
+    },
+    {
+      "page": "tiers",
+      "step": "Tiers shows no manual test, current value, or source line",
+      "lang": "en",
+      "width": 600,
+      "scheme": "dark"
+    },
+    {
+      "page": "tiers",
+      "step": "Content fits viewport width",
+      "lang": "en",
+      "width": 600,
+      "scheme": "dark"
+    },
+    {
+      "page": "tiers",
+      "step": "Capture page",
+      "lang": "en",
+      "width": 600,
+      "scheme": "dark"
+    },
+    {
+      "page": "tiers",
+      "step": "ArrowDown and Enter select Tiers and focus its heading",
+      "lang": "en",
+      "scheme": "dark",
+      "width": 600
+    },
+    {
+      "page": "tiers",
+      "step": "Read original Tiers settings and inheritance"
+    },
+    {
+      "page": "tiers",
+      "step": "Away writes keep the tier controls enabled and the trigger width stable"
+    },
+    {
+      "page": "tiers",
+      "step": "Choose Cautious and see the core-confirmed preset"
+    },
+    {
+      "page": "tiers",
+      "step": "Open custom limits and check the three paired input rows"
+    },
+    {
+      "page": "tiers",
+      "step": "Capture the open custom limits"
+    },
+    {
+      "page": "tiers",
+      "step": "An out-of-range blur describes the inline error and announces it"
+    },
+    {
+      "page": "tiers",
+      "step": "Save focuses the gap error without committing"
+    },
+    {
+      "page": "tiers",
+      "step": "Capture the inline gap error"
+    },
+    {
+      "page": "tiers",
+      "step": "Save custom limits in one core revision"
+    },
+    {
+      "page": "tiers",
+      "step": "Capture the checked and disabled Custom preset and expanded limits"
+    },
+    {
+      "page": "tiers",
+      "step": "Reset to inherited Balanced and clear the Modified note"
+    },
+    {
+      "page": "tiers",
+      "step": "Restore original Tiers values and inheritance"
+    },
+    {
+      "page": "tiers",
+      "step": "Restore original custom limits expansion"
+    },
+    {
+      "page": "tiers",
+      "step": "Navigate by click",
+      "lang": "fr",
+      "width": 960,
+      "scheme": "light"
+    },
+    {
+      "page": "tiers",
+      "step": "Heading",
+      "lang": "fr",
+      "width": 960,
+      "scheme": "light"
+    },
+    {
+      "page": "tiers",
+      "step": "Simulated provenance",
+      "lang": "fr",
+      "width": 960,
+      "scheme": "light"
+    },
+    {
+      "page": "tiers",
+      "step": "switch Paliers automatiques",
+      "lang": "fr",
+      "width": 960,
+      "scheme": "light"
+    },
+    {
+      "page": "tiers",
+      "step": "combobox Passer en Absence après",
+      "lang": "fr",
+      "width": 960,
+      "scheme": "light"
+    },
+    {
+      "page": "tiers",
+      "step": "radiogroup Sensibilité de la somnolence",
+      "lang": "fr",
+      "width": 960,
+      "scheme": "light"
+    },
+    {
+      "page": "tiers",
+      "step": "button Limites personnalisées de Somnolence",
+      "lang": "fr",
+      "width": 960,
+      "scheme": "light"
+    },
+    {
+      "page": "tiers",
+      "step": "Cards and expander show decorative Segoe Fluent glyphs",
+      "lang": "fr",
+      "width": 960,
+      "scheme": "light"
+    },
+    {
+      "page": "tiers",
+      "step": "Tiers shows no manual test, current value, or source line",
+      "lang": "fr",
+      "width": 960,
+      "scheme": "light"
+    },
+    {
+      "page": "tiers",
+      "step": "Content fits viewport width",
+      "lang": "fr",
+      "width": 960,
+      "scheme": "light"
+    },
+    {
+      "page": "tiers",
+      "step": "Capture page",
+      "lang": "fr",
+      "width": 960,
+      "scheme": "light"
+    },
+    {
+      "page": "tiers",
+      "step": "Navigate by click",
+      "lang": "fr",
+      "width": 960,
+      "scheme": "dark"
+    },
+    {
+      "page": "tiers",
+      "step": "Heading",
+      "lang": "fr",
+      "width": 960,
+      "scheme": "dark"
+    },
+    {
+      "page": "tiers",
+      "step": "Simulated provenance",
+      "lang": "fr",
+      "width": 960,
+      "scheme": "dark"
+    },
+    {
+      "page": "tiers",
+      "step": "switch Paliers automatiques",
+      "lang": "fr",
+      "width": 960,
+      "scheme": "dark"
+    },
+    {
+      "page": "tiers",
+      "step": "combobox Passer en Absence après",
+      "lang": "fr",
+      "width": 960,
+      "scheme": "dark"
+    },
+    {
+      "page": "tiers",
+      "step": "radiogroup Sensibilité de la somnolence",
+      "lang": "fr",
+      "width": 960,
+      "scheme": "dark"
+    },
+    {
+      "page": "tiers",
+      "step": "button Limites personnalisées de Somnolence",
+      "lang": "fr",
+      "width": 960,
+      "scheme": "dark"
+    },
+    {
+      "page": "tiers",
+      "step": "Cards and expander show decorative Segoe Fluent glyphs",
+      "lang": "fr",
+      "width": 960,
+      "scheme": "dark"
+    },
+    {
+      "page": "tiers",
+      "step": "Tiers shows no manual test, current value, or source line",
+      "lang": "fr",
+      "width": 960,
+      "scheme": "dark"
+    },
+    {
+      "page": "tiers",
+      "step": "Content fits viewport width",
+      "lang": "fr",
+      "width": 960,
+      "scheme": "dark"
+    },
+    {
+      "page": "tiers",
+      "step": "Capture page",
+      "lang": "fr",
+      "width": 960,
+      "scheme": "dark"
+    },
+    {
+      "page": "tiers",
+      "step": "Navigate by click",
+      "lang": "fr",
+      "width": 600,
+      "scheme": "light"
+    },
+    {
+      "page": "tiers",
+      "step": "Heading",
+      "lang": "fr",
+      "width": 600,
+      "scheme": "light"
+    },
+    {
+      "page": "tiers",
+      "step": "Simulated provenance",
+      "lang": "fr",
+      "width": 600,
+      "scheme": "light"
+    },
+    {
+      "page": "tiers",
+      "step": "switch Paliers automatiques",
+      "lang": "fr",
+      "width": 600,
+      "scheme": "light"
+    },
+    {
+      "page": "tiers",
+      "step": "combobox Passer en Absence après",
+      "lang": "fr",
+      "width": 600,
+      "scheme": "light"
+    },
+    {
+      "page": "tiers",
+      "step": "radiogroup Sensibilité de la somnolence",
+      "lang": "fr",
+      "width": 600,
+      "scheme": "light"
+    },
+    {
+      "page": "tiers",
+      "step": "button Limites personnalisées de Somnolence",
+      "lang": "fr",
+      "width": 600,
+      "scheme": "light"
+    },
+    {
+      "page": "tiers",
+      "step": "Cards and expander show decorative Segoe Fluent glyphs",
+      "lang": "fr",
+      "width": 600,
+      "scheme": "light"
+    },
+    {
+      "page": "tiers",
+      "step": "Tiers shows no manual test, current value, or source line",
+      "lang": "fr",
+      "width": 600,
+      "scheme": "light"
+    },
+    {
+      "page": "tiers",
+      "step": "Content fits viewport width",
+      "lang": "fr",
+      "width": 600,
+      "scheme": "light"
+    },
+    {
+      "page": "tiers",
+      "step": "Capture page",
+      "lang": "fr",
+      "width": 600,
+      "scheme": "light"
+    },
+    {
+      "page": "tiers",
+      "step": "Navigate by click",
+      "lang": "fr",
+      "width": 600,
+      "scheme": "dark"
+    },
+    {
+      "page": "tiers",
+      "step": "Heading",
+      "lang": "fr",
+      "width": 600,
+      "scheme": "dark"
+    },
+    {
+      "page": "tiers",
+      "step": "Simulated provenance",
+      "lang": "fr",
+      "width": 600,
+      "scheme": "dark"
+    },
+    {
+      "page": "tiers",
+      "step": "switch Paliers automatiques",
+      "lang": "fr",
+      "width": 600,
+      "scheme": "dark"
+    },
+    {
+      "page": "tiers",
+      "step": "combobox Passer en Absence après",
+      "lang": "fr",
+      "width": 600,
+      "scheme": "dark"
+    },
+    {
+      "page": "tiers",
+      "step": "radiogroup Sensibilité de la somnolence",
+      "lang": "fr",
+      "width": 600,
+      "scheme": "dark"
+    },
+    {
+      "page": "tiers",
+      "step": "button Limites personnalisées de Somnolence",
+      "lang": "fr",
+      "width": 600,
+      "scheme": "dark"
+    },
+    {
+      "page": "tiers",
+      "step": "Cards and expander show decorative Segoe Fluent glyphs",
+      "lang": "fr",
+      "width": 600,
+      "scheme": "dark"
+    },
+    {
+      "page": "tiers",
+      "step": "Tiers shows no manual test, current value, or source line",
+      "lang": "fr",
+      "width": 600,
+      "scheme": "dark"
+    },
+    {
+      "page": "tiers",
+      "step": "Content fits viewport width",
+      "lang": "fr",
+      "width": 600,
+      "scheme": "dark"
+    },
+    {
+      "page": "tiers",
+      "step": "Capture page",
+      "lang": "fr",
+      "width": 600,
+      "scheme": "dark"
+    },
+    {
+      "page": "tiers",
+      "step": "Capture French custom limits at 600 and 480 px with 200% text",
+      "lang": "fr",
+      "scheme": "dark",
+      "textScale": "200%"
+    }
+  ],
+  "failed": [],
+  "consoleErrors": [],
+  "nativeEvidencePending": [
+    "Narrator",
+    "Windows Contrast Themes"
+  ]
+}
