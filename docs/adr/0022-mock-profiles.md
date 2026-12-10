@@ -43,8 +43,9 @@ release policy to their governing decisions.
 - The paired launcher selects the runtime mode, canonical tag and mock profile before either
   executable starts. Both executables accept the same typed mock-only selection
   (`--mock-profile=conformance` or `--mock-profile=exploratory`). Existing mock launches that omit
-  the profile request conformance. An unknown, repeated or real-mode profile argument fails
-  startup. A window or scenario selector cannot change the launch target or profile.
+  the profile request conformance in a profile-aware pair. This default selects the expected
+  profile and still requires handshake verification. An unknown, repeated or real-mode profile
+  argument fails startup. A window or scenario selector cannot change the launch target or profile.
 - Keep ADR 0018's real pipe, exact mock pipe namespace and canonical tag rules. One server owns
   each mock session and tag regardless of mock profile. Use different tags for concurrent mock
   instances. A tag does not select or attest a profile.
@@ -57,7 +58,11 @@ release policy to their governing decisions.
   bound to its selected target with zero fallback across modes, profiles or tags. After
   disconnect, invalidate eligibility and runtime experiment state and require a fresh verified
   handshake and snapshot before re-enabling interactions. Interrupted writes are never replayed.
-  Upgrade the two profile-aware development executables as a pair.
+  Upgrade the two profile-aware development executables as a pair. A pre-profile client omits
+  the required mock `hello` field, and a pre-profile server omits the required mock `welcome`
+  field. The profile-aware endpoint rejects each mixed-version launch and closes the connection.
+  The selected profile remains unavailable. An omitted CLI profile still requires the
+  profile-aware client to send and verify conformance explicitly.
 - Choose window activation and WebView2 storage identity before either is initialized. Both
   add mock profile to ADR 0018's session and canonical tag scope, so a mismatched launch cannot
   activate the other profile's window or reuse its cache. The optional mock tray launches
@@ -75,6 +80,14 @@ disconnect. The adapter holds illustrative fixtures or interaction state in memo
 a separate interface for experiments. View routing uses the host's verified capability. Browser
 state, route names and request arguments cannot enable adapter commands. Content without
 authorized simulated behavior may show an explanatory preview or an inert control.
+
+Bind verified admission and each adapter command to the current connection generation. Check
+that generation at dispatch, before committing asynchronous adapter state, and before delivering
+results or events to the view. A disconnect or replacement invalidates the generation and its
+runtime state. A result from that generation cannot mutate or repopulate a fresh generation,
+even after reconnecting with the same session, tag and profile. Local illustrative drafts may
+survive for explicit review. Identify them as drafts and require a new user action after fresh
+admission to submit them.
 
 This is the full extent of the exception to ADR 0006 §5's UI-side mock prohibition. An experiment
 has its own models and event handlers. It has no access to the real settings, hardware, system
@@ -156,7 +169,11 @@ require explicit profile gating and exclusion from conformance, real and `stable
 - Prove a real core and both mock profiles can coexist using distinct isolated targets. Verify
   same-tag collisions, unknown/missing/wrong profiles, peer and session mismatches, reconnect,
   scope of WebView2 data, and Settings and Quit routing when the mock tray is enabled. Demonstrate
-  fresh state after reconnect and zero automatic replay.
+  fresh state after reconnect and zero automatic replay. Exercise both mixed-version directions
+  and absent, invalid and mismatched fields at initial connect and reconnect, including the
+  omitted CLI default. Delay an exploratory command and result across disconnect and reconnect.
+  Verify the new generation's state and view remain unchanged and the user must explicitly
+  resubmit any retained local draft.
 - Exercise one unpromoted workflow in exploratory mode before introducing its production contract.
   Verify direct navigation and adapter calls cannot activate it in conformance, real mode or a
   disconnected window. Use keyboard and Narrator checks along with English and French layouts
