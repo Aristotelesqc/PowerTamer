@@ -10,6 +10,7 @@ export interface AccentRamp {
 export interface ShellState {
   language: string;
   mica: boolean;
+  mock_launch?: boolean;
   accent: AccentRamp | null;
 }
 

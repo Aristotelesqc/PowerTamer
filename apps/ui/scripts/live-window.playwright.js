@@ -24,11 +24,11 @@ async (page, {
     en: {
       headings: { status: 'Status', general: 'General', 'keep-awake': 'Keep-awake', tiers: 'Tiers' },
       navigation: 'Settings navigation', menu: 'Menu', closeMenu: 'Close menu', simulated: 'Simulated data',
-      statusRows: ['Effective tier', 'Windows and device settings'],
+      statusTier: 'Effective tier', signals: 'System signals', tierOverview: 'How the three tiers work',
       language: 'Language', tray: 'Show the PowerTamer tray icon', startup: 'Start with Windows',
       awake: 'Keep the PC awake', competitors: 'Other keep-awake tools', tiers: 'Automatic tiers',
       awayIdle: 'Switch to Away after', followWindows: 'Match display turn-off timeout',
-      drowsyPreset: 'Drowsy profile', customLimits: 'Custom Drowsy limits',
+      drowsyPreset: 'Drowsy sensitivity', customLimits: 'Custom Drowsy limits',
       dwell: 'Low load needed for', confirm: 'Exit confirmation delay',
       pairs: ['Busiest core', 'Total CPU load', 'Busy cores'],
       busyCoresExample: 'Sum of loads from cores above the floor (e.g., 2 cores at 15% = 0.3).',
@@ -39,11 +39,11 @@ async (page, {
     fr: {
       headings: { status: 'État', general: 'Général', 'keep-awake': 'Maintien en éveil', tiers: 'Paliers' },
       navigation: 'Navigation dans les paramètres', menu: 'Menu', closeMenu: 'Fermer le menu', simulated: 'Données simulées',
-      statusRows: ['Palier en cours', 'Paramètres de Windows et des appareils'],
+      statusTier: 'Palier en cours', signals: 'Signaux système', tierOverview: 'Fonctionnement des trois paliers',
       language: 'Langue', tray: 'Afficher l’icône PowerTamer dans la zone de notification', startup: 'Démarrer avec Windows',
       awake: 'Garder le PC éveillé', competitors: 'Autres outils de maintien en éveil', tiers: 'Paliers automatiques',
       awayIdle: 'Passer en Absence après', followWindows: 'Selon le délai d’extinction de l’écran',
-      drowsyPreset: 'Profil de Somnolence', customLimits: 'Limites personnalisées de Somnolence',
+      drowsyPreset: 'Sensibilité de la somnolence', customLimits: 'Limites personnalisées de Somnolence',
       dwell: 'Faible charge pendant', confirm: 'Délai de confirmation avant la sortie',
       pairs: ['Cœur le plus chargé', 'Charge CPU globale', 'Cœurs occupés'],
       busyCoresExample: 'Somme de la charge des cœurs actifs au-delà du seuil (ex. 2 cœurs à 15 % = 0,3).',
@@ -61,7 +61,6 @@ async (page, {
   const dwellRow = page.locator('[data-setting="drowsy_dwell_sec"]');
   let initialViewport;
   let initialLocale;
-  let initialLocaleWasDefault;
   let initialPage;
   let initialLanguage;
   let position = { page: 'window', step: 'prepare' };
@@ -194,11 +193,11 @@ async (page, {
     await check(id, 'Heading', () => visible(heading(id, lang)), variant);
     await check(id, 'Simulated provenance', () => visible(main.getByText(labels.simulated, { exact: true })), variant);
     const controls = {
-      status: labels.statusRows.map((name) => ['region', name]),
+      status: [['region', labels.statusTier], ['switch', labels.awake], ['button', labels.signals]],
       general: [['combobox', labels.language], ['region', labels.tray], ['region', labels.startup]],
       'keep-awake': [['switch', labels.awake], ['region', labels.competitors]],
       tiers: [
-        ['switch', labels.tiers], ['combobox', labels.awayIdle], ['combobox', labels.drowsyPreset],
+        ['switch', labels.tiers], ['combobox', labels.awayIdle], ['radiogroup', labels.drowsyPreset],
         ['button', labels.customLimits],
       ],
     };
@@ -209,7 +208,7 @@ async (page, {
       await check(id, 'Cards and expander show decorative Segoe Fluent glyphs', async () => {
         for (const [role, name, codepoint] of [
           ['region', labels.tiers, 0xE7E8], ['region', labels.awayIdle, 0xE917],
-          ['region', labels.drowsyPreset, 0xE9E9], ['button', labels.customLimits, 0xE713],
+          ['region', labels.tierOverview, 0xE946], ['button', labels.customLimits, 0xE713],
         ]) {
           const glyph = main.getByRole(role, { name, exact: true }).locator('[aria-hidden="true"] > .pt-card-glyph');
           await visible(glyph);
@@ -270,6 +269,19 @@ async (page, {
             await page.evaluate(() => window.scrollTo(0, 0));
             await capture(id, lang, scheme, width);
           }, captureVariant);
+          if (extras && id === 'status' && ((lang === 'en' && scheme === 'light' && width >= 760) ||
+              (lang === 'fr' && scheme === 'dark' && width === 600))) {
+            await check('status', 'Capture expanded system signals', async () => {
+              const signals = main.getByRole('button', { name: copy[lang].signals, exact: true });
+              await signals.click(options);
+              try {
+                equal(await signals.getAttribute('aria-expanded', options), 'true');
+                await capture('status-signals', lang, scheme, width);
+              } finally {
+                await signals.click(options);
+              }
+            }, captureVariant);
+          }
         }
       }
     }
@@ -374,9 +386,7 @@ async (page, {
       await navigate('general', 'en');
     });
     if (!opened) return;
-    const localeReset = languageRow.getByRole('button', { name: /^Reset/ });
-    const order = [locale];
-    if (await localeReset.isVisible()) order.push(localeReset);
+    const order = [locale, main.getByRole('button', { name: 'Build and diagnostics', exact: true })];
     await check('general', 'Tab and Shift+Tab follow the settings order', async () => {
       await focused(heading('general', 'en'));
       for (const control of order) {
@@ -386,6 +396,24 @@ async (page, {
       for (const control of order.slice(0, -1).reverse()) {
         await page.keyboard.press('Shift+Tab');
         await focused(control);
+      }
+    });
+
+    await check('general', 'Explicit Windows language and inherited language use distinct provenance', async () => {
+      const read = () => page.evaluate(async () => {
+        const snapshot = await window.__TAURI_INTERNALS__.invoke('section_get', { params: { section: 'general' } });
+        return snapshot.desired_settings.values.locale;
+      });
+      try {
+        await locale.selectOption('system', options);
+        await waitForValue(locale, 'value', 'system');
+        equal((await read()).source_profile_id, 'baseline');
+        equal((await read()).value, 'system');
+        await locale.selectOption(':inherit', options);
+        await waitForValue(locale, 'value', ':inherit');
+        equal((await read()).source_profile_id, 'defaults');
+      } finally {
+        await changeLanguage('en', 'en');
       }
     });
 
@@ -401,7 +429,13 @@ async (page, {
     const control = (role, name) => main.getByRole(role, { name, exact: true });
     const enabled = control('switch', labels.tiers);
     const away = control('combobox', labels.awayIdle);
-    const preset = control('combobox', labels.drowsyPreset);
+    const preset = control('radiogroup', labels.drowsyPreset);
+    const presetRadio = (value) => preset.locator(`input[value="${value}"]`);
+    const waitForPreset = (value) => presetRadio(value).and(page.locator(':checked')).waitFor(options);
+    const selectPreset = async (value) => {
+      await presetRadio(value).click(options);
+      await waitForPreset(value);
+    };
     const expander = control('button', labels.customLimits);
     const dwell = control('combobox', labels.dwell);
     const confirm = control('combobox', labels.confirm);
@@ -471,7 +505,7 @@ async (page, {
       equal(snapshot.capability.simulated, true);
       equal(snapshot.capability.write_role, 'authorized_writer');
       originalExpanded = await expander.getAttribute('aria-expanded', options);
-      originalPreset = await preset.inputValue(options);
+      originalPreset = await preset.locator('input:checked').inputValue(options);
       originalAway = await away.inputValue(options);
       original = Object.fromEntries(editedFields.map((field) => [field, snapshot.desired_settings.values[field]]));
     });
@@ -512,11 +546,11 @@ async (page, {
       });
 
       const cautious = await check('tiers', 'Choose Cautious and see the core-confirmed preset', async () => {
-        if (originalPreset === 'cautious') await select(preset, 'balanced');
-        await select(preset, 'cautious');
+        if (originalPreset === 'cautious') await selectPreset('balanced');
+        await selectPreset('cautious');
         await visible(expander.getByText(/Cautious.* · after .*5 min/));
         equal((await readTiers()).desired_settings.values.drowsy_dwell_sec.value, 300);
-        equal(await preset.locator('option[value="custom"]').count(), 0);
+        equal(await presetRadio('custom').count(), 0);
       });
       if (!cautious) return;
 
@@ -576,7 +610,7 @@ async (page, {
         await enter.press('Tab', options);
         await exit.fill('55', options);
         await save.click(options);
-        await waitForValue(preset, 'value', 'custom');
+        await waitForPreset('custom');
         await visible(expander.getByText('Modified', { exact: true }));
         const after = await readTiers();
         equal(after.revision, before.revision + 1);
@@ -585,9 +619,17 @@ async (page, {
         equal(after.desired_settings.values.drowsy_exit_core_pct.value, 55);
       });
 
+      if (extras) {
+        await check('tiers', 'Capture the checked and disabled Custom preset and expanded limits', async () => {
+          await waitForPreset('custom');
+          equal(await presetRadio('custom').isDisabled(options), true);
+          await capture('tiers-custom', 'en', 'dark', page.viewportSize().width);
+        });
+      }
+
       await check('tiers', 'Reset to inherited Balanced and clear the Modified note', async () => {
         await reset.click(options);
-        await waitForValue(preset, 'value', 'balanced');
+        await waitForPreset('balanced');
         await visible(expander.getByText(/Balanced.* · after .*2 min/));
         equal(await expander.getByText('Modified', { exact: true }).count(), 0);
         const { values } = (await readTiers()).desired_settings;
@@ -599,13 +641,13 @@ async (page, {
       if (await save.isVisible() && await save.isEnabled(options)) {
         await check('tiers', 'Clear an uncommitted draft before restoration', async () => {
           await reset.click(options);
-          await waitForValue(preset, 'value', 'balanced');
+          await waitForPreset('balanced');
         });
       }
       await check('tiers', 'Restore original Tiers values and inheritance', async () => {
         await restore();
         await waitForValue(away, 'value', originalAway);
-        await waitForValue(preset, 'value', originalPreset);
+        await waitForPreset(originalPreset);
       });
       await check('tiers', 'Restore original custom limits expansion', async () => {
         if (await expander.getAttribute('aria-expanded', options) !== originalExpanded) await expander.click(options);
@@ -674,7 +716,6 @@ async (page, {
       await check('general', 'Read the original language preference', async () => {
         await navigate('general', initialLanguage);
         initialLocale = await locale.inputValue(options);
-        initialLocaleWasDefault = !(await languageRow.getByRole('button', { name: /^(Reset|Rétablir)/ }).isVisible());
       });
       await check('general', 'Select and confirm English', () => changeLanguage('en', 'en'));
       if (await documentLanguage() === 'en') {
@@ -716,11 +757,7 @@ async (page, {
       await check('general', 'Restore the original language preference', async () => {
         await navigate('general', await documentLanguage());
         if (await locale.inputValue(options) === initialLocale) return;
-        if (initialLocaleWasDefault) {
-          await languageRow.getByRole('button', { name: /^(Reset|Rétablir)/ }).click(options);
-        } else {
-          await locale.selectOption(initialLocale, options);
-        }
+        await locale.selectOption(initialLocale, options);
         await waitForValue(locale, 'value', initialLocale);
         equal(await documentLanguage(), initialLanguage);
       });

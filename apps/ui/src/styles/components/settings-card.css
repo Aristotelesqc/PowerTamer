@@ -60,3 +60,7 @@
 .pt-card-control {
   max-inline-size: 100%;
 }
+
+.pt-card[data-variant="stacked"] {
+  display: grid;
+}

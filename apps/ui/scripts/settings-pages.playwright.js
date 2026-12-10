@@ -54,11 +54,37 @@ async (page) => {
   passed.push('Desktop sidebar stays 280 px wide at 760 px and supports keyboard navigation');
 
   await page.setViewportSize({ width: 600, height: 800 });
-  await main.getByRole('region', { name: 'Effective tier' }).getByText('Unavailable').waitFor();
-  await main.getByRole('region', { name: 'Control mode' }).getByText('Unavailable').waitFor();
+  await main.getByRole('region', { name: 'Effective tier' }).locator('strong').filter({ hasText: /^Unavailable$/ }).waitFor();
+  await main.getByText('PowerTamer cannot report an effective tier yet.').waitFor();
+  const systemSignals = main.getByRole('button', { name: 'System signals', exact: true });
+  await main.getByText('On short-term power').waitFor({ state: 'hidden' });
+  await systemSignals.click();
   await main.getByText('On short-term power').waitFor();
+  await systemSignals.click();
   equal(await main.locator('aside strong').count(), 0, 'The real Status section is normally read-only');
-  passed.push('Real Status shows unavailable tiers and short-term power without a false error');
+  for (const [cause_code, effective_tier, message] of [
+    ['startup_initial_active', 'active', 'PowerTamer started in Active.'],
+    ['system_resumed', 'away', 'Windows resumed from sleep.'],
+    ['apply_failed', 'away', 'PowerTamer recorded a failure applying a tier policy.'],
+    ['future_cause', 'active', 'PowerTamer reported a reason this window cannot explain.'],
+    [null, 'active', 'No reason was reported for this state.'],
+  ]) {
+    await page.evaluate((state) => window.settingsFixture.setStatusState(state),
+      { cause_code, effective_tier, control_mode: 'automatic' });
+    await main.getByText(message, { exact: true }).waitFor();
+  }
+  passed.push('Status distinguishes normal, degraded, unrecognized and absent causes');
+
+  const quickAwake = main.getByRole('switch', { name: 'Keep the PC awake', exact: true });
+  await page.evaluate(() => window.settingsFixture.nextWrite('validation_rejected'));
+  await quickAwake.click();
+  await main.getByRole('button', { name: 'Dismiss change notice' }).click();
+  equal(await quickAwake.isChecked(), false, 'Rejected quick action leaves the saved preference off');
+  await quickAwake.click();
+  await quickAwake.and(page.locator(':checked')).waitFor();
+  await quickAwake.click();
+  await quickAwake.and(page.locator(':not(:checked)')).waitFor();
+  passed.push('Status quick action shows rejections and uses core-confirmed Keep-awake changes');
 
   await menu.press('Enter');
   await focused(drawer.getByRole('button', { name: 'Status', exact: true }));
@@ -135,14 +161,14 @@ async (page) => {
   equal(await main.getByRole('switch', { name: 'Keep the PC awake' }).isChecked(), false, 'Saved preference is off');
   await live.getByText(/Keep-awake for this session:.*On/).waitFor();
   await live.getByText(/Windows power request:.*Unknown/).waitFor();
-  await live.getByText(/could not update the language/).waitFor();
+  await main.getByText(/could not update the language/).waitFor();
   const setKeepAwake = (fields) => page.evaluate((fields) => window.settingsFixture.setKeepAwake(fields), fields);
   await setKeepAwake({ active: null, session_enabled: null, reason_error: null, apply_pending: true });
   await live.getByText(/Keep-awake for this session:.*Unknown/).waitFor();
-  await live.getByText(/Waiting for Windows/).waitFor();
+  await main.getByText(/Waiting for Windows/).waitFor();
   await setKeepAwake({ active: false, session_enabled: true, apply_pending: false, apply_error: 'power_set_request_failed' });
   await live.getByText(/Windows power request:.*Inactive/).waitFor();
-  await live.getByText(/could not update the Windows power request/).waitFor();
+  await main.getByText(/could not update the Windows power request/).waitFor();
   await setKeepAwake({ active: true, apply_error: null });
   await live.getByText(/Windows power request:.*Active/).waitFor();
   passed.push('Keep-awake distinguishes account preference, session intent, pending apply, errors and Windows request state');
@@ -157,7 +183,9 @@ async (page) => {
   await main.getByRole('button', { name: 'Dismiss change notice' }).click();
   passed.push('Persisted apply failure shows the saved preference alongside the failed live request');
 
-  const otherTools = main.getByRole('region', { name: 'Other keep-awake tools' });
+  const otherToolsButton = main.getByRole('button', { name: 'Other keep-awake tools', exact: true });
+  await otherToolsButton.click();
+  const otherTools = main.locator(`[id="${await otherToolsButton.getAttribute('aria-controls')}"]`);
   const competitors = otherTools.locator('ul > li').filter({ has: page.locator('ul') });
   await otherTools.getByText(/PowerToys Awake.*Unknown/).waitFor();
   await otherTools.getByText(/Detected from:.*Running process and configuration file/).waitFor();
@@ -175,6 +203,24 @@ async (page) => {
   await main.getByRole('heading', { name: 'Général', exact: true }).waitFor();
   await locale.selectOption('en');
   await main.getByRole('heading', { name: 'General', exact: true }).waitFor();
+  const localeContract = () => page.evaluate(async () => {
+    const snapshot = await window.__TAURI_INTERNALS__.invoke('section_get', { params: { section: 'general' } });
+    return {
+      patch: window.settingsFixture.requests.filter((request) => request.section === 'general').at(-1).patches.locale,
+      source: snapshot.desired_settings.values.locale.source_profile_id,
+      value: snapshot.desired_settings.values.locale.value,
+    };
+  });
+  await locale.selectOption('system');
+  await locale.locator('option[value="system"]:checked').waitFor({ state: 'attached' });
+  equal(JSON.stringify(await localeContract()),
+    JSON.stringify({ patch: { op: 'override', value: 'system' }, source: 'baseline', value: 'system' }),
+    'Using Windows explicitly overrides the inherited language');
+  await locale.selectOption(':inherit');
+  await locale.locator('option[value=":inherit"]:checked').waitFor({ state: 'attached' });
+  equal(JSON.stringify(await localeContract()),
+    JSON.stringify({ patch: { op: 'inherit' }, source: 'defaults', value: 'system' }),
+    'Restoring inheritance retains the resolved value and clears explicit provenance');
   await main.getByText(/Applies to the settings window, tray menu/).waitFor();
   await main.getByText('Changing tray icon visibility is unavailable.').waitFor();
   equal(await main.getByRole('switch').count(), 0, 'The unsupported tray setting cannot be written');
@@ -191,7 +237,10 @@ async (page) => {
   await navigate('Tiers');
   const enabled = main.getByRole('switch', { name: 'Automatic tiers', exact: true });
   const away = main.getByRole('combobox', { name: 'Switch to Away after', exact: true });
-  const preset = main.getByRole('combobox', { name: 'Drowsy profile', exact: true });
+  const preset = main.getByRole('radiogroup', { name: 'Drowsy sensitivity', exact: true });
+  const presetRadio = (value) => preset.locator(`input[value="${value}"]`);
+  const selectPreset = (value) => presetRadio(value).click();
+  const expectPreset = (value) => presetRadio(value).and(page.locator(':checked')).waitFor({ state: 'attached' });
   const expander = main.getByRole('button', { name: 'Custom Drowsy limits', exact: true });
   const modified = expander.getByText('Modified', { exact: true });
   const announcement = main.locator('.u-sr-only[aria-live="polite"]');
@@ -293,8 +342,8 @@ async (page) => {
 
   const automatic = main.getByRole('region', { name: 'Automatic tiers', exact: true });
   const awayCard = main.getByRole('region', { name: 'Switch to Away after', exact: true });
-  const presetCard = main.getByRole('region', { name: 'Drowsy profile', exact: true });
-  for (const [card, codepoint] of [[automatic, 0xE7E8], [awayCard, 0xE917], [presetCard, 0xE9E9], [expander, 0xE713]]) {
+  const overview = main.getByRole('region', { name: 'How the three tiers work', exact: true });
+  for (const [card, codepoint] of [[automatic, 0xE7E8], [awayCard, 0xE917], [overview, 0xE946], [expander, 0xE713]]) {
     const glyph = card.locator('[aria-hidden="true"] > .pt-card-glyph');
     await glyph.waitFor();
     equal((await glyph.textContent()).codePointAt(0), codepoint, 'The decorative glyph matches the Windows reference');
@@ -308,11 +357,13 @@ async (page) => {
   async function expectUnavailableSettings() {
     await automatic.getByText('Unavailable', { exact: true }).waitFor();
     equal(await enabled.count(), 0, 'The unavailable switch has a read-only value');
-    for (const select of [away, preset]) {
-      await selectValue(select, '');
-      equal(await select.locator('option').allTextContents().then((labels) => labels.join()), 'Unavailable',
-        'Unavailable values offer only the read-only placeholder');
-      equal(await select.isDisabled(), true, 'Unavailable settings cannot be edited');
+    await selectValue(away, '');
+    equal(await away.locator('option').allTextContents().then((labels) => labels.join()), 'Unavailable',
+      'Unavailable Away delay uses the read-only placeholder');
+    equal(await away.isDisabled(), true, 'Unavailable delay cannot be edited');
+    equal(await preset.locator(':checked').count(), 0, 'Unavailable limits have no selected preset');
+    for (const option of await preset.getByRole('radio').all()) {
+      equal(await option.isDisabled(), true, 'Unavailable sensitivity options cannot be edited');
     }
     await expander.getByText('Unavailable', { exact: true }).waitFor();
     equal(await modified.count(), 0, 'Unavailable limits are not flagged as modified');
@@ -366,10 +417,10 @@ async (page) => {
     await focused(enabled);
     await enabled.press('Space');
     await away.selectOption('600');
-    await preset.selectOption('cautious');
+    await selectPreset('cautious');
     equal(await enabled.isChecked(), false, 'The switch still shows the confirmed setting');
     equal(await away.inputValue(), 'inherit', 'Away ignores changes during the write');
-    equal(await preset.inputValue(), 'balanced', 'Drowsy ignores changes during the write');
+    equal(await presetRadio('balanced').isChecked(), true, 'Drowsy ignores changes during the write');
     await expander.click();
     equal(await expander.getAttribute('aria-expanded'), 'true', 'Custom limits can open during the write');
     await dwell.selectOption('600');
@@ -425,19 +476,19 @@ async (page) => {
   await expectValues({ away_idle_override_sec: null });
   passed.push('Away delay writes overrides and inheritance and preserves an unlisted confirmed value');
 
-  await selectValue(preset, 'balanced');
+  await expectPreset('balanced');
   const presetWidth = (await preset.boundingBox()).width;
-  await preset.selectOption('cautious');
-  await selectValue(preset, 'cautious');
+  await selectPreset('cautious');
+  await expectPreset('cautious');
   await expectPatch(overrides(cautious));
   await expectValues(cautious);
-  equal(await preset.locator('option[value="custom"]').count(), 0, 'Custom is absent for an exact preset');
+  equal(await presetRadio('custom').count(), 0, 'Custom is absent for an exact preset');
   await expectSummary('Cautious', '5 min');
   equal(await modified.count(), 0, 'An exact preset is unmodified');
   await setTier('drowsy_exit_core_pct', 50);
-  await selectValue(preset, 'custom');
+  await expectPreset('custom');
   equal((await preset.boundingBox()).width, presetWidth, 'Drowsy keeps its width when Custom is added');
-  equal(await preset.locator('option:checked').isDisabled(), true, 'The displayed Custom option is disabled');
+  equal(await presetRadio('custom').isDisabled(), true, 'The displayed Custom option is disabled');
   await expectSummary('Custom', '5 min');
   await modified.waitFor();
   passed.push('Cautious commits all eight fields at once and an external departure displays Custom and Modified');
@@ -498,7 +549,7 @@ async (page) => {
   await expectSummary('Custom', '10 min');
   await expectPatch(overrides(batch), revision);
   await expectValues(batch);
-  await selectValue(preset, 'custom');
+  await expectPreset('custom');
   await modified.waitFor();
   equal(await save.isDisabled(), true, 'A successful batch clears the draft');
   passed.push('Save commits the full batch using the latest unrelated revision');
@@ -624,10 +675,10 @@ async (page) => {
 
   await expander.click();
   await nextWrite('uncertain_before_save');
-  await preset.selectOption('cautious');
+  await selectPreset('cautious');
   await review.click();
   await dialog.getByText(/Draft value:.*5 min/).waitFor();
-  await selectValue(preset, 'custom');
+  await expectPreset('custom');
   await discard.click();
   await dialog.waitFor({ state: 'hidden' });
   await expectPatch(overrides(cautious));
@@ -635,18 +686,18 @@ async (page) => {
   passed.push('An uncertain preset retains the proposed limits when readback shows the saved values are unchanged');
 
   await reset.click();
-  await selectValue(preset, 'balanced');
+  await expectPreset('balanced');
   await expectPatch(inheritBalanced);
   await expectValues(balanced);
   await expectBalancedSource('defaults');
   await expectSummary('Balanced', '2 min');
   equal(await modified.count(), 0, 'Balanced clears the Modified note');
-  equal(await preset.locator('option[value="custom"]').count(), 0, 'Balanced removes the Custom option');
+  equal(await presetRadio('custom').count(), 0, 'Balanced removes the Custom option');
   equal(await reset.isDisabled(), true, 'Reset is disabled for clean inherited Balanced values');
 
   for (const [name, values] of [['cautious', cautious], ['balanced', balanced]]) {
-    await preset.selectOption(name);
-    await selectValue(preset, name);
+    await selectPreset(name);
+    await expectPreset(name);
     await expectPatch(overrides(values));
   }
   await expectBalancedSource('baseline');
@@ -712,7 +763,7 @@ async (page) => {
     await page.evaluate(() => { document.documentElement.style.fontSize = '200%'; });
     const metricNames = ['Cœur le plus chargé', 'Charge CPU globale', 'Cœurs occupés'];
     const awayFr = main.getByRole('combobox', { name: 'Passer en Absence après', exact: true });
-    const presetFr = main.getByRole('combobox', { name: 'Profil de Somnolence', exact: true });
+    const presetFr = main.getByRole('radiogroup', { name: 'Sensibilité de la somnolence', exact: true });
     const exampleFr = main.getByRole('group', { name: 'Cœurs occupés', exact: true }).locator('small')
       .filter({ hasText: 'Somme de la charge des cœurs actifs au-delà du seuil (ex. 2 cœurs à 15 % = 0,3).' });
     equal(await awayFr.locator('option:checked').textContent(), 'Selon le délai d’extinction de l’écran',
@@ -724,7 +775,7 @@ async (page) => {
       for (const element of [awayFr, presetFr, exampleFr]) {
         const box = await element.boundingBox();
         equal(box !== null && box.x >= 0 && box.x + box.width <= width, true,
-          `French dropdowns and Busy cores caption fit at ${width} px`);
+          `French Away, preset group and Busy cores caption fit at ${width} px`);
       }
       for (const header of ['Entrer sous', 'Quitter à partir de']) {
         const column = main.getByText(header, { exact: true });
@@ -753,7 +804,7 @@ async (page) => {
     await setLocale('en');
     await main.getByRole('heading', { name: 'Tiers', exact: true, level: 1 }).waitFor();
   }
-  passed.push('French Tiers at 200% fits both dropdowns, the Busy cores caption and all paired inputs at 600 and 480 px');
+  passed.push('French Tiers at 200% fits the Away and Drowsy controls, the Busy cores caption and all paired inputs at 600 and 480 px');
 
   await dwell.selectOption('300');
   await page.evaluate(() => window.settingsFixture.yieldTiers());
@@ -761,11 +812,48 @@ async (page) => {
   await review.click();
   await discard.click();
   await dialog.waitFor({ state: 'hidden' });
-  for (const control of [enabled, away, preset, dwell, confirm, save, reset, ...await main.getByRole('spinbutton').all()]) {
+  for (const control of [enabled, away, ...await preset.getByRole('radio').all(), dwell, confirm, save, reset, ...await main.getByRole('spinbutton').all()]) {
     equal(await control.isDisabled(), true, 'Tiers editing is disabled while another tool owns it');
   }
   equal((await requests()).length, writes, 'Yielding takes the draft through review without IPC');
   passed.push('Tiers becomes read-only when another tool owns it and offers review of an existing draft');
+
+  try {
+    await page.evaluate(() => { document.documentElement.style.fontSize = '200%'; });
+    for (const [language, labels] of [
+      ['en', ['Status', 'Tiers', 'Keep-awake', 'General']],
+      ['fr', ['État', 'Paliers', 'Maintien en éveil', 'Général']],
+    ]) {
+      await setLocale(language);
+      const navigationButton = page.locator('button.menu-button, button.pt-hamburger').first();
+      const narrowNav = page.locator('dialog[open] .pt-nav-item');
+      for (const [colorScheme, forcedColors] of [['light', 'none'], ['dark', 'none'], ['light', 'active']]) {
+        await page.emulateMedia({ colorScheme, forcedColors, reducedMotion: 'reduce' });
+        for (const width of [480, 600]) {
+          await page.setViewportSize({ width, height: 850 });
+          for (const name of labels) {
+            await navigationButton.click();
+            await narrowNav.filter({ hasText: name }).click();
+            await heading(name).waitFor();
+            const fits = await main.evaluate((surface) => {
+              const elements = surface.querySelectorAll('.pt-card, .pt-expander, .pt-radio-group, .tier-overview');
+              return surface.scrollWidth <= surface.clientWidth + 1 &&
+                Array.from(elements).every((element) => !element.getClientRects().length ||
+                  element.scrollWidth <= element.clientWidth + 1);
+            });
+            equal(fits, true, `${name} fits at ${width}px at 200%, ${language}, ${colorScheme}, ${forcedColors}`);
+          }
+        }
+      }
+    }
+  } finally {
+    await page.evaluate(([value, priority]) => {
+      document.documentElement.style.setProperty('font-size', value, priority);
+    }, originalFont);
+    await page.emulateMedia({ colorScheme: null, forcedColors: null, reducedMotion: null });
+    await setLocale('en');
+  }
+  passed.push('Four pages fit at 200% and 480/600px in EN and FR, light/dark, forced colors and reduced motion');
 
   const simulatedFixture = new URL(page.url());
   simulatedFixture.searchParams.set('simulated', 'true');

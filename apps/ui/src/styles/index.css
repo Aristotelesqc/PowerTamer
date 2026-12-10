@@ -7,6 +7,7 @@
 @import "./components/navigation-view.css" layer(components);
 @import "./components/settings-card.css" layer(components);
 @import "./components/toggle-switch.css" layer(components);
+@import "./components/radio-group.css" layer(components);
 @import "./components/info-bar.css" layer(components);
 @import "./components/settings-expander.css" layer(components);
 @import "./components/select.css" layer(components);

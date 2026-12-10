@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { tick } from 'svelte';
+  import { tick, type Snippet } from 'svelte';
   import Button from '../components/Button.svelte';
   import Dialog from '../components/Dialog.svelte';
   import NumberInput from '../components/NumberInput.svelte';
@@ -20,12 +20,13 @@
     name: string;
     title: string;
     description?: string;
+    icon?: Snippet;
     field: Field;
     busy: boolean;
     patch: PatchSetting;
   }
 
-  let { snapshot, name, title, description, field, busy, patch }: Props = $props();
+  let { snapshot, name, title, description, icon, field, busy, patch }: Props = $props();
   const setting = $derived(snapshot.desired_settings.values[name]);
   const value = $derived(setting?.value);
   const reason = $derived(setting
@@ -36,7 +37,15 @@
   const baselineOverride = $derived(setting?.source_profile_id === 'baseline' &&
     snapshot.desired_settings.profile_id === 'baseline');
   const choice = $derived(typeof value === 'string' ? value : undefined);
+  const inheritedLanguage = ':inherit';
+  const chosenLanguage = $derived(baselineOverride ? (choice ?? '') : inheritedLanguage);
   const options = $derived([
+    {
+      value: inheritedLanguage,
+      label: choice !== undefined && !baselineOverride
+        ? t('general-language-inherited', { language: formatValue(choice) })
+        : t('general-language-inherit'),
+    },
     ...(choice !== undefined && !languageKey(choice) ? [{ value: choice, label: choice, disabled: true }] : []),
     ...languages.map((language) => ({ value: language, label: t(`general-language-${language}`) })),
   ]);
@@ -126,7 +135,7 @@
 </script>
 
 {#if setting || draft}
-  <SettingsCard {title} {description}>
+  <SettingsCard {title} {description} {icon}>
     {#snippet children(titleId, descriptionId)}
       <div class="setting" role="group" aria-labelledby={titleId} data-setting={name} tabindex="-1">
         {#if bounded}
@@ -179,10 +188,13 @@
           <Select
             label={t('general-language-choice')}
             describedBy={descriptionId}
-            value={choice}
+            value={chosenLanguage}
             {options}
             disabled={busy}
-            onRequestChange={(requested) => { void patch(snapshot, name, { op: 'override', value: requested }); }}
+            onRequestChange={(requested) => {
+              if (requested === inheritedLanguage) void reset();
+              else void patch(snapshot, name, { op: 'override', value: requested });
+            }}
           />
         {:else}
           <span>{valueLabel}</span>
@@ -192,18 +204,7 @@
         {:else if setting?.conflict_or_skip_reason}
           <small>{t(reasonKey(setting.conflict_or_skip_reason, 'ui-reason-skipped'))}</small>
         {/if}
-        {#if setting}
-          <small>
-            {#if setting.source_profile_id === 'defaults'}
-              {t('ui-source-default')}
-            {:else if setting.source_profile_id === 'baseline'}
-              {t('ui-source-baseline')}
-            {:else}
-              {t('ui-source-profile', { profile: setting.source_profile_id })}
-            {/if}
-          </small>
-        {/if}
-        {#if !reason && baselineOverride}
+        {#if !reason && baselineOverride && field.kind !== 'language'}
           <div>
             <Button variant="subtle" aria-disabled={busy || undefined}
               aria-label={t('ui-reset-setting', { setting: title })} onclick={reset}>

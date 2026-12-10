@@ -77,3 +77,5 @@ ui-patch-not-persisted = The change was not saved
 ui-patch-not-persisted-message = Review the setting and try again.
 ui-patch-persisted-apply-failed = The change was saved but could not be applied
 ui-patch-persisted-apply-failed-message = Check the current settings and the live status.
+
+ui-mock-disconnected-message = Close this window and open the isolated preview again, or reconnect once its paired mock is running.
