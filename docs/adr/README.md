@@ -30,6 +30,7 @@ The `Status:` line in each ADR is authoritative. Implementation progress is trac
 ## Under review
 
 - [ADR 0021: Integration branch before the first official release](0021-dev-before-first-release.md) (proposed, 2026-12-09, #191)
+- [ADR 0022: Conformance and exploratory mock profiles](0022-mock-profiles.md) (proposed, 2026-12-09, #190)
 
 ## Writing a new ADR
 
