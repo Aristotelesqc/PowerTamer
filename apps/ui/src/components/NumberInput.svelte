@@ -14,7 +14,7 @@
     value: number | null;
     min: number;
     max: number;
-    step?: number;
+    step?: number | 'any';
     allowAnyStep?: boolean;
     pageSteps?: number;
     disabled?: boolean;
@@ -84,6 +84,21 @@
     onEditingChange?.(false, !!rejectedIssue);
   }
 
+  function stepBy(input: HTMLInputElement | undefined, steps: number): void {
+    if (!input || disabled || value === null) return;
+    restore(input);
+    const allowsAny = input.step === 'any';
+    if (allowsAny) input.step = String(step === 'any' ? 1 : step);
+    try {
+      input.stepUp(steps);
+    } finally {
+      if (allowsAny) input.step = 'any';
+    }
+    rejectedIssue = undefined;
+    propose(input);
+    onEditingChange?.(false);
+  }
+
   function keydown(event: KeyboardEvent & { currentTarget: HTMLInputElement }): void {
     if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.isComposing) return;
     const input = event.currentTarget;
@@ -113,12 +128,9 @@
       case 'PageDown': {
         const count = event.key.startsWith('Page') ? pageSteps : 1;
         const direction = event.key.endsWith('Up') ? 1 : -1;
-        restore(input);
-        // Decimal inputs accept any precision while still supporting keyboard steps.
-        if (allowAnyStep) input.step = String(step);
-        input.stepUp(direction * count);
-        if (allowAnyStep) input.step = 'any';
-        break;
+        event.preventDefault();
+        stepBy(input, direction * count);
+        return;
       }
       default:
         return;
@@ -132,30 +144,52 @@
 
 <div class="pt-number-field">
   {#if !hideLabel}<label for={id}>{label}</label>{/if}
-  <input
-    class="pt-number"
-    type="number"
-    {id}
-    {min}
-    {max}
-    step={allowAnyStep ? 'any' : step}
-    {value}
-    {disabled}
-    required
-    bind:this={element}
-    aria-label={hideLabel ? label : undefined}
-    aria-invalid={(draftIssue || invalid) ? 'true' : undefined}
-    aria-describedby={[describedBy, inlineErrors && draftIssue && errorId, externalErrorId].filter(Boolean).join(' ') || undefined}
-    oninput={(event) => updateDraft(event.currentTarget)}
-    onchange={(event) => commit(event.currentTarget)}
-    onblur={(event) => commit(event.currentTarget)}
-    oninvalid={(event) => {
-      // Show the localized inline error in place of the browser validation bubble.
-      event.preventDefault();
-      updateDraft(event.currentTarget);
-    }}
-    onkeydown={keydown}
-  />
+  <div class="pt-number-frame">
+    <input
+      class="pt-number"
+      type="number"
+      {id}
+      {min}
+      {max}
+      step={allowAnyStep ? 'any' : step}
+      {value}
+      {disabled}
+      required
+      bind:this={element}
+      aria-label={hideLabel ? label : undefined}
+      aria-invalid={(draftIssue || invalid) ? 'true' : undefined}
+      aria-describedby={[describedBy, inlineErrors && draftIssue && errorId, externalErrorId].filter(Boolean).join(' ') || undefined}
+      oninput={(event) => updateDraft(event.currentTarget)}
+      onchange={(event) => commit(event.currentTarget)}
+      onblur={(event) => commit(event.currentTarget)}
+      oninvalid={(event) => {
+        // Show the localized inline error in place of the browser validation bubble.
+        event.preventDefault();
+        updateDraft(event.currentTarget);
+      }}
+      onkeydown={keydown}
+    />
+    <div class="pt-number-steppers">
+      <button
+        class="pt-number-step"
+        type="button"
+        aria-hidden="true"
+        tabindex="-1"
+        {disabled}
+        onmousedown={(event) => event.preventDefault()}
+        onclick={() => stepBy(element, 1)}
+      >&#xE70E;</button>
+      <button
+        class="pt-number-step"
+        type="button"
+        aria-hidden="true"
+        tabindex="-1"
+        {disabled}
+        onmousedown={(event) => event.preventDefault()}
+        onclick={() => stepBy(element, -1)}
+      >&#xE70D;</button>
+    </div>
+  </div>
   {#if inlineErrors}
     <div class="pt-number-error" id={errorId}>
       {draftIssue ? errorMessage(draftIssue) : ''}

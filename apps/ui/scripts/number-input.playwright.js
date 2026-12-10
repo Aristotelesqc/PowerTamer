@@ -2,6 +2,9 @@ async (page) => {
   const field = page.getByRole('spinbutton');
   const announcement = page.locator('[aria-live="polite"]');
   const requests = page.locator('#requests');
+  const steppers = page.locator('.pt-number-step');
+  const up = steppers.nth(0);
+  const down = steppers.nth(1);
   const passed = [];
 
   function equal(actual, expected, description) {
@@ -82,6 +85,34 @@ async (page) => {
   await restored('45');
   await outcome('La saisie a été annulée, car la valeur doit être un nombre.', '50, 55');
   passed.push('Rejection text follows the active catalog');
+
+  await field.press('ArrowUp');
+  await field.press('ArrowDown');
+  await restored('45');
+  await outcome('', '50, 55, 50, 40');
+  passed.push('Arrow keys step from the confirmed value and clear the rejection');
+
+  equal(await steppers.count(), 2, 'Inline spin buttons');
+  for (const button of [up, down]) {
+    equal(await button.getAttribute('aria-hidden'), 'true', 'Stepper excluded from the accessibility tree');
+    equal(await button.getAttribute('tabindex'), '-1', 'Stepper excluded from tab order');
+  }
+  await field.evaluate((input) => {
+    input.addEventListener('blur', () => { input.dataset.blurred = 'true'; }, { once: true });
+  });
+  await field.fill('60');
+  await up.click();
+  await restored('45');
+  await outcome('', '50, 55, 50, 40, 50');
+  await field.fill('125');
+  await down.click();
+  await restored('45');
+  equal(await field.evaluate((input) => document.activeElement === input), true, 'Clicking steppers preserves focus');
+  equal(await field.getAttribute('data-blurred'), null, 'Stepper clicks never blur the input');
+  await field.press('Tab');
+  equal(await page.locator('#confirm').evaluate((button) => document.activeElement === button), true, 'Tab skips the steppers');
+  await outcome('', '50, 55, 50, 40, 50, 40');
+  passed.push('Inline spin buttons step once from the confirmed value without blurring or double committing');
 
   return passed;
 }
