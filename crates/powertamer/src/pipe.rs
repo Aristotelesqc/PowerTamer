@@ -21,29 +21,49 @@ use windows_sys::Win32::Foundation::{ERROR_BROKEN_PIPE, ERROR_NO_DATA, ERROR_PIP
 use windows_sys::Win32::Storage::FileSystem::FlushFileBuffers;
 
 use crate::clock::{Clock, SystemClock};
+#[cfg(any(powertamer_mock, test))]
 use crate::mock::{MockStore, Scenarios};
 
 pub(crate) mod real;
 #[cfg(test)]
 mod tests;
 
-pub(crate) fn run(scenarios: Scenarios) -> io::Result<()> {
-    let runtime = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()?;
-    let session = windows_pipe::session_id();
-    runtime.block_on(serve(
-        &windows_pipe::pipe_name(session),
-        session,
-        MockStore::new(scenarios),
-    ))
+#[cfg(powertamer_mock)]
+#[derive(Debug)]
+pub(crate) enum MockPipeError {
+    MissingSession,
+    Io(io::Error),
 }
 
+#[cfg(powertamer_mock)]
+pub(crate) fn run(scenarios: Scenarios, tag: MockPipeTag) -> Result<(), MockPipeError> {
+    run_mock(scenarios, tag, windows_pipe::session_id())
+}
+
+#[cfg(powertamer_mock)]
+fn run_mock(
+    scenarios: Scenarios,
+    tag: MockPipeTag,
+    session: Option<u32>,
+) -> Result<(), MockPipeError> {
+    let name = windows_pipe::resolve_pipe_name(&windows_pipe::PipeTarget::Mock(tag), session)
+        .map_err(|_| MockPipeError::MissingSession)?;
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(MockPipeError::Io)?;
+    runtime
+        .block_on(serve(&name, session, MockStore::new(scenarios)))
+        .map_err(MockPipeError::Io)
+}
+
+#[cfg(any(powertamer_mock, test))]
 async fn serve(name: &str, session: Option<u32>, backend: impl Sections) -> io::Result<()> {
     let server = Arc::new(Mutex::new(Server::new(backend)));
     serve_shared(name, session, server).await
 }
 
+#[cfg(any(powertamer_mock, test))]
 async fn serve_shared(
     name: &str,
     session: Option<u32>,
@@ -71,6 +91,7 @@ impl Drop for Slot {
     }
 }
 
+#[cfg(any(powertamer_mock, test))]
 async fn supervise<F>(name: &str, run: impl FnMut(Slot) -> F) -> io::Result<()>
 where
     F: Future<Output = (Slot, io::Error)> + Send + 'static,
@@ -231,6 +252,7 @@ type PublishWrite<B> = Box<dyn FnOnce(&mut Server<B>, &Request) -> Result<Value,
 type DeferredWrite<B> = Box<dyn FnOnce() -> PublishWrite<B> + Send>;
 
 enum Mutation<B> {
+    #[cfg(any(powertamer_mock, test))]
     Ready(Box<SectionSnapshot>),
     Deferred(DeferredWrite<B>),
 }
@@ -240,6 +262,7 @@ enum Reply<B> {
     Write(DeferredWrite<B>),
 }
 
+#[cfg(any(powertamer_mock, test))]
 impl Sections for MockStore {
     const MODE: Mode = Mode::Mock;
 
@@ -640,11 +663,19 @@ impl<B: Sections> Server<B> {
             "section.list" => to_value(self.backend.list(parse(params)?)?).map(Reply::Ready),
             "section.patch" => {
                 let mutation = self.backend.patch(parse(params)?)?;
-                self.mutation_reply(request, mutation)
+                self.mutation_reply(
+                    #[cfg(any(powertamer_mock, test))]
+                    request,
+                    mutation,
+                )
             }
             "section.action" => {
                 let mutation = self.backend.action(parse(params)?)?;
-                self.mutation_reply(request, mutation)
+                self.mutation_reply(
+                    #[cfg(any(powertamer_mock, test))]
+                    request,
+                    mutation,
+                )
             }
             "events.subscribe" => {
                 let params: SubscribeParams = parse(params)?;
@@ -687,10 +718,11 @@ impl<B: Sections> Server<B> {
 
     fn mutation_reply(
         &mut self,
-        request: &Request,
+        #[cfg(any(powertamer_mock, test))] request: &Request,
         mutation: Mutation<B>,
     ) -> Result<Reply<B>, RpcError> {
         match mutation {
+            #[cfg(any(powertamer_mock, test))]
             Mutation::Ready(snapshot) => self.changed(request, *snapshot).map(Reply::Ready),
             Mutation::Deferred(write) => Ok(Reply::Write(write)),
         }

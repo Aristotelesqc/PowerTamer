@@ -101,11 +101,42 @@ pub enum WelcomeType {
     Welcome,
 }
 
-#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Mode {
     Real,
     Mock,
+}
+
+pub const DEFAULT_MOCK_TAG: &str = "default";
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MockPipeTag(String);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct InvalidMockPipeTag;
+
+impl MockPipeTag {
+    pub fn parse(raw: &str) -> Result<Self, InvalidMockPipeTag> {
+        if !(1..=32).contains(&raw.len())
+            || !raw
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
+        {
+            return Err(InvalidMockPipeTag);
+        }
+        Ok(Self(raw.to_ascii_lowercase()))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl Default for MockPipeTag {
+    fn default() -> Self {
+        Self(DEFAULT_MOCK_TAG.into())
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

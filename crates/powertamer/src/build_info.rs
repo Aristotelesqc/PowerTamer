@@ -65,7 +65,7 @@ mod tests {
             ),
             (None, None, "powertamer 0.1.0-local (v0.1.0-local, local)"),
         ] {
-            let version = VersionIdentity::resolve("0.1.0", tag, git).unwrap();
+            let version = VersionIdentity::resolve("0.1.0", tag, git, None).unwrap();
             assert_eq!(
                 format_version(&version.semver, &version.label, version.channel),
                 expected
@@ -98,7 +98,57 @@ mod tests {
             ("v0.1.0", Some(&shallow)),
             ("v0.1.0", None),
         ] {
-            assert!(VersionIdentity::resolve("0.1.0", Some(tag), git).is_err());
+            assert!(VersionIdentity::resolve("0.1.0", Some(tag), git, None).is_err());
         }
+    }
+
+    #[test]
+    fn resolves_only_supported_channels_and_gates_mock() {
+        let clean = GitIdentity::from_git(COMMIT, Some("42"), false).unwrap();
+        for (channel, allows_mock) in [
+            ("local", true),
+            ("pr", true),
+            ("dev", true),
+            ("stable", false),
+        ] {
+            let version =
+                VersionIdentity::resolve("0.1.0", None, Some(&clean), Some(channel)).unwrap();
+            assert_eq!(version.channel, channel);
+            assert_eq!(version.allows_mock(), allows_mock);
+            assert_eq!(version.semver, "0.1.0-local");
+        }
+        for channel in ["", "production", "Stable", "local "] {
+            assert!(VersionIdentity::resolve("0.1.0", None, Some(&clean), Some(channel)).is_err());
+        }
+        assert!(VersionIdentity::resolve("0.1.0", None, None, Some("stable")).is_err());
+    }
+
+    #[test]
+    fn dirty_checkouts_default_to_local_and_cannot_select_ci_channels() {
+        let dirty = GitIdentity::from_git(COMMIT, Some("42"), true).unwrap();
+        for channel in [None, Some("local")] {
+            let version = VersionIdentity::resolve("0.1.0", None, Some(&dirty), channel).unwrap();
+            assert_eq!(version.semver, "0.1.0-local+dirty");
+            assert!(version.allows_mock());
+        }
+        for channel in ["pr", "dev", "stable"] {
+            assert!(VersionIdentity::resolve("0.1.0", None, Some(&dirty), Some(channel)).is_err());
+        }
+    }
+
+    #[test]
+    fn tag_and_explicit_channel_must_agree() {
+        let clean = GitIdentity::from_git(COMMIT, Some("42"), false).unwrap();
+        for channel in ["local", "pr", "dev"] {
+            assert!(
+                VersionIdentity::resolve("0.1.0", Some("v0.1.0"), Some(&clean), Some(channel))
+                    .is_err()
+            );
+        }
+        let version =
+            VersionIdentity::resolve("0.1.0", Some("v0.1.0"), Some(&clean), Some("stable"))
+                .unwrap();
+        assert_eq!(version.semver, "0.1.0");
+        assert!(!version.allows_mock());
     }
 }

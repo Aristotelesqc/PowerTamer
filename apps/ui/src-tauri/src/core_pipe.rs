@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use std::future::Future;
 use std::sync::Mutex;
 
-use powertamer_contracts::windows_pipe::{self, First, Peer, race, receive, send};
+use powertamer_contracts::windows_pipe::{self, First, Peer, PipeTarget, race, receive, send};
 use powertamer_contracts::*;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
@@ -53,11 +53,19 @@ impl Method {
 }
 
 impl Bridge {
-    pub(crate) fn start(app: AppHandle) -> Self {
+    pub(crate) fn start(app: AppHandle, target: PipeTarget) -> Self {
         let (bridge, jobs, epoch) = Self::channel();
-        tauri::async_runtime::spawn(worker(jobs, epoch, connect, move |name, value| {
-            let _ = app.emit_to("main", name, value);
-        }));
+        tauri::async_runtime::spawn(async move {
+            worker(
+                jobs,
+                epoch,
+                || connect(&target),
+                move |name, value| {
+                    let _ = app.emit_to("main", name, value);
+                },
+            )
+            .await;
+        });
         bridge
     }
 
@@ -292,12 +300,13 @@ async fn serve_connection(
     emit("sections-resynced", Value::Null);
 }
 
-async fn connect() -> Result<(NamedPipeClient, String)> {
+async fn connect(target: &PipeTarget) -> Result<(NamedPipeClient, String)> {
     let session = windows_pipe::session_id();
+    let name = windows_pipe::resolve_pipe_name(target, session).map_err(|_| disconnected())?;
     let expected_image = std::env::current_exe()
         .map_err(|_| disconnected())?
         .with_file_name("powertamer.exe");
-    let pipe = windows_pipe::open(&windows_pipe::pipe_name(session)).map_err(|_| disconnected())?;
+    let mut pipe = windows_pipe::open(&name).map_err(|_| disconnected())?;
     windows_pipe::verify_peer(
         &pipe,
         Peer::Server {
@@ -307,18 +316,27 @@ async fn connect() -> Result<(NamedPipeClient, String)> {
     .map_err(|_| RpcError::new(ErrorCode::UnauthorizedWriter))?;
     let id =
         windows_pipe::new_instance_id().map_err(|_| RpcError::new(ErrorCode::InternalError))?;
-    let mut pipe = pipe;
+    handshake(&mut pipe, &id, session, target.expected_mode()).await?;
+    Ok((pipe, id))
+}
+
+async fn handshake(
+    pipe: &mut (impl AsyncRead + AsyncWrite + Unpin),
+    id: &str,
+    session: Option<u32>,
+    expected_mode: Mode,
+) -> Result<()> {
     let hello = Hello {
         kind: HelloType::Hello,
         protocol_version: VERSION,
         supported_versions: vec![VERSION],
         client_name: "powertamer-ui".into(),
         client_version: env!("CARGO_PKG_VERSION").into(),
-        client_instance_id: id.clone(),
+        client_instance_id: id.to_owned(),
     };
     let message = timeout(CONTROL_TIMEOUT, async {
-        send(&mut pipe, &hello).await.map_err(|_| disconnected())?;
-        receive(&mut pipe).await.map_err(|_| disconnected())
+        send(pipe, &hello).await.map_err(|_| disconnected())?;
+        receive(pipe).await.map_err(|_| disconnected())
     })
     .await
     .map_err(|_| RpcError::new(ErrorCode::Timeout))??;
@@ -332,10 +350,11 @@ async fn connect() -> Result<(NamedPipeClient, String)> {
         || !welcome.supported_versions.contains(&VERSION)
         || welcome.capabilities.max_frame_bytes != MAX_FRAME_BYTES
         || welcome.session_id != session
+        || welcome.mode != expected_mode
     {
         return Err(RpcError::new(ErrorCode::VersionMismatch));
     }
-    Ok((pipe, id))
+    Ok(())
 }
 
 async fn read_baseline(
