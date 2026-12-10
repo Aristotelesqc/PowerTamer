@@ -436,6 +436,21 @@ authorization decision. Keep unavailable or uncertain states explicit. User inte
 behavior and verified system effects each need their own evidence. Use
 [the four acceptance stages](AGENTS.md#ui-first-product-design) when reviewing a slice.
 
+### Visual Evidence
+
+Capture the reviewed Windows Tauri/WebView2 build for visual acceptance. For substantial
+redesigns, include before and after views with a representative mix of English and French,
+light and dark, and widths and text scaling relevant to the work. Capture meaningful expanded,
+disabled, error, or interaction states. Choose cases that exercise the change. Small changes
+usually need only the affected states. Link the captures and checks report according to the
+[repository visual review rule](AGENTS.md#visual-review-evidence).
+
+Label the solid WinUI background when it stands in for transparent Mica. Record native
+Contrast Themes, keyboard, animation, or Narrator evidence when relevant, with any remaining
+checks identified. Browser and headless illustrations can support exploration and regression
+testing. Visual acceptance requires actual Windows Tauri/WebView2 evidence. Automated checks
+support the owner's visual review.
+
 ### Spacing Scale (4 px Grid)
 
 | Token | Value | px (100%) | Primary Usage |
