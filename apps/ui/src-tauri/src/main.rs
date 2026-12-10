@@ -23,6 +23,8 @@ use tauri::{App, Manager, State, WebviewWindow, WebviewWindowBuilder};
 struct Shell {
     language: String,
     mica: bool,
+    #[cfg(powertamer_mock)]
+    mock_launch: bool,
     accent: Option<AccentSettings>,
 }
 
@@ -30,6 +32,8 @@ struct Shell {
 struct ShellState {
     language: String,
     mica: bool,
+    #[cfg(powertamer_mock)]
+    mock_launch: bool,
     accent: Option<AccentRamp>,
 }
 
@@ -38,6 +42,8 @@ fn get_shell_state(shell: State<'_, Shell>) -> ShellState {
     ShellState {
         language: shell.language.clone(),
         mica: shell.mica,
+        #[cfg(powertamer_mock)]
+        mock_launch: shell.mock_launch,
         accent: shell
             .accent
             .as_ref()
@@ -79,6 +85,8 @@ fn setup_window(
         .ok_or_else(|| io::Error::other("main window missing from Tauri configuration"))?;
     let builder = WebviewWindowBuilder::from_config(app, config)?;
     #[cfg(powertamer_mock)]
+    let mock_launch = mock_profile.is_some();
+    #[cfg(powertamer_mock)]
     let builder = if let Some(profile) = mock_profile {
         builder.data_directory(app.path().app_local_data_dir()?.join(profile))
     } else {
@@ -97,6 +105,8 @@ fn setup_window(
     app.manage(Shell {
         language,
         mica,
+        #[cfg(powertamer_mock)]
+        mock_launch,
         accent,
     });
     Ok(())
@@ -177,6 +187,13 @@ fn main() -> ExitCode {
                 return ExitCode::FAILURE;
             }
         },
+    };
+
+    #[cfg(powertamer_mock)]
+    let title = if profile.is_some() {
+        catalog.format("ui-window-title-simulated", None)
+    } else {
+        title
     };
 
     // Check before Tauri creates a window so the error can be shown without WebView2.
