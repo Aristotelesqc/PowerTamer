@@ -1,4 +1,5 @@
 ui-window-title = Paramètres de PowerTamer
+ui-window-title-simulated = PowerTamer (Simulé)
 ui-webview-unsupported = Pour ouvrir PowerTamer, installez ou mettez à jour le runtime Microsoft Edge WebView2 vers la version { $minimum } ou une version ultérieure.
 ui-startup-failed = Impossible d’ouvrir la fenêtre des paramètres de PowerTamer. Réessayez de l’ouvrir. Code d’erreur : { $code }.
 ui-navigation = Navigation dans les paramètres
@@ -76,3 +77,5 @@ ui-patch-not-persisted = La modification n’a pas été enregistrée
 ui-patch-not-persisted-message = Vérifiez le paramètre, puis réessayez.
 ui-patch-persisted-apply-failed = La modification a été enregistrée, mais n’a pas pu être appliquée
 ui-patch-persisted-apply-failed-message = Vérifiez les paramètres actuels et l’état de la session.
+
+ui-mock-disconnected-message = Fermez cette fenêtre et relancez l’aperçu isolé, ou reconnectez-vous une fois son simulateur démarré.

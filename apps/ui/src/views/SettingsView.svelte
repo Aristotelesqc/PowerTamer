@@ -14,7 +14,7 @@
   import TiersPage from './TiersPage.svelte';
   import { reasonKey, sectionNoticeKey } from './section-presentation';
 
-  let { systemLanguage }: { systemLanguage: string } = $props();
+  let { systemLanguage, mockLaunch = false }: { systemLanguage: string; mockLaunch?: boolean } = $props();
   const client = createSectionClient({ invoke, listen });
   const sections = client.state;
   const pages = {
@@ -59,7 +59,8 @@
       return {
         title: t(outcomeKey ?? ($sections.connection === 'degraded' ? 'ui-invalid-baseline' : 'ui-disconnected')),
         message: t(snapshot ? 'ui-stale-settings' : outcomeKey ? 'ui-patch-reconnect-message' :
-          $sections.connection === 'degraded' ? 'ui-invalid-baseline-message' : 'ui-disconnected-message'),
+          $sections.connection === 'degraded' ? 'ui-invalid-baseline-message' :
+            mockLaunch ? 'ui-mock-disconnected-message' : 'ui-disconnected-message'),
         tone: 'caution' as const, action: 'reconnect',
       };
     }
@@ -117,7 +118,7 @@
   });
 
   $effect(() => {
-    const title = t('ui-window-title');
+    const title = t(mockLaunch ? 'ui-window-title-simulated' : 'ui-window-title');
     document.title = title;
     if (isTauri()) {
       void getCurrentWindow().setTitle(title).catch((error: unknown) => {
@@ -225,7 +226,11 @@
   <main aria-labelledby={headingId} bind:this={main}>
     <div class="page-header">
       <h1 id={headingId} tabindex="-1" bind:this={heading}>{t(pages[page].title)}</h1>
-      {#if simulated}<small title={t('ui-simulated-message')}>{t('ui-simulated')}</small>{/if}
+      {#if mockLaunch}
+        <InfoBar title={t('ui-simulated')} message={t('ui-simulated-message')} />
+      {:else if simulated}
+        <small title={t('ui-simulated-message')}>{t('ui-simulated')}</small>
+      {/if}
     </div>
     <div class="rows">
       <InfoBar open={!!pageNotice} title={pageNotice?.title ?? ''} tone={pageNotice?.tone}
