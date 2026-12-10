@@ -175,7 +175,7 @@
         { value: 'efficient', title: text('preview-option-efficient'), description: text('preview-radio-efficient') },
       ]}
       value={radio}
-      onRequestChange={(value) => (radio = value)}
+      onRequestChange={(value) => { radio = value; }}
     />
   </section>
 

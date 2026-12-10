@@ -100,3 +100,8 @@ preview-radio-title = Power preference
 preview-radio-balanced = Let Windows balance normal performance and energy use for everyday tasks.
 preview-radio-unavailable = This option is unavailable on the current device.
 preview-radio-efficient = Prefer lower energy use while leaving enough performance for background tasks.
+
+preview-radio-custom = Custom
+preview-radio-custom-description = The confirmed choice is unavailable for direct selection.
+preview-radio-before = Before the radio group
+preview-radio-after = After the radio group
