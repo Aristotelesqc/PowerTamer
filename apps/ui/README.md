@@ -221,7 +221,7 @@ Types stay as they are. To use it on the isolated native mock window:
 apps/ui/scripts/Capture-MockWindow.ps1 -BinaryDirectory <binaries> -OutputDirectory target/overlay -Overlay -GeometryOptions '{"grid":4}'
 ```
 
-Use the window normally. Hold Alt and move the pointer to select an element. From the DevTools
+Use the window normally. The mock window keeps its remote debugging port open on `127.0.0.1` until you close it, so any local process can attach to it; the instance is the isolated mock only. Hold Alt and move the pointer to select an element. From the DevTools
 console, `window.__ptGeometryOverlay.configure({ grid: 8, showBounds: false })`, `.select('<css>')`
 and `.remove()` adjust or remove it. Close the window to finish. In a browser fixture, compose
 `overlay-attach.playwright.js` and run it with `playwright-cli run-code`.

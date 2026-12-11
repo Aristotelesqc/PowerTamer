@@ -26,6 +26,7 @@ async (page) => {
 
   await restore.click();
   await dialog.waitFor();
+  equal(await dialog.getByRole('listitem').allTextContents().then((items) => items.join('|')), 'Keep the PC awake', 'The confirmation names what changes');
   await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
   await dialog.waitFor({ state: 'hidden' });
   equal((await read('keepAwake')).desired_settings.values.enabled.source_profile_id, 'baseline', 'Cancel keeps the value');
