@@ -116,7 +116,8 @@
   });
 
   $effect(() => {
-    if (typeof themeSetting === 'string') void applyTheme(themeOf(themeSetting));
+    // A core without `theme` must not keep a forced choice cached from an earlier run.
+    if ($sections.snapshots.general) void applyTheme(themeOf(themeSetting));
   });
 
   $effect(() => {
