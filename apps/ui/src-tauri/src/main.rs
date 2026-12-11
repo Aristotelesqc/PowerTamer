@@ -9,7 +9,7 @@ mod webview;
 use accent::{AccentRamp, AccentSettings};
 use powertamer_contracts::windows_pipe::PipeTarget;
 #[cfg(powertamer_mock)]
-use powertamer_contracts::windows_pipe::{self, MockPipeTag};
+use powertamer_contracts::windows_pipe::{self, MockPipeTag, MockProfile};
 use std::ffi::OsString;
 use std::io;
 #[cfg(powertamer_mock)]
@@ -25,6 +25,8 @@ struct Shell {
     mica: bool,
     #[cfg(powertamer_mock)]
     mock_launch: bool,
+    #[cfg(powertamer_mock)]
+    mock_profile: Option<&'static str>,
     accent: Option<AccentSettings>,
 }
 
@@ -34,6 +36,8 @@ struct ShellState {
     mica: bool,
     #[cfg(powertamer_mock)]
     mock_launch: bool,
+    #[cfg(powertamer_mock)]
+    mock_profile: Option<&'static str>,
     accent: Option<AccentRamp>,
 }
 
@@ -44,6 +48,8 @@ fn get_shell_state(shell: State<'_, Shell>) -> ShellState {
         mica: shell.mica,
         #[cfg(powertamer_mock)]
         mock_launch: shell.mock_launch,
+        #[cfg(powertamer_mock)]
+        mock_profile: shell.mock_profile,
         accent: shell
             .accent
             .as_ref()
@@ -74,7 +80,7 @@ fn setup_window(
     app: &App,
     language: String,
     title: &str,
-    #[cfg(powertamer_mock)] mock_profile: Option<PathBuf>,
+    #[cfg(powertamer_mock)] mock_profile: Option<(PathBuf, MockProfile)>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let config = app
         .config()
@@ -87,8 +93,10 @@ fn setup_window(
     #[cfg(powertamer_mock)]
     let mock_launch = mock_profile.is_some();
     #[cfg(powertamer_mock)]
-    let builder = if let Some(profile) = mock_profile {
-        builder.data_directory(app.path().app_local_data_dir()?.join(profile))
+    let launch_profile = mock_profile.as_ref().map(|(_, profile)| profile.as_str());
+    #[cfg(powertamer_mock)]
+    let builder = if let Some((directory, _)) = mock_profile {
+        builder.data_directory(app.path().app_local_data_dir()?.join(directory))
     } else {
         builder
     };
@@ -107,6 +115,8 @@ fn setup_window(
         mica,
         #[cfg(powertamer_mock)]
         mock_launch,
+        #[cfg(powertamer_mock)]
+        mock_profile: launch_profile,
         accent,
     });
     Ok(())
@@ -119,50 +129,74 @@ fn show_startup_error(catalog: &i18n::Catalog, title: &str, code: &str) {
     webview::show_error(title, &catalog.format("ui-startup-failed", Some(&args)));
 }
 
-fn parse_pipe_target(mut args: impl Iterator<Item = OsString>) -> Result<PipeTarget, &'static str> {
-    let Some(first) = args.next() else {
-        return Ok(PipeTarget::Real);
-    };
+fn parse_pipe_target(args: impl Iterator<Item = OsString>) -> Result<PipeTarget, &'static str> {
     #[cfg(not(powertamer_mock))]
     {
-        let _ = first;
-        Err("UI_UNEXPECTED_ARGUMENT")
+        // A release build accepts no launch option, so mock selection cannot be requested.
+        let mut args = args;
+        if args.next().is_some() {
+            return Err("UI_UNEXPECTED_ARGUMENT");
+        }
+        Ok(PipeTarget::Real)
     }
     #[cfg(powertamer_mock)]
     {
-        let Some(flag) = first.to_str() else {
-            return Err("UI_UNEXPECTED_ARGUMENT");
-        };
-        let value;
-        let tag = if flag == "--mock-pipe" {
-            value = args.next().ok_or("UI_INVALID_MOCK_PIPE_TAG")?;
-            value.to_str().ok_or("UI_INVALID_MOCK_PIPE_TAG")?
-        } else {
-            flag.strip_prefix("--mock-pipe=")
-                .ok_or("UI_UNEXPECTED_ARGUMENT")?
-        };
-        let tag = MockPipeTag::parse(tag).map_err(|_| "UI_INVALID_MOCK_PIPE_TAG")?;
-        if let Some(extra) = args.next() {
-            if extra == "--mock-pipe"
-                || extra
-                    .to_str()
-                    .is_some_and(|arg| arg.starts_with("--mock-pipe="))
-            {
-                return Err("UI_DUPLICATE_MOCK_PIPE");
-            }
-            return Err("UI_UNEXPECTED_ARGUMENT");
+        let mut args = args.peekable();
+        if args.peek().is_none() {
+            return Ok(PipeTarget::Real);
         }
-        Ok(PipeTarget::Mock(tag))
+        let mut tag = None;
+        let mut profile = None;
+        while let Some(flag) = args.next() {
+            let flag = flag.to_str().ok_or("UI_UNEXPECTED_ARGUMENT")?;
+            if flag == "--mock-pipe" || flag.starts_with("--mock-pipe=") {
+                if tag.is_some() {
+                    return Err("UI_DUPLICATE_MOCK_PIPE");
+                }
+                let value = if flag == "--mock-pipe" {
+                    args.next()
+                        .and_then(|value| value.into_string().ok())
+                        .ok_or("UI_INVALID_MOCK_PIPE_TAG")?
+                } else {
+                    flag["--mock-pipe=".len()..].to_owned()
+                };
+                tag = Some(MockPipeTag::parse(&value).map_err(|_| "UI_INVALID_MOCK_PIPE_TAG")?);
+            } else if flag == "--mock-profile" || flag.starts_with("--mock-profile=") {
+                if profile.is_some() {
+                    return Err("UI_DUPLICATE_MOCK_PROFILE");
+                }
+                let value = if flag == "--mock-profile" {
+                    args.next()
+                        .and_then(|value| value.into_string().ok())
+                        .ok_or("UI_INVALID_MOCK_PROFILE")?
+                } else {
+                    flag["--mock-profile=".len()..].to_owned()
+                };
+                profile = Some(MockProfile::parse(&value).map_err(|_| "UI_INVALID_MOCK_PROFILE")?);
+            } else {
+                return Err("UI_UNEXPECTED_ARGUMENT");
+            }
+        }
+        // The profile only selects the purpose of a mock target; a real launch has none.
+        let tag = tag.ok_or("UI_MOCK_PROFILE_REQUIRES_MOCK")?;
+        // An omitted profile means conformance and is still verified in the handshake.
+        Ok(PipeTarget::Mock(tag, profile.unwrap_or_default()))
     }
 }
 
 #[cfg(powertamer_mock)]
-fn mock_profile(tag: &MockPipeTag, session: Option<u32>) -> Result<PathBuf, &'static str> {
+fn mock_profile(
+    tag: &MockPipeTag,
+    profile: MockProfile,
+    session: Option<u32>,
+) -> Result<PathBuf, &'static str> {
     let session = session.ok_or("UI_SESSION_ID_UNAVAILABLE")?;
-    // Prefix the tag so Windows device names such as CON are valid directory names.
+    // Prefix the tag so Windows device names such as CON are valid directory names. The profile
+    // scopes WebView2 storage so a different profile never reuses another's cache (ADR 0022).
     Ok(PathBuf::from("webview-mock")
         .join(format!("s{session}"))
-        .join(format!("tag-{}", tag.as_str())))
+        .join(format!("tag-{}", tag.as_str()))
+        .join(format!("profile-{}", profile.as_str())))
 }
 
 fn main() -> ExitCode {
@@ -180,13 +214,15 @@ fn main() -> ExitCode {
     #[cfg(powertamer_mock)]
     let profile = match &target {
         PipeTarget::Real => None,
-        PipeTarget::Mock(tag) => match mock_profile(tag, windows_pipe::session_id()) {
-            Ok(directory) => Some(directory),
-            Err(code) => {
-                show_startup_error(&catalog, &title, code);
-                return ExitCode::FAILURE;
+        PipeTarget::Mock(tag, launch_profile) => {
+            match mock_profile(tag, *launch_profile, windows_pipe::session_id()) {
+                Ok(directory) => Some((directory, *launch_profile)),
+                Err(code) => {
+                    show_startup_error(&catalog, &title, code);
+                    return ExitCode::FAILURE;
+                }
             }
-        },
+        }
     };
 
     #[cfg(powertamer_mock)]
@@ -277,7 +313,10 @@ mod tests {
     #[cfg(powertamer_mock)]
     #[test]
     fn settings_mock_target_is_canonical_and_rejects_invalid_or_duplicate_options() {
-        let target = PipeTarget::Mock(MockPipeTag::parse("tag-a").unwrap());
+        let target = PipeTarget::Mock(
+            MockPipeTag::parse("tag-a").unwrap(),
+            MockProfile::Conformance,
+        );
         assert_eq!(parse(&["--mock-pipe=TAG-A"]), Ok(target.clone()));
         assert_eq!(parse(&["--mock-pipe", "TAG-A"]), Ok(target));
         for flag in [
@@ -300,20 +339,94 @@ mod tests {
 
     #[cfg(powertamer_mock)]
     #[test]
-    fn mock_profiles_are_scoped_by_session_and_canonical_tag() {
+    fn settings_mock_profile_is_typed_defaults_to_conformance_and_fails_closed() {
+        let tag = || MockPipeTag::parse("tag-a").unwrap();
+        for (flags, profile) in [
+            (
+                &["--mock-pipe=TAG-A", "--mock-profile=exploratory"][..],
+                MockProfile::Exploratory,
+            ),
+            (
+                &["--mock-profile", "exploratory", "--mock-pipe", "TAG-A"],
+                MockProfile::Exploratory,
+            ),
+            (
+                &["--mock-pipe=TAG-A", "--mock-profile=conformance"],
+                MockProfile::Conformance,
+            ),
+            (&["--mock-pipe=TAG-A"], MockProfile::Conformance),
+        ] {
+            assert_eq!(
+                parse(flags),
+                Ok(PipeTarget::Mock(tag(), profile)),
+                "{flags:?}"
+            );
+        }
+        for (flags, error) in [
+            (
+                &["--mock-pipe=TAG-A", "--mock-profile=other"][..],
+                "UI_INVALID_MOCK_PROFILE",
+            ),
+            (
+                &["--mock-pipe=TAG-A", "--mock-profile="],
+                "UI_INVALID_MOCK_PROFILE",
+            ),
+            (
+                &["--mock-pipe=TAG-A", "--mock-profile"],
+                "UI_INVALID_MOCK_PROFILE",
+            ),
+            (
+                &["--mock-pipe=TAG-A", "--mock-profile=Exploratory"],
+                "UI_INVALID_MOCK_PROFILE",
+            ),
+            (
+                &[
+                    "--mock-pipe=TAG-A",
+                    "--mock-profile=exploratory",
+                    "--mock-profile=exploratory",
+                ],
+                "UI_DUPLICATE_MOCK_PROFILE",
+            ),
+            (
+                &["--mock-profile=exploratory"],
+                "UI_MOCK_PROFILE_REQUIRES_MOCK",
+            ),
+        ] {
+            assert_eq!(parse(flags), Err(error), "{flags:?}");
+        }
+    }
+
+    #[cfg(powertamer_mock)]
+    #[test]
+    fn mock_profiles_are_scoped_by_session_tag_and_mock_profile() {
         let uppercase = MockPipeTag::parse("TAG-A").unwrap();
         let lowercase = MockPipeTag::parse("tag-a").unwrap();
         let other = MockPipeTag::parse("CON").unwrap();
-        let profile = mock_profile(&uppercase, Some(42)).unwrap();
-        assert_eq!(profile, PathBuf::from(r"webview-mock\s42\tag-tag-a"));
-        assert_eq!(mock_profile(&lowercase, Some(42)).unwrap(), profile);
-        assert_ne!(mock_profile(&lowercase, Some(43)).unwrap(), profile);
+        let conformance = MockProfile::Conformance;
+        let profile = mock_profile(&uppercase, conformance, Some(42)).unwrap();
         assert_eq!(
-            mock_profile(&other, Some(42)).unwrap(),
-            PathBuf::from(r"webview-mock\s42\tag-con")
+            profile,
+            PathBuf::from(r"webview-mock\s42\tag-tag-a\profile-conformance")
         );
         assert_eq!(
-            mock_profile(&uppercase, None),
+            mock_profile(&lowercase, conformance, Some(42)).unwrap(),
+            profile
+        );
+        assert_ne!(
+            mock_profile(&lowercase, conformance, Some(43)).unwrap(),
+            profile
+        );
+        // A different profile never reuses another profile's WebView2 data.
+        assert_ne!(
+            mock_profile(&lowercase, MockProfile::Exploratory, Some(42)).unwrap(),
+            profile
+        );
+        assert_eq!(
+            mock_profile(&other, conformance, Some(42)).unwrap(),
+            PathBuf::from(r"webview-mock\s42\tag-con\profile-conformance")
+        );
+        assert_eq!(
+            mock_profile(&uppercase, conformance, None),
             Err("UI_SESSION_ID_UNAVAILABLE")
         );
     }
@@ -324,6 +437,10 @@ mod tests {
         assert_eq!(parse(&["--mock-pipe=TAG-A"]), Err("UI_UNEXPECTED_ARGUMENT"));
         assert_eq!(
             parse(&["--mock-pipe", "TAG-A"]),
+            Err("UI_UNEXPECTED_ARGUMENT")
+        );
+        assert_eq!(
+            parse(&["--mock-profile=exploratory"]),
             Err("UI_UNEXPECTED_ARGUMENT")
         );
     }

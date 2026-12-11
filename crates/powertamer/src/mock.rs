@@ -21,6 +21,7 @@ pub(crate) type Scenarios = BTreeMap<Section, Scenario>;
 
 pub(crate) struct MockStore {
     sections: BTreeMap<Section, MockSection>,
+    profile: MockProfile,
 }
 
 struct MockSection {
@@ -32,8 +33,10 @@ struct MockSection {
 use crate::section_settings::*;
 
 impl MockStore {
+    /// A mock store for the conformance profile unless `with_profile` says otherwise.
     pub(crate) fn new(scenarios: Scenarios) -> Self {
         Self {
+            profile: MockProfile::default(),
             sections: Section::ACTIVE
                 .into_iter()
                 .chain(Section::RESERVED)
@@ -48,6 +51,15 @@ impl MockStore {
                 })
                 .collect(),
         }
+    }
+
+    pub(crate) fn with_profile(mut self, profile: MockProfile) -> Self {
+        self.profile = profile;
+        self
+    }
+
+    pub(crate) fn profile(&self) -> MockProfile {
+        self.profile
     }
 
     pub(crate) fn get(&self, params: GetParams) -> RpcResult<SectionSnapshot> {
