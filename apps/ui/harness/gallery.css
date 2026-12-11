@@ -1,0 +1,12 @@
+.gallery { display: grid; grid-template-rows: auto 1fr; block-size: 100vh; font: 14px system-ui, sans-serif; background: Canvas; color: CanvasText; }
+  header { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; padding: 8px 12px; border-block-end: 1px solid GrayText; }
+  header h1 { font-size: 16px; margin: 0; margin-inline-end: auto; }
+  label { display: inline-flex; gap: 6px; align-items: center; }
+  .body { display: grid; grid-template-columns: 200px 1fr 300px; min-block-size: 0; }
+  nav, aside { overflow: auto; padding: 8px 12px; }
+  nav ul, .commands { list-style: none; margin: 0; padding: 0; }
+  nav button { all: revert; inline-size: 100%; text-align: start; }
+  iframe { block-size: 100%; max-inline-size: 100%; border: 0; margin-inline: auto; background: Canvas; box-shadow: 0 0 0 1px GrayText; }
+  pre { white-space: pre-wrap; font-size: 12px; }
+  code { font-size: 11px; word-break: break-all; }
+  .hint { color: GrayText; }

@@ -1,0 +1,172 @@
+<script lang="ts">
+  import './gallery.css';
+  import { createBundle, resolve } from '../src/i18n.svelte';
+  import enSource from '../../../locales/en/ui-preview.ftl?raw';
+  import frSource from '../../../locales/fr/ui-preview.ftl?raw';
+  import { createOverlayController } from '../scripts/geometry/overlay.mjs';
+  import { digest, formatDigest, reportsOf } from '../scripts/geometry/report-digest.mjs';
+
+  let { initialLocale }: { initialLocale: 'en' | 'fr' } = $props();
+  const english = createBundle('en', enSource);
+  const french = createBundle('fr', frSource);
+  let locale = $state<'en' | 'fr'>(initialLocale);
+  function text(key: `preview-${string}`): string {
+    return (locale === 'fr' ? resolve(french, key) : undefined) ?? resolve(english, key) ?? key;
+  }
+
+  const widths = [320, 480, 600, 960, 0] as const;
+  const scales = [100, 150, 200] as const;
+  const themes = ['system', 'light', 'dark'] as const;
+  const contracts = [
+    'settings-layout', 'toggle-switch', 'select-card', 'radio-expander',
+    'number-input', 'tab-order', 'dialog-nav',
+  ] as const;
+
+  let width = $state<(typeof widths)[number]>(960);
+  let scale = $state<(typeof scales)[number]>(100);
+  let theme = $state<(typeof themes)[number]>('system');
+  let overlayOn = $state(false);
+  let sections = $state<{ index: number; title: string }[]>([]);
+  let report = $state<string>();
+  let reportError = $state(false);
+  let frame = $state<HTMLIFrameElement>();
+
+  const src = $derived(`/?preview=primitives&lang=${locale}`);
+  const overlay = createOverlayController();
+
+  // The overlay API takes a Playwright-like page; the preview frame stands in for it.
+  const page = $derived.by(() => ({
+    evaluate: (fn: (arg: unknown) => unknown, arg: unknown) =>
+      Promise.resolve((frame!.contentWindow as unknown as { eval(code: string): unknown })
+        .eval(`(${fn.toString()})(${JSON.stringify(arg ?? null)})`)),
+  }));
+
+  function applyFrameSettings(): void {
+    const root = frame?.contentDocument?.documentElement;
+    if (!root) return;
+    root.style.colorScheme = theme === 'system' ? '' : theme;
+    if (scale === 100) root.style.removeProperty('font-size');
+    else root.style.setProperty('font-size', `${scale}%`);
+  }
+
+  // The preview mounts after the frame's load event (it imports lazily), so wait for it.
+  function onLoad(): void {
+    const started = performance.now();
+    const attempt = (): void => {
+      const doc = frame?.contentDocument;
+      const headings = doc ? [...doc.querySelectorAll('main > section > h2')] : [];
+      if (!headings.length) {
+        if (performance.now() - started < 5000) requestAnimationFrame(attempt);
+        return;
+      }
+      sections = headings.map((heading, index) => ({ index, title: heading.textContent ?? '' }));
+      applyFrameSettings();
+      if (overlayOn) void overlay.install(page, {});
+    };
+    attempt();
+  }
+
+  $effect(() => {
+    void theme; void scale;
+    applyFrameSettings();
+  });
+
+  $effect(() => {
+    if (!frame?.contentDocument?.body) return;
+    if (overlayOn) void overlay.install(page, {});
+    else void overlay.remove(page);
+  });
+
+  function jump(index: number): void {
+    frame?.contentDocument?.querySelectorAll('main > section > h2')[index]
+      ?.scrollIntoView({ block: 'start' });
+  }
+
+  async function load(event: Event): Promise<void> {
+    const file = (event.currentTarget as HTMLInputElement).files?.[0];
+    if (!file) return;
+    try {
+      const json = JSON.parse((await file.text()).replace(/^﻿/, ''));
+      reportsOf(json);
+      report = formatDigest(digest(json));
+      reportError = false;
+    } catch {
+      report = undefined;
+      reportError = true;
+    }
+  }
+</script>
+
+<div class="gallery" lang={locale}>
+  <header>
+    <h1>{text('preview-harness-title')}</h1>
+    <label>{text('preview-harness-language')}
+      <select bind:value={locale}>
+        <option value="en">English</option>
+        <option value="fr">Français</option>
+      </select>
+    </label>
+    <label>{text('preview-harness-theme')}
+      <select bind:value={theme}>
+        {#each themes as option (option)}
+          <option value={option}>{text(`preview-harness-theme-${option}`)}</option>
+        {/each}
+      </select>
+    </label>
+    <label>{text('preview-harness-width')}
+      <select bind:value={width}>
+        {#each widths as option (option)}
+          <option value={option}>{option === 0 ? text('preview-harness-width-fluid') : `${option} px`}</option>
+        {/each}
+      </select>
+    </label>
+    <label>{text('preview-harness-scale')}
+      <select bind:value={scale}>
+        {#each scales as option (option)}
+          <option value={option}>{option} %</option>
+        {/each}
+      </select>
+    </label>
+    <label class="check"><input type="checkbox" bind:checked={overlayOn} />{text('preview-harness-overlay')}</label>
+  </header>
+
+  <div class="body">
+    <nav aria-label={text('preview-harness-sections')}>
+      <h2>{text('preview-harness-sections')}</h2>
+      <ul>
+        {#each sections as section (section.index)}
+          <li><button type="button" onclick={() => jump(section.index)}>{section.title}</button></li>
+        {/each}
+      </ul>
+      {#if overlayOn}<p class="hint">{text('preview-harness-overlay-hint')}</p>{/if}
+    </nav>
+
+    <iframe
+      bind:this={frame}
+      {src}
+      title={text('preview-harness-preview-label')}
+      onload={onLoad}
+      style:inline-size={width === 0 ? '100%' : `${width}px`}
+    ></iframe>
+
+    <aside aria-label={text('preview-harness-contracts')}>
+      <h2>{text('preview-harness-contracts')}</h2>
+      <label class="file">{text('preview-harness-contracts-load')}
+        <input type="file" accept="application/json,.json" onchange={load} />
+      </label>
+      {#if reportError}
+        <p role="alert">{text('preview-harness-contracts-invalid')}</p>
+      {:else if report}
+        <pre>{report}</pre>
+      {:else}
+        <p class="hint">{text('preview-harness-contracts-empty')}</p>
+      {/if}
+      <h3>{text('preview-harness-contracts-run')}</h3>
+      <ul class="commands">
+        {#each contracts as name (name)}
+          <li><code>apps/ui/scripts/{name}.contract.playwright.js</code></li>
+        {/each}
+      </ul>
+    </aside>
+  </div>
+</div>

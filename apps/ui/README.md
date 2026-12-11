@@ -229,6 +229,21 @@ console, `window.__ptGeometryOverlay.configure({ grid: 8, showBounds: false })`,
 and `.remove()` adjust or remove it. Close the window to finish. In a browser fixture, compose
 `overlay-attach.playwright.js` and run it with `playwright-cli run-code`.
 
+## Harness gallery (development only)
+
+`pnpm --dir apps/ui dev`, then open `http://localhost:1420/harness/` (`?lang=en` for English). The gallery
+wraps the real primitive preview (`?preview=primitives`) in a frame and adds:
+
+- a component list that jumps to each section of the preview;
+- a settings bar: language, theme (system, light, dark), frame width (320 px to fluid) and text size
+  (100, 150, 200 %), applied to the real components;
+- a switch for the geometry overlay (hold Alt over the preview to measure an element);
+- a contracts panel: open the `geometry-report.json` of a contract run to read its digest.
+
+It lives in `apps/ui/harness/`, outside `src/`, and is not an input of `vite build`.
+`geometry.test.mjs` runs a real production build and fails if any harness, gallery or overlay code reaches
+it. This is a browser view for humans: it never counts as visual evidence of the Windows app.
+
 ## Primitive component preview
 
 Run `pnpm --dir apps/ui run dev` and open `http://localhost:1420/?preview=primitives`.

@@ -1,5 +1,9 @@
 import assert from 'node:assert/strict';
-import { readdirSync, readFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import vm from 'node:vm';
 import { createPlaywrightAdapter } from './adapter.mjs';
@@ -59,8 +63,28 @@ test('the application never loads the harness or the overlay', () => {
   assert.ok(files.length > 10);
   for (const file of files) {
     const code = readFileSync(file, 'utf8');
-    assert.doesNotMatch(code, /scripts\/geometry|geometry\/(?:core|adapter|overlay|compose|digest)|__ptGeometryOverlay|data-pt-geometry-overlay/,
+    assert.doesNotMatch(code, /scripts\/geometry|geometry\/(?:core|adapter|overlay|compose|digest|report-digest)|harness\/|__ptGeometryOverlay|data-pt-geometry-overlay/,
       `${file.pathname} references the geometry harness`);
+  }
+});
+
+test('a production build contains no harness, gallery or overlay code', () => {
+  // Real `vite build`, then look for the harness markers in every emitted file.
+  const out = mkdtempSync(join(tmpdir(), 'pt-build-'));
+  try {
+    execFileSync('pnpm', ['exec', 'vite', 'build', '--outDir', out, '--emptyOutDir'], {
+      cwd: fileURLToPath(new URL('../../', import.meta.url)), stdio: 'pipe', shell: process.platform === 'win32',
+    });
+    const emitted = readdirSync(out, { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile());
+    assert.ok(emitted.length > 0);
+    for (const entry of emitted) {
+      const code = readFileSync(join(entry.parentPath, entry.name), 'utf8');
+      assert.doesNotMatch(code, /__ptGeometryOverlay|data-pt-geometry-overlay|ui-geometry-report|preview-harness-|harness\/Gallery/,
+        `${entry.name} contains harness code`);
+    }
+    assert.ok(!emitted.some((entry) => /^harness/.test(entry.name)), 'no harness page is emitted');
+  } finally {
+    rmSync(out, { recursive: true, force: true });
   }
 });
 
