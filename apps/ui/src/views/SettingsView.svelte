@@ -115,9 +115,11 @@
     };
   });
 
+  // A string, so the effect runs only when the theme to apply changes, not on every store
+  // update. A core without `theme` must not keep a forced choice cached from an earlier run.
+  const appliedTheme = $derived($sections.snapshots.general ? themeOf(themeSetting) : undefined);
   $effect(() => {
-    // A core without `theme` must not keep a forced choice cached from an earlier run.
-    if ($sections.snapshots.general) void applyTheme(themeOf(themeSetting));
+    if (appliedTheme) void applyTheme(appliedTheme);
   });
 
   $effect(() => {
