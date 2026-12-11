@@ -12,7 +12,7 @@
 // the computed layout and the selectors, with `source: null` and the stylesheet
 // position instead of a file. Nothing is inferred: missing facts are null.
 //
-//   node apps/ui/scripts/geometry/inspector.mjs <url> <selector> [--page <n>] [--json]
+//   node apps/ui/scripts/geometry/inspector.mjs <url> <selector> [--index <n>] [--json]
 //   node apps/ui/scripts/geometry/inspector.mjs --cdp http://127.0.0.1:9222 <selector>
 
 import { relative, sep } from 'node:path';

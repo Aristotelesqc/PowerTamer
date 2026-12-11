@@ -53,6 +53,7 @@ export async function runContracts({ only = [], url, outDir }) {
     ? { executablePath: process.env.PT_CHROME }
     : { channel: 'chrome' });
   const base = server.url.endsWith('/') ? server.url : `${server.url}/`;
+  const browserVersion = browser.version();
   const runs = [];
   const reports = [];
   try {
@@ -88,8 +89,8 @@ export async function runContracts({ only = [], url, outDir }) {
   }
   mkdirSync(outDir, { recursive: true });
   writeFileSync(join(outDir, 'geometry-report.json'), JSON.stringify({ reports }, null, 2));
-  writeFileSync(join(outDir, 'run-summary.json'), JSON.stringify({ schema: 'ui-geometry-run/1', runs }, null, 2));
-  return { runs, reports };
+  writeFileSync(join(outDir, 'run-summary.json'), JSON.stringify({ schema: 'ui-geometry-run/1', browser: browserVersion, runs }, null, 2));
+  return { runs, reports, browser: browserVersion };
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
@@ -97,7 +98,8 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
   if (args.list) {
     for (const { name, tags } of CONTRACTS) process.stdout.write(`${name}\t${tags.join(',')}\n`);
   } else {
-    const { runs, reports } = await runContracts(args);
+    const { runs, reports, browser } = await runContracts(args);
+    process.stdout.write(`Browser: Chrome ${browser}\n`);
     for (const run of runs) {
       process.stdout.write(`${run.status === 'pass' ? 'PASS' : 'FAIL'} ${run.name} (${run.invariants} checks, ${run.seconds}s)\n`);
       for (const line of run.summary ?? []) process.stdout.write(`  ${line}\n`);
