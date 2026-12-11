@@ -36,7 +36,10 @@ async (page, { geometry, revision, command, widths = [960] } = {}) => {
           { id: 'nav-bounds-stable', kind: 'stable-bounds', subject: 'nav', properties: ['x', 'y', 'width'] },
           {
             id: 'main-column-stable', kind: 'stable-bounds', subject: 'main',
-            exceptions: [{ property: 'height', reason: 'Each destination has its own content height.' }],
+            exceptions: [
+              { property: 'height', reason: 'Each destination has its own content height.' },
+              { property: 'width', reason: 'A native scrollbar takes inline space on a destination that scrolls (seen on WebView2, identical on dev ef04c1c).' },
+            ],
           },
           { id: 'root-no-inline-overflow', kind: 'no-overflow', subject: 'root', axis: 'inline' },
         ],
