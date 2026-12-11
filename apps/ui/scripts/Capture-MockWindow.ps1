@@ -1,6 +1,10 @@
 param(
     [Parameter(Mandatory)][string]$BinaryDirectory,
-    [Parameter(Mandatory)][string]$OutputDirectory
+    [Parameter(Mandatory)][string]$OutputDirectory,
+    # Optional geometry host test (#205), for example scripts/settings-geometry.playwright.js.
+    # When set, it runs against the same verified mock window instead of the screenshot review.
+    [string]$GeometryTest,
+    [string]$GeometryOptions = '{}'
 )
 $ErrorActionPreference = 'Stop'
 $tag = 'phase3-evidence'
@@ -103,6 +107,24 @@ async (page) => {
     if (!$cold) { throw 'Cold-disconnected mock verification did not pass.' }
     $core = Start-OwnedProcess $corePath "--mock --mock-pipe=$tag"
     if ($core.WaitForExit(500)) { throw "The isolated evidence mock exited with code $($core.ExitCode)." }
+    if ($GeometryTest) {
+        $hostTest = (Resolve-Path -LiteralPath $GeometryTest).ProviderPath
+        $options = $GeometryOptions | ConvertFrom-Json
+        $options | Add-Member -Force -NotePropertyName 'revision' -NotePropertyValue ((git rev-parse HEAD).Trim())
+        $options | Add-Member -Force -NotePropertyName 'command' -NotePropertyValue `
+            "Capture-MockWindow.ps1 -GeometryTest $GeometryTest -GeometryOptions '$GeometryOptions'"
+        # A file avoids Windows PowerShell's quoting of JSON in native arguments.
+        $optionsFile = Join-Path $output 'geometry-options.json'
+        [IO.File]::WriteAllText($optionsFile, ($options | ConvertTo-Json -Compress -Depth 10))
+        $composed = Join-Path $output 'geometry-run.js'
+        node (Join-Path $PSScriptRoot 'geometry/compose.mjs') $hostTest --options-file $optionsFile --out $composed
+        if ($LASTEXITCODE -ne 0) { throw 'Could not compose the geometry test.' }
+        $geometry = Invoke-WebViewReview ([IO.File]::ReadAllText($composed))
+        $geometry | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath (Join-Path $output 'geometry-report.json') -Encoding utf8
+        $geometry.summary | Out-Host
+        if ($geometry.status -ne 'pass') { throw "Geometry test status: $($geometry.status). See geometry-report.json." }
+        return
+    }
     $test = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'live-window.playwright.js')).Trim()
     $argument = @{ out = $output.Replace('\', '/'); scenario = 'default'; extras = $true } | ConvertTo-Json -Compress
     $report = Invoke-WebViewReview "async (page) => ($test)(page, $argument)"

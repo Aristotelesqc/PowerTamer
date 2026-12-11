@@ -1,0 +1,54 @@
+async (page, { geometry, revision, command, widths = [960] } = {}) => {
+  // Geometry smoke contract for the settings shell (#205), for the browser fixture
+  // (scripts/fixtures/settings-pages.html) and the isolated WebView2 mock window
+  // (Capture-MockWindow.ps1 -GeometryTest). Compose it first (README "Geometry
+  // harness"). It is language-neutral: destinations are reached by position.
+  // The navigation rail keeps its bounds across destinations, the page column keeps
+  // its horizontal position and width, and nothing overflows horizontally.
+  const { adapter } = geometry;
+  const initialViewport = page.viewportSize();
+  const nav = page.getByRole('navigation');
+  const main = page.getByRole('main');
+  const reports = [];
+  try {
+    for (const width of widths) {
+      if (width < 760) throw new Error('The settings shell contract needs the 760 px or wider sidebar layout.');
+      await page.setViewportSize({ width, height: initialViewport?.height ?? 800 });
+      await nav.getByRole('button').first().waitFor();
+      const count = await nav.getByRole('button').count();
+      const states = [];
+      for (let index = 0; index < count; index += 1) {
+        states.push({
+          name: `destination-${index + 1}`,
+          apply: async () => {
+            await nav.getByRole('button').nth(index).click();
+            await main.getByRole('heading', { level: 1 }).waitFor();
+          },
+        });
+      }
+      reports.push(await adapter.run({
+        page,
+        scenario: `settings-shell-${width}`,
+        component: 'settings window shell',
+        subjects: { nav, main, root: page.locator('html') },
+        states,
+        invariants: [
+          { id: 'nav-bounds-stable', kind: 'stable-bounds', subject: 'nav', properties: ['x', 'y', 'width'] },
+          {
+            id: 'main-column-stable', kind: 'stable-bounds', subject: 'main',
+            exceptions: [{ property: 'height', reason: 'Each destination has its own content height.' }],
+          },
+          { id: 'root-no-inline-overflow', kind: 'no-overflow', subject: 'root', axis: 'inline' },
+        ],
+        revision,
+        command,
+      }));
+    }
+  } finally {
+    if (initialViewport) await page.setViewportSize(initialViewport);
+    await nav.getByRole('button').first().click().catch(() => {});
+  }
+  const status = reports.every(({ status }) => status === 'pass') ? 'pass'
+    : reports.some(({ status }) => status === 'fail') ? 'fail' : 'unavailable';
+  return { status, summary: reports.flatMap((report) => report.summary), reports };
+}

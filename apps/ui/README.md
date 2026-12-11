@@ -97,6 +97,65 @@ playwright-cli -s=live detach
 Set the environment variable before starting `powertamer-ui.exe`. Published runs live on the
 `ui-screenshots` branch, which is never merged.
 
+## Geometry harness
+
+`scripts/geometry/` measures layout stability objectively (#205). It has two parts:
+
+- `core.mjs`: pure geometry and report core. It works only on serializable rectangles, padding
+  and scroll metrics, and imports nothing (no PowerTamer code, Playwright, Svelte, Tauri or Vite).
+  Invariants: `stable-bounds` (position and size across states), `stable-inset` (distance to a
+  container's edges across states), `no-overflow` and `contained`.
+- `adapter.mjs`: thin Playwright adapter. It settles each state, measures locators and hands the
+  data to the core. It works on a browser fixture page and on the isolated WebView2 mock window
+  attached over CDP.
+
+Measurement rules:
+
+- **Settled state.** The adapter emulates `reducedMotion: "reduce"`, waits until no finite
+  animation or transition runs on the subject, its subtree or its ancestors, then waits two
+  animation frames. Infinite animations (a busy spinner) are a steady state and are counted in
+  the snapshot, not awaited. Busy states are measured as their own state.
+- **Tolerance.** CSS pixels. The default tolerance is 0.5 px for sub-pixel rounding at fractional
+  DPI; a shift of 1 px or more is flagged as structural. An invariant can override its tolerance,
+  and the report always prints the tolerance applied. Intended reflow is declared as an exception
+  with a reason, and the report lists it as `excepted`, never as a silent pass.
+- **Evidence.** Headless Linux Chromium runs are valid for geometry only. They are never visual
+  evidence; native WebView2 screenshots remain the visual evidence.
+
+Each run returns a JSON report (`ui-geometry-report/1`) with the scenario, invariant, expected
+and observed values, bounds before and after, displacement, tolerance, viewport,
+`devicePixelRatio`, text scale, theme, locale, runtime, revision and the reproduce command, plus
+one human line per invariant. Missing data is reported as `unavailable` with its reason.
+
+`playwright-cli run-code` accepts a single function expression without imports, so a host test
+(`async (page, { geometry, ...options }) => …`) is composed with the core and the adapter first.
+With the Vite dev server running, from the repository root:
+
+```sh
+node apps/ui/scripts/geometry/compose.mjs apps/ui/scripts/geometry-fixture.playwright.js --out target/geometry-fixture.js
+playwright-cli -s=geometry open --browser=chrome http://localhost:1420/scripts/fixtures/geometry.html
+playwright-cli -s=geometry --json run-code --filename=target/geometry-fixture.js
+playwright-cli -s=geometry close
+```
+
+`geometry-fixture.playwright.js` is the harness self-test: on `scripts/fixtures/geometry.html`,
+the stable toggle row and card must pass, the deliberately broken ones must fail on the expected
+invariant (EN and FR, 960 and 600 px, and 200 % text), a missing subject must be unavailable,
+and the knob's transition must be fully settled when measured.
+
+`settings-geometry.playwright.js` is a smoke contract for the settings shell (navigation rail and
+page column stable across destinations, no horizontal overflow). Run it in the browser against
+`scripts/fixtures/settings-pages.html?simulated=true`, or against the isolated native mock window
+through the existing verified attachment:
+
+```powershell
+apps/ui/scripts/Capture-MockWindow.ps1 -BinaryDirectory <binaries> -OutputDirectory target/geometry `
+  -GeometryTest apps/ui/scripts/settings-geometry.playwright.js -GeometryOptions '{"widths":[960,760]}'
+```
+
+The script writes `geometry-report.json` to the output directory and fails unless every
+invariant passes. Component contracts (for example #199 and #200) are host tests built the same way.
+
 ## Primitive component preview
 
 Run `pnpm --dir apps/ui run dev` and open `http://localhost:1420/?preview=primitives`.
