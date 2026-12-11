@@ -1,7 +1,8 @@
 # Application information architecture
 
-Design brief for #198 (refs #189, #190). **Proposal, not accepted.** The owner has given
-direction on the open questions (recorded below) but has not approved the tree itself. It is meant to be revised after hands-on
+Design brief for #198 (refs #189, #190). **Provisional.** On 2026-12-11 the owner retained the
+recommendations marked *Retained* below for now, to be revised after hands-on exploration in the
+mock; the tree has not had a visual review yet. It is meant to be revised after hands-on
 exploration in the shared Svelte mock. It encodes no architecture: the window stays one on-demand
 Tauri/Svelte process with a thin client ([ADR 0001](../adr/0001-ui-stack.md), core authority and
 mock boundary unchanged). Layout and navigation changes here need no ADR. Anything that would
@@ -34,8 +35,8 @@ lost-monitor notice of [ADR 0019](../adr/0019-monitor-loss-at-return.md) opens M
 ## Proposed navigation
 
 Sized for the whole backlog, not for today's four pages. Group headings use the WinUI
-navigation-header pattern. Settings is pinned in the footer. Group names are a recommendation
-(see Owner direction).
+navigation-header pattern. Settings is pinned in the footer. Group names are *Retained* (provisional, see
+Owner direction).
 
 | Item | Content | Sources | Today |
 |---|---|---|---|
@@ -84,7 +85,7 @@ Principles behind the tree:
   notifications, Why? and Activity entries can deep-link.
 - The narrow drawer keeps the same tree (DESIGN.md: never a tab strip).
 
-### Bindings: profiles and meta-profiles on tiers
+### Bindings: profiles and meta-profiles on tiers *(Retained, provisional)*
 
 [ADR 0014](../adr/0014-profiles.md) §2 stores trigger bindings separately from profiles: at most
 one per `Active`, `Away` and `Drowsy`, plus a live manual selection, and each can point to a module
@@ -101,7 +102,7 @@ Both views read and write the same binding, so changing it in one shows in the o
 and automatic bindings start off, saving a binding grants no module enablement or write
 authority, and observation mode (below) is the recommended way to preview a first activation.
 
-## Observation mode (#135)
+## Observation mode (#135) *(Retained, provisional)*
 
 A mode of the whole core, not a module setting, so its indicator is everywhere and its controls
 are where the evidence is:
@@ -116,9 +117,9 @@ are where the evidence is:
   first" next to "Activate", so most users meet it where it helps.
 - **Home** carries only the indicator and a shortcut, not the switch.
 
-Open to owner direction: this is a UX position, not a decision.
+Retained for now; revisit once the timeline and its first-activation prompt can be tried in the mock.
 
-## Home
+## Home *(Retained: variant A, provisional)*
 
 Two kinds of content, so that safety stays predictable and the rest is personal:
 
@@ -141,7 +142,7 @@ A. Strip + widget grid            B. Timeline first               C. Adaptive ca
 [Power][Timeline ][....]          [CPU ][GPU ][Mem ][Temp]        [ widgets, collapsed  ]
 ```
 
-Recommendation: **A**, with the timeline as one default widget (so B is a rearrangement, not a
+Retained: **A**, with the timeline as one default widget (so B is a rearrangement, not a
 different page). C reacts to context ("a DDC/CI monitor was detected", "Process Lasso manages
 plans") and is attractive, but it makes the page unpredictable; its suggestions are better as a
 single optional card inside A. An edit mode (reorder, hide, add from the catalogue) can come after
@@ -177,20 +178,19 @@ follows #190.
 | Keep awake | Keep awake | Unchanged; also a Home and tray quick action |
 | General | Settings (footer) | Mostly a move |
 
-## Owner direction (2026-12-11) and what remains open
+## Owner direction (2026-12-11)
 
-| # | Question | Direction and recommendation |
+| # | Question | Status |
 |---|---|---|
-| 1 | Group names | Recommend **Automatisation / Matériel / Suivi** (EN Automation / Hardware / Insight). "Observation" is avoided because it names the observation mode. Headings stay: with this backlog every group fills. |
-| 2 | Tier bindings | Both places, one binding (see Bindings), meta-profiles included. |
+| 1 | Group names | *Retained*: **Automatisation / Matériel / Suivi** (EN Automation / Hardware / Insight). "Observation" is avoided because it names the observation mode. Headings stay: with this backlog every group fills. |
+| 2 | Tier bindings | *Retained*: both places, one binding, meta-profiles included (see Bindings). "Meta-tiers" in the owner's wording means meta-profiles (#59). |
 | 3 | Sensors | Temperature sensors belong to Cooling; optional temperatures in Processor, Graphics, widgets and alerts. |
-| 4 | Startup audit | Under Processes. Owner will validate visually once a mockup exists. |
+| 4 | Startup audit | Under Processes. The owner will validate it visually once a mockup exists. |
 | 5 | Navigation size | Sized for the whole backlog now (table above). |
-| 6 | Observation switch | Position above; owner undecided, depends on the UX aimed for. |
-| 7 | Home | Default widgets, possibly some fixed elements; owner awaits elegant proposals. Variants A to C above. |
+| 6 | Observation switch | *Retained*: top of Activity, with indicators elsewhere. |
+| 7 | Home | *Retained*: variant A, with the timeline as a default widget. |
 
-Still to confirm: that "meta-paliers" means meta-profiles bound to tiers (#59) and not a separate
-concept; the Home variant; the observation placement.
+All *Retained* items are provisional: the owner's visual review of the exploratory mock decides.
 
 ## Document follow-ups
 
