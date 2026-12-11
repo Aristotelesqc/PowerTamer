@@ -67,17 +67,8 @@ async (page, {
           const subjects = { group, expander: header, chevron: expander.locator('.pt-expander-chevron') };
           const invariants = [
             { id: 'group-bounds-stable', kind: 'stable-bounds', subject: 'group' },
-            {
-              id: 'expander-header-bounds-stable', kind: 'stable-bounds', subject: 'expander',
-              // The summary changes with the preset and may wrap differently (#213); declared,
-              // not hidden, because reserving it widened the header and wrapped its title.
-              exceptions: [{ property: 'height', reason: 'The header summary changes with the preset and may wrap.' },
-                { property: 'y', reason: 'Content above the header may change height.' }],
-            },
-            {
-              id: 'expander-chevron-stable', kind: 'stable-bounds', subject: 'chevron',
-              exceptions: [{ property: 'y', reason: 'The header may change height when its summary wraps (#213).' }],
-            },
+            { id: 'expander-header-bounds-stable', kind: 'stable-bounds', subject: 'expander' },
+            { id: 'expander-chevron-stable', kind: 'stable-bounds', subject: 'chevron' },
           ];
           for (const index of enabled.concat(enabled.includes(0) ? [] : [0])) {
             subjects[`row-${index}`] = radios.nth(index).locator('xpath=ancestor::label[1]');

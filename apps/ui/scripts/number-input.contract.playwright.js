@@ -98,17 +98,9 @@ async (page, {
               { name: 'discarded', apply: discard },
             ],
             invariants: [
-              {
-                id: 'header-bounds-stable', kind: 'stable-bounds', subject: 'header',
-                // Known remaining shift (#213): the header note appears and may wrap. Reserving
-                // it widened the header and wrapped the title (native review of fe95091), so it
-                // is declared, not hidden, until the header layout is redesigned.
-                exceptions: [{ property: 'height', reason: 'The "Unsaved limits" note appears in the header and may wrap.' },
-                  { property: 'y', reason: 'Content above the editor may change height.' }],
-              },
+              { id: 'header-bounds-stable', kind: 'stable-bounds', subject: 'header' },
               ...['first', 'last', 'firstCell', 'lastCell'].map((subject) => ({
                 id: `${subject}-bounds-stable`, kind: 'stable-bounds', subject,
-                exceptions: [{ property: 'y', reason: 'The header note may wrap and move the whole editor down (#213).' }],
               })),
               // Position relative to the editor body, which moves with the header: strict, so a
               // reserved error line that stops reserving enough shows here (#213).

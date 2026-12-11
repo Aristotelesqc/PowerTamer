@@ -103,6 +103,17 @@
     preset: t(`tiers-preset-${matchedPreset ?? 'custom'}`),
     duration: formatSetting(confirmed[dwellField], formatDuration),
   }) : t('tiers-setting-unavailable'));
+  // The longest summary and the longest note the header's status line can show together.
+  const statusReserve = $derived.by(() => {
+    const longest = (texts: string[]) => texts.reduce((a, b) => (b.length > a.length ? b : a), '');
+    const summaries = [...presetNames.map((preset) => t('tiers-custom-summary', {
+      preset: t(`tiers-preset-${preset}`), duration: formatDuration(DROWSY_PRESETS[preset][dwellField]),
+    })), summary];
+    const notes = [t('tiers-draft-unsaved'), t('tiers-modified'),
+      ...[...presetNames.map((preset) => `tiers-preset-${preset}`), 'tiers-reset-balanced']
+        .map((label) => t('ui-draft-value', { value: t(label) }))];
+    return `${longest(summaries)} ${longest(notes)}`;
+  });
   const modifiedNote = $derived(!drowsyAvailable ? undefined : replacement
     ? t('ui-draft-value', { value: t(replacement.label) })
     : hasDraftChanges ? t('tiers-draft-unsaved') : !matchedPreset ? t('tiers-modified') : undefined);
@@ -418,7 +429,8 @@
 {/snippet}
 
 <div role="group" aria-label={t('tiers-custom-limits')} data-setting={dwellField} tabindex="-1">
-  <SettingsExpander title={t('tiers-custom-limits')} {summary} note={modifiedNote}
+  <SettingsExpander title={t('tiers-custom-limits')} {summary} note={modifiedNote} statusLine
+    reserveStatus={drowsyAvailable ? statusReserve : undefined}
     {expanded} onRequestExpanded={(value) => { expanded = value; }}>
     {#snippet icon()}<span class="pt-card-glyph">&#xE713;</span>{/snippet}
     <div class="limits-container">

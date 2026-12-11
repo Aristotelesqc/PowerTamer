@@ -50,12 +50,35 @@
   display: block;
 }
 
+/* Summary and note on one line under the title. The line is as tall as the longest text it
+   can take (the sizer, drawn from an attribute so it is not page text), so a value that
+   changes never moves the header (DESIGN.md rule 13). */
+.pt-expander-status {
+  display: grid;
+  color: var(--text-secondary);
+  font-size: var(--text-size-caption);
+  line-height: var(--leading-caption);
+}
+
+.pt-expander-status-sizer,
+.pt-expander-status-text {
+  grid-area: 1 / 1;
+}
+
+.pt-expander-status-sizer {
+  visibility: hidden;
+
+  &::before {
+    content: attr(data-reserve) "\00a0";
+  }
+}
+
 .pt-expander-value {
   min-inline-size: 0;
   color: var(--text-secondary);
 }
 
-.pt-expander-summary:disabled :is(.pt-expander-description, .pt-expander-value, .pt-expander-note) {
+.pt-expander-summary:disabled :is(.pt-expander-description, .pt-expander-value, .pt-expander-note, .pt-expander-status) {
   color: inherit;
 }
 
@@ -159,7 +182,7 @@
     background-color: Highlight;
     color: HighlightText;
 
-    & :is(.pt-expander-description, .pt-expander-value, .pt-expander-note) {
+    & :is(.pt-expander-description, .pt-expander-value, .pt-expander-note, .pt-expander-status) {
       color: inherit;
     }
   }
