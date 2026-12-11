@@ -197,7 +197,7 @@ Narrator checks are pending.
 
 | WinUI counterpart | Pinned references | Deliberate differences |
 |---|---|---|
-| ToggleSwitch | [ToggleSwitch theme resources](../../docs/references/winui3/microsoft-ui-xaml/CommonStyles/ToggleSwitch_themeresources.xaml), [high contrast themes](../../docs/references/winui3/windows-design-docs/accessibility/high-contrast-themes.md) | The visual state label appears before the track per `DESIGN.md`. The native checkbox supplies Space activation and the checked state. Enter activates the same input. Pointer activation uses the label's normal click behavior. The thumb and text also show state without relying on the accent color. |
+| ToggleSwitch | [ToggleSwitch theme resources](../../docs/references/winui3/microsoft-ui-xaml/CommonStyles/ToggleSwitch_themeresources.xaml), [high contrast themes](../../docs/references/winui3/windows-design-docs/accessibility/high-contrast-themes.md) | The visual state label appears before the track per `DESIGN.md`. Both On and Off labels share one grid cell, right-aligned against the track, so the control keeps the width of the longer label and the track never moves when the state changes, as in WinUI's `RightAlignedCompactToggleSwitchStyle` (#199; contract `scripts/toggle-switch.contract.playwright.js`). The native checkbox supplies Space activation and the checked state. Enter activates the same input. Pointer activation uses the label's normal click behavior. The thumb and text also show state without relying on the accent color. |
 
 ### InfoBar
 

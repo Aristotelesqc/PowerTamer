@@ -41,14 +41,27 @@ export function createPlaywrightAdapter(core) {
     return { infiniteAnimations: busy().length };
   }
 
-  // Runs in the page. Viewport-relative border box in CSS px, plus padding and
-  // scroll metrics of the element itself.
+  // Runs in the page. Border box in CSS px, in scroll-content coordinates: the
+  // viewport rect plus the scroll offsets of every ancestor (the document
+  // included), so scrolling a control into view is not a displacement. The raw
+  // viewport rect is kept too, with padding and the element's own scroll metrics.
   function measureInPage(element) {
     const box = element.getBoundingClientRect();
     const style = getComputedStyle(element);
     const px = (value) => Number.parseFloat(value) || 0;
+    let scrollX = 0;
+    let scrollY = 0;
+    for (let node = element.parentElement; node; node = node.parentElement) {
+      scrollX += node.scrollLeft;
+      scrollY += node.scrollTop;
+    }
+    if (document.scrollingElement !== document.documentElement) {
+      scrollX += window.scrollX;
+      scrollY += window.scrollY;
+    }
     return {
-      rect: { x: box.x, y: box.y, width: box.width, height: box.height },
+      rect: { x: box.x + scrollX, y: box.y + scrollY, width: box.width, height: box.height },
+      viewportRect: { x: box.x, y: box.y, width: box.width, height: box.height },
       padding: {
         top: px(style.paddingTop), right: px(style.paddingRight),
         bottom: px(style.paddingBottom), left: px(style.paddingLeft),

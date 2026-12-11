@@ -88,6 +88,8 @@ async function disconnect() {
 const resync = () => emit('sections-resynced', { sections: [...sections.values()] });
 
 let nextWrite;
+// nextWrite('hold') keeps the next write pending, as a busy state, until releaseWrite().
+let releaseWrite;
 mockIPC(async (command, { params } = {}) => {
   if (command === 'section_list' || command === 'section_get') {
     reads.push({ command, params });
@@ -104,6 +106,7 @@ mockIPC(async (command, { params } = {}) => {
     }
     const outcome = nextWrite;
     nextWrite = undefined;
+    if (outcome === 'hold') await new Promise((resolve) => { releaseWrite = resolve; });
     if (outcome === 'not_dispatched') {
       throw { error_code: 'degraded', details: { write_outcome: outcome, unavailable_reason: 'pipe_unavailable' } };
     }
@@ -196,5 +199,11 @@ window.settingsFixture = {
   },
   emptyBaseline: () => emit('sections-resynced', { sections: [] }),
   nextWrite: (outcome) => { nextWrite = outcome; },
+  releaseWrite: () => {
+    const release = releaseWrite;
+    releaseWrite = undefined;
+    release?.();
+    return !!release;
+  },
 };
 mount(SettingsView, { target: document.body, props: { systemLanguage: 'en' } });

@@ -561,6 +561,7 @@ The settings window uses 10–12 in-house Svelte 5 components built on native HT
   1. Inline-start icon slot: `1.25rem` (`20 px`) Fluent icon in `--text-primary`, `1rem` (`16 px`) gap to text.
   2. Text column (`flex: 1 1 auto; min-inline-size: 0`): `Body` (`14 px` Regular `400`) title plus optional `Caption` (`12 px`, `--text-secondary`) description.
   3. Inline-end control slot (`flex-shrink: 0`): `ToggleSwitch`, `ComboBox`, `Button`, or concise status value. Flex wrapping moves the slot below the header and its icon as available space narrows. The preferred header basis is `--settings-card-content-min-inline-size` (`7.5rem` / `120 px`, adapted from `SettingsCardContentMinWidth` in `SettingsCard.xaml`).
+- **Stable control slot:** The control slot's size never depends on the control's state, so a state change neither moves the control nor reflows the card. `ToggleSwitch` reserves its longer On/Off label. A switch row's Reset keeps a reserved, hidden and inert slot before the switch until the value is overridden (#199; checked by `apps/ui/scripts/toggle-switch.contract.playwright.js`).
 - **Usage:** Any standalone setting or status item.
 
 A `SettingsCard` can stack its content below the heading for a single structured read-only

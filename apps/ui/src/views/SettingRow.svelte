@@ -175,15 +175,28 @@
         {:else if reason}
           <span>{valueLabel}</span>
         {:else if field.kind === 'switch' && typeof value === 'boolean'}
-          <ToggleSwitch
-            checked={value}
-            {busy}
-            labelledBy={titleId}
-            describedBy={descriptionId}
-            onLabel={t('ui-on')}
-            offLabel={t('ui-off')}
-            onRequestChange={(requested) => { void patch(snapshot, name, { op: 'override', value: requested }); }}
-          />
+          <!-- Reset keeps a reserved slot before the switch, hidden and inert until the
+               value is overridden, so revealing it never resizes the control and moves
+               the switch or reflows the card (#199). -->
+          <div class="switch-row">
+            {#if !reason}
+              <span class="reset-slot" aria-hidden={!baselineOverride || undefined} inert={!baselineOverride}>
+                <Button variant="subtle" aria-disabled={busy || undefined}
+                  aria-label={t('ui-reset-setting', { setting: title })} onclick={reset}>
+                  {t('ui-reset')}
+                </Button>
+              </span>
+            {/if}
+            <ToggleSwitch
+              checked={value}
+              {busy}
+              labelledBy={titleId}
+              describedBy={descriptionId}
+              onLabel={t('ui-on')}
+              offLabel={t('ui-off')}
+              onRequestChange={(requested) => { void patch(snapshot, name, { op: 'override', value: requested }); }}
+            />
+          </div>
         {:else if field.kind === 'language' && choice !== undefined}
           <Select
             label={t('general-language-choice')}
@@ -204,7 +217,7 @@
         {:else if setting?.conflict_or_skip_reason}
           <small>{t(reasonKey(setting.conflict_or_skip_reason, 'ui-reason-skipped'))}</small>
         {/if}
-        {#if !reason && baselineOverride && field.kind !== 'language'}
+        {#if !reason && baselineOverride && field.kind === 'number'}
           <div>
             <Button variant="subtle" aria-disabled={busy || undefined}
               aria-label={t('ui-reset-setting', { setting: title })} onclick={reset}>
@@ -238,6 +251,19 @@
     justify-items: start;
     gap: var(--space-1);
     max-inline-size: 100%;
+  }
+
+  .switch-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: flex-end;
+    gap: var(--space-2) var(--space-4);
+    max-inline-size: 100%;
+  }
+
+  .reset-slot[aria-hidden="true"] {
+    visibility: hidden;
   }
 
   .number-edit {
