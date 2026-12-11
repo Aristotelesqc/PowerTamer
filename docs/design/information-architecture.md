@@ -2,8 +2,7 @@
 
 Design brief for #198 (refs #189, #190). **Provisional.** On 2026-12-11 the owner retained the
 recommendations marked *Retained* below for now, to be revised after hands-on exploration in the
-mock; the tree has not had a visual review yet. It is meant to be revised after hands-on
-exploration in the shared Svelte mock. It encodes no architecture: the window stays one on-demand
+mock; the tree has not had a visual review yet. It encodes no architecture: the window stays one on-demand
 Tauri/Svelte process with a thin client ([ADR 0001](../adr/0001-ui-stack.md), core authority and
 mock boundary unchanged). Layout and navigation changes here need no ADR. Anything that would
 change a runtime boundary still does.
@@ -61,7 +60,7 @@ Owner direction).
 That is 13 destinations plus Settings, in three groups of at most five: comparable to Windows
 Settings and enough for every open issue. Everything else in the backlog is a section or child
 page of one of these (list above). Rule for growth: a new top-level item needs a distinct job and a
-group with fewer than six; otherwise it becomes a child page.
+group with fewer than five items; otherwise it becomes a child page.
 
 Principles behind the tree:
 - **Tiers first.** It is the product's core and the one place where the user sees what each tier
@@ -165,9 +164,9 @@ the fixed layout.
 | Conformance mock | Exactly what the matching real revision shows. |
 | Exploratory mock | The full tree. Unintegrated pages carry an "Exploration" label with illustrative data. |
 
-The exploratory profile depends on [ADR 0022](../adr/0022-mock-profiles.md), still proposed. Until
-it is accepted, this brief can be reviewed as a document but not explored in the mock. Promotion
-follows #190.
+The exploratory profile depends on [ADR 0022](../adr/0022-mock-profiles.md), proposed when this
+brief was written and up for acceptance in #222. Until it is accepted, this brief can be reviewed
+as a document but not explored in the mock. Promotion follows #190.
 
 ## Mapping from today
 
