@@ -7,6 +7,7 @@
   import InfoBar from '../components/InfoBar.svelte';
   import NavigationView from '../components/NavigationView.svelte';
   import { setLocale, t } from '../i18n.svelte';
+  import { applyTheme } from '../theme';
   import { createSectionClient, settingsPages, type SettingsPage } from '../section-client';
   import GeneralPage from './GeneralPage.svelte';
   import KeepAwakePage from './KeepAwakePage.svelte';
@@ -14,7 +15,7 @@
   import { DROWSY_FIELDS } from './tiers-presets';
   import StatusPage from './StatusPage.svelte';
   import TiersPage from './TiersPage.svelte';
-  import { reasonKey, sectionNoticeKey } from './section-presentation';
+  import { reasonKey, sectionNoticeKey, themeOf } from './section-presentation';
 
   let { systemLanguage, mockLaunch = false }: { systemLanguage: string; mockLaunch?: boolean } = $props();
   const client = createSectionClient({ invoke, listen });
@@ -87,6 +88,7 @@
       };
     }
   });
+  const themeSetting = $derived($sections.snapshots.general?.desired_settings.values.theme?.value);
   const localeSetting = $derived($sections.snapshots.general?.desired_settings.values.locale?.value);
 
   let drawer: HTMLDialogElement;
@@ -111,6 +113,10 @@
       narrow.removeEventListener('change', closeOnResize);
       client.close();
     };
+  });
+
+  $effect(() => {
+    if (typeof themeSetting === 'string') void applyTheme(themeOf(themeSetting));
   });
 
   $effect(() => {
@@ -257,6 +263,7 @@
           <GeneralPage {snapshot} {busy} patch={client.patch} />
           <SectionReset {snapshot} {busy} patchMany={client.patchMany} items={[
             { title: t('general-language'), fields: ['locale'], action: 'general.set_locale' },
+            { title: t('general-theme'), fields: ['theme'], action: 'general.set_theme' },
             ...(snapshot.actions.find(({ action_id }) => action_id === 'general.set_tray_enabled')?.unavailable_reason ===
                 'tray_visibility_unimplemented' ? [] : [
               { title: t('general-tray-icon'), fields: ['tray_icon_enabled'], action: 'general.set_tray_enabled' },

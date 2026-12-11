@@ -97,8 +97,9 @@ Rules for the UI process:
   change power settings must load nothing but its own files.
 - Its cost (WebView2 processes, roughly 100–200 MB) only exists while the window is open.
 - Keeping the UI behind the pipe means its technology can change without touching the core.
-- Look and feel of Windows 11 Settings: Mica, native title bar, system accent and theme, Segoe UI
-  Variable, high-contrast support. Details and rejected options in ADR 0001.
+- Look and feel of Windows 11 Settings: Mica, native title bar, system accent, Segoe UI
+  Variable, high-contrast support. The theme follows Windows by default; General offers a
+  `theme` setting (Auto, Light, Dark) that forces the whole window, including title bar and Mica. Details and rejected options in ADR 0001.
 
 ## Tiers
 
