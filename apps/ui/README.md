@@ -154,7 +154,34 @@ apps/ui/scripts/Capture-MockWindow.ps1 -BinaryDirectory <binaries> -OutputDirect
 ```
 
 The script writes `geometry-report.json` to the output directory and fails unless every
-invariant passes. Component contracts (for example #199 and #200) are host tests built the same way.
+invariant passes.
+
+Component contracts are host tests built the same way. Each one runs in the browser fixture and,
+through `-GeometryTest`, against the native mock window:
+
+| Contract | Checks | Browser fixture |
+|---|---|---|
+| `toggle-switch.contract.playwright.js` (#199) | Switch, On/Off label box and switch inset in its card stay put across Off, busy, On and Off on Keep-awake and Status; EN, FR, 960 and 600 px, 100 % and 200 % text | `settings-pages.html?simulated=true` with `{"fixtureHooks":true}` to hold the write and measure the busy state |
+| `select-card.contract.playwright.js` (#200) | Card, heading, control slot and select bounds and the select's inset stay put across every option that keeps the window language (General language, Tiers away); same matrix | `settings-pages.html?simulated=true` (EN) and `?simulated=true&system=fr` with `{"locales":["fr"]}` |
+| `overlay.contract.playwright.js` | Installing, selecting and removing the overlay moves no card, navigation or page column and leaves it fixed, passive and outside `<body>` | `settings-pages.html?simulated=true`, and `overlay-csp.html` with `{"csp":true}` for the window's CSP and Trusted Types |
+
+### Diagnostic overlay
+
+`geometry/overlay.mjs` draws container bounds, a spacing grid (4 px by default) and the size,
+padding and container insets of a selected element. It is injected through Playwright/CDP only,
+so nothing under `src/` loads it and the application bundle has no overlay code
+(`geometry.test.mjs` checks this). The layer is fixed, `pointer-events: none`, placed after
+`<body>` in a shadow root, and built with DOM and CSSOM APIs only, so the strict CSP and Trusted
+Types stay as they are. To use it on the isolated native mock window:
+
+```powershell
+apps/ui/scripts/Capture-MockWindow.ps1 -BinaryDirectory <binaries> -OutputDirectory target/overlay -Overlay -GeometryOptions '{"grid":4}'
+```
+
+Use the window normally. Hold Alt and move the pointer to select an element. From the DevTools
+console, `window.__ptGeometryOverlay.configure({ grid: 8, showBounds: false })`, `.select('<css>')`
+and `.remove()` adjust or remove it. Close the window to finish. In a browser fixture, compose
+`overlay-attach.playwright.js` and run it with `playwright-cli run-code`.
 
 ## Primitive component preview
 

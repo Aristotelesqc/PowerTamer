@@ -3,7 +3,7 @@
 // `playwright-cli run-code` accepts one function expression and offers no import,
 // require or process, so the geometry core and the adapter are inlined from their
 // factories. The host test is a function expression `async (page, options) => …`;
-// it receives `options.geometry = { core, adapter }` plus the JSON options given here.
+// it receives `options.geometry = { core, adapter, overlay }` plus the JSON options given here.
 //
 //   node apps/ui/scripts/geometry/compose.mjs <host.playwright.js> [--options <json> | --options-file <file>] [--out <file>]
 
@@ -11,6 +11,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { createPlaywrightAdapter } from './adapter.mjs';
 import { createGeometryCore } from './core.mjs';
+import { createOverlayController } from './overlay.mjs';
 
 export function composeRunCode(hostSource, options = {}) {
   const host = hostSource.trim().replace(/;$/, '');
@@ -21,8 +22,9 @@ export function composeRunCode(hostSource, options = {}) {
     'async (page) => {',
     `  const core = (${createGeometryCore.toString()})();`,
     `  const adapter = (${createPlaywrightAdapter.toString()})(core);`,
+    `  const overlay = (${createOverlayController.toString()})();`,
     `  const options = ${JSON.stringify(options)};`,
-    `  return (${host})(page, { ...options, geometry: { core, adapter } });`,
+    `  return (${host})(page, { ...options, geometry: { core, adapter, overlay } });`,
     '}',
     '',
   ].join('\n');

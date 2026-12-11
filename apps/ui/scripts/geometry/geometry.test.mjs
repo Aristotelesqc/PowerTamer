@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import test from 'node:test';
 import vm from 'node:vm';
 import { createPlaywrightAdapter } from './adapter.mjs';
 import { composeRunCode } from './compose.mjs';
 import { createGeometryCore } from './core.mjs';
+import { createOverlayController } from './overlay.mjs';
 
 const core = createGeometryCore();
 const source = (name) => readFileSync(new URL(name, import.meta.url), 'utf8');
@@ -23,8 +24,8 @@ function report(invariants, snapshots, environment = {}) {
   });
 }
 
-test('the core and adapter import nothing', () => {
-  for (const name of ['core.mjs', 'adapter.mjs']) {
+test('the core, adapter and overlay import nothing', () => {
+  for (const name of ['core.mjs', 'adapter.mjs', 'overlay.mjs']) {
     const code = source(name).replace(/\/\/.*$/gm, '').replace(/\/\*[\s\S]*?\*\//g, '');
     assert.doesNotMatch(code, /^\s*import\b/m, `${name} has a static import`);
     assert.doesNotMatch(code, /\bimport\s*\(/, `${name} has a dynamic import`);
@@ -46,13 +47,29 @@ test('the factories run isolated, as playwright-cli run-code inlines them', () =
   assert.equal(isolated.DEFAULT_TOLERANCE_PX, 0.5);
   const adapter = vm.runInNewContext(`(${createPlaywrightAdapter})(core)`, { core: isolated });
   assert.equal(typeof adapter.run, 'function');
+  const overlay = vm.runInNewContext(`(${createOverlayController})()`, {});
+  assert.equal(typeof overlay.install, 'function');
+});
+
+test('the application never loads the harness or the overlay', () => {
+  // The bundle is built from index.html and src/ only; none of it may reach the harness.
+  const root = new URL('../../', import.meta.url);
+  const files = [new URL('index.html', root), ...readdirSync(new URL('src/', root), { recursive: true })
+    .filter((name) => /\.(svelte|ts|js|mjs|css|html)$/.test(name)).map((name) => new URL(`src/${name}`, root))];
+  assert.ok(files.length > 10);
+  for (const file of files) {
+    const code = readFileSync(file, 'utf8');
+    assert.doesNotMatch(code, /scripts\/geometry|geometry\/(?:core|adapter|overlay|compose)|__ptGeometryOverlay|data-pt-geometry-overlay/,
+      `${file.pathname} references the geometry harness`);
+  }
 });
 
 test('composed run-code is one function expression that injects geometry and options', async () => {
-  const code = composeRunCode('async (page, { geometry, scenario }) => ({ scenario, tolerance: geometry.core.DEFAULT_TOLERANCE_PX, page });\n',
-    { scenario: 'demo' });
+  const code = composeRunCode('async (page, { geometry, scenario }) => ({ scenario, tolerance: geometry.core.DEFAULT_TOLERANCE_PX, '
+    + 'overlay: typeof geometry.overlay.install, page });\n', { scenario: 'demo' });
   const run = vm.runInNewContext(`(${code})`, {});
-  assert.deepEqual(JSON.parse(JSON.stringify(await run('page'))), { scenario: 'demo', tolerance: 0.5, page: 'page' });
+  assert.deepEqual(JSON.parse(JSON.stringify(await run('page'))),
+    { scenario: 'demo', tolerance: 0.5, overlay: 'function', page: 'page' });
   assert.throws(() => composeRunCode('const x = 1;'), /single async function/);
 });
 
