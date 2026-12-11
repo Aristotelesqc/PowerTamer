@@ -51,6 +51,7 @@ marks a change that is accepted but not yet in effect.
 | [0020](0020-real-core-contract-extensions.md) Real core contract extensions | accepted | — |
 | [0021](0021-dev-before-first-release.md) `dev` before the first release | accepted | — |
 | [0022](0022-mock-profiles.md) Mock profiles | proposed, not in force | Would partially supersede 0006 §5 and extend 0006 §2 and 0018 §§1–5 if accepted |
+| [0023](0023-tray-menu-composition.md) Tray menu composition | proposed, not in force | — (builds on 0003, 0006 §3 and 0018; supersedes nothing) |
 
 ## Process and repository
 
