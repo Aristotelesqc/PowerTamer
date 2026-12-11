@@ -123,6 +123,24 @@ async (page, { geometry, revision, command } = {}) => {
     else for (const id of ['chips-right-aligned', 'chips-apart', 'first-chip-on-grid', 'chips-min-height']) expect(report, 'fail', id);
   }
 
+  // Focus order: DOM order is the Tab order, so a CSS `order` that reshuffles a column
+  // visually puts the Tab sequence out of reading order.
+  for (const variant of ['stable', 'broken']) {
+    const tabs = page.getByTestId(`tabs-${variant}`);
+    const report = await adapter.run({
+      page,
+      scenario: `fixture-tabs-${variant}`,
+      component: 'fixture button column',
+      subjects: { tabs },
+      sequences: { tab: () => adapter.tabSequence(page, { start: page.getByTestId('tabs-' + variant).locator('button').first(), scope: tabs }) },
+      states: [{ name: 'default' }],
+      invariants: [{ id: 'tab-order-follows-reading-order', kind: 'focus-order', sequence: 'tab' }],
+      revision,
+      command,
+    });
+    expect(report, variant === 'stable' ? 'pass' : 'fail');
+  }
+
   const overflow = await adapter.run({
     page,
     scenario: 'fixture-overflow',

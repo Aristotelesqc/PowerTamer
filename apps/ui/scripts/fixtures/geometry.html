@@ -44,6 +44,7 @@
       .card[data-variant="broken"]:has(option[value="long"]:checked) { padding-inline: 1.5rem; }
       .card select { inline-size: 100%; }
       .wide { inline-size: 40rem; }
+      .tabs { display: flex; flex-direction: column; margin-block-end: 1rem; }
       /* Invariant catalogue: chips right-aligned on a 4 px grid, at least 32 px tall. */
       .column {
         display: flex; flex-direction: column; align-items: flex-end; gap: 0.5rem;
@@ -86,6 +87,12 @@
     </div>
     <div class="column" data-variant="broken" data-testid="column-broken">
       <span class="chip"></span><span class="chip"></span><span class="chip"></span>
+    </div>
+    <div class="tabs" data-testid="tabs-stable">
+      <button>One</button><button>Two</button><button>Three</button>
+    </div>
+    <div class="tabs" data-testid="tabs-broken">
+      <button style="order: 3">One</button><button style="order: 1">Two</button><button style="order: 2">Three</button>
     </div>
     <script type="module">
       // Labels as a localized switch would show them; ?lang=fr selects French.

@@ -262,7 +262,7 @@ test('min-size flags a collapsed control and a too-small hit target', () => {
 
 test('the catalogue lists every kind and specs with unknown parameters are rejected', () => {
   assert.deepEqual(core.CATALOG.map(({ kind }) => kind),
-    ['stable-bounds', 'stable-inset', 'no-overflow', 'contained', 'aligned', 'no-overlap', 'on-grid', 'min-size']);
+    ['stable-bounds', 'stable-inset', 'no-overflow', 'contained', 'aligned', 'no-overlap', 'on-grid', 'min-size', 'focus-order']);
   for (const entry of core.CATALOG) assert.ok(entry.description.length > 20, entry.kind);
   const two = [snap('a', { s: box(0, 0, 1, 1) }), snap('b', { s: box(0, 0, 1, 1) })];
   assert.throws(() => core.evaluate({ id: 't', kind: 'stable-bounds', subject: 's', tolerence: 2 }, two),
@@ -271,4 +271,26 @@ test('the catalogue lists every kind and specs with unknown parameters are rejec
   assert.throws(() => core.evaluate({ id: 't', kind: 'aligned', edge: 'left', group: 'g', subjects: ['s'] }, two),
     /exactly one of subjects, group/);
   assert.throws(() => core.evaluate({ id: 't', kind: 'aligned', edge: 'middle', subjects: ['s', 's'] }, two), /edge must be one of/);
+});
+
+test('focus-order flags a Tab stop that jumps back up or left on its row', () => {
+  const stop = (label, x, y) => ({ label, rect: { x, y, width: 80, height: 32 } });
+  const run = (sequence) => report([{ id: 'order', kind: 'focus-order', sequence: 'tab' }],
+    [snap('default', {}, { sequences: { tab: sequence } })]);
+  const ok = run([stop('a', 0, 0), stop('b', 100, 0), stop('c', 0, 40), stop('d', 100, 40.2)]);
+  assert.equal(ok.status, 'pass');
+  assert.equal(ok.results[0].observations.length, 3);
+
+  const up = run([stop('a', 0, 100), stop('b', 0, 40), stop('c', 0, 140)]);
+  assert.equal(up.status, 'fail');
+  const failure = up.results[0].observations.find(({ status }) => status === 'fail');
+  assert.deepEqual({ subject: failure.subject, previous: failure.previous, property: failure.property, delta: failure.delta },
+    { subject: 'b', previous: 'a', property: 'block', delta: -60 });
+  assert.match(up.summary[0], /FAIL unit order: b\.block expected >= 0, observed -60/);
+
+  const left = run([stop('a', 200, 0), stop('b', 100, 0)]);
+  assert.equal(left.results[0].observations[0].property, 'inline');
+  assert.equal(left.status, 'fail');
+  assert.equal(run([stop('a', 0, 0)]).status, 'unavailable');
+  assert.equal(report([{ id: 'order', kind: 'focus-order', sequence: 'tab' }], [snap('default', {})]).status, 'unavailable');
 });

@@ -465,6 +465,48 @@ export function createGeometryCore() {
     return { limit, observations };
   }
 
+  // Keyboard focus follows the reading order, in every state: each stop of a Tab
+  // sequence is at or below the previous one (same row: at or to the right of it).
+  // `sequence` names a measured Tab sequence. Delta is how far the stop breaks the
+  // order; rows are the same row when their vertical ranges overlap by more than
+  // `rowOverlap` (half of the shorter stop by default).
+  function focusOrder(spec, snapshots) {
+    const limit = tolerance(spec);
+    const exceptions = exceptionsOf(spec, ['block', 'inline']);
+    const observations = [];
+    for (const snapshot of snapshots) {
+      const stops = snapshot?.sequences?.[spec.sequence];
+      if (!Array.isArray(stops)) {
+        observations.push(unavailable(snapshot?.state ?? UNAVAILABLE, spec.sequence, 'sequence',
+          snapshot?.unavailable?.[spec.sequence] ?? 'no Tab sequence measured'));
+        continue;
+      }
+      if (stops.length < 2) {
+        observations.push(unavailable(snapshot.state, spec.sequence, 'sequence', `${stops.length} focus stop(s) found, at least 2 needed`));
+        continue;
+      }
+      for (let index = 1; index < stops.length; index += 1) {
+        const before = rect(stops[index - 1].rect, `${spec.sequence}[${index - 1}].rect`);
+        const after = rect(stops[index].rect, `${spec.sequence}[${index}].rect`);
+        const overlap = Math.min(before.y + before.height, after.y + after.height) - Math.max(before.y, after.y);
+        const sameRow = overlap > (spec.rowOverlap ?? 0.5) * Math.min(before.height, after.height);
+        const [property, value] = sameRow ? ['inline', after.x - before.x] : ['block', after.y - before.y];
+        observations.push(compare({
+          state: snapshot.state,
+          subject: stops[index].label ?? `${spec.sequence}[${index}]`,
+          previous: stops[index - 1].label ?? `${spec.sequence}[${index - 1}]`,
+          property,
+          expected: '>= 0',
+          observed: round(value),
+          delta: round(Math.min(0, value)),
+          unit: 'px',
+          bounds: { previous: before, subject: after },
+        }, limit, exceptions));
+      }
+    }
+    return { limit, observations };
+  }
+
   const KINDS = {
     'stable-bounds': stableBounds,
     'stable-inset': stableInset,
@@ -474,6 +516,7 @@ export function createGeometryCore() {
     'no-overlap': noOverlap,
     'on-grid': onGrid,
     'min-size': minSize,
+    'focus-order': focusOrder,
   };
 
   // Machine-readable catalogue of the invariant kinds: what each one checks, the
@@ -521,6 +564,11 @@ export function createGeometryCore() {
       exceptionProperties: ['width', 'height'],
       description: 'Subject or every member is at least the given width and/or height, in every state.',
     },
+    {
+      kind: 'focus-order', minStates: 1, required: ['sequence'], optional: ['rowOverlap'],
+      exceptionProperties: ['block', 'inline'],
+      description: 'Each Tab stop is at or below the previous one, and to its right on the same row, in every state.',
+    },
   ];
 
   function validate(spec) {
@@ -559,7 +607,7 @@ export function createGeometryCore() {
     return {
       invariant: spec.id,
       kind: spec.kind,
-      subject: spec.subject ?? spec.group ?? spec.subjects,
+      subject: spec.subject ?? spec.group ?? spec.subjects ?? spec.sequence,
       ...(spec.container ? { container: spec.container } : {}),
       status: statusOf(observations),
       tolerance: limit,

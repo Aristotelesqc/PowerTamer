@@ -179,11 +179,56 @@ export function createPlaywrightAdapter(core) {
     return result;
   }
 
+  // Runs in the page, on the focused element: its label (aria-label, text, or tag)
+  // and whether it is inside `scope`. Self-contained, like every page function here.
+  function describeFocusInPage(element, scope) {
+    if (!element || element === document.body || element === document.documentElement) return null;
+    if (scope && !scope.contains(element)) return { outside: true };
+    const text = (element.getAttribute('aria-label') || element.textContent || '').replace(/\s+/g, ' ').trim();
+    return { label: `${element.tagName.toLowerCase()}${text ? ` "${text.slice(0, 40)}"` : ''}` };
+  }
+
+  // Presses Tab from `start` (or the page start), recording each focus stop until
+  // focus leaves `scope`, comes back to the first stop, or `max` presses are used.
+  // Returns [{ label, rect }] in the order focus visited them.
+  async function tabSequence(page, { start, scope, max = 60 } = {}) {
+    if (start) await start.focus();
+    else await page.evaluate(() => { document.activeElement?.blur?.(); });
+    const scopeHandle = scope ? await scope.elementHandle() : null;
+    const stops = [];
+    const record = async () => {
+      const focused = await page.evaluateHandle(() => document.activeElement);
+      try {
+        const stop = await focused.evaluate(describeFocusInPage, scopeHandle);
+        if (!stop || stop.outside) return undefined;
+        stop.rect = (await focused.evaluate(measureInPage)).rect;
+        return stop;
+      } finally {
+        await focused.dispose();
+      }
+    };
+    try {
+      // The start is the first stop: Tab only reports what comes after it.
+      const first = start ? await record() : undefined;
+      if (first) stops.push(first);
+      for (let press = 0; press < max; press += 1) {
+        await page.keyboard.press('Tab');
+        const stop = await record();
+        if (!stop) break;
+        if (stops.length && stop.label === stops[0].label && stop.rect.x === stops[0].rect.x && stop.rect.y === stops[0].rect.y) break;
+        stops.push(stop);
+      }
+    } finally {
+      await scopeHandle?.dispose();
+    }
+    return stops;
+  }
+
   // Applies each state in order, measures the subjects once it has settled, and
   // returns the core's report. `apply` must leave the page in that state; the
   // first state is the baseline and may omit `apply`.
   async function run({
-    page, scenario, component, subjects, states, invariants, revision, command, timeout, notes,
+    page, scenario, component, subjects, states, invariants, revision, command, timeout, notes, sequences = {},
   }) {
     await prepare(page);
     const snapshots = [];
@@ -199,7 +244,15 @@ export function createPlaywrightAdapter(core) {
           });
           break;
         }
-        snapshots.push(await snapshot(name, subjects, { timeout }));
+        const taken = await snapshot(name, subjects, { timeout });
+        for (const [key, measure] of Object.entries(sequences)) {
+          try {
+            taken.sequences = { ...taken.sequences, [key]: await measure() };
+          } catch (error) {
+            taken.unavailable = { ...taken.unavailable, [key]: error?.message ?? String(error) };
+          }
+        }
+        snapshots.push(taken);
       }
     } finally {
       await page.emulateMedia({ reducedMotion: null });
@@ -225,5 +278,5 @@ export function createPlaywrightAdapter(core) {
     throw error;
   }
 
-  return { prepare, environment, all, snapshot, run, assertPass, settleInPage, measureInPage, environmentInPage };
+  return { prepare, environment, all, tabSequence, snapshot, run, assertPass, settleInPage, measureInPage, environmentInPage, describeFocusInPage };
 }
