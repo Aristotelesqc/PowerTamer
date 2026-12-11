@@ -106,9 +106,13 @@
   // Every summary and note combination the header's status line can show. Each one is laid out
   // in the same cell, so the line fits the widest at any size, in any language.
   const statusReserve = $derived.by(() => {
-    const summaries = [...new Set([...presetNames.map((preset) => t('tiers-custom-summary', {
-      preset: t(`tiers-preset-${preset}`), duration: formatDuration(DROWSY_PRESETS[preset][dwellField]),
-    })), summary])];
+    // A named preset can be replaced by the custom one, so its label counts too.
+    const summaries = [...new Set([
+      ...[...presetNames, 'custom'].flatMap((preset) => presetNames.map((matched) => t('tiers-custom-summary', {
+        preset: t(`tiers-preset-${preset}`), duration: formatDuration(DROWSY_PRESETS[matched][dwellField]),
+      }))),
+      summary,
+    ])];
     const notes = [t('tiers-draft-unsaved'), t('tiers-modified'),
       ...[...presetNames.map((preset) => `tiers-preset-${preset}`), 'tiers-reset-balanced']
         .map((label) => t('ui-draft-value', { value: t(label) }))];

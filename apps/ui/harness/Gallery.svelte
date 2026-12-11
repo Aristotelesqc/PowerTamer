@@ -47,9 +47,11 @@
 
   // The overlay API takes a Playwright-like page; the preview frame stands in for it.
   const page = $derived.by(() => ({
-    evaluate: (fn: (arg: unknown) => unknown, arg: unknown) =>
-      Promise.resolve((frame!.contentWindow as unknown as { eval(code: string): unknown })
-        .eval(`(${fn.toString()})(${JSON.stringify(arg ?? null)})`)),
+    evaluate: (fn: (arg: unknown) => unknown, arg: unknown) => {
+      const win = frame?.contentWindow as unknown as { eval(code: string): unknown } | null | undefined;
+      if (!win) return Promise.resolve(null);
+      return Promise.resolve(win.eval(`(${fn.toString()})(${JSON.stringify(arg ?? null)})`));
+    },
   }));
 
   function applyFrameSettings(): void {
@@ -116,13 +118,14 @@
 
   type FrameWindow = Window & { eval(code: string): unknown; __ptInspectTarget?: Element };
   const inFrame = <T,>(fn: (arg: never) => unknown, arg: unknown): T =>
-    (frame!.contentWindow as FrameWindow).eval(`(${fn.toString()})(${JSON.stringify(arg ?? null)})`) as T;
+    (frame?.contentWindow as FrameWindow).eval(`(${fn.toString()})(${JSON.stringify(arg ?? null)})`) as T;
 
   // While inspecting, a click in the preview selects the element instead of using it.
   function inspectClick(event: MouseEvent): void {
     event.preventDefault();
     event.stopPropagation();
-    const win = frame!.contentWindow as FrameWindow;
+    const win = frame?.contentWindow as FrameWindow | null | undefined;
+    if (!win) return;
     win.__ptInspectTarget = event.target as Element;
     const selector = win.eval(`(${selectorFor.toString()})(window.__ptInspectTarget)`) as string;
     const description = inFrame<Record<string, unknown> | null>(describeInPage, { selector, index: 0, properties: LAYOUT_PROPERTIES });

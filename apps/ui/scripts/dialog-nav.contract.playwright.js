@@ -61,7 +61,7 @@ async (page, {
             page,
             scenario: `nav-drawer-${lang}-600${scale === 1 ? '' : `-text-${scale * 100}`}`,
             component: 'NavigationView drawer',
-            subjects: { root, menu, drawer, items: adapter.all(items) },
+            subjects: { root, viewport: adapter.viewport(page), menu, drawer, items: adapter.all(items) },
             states: [
               { name: 'closed' },
               { name: 'open', apply: async () => { await menu.click(); await drawer.waitFor(); } },
@@ -78,10 +78,10 @@ async (page, {
             page,
             scenario: `nav-drawer-items-${lang}-600${scale === 1 ? '' : `-text-${scale * 100}`}`,
             component: 'NavigationView drawer items',
-            subjects: { root, drawer, items: adapter.all(drawer.locator('.pt-nav-item')) },
+            subjects: { root, viewport: adapter.viewport(page), drawer, items: adapter.all(drawer.locator('.pt-nav-item')) },
             states: [{ name: 'open' }],
             invariants: [
-              { id: 'drawer-inside-viewport', kind: 'contained', container: 'root', subject: 'drawer', edges: undefined },
+              { id: 'drawer-inside-viewport', kind: 'contained', container: 'viewport', subject: 'drawer', edges: undefined },
               { id: 'drawer-items-min-height', kind: 'min-size', group: 'items', height: 36 },
               { id: 'drawer-items-left-aligned', kind: 'aligned', group: 'items', edge: 'left' },
               { id: 'drawer-items-apart', kind: 'no-overlap', group: 'items' },
@@ -119,11 +119,11 @@ async (page, {
             scenario: `restore-dialog-${lang}-${width}${scale === 1 ? '' : `-text-${scale * 100}`}`,
             component: 'Dialog (Restore defaults)',
             subjects: {
-              root, dialog, body: dialog.locator('.pt-dialog-body'), buttons: adapter.all(dialog.locator('.pt-dialog-actions button')),
+              root, viewport: adapter.viewport(page), dialog, body: dialog.locator('.pt-dialog-body'), buttons: adapter.all(dialog.locator('.pt-dialog-actions button')),
             },
             states: [{ name: 'open' }],
             invariants: [
-              { id: 'dialog-inside-viewport', kind: 'contained', container: 'root', subject: 'dialog' },
+              { id: 'dialog-inside-viewport', kind: 'contained', container: 'viewport', subject: 'dialog' },
               { id: 'dialog-no-inline-overflow', kind: 'no-overflow', subject: 'dialog', axis: 'inline' },
               { id: 'dialog-buttons-min-height', kind: 'min-size', group: 'buttons', height: 32 },
               { id: 'dialog-buttons-apart', kind: 'no-overlap', group: 'buttons' },

@@ -92,3 +92,32 @@ test('the command line exits non-zero on failure and prints JSON on request', ()
   assert.equal(different.status, 1);
   assert.match(different.stdout, /^DIFFERENT/);
 });
+
+test('compare sees measurement drift between two passing runs (tolerance wider than the drift)', () => {
+  const loose = (runtime, shift) => core.buildReport({
+    scenario: 'loose', component: 'unit', command: 'repro loose',
+    environment: { runtime, devicePixelRatio: 1, viewport: { width: 960, height: 800 }, textScale: 1, theme: 'light', locale: 'en' },
+    snapshots: [
+      { state: 'off', subjects: { s: box(10, 0, 40, 20) } },
+      { state: 'on', subjects: { s: box(10 + shift, 0, 40, 20) } },
+    ],
+    invariants: [{ id: 'bounds', kind: 'stable-bounds', subject: 's', tolerance: 17 }],
+  });
+  const browser = loose('browser', 0);
+  const native = loose('webview2', 15);
+  assert.equal(browser.results[0].status, 'pass');
+  assert.equal(native.results[0].status, 'pass');
+  const value = compare(browser, native, { slack: 1 });
+  assert.equal(value.status, 'different');
+  assert.equal(value.differences[0].difference, 'measurement');
+  assert.equal(compare(browser, loose('webview2', 0), { slack: 1 }).status, 'comparable');
+});
+
+test('digest attaches the summary line of the exact invariant, not one that shares its prefix', () => {
+  const report = run('prefix', 'browser', 5);
+  report.results = report.results.map((result) => (result.invariant === 'inset' ? { ...result, invariant: 'bounds-extra' } : result));
+  report.summary = report.summary.map((line) => line.replace(' inset', ' bounds-extra'));
+  const problems = digest(report).problems;
+  const plain = problems.find(({ invariant }) => invariant === 'bounds');
+  assert.match(plain.summary, /^FAIL prefix bounds: /);
+});

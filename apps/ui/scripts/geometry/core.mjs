@@ -473,6 +473,8 @@ export function createGeometryCore() {
   function focusOrder(spec, snapshots) {
     const limit = tolerance(spec);
     const exceptions = exceptionsOf(spec, ['block', 'inline']);
+    const rowOverlap = spec.rowOverlap === undefined ? 0.5 : finite(spec.rowOverlap, `${spec.id}.rowOverlap`);
+    if (rowOverlap <= 0 || rowOverlap > 1) throw new TypeError(`${spec.id}.rowOverlap must be in (0, 1]`);
     const observations = [];
     for (const snapshot of snapshots) {
       const stops = snapshot?.sequences?.[spec.sequence];
@@ -489,7 +491,7 @@ export function createGeometryCore() {
         const before = rect(stops[index - 1].rect, `${spec.sequence}[${index - 1}].rect`);
         const after = rect(stops[index].rect, `${spec.sequence}[${index}].rect`);
         const overlap = Math.min(before.y + before.height, after.y + after.height) - Math.max(before.y, after.y);
-        const sameRow = overlap > (spec.rowOverlap ?? 0.5) * Math.min(before.height, after.height);
+        const sameRow = overlap > rowOverlap * Math.min(before.height, after.height);
         const [property, value] = sameRow ? ['inline', after.x - before.x] : ['block', after.y - before.y];
         observations.push(compare({
           state: snapshot.state,

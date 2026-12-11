@@ -317,4 +317,24 @@ test('focus-order flags a Tab stop that jumps back up or left on its row', () =>
   assert.equal(left.status, 'fail');
   assert.equal(run([stop('a', 0, 0)]).status, 'unavailable');
   assert.equal(report([{ id: 'order', kind: 'focus-order', sequence: 'tab' }], [snap('default', {})]).status, 'unavailable');
+  for (const rowOverlap of [0, 1.5, Number.NaN, '0.5']) {
+    assert.throws(() => run([stop('a', 0, 0), stop('b', 100, 0)]) && report([{ id: 'order', kind: 'focus-order', sequence: 'tab', rowOverlap }],
+      [snap('default', {}, { sequences: { tab: [stop('a', 0, 0), stop('b', 100, 0)] } })]), /rowOverlap/);
+  }
+});
+
+test('the adapter fails a Tab sequence that stalls on one element or never ends', async () => {
+  const adapter = createPlaywrightAdapter(core);
+  // A fake page: Tab keeps the focus where it is (a trap), or walks through ever new stops.
+  const fake = (next) => {
+    let at = 0;
+    const handle = { evaluate: async (fn) => (fn === adapter.describeFocusInPage ? { label: `stop-${at}` } : { rect: { x: at, y: 0, width: 10, height: 10 } }), dispose: async () => {} };
+    return {
+      evaluate: async () => {},
+      evaluateHandle: async () => handle,
+      keyboard: { press: async () => { at = next(at); } },
+    };
+  };
+  await assert.rejects(adapter.tabSequence(fake((at) => (at < 2 ? at + 1 : at)), { max: 10 }), /focus trap/);
+  await assert.rejects(adapter.tabSequence(fake((at) => at + 1), { max: 5 }), /not finished after 5 presses/);
 });

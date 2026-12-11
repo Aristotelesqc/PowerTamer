@@ -81,6 +81,22 @@ export function createPlaywrightAdapter(core) {
     };
   }
 
+  // The visible viewport as a subject (see viewport()), in the coordinates of a fixed element.
+  function viewportInPage() {
+    const rect = { x: 0, y: 0, width: window.innerWidth, height: window.innerHeight };
+    const zero = { top: 0, right: 0, bottom: 0, left: 0 };
+    return {
+      rect, viewportRect: rect, padding: zero, border: zero,
+      scroll: { scrollWidth: rect.width, clientWidth: rect.width, scrollHeight: rect.height, clientHeight: rect.height },
+    };
+  }
+
+  // A subject standing for the viewport, not <html>: <html> is as tall as the whole
+  // document, so a fixed dialog below the fold would still sit inside it.
+  function viewport(page) {
+    return { viewport: page };
+  }
+
   function environmentInPage() {
     const root = document.documentElement;
     const rootSize = Number.parseFloat(getComputedStyle(root).fontSize);
@@ -157,6 +173,14 @@ export function createPlaywrightAdapter(core) {
   async function snapshot(state, subjects, { timeout = SETTLE_TIMEOUT_MS } = {}) {
     const result = { state, subjects: {}, groups: {}, hidden: {}, unavailable: {}, infiniteAnimations: {} };
     for (const [name, locator] of Object.entries(subjects)) {
+      if (locator && typeof locator === 'object' && 'viewport' in locator && Object.keys(locator).length === 1) {
+        try {
+          result.subjects[name] = await locator.viewport.evaluate(viewportInPage);
+        } catch (error) {
+          result.unavailable[name] = error?.message ?? String(error);
+        }
+        continue;
+      }
       if (locator && typeof locator === 'object' && 'group' in locator && Object.keys(locator).length === 1) {
         await measureGroup(result, name, locator.group, timeout);
         continue;
@@ -213,15 +237,33 @@ export function createPlaywrightAdapter(core) {
     };
     try {
       // The start is the first stop: Tab only reports what comes after it.
+      const keyOf = (stop) => `${stop.label}\u0000${stop.rect.x}\u0000${stop.rect.y}\u0000${stop.rect.width}\u0000${stop.rect.height}`;
+      const seen = new Set();
       const first = start ? await record() : undefined;
-      if (first) stops.push(first);
+      if (first) {
+        stops.push(first);
+        seen.add(keyOf(first));
+      }
+      let finished = false;
       for (let press = 0; press < max; press += 1) {
         await page.keyboard.press('Tab');
         const stop = await record();
-        if (!stop) break;
-        if (stops.length && stop.label === stops[0].label && stop.rect.x === stops[0].rect.x && stop.rect.y === stops[0].rect.y) break;
+        if (!stop) {
+          finished = true;
+          break;
+        }
+        const key = keyOf(stop);
+        if (stops.length && key === keyOf(stops[0])) {
+          finished = true;
+          break;
+        }
+        // The same stop twice before the sequence ends is a focus trap or a stalled Tab: fail loudly
+        // rather than let identical rectangles pass as "in order".
+        if (seen.has(key)) throw new Error(`focus trap: Tab returned to ${stop.label} after ${stops.length} stops without leaving the scope`);
+        seen.add(key);
         stops.push(stop);
       }
+      if (!finished) throw new Error(`Tab sequence not finished after ${max} presses (${stops.length} stops): raise max or check for a focus trap`);
     } finally {
       await scopeHandle?.dispose();
     }
@@ -282,5 +324,5 @@ export function createPlaywrightAdapter(core) {
     throw error;
   }
 
-  return { prepare, environment, all, tabSequence, snapshot, run, assertPass, settleInPage, measureInPage, environmentInPage, describeFocusInPage };
+  return { prepare, environment, all, viewport, tabSequence, snapshot, run, assertPass, settleInPage, measureInPage, environmentInPage, describeFocusInPage };
 }

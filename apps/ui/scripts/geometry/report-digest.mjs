@@ -11,6 +11,14 @@ export function reportsOf(input) {
   return list;
 }
 
+// Largest measured shift whatever the status, so a comparison sees drift on passing
+// or excepted invariants too (worstOf only looks at failures and unavailable ones).
+function worstMeasuredOf(result) {
+  const measured = result.observations.filter((observation) => Number.isFinite(observation.delta));
+  if (!measured.length) return worstOf(result);
+  return measured.reduce((a, b) => (Math.abs(b.delta) > Math.abs(a.delta) ? b : a));
+}
+
 function worstOf(result) {
   const failing = result.observations.filter(({ status }) => status === 'fail');
   if (failing.length) {
@@ -42,7 +50,10 @@ export function digest(input) {
         worst,
         environment: report.environment,
         command: report.command,
-        summary: report.summary.find((line) => line.includes(` ${report.scenario} ${result.invariant}`)),
+        summary: report.summary.find((line) => {
+          const prefix = `${result.status.toUpperCase()} ${report.scenario} ${result.invariant}`;
+          return line === prefix || line.startsWith(`${prefix}: `) || line.startsWith(`${prefix} (`);
+        }),
       });
     }
   }
@@ -87,8 +98,8 @@ export function compare(left, right, { slack } = {}) {
       differences.push({ scenario, invariant, difference: 'missing-in-right', left: one.result.status });
       continue;
     }
-    const first = worstOf(one.result);
-    const second = worstOf(two.result);
+    const first = worstMeasuredOf(one.result);
+    const second = worstMeasuredOf(two.result);
     const gap = Math.abs(Math.abs(first?.delta ?? 0) - Math.abs(second?.delta ?? 0));
     const allowed = slack ?? Math.max(one.result.tolerance, two.result.tolerance);
     matched.push({ scenario, invariant });
