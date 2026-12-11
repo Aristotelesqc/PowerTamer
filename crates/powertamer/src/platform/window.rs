@@ -760,9 +760,7 @@ impl WindowContext<'_> {
     fn finish_tray_menu(&self, hwnd: HWND) -> LRESULT {
         let ready = self.tray_menu_query.borrow_mut().finish(Instant::now());
         let Some((request, item)) = ready else {
-            if self.collect_late_autostart_status() {
-                self.refresh_tray(hwnd, Refresh::StateChanged);
-            }
+            self.drain_late_autostart_status();
             return 0;
         };
         // SAFETY: The window and its timer belong to this thread. Leave an active
@@ -771,18 +769,17 @@ impl WindowContext<'_> {
         self.tray_menu(hwnd, request, item)
     }
 
-    /// Drains an autostart status that arrives after the menu opened with the default entry.
+    /// Drains an autostart status that arrives after its pending menu request timed out.
     ///
-    /// The open menu keeps the entry it was drawn and validated with: applying the late result
+    /// An open menu keeps the entry it was drawn and validated with: applying the late result
     /// would change its model, so the menu would close under the cursor and any selection would
-    /// be rejected. The next opening starts a fresh query. Always returns `false`: nothing about
-    /// the open menu changed, so there is nothing to refresh.
-    fn collect_late_autostart_status(&self) -> bool {
+    /// be rejected. If the menu already closed, draining still clears the finished query. The
+    /// next opening starts a fresh one.
+    fn drain_late_autostart_status(&self) {
         let mut query = self.tray_menu_query.borrow_mut();
-        if query.pending_tray_menu.is_none() && self.open_tray_menu.borrow().is_some() {
+        if query.pending_tray_menu.is_none() {
             query.collect_result();
         }
-        false
     }
 
     fn log_autostart_worker_error(&self, action: Action, err: &std::io::Error) {
@@ -861,11 +858,11 @@ impl WindowContext<'_> {
         } else {
             shell.show_menu(&model, request)
         };
-        if !self.quit_posted.get()
-            && !self.window_destroyed.get()
-            && (self.collect_late_autostart_status() || self.collect_keep_awake_toggle())
-        {
-            self.refresh_tray(hwnd, Refresh::StateChanged);
+        if !self.quit_posted.get() && !self.window_destroyed.get() {
+            self.drain_late_autostart_status();
+            if self.collect_keep_awake_toggle() {
+                self.refresh_tray(hwnd, Refresh::StateChanged);
+            }
         }
         let open = self.open_tray_menu.take().expect("tracked tray menu");
         if self.quit_posted.get() || self.window_destroyed.get() {

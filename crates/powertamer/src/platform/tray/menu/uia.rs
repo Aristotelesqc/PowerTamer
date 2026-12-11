@@ -187,7 +187,11 @@ impl Automation {
     }
 
     pub(super) fn moved(&self, origin: POINT) {
-        self.data.geometry.lock().unwrap().origin = origin;
+        self.data
+            .geometry
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .origin = origin;
     }
 
     pub(super) fn contains_client_point(&self, point: POINT) -> bool {
@@ -302,7 +306,7 @@ impl Snapshot {
     }
 
     fn geometry(&self) -> Geometry {
-        *self.geometry.lock().unwrap()
+        *self.geometry.lock().unwrap_or_else(|p| p.into_inner())
     }
 }
 
@@ -616,8 +620,11 @@ mod tests {
             (Slide::DURATION / 2, 105.0, 25.0, 5.0),
             (Slide::DURATION, 100.0, 25.0, 10.0),
         ] {
-            snapshot.geometry.lock().unwrap().origin =
-                slide.position(slide.offset(start + elapsed));
+            snapshot
+                .geometry
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .origin = slide.position(slide.offset(start + elapsed));
             // SAFETY: Each method call uses the test's live in-process providers.
             unsafe {
                 let menu = [-200.0, top, 200.0, 200.0 - top];
