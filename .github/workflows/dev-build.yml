@@ -15,6 +15,8 @@ permissions: {}
 
 jobs:
   package:
+    # A manual dispatch from another branch must not produce a dev-stamped package.
+    if: ${{ github.ref == 'refs/heads/dev' }}
     runs-on: windows-latest
     timeout-minutes: 60
     permissions:
@@ -48,7 +50,11 @@ jobs:
         run: |
           # The core ships beside the window executable; the window looks for it there.
           $core = (Resolve-Path "$env:CARGO_TARGET_DIR/release/powertamer.exe").Path
-          $semver = ((& $core --version | Out-String).Trim() -split ' ')[1]
+          $identity = (& $core --version | Out-String).TrimEnd()
+          if ($LASTEXITCODE -ne 0 -or $identity -cnotmatch '^powertamer (\d+\.\d+\.\d+-dev\.\d+\+[0-9a-f]{7}) \(.+, dev\)$') {
+            throw "Unexpected build identity: $identity"
+          }
+          $semver = $Matches[1]
           $config = [ordered]@{
             version = $semver
             bundle = [ordered]@{
@@ -73,7 +79,9 @@ jobs:
             throw "Unexpected build identity: $actual"
           }
           $semver = ($actual -split ' ')[1]
-          $zipName = "powertamer-$semver-windows-x64.zip"
+          # GitHub Releases rewrites "+" in asset names, so file names use "." instead.
+          $fileVersion = $semver.Replace('+', '.')
+          $zipName = "powertamer-$fileVersion-windows-x64.zip"
           $dist = 'target/dev-package'
           New-Item -ItemType Directory -Path $dist/bin -Force | Out-Null
           Copy-Item -LiteralPath $core, $ui, 'LICENSE' -Destination $dist/bin
@@ -82,7 +90,7 @@ jobs:
           "$hash  $zipName" | Set-Content -LiteralPath "$dist/SHA256SUMS.txt" -Encoding ascii
           $installer = Get-ChildItem "$env:CARGO_TARGET_DIR/release/bundle/nsis/*-setup.exe"
           if ($installer.Count -ne 1) { throw 'Expected exactly one NSIS installer.' }
-          $installerName = "powertamer-$semver-windows-x64-setup.exe"
+          $installerName = "powertamer-$fileVersion-windows-x64-setup.exe"
           Copy-Item -LiteralPath $installer.FullName -Destination "$dist/$installerName"
           $installerHash = (Get-FileHash -LiteralPath "$dist/$installerName" -Algorithm SHA256).Hash.ToLowerInvariant()
           "$installerHash  $installerName" | Add-Content -LiteralPath "$dist/SHA256SUMS.txt" -Encoding ascii

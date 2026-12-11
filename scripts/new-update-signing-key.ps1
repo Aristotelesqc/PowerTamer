@@ -15,7 +15,10 @@ $secret = Join-Path $OutDir 'powertamer-update.key'
 $public = Join-Path $OutDir 'powertamer-update.pub'
 # minisign asks for a password: choose a strong one and keep it in your password manager.
 minisign -G -p $public -s $secret
-if ($LASTEXITCODE -ne 0) { throw 'minisign failed.' }
+if ($LASTEXITCODE -ne 0 -or -not (Test-Path $secret)) {
+    Remove-Item -LiteralPath $OutDir -Recurse -Force
+    throw 'minisign failed or was cancelled. Nothing was kept; run the script again.'
+}
 Write-Host "`nPublic key (safe to share, compiled into powertamer):"
 Get-Content $public
 Write-Host @"
