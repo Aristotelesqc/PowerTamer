@@ -11,6 +11,12 @@ the checks that passed and failed.
 
 ## Runs
 
+- [pr-207/7749607](pr-207/7749607/) — 2026-12-11, real window with Mica and title bar, 332 checks passed, 0 failed.
+  [Details](pr-207/7749607/MANIFEST.md).
+- [pr-209/bf2a5a4](pr-209/bf2a5a4/) — 2026-12-11, real window with Mica and title bar, 332 checks passed, 0 failed.
+  [Details](pr-209/bf2a5a4/MANIFEST.md).
+- [pr-181/a1d66e7](pr-181/a1d66e7/) — 2026-12-11, composed capture of the custom tray menu.
+  [Details](pr-181/a1d66e7/MANIFEST.md).
 - [pr-207/b1fa3c8](pr-207/b1fa3c8/) — layout fixes (#199, #200) and Restore defaults, 2026-12-11. 332 checks passed,
   0 failed; before states on `dev` ef04c1c. [Details](pr-207/b1fa3c8/MANIFEST.md).
 - [pr-209/fe95091](pr-209/fe95091/) — reserved space for Tiers feedback (#213), 2026-12-11. 323 checks passed,

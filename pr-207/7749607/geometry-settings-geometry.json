@@ -1,0 +1,1087 @@
+{
+  "status": "pass",
+  "summary": [
+    "PASS settings-shell-960 nav-bounds-stable (tolerance 0.5 px, dpr 1.0000000298023224, text 1, 960x800, fr, light, webview2)",
+    "PASS settings-shell-960 main-column-stable (tolerance 0.5 px, dpr 1.0000000298023224, text 1, 960x800, fr, light, webview2)",
+    "PASS settings-shell-960 root-no-inline-overflow (tolerance 0.5 px, dpr 1.0000000298023224, text 1, 960x800, fr, light, webview2)"
+  ],
+  "reports": [
+    {
+      "schema": "ui-geometry-report/1",
+      "scenario": "settings-shell-960",
+      "component": "settings window shell",
+      "status": "pass",
+      "policy": {
+        "unit": "CSS px",
+        "defaultTolerancePx": 0.5,
+        "structuralShiftPx": 1,
+        "settled": "reducedMotion reduce, no running finite animation on the subject, its subtree or ancestors, then two animation frames"
+      },
+      "environment": {
+        "viewport": {
+          "width": 960,
+          "height": 800
+        },
+        "devicePixelRatio": 1.0000000298023224,
+        "textScale": 1,
+        "theme": "light",
+        "locale": "fr",
+        "runtime": "webview2",
+        "revision": "7749607402e2dd87f4de518e384a14a808240838",
+        "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36 Edg/158.0.0.0"
+      },
+      "command": "Capture-MockWindow.ps1 -GeometryTest apps/ui/scripts/settings-geometry.playwright.js -GeometryOptions '{}'",
+      "states": [
+        "destination-1",
+        "destination-2",
+        "destination-3",
+        "destination-4"
+      ],
+      "results": [
+        {
+          "invariant": "nav-bounds-stable",
+          "kind": "stable-bounds",
+          "subject": "nav",
+          "status": "pass",
+          "tolerance": 0.5,
+          "exceptions": [],
+          "observations": [
+            {
+              "state": "destination-2",
+              "baselineState": "destination-1",
+              "subject": "nav",
+              "property": "x",
+              "expected": 4,
+              "observed": 4,
+              "delta": 0,
+              "unit": "px",
+              "bounds": {
+                "before": {
+                  "x": 4,
+                  "y": 4,
+                  "width": 272,
+                  "height": 156
+                },
+                "after": {
+                  "x": 4,
+                  "y": 4,
+                  "width": 272,
+                  "height": 156
+                }
+              },
+              "displacement": 0,
+              "tolerance": 0.5,
+              "structural": false,
+              "status": "pass"
+            },
+            {
+              "state": "destination-2",
+              "baselineState": "destination-1",
+              "subject": "nav",
+              "property": "y",
+              "expected": 4,
+              "observed": 4,
+              "delta": 0,
+              "unit": "px",
+              "bounds": {
+                "before": {
+                  "x": 4,
+                  "y": 4,
+                  "width": 272,
+                  "height": 156
+                },
+                "after": {
+                  "x": 4,
+                  "y": 4,
+                  "width": 272,
+                  "height": 156
+                }
+              },
+              "displacement": 0,
+              "tolerance": 0.5,
+              "structural": false,
+              "status": "pass"
+            },
+            {
+              "state": "destination-2",
+              "baselineState": "destination-1",
+              "subject": "nav",
+              "property": "width",
+              "expected": 272,
+              "observed": 272,
+              "delta": 0,
+              "unit": "px",
+              "bounds": {
+                "before": {
+                  "x": 4,
+                  "y": 4,
+                  "width": 272,
+                  "height": 156
+                },
+                "after": {
+                  "x": 4,
+                  "y": 4,
+                  "width": 272,
+                  "height": 156
+                }
+              },
+              "displacement": 0,
+              "tolerance": 0.5,
+              "structural": false,
+              "status": "pass"
+            },
+            {
+              "state": "destination-3",
+              "baselineState": "destination-1",
+              "subject": "nav",
+              "property": "x",
+              "expected": 4,
+              "observed": 4,
+              "delta": 0,
+              "unit": "px",
+              "bounds": {
+                "before": {
+                  "x": 4,
+                  "y": 4,
+                  "width": 272,
+                  "height": 156
+                },
+                "after": {
+                  "x": 4,
+                  "y": 4,
+                  "width": 272,
+                  "height": 156
+                }
+              },
+              "displacement": 0,
+              "tolerance": 0.5,
+              "structural": false,
+              "status": "pass"
+            },
+            {
+              "state": "destination-3",
+              "baselineState": "destination-1",
+              "subject": "nav",
+              "property": "y",
+              "expected": 4,
+              "observed": 4,
+              "delta": 0,
+              "unit": "px",
+              "bounds": {
+                "before": {
+                  "x": 4,
+                  "y": 4,
+                  "width": 272,
+                  "height": 156
+                },
+                "after": {
+                  "x": 4,
+                  "y": 4,
+                  "width": 272,
+                  "height": 156
+                }
+              },
+              "displacement": 0,
+              "tolerance": 0.5,
+              "structural": false,
+              "status": "pass"
+            },
+            {
+              "state": "destination-3",
+              "baselineState": "destination-1",
+              "subject": "nav",
+              "property": "width",
+              "expected": 272,
+              "observed": 272,
+              "delta": 0,
+              "unit": "px",
+              "bounds": {
+                "before": {
+                  "x": 4,
+                  "y": 4,
+                  "width": 272,
+                  "height": 156
+                },
+                "after": {
+                  "x": 4,
+                  "y": 4,
+                  "width": 272,
+                  "height": 156
+                }
+              },
+              "displacement": 0,
+              "tolerance": 0.5,
+              "structural": false,
+              "status": "pass"
+            },
+            {
+              "state": "destination-4",
+              "baselineState": "destination-1",
+              "subject": "nav",
+              "property": "x",
+              "expected": 4,
+              "observed": 4,
+              "delta": 0,
+              "unit": "px",
+              "bounds": {
+                "before": {
+                  "x": 4,
+                  "y": 4,
+                  "width": 272,
+                  "height": 156
+                },
+                "after": {
+                  "x": 4,
+                  "y": 4,
+                  "width": 272,
+                  "height": 156
+                }
+              },
+              "displacement": 0,
+              "tolerance": 0.5,
+              "structural": false,
+              "status": "pass"
+            },
+            {
+              "state": "destination-4",
+              "baselineState": "destination-1",
+              "subject": "nav",
+              "property": "y",
+              "expected": 4,
+              "observed": 4,
+              "delta": 0,
+              "unit": "px",
+              "bounds": {
+                "before": {
+                  "x": 4,
+                  "y": 4,
+                  "width": 272,
+                  "height": 156
+                },
+                "after": {
+                  "x": 4,
+                  "y": 4,
+                  "width": 272,
+                  "height": 156
+                }
+              },
+              "displacement": 0,
+              "tolerance": 0.5,
+              "structural": false,
+              "status": "pass"
+            },
+            {
+              "state": "destination-4",
+              "baselineState": "destination-1",
+              "subject": "nav",
+              "property": "width",
+              "expected": 272,
+              "observed": 272,
+              "delta": 0,
+              "unit": "px",
+              "bounds": {
+                "before": {
+                  "x": 4,
+                  "y": 4,
+                  "width": 272,
+                  "height": 156
+                },
+                "after": {
+                  "x": 4,
+                  "y": 4,
+                  "width": 272,
+                  "height": 156
+                }
+              },
+              "displacement": 0,
+              "tolerance": 0.5,
+              "structural": false,
+              "status": "pass"
+            }
+          ]
+        },
+        {
+          "invariant": "main-column-stable",
+          "kind": "stable-bounds",
+          "subject": "main",
+          "status": "pass",
+          "tolerance": 0.5,
+          "exceptions": [
+            {
+              "property": "height",
+              "reason": "Each destination has its own content height."
+            },
+            {
+              "property": "width",
+              "reason": "A native scrollbar takes inline space on a destination that scrolls (seen on WebView2, identical on dev ef04c1c)."
+            }
+          ],
+          "observations": [
+            {
+              "state": "destination-2",
+              "baselineState": "destination-1",
+              "subject": "main",
+              "property": "x",
+              "expected": 280,
+              "observed": 280,
+              "delta": 0,
+              "unit": "px",
+              "bounds": {
+                "before": {
+                  "x": 280,
+                  "y": 0,
+                  "width": 680,
+                  "height": 493.3020935058594
+                },
+                "after": {
+                  "x": 280,
+                  "y": 0,
+                  "width": 664.6666870117188,
+                  "height": 1225.2083740234375
+                }
+              },
+              "displacement": 0,
+              "tolerance": 0.5,
+              "structural": false,
+              "status": "pass"
+            },
+            {
+              "state": "destination-2",
+              "baselineState": "destination-1",
+              "subject": "main",
+              "property": "y",
+              "expected": 0,
+              "observed": 0,
+              "delta": 0,
+              "unit": "px",
+              "bounds": {
+                "before": {
+                  "x": 280,
+                  "y": 0,
+                  "width": 680,
+                  "height": 493.3020935058594
+                },
+                "after": {
+                  "x": 280,
+                  "y": 0,
+                  "width": 664.6666870117188,
+                  "height": 1225.2083740234375
+                }
+              },
+              "displacement": 0,
+              "tolerance": 0.5,
+              "structural": false,
+              "status": "pass"
+            },
+            {
+              "state": "destination-2",
+              "baselineState": "destination-1",
+              "subject": "main",
+              "property": "width",
+              "expected": 680,
+              "observed": 664.667,
+              "delta": -15.333,
+              "unit": "px",
+              "bounds": {
+                "before": {
+                  "x": 280,
+                  "y": 0,
+                  "width": 680,
+                  "height": 493.3020935058594
+                },
+                "after": {
+                  "x": 280,
+                  "y": 0,
+                  "width": 664.6666870117188,
+                  "height": 1225.2083740234375
+                }
+              },
+              "displacement": 0,
+              "tolerance": 0.5,
+              "structural": true,
+              "status": "excepted",
+              "exception": "A native scrollbar takes inline space on a destination that scrolls (seen on WebView2, identical on dev ef04c1c)."
+            },
+            {
+              "state": "destination-2",
+              "baselineState": "destination-1",
+              "subject": "main",
+              "property": "height",
+              "expected": 493.302,
+              "observed": 1225.208,
+              "delta": 731.906,
+              "unit": "px",
+              "bounds": {
+                "before": {
+                  "x": 280,
+                  "y": 0,
+                  "width": 680,
+                  "height": 493.3020935058594
+                },
+                "after": {
+                  "x": 280,
+                  "y": 0,
+                  "width": 664.6666870117188,
+                  "height": 1225.2083740234375
+                }
+              },
+              "displacement": 0,
+              "tolerance": 0.5,
+              "structural": true,
+              "status": "excepted",
+              "exception": "Each destination has its own content height."
+            },
+            {
+              "state": "destination-3",
+              "baselineState": "destination-1",
+              "subject": "main",
+              "property": "x",
+              "expected": 280,
+              "observed": 280,
+              "delta": 0,
+              "unit": "px",
+              "bounds": {
+                "before": {
+                  "x": 280,
+                  "y": 0,
+                  "width": 680,
+                  "height": 493.3020935058594
+                },
+                "after": {
+                  "x": 280,
+                  "y": 0,
+                  "width": 680,
+                  "height": 647.9166870117188
+                }
+              },
+              "displacement": 0,
+              "tolerance": 0.5,
+              "structural": false,
+              "status": "pass"
+            },
+            {
+              "state": "destination-3",
+              "baselineState": "destination-1",
+              "subject": "main",
+              "property": "y",
+              "expected": 0,
+              "observed": 0,
+              "delta": 0,
+              "unit": "px",
+              "bounds": {
+                "before": {
+                  "x": 280,
+                  "y": 0,
+                  "width": 680,
+                  "height": 493.3020935058594
+                },
+                "after": {
+                  "x": 280,
+                  "y": 0,
+                  "width": 680,
+                  "height": 647.9166870117188
+                }
+              },
+              "displacement": 0,
+              "tolerance": 0.5,
+              "structural": false,
+              "status": "pass"
+            },
+            {
+              "state": "destination-3",
+              "baselineState": "destination-1",
+              "subject": "main",
+              "property": "width",
+              "expected": 680,
+              "observed": 680,
+              "delta": 0,
+              "unit": "px",
+              "bounds": {
+                "before": {
+                  "x": 280,
+                  "y": 0,
+                  "width": 680,
+                  "height": 493.3020935058594
+                },
+                "after": {
+                  "x": 280,
+                  "y": 0,
+                  "width": 680,
+                  "height": 647.9166870117188
+                }
+              },
+              "displacement": 0,
+              "tolerance": 0.5,
+              "structural": false,
+              "status": "pass"
+            },
+            {
+              "state": "destination-3",
+              "baselineState": "destination-1",
+              "subject": "main",
+              "property": "height",
+              "expected": 493.302,
+              "observed": 647.917,
+              "delta": 154.615,
+              "unit": "px",
+              "bounds": {
+                "before": {
+                  "x": 280,
+                  "y": 0,
+                  "width": 680,
+                  "height": 493.3020935058594
+                },
+                "after": {
+                  "x": 280,
+                  "y": 0,
+                  "width": 680,
+                  "height": 647.9166870117188
+                }
+              },
+              "displacement": 0,
+              "tolerance": 0.5,
+              "structural": true,
+              "status": "excepted",
+              "exception": "Each destination has its own content height."
+            },
+            {
+              "state": "destination-4",
+              "baselineState": "destination-1",
+              "subject": "main",
+              "property": "x",
+              "expected": 280,
+              "observed": 280,
+              "delta": 0,
+              "unit": "px",
+              "bounds": {
+                "before": {
+                  "x": 280,
+                  "y": 0,
+                  "width": 680,
+                  "height": 493.3020935058594
+                },
+                "after": {
+                  "x": 280,
+                  "y": 0,
+                  "width": 664.6666870117188,
+                  "height": 829.2396240234375
+                }
+              },
+              "displacement": 0,
+              "tolerance": 0.5,
+              "structural": false,
+              "status": "pass"
+            },
+            {
+              "state": "destination-4",
+              "baselineState": "destination-1",
+              "subject": "main",
+              "property": "y",
+              "expected": 0,
+              "observed": 0,
+              "delta": 0,
+              "unit": "px",
+              "bounds": {
+                "before": {
+                  "x": 280,
+                  "y": 0,
+                  "width": 680,
+                  "height": 493.3020935058594
+                },
+                "after": {
+                  "x": 280,
+                  "y": 0,
+                  "width": 664.6666870117188,
+                  "height": 829.2396240234375
+                }
+              },
+              "displacement": 0,
+              "tolerance": 0.5,
+              "structural": false,
+              "status": "pass"
+            },
+            {
+              "state": "destination-4",
+              "baselineState": "destination-1",
+              "subject": "main",
+              "property": "width",
+              "expected": 680,
+              "observed": 664.667,
+              "delta": -15.333,
+              "unit": "px",
+              "bounds": {
+                "before": {
+                  "x": 280,
+                  "y": 0,
+                  "width": 680,
+                  "height": 493.3020935058594
+                },
+                "after": {
+                  "x": 280,
+                  "y": 0,
+                  "width": 664.6666870117188,
+                  "height": 829.2396240234375
+                }
+              },
+              "displacement": 0,
+              "tolerance": 0.5,
+              "structural": true,
+              "status": "excepted",
+              "exception": "A native scrollbar takes inline space on a destination that scrolls (seen on WebView2, identical on dev ef04c1c)."
+            },
+            {
+              "state": "destination-4",
+              "baselineState": "destination-1",
+              "subject": "main",
+              "property": "height",
+              "expected": 493.302,
+              "observed": 829.24,
+              "delta": 335.938,
+              "unit": "px",
+              "bounds": {
+                "before": {
+                  "x": 280,
+                  "y": 0,
+                  "width": 680,
+                  "height": 493.3020935058594
+                },
+                "after": {
+                  "x": 280,
+                  "y": 0,
+                  "width": 664.6666870117188,
+                  "height": 829.2396240234375
+                }
+              },
+              "displacement": 0,
+              "tolerance": 0.5,
+              "structural": true,
+              "status": "excepted",
+              "exception": "Each destination has its own content height."
+            }
+          ]
+        },
+        {
+          "invariant": "root-no-inline-overflow",
+          "kind": "no-overflow",
+          "subject": "root",
+          "status": "pass",
+          "tolerance": 0.5,
+          "exceptions": [],
+          "observations": [
+            {
+              "state": "destination-1",
+              "subject": "root",
+              "property": "inline",
+              "expected": 0,
+              "observed": 0,
+              "delta": 0,
+              "unit": "px",
+              "scroll": {
+                "scrollWidth": 960,
+                "clientWidth": 960,
+                "scrollHeight": 800,
+                "clientHeight": 800
+              },
+              "tolerance": 0.5,
+              "structural": false,
+              "status": "pass"
+            },
+            {
+              "state": "destination-2",
+              "subject": "root",
+              "property": "inline",
+              "expected": 0,
+              "observed": 0,
+              "delta": 0,
+              "unit": "px",
+              "scroll": {
+                "scrollWidth": 945,
+                "clientWidth": 945,
+                "scrollHeight": 1225,
+                "clientHeight": 800
+              },
+              "tolerance": 0.5,
+              "structural": false,
+              "status": "pass"
+            },
+            {
+              "state": "destination-3",
+              "subject": "root",
+              "property": "inline",
+              "expected": 0,
+              "observed": 0,
+              "delta": 0,
+              "unit": "px",
+              "scroll": {
+                "scrollWidth": 960,
+                "clientWidth": 960,
+                "scrollHeight": 800,
+                "clientHeight": 800
+              },
+              "tolerance": 0.5,
+              "structural": false,
+              "status": "pass"
+            },
+            {
+              "state": "destination-4",
+              "subject": "root",
+              "property": "inline",
+              "expected": 0,
+              "observed": 0,
+              "delta": 0,
+              "unit": "px",
+              "scroll": {
+                "scrollWidth": 945,
+                "clientWidth": 945,
+                "scrollHeight": 829,
+                "clientHeight": 800
+              },
+              "tolerance": 0.5,
+              "structural": false,
+              "status": "pass"
+            }
+          ]
+        }
+      ],
+      "snapshots": [
+        {
+          "state": "destination-1",
+          "subjects": {
+            "nav": {
+              "rect": {
+                "x": 4,
+                "y": 4,
+                "width": 272,
+                "height": 156
+              },
+              "viewportRect": {
+                "x": 4,
+                "y": 4,
+                "width": 272,
+                "height": 156
+              },
+              "padding": {
+                "top": 0,
+                "right": 0,
+                "bottom": 0,
+                "left": 0
+              },
+              "scroll": {
+                "scrollWidth": 272,
+                "clientWidth": 272,
+                "scrollHeight": 156,
+                "clientHeight": 156
+              }
+            },
+            "main": {
+              "rect": {
+                "x": 280,
+                "y": 0,
+                "width": 680,
+                "height": 493.3020935058594
+              },
+              "viewportRect": {
+                "x": 280,
+                "y": 0,
+                "width": 680,
+                "height": 493.3020935058594
+              },
+              "padding": {
+                "top": 24,
+                "right": 36,
+                "bottom": 40,
+                "left": 36
+              },
+              "scroll": {
+                "scrollWidth": 680,
+                "clientWidth": 680,
+                "scrollHeight": 493,
+                "clientHeight": 493
+              }
+            },
+            "root": {
+              "rect": {
+                "x": 0,
+                "y": 0,
+                "width": 960,
+                "height": 493.3020935058594
+              },
+              "viewportRect": {
+                "x": 0,
+                "y": 0,
+                "width": 960,
+                "height": 493.3020935058594
+              },
+              "padding": {
+                "top": 0,
+                "right": 0,
+                "bottom": 0,
+                "left": 0
+              },
+              "scroll": {
+                "scrollWidth": 960,
+                "clientWidth": 960,
+                "scrollHeight": 800,
+                "clientHeight": 800
+              }
+            }
+          }
+        },
+        {
+          "state": "destination-2",
+          "subjects": {
+            "nav": {
+              "rect": {
+                "x": 4,
+                "y": 4,
+                "width": 272,
+                "height": 156
+              },
+              "viewportRect": {
+                "x": 4,
+                "y": 4,
+                "width": 272,
+                "height": 156
+              },
+              "padding": {
+                "top": 0,
+                "right": 0,
+                "bottom": 0,
+                "left": 0
+              },
+              "scroll": {
+                "scrollWidth": 272,
+                "clientWidth": 272,
+                "scrollHeight": 156,
+                "clientHeight": 156
+              }
+            },
+            "main": {
+              "rect": {
+                "x": 280,
+                "y": 0,
+                "width": 664.6666870117188,
+                "height": 1225.2083740234375
+              },
+              "viewportRect": {
+                "x": 280,
+                "y": 0,
+                "width": 664.6666870117188,
+                "height": 1225.2083740234375
+              },
+              "padding": {
+                "top": 24,
+                "right": 36,
+                "bottom": 40,
+                "left": 36
+              },
+              "scroll": {
+                "scrollWidth": 665,
+                "clientWidth": 665,
+                "scrollHeight": 1225,
+                "clientHeight": 1225
+              }
+            },
+            "root": {
+              "rect": {
+                "x": 0,
+                "y": 0,
+                "width": 944.6666870117188,
+                "height": 1225.2083740234375
+              },
+              "viewportRect": {
+                "x": 0,
+                "y": 0,
+                "width": 944.6666870117188,
+                "height": 1225.2083740234375
+              },
+              "padding": {
+                "top": 0,
+                "right": 0,
+                "bottom": 0,
+                "left": 0
+              },
+              "scroll": {
+                "scrollWidth": 945,
+                "clientWidth": 945,
+                "scrollHeight": 1225,
+                "clientHeight": 800
+              }
+            }
+          }
+        },
+        {
+          "state": "destination-3",
+          "subjects": {
+            "nav": {
+              "rect": {
+                "x": 4,
+                "y": 4,
+                "width": 272,
+                "height": 156
+              },
+              "viewportRect": {
+                "x": 4,
+                "y": 4,
+                "width": 272,
+                "height": 156
+              },
+              "padding": {
+                "top": 0,
+                "right": 0,
+                "bottom": 0,
+                "left": 0
+              },
+              "scroll": {
+                "scrollWidth": 272,
+                "clientWidth": 272,
+                "scrollHeight": 156,
+                "clientHeight": 156
+              }
+            },
+            "main": {
+              "rect": {
+                "x": 280,
+                "y": 0,
+                "width": 680,
+                "height": 647.9166870117188
+              },
+              "viewportRect": {
+                "x": 280,
+                "y": 0,
+                "width": 680,
+                "height": 647.9166870117188
+              },
+              "padding": {
+                "top": 24,
+                "right": 36,
+                "bottom": 40,
+                "left": 36
+              },
+              "scroll": {
+                "scrollWidth": 680,
+                "clientWidth": 680,
+                "scrollHeight": 648,
+                "clientHeight": 648
+              }
+            },
+            "root": {
+              "rect": {
+                "x": 0,
+                "y": 0,
+                "width": 960,
+                "height": 647.9166870117188
+              },
+              "viewportRect": {
+                "x": 0,
+                "y": 0,
+                "width": 960,
+                "height": 647.9166870117188
+              },
+              "padding": {
+                "top": 0,
+                "right": 0,
+                "bottom": 0,
+                "left": 0
+              },
+              "scroll": {
+                "scrollWidth": 960,
+                "clientWidth": 960,
+                "scrollHeight": 800,
+                "clientHeight": 800
+              }
+            }
+          }
+        },
+        {
+          "state": "destination-4",
+          "subjects": {
+            "nav": {
+              "rect": {
+                "x": 4,
+                "y": 4,
+                "width": 272,
+                "height": 156
+              },
+              "viewportRect": {
+                "x": 4,
+                "y": 4,
+                "width": 272,
+                "height": 156
+              },
+              "padding": {
+                "top": 0,
+                "right": 0,
+                "bottom": 0,
+                "left": 0
+              },
+              "scroll": {
+                "scrollWidth": 272,
+                "clientWidth": 272,
+                "scrollHeight": 156,
+                "clientHeight": 156
+              }
+            },
+            "main": {
+              "rect": {
+                "x": 280,
+                "y": 0,
+                "width": 664.6666870117188,
+                "height": 829.2396240234375
+              },
+              "viewportRect": {
+                "x": 280,
+                "y": 0,
+                "width": 664.6666870117188,
+                "height": 829.2396240234375
+              },
+              "padding": {
+                "top": 24,
+                "right": 36,
+                "bottom": 40,
+                "left": 36
+              },
+              "scroll": {
+                "scrollWidth": 665,
+                "clientWidth": 665,
+                "scrollHeight": 829,
+                "clientHeight": 829
+              }
+            },
+            "root": {
+              "rect": {
+                "x": 0,
+                "y": 0,
+                "width": 944.6666870117188,
+                "height": 829.2396240234375
+              },
+              "viewportRect": {
+                "x": 0,
+                "y": 0,
+                "width": 944.6666870117188,
+                "height": 829.2396240234375
+              },
+              "padding": {
+                "top": 0,
+                "right": 0,
+                "bottom": 0,
+                "left": 0
+              },
+              "scroll": {
+                "scrollWidth": 945,
+                "clientWidth": 945,
+                "scrollHeight": 829,
+                "clientHeight": 800
+              }
+            }
+          }
+        }
+      ],
+      "summary": [
+        "PASS settings-shell-960 nav-bounds-stable (tolerance 0.5 px, dpr 1.0000000298023224, text 1, 960x800, fr, light, webview2)",
+        "PASS settings-shell-960 main-column-stable (tolerance 0.5 px, dpr 1.0000000298023224, text 1, 960x800, fr, light, webview2)",
+        "PASS settings-shell-960 root-no-inline-overflow (tolerance 0.5 px, dpr 1.0000000298023224, text 1, 960x800, fr, light, webview2)"
+      ]
+    }
+  ]
+}
