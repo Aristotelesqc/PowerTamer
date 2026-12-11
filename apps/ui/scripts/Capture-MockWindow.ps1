@@ -1,0 +1,124 @@
+param(
+    [Parameter(Mandatory)][string]$BinaryDirectory,
+    [Parameter(Mandatory)][string]$OutputDirectory
+)
+$ErrorActionPreference = 'Stop'
+$tag = 'phase3-evidence'
+$binaries = (Resolve-Path -LiteralPath $BinaryDirectory).ProviderPath
+$null = New-Item -ItemType Directory -Path $OutputDirectory -Force
+$output = (Resolve-Path -LiteralPath $OutputDirectory).ProviderPath
+$corePath = (Resolve-Path -LiteralPath (Join-Path $binaries 'powertamer.exe')).ProviderPath
+$uiPath = (Resolve-Path -LiteralPath (Join-Path $binaries 'powertamer-ui.exe')).ProviderPath
+$session = [Diagnostics.Process]::GetCurrentProcess().SessionId
+$profile = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) "io.powertamer.ui\webview-mock\s$session\tag-$tag"
+$cliSession = "powertamer-review-$PID"
+
+function Start-OwnedProcess([string]$path, [string]$arguments, [int]$port = 0) {
+    $start = [Diagnostics.ProcessStartInfo]::new($path, $arguments)
+    $start.WorkingDirectory = $binaries
+    $start.UseShellExecute = $false
+    $start.CreateNoWindow = $port -eq 0
+    if ($port) {
+        foreach ($key in @('WEBVIEW2_BROWSER_EXECUTABLE_FOLDER', 'WEBVIEW2_RELEASE_CHANNEL_PREFERENCE',
+            'WEBVIEW2_CHANNEL_SEARCH_KIND', 'WEBVIEW2_RELEASE_CHANNELS', 'WEBVIEW2_PIPE_FOR_SCRIPT_DEBUGGER')) {
+            $start.EnvironmentVariables.Remove($key)
+        }
+        $start.EnvironmentVariables['WEBVIEW2_USER_DATA_FOLDER'] = $profile
+        $start.EnvironmentVariables['WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS'] = "--remote-debugging-port=$port"
+    }
+    $process = [Diagnostics.Process]::Start($start)
+    $null = $process.Handle
+    return $process
+}
+
+function Close-OwnedProcess($process, [string]$path, [bool]$window = $false) {
+    if (!$process) { return }
+    try {
+        if (!$process.HasExited -and $process.MainModule.FileName -ieq $path) {
+            if ($window) { $null = $process.CloseMainWindow() }
+            if (!$window -or !$process.WaitForExit(2000)) {
+                $process.Kill()
+                $process.WaitForExit()
+            }
+        }
+    } finally { $process.Dispose() }
+}
+
+function Invoke-WebViewReview([string]$testCode) {
+    $lease = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
+    $lease.Start()
+    $port = $lease.LocalEndpoint.Port
+    $lease.Stop()
+    $window = Start-OwnedProcess $uiPath "--mock-pipe=$tag" $port
+    $attached = $false
+    $fixture = Join-Path $output 'review-window.mjs'
+    try {
+        $deadline = [DateTime]::UtcNow.AddSeconds(20)
+        $expected = $null
+        do {
+            if ($window.HasExited) { throw "The mock window exited before WebView2 was ready." }
+            $listeners = @(Get-NetTCPConnection -LocalAddress '127.0.0.1' -LocalPort $port -State Listen -ErrorAction SilentlyContinue)
+            if ($listeners.Count) {
+                $expected = Get-CimInstance Win32_Process -Filter "ParentProcessId = $($window.Id)" |
+                    Where-Object { $_.ProcessId -in $listeners.OwningProcess -and
+                        $_.Name -eq 'msedgewebview2.exe' -and $_.CommandLine.Contains($profile) } |
+                    Select-Object -First 1
+            }
+            if (!$expected) { Start-Sleep -Milliseconds 200 }
+        } while (!$expected -and [DateTime]::UtcNow -lt $deadline)
+        if (!$expected) { throw 'Could not verify the mock WebView2 debugging endpoint.' }
+
+        npx.cmd -y --package @playwright/cli playwright-cli "-s=$cliSession" attach --cdp "http://127.0.0.1:$port" | Out-Host
+        if ($LASTEXITCODE -ne 0) { throw 'Playwright could not attach to the mock window.' }
+        $attached = $true
+        [IO.File]::WriteAllText($fixture, $testCode.TrimEnd() + "`n")
+        $lines = @(npx.cmd -y --package @playwright/cli playwright-cli --raw "-s=$cliSession" run-code "--filename=$fixture")
+        if ($LASTEXITCODE -ne 0) { throw ($lines -join "`n") }
+        return ($lines -join "`n") | ConvertFrom-Json
+    } finally {
+        try {
+            if ($attached) { npx.cmd -y --package @playwright/cli playwright-cli "-s=$cliSession" detach | Out-Host }
+        } finally { Close-OwnedProcess $window $uiPath $true }
+    }
+}
+
+$mutex = [Threading.Mutex]::new($false, "Local\PowerTamer.Preview.$tag")
+$owned = $false
+$core = $null
+try {
+    try { $owned = $mutex.WaitOne(0) } catch [Threading.AbandonedMutexException] { $owned = $true }
+    if (!$owned) { throw 'A native review is already running in this Windows session.' }
+    $coldTest = @'
+async (page) => {
+  const main = page.getByRole('main');
+  await main.getByText(/^(Simulated data|Données simulées)$/).waitFor();
+  await main.getByText(/paired mock|aperçu isolé/).waitFor();
+  if (!/\(Simul/.test(await page.title()) || await main.getByRole('switch').count() !== 0) {
+    throw new Error('Cold mock must be identifiable and read-only until the verified baseline arrives.');
+  }
+  return true;
+}
+'@
+    $cold = Invoke-WebViewReview $coldTest
+    if (!$cold) { throw 'Cold-disconnected mock verification did not pass.' }
+    $core = Start-OwnedProcess $corePath "--mock --mock-pipe=$tag"
+    if ($core.WaitForExit(500)) { throw "The isolated evidence mock exited with code $($core.ExitCode)." }
+    $test = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'live-window.playwright.js')).Trim()
+    $argument = @{ out = $output.Replace('\', '/'); scenario = 'default'; extras = $true } | ConvertTo-Json -Compress
+    $report = Invoke-WebViewReview "async (page) => ($test)(page, $argument)"
+    $report | Add-Member -NotePropertyName 'coldDisconnectedMock' -NotePropertyValue $cold
+    $report | Add-Member -NotePropertyName 'assemblyCommit' -NotePropertyValue ((git rev-parse HEAD).Trim())
+    $report | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath (Join-Path $output 'default-report.json') -Encoding utf8
+    Write-Output "$($report.passed.Count) checks passed, $($report.failed.Count) failed, $($report.screenshots.Count) captures."
+    if ($report.failed.Count -or $report.consoleErrors.Count) {
+        $report.failed | ConvertTo-Json -Depth 10 | Out-Host
+        $report.consoleErrors | ConvertTo-Json -Depth 10 | Out-Host
+        throw 'Native review has failed checks. Keep the previous verified preview.'
+    }
+} finally {
+    try { Close-OwnedProcess $core $corePath }
+    finally {
+        if ($owned) { $mutex.ReleaseMutex() }
+        $mutex.Dispose()
+    }
+}

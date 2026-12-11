@@ -1,0 +1,194 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { test } from 'node:test';
+import { FluentBundle, FluentResource } from '@fluent/bundle';
+import { realSettingsSnapshots } from './fixtures/settings-snapshots.js';
+import {
+  codedKey, controlKeys, detectionSourceKeys, freshnessKeys, keepAwakeActiveKey, powerSourceKeys,
+  readOnlyReason, reasonKey, sectionNoticeKey, statusCauseKey, tierKeys,
+} from '../src/views/section-presentation.ts';
+
+const files = ['ui', 'status', 'general', 'keep-awake-settings', 'tiers'];
+
+const tiersSignatures = {
+  'tiers-title': [],
+  'tiers-enabled': [],
+  'tiers-enabled-description': [],
+  'tiers-runtime-unavailable': [],
+  'tiers-setting-unavailable': [],
+  'tiers-group-away': [],
+  'tiers-away-idle': [],
+  'tiers-away-description': [],
+  'tiers-follow-windows': [],
+  'tiers-group-drowsy': [],
+  'tiers-drowsy-preset': [],
+  'tiers-drowsy-preset-description': [],
+  'tiers-preset-cautious': [],
+  'tiers-preset-balanced': [],
+  'tiers-preset-saver': [],
+  'tiers-preset-custom': [],
+  'tiers-custom-limits': [],
+  'tiers-custom-summary': ['duration', 'preset'],
+  'tiers-modified': [],
+  'tiers-drowsy-dwell': [],
+  'tiers-column-enter': [],
+  'tiers-column-leave': [],
+  'tiers-label-enter': [],
+  'tiers-label-leave': [],
+  'tiers-metric-busiest-core': [],
+  'tiers-metric-all-cores': [],
+  'tiers-metric-total': [],
+  'tiers-metric-busy-cores': [],
+  'tiers-metric-busy-cores-description': [],
+  'tiers-busy-cores-help': ['floor'],
+  'tiers-enter-core': [],
+  'tiers-exit-core': [],
+  'tiers-enter-total': [],
+  'tiers-exit-total': [],
+  'tiers-enter-busy-cores': [],
+  'tiers-exit-busy-cores': [],
+  'tiers-confirm-leave': [],
+  'tiers-gap-rule': [],
+  'tiers-reset-balanced': [],
+  'tiers-draft-inherit': [],
+  'tiers-save': [],
+  'tiers-save-limits': [],
+  'tiers-review-limits': [],
+  'tiers-number-range-error': ['max', 'min', 'setting'],
+  'tiers-pair-gap': ['gap', 'metric'],
+  'tiers-pair-gap-points': ['gap', 'metric'],
+  'tiers-percent-symbol': [],
+  'tiers-override-duration': [],
+  'tiers-range': ['max', 'min'],
+  'tiers-invalid-number': [],
+  'tiers-exit-gap': ['gap'],
+  'tiers-exit-gap-points': ['gap'],
+  'tiers-patch-gap': [],
+  'tiers-overview': [],
+  'tiers-effect-active': [],
+  'tiers-effect-away': [],
+  'tiers-effect-drowsy': [],
+  'tiers-preset-cautious-description': ['duration'],
+  'tiers-preset-balanced-description': ['duration'],
+  'tiers-preset-saver-description': ['duration'],
+  'tiers-preset-custom-description': [],
+  'tiers-draft-unsaved': [],
+  'tiers-manual-heading': [],
+  'tiers-manual-title': [],
+  'tiers-manual-unavailable': [],
+};
+
+function signatures(locale) {
+  const bundle = new FluentBundle(locale);
+  const signatures = new Map();
+  for (const file of files) {
+    const source = readFileSync(new URL(`../../../locales/${locale}/${file}.ftl`, import.meta.url), 'utf8');
+    const resource = new FluentResource(source);
+    const ids = [...source.matchAll(/^([a-z][\w-]*)\s*=/gm)].map((match) => match[1]);
+    assert.deepEqual(resource.body.map((message) => message.id), ids, `${locale}/${file} parse`);
+    assert.deepEqual(bundle.addResource(resource), []);
+    for (const id of ids) {
+      // These page messages use simple text and named placeables.
+      const pattern = bundle.getMessage(id).value;
+      assert.ok(pattern, id);
+      const variables = typeof pattern === 'string'
+        ? []
+        : pattern.filter((part) => part.type === 'var').map((part) => part.name).sort();
+      const errors = [];
+      const args = Object.fromEntries(variables.map((name) => [name, 'example']));
+      const formatted = bundle.formatPattern(pattern, args, errors);
+      assert.deepEqual(errors, [], id);
+      assert.doesNotMatch(formatted, /\\u00a0/i, `${locale}/${file}/${id} contains a literal no-break space escape`);
+      signatures.set(id, variables);
+    }
+    if (file === 'tiers') {
+      const tiers = Object.fromEntries(ids.map((id) => [id, signatures.get(id)]));
+      assert.deepEqual(tiers, tiersSignatures, `${locale}/${file} message signatures`);
+    }
+  }
+  return signatures;
+}
+
+test('page catalogs parse and have matching English and French message keys and arguments', () => {
+  assert.deepEqual(signatures('fr'), signatures('en'));
+});
+
+test('real Tiers distinguishes the saved preference and the unavailable runtime', () => {
+  const { tiers } = realSettingsSnapshots();
+  assert.equal(tiers.desired_settings.values.enabled.value, false);
+  assert.equal(tiers.desired_settings.values.away_idle_override_sec.value, null);
+  assert.equal(tiers.capability.unavailable_reason, null);
+  assert.equal(tiers.effective_tier_and_control.effective_tier, 'unavailable');
+  assert.equal(tiers.effective_tier_and_control.cause_code, 'tier_engine_unimplemented');
+});
+
+test('every authoritative tier cause has a localized Status explanation', () => {
+  const model = readFileSync(new URL('../../../crates/powertamer/src/tiers/model.rs', import.meta.url), 'utf8');
+  const causes = model.match(/^causes!\(([\s\S]*?)^\);/m)?.[1];
+  assert.ok(causes, 'Find the authoritative Cause declaration');
+  const codes = [...causes.matchAll(/^\s*\w+\s*=>\s*"([a-z_]+)",?\s*$/gm)].map((match) => match[1]);
+  assert.equal(codes.length, causes.trim().split(/\r?\n/).length, 'Read every Cause variant');
+
+  const catalogs = signatures('en');
+  for (const code of [...codes, 'tier_engine_unimplemented', 'tiers_disabled', 'probable_local']) {
+    const key = statusCauseKey(code);
+    assert.notEqual(key, 'status-cause-unrecognized', code);
+    assert.ok(catalogs.has(key), code);
+  }
+  assert.equal(statusCauseKey('future_code'), 'status-cause-unrecognized');
+  assert.equal(statusCauseKey('constructor'), 'status-cause-unrecognized');
+  assert.equal(statusCauseKey(undefined), 'status-cause-absent');
+});
+
+test('real Status and General snapshots select the expected messages', () => {
+  const { status, general } = realSettingsSnapshots();
+  const control = status.effective_tier_and_control;
+  assert.equal(codedKey(control.effective_tier, tierKeys), 'status-tier-unavailable');
+  assert.equal(codedKey(control.control_mode, controlKeys), 'status-mode-unavailable');
+  assert.equal(codedKey(status.observed_context.power_source, powerSourceKeys), 'status-power-short-term');
+  assert.equal(sectionNoticeKey(status), undefined);
+  assert.equal(reasonKey(status.capability.unavailable_reason), 'ui-reason-read-only-section');
+  assert.equal(general.observed_context.locale_scope, 'all_surfaces');
+  assert.equal(readOnlyReason(general, general.desired_settings.values.locale, 'general.set_locale'), undefined);
+  assert.equal(readOnlyReason(general, general.desired_settings.values.tray_icon_enabled, 'general.set_tray_enabled'),
+    'ui-reason-tray-visibility-unimplemented');
+  for (const [reason, noticeKey] of [
+    ['config_unreadable', 'ui-section-degraded'],
+    ['config_unavailable', 'ui-section-missing'],
+    ['degraded', 'ui-section-degraded'],
+    ['unavailable', 'ui-section-missing'],
+  ]) {
+    assert.equal(sectionNoticeKey({
+      ...general, capability: { ...general.capability, write_role: 'read_only_yielding', unavailable_reason: reason },
+    }), noticeKey);
+  }
+});
+
+test('real Keep-awake values and evidence retain unknown request state in both catalogs', () => {
+  const { keepAwake } = realSettingsSnapshots();
+  const context = keepAwake.observed_context;
+  const [tool] = context.competing_keep_awake;
+  assert.equal(keepAwake.desired_settings.values.enabled.value, false);
+  assert.equal(context.session_enabled, true);
+  assert.equal(keepAwakeActiveKey(context.active), 'ui-unknown');
+  assert.equal(keepAwakeActiveKey(tool.active), 'ui-unknown');
+  assert.equal(keepAwakeActiveKey(true), 'keep-awake-tool-active');
+  assert.equal(keepAwakeActiveKey(false), 'keep-awake-tool-inactive');
+  assert.equal(codedKey(tool.detection_source, detectionSourceKeys), 'keep-awake-detection-process-and-config');
+  assert.equal(codedKey(tool.process.freshness, freshnessKeys), 'keep-awake-freshness-observed');
+  assert.equal(codedKey(tool.setting.freshness, freshnessKeys), 'keep-awake-freshness-stale');
+  for (const locale of ['en', 'fr']) {
+    const keys = signatures(locale);
+    for (const [key, variables] of [
+      ['status-tier-unavailable', []], ['status-mode-unavailable', []], ['status-power-short-term', []],
+      ['ui-reason-config-unreadable', []], ['ui-reason-config-unavailable', []], ['ui-reason-read-only-section', []],
+      ['ui-reason-tray-visibility-unimplemented', []], ['general-language-all-surfaces', []],
+      ['ui-patch-not-persisted', []], ['ui-patch-not-persisted-message', []],
+      ['ui-patch-persisted-apply-failed', []], ['ui-patch-persisted-apply-failed-message', []],
+      ['keep-awake-session-intent', ['state']], ['keep-awake-windows-request', ['state']],
+      ['keep-awake-apply-pending', []], ['keep-awake-apply-error', []], ['keep-awake-reason-error', []],
+      ['keep-awake-tool-source', ['source']], ['keep-awake-tool-process-freshness', ['freshness']],
+      ['keep-awake-tool-config-freshness', ['freshness']],
+    ]) assert.deepEqual(keys.get(key), variables, `${locale}/${key}`);
+  }
+});

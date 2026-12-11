@@ -1,5 +1,6 @@
 .pt-select-field {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-1);
   min-inline-size: 0;
   overflow-wrap: anywhere;
@@ -19,6 +20,7 @@
   align-items: center;
   gap: var(--space-2);
   min-inline-size: 0;
+  inline-size: var(--select-inline-size);
   max-inline-size: 100%;
   min-block-size: var(--control-min-block-size);
   padding-block: var(--button-padding-block-start) var(--select-padding-block-end);
@@ -31,6 +33,7 @@
   color: var(--text-primary);
   font: inherit;
   white-space: normal;
+  overflow-wrap: anywhere;
   transition: background-color var(--motion-duration-fast) var(--motion-ease-standard),
     border-color var(--motion-duration-fast) var(--motion-ease-standard);
 
@@ -48,6 +51,7 @@
   }
 
   &::picker-icon {
+    flex: none;
     color: inherit;
     font-size: var(--space-3);
   }
@@ -62,7 +66,7 @@
   min-inline-size: min(anchor-size(inline), 100vi);
   max-inline-size: 100vi;
   padding: 0;
-  border: var(--stroke-width) solid var(--stroke-card);
+  border: var(--stroke-width) solid var(--stroke-flyout);
   border-radius: var(--radius-overlay);
   background-color: var(--surface-picker-solid);
   color: var(--text-primary);
@@ -73,6 +77,7 @@
 }
 
 .pt-select:open::picker(select) {
+  box-shadow: var(--shadow-flyout);
   opacity: 1;
 
   @starting-style {
@@ -81,6 +86,7 @@
 }
 
 .pt-select option {
+  position: relative;
   min-block-size: var(--control-min-block-size);
   padding-block: var(--button-padding-block-start) var(--select-padding-block-end);
   padding-inline: var(--button-padding-inline);
@@ -88,6 +94,23 @@
   font: inherit;
   white-space: normal;
   overflow-wrap: anywhere;
+
+  &::checkmark {
+    display: none;
+  }
+
+  &:checked::before {
+    content: "";
+    position: absolute;
+    inset-block: 0;
+    inset-inline-start: var(--space-1);
+    margin-block: auto;
+    inline-size: var(--select-pill-inline-size);
+    block-size: var(--select-pill-block-size);
+    border-radius: var(--radius-full);
+    background-color: var(--accent-fill-default);
+    pointer-events: none;
+  }
 
   &:focus-visible {
     outline-offset: calc(-1 * var(--focus-width));
@@ -112,6 +135,34 @@
   .pt-select::picker-icon {
     transition: rotate var(--motion-duration-normal) var(--motion-ease-standard);
   }
+
+  .pt-select::picker(select) {
+    translate: 0 calc(-1 * var(--select-picker-enter-offset));
+    scale: 1 var(--select-picker-enter-scale);
+    transform-origin: center top;
+    transition: opacity var(--motion-duration-fast) var(--motion-ease-accelerate),
+      translate var(--motion-duration-fast) var(--motion-ease-accelerate),
+      scale var(--motion-duration-fast) var(--motion-ease-accelerate),
+      box-shadow var(--motion-duration-fast) var(--motion-ease-accelerate),
+      display var(--motion-duration-fast), overlay var(--motion-duration-fast);
+    transition-behavior: allow-discrete;
+  }
+
+  .pt-select:open::picker(select) {
+    translate: 0;
+    scale: 1;
+    transition: opacity var(--motion-duration-normal) var(--motion-ease-decelerate),
+      translate var(--motion-duration-normal) var(--motion-ease-decelerate),
+      scale var(--motion-duration-normal) var(--motion-ease-decelerate),
+      box-shadow var(--motion-duration-slow) var(--motion-ease-decelerate);
+
+    @starting-style {
+      opacity: 0;
+      translate: 0 calc(-1 * var(--select-picker-enter-offset));
+      scale: 1 var(--select-picker-enter-scale);
+      box-shadow: none;
+    }
+  }
 }
 
 @media (forced-colors: active) {
@@ -123,7 +174,12 @@
     border-color: Highlight;
   }
 
-  .pt-select option:not(:disabled):is(:hover, :active, :focus-visible, :checked) {
+  .pt-select option:focus-visible {
+    outline: var(--focus-width) solid Highlight;
+    outline-offset: calc(-1 * var(--focus-width));
+  }
+
+  .pt-select option:not(:disabled, :checked):is(:hover, :active, :focus-visible) {
     forced-color-adjust: none;
     background-color: Highlight;
     color: HighlightText;
@@ -131,5 +187,15 @@
     &:focus-visible {
       outline-color: HighlightText;
     }
+  }
+
+  .pt-select option:checked::before {
+    forced-color-adjust: none;
+    background-color: Highlight;
+  }
+
+  .pt-select option:checked:not(:disabled, :focus-visible):is(:hover, :active) {
+    outline: var(--stroke-width) solid Highlight;
+    outline-offset: calc(-1 * var(--stroke-width));
   }
 }

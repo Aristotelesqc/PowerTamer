@@ -37,6 +37,14 @@ never to cross the privilege boundary silently and the fail-closed version and
 `elevated_helper_protocol_version` checks stand; ADR 0007's Alignment section adds the drain
 and fan-handback conditions before either swap.*
 
+*Partially superseded by [ADR 0021](0021-dev-before-first-release.md) (2026-12-09): `dev` is
+created before the first official release. Section 2 "Activation staging around `v0.1.0`" and
+the section 1 bump-sequence rules that tie creating `dev` and its first `MINOR` bump to `v0.1.0`
+no longer apply before that release: no version bump, tag or publication accompanies a promotion
+until the owner prepares the first official release and chooses its number. From that release on,
+sections 1–2 apply in full. Sections 1 build identity (with ADR 0021's pre-publication table) and
+3 stand.*
+
 *Partially superseded by [ADR 0016](0016-persistent-mutations.md) (2026-12-05), §§2, 4:
 section 3's drain before a swap and `schema_ceilings.journal` cover every journal store
 PowerTamer keeps, not only the v0.1 monitor journal. The swap, `.prev` and fail-closed

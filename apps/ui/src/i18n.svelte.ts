@@ -1,9 +1,17 @@
 import { FluentBundle, FluentResource } from '@fluent/bundle';
-import enSource from '../../../locales/en/ui.ftl?raw';
-import frSource from '../../../locales/fr/ui.ftl?raw';
+import enUi from '../../../locales/en/ui.ftl?raw';
+import frUi from '../../../locales/fr/ui.ftl?raw';
+import enStatus from '../../../locales/en/status.ftl?raw';
+import frStatus from '../../../locales/fr/status.ftl?raw';
+import enGeneral from '../../../locales/en/general.ftl?raw';
+import frGeneral from '../../../locales/fr/general.ftl?raw';
+import enKeepAwake from '../../../locales/en/keep-awake-settings.ftl?raw';
+import frKeepAwake from '../../../locales/fr/keep-awake-settings.ftl?raw';
+import enTiers from '../../../locales/en/tiers.ftl?raw';
+import frTiers from '../../../locales/fr/tiers.ftl?raw';
 
 type Locale = 'en' | 'fr';
-type MessageKey = 'ui-window-title' | 'ui-settings-coming';
+type MessageArgs = Record<string, string | number>;
 
 export function createBundle(locale: Locale, source: string): FluentBundle {
   const bundle = new FluentBundle(locale);
@@ -13,29 +21,49 @@ export function createBundle(locale: Locale, source: string): FluentBundle {
 }
 
 const bundles = {
-  en: createBundle('en', enSource),
-  fr: createBundle('fr', frSource),
+  en: createBundle('en', [enUi, enStatus, enGeneral, enKeepAwake, enTiers].join('\n')),
+  fr: createBundle('fr', [frUi, frStatus, frGeneral, frKeepAwake, frTiers].join('\n')),
 };
 
 let locale = $state<Locale>('en');
+let formattingLocale = $state('en');
 
 export function setLocale(language: string): void {
-  locale = language.toLowerCase().split('-')[0] === 'fr' ? 'fr' : 'en';
+  try {
+    formattingLocale = Intl.getCanonicalLocales(language)[0] ?? 'en';
+  } catch {
+    formattingLocale = 'en';
+  }
+  locale = formattingLocale.split('-')[0] === 'fr' ? 'fr' : 'en';
   document.documentElement.lang = locale;
   document.documentElement.dir = 'ltr';
 }
 
-export function resolve(bundle: FluentBundle, key: string): string | undefined {
+export function resolve(bundle: FluentBundle, key: string, args?: MessageArgs): string | undefined {
   const value = bundle.getMessage(key)?.value;
   if (value == null) return;
 
   const errors: Error[] = [];
-  const text = bundle.formatPattern(value, undefined, errors);
+  const text = bundle.formatPattern(value, args, errors);
   if (errors.length === 0) return text;
 
   console.warn('UI_MESSAGE_INVALID', bundle.locales[0], key, errors);
 }
 
-export function t(key: MessageKey): string {
-  return resolve(bundles[locale], key) ?? (locale === 'fr' ? resolve(bundles.en, key) : undefined) ?? key;
+export function t(key: string, args?: MessageArgs): string {
+  return resolve(bundles[locale], key, args) ??
+    (locale === 'fr' ? resolve(bundles.en, key, args) : undefined) ?? key;
+}
+
+export function formatNumber(value: number, unit?: 'second' | 'minute' | 'hour' | 'percent'): string {
+  return new Intl.NumberFormat(formattingLocale, {
+    ...(unit ? { style: 'unit', unit } : {}),
+    maximumSignificantDigits: 21,
+  }).format(value);
+}
+
+export function formatDuration(seconds: number): string {
+  if (seconds > 0 && seconds % 3600 === 0) return formatNumber(seconds / 3600, 'hour');
+  if (seconds > 0 && seconds % 60 === 0) return formatNumber(seconds / 60, 'minute');
+  return formatNumber(seconds, 'second');
 }

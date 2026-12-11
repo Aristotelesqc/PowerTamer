@@ -19,17 +19,17 @@
     color var(--motion-duration-fast) var(--motion-ease-standard);
 }
 
-.pt-button:disabled {
+.pt-button:is(:disabled, [aria-disabled="true"]) {
   background-color: var(--control-fill-disabled);
   border-color: var(--stroke-control);
   color: var(--text-disabled);
 }
 
-.pt-button:hover:not(:disabled) {
+.pt-button:hover:not(:disabled, [aria-disabled="true"]) {
   background-color: var(--control-fill-hover);
 }
 
-.pt-button:active:not(:disabled) {
+.pt-button:active:not(:disabled, [aria-disabled="true"]) {
   background-color: var(--control-fill-active);
   border-color: var(--stroke-control);
   color: var(--text-secondary);
@@ -40,17 +40,17 @@
   border-color: transparent;
   color: var(--text-on-accent-primary);
 
-  &:disabled {
+  &:is(:disabled, [aria-disabled="true"]) {
     background-color: var(--accent-fill-disabled);
     border-color: transparent;
     color: var(--text-on-accent-disabled);
   }
 
-  &:hover:not(:disabled) {
+  &:hover:not(:disabled, [aria-disabled="true"]) {
     background-color: var(--accent-fill-hover);
   }
 
-  &:active:not(:disabled) {
+  &:active:not(:disabled, [aria-disabled="true"]) {
     background-color: var(--accent-fill-active);
     border-color: transparent;
     color: var(--text-on-accent-primary);
@@ -63,17 +63,17 @@
   border-color: transparent;
   color: var(--accent-text);
 
-  &:disabled {
+  &:is(:disabled, [aria-disabled="true"]) {
     background-color: transparent;
     border-color: transparent;
     color: var(--text-disabled);
   }
 
-  &:hover:not(:disabled) {
+  &:hover:not(:disabled, [aria-disabled="true"]) {
     background-color: var(--control-subtle-hover);
   }
 
-  &:active:not(:disabled) {
+  &:active:not(:disabled, [aria-disabled="true"]) {
     background-color: var(--control-subtle-active);
     border-color: transparent;
     color: var(--accent-text);
@@ -82,7 +82,7 @@
 }
 
 @media (forced-colors: active) {
-  .pt-button:not([data-variant="accent"], :disabled) {
+  .pt-button:not([data-variant="accent"], :disabled, [aria-disabled="true"]) {
     border-color: ButtonText;
     color: ButtonText;
   }
@@ -91,12 +91,12 @@
     forced-color-adjust: none;
     border-color: Highlight;
 
-    &:disabled {
+    &:is(:disabled, [aria-disabled="true"]) {
       border-color: GrayText;
     }
 
-    &:hover:not(:disabled),
-    &:active:not(:disabled) {
+    &:hover:not(:disabled, [aria-disabled="true"]),
+    &:active:not(:disabled, [aria-disabled="true"]) {
       background-color: ButtonFace;
       border-color: Highlight;
       color: ButtonText;
@@ -105,12 +105,12 @@
   }
 
   .pt-button:not([data-variant="accent"]) {
-    &:disabled {
+    &:is(:disabled, [aria-disabled="true"]) {
       border-color: GrayText;
     }
 
-    &:hover:not(:disabled),
-    &:active:not(:disabled) {
+    &:hover:not(:disabled, [aria-disabled="true"]),
+    &:active:not(:disabled, [aria-disabled="true"]) {
       forced-color-adjust: none;
       background-color: Highlight;
       border-color: Highlight;

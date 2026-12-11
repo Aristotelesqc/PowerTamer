@@ -1,0 +1,200 @@
+import { emit } from '@tauri-apps/api/event';
+import { mockIPC } from '@tauri-apps/api/mocks';
+import { mount } from 'svelte';
+import SettingsView from '../../src/views/SettingsView.svelte';
+import { realSettingsSnapshots, setting } from './settings-snapshots.js';
+import '../../src/styles/index.css';
+
+let epoch = 1;
+const requests = [];
+const tierBounds = {
+  away_idle_override_sec: [60, 7200],
+  drowsy_dwell_sec: [30, 3600],
+  drowsy_enter_core_pct: [5, 50],
+  drowsy_exit_core_pct: [20, 95],
+  drowsy_enter_total_pct: [2, 40],
+  drowsy_exit_total_pct: [5, 80],
+  drowsy_enter_busy_cores: [0.1, 2],
+  drowsy_exit_busy_cores: [0.3, 4],
+  load_exit_confirm_samples: [1, 5],
+  manual_override_ttl_sec: [300, 14400],
+};
+const tierGaps = [
+  ['drowsy_enter_core_pct', 'drowsy_exit_core_pct', 10],
+  ['drowsy_enter_total_pct', 'drowsy_exit_total_pct', 5],
+  ['drowsy_enter_busy_cores', 'drowsy_exit_busy_cores', 0.25],
+];
+const defaults = realSettingsSnapshots();
+if (new URLSearchParams(location.search).get('simulated') === 'true') {
+  // Mirror the mock core's simulated provenance and distinct tier and session observations.
+  for (const snapshot of Object.values(defaults)) {
+    snapshot.capability.simulated = true;
+    Object.assign(snapshot.effective_tier_and_control, {
+      simulated: true, effective_tier: 'active', control_mode: 'disabled', cause_code: 'tiers_disabled',
+    });
+  }
+  defaults.keepAwake.observed_context = { simulated: true, competing_keep_awake: null };
+}
+const sections = new Map(Object.entries(structuredClone(defaults)));
+const reads = [];
+
+function validateTierPatch(values, patches) {
+  for (const field of Object.keys(patches)) {
+    const value = values[field].value;
+    if (field === 'enabled' && typeof value === 'boolean') continue;
+    if (field === 'away_idle_override_sec' && value === null) continue;
+    const [min, max] = tierBounds[field] ?? [];
+    const decimal = field.endsWith('_busy_cores');
+    if (!(Number.isFinite(value) && (decimal || Number.isInteger(value)) && value >= min && value <= max)) {
+      throw { error_code: 'out_of_bounds', details: { write_outcome: 'not_persisted', field } };
+    }
+  }
+  for (const [enter, exit, gap] of tierGaps) {
+    if (values[exit].value < values[enter].value + gap) {
+      throw { error_code: 'invariant_violation', details: { write_outcome: 'not_persisted', field: exit } };
+    }
+  }
+}
+
+function yieldSection(section, reason) {
+  return change(section, (snapshot) => {
+    snapshot.capability.write_role = 'read_only_yielding';
+    snapshot.capability.owner_hint = reason;
+    snapshot.actions.forEach((action) => {
+      action.allowed = false;
+      action.unavailable_reason ??= reason;
+    });
+  });
+}
+
+async function change(section, update) {
+  const next = structuredClone(sections.get(section));
+  next.revision++;
+  next.desired_settings.revision = next.revision;
+  update(next);
+  sections.set(section, next);
+  await emit('section-changed', { payload: { snapshot: next } });
+  return next;
+}
+
+async function disconnect() {
+  await emit('sections-resynced', null);
+  epoch++;
+  for (const [section, before] of sections) {
+    sections.set(section, { ...before, connection_epoch: String(epoch) });
+  }
+}
+
+const resync = () => emit('sections-resynced', { sections: [...sections.values()] });
+
+let nextWrite;
+mockIPC(async (command, { params } = {}) => {
+  if (command === 'section_list' || command === 'section_get') {
+    reads.push({ command, params });
+    return command === 'section_list' ? { sections: [...sections.values()] } : sections.get(params.section);
+  }
+  if (command === 'section_patch') {
+    requests.push(params);
+    const before = sections.get(params.section);
+    if (before.capability.write_role !== 'authorized_writer') {
+      throw { error_code: 'action_unavailable', details: { unavailable_reason: before.capability.unavailable_reason } };
+    }
+    if (params.connection_epoch !== before.connection_epoch || params.expected_revision !== before.revision) {
+      throw { error_code: 'revision_conflict', details: { write_outcome: 'not_persisted' } };
+    }
+    const outcome = nextWrite;
+    nextWrite = undefined;
+    if (outcome === 'not_dispatched') {
+      throw { error_code: 'degraded', details: { write_outcome: outcome, unavailable_reason: 'pipe_unavailable' } };
+    }
+    if (outcome === 'validation_rejected') {
+      throw { error_code: 'invariant_violation', details: {
+        write_outcome: 'not_persisted', field: 'drowsy_exit_core_pct',
+      } };
+    }
+    if (outcome === 'not_persisted' || outcome === 'uncertain_before_save') {
+      throw { error_code: 'degraded', details: {
+        write_outcome: outcome === 'not_persisted' ? outcome : 'uncertain', reason: 'config_io_failed',
+      } };
+    }
+    if (outcome === 'old_epoch') {
+      await disconnect();
+      await resync();
+      return { ...before, revision: before.revision + 1 };
+    }
+    const next = await change(params.section, (snapshot) => {
+      for (const [field, operation] of Object.entries(params.patches)) {
+        const initial = defaults[params.section].desired_settings.values[field];
+        snapshot.desired_settings.values[field] = operation.op === 'inherit' ? initial :
+          setting(operation.value, snapshot.revision, initial.policy_layer);
+      }
+      if (outcome === 'persisted_apply_failed' && params.section === 'keepAwake') {
+        Object.assign(snapshot.observed_context, {
+          session_enabled: true, active: false, apply_error: 'power_set_request_failed',
+        });
+      }
+      if (params.section === 'tiers') validateTierPatch(snapshot.desired_settings.values, params.patches);
+    });
+    if (outcome === 'uncertain') {
+      throw { error_code: 'degraded', details: { write_outcome: 'uncertain' } };
+    }
+    if (outcome === 'persisted_apply_failed_superseded') {
+      await change(params.section, (snapshot) => {
+        const field = 'drowsy_exit_core_pct';
+        snapshot.desired_settings.values[field] = setting(before.desired_settings.values[field].value, snapshot.revision);
+      });
+    }
+    if (outcome === 'persisted_apply_failed' || outcome === 'persisted_apply_failed_superseded') {
+      throw { error_code: 'degraded', details: {
+        write_outcome: 'persisted_apply_failed',
+        ...(params.section === 'keepAwake' && { reason: 'power_set_request_failed' }),
+      } };
+    }
+    return next;
+  }
+  throw new Error(`Unexpected IPC command ${command}`);
+}, { shouldMockEvents: true });
+
+window.settingsFixture = {
+  requests,
+  reads,
+  reorder: () => change('keepAwake', (snapshot) => snapshot.observed_context.competing_keep_awake.reverse()),
+  setStatusState: (state) => change('status', (snapshot) => Object.assign(snapshot.effective_tier_and_control, state)),
+  setKeepAwake: (fields) => change('keepAwake', (snapshot) => Object.assign(snapshot.observed_context, fields)),
+  setTier: (field, value) => change('tiers', (snapshot) => {
+    snapshot.desired_settings.values[field] = setting(value, snapshot.revision);
+  }),
+  yieldTiers: (reason = 'external_owner') => yieldSection('tiers', reason),
+  setTiersUnavailable: (reason) => change('tiers', (snapshot) => {
+    snapshot.capability.unavailable_reason = reason;
+    snapshot.capability.write_role = reason ? 'read_only_yielding' : 'authorized_writer';
+    for (const [field, initial] of Object.entries(defaults.tiers.desired_settings.values)) {
+      snapshot.desired_settings.values[field] = reason ? { ...initial, value: null } : initial;
+    }
+    snapshot.actions[0] = { ...snapshot.actions[0], allowed: reason === null, unavailable_reason: reason };
+  }),
+  omitTierSettings: (fields) => change('tiers', (snapshot) => {
+    for (const field of fields) delete snapshot.desired_settings.values[field];
+  }),
+  yieldGeneral: (reason) => change('general', (snapshot) => {
+    snapshot.capability.write_role = 'read_only_yielding';
+    snapshot.capability.unavailable_reason = reason;
+    snapshot.actions[0] = { ...snapshot.actions[0], allowed: false, unavailable_reason: reason };
+    snapshot.desired_settings.values.locale = setting(null, 0, 'hardware_baseline', reason);
+  }),
+  setLocale: (value) => change('general', (snapshot) => {
+    snapshot.capability.write_role = 'authorized_writer';
+    snapshot.capability.unavailable_reason = null;
+    snapshot.actions[0] = defaults.general.actions[0];
+    snapshot.desired_settings.values.locale = setting(value, snapshot.revision, 'hardware_baseline');
+  }),
+  disconnect,
+  resync,
+  async reconnect() {
+    await disconnect();
+    await resync();
+  },
+  emptyBaseline: () => emit('sections-resynced', { sections: [] }),
+  nextWrite: (outcome) => { nextWrite = outcome; },
+};
+mount(SettingsView, { target: document.body, props: { systemLanguage: 'en' } });
