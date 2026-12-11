@@ -199,8 +199,11 @@
           </div>
         {:else if field.kind === 'language' && choice !== undefined}
           <Select
+            hideLabel
             label={t('general-language-choice')}
             describedBy={descriptionId}
+            reserveLabels={[t('general-language-inherit'), ...languages.map((language) =>
+              t('general-language-inherited', { language: formatValue(language) }))]}
             value={chosenLanguage}
             {options}
             disabled={busy}

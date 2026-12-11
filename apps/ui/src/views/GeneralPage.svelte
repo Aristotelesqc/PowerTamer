@@ -53,7 +53,7 @@
 
 <style>
   h2 {
-    margin-block: var(--space-3) 0;
+    margin-block: var(--space-5) var(--space-2);
     font-size: var(--text-size-body);
     font-weight: var(--weight-semibold);
   }

@@ -206,4 +206,6 @@ window.settingsFixture = {
     return !!release;
   },
 };
-mount(SettingsView, { target: document.body, props: { systemLanguage: 'en' } });
+// ?system=fr emulates a French Windows display language for the inherited choices.
+const systemLanguage = new URLSearchParams(location.search).get('system') ?? 'en';
+mount(SettingsView, { target: document.body, props: { systemLanguage } });

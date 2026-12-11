@@ -215,7 +215,7 @@ Narrator checks are pending.
 
 | WinUI counterpart | Pinned references | Deliberate differences |
 |---|---|---|
-| ComboBox | [ComboBox theme resources](../../docs/references/winui3/microsoft-ui-xaml/ComboBox/ComboBox_themeresources.xaml), [Acrylic theme resources](../../docs/references/winui3/microsoft-ui-xaml/Materials/Acrylic/AcrylicBrush_themeresources.xaml) | The customizable native select supplies keyboard selection, type-ahead, the option check and picker placement. The picker uses the documented solid acrylic fallback to keep its surface legible over the window. |
+| ComboBox | [ComboBox theme resources](../../docs/references/winui3/microsoft-ui-xaml/ComboBox/ComboBox_themeresources.xaml), [Acrylic theme resources](../../docs/references/winui3/microsoft-ui-xaml/Materials/Acrylic/AcrylicBrush_themeresources.xaml) | The customizable native select supplies keyboard selection, type-ahead, the option check and picker placement. As in WinUI, the trigger sizes to its widest option through a hidden sizer that stacks every label (and `reserveLabels` for labels that change with state), so the selection never resizes it (#200; contract `scripts/select-card.contract.playwright.js`). The picker uses the documented solid acrylic fallback to keep its surface legible over the window. |
 
 ### Slider
 
