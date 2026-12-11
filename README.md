@@ -11,6 +11,10 @@ the checks that passed and failed.
 
 ## Runs
 
+- [pr-207/b1fa3c8](pr-207/b1fa3c8/) — layout fixes (#199, #200) and Restore defaults, 2026-12-11. 332 checks passed,
+  0 failed; before states on `dev` ef04c1c. [Details](pr-207/b1fa3c8/MANIFEST.md).
+- [pr-209/fe95091](pr-209/fe95091/) — reserved space for Tiers feedback (#213), 2026-12-11. 323 checks passed,
+  1 failed. [Details](pr-209/fe95091/MANIFEST.md).
 - [pr-197/d41e475](pr-197/d41e475/) — Pass 3 native Windows settings review, scenario default, 2026-12-10.
   332 checks passed, 0 failed. Includes all four pages in English and French,
   wide and narrow, plus state and keyboard examples. Compare the [prior settings shell](pr-141/a67f27b/).
