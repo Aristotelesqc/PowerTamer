@@ -11,6 +11,14 @@
   [ADR 0009](0009-releases-channels-updater.md)
 - Issues: #180 (this ADR), #50, #14, #63, #133
 
+*Amended by [ADR 0022](0022-mock-profiles.md) (2026-12-11), §§1–5: a mock instance also has a
+profile, conformance or exploratory, selected at launch and verified in the handshake. The
+profile is added to window activation and WebView2 storage identity and to the `stable`
+exclusion, which also covers the exploration adapter, scenarios and experimental routes, actions,
+catalogs and assets. The namespace, transport, peer, reconnect, side-effect, icon and channel
+guarantees of §§1–6 stand for both profiles. The rejected in-process mock alternative stands for
+integrated features; ADR 0022 allows a mock-only adapter for unpromoted experiments.*
+
 ## Context
 
 Running `powertamer --mock` with `powertamer-ui` in a Windows session that already has a resident
