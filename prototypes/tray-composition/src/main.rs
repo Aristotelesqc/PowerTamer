@@ -1,15 +1,20 @@
 //! Tray menu rendered with Windows.UI.Composition (issue #206).
 //!
-//! A `WS_EX_NOREDIRECTIONBITMAP` popup with a desktop window target: host backdrop and tint
-//! clipped to an 8 epx rounded rectangle, the WinUI directional shadow in transparent insets,
-//! a 1 epx stroke and Direct2D/DirectWrite content. It shows over a plain background, captures
-//! the screen and prints edge and shadow profiles.
+//! A `WS_EX_NOREDIRECTIONBITMAP` popup with a desktop window target, built like a windowed WinUI
+//! `MenuFlyout`: the WinUI acrylic recipe over the host backdrop (luminosity blend, then color
+//! blend), clipped 1 epx inside the menu with a 7.5 epx radius; the WinUI directional shadow in
+//! transparent insets; a translucent 1 epx stroke in the ring the backdrop leaves free; and
+//! Direct2D/DirectWrite content. It shows over a plain background, captures the screen and prints
+//! edge and shadow profiles.
 //!
-//! Usage: `tray-composition-probe <flags> [out-dir]`, flags joined with `+`:
-//! `dark` or `light`, `text` (menu rows), `darkstroke` (Dark stroke at 67 % black),
-//! `bg25` / `darkbg` (dark backgrounds), `noshadow`, `lowtint`, `extend`, `activate`,
-//! `slide` (slide from behind the taskbar and save every changed frame).
+//! Usage: `tray-composition-probe <flags> [out-dir] [key=value...]`, flags joined with `+`:
+//! `dark` or `light`, `text` (menu rows), `bg25` / `darkbg` (dark backgrounds), `noshadow`,
+//! `solid` (the #171 opaque tint instead of acrylic), `nobg` (no background window: measure over
+//! whatever is behind), `extend`, `activate`, `slide` (slide from behind the taskbar and save
+//! every changed frame). Options: `at=X,Y` and `size=W,H` (menu content rect, physical px),
+//! `hold=MS` (time shown before the capture), `blur=EPX` (shadow blur radius).
 #![allow(static_mut_refs)]
+mod effects;
 use std::time::{Duration, Instant};
 use windows::UI::Color;
 use windows::UI::Composition::*;
@@ -61,7 +66,16 @@ fn main() -> Result<()> {
     let args: Vec<String> = std::env::args().collect();
     let name = args.get(1).cloned().unwrap_or("dark".into());
     let has = |f: &str| name.split('+').any(|x| x == f);
-    let out = args.get(2).cloned().unwrap_or(".".into());
+    let out = args
+        .get(2)
+        .filter(|a| !a.contains('='))
+        .cloned()
+        .unwrap_or(".".into());
+    let opt = |key: &str| -> Option<Vec<i32>> {
+        args.iter()
+            .find_map(|a| a.strip_prefix(key)?.strip_prefix('='))
+            .map(|v| v.split(',').filter_map(|n| n.parse().ok()).collect())
+    };
     let light = has("light");
     unsafe {
         if has("darkbg") {
@@ -86,15 +100,17 @@ fn main() -> Result<()> {
             Some((&mut work as *mut RECT).cast()),
             SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
         );
-        let (w, h) = if has("text") {
-            (s(280.0), s(175.0))
-        } else {
-            (s(300.0), s(220.0))
+        let (w, h) = match opt("size").as_deref() {
+            Some([w, h]) => (*w, *h),
+            _ if has("text") => (s(280.0), s(175.0)),
+            _ => (s(300.0), s(220.0)),
         };
         let (il, it, ir, ib) = (s(10.0), s(2.0), s(10.0), s(18.0));
         let m = s(80.0);
-        let x = work.right - w - s(260.0);
-        let y = work.bottom - h - s(140.0);
+        let (x, y) = match opt("at").as_deref() {
+            Some([x, y]) => (*x, *y),
+            _ => (work.right - w - s(260.0), work.bottom - h - s(140.0)),
+        };
         let inst: HINSTANCE = GetModuleHandleW(None)?.into();
         let reg = |cls: PCWSTR, f: WNDPROC| {
             let wc = WNDCLASSEXW {
@@ -128,8 +144,10 @@ fn main() -> Result<()> {
             DwmSetWindowAttribute(hw, a, (&v as *const i32).cast(), 4)
         };
         let _ = set(bg, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND.0);
-        let _ = ShowWindow(bg, SW_SHOWNOACTIVATE);
-        let _ = UpdateWindow(bg);
+        if !has("nobg") {
+            let _ = ShowWindow(bg, SW_SHOWNOACTIVATE);
+            let _ = UpdateWindow(bg);
+        }
 
         let (ww, wh) = (w + il + ir, h + it + ib);
         let mex = if has("activate") {
@@ -184,62 +202,89 @@ fn main() -> Result<()> {
             Y: it as f32,
             Z: 0.0,
         };
-        let rounded = || -> Result<CompositionGeometricClip> {
+        // A rounded rectangle `inset` px inside the menu rect, with radius `r`.
+        let rounded_in =
+            |inset: f32, r: f32| -> Result<(CompositionGeometricClip, Vector2, Vector3)> {
+                let sz = Vector2 {
+                    X: size.X - 2.0 * inset,
+                    Y: size.Y - 2.0 * inset,
+                };
+                let g = c.CreateRoundedRectangleGeometry()?;
+                g.SetSize(sz)?;
+                g.SetCornerRadius(Vector2 { X: r, Y: r })?;
+                let off = Vector3 {
+                    X: at.X + inset,
+                    Y: at.Y + inset,
+                    Z: 0.0,
+                };
+                Ok((c.CreateGeometricClipWithGeometry(&g)?, sz, off))
+            };
+        // Shadow (HWCompNodeWinRT::CreateDropShadowVisual): an opaque caster 1 epx inside the
+        // menu on each side, radius 8, blur 16 + 1, offset (0, 8), alpha 0x42 Dark / 0x23 Light.
+        // WinUI then punches the caster out of the shadow so it never shows through its
+        // translucent backdrop; this acrylic is opaque and covers the caster, so no punch-out.
+        if !has("noshadow") {
+            let (clip, csize, coff) = rounded_in(k, radius)?;
+            let layer = c.CreateLayerVisual()?;
+            layer.SetSize(csize)?;
+            layer.SetOffset(coff)?;
+            let caster = c.CreateSpriteVisual()?;
+            caster.SetBrush(&c.CreateColorBrushWithColor(rgba(0, 0, 0, 255))?)?;
+            caster.SetSize(csize)?;
             let g = c.CreateRoundedRectangleGeometry()?;
-            g.SetSize(size)?;
+            g.SetSize(csize)?;
             g.SetCornerRadius(Vector2 {
                 X: radius,
                 Y: radius,
             })?;
-            c.CreateGeometricClipWithGeometry(&g)
-        };
-        // Shadow: a black caster under the opaque acrylic, flattened in a LayerVisual.
-        if !has("noshadow") {
-            let layer = c.CreateLayerVisual()?;
-            layer.SetSize(size)?;
-            layer.SetOffset(at)?;
-            let caster = c.CreateSpriteVisual()?;
-            caster.SetBrush(&c.CreateColorBrushWithColor(rgba(0, 0, 0, 255))?)?;
-            caster.SetSize(size)?;
-            caster.SetClip(&rounded()?)?;
+            caster.SetClip(&c.CreateGeometricClipWithGeometry(&g)?)?;
+            drop(clip);
             layer.Children()?.InsertAtTop(&caster)?;
             let shadow = c.CreateDropShadow()?;
-            let blur: f32 = args
-                .iter()
-                .find_map(|a| a.strip_prefix("blur="))
-                .and_then(|v| v.parse().ok())
-                .unwrap_or(16.0);
+            let blur = opt("blur")
+                .and_then(|v| v.first().copied())
+                .map(|v| v as f32)
+                .unwrap_or(17.0);
             shadow.SetBlurRadius(blur * k)?;
             shadow.SetOffset(Vector3 {
                 X: 0.0,
                 Y: 8.0 * k,
                 Z: 0.0,
             })?;
-            let alpha = if light { 0.14 } else { 0.26 };
-            shadow.SetColor(rgba(0, 0, 0, (alpha * 255.0f32).round() as u8))?;
+            shadow.SetColor(rgba(0, 0, 0, if light { 0x23 } else { 0x42 }))?;
             layer.SetShadow(&shadow)?;
             root.Children()?.InsertAtTop(&layer)?;
         }
-        // Acrylic: blurred host backdrop plus the menu tint, both clipped to 8 epx.
+        // Backdrop, clipped 1 epx inside the menu with radius 8 - 1/2 and a soft edge
+        // (Popup.cpp ApplyRootRoundedCornerClipToSystemBackdrop).
+        let (clip, bsize, boff) = rounded_in(k, radius - k / 2.0)?;
         let backdrop = c.CreateSpriteVisual()?;
-        backdrop.SetBrush(&c.CreateHostBackdropBrush()?)?;
-        backdrop.SetSize(size)?;
-        backdrop.SetOffset(at)?;
-        backdrop.SetClip(&rounded()?)?;
+        backdrop.SetSize(bsize)?;
+        backdrop.SetOffset(boff)?;
+        backdrop.SetClip(&clip)?;
+        backdrop.SetBorderMode(CompositionBorderMode::Soft)?;
+        if has("solid") {
+            // The #171 material: one opaque tint, no backdrop.
+            let (tc, ta) = if light { (0xf9, 0xd9) } else { (0x2c, 0xf6) };
+            let sb = c.CreateHostBackdropBrush()?;
+            let base = c.CreateSpriteVisual()?;
+            base.SetBrush(&sb)?;
+            base.SetSize(bsize)?;
+            backdrop.Children()?.InsertAtTop(&base)?;
+            let tint = c.CreateSpriteVisual()?;
+            tint.SetBrush(&c.CreateColorBrushWithColor(rgba(tc, tc, tc, ta))?)?;
+            tint.SetSize(bsize)?;
+            backdrop.Children()?.InsertAtTop(&tint)?;
+        } else {
+            backdrop.SetBrush(&acrylic(&c, light)?)?;
+        }
         root.Children()?.InsertAtTop(&backdrop)?;
-        let tint = c.CreateSpriteVisual()?;
-        let (tc, ta) = if light { (0xf9, 0xd9) } else { (0x2c, 0xf6) };
-        let ta = if has("lowtint") { 0x80 } else { ta };
-        tint.SetBrush(&c.CreateColorBrushWithColor(rgba(tc, tc, tc, ta))?)?;
-        tint.SetSize(size)?;
-        tint.SetOffset(at)?;
-        tint.SetClip(&rounded()?)?;
-        root.Children()?.InsertAtTop(&tint)?;
         if has("text") {
             draw_items(&c, light, k, size, at)?;
         }
-        // Stroke: SurfaceStrokeColorFlyout, translucent black, snapped to whole pixels.
-        let t = k.round().max(1.0);
+        // Stroke: SurfaceStrokeColorFlyout, translucent black, in the 1 epx ring the backdrop
+        // leaves free, over the shadow and the desktop.
+        let t = k;
         let sg = c.CreateRoundedRectangleGeometry()?;
         sg.SetOffset(Vector2 {
             X: t / 2.0,
@@ -254,13 +299,7 @@ fn main() -> Result<()> {
             Y: radius - t / 2.0,
         })?;
         let shape = c.CreateSpriteShapeWithGeometry(&sg)?;
-        let sa = if light {
-            0x0f
-        } else if has("darkstroke") {
-            0xac
-        } else {
-            0x33
-        };
+        let sa = if light { 0x0f } else { 0x33 };
         shape.SetStrokeBrush(&c.CreateColorBrushWithColor(rgba(0, 0, 0, sa))?)?;
         shape.SetStrokeThickness(t)?;
         let sv = c.CreateShapeVisual()?;
@@ -272,7 +311,8 @@ fn main() -> Result<()> {
         if has("slide") {
             // Real placement: 12 epx above the taskbar, sliding up from behind it.
             let (fx, fy) = (x - il, work.bottom - s(12.0) - h - it);
-            let dist = s(48.0);
+            // MenuPopupThemeTransition: half the menu height, 250 ms, cubic-bezier(0, 0, 0, 1).
+            let dist = h / 2;
             let tray = FindWindowW(w!("Shell_TrayWnd"), None).unwrap_or_default();
             let cap_rect = (
                 fx - s(20.0),
@@ -300,8 +340,11 @@ fn main() -> Result<()> {
             let _ = SetWindowPos(menu, Some(tray), fx, fy + dist, ww, wh, SWP_NOACTIVATE);
             let start = Instant::now();
             loop {
-                let t = (start.elapsed().as_secs_f32() / 0.2).min(1.0);
-                let off = (dist as f32 * (1.0 - t).powi(3)).round() as i32;
+                let t = (start.elapsed().as_secs_f32() / 0.25).min(1.0);
+                // For cubic-bezier(0, 0, 0, 1), x(u) = u^3 and y(u) = 3u^2 - 2u^3.
+                let u = t.cbrt();
+                let eased = 3.0 * u * u - 2.0 * u * u * u;
+                let off = (dist as f32 * (1.0 - eased)).round() as i32;
                 let _ = SetWindowPos(menu, Some(tray), fx, fy + off, ww, wh, SWP_NOACTIVATE);
                 pump();
                 let _ = DwmFlush();
@@ -329,7 +372,8 @@ fn main() -> Result<()> {
         } else {
             let _ = ShowWindow(menu, SW_SHOWNOACTIVATE);
         }
-        let end = Instant::now() + Duration::from_millis(800);
+        let hold = opt("hold").and_then(|v| v.first().copied()).unwrap_or(800);
+        let end = Instant::now() + Duration::from_millis(hold as u64);
         let mut msg = MSG::default();
         while Instant::now() < end {
             while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
@@ -391,6 +435,38 @@ fn main() -> Result<()> {
     Ok(())
 }
 
+/// The WinUI acrylic recipe over the host backdrop (AcrylicBrush.cpp, luminosity version):
+/// a luminosity blend with the luminosity color, then a color blend with the tint, no noise.
+/// Values: `AcrylicBackgroundFillColorDefaultBrush`, Dark tint #2C2C2C at 0.15 with luminosity
+/// opacity 0.96 (measured equal to the Dark MenuFlyout system backdrop), Light tint #FCFCFC at 0
+/// with luminosity opacity 0.85 (not measured).
+fn acrylic(c: &Compositor, light: bool) -> Result<CompositionEffectBrush> {
+    use windows::Graphics::Effects::IGraphicsEffectSource;
+    use windows::Win32::Graphics::Direct2D::Common::{
+        D2D1_BLEND_MODE_COLOR, D2D1_BLEND_MODE_LUMINOSITY,
+    };
+    let (v, tint_a, lum_a) = if light {
+        (252.0 / 255.0, 0.0, 0.85)
+    } else {
+        (44.0 / 255.0, 0.15, 0.96)
+    };
+    let backdrop: IGraphicsEffectSource =
+        CompositionEffectSourceParameter::Create(h!("Backdrop"))?.cast()?;
+    let lum = effects::blend(
+        D2D1_BLEND_MODE_LUMINOSITY.0,
+        backdrop,
+        effects::flood([v, v, v, lum_a])?,
+    )?;
+    let color = effects::blend(
+        D2D1_BLEND_MODE_COLOR.0,
+        lum.cast()?,
+        effects::flood([v, v, v, tint_a])?,
+    )?;
+    let brush = c.CreateEffectFactory(&color)?.CreateBrush()?;
+    brush.SetSourceParameter(h!("Backdrop"), &c.CreateHostBackdropBrush()?)?;
+    Ok(brush)
+}
+
 fn draw_items(c: &Compositor, light: bool, k: f32, size: Vector2, at: Vector3) -> Result<()> {
     use windows::Foundation::Size;
     use windows::Graphics::DirectX::{DirectXAlphaMode, DirectXPixelFormat};
@@ -409,10 +485,11 @@ fn draw_items(c: &Compositor, light: bool, k: f32, size: Vector2, at: Vector3) -
         let row = 33.0;
         let top = |i: f32, seps: f32| e(2.0 + i * row + seps * 3.0);
         let hover = c.CreateSpriteVisual()?;
+        // SubtleFillColorSecondary: #09000000 Light, #0FFFFFFF Dark.
         let hc = if light {
-            rgba(0, 0, 0, 10)
+            rgba(0, 0, 0, 0x09)
         } else {
-            rgba(255, 255, 255, 15)
+            rgba(255, 255, 255, 0x0f)
         };
         hover.SetBrush(&c.CreateColorBrushWithColor(hc)?)?;
         let hsize = Vector2 {
@@ -492,26 +569,33 @@ fn draw_items(c: &Compositor, light: bool, k: f32, size: Vector2, at: Vector3) -
         let text = fmt(w!("Segoe UI Variable Text"), e(14.0))?;
         let icon = fmt(w!("Segoe Fluent Icons"), e(16.0))?;
         let check = fmt(w!("Segoe Fluent Icons"), e(12.0))?;
-        let (fg, sec) = if light { (0.0, 0.38) } else { (1.0, 0.81) };
-        let brush = |v: f32| {
+        // TextFillColorPrimary #E4000000 / #FFFFFF, TextFillColorSecondary #9E000000 / #C5FFFFFF.
+        let fg = if light { 0.0 } else { 1.0 };
+        let (pa, sa) = if light {
+            (228.0 / 255.0, 158.0 / 255.0)
+        } else {
+            (1.0, 197.0 / 255.0)
+        };
+        let brush = |a: f32| {
             dc.CreateSolidColorBrush(
                 &D2D1_COLOR_F {
-                    r: v,
-                    g: v,
-                    b: v,
-                    a: 1.0,
+                    r: fg,
+                    g: fg,
+                    b: fg,
+                    a,
                 },
                 None,
             )
         };
-        let fgb = brush(fg)?;
-        let secb = brush(sec)?;
+        let fgb = brush(pa)?;
+        let secb = brush(sa)?;
         let divb = dc.CreateSolidColorBrush(
             &D2D1_COLOR_F {
                 r: fg,
                 g: fg,
                 b: fg,
-                a: if light { 0.08 } else { 0.0837 },
+                // DividerStrokeColorDefault: #0F000000 Light, #15FFFFFF Dark.
+                a: if light { 15.0 / 255.0 } else { 21.0 / 255.0 },
             },
             None,
         )?;
@@ -550,7 +634,7 @@ fn draw_items(c: &Compositor, light: bool, k: f32, size: Vector2, at: Vector3) -
         for (i, seps, glyph, label, checked, status) in rows {
             let y = top(i, seps) + e(2.0);
             if checked {
-                draw(&check, "\u{E73E}", left, y, e(28.0), &fgb);
+                draw(&check, "\u{E73E}", left, y, e(28.0), &secb);
             }
             let mut x = left + e(28.0);
             if let Some(gl) = glyph {
