@@ -6,6 +6,10 @@
     description?: string;
     summary?: string;
     note?: string;
+    /** Every text `note` can take, so the header keeps its size when the note appears. */
+    reserveNotes?: readonly string[];
+    /** Every text `summary` can take, so the header keeps its size when the summary changes. */
+    reserveSummaries?: readonly string[];
     icon?: Snippet;
     expanded?: boolean;
     disabled?: boolean;
@@ -14,7 +18,7 @@
   }
 
   let {
-    title, description, summary, note, icon, expanded = false, disabled = false,
+    title, description, summary, note, reserveNotes, reserveSummaries, icon, expanded = false, disabled = false,
     onRequestExpanded, children,
   }: Props = $props();
   const id = $props.id();
@@ -52,8 +56,18 @@
         <span class="pt-expander-description" id={descriptionId}>{description}</span>
       {/if}
     </span>
-    {#if summary}<span class="pt-expander-value" id={summaryId}>{summary}</span>{/if}
-    {#if note}<span class="pt-expander-note" id={noteId}>{note}</span>{/if}
+    {#if summary}
+      <span class="pt-expander-value" id={summaryId}>
+        {#each reserveSummaries ?? [] as reserved}<span class="pt-expander-value-sizer" aria-hidden="true">{reserved}</span>{/each}
+        <span class="pt-expander-value-text">{summary}</span>
+      </span>
+    {/if}
+    {#if note || reserveNotes?.length}
+      <span class="pt-expander-note" id={note ? noteId : undefined}>
+        {#each reserveNotes ?? [] as reserved}<span class="pt-expander-note-sizer" aria-hidden="true">{reserved}</span>{/each}
+        <span class="pt-expander-note-text">{note ?? ''}</span>
+      </span>
+    {/if}
     <span class="pt-expander-chevron" aria-hidden="true">
       <svg viewBox="0 0 12 12" focusable="false">
         <path d="M1.65 4.15a.5.5 0 0 1 .7 0L6 7.79l3.65-3.64a.5.5 0 0 1 .7.7l-4 4a.5.5 0 0 1-.7 0l-4-4a.5.5 0 0 1 0-.7Z" />

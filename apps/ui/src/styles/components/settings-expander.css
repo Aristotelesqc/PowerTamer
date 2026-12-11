@@ -50,9 +50,34 @@
   display: block;
 }
 
+/* A note that can appear later reserves the width of its longest text, so the
+   header never reflows when it does. */
+.pt-expander-note {
+  display: inline-grid;
+}
+
+.pt-expander-note-sizer,
+.pt-expander-note-text {
+  grid-area: 1 / 1;
+}
+
+.pt-expander-note-sizer {
+  visibility: hidden;
+}
+
 .pt-expander-value {
+  display: inline-grid;
   min-inline-size: 0;
   color: var(--text-secondary);
+}
+
+.pt-expander-value-sizer,
+.pt-expander-value-text {
+  grid-area: 1 / 1;
+}
+
+.pt-expander-value-sizer {
+  visibility: hidden;
 }
 
 .pt-expander-summary:disabled :is(.pt-expander-description, .pt-expander-value, .pt-expander-note) {

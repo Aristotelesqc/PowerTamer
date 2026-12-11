@@ -93,14 +93,9 @@ async (page, {
               { name: 'discarded', apply: discard },
             ],
             invariants: [
-              {
-                id: 'header-bounds-stable', kind: 'stable-bounds', subject: 'header',
-                exceptions: [{ property: 'y', reason: 'Content above the editor may change height.' },
-                  { property: 'height', reason: 'The "Unsaved limits" note appears in the header and may wrap.' }],
-              },
+              { id: 'header-bounds-stable', kind: 'stable-bounds', subject: 'header' },
               ...['first', 'last', 'firstCell', 'lastCell'].map((subject) => ({
                 id: `${subject}-bounds-stable`, kind: 'stable-bounds', subject,
-                exceptions: [{ property: 'y', reason: 'The header note and the error line add vertical space above and between rows.' }],
               })),
               { id: 'number-frames-min-height', kind: 'min-size', group: 'frames', height: 32 },
             ],

@@ -103,6 +103,14 @@
     preset: t(`tiers-preset-${matchedPreset ?? 'custom'}`),
     duration: formatSetting(confirmed[dwellField], formatDuration),
   }) : t('tiers-setting-unavailable'));
+  // Every summary the header can show, so choosing a preset never resizes it.
+  const summaryTexts = $derived([
+    ...presetNames.map((preset) => t('tiers-custom-summary', {
+      preset: t(`tiers-preset-${preset}`),
+      duration: formatDuration(DROWSY_PRESETS[preset][dwellField]),
+    })),
+    summary,
+  ]);
   const modifiedNote = $derived(!drowsyAvailable ? undefined : replacement
     ? t('ui-draft-value', { value: t(replacement.label) })
     : hasDraftChanges ? t('tiers-draft-unsaved') : !matchedPreset ? t('tiers-modified') : undefined);
@@ -209,6 +217,18 @@
     return t('tiers-number-range-error', {
       setting: t(field.label), min: formatNumber(field.min), max: formatNumber(field.max),
     });
+  }
+
+  // Every message a pair can show. They are laid out hidden in the message's own
+  // cell, so the slot is as tall as the longest one and showing a message never
+  // moves the rows below it.
+  function pairErrorTexts(pair: DrowsyPair): string[] {
+    return [
+      errorText({ kind: 'range', field: pair.enter.field }),
+      errorText({ kind: 'range', field: pair.exit.field }),
+      errorText({ kind: 'gap', field: pair.enter.field }),
+      t('ui-patch-rejected-message'),
+    ];
   }
 
   function finishNumberEdit(): Promise<void> | undefined {
@@ -407,6 +427,8 @@
 
 <div role="group" aria-label={t('tiers-custom-limits')} data-setting={dwellField} tabindex="-1">
   <SettingsExpander title={t('tiers-custom-limits')} {summary} note={modifiedNote}
+    reserveSummaries={drowsyAvailable ? summaryTexts : undefined}
+    reserveNotes={drowsyAvailable ? [t('tiers-draft-unsaved'), t('tiers-modified')] : undefined}
     {expanded} onRequestExpanded={(value) => { expanded = value; }}>
     {#snippet icon()}<span class="pt-card-glyph">&#xE713;</span>{/snippet}
     <div class="limits-container">
@@ -438,7 +460,10 @@
                 </div>
                 {@render thresholdCell(pair, pair.enter, 'tiers-label-enter', errorId)}
                 {@render thresholdCell(pair, pair.exit, 'tiers-label-leave', errorId)}
-                {#if error}<p class="pair-error pt-number-error" id={errorId}>{errorText(error)}</p>{/if}
+                <p class="pair-error pt-number-error" id={errorId}>
+                  {#each pairErrorTexts(pair) as text}<span class="pair-error-sizer" aria-hidden="true">{text}</span>{/each}
+                  <span class="pair-error-text">{error ? errorText(error) : ''}</span>
+                </p>
               </div>
             {/each}
           {/key}
@@ -620,9 +645,20 @@
     display: none;
   }
 
+  /* Always rendered, sized to the longest message, so a validation message never moves the rows below it (#212). */
   .pair-error {
+    display: grid;
     grid-column: 1 / -1;
     margin-block: 0;
+  }
+
+  .pair-error-sizer,
+  .pair-error-text {
+    grid-area: 1 / 1;
+  }
+
+  .pair-error-sizer {
+    visibility: hidden;
   }
 
   .actions {
