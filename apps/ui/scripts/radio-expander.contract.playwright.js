@@ -127,7 +127,8 @@ async (page, {
             ],
             revision, command,
           }));
-          await toggle(wasOpen)().catch(() => {});
+          // Leave the page as found; a failure here must surface, not hide a dirty state.
+          await toggle(wasOpen)();
           await select(start)();
         }
       }

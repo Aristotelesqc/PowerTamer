@@ -86,6 +86,7 @@ async (page, {
               header,
               first,
               last,
+              body: expander.locator('.pt-expander-content'),
               firstCell: first.locator('xpath=ancestor::*[contains(@class,"value-unit")][1]'),
               lastCell: last.locator('xpath=ancestor::*[contains(@class,"value-unit")][1]'),
               frames: adapter.all(expander.locator('.pt-number-frame')),
@@ -108,6 +109,11 @@ async (page, {
               ...['first', 'last', 'firstCell', 'lastCell'].map((subject) => ({
                 id: `${subject}-bounds-stable`, kind: 'stable-bounds', subject,
                 exceptions: [{ property: 'y', reason: 'The header note may wrap and move the whole editor down (#213).' }],
+              })),
+              // Position relative to the editor body, which moves with the header: strict, so a
+              // reserved error line that stops reserving enough shows here (#213).
+              ...['first', 'last'].map((subject) => ({
+                id: `${subject}-inset-in-body-stable`, kind: 'stable-inset', container: 'body', subject, edges: ['top'],
               })),
               { id: 'number-frames-min-height', kind: 'min-size', group: 'frames', height: 32 },
             ],

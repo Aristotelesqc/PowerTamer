@@ -51,11 +51,15 @@ export function createPlaywrightAdapter(core) {
     const px = (value) => Number.parseFloat(value) || 0;
     let scrollX = 0;
     let scrollY = 0;
-    for (let node = element.parentElement; node; node = node.parentElement) {
+    // A fixed element (a modal dialog in the top layer, a fixed bar) does not move
+    // with the scrolling of the elements above it: stop adding offsets there.
+    let fixed = style.position === 'fixed';
+    for (let node = element.parentElement; node && !fixed; node = node.parentElement) {
       scrollX += node.scrollLeft;
       scrollY += node.scrollTop;
+      fixed = getComputedStyle(node).position === 'fixed';
     }
-    if (document.scrollingElement !== document.documentElement) {
+    if (!fixed && document.scrollingElement !== document.documentElement) {
       scrollX += window.scrollX;
       scrollY += window.scrollY;
     }
