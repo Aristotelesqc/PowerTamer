@@ -112,7 +112,7 @@
     const notes = [t('tiers-draft-unsaved'), t('tiers-modified'),
       ...[...presetNames.map((preset) => `tiers-preset-${preset}`), 'tiers-reset-balanced']
         .map((label) => t('ui-draft-value', { value: t(label) }))];
-    return `${longest(summaries)} ${longest(notes)}`;
+    return `${longest(summaries)} · ${longest(notes)}`;
   });
   const modifiedNote = $derived(!drowsyAvailable ? undefined : replacement
     ? t('ui-draft-value', { value: t(replacement.label) })

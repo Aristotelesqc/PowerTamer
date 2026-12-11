@@ -61,7 +61,7 @@
           <span class="pt-expander-status-sizer" aria-hidden="true" data-reserve={reserveStatus ?? ''}></span>
           <span class="pt-expander-status-text">
             {#if summary}<span>{summary}</span>{/if}
-            {#if note}{' '}<span class="pt-expander-status-note">{note}</span>{/if}
+            {#if note}{#if summary}<span>{' · '}</span>{/if}<span class="pt-expander-status-note">{note}</span>{/if}
           </span>
         </span>
       {/if}
