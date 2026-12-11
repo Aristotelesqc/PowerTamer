@@ -771,14 +771,16 @@ impl WindowContext<'_> {
         self.tray_menu(hwnd, request, item)
     }
 
+    /// Drains an autostart status that arrives after the menu opened with the default entry.
+    ///
+    /// The open menu keeps the entry it was drawn and validated with: applying the late result
+    /// would change its model, so the menu would close under the cursor and any selection would
+    /// be rejected. The next opening starts a fresh query. Always returns `false`: nothing about
+    /// the open menu changed, so there is nothing to refresh.
     fn collect_late_autostart_status(&self) -> bool {
         let mut query = self.tray_menu_query.borrow_mut();
-        if query.pending_tray_menu.is_none()
-            && let Some(item) = query.collect_result()
-            && let Some(open) = self.open_tray_menu.borrow_mut().as_mut()
-        {
-            open.autostart = item;
-            return true;
+        if query.pending_tray_menu.is_none() && self.open_tray_menu.borrow().is_some() {
+            query.collect_result();
         }
         false
     }
