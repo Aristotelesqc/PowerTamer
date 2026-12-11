@@ -7,7 +7,9 @@ param(
     [string]$GeometryOptions = '{}',
     # Attach the geometry overlay (#205) to the verified mock window and leave the window
     # open for manual use; -GeometryOptions then holds overlay options, e.g. '{"grid":8}'.
-    # Close the window to finish.
+    # Close the window to finish. The mock WebView2 instance keeps its remote debugging
+    # port open on 127.0.0.1 until then, so any local process can attach to it; use it only
+    # on a machine you trust.
     [switch]$Overlay
 )
 $ErrorActionPreference = 'Stop'
