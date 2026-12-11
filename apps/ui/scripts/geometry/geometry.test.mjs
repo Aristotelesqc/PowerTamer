@@ -179,3 +179,96 @@ test('malformed measurements and specs are rejected', () => {
   assert.throws(() => core.evaluate({ id: 'k', kind: 'nope', subject: 's' }, [snap('a', {})]), /unknown invariant kind/);
   assert.throws(() => core.evaluate({ id: 'k', kind: 'stable-bounds', subject: 's' }, [snap('a', {})]), /at least two states/);
 });
+
+test('aligned compares every group member with the first, per state', () => {
+  const group = (...xs) => xs.map((x) => ({ rect: { x, y: 0, width: 40, height: 20 } }));
+  const ok = report([{ id: 'right-edge', kind: 'aligned', group: 'switches', edge: 'right' }],
+    [snap('a', {}, { groups: { switches: group(100, 100.3, 99.8) } })]);
+  assert.equal(ok.status, 'pass');
+  assert.equal(ok.results[0].observations.length, 2);
+
+  const ragged = report([{ id: 'right-edge', kind: 'aligned', group: 'switches', edge: 'right' }],
+    [snap('a', {}, { groups: { switches: group(100, 100, 76) } })]);
+  assert.equal(ragged.status, 'fail');
+  const failure = ragged.results[0].observations.find(({ status }) => status === 'fail');
+  assert.deepEqual({ subject: failure.subject, reference: failure.reference, expected: failure.expected, observed: failure.observed },
+    { subject: 'switches[2]', reference: 'switches[0]', expected: 140, observed: 116 });
+  assert.match(ragged.summary[0], /switches\[2\]\.right expected 140, observed 116 \(-24 px\)/);
+
+  const named = report([{ id: 'centre', kind: 'aligned', subjects: ['a', 'b'], edge: 'center-y' }],
+    [snap('a', { a: box(0, 0, 10, 20), b: box(50, 5, 10, 10) })]);
+  assert.equal(named.status, 'pass');
+});
+
+test('multi-subject invariants need at least two members to prove anything', () => {
+  const single = report([{ id: 'lonely', kind: 'aligned', group: 'g', edge: 'left' }],
+    [snap('a', {}, { groups: { g: [box(0, 0, 1, 1)] } })]);
+  assert.equal(single.status, 'unavailable');
+  assert.match(single.results[0].observations[0].reason, /1 member\(s\) measured, at least 2 needed/);
+  const absent = report([{ id: 'none', kind: 'no-overlap', group: 'g' }],
+    [snap('a', {}, { unavailable: { g: 'group matched 0 elements' } })]);
+  assert.equal(absent.status, 'unavailable');
+  assert.equal(absent.results[0].observations[0].reason, 'group matched 0 elements');
+});
+
+test('no-overlap reports the intersection depth of each pair', () => {
+  const result = report([{ id: 'apart', kind: 'no-overlap', subjects: ['label', 'reset', 'switch'] }], [
+    snap('off', { label: box(0, 0, 100, 20), reset: box(110, 0, 30, 20), switch: box(150, 0, 40, 20) }),
+    snap('on', { label: box(0, 0, 100, 20), reset: box(110, 0, 30, 20), switch: box(130, 0, 40, 20) }),
+  ]);
+  assert.equal(result.status, 'fail');
+  assert.equal(result.results[0].observations.length, 6);
+  const failure = result.results[0].observations.find(({ status }) => status === 'fail');
+  assert.deepEqual({ state: failure.state, subject: failure.subject, other: failure.other, observed: failure.observed },
+    { state: 'on', subject: 'reset', other: 'switch', observed: 10 });
+  assert.match(result.summary[0], /reset and switch\.overlap expected 0, observed 10/);
+  const touching = report([{ id: 'touch', kind: 'no-overlap', subjects: ['a', 'b'] }],
+    [snap('a', { a: box(0, 0, 10, 10), b: box(10, 0, 10, 10) })]);
+  assert.equal(touching.status, 'pass');
+});
+
+test('on-grid measures the distance to the nearest grid line', () => {
+  const card = { ...box(0, 0, 400, 80), border: { top: 1, right: 1, bottom: 1, left: 1 } };
+  const result = report([{ id: 'grid', kind: 'on-grid', container: 'card', subject: 'title', grid: 4, edges: ['left', 'top'] }], [
+    snap('a', { card, title: box(17, 13, 200, 20) }),
+    snap('b', { card, title: box(18, 13.3, 200, 20) }),
+  ]);
+  assert.equal(result.status, 'fail');
+  const values = result.results[0].observations.map(({ state, property, delta, status }) => `${state}.${property} ${delta} ${status}`);
+  assert.deepEqual(values, ['a.left 0 pass', 'a.top 0 pass', 'b.left 1 fail', 'b.top 0.3 pass']);
+  assert.equal(result.results[0].observations[0].grid, 4);
+  const outer = report([{ id: 'grid', kind: 'on-grid', container: 'card', subject: 'title', grid: 4, edges: ['left'], from: 'border' }],
+    [snap('a', { card, title: box(17, 13, 200, 20) })]);
+  assert.equal(outer.results[0].observations[0].delta, 1);
+  const unmeasured = report([{ id: 'grid', kind: 'on-grid', container: 'card', subject: 'title', grid: 4 }],
+    [snap('a', { card: box(0, 0, 400, 80), title: box(16, 12, 200, 20) })]);
+  assert.equal(unmeasured.status, 'unavailable');
+  assert.throws(() => core.evaluate({ id: 'g', kind: 'on-grid', container: 'c', subject: 's', grid: 0 },
+    [snap('a', { c: box(0, 0, 1, 1), s: box(0, 0, 1, 1) })]), /grid must be positive/);
+});
+
+test('min-size flags a collapsed control and a too-small hit target', () => {
+  const result = report([{ id: 'targets', kind: 'min-size', group: 'buttons', width: 32, height: 32 }],
+    [snap('a', {}, { groups: { buttons: [box(0, 0, 32, 32), box(40, 0, 24, 32)] } })]);
+  assert.equal(result.status, 'fail');
+  const failure = result.results[0].observations.find(({ status }) => status === 'fail');
+  assert.deepEqual({ subject: failure.subject, property: failure.property, observed: failure.observed, delta: failure.delta },
+    { subject: 'buttons[1]', property: 'width', observed: 24, delta: -8 });
+  const one = report([{ id: 'one', kind: 'min-size', subject: 's', height: 32 }], [snap('a', { s: box(0, 0, 1, 32) })]);
+  assert.equal(one.status, 'pass');
+  assert.throws(() => core.evaluate({ id: 'm', kind: 'min-size', subject: 's' }, [snap('a', { s: box(0, 0, 1, 1) })]),
+    /needs width, height or both/);
+});
+
+test('the catalogue lists every kind and specs with unknown parameters are rejected', () => {
+  assert.deepEqual(core.CATALOG.map(({ kind }) => kind),
+    ['stable-bounds', 'stable-inset', 'no-overflow', 'contained', 'aligned', 'no-overlap', 'on-grid', 'min-size']);
+  for (const entry of core.CATALOG) assert.ok(entry.description.length > 20, entry.kind);
+  const two = [snap('a', { s: box(0, 0, 1, 1) }), snap('b', { s: box(0, 0, 1, 1) })];
+  assert.throws(() => core.evaluate({ id: 't', kind: 'stable-bounds', subject: 's', tolerence: 2 }, two),
+    /unknown parameter tolerence/);
+  assert.throws(() => core.evaluate({ id: 't', kind: 'stable-inset', subject: 's' }, two), /needs container/);
+  assert.throws(() => core.evaluate({ id: 't', kind: 'aligned', edge: 'left', group: 'g', subjects: ['s'] }, two),
+    /exactly one of subjects, group/);
+  assert.throws(() => core.evaluate({ id: 't', kind: 'aligned', edge: 'middle', subjects: ['s', 's'] }, two), /edge must be one of/);
+});

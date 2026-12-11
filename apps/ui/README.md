@@ -163,7 +163,33 @@ through `-GeometryTest`, against the native mock window:
 |---|---|---|
 | `toggle-switch.contract.playwright.js` (#199) | Switch, On/Off label box and switch inset in its card stay put across Off, busy, On and Off on Keep-awake and Status; EN, FR, 960 and 600 px, 100 % and 200 % text | `settings-pages.html?simulated=true` with `{"fixtureHooks":true}` to hold the write and measure the busy state |
 | `select-card.contract.playwright.js` (#200) | Card, heading, control slot and select bounds and the select's inset stay put across every option that keeps the window language (General language, Tiers away); same matrix | `settings-pages.html?simulated=true` (EN) and `?simulated=true&system=fr` with `{"locales":["fr"]}` |
+| `settings-layout.contract.playwright.js` | Page-level layout on all four destinations: card alignment and non-overlap, row controls aligned, headings on the 4 px grid, Select height; EN, FR, 960 and 600 px, 100 % and 200 % text | `settings-pages.html?simulated=true` |
 | `overlay.contract.playwright.js` | Installing, selecting and removing the overlay moves no card, navigation or page column and leaves it fixed, passive and outside `<body>` | `settings-pages.html?simulated=true`, and `overlay-csp.html` with `{"csp":true}` for the window's CSP and Trusted Types |
+
+### Invariant catalogue
+
+`core.CATALOG` lists every invariant kind with its description, required and optional parameters and
+the exceptions it accepts. A spec with an unknown or missing parameter is rejected, so a typo cannot
+silently weaken a contract. Multi-subject kinds take `subjects: [names]` or `group: name`; a group is
+measured from `adapter.all(locator)` (every rendered match, in document order, hidden matches counted
+in the snapshot).
+
+| Kind | Checks |
+|---|---|
+| `stable-bounds` | Subject keeps position and size across states |
+| `stable-inset` | Subject keeps its distance to each container edge across states |
+| `no-overflow` | No scrollable overflow beyond the client box |
+| `contained` | Subject stays inside the container's border box |
+| `aligned` | Members share an edge or centre line (`edge`: left, right, top, bottom, center-x, center-y) |
+| `no-overlap` | No two members intersect (reports the overlap depth) |
+| `on-grid` | Insets from the container's padding box (or `from: 'border'`) are multiples of `grid` (4 px per DESIGN.md) |
+| `min-size` | Subject or every member is at least `width` and/or `height` (hit targets, collapsed controls) |
+
+`settings-layout.contract.playwright.js` applies them to every settings page: cards share their left
+and right edges and never overlap, controls on the heading's row share their right edge, card
+headings sit on the 4 px grid, and Selects are at least 32 px tall. Cards whose control wraps under
+the heading are left out of the right-edge check (WinUI wraps by design). Browser fixture:
+`settings-pages.html?simulated=true`; native: `-GeometryTest` as above.
 
 ### Diagnostic overlay
 

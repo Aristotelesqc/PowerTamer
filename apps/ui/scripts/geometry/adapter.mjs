@@ -66,6 +66,10 @@ export function createPlaywrightAdapter(core) {
         top: px(style.paddingTop), right: px(style.paddingRight),
         bottom: px(style.paddingBottom), left: px(style.paddingLeft),
       },
+      border: {
+        top: px(style.borderTopWidth), right: px(style.borderRightWidth),
+        bottom: px(style.borderBottomWidth), left: px(style.borderLeftWidth),
+      },
       scroll: {
         scrollWidth: element.scrollWidth, clientWidth: element.clientWidth,
         scrollHeight: element.scrollHeight, clientHeight: element.clientHeight,
@@ -104,11 +108,55 @@ export function createPlaywrightAdapter(core) {
     }
   }
 
+  // Marks a locator as a group: every matching element that is rendered is
+  // measured, in document order, for multi-subject invariants (aligned,
+  // no-overlap, min-size). Elements that are not rendered (display: none, a
+  // collapsed expander, an empty box) are skipped and counted in `hidden`.
+  function all(locator) {
+    return { group: locator };
+  }
+
+  async function measureGroup(result, name, locator, timeout) {
+    let elements;
+    try {
+      elements = await locator.all();
+    } catch (error) {
+      result.unavailable[name] = `locator failed: ${error?.message ?? String(error)}`;
+      return;
+    }
+    if (!elements.length) {
+      result.unavailable[name] = 'group matched 0 elements';
+      return;
+    }
+    const members = [];
+    let hidden = 0;
+    try {
+      for (const element of elements) {
+        if (!(await element.isVisible())) {
+          hidden += 1;
+          continue;
+        }
+        const settled = await element.evaluate(settleInPage, timeout);
+        if (settled.infiniteAnimations) result.infiniteAnimations[name] = (result.infiniteAnimations[name] ?? 0) + settled.infiniteAnimations;
+        members.push(await element.evaluate(measureInPage));
+      }
+      if (hidden) result.hidden[name] = hidden;
+      if (!members.length) result.unavailable[name] = `group matched ${hidden} element(s), none rendered`;
+      else result.groups[name] = members;
+    } catch (error) {
+      result.unavailable[name] = error?.message ?? String(error);
+    }
+  }
+
   // Settles and measures every subject for one state. A subject that is missing,
   // ambiguous or does not settle is recorded as unavailable with its reason.
   async function snapshot(state, subjects, { timeout = SETTLE_TIMEOUT_MS } = {}) {
-    const result = { state, subjects: {}, unavailable: {}, infiniteAnimations: {} };
+    const result = { state, subjects: {}, groups: {}, hidden: {}, unavailable: {}, infiniteAnimations: {} };
     for (const [name, locator] of Object.entries(subjects)) {
+      if (locator && typeof locator === 'object' && 'group' in locator && Object.keys(locator).length === 1) {
+        await measureGroup(result, name, locator.group, timeout);
+        continue;
+      }
       const found = await count(locator);
       if (found !== 1) {
         result.unavailable[name] = found instanceof Error
@@ -124,6 +172,8 @@ export function createPlaywrightAdapter(core) {
         result.unavailable[name] = error?.message ?? String(error);
       }
     }
+    if (!Object.keys(result.groups).length) delete result.groups;
+    if (!Object.keys(result.hidden).length) delete result.hidden;
     if (!Object.keys(result.unavailable).length) delete result.unavailable;
     if (!Object.keys(result.infiniteAnimations).length) delete result.infiniteAnimations;
     return result;
@@ -175,5 +225,5 @@ export function createPlaywrightAdapter(core) {
     throw error;
   }
 
-  return { prepare, environment, snapshot, run, assertPass, settleInPage, measureInPage, environmentInPage };
+  return { prepare, environment, all, snapshot, run, assertPass, settleInPage, measureInPage, environmentInPage };
 }

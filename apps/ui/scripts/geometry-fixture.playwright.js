@@ -98,6 +98,31 @@ async (page, { geometry, revision, command } = {}) => {
     expect(await card(id, 'broken'), 'fail', 'select-inset-stable');
   }
 
+  // Invariant catalogue: group measurement with aligned, no-overlap, on-grid and min-size.
+  await page.setViewportSize({ width: 960, height: 800 });
+  await page.goto(fixture);
+  await page.getByTestId('column-stable').waitFor();
+  for (const variant of ['stable', 'broken']) {
+    const column = page.getByTestId(`column-${variant}`);
+    const report = await adapter.run({
+      page,
+      scenario: `fixture-column-${variant}`,
+      component: 'fixture chip column',
+      subjects: { column, first: column.locator('.chip').first(), chips: adapter.all(column.locator('.chip')) },
+      states: [{ name: 'default' }],
+      invariants: [
+        { id: 'chips-right-aligned', kind: 'aligned', group: 'chips', edge: 'right' },
+        { id: 'chips-apart', kind: 'no-overlap', group: 'chips' },
+        { id: 'first-chip-on-grid', kind: 'on-grid', container: 'column', subject: 'first', grid: 4 },
+        { id: 'chips-min-height', kind: 'min-size', group: 'chips', height: 32 },
+      ],
+      revision,
+      command,
+    });
+    if (variant === 'stable') expect(report, 'pass');
+    else for (const id of ['chips-right-aligned', 'chips-apart', 'first-chip-on-grid', 'chips-min-height']) expect(report, 'fail', id);
+  }
+
   const overflow = await adapter.run({
     page,
     scenario: 'fixture-overflow',
