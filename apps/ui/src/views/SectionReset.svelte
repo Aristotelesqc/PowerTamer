@@ -35,18 +35,31 @@
   }) : []);
   const unavailable = $derived(busy || restorable.length === 0);
   let confirming = $state(false);
+  // What the dialog shows and the owner confirms; the patch sends exactly this, narrowed
+  // to what is still restorable, so a change arriving while the dialog is open is never
+  // restored unseen.
+  let confirmed = $state.raw<readonly { item: Item; changed: readonly string[] }[]>([]);
   let button = $state<HTMLButtonElement>();
 
   $effect(() => {
     if (unavailable) confirming = false;
   });
 
+  function open(): void {
+    if (unavailable) return;
+    confirmed = restorable.map(({ item, changed }) => ({ item, changed: [...changed] }));
+    confirming = true;
+  }
+
   async function close(outcome: 'close' | 'escape' | 'primary'): Promise<void> {
+    const shown = confirmed;
     confirming = false;
+    confirmed = [];
     if (outcome === 'primary' && !unavailable) {
-      const patches = Object.fromEntries(restorable.flatMap(({ changed }) =>
-        changed.map((field) => [field, { op: 'inherit' as const }])));
-      await patchMany(snapshot, patches);
+      const current = new Set(restorable.flatMap(({ changed }) => changed));
+      const patches = Object.fromEntries(shown.flatMap(({ changed }) =>
+        changed.filter((field) => current.has(field)).map((field) => [field, { op: 'inherit' as const }])));
+      if (Object.keys(patches).length > 0) await patchMany(snapshot, patches);
     }
     if (button?.checkVisibility()) button.focus();
   }
@@ -58,7 +71,7 @@
   {#snippet icon()}<span class="pt-card-glyph">&#xE777;</span>{/snippet}
   {#snippet children()}
     <Button bind:element={button} aria-disabled={unavailable || undefined}
-      onclick={() => { if (!unavailable) confirming = true; }}>
+      onclick={open}>
       {t('ui-section-reset-action')}
     </Button>
   {/snippet}
@@ -68,7 +81,7 @@
   primary={{ label: t('ui-section-reset-action'), disabled: unavailable }} onRequestClose={close}>
   <p>{t('ui-section-reset-confirm')}</p>
   <ul>
-    {#each restorable as { item } (item.title)}
+    {#each confirmed as { item } (item.title)}
       <li>{item.title}{#if item.note?.(snapshot)}{' — '}{item.note(snapshot)}{/if}</li>
     {/each}
   </ul>
