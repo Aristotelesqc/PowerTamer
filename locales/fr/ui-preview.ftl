@@ -128,3 +128,7 @@ preview-harness-inspect-hint = Clique sur un élément de l'aperçu pour voir so
 preview-harness-inspector = Inspecteur
 preview-harness-copy = Copier le diagnostic
 preview-harness-copied = Copié
+preview-harness-mode-preview = Vue d'ensemble
+preview-harness-mode-lab = Laboratoire
+preview-harness-lab-controls = Propriétés
+preview-harness-lab-state = État

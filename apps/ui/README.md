@@ -269,6 +269,7 @@ maps: the inspection then gives the box, computed layout and selectors with `sou
 wraps the real primitive preview (`?preview=primitives`) in a frame and adds:
 
 - a component list that jumps to each section of the preview;
+- a lab ("Lab" button): pick a real component (ToggleSwitch, Button, InfoBar, Select, Slider, SettingsCard), toggle its properties and states, and use it; the same settings bar, overlay and inspector apply. Add a component in `harness/lab-components.ts` and `harness/Lab.svelte`;
 - a settings bar: language, theme (system, light, dark), frame width (320 px to fluid) and text size
   (100, 150, 200 %), applied to the real components;
 - a switch for the geometry overlay (hold Alt over the preview to measure an element);

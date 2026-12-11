@@ -3,6 +3,7 @@
   import { createBundle, resolve } from '../src/i18n.svelte';
   import enSource from '../../../locales/en/ui-preview.ftl?raw';
   import frSource from '../../../locales/fr/ui-preview.ftl?raw';
+  import { LAB_COMPONENTS, type Control } from './lab-components';
   import { createOverlayController } from '../scripts/geometry/overlay.mjs';
   import { describeInPage, formatInspection, LAYOUT_PROPERTIES, selectorFor } from '../scripts/geometry/inspection.mjs';
   import { digest, formatDigest, reportsOf } from '../scripts/geometry/report-digest.mjs';
@@ -31,11 +32,17 @@
   let report = $state<string>();
   let reportError = $state(false);
   let frame = $state<HTMLIFrameElement>();
+  let mode = $state<'preview' | 'lab'>('preview');
+  let labComponent = $state(LAB_COMPONENTS[0].id);
+  let labValues = $state<Record<string, Record<string, string | number | boolean>>>(
+    Object.fromEntries(LAB_COMPONENTS.map(({ id, controls }) => [id, Object.fromEntries(controls.map(({ name, value }) => [name, value]))])),
+  );
+  const labControls = $derived<readonly Control[]>(LAB_COMPONENTS.find(({ id }) => id === labComponent)?.controls ?? []);
   let inspectOn = $state(false);
   let diagnostic = $state<string>();
   let copied = $state(false);
 
-  const src = $derived(`/?preview=primitives&lang=${locale}`);
+  const src = $derived(mode === 'lab' ? `/harness/lab.html?lang=${locale}` : `/?preview=primitives&lang=${locale}`);
   const overlay = createOverlayController();
 
   // The overlay API takes a Playwright-like page; the preview frame stands in for it.
@@ -54,7 +61,33 @@
   }
 
   // The preview mounts after the frame's load event (it imports lazily), so wait for it.
+  function postLab(): void {
+    if (mode !== 'lab') return;
+    frame?.contentWindow?.postMessage({ type: 'pt-lab', component: labComponent, props: $state.snapshot(labValues[labComponent]) }, '*');
+  }
+
+  // The lab frame announces itself once mounted, and again whenever a control changes.
+  $effect(() => {
+    const listen = (event: MessageEvent) => {
+      if (event.source !== frame?.contentWindow || event.data?.type !== 'pt-lab-ready') return;
+      applyFrameSettings();
+      postLab();
+      if (overlayOn) void overlay.install(page, {});
+    };
+    window.addEventListener('message', listen);
+    return () => window.removeEventListener('message', listen);
+  });
+
+  $effect(() => {
+    void labComponent; void JSON.stringify(labValues[labComponent]); void mode;
+    postLab();
+  });
+
   function onLoad(): void {
+    if (mode === 'lab') {
+      sections = [];
+      return;
+    }
     const started = performance.now();
     const attempt = (): void => {
       const doc = frame?.contentDocument;
@@ -178,11 +211,21 @@
 
   <div class="body">
     <nav aria-label={text('preview-harness-sections')}>
+      <div class="modes" role="group" aria-label={text('preview-harness-title')}>
+        <button type="button" aria-pressed={mode === 'preview'} onclick={() => (mode = 'preview')}>{text('preview-harness-mode-preview')}</button>
+        <button type="button" aria-pressed={mode === 'lab'} onclick={() => (mode = 'lab')}>{text('preview-harness-mode-lab')}</button>
+      </div>
       <h2>{text('preview-harness-sections')}</h2>
       <ul>
-        {#each sections as section (section.index)}
-          <li><button type="button" onclick={() => jump(section.index)}>{section.title}</button></li>
-        {/each}
+        {#if mode === 'lab'}
+          {#each LAB_COMPONENTS as item (item.id)}
+            <li><button type="button" aria-current={item.id === labComponent} onclick={() => (labComponent = item.id)}>{item.id}</button></li>
+          {/each}
+        {:else}
+          {#each sections as section (section.index)}
+            <li><button type="button" onclick={() => jump(section.index)}>{section.title}</button></li>
+          {/each}
+        {/if}
       </ul>
       {#if overlayOn}<p class="hint">{text('preview-harness-overlay-hint')}</p>{/if}
     </nav>
@@ -206,6 +249,28 @@
         <pre>{report}</pre>
       {:else}
         <p class="hint">{text('preview-harness-contracts-empty')}</p>
+      {/if}
+      {#if mode === 'lab'}
+        <h3>{text('preview-harness-lab-controls')}</h3>
+        <ul class="controls">
+          {#each labControls as control (control.name)}
+            <li>
+              {#if control.type === 'boolean'}
+                <label><input type="checkbox" bind:checked={labValues[labComponent][control.name] as boolean} />{control.name}</label>
+              {:else if control.type === 'enum'}
+                <label>{control.name}
+                  <select bind:value={labValues[labComponent][control.name] as string}>
+                    {#each control.options as option (option)}<option value={option}>{option}</option>{/each}
+                  </select>
+                </label>
+              {:else}
+                <label>{control.name}
+                  <input type="range" min={control.min} max={control.max} bind:value={labValues[labComponent][control.name] as number} />
+                </label>
+              {/if}
+            </li>
+          {/each}
+        </ul>
       {/if}
       <h3>{text('preview-harness-inspector')}</h3>
       {#if diagnostic}
