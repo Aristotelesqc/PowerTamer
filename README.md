@@ -11,6 +11,8 @@ the checks that passed and failed.
 
 ## Runs
 
+- [pr-209/746760f](pr-209/746760f/) — 2026-12-11, Tiers header reserve, 332 checks and nine geometry
+  contracts passed. [Details](pr-209/746760f/MANIFEST.md).
 - [pr-209/df75339](pr-209/df75339/) — 2026-12-11, header separator fix, 332 checks passed, 0 failed.
   [Details](pr-209/df75339/MANIFEST.md).
 - [pr-209/187ccc8](pr-209/187ccc8/) — 2026-12-11, Tiers header status line, 332 checks passed, 0 failed.
