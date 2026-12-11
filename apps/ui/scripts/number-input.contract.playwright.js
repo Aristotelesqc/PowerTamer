@@ -60,6 +60,8 @@ async (page, {
           const count = await fields.count();
           if (count < 2) {
             reports.push({ status: 'unavailable', summary: [`UNAVAILABLE number-input-${id}: fewer than two number inputs`] });
+            if (!wasOpen) await header.click();
+            await header.and(page.locator(`[aria-expanded="${wasOpen}"]`)).waitFor();
             continue;
           }
           const first = fields.first();
@@ -68,7 +70,9 @@ async (page, {
           const original = await first.inputValue();
           const draft = (text) => async () => {
             await first.focus();
-            await first.fill(text);
+            await first.fill('');
+            // Typed, not filled: a number input rejects a fill of non-numeric text.
+            await first.pressSequentially(text);
           };
           const discard = async () => {
             await first.press('Escape');
@@ -89,7 +93,7 @@ async (page, {
             states: [
               { name: 'valid', apply: focusedLast },
               { name: 'out-of-range', apply: draft('99999') },
-              { name: 'not-a-number', apply: draft('') },
+              { name: 'not-a-number', apply: draft('e') },
               { name: 'discarded', apply: discard },
             ],
             invariants: [
@@ -102,10 +106,12 @@ async (page, {
             revision,
             command,
           }));
-          await first.press('Escape').catch(() => {});
-          if (await first.inputValue() !== original) await first.fill(original).catch(() => {});
-          await last.focus().catch(() => {});
-          if (!wasOpen) await header.click().catch(() => {});
+          // Leave the editor as found; a failure here must surface, not hide a dirty state.
+          await first.press('Escape');
+          if (await first.inputValue() !== original) await first.fill(original);
+          await last.focus();
+          if (!wasOpen) await header.click();
+          await header.and(page.locator(`[aria-expanded="${wasOpen}"]`)).waitFor();
         }
       }
     }

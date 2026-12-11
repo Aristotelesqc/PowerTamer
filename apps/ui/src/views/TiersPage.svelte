@@ -111,6 +111,13 @@
     })),
     summary,
   ]);
+  // Every note the header can show, including the pending replacement of each preset and of the reset.
+  const noteTexts = $derived([
+    t('tiers-draft-unsaved'),
+    t('tiers-modified'),
+    ...[...presetNames.map((preset) => `tiers-preset-${preset}`), 'tiers-reset-balanced']
+      .map((label) => t('ui-draft-value', { value: t(label) })),
+  ]);
   const modifiedNote = $derived(!drowsyAvailable ? undefined : replacement
     ? t('ui-draft-value', { value: t(replacement.label) })
     : hasDraftChanges ? t('tiers-draft-unsaved') : !matchedPreset ? t('tiers-modified') : undefined);
@@ -428,7 +435,7 @@
 <div role="group" aria-label={t('tiers-custom-limits')} data-setting={dwellField} tabindex="-1">
   <SettingsExpander title={t('tiers-custom-limits')} {summary} note={modifiedNote}
     reserveSummaries={drowsyAvailable ? summaryTexts : undefined}
-    reserveNotes={drowsyAvailable ? [t('tiers-draft-unsaved'), t('tiers-modified')] : undefined}
+    reserveNotes={drowsyAvailable ? noteTexts : undefined}
     {expanded} onRequestExpanded={(value) => { expanded = value; }}>
     {#snippet icon()}<span class="pt-card-glyph">&#xE713;</span>{/snippet}
     <div class="limits-container">
