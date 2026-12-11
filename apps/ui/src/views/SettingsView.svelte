@@ -10,6 +10,7 @@
   import { createSectionClient, settingsPages, type SettingsPage } from '../section-client';
   import GeneralPage from './GeneralPage.svelte';
   import KeepAwakePage from './KeepAwakePage.svelte';
+  import SectionReset from './SectionReset.svelte';
   import StatusPage from './StatusPage.svelte';
   import TiersPage from './TiersPage.svelte';
   import { reasonKey, sectionNoticeKey } from './section-presentation';
@@ -253,8 +254,10 @@
           <StatusPage {snapshot} {keepAwake} {busy} patch={client.patch} />
         {:else if page === 'general'}
           <GeneralPage {snapshot} {busy} patch={client.patch} />
+          <SectionReset {snapshot} {busy} patchMany={client.patchMany} />
         {:else if page === 'keepAwake'}
           <KeepAwakePage {snapshot} {busy} patch={client.patch} />
+          <SectionReset {snapshot} {busy} patchMany={client.patchMany} />
         {/if}
       {/if}
       {#if tiers}
@@ -262,6 +265,7 @@
           <div class="rows">
             <TiersPage snapshot={tiers} {busy} {notice} patch={client.patch} patchMany={client.patchMany}
               bind:handlingBatchValidation />
+            <SectionReset snapshot={tiers} {busy} patchMany={client.patchMany} />
           </div>
         </div>
       {/if}
