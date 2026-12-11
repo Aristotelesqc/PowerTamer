@@ -11,6 +11,7 @@ the checks that passed and failed.
 
 ## Runs
 
+- [pr-214/900931c](pr-214/900931c/) — 2026-12-11, on-screen captures of the real window in forced Light, forced Dark and Follow Windows, startup flash check, live-window review 332 passed, 0 failed. [Details](pr-214/900931c/MANIFEST.md).
 - [pr-209/ab67e7c](pr-209/ab67e7c/) — 2026-12-11, adversarial review fixes and Custom header reserve, 332 checks and nine geometry contracts passed. [Details](pr-209/ab67e7c/MANIFEST.md).
 - [pr-214/2db12ef](pr-214/2db12ef/) — 2026-12-11, Tab-order check fixed, live-window review 332 passed, 0 failed. [Details](pr-214/2db12ef/MANIFEST.md).
 - [pr-214/633af22](pr-214/633af22/) — 2026-12-11, theme read-only, applyTheme order and Follow Windows; 331 checks passed, 1 failed (stale Tab-order check), four geometry contracts passed. [Details](pr-214/633af22/MANIFEST.md).

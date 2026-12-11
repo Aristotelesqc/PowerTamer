@@ -1,0 +1,30 @@
+{
+  "status": "pass",
+  "summary": [
+    "PASS fr choose system: page theme (data-theme none)",
+    "PASS fr choose system: setting (\"system\", null)",
+    "PASS fr choose light: page theme (data-theme light)",
+    "PASS fr choose light: setting (\"light\", null)",
+    "PASS fr choose dark: page theme (data-theme dark)",
+    "PASS fr choose dark: setting (\"dark\", null)",
+    "PASS en choose system: page theme (data-theme none)",
+    "PASS en choose system: setting (\"system\", null)",
+    "PASS en choose light: page theme (data-theme light)",
+    "PASS en choose light: setting (\"light\", null)",
+    "PASS en choose dark: page theme (data-theme dark)",
+    "PASS en choose dark: setting (\"dark\", null)",
+    "INFO after Follow Windows: {\"forced\":\"none\",\"stored\":\"\\\"system\\\"\",\"source\":null,\"cached\":\"powertamer.theme=system\"}",
+    "PASS follow Windows: no forced theme",
+    "INFO Restore button disabled after Follow Windows: false",
+    "PASS rapid light/dark/light/dark ends dark ({\"forced\":\"dark\",\"stored\":\"\\\"dark\\\"\",\"source\":null,\"cached\":\"powertamer.theme=dark\"})"
+  ],
+  "shots": [
+    "theme-system-fr-960.png",
+    "theme-light-fr-960.png",
+    "theme-dark-fr-960.png",
+    "theme-system-en-960.png",
+    "theme-light-en-960.png",
+    "theme-dark-en-960.png"
+  ],
+  "failed": []
+}
