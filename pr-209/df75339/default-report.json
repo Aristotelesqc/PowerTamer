@@ -1,0 +1,2299 @@
+{
+  "scenario": "default",
+  "defaultViewport": {
+    "width": 960,
+    "height": 760
+  },
+  "screenshotBackdrop": "Temporary WinUI SolidBackgroundFillColorBase on html for CDP captures of Mica (#F3F3F3 light, #202020 dark). Removed after each capture.",
+  "screenshots": [
+    "default-status-en-light-960.png",
+    "default-status-signals-en-light-960.png",
+    "default-tiers-en-light-960.png",
+    "default-keep-awake-en-light-960.png",
+    "default-general-en-light-960.png",
+    "default-status-en-dark-960.png",
+    "default-tiers-en-dark-960.png",
+    "default-keep-awake-en-dark-960.png",
+    "default-general-en-dark-960.png",
+    "default-status-en-light-600.png",
+    "default-tiers-en-light-600.png",
+    "default-keep-awake-en-light-600.png",
+    "default-general-en-light-600.png",
+    "default-status-en-dark-600.png",
+    "default-tiers-en-dark-600.png",
+    "default-keep-awake-en-dark-600.png",
+    "default-general-en-dark-600.png",
+    "default-status-en-dark-600-drawer-open.png",
+    "default-status-en-dark-600-drawer-escape-focus.png",
+    "default-tiers-en-dark-600-limits-open.png",
+    "default-tiers-en-dark-600-limits-gap.png",
+    "default-tiers-custom-en-dark-600.png",
+    "default-status-fr-light-960.png",
+    "default-tiers-fr-light-960.png",
+    "default-keep-awake-fr-light-960.png",
+    "default-general-fr-light-960.png",
+    "default-status-fr-dark-960.png",
+    "default-tiers-fr-dark-960.png",
+    "default-keep-awake-fr-dark-960.png",
+    "default-general-fr-dark-960.png",
+    "default-status-fr-light-600.png",
+    "default-tiers-fr-light-600.png",
+    "default-keep-awake-fr-light-600.png",
+    "default-general-fr-light-600.png",
+    "default-status-fr-dark-600.png",
+    "default-status-signals-fr-dark-600.png",
+    "default-tiers-fr-dark-600.png",
+    "default-keep-awake-fr-dark-600.png",
+    "default-general-fr-dark-600.png",
+    "default-tiers-fr-dark-600-limits-text-200.png",
+    "default-tiers-fr-dark-480-limits-text-200.png"
+  ],
+  "passed": [
+    {
+      "page": "window",
+      "step": "Read the live viewport and destination"
+    },
+    {
+      "page": "window",
+      "step": "Tauri bridge connects to the simulated mock core"
+    },
+    {
+      "page": "general",
+      "step": "Read the original language preference"
+    },
+    {
+      "page": "general",
+      "step": "Select and confirm English"
+    },
+    {
+      "page": "window",
+      "step": "Set screenshot viewport",
+      "lang": "en",
+      "width": 960
+    },
+    {
+      "page": "window",
+      "step": "Emulate color scheme",
+      "lang": "en",
+      "width": 960,
+      "scheme": "light"
+    },
+    {
+      "page": "window",
+      "step": "Navigation follows the settings page order",
+      "lang": "en",
+      "width": 960,
+      "scheme": "light"
+    },
+    {
+      "page": "status",
+      "step": "Navigate by click",
+      "lang": "en",
+      "width": 960,
+      "scheme": "light"
+    },
+    {
+      "page": "status",
+      "step": "Heading",
+      "lang": "en",
+      "width": 960,
+      "scheme": "light"
+    },
+    {
+      "page": "status",
+      "step": "Simulated provenance",
+      "lang": "en",
+      "width": 960,
+      "scheme": "light"
+    },
+    {
+      "page": "status",
+      "step": "region Effective tier",
+      "lang": "en",
+      "width": 960,
+      "scheme": "light"
+    },
+    {
+      "page": "status",
+      "step": "switch Keep the PC awake",
+      "lang": "en",
+      "width": 960,
+      "scheme": "light"
+    },
+    {
+      "page": "status",
+      "step": "button System signals",
+      "lang": "en",
+      "width": 960,
+      "scheme": "light"
+    },
+    {
+      "page": "status",
+      "step": "Content fits viewport width",
+      "lang": "en",
+      "width": 960,
+      "scheme": "light"
+    },
+    {
+      "page": "status",
+      "step": "Capture page",
+      "lang": "en",
+      "width": 960,
+      "scheme": "light"
+    },
+    {
+      "page": "status",
+      "step": "Capture expanded system signals",
+      "lang": "en",
+      "width": 960,
+      "scheme": "light"
+    },
+    {
+      "page": "tiers",
+      "step": "Navigate by click",
+      "lang": "en",
+      "width": 960,
+      "scheme": "light"
+    },
+    {
+      "page": "tiers",
+      "step": "Heading",
+      "lang": "en",
+      "width": 960,
+      "scheme": "light"
+    },
+    {
+      "page": "tiers",
+      "step": "Simulated provenance",
+      "lang": "en",
+      "width": 960,
+      "scheme": "light"
+    },
+    {
+      "page": "tiers",
+      "step": "switch Automatic tiers",
+      "lang": "en",
+      "width": 960,
+      "scheme": "light"
+    },
+    {
+      "page": "tiers",
+      "step": "combobox Switch to Away after",
+      "lang": "en",
+      "width": 960,
+      "scheme": "light"
+    },
+    {
+      "page": "tiers",
+      "step": "radiogroup Drowsy sensitivity",
+      "lang": "en",
+      "width": 960,
+      "scheme": "light"
+    },
+    {
+      "page": "tiers",
+      "step": "button Custom Drowsy limits",
+      "lang": "en",
+      "width": 960,
+      "scheme": "light"
+    },
+    {
+      "page": "tiers",
+      "step": "Cards and expander show decorative Segoe Fluent glyphs",
+      "lang": "en",
+      "width": 960,
+      "scheme": "light"
+    },
+    {
+      "page": "tiers",
+      "step": "Tiers shows no manual test, current value, or source line",
+      "lang": "en",
+      "width": 960,
+      "scheme": "light"
+    },
+    {
+      "page": "tiers",
+      "step": "Content fits viewport width",
+      "lang": "en",
+      "width": 960,
+      "scheme": "light"
+    },
+    {
+      "page": "tiers",
+      "step": "Capture page",
+      "lang": "en",
+      "width": 960,
+      "scheme": "light"
+    },
+    {
+      "page": "keep-awake",
+      "step": "Navigate by click",
+      "lang": "en",
+      "width": 960,
+      "scheme": "light"
+    },
+    {
+      "page": "keep-awake",
+      "step": "Heading",
+      "lang": "en",
+      "width": 960,
+      "scheme": "light"
+    },
+    {
+      "page": "keep-awake",
+      "step": "Simulated provenance",
+      "lang": "en",
+      "width": 960,
+      "scheme": "light"
+    },
+    {
+      "page": "keep-awake",
+      "step": "switch Keep the PC awake",
+      "lang": "en",
+      "width": 960,
+      "scheme": "light"
+    },
+    {
+      "page": "keep-awake",
+      "step": "region Other keep-awake tools",
+      "lang": "en",
+      "width": 960,
+      "scheme": "light"
+    },
+    {
+      "page": "keep-awake",
+      "step": "Content fits viewport width",
+      "lang": "en",
+      "width": 960,
+      "scheme": "light"
+    },
+    {
+      "page": "keep-awake",
+      "step": "Capture page",
+      "lang": "en",
+      "width": 960,
+      "scheme": "light"
+    },
+    {
+      "page": "general",
+      "step": "Navigate by click",
+      "lang": "en",
+      "width": 960,
+      "scheme": "light"
+    },
+    {
+      "page": "general",
+      "step": "Heading",
+      "lang": "en",
+      "width": 960,
+      "scheme": "light"
+    },
+    {
+      "page": "general",
+      "step": "Simulated provenance",
+      "lang": "en",
+      "width": 960,
+      "scheme": "light"
+    },
+    {
+      "page": "general",
+      "step": "combobox Language",
+      "lang": "en",
+      "width": 960,
+      "scheme": "light"
+    },
+    {
+      "page": "general",
+      "step": "region Show the PowerTamer tray icon",
+      "lang": "en",
+      "width": 960,
+      "scheme": "light"
+    },
+    {
+      "page": "general",
+      "step": "region Start with Windows",
+      "lang": "en",
+      "width": 960,
+      "scheme": "light"
+    },
+    {
+      "page": "general",
+      "step": "Content fits viewport width",
+      "lang": "en",
+      "width": 960,
+      "scheme": "light"
+    },
+    {
+      "page": "general",
+      "step": "Capture page",
+      "lang": "en",
+      "width": 960,
+      "scheme": "light"
+    },
+    {
+      "page": "window",
+      "step": "Emulate color scheme",
+      "lang": "en",
+      "width": 960,
+      "scheme": "dark"
+    },
+    {
+      "page": "window",
+      "step": "Navigation follows the settings page order",
+      "lang": "en",
+      "width": 960,
+      "scheme": "dark"
+    },
+    {
+      "page": "status",
+      "step": "Navigate by click",
+      "lang": "en",
+      "width": 960,
+      "scheme": "dark"
+    },
+    {
+      "page": "status",
+      "step": "Heading",
+      "lang": "en",
+      "width": 960,
+      "scheme": "dark"
+    },
+    {
+      "page": "status",
+      "step": "Simulated provenance",
+      "lang": "en",
+      "width": 960,
+      "scheme": "dark"
+    },
+    {
+      "page": "status",
+      "step": "region Effective tier",
+      "lang": "en",
+      "width": 960,
+      "scheme": "dark"
+    },
+    {
+      "page": "status",
+      "step": "switch Keep the PC awake",
+      "lang": "en",
+      "width": 960,
+      "scheme": "dark"
+    },
+    {
+      "page": "status",
+      "step": "button System signals",
+      "lang": "en",
+      "width": 960,
+      "scheme": "dark"
+    },
+    {
+      "page": "status",
+      "step": "Content fits viewport width",
+      "lang": "en",
+      "width": 960,
+      "scheme": "dark"
+    },
+    {
+      "page": "status",
+      "step": "Capture page",
+      "lang": "en",
+      "width": 960,
+      "scheme": "dark"
+    },
+    {
+      "page": "tiers",
+      "step": "Navigate by click",
+      "lang": "en",
+      "width": 960,
+      "scheme": "dark"
+    },
+    {
+      "page": "tiers",
+      "step": "Heading",
+      "lang": "en",
+      "width": 960,
+      "scheme": "dark"
+    },
+    {
+      "page": "tiers",
+      "step": "Simulated provenance",
+      "lang": "en",
+      "width": 960,
+      "scheme": "dark"
+    },
+    {
+      "page": "tiers",
+      "step": "switch Automatic tiers",
+      "lang": "en",
+      "width": 960,
+      "scheme": "dark"
+    },
+    {
+      "page": "tiers",
+      "step": "combobox Switch to Away after",
+      "lang": "en",
+      "width": 960,
+      "scheme": "dark"
+    },
+    {
+      "page": "tiers",
+      "step": "radiogroup Drowsy sensitivity",
+      "lang": "en",
+      "width": 960,
+      "scheme": "dark"
+    },
+    {
+      "page": "tiers",
+      "step": "button Custom Drowsy limits",
+      "lang": "en",
+      "width": 960,
+      "scheme": "dark"
+    },
+    {
+      "page": "tiers",
+      "step": "Cards and expander show decorative Segoe Fluent glyphs",
+      "lang": "en",
+      "width": 960,
+      "scheme": "dark"
+    },
+    {
+      "page": "tiers",
+      "step": "Tiers shows no manual test, current value, or source line",
+      "lang": "en",
+      "width": 960,
+      "scheme": "dark"
+    },
+    {
+      "page": "tiers",
+      "step": "Content fits viewport width",
+      "lang": "en",
+      "width": 960,
+      "scheme": "dark"
+    },
+    {
+      "page": "tiers",
+      "step": "Capture page",
+      "lang": "en",
+      "width": 960,
+      "scheme": "dark"
+    },
+    {
+      "page": "keep-awake",
+      "step": "Navigate by click",
+      "lang": "en",
+      "width": 960,
+      "scheme": "dark"
+    },
+    {
+      "page": "keep-awake",
+      "step": "Heading",
+      "lang": "en",
+      "width": 960,
+      "scheme": "dark"
+    },
+    {
+      "page": "keep-awake",
+      "step": "Simulated provenance",
+      "lang": "en",
+      "width": 960,
+      "scheme": "dark"
+    },
+    {
+      "page": "keep-awake",
+      "step": "switch Keep the PC awake",
+      "lang": "en",
+      "width": 960,
+      "scheme": "dark"
+    },
+    {
+      "page": "keep-awake",
+      "step": "region Other keep-awake tools",
+      "lang": "en",
+      "width": 960,
+      "scheme": "dark"
+    },
+    {
+      "page": "keep-awake",
+      "step": "Content fits viewport width",
+      "lang": "en",
+      "width": 960,
+      "scheme": "dark"
+    },
+    {
+      "page": "keep-awake",
+      "step": "Capture page",
+      "lang": "en",
+      "width": 960,
+      "scheme": "dark"
+    },
+    {
+      "page": "general",
+      "step": "Navigate by click",
+      "lang": "en",
+      "width": 960,
+      "scheme": "dark"
+    },
+    {
+      "page": "general",
+      "step": "Heading",
+      "lang": "en",
+      "width": 960,
+      "scheme": "dark"
+    },
+    {
+      "page": "general",
+      "step": "Simulated provenance",
+      "lang": "en",
+      "width": 960,
+      "scheme": "dark"
+    },
+    {
+      "page": "general",
+      "step": "combobox Language",
+      "lang": "en",
+      "width": 960,
+      "scheme": "dark"
+    },
+    {
+      "page": "general",
+      "step": "region Show the PowerTamer tray icon",
+      "lang": "en",
+      "width": 960,
+      "scheme": "dark"
+    },
+    {
+      "page": "general",
+      "step": "region Start with Windows",
+      "lang": "en",
+      "width": 960,
+      "scheme": "dark"
+    },
+    {
+      "page": "general",
+      "step": "Content fits viewport width",
+      "lang": "en",
+      "width": 960,
+      "scheme": "dark"
+    },
+    {
+      "page": "general",
+      "step": "Capture page",
+      "lang": "en",
+      "width": 960,
+      "scheme": "dark"
+    },
+    {
+      "page": "window",
+      "step": "Set screenshot viewport",
+      "lang": "en",
+      "width": 600
+    },
+    {
+      "page": "window",
+      "step": "Emulate color scheme",
+      "lang": "en",
+      "width": 600,
+      "scheme": "light"
+    },
+    {
+      "page": "window",
+      "step": "Navigation follows the settings page order",
+      "lang": "en",
+      "width": 600,
+      "scheme": "light"
+    },
+    {
+      "page": "status",
+      "step": "Navigate by click",
+      "lang": "en",
+      "width": 600,
+      "scheme": "light"
+    },
+    {
+      "page": "status",
+      "step": "Heading",
+      "lang": "en",
+      "width": 600,
+      "scheme": "light"
+    },
+    {
+      "page": "status",
+      "step": "Simulated provenance",
+      "lang": "en",
+      "width": 600,
+      "scheme": "light"
+    },
+    {
+      "page": "status",
+      "step": "region Effective tier",
+      "lang": "en",
+      "width": 600,
+      "scheme": "light"
+    },
+    {
+      "page": "status",
+      "step": "switch Keep the PC awake",
+      "lang": "en",
+      "width": 600,
+      "scheme": "light"
+    },
+    {
+      "page": "status",
+      "step": "button System signals",
+      "lang": "en",
+      "width": 600,
+      "scheme": "light"
+    },
+    {
+      "page": "status",
+      "step": "Content fits viewport width",
+      "lang": "en",
+      "width": 600,
+      "scheme": "light"
+    },
+    {
+      "page": "status",
+      "step": "Capture page",
+      "lang": "en",
+      "width": 600,
+      "scheme": "light"
+    },
+    {
+      "page": "tiers",
+      "step": "Navigate by click",
+      "lang": "en",
+      "width": 600,
+      "scheme": "light"
+    },
+    {
+      "page": "tiers",
+      "step": "Heading",
+      "lang": "en",
+      "width": 600,
+      "scheme": "light"
+    },
+    {
+      "page": "tiers",
+      "step": "Simulated provenance",
+      "lang": "en",
+      "width": 600,
+      "scheme": "light"
+    },
+    {
+      "page": "tiers",
+      "step": "switch Automatic tiers",
+      "lang": "en",
+      "width": 600,
+      "scheme": "light"
+    },
+    {
+      "page": "tiers",
+      "step": "combobox Switch to Away after",
+      "lang": "en",
+      "width": 600,
+      "scheme": "light"
+    },
+    {
+      "page": "tiers",
+      "step": "radiogroup Drowsy sensitivity",
+      "lang": "en",
+      "width": 600,
+      "scheme": "light"
+    },
+    {
+      "page": "tiers",
+      "step": "button Custom Drowsy limits",
+      "lang": "en",
+      "width": 600,
+      "scheme": "light"
+    },
+    {
+      "page": "tiers",
+      "step": "Cards and expander show decorative Segoe Fluent glyphs",
+      "lang": "en",
+      "width": 600,
+      "scheme": "light"
+    },
+    {
+      "page": "tiers",
+      "step": "Tiers shows no manual test, current value, or source line",
+      "lang": "en",
+      "width": 600,
+      "scheme": "light"
+    },
+    {
+      "page": "tiers",
+      "step": "Content fits viewport width",
+      "lang": "en",
+      "width": 600,
+      "scheme": "light"
+    },
+    {
+      "page": "tiers",
+      "step": "Capture page",
+      "lang": "en",
+      "width": 600,
+      "scheme": "light"
+    },
+    {
+      "page": "keep-awake",
+      "step": "Navigate by click",
+      "lang": "en",
+      "width": 600,
+      "scheme": "light"
+    },
+    {
+      "page": "keep-awake",
+      "step": "Heading",
+      "lang": "en",
+      "width": 600,
+      "scheme": "light"
+    },
+    {
+      "page": "keep-awake",
+      "step": "Simulated provenance",
+      "lang": "en",
+      "width": 600,
+      "scheme": "light"
+    },
+    {
+      "page": "keep-awake",
+      "step": "switch Keep the PC awake",
+      "lang": "en",
+      "width": 600,
+      "scheme": "light"
+    },
+    {
+      "page": "keep-awake",
+      "step": "region Other keep-awake tools",
+      "lang": "en",
+      "width": 600,
+      "scheme": "light"
+    },
+    {
+      "page": "keep-awake",
+      "step": "Content fits viewport width",
+      "lang": "en",
+      "width": 600,
+      "scheme": "light"
+    },
+    {
+      "page": "keep-awake",
+      "step": "Capture page",
+      "lang": "en",
+      "width": 600,
+      "scheme": "light"
+    },
+    {
+      "page": "general",
+      "step": "Navigate by click",
+      "lang": "en",
+      "width": 600,
+      "scheme": "light"
+    },
+    {
+      "page": "general",
+      "step": "Heading",
+      "lang": "en",
+      "width": 600,
+      "scheme": "light"
+    },
+    {
+      "page": "general",
+      "step": "Simulated provenance",
+      "lang": "en",
+      "width": 600,
+      "scheme": "light"
+    },
+    {
+      "page": "general",
+      "step": "combobox Language",
+      "lang": "en",
+      "width": 600,
+      "scheme": "light"
+    },
+    {
+      "page": "general",
+      "step": "region Show the PowerTamer tray icon",
+      "lang": "en",
+      "width": 600,
+      "scheme": "light"
+    },
+    {
+      "page": "general",
+      "step": "region Start with Windows",
+      "lang": "en",
+      "width": 600,
+      "scheme": "light"
+    },
+    {
+      "page": "general",
+      "step": "Content fits viewport width",
+      "lang": "en",
+      "width": 600,
+      "scheme": "light"
+    },
+    {
+      "page": "general",
+      "step": "Capture page",
+      "lang": "en",
+      "width": 600,
+      "scheme": "light"
+    },
+    {
+      "page": "window",
+      "step": "Emulate color scheme",
+      "lang": "en",
+      "width": 600,
+      "scheme": "dark"
+    },
+    {
+      "page": "window",
+      "step": "Navigation follows the settings page order",
+      "lang": "en",
+      "width": 600,
+      "scheme": "dark"
+    },
+    {
+      "page": "status",
+      "step": "Navigate by click",
+      "lang": "en",
+      "width": 600,
+      "scheme": "dark"
+    },
+    {
+      "page": "status",
+      "step": "Heading",
+      "lang": "en",
+      "width": 600,
+      "scheme": "dark"
+    },
+    {
+      "page": "status",
+      "step": "Simulated provenance",
+      "lang": "en",
+      "width": 600,
+      "scheme": "dark"
+    },
+    {
+      "page": "status",
+      "step": "region Effective tier",
+      "lang": "en",
+      "width": 600,
+      "scheme": "dark"
+    },
+    {
+      "page": "status",
+      "step": "switch Keep the PC awake",
+      "lang": "en",
+      "width": 600,
+      "scheme": "dark"
+    },
+    {
+      "page": "status",
+      "step": "button System signals",
+      "lang": "en",
+      "width": 600,
+      "scheme": "dark"
+    },
+    {
+      "page": "status",
+      "step": "Content fits viewport width",
+      "lang": "en",
+      "width": 600,
+      "scheme": "dark"
+    },
+    {
+      "page": "status",
+      "step": "Capture page",
+      "lang": "en",
+      "width": 600,
+      "scheme": "dark"
+    },
+    {
+      "page": "tiers",
+      "step": "Navigate by click",
+      "lang": "en",
+      "width": 600,
+      "scheme": "dark"
+    },
+    {
+      "page": "tiers",
+      "step": "Heading",
+      "lang": "en",
+      "width": 600,
+      "scheme": "dark"
+    },
+    {
+      "page": "tiers",
+      "step": "Simulated provenance",
+      "lang": "en",
+      "width": 600,
+      "scheme": "dark"
+    },
+    {
+      "page": "tiers",
+      "step": "switch Automatic tiers",
+      "lang": "en",
+      "width": 600,
+      "scheme": "dark"
+    },
+    {
+      "page": "tiers",
+      "step": "combobox Switch to Away after",
+      "lang": "en",
+      "width": 600,
+      "scheme": "dark"
+    },
+    {
+      "page": "tiers",
+      "step": "radiogroup Drowsy sensitivity",
+      "lang": "en",
+      "width": 600,
+      "scheme": "dark"
+    },
+    {
+      "page": "tiers",
+      "step": "button Custom Drowsy limits",
+      "lang": "en",
+      "width": 600,
+      "scheme": "dark"
+    },
+    {
+      "page": "tiers",
+      "step": "Cards and expander show decorative Segoe Fluent glyphs",
+      "lang": "en",
+      "width": 600,
+      "scheme": "dark"
+    },
+    {
+      "page": "tiers",
+      "step": "Tiers shows no manual test, current value, or source line",
+      "lang": "en",
+      "width": 600,
+      "scheme": "dark"
+    },
+    {
+      "page": "tiers",
+      "step": "Content fits viewport width",
+      "lang": "en",
+      "width": 600,
+      "scheme": "dark"
+    },
+    {
+      "page": "tiers",
+      "step": "Capture page",
+      "lang": "en",
+      "width": 600,
+      "scheme": "dark"
+    },
+    {
+      "page": "keep-awake",
+      "step": "Navigate by click",
+      "lang": "en",
+      "width": 600,
+      "scheme": "dark"
+    },
+    {
+      "page": "keep-awake",
+      "step": "Heading",
+      "lang": "en",
+      "width": 600,
+      "scheme": "dark"
+    },
+    {
+      "page": "keep-awake",
+      "step": "Simulated provenance",
+      "lang": "en",
+      "width": 600,
+      "scheme": "dark"
+    },
+    {
+      "page": "keep-awake",
+      "step": "switch Keep the PC awake",
+      "lang": "en",
+      "width": 600,
+      "scheme": "dark"
+    },
+    {
+      "page": "keep-awake",
+      "step": "region Other keep-awake tools",
+      "lang": "en",
+      "width": 600,
+      "scheme": "dark"
+    },
+    {
+      "page": "keep-awake",
+      "step": "Content fits viewport width",
+      "lang": "en",
+      "width": 600,
+      "scheme": "dark"
+    },
+    {
+      "page": "keep-awake",
+      "step": "Capture page",
+      "lang": "en",
+      "width": 600,
+      "scheme": "dark"
+    },
+    {
+      "page": "general",
+      "step": "Navigate by click",
+      "lang": "en",
+      "width": 600,
+      "scheme": "dark"
+    },
+    {
+      "page": "general",
+      "step": "Heading",
+      "lang": "en",
+      "width": 600,
+      "scheme": "dark"
+    },
+    {
+      "page": "general",
+      "step": "Simulated provenance",
+      "lang": "en",
+      "width": 600,
+      "scheme": "dark"
+    },
+    {
+      "page": "general",
+      "step": "combobox Language",
+      "lang": "en",
+      "width": 600,
+      "scheme": "dark"
+    },
+    {
+      "page": "general",
+      "step": "region Show the PowerTamer tray icon",
+      "lang": "en",
+      "width": 600,
+      "scheme": "dark"
+    },
+    {
+      "page": "general",
+      "step": "region Start with Windows",
+      "lang": "en",
+      "width": 600,
+      "scheme": "dark"
+    },
+    {
+      "page": "general",
+      "step": "Content fits viewport width",
+      "lang": "en",
+      "width": 600,
+      "scheme": "dark"
+    },
+    {
+      "page": "general",
+      "step": "Capture page",
+      "lang": "en",
+      "width": 600,
+      "scheme": "dark"
+    },
+    {
+      "page": "status",
+      "step": "Open drawer with Enter and focus the current destination",
+      "lang": "en",
+      "scheme": "dark",
+      "width": 600
+    },
+    {
+      "page": "status",
+      "step": "Capture open drawer",
+      "lang": "en",
+      "scheme": "dark",
+      "width": 600
+    },
+    {
+      "page": "status",
+      "step": "Escape closes drawer and focuses the hamburger",
+      "lang": "en",
+      "scheme": "dark",
+      "width": 600
+    },
+    {
+      "page": "status",
+      "step": "Capture focus after Escape",
+      "lang": "en",
+      "scheme": "dark",
+      "width": 600
+    },
+    {
+      "page": "status",
+      "step": "Backdrop dismissal closes drawer and focuses the hamburger",
+      "lang": "en",
+      "scheme": "dark",
+      "width": 600
+    },
+    {
+      "page": "status",
+      "step": "Close button dismisses drawer and focuses the hamburger",
+      "lang": "en",
+      "scheme": "dark",
+      "width": 600
+    },
+    {
+      "page": "status",
+      "step": "Selecting the current page closes drawer and focuses the hamburger",
+      "lang": "en",
+      "scheme": "dark",
+      "width": 600
+    },
+    {
+      "page": "status",
+      "step": "Programmatic close recovers lost focus",
+      "lang": "en",
+      "scheme": "dark",
+      "width": 600
+    },
+    {
+      "page": "status",
+      "step": "A queued close event preserves a reopened drawer",
+      "lang": "en",
+      "scheme": "dark",
+      "width": 600
+    },
+    {
+      "page": "status",
+      "step": "Crossing 760 px closes the drawer and keeps visible focus",
+      "lang": "en",
+      "scheme": "dark",
+      "width": 600
+    },
+    {
+      "page": "tiers",
+      "step": "ArrowDown and Enter select Tiers and focus its heading",
+      "lang": "en",
+      "scheme": "dark",
+      "width": 600
+    },
+    {
+      "page": "general",
+      "step": "Open page for focus and capability checks"
+    },
+    {
+      "page": "general",
+      "step": "Tab and Shift+Tab follow the settings order"
+    },
+    {
+      "page": "general",
+      "step": "Explicit Windows language and inherited language use distinct provenance"
+    },
+    {
+      "page": "general",
+      "step": "Show the unavailable tray setting without a write control"
+    },
+    {
+      "page": "tiers",
+      "step": "Read original Tiers settings and inheritance"
+    },
+    {
+      "page": "tiers",
+      "step": "Away writes keep the tier controls enabled and the trigger width stable"
+    },
+    {
+      "page": "tiers",
+      "step": "Choose Cautious and see the core-confirmed preset"
+    },
+    {
+      "page": "tiers",
+      "step": "Open custom limits and check the three paired input rows"
+    },
+    {
+      "page": "tiers",
+      "step": "Capture the open custom limits"
+    },
+    {
+      "page": "tiers",
+      "step": "An out-of-range blur describes the inline error and announces it"
+    },
+    {
+      "page": "tiers",
+      "step": "Save focuses the gap error without committing"
+    },
+    {
+      "page": "tiers",
+      "step": "Capture the inline gap error"
+    },
+    {
+      "page": "tiers",
+      "step": "Save custom limits in one core revision"
+    },
+    {
+      "page": "tiers",
+      "step": "Capture the checked and disabled Custom preset and expanded limits"
+    },
+    {
+      "page": "tiers",
+      "step": "Reset to inherited Balanced and clear the Modified note"
+    },
+    {
+      "page": "tiers",
+      "step": "Restore original Tiers values and inheritance"
+    },
+    {
+      "page": "tiers",
+      "step": "Restore original custom limits expansion"
+    },
+    {
+      "page": "general",
+      "step": "Select French and confirm localized heading and document language"
+    },
+    {
+      "page": "window",
+      "step": "Set screenshot viewport",
+      "lang": "fr",
+      "width": 960
+    },
+    {
+      "page": "window",
+      "step": "Emulate color scheme",
+      "lang": "fr",
+      "width": 960,
+      "scheme": "light"
+    },
+    {
+      "page": "window",
+      "step": "Navigation follows the settings page order",
+      "lang": "fr",
+      "width": 960,
+      "scheme": "light"
+    },
+    {
+      "page": "status",
+      "step": "Navigate by click",
+      "lang": "fr",
+      "width": 960,
+      "scheme": "light"
+    },
+    {
+      "page": "status",
+      "step": "Heading",
+      "lang": "fr",
+      "width": 960,
+      "scheme": "light"
+    },
+    {
+      "page": "status",
+      "step": "Simulated provenance",
+      "lang": "fr",
+      "width": 960,
+      "scheme": "light"
+    },
+    {
+      "page": "status",
+      "step": "region Palier en cours",
+      "lang": "fr",
+      "width": 960,
+      "scheme": "light"
+    },
+    {
+      "page": "status",
+      "step": "switch Garder le PC éveillé",
+      "lang": "fr",
+      "width": 960,
+      "scheme": "light"
+    },
+    {
+      "page": "status",
+      "step": "button Signaux système",
+      "lang": "fr",
+      "width": 960,
+      "scheme": "light"
+    },
+    {
+      "page": "status",
+      "step": "Content fits viewport width",
+      "lang": "fr",
+      "width": 960,
+      "scheme": "light"
+    },
+    {
+      "page": "status",
+      "step": "Capture page",
+      "lang": "fr",
+      "width": 960,
+      "scheme": "light"
+    },
+    {
+      "page": "tiers",
+      "step": "Navigate by click",
+      "lang": "fr",
+      "width": 960,
+      "scheme": "light"
+    },
+    {
+      "page": "tiers",
+      "step": "Heading",
+      "lang": "fr",
+      "width": 960,
+      "scheme": "light"
+    },
+    {
+      "page": "tiers",
+      "step": "Simulated provenance",
+      "lang": "fr",
+      "width": 960,
+      "scheme": "light"
+    },
+    {
+      "page": "tiers",
+      "step": "switch Paliers automatiques",
+      "lang": "fr",
+      "width": 960,
+      "scheme": "light"
+    },
+    {
+      "page": "tiers",
+      "step": "combobox Passer en Absence après",
+      "lang": "fr",
+      "width": 960,
+      "scheme": "light"
+    },
+    {
+      "page": "tiers",
+      "step": "radiogroup Sensibilité de la somnolence",
+      "lang": "fr",
+      "width": 960,
+      "scheme": "light"
+    },
+    {
+      "page": "tiers",
+      "step": "button Limites personnalisées de Somnolence",
+      "lang": "fr",
+      "width": 960,
+      "scheme": "light"
+    },
+    {
+      "page": "tiers",
+      "step": "Cards and expander show decorative Segoe Fluent glyphs",
+      "lang": "fr",
+      "width": 960,
+      "scheme": "light"
+    },
+    {
+      "page": "tiers",
+      "step": "Tiers shows no manual test, current value, or source line",
+      "lang": "fr",
+      "width": 960,
+      "scheme": "light"
+    },
+    {
+      "page": "tiers",
+      "step": "Content fits viewport width",
+      "lang": "fr",
+      "width": 960,
+      "scheme": "light"
+    },
+    {
+      "page": "tiers",
+      "step": "Capture page",
+      "lang": "fr",
+      "width": 960,
+      "scheme": "light"
+    },
+    {
+      "page": "keep-awake",
+      "step": "Navigate by click",
+      "lang": "fr",
+      "width": 960,
+      "scheme": "light"
+    },
+    {
+      "page": "keep-awake",
+      "step": "Heading",
+      "lang": "fr",
+      "width": 960,
+      "scheme": "light"
+    },
+    {
+      "page": "keep-awake",
+      "step": "Simulated provenance",
+      "lang": "fr",
+      "width": 960,
+      "scheme": "light"
+    },
+    {
+      "page": "keep-awake",
+      "step": "switch Garder le PC éveillé",
+      "lang": "fr",
+      "width": 960,
+      "scheme": "light"
+    },
+    {
+      "page": "keep-awake",
+      "step": "region Autres outils de maintien en éveil",
+      "lang": "fr",
+      "width": 960,
+      "scheme": "light"
+    },
+    {
+      "page": "keep-awake",
+      "step": "Content fits viewport width",
+      "lang": "fr",
+      "width": 960,
+      "scheme": "light"
+    },
+    {
+      "page": "keep-awake",
+      "step": "Capture page",
+      "lang": "fr",
+      "width": 960,
+      "scheme": "light"
+    },
+    {
+      "page": "general",
+      "step": "Navigate by click",
+      "lang": "fr",
+      "width": 960,
+      "scheme": "light"
+    },
+    {
+      "page": "general",
+      "step": "Heading",
+      "lang": "fr",
+      "width": 960,
+      "scheme": "light"
+    },
+    {
+      "page": "general",
+      "step": "Simulated provenance",
+      "lang": "fr",
+      "width": 960,
+      "scheme": "light"
+    },
+    {
+      "page": "general",
+      "step": "combobox Langue",
+      "lang": "fr",
+      "width": 960,
+      "scheme": "light"
+    },
+    {
+      "page": "general",
+      "step": "region Afficher l’icône PowerTamer dans la zone de notification",
+      "lang": "fr",
+      "width": 960,
+      "scheme": "light"
+    },
+    {
+      "page": "general",
+      "step": "region Démarrer avec Windows",
+      "lang": "fr",
+      "width": 960,
+      "scheme": "light"
+    },
+    {
+      "page": "general",
+      "step": "Content fits viewport width",
+      "lang": "fr",
+      "width": 960,
+      "scheme": "light"
+    },
+    {
+      "page": "general",
+      "step": "Capture page",
+      "lang": "fr",
+      "width": 960,
+      "scheme": "light"
+    },
+    {
+      "page": "window",
+      "step": "Emulate color scheme",
+      "lang": "fr",
+      "width": 960,
+      "scheme": "dark"
+    },
+    {
+      "page": "window",
+      "step": "Navigation follows the settings page order",
+      "lang": "fr",
+      "width": 960,
+      "scheme": "dark"
+    },
+    {
+      "page": "status",
+      "step": "Navigate by click",
+      "lang": "fr",
+      "width": 960,
+      "scheme": "dark"
+    },
+    {
+      "page": "status",
+      "step": "Heading",
+      "lang": "fr",
+      "width": 960,
+      "scheme": "dark"
+    },
+    {
+      "page": "status",
+      "step": "Simulated provenance",
+      "lang": "fr",
+      "width": 960,
+      "scheme": "dark"
+    },
+    {
+      "page": "status",
+      "step": "region Palier en cours",
+      "lang": "fr",
+      "width": 960,
+      "scheme": "dark"
+    },
+    {
+      "page": "status",
+      "step": "switch Garder le PC éveillé",
+      "lang": "fr",
+      "width": 960,
+      "scheme": "dark"
+    },
+    {
+      "page": "status",
+      "step": "button Signaux système",
+      "lang": "fr",
+      "width": 960,
+      "scheme": "dark"
+    },
+    {
+      "page": "status",
+      "step": "Content fits viewport width",
+      "lang": "fr",
+      "width": 960,
+      "scheme": "dark"
+    },
+    {
+      "page": "status",
+      "step": "Capture page",
+      "lang": "fr",
+      "width": 960,
+      "scheme": "dark"
+    },
+    {
+      "page": "tiers",
+      "step": "Navigate by click",
+      "lang": "fr",
+      "width": 960,
+      "scheme": "dark"
+    },
+    {
+      "page": "tiers",
+      "step": "Heading",
+      "lang": "fr",
+      "width": 960,
+      "scheme": "dark"
+    },
+    {
+      "page": "tiers",
+      "step": "Simulated provenance",
+      "lang": "fr",
+      "width": 960,
+      "scheme": "dark"
+    },
+    {
+      "page": "tiers",
+      "step": "switch Paliers automatiques",
+      "lang": "fr",
+      "width": 960,
+      "scheme": "dark"
+    },
+    {
+      "page": "tiers",
+      "step": "combobox Passer en Absence après",
+      "lang": "fr",
+      "width": 960,
+      "scheme": "dark"
+    },
+    {
+      "page": "tiers",
+      "step": "radiogroup Sensibilité de la somnolence",
+      "lang": "fr",
+      "width": 960,
+      "scheme": "dark"
+    },
+    {
+      "page": "tiers",
+      "step": "button Limites personnalisées de Somnolence",
+      "lang": "fr",
+      "width": 960,
+      "scheme": "dark"
+    },
+    {
+      "page": "tiers",
+      "step": "Cards and expander show decorative Segoe Fluent glyphs",
+      "lang": "fr",
+      "width": 960,
+      "scheme": "dark"
+    },
+    {
+      "page": "tiers",
+      "step": "Tiers shows no manual test, current value, or source line",
+      "lang": "fr",
+      "width": 960,
+      "scheme": "dark"
+    },
+    {
+      "page": "tiers",
+      "step": "Content fits viewport width",
+      "lang": "fr",
+      "width": 960,
+      "scheme": "dark"
+    },
+    {
+      "page": "tiers",
+      "step": "Capture page",
+      "lang": "fr",
+      "width": 960,
+      "scheme": "dark"
+    },
+    {
+      "page": "keep-awake",
+      "step": "Navigate by click",
+      "lang": "fr",
+      "width": 960,
+      "scheme": "dark"
+    },
+    {
+      "page": "keep-awake",
+      "step": "Heading",
+      "lang": "fr",
+      "width": 960,
+      "scheme": "dark"
+    },
+    {
+      "page": "keep-awake",
+      "step": "Simulated provenance",
+      "lang": "fr",
+      "width": 960,
+      "scheme": "dark"
+    },
+    {
+      "page": "keep-awake",
+      "step": "switch Garder le PC éveillé",
+      "lang": "fr",
+      "width": 960,
+      "scheme": "dark"
+    },
+    {
+      "page": "keep-awake",
+      "step": "region Autres outils de maintien en éveil",
+      "lang": "fr",
+      "width": 960,
+      "scheme": "dark"
+    },
+    {
+      "page": "keep-awake",
+      "step": "Content fits viewport width",
+      "lang": "fr",
+      "width": 960,
+      "scheme": "dark"
+    },
+    {
+      "page": "keep-awake",
+      "step": "Capture page",
+      "lang": "fr",
+      "width": 960,
+      "scheme": "dark"
+    },
+    {
+      "page": "general",
+      "step": "Navigate by click",
+      "lang": "fr",
+      "width": 960,
+      "scheme": "dark"
+    },
+    {
+      "page": "general",
+      "step": "Heading",
+      "lang": "fr",
+      "width": 960,
+      "scheme": "dark"
+    },
+    {
+      "page": "general",
+      "step": "Simulated provenance",
+      "lang": "fr",
+      "width": 960,
+      "scheme": "dark"
+    },
+    {
+      "page": "general",
+      "step": "combobox Langue",
+      "lang": "fr",
+      "width": 960,
+      "scheme": "dark"
+    },
+    {
+      "page": "general",
+      "step": "region Afficher l’icône PowerTamer dans la zone de notification",
+      "lang": "fr",
+      "width": 960,
+      "scheme": "dark"
+    },
+    {
+      "page": "general",
+      "step": "region Démarrer avec Windows",
+      "lang": "fr",
+      "width": 960,
+      "scheme": "dark"
+    },
+    {
+      "page": "general",
+      "step": "Content fits viewport width",
+      "lang": "fr",
+      "width": 960,
+      "scheme": "dark"
+    },
+    {
+      "page": "general",
+      "step": "Capture page",
+      "lang": "fr",
+      "width": 960,
+      "scheme": "dark"
+    },
+    {
+      "page": "window",
+      "step": "Set screenshot viewport",
+      "lang": "fr",
+      "width": 600
+    },
+    {
+      "page": "window",
+      "step": "Emulate color scheme",
+      "lang": "fr",
+      "width": 600,
+      "scheme": "light"
+    },
+    {
+      "page": "window",
+      "step": "Navigation follows the settings page order",
+      "lang": "fr",
+      "width": 600,
+      "scheme": "light"
+    },
+    {
+      "page": "status",
+      "step": "Navigate by click",
+      "lang": "fr",
+      "width": 600,
+      "scheme": "light"
+    },
+    {
+      "page": "status",
+      "step": "Heading",
+      "lang": "fr",
+      "width": 600,
+      "scheme": "light"
+    },
+    {
+      "page": "status",
+      "step": "Simulated provenance",
+      "lang": "fr",
+      "width": 600,
+      "scheme": "light"
+    },
+    {
+      "page": "status",
+      "step": "region Palier en cours",
+      "lang": "fr",
+      "width": 600,
+      "scheme": "light"
+    },
+    {
+      "page": "status",
+      "step": "switch Garder le PC éveillé",
+      "lang": "fr",
+      "width": 600,
+      "scheme": "light"
+    },
+    {
+      "page": "status",
+      "step": "button Signaux système",
+      "lang": "fr",
+      "width": 600,
+      "scheme": "light"
+    },
+    {
+      "page": "status",
+      "step": "Content fits viewport width",
+      "lang": "fr",
+      "width": 600,
+      "scheme": "light"
+    },
+    {
+      "page": "status",
+      "step": "Capture page",
+      "lang": "fr",
+      "width": 600,
+      "scheme": "light"
+    },
+    {
+      "page": "tiers",
+      "step": "Navigate by click",
+      "lang": "fr",
+      "width": 600,
+      "scheme": "light"
+    },
+    {
+      "page": "tiers",
+      "step": "Heading",
+      "lang": "fr",
+      "width": 600,
+      "scheme": "light"
+    },
+    {
+      "page": "tiers",
+      "step": "Simulated provenance",
+      "lang": "fr",
+      "width": 600,
+      "scheme": "light"
+    },
+    {
+      "page": "tiers",
+      "step": "switch Paliers automatiques",
+      "lang": "fr",
+      "width": 600,
+      "scheme": "light"
+    },
+    {
+      "page": "tiers",
+      "step": "combobox Passer en Absence après",
+      "lang": "fr",
+      "width": 600,
+      "scheme": "light"
+    },
+    {
+      "page": "tiers",
+      "step": "radiogroup Sensibilité de la somnolence",
+      "lang": "fr",
+      "width": 600,
+      "scheme": "light"
+    },
+    {
+      "page": "tiers",
+      "step": "button Limites personnalisées de Somnolence",
+      "lang": "fr",
+      "width": 600,
+      "scheme": "light"
+    },
+    {
+      "page": "tiers",
+      "step": "Cards and expander show decorative Segoe Fluent glyphs",
+      "lang": "fr",
+      "width": 600,
+      "scheme": "light"
+    },
+    {
+      "page": "tiers",
+      "step": "Tiers shows no manual test, current value, or source line",
+      "lang": "fr",
+      "width": 600,
+      "scheme": "light"
+    },
+    {
+      "page": "tiers",
+      "step": "Content fits viewport width",
+      "lang": "fr",
+      "width": 600,
+      "scheme": "light"
+    },
+    {
+      "page": "tiers",
+      "step": "Capture page",
+      "lang": "fr",
+      "width": 600,
+      "scheme": "light"
+    },
+    {
+      "page": "keep-awake",
+      "step": "Navigate by click",
+      "lang": "fr",
+      "width": 600,
+      "scheme": "light"
+    },
+    {
+      "page": "keep-awake",
+      "step": "Heading",
+      "lang": "fr",
+      "width": 600,
+      "scheme": "light"
+    },
+    {
+      "page": "keep-awake",
+      "step": "Simulated provenance",
+      "lang": "fr",
+      "width": 600,
+      "scheme": "light"
+    },
+    {
+      "page": "keep-awake",
+      "step": "switch Garder le PC éveillé",
+      "lang": "fr",
+      "width": 600,
+      "scheme": "light"
+    },
+    {
+      "page": "keep-awake",
+      "step": "region Autres outils de maintien en éveil",
+      "lang": "fr",
+      "width": 600,
+      "scheme": "light"
+    },
+    {
+      "page": "keep-awake",
+      "step": "Content fits viewport width",
+      "lang": "fr",
+      "width": 600,
+      "scheme": "light"
+    },
+    {
+      "page": "keep-awake",
+      "step": "Capture page",
+      "lang": "fr",
+      "width": 600,
+      "scheme": "light"
+    },
+    {
+      "page": "general",
+      "step": "Navigate by click",
+      "lang": "fr",
+      "width": 600,
+      "scheme": "light"
+    },
+    {
+      "page": "general",
+      "step": "Heading",
+      "lang": "fr",
+      "width": 600,
+      "scheme": "light"
+    },
+    {
+      "page": "general",
+      "step": "Simulated provenance",
+      "lang": "fr",
+      "width": 600,
+      "scheme": "light"
+    },
+    {
+      "page": "general",
+      "step": "combobox Langue",
+      "lang": "fr",
+      "width": 600,
+      "scheme": "light"
+    },
+    {
+      "page": "general",
+      "step": "region Afficher l’icône PowerTamer dans la zone de notification",
+      "lang": "fr",
+      "width": 600,
+      "scheme": "light"
+    },
+    {
+      "page": "general",
+      "step": "region Démarrer avec Windows",
+      "lang": "fr",
+      "width": 600,
+      "scheme": "light"
+    },
+    {
+      "page": "general",
+      "step": "Content fits viewport width",
+      "lang": "fr",
+      "width": 600,
+      "scheme": "light"
+    },
+    {
+      "page": "general",
+      "step": "Capture page",
+      "lang": "fr",
+      "width": 600,
+      "scheme": "light"
+    },
+    {
+      "page": "window",
+      "step": "Emulate color scheme",
+      "lang": "fr",
+      "width": 600,
+      "scheme": "dark"
+    },
+    {
+      "page": "window",
+      "step": "Navigation follows the settings page order",
+      "lang": "fr",
+      "width": 600,
+      "scheme": "dark"
+    },
+    {
+      "page": "status",
+      "step": "Navigate by click",
+      "lang": "fr",
+      "width": 600,
+      "scheme": "dark"
+    },
+    {
+      "page": "status",
+      "step": "Heading",
+      "lang": "fr",
+      "width": 600,
+      "scheme": "dark"
+    },
+    {
+      "page": "status",
+      "step": "Simulated provenance",
+      "lang": "fr",
+      "width": 600,
+      "scheme": "dark"
+    },
+    {
+      "page": "status",
+      "step": "region Palier en cours",
+      "lang": "fr",
+      "width": 600,
+      "scheme": "dark"
+    },
+    {
+      "page": "status",
+      "step": "switch Garder le PC éveillé",
+      "lang": "fr",
+      "width": 600,
+      "scheme": "dark"
+    },
+    {
+      "page": "status",
+      "step": "button Signaux système",
+      "lang": "fr",
+      "width": 600,
+      "scheme": "dark"
+    },
+    {
+      "page": "status",
+      "step": "Content fits viewport width",
+      "lang": "fr",
+      "width": 600,
+      "scheme": "dark"
+    },
+    {
+      "page": "status",
+      "step": "Capture page",
+      "lang": "fr",
+      "width": 600,
+      "scheme": "dark"
+    },
+    {
+      "page": "status",
+      "step": "Capture expanded system signals",
+      "lang": "fr",
+      "width": 600,
+      "scheme": "dark"
+    },
+    {
+      "page": "tiers",
+      "step": "Navigate by click",
+      "lang": "fr",
+      "width": 600,
+      "scheme": "dark"
+    },
+    {
+      "page": "tiers",
+      "step": "Heading",
+      "lang": "fr",
+      "width": 600,
+      "scheme": "dark"
+    },
+    {
+      "page": "tiers",
+      "step": "Simulated provenance",
+      "lang": "fr",
+      "width": 600,
+      "scheme": "dark"
+    },
+    {
+      "page": "tiers",
+      "step": "switch Paliers automatiques",
+      "lang": "fr",
+      "width": 600,
+      "scheme": "dark"
+    },
+    {
+      "page": "tiers",
+      "step": "combobox Passer en Absence après",
+      "lang": "fr",
+      "width": 600,
+      "scheme": "dark"
+    },
+    {
+      "page": "tiers",
+      "step": "radiogroup Sensibilité de la somnolence",
+      "lang": "fr",
+      "width": 600,
+      "scheme": "dark"
+    },
+    {
+      "page": "tiers",
+      "step": "button Limites personnalisées de Somnolence",
+      "lang": "fr",
+      "width": 600,
+      "scheme": "dark"
+    },
+    {
+      "page": "tiers",
+      "step": "Cards and expander show decorative Segoe Fluent glyphs",
+      "lang": "fr",
+      "width": 600,
+      "scheme": "dark"
+    },
+    {
+      "page": "tiers",
+      "step": "Tiers shows no manual test, current value, or source line",
+      "lang": "fr",
+      "width": 600,
+      "scheme": "dark"
+    },
+    {
+      "page": "tiers",
+      "step": "Content fits viewport width",
+      "lang": "fr",
+      "width": 600,
+      "scheme": "dark"
+    },
+    {
+      "page": "tiers",
+      "step": "Capture page",
+      "lang": "fr",
+      "width": 600,
+      "scheme": "dark"
+    },
+    {
+      "page": "keep-awake",
+      "step": "Navigate by click",
+      "lang": "fr",
+      "width": 600,
+      "scheme": "dark"
+    },
+    {
+      "page": "keep-awake",
+      "step": "Heading",
+      "lang": "fr",
+      "width": 600,
+      "scheme": "dark"
+    },
+    {
+      "page": "keep-awake",
+      "step": "Simulated provenance",
+      "lang": "fr",
+      "width": 600,
+      "scheme": "dark"
+    },
+    {
+      "page": "keep-awake",
+      "step": "switch Garder le PC éveillé",
+      "lang": "fr",
+      "width": 600,
+      "scheme": "dark"
+    },
+    {
+      "page": "keep-awake",
+      "step": "region Autres outils de maintien en éveil",
+      "lang": "fr",
+      "width": 600,
+      "scheme": "dark"
+    },
+    {
+      "page": "keep-awake",
+      "step": "Content fits viewport width",
+      "lang": "fr",
+      "width": 600,
+      "scheme": "dark"
+    },
+    {
+      "page": "keep-awake",
+      "step": "Capture page",
+      "lang": "fr",
+      "width": 600,
+      "scheme": "dark"
+    },
+    {
+      "page": "general",
+      "step": "Navigate by click",
+      "lang": "fr",
+      "width": 600,
+      "scheme": "dark"
+    },
+    {
+      "page": "general",
+      "step": "Heading",
+      "lang": "fr",
+      "width": 600,
+      "scheme": "dark"
+    },
+    {
+      "page": "general",
+      "step": "Simulated provenance",
+      "lang": "fr",
+      "width": 600,
+      "scheme": "dark"
+    },
+    {
+      "page": "general",
+      "step": "combobox Langue",
+      "lang": "fr",
+      "width": 600,
+      "scheme": "dark"
+    },
+    {
+      "page": "general",
+      "step": "region Afficher l’icône PowerTamer dans la zone de notification",
+      "lang": "fr",
+      "width": 600,
+      "scheme": "dark"
+    },
+    {
+      "page": "general",
+      "step": "region Démarrer avec Windows",
+      "lang": "fr",
+      "width": 600,
+      "scheme": "dark"
+    },
+    {
+      "page": "general",
+      "step": "Content fits viewport width",
+      "lang": "fr",
+      "width": 600,
+      "scheme": "dark"
+    },
+    {
+      "page": "general",
+      "step": "Capture page",
+      "lang": "fr",
+      "width": 600,
+      "scheme": "dark"
+    },
+    {
+      "page": "tiers",
+      "step": "Capture French custom limits at 600 and 480 px with 200% text",
+      "lang": "fr",
+      "scheme": "dark",
+      "textScale": "200%"
+    },
+    {
+      "page": "general",
+      "step": "Switch back to English and confirm"
+    },
+    {
+      "page": "window",
+      "step": "Restore initial media and viewport"
+    },
+    {
+      "page": "general",
+      "step": "Restore the original language preference"
+    },
+    {
+      "page": "status",
+      "step": "Return to the original page"
+    }
+  ],
+  "failed": [],
+  "consoleErrors": [],
+  "coldDisconnectedMock": true,
+  "assemblyCommit": "df75339fd59555d4d68c133c63b9eb14b7109f02"
+}

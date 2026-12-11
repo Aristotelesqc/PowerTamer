@@ -11,6 +11,8 @@ the checks that passed and failed.
 
 ## Runs
 
+- [pr-209/df75339](pr-209/df75339/) — 2026-12-11, header separator fix, 332 checks passed, 0 failed.
+  [Details](pr-209/df75339/MANIFEST.md).
 - [pr-209/187ccc8](pr-209/187ccc8/) — 2026-12-11, Tiers header status line, 332 checks passed, 0 failed.
   [Details](pr-209/187ccc8/MANIFEST.md).
 - [pr-214/9d7d067](pr-214/9d7d067/) — 2026-12-11, theme setting: forced Light, forced Dark and Follow Windows on the
