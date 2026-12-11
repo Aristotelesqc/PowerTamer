@@ -51,6 +51,7 @@ marks a change that is accepted but not yet in effect.
 | [0020](0020-real-core-contract-extensions.md) Real core contract extensions | accepted | — |
 | [0021](0021-dev-before-first-release.md) `dev` before the first release | accepted | — |
 | [0022](0022-mock-profiles.md) Mock profiles | proposed, not in force | Would partially supersede 0006 §5 and extend 0006 §2 and 0018 §§1–5 if accepted |
+| [0023](0023-main-application-interface.md) Main application interface | proposed, not in force | Would partially supersede the Context of 0001 if accepted |
 
 ## Process and repository
 
@@ -291,3 +292,6 @@ Not in force until accepted.
 
 - [ADR 0022](0022-mock-profiles.md): conformance and exploratory mock profiles, with an isolated
   exploration adapter for unpromoted UX experiments (#190).
+- [ADR 0023](0023-main-application-interface.md): `powertamer-ui` is the shared, on-demand main
+  application interface rather than a settings-only window; stack and thin-client rules unchanged
+  (#198).

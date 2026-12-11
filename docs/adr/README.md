@@ -35,6 +35,7 @@ a rule, read its source sections here.
 ## Under review
 
 - [ADR 0022: Conformance and exploratory mock profiles](0022-mock-profiles.md) (proposed, 2026-12-09, #190)
+- [ADR 0023: `powertamer-ui` is the main application interface](0023-main-application-interface.md) (proposed, 2026-12-11, #198)
 
 ## Writing a new ADR
 
