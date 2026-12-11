@@ -229,6 +229,25 @@ console, `window.__ptGeometryOverlay.configure({ grid: 8, showBounds: false })`,
 and `.remove()` adjust or remove it. Close the window to finish. In a browser fixture, compose
 `overlay-attach.playwright.js` and run it with `playwright-cli run-code`.
 
+## Running every contract: `pnpm test:geometry`
+
+`pnpm --dir apps/ui run test:geometry` starts the Vite dev server, opens Chrome through `playwright-core`
+(`PT_CHROME=<path>` picks an executable, otherwise the installed Chrome is used), runs every contract of
+`scripts/geometry/contracts.mjs` on its fixture page and prints one line per contract plus the digest.
+It writes `target/geometry/geometry-report.json` (all reports, readable with `digest.mjs`) and
+`run-summary.json`, and exits 1 if any contract fails or is unavailable. CI runs it on the Windows runner
+and uploads the folder as the `geometry-report` artifact.
+
+```powershell
+pnpm --dir apps/ui run test:geometry -- --only tiers            # a page or component tag
+pnpm --dir apps/ui run test:geometry -- --only number-input --only dialog-nav
+pnpm --dir apps/ui run test:geometry -- --list                  # names and tags
+```
+
+A new `*.contract.playwright.js` must be added to `contracts.mjs` (a test fails otherwise). This is the
+browser run: geometry only, never visual evidence. The native window still runs through
+`Capture-MockWindow.ps1 -GeometryTest`.
+
 ## Harness gallery (development only)
 
 `pnpm --dir apps/ui dev`, then open `http://localhost:1420/harness/` (`?lang=en` for English). The gallery

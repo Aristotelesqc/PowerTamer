@@ -1,0 +1,111 @@
+// Runs every browser geometry contract in one command (#202):
+//
+//   pnpm --dir apps/ui test:geometry [-- --only <name|tag>]... [--out-dir <dir>] [--url <dev server>]
+//
+// It starts the Vite dev server (or uses --url), launches Chrome through
+// playwright-core, composes each host test with the geometry core, adapter and
+// overlay, runs it on its fixture page, and writes a consolidated
+// `geometry-report.json` (all `ui-geometry-report/1` reports, readable with
+// digest.mjs) plus `run-summary.json`. Exit code 1 if any contract fails or is
+// unavailable. Browser results measure geometry only: they are never visual
+// evidence of the Windows app (see apps/ui/README.md).
+//
+// Chrome: `PT_CHROME=<path>` selects an executable; otherwise the installed Chrome
+// (`channel: 'chrome'`, present on GitHub's runners) is used.
+
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { composeRunCode } from './compose.mjs';
+import { CONTRACTS, selectContracts } from './contracts.mjs';
+import { digest, formatDigest } from './report-digest.mjs';
+
+const uiRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
+
+function parse(argv) {
+  const args = { only: [], outDir: resolve(uiRoot, '../../target/geometry') };
+  for (let index = 0; index < argv.length; index += 1) {
+    const arg = argv[index];
+    if (arg === '--only') args.only.push(argv[++index]);
+    else if (arg === '--out-dir') args.outDir = resolve(argv[++index]);
+    else if (arg === '--url') args.url = argv[++index];
+    else if (arg === '--list') args.list = true;
+    else if (arg !== '--') throw new Error(`Unknown argument: ${arg}`);
+  }
+  return args;
+}
+
+async function startServer() {
+  const { createServer } = await import('vite');
+  const server = await createServer({
+    root: uiRoot, logLevel: 'error', clearScreen: false,
+    server: { port: 14200, strictPort: false, open: false },
+  });
+  await server.listen();
+  return { url: server.resolvedUrls.local[0], close: () => server.close() };
+}
+
+export async function runContracts({ only = [], url, outDir }) {
+  const contracts = selectContracts(CONTRACTS, only);
+  const { chromium } = await import('playwright-core');
+  const server = url ? { url, close: async () => {} } : await startServer();
+  const browser = await chromium.launch(process.env.PT_CHROME
+    ? { executablePath: process.env.PT_CHROME }
+    : { channel: 'chrome' });
+  const base = server.url.endsWith('/') ? server.url : `${server.url}/`;
+  const runs = [];
+  const reports = [];
+  try {
+    for (const contract of contracts) {
+      const started = Date.now();
+      const context = await browser.newContext({ viewport: { width: 960, height: 800 } });
+      const page = await context.newPage();
+      const pageErrors = [];
+      page.on('pageerror', (error) => pageErrors.push(error.message));
+      const run = { name: contract.name, status: 'fail', invariants: 0 };
+      try {
+        await page.goto(new URL(contract.url, base).href);
+        await page.waitForLoadState('networkidle');
+        const source = readFileSync(join(uiRoot, 'scripts', contract.host), 'utf8');
+        const code = composeRunCode(source, { revision: 'local', command: `pnpm --dir apps/ui test:geometry -- --only ${contract.name}`, ...contract.options });
+        const result = await (0, eval)(`(${code})`)(page);
+        run.status = result?.status ?? result?.selfTest ?? 'fail';
+        run.invariants = result?.summary?.length ?? 0;
+        if (run.status !== 'pass') run.summary = (result?.summary ?? []).filter((line) => !line.startsWith('PASS')).slice(0, 20);
+        if (!contract.selfTest) reports.push(...(result?.reports ?? []));
+      } catch (error) {
+        run.error = String(error?.message ?? error).slice(0, 800);
+      } finally {
+        if (pageErrors.length) run.pageErrors = pageErrors.slice(0, 5);
+        run.seconds = Math.round((Date.now() - started) / 100) / 10;
+        runs.push(run);
+        await context.close();
+      }
+    }
+  } finally {
+    await browser.close();
+    await server.close();
+  }
+  mkdirSync(outDir, { recursive: true });
+  writeFileSync(join(outDir, 'geometry-report.json'), JSON.stringify({ reports }, null, 2));
+  writeFileSync(join(outDir, 'run-summary.json'), JSON.stringify({ schema: 'ui-geometry-run/1', runs }, null, 2));
+  return { runs, reports };
+}
+
+if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
+  const args = parse(process.argv.slice(2));
+  if (args.list) {
+    for (const { name, tags } of CONTRACTS) process.stdout.write(`${name}\t${tags.join(',')}\n`);
+  } else {
+    const { runs, reports } = await runContracts(args);
+    for (const run of runs) {
+      process.stdout.write(`${run.status === 'pass' ? 'PASS' : 'FAIL'} ${run.name} (${run.invariants} checks, ${run.seconds}s)\n`);
+      for (const line of run.summary ?? []) process.stdout.write(`  ${line}\n`);
+      if (run.error) process.stdout.write(`  error: ${run.error}\n`);
+      for (const message of run.pageErrors ?? []) process.stdout.write(`  page error: ${message}\n`);
+    }
+    if (reports.length) process.stdout.write(`\n${formatDigest(digest({ reports }))}\n`);
+    process.stdout.write(`Reports: ${join(args.outDir, 'geometry-report.json')}\n`);
+    process.exitCode = runs.every(({ status }) => status === 'pass') ? 0 : 1;
+  }
+}
