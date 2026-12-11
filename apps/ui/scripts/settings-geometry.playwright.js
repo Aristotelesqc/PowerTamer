@@ -35,11 +35,15 @@ async (page, { geometry, revision, command, widths = [960] } = {}) => {
         invariants: [
           { id: 'nav-bounds-stable', kind: 'stable-bounds', subject: 'nav', properties: ['x', 'y', 'width'] },
           {
-            id: 'main-column-stable', kind: 'stable-bounds', subject: 'main',
-            exceptions: [
-              { property: 'height', reason: 'Each destination has its own content height.' },
-              { property: 'width', reason: 'A native scrollbar takes inline space on a destination that scrolls (seen on WebView2, identical on dev ef04c1c).' },
-            ],
+            id: 'main-column-stable', kind: 'stable-bounds', subject: 'main', properties: ['x', 'y'],
+          },
+          {
+            // A native scrollbar takes inline space on a destination that scrolls (measured on
+            // WebView2, 680 -> 664.667 px, identical on dev ef04c1c; the cause is inferred).
+            // Allow up to one scrollbar (17 px at 100 % scale) and nothing more, so a real
+            // change of the column's width is still caught. The tolerance is printed in the report.
+            id: 'main-column-width-within-scrollbar', kind: 'stable-bounds', subject: 'main',
+            properties: ['width'], tolerance: 17,
           },
           { id: 'root-no-inline-overflow', kind: 'no-overflow', subject: 'root', axis: 'inline' },
         ],

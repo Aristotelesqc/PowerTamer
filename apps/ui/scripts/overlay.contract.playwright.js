@@ -9,7 +9,13 @@ async (page, {
   // the settings shell: browser fixture (settings-pages.html) or the isolated
   // WebView2 mock window (Capture-MockWindow.ps1 -GeometryTest). Compose it first
   // (README "Geometry harness").
-  const { adapter, overlay } = geometry;
+  const { adapter, overlay: controller } = geometry;
+  // PowerTamer's containers; the overlay itself knows no project selectors.
+  const containers = ['nav', 'main', '.pt-card', '.pt-card-heading', '.pt-card-control', '.pt-expander'];
+  const overlay = {
+    install: (page, options = {}) => controller.install(page, { containers, ...options }),
+    remove: (page) => controller.remove(page),
+  };
   const failures = [];
   const reports = [];
   const initialViewport = page.viewportSize();
