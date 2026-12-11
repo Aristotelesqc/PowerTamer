@@ -69,6 +69,13 @@ impl Bridge {
         bridge
     }
 
+    /// The current connection generation: set once a connection is verified and resynced,
+    /// cleared on disconnect.
+    #[cfg(powertamer_mock)]
+    pub(crate) fn epoch(&self) -> watch::Receiver<Option<String>> {
+        self.epoch.clone()
+    }
+
     fn channel() -> (Self, mpsc::Receiver<Job>, watch::Sender<Option<String>>) {
         let (sender, jobs) = mpsc::channel(REQUEST_CAPACITY);
         let (epoch, current) = watch::channel(None);

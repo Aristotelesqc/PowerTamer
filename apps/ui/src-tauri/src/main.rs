@@ -2,6 +2,8 @@
 
 mod accent;
 mod core_pipe;
+#[cfg(powertamer_mock)]
+mod exploration;
 mod i18n;
 mod startup;
 mod webview;
@@ -247,10 +249,18 @@ fn main() -> ExitCode {
     let (startup, result) = Startup::new();
     let window_language = language.clone();
     let window_title = title.clone();
-    let app = tauri::Builder::default()
+    let builder = tauri::Builder::default()
         .manage(startup.clone())
         .setup(move |app| {
-            app.manage(core_pipe::Bridge::start(app.handle().clone(), target));
+            #[cfg(powertamer_mock)]
+            let launch_profile = target.expected_profile();
+            let bridge = core_pipe::Bridge::start(app.handle().clone(), target);
+            #[cfg(powertamer_mock)]
+            app.manage(exploration::Exploration::new(
+                launch_profile,
+                bridge.epoch(),
+            ));
+            app.manage(bridge);
             if let Err(error) = setup_window(
                 app,
                 window_language,
@@ -263,15 +273,29 @@ fn main() -> ExitCode {
                     .finish(|| Err("UI_WINDOW_SETUP_FAILED"));
             }
             Ok(())
-        })
-        .invoke_handler(tauri::generate_handler![
-            get_shell_state,
-            finish_startup,
-            core_pipe::section_list,
-            core_pipe::section_get,
-            core_pipe::section_patch
-        ])
-        .build(tauri::generate_context!());
+        });
+    // Exploration commands exist only in mock-capable builds (ADR 0022). The assembled `stable`
+    // bundle has neither the commands nor their capability.
+    #[cfg(powertamer_mock)]
+    let builder = builder.invoke_handler(tauri::generate_handler![
+        get_shell_state,
+        finish_startup,
+        core_pipe::section_list,
+        core_pipe::section_get,
+        core_pipe::section_patch,
+        exploration::exploration_admission,
+        exploration::exploration_get,
+        exploration::exploration_set
+    ]);
+    #[cfg(not(powertamer_mock))]
+    let builder = builder.invoke_handler(tauri::generate_handler![
+        get_shell_state,
+        finish_startup,
+        core_pipe::section_list,
+        core_pipe::section_get,
+        core_pipe::section_patch
+    ]);
+    let app = builder.build(tauri::generate_context!());
     let app = match app {
         Ok(app) => app,
         Err(error) => {
