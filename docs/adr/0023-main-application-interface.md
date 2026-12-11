@@ -48,6 +48,7 @@ briefs, where the owner revises them after hands-on exploration.
 ## Consequences
 
 - On acceptance, align the wording: [spec.md](../spec.md#architecture) (Architecture table,
-  principle 9) and DESIGN.md (title, Overview) say main interface or application window; add the
-  note to ADR 0001; update the index and the digest.
+  principle 9), DESIGN.md (title, Overview) and the Settings window section of
+  [AGENTS.md](../../AGENTS.md#settings-window-powertamer-ui) say main interface or application
+  window; add the note to ADR 0001; update the index and the digest.
 - Nothing in code or behaviour changes.

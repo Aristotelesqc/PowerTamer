@@ -223,6 +223,13 @@ GitHub issues are the only tracking system.
 
 See [ADR 0001](docs/adr/0001-ui-stack.md).
 
+- Mock profiles ([ADR 0022](docs/adr/0022-mock-profiles.md)): the conformance profile mirrors only
+  integrated features through the shared pipe, contracts and fixtures. The exploratory profile
+  adds unpromoted experiments through a local-only adapter that cannot supply snapshots, action
+  descriptors or applied-state observations, and its evidence is UX review only, never
+  conformance or integration evidence. Both are excluded from `stable`. Promote a feature by
+  switching its view to the integrated path, not by copying it.
+
 - Browser support: evergreen WebView2 on Windows 11 only. Features shipped in current Chromium
   are used without fallbacks or polyfills. Exception: `<input type="checkbox" switch>` is not in
   Chromium; build switches on `<input type="checkbox" role="switch">`.
