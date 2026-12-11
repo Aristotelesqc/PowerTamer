@@ -8,8 +8,8 @@
     note?: string;
     /** Show summary and note on a reserved line under the title instead of beside the chevron. */
     statusLine?: boolean;
-    /** The longest text that line can take, so its height never changes with the value. */
-    reserveStatus?: string;
+    /** Every text that line can take; each is laid out in the same cell, so the line fits the widest at any size. */
+    reserveStatus?: string[];
     icon?: Snippet;
     expanded?: boolean;
     disabled?: boolean;
@@ -58,7 +58,9 @@
       {/if}
       {#if statusLine}
         <span class="pt-expander-status" id={statusId}>
-          <span class="pt-expander-status-sizer" aria-hidden="true" data-reserve={reserveStatus ?? ''}></span>
+          {#each reserveStatus ?? [] as reserve (reserve)}
+            <span class="pt-expander-status-sizer" aria-hidden="true" data-reserve={reserve}></span>
+          {/each}
           <span class="pt-expander-status-text">
             {#if summary}<span>{summary}</span>{/if}
             {#if note}{#if summary}<span>{' · '}</span>{/if}<span class="pt-expander-status-note">{note}</span>{/if}

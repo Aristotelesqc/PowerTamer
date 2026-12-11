@@ -50,9 +50,9 @@
   display: block;
 }
 
-/* Summary and note on one line under the title. The line is as tall as the longest text it
-   can take (the sizer, drawn from an attribute so it is not page text), so a value that
-   changes never moves the header (DESIGN.md rule 13). */
+/* Summary and note on one line under the title. The line is as tall as the tallest text it
+   can take: one sizer per possible text, all in the same cell and drawn from an attribute so
+   they are not page text. A value that changes never moves the header (DESIGN.md rule 13). */
 .pt-expander-status {
   display: grid;
   color: var(--text-secondary);

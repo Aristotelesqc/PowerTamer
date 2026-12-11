@@ -103,16 +103,16 @@
     preset: t(`tiers-preset-${matchedPreset ?? 'custom'}`),
     duration: formatSetting(confirmed[dwellField], formatDuration),
   }) : t('tiers-setting-unavailable'));
-  // The longest summary and the longest note the header's status line can show together.
+  // Every summary and note combination the header's status line can show. Each one is laid out
+  // in the same cell, so the line fits the widest at any size, in any language.
   const statusReserve = $derived.by(() => {
-    const longest = (texts: string[]) => texts.reduce((a, b) => (b.length > a.length ? b : a), '');
-    const summaries = [...presetNames.map((preset) => t('tiers-custom-summary', {
+    const summaries = [...new Set([...presetNames.map((preset) => t('tiers-custom-summary', {
       preset: t(`tiers-preset-${preset}`), duration: formatDuration(DROWSY_PRESETS[preset][dwellField]),
-    })), summary];
+    })), summary])];
     const notes = [t('tiers-draft-unsaved'), t('tiers-modified'),
       ...[...presetNames.map((preset) => `tiers-preset-${preset}`), 'tiers-reset-balanced']
         .map((label) => t('ui-draft-value', { value: t(label) }))];
-    return `${longest(summaries)} · ${longest(notes)}`;
+    return summaries.flatMap((one) => [one, ...notes.map((note) => `${one} · ${note}`)]);
   });
   const modifiedNote = $derived(!drowsyAvailable ? undefined : replacement
     ? t('ui-draft-value', { value: t(replacement.label) })
