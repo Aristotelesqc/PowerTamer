@@ -33,16 +33,16 @@ marks a change that is accepted but not yet in effect.
 | [0002](0002-css-architecture.md) CSS architecture | accepted | Partially superseded by 0017 (Decision, icon paragraph, for symbol glyphs only) |
 | [0003](0003-interface-language.md) Interface language | accepted | Open library and format question settled by 0010 |
 | [0004](0004-tier-state-machine.md) Tier state machine | accepted | Amended by 0008, 0013, 0014, 0015 (alignment notes in Context); partially superseded by 0016 (§1 default `Active` baseline, through 0016 §7); conditionally amended by 0011 (§1 Away display policy and HPD, once 0011's replacement ships) |
-| [0005](0005-mutation-journal.md) Mutation journal | accepted | Amended by 0012 (§2, optional `connection` evidence); partially superseded by 0012 (§3, restore-only exception for a missing exact identity); partially superseded by 0016 (§6, uninstall deletion default); partially superseded by 0019 (§§3–4, recovery evidence); conditionally amended by 0011 (Context, §1 model exceptions, §3 quirk trigger, §7 model fields, once 0011's replacement ships) |
-| [0006](0006-contracts-protocol-mock.md) Contracts, protocol, mock | accepted | Partially superseded by 0007 (Context, separate elevated executable); amended by 0008, 0013, 0014, 0015 (alignment notes); partially superseded by 0016 (§4, sole-journal statement scoped to v0.1 monitors); partially superseded and extended by 0018 (§2 mock pipe naming and session-ID fallback; extends §§2, 3, 5); partially superseded by 0019 (§3 badge precedence and tray menu); partially superseded and extended by 0020 (§§1, 3 closed value sets; extends §1 keep-awake observations, §2 write outcomes); conditionally amended by 0011 (§1 monitor off command, §5 fixtures, once 0011's replacement ships) |
+| [0005](0005-mutation-journal.md) Mutation journal | accepted | Extended by 0016 (persistent mutations beyond monitors, including the Deferred section); amended by 0012 (§2, optional `connection` evidence); partially superseded by 0012 (§3, restore-only exception for a missing exact identity); partially superseded by 0016 (§6, uninstall deletion default); partially superseded by 0019 (§§3–4, recovery evidence); conditionally amended by 0011 (Context, §1 model exceptions, §3 quirk trigger, §7 model fields, once 0011's replacement ships) |
+| [0006](0006-contracts-protocol-mock.md) Contracts, protocol, mock | accepted | Partially superseded by 0007 (Context, separate elevated executable; also scopes the §4 sole-journal statement to v0.1 monitors); amended by 0008, 0013, 0014, 0015 (alignment notes); partially superseded by 0016 (§4, sole-journal statement scoped to v0.1 monitors); partially superseded and extended by 0018 (§2 mock pipe naming and session-ID fallback; extends §§2, 3, 5); partially superseded by 0019 (§3 badge precedence and tray menu); partially superseded and extended by 0020 (§§1, 3 closed value sets; extends §1 keep-awake observations, §2 write outcomes); conditionally amended by 0011 (§1 monitor off command, §5 fixtures, once 0011's replacement ships) |
 | [0007](0007-elevated-helper.md) Elevated helper | accepted | — |
 | [0008](0008-process-rules.md) Process rules | accepted | Amended by 0014 and 0015 (§6) |
 | [0009](0009-releases-channels-updater.md) Releases and updater | accepted | Partially superseded by 0007 (Context, §3 helper packaging and trust boundary); partially superseded by 0016 (§3 drain and schema ceilings cover every journal); partially superseded by 0019 (§3 hard safety gate 4); partially superseded and extended by 0021 (§2 activation staging and the tied §1 bump rules, until the first official release; extends §1 build identity and §2 promotions) |
 | [0010](0010-message-catalogs.md) Message catalogs | accepted | — |
 | [0011](0011-monitor-capabilities.md) Monitor capabilities | accepted; its replacement and the amendments it makes take effect only once that replacement ships | — |
-| [0012](0012-connector-scoped-monitor-recovery.md) Connector-scoped recovery | accepted | Amended by 0019 (Consequences) |
+| [0012](0012-connector-scoped-monitor-recovery.md) Connector-scoped recovery | accepted | Amended by 0019 (Consequences and §2, hardware result and exact-identity follow-up timing) |
 | [0013](0013-collection-layer.md) Collection layer | accepted | Amended by 0008, 0014, 0015 (alignment notes in Context) |
-| [0014](0014-profiles.md) Profiles | accepted | — |
+| [0014](0014-profiles.md) Profiles | accepted | Extended by 0015 (registers the `fans` profile type under §§1–5) |
 | [0015](0015-fans.md) Fans and sensors | accepted | — |
 | [0016](0016-persistent-mutations.md) Persistent mutations | accepted | — |
 | [0017](0017-icon-sources.md) Icon sources | accepted | — |
@@ -145,7 +145,9 @@ marks a change that is accepted but not yet in effect.
 - New Off requires an opted-in instance, exact instance identity, writes only from the
   console-holding session and every journal guard. Records carry causation confidence (`confirmed`, `presumed`, `uncertain`), not
   proof of ownership. [ADR 0005 §1](0005-mutation-journal.md#1-ownership-confidence-pre-write-checks-and-yield)
-- Until ADR 0011's replacement ships, the v0.1 model-quirk guards apply. Once it ships, monitors
+- Until ADR 0011's replacement ships, the v0.1 model-quirk guards of
+  [ADR 0005 §1](0005-mutation-journal.md#1-ownership-confidence-pre-write-checks-and-yield) and
+  [§7](0005-mutation-journal.md#7-semantic-0xd6-verification-and-status) apply. Once it ships, monitors
   are identified per instance and connection, capabilities are learned from complete off/wake
   cycles, the user picks a desired mode and the core computes an eligible one, and the model table
   is retired. [ADR 0011](0011-monitor-capabilities.md#decision)

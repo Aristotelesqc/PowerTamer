@@ -7,9 +7,11 @@
 #   request, pass the merge commit so that a branch started before the digest existed passes once
 #   merged with its base, while a branch that deletes the digest still fails.
 #
-# Exemption, for strictly non-semantic ADR edits only (typo, link, formatting): a commit in
-# <base>..<head> carries the trailer `ADR-Digest-Exempt: <reason>`. It never excuses a
-# missing digest.
+# Exemption, for strictly non-semantic ADR edits only (typo, link, formatting): when the pull
+# request leaves the digest untouched, every non-merge commit in <base>..<head> that changes an
+# ADR file must carry the trailer `ADR-Digest-Exempt: <reason>`. A merge commit in the range
+# that itself changes an ADR file (a conflict resolution) cannot be exempted, so the digest must
+# be updated. The exemption never excuses a missing digest.
 set -euo pipefail
 
 base="$1"
@@ -17,8 +19,13 @@ head="$2"
 tree="${3:-$2}"
 digest="docs/adr/DECISIONS.md"
 
-if ! git cat-file -e "$tree:$digest" 2>/dev/null; then
+mode="$(git ls-tree "$tree" -- "$digest" | awk '{ print $1 }')"
+if [ -z "$mode" ]; then
   echo "::error file=$digest::$digest is missing at $tree."
+  exit 1
+fi
+if [ "$mode" != "100644" ] && [ "$mode" != "100755" ]; then
+  echo "::error file=$digest::$digest is not a regular file at $tree (mode $mode)."
   exit 1
 fi
 if [ -z "$(git show "$tree:$digest" | tr -d '[:space:]')" ]; then
@@ -27,7 +34,8 @@ if [ -z "$(git show "$tree:$digest" | tr -d '[:space:]')" ]; then
 fi
 
 changes="$(git diff --no-renames --name-status "$base...$head" -- docs/adr/)"
-adrs="$(printf '%s\n' "$changes" | awk '$2 ~ /^docs\/adr\/[0-9][0-9][0-9][0-9]-[^\/]+\.md$/ { print $1 " " $2 }')"
+adr_pattern='^docs/adr/[0-9]{4}-[^/]+\.md$'
+adrs="$(printf '%s\n' "$changes" | awk -v re="$adr_pattern" '$2 ~ re { print $1 " " $2 }')"
 
 if [ -z "$adrs" ]; then
   echo "No ADR changed."
@@ -40,12 +48,26 @@ if printf '%s\n' "$changes" | awk -v d="$digest" '$2 == d && ($1 == "M" || $1 ==
   exit 0
 fi
 
-reasons="$(git log --format='%(trailers:key=ADR-Digest-Exempt,valueonly)' "$base..$head" | sed '/^[[:space:]]*$/d')"
-if [ -n "$reasons" ]; then
-  echo "::notice::ADR changed without a digest update, exempted by commit trailer:"
-  printf '%s\n' "$reasons"
+# Exemption path: check each commit that changes an ADR file.
+missing=""
+for commit in $(git rev-list --no-merges "$base..$head"); do
+  if git diff-tree --no-commit-id --no-renames -r --name-only "$commit" | grep -Eq "$adr_pattern"; then
+    reason="$(git log -1 --format='%(trailers:key=ADR-Digest-Exempt,valueonly)' "$commit" | sed '/^[[:space:]]*$/d')"
+    if [ -z "$reason" ]; then
+      missing="$missing $commit"
+    fi
+  fi
+done
+for commit in $(git rev-list --merges "$base..$head"); do
+  if git diff-tree --cc --no-commit-id --name-only "$commit" | grep -Eq "$adr_pattern"; then
+    missing="$missing $commit(merge)"
+  fi
+done
+if [ -z "$missing" ]; then
+  echo "::notice::ADR changed without a digest update; every ADR commit carries ADR-Digest-Exempt."
   exit 0
 fi
+echo "Commits changing an ADR without an ADR-Digest-Exempt trailer:$missing"
 
 echo "::error file=$digest::These ADR files changed without an update to $digest:"
 printf '%s\n' "$adrs"

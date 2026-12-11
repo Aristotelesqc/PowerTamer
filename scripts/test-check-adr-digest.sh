@@ -52,6 +52,12 @@ expect fail "digest deleted with ADR edit" 'echo y >> docs/adr/0001-a.md; git rm
 expect fail "digest emptied" ': > docs/adr/DECISIONS.md; git commit -qam c'
 expect pass "ADR typo with exemption trailer" 'echo y >> docs/adr/0001-a.md; git commit -qam "fix typo" -m "ADR-Digest-Exempt: typo only"'
 expect fail "exemption cannot excuse a missing digest" 'echo y >> docs/adr/0001-a.md; git rm -q docs/adr/DECISIONS.md; git commit -qam c -m "ADR-Digest-Exempt: typo only"'
+expect fail "mixed exempt and non-exempt ADR commits" 'echo y >> docs/adr/0001-a.md; git commit -qam typo -m "ADR-Digest-Exempt: typo"; echo z >> docs/adr/0001-a.md; git commit -qam semantic'
+expect pass "several exempt ADR commits" 'echo y >> docs/adr/0001-a.md; git commit -qam typo -m "ADR-Digest-Exempt: typo"; echo z >> docs/adr/0001-a.md; git commit -qam link -m "ADR-Digest-Exempt: link"'
+expect fail "unrelated trailer does not exempt an ADR edit" 'echo y >> other.txt; git commit -qam c -m "ADR-Digest-Exempt: nothing"; echo z >> docs/adr/0001-a.md; git commit -qam semantic'
+expect fail "digest replaced by a symlink" 'git rm -q docs/adr/DECISIONS.md; ln -s README.md docs/adr/DECISIONS.md; git add -A; git commit -qm c'
+expect fail "ADR change in a merge resolution cannot be exempted" 'git checkout -q -b side; echo s >> docs/adr/0001-a.md; git commit -qam side -m "ADR-Digest-Exempt: typo"; git checkout -q --detach "$root"; echo t >> other.txt; git commit -qam main; git merge -q --no-commit side >/dev/null; echo resolved >> docs/adr/0001-a.md; git add -A; git commit -qm merge; git branch -q -D side'
+
 # A trailer in a commit before the range does not exempt the range.
 git checkout -q --detach "$root"
 git commit -q --allow-empty -m "earlier" -m "ADR-Digest-Exempt: earlier change"
@@ -77,6 +83,30 @@ else
   echo "FAIL pre-digest branch passes against its merge commit (expected pass, got fail)"
   failures=$((failures + 1))
 fi
+
+# Mechanical facts: table rows, statuses and anchors.
+facts="$(cd "$(dirname "$check")" && pwd)/check-adr-digest-facts.py"
+facts_case() {
+  local want="$1" name="$2" dir
+  dir="$(mktemp -d)"
+  printf '# ADR 0001: A\n\n- Status: accepted\n\n## Decision\n' > "$dir/0001-a.md"
+  printf '# ADR 0002: B\n\n- Status: proposed\n' > "$dir/0002-b.md"
+  printf '| ADR | Status | Later |\n|---|---|---|\n%s\n\nSee [ADR 0001](0001-a.md#decision).\n' "$3" > "$dir/DECISIONS.md"
+  if python3 "$facts" "$dir" > /dev/null 2>&1; then got=pass; else got=fail; fi
+  rm -rf "$dir"
+  if [ "$got" = "$want" ]; then echo "ok   facts: $name"; else
+    echo "FAIL facts: $name (expected $want, got $got)"; failures=$((failures + 1)); fi
+}
+good='| [0001](0001-a.md) A | accepted | — |
+| [0002](0002-b.md) B | proposed | — |'
+facts_case pass "matching table" "$good"
+facts_case fail "missing row" '| [0001](0001-a.md) A | accepted | — |'
+facts_case fail "duplicate row" "$good
+| [0002](0002-b.md) B | proposed | — |"
+facts_case fail "stale status" '| [0001](0001-a.md) A | accepted | — |
+| [0002](0002-b.md) B | accepted | — |'
+facts_case fail "row for a missing file" "$good
+| [0003](0003-c.md) C | accepted | — |"
 
 [ "$failures" -eq 0 ] || { echo "$failures case(s) failed"; exit 1; }
 echo "All cases passed."

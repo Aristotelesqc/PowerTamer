@@ -30,9 +30,11 @@ the digest is corrected.
 
 - **Keeping it current.** Any pull request that adds, changes or deletes an ADR updates the digest
   in the same pull request; the `ADR digest` job of the CI gate enforces it and fails if the
-  digest is missing. A strictly non-semantic ADR edit (typo, link, formatting) may instead carry
-  the commit trailer `ADR-Digest-Exempt: <reason>`; it never covers a change to a decision,
-  status, applicability, amendment or supersession.
+  digest is missing, and checks its status table and links mechanically. A pull request whose ADR
+  edits are all strictly non-semantic (typo, link, formatting) may instead leave the digest
+  untouched if every commit changing an ADR carries the trailer `ADR-Digest-Exempt: <reason>`;
+  an ADR change made in a merge commit cannot be exempted. The exemption never covers a change to
+  a decision, status, applicability, amendment or supersession.
 - **Writing it.** Rationale, rejected alternatives, examples and low-level details may be
   compressed or omitted. Obligations, prohibitions, authorization prerequisites, vetoes,
   exceptions, activation conditions, safety boundaries and unresolved validation status may not

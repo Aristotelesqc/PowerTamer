@@ -183,6 +183,7 @@ jobs:
           # Pull requests only: HEAD is the merge commit GitHub checks out for the pull request.
           if [ "$EVENT_NAME" = "pull_request" ]; then
             bash scripts/check-adr-digest.sh "$PR_BASE_SHA" "$PR_HEAD_SHA" HEAD
+            python3 scripts/check-adr-digest-facts.py docs/adr
           else
             echo "Not a pull request; the digest check runs on pull requests."
           fi
