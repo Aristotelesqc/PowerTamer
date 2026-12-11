@@ -1,0 +1,159 @@
+.pt-radio-group {
+  min-inline-size: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.pt-radio-legend {
+  max-inline-size: 100%;
+  padding: 0;
+  font-weight: var(--weight-semibold);
+  overflow-wrap: anywhere;
+}
+
+.pt-radio-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+  gap: var(--space-2);
+  box-sizing: border-box;
+  min-block-size: var(--radio-row-min-block-size);
+  padding-block: var(--space-1);
+}
+
+.pt-radio-copy {
+  display: grid;
+  overflow-wrap: anywhere;
+}
+
+.pt-radio-description {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: var(--text-size-caption);
+  line-height: var(--leading-caption);
+  overflow-wrap: anywhere;
+}
+
+.pt-radio-row:has(.pt-radio:disabled),
+.pt-radio-row:has(.pt-radio:disabled) .pt-radio-description {
+  color: var(--text-disabled);
+}
+
+.pt-radio {
+  display: inline-grid;
+  place-items: center;
+  appearance: none;
+  box-sizing: border-box;
+  inline-size: var(--radio-size);
+  block-size: var(--radio-size);
+  margin: 0;
+  border: var(--stroke-width) solid var(--stroke-control-strong);
+  border-radius: var(--radius-full);
+  background-color: var(--control-alt-fill);
+
+  &::before {
+    content: "";
+    inline-size: var(--radio-dot-size);
+    block-size: var(--radio-dot-size);
+    border-radius: var(--radius-full);
+    background-color: var(--text-on-accent-primary);
+    scale: 0;
+    transition-property: none;
+  }
+}
+
+.pt-radio:checked {
+  border-color: transparent;
+  background-color: var(--accent-fill-default);
+
+  &::before {
+    scale: 1;
+  }
+}
+
+.pt-radio:disabled {
+  border-color: var(--stroke-control-strong-disabled);
+  background-color: transparent;
+}
+
+.pt-radio:checked:disabled {
+  border-color: transparent;
+  background-color: var(--accent-fill-disabled);
+}
+
+.pt-radio-row:hover > .pt-radio:not(:disabled, :checked) {
+  background-color: var(--control-alt-fill-hover);
+}
+
+.pt-radio-row:active > .pt-radio:not(:disabled, :checked) {
+  border-color: var(--stroke-control-strong-disabled);
+  background-color: var(--control-alt-fill-active);
+}
+
+.pt-radio-row:hover > .pt-radio:checked:not(:disabled) {
+  background-color: var(--accent-fill-hover);
+}
+
+.pt-radio-row:active > .pt-radio:checked:not(:disabled) {
+  background-color: var(--accent-fill-active);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .pt-radio::before {
+    transition: scale var(--motion-duration-slow) var(--motion-ease-decelerate),
+      inline-size var(--motion-duration-slow) var(--motion-ease-decelerate),
+      block-size var(--motion-duration-slow) var(--motion-ease-decelerate);
+  }
+
+  .pt-radio-row:hover > .pt-radio:checked:not(:disabled)::before {
+    inline-size: var(--radio-dot-hover-size);
+    block-size: var(--radio-dot-hover-size);
+  }
+
+  .pt-radio-row:active > .pt-radio:checked:not(:disabled)::before {
+    inline-size: var(--radio-dot-pressed-size);
+    block-size: var(--radio-dot-pressed-size);
+  }
+}
+
+@media (forced-colors: active) {
+  .pt-radio {
+    forced-color-adjust: none;
+    border-color: ButtonText;
+    background-color: ButtonFace;
+  }
+
+  .pt-radio:checked {
+    border-color: Highlight;
+    background-color: HighlightText;
+
+    &::before {
+      background-color: Highlight;
+    }
+  }
+
+  .pt-radio:disabled,
+  .pt-radio:checked:disabled {
+    border-color: GrayText;
+    background-color: Canvas;
+
+    &::before {
+      background-color: GrayText;
+    }
+  }
+
+  .pt-radio-row:is(:hover, :active) > .pt-radio:not(:disabled) {
+    border-color: Highlight;
+    background-color: ButtonFace;
+  }
+
+  .pt-radio-row:is(:hover, :active) > .pt-radio:checked:not(:disabled) {
+    border-color: ButtonText;
+    background-color: ButtonFace;
+
+    &::before {
+      background-color: ButtonText;
+    }
+  }
+}
