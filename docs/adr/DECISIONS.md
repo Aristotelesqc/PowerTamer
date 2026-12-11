@@ -291,3 +291,6 @@ Not in force until accepted.
 
 - [ADR 0022](0022-mock-profiles.md): conformance and exploratory mock profiles, with an isolated
   exploration adapter for unpromoted UX experiments (#190).
+- [ADR 0023](0023-tray-menu-composition.md): the core renders the tray menu with
+  Windows.UI.Composition (XAML menu corners, shadow and stroke), falling back to the GDI renderer
+  and then the classic menu (#206).
