@@ -69,7 +69,7 @@
   <p>{t('ui-section-reset-confirm')}</p>
   <ul>
     {#each restorable as { item } (item.title)}
-      <li>{item.title}{#if item.note?.(snapshot)} — {item.note(snapshot)}{/if}</li>
+      <li>{item.title}{#if item.note?.(snapshot)}{' — '}{item.note(snapshot)}{/if}</li>
     {/each}
   </ul>
 </Dialog>
