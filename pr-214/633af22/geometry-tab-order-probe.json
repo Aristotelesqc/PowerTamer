@@ -1,0 +1,9 @@
+{
+  "status": "pass",
+  "summary": [
+    "select[select-one] Langue checked=",
+    "input[radio] system checked=true",
+    "button[button] ¯Ñå Build et diagnostics Version des param checked=",
+    "button[button] R├®tablir checked="
+  ]
+}
