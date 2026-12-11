@@ -3,6 +3,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { compare, digest, formatComparison, formatDigest, reportsOf } from './digest.mjs';
 import { createGeometryCore } from './core.mjs';
@@ -82,7 +83,7 @@ test('the command line exits non-zero on failure and prints JSON on request', ()
   const bad = join(dir, 'bad.json');
   writeFileSync(good, JSON.stringify({ reports: [run('good', 'browser', 0)] }));
   writeFileSync(bad, `﻿${JSON.stringify(run('bad', 'webview2', 9))}`);
-  const script = new URL('./digest.mjs', import.meta.url).pathname;
+  const script = fileURLToPath(new URL('./digest.mjs', import.meta.url));
   assert.match(execFileSync('node', [script, good], { encoding: 'utf8' }), /^PASS: 2 invariants/);
   const failed = spawnSync('node', [script, bad, '--json'], { encoding: 'utf8' });
   assert.equal(failed.status, 1);
