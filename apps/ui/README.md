@@ -191,6 +191,21 @@ headings sit on the 4 px grid, and Selects are at least 32 px tall. Cards whose 
 the heading are left out of the right-edge check (WinUI wraps by design). Browser fixture:
 `settings-pages.html?simulated=true`; native: `-GeometryTest` as above.
 
+### Reading reports: digest and comparison
+
+`geometry/digest.mjs` (Node, reads files only; never bundled) turns the `geometry-report.json` of any
+run into something short enough to act on:
+
+```sh
+node apps/ui/scripts/geometry/digest.mjs target/g-layout/geometry-report.json          # only problems, worst first, with the reproduce command
+node apps/ui/scripts/geometry/digest.mjs target/g-layout/geometry-report.json --json    # same, machine-readable (ui-geometry-digest/1)
+node apps/ui/scripts/geometry/digest.mjs --compare browser.json native.json            # pair by scenario and invariant (ui-geometry-comparison/1)
+```
+
+The comparison reports status differences (passes in one runtime, fails in the other), measurements
+whose worst shifts differ by more than the larger tolerance (override with `--slack <px>`) and scenarios
+present in only one run. Exit code 1 means failures or differences. It states measured facts only.
+
 ### Diagnostic overlay
 
 `geometry/overlay.mjs` draws container bounds, a spacing grid (4 px by default) and the size,

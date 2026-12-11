@@ -59,7 +59,7 @@ test('the application never loads the harness or the overlay', () => {
   assert.ok(files.length > 10);
   for (const file of files) {
     const code = readFileSync(file, 'utf8');
-    assert.doesNotMatch(code, /scripts\/geometry|geometry\/(?:core|adapter|overlay|compose)|__ptGeometryOverlay|data-pt-geometry-overlay/,
+    assert.doesNotMatch(code, /scripts\/geometry|geometry\/(?:core|adapter|overlay|compose|digest)|__ptGeometryOverlay|data-pt-geometry-overlay/,
       `${file.pathname} references the geometry harness`);
   }
 });
