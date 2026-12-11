@@ -85,9 +85,12 @@ async (page, {
             invariants.push({ id: `row-${index}-bounds-stable`, kind: 'stable-bounds', subject: `row-${index}` });
             invariants.push({ id: `radio-${index}-bounds-stable`, kind: 'stable-bounds', subject: `radio-${index}` });
           }
+          // The group is controlled: a click is confirmed by the core before the radio stays
+          // checked, so wait for the checked state instead of using check(), which verifies
+          // it immediately and fails intermittently.
           const select = (index) => async () => {
-            await radios.nth(index).check();
-            await page.waitForFunction(({ selector, index }) => document.querySelectorAll(selector)[index]?.checked, { selector: '[role=main] [type=radio], main [type=radio]', index });
+            await radios.nth(index).click();
+            await radios.nth(index).and(page.locator(':checked')).waitFor();
           };
           const states = order.map((index, position) => ({
             name: position === 0 ? `preset-${index}` : position === order.length - 1 ? `preset-${index}-again` : `preset-${index}`,
@@ -125,7 +128,7 @@ async (page, {
             revision, command,
           }));
           await toggle(wasOpen)().catch(() => {});
-          await radios.nth(start).check().catch(() => {});
+          await select(start)();
         }
       }
     }
