@@ -7,6 +7,7 @@
 
   interface Props {
     label: string;
+    hideLabel?: boolean;
     describedBy?: string;
     value: string;
     options: readonly Option[];
@@ -15,7 +16,7 @@
     onRequestChange: (value: string) => void;
   }
 
-  let { label, describedBy, value, options, placeholder, disabled = false, onRequestChange }: Props = $props();
+  let { label, hideLabel = false, describedBy, value, options, placeholder, disabled = false, onRequestChange }: Props = $props();
   const id = $props.id();
 
   function requestChange(event: Event & { currentTarget: HTMLSelectElement }): void {
@@ -27,8 +28,9 @@
 </script>
 
 <div class="pt-select-field">
-  <label for={id}>{label}</label>
-  <select class="pt-select" {id} {value} {disabled} aria-describedby={describedBy} onchange={requestChange}>
+  {#if !hideLabel}<label for={id}>{label}</label>{/if}
+  <select class="pt-select" {id} {value} {disabled} aria-label={hideLabel ? label : undefined}
+    aria-describedby={describedBy} onchange={requestChange}>
     {#if placeholder}<option value="" disabled>{placeholder}</option>{/if}
     {#each options as option (option.value)}
       <option value={option.value} disabled={option.disabled}>{option.label}</option>

@@ -2,10 +2,10 @@
 
 ## Sources of truth
 
-1. `docs/adr/`: architecture decisions. A decision changes only through a new ADR that supersedes
-   the old one, in its own pull request (with no code in the ADR pull request). Distinguish
-   **`Extends`** (adds scope without altering existing rules) from **`Supersedes`** or partial
-   supersession (replaces or alters an earlier rule).
+1. The [ADR index](docs/adr/README.md) lists architecture decisions in `docs/adr/`. A decision
+   changes only through a new ADR that supersedes the old one, in its own pull request (with no
+   code in the ADR pull request). Distinguish **`Extends`** (adds scope without altering existing
+   rules) from **`Supersedes`** or partial supersession (replaces or alters an earlier rule).
 2. `docs/spec.md`: current design of the product (tiers, modules, architecture, coexistence rules).
    It follows the ADRs; when they disagree, the ADR wins and the spec is fixed.
 3. `DESIGN.md`: visual language and tokens of the settings window.
@@ -15,16 +15,95 @@
 scheduled bounded documentation follow-up before dependent code lands — must: (a) update directly
 contradicted normative text (such as `docs/spec.md` or `AGENTS.md`); (b) add dated, scoped
 `Partially superseded by` or `Amended by` notes in affected earlier ADRs naming the exact sections
-and surviving rules, without changing original dates or historical rationale; and (c) update
-`docs/adr/README.md`. Dependent implementation must not proceed against contradictory normative
-text. `README.md` updates only to reflect actual product status (distinguishing implemented
-behavior, accepted decisions not yet implemented, and proposed features).
+and surviving rules, without changing original dates or historical rationale; (c) update
+`docs/adr/README.md`; and (d) update the [consolidated decisions digest](docs/adr/DECISIONS.md).
+Dependent implementation must not proceed against contradictory normative text. `README.md`
+updates only to reflect actual product status (distinguishing implemented behavior, accepted
+decisions not yet implemented, and proposed features).
+
+**Decisions digest:** [docs/adr/DECISIONS.md](docs/adr/DECISIONS.md) is a derived,
+non-normative digest of the decisions in force. Read it to find the decisions that bear on a
+task, then read the relevant original ADR sections and their applicable amendments and
+supersessions before implementing or reviewing governed behavior. Never use the digest alone as
+authorization to implement behavior, relax a guard or resolve a disagreement; the ADR governs and
+the digest is corrected.
+
+- **Keeping it current.** Any pull request that adds, changes or deletes an ADR updates the digest
+  in the same pull request; the `ADR digest` job of the CI gate enforces it and fails if the
+  digest is missing, and checks its status table and links mechanically. A pull request whose ADR
+  edits are all strictly non-semantic (typo, link, formatting) may instead leave the digest
+  untouched if every commit changing an ADR carries the trailer `ADR-Digest-Exempt: <reason>`;
+  an ADR change made in a merge commit cannot be exempted. The exemption never covers a change to
+  a decision, status, applicability, amendment or supersession.
+- **Writing it.** Rationale, rejected alternatives, examples and low-level details may be
+  compressed or omitted. Obligations, prohibitions, authorization prerequisites, vetoes,
+  exceptions, activation conditions, safety boundaries and unresolved validation status may not
+  be dropped or relaxed: keep the qualifier and link to the complete guard. Keep proposed,
+  accepted, implemented and verified states distinct, and add no decision through paraphrase.
+- **Reviewing it.** Review the changed digest blocks against the new and surviving source
+  sections, preferably by an agent other than the author, and name the source sections and the
+  commit SHA reviewed. Check whether the digest permits something the source prohibits, turns a
+  necessary condition into a sufficient one, loses an obligation or applicability condition,
+  confuses statuses, reintroduces a superseded rule or drops a surviving one, and whether its
+  links recover the complete rule.
 
 `docs/research/` holds research inputs. They inform decisions; they are not decisions. Cite the
 ADR, not the research report. A new report goes to `docs/research/YYYY-MM-DD-<topic>.md`, its
 prompt to `YYYY-MM-DD-<topic>-prompt.md`, and the report starts with a provenance block (model,
 date, revision examined) and the coordinator's verification notes. The report body stays as the
 model wrote it, except for links.
+
+## UI-first product design
+
+| Source | What it governs |
+| --- | --- |
+| Accepted ADRs, section contracts and [product specification](docs/spec.md) | ADRs and contracts govern consequential software architecture, authority, protocols, persistence, safety, and the meaning of observed, saved and applied state. The specification governs functional requirements within those constraints. |
+| [Historical settings mockup](https://github.com/Aristotelesqc/PowerTamer/blob/13334361b5769ee983b7d8a525fc2ed69242f7b0/prototypes/settings-mockup/index.html) | Complementary UX evidence for product intent, information architecture, tasks and mental models. Evaluate its ideas against current needs. Hardware claims and obsolete behavior require independent evidence. |
+| Pinned Microsoft references | The WinUI 3 Gallery revision, the local reference subset in `docs/references/winui3/`, and Windows Settings inform component appearance, interaction and accessibility. |
+| [DESIGN.md](DESIGN.md) and linked design briefs | Information architecture, navigation, page patterns, accepted UX interactions, owner decisions and tokens. Explore alternatives in the isolated shared Svelte mock within its accepted boundary. |
+
+Start with the owner's needs and representative scenarios. Explore them in the shared Svelte
+interface, review the workflow with the owner, then refine feasibility and contracts, implement
+and verify the real capability, and explicitly promote each slice. Run focused feasibility
+research earlier when it can resolve a design question. Use the historical mockup to identify
+intent and compare alternatives. Record deliberate departures and owner decisions in the review.
+Avoid exposing contract fields merely because they exist. Design navigation and cross-module
+tasks early, independently of engineering implementation order.
+
+Keep Svelte and Tauri shared across modes. Work within the accepted mock and isolation boundaries
+([ADR 0006](docs/adr/0006-contracts-protocol-mock.md#5-mock-core-boundary-38),
+[ADR 0018](docs/adr/0018-isolated-mock-instance.md)). The core owns authorization, persistence and
+system actions. Changes to accepted architectural invariants require a separate accepted ADR
+before dependent work. Update the design reference and review evidence for ordinary owner-approved
+UX changes, including control placement, labels and navigation. A decision to change the shared
+window's architectural role is separate from approval of its navigation tree (#198).
+
+Distinguish four kinds of acceptance in tickets and reviews:
+
+- **UX acceptance** requires the owner's review of the tasks, wording, interactions and state
+  explanations in the shared UI. This can precede real feature implementation.
+- **Mock conformance** requires evidence that shared contracts, codecs, fixtures, states and
+  isolated transport match the corresponding real implementation at the reviewed revision.
+- **Real integration acceptance** requires evidence that the integrated operation works, including
+  applicable authorization, system effects, recovery, accessibility and hardware checks.
+- **Release acceptance** requires the applicable distribution and release gates in
+  [ADR 0009](docs/adr/0009-releases-channels-updater.md) and the owner's approval.
+
+### Visual review evidence
+
+For each UI slice or pull request with a user-visible visual or interaction change, publish
+representative Windows Tauri/WebView2 screenshots of the revision under review. Link them from
+the pull request and relevant UX issue. Refresh evidence after material changes and before asking
+the owner for UX acceptance. Follow [the screenshot branch convention](https://github.com/Aristotelesqc/PowerTamer/blob/ui-screenshots/README.md)
+for `ui-screenshots/pr-<number>/<commit>/`, scenario and file names, checks report, and README index.
+Keep the image branch separate from product branches.
+
+Push every functional change used in a composed preview to reviewable product branches before
+capturing acceptance evidence. Record the actual source or integration commit, the constituent
+pushed pull request heads, and the commands needed to assemble and rebuild it. Identify composed
+captures as such. Purely nonvisual changes are exempt. If native capture is blocked, record the
+blocker and keep visual acceptance pending. See [DESIGN.md](DESIGN.md#visual-evidence) for
+representative cases and labeling.
 
 ## Rules
 
@@ -71,9 +150,15 @@ model wrote it, except for links.
 
 ## Pull requests
 
-- Never push to `main`. Every change lands through a focused pull request into `main`: one per
-  decision (ADR), reviewed slice of implementation, or documentation change. Don't mix an ADR with
-  the code that depends on it: the ADR comes first, in its own pull request.
+- Never push to `main` or `dev`. Every change lands through a focused pull request into `dev`,
+  the default integration branch ([ADR 0021](docs/adr/0021-dev-before-first-release.md); into
+  `main` until `dev` exists): one per decision (ADR), reviewed slice of implementation, or
+  documentation change. Don't mix an ADR with the code that depends on it: the ADR comes first, in
+  its own pull request.
+- `main` is the trusted dogfood line. It changes only through a `dev -> main` promotion pull
+  request or a hotfix pull request merged back `main -> dev`, both with a merge commit and the
+  owner's approval. Before the first official release, a promotion carries no tag and no version
+  bump, and no merge publishes a release or update manifest.
 - Every commit is pushed to its branch. Branch names: `<type>/<short-topic>` with `type` one of
   `feat`, `fix`, `docs`, `adr`, `chore`, `proto`, `ci`.
 - Keep the primary checkout on `main` clean and place any additional git worktrees under a single
@@ -86,7 +171,7 @@ model wrote it, except for links.
   merge it before its base. Merge with a merge commit (no squash, no rebase-merge) so the stack
   stays valid. Merge the base without deleting its branch (no `gh pr merge --delete-branch`; the
   repository's automatic deletion of head branches stays off). Then retarget the pull request
-  stacked directly on it to the merged pull request's base (usually `main`), and only then delete
+  stacked directly on it to the merged pull request's base (usually `dev`), and only then delete
   the merged branch. Deleting a base branch through the CLI or the API makes GitHub close the
   pull requests that target it instead of retargeting them.
 - Merging into `main` needs the owner's explicit approval for that pull request. With it, an agent
@@ -112,15 +197,16 @@ GitHub issues are the only tracking system.
 - Area, at least one per issue: `area:core`, `area:monitors`, `area:cpu`, `area:gpu`, `area:ui`,
   `area:platform` (build, CI, dependencies, packaging), `area:docs`, `area:governance`.
 - `priority:p0` to `priority:p3`: set by the owner only; an agent may propose one in a comment.
-  - `priority:p0`: needed for the next release (currently v0.1.0);
+  - `priority:p0`: safety, recovery or reliability work the trusted dogfood baseline needs;
   - `priority:p1`: needed before public distribution, or unblocks several other workstreams;
   - `priority:p2`: later;
   - `priority:p3`: someday.
-- **Milestones:** Set by the owner as a delivery dimension alongside priorities. Currently
-  milestone `v0.1.0` holds the P0 headless release scope (ADR 0009); subsequent milestones are
-  assigned only when scope is agreed, never for arbitrary dates or promised features. When an
-  issue spans releases, split its acceptance rather than widening `v0.1.0`. Parent and child
-  priorities or milestones may differ when stated explicitly.
+- **Milestones:** Set by the owner as a delivery dimension alongside priorities. No milestone
+  holds a release scope until the owner opens one for a planned release
+  ([ADR 0021](docs/adr/0021-dev-before-first-release.md)); the owner re-triages the existing
+  `v0.1.0` milestone. Milestones are never assigned for arbitrary dates or promised features. When
+  an issue spans releases, split its acceptance rather than widening a release milestone. Parent
+  and child priorities or milestones may differ when stated explicitly.
 - Ready: before an issue moves to `status:ready`, align its acceptance criteria with the accepted
   ADRs that cover it (name them), list its dependencies, and state the evidence each criterion
   needs (test, real-hardware measurement, screenshots, owner check). Thin or outdated issues are
@@ -145,7 +231,7 @@ See [ADR 0001](docs/adr/0001-ui-stack.md).
   raise it only in a pull request after reviewing the new release.
 - No Tailwind, no CSS-in-JS, no component library. Plain CSS on the project's tokens.
 - Local WinUI 3 reference (mandatory): `docs/references/winui3/` holds a pinned, read-only subset
-  of Microsoft's WinUI 3 theme resources (`microsoft-ui-xaml/`), `SettingsCard`/`SettingsExpander`
+  of Microsoft's WinUI 3 theme resources and MenuFlyout C++ sources (`microsoft-ui-xaml/`), `SettingsCard`/`SettingsExpander`
   XAML (`community-toolkit/`), and Windows 11 design guidance (`windows-design-docs/`). Before
   creating or modifying any `.pt-*` component or token, consult `DESIGN.md` and the matching files
   in `docs/references/winui3/` — never invent unverified WinUI 3 colours, opacities, sizes, radii,
@@ -192,6 +278,11 @@ See [ADR 0001](docs/adr/0001-ui-stack.md).
 - One writer at a time for overlapping files.
 - A delegate's report is evidence, not a decision: the coordinator verifies its claims before
   anything enters an ADR or the spec.
+- External hosts (Claude Code, Codex, etc.) delegating to Gemini through the Antigravity CLI
+  (`agy`) follow [the agy skill](.agents/skills/agy/SKILL.md). Sessions already running inside
+  Antigravity (Antigravity IDE or `agy` CLI, including orchestrator models) use Antigravity's
+  native subagent capabilities instead of invoking `agy` recursively, unless the owner
+  explicitly asks for the CLI harness.
 
 ## Build and test
 

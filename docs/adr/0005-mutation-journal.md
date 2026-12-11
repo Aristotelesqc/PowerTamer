@@ -31,6 +31,11 @@ implementation and hardware verification clauses with per-instance evidence. Unt
 replacement ships, the v0.1 model-quirk guards stand; the journal remains authoritative for
 recovery.*
 
+*Partially superseded by [ADR 0016](0016-persistent-mutations.md) (2026-12-05), §4: with
+unresolved recovery, uninstall keeps the minimum local recovery store by default instead of
+deleting `%LOCALAPPDATA%\PowerTamer\`; explicit discard stays available. Section 6's three
+outcomes, `--restore-owned` and the v0.1 monitor journal (schema 1) stand.*
+
 ## Decision
 
 ### 1. Ownership confidence, pre-write checks and yield
@@ -165,6 +170,15 @@ recovery.*
        disk, mark recovery state degraded, and block further conflicting writes until reconciled.
 
 ### 3. Crash and restart recovery
+
+*Partially superseded by [ADR 0019](0019-monitor-loss-at-return.md#decision) (2026-12-07):*
+For the authorized local-console startup row, the missing-monitor and exact-instance DDC-read
+edge cases, §4 resume, and the HPD-loss and unverified-restore matrix rows, exact active-path
+return after a recorded disappearance can retire that Off lineage as `resolved_by_active_path`
+without a DDC write or numeric `observed` value. Genuine semantic On reads still use
+`verified_on`. The locked/remote/displays-Off rules, session and ownership guards, and ADR 0012
+connector verification still apply. Track `restore_unverified` disappearance independently of
+write eligibility. It remains non-authorizing, and a new Off cannot replace unresolved evidence.
 
 - **Startup ordering:** Reconciliation runs right after the hidden window registers power-setting
   notifications and receives the initial `GUID_CONSOLE_DISPLAY_STATE` callback (or defaults to `On`

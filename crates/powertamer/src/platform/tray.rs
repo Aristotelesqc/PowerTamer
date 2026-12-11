@@ -73,6 +73,7 @@ fn vertical_menu_alignment(anchor: POINT) -> u32 {
 pub struct Adapter<'a> {
     hwnd: HWND,
     logger: &'a Logger,
+    locale: &'static str,
     autostart_notice: Option<&'static str>,
 }
 
@@ -82,10 +83,11 @@ pub struct RenderedIcon {
 }
 
 impl<'a> Adapter<'a> {
-    pub fn new(hwnd: HWND, logger: &'a Logger) -> Self {
+    pub fn new(hwnd: HWND, logger: &'a Logger, locale: &'static str) -> Self {
         Self {
             hwnd,
             logger,
+            locale,
             autostart_notice: None,
         }
     }
@@ -121,8 +123,7 @@ impl<'a> Adapter<'a> {
         has_logs_path: bool,
         autostart: AutostartItem,
     ) -> Result<Option<MenuAction>, Failure> {
-        let locale = crate::i18n::windows_ui_language();
-        let text = |key| self.text(key, locale.as_deref());
+        let text = |key| self.text(key);
         // SAFETY: CreatePopupMenu has no inputs. The guard destroys the owned menu.
         let menu = unsafe {
             SetLastError(0);
@@ -209,8 +210,8 @@ impl<'a> Adapter<'a> {
         Ok(MenuAction::ALL.get(command as usize - 1).copied())
     }
 
-    fn text(&self, key: &str, locale: Option<&str>) -> String {
-        crate::i18n::tray_text(key, locale, |catalog, code| {
+    pub(super) fn text(&self, key: &str) -> String {
+        crate::i18n::tray_text(key, Some(self.locale), |catalog, code| {
             self.logger.warn(
                 "message_fallback",
                 &[
@@ -252,8 +253,7 @@ impl Shell for Adapter<'_> {
     type Icon = RenderedIcon;
 
     fn render(&self, state: TrayState) -> Result<RenderedIcon, Failure> {
-        let locale = crate::i18n::windows_ui_language();
-        let text = |key: &str| self.text(key, locale.as_deref());
+        let text = |key: &str| self.text(key);
         let tooltip = if self.autostart_notice.is_some() {
             state.tooltip_with_notice(text, self.autostart_notice)
         } else {

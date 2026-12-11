@@ -1,21 +1,336 @@
 <script lang="ts">
-  import { t } from '../i18n.svelte';
-</script>
+  import { invoke, isTauri } from '@tauri-apps/api/core';
+  import { listen } from '@tauri-apps/api/event';
+  import { getCurrentWindow } from '@tauri-apps/api/window';
+  import { onMount, tick } from 'svelte';
+  import Button from '../components/Button.svelte';
+  import InfoBar from '../components/InfoBar.svelte';
+  import NavigationView from '../components/NavigationView.svelte';
+  import { setLocale, t } from '../i18n.svelte';
+  import { createSectionClient, settingsPages, type SettingsPage } from '../section-client';
+  import GeneralPage from './GeneralPage.svelte';
+  import KeepAwakePage from './KeepAwakePage.svelte';
+  import StatusPage from './StatusPage.svelte';
+  import TiersPage from './TiersPage.svelte';
+  import { reasonKey, sectionNoticeKey } from './section-presentation';
 
-<main>
-  <h1>{t('ui-window-title')}</h1>
-  <p>{t('ui-settings-coming')}</p>
-</main>
+  let { systemLanguage, mockLaunch = false }: { systemLanguage: string; mockLaunch?: boolean } = $props();
+  const client = createSectionClient({ invoke, listen });
+  const sections = client.state;
+  const pages = {
+    status: { title: 'status-title', icon: '\uE946' }, // Info
+    tiers: { title: 'tiers-title', icon: '\uE7E8' }, // PowerButton
+    keepAwake: { title: 'keep-awake-title', icon: '\uE708' }, // QuietHours
+    general: { title: 'general-title', icon: '\uE713' }, // Settings
+  } satisfies Record<SettingsPage, { title: string; icon: string }>;
+  const items = $derived(Object.entries(pages).map(([id, { title, icon }]) => ({ id, label: t(title), icon })));
 
-<style>
-  main {
-    max-inline-size: var(--content-max);
-    padding-block: var(--space-6) var(--space-10);
-    padding-inline: var(--space-9);
+  let page = $state<SettingsPage>('status');
+  const snapshot = $derived($sections.snapshots[page]);
+  const busy = $derived($sections.pending !== undefined || $sections.connection !== 'connected');
+  const notice = $derived($sections.notice);
+  const simulated = $derived(snapshot?.capability.simulated === true ||
+    snapshot?.observed_context.simulated === true || snapshot?.effective_tier_and_control.simulated === true);
+  // Keep the numeric draft editors mounted during navigation and reconnect.
+  let handlingBatchValidation = $state(false);
+  const tiers = $derived($sections.snapshots.tiers);
+  const keepAwake = $derived($sections.snapshots.keepAwake);
+  const onPageNotice = $derived(notice?.section === page || (page === 'status' && notice?.section === 'keepAwake'));
+  const sectionNotice = $derived(snapshot && sectionNoticeKey(snapshot));
+  const reviewNotice = $derived(notice?.kind === 'uncertain' ? notice : undefined);
+  const noticeKind = $derived(notice?.kind === 'not_persisted' && notice.code === 'revision_conflict'
+    ? 'stale' : notice?.kind);
+  const outcomeKeys = {
+    not_dispatched: 'ui-patch-not-dispatched',
+    not_persisted: 'ui-patch-not-persisted',
+    persisted_apply_failed: 'ui-patch-persisted-apply-failed',
+    uncertain: 'ui-patch-uncertain',
+  };
+  const outcomeKey = $derived(noticeKind && noticeKind !== 'stale' && noticeKind !== 'rejected'
+    ? outcomeKeys[noticeKind] : undefined);
+  const validationKey = $derived(notice?.kind === 'rejected' || notice?.kind === 'not_persisted'
+    ? notice.code === 'out_of_bounds' ? 'ui-patch-bounds' :
+      notice.code === 'invariant_violation' ? 'tiers-patch-gap' : undefined
+    : undefined);
+  const inlineBatchError = $derived(page === 'tiers' && handlingBatchValidation &&
+    notice?.section === 'tiers' && notice.field === 'drowsy_dwell_sec' && !!validationKey);
+  const pageNotice = $derived.by(() => {
+    if ($sections.connection === 'disconnected' || $sections.connection === 'degraded') {
+      return {
+        title: t(outcomeKey ?? ($sections.connection === 'degraded' ? 'ui-invalid-baseline' : 'ui-disconnected')),
+        message: t(snapshot ? 'ui-stale-settings' : outcomeKey ? 'ui-patch-reconnect-message' :
+          $sections.connection === 'degraded' ? 'ui-invalid-baseline-message' :
+            mockLaunch ? 'ui-mock-disconnected-message' : 'ui-disconnected-message'),
+        tone: 'caution' as const, action: 'reconnect',
+      };
+    }
+    if ($sections.connection === 'loading') {
+      return { title: t('ui-loading'), message: snapshot ? t('ui-stale-settings') : undefined };
+    }
+    if (notice && !inlineBatchError && (outcomeKey || onPageNotice)) {
+      const fallback = outcomeKey ? `${outcomeKey}-message` : 'ui-patch-rejected-message';
+      const message = noticeKind === 'stale' ? 'ui-patch-stale-message' :
+        validationKey ?? reasonKey(notice.reason ?? (outcomeKey ? undefined : notice.code), fallback);
+      return {
+        title: t(outcomeKey ?? `ui-patch-${noticeKind}`), message: t(message),
+        tone: 'caution' as const, action: reviewNotice ? 'review' : undefined, dismissible: true,
+      };
+    }
+    if (!snapshot) return { title: t('ui-section-missing') };
+    if (sectionNotice) {
+      const reason = reasonKey(snapshot.capability.unavailable_reason ?? snapshot.capability.owner_hint);
+      return {
+        title: t(sectionNotice), message: reason === 'ui-reason-read-only' ? undefined : t(reason),
+        tone: 'caution' as const,
+      };
+    }
+  });
+  const localeSetting = $derived($sections.snapshots.general?.desired_settings.values.locale?.value);
+
+  let drawer: HTMLDialogElement;
+  let drawerOpen = $state(false);
+  let menuButton = $state<HTMLButtonElement>();
+  let heading: HTMLHeadingElement;
+  let main: HTMLElement;
+  const drawerId = $props.id();
+  const headingId = `${drawerId}-heading`;
+
+  onMount(() => {
+    // Keep this query identical to the shell layout rule below.
+    const narrow = matchMedia('(width < 760px)');
+    const closeOnResize = () => {
+      if (!narrow.matches && (drawer.open || drawerOpen || document.activeElement === menuButton)) {
+        void closeDrawer();
+      }
+    };
+    narrow.addEventListener('change', closeOnResize);
+    void client.refresh();
+    return () => {
+      narrow.removeEventListener('change', closeOnResize);
+      client.close();
+    };
+  });
+
+  $effect(() => {
+    if (typeof localeSetting === 'string') {
+      setLocale(localeSetting === 'system' ? systemLanguage : localeSetting);
+    }
+  });
+
+  $effect(() => {
+    const title = t(mockLaunch ? 'ui-window-title-simulated' : 'ui-window-title');
+    document.title = title;
+    if (isTauri()) {
+      void getCurrentWindow().setTitle(title).catch((error: unknown) => {
+        console.error('UI_TITLE_UPDATE_FAILED', error);
+      });
+    }
+  });
+
+  $effect.pre(() => {
+    // If a confirmed update removes a focused control, keep focus in the page.
+    void snapshot;
+    void $sections.connection;
+    void notice;
+    const focused = document.activeElement;
+    if (focused && main?.contains(focused)) {
+      const setting = focused.closest<HTMLElement>('[data-setting]');
+      void tick().then(() => {
+        if (document.activeElement === document.body) {
+          (setting?.checkVisibility() ? setting : heading).focus();
+        }
+      });
+    }
+  });
+
+  async function selectPage(id: string): Promise<void> {
+    const selected = settingsPages.find((entry) => entry === id);
+    if (!selected) return;
+    const changed = page !== selected;
+    page = selected;
+    if (drawer.open) {
+      await closeDrawer(changed);
+      return;
+    }
+    await tick();
+    heading.focus();
   }
 
-  p {
+  async function closeDrawer(focusHeading = false): Promise<void> {
+    drawer.close();
+    drawerOpen = false;
+    // Heading text changes with the page, so announce it after Svelte renders.
+    if (focusHeading) await tick();
+    if (!drawer.open) focusAfterDrawerClose(focusHeading);
+  }
+
+  function focusAfterDrawerClose(focusHeading = false): void {
+    (focusHeading || !menuButton?.checkVisibility() ? heading : menuButton).focus();
+  }
+
+  function reconcileDrawerClose(): void {
+    // A queued close event can arrive after an explicit close or a subsequent open.
+    if (drawer.open || !drawerOpen) return;
+    drawerOpen = false;
+    const focused = document.activeElement;
+    if (!focused || focused === document.body || drawer.contains(focused) || !focused.checkVisibility()) {
+      focusAfterDrawerClose();
+    }
+  }
+
+  function dismissDrawer(event: Event): void {
+    // Escape and native light dismiss both request cancellation. Restore focus
+    // in the same close path as selection, before the drawer's exit animation.
+    event.preventDefault();
+    void closeDrawer();
+  }
+
+  async function reviewWrite(): Promise<void> {
+    if (!reviewNotice) return;
+    const { section, field } = reviewNotice;
+    await selectPage(section);
+    main.querySelector<HTMLElement>(`[data-setting="${CSS.escape(field)}"]`)?.focus();
+  }
+
+  function openDrawer(): void {
+    if (drawer.open || !menuButton?.checkVisibility()) return;
+    menuButton.focus();
+    drawer.showModal();
+    drawerOpen = true;
+    drawer.querySelector<HTMLButtonElement>('[aria-current="page"]')?.focus();
+  }
+</script>
+
+{#snippet hamburger()}
+  <span class="pt-nav-icon pt-nav-glyph" aria-hidden="true">&#xE700;</span>
+{/snippet}
+
+<div class="shell">
+  <div class="navigation">
+    <NavigationView label={t('ui-navigation')} {items} current={page} onSelect={selectPage} />
+  </div>
+  <div class="top-bar">
+    <button class="pt-hamburger" type="button" bind:this={menuButton} aria-label={t('ui-menu')}
+      aria-expanded={drawerOpen} aria-controls={drawerId} aria-haspopup="dialog" onclick={openDrawer}>
+      {@render hamburger()}
+    </button>
+  </div>
+  <dialog class="pt-nav-drawer" id={drawerId} aria-label={t('ui-navigation')} closedby="any"
+    bind:this={drawer} oncancel={dismissDrawer} onclose={reconcileDrawerClose}>
+    <button class="pt-hamburger" type="button" aria-label={t('ui-close-menu')} onclick={() => closeDrawer()}>
+      {@render hamburger()}
+    </button>
+    <NavigationView label={t('ui-navigation')} {items} current={page} onSelect={selectPage} />
+  </dialog>
+
+  <main aria-labelledby={headingId} bind:this={main}>
+    <div class="page-header">
+      <h1 id={headingId} tabindex="-1" bind:this={heading}>{t(pages[page].title)}</h1>
+      {#if mockLaunch}
+        <InfoBar title={t('ui-simulated')} message={t('ui-simulated-message')} />
+      {:else if simulated}
+        <small title={t('ui-simulated-message')}>{t('ui-simulated')}</small>
+      {/if}
+    </div>
+    <div class="rows">
+      <InfoBar open={!!pageNotice} title={pageNotice?.title ?? ''} tone={pageNotice?.tone}
+        message={pageNotice?.message}
+        dismiss={pageNotice?.dismissible ? { label: t('ui-dismiss-notice'), onclick: client.dismissNotice } : undefined}>
+        {#snippet action()}
+          {#if pageNotice?.action === 'reconnect'}
+            <Button aria-disabled={$sections.pending !== undefined || undefined}
+              onclick={() => { void client.refresh(); }}>
+              {t('ui-reconnect')}
+            </Button>
+          {:else if pageNotice?.action === 'review' && reviewNotice &&
+              $sections.snapshots[reviewNotice.section]?.desired_settings.values[reviewNotice.field]}
+            <Button onclick={reviewWrite}>{t('ui-review-current-value')}</Button>
+          {/if}
+        {/snippet}
+      </InfoBar>
+      {#if snapshot}
+        {#if page === 'status'}
+          <StatusPage {snapshot} {keepAwake} {busy} patch={client.patch} />
+        {:else if page === 'general'}
+          <GeneralPage {snapshot} {busy} patch={client.patch} />
+        {:else if page === 'keepAwake'}
+          <KeepAwakePage {snapshot} {busy} patch={client.patch} />
+        {/if}
+      {/if}
+      {#if tiers}
+        <div hidden={page !== 'tiers' || !snapshot}>
+          <div class="rows">
+            <TiersPage snapshot={tiers} {busy} {notice} patch={client.patch} patchMany={client.patchMany}
+              bind:handlingBatchValidation />
+          </div>
+        </div>
+      {/if}
+    </div>
+  </main>
+</div>
+
+<style>
+  .shell {
+    display: grid;
+    grid-template-columns: var(--nav-width) minmax(0, 1fr);
+    align-items: start;
+  }
+
+  .navigation {
+    position: sticky;
+    inset-block-start: 0;
+    box-sizing: border-box;
+    max-block-size: 100dvb;
+    overflow: auto;
+    padding: var(--space-1);
+  }
+
+  .top-bar {
+    display: none;
+    padding: var(--space-1);
+  }
+
+  main {
+    box-sizing: border-box;
+    inline-size: 100%;
+    max-inline-size: var(--content-max);
+    padding-inline: var(--space-9);
+    padding-block: var(--space-6) var(--space-10);
+  }
+
+  .page-header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: var(--space-2);
+    margin-block-end: var(--space-4);
+  }
+
+  h1 {
     margin-block: 0;
-    color: var(--text-secondary);
+    overflow-wrap: anywhere;
+  }
+
+  .rows {
+    display: grid;
+    gap: var(--space-1);
+  }
+
+  @media (width < 760px) {
+    .shell {
+      grid-template-columns: minmax(0, 1fr);
+    }
+
+    .navigation {
+      display: none;
+    }
+
+    .top-bar {
+      display: block;
+    }
+
+    main {
+      padding-inline: var(--space-4);
+    }
   }
 </style>

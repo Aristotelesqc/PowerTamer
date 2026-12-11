@@ -22,6 +22,7 @@ async function start(): Promise<void> {
 
   const native = isTauri();
   let language = navigator.language;
+  let mockLaunch = false;
   if (native) {
     const readShell = createShellReader(() => invoke<ShellState>('get_shell_state'), applyAccent);
 
@@ -38,17 +39,15 @@ async function start(): Promise<void> {
       console.error('UI_ACCENT_LISTEN_FAILED', error);
     }
 
-    try {
-      const state = await readShell();
-      language = state.language;
-      document.documentElement.dataset.backdrop = state.mica ? 'mica' : 'solid';
-    } catch (error) {
-      console.error('UI_SHELL_STATE_UNAVAILABLE', error);
-    }
+    // Resolve the native launch identity before showing the settings window.
+    const state = await readShell();
+    language = state.language;
+    mockLaunch = state.mock_launch === true;
+    document.documentElement.dataset.backdrop = state.mica ? 'mica' : 'solid';
   }
 
   setLocale(language);
-  document.title = t('ui-window-title');
+  document.title = t(mockLaunch ? 'ui-window-title-simulated' : 'ui-window-title');
   if (import.meta.env.DEV && (
     import.meta.env.VITE_PRIMITIVE_PREVIEW === '1' ||
     new URLSearchParams(location.search).get('preview') === 'primitives'
@@ -57,7 +56,7 @@ async function start(): Promise<void> {
     const locale = new URLSearchParams(location.search).get('lang') === 'en' ? 'en' : 'fr';
     mount(PrimitivePreview, { target, props: { locale } });
   } else {
-    mount(SettingsView, { target });
+    mount(SettingsView, { target, props: { systemLanguage: language, mockLaunch } });
   }
   await tick();
 

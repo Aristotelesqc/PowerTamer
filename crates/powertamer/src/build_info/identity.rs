@@ -1,4 +1,4 @@
-//! Build identity rules shared by the build script and the version tests.
+//! Build identity rules shared by the core, Tauri host and version tests.
 
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct GitIdentity {
@@ -39,9 +39,22 @@ impl VersionIdentity {
         version: &str,
         release_tag: Option<&str>,
         git: Option<&GitIdentity>,
+        channel: Option<&str>,
     ) -> Result<Self, &'static str> {
+        let channel = match channel {
+            None if release_tag.is_some() => "stable",
+            None | Some("local") => "local",
+            Some("pr") => "pr",
+            Some("dev") => "dev",
+            Some("stable") => "stable",
+            Some(_) => return Err("unknown POWERTAMER_BUILD_CHANNEL"),
+        };
+
         let dirty = git.is_some_and(|git| git.dirty);
         if let Some(tag) = release_tag {
+            if channel != "stable" {
+                return Err("POWERTAMER_RELEASE_TAG requires the stable build channel");
+            }
             if tag.strip_prefix('v') != Some(version) {
                 return Err("tag does not match the Cargo package version");
             }
@@ -54,17 +67,28 @@ impl VersionIdentity {
             return Ok(Self {
                 semver: version.to_owned(),
                 label: tag.to_owned(),
-                channel: "stable",
+                channel,
                 dirty,
             });
+        }
+
+        if channel == "stable" && git.is_none() {
+            return Err("the stable build channel requires Git metadata");
+        }
+        if channel != "local" && dirty {
+            return Err("the working tree has tracked changes");
         }
 
         let suffix = if dirty { "+dirty" } else { "" };
         Ok(Self {
             semver: format!("{version}-local{suffix}"),
             label: format!("v{version}-local"),
-            channel: "local",
+            channel,
             dirty,
         })
+    }
+
+    pub(super) fn allows_mock(&self) -> bool {
+        matches!(self.channel, "local" | "pr" | "dev")
     }
 }

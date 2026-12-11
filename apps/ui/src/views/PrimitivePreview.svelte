@@ -5,6 +5,7 @@
   import NavigationView from '../components/NavigationView.svelte';
   import NumberInput from '../components/NumberInput.svelte';
   import PopupMenu from '../components/PopupMenu.svelte';
+  import RadioGroup from '../components/RadioGroup.svelte';
   import Select from '../components/Select.svelte';
   import SettingsCard from '../components/SettingsCard.svelte';
   import SettingsExpander from '../components/SettingsExpander.svelte';
@@ -45,6 +46,7 @@
 
   let collapsedSampleOpen = $state(false);
   let expandedSampleOpen = $state(true);
+  let radio = $state('balanced');
   let selection = $state('');
   let sliderValue = $state(45);
   let numberValue = $state(30);
@@ -162,6 +164,19 @@
         {/snippet}
       </SettingsCard>
     {/each}
+  </section>
+
+  <section>
+    <RadioGroup
+      title={text('preview-radio-title')}
+      options={[
+        { value: 'balanced', title: text('preview-option-balanced'), description: text('preview-radio-balanced') },
+        { value: 'unavailable', title: text('preview-option-unavailable'), description: text('preview-radio-unavailable'), disabled: true },
+        { value: 'efficient', title: text('preview-option-efficient'), description: text('preview-radio-efficient') },
+      ]}
+      value={radio}
+      onRequestChange={(value) => { radio = value; }}
+    />
   </section>
 
   <section>

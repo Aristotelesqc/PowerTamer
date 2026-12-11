@@ -5,6 +5,7 @@
     title: string;
     description?: string;
     summary?: string;
+    note?: string;
     icon?: Snippet;
     expanded?: boolean;
     disabled?: boolean;
@@ -13,13 +14,14 @@
   }
 
   let {
-    title, description, summary, icon, expanded = false, disabled = false,
+    title, description, summary, note, icon, expanded = false, disabled = false,
     onRequestExpanded, children,
   }: Props = $props();
   const id = $props.id();
   const titleId = `${id}-title`;
   const descriptionId = `${id}-description`;
   const summaryId = `${id}-summary`;
+  const noteId = `${id}-note`;
   const bodyId = `${id}-body`;
   let header = $state<HTMLButtonElement>();
   let body = $state<HTMLDivElement>();
@@ -38,7 +40,7 @@
     aria-expanded={expanded}
     aria-controls={bodyId}
     aria-labelledby={titleId}
-    aria-describedby={[description && descriptionId, summary && summaryId].filter(Boolean).join(' ') || undefined}
+    aria-describedby={[description && descriptionId, summary && summaryId, note && noteId].filter(Boolean).join(' ') || undefined}
     onclick={() => onRequestExpanded(!expanded)}
   >
     {#if icon}
@@ -51,13 +53,16 @@
       {/if}
     </span>
     {#if summary}<span class="pt-expander-value" id={summaryId}>{summary}</span>{/if}
+    {#if note}<span class="pt-expander-note" id={noteId}>{note}</span>{/if}
     <span class="pt-expander-chevron" aria-hidden="true">
       <svg viewBox="0 0 12 12" focusable="false">
         <path d="M1.65 4.15a.5.5 0 0 1 .7 0L6 7.79l3.65-3.64a.5.5 0 0 1 .7.7l-4 4a.5.5 0 0 1-.7 0l-4-4a.5.5 0 0 1 0-.7Z" />
       </svg>
     </span>
   </button>
-  <div class="pt-expander-body" id={bodyId} hidden={!expanded} inert={disabled} bind:this={body}>
-    {@render children()}
+  <div class="pt-expander-body" id={bodyId} hidden={!expanded} inert={!expanded || disabled || undefined} bind:this={body}>
+    <div class="pt-expander-content">
+      {@render children()}
+    </div>
   </div>
 </div>

@@ -14,7 +14,7 @@ struct Fixture {
 }
 
 #[derive(Deserialize)]
-struct Step {
+pub(super) struct Step {
     client: String,
     #[serde(flatten)]
     operation: Operation,
@@ -39,10 +39,23 @@ struct RawFrame {
     repeat: Option<u8>,
 }
 
-const TEST_DEADLINE: Duration = Duration::from_secs(5);
+pub(super) const TEST_DEADLINE: Duration = Duration::from_secs(5);
 
 fn with_mock<F, T>(scenarios: Scenarios, check: F)
 where
+    F: FnOnce(String) -> T,
+    T: Future<Output = ()>,
+{
+    with_pipe(
+        |name, session| async move { serve(&name, session, MockStore::new(scenarios)).await },
+        check,
+    );
+}
+
+pub(super) fn with_pipe<S, Service, F, T>(start: S, check: F)
+where
+    S: FnOnce(String, Option<u32>) -> Service,
+    Service: Future<Output = io::Result<()>> + Send + 'static,
     F: FnOnce(String) -> T,
     T: Future<Output = ()>,
 {
@@ -54,27 +67,24 @@ where
         let session = windows_pipe::session_id();
         let id = windows_pipe::new_instance_id().unwrap();
         let name = format!("{}.Test.{id}", windows_pipe::pipe_name(session));
-        let mock_name = name.clone();
-        let server =
-            tokio::spawn(
-                async move { serve(&mock_name, session, MockStore::new(scenarios)).await },
-            );
+        let server = tokio::spawn(start(name.clone(), session));
         tokio::task::yield_now().await;
         if server.is_finished() {
-            panic!("mock pipe failed to start: {:?}", server.await);
+            panic!("fixture pipe failed to start: {:?}", server.await);
         }
         check(name).await;
         server.abort();
+        let _ = server.await;
     });
 }
 
-async fn read(peer: &mut NamedPipeClient) -> Result<Value, FrameError> {
+pub(super) async fn read(peer: &mut NamedPipeClient) -> Result<Value, FrameError> {
     timeout(TEST_DEADLINE, receive(peer))
         .await
         .expect("fixture timed out reading a frame")
 }
 
-async fn steps(name: String, steps: Vec<Step>) {
+pub(super) async fn steps(name: String, steps: Vec<Step>) {
     let mut peers = BTreeMap::new();
     let mut subscriptions = BTreeMap::<String, Value>::new();
     for (index, step) in steps.into_iter().enumerate() {
@@ -154,33 +164,106 @@ async fn steps(name: String, steps: Vec<Step>) {
 }
 
 fn fixture(key: &str) {
-    let mut cases: BTreeMap<String, Fixture> =
-        serde_json::from_str(include_str!("../../tests/fixtures/core-pipe.json")).unwrap();
     let Fixture {
         scenarios,
         steps: script,
-    } = cases.remove(key).unwrap();
+    } = load_fixture(key);
     with_mock(scenarios, |name| steps(name, script));
 }
 
-macro_rules! fixtures {
+fn load_fixture(key: &str) -> Fixture {
+    let mut cases: BTreeMap<String, Fixture> =
+        serde_json::from_str(include_str!("../../tests/fixtures/core-pipe.json")).unwrap();
+    cases.remove(key).unwrap()
+}
+
+macro_rules! shared_fixtures {
     ($($name:ident),+ $(,)?) => {
-        $(#[test] fn $name() { fixture(stringify!($name)); })+
+        $(#[test] fn $name() {
+            let key = stringify!($name);
+            fixture(key);
+            real::tests::run_fixture(load_fixture(key).steps);
+        })+
     };
 }
 
-fixtures!(
+shared_fixtures!(
     section_read_write,
     atomic_validation,
-    authorization,
     malformed_json,
     invalid_utf8,
     length_limits,
     version_mismatch,
     disconnect_reconnect,
     handshake_required,
-    mock_provenance,
+    config_contract,
 );
+
+#[test]
+fn authorization() {
+    fixture("authorization");
+}
+
+#[test]
+fn mock_provenance() {
+    fixture("mock_provenance");
+}
+
+#[test]
+fn mock_pipe_coexists_with_real_namespace_and_rejects_a_duplicate_canonical_tag() {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    runtime.block_on(async {
+        let session = Some(windows_pipe::session_id().unwrap());
+        let id = windows_pipe::new_instance_id().unwrap();
+        let raw_tag = id.replace('-', "");
+        let tag = MockPipeTag::parse(&raw_tag).unwrap();
+        let name = windows_pipe::mock_pipe_name(session, &tag).unwrap();
+        let duplicate = MockPipeTag::parse(&raw_tag.to_ascii_uppercase()).unwrap();
+        let duplicate_name = windows_pipe::mock_pipe_name(session, &duplicate).unwrap();
+        assert_eq!(name, duplicate_name);
+
+        // Keep the real-namespace fixture off the resident core's canonical name.
+        let real_name = format!("{}.Test.{id}", windows_pipe::pipe_name(session));
+        let _real_listener = windows_pipe::listen(&real_name, true).unwrap();
+        let server =
+            tokio::spawn(
+                async move { serve(&name, session, MockStore::new(Scenarios::new())).await },
+            );
+        tokio::task::yield_now().await;
+        assert_eq!(
+            windows_pipe::listen(&duplicate_name, true)
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::PermissionDenied
+        );
+        let mut client = windows_pipe::open(&duplicate_name).unwrap();
+        let hello = Hello {
+            kind: HelloType::Hello,
+            protocol_version: VERSION,
+            supported_versions: vec![VERSION],
+            client_name: "conformance".into(),
+            client_version: "0.1.0".into(),
+            client_instance_id: id,
+        };
+        send(&mut client, &hello).await.unwrap();
+        let welcome: Welcome = serde_json::from_value(read(&mut client).await.unwrap()).unwrap();
+        assert_eq!(welcome.mode, Mode::Mock);
+        assert_eq!(welcome.session_id, session);
+        server.abort();
+    });
+}
+
+#[cfg(powertamer_mock)]
+#[test]
+fn mock_startup_requires_a_windows_session() {
+    assert!(matches!(
+        run_mock(Scenarios::new(), MockPipeTag::default(), None),
+        Err(MockPipeError::MissingSession)
+    ));
+}
 
 #[test]
 fn first_instance_remains_exclusive_with_eight_clients_and_reconnect() {
@@ -306,7 +389,7 @@ fn failed_slot_is_replaced_while_healthy_clients_keep_their_connections() {
         let patch = request(
             "patch",
             "section.patch",
-            json!({"section":"general", "expected_revision":1, "patches":{"tray_icon_enabled":{"op":"override", "value":true}}}),
+            json!({"section":"general", "expected_revision":1, "patches":{"locale":{"op":"override", "value":"fr-CA"}}}),
         );
         send(&mut replacement, &patch).await.unwrap();
         assert_eq!(read(&mut replacement).await.unwrap()["result"]["revision"], 2);

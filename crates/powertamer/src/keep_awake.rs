@@ -54,6 +54,11 @@ impl<A: PowerRequests> KeepAwake<A> {
         self.request_may_be_held()
     }
 
+    #[cfg(windows)]
+    pub const fn enabled(&self) -> bool {
+        self.enabled
+    }
+
     /// A failed clear and close can leave an earlier request masking external holders.
     pub const fn request_may_be_held(&self) -> bool {
         matches!(
@@ -75,8 +80,6 @@ impl<A: PowerRequests> KeepAwake<A> {
         let was_enabled = std::mem::replace(&mut self.enabled, enabled);
         if enabled {
             if !was_enabled
-                || self.reason_pending
-                || self.retiring.is_some()
                 || !matches!(
                     self.handle,
                     Some(RequestHandle {
@@ -86,20 +89,28 @@ impl<A: PowerRequests> KeepAwake<A> {
                 )
             {
                 self.refresh(&mut report);
+            } else {
+                Self::release_handle(&mut self.api, &mut self.retiring, &mut report);
             }
         } else {
             self.release(&mut report);
         }
     }
 
-    pub fn set_reason(&mut self, reason: String, mut report: impl FnMut(PowerFailure)) {
+    /// Returns whether an enabled request attempted replacement with the current reason.
+    pub fn set_reason(&mut self, reason: String, mut report: impl FnMut(PowerFailure)) -> bool {
         if self.reason != reason {
             self.reason = reason;
             self.reason_pending = true;
         }
         if self.enabled && self.reason_pending {
             self.refresh(&mut report);
+            return true;
         }
+        if self.enabled {
+            Self::release_handle(&mut self.api, &mut self.retiring, &mut report);
+        }
+        false
     }
 
     #[cfg(test)]
@@ -112,7 +123,7 @@ impl<A: PowerRequests> KeepAwake<A> {
         observation: Observation,
         mut report: impl FnMut(PowerFailure),
         after_release: impl FnOnce(),
-    ) {
+    ) -> bool {
         match observation {
             Observation::ResumeAutomatic | Observation::ResumeSystem
             // Legacy PBT_APMRESUMECRITICAL, left as raw evidence for the monitor runtime.
@@ -121,7 +132,7 @@ impl<A: PowerRequests> KeepAwake<A> {
             Observation::PowerSource(source) if self.source != Some(source) => {
                 self.source = Some(source);
             }
-            _ => return,
+            _ => return false,
         }
         let was_held = self.request_may_be_held();
         if self.enabled {
@@ -132,6 +143,7 @@ impl<A: PowerRequests> KeepAwake<A> {
         if was_held && !self.request_may_be_held() {
             after_release();
         }
+        true
     }
 
     fn refresh(&mut self, report: &mut impl FnMut(PowerFailure)) {

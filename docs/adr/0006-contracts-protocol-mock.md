@@ -54,9 +54,44 @@ provenance fields and retain their simulated origin.*
 *The versioned named-pipe framing, ACLs, language-neutral error/state model, core-computed action
 eligibility, and mock provenance boundary stand.*
 
+*Partially superseded by [ADR 0007](0007-elevated-helper.md) (2026-12-05): the separate
+`powertamer-elevated` executable in Context becomes elevated roles of the same `powertamer.exe`,
+a protected copy started by fixed Task Scheduler roles over its own private pipe, never through
+the section 2 session-pipe check. The sole-journal statement in section 4 (item 3) holds for
+v0.1 monitors; privileged records live in the helper's protected store (#78). The section
+contracts, the session-pipe trust model and section 2's no-passthrough rule stand.*
+
+*Partially superseded by [ADR 0016](0016-persistent-mutations.md) (2026-12-05), §2: the
+sole-journal statement in section 4 (item 3) holds for v0.1 monitors; other persistent
+mutations use ADR 0016's journal. Section contracts, the pipe and the mock boundary stand.*
+
+*Partially superseded by [ADR 0018](0018-isolated-mock-instance.md) (2026-12-07): section 2's
+pipe naming and session-ID fallback change for mock mode only. Mock targets use
+`\\.\pipe\PowerTamer.Mock.v1.s<session_id>.<tag>` with canonical lowercase tags and require a
+successful session-ID lookup. ADR 0018 extends section 2 with symmetric UI handshake mode
+enforcement, section 3 with an opt-in mock tray and distinct visual identity, and section 5 with
+isolated Settings activation and profiles, read-only presentation boundaries, and compile-time
+exclusion from `stable` builds. The real pipe and its `s-unknown` fallback, the user SID DACL,
+local-client checks, initial pipe ownership and peer executable verification, same-user trust
+model, framing, queues, and section contracts stand. So do the mock provenance requirements and
+the prohibitions on real hardware and journal writes.*
+
+*Partially superseded by and extended by [ADR 0020](0020-real-core-contract-extensions.md)
+(2026-12-08): §1 (and the matching `TrayState` fields in §3) adds `"unavailable"` to the closed
+v1 `effective_tier` and `control_mode` sets, adds per-session keep-awake observations, and
+allows `active: null` on passive `competing_keep_awake` detections. §2 adds typed
+`error.details.write_outcome` outcomes for failed section writes. Versioned framing, ACLs,
+the section structure, and mock provenance rules still apply.*
+
 ## Decision
 
 ### 1. Section contracts
+
+*Partially superseded by and extended by [ADR 0020](0020-real-core-contract-extensions.md#decision)
+(2026-12-08):* `effective_tier` and `control_mode` add `"unavailable"` within v1;
+`keepAwake.observed_context` reports per-session `session_enabled`, `active` (`Option<bool>`),
+`apply_error`, `reason_error`, and `apply_pending`; passive `competing_keep_awake` entries
+allow `active: null`. The four-layer separation, section registry, and write-role rules stand.
 
 #### Section registry and uniform envelope
 
@@ -505,6 +540,19 @@ Aligned with ADR 0004 (sections 2 and 4):
 ---
 
 ### 3. Tray status & badge contract (`#14`, `#63`)
+
+*Partially superseded by [ADR 0019](0019-monitor-loss-at-return.md#decision) (2026-12-07):* In
+badge precedence and the Consequences badge mapping, confirmed loss at recovery exhaustion
+qualifies for `error`, while `restore_unverified` stays visible in status and diagnostics and loses
+its standalone `warning` trigger. Tooltip and menu data support a named loss status and one
+localized balloon per incident per core session, cleared on confirmed return. Both ordinary tray
+menus drop “Turn monitors back on”. The other badge triggers, glyphs, single-badge order, Fluent
+formatting, shared tray state and hide-tray fallback still apply.
+
+*Partially superseded by [ADR 0020](0020-real-core-contract-extensions.md#1-report-unavailable-tier-state-in-v1)
+(2026-12-08):* `TrayState.effective_tier` and `TrayState.control_mode` add `"unavailable"`
+matching §1 when the tier engine is unimplemented or unavailable. Glyphs, badge precedence,
+and the hide-tray fallback still apply.
 
 #### Glyphs and single-most-severe badge precedence
 

@@ -5,16 +5,17 @@
     title: string;
     description?: string;
     icon?: Snippet;
+    variant?: 'stacked';
     children?: Snippet<[titleId: string, descriptionId: string | undefined]>;
   }
 
-  let { title, description, icon, children }: Props = $props();
+  let { title, description, icon, variant, children }: Props = $props();
   const id = $props.id();
   const titleId = `${id}-title`;
   const descriptionId = `${id}-description`;
 </script>
 
-<section class="pt-card" aria-labelledby={titleId}>
+<section class="pt-card" data-variant={variant} aria-labelledby={titleId}>
   <div class="pt-card-heading">
     {#if icon}
       <span class="pt-card-icon" aria-hidden="true">{@render icon()}</span>
