@@ -27,7 +27,7 @@ export function createOverlayController() {
       grid: 4,
       showGrid: true,
       showBounds: true,
-      containers: ['nav', 'main', '.pt-card', '.pt-card-heading', '.pt-card-control', '.pt-expander'],
+      containers: ['nav', 'main', 'section', 'article'], // generic defaults; hosts pass their own selectors
       select: null,
     };
     const colors = {

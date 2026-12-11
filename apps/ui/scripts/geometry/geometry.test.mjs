@@ -46,6 +46,11 @@ test('the core references no Playwright, DOM, PowerTamer or framework code', () 
   }
 });
 
+test('the overlay knows no PowerTamer selectors', () => {
+  const code = source('overlay.mjs').replace(/\/\/.*$/gm, '');
+  assert.doesNotMatch(code, /\.pt-[a-z]|powertamer/i);
+});
+
 test('the factories run isolated, as playwright-cli run-code inlines them', () => {
   const isolated = vm.runInNewContext(`(${createGeometryCore})()`, {});
   assert.equal(isolated.DEFAULT_TOLERANCE_PX, 0.5);

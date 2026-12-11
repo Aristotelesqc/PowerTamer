@@ -120,9 +120,10 @@ async (page) => {
     if (!$cold) { throw 'Cold-disconnected mock verification did not pass.' }
     $core = Start-OwnedProcess $corePath "--mock --mock-pipe=$tag"
     if ($core.WaitForExit(500)) { throw "The isolated evidence mock exited with code $($core.ExitCode)." }
+    if ($Overlay -and $GeometryTest) { throw 'Pass either -Overlay or -GeometryTest, not both.' }
     if ($Overlay) {
         $optionsFile = Join-Path $output 'overlay-options.json'
-        [IO.File]::WriteAllText($optionsFile, "{`"overlay`":$GeometryOptions}")
+        [IO.File]::WriteAllText($optionsFile, (@{ overlay = ($GeometryOptions | ConvertFrom-Json) } | ConvertTo-Json -Compress -Depth 10))
         $composed = Join-Path $output 'overlay-run.js'
         node (Join-Path $PSScriptRoot 'geometry/compose.mjs') (Join-Path $PSScriptRoot 'overlay-attach.playwright.js') `
             --options-file $optionsFile --out $composed

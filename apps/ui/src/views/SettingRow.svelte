@@ -207,14 +207,6 @@
         {:else if setting?.conflict_or_skip_reason}
           <small>{t(reasonKey(setting.conflict_or_skip_reason, 'ui-reason-skipped'))}</small>
         {/if}
-        {#if !reason && baselineOverride && field.kind === 'number'}
-          <div>
-            <Button variant="subtle" aria-disabled={busy || undefined}
-              aria-label={t('ui-reset-setting', { setting: title })} onclick={reset}>
-              {t('ui-reset')}
-            </Button>
-          </div>
-        {/if}
       </div>
     {/snippet}
   </SettingsCard>
