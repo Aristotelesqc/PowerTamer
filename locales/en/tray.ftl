@@ -6,6 +6,7 @@ tray-status-keep-awake-release-pending = Keep-awake off, request may remain
 tray-status-keep-awake-toggle-failed = Keep-awake setting not saved
 tray-status-keep-awake-apply-failed = Keep-awake setting could not be applied
 tray-status-monitor-attention = A monitor needs attention
+tray-monitor-unnamed = Unnamed monitor
 tray-status-monitor-lost = { $monitor } did not respond
 tray-status-monitor-failed = { $monitor } needs attention
 tray-status-monitor-unknown = { $monitor } discovery status is unknown

@@ -6,6 +6,7 @@ tray-status-keep-awake-release-pending = Maintien éveillé désactivé, demande
 tray-status-keep-awake-toggle-failed = Réglage de veille non enregistré
 tray-status-keep-awake-apply-failed = Réglage de veille non appliqué
 tray-status-monitor-attention = Un écran requiert votre attention
+tray-monitor-unnamed = sans nom
 tray-status-monitor-lost = L’écran { $monitor } n’a pas répondu
 tray-status-monitor-failed = L’écran { $monitor } requiert votre attention
 tray-status-monitor-unknown = La détection de l’écran { $monitor } est incertaine

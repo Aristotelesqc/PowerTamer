@@ -88,20 +88,21 @@ impl MonitorWorkerPool {
             } else {
                 continue;
             };
-            if let Some(name) = slot
+            // No name survives a core restart (ADR 0019 adds no journal field), so an empty
+            // name stands for "unnamed" and the tray renders its localized label.
+            let name = slot
                 .and_then(|slot| slot.monitor_name.clone())
                 .or_else(|| extract_edid_model_id(&entry.resource_id))
-            {
-                ordered.push((
-                    exhausted,
-                    key,
-                    MonitorAlert {
-                        record_id: entry.record_id,
-                        name,
-                        kind,
-                    },
-                ));
-            }
+                .unwrap_or_default();
+            ordered.push((
+                exhausted,
+                key,
+                MonitorAlert {
+                    record_id: entry.record_id,
+                    name,
+                    kind,
+                },
+            ));
         }
         ordered.sort_by(|(time_a, key_a, a), (time_b, key_b, b)| {
             (a.kind, time_a, key_a, &a.record_id).cmp(&(b.kind, time_b, key_b, &b.record_id))

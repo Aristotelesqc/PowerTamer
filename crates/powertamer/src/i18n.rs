@@ -95,12 +95,25 @@ pub fn tray_text_with_monitor(
     monitor: Option<&str>,
     report: impl FnMut(&str, &str),
 ) -> String {
+    let catalog = catalog_for(tag);
+    let mut report = report;
+    // An empty name means the monitor is unnamed: use the localized label instead.
+    let unnamed = monitor.filter(|monitor| monitor.is_empty()).map(|_| {
+        resolve_args(
+            "tray-monitor-unnamed",
+            catalog,
+            tray_source,
+            None,
+            &mut report,
+        )
+    });
+    let monitor = unnamed.as_deref().or(monitor);
     let args = monitor.map(|monitor| {
         let mut args = FluentArgs::new();
         args.set("monitor", monitor);
         args
     });
-    resolve_args(key, catalog_for(tag), tray_source, args.as_ref(), report)
+    resolve_args(key, catalog, tray_source, args.as_ref(), report)
 }
 
 #[cfg(any(windows, test))]
@@ -236,6 +249,17 @@ mod tests {
     ];
 
     #[test]
+    fn empty_monitor_name_renders_the_localized_unnamed_label() {
+        let no_error = |locale: &str, code: &str| panic!("{locale}: {code}");
+        let english =
+            tray_text_with_monitor("tray-status-monitor-lost", Some("en"), Some(""), no_error);
+        assert!(english.contains("Unnamed monitor"), "{english}");
+        let french =
+            tray_text_with_monitor("tray-status-monitor-lost", Some("fr"), Some(""), no_error);
+        assert!(french.contains("sans nom"), "{french}");
+    }
+
+    #[test]
     fn effective_locale_uses_windows_for_system_and_catalog_fallback_for_pinned_tags() {
         for saved in [None, Some("system"), Some("invalid!")] {
             let preference = LocalePreference::from_saved(saved);
@@ -352,6 +376,7 @@ mod tests {
             "tray-status-ready",
             "tray-status-keep-awake",
             "tray-status-monitor-attention",
+            "tray-monitor-unnamed",
             "tray-status-journal-degraded",
             "tray-status-readonly",
             "tray-status-paused",
