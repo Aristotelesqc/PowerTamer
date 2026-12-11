@@ -35,6 +35,7 @@ a rule, read its source sections here.
 
 ## Under review
 
+None.
 
 ## Writing a new ADR
 

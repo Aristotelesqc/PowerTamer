@@ -167,8 +167,10 @@ and emits `POWERTAMER_BUILD_CHANNEL` for the core to read at compile time. The
 
 - **Auto-spawning `powertamer --mock` inside `powertamer-ui.exe`.** This blurs process ownership
   and couples Tauri startup to the mock server's lifecycle.
-- **Bypassing named pipes with an in-process TypeScript or Rust UI mock.** This leaves pipe
-  framing, reconnects, peer verification and tray behavior untested in live integration runs.
+- **Bypassing named pipes with an in-process TypeScript or Rust UI mock** *(ADR 0022, 2026-12-11,
+  allows a mock-only exploration adapter for unpromoted experiments only; this rejection stands for
+  integrated features)*. This leaves pipe framing, reconnects, peer verification and tray behavior
+  untested in live integration runs.
 - **Enabling the tray by default under `--mock`.** This clutters the notification area during
   headless development and CI fixture runs.
 - **Shipping `--mock-pipe` in `stable` behind a runtime flag.** This risks exposing the
