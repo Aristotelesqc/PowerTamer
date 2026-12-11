@@ -16,11 +16,34 @@ scheduled bounded documentation follow-up before dependent code lands — must: 
 contradicted normative text (such as `docs/spec.md` or `AGENTS.md`); (b) add dated, scoped
 `Partially superseded by` or `Amended by` notes in affected earlier ADRs naming the exact sections
 and surviving rules, without changing original dates or historical rationale; (c) update
-`docs/adr/README.md`; and (d) update the [consolidated summary](docs/adr/CURRENT.md) of decisions
-in force. Rule (d) also applies to any pull request that adds or changes an ADR, and CI enforces
-it. The summary is derived: when it disagrees with an ADR, the ADR wins and the summary is
-fixed. Dependent implementation must not proceed against contradictory normative text. `README.md` updates only to reflect actual product status (distinguishing implemented
-behavior, accepted decisions not yet implemented, and proposed features).
+`docs/adr/README.md`; and (d) update the [consolidated decisions digest](docs/adr/DECISIONS.md).
+Dependent implementation must not proceed against contradictory normative text. `README.md`
+updates only to reflect actual product status (distinguishing implemented behavior, accepted
+decisions not yet implemented, and proposed features).
+
+**Decisions digest:** [docs/adr/DECISIONS.md](docs/adr/DECISIONS.md) is a derived,
+non-normative digest of the decisions in force. Read it to find the decisions that bear on a
+task, then read the relevant original ADR sections and their applicable amendments and
+supersessions before implementing or reviewing governed behavior. Never use the digest alone as
+authorization to implement behavior, relax a guard or resolve a disagreement; the ADR governs and
+the digest is corrected.
+
+- **Keeping it current.** Any pull request that adds, changes or deletes an ADR updates the digest
+  in the same pull request; the `ADR digest` job of the CI gate enforces it and fails if the
+  digest is missing. A strictly non-semantic ADR edit (typo, link, formatting) may instead carry
+  the commit trailer `ADR-Digest-Exempt: <reason>`; it never covers a change to a decision,
+  status, applicability, amendment or supersession.
+- **Writing it.** Rationale, rejected alternatives, examples and low-level details may be
+  compressed or omitted. Obligations, prohibitions, authorization prerequisites, vetoes,
+  exceptions, activation conditions, safety boundaries and unresolved validation status may not
+  be dropped or relaxed: keep the qualifier and link to the complete guard. Keep proposed,
+  accepted, implemented and verified states distinct, and add no decision through paraphrase.
+- **Reviewing it.** Review the changed digest blocks against the new and surviving source
+  sections, preferably by an agent other than the author, and name the source sections and the
+  commit SHA reviewed. Check whether the digest permits something the source prohibits, turns a
+  necessary condition into a sufficient one, loses an obligation or applicability condition,
+  confuses statuses, reintroduces a superseded rule or drops a surviving one, and whether its
+  links recover the complete rule.
 
 `docs/research/` holds research inputs. They inform decisions; they are not decisions. Cite the
 ADR, not the research report. A new report goes to `docs/research/YYYY-MM-DD-<topic>.md`, its

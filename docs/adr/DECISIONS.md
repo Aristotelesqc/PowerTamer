@@ -1,14 +1,21 @@
-# Decisions in force
+# Consolidated Architecture Decisions
 
-This is a derived summary of the accepted ADRs as they stand today, with superseded rules
-removed. It tells a reader what is decided without following supersession chains across files.
+A derived, non-normative digest of the accepted ADRs as they stand today, with superseded rules
+removed. Use it to find the decisions that bear on a task without following supersession chains
+across files.
 
-- **The ADRs stay authoritative.** Each rule links to its source section. When this summary and
-  an ADR disagree, the ADR wins and this summary is fixed.
-- **Proposed ADRs are not in force.** They are listed under [Proposed](#proposed) only.
-- **Keep it current.** A pull request that adds, accepts, supersedes or amends an ADR updates
-  this file in the same pull request ([AGENTS.md](../../AGENTS.md#sources-of-truth)). CI fails
-  otherwise.
+> **Read before relying on it.** This digest is a navigation and context-compression aid. Before
+> implementing or reviewing behavior governed by an ADR, read the linked original sections and
+> their applicable amendments and supersessions. Never use the digest alone as authorization to
+> implement behavior, relax a guard or resolve a disagreement. When the digest and an ADR
+> disagree, the ADR governs and the digest is corrected.
+
+- It summarizes accepted design, not implemented or verified behavior. Implementation status
+  lives in issues and in the root `README.md`.
+- Proposed ADRs are not in force. They are listed under [Proposed](#proposed) only.
+- A pull request that adds, accepts, supersedes or amends an ADR updates this file in the same
+  pull request, following the authoring and review rules in
+  [AGENTS.md](../../AGENTS.md#sources-of-truth). CI fails otherwise.
 - "First official release" replaces the older `v0.1.0` point-in-time wording; "v0.1" still names
   a technical baseline ([ADR 0021 §4](0021-dev-before-first-release.md#4-release-anchored-wording-in-earlier-decisions)).
 
@@ -17,23 +24,24 @@ Last aligned with ADR 0021 (accepted 2026-12-10).
 ## ADR status and later changes
 
 The [ADR index](README.md) gives dates, dependencies, what each ADR supersedes and its issues.
-This table adds the reverse view: which later ADRs change each one.
+This table adds the reverse view: which later ADRs change each one, and how. "Conditionally"
+marks a change that is accepted but not yet in effect.
 
-| ADR | Status | Later changed by |
+| ADR | Status | Later changes (kind, sections) |
 |---|---|---|
-| [0001](0001-ui-stack.md) Settings window stack | accepted | 0017 (Icons row) |
-| [0002](0002-css-architecture.md) CSS architecture | accepted | 0017 (symbol glyphs) |
-| [0003](0003-interface-language.md) Interface language | accepted | 0010 (settles the open format question) |
-| [0004](0004-tier-state-machine.md) Tier state machine | accepted | amended by 0008, 0013, 0014, 0015; 0016 (§7 Active baseline); 0011 (Away display policy, when its replacement ships) |
-| [0005](0005-mutation-journal.md) Mutation journal | accepted | 0012 (§2 connection evidence, §3 restore-only exception); 0016 (§6 uninstall default); 0019 (§§3–4 recovery evidence); 0011 (model quirks, when its replacement ships) |
-| [0006](0006-contracts-protocol-mock.md) Contracts, protocol, mock | accepted | 0007 (helper executable); amended by 0008, 0013, 0014, 0015; 0016 (§4 sole journal); 0018 (§2 mock pipe naming); 0019 (§3 badges); 0020 (§1 `unavailable`, keep-awake fields, §2 write outcomes); 0011 (monitor off command, when its replacement ships) |
+| [0001](0001-ui-stack.md) Settings window stack | accepted | Partially superseded by 0017 (Decision, Icons row) |
+| [0002](0002-css-architecture.md) CSS architecture | accepted | Partially superseded by 0017 (Decision, icon paragraph, for symbol glyphs only) |
+| [0003](0003-interface-language.md) Interface language | accepted | Open library and format question settled by 0010 |
+| [0004](0004-tier-state-machine.md) Tier state machine | accepted | Amended by 0008, 0013, 0014, 0015 (alignment notes in Context); partially superseded by 0016 (§1 default `Active` baseline, through 0016 §7); conditionally amended by 0011 (§1 Away display policy and HPD, once 0011's replacement ships) |
+| [0005](0005-mutation-journal.md) Mutation journal | accepted | Amended by 0012 (§2, optional `connection` evidence); partially superseded by 0012 (§3, restore-only exception for a missing exact identity); partially superseded by 0016 (§6, uninstall deletion default); partially superseded by 0019 (§§3–4, recovery evidence); conditionally amended by 0011 (Context, §1 model exceptions, §3 quirk trigger, §7 model fields, once 0011's replacement ships) |
+| [0006](0006-contracts-protocol-mock.md) Contracts, protocol, mock | accepted | Partially superseded by 0007 (Context, separate elevated executable); amended by 0008, 0013, 0014, 0015 (alignment notes); partially superseded by 0016 (§4, sole-journal statement scoped to v0.1 monitors); partially superseded and extended by 0018 (§2 mock pipe naming and session-ID fallback; extends §§2, 3, 5); partially superseded by 0019 (§3 badge precedence and tray menu); partially superseded and extended by 0020 (§§1, 3 closed value sets; extends §1 keep-awake observations, §2 write outcomes); conditionally amended by 0011 (§1 monitor off command, §5 fixtures, once 0011's replacement ships) |
 | [0007](0007-elevated-helper.md) Elevated helper | accepted | — |
-| [0008](0008-process-rules.md) Process rules | accepted | amended by 0014, 0015 (§6) |
-| [0009](0009-releases-channels-updater.md) Releases and updater | accepted | 0007 (helper packaging); 0016 (§3 drain and schema ceilings); 0019 (§3 gate 4); 0021 (§2 activation staging, §1 bump rules before the first official release) |
+| [0008](0008-process-rules.md) Process rules | accepted | Amended by 0014 and 0015 (§6) |
+| [0009](0009-releases-channels-updater.md) Releases and updater | accepted | Partially superseded by 0007 (Context, §3 helper packaging and trust boundary); partially superseded by 0016 (§3 drain and schema ceilings cover every journal); partially superseded by 0019 (§3 hard safety gate 4); partially superseded and extended by 0021 (§2 activation staging and the tied §1 bump rules, until the first official release; extends §1 build identity and §2 promotions) |
 | [0010](0010-message-catalogs.md) Message catalogs | accepted | — |
-| [0011](0011-monitor-capabilities.md) Monitor capabilities | accepted, takes effect when its replacement ships | — |
-| [0012](0012-connector-scoped-monitor-recovery.md) Connector-scoped recovery | accepted | 0019 (Consequences) |
-| [0013](0013-collection-layer.md) Collection layer | accepted | amended by 0008, 0014, 0015 |
+| [0011](0011-monitor-capabilities.md) Monitor capabilities | accepted; its replacement and the amendments it makes take effect only once that replacement ships | — |
+| [0012](0012-connector-scoped-monitor-recovery.md) Connector-scoped recovery | accepted | Amended by 0019 (Consequences) |
+| [0013](0013-collection-layer.md) Collection layer | accepted | Amended by 0008, 0014, 0015 (alignment notes in Context) |
 | [0014](0014-profiles.md) Profiles | accepted | — |
 | [0015](0015-fans.md) Fans and sensors | accepted | — |
 | [0016](0016-persistent-mutations.md) Persistent mutations | accepted | — |
@@ -42,7 +50,7 @@ This table adds the reverse view: which later ADRs change each one.
 | [0019](0019-monitor-loss-at-return.md) Monitor loss at return | accepted | — |
 | [0020](0020-real-core-contract-extensions.md) Real core contract extensions | accepted | — |
 | [0021](0021-dev-before-first-release.md) `dev` before the first release | accepted | — |
-| [0022](0022-mock-profiles.md) Mock profiles | proposed | — |
+| [0022](0022-mock-profiles.md) Mock profiles | proposed, not in force | Would partially supersede 0006 §5 and extend 0006 §2 and 0018 §§1–5 if accepted |
 
 ## Process and repository
 
@@ -101,6 +109,13 @@ This table adds the reverse view: which later ADRs change each one.
   tier and control, desired settings and verified applied settings stay four separate layers; a
   selected tier is never proof of application. Unknown evidence is never positive presence.
   [ADR 0004 §1](0004-tier-state-machine.md#1-tier-contract-and-separation-of-concerns)
+- `Away` keeps normal compute and may apply the unattended display policy. `Drowsy` adds only
+  transient, reversible low-load restrictions, and GPU restrictions only when relevant GPU load
+  is known. Neither tier enters S3, S0ix or Away Mode, breaks network or remote reachability,
+  alters per-process rules or validated hardware baselines, or disables safety mechanisms.
+  Stale, missing or failed evidence falls back toward normal performance, which is an intent and
+  never reported as achieved when rollback failed.
+  [ADR 0004 §§1, 8](0004-tier-state-machine.md#8-safety-and-requirements-on-adr-0005)
 - Control precedence: `Shutdown > Disabled > Pause > Manual override > Remote-stream lease >
   Automatic`. Ownership yields and live-lease display yield apply at every level. Automatic
   transitions never go straight from `Active` to `Drowsy`.
@@ -122,27 +137,39 @@ This table adds the reverse view: which later ADRs change each one.
   into the user's active scheme as-is. [ADR 0016 §7](0016-persistent-mutations.md#7-powertamer-power-scheme-owner-decision-2026-12-05-132)
 - One collection layer per user session serves tiers, telemetry, widgets and process rules: one
   acquisition path per source, merged demand, sampling only for active demand, visible telemetry
-  up to 1 Hz. Only suspend and shutdown stop all collection. Quiet `Active` keeps 0 periodic
-  wake-ups. [ADR 0013](0013-collection-layer.md#decision)
+  up to 1 Hz. Only suspend and shutdown stop all collection. Quiet `Active` without extra demand
+  keeps 0 periodic wake-ups. [ADR 0013](0013-collection-layer.md#decision)
 
 ## Monitors
 
-- New Off requires per-instance opt-in, exact instance identity, the local console and every
-  journal guard. Records carry causation confidence (`confirmed`, `presumed`, `uncertain`), not
+- New Off requires an opted-in instance, exact instance identity, writes only from the
+  console-holding session and every journal guard. Records carry causation confidence (`confirmed`, `presumed`, `uncertain`), not
   proof of ownership. [ADR 0005 §1](0005-mutation-journal.md#1-ownership-confidence-pre-write-checks-and-yield)
 - Until ADR 0011's replacement ships, the v0.1 model-quirk guards apply. Once it ships, monitors
   are identified per instance and connection, capabilities are learned from complete off/wake
   cycles, the user picks a desired mode and the core computes an eligible one, and the model table
   is retired. [ADR 0011](0011-monitor-capabilities.md#decision)
-- Recovery first targets the exact instance. If it is missing, ADR 0012 allows one connector-scoped
-  On write to a single live same-model candidate on the recorded adapter and target, with a
-  non-On pre-read and an On read-back on the same handle. Offline `--restore-owned` requires exact
-  identity. [ADR 0012 §2](0012-connector-scoped-monitor-recovery.md#2-restore-when-the-exact-instance-is-missing)
-- After a recorded disappearance, the exact instance's return on an active display path retires
-  the record as `resolved_by_active_path` without a DDC write. Exhausted loss shows the error badge,
-  a status line and one balloon per incident per core session. Retained lost or
-  `restore_unverified` records block automatic update apply. The tray no longer offers "Turn
-  monitors back on". [ADR 0019](0019-monitor-loss-at-return.md#decision)
+- Recovery first targets the exact instance. Only when it is missing, and only in the resident
+  core, may a record that authorizes owned restore permit one connector-scoped On write to exactly
+  one live same-model candidate on the recorded adapter and target ID. This is conditional on
+  every eligibility rule and veto in ADR 0012 §2, including an unambiguous live mapping and handle,
+  non-contradicting connection and EDID evidence, and no other known instance of the same model in
+  configuration or the journal (opted-out ones included). A non-On pre-read and an On read-back on
+  the same handle are necessary, not sufficient. A record without connection evidence recovers by
+  exact identity only, and offline `--restore-owned` always requires exact identity.
+  [ADR 0012 §2](0012-connector-scoped-monitor-recovery.md#2-restore-when-the-exact-instance-is-missing)
+- After a recorded disappearance of the exact instance in the same unresolved Off lineage, its
+  fresh return on an active display path may resolve recovery as `resolved_by_active_path`
+  without a DDC write. This is subject to every authorization, ownership, freshness and DDC-veto
+  condition in ADR 0019 §1 (authorized unlocked local console, no remote session, live lease or
+  shutdown, commit-time generation and journal checks, no current non-On read). A connector-only
+  match cannot use this path. Unknown or ambiguous evidence, or a failed guard, retains the record.
+  [ADR 0019 §1](0019-monitor-loss-at-return.md#1-record-disappearance-and-recognize-return)
+- Exhausted loss, confirmed by fresh discovery, shows the error badge, a status line and one
+  balloon per incident per core session. A cleared alert is not durable recovery: it authorizes
+  neither a new Off nor automatic update apply. A new Off for the instance is blocked while its
+  prior record is unresolved. The tray no longer offers "Turn monitors back on".
+  [ADR 0019 §§2, 4](0019-monitor-loss-at-return.md#2-report-exhausted-loss)
 
 ## Persistent mutations and recovery
 
@@ -155,22 +182,30 @@ This table adds the reverse view: which later ADRs change each one.
   [ADR 0005 §§4–5](0005-mutation-journal.md#4-shutdown-sleep-resume-and-fast-startup)
 - Every other persistent mutation (process policy, Windows power policy, fans, others) follows
   ADR 0016: exact prior state, one serialized writer per journal, preflighted transactions with
-  required and optional groups, machine-wide exclusion for machine resources, and read-only
-  recovery projections. [ADR 0016 §§1–6](0016-persistent-mutations.md#decision)
+  required and optional groups, and machine-wide exclusion for machine resources. Restore only
+  while still owned and unchanged since PowerTamer's last verified write; unreadable or
+  conflicting state stays unresolved and fenced. A machine-wide scope stays read-only until its
+  cross-account gate passes its tests. [ADR 0016 §§1–6](0016-persistent-mutations.md#decision)
 - Windows power policy goes through one PowerTamer scheme, a copy of the user's active scheme
   where modules write only the settings they own. The module is active exactly when that scheme
   is active; a switch away by another actor disables it with a notification.
   [ADR 0016 §7](0016-persistent-mutations.md#7-powertamer-power-scheme-owner-decision-2026-12-05-132)
-- Uninstall runs `--restore-owned` and distinguishes verified, unverified and incomplete
-  outcomes; with unresolved recovery it keeps the minimum recovery store by default, with explicit
-  discard available. [ADR 0005 §6](0005-mutation-journal.md#6-uninstall-56),
+- Uninstall runs bounded offline restore under the same gates and reports verified, unverified
+  or incomplete outcomes. With unresolved recovery it keeps the minimum local recovery store by
+  default; export or a permitted discard happens only by explicit choice. It never removes a
+  driver or helper still needed for unresolved manual fan handback before automatic handback is
+  verified. Protected records and privileged cleanup follow ADR 0007's administrator maintenance
+  path. An explicit forget discards only permitted core evidence, is never reported as recovery,
+  and cannot clear protected evidence or bypass a live-write fence.
+  [ADR 0005 §6](0005-mutation-journal.md#6-uninstall-56),
   [ADR 0016 §4](0016-persistent-mutations.md#4-ownership-and-lifecycle-recovery)
 
 ## Privilege boundary
 
 - The core and UI never run elevated. Elevated roles are a protected Program Files copy of the
   same `powertamer.exe`, started by fixed Task Scheduler tasks after explicit administrator
-  consent for one enrolled account. [ADR 0007 §§1–2](0007-elevated-helper.md#1-roles-and-lifetime)
+  consent for one enrolled account. Read-only inventory and telemetry never start a helper;
+  data that ordinary access cannot read shows as unavailable. [ADR 0007 §§1–2](0007-elevated-helper.md#1-roles-and-lifetime)
 - The helper accepts a closed, typed command surface bounded by administrator-approved policy and
   verifies each operation itself; it never trusts the core's decision. A recovery-only role can
   only hand fans back to automatic mode. [ADR 0007 §§3–6](0007-elevated-helper.md#3-closed-command-surface)
@@ -179,18 +214,22 @@ This table adds the reverse view: which later ADRs change each one.
 
 - A process rule has one executable selector (full path preferred, basename by explicit choice)
   and typed settings, each with a verified setter, exact prior read and conditional restore. CPU
-  Sets by default, hard affinity only by explicit choice. Rules apply from the shared start event
-  source with no polling fallback; process writes wait for the ADR 0016 contract. Coexist with
-  Process Lasso by default and yield when it owns a setting.
+  Sets by default, hard affinity only by explicit choice. Rules apply from a qualified shared
+  start event source with no polling fallback; process writes wait for the #78 journal contract
+  (ADR 0016). Coexist with
+  Process Lasso by default and yield when it, or another tool, owns a setting or ownership is
+  unknown.
   [ADR 0008](0008-process-rules.md#decision)
 - Policy has three layers: `hardware_baseline`, `per_process_policy` and transient `tier_policy`.
   Profiles are typed partial configurations with immutable pinned revisions; meta-profiles pin
-  children. Triggers are one optional binding per tier plus one manual selection; a pure resolver
-  produces a deterministic plan with a preview. Saving a profile grants no write authority.
+  children. Triggers are one optional binding per tier plus one manual selection per core session, all off by
+  default; a pure resolver produces a deterministic plan with a preview. Saving a profile or
+  binding grants no module enablement, consent or write authority.
   [ADR 0014](0014-profiles.md#decision), [ADR 0008 §6](0008-process-rules.md#6-policy-layers-and-profiles)
 - Fans are a `fans` profile type driven by a pure engine, with two backends: the user's Fan
-  Control installation, or native adapters (NVML first). One writer per physical fan, verified
-  handback from any previous owner, and qualified fail-safe handback when the writer stops.
+  Control installation, or native adapters (such as NVML for NVIDIA GPUs), with privileged writes
+  through the helper. One writer per physical fan, verified handback from any previous owner
+  before claiming it, and qualified handback when the writer stops or stalls.
   [ADR 0015](0015-fans.md#decision)
 
 ## Contracts, protocol and mock
@@ -227,10 +266,20 @@ This table adds the reverse view: which later ADRs change each one.
   Only the core makes HTTPS requests, through WinHTTP; manifests are verified with Minisign and the
   swap is safe with `.prev` rollback. It is off on `local`, `pr` and non-installed builds.
   [ADR 0009 §3](0009-releases-channels-updater.md#3-signed-native-auto-updater)
-- Before a swap, every PowerTamer journal must drain and the helper's fan handback conditions must
-  hold; unresolved monitor records (except `resolved_by_active_path`) block automatic apply.
-  [ADR 0016 §2](0016-persistent-mutations.md#2-journal-and-writers-36-47),
+- Automatic apply happens only when every ADR 0009 §3 hard safety gate passes (no live lease, no
+  queued or in-flight DDC/CI job, not yielded, no degraded journal or unresolved record, no other
+  same-account session on the shared binaries) and every active claim is verifiably released.
+  Retained lost or `restore_unverified` monitor records keep blocking it; a durably retired
+  `resolved_by_active_path` record does not.
+  [ADR 0009 §3](0009-releases-channels-updater.md#safe-windows-binary-swap-and-startup-rollback-adr-0004-adr-0005),
   [ADR 0019 §3](0019-monitor-loss-at-return.md#3-apply-the-updater-gate)
+- Before any swap, both writers are fenced and every PowerTamer journal drains, under ADR 0009's
+  locks and schema ceilings. An explicit restart is a separate path: it may hand off quiescent
+  recovery records only if the successor and rollback build can read them through a compatible
+  authorized recovery path, and it defers on live or uncertain calls, journal faults or
+  unverified manual fan handback. The per-user swap never touches the protected deployment, which
+  ADR 0007 maintains. [ADR 0016 §§2, 4](0016-persistent-mutations.md#4-ownership-and-lifecycle-recovery),
+  [ADR 0007 §2](0007-elevated-helper.md#2-protected-deployment-and-release-verification)
 - The updater and `dev-channel` publication stay inactive until the owner enables them.
   [ADR 0021 §3](0021-dev-before-first-release.md#3-no-publication-until-the-owner-activates-it)
 
