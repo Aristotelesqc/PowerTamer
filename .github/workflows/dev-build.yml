@@ -48,7 +48,9 @@ jobs:
         run: |
           # The core ships beside the window executable; the window looks for it there.
           $core = (Resolve-Path "$env:CARGO_TARGET_DIR/release/powertamer.exe").Path
+          $semver = ((& $core --version | Out-String).Trim() -split ' ')[1]
           $config = [ordered]@{
+            version = $semver
             bundle = [ordered]@{
               active    = $true
               targets   = @('nsis')
