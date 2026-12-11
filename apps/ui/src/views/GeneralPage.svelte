@@ -35,9 +35,14 @@
 {#if themeSetting}
   <div class="theme" data-setting="theme" tabindex="-1">
     <RadioGroup title={t('general-theme')} description={t('general-theme-description')}
-      value={themeReason ? undefined : themeOf(themeSetting.value)} options={themeOptions}
+      value={typeof themeSetting.value === 'string' ? themeOf(themeSetting.value) : undefined} options={themeOptions}
       disabled={!!themeReason} {busy}
-      onRequestChange={async (value) => { await patch(snapshot, 'theme', { op: 'override', value: themeOf(value) }); }} />
+      onRequestChange={async (value) => {
+        if (themeReason) return;
+        const theme = themeOf(value);
+        // The default is inherited, so the section reset has nothing left to restore.
+        await patch(snapshot, 'theme', theme === 'system' ? { op: 'inherit' } : { op: 'override', value: theme });
+      }} />
   </div>
 {:else}
   <SettingsCard title={t('general-appearance')} description={t('general-appearance-windows')}>
