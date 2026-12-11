@@ -11,6 +11,8 @@ the checks that passed and failed.
 
 ## Runs
 
+- [pr-214/9d7d067](pr-214/9d7d067/) — 2026-12-11, theme setting: forced Light, forced Dark and Follow Windows on the
+  real window. [Details](pr-214/9d7d067/MANIFEST.md).
 - [pr-207/7749607](pr-207/7749607/) — 2026-12-11, real window with Mica and title bar, 332 checks passed, 0 failed.
   [Details](pr-207/7749607/MANIFEST.md).
 - [pr-209/bf2a5a4](pr-209/bf2a5a4/) — 2026-12-11, real window with Mica and title bar, 332 checks passed, 0 failed.
