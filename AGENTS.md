@@ -81,7 +81,10 @@ window's architectural role is separate from approval of its navigation tree (#1
 Distinguish four kinds of acceptance in tickets and reviews:
 
 - **UX acceptance** requires the owner's review of the tasks, wording, interactions and state
-  explanations in the shared UI. This can precede real feature implementation.
+  explanations in the shared UI. This can precede real feature implementation. Seek the owner's
+  direction on new workflows, substantial redesigns and changes to settled UX before committing
+  to them; routine implementation and refinement of that direction may receive owner acceptance
+  in the integrated dev build rather than in each individual pull request.
 - **Mock conformance** requires evidence that shared contracts, codecs, fixtures, states and
   isolated transport match the corresponding real implementation at the reviewed revision.
 - **Real integration acceptance** requires evidence that the integrated operation works, including
@@ -91,19 +94,39 @@ Distinguish four kinds of acceptance in tickets and reviews:
 
 ### Visual review evidence
 
-For each UI slice or pull request with a user-visible visual or interaction change, publish
-representative Windows Tauri/WebView2 screenshots of the revision under review. Link them from
-the pull request and relevant UX issue. Refresh evidence after material changes and before asking
-the owner for UX acceptance. Follow [the screenshot branch convention](https://github.com/Aristotelesqc/PowerTamer/blob/ui-screenshots/README.md)
+For each UI slice or pull request with a user-visible visual or interaction change, obtain and
+publish representative native Windows rendering of the revision under review (Tauri/WebView2 for
+the shared UI, the actual native surface for tray changes). Link captures from the pull request
+and relevant UX issue. Match the evidence to the scope: a small control change needs the affected
+states, not a survey of the entire application. Refresh evidence after material changes and before
+asking the owner for UX acceptance. Follow [the screenshot branch convention](https://github.com/Aristotelesqc/PowerTamer/blob/ui-screenshots/README.md)
 for `ui-screenshots/pr-<number>/<commit>/`, scenario and file names, checks report, and README index.
 Keep the image branch separate from product branches.
+
+An independent reviewer must exercise design judgment in addition to technical review. Evaluate
+the affected composition, hierarchy, proportions, density, consistency, interaction quality and
+fidelity to the approved design; a green CI or geometry contract cannot establish visual quality.
+A material visual or ergonomic defect can justify withholding a merge recommendation even when
+no explicit design rule or automated test fails. Explain the objection in terms of its effect on
+the user or the design, not merely personal preference.
+
+Direct inspection of the actual rendering is the primary evidence of appearance. Reviewers who
+cannot access it must still evaluate the implementation (component structure, styles, states and
+expected behavior) and may raise or sustain objections based on that analysis. Distinguish observed
+defects from inferred ones and state confidence and evidence limitations. Do not claim to have
+seen captures from their existence, test counts or another agent's report. Use the harness to
+support judgment, not replace it.
 
 Push every functional change used in a composed preview to reviewable product branches before
 capturing acceptance evidence. Record the actual source or integration commit, the constituent
 pushed pull request heads, and the commands needed to assemble and rebuild it. Identify composed
-captures as such. Purely nonvisual changes are exempt. If native capture is blocked, record the
-blocker and keep visual acceptance pending. See [DESIGN.md](DESIGN.md#visual-evidence) for
-representative cases and labeling.
+captures as such. Purely nonvisual changes are exempt. If native capture or direct review is blocked, record the
+blocker and keep visual acceptance pending. A routine change may still enter `dev` after the
+coordinator's explicit risk-based decision under the pull request rules below, but not when the
+missing evidence leaves a material concern unresolved. Do not represent inferred quality as
+verified rendering. Native visual evidence and owner acceptance remain required for promotion
+of the affected UX to `main`. See [DESIGN.md](DESIGN.md#visual-evidence) for representative cases
+and labeling.
 
 ## Rules
 
@@ -177,6 +200,36 @@ representative cases and labeling.
 - Merging into `main` needs the owner's explicit approval for that pull request. With it, an agent
   may merge; without it, nobody does. Approval for one pull request does not extend to another, and
   auto-merge is never enabled without the owner asking. Never force-push, rewrite or reset `main`.
+- A green CI is necessary, not sufficient, for merging into `dev`. The coordinator must make
+  an explicit merge decision after independent critical review by an agent other than the author,
+  considering the intended outcome, findings, available evidence, dependencies and the combined
+  product. For visual or interaction changes, apply the visual review rule above. Do not merge
+  automatically because checks pass, and do not treat an author's self-review as independent.
+  The coordinator may also be the independent reviewer if not the author; no extra approval layer
+  is required. Record the decision and any material deferred validation in the PR discussion.
+- Integrate sufficiently sound, coherent changes into `dev` without waiting for the owner's
+  individual acceptance of every routine PR. The owner reviews the harmonized installed dev build
+  (using the update path once enabled under ADR 0021 and ADR 0009), and subsequent focused fixes
+  address the integrated product. This defers acceptance, not independent review, required ADR
+  approval, meaningful safety checks or resolution of material defects. Do not expose unverified
+  hazardous hardware, recovery, persistence or privilege behavior merely to obtain integration
+  feedback; require the relevant evidence or an already approved safe containment before merging.
+  Record outstanding checks in existing PRs/issues and keep their acceptance pending; do not
+  close an issue whose criteria are unmet. Promotion to `main` still requires the applicable
+  integrated evidence, owner UX acceptance and explicit owner approval.
+- **Review scope and proportionality.** Review the proposed change, its intended outcome and
+  reasonably foreseeable consequences, including indirect regressions. Do not turn a local change
+  into an unsolicited redesign or audit of unrelated features. Distinguish material defects,
+  regressions, optional improvements and subjective preferences. Unrelated pre-existing problems
+  do not block a PR; raise significant ones separately where useful, and flag serious safety or
+  security concerns immediately. Respect settled owner decisions unless new material evidence
+  warrants reconsideration. Prefer focused evidence and corrections to more process.
+- **Review convergence.** Subsequent rounds focus on outstanding findings, the corrections and
+  resulting regressions. Raise newly discovered material defects when warranted, but do not reopen
+  settled questions without new evidence or seek additional requirements just to prolong review.
+  State which findings block the target-branch merge and which can wait. Recommend merging when
+  the change is sufficiently sound; perfection and a minimum number of findings are not criteria.
+  A concise confirmation that prior findings are resolved is a valid final review.
 - Review reports (code review, audit, verification of a pull request) are posted as comments on
   the pull request or issue concerned, naming the commit SHA they examined. They are not committed.
 - Run the checks that exist for the touched area before every push; a red push is fixed first.
