@@ -11,7 +11,7 @@
     "lint": "stylelint \"src/**/*.{css,svelte}\"",
     "check:architecture": "node scripts/check-css-architecture.mjs && node --test scripts/check-css-architecture.test.mjs",
     "check:tokens": "node scripts/check-tokens-sync.mjs && node --test scripts/check-tokens-sync.test.mjs",
-    "test:frontend": "node --test scripts/accent-refresh.test.mjs scripts/section-client.test.mjs scripts/page-catalogs.test.mjs scripts/geometry/geometry.test.mjs scripts/geometry/digest.test.mjs scripts/geometry/contracts.test.mjs",
+    "test:frontend": "node --test scripts/accent-refresh.test.mjs scripts/section-client.test.mjs scripts/page-catalogs.test.mjs scripts/geometry/geometry.test.mjs scripts/geometry/digest.test.mjs scripts/geometry/contracts.test.mjs scripts/geometry/inspector.test.mjs",
     "test:geometry": "node scripts/geometry/run-contracts.mjs",
     "lint:design": "designmd lint ../../DESIGN.md"
   },

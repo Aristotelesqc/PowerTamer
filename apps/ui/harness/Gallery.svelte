@@ -4,6 +4,7 @@
   import enSource from '../../../locales/en/ui-preview.ftl?raw';
   import frSource from '../../../locales/fr/ui-preview.ftl?raw';
   import { createOverlayController } from '../scripts/geometry/overlay.mjs';
+  import { describeInPage, formatInspection, LAYOUT_PROPERTIES, selectorFor } from '../scripts/geometry/inspection.mjs';
   import { digest, formatDigest, reportsOf } from '../scripts/geometry/report-digest.mjs';
 
   let { initialLocale }: { initialLocale: 'en' | 'fr' } = $props();
@@ -30,6 +31,9 @@
   let report = $state<string>();
   let reportError = $state(false);
   let frame = $state<HTMLIFrameElement>();
+  let inspectOn = $state(false);
+  let diagnostic = $state<string>();
+  let copied = $state(false);
 
   const src = $derived(`/?preview=primitives&lang=${locale}`);
   const overlay = createOverlayController();
@@ -76,6 +80,47 @@
     if (overlayOn) void overlay.install(page, {});
     else void overlay.remove(page);
   });
+
+  type FrameWindow = Window & { eval(code: string): unknown; __ptInspectTarget?: Element };
+  const inFrame = <T,>(fn: (arg: never) => unknown, arg: unknown): T =>
+    (frame!.contentWindow as FrameWindow).eval(`(${fn.toString()})(${JSON.stringify(arg ?? null)})`) as T;
+
+  // While inspecting, a click in the preview selects the element instead of using it.
+  function inspectClick(event: MouseEvent): void {
+    event.preventDefault();
+    event.stopPropagation();
+    const win = frame!.contentWindow as FrameWindow;
+    win.__ptInspectTarget = event.target as Element;
+    const selector = win.eval(`(${selectorFor.toString()})(window.__ptInspectTarget)`) as string;
+    const description = inFrame<Record<string, unknown> | null>(describeInPage, { selector, index: 0, properties: LAYOUT_PROPERTIES });
+    if (!description) return;
+    const { chain, tokens: _tokens, ...rest } = description as { chain: { file: string; line: number }[]; tokens: unknown };
+    const fromRoot = (entry: { file: string; line: number }) => ({ ...entry, file: `apps/ui/${entry.file}` });
+    diagnostic = formatInspection({
+      schema: 'ui-inspection/1', selector, index: 0, found: true, ...rest,
+      source: chain[0] ? fromRoot(chain[0]) : null, ancestors: chain.slice(1).map(fromRoot), rules: null,
+      command: `node apps/ui/scripts/geometry/inspector.mjs "${location.origin}${src}" "${selector}"`,
+      note: null,
+    });
+    copied = false;
+  }
+
+  $effect(() => {
+    const doc = frame?.contentDocument;
+    if (!inspectOn || !doc) return;
+    doc.addEventListener('click', inspectClick, true);
+    doc.documentElement.style.cursor = 'crosshair';
+    return () => {
+      doc.removeEventListener('click', inspectClick, true);
+      doc.documentElement.style.cursor = '';
+    };
+  });
+
+  async function copy(): Promise<void> {
+    if (!diagnostic) return;
+    await navigator.clipboard.writeText(diagnostic);
+    copied = true;
+  }
 
   function jump(index: number): void {
     frame?.contentDocument?.querySelectorAll('main > section > h2')[index]
@@ -128,6 +173,7 @@
       </select>
     </label>
     <label class="check"><input type="checkbox" bind:checked={overlayOn} />{text('preview-harness-overlay')}</label>
+    <label class="check"><input type="checkbox" bind:checked={inspectOn} />{text('preview-harness-inspect')}</label>
   </header>
 
   <div class="body">
@@ -160,6 +206,13 @@
         <pre>{report}</pre>
       {:else}
         <p class="hint">{text('preview-harness-contracts-empty')}</p>
+      {/if}
+      <h3>{text('preview-harness-inspector')}</h3>
+      {#if diagnostic}
+        <pre>{diagnostic}</pre>
+        <button type="button" onclick={copy}>{copied ? text('preview-harness-copied') : text('preview-harness-copy')}</button>
+      {:else}
+        <p class="hint">{text('preview-harness-inspect-hint')}</p>
       {/if}
       <h3>{text('preview-harness-contracts-run')}</h3>
       <ul class="commands">

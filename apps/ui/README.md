@@ -248,6 +248,21 @@ A new `*.contract.playwright.js` must be added to `contracts.mjs` (a test fails 
 browser run: geometry only, never visual evidence. The native window still runs through
 `Capture-MockWindow.ps1 -GeometryTest`.
 
+## Inspector: where a layout comes from
+
+```powershell
+node apps/ui/scripts/geometry/inspector.mjs "http://localhost:1420/scripts/fixtures/settings-pages.html?simulated=true" ".pt-card" [--index n] [--json]
+node apps/ui/scripts/geometry/inspector.mjs --cdp http://127.0.0.1:9222 ".pt-card"   # an attached window
+```
+
+For one element it prints the Svelte component and line that render it, its box (size, padding, margin,
+border, gap), its computed layout and the CSS rules that set it, in cascade order, each with source file and
+line, the `@layer` and the design token it uses with its value (`padding: var(--space-4) [--space-4 = 1rem]`);
+declarations a later rule overrides are marked. Everything comes from Chrome's own style engine
+(`CSS.getMatchedStylesForNode`) and source maps (`css.devSourcemap` in the dev server), not from an analysis of
+ours. A production bundle, such as the Tauri release window, carries neither component locations nor source
+maps: the inspection then gives the box, computed layout and selectors with `source: null`. Facts only, no cause.
+
 ## Harness gallery (development only)
 
 `pnpm --dir apps/ui dev`, then open `http://localhost:1420/harness/` (`?lang=en` for English). The gallery
@@ -257,6 +272,8 @@ wraps the real primitive preview (`?preview=primitives`) in a frame and adds:
 - a settings bar: language, theme (system, light, dark), frame width (320 px to fluid) and text size
   (100, 150, 200 %), applied to the real components;
 - a switch for the geometry overlay (hold Alt over the preview to measure an element);
+- an inspector: switch on "Inspect element", click an element in the preview, read its component, box and
+  layout, and copy the diagnostic (rule files and lines need the CLI inspector above; the panel prints the command);
 - a contracts panel: open the `geometry-report.json` of a contract run to read its digest.
 
 It lives in `apps/ui/harness/`, outside `src/`, and is not an input of `vite build`.
