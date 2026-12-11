@@ -11,6 +11,7 @@ the checks that passed and failed.
 
 ## Runs
 
+- [pr-207/0edea33](pr-207/0edea33/) — 2026-12-11, overlay and restore-dialog fixes, 332 checks and four geometry contracts passed. [Details](pr-207/0edea33/MANIFEST.md).
 - [pr-209/746760f](pr-209/746760f/) — 2026-12-11, Tiers header reserve, 332 checks and nine geometry
   contracts passed. [Details](pr-209/746760f/MANIFEST.md).
 - [pr-209/df75339](pr-209/df75339/) — 2026-12-11, header separator fix, 332 checks passed, 0 failed.
