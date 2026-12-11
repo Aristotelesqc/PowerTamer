@@ -1,0 +1,18 @@
+{
+  "status": "pass",
+  "summary": [
+    "fr header after edit: ¯£ô Limites personnalis├®es de Somnolence Ôü¿├ëquilibr├®Ôü® ┬À apr├¿s Ôü¿2 minÔü® ┬À Seuils non enregistr├®s",
+    "fr save: count 1, disabled false, buttons ¯£ô\nLimites personnalis├®es de Somnolence\nÔü¿├ëquilibr├®Ôü® ┬À apr├¿s Ôü¿2┬áminÔü® ┬À Seuils non enregistr├®s | R├®tablir le profil ├ëquilibr├® | Enregistrer",
+    "fr header after save: ¯£ô Limites personnalis├®es de Somnolence Ôü¿Personnalis├®Ôü® ┬À apr├¿s Ôü¿2 minÔü® ┬À Modifi├®",
+    "en header after edit: ¯£ô Custom Drowsy limits Ôü¿BalancedÔü® ┬À after Ôü¿2 minÔü® ┬À Unsaved limits",
+    "en save: count 1, disabled false, buttons ¯£ô\nCustom Drowsy limits\nÔü¿BalancedÔü® ┬À after Ôü¿2 minÔü® ┬À Unsaved limits | Reset to Balanced profile | Save",
+    "en header after save: ¯£ô Custom Drowsy limits Ôü¿CustomÔü® ┬À after Ôü¿2 minÔü® ┬À Modified"
+  ],
+  "shots": [
+    "tiers-custom-fr-dark-960.png",
+    "tiers-custom-fr-light-960.png",
+    "tiers-custom-en-dark-960.png",
+    "tiers-custom-en-light-960.png"
+  ],
+  "failed": []
+}
