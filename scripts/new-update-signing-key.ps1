@@ -22,7 +22,7 @@ Write-Host @"
 
 Next steps (do not paste the key or password in a chat or an issue):
   1. Back up $OutDir to encrypted offline storage.
-  2. gh secret set POWERTAMER_UPDATE_SIGNING_KEY --repo Aristotelesqc/PowerTamer < "$secret"
+  2. Get-Content -Raw -LiteralPath "$secret" | gh secret set POWERTAMER_UPDATE_SIGNING_KEY --repo Aristotelesqc/PowerTamer
   3. gh secret set POWERTAMER_UPDATE_SIGNING_KEY_PASSWORD --repo Aristotelesqc/PowerTamer
   4. Send only the public key line above to the project.
 "@

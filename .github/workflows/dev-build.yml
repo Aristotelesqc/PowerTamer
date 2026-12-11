@@ -1,6 +1,6 @@
 name: Dev build
 
-# ADR 0021 §3: builds the dev-channel packages as private workflow artifacts only.
+# ADR 0021 §3: builds the dev-channel packages as workflow artifacts only. On a public repository any signed-in GitHub user can download them during the retention period.
 # Nothing here publishes a release, tag or update manifest.
 on:
   push:
