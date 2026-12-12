@@ -1,0 +1,2465 @@
+{
+  "status": "pass",
+  "summary": [
+    "PASS profiles-optional-en-light no-window-overflow (tolerance 0.5 px, dpr 1.0000000298023224, text 1, 960x850, en, light, webview2)",
+    "PASS profiles-optional-en-light no-page-overflow (tolerance 0.5 px, dpr 1.0000000298023224, text 1, 960x850, en, light, webview2)",
+    "PASS profiles-optional-en-light cards-do-not-overlap (tolerance 0.5 px, dpr 1.0000000298023224, text 1, 960x850, en, light, webview2)",
+    "PASS monitors-connected-en-light no-window-overflow (tolerance 0.5 px, dpr 1.0000000298023224, text 1, 960x850, en, light, webview2)",
+    "PASS monitors-connected-en-light no-page-overflow (tolerance 0.5 px, dpr 1.0000000298023224, text 1, 960x850, en, light, webview2)",
+    "PASS monitors-connected-en-light cards-do-not-overlap (tolerance 0.5 px, dpr 1.0000000298023224, text 1, 960x850, en, light, webview2)",
+    "PASS profiles-blocked-fr-dark-480-200 no-window-overflow (tolerance 0.5 px, dpr 1.0000000298023224, text 2, 480x850, fr, dark, webview2)",
+    "PASS profiles-blocked-fr-dark-480-200 no-page-overflow (tolerance 0.5 px, dpr 1.0000000298023224, text 2, 480x850, fr, dark, webview2)",
+    "PASS profiles-blocked-fr-dark-480-200 cards-do-not-overlap (tolerance 0.5 px, dpr 1.0000000298023224, text 2, 480x850, fr, dark, webview2)",
+    "PASS monitors-missing-fr-dark-480-200 no-window-overflow (tolerance 0.5 px, dpr 1.0000000298023224, text 2, 480x850, fr, dark, webview2)",
+    "PASS monitors-missing-fr-dark-480-200 no-page-overflow (tolerance 0.5 px, dpr 1.0000000298023224, text 2, 480x850, fr, dark, webview2)",
+    "PASS monitors-missing-fr-dark-480-200 cards-do-not-overlap (tolerance 0.5 px, dpr 1.0000000298023224, text 2, 480x850, fr, dark, webview2)"
+  ],
+  "reports": [
+    {
+      "schema": "ui-geometry-report/1",
+      "scenario": "profiles-optional-en-light",
+      "component": "Exploratory profiles and monitors",
+      "status": "pass",
+      "policy": {
+        "unit": "CSS px",
+        "defaultTolerancePx": 0.5,
+        "structuralShiftPx": 1,
+        "settled": "reducedMotion reduce, no running finite animation on the subject, its subtree or ancestors, then two animation frames"
+      },
+      "environment": {
+        "viewport": {
+          "width": 960,
+          "height": 850
+        },
+        "devicePixelRatio": 1.0000000298023224,
+        "textScale": 1,
+        "theme": "light",
+        "locale": "en",
+        "runtime": "webview2",
+        "revision": "ef22125b651c49ccd6d7bca04c98571885dba3ff",
+        "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36 Edg/158.0.0.0"
+      },
+      "command": "Capture-MockWindow.ps1 -MockProfile exploratory -GeometryTest apps/ui/scripts/profiles-monitors.contract.playwright.js",
+      "states": [
+        "visible"
+      ],
+      "results": [
+        {
+          "invariant": "no-window-overflow",
+          "kind": "no-overflow",
+          "subject": "root",
+          "status": "pass",
+          "tolerance": 0.5,
+          "exceptions": [],
+          "observations": [
+            {
+              "state": "visible",
+              "subject": "root",
+              "property": "inline",
+              "expected": 0,
+              "observed": 0,
+              "delta": 0,
+              "unit": "px",
+              "scroll": {
+                "scrollWidth": 945,
+                "clientWidth": 945,
+                "scrollHeight": 863,
+                "clientHeight": 850
+              },
+              "tolerance": 0.5,
+              "structural": false,
+              "status": "pass"
+            }
+          ]
+        },
+        {
+          "invariant": "no-page-overflow",
+          "kind": "no-overflow",
+          "subject": "main",
+          "status": "pass",
+          "tolerance": 0.5,
+          "exceptions": [],
+          "observations": [
+            {
+              "state": "visible",
+              "subject": "main",
+              "property": "inline",
+              "expected": 0,
+              "observed": 0,
+              "delta": 0,
+              "unit": "px",
+              "scroll": {
+                "scrollWidth": 665,
+                "clientWidth": 665,
+                "scrollHeight": 863,
+                "clientHeight": 863
+              },
+              "tolerance": 0.5,
+              "structural": false,
+              "status": "pass"
+            }
+          ]
+        },
+        {
+          "invariant": "cards-do-not-overlap",
+          "kind": "no-overlap",
+          "subject": "cards",
+          "status": "pass",
+          "tolerance": 0.5,
+          "exceptions": [],
+          "observations": [
+            {
+              "state": "visible",
+              "subject": "cards[0]",
+              "other": "cards[1]",
+              "property": "overlap",
+              "expected": 0,
+              "observed": 0,
+              "delta": 0,
+              "unit": "px",
+              "bounds": {
+                "subject": {
+                  "x": 316,
+                  "y": 145.33334350585938,
+                  "width": 592.6666870117188,
+                  "height": 85.3125
+                },
+                "other": {
+                  "x": 316,
+                  "y": 234.64584350585938,
+                  "width": 592.6666870117188,
+                  "height": 85.3125
+                }
+              },
+              "tolerance": 0.5,
+              "structural": false,
+              "status": "pass"
+            },
+            {
+              "state": "visible",
+              "subject": "cards[0]",
+              "other": "cards[2]",
+              "property": "overlap",
+              "expected": 0,
+              "observed": 0,
+              "delta": 0,
+              "unit": "px",
+              "bounds": {
+                "subject": {
+                  "x": 316,
+                  "y": 145.33334350585938,
+                  "width": 592.6666870117188,
+                  "height": 85.3125
+                },
+                "other": {
+                  "x": 316,
+                  "y": 345.10418701171875,
+                  "width": 592.6666870117188,
+                  "height": 69.32292175292969
+                }
+              },
+              "tolerance": 0.5,
+              "structural": false,
+              "status": "pass"
+            },
+            {
+              "state": "visible",
+              "subject": "cards[0]",
+              "other": "cards[3]",
+              "property": "overlap",
+              "expected": 0,
+              "observed": 0,
+              "delta": 0,
+              "unit": "px",
+              "bounds": {
+                "subject": {
+                  "x": 316,
+                  "y": 145.33334350585938,
+                  "width": 592.6666870117188,
+                  "height": 85.3125
+                },
+                "other": {
+                  "x": 316,
+                  "y": 418.4270935058594,
+                  "width": 592.6666870117188,
+                  "height": 69.32292175292969
+                }
+              },
+              "tolerance": 0.5,
+              "structural": false,
+              "status": "pass"
+            },
+            {
+              "state": "visible",
+              "subject": "cards[0]",
+              "other": "cards[4]",
+              "property": "overlap",
+              "expected": 0,
+              "observed": 0,
+              "delta": 0,
+              "unit": "px",
+              "bounds": {
+                "subject": {
+                  "x": 316,
+                  "y": 145.33334350585938,
+                  "width": 592.6666870117188,
+                  "height": 85.3125
+                },
+                "other": {
+                  "x": 316,
+                  "y": 561.0833740234375,
+                  "width": 592.6666870117188,
+                  "height": 262
+                }
+              },
+              "tolerance": 0.5,
+              "structural": false,
+              "status": "pass"
+            },
+            {
+              "state": "visible",
+              "subject": "cards[1]",
+              "other": "cards[2]",
+              "property": "overlap",
+              "expected": 0,
+              "observed": 0,
+              "delta": 0,
+              "unit": "px",
+              "bounds": {
+                "subject": {
+                  "x": 316,
+                  "y": 234.64584350585938,
+                  "width": 592.6666870117188,
+                  "height": 85.3125
+                },
+                "other": {
+                  "x": 316,
+                  "y": 345.10418701171875,
+                  "width": 592.6666870117188,
+                  "height": 69.32292175292969
+                }
+              },
+              "tolerance": 0.5,
+              "structural": false,
+              "status": "pass"
+            },
+            {
+              "state": "visible",
+              "subject": "cards[1]",
+              "other": "cards[3]",
+              "property": "overlap",
+              "expected": 0,
+              "observed": 0,
+              "delta": 0,
+              "unit": "px",
+              "bounds": {
+                "subject": {
+                  "x": 316,
+                  "y": 234.64584350585938,
+                  "width": 592.6666870117188,
+                  "height": 85.3125
+                },
+                "other": {
+                  "x": 316,
+                  "y": 418.4270935058594,
+                  "width": 592.6666870117188,
+                  "height": 69.32292175292969
+                }
+              },
+              "tolerance": 0.5,
+              "structural": false,
+              "status": "pass"
+            },
+            {
+              "state": "visible",
+              "subject": "cards[1]",
+              "other": "cards[4]",
+              "property": "overlap",
+              "expected": 0,
+              "observed": 0,
+              "delta": 0,
+              "unit": "px",
+              "bounds": {
+                "subject": {
+                  "x": 316,
+                  "y": 234.64584350585938,
+                  "width": 592.6666870117188,
+                  "height": 85.3125
+                },
+                "other": {
+                  "x": 316,
+                  "y": 561.0833740234375,
+                  "width": 592.6666870117188,
+                  "height": 262
+                }
+              },
+              "tolerance": 0.5,
+              "structural": false,
+              "status": "pass"
+            },
+            {
+              "state": "visible",
+              "subject": "cards[2]",
+              "other": "cards[3]",
+              "property": "overlap",
+              "expected": 0,
+              "observed": 0,
+              "delta": 0,
+              "unit": "px",
+              "bounds": {
+                "subject": {
+                  "x": 316,
+                  "y": 345.10418701171875,
+                  "width": 592.6666870117188,
+                  "height": 69.32292175292969
+                },
+                "other": {
+                  "x": 316,
+                  "y": 418.4270935058594,
+                  "width": 592.6666870117188,
+                  "height": 69.32292175292969
+                }
+              },
+              "tolerance": 0.5,
+              "structural": false,
+              "status": "pass"
+            },
+            {
+              "state": "visible",
+              "subject": "cards[2]",
+              "other": "cards[4]",
+              "property": "overlap",
+              "expected": 0,
+              "observed": 0,
+              "delta": 0,
+              "unit": "px",
+              "bounds": {
+                "subject": {
+                  "x": 316,
+                  "y": 345.10418701171875,
+                  "width": 592.6666870117188,
+                  "height": 69.32292175292969
+                },
+                "other": {
+                  "x": 316,
+                  "y": 561.0833740234375,
+                  "width": 592.6666870117188,
+                  "height": 262
+                }
+              },
+              "tolerance": 0.5,
+              "structural": false,
+              "status": "pass"
+            },
+            {
+              "state": "visible",
+              "subject": "cards[3]",
+              "other": "cards[4]",
+              "property": "overlap",
+              "expected": 0,
+              "observed": 0,
+              "delta": 0,
+              "unit": "px",
+              "bounds": {
+                "subject": {
+                  "x": 316,
+                  "y": 418.4270935058594,
+                  "width": 592.6666870117188,
+                  "height": 69.32292175292969
+                },
+                "other": {
+                  "x": 316,
+                  "y": 561.0833740234375,
+                  "width": 592.6666870117188,
+                  "height": 262
+                }
+              },
+              "tolerance": 0.5,
+              "structural": false,
+              "status": "pass"
+            }
+          ]
+        }
+      ],
+      "snapshots": [
+        {
+          "state": "visible",
+          "subjects": {
+            "root": {
+              "rect": {
+                "x": 0,
+                "y": 0,
+                "width": 944.6666870117188,
+                "height": 863.0833740234375
+              },
+              "viewportRect": {
+                "x": 0,
+                "y": 0,
+                "width": 944.6666870117188,
+                "height": 863.0833740234375
+              },
+              "padding": {
+                "top": 0,
+                "right": 0,
+                "bottom": 0,
+                "left": 0
+              },
+              "border": {
+                "top": 0,
+                "right": 0,
+                "bottom": 0,
+                "left": 0
+              },
+              "scroll": {
+                "scrollWidth": 945,
+                "clientWidth": 945,
+                "scrollHeight": 863,
+                "clientHeight": 850
+              }
+            },
+            "main": {
+              "rect": {
+                "x": 280,
+                "y": 0,
+                "width": 664.6666870117188,
+                "height": 863.0833740234375
+              },
+              "viewportRect": {
+                "x": 280,
+                "y": 0,
+                "width": 664.6666870117188,
+                "height": 863.0833740234375
+              },
+              "padding": {
+                "top": 24,
+                "right": 36,
+                "bottom": 40,
+                "left": 36
+              },
+              "border": {
+                "top": 0,
+                "right": 0,
+                "bottom": 0,
+                "left": 0
+              },
+              "scroll": {
+                "scrollWidth": 665,
+                "clientWidth": 665,
+                "scrollHeight": 863,
+                "clientHeight": 863
+              }
+            }
+          },
+          "groups": {
+            "cards": [
+              {
+                "rect": {
+                  "x": 316,
+                  "y": 145.33334350585938,
+                  "width": 592.6666870117188,
+                  "height": 85.3125
+                },
+                "viewportRect": {
+                  "x": 316,
+                  "y": 145.33334350585938,
+                  "width": 592.6666870117188,
+                  "height": 85.3125
+                },
+                "padding": {
+                  "top": 16,
+                  "right": 16,
+                  "bottom": 16,
+                  "left": 16
+                },
+                "border": {
+                  "top": 0.666667,
+                  "right": 0.666667,
+                  "bottom": 0.666667,
+                  "left": 0.666667
+                },
+                "scroll": {
+                  "scrollWidth": 591,
+                  "clientWidth": 591,
+                  "scrollHeight": 84,
+                  "clientHeight": 84
+                }
+              },
+              {
+                "rect": {
+                  "x": 316,
+                  "y": 234.64584350585938,
+                  "width": 592.6666870117188,
+                  "height": 85.3125
+                },
+                "viewportRect": {
+                  "x": 316,
+                  "y": 234.64584350585938,
+                  "width": 592.6666870117188,
+                  "height": 85.3125
+                },
+                "padding": {
+                  "top": 16,
+                  "right": 16,
+                  "bottom": 16,
+                  "left": 16
+                },
+                "border": {
+                  "top": 0.666667,
+                  "right": 0.666667,
+                  "bottom": 0.666667,
+                  "left": 0.666667
+                },
+                "scroll": {
+                  "scrollWidth": 591,
+                  "clientWidth": 591,
+                  "scrollHeight": 84,
+                  "clientHeight": 84
+                }
+              },
+              {
+                "rect": {
+                  "x": 316,
+                  "y": 345.10418701171875,
+                  "width": 592.6666870117188,
+                  "height": 69.32292175292969
+                },
+                "viewportRect": {
+                  "x": 316,
+                  "y": 345.10418701171875,
+                  "width": 592.6666870117188,
+                  "height": 69.32292175292969
+                },
+                "padding": {
+                  "top": 16,
+                  "right": 16,
+                  "bottom": 16,
+                  "left": 16
+                },
+                "border": {
+                  "top": 0.666667,
+                  "right": 0.666667,
+                  "bottom": 0.666667,
+                  "left": 0.666667
+                },
+                "scroll": {
+                  "scrollWidth": 591,
+                  "clientWidth": 591,
+                  "scrollHeight": 68,
+                  "clientHeight": 68
+                }
+              },
+              {
+                "rect": {
+                  "x": 316,
+                  "y": 418.4270935058594,
+                  "width": 592.6666870117188,
+                  "height": 69.32292175292969
+                },
+                "viewportRect": {
+                  "x": 316,
+                  "y": 418.4270935058594,
+                  "width": 592.6666870117188,
+                  "height": 69.32292175292969
+                },
+                "padding": {
+                  "top": 16,
+                  "right": 16,
+                  "bottom": 16,
+                  "left": 16
+                },
+                "border": {
+                  "top": 0.666667,
+                  "right": 0.666667,
+                  "bottom": 0.666667,
+                  "left": 0.666667
+                },
+                "scroll": {
+                  "scrollWidth": 591,
+                  "clientWidth": 591,
+                  "scrollHeight": 68,
+                  "clientHeight": 68
+                }
+              },
+              {
+                "rect": {
+                  "x": 316,
+                  "y": 561.0833740234375,
+                  "width": 592.6666870117188,
+                  "height": 262
+                },
+                "viewportRect": {
+                  "x": 316,
+                  "y": 561.0833740234375,
+                  "width": 592.6666870117188,
+                  "height": 262
+                },
+                "padding": {
+                  "top": 16,
+                  "right": 16,
+                  "bottom": 16,
+                  "left": 16
+                },
+                "border": {
+                  "top": 0.666667,
+                  "right": 0.666667,
+                  "bottom": 0.666667,
+                  "left": 0.666667
+                },
+                "scroll": {
+                  "scrollWidth": 591,
+                  "clientWidth": 591,
+                  "scrollHeight": 261,
+                  "clientHeight": 261
+                }
+              }
+            ]
+          },
+          "hidden": {
+            "cards": 5
+          }
+        }
+      ],
+      "summary": [
+        "PASS profiles-optional-en-light no-window-overflow (tolerance 0.5 px, dpr 1.0000000298023224, text 1, 960x850, en, light, webview2)",
+        "PASS profiles-optional-en-light no-page-overflow (tolerance 0.5 px, dpr 1.0000000298023224, text 1, 960x850, en, light, webview2)",
+        "PASS profiles-optional-en-light cards-do-not-overlap (tolerance 0.5 px, dpr 1.0000000298023224, text 1, 960x850, en, light, webview2)"
+      ]
+    },
+    {
+      "schema": "ui-geometry-report/1",
+      "scenario": "monitors-connected-en-light",
+      "component": "Exploratory profiles and monitors",
+      "status": "pass",
+      "policy": {
+        "unit": "CSS px",
+        "defaultTolerancePx": 0.5,
+        "structuralShiftPx": 1,
+        "settled": "reducedMotion reduce, no running finite animation on the subject, its subtree or ancestors, then two animation frames"
+      },
+      "environment": {
+        "viewport": {
+          "width": 960,
+          "height": 850
+        },
+        "devicePixelRatio": 1.0000000298023224,
+        "textScale": 1,
+        "theme": "light",
+        "locale": "en",
+        "runtime": "webview2",
+        "revision": "ef22125b651c49ccd6d7bca04c98571885dba3ff",
+        "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36 Edg/158.0.0.0"
+      },
+      "command": "Capture-MockWindow.ps1 -MockProfile exploratory -GeometryTest apps/ui/scripts/profiles-monitors.contract.playwright.js",
+      "states": [
+        "visible"
+      ],
+      "results": [
+        {
+          "invariant": "no-window-overflow",
+          "kind": "no-overflow",
+          "subject": "root",
+          "status": "pass",
+          "tolerance": 0.5,
+          "exceptions": [],
+          "observations": [
+            {
+              "state": "visible",
+              "subject": "root",
+              "property": "inline",
+              "expected": 0,
+              "observed": 0,
+              "delta": 0,
+              "unit": "px",
+              "scroll": {
+                "scrollWidth": 945,
+                "clientWidth": 945,
+                "scrollHeight": 915,
+                "clientHeight": 850
+              },
+              "tolerance": 0.5,
+              "structural": false,
+              "status": "pass"
+            }
+          ]
+        },
+        {
+          "invariant": "no-page-overflow",
+          "kind": "no-overflow",
+          "subject": "main",
+          "status": "pass",
+          "tolerance": 0.5,
+          "exceptions": [],
+          "observations": [
+            {
+              "state": "visible",
+              "subject": "main",
+              "property": "inline",
+              "expected": 0,
+              "observed": 0,
+              "delta": 0,
+              "unit": "px",
+              "scroll": {
+                "scrollWidth": 665,
+                "clientWidth": 665,
+                "scrollHeight": 914,
+                "clientHeight": 914
+              },
+              "tolerance": 0.5,
+              "structural": false,
+              "status": "pass"
+            }
+          ]
+        },
+        {
+          "invariant": "cards-do-not-overlap",
+          "kind": "no-overlap",
+          "subject": "cards",
+          "status": "pass",
+          "tolerance": 0.5,
+          "exceptions": [],
+          "observations": [
+            {
+              "state": "visible",
+              "subject": "cards[0]",
+              "other": "cards[1]",
+              "property": "overlap",
+              "expected": 0,
+              "observed": 0,
+              "delta": 0,
+              "unit": "px",
+              "bounds": {
+                "subject": {
+                  "x": 316,
+                  "y": 145.33334350585938,
+                  "width": 592.6666870117188,
+                  "height": 85.3125
+                },
+                "other": {
+                  "x": 316,
+                  "y": 234.64584350585938,
+                  "width": 592.6666870117188,
+                  "height": 85.3125
+                }
+              },
+              "tolerance": 0.5,
+              "structural": false,
+              "status": "pass"
+            },
+            {
+              "state": "visible",
+              "subject": "cards[0]",
+              "other": "cards[2]",
+              "property": "overlap",
+              "expected": 0,
+              "observed": 0,
+              "delta": 0,
+              "unit": "px",
+              "bounds": {
+                "subject": {
+                  "x": 316,
+                  "y": 145.33334350585938,
+                  "width": 592.6666870117188,
+                  "height": 85.3125
+                },
+                "other": {
+                  "x": 316,
+                  "y": 345.10418701171875,
+                  "width": 592.6666870117188,
+                  "height": 69.32292175292969
+                }
+              },
+              "tolerance": 0.5,
+              "structural": false,
+              "status": "pass"
+            },
+            {
+              "state": "visible",
+              "subject": "cards[0]",
+              "other": "cards[3]",
+              "property": "overlap",
+              "expected": 0,
+              "observed": 0,
+              "delta": 0,
+              "unit": "px",
+              "bounds": {
+                "subject": {
+                  "x": 316,
+                  "y": 145.33334350585938,
+                  "width": 592.6666870117188,
+                  "height": 85.3125
+                },
+                "other": {
+                  "x": 316,
+                  "y": 418.4270935058594,
+                  "width": 592.6666870117188,
+                  "height": 121.33333587646484
+                }
+              },
+              "tolerance": 0.5,
+              "structural": false,
+              "status": "pass"
+            },
+            {
+              "state": "visible",
+              "subject": "cards[0]",
+              "other": "cards[4]",
+              "property": "overlap",
+              "expected": 0,
+              "observed": 0,
+              "delta": 0,
+              "unit": "px",
+              "bounds": {
+                "subject": {
+                  "x": 316,
+                  "y": 145.33334350585938,
+                  "width": 592.6666870117188,
+                  "height": 85.3125
+                },
+                "other": {
+                  "x": 316,
+                  "y": 543.7604370117188,
+                  "width": 592.6666870117188,
+                  "height": 69.32292175292969
+                }
+              },
+              "tolerance": 0.5,
+              "structural": false,
+              "status": "pass"
+            },
+            {
+              "state": "visible",
+              "subject": "cards[1]",
+              "other": "cards[2]",
+              "property": "overlap",
+              "expected": 0,
+              "observed": 0,
+              "delta": 0,
+              "unit": "px",
+              "bounds": {
+                "subject": {
+                  "x": 316,
+                  "y": 234.64584350585938,
+                  "width": 592.6666870117188,
+                  "height": 85.3125
+                },
+                "other": {
+                  "x": 316,
+                  "y": 345.10418701171875,
+                  "width": 592.6666870117188,
+                  "height": 69.32292175292969
+                }
+              },
+              "tolerance": 0.5,
+              "structural": false,
+              "status": "pass"
+            },
+            {
+              "state": "visible",
+              "subject": "cards[1]",
+              "other": "cards[3]",
+              "property": "overlap",
+              "expected": 0,
+              "observed": 0,
+              "delta": 0,
+              "unit": "px",
+              "bounds": {
+                "subject": {
+                  "x": 316,
+                  "y": 234.64584350585938,
+                  "width": 592.6666870117188,
+                  "height": 85.3125
+                },
+                "other": {
+                  "x": 316,
+                  "y": 418.4270935058594,
+                  "width": 592.6666870117188,
+                  "height": 121.33333587646484
+                }
+              },
+              "tolerance": 0.5,
+              "structural": false,
+              "status": "pass"
+            },
+            {
+              "state": "visible",
+              "subject": "cards[1]",
+              "other": "cards[4]",
+              "property": "overlap",
+              "expected": 0,
+              "observed": 0,
+              "delta": 0,
+              "unit": "px",
+              "bounds": {
+                "subject": {
+                  "x": 316,
+                  "y": 234.64584350585938,
+                  "width": 592.6666870117188,
+                  "height": 85.3125
+                },
+                "other": {
+                  "x": 316,
+                  "y": 543.7604370117188,
+                  "width": 592.6666870117188,
+                  "height": 69.32292175292969
+                }
+              },
+              "tolerance": 0.5,
+              "structural": false,
+              "status": "pass"
+            },
+            {
+              "state": "visible",
+              "subject": "cards[2]",
+              "other": "cards[3]",
+              "property": "overlap",
+              "expected": 0,
+              "observed": 0,
+              "delta": 0,
+              "unit": "px",
+              "bounds": {
+                "subject": {
+                  "x": 316,
+                  "y": 345.10418701171875,
+                  "width": 592.6666870117188,
+                  "height": 69.32292175292969
+                },
+                "other": {
+                  "x": 316,
+                  "y": 418.4270935058594,
+                  "width": 592.6666870117188,
+                  "height": 121.33333587646484
+                }
+              },
+              "tolerance": 0.5,
+              "structural": false,
+              "status": "pass"
+            },
+            {
+              "state": "visible",
+              "subject": "cards[2]",
+              "other": "cards[4]",
+              "property": "overlap",
+              "expected": 0,
+              "observed": 0,
+              "delta": 0,
+              "unit": "px",
+              "bounds": {
+                "subject": {
+                  "x": 316,
+                  "y": 345.10418701171875,
+                  "width": 592.6666870117188,
+                  "height": 69.32292175292969
+                },
+                "other": {
+                  "x": 316,
+                  "y": 543.7604370117188,
+                  "width": 592.6666870117188,
+                  "height": 69.32292175292969
+                }
+              },
+              "tolerance": 0.5,
+              "structural": false,
+              "status": "pass"
+            },
+            {
+              "state": "visible",
+              "subject": "cards[3]",
+              "other": "cards[4]",
+              "property": "overlap",
+              "expected": 0,
+              "observed": 0,
+              "delta": 0,
+              "unit": "px",
+              "bounds": {
+                "subject": {
+                  "x": 316,
+                  "y": 418.4270935058594,
+                  "width": 592.6666870117188,
+                  "height": 121.33333587646484
+                },
+                "other": {
+                  "x": 316,
+                  "y": 543.7604370117188,
+                  "width": 592.6666870117188,
+                  "height": 69.32292175292969
+                }
+              },
+              "tolerance": 0.5,
+              "structural": false,
+              "status": "pass"
+            }
+          ]
+        }
+      ],
+      "snapshots": [
+        {
+          "state": "visible",
+          "subjects": {
+            "root": {
+              "rect": {
+                "x": 0,
+                "y": 0,
+                "width": 944.6666870117188,
+                "height": 914.4166870117188
+              },
+              "viewportRect": {
+                "x": 0,
+                "y": 0,
+                "width": 944.6666870117188,
+                "height": 914.4166870117188
+              },
+              "padding": {
+                "top": 0,
+                "right": 0,
+                "bottom": 0,
+                "left": 0
+              },
+              "border": {
+                "top": 0,
+                "right": 0,
+                "bottom": 0,
+                "left": 0
+              },
+              "scroll": {
+                "scrollWidth": 945,
+                "clientWidth": 945,
+                "scrollHeight": 915,
+                "clientHeight": 850
+              }
+            },
+            "main": {
+              "rect": {
+                "x": 280,
+                "y": 0,
+                "width": 664.6666870117188,
+                "height": 914.4166870117188
+              },
+              "viewportRect": {
+                "x": 280,
+                "y": 0,
+                "width": 664.6666870117188,
+                "height": 914.4166870117188
+              },
+              "padding": {
+                "top": 24,
+                "right": 36,
+                "bottom": 40,
+                "left": 36
+              },
+              "border": {
+                "top": 0,
+                "right": 0,
+                "bottom": 0,
+                "left": 0
+              },
+              "scroll": {
+                "scrollWidth": 665,
+                "clientWidth": 665,
+                "scrollHeight": 914,
+                "clientHeight": 914
+              }
+            }
+          },
+          "groups": {
+            "cards": [
+              {
+                "rect": {
+                  "x": 316,
+                  "y": 145.33334350585938,
+                  "width": 592.6666870117188,
+                  "height": 85.3125
+                },
+                "viewportRect": {
+                  "x": 316,
+                  "y": 145.33334350585938,
+                  "width": 592.6666870117188,
+                  "height": 85.3125
+                },
+                "padding": {
+                  "top": 16,
+                  "right": 16,
+                  "bottom": 16,
+                  "left": 16
+                },
+                "border": {
+                  "top": 0.666667,
+                  "right": 0.666667,
+                  "bottom": 0.666667,
+                  "left": 0.666667
+                },
+                "scroll": {
+                  "scrollWidth": 591,
+                  "clientWidth": 591,
+                  "scrollHeight": 84,
+                  "clientHeight": 84
+                }
+              },
+              {
+                "rect": {
+                  "x": 316,
+                  "y": 234.64584350585938,
+                  "width": 592.6666870117188,
+                  "height": 85.3125
+                },
+                "viewportRect": {
+                  "x": 316,
+                  "y": 234.64584350585938,
+                  "width": 592.6666870117188,
+                  "height": 85.3125
+                },
+                "padding": {
+                  "top": 16,
+                  "right": 16,
+                  "bottom": 16,
+                  "left": 16
+                },
+                "border": {
+                  "top": 0.666667,
+                  "right": 0.666667,
+                  "bottom": 0.666667,
+                  "left": 0.666667
+                },
+                "scroll": {
+                  "scrollWidth": 591,
+                  "clientWidth": 591,
+                  "scrollHeight": 84,
+                  "clientHeight": 84
+                }
+              },
+              {
+                "rect": {
+                  "x": 316,
+                  "y": 345.10418701171875,
+                  "width": 592.6666870117188,
+                  "height": 69.32292175292969
+                },
+                "viewportRect": {
+                  "x": 316,
+                  "y": 345.10418701171875,
+                  "width": 592.6666870117188,
+                  "height": 69.32292175292969
+                },
+                "padding": {
+                  "top": 16,
+                  "right": 16,
+                  "bottom": 16,
+                  "left": 16
+                },
+                "border": {
+                  "top": 0.666667,
+                  "right": 0.666667,
+                  "bottom": 0.666667,
+                  "left": 0.666667
+                },
+                "scroll": {
+                  "scrollWidth": 591,
+                  "clientWidth": 591,
+                  "scrollHeight": 68,
+                  "clientHeight": 68
+                }
+              },
+              {
+                "rect": {
+                  "x": 316,
+                  "y": 418.4270935058594,
+                  "width": 592.6666870117188,
+                  "height": 121.33333587646484
+                },
+                "viewportRect": {
+                  "x": 316,
+                  "y": 418.4270935058594,
+                  "width": 592.6666870117188,
+                  "height": 121.33333587646484
+                },
+                "padding": {
+                  "top": 16,
+                  "right": 16,
+                  "bottom": 16,
+                  "left": 16
+                },
+                "border": {
+                  "top": 0.666667,
+                  "right": 0.666667,
+                  "bottom": 0.666667,
+                  "left": 0.666667
+                },
+                "scroll": {
+                  "scrollWidth": 591,
+                  "clientWidth": 591,
+                  "scrollHeight": 120,
+                  "clientHeight": 120
+                }
+              },
+              {
+                "rect": {
+                  "x": 316,
+                  "y": 543.7604370117188,
+                  "width": 592.6666870117188,
+                  "height": 69.32292175292969
+                },
+                "viewportRect": {
+                  "x": 316,
+                  "y": 543.7604370117188,
+                  "width": 592.6666870117188,
+                  "height": 69.32292175292969
+                },
+                "padding": {
+                  "top": 16,
+                  "right": 16,
+                  "bottom": 16,
+                  "left": 16
+                },
+                "border": {
+                  "top": 0.666667,
+                  "right": 0.666667,
+                  "bottom": 0.666667,
+                  "left": 0.666667
+                },
+                "scroll": {
+                  "scrollWidth": 591,
+                  "clientWidth": 591,
+                  "scrollHeight": 68,
+                  "clientHeight": 68
+                }
+              }
+            ]
+          },
+          "hidden": {
+            "cards": 5
+          }
+        }
+      ],
+      "summary": [
+        "PASS monitors-connected-en-light no-window-overflow (tolerance 0.5 px, dpr 1.0000000298023224, text 1, 960x850, en, light, webview2)",
+        "PASS monitors-connected-en-light no-page-overflow (tolerance 0.5 px, dpr 1.0000000298023224, text 1, 960x850, en, light, webview2)",
+        "PASS monitors-connected-en-light cards-do-not-overlap (tolerance 0.5 px, dpr 1.0000000298023224, text 1, 960x850, en, light, webview2)"
+      ]
+    },
+    {
+      "schema": "ui-geometry-report/1",
+      "scenario": "profiles-blocked-fr-dark-480-200",
+      "component": "Exploratory profiles and monitors",
+      "status": "pass",
+      "policy": {
+        "unit": "CSS px",
+        "defaultTolerancePx": 0.5,
+        "structuralShiftPx": 1,
+        "settled": "reducedMotion reduce, no running finite animation on the subject, its subtree or ancestors, then two animation frames"
+      },
+      "environment": {
+        "viewport": {
+          "width": 480,
+          "height": 850
+        },
+        "devicePixelRatio": 1.0000000298023224,
+        "textScale": 2,
+        "theme": "dark",
+        "locale": "fr",
+        "runtime": "webview2",
+        "revision": "ef22125b651c49ccd6d7bca04c98571885dba3ff",
+        "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36 Edg/158.0.0.0"
+      },
+      "command": "Capture-MockWindow.ps1 -MockProfile exploratory -GeometryTest apps/ui/scripts/profiles-monitors.contract.playwright.js",
+      "states": [
+        "visible"
+      ],
+      "results": [
+        {
+          "invariant": "no-window-overflow",
+          "kind": "no-overflow",
+          "subject": "root",
+          "status": "pass",
+          "tolerance": 0.5,
+          "exceptions": [],
+          "observations": [
+            {
+              "state": "visible",
+              "subject": "root",
+              "property": "inline",
+              "expected": 0,
+              "observed": 0,
+              "delta": 0,
+              "unit": "px",
+              "scroll": {
+                "scrollWidth": 465,
+                "clientWidth": 465,
+                "scrollHeight": 2841,
+                "clientHeight": 850
+              },
+              "tolerance": 0.5,
+              "structural": false,
+              "status": "pass"
+            }
+          ]
+        },
+        {
+          "invariant": "no-page-overflow",
+          "kind": "no-overflow",
+          "subject": "main",
+          "status": "pass",
+          "tolerance": 0.5,
+          "exceptions": [],
+          "observations": [
+            {
+              "state": "visible",
+              "subject": "main",
+              "property": "inline",
+              "expected": 0,
+              "observed": 0,
+              "delta": 0,
+              "unit": "px",
+              "scroll": {
+                "scrollWidth": 465,
+                "clientWidth": 465,
+                "scrollHeight": 2745,
+                "clientHeight": 2745
+              },
+              "tolerance": 0.5,
+              "structural": false,
+              "status": "pass"
+            }
+          ]
+        },
+        {
+          "invariant": "cards-do-not-overlap",
+          "kind": "no-overlap",
+          "subject": "cards",
+          "status": "pass",
+          "tolerance": 0.5,
+          "exceptions": [],
+          "observations": [
+            {
+              "state": "visible",
+              "subject": "cards[0]",
+              "other": "cards[1]",
+              "property": "overlap",
+              "expected": 0,
+              "observed": 0,
+              "delta": 0,
+              "unit": "px",
+              "bounds": {
+                "subject": {
+                  "x": 32,
+                  "y": 628.09375,
+                  "width": 400.66668701171875,
+                  "height": 347.9583435058594
+                },
+                "other": {
+                  "x": 32,
+                  "y": 984.0521240234375,
+                  "width": 400.66668701171875,
+                  "height": 328
+                }
+              },
+              "tolerance": 0.5,
+              "structural": false,
+              "status": "pass"
+            },
+            {
+              "state": "visible",
+              "subject": "cards[0]",
+              "other": "cards[2]",
+              "property": "overlap",
+              "expected": 0,
+              "observed": 0,
+              "delta": 0,
+              "unit": "px",
+              "bounds": {
+                "subject": {
+                  "x": 32,
+                  "y": 628.09375,
+                  "width": 400.66668701171875,
+                  "height": 347.9583435058594
+                },
+                "other": {
+                  "x": 32,
+                  "y": 1396.635498046875,
+                  "width": 400.66668701171875,
+                  "height": 180.0104217529297
+                }
+              },
+              "tolerance": 0.5,
+              "structural": false,
+              "status": "pass"
+            },
+            {
+              "state": "visible",
+              "subject": "cards[0]",
+              "other": "cards[3]",
+              "property": "overlap",
+              "expected": 0,
+              "observed": 0,
+              "delta": 0,
+              "unit": "px",
+              "bounds": {
+                "subject": {
+                  "x": 32,
+                  "y": 628.09375,
+                  "width": 400.66668701171875,
+                  "height": 347.9583435058594
+                },
+                "other": {
+                  "x": 32,
+                  "y": 1584.6458740234375,
+                  "width": 400.66668701171875,
+                  "height": 256
+                }
+              },
+              "tolerance": 0.5,
+              "structural": false,
+              "status": "pass"
+            },
+            {
+              "state": "visible",
+              "subject": "cards[0]",
+              "other": "cards[4]",
+              "property": "overlap",
+              "expected": 0,
+              "observed": 0,
+              "delta": 0,
+              "unit": "px",
+              "bounds": {
+                "subject": {
+                  "x": 32,
+                  "y": 628.09375,
+                  "width": 400.66668701171875,
+                  "height": 347.9583435058594
+                },
+                "other": {
+                  "x": 32,
+                  "y": 2108.697998046875,
+                  "width": 400.66668701171875,
+                  "height": 652.1354370117188
+                }
+              },
+              "tolerance": 0.5,
+              "structural": false,
+              "status": "pass"
+            },
+            {
+              "state": "visible",
+              "subject": "cards[1]",
+              "other": "cards[2]",
+              "property": "overlap",
+              "expected": 0,
+              "observed": 0,
+              "delta": 0,
+              "unit": "px",
+              "bounds": {
+                "subject": {
+                  "x": 32,
+                  "y": 984.0521240234375,
+                  "width": 400.66668701171875,
+                  "height": 328
+                },
+                "other": {
+                  "x": 32,
+                  "y": 1396.635498046875,
+                  "width": 400.66668701171875,
+                  "height": 180.0104217529297
+                }
+              },
+              "tolerance": 0.5,
+              "structural": false,
+              "status": "pass"
+            },
+            {
+              "state": "visible",
+              "subject": "cards[1]",
+              "other": "cards[3]",
+              "property": "overlap",
+              "expected": 0,
+              "observed": 0,
+              "delta": 0,
+              "unit": "px",
+              "bounds": {
+                "subject": {
+                  "x": 32,
+                  "y": 984.0521240234375,
+                  "width": 400.66668701171875,
+                  "height": 328
+                },
+                "other": {
+                  "x": 32,
+                  "y": 1584.6458740234375,
+                  "width": 400.66668701171875,
+                  "height": 256
+                }
+              },
+              "tolerance": 0.5,
+              "structural": false,
+              "status": "pass"
+            },
+            {
+              "state": "visible",
+              "subject": "cards[1]",
+              "other": "cards[4]",
+              "property": "overlap",
+              "expected": 0,
+              "observed": 0,
+              "delta": 0,
+              "unit": "px",
+              "bounds": {
+                "subject": {
+                  "x": 32,
+                  "y": 984.0521240234375,
+                  "width": 400.66668701171875,
+                  "height": 328
+                },
+                "other": {
+                  "x": 32,
+                  "y": 2108.697998046875,
+                  "width": 400.66668701171875,
+                  "height": 652.1354370117188
+                }
+              },
+              "tolerance": 0.5,
+              "structural": false,
+              "status": "pass"
+            },
+            {
+              "state": "visible",
+              "subject": "cards[2]",
+              "other": "cards[3]",
+              "property": "overlap",
+              "expected": 0,
+              "observed": 0,
+              "delta": 0,
+              "unit": "px",
+              "bounds": {
+                "subject": {
+                  "x": 32,
+                  "y": 1396.635498046875,
+                  "width": 400.66668701171875,
+                  "height": 180.0104217529297
+                },
+                "other": {
+                  "x": 32,
+                  "y": 1584.6458740234375,
+                  "width": 400.66668701171875,
+                  "height": 256
+                }
+              },
+              "tolerance": 0.5,
+              "structural": false,
+              "status": "pass"
+            },
+            {
+              "state": "visible",
+              "subject": "cards[2]",
+              "other": "cards[4]",
+              "property": "overlap",
+              "expected": 0,
+              "observed": 0,
+              "delta": 0,
+              "unit": "px",
+              "bounds": {
+                "subject": {
+                  "x": 32,
+                  "y": 1396.635498046875,
+                  "width": 400.66668701171875,
+                  "height": 180.0104217529297
+                },
+                "other": {
+                  "x": 32,
+                  "y": 2108.697998046875,
+                  "width": 400.66668701171875,
+                  "height": 652.1354370117188
+                }
+              },
+              "tolerance": 0.5,
+              "structural": false,
+              "status": "pass"
+            },
+            {
+              "state": "visible",
+              "subject": "cards[3]",
+              "other": "cards[4]",
+              "property": "overlap",
+              "expected": 0,
+              "observed": 0,
+              "delta": 0,
+              "unit": "px",
+              "bounds": {
+                "subject": {
+                  "x": 32,
+                  "y": 1584.6458740234375,
+                  "width": 400.66668701171875,
+                  "height": 256
+                },
+                "other": {
+                  "x": 32,
+                  "y": 2108.697998046875,
+                  "width": 400.66668701171875,
+                  "height": 652.1354370117188
+                }
+              },
+              "tolerance": 0.5,
+              "structural": false,
+              "status": "pass"
+            }
+          ]
+        }
+      ],
+      "snapshots": [
+        {
+          "state": "visible",
+          "subjects": {
+            "root": {
+              "rect": {
+                "x": 0,
+                "y": 0,
+                "width": 464.66668701171875,
+                "height": 2840.83349609375
+              },
+              "viewportRect": {
+                "x": 0,
+                "y": 0,
+                "width": 464.66668701171875,
+                "height": 2840.83349609375
+              },
+              "padding": {
+                "top": 0,
+                "right": 0,
+                "bottom": 0,
+                "left": 0
+              },
+              "border": {
+                "top": 0,
+                "right": 0,
+                "bottom": 0,
+                "left": 0
+              },
+              "scroll": {
+                "scrollWidth": 465,
+                "clientWidth": 465,
+                "scrollHeight": 2841,
+                "clientHeight": 850
+              }
+            },
+            "main": {
+              "rect": {
+                "x": 0,
+                "y": 96,
+                "width": 464.66668701171875,
+                "height": 2744.83349609375
+              },
+              "viewportRect": {
+                "x": 0,
+                "y": 96,
+                "width": 464.66668701171875,
+                "height": 2744.83349609375
+              },
+              "padding": {
+                "top": 48,
+                "right": 32,
+                "bottom": 80,
+                "left": 32
+              },
+              "border": {
+                "top": 0,
+                "right": 0,
+                "bottom": 0,
+                "left": 0
+              },
+              "scroll": {
+                "scrollWidth": 465,
+                "clientWidth": 465,
+                "scrollHeight": 2745,
+                "clientHeight": 2745
+              }
+            }
+          },
+          "groups": {
+            "cards": [
+              {
+                "rect": {
+                  "x": 32,
+                  "y": 628.09375,
+                  "width": 400.66668701171875,
+                  "height": 347.9583435058594
+                },
+                "viewportRect": {
+                  "x": 32,
+                  "y": 628.09375,
+                  "width": 400.66668701171875,
+                  "height": 347.9583435058594
+                },
+                "padding": {
+                  "top": 32,
+                  "right": 32,
+                  "bottom": 32,
+                  "left": 32
+                },
+                "border": {
+                  "top": 2,
+                  "right": 2,
+                  "bottom": 2,
+                  "left": 2
+                },
+                "scroll": {
+                  "scrollWidth": 397,
+                  "clientWidth": 397,
+                  "scrollHeight": 344,
+                  "clientHeight": 344
+                }
+              },
+              {
+                "rect": {
+                  "x": 32,
+                  "y": 984.0521240234375,
+                  "width": 400.66668701171875,
+                  "height": 328
+                },
+                "viewportRect": {
+                  "x": 32,
+                  "y": 984.0521240234375,
+                  "width": 400.66668701171875,
+                  "height": 328
+                },
+                "padding": {
+                  "top": 32,
+                  "right": 32,
+                  "bottom": 32,
+                  "left": 32
+                },
+                "border": {
+                  "top": 2,
+                  "right": 2,
+                  "bottom": 2,
+                  "left": 2
+                },
+                "scroll": {
+                  "scrollWidth": 397,
+                  "clientWidth": 397,
+                  "scrollHeight": 324,
+                  "clientHeight": 324
+                }
+              },
+              {
+                "rect": {
+                  "x": 32,
+                  "y": 1396.635498046875,
+                  "width": 400.66668701171875,
+                  "height": 180.0104217529297
+                },
+                "viewportRect": {
+                  "x": 32,
+                  "y": 1396.635498046875,
+                  "width": 400.66668701171875,
+                  "height": 180.0104217529297
+                },
+                "padding": {
+                  "top": 32,
+                  "right": 32,
+                  "bottom": 32,
+                  "left": 32
+                },
+                "border": {
+                  "top": 2,
+                  "right": 2,
+                  "bottom": 2,
+                  "left": 2
+                },
+                "scroll": {
+                  "scrollWidth": 397,
+                  "clientWidth": 397,
+                  "scrollHeight": 176,
+                  "clientHeight": 176
+                }
+              },
+              {
+                "rect": {
+                  "x": 32,
+                  "y": 1584.6458740234375,
+                  "width": 400.66668701171875,
+                  "height": 256
+                },
+                "viewportRect": {
+                  "x": 32,
+                  "y": 1584.6458740234375,
+                  "width": 400.66668701171875,
+                  "height": 256
+                },
+                "padding": {
+                  "top": 32,
+                  "right": 32,
+                  "bottom": 32,
+                  "left": 32
+                },
+                "border": {
+                  "top": 2,
+                  "right": 2,
+                  "bottom": 2,
+                  "left": 2
+                },
+                "scroll": {
+                  "scrollWidth": 397,
+                  "clientWidth": 397,
+                  "scrollHeight": 252,
+                  "clientHeight": 252
+                }
+              },
+              {
+                "rect": {
+                  "x": 32,
+                  "y": 2108.697998046875,
+                  "width": 400.66668701171875,
+                  "height": 652.1354370117188
+                },
+                "viewportRect": {
+                  "x": 32,
+                  "y": 2108.697998046875,
+                  "width": 400.66668701171875,
+                  "height": 652.1354370117188
+                },
+                "padding": {
+                  "top": 32,
+                  "right": 32,
+                  "bottom": 32,
+                  "left": 32
+                },
+                "border": {
+                  "top": 2,
+                  "right": 2,
+                  "bottom": 2,
+                  "left": 2
+                },
+                "scroll": {
+                  "scrollWidth": 397,
+                  "clientWidth": 397,
+                  "scrollHeight": 648,
+                  "clientHeight": 648
+                }
+              }
+            ]
+          },
+          "hidden": {
+            "cards": 5
+          }
+        }
+      ],
+      "summary": [
+        "PASS profiles-blocked-fr-dark-480-200 no-window-overflow (tolerance 0.5 px, dpr 1.0000000298023224, text 2, 480x850, fr, dark, webview2)",
+        "PASS profiles-blocked-fr-dark-480-200 no-page-overflow (tolerance 0.5 px, dpr 1.0000000298023224, text 2, 480x850, fr, dark, webview2)",
+        "PASS profiles-blocked-fr-dark-480-200 cards-do-not-overlap (tolerance 0.5 px, dpr 1.0000000298023224, text 2, 480x850, fr, dark, webview2)"
+      ]
+    },
+    {
+      "schema": "ui-geometry-report/1",
+      "scenario": "monitors-missing-fr-dark-480-200",
+      "component": "Exploratory profiles and monitors",
+      "status": "pass",
+      "policy": {
+        "unit": "CSS px",
+        "defaultTolerancePx": 0.5,
+        "structuralShiftPx": 1,
+        "settled": "reducedMotion reduce, no running finite animation on the subject, its subtree or ancestors, then two animation frames"
+      },
+      "environment": {
+        "viewport": {
+          "width": 480,
+          "height": 850
+        },
+        "devicePixelRatio": 1.0000000298023224,
+        "textScale": 2,
+        "theme": "dark",
+        "locale": "fr",
+        "runtime": "webview2",
+        "revision": "ef22125b651c49ccd6d7bca04c98571885dba3ff",
+        "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36 Edg/158.0.0.0"
+      },
+      "command": "Capture-MockWindow.ps1 -MockProfile exploratory -GeometryTest apps/ui/scripts/profiles-monitors.contract.playwright.js",
+      "states": [
+        "visible"
+      ],
+      "results": [
+        {
+          "invariant": "no-window-overflow",
+          "kind": "no-overflow",
+          "subject": "root",
+          "status": "pass",
+          "tolerance": 0.5,
+          "exceptions": [],
+          "observations": [
+            {
+              "state": "visible",
+              "subject": "root",
+              "property": "inline",
+              "expected": 0,
+              "observed": 0,
+              "delta": 0,
+              "unit": "px",
+              "scroll": {
+                "scrollWidth": 465,
+                "clientWidth": 465,
+                "scrollHeight": 3191,
+                "clientHeight": 850
+              },
+              "tolerance": 0.5,
+              "structural": false,
+              "status": "pass"
+            }
+          ]
+        },
+        {
+          "invariant": "no-page-overflow",
+          "kind": "no-overflow",
+          "subject": "main",
+          "status": "pass",
+          "tolerance": 0.5,
+          "exceptions": [],
+          "observations": [
+            {
+              "state": "visible",
+              "subject": "main",
+              "property": "inline",
+              "expected": 0,
+              "observed": 0,
+              "delta": 0,
+              "unit": "px",
+              "scroll": {
+                "scrollWidth": 465,
+                "clientWidth": 465,
+                "scrollHeight": 3095,
+                "clientHeight": 3095
+              },
+              "tolerance": 0.5,
+              "structural": false,
+              "status": "pass"
+            }
+          ]
+        },
+        {
+          "invariant": "cards-do-not-overlap",
+          "kind": "no-overlap",
+          "subject": "cards",
+          "status": "pass",
+          "tolerance": 0.5,
+          "exceptions": [],
+          "observations": [
+            {
+              "state": "visible",
+              "subject": "cards[0]",
+              "other": "cards[1]",
+              "property": "overlap",
+              "expected": 0,
+              "observed": 0,
+              "delta": 0,
+              "unit": "px",
+              "bounds": {
+                "subject": {
+                  "x": 32,
+                  "y": 628.09375,
+                  "width": 400.66668701171875,
+                  "height": 347.9583435058594
+                },
+                "other": {
+                  "x": 32,
+                  "y": 984.0521240234375,
+                  "width": 400.66668701171875,
+                  "height": 328
+                }
+              },
+              "tolerance": 0.5,
+              "structural": false,
+              "status": "pass"
+            },
+            {
+              "state": "visible",
+              "subject": "cards[0]",
+              "other": "cards[2]",
+              "property": "overlap",
+              "expected": 0,
+              "observed": 0,
+              "delta": 0,
+              "unit": "px",
+              "bounds": {
+                "subject": {
+                  "x": 32,
+                  "y": 628.09375,
+                  "width": 400.66668701171875,
+                  "height": 347.9583435058594
+                },
+                "other": {
+                  "x": 32,
+                  "y": 1396.635498046875,
+                  "width": 400.66668701171875,
+                  "height": 296.01043701171875
+                }
+              },
+              "tolerance": 0.5,
+              "structural": false,
+              "status": "pass"
+            },
+            {
+              "state": "visible",
+              "subject": "cards[0]",
+              "other": "cards[3]",
+              "property": "overlap",
+              "expected": 0,
+              "observed": 0,
+              "delta": 0,
+              "unit": "px",
+              "bounds": {
+                "subject": {
+                  "x": 32,
+                  "y": 628.09375,
+                  "width": 400.66668701171875,
+                  "height": 347.9583435058594
+                },
+                "other": {
+                  "x": 32,
+                  "y": 1700.6458740234375,
+                  "width": 400.66668701171875,
+                  "height": 476.09375
+                }
+              },
+              "tolerance": 0.5,
+              "structural": false,
+              "status": "pass"
+            },
+            {
+              "state": "visible",
+              "subject": "cards[0]",
+              "other": "cards[4]",
+              "property": "overlap",
+              "expected": 0,
+              "observed": 0,
+              "delta": 0,
+              "unit": "px",
+              "bounds": {
+                "subject": {
+                  "x": 32,
+                  "y": 628.09375,
+                  "width": 400.66668701171875,
+                  "height": 347.9583435058594
+                },
+                "other": {
+                  "x": 32,
+                  "y": 2484.80224609375,
+                  "width": 400.66668701171875,
+                  "height": 334.0208435058594
+                }
+              },
+              "tolerance": 0.5,
+              "structural": false,
+              "status": "pass"
+            },
+            {
+              "state": "visible",
+              "subject": "cards[1]",
+              "other": "cards[2]",
+              "property": "overlap",
+              "expected": 0,
+              "observed": 0,
+              "delta": 0,
+              "unit": "px",
+              "bounds": {
+                "subject": {
+                  "x": 32,
+                  "y": 984.0521240234375,
+                  "width": 400.66668701171875,
+                  "height": 328
+                },
+                "other": {
+                  "x": 32,
+                  "y": 1396.635498046875,
+                  "width": 400.66668701171875,
+                  "height": 296.01043701171875
+                }
+              },
+              "tolerance": 0.5,
+              "structural": false,
+              "status": "pass"
+            },
+            {
+              "state": "visible",
+              "subject": "cards[1]",
+              "other": "cards[3]",
+              "property": "overlap",
+              "expected": 0,
+              "observed": 0,
+              "delta": 0,
+              "unit": "px",
+              "bounds": {
+                "subject": {
+                  "x": 32,
+                  "y": 984.0521240234375,
+                  "width": 400.66668701171875,
+                  "height": 328
+                },
+                "other": {
+                  "x": 32,
+                  "y": 1700.6458740234375,
+                  "width": 400.66668701171875,
+                  "height": 476.09375
+                }
+              },
+              "tolerance": 0.5,
+              "structural": false,
+              "status": "pass"
+            },
+            {
+              "state": "visible",
+              "subject": "cards[1]",
+              "other": "cards[4]",
+              "property": "overlap",
+              "expected": 0,
+              "observed": 0,
+              "delta": 0,
+              "unit": "px",
+              "bounds": {
+                "subject": {
+                  "x": 32,
+                  "y": 984.0521240234375,
+                  "width": 400.66668701171875,
+                  "height": 328
+                },
+                "other": {
+                  "x": 32,
+                  "y": 2484.80224609375,
+                  "width": 400.66668701171875,
+                  "height": 334.0208435058594
+                }
+              },
+              "tolerance": 0.5,
+              "structural": false,
+              "status": "pass"
+            },
+            {
+              "state": "visible",
+              "subject": "cards[2]",
+              "other": "cards[3]",
+              "property": "overlap",
+              "expected": 0,
+              "observed": 0,
+              "delta": 0,
+              "unit": "px",
+              "bounds": {
+                "subject": {
+                  "x": 32,
+                  "y": 1396.635498046875,
+                  "width": 400.66668701171875,
+                  "height": 296.01043701171875
+                },
+                "other": {
+                  "x": 32,
+                  "y": 1700.6458740234375,
+                  "width": 400.66668701171875,
+                  "height": 476.09375
+                }
+              },
+              "tolerance": 0.5,
+              "structural": false,
+              "status": "pass"
+            },
+            {
+              "state": "visible",
+              "subject": "cards[2]",
+              "other": "cards[4]",
+              "property": "overlap",
+              "expected": 0,
+              "observed": 0,
+              "delta": 0,
+              "unit": "px",
+              "bounds": {
+                "subject": {
+                  "x": 32,
+                  "y": 1396.635498046875,
+                  "width": 400.66668701171875,
+                  "height": 296.01043701171875
+                },
+                "other": {
+                  "x": 32,
+                  "y": 2484.80224609375,
+                  "width": 400.66668701171875,
+                  "height": 334.0208435058594
+                }
+              },
+              "tolerance": 0.5,
+              "structural": false,
+              "status": "pass"
+            },
+            {
+              "state": "visible",
+              "subject": "cards[3]",
+              "other": "cards[4]",
+              "property": "overlap",
+              "expected": 0,
+              "observed": 0,
+              "delta": 0,
+              "unit": "px",
+              "bounds": {
+                "subject": {
+                  "x": 32,
+                  "y": 1700.6458740234375,
+                  "width": 400.66668701171875,
+                  "height": 476.09375
+                },
+                "other": {
+                  "x": 32,
+                  "y": 2484.80224609375,
+                  "width": 400.66668701171875,
+                  "height": 334.0208435058594
+                }
+              },
+              "tolerance": 0.5,
+              "structural": false,
+              "status": "pass"
+            }
+          ]
+        }
+      ],
+      "snapshots": [
+        {
+          "state": "visible",
+          "subjects": {
+            "root": {
+              "rect": {
+                "x": 0,
+                "y": 0,
+                "width": 464.66668701171875,
+                "height": 3190.86474609375
+              },
+              "viewportRect": {
+                "x": 0,
+                "y": 0,
+                "width": 464.66668701171875,
+                "height": 3190.86474609375
+              },
+              "padding": {
+                "top": 0,
+                "right": 0,
+                "bottom": 0,
+                "left": 0
+              },
+              "border": {
+                "top": 0,
+                "right": 0,
+                "bottom": 0,
+                "left": 0
+              },
+              "scroll": {
+                "scrollWidth": 465,
+                "clientWidth": 465,
+                "scrollHeight": 3191,
+                "clientHeight": 850
+              }
+            },
+            "main": {
+              "rect": {
+                "x": 0,
+                "y": 96,
+                "width": 464.66668701171875,
+                "height": 3094.86474609375
+              },
+              "viewportRect": {
+                "x": 0,
+                "y": 96,
+                "width": 464.66668701171875,
+                "height": 3094.86474609375
+              },
+              "padding": {
+                "top": 48,
+                "right": 32,
+                "bottom": 80,
+                "left": 32
+              },
+              "border": {
+                "top": 0,
+                "right": 0,
+                "bottom": 0,
+                "left": 0
+              },
+              "scroll": {
+                "scrollWidth": 465,
+                "clientWidth": 465,
+                "scrollHeight": 3095,
+                "clientHeight": 3095
+              }
+            }
+          },
+          "groups": {
+            "cards": [
+              {
+                "rect": {
+                  "x": 32,
+                  "y": 628.09375,
+                  "width": 400.66668701171875,
+                  "height": 347.9583435058594
+                },
+                "viewportRect": {
+                  "x": 32,
+                  "y": 628.09375,
+                  "width": 400.66668701171875,
+                  "height": 347.9583435058594
+                },
+                "padding": {
+                  "top": 32,
+                  "right": 32,
+                  "bottom": 32,
+                  "left": 32
+                },
+                "border": {
+                  "top": 2,
+                  "right": 2,
+                  "bottom": 2,
+                  "left": 2
+                },
+                "scroll": {
+                  "scrollWidth": 397,
+                  "clientWidth": 397,
+                  "scrollHeight": 344,
+                  "clientHeight": 344
+                }
+              },
+              {
+                "rect": {
+                  "x": 32,
+                  "y": 984.0521240234375,
+                  "width": 400.66668701171875,
+                  "height": 328
+                },
+                "viewportRect": {
+                  "x": 32,
+                  "y": 984.0521240234375,
+                  "width": 400.66668701171875,
+                  "height": 328
+                },
+                "padding": {
+                  "top": 32,
+                  "right": 32,
+                  "bottom": 32,
+                  "left": 32
+                },
+                "border": {
+                  "top": 2,
+                  "right": 2,
+                  "bottom": 2,
+                  "left": 2
+                },
+                "scroll": {
+                  "scrollWidth": 397,
+                  "clientWidth": 397,
+                  "scrollHeight": 324,
+                  "clientHeight": 324
+                }
+              },
+              {
+                "rect": {
+                  "x": 32,
+                  "y": 1396.635498046875,
+                  "width": 400.66668701171875,
+                  "height": 296.01043701171875
+                },
+                "viewportRect": {
+                  "x": 32,
+                  "y": 1396.635498046875,
+                  "width": 400.66668701171875,
+                  "height": 296.01043701171875
+                },
+                "padding": {
+                  "top": 32,
+                  "right": 32,
+                  "bottom": 32,
+                  "left": 32
+                },
+                "border": {
+                  "top": 2,
+                  "right": 2,
+                  "bottom": 2,
+                  "left": 2
+                },
+                "scroll": {
+                  "scrollWidth": 397,
+                  "clientWidth": 397,
+                  "scrollHeight": 292,
+                  "clientHeight": 292
+                }
+              },
+              {
+                "rect": {
+                  "x": 32,
+                  "y": 1700.6458740234375,
+                  "width": 400.66668701171875,
+                  "height": 476.09375
+                },
+                "viewportRect": {
+                  "x": 32,
+                  "y": 1700.6458740234375,
+                  "width": 400.66668701171875,
+                  "height": 476.09375
+                },
+                "padding": {
+                  "top": 32,
+                  "right": 32,
+                  "bottom": 32,
+                  "left": 32
+                },
+                "border": {
+                  "top": 2,
+                  "right": 2,
+                  "bottom": 2,
+                  "left": 2
+                },
+                "scroll": {
+                  "scrollWidth": 397,
+                  "clientWidth": 397,
+                  "scrollHeight": 472,
+                  "clientHeight": 472
+                }
+              },
+              {
+                "rect": {
+                  "x": 32,
+                  "y": 2484.80224609375,
+                  "width": 400.66668701171875,
+                  "height": 334.0208435058594
+                },
+                "viewportRect": {
+                  "x": 32,
+                  "y": 2484.80224609375,
+                  "width": 400.66668701171875,
+                  "height": 334.0208435058594
+                },
+                "padding": {
+                  "top": 32,
+                  "right": 32,
+                  "bottom": 32,
+                  "left": 32
+                },
+                "border": {
+                  "top": 2,
+                  "right": 2,
+                  "bottom": 2,
+                  "left": 2
+                },
+                "scroll": {
+                  "scrollWidth": 397,
+                  "clientWidth": 397,
+                  "scrollHeight": 330,
+                  "clientHeight": 330
+                }
+              }
+            ]
+          },
+          "hidden": {
+            "cards": 5
+          }
+        }
+      ],
+      "summary": [
+        "PASS monitors-missing-fr-dark-480-200 no-window-overflow (tolerance 0.5 px, dpr 1.0000000298023224, text 2, 480x850, fr, dark, webview2)",
+        "PASS monitors-missing-fr-dark-480-200 no-page-overflow (tolerance 0.5 px, dpr 1.0000000298023224, text 2, 480x850, fr, dark, webview2)",
+        "PASS monitors-missing-fr-dark-480-200 cards-do-not-overlap (tolerance 0.5 px, dpr 1.0000000298023224, text 2, 480x850, fr, dark, webview2)"
+      ]
+    }
+  ],
+  "screenshots": [
+    "profiles-optional-en-light.png",
+    "monitors-connected-en-light.png",
+    "profiles-blocked-fr-dark-480-200.png",
+    "monitors-missing-fr-dark-480-200.png"
+  ]
+}

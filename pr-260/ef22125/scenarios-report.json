@@ -1,0 +1,1392 @@
+{
+  "status": "pass",
+  "summary": [
+    "PASS processor-en-960-100-light scenario-select-stays-put (tolerance 0.5 px, dpr 1.0000000298023224, text 1, 960x850, en, light, webview2)",
+    "PASS processor-en-960-100-light no-inline-overflow (tolerance 0.5 px, dpr 1.0000000298023224, text 1, 960x850, en, light, webview2)",
+    "PASS graphics-en-480-200-light scenario-select-stays-put (tolerance 0.5 px, dpr 1.0000000298023224, text 2, 480x850, en, light, webview2)",
+    "PASS graphics-en-480-200-light no-inline-overflow (tolerance 0.5 px, dpr 1.0000000298023224, text 2, 480x850, en, light, webview2)",
+    "PASS monitors-fr-960-100-dark scenario-select-stays-put (tolerance 0.5 px, dpr 1.0000000298023224, text 1, 960x850, fr, dark, webview2)",
+    "PASS monitors-fr-960-100-dark no-inline-overflow (tolerance 0.5 px, dpr 1.0000000298023224, text 1, 960x850, fr, dark, webview2)",
+    "PASS cooling-fr-480-200-dark scenario-select-stays-put (tolerance 0.5 px, dpr 1.0000000298023224, text 2, 480x850, fr, dark, webview2)",
+    "PASS cooling-fr-480-200-dark no-inline-overflow (tolerance 0.5 px, dpr 1.0000000298023224, text 2, 480x850, fr, dark, webview2)"
+  ],
+  "reports": [
+    {
+      "schema": "ui-geometry-report/1",
+      "scenario": "processor-en-960-100-light",
+      "component": "exploratory scenario",
+      "status": "pass",
+      "policy": {
+        "unit": "CSS px",
+        "defaultTolerancePx": 0.5,
+        "structuralShiftPx": 1,
+        "settled": "reducedMotion reduce, no running finite animation on the subject, its subtree or ancestors, then two animation frames"
+      },
+      "environment": {
+        "viewport": {
+          "width": 960,
+          "height": 850
+        },
+        "devicePixelRatio": 1.0000000298023224,
+        "textScale": 1,
+        "theme": "light",
+        "locale": "en",
+        "runtime": "webview2",
+        "revision": "ef22125b651c49ccd6d7bca04c98571885dba3ff",
+        "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36 Edg/158.0.0.0"
+      },
+      "command": "Capture-MockWindow.ps1 -MockProfile exploratory -GeometryTest apps/ui/scripts/exploration-scenarios.contract.playwright.js",
+      "states": [
+        "hybrid",
+        "source-recovery"
+      ],
+      "results": [
+        {
+          "invariant": "scenario-select-stays-put",
+          "kind": "stable-bounds",
+          "subject": "chooser",
+          "status": "pass",
+          "tolerance": 0.5,
+          "exceptions": [],
+          "observations": [
+            {
+              "state": "source-recovery",
+              "baselineState": "hybrid",
+              "subject": "chooser",
+              "property": "x",
+              "expected": 689.76,
+              "observed": 689.76,
+              "delta": 0,
+              "unit": "px",
+              "bounds": {
+                "before": {
+                  "x": 689.7604370117188,
+                  "y": 244.64584350585938,
+                  "width": 217.5729217529297,
+                  "height": 33.333335876464844
+                },
+                "after": {
+                  "x": 689.7604370117188,
+                  "y": 244.64584350585938,
+                  "width": 217.5729217529297,
+                  "height": 33.333335876464844
+                }
+              },
+              "displacement": 0,
+              "tolerance": 0.5,
+              "structural": false,
+              "status": "pass"
+            },
+            {
+              "state": "source-recovery",
+              "baselineState": "hybrid",
+              "subject": "chooser",
+              "property": "y",
+              "expected": 244.646,
+              "observed": 244.646,
+              "delta": 0,
+              "unit": "px",
+              "bounds": {
+                "before": {
+                  "x": 689.7604370117188,
+                  "y": 244.64584350585938,
+                  "width": 217.5729217529297,
+                  "height": 33.333335876464844
+                },
+                "after": {
+                  "x": 689.7604370117188,
+                  "y": 244.64584350585938,
+                  "width": 217.5729217529297,
+                  "height": 33.333335876464844
+                }
+              },
+              "displacement": 0,
+              "tolerance": 0.5,
+              "structural": false,
+              "status": "pass"
+            },
+            {
+              "state": "source-recovery",
+              "baselineState": "hybrid",
+              "subject": "chooser",
+              "property": "width",
+              "expected": 217.573,
+              "observed": 217.573,
+              "delta": 0,
+              "unit": "px",
+              "bounds": {
+                "before": {
+                  "x": 689.7604370117188,
+                  "y": 244.64584350585938,
+                  "width": 217.5729217529297,
+                  "height": 33.333335876464844
+                },
+                "after": {
+                  "x": 689.7604370117188,
+                  "y": 244.64584350585938,
+                  "width": 217.5729217529297,
+                  "height": 33.333335876464844
+                }
+              },
+              "displacement": 0,
+              "tolerance": 0.5,
+              "structural": false,
+              "status": "pass"
+            },
+            {
+              "state": "source-recovery",
+              "baselineState": "hybrid",
+              "subject": "chooser",
+              "property": "height",
+              "expected": 33.333,
+              "observed": 33.333,
+              "delta": 0,
+              "unit": "px",
+              "bounds": {
+                "before": {
+                  "x": 689.7604370117188,
+                  "y": 244.64584350585938,
+                  "width": 217.5729217529297,
+                  "height": 33.333335876464844
+                },
+                "after": {
+                  "x": 689.7604370117188,
+                  "y": 244.64584350585938,
+                  "width": 217.5729217529297,
+                  "height": 33.333335876464844
+                }
+              },
+              "displacement": 0,
+              "tolerance": 0.5,
+              "structural": false,
+              "status": "pass"
+            }
+          ]
+        },
+        {
+          "invariant": "no-inline-overflow",
+          "kind": "no-overflow",
+          "subject": "root",
+          "status": "pass",
+          "tolerance": 0.5,
+          "exceptions": [],
+          "observations": [
+            {
+              "state": "hybrid",
+              "subject": "root",
+              "property": "inline",
+              "expected": 0,
+              "observed": 0,
+              "delta": 0,
+              "unit": "px",
+              "scroll": {
+                "scrollWidth": 960,
+                "clientWidth": 960,
+                "scrollHeight": 850,
+                "clientHeight": 850
+              },
+              "tolerance": 0.5,
+              "structural": false,
+              "status": "pass"
+            },
+            {
+              "state": "source-recovery",
+              "subject": "root",
+              "property": "inline",
+              "expected": 0,
+              "observed": 0,
+              "delta": 0,
+              "unit": "px",
+              "scroll": {
+                "scrollWidth": 960,
+                "clientWidth": 960,
+                "scrollHeight": 850,
+                "clientHeight": 850
+              },
+              "tolerance": 0.5,
+              "structural": false,
+              "status": "pass"
+            }
+          ]
+        }
+      ],
+      "snapshots": [
+        {
+          "state": "hybrid",
+          "subjects": {
+            "chooser": {
+              "rect": {
+                "x": 689.7604370117188,
+                "y": 244.64584350585938,
+                "width": 217.5729217529297,
+                "height": 33.333335876464844
+              },
+              "viewportRect": {
+                "x": 689.7604370117188,
+                "y": 244.64584350585938,
+                "width": 217.5729217529297,
+                "height": 33.333335876464844
+              },
+              "padding": {
+                "top": 5,
+                "right": 12,
+                "bottom": 7,
+                "left": 12
+              },
+              "border": {
+                "top": 0.666667,
+                "right": 0.666667,
+                "bottom": 0.666667,
+                "left": 0.666667
+              },
+              "scroll": {
+                "scrollWidth": 216,
+                "clientWidth": 216,
+                "scrollHeight": 32,
+                "clientHeight": 32
+              }
+            },
+            "root": {
+              "rect": {
+                "x": 0,
+                "y": 0,
+                "width": 960,
+                "height": 785.6666870117188
+              },
+              "viewportRect": {
+                "x": 0,
+                "y": 0,
+                "width": 960,
+                "height": 785.6666870117188
+              },
+              "padding": {
+                "top": 0,
+                "right": 0,
+                "bottom": 0,
+                "left": 0
+              },
+              "border": {
+                "top": 0,
+                "right": 0,
+                "bottom": 0,
+                "left": 0
+              },
+              "scroll": {
+                "scrollWidth": 960,
+                "clientWidth": 960,
+                "scrollHeight": 850,
+                "clientHeight": 850
+              }
+            }
+          }
+        },
+        {
+          "state": "source-recovery",
+          "subjects": {
+            "chooser": {
+              "rect": {
+                "x": 689.7604370117188,
+                "y": 244.64584350585938,
+                "width": 217.5729217529297,
+                "height": 33.333335876464844
+              },
+              "viewportRect": {
+                "x": 689.7604370117188,
+                "y": 244.64584350585938,
+                "width": 217.5729217529297,
+                "height": 33.333335876464844
+              },
+              "padding": {
+                "top": 5,
+                "right": 12,
+                "bottom": 7,
+                "left": 12
+              },
+              "border": {
+                "top": 0.666667,
+                "right": 0.666667,
+                "bottom": 0.666667,
+                "left": 0.666667
+              },
+              "scroll": {
+                "scrollWidth": 216,
+                "clientWidth": 216,
+                "scrollHeight": 32,
+                "clientHeight": 32
+              }
+            },
+            "root": {
+              "rect": {
+                "x": 0,
+                "y": 0,
+                "width": 960,
+                "height": 713.6666870117188
+              },
+              "viewportRect": {
+                "x": 0,
+                "y": 0,
+                "width": 960,
+                "height": 713.6666870117188
+              },
+              "padding": {
+                "top": 0,
+                "right": 0,
+                "bottom": 0,
+                "left": 0
+              },
+              "border": {
+                "top": 0,
+                "right": 0,
+                "bottom": 0,
+                "left": 0
+              },
+              "scroll": {
+                "scrollWidth": 960,
+                "clientWidth": 960,
+                "scrollHeight": 850,
+                "clientHeight": 850
+              }
+            }
+          }
+        }
+      ],
+      "summary": [
+        "PASS processor-en-960-100-light scenario-select-stays-put (tolerance 0.5 px, dpr 1.0000000298023224, text 1, 960x850, en, light, webview2)",
+        "PASS processor-en-960-100-light no-inline-overflow (tolerance 0.5 px, dpr 1.0000000298023224, text 1, 960x850, en, light, webview2)"
+      ]
+    },
+    {
+      "schema": "ui-geometry-report/1",
+      "scenario": "graphics-en-480-200-light",
+      "component": "exploratory scenario",
+      "status": "pass",
+      "policy": {
+        "unit": "CSS px",
+        "defaultTolerancePx": 0.5,
+        "structuralShiftPx": 1,
+        "settled": "reducedMotion reduce, no running finite animation on the subject, its subtree or ancestors, then two animation frames"
+      },
+      "environment": {
+        "viewport": {
+          "width": 480,
+          "height": 850
+        },
+        "devicePixelRatio": 1.0000000298023224,
+        "textScale": 2,
+        "theme": "light",
+        "locale": "en",
+        "runtime": "webview2",
+        "revision": "ef22125b651c49ccd6d7bca04c98571885dba3ff",
+        "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36 Edg/158.0.0.0"
+      },
+      "command": "Capture-MockWindow.ps1 -MockProfile exploratory -GeometryTest apps/ui/scripts/exploration-scenarios.contract.playwright.js",
+      "states": [
+        "hybrid",
+        "source-recovery"
+      ],
+      "results": [
+        {
+          "invariant": "scenario-select-stays-put",
+          "kind": "stable-bounds",
+          "subject": "chooser",
+          "status": "pass",
+          "tolerance": 0.5,
+          "exceptions": [],
+          "observations": [
+            {
+              "state": "source-recovery",
+              "baselineState": "hybrid",
+              "subject": "chooser",
+              "property": "x",
+              "expected": 66,
+              "observed": 66,
+              "delta": 0,
+              "unit": "px",
+              "bounds": {
+                "before": {
+                  "x": 66,
+                  "y": 994.0416870117188,
+                  "width": 332.66668701171875,
+                  "height": 108.02083587646484
+                },
+                "after": {
+                  "x": 66,
+                  "y": 994.0416870117188,
+                  "width": 332.66668701171875,
+                  "height": 108.02083587646484
+                }
+              },
+              "displacement": 0,
+              "tolerance": 0.5,
+              "structural": false,
+              "status": "pass"
+            },
+            {
+              "state": "source-recovery",
+              "baselineState": "hybrid",
+              "subject": "chooser",
+              "property": "y",
+              "expected": 994.042,
+              "observed": 994.042,
+              "delta": 0,
+              "unit": "px",
+              "bounds": {
+                "before": {
+                  "x": 66,
+                  "y": 994.0416870117188,
+                  "width": 332.66668701171875,
+                  "height": 108.02083587646484
+                },
+                "after": {
+                  "x": 66,
+                  "y": 994.0416870117188,
+                  "width": 332.66668701171875,
+                  "height": 108.02083587646484
+                }
+              },
+              "displacement": 0,
+              "tolerance": 0.5,
+              "structural": false,
+              "status": "pass"
+            },
+            {
+              "state": "source-recovery",
+              "baselineState": "hybrid",
+              "subject": "chooser",
+              "property": "width",
+              "expected": 332.667,
+              "observed": 332.667,
+              "delta": 0,
+              "unit": "px",
+              "bounds": {
+                "before": {
+                  "x": 66,
+                  "y": 994.0416870117188,
+                  "width": 332.66668701171875,
+                  "height": 108.02083587646484
+                },
+                "after": {
+                  "x": 66,
+                  "y": 994.0416870117188,
+                  "width": 332.66668701171875,
+                  "height": 108.02083587646484
+                }
+              },
+              "displacement": 0,
+              "tolerance": 0.5,
+              "structural": false,
+              "status": "pass"
+            },
+            {
+              "state": "source-recovery",
+              "baselineState": "hybrid",
+              "subject": "chooser",
+              "property": "height",
+              "expected": 108.021,
+              "observed": 108.021,
+              "delta": 0,
+              "unit": "px",
+              "bounds": {
+                "before": {
+                  "x": 66,
+                  "y": 994.0416870117188,
+                  "width": 332.66668701171875,
+                  "height": 108.02083587646484
+                },
+                "after": {
+                  "x": 66,
+                  "y": 994.0416870117188,
+                  "width": 332.66668701171875,
+                  "height": 108.02083587646484
+                }
+              },
+              "displacement": 0,
+              "tolerance": 0.5,
+              "structural": false,
+              "status": "pass"
+            }
+          ]
+        },
+        {
+          "invariant": "no-inline-overflow",
+          "kind": "no-overflow",
+          "subject": "root",
+          "status": "pass",
+          "tolerance": 0.5,
+          "exceptions": [],
+          "observations": [
+            {
+              "state": "hybrid",
+              "subject": "root",
+              "property": "inline",
+              "expected": 0,
+              "observed": 0,
+              "delta": 0,
+              "unit": "px",
+              "scroll": {
+                "scrollWidth": 465,
+                "clientWidth": 465,
+                "scrollHeight": 1951,
+                "clientHeight": 850
+              },
+              "tolerance": 0.5,
+              "structural": false,
+              "status": "pass"
+            },
+            {
+              "state": "source-recovery",
+              "subject": "root",
+              "property": "inline",
+              "expected": 0,
+              "observed": 0,
+              "delta": 0,
+              "unit": "px",
+              "scroll": {
+                "scrollWidth": 465,
+                "clientWidth": 465,
+                "scrollHeight": 1975,
+                "clientHeight": 850
+              },
+              "tolerance": 0.5,
+              "structural": false,
+              "status": "pass"
+            }
+          ]
+        }
+      ],
+      "snapshots": [
+        {
+          "state": "hybrid",
+          "subjects": {
+            "chooser": {
+              "rect": {
+                "x": 66,
+                "y": 994.0416870117188,
+                "width": 332.66668701171875,
+                "height": 108.02083587646484
+              },
+              "viewportRect": {
+                "x": 66,
+                "y": 994.0416870117188,
+                "width": 332.66668701171875,
+                "height": 108.02083587646484
+              },
+              "padding": {
+                "top": 10,
+                "right": 24,
+                "bottom": 14,
+                "left": 24
+              },
+              "border": {
+                "top": 2,
+                "right": 2,
+                "bottom": 2,
+                "left": 2
+              },
+              "scroll": {
+                "scrollWidth": 329,
+                "clientWidth": 329,
+                "scrollHeight": 104,
+                "clientHeight": 104
+              }
+            },
+            "root": {
+              "rect": {
+                "x": 0,
+                "y": 0,
+                "width": 464.66668701171875,
+                "height": 1951
+              },
+              "viewportRect": {
+                "x": 0,
+                "y": 0,
+                "width": 464.66668701171875,
+                "height": 1951
+              },
+              "padding": {
+                "top": 0,
+                "right": 0,
+                "bottom": 0,
+                "left": 0
+              },
+              "border": {
+                "top": 0,
+                "right": 0,
+                "bottom": 0,
+                "left": 0
+              },
+              "scroll": {
+                "scrollWidth": 465,
+                "clientWidth": 465,
+                "scrollHeight": 1951,
+                "clientHeight": 850
+              }
+            }
+          }
+        },
+        {
+          "state": "source-recovery",
+          "subjects": {
+            "chooser": {
+              "rect": {
+                "x": 66,
+                "y": 994.0416870117188,
+                "width": 332.66668701171875,
+                "height": 108.02083587646484
+              },
+              "viewportRect": {
+                "x": 66,
+                "y": 994.0416870117188,
+                "width": 332.66668701171875,
+                "height": 108.02083587646484
+              },
+              "padding": {
+                "top": 10,
+                "right": 24,
+                "bottom": 14,
+                "left": 24
+              },
+              "border": {
+                "top": 2,
+                "right": 2,
+                "bottom": 2,
+                "left": 2
+              },
+              "scroll": {
+                "scrollWidth": 329,
+                "clientWidth": 329,
+                "scrollHeight": 104,
+                "clientHeight": 104
+              }
+            },
+            "root": {
+              "rect": {
+                "x": 0,
+                "y": 0,
+                "width": 464.66668701171875,
+                "height": 1975.010498046875
+              },
+              "viewportRect": {
+                "x": 0,
+                "y": 0,
+                "width": 464.66668701171875,
+                "height": 1975.010498046875
+              },
+              "padding": {
+                "top": 0,
+                "right": 0,
+                "bottom": 0,
+                "left": 0
+              },
+              "border": {
+                "top": 0,
+                "right": 0,
+                "bottom": 0,
+                "left": 0
+              },
+              "scroll": {
+                "scrollWidth": 465,
+                "clientWidth": 465,
+                "scrollHeight": 1975,
+                "clientHeight": 850
+              }
+            }
+          }
+        }
+      ],
+      "summary": [
+        "PASS graphics-en-480-200-light scenario-select-stays-put (tolerance 0.5 px, dpr 1.0000000298023224, text 2, 480x850, en, light, webview2)",
+        "PASS graphics-en-480-200-light no-inline-overflow (tolerance 0.5 px, dpr 1.0000000298023224, text 2, 480x850, en, light, webview2)"
+      ]
+    },
+    {
+      "schema": "ui-geometry-report/1",
+      "scenario": "monitors-fr-960-100-dark",
+      "component": "exploratory scenario",
+      "status": "pass",
+      "policy": {
+        "unit": "CSS px",
+        "defaultTolerancePx": 0.5,
+        "structuralShiftPx": 1,
+        "settled": "reducedMotion reduce, no running finite animation on the subject, its subtree or ancestors, then two animation frames"
+      },
+      "environment": {
+        "viewport": {
+          "width": 960,
+          "height": 850
+        },
+        "devicePixelRatio": 1.0000000298023224,
+        "textScale": 1,
+        "theme": "dark",
+        "locale": "fr",
+        "runtime": "webview2",
+        "revision": "ef22125b651c49ccd6d7bca04c98571885dba3ff",
+        "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36 Edg/158.0.0.0"
+      },
+      "command": "Capture-MockWindow.ps1 -MockProfile exploratory -GeometryTest apps/ui/scripts/exploration-scenarios.contract.playwright.js",
+      "states": [
+        "hybrid",
+        "source-recovery"
+      ],
+      "results": [
+        {
+          "invariant": "scenario-select-stays-put",
+          "kind": "stable-bounds",
+          "subject": "chooser",
+          "status": "pass",
+          "tolerance": 0.5,
+          "exceptions": [],
+          "observations": [
+            {
+              "state": "source-recovery",
+              "baselineState": "hybrid",
+              "subject": "chooser",
+              "property": "x",
+              "expected": 664.938,
+              "observed": 664.938,
+              "delta": 0,
+              "unit": "px",
+              "bounds": {
+                "before": {
+                  "x": 664.9375,
+                  "y": 260.63543701171875,
+                  "width": 242.39584350585938,
+                  "height": 33.333335876464844
+                },
+                "after": {
+                  "x": 664.9375,
+                  "y": 260.63543701171875,
+                  "width": 242.39584350585938,
+                  "height": 33.333335876464844
+                }
+              },
+              "displacement": 0,
+              "tolerance": 0.5,
+              "structural": false,
+              "status": "pass"
+            },
+            {
+              "state": "source-recovery",
+              "baselineState": "hybrid",
+              "subject": "chooser",
+              "property": "y",
+              "expected": 260.635,
+              "observed": 260.635,
+              "delta": 0,
+              "unit": "px",
+              "bounds": {
+                "before": {
+                  "x": 664.9375,
+                  "y": 260.63543701171875,
+                  "width": 242.39584350585938,
+                  "height": 33.333335876464844
+                },
+                "after": {
+                  "x": 664.9375,
+                  "y": 260.63543701171875,
+                  "width": 242.39584350585938,
+                  "height": 33.333335876464844
+                }
+              },
+              "displacement": 0,
+              "tolerance": 0.5,
+              "structural": false,
+              "status": "pass"
+            },
+            {
+              "state": "source-recovery",
+              "baselineState": "hybrid",
+              "subject": "chooser",
+              "property": "width",
+              "expected": 242.396,
+              "observed": 242.396,
+              "delta": 0,
+              "unit": "px",
+              "bounds": {
+                "before": {
+                  "x": 664.9375,
+                  "y": 260.63543701171875,
+                  "width": 242.39584350585938,
+                  "height": 33.333335876464844
+                },
+                "after": {
+                  "x": 664.9375,
+                  "y": 260.63543701171875,
+                  "width": 242.39584350585938,
+                  "height": 33.333335876464844
+                }
+              },
+              "displacement": 0,
+              "tolerance": 0.5,
+              "structural": false,
+              "status": "pass"
+            },
+            {
+              "state": "source-recovery",
+              "baselineState": "hybrid",
+              "subject": "chooser",
+              "property": "height",
+              "expected": 33.333,
+              "observed": 33.333,
+              "delta": 0,
+              "unit": "px",
+              "bounds": {
+                "before": {
+                  "x": 664.9375,
+                  "y": 260.63543701171875,
+                  "width": 242.39584350585938,
+                  "height": 33.333335876464844
+                },
+                "after": {
+                  "x": 664.9375,
+                  "y": 260.63543701171875,
+                  "width": 242.39584350585938,
+                  "height": 33.333335876464844
+                }
+              },
+              "displacement": 0,
+              "tolerance": 0.5,
+              "structural": false,
+              "status": "pass"
+            }
+          ]
+        },
+        {
+          "invariant": "no-inline-overflow",
+          "kind": "no-overflow",
+          "subject": "root",
+          "status": "pass",
+          "tolerance": 0.5,
+          "exceptions": [],
+          "observations": [
+            {
+              "state": "hybrid",
+              "subject": "root",
+              "property": "inline",
+              "expected": 0,
+              "observed": 0,
+              "delta": 0,
+              "unit": "px",
+              "scroll": {
+                "scrollWidth": 960,
+                "clientWidth": 960,
+                "scrollHeight": 850,
+                "clientHeight": 850
+              },
+              "tolerance": 0.5,
+              "structural": false,
+              "status": "pass"
+            },
+            {
+              "state": "source-recovery",
+              "subject": "root",
+              "property": "inline",
+              "expected": 0,
+              "observed": 0,
+              "delta": 0,
+              "unit": "px",
+              "scroll": {
+                "scrollWidth": 960,
+                "clientWidth": 960,
+                "scrollHeight": 850,
+                "clientHeight": 850
+              },
+              "tolerance": 0.5,
+              "structural": false,
+              "status": "pass"
+            }
+          ]
+        }
+      ],
+      "snapshots": [
+        {
+          "state": "hybrid",
+          "subjects": {
+            "chooser": {
+              "rect": {
+                "x": 664.9375,
+                "y": 260.63543701171875,
+                "width": 242.39584350585938,
+                "height": 33.333335876464844
+              },
+              "viewportRect": {
+                "x": 664.9375,
+                "y": 260.63543701171875,
+                "width": 242.39584350585938,
+                "height": 33.333335876464844
+              },
+              "padding": {
+                "top": 5,
+                "right": 12,
+                "bottom": 7,
+                "left": 12
+              },
+              "border": {
+                "top": 0.666667,
+                "right": 0.666667,
+                "bottom": 0.666667,
+                "left": 0.666667
+              },
+              "scroll": {
+                "scrollWidth": 241,
+                "clientWidth": 241,
+                "scrollHeight": 32,
+                "clientHeight": 32
+              }
+            },
+            "root": {
+              "rect": {
+                "x": 0,
+                "y": 0,
+                "width": 960,
+                "height": 773.0833740234375
+              },
+              "viewportRect": {
+                "x": 0,
+                "y": 0,
+                "width": 960,
+                "height": 773.0833740234375
+              },
+              "padding": {
+                "top": 0,
+                "right": 0,
+                "bottom": 0,
+                "left": 0
+              },
+              "border": {
+                "top": 0,
+                "right": 0,
+                "bottom": 0,
+                "left": 0
+              },
+              "scroll": {
+                "scrollWidth": 960,
+                "clientWidth": 960,
+                "scrollHeight": 850,
+                "clientHeight": 850
+              }
+            }
+          }
+        },
+        {
+          "state": "source-recovery",
+          "subjects": {
+            "chooser": {
+              "rect": {
+                "x": 664.9375,
+                "y": 260.63543701171875,
+                "width": 242.39584350585938,
+                "height": 33.333335876464844
+              },
+              "viewportRect": {
+                "x": 664.9375,
+                "y": 260.63543701171875,
+                "width": 242.39584350585938,
+                "height": 33.333335876464844
+              },
+              "padding": {
+                "top": 5,
+                "right": 12,
+                "bottom": 7,
+                "left": 12
+              },
+              "border": {
+                "top": 0.666667,
+                "right": 0.666667,
+                "bottom": 0.666667,
+                "left": 0.666667
+              },
+              "scroll": {
+                "scrollWidth": 241,
+                "clientWidth": 241,
+                "scrollHeight": 32,
+                "clientHeight": 32
+              }
+            },
+            "root": {
+              "rect": {
+                "x": 0,
+                "y": 0,
+                "width": 960,
+                "height": 773.0833740234375
+              },
+              "viewportRect": {
+                "x": 0,
+                "y": 0,
+                "width": 960,
+                "height": 773.0833740234375
+              },
+              "padding": {
+                "top": 0,
+                "right": 0,
+                "bottom": 0,
+                "left": 0
+              },
+              "border": {
+                "top": 0,
+                "right": 0,
+                "bottom": 0,
+                "left": 0
+              },
+              "scroll": {
+                "scrollWidth": 960,
+                "clientWidth": 960,
+                "scrollHeight": 850,
+                "clientHeight": 850
+              }
+            }
+          }
+        }
+      ],
+      "summary": [
+        "PASS monitors-fr-960-100-dark scenario-select-stays-put (tolerance 0.5 px, dpr 1.0000000298023224, text 1, 960x850, fr, dark, webview2)",
+        "PASS monitors-fr-960-100-dark no-inline-overflow (tolerance 0.5 px, dpr 1.0000000298023224, text 1, 960x850, fr, dark, webview2)"
+      ]
+    },
+    {
+      "schema": "ui-geometry-report/1",
+      "scenario": "cooling-fr-480-200-dark",
+      "component": "exploratory scenario",
+      "status": "pass",
+      "policy": {
+        "unit": "CSS px",
+        "defaultTolerancePx": 0.5,
+        "structuralShiftPx": 1,
+        "settled": "reducedMotion reduce, no running finite animation on the subject, its subtree or ancestors, then two animation frames"
+      },
+      "environment": {
+        "viewport": {
+          "width": 480,
+          "height": 850
+        },
+        "devicePixelRatio": 1.0000000298023224,
+        "textScale": 2,
+        "theme": "dark",
+        "locale": "fr",
+        "runtime": "webview2",
+        "revision": "ef22125b651c49ccd6d7bca04c98571885dba3ff",
+        "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36 Edg/158.0.0.0"
+      },
+      "command": "Capture-MockWindow.ps1 -MockProfile exploratory -GeometryTest apps/ui/scripts/exploration-scenarios.contract.playwright.js",
+      "states": [
+        "hybrid",
+        "source-recovery"
+      ],
+      "results": [
+        {
+          "invariant": "scenario-select-stays-put",
+          "kind": "stable-bounds",
+          "subject": "chooser",
+          "status": "pass",
+          "tolerance": 0.5,
+          "exceptions": [],
+          "observations": [
+            {
+              "state": "source-recovery",
+              "baselineState": "hybrid",
+              "subject": "chooser",
+              "property": "x",
+              "expected": 66,
+              "observed": 66,
+              "delta": 0,
+              "unit": "px",
+              "bounds": {
+                "before": {
+                  "x": 66,
+                  "y": 1178.0625,
+                  "width": 332.66668701171875,
+                  "height": 108.02083587646484
+                },
+                "after": {
+                  "x": 66,
+                  "y": 1178.0625,
+                  "width": 332.66668701171875,
+                  "height": 108.02083587646484
+                }
+              },
+              "displacement": 0,
+              "tolerance": 0.5,
+              "structural": false,
+              "status": "pass"
+            },
+            {
+              "state": "source-recovery",
+              "baselineState": "hybrid",
+              "subject": "chooser",
+              "property": "y",
+              "expected": 1178.063,
+              "observed": 1178.063,
+              "delta": 0,
+              "unit": "px",
+              "bounds": {
+                "before": {
+                  "x": 66,
+                  "y": 1178.0625,
+                  "width": 332.66668701171875,
+                  "height": 108.02083587646484
+                },
+                "after": {
+                  "x": 66,
+                  "y": 1178.0625,
+                  "width": 332.66668701171875,
+                  "height": 108.02083587646484
+                }
+              },
+              "displacement": 0,
+              "tolerance": 0.5,
+              "structural": false,
+              "status": "pass"
+            },
+            {
+              "state": "source-recovery",
+              "baselineState": "hybrid",
+              "subject": "chooser",
+              "property": "width",
+              "expected": 332.667,
+              "observed": 332.667,
+              "delta": 0,
+              "unit": "px",
+              "bounds": {
+                "before": {
+                  "x": 66,
+                  "y": 1178.0625,
+                  "width": 332.66668701171875,
+                  "height": 108.02083587646484
+                },
+                "after": {
+                  "x": 66,
+                  "y": 1178.0625,
+                  "width": 332.66668701171875,
+                  "height": 108.02083587646484
+                }
+              },
+              "displacement": 0,
+              "tolerance": 0.5,
+              "structural": false,
+              "status": "pass"
+            },
+            {
+              "state": "source-recovery",
+              "baselineState": "hybrid",
+              "subject": "chooser",
+              "property": "height",
+              "expected": 108.021,
+              "observed": 108.021,
+              "delta": 0,
+              "unit": "px",
+              "bounds": {
+                "before": {
+                  "x": 66,
+                  "y": 1178.0625,
+                  "width": 332.66668701171875,
+                  "height": 108.02083587646484
+                },
+                "after": {
+                  "x": 66,
+                  "y": 1178.0625,
+                  "width": 332.66668701171875,
+                  "height": 108.02083587646484
+                }
+              },
+              "displacement": 0,
+              "tolerance": 0.5,
+              "structural": false,
+              "status": "pass"
+            }
+          ]
+        },
+        {
+          "invariant": "no-inline-overflow",
+          "kind": "no-overflow",
+          "subject": "root",
+          "status": "pass",
+          "tolerance": 0.5,
+          "exceptions": [],
+          "observations": [
+            {
+              "state": "hybrid",
+              "subject": "root",
+              "property": "inline",
+              "expected": 0,
+              "observed": 0,
+              "delta": 0,
+              "unit": "px",
+              "scroll": {
+                "scrollWidth": 465,
+                "clientWidth": 465,
+                "scrollHeight": 2208,
+                "clientHeight": 850
+              },
+              "tolerance": 0.5,
+              "structural": false,
+              "status": "pass"
+            },
+            {
+              "state": "source-recovery",
+              "subject": "root",
+              "property": "inline",
+              "expected": 0,
+              "observed": 0,
+              "delta": 0,
+              "unit": "px",
+              "scroll": {
+                "scrollWidth": 465,
+                "clientWidth": 465,
+                "scrollHeight": 2208,
+                "clientHeight": 850
+              },
+              "tolerance": 0.5,
+              "structural": false,
+              "status": "pass"
+            }
+          ]
+        }
+      ],
+      "snapshots": [
+        {
+          "state": "hybrid",
+          "subjects": {
+            "chooser": {
+              "rect": {
+                "x": 66,
+                "y": 1178.0625,
+                "width": 332.66668701171875,
+                "height": 108.02083587646484
+              },
+              "viewportRect": {
+                "x": 66,
+                "y": 1178.0625,
+                "width": 332.66668701171875,
+                "height": 108.02083587646484
+              },
+              "padding": {
+                "top": 10,
+                "right": 24,
+                "bottom": 14,
+                "left": 24
+              },
+              "border": {
+                "top": 2,
+                "right": 2,
+                "bottom": 2,
+                "left": 2
+              },
+              "scroll": {
+                "scrollWidth": 329,
+                "clientWidth": 329,
+                "scrollHeight": 104,
+                "clientHeight": 104
+              }
+            },
+            "root": {
+              "rect": {
+                "x": 0,
+                "y": 0,
+                "width": 464.66668701171875,
+                "height": 2208.166748046875
+              },
+              "viewportRect": {
+                "x": 0,
+                "y": 0,
+                "width": 464.66668701171875,
+                "height": 2208.166748046875
+              },
+              "padding": {
+                "top": 0,
+                "right": 0,
+                "bottom": 0,
+                "left": 0
+              },
+              "border": {
+                "top": 0,
+                "right": 0,
+                "bottom": 0,
+                "left": 0
+              },
+              "scroll": {
+                "scrollWidth": 465,
+                "clientWidth": 465,
+                "scrollHeight": 2208,
+                "clientHeight": 850
+              }
+            }
+          }
+        },
+        {
+          "state": "source-recovery",
+          "subjects": {
+            "chooser": {
+              "rect": {
+                "x": 66,
+                "y": 1178.0625,
+                "width": 332.66668701171875,
+                "height": 108.02083587646484
+              },
+              "viewportRect": {
+                "x": 66,
+                "y": 1178.0625,
+                "width": 332.66668701171875,
+                "height": 108.02083587646484
+              },
+              "padding": {
+                "top": 10,
+                "right": 24,
+                "bottom": 14,
+                "left": 24
+              },
+              "border": {
+                "top": 2,
+                "right": 2,
+                "bottom": 2,
+                "left": 2
+              },
+              "scroll": {
+                "scrollWidth": 329,
+                "clientWidth": 329,
+                "scrollHeight": 104,
+                "clientHeight": 104
+              }
+            },
+            "root": {
+              "rect": {
+                "x": 0,
+                "y": 0,
+                "width": 464.66668701171875,
+                "height": 2208.166748046875
+              },
+              "viewportRect": {
+                "x": 0,
+                "y": 0,
+                "width": 464.66668701171875,
+                "height": 2208.166748046875
+              },
+              "padding": {
+                "top": 0,
+                "right": 0,
+                "bottom": 0,
+                "left": 0
+              },
+              "border": {
+                "top": 0,
+                "right": 0,
+                "bottom": 0,
+                "left": 0
+              },
+              "scroll": {
+                "scrollWidth": 465,
+                "clientWidth": 465,
+                "scrollHeight": 2208,
+                "clientHeight": 850
+              }
+            }
+          }
+        }
+      ],
+      "summary": [
+        "PASS cooling-fr-480-200-dark scenario-select-stays-put (tolerance 0.5 px, dpr 1.0000000298023224, text 2, 480x850, fr, dark, webview2)",
+        "PASS cooling-fr-480-200-dark no-inline-overflow (tolerance 0.5 px, dpr 1.0000000298023224, text 2, 480x850, fr, dark, webview2)"
+      ]
+    }
+  ],
+  "screenshots": []
+}
