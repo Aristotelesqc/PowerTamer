@@ -98,7 +98,7 @@ The script detects the mock profile from the window title. On the exploratory pr
 exploratory`, or `?profile=exploratory` in the browser fixture) it inspects only the four integrated
 pages, which the navigation tree calls Home and Settings (Accueil and Paramètres), and checks that they keep
 their relative order inside the larger tree; the placeholder pages are not inspected. The report records the
-profile in `profile`. Scenarios (`?scenario=`) are browser-fixture only.
+profile in `profile`. The `?scenario=` URL switch belongs to the browser fixture.
 
 Set the environment variable before starting `powertamer-ui.exe`. Published runs live on the
 `ui-screenshots` branch, which is never merged.
@@ -254,6 +254,21 @@ pnpm --dir apps/ui run test:geometry -- --list                  # names and tags
 A new `*.contract.playwright.js` must be added to `contracts.mjs` (a test fails otherwise). This is the
 browser run: geometry only, never visual evidence. The native window still runs through
 `Capture-MockWindow.ps1 -GeometryTest`.
+
+## Exploratory machine scenarios
+
+A verified exploratory mock can select a shared machine scenario from Processor,
+Graphics, Cooling, Monitors, Profiles, and Who controls what. The fixtures in
+src/exploration/scenarios.ts describe the same hardware, readout quality and
+profile across those destinations. The Tauri exploration adapter retains only
+the chosen scenario ID for the current connection. Reconnecting starts at the
+default. Integrated sections still use the isolated core's normal snapshots.
+
+Run the browser contract with pnpm --dir apps/ui test:geometry -- --only
+exploration-scenarios. Run the same contract on Windows via Capture-MockWindow.ps1
+with -MockProfile exploratory and -GeometryTest
+apps/ui/scripts/exploration-scenarios.contract.playwright.js. Set the captures
+property in -GeometryOptions to the absolute output directory for native images.
 
 ## Scenarios (scenario laboratory)
 

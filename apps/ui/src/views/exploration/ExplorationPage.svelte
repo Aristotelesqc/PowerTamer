@@ -1,13 +1,19 @@
 <script lang="ts">
+  import ScenarioPanel from './ScenarioPanel.svelte';
   import InfoBar from '../../components/InfoBar.svelte';
   import { t } from '../../i18n.svelte';
   import type { RouteView } from '../../routes';
 
-  let { route }: { route: RouteView } = $props();
+  let { route, epoch }: { route: RouteView; epoch?: string } = $props();
+  const hasScenario = $derived(['processor', 'graphics', 'cooling', 'monitors', 'profiles', 'control'].includes(route.id));
 </script>
 
 <InfoBar title={t('exploration-label')} message={t('exploration-page-message')} />
-<p class="summary">{t(`exploration-summary-${route.id}`)}</p>
+{#if hasScenario && epoch}
+  {#key epoch}<ScenarioPanel {route} {epoch} />{/key}
+{:else}
+  <p class="summary">{t(`exploration-summary-${route.id}`)}</p>
+{/if}
 
 <style>
   .summary {
