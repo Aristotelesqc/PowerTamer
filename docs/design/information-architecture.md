@@ -125,17 +125,19 @@ Updates, as the owner asked: the app must never be forced to follow `dev`.
   of ADR 0009 passes (`auto_stage_and_apply`). *Ask me* downloads and verifies, then waits for
   confirmation (`download_and_prompt`, the ADR's conservative default). *Manual* makes no background
   check and no network request, and "Check now" remains (`disabled`). ADR 0009's fourth value,
-  `notify_only`, has no row of its own yet: it is either a variant of *Ask me* ("tell me, do not
-  download") or dropped, to settle with the updater work.
+  `notify_only`, stays in the core contract and has no row in the UI.
 - **Channel**: Stable (default) or Dev (opt-in), chosen here or from the tray (ADR 0009).
-- **Staying on a build**: *Manual* already keeps the installed build until the user acts. An
-  explicit "stay on this build" is therefore a label on that state, not a separate mechanism.
-- **Going back to an earlier build** when `dev` breaks is **not covered by ADR 0009**: its remote
-  rollback guard rejects any manifest older than the running build (§3), `.prev` rollback only
-  recovers a failed startup, and the rolling `dev-channel` release publishes only the latest build.
-  Offering it needs a decision on retaining earlier builds, on the guard, and on the schema-ceiling
-  check that already covers `Dev -> Dev` paths. That is an architecture decision and needs an ADR
-  amending ADR 0009 §3, owned by the updater work. Until it lands, the page shows no such control.
+- **Staying on a build**: *Manual* keeps the installed build until the user acts. There is no
+  separate pinning setting.
+- **Going back to an earlier build** when `dev` breaks is not covered by ADR 0009 as accepted: its
+  remote rollback guard rejects any manifest older than the running build (§3), `.prev` rollback
+  only recovers a failed startup, and the rolling `dev-channel` release publishes only the latest
+  build. The updater thread proposes the amendment as ADR 0025 (PR #235, proposed, amending ADR 0009
+  §§2–3). As proposed, the page shows the ten most recent Dev builds with an "Install this build"
+  action and a confirmation (version, label, publication date); after a rollback the mode becomes
+  *Manual*; the core restarts itself after an install; actions `updates.set_mode`,
+  `updates.list_builds`, `updates.install_build`. The control appears only once the owner accepts
+  that ADR.
 
 ## Observation mode (#135) *(Retained, provisional)*
 
@@ -224,7 +226,7 @@ as a document but not explored in the mock. Promotion follows #190.
 | 5 | Navigation size | Sized for the whole backlog now (table above). |
 | 6 | Observation switch | *Retained*: top of Activity, with indicators elsewhere. |
 | 7 | Home | *Retained*: variant A, with the timeline as a default widget. |
-| 8 | Settings module | Settings is a real module (modules plus Settings), the only one that cannot be disabled; Modules and Updates pages with update mode, channel and pinning (2026-12-12). Going back to an earlier build needs an ADR. |
+| 8 | Settings module | Settings is a real module (modules plus Settings), the only one that cannot be disabled; Modules and Updates pages with update mode, channel and pinning (2026-12-12). Going back to an earlier build is proposed in ADR 0025 (#235), pending acceptance. |
 
 All *Retained* items are provisional: the owner's visual review of the exploratory mock decides.
 
