@@ -5,6 +5,8 @@ param(
     # When set, it runs against the same verified mock window instead of the screenshot review.
     [string]$GeometryTest,
     [string]$GeometryOptions = '{}',
+    # Mock profile of the paired window and core (ADR 0022). The default keeps the conformance profile.
+    [ValidateSet('conformance', 'exploratory')][string]$MockProfile = 'conformance',
     # Attach the geometry overlay (#205) to the verified mock window and leave the window
     # open for manual use; -GeometryOptions then holds overlay options, e.g. '{"grid":8}'.
     # Close the window to finish. The mock WebView2 instance keeps its remote debugging
@@ -54,12 +56,15 @@ function Close-OwnedProcess($process, [string]$path, [bool]$window = $false) {
     } finally { $process.Dispose() }
 }
 
+# Explicit only for the exploratory profile; omitting it is the verified conformance launch.
+$profileArgument = if ($MockProfile -eq 'exploratory') { ' --mock-profile=exploratory' } else { '' }
+
 function Invoke-WebViewReview([string]$testCode, [bool]$keepOpen = $false) {
     $lease = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
     $lease.Start()
     $port = $lease.LocalEndpoint.Port
     $lease.Stop()
-    $window = Start-OwnedProcess $uiPath "--mock-pipe=$tag" $port
+    $window = Start-OwnedProcess $uiPath "--mock-pipe=$tag$profileArgument" $port
     $attached = $false
     $fixture = Join-Path $output 'review-window.mjs'
     try {
@@ -110,7 +115,7 @@ async (page) => {
   const main = page.getByRole('main');
   await main.getByText(/^(Simulated data|Données simulées)$/).waitFor();
   await main.getByText(/paired mock|aperçu isolé/).waitFor();
-  if (!/\(Simul/.test(await page.title()) || await main.getByRole('switch').count() !== 0) {
+  if (!/\((Simul|Explor)/.test(await page.title()) || await main.getByRole('switch').count() !== 0) {
     throw new Error('Cold mock must be identifiable and read-only until the verified baseline arrives.');
   }
   return true;
@@ -118,7 +123,7 @@ async (page) => {
 '@
     $cold = Invoke-WebViewReview $coldTest
     if (!$cold) { throw 'Cold-disconnected mock verification did not pass.' }
-    $core = Start-OwnedProcess $corePath "--mock --mock-pipe=$tag"
+    $core = Start-OwnedProcess $corePath "--mock --mock-pipe=$tag$profileArgument"
     if ($core.WaitForExit(500)) { throw "The isolated evidence mock exited with code $($core.ExitCode)." }
     if ($Overlay -and $GeometryTest) { throw 'Pass either -Overlay or -GeometryTest, not both.' }
     if ($Overlay) {
