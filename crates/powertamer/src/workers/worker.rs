@@ -134,15 +134,19 @@ fn execute_off_command(
         let state = shared.state.lock().unwrap_or_else(|p| p.into_inner());
         check_off_preconditions(shared, &state, key, resource_id, generation, &quirk).and_then(
             |()| {
-                if shared
+                // ADR 0019: an unresolved record blocks a new Off. Name the unverified case so
+                // the log explains why protective Off stays suspended for a present monitor.
+                match shared
                     .journal
                     .entries()
                     .iter()
-                    .any(|entry| blocks_off(entry, resource_id))
+                    .find(|entry| blocks_off(entry, resource_id))
                 {
-                    Err("already_owned")
-                } else {
-                    Ok(())
+                    Some(entry) if entry.phase == EntryPhase::RestoreUnverified => {
+                        Err("restore_unverified")
+                    }
+                    Some(_) => Err("already_owned"),
+                    None => Ok(()),
                 }
             },
         )

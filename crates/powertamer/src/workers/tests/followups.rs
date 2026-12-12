@@ -687,3 +687,60 @@ fn newer_generation_lock_off_and_shutdown_cancel_scheduled_restore_one_shots() {
         assert_eq!(h.ddc.write_count(), 1);
     }
 }
+
+#[test]
+fn restore_unverified_keeps_off_suspended_and_names_the_reason() {
+    let h = restore_fallback_harness("unverified_blocks_off");
+    h.ddc.set_monitor(
+        MON_A,
+        FakeMonitorBehavior {
+            read_result_override: Some(Err(DdcError::DeviceNotFound)),
+            ..FakeMonitorBehavior::default()
+        },
+    );
+    h.pool.request_restore_with_followups(false);
+    h.pool.wait_idle_for_test();
+    let record = h.journal.entries().remove(0);
+    assert_eq!(record.phase, EntryPhase::RestoreUnverified);
+    let writes = h.ddc.write_count();
+
+    h.discovery
+        .set_outputs(vec![raw_output(r"\\.\DISPLAY1", 1, MON_A, 1)]);
+    h.pool.request_off_managed(OffTrigger::LockDeadline);
+    h.pool.wait_idle_for_test();
+
+    assert_eq!(h.ddc.write_count(), writes, "no new Off write");
+    assert_eq!(h.journal.entries(), vec![record], "the record stays");
+    let log = restore_log(&h);
+    assert!(
+        log.lines()
+            .any(|line| line.contains("ddc_off_skipped") && line.contains("restore_unverified")),
+        "{log}"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn every_restore_command_ends_with_a_tray_status_refresh() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let h = restore_fallback_harness("restore_refreshes_tray");
+    let refreshes = std::sync::Arc::new(AtomicUsize::new(0));
+    let counter = std::sync::Arc::clone(&refreshes);
+    h.pool
+        .set_on_tray_status_changed(std::sync::Arc::new(move || {
+            counter.fetch_add(1, Ordering::SeqCst);
+        }));
+    h.ddc.set_monitor(
+        MON_A,
+        FakeMonitorBehavior {
+            read_result_override: Some(Err(DdcError::DeviceNotFound)),
+            ..FakeMonitorBehavior::default()
+        },
+    );
+    h.pool.request_restore_with_followups(false);
+    h.pool.wait_idle_for_test();
+    // The worker loop notifies the tray after each command, including partial retirements
+    // that leave another record unresolved, so the badge never goes stale.
+    assert!(refreshes.load(Ordering::SeqCst) > 0);
+}

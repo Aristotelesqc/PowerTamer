@@ -317,12 +317,23 @@ impl MonitorWorkerPool {
             let already_owned = active_owned_keys.contains(&Self::key(&resource_id));
             if already_owned {
                 let rhash = resource_hash(&resource_id);
+                // ADR 0019: name the unverified case, so the log explains why protective Off
+                // stays suspended for a monitor that is still present.
+                let unverified = self.shared.journal.entries().iter().any(|entry| {
+                    entry.phase == EntryPhase::RestoreUnverified
+                        && Self::key(&entry.resource_id) == Self::key(&resource_id)
+                });
+                let reason = if unverified {
+                    "restore_unverified"
+                } else {
+                    "already_owned"
+                };
                 self.shared.logger.info(
                     "ddc_off_skipped",
                     &[
                         ("resource_hash", FieldValue::Str(&rhash)),
                         ("trigger", FieldValue::Str(trigger.as_str())),
-                        ("reason", FieldValue::Str("already_owned")),
+                        ("reason", FieldValue::Str(reason)),
                     ],
                 );
                 continue;
