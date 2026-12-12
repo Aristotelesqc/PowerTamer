@@ -79,10 +79,13 @@ test('every exploratory destination has its title and summary messages', async (
 });
 
 test('stable bundles contain no exploratory content; mock-capable bundles do', { timeout: 120_000 }, () => {
-  const markers = ['exploration-nav-cooling', 'exploration-summary-cooling', 'Who controls what'];
+  const mockIdentity = ['ui-window-title-simulated', 'ui-mock-disconnected-message', 'ui-simulated-message',
+    'PowerTamer (Simulated)', 'Données simulées'];
+  const markers = ['exploration-nav-cooling', 'exploration-summary-cooling', 'Who controls what', ...mockIdentity];
   const stable = build('stable');
   for (const marker of markers) assert.equal(stable.includes(marker), false, `stable bundle contains ${marker}`);
   const dev = build('dev');
+  for (const marker of mockIdentity) assert.ok(dev.includes(marker), `mock-capable bundle lacks ${marker}`);
   assert.equal(dev.includes('exploration-nav-cooling'), true, 'dev bundle lacks the exploration module');
   assert.equal(dev.includes('Who controls what'), true, 'dev bundle lacks the exploration catalog');
 });

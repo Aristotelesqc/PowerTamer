@@ -3,7 +3,21 @@ use std::ptr::null_mut;
 use fluent_bundle::{FluentArgs, FluentBundle, FluentResource};
 use windows_sys::Win32::Globalization::{GetUserPreferredUILanguages, MUI_LANGUAGE_NAME};
 
+#[cfg(powertamer_mock)]
+const EN: &str = concat!(
+    include_str!("../../../../locales/en/ui.ftl"),
+    "\n",
+    include_str!("../../../../locales/en/ui-mock.ftl")
+);
+#[cfg(powertamer_mock)]
+const FR: &str = concat!(
+    include_str!("../../../../locales/fr/ui.ftl"),
+    "\n",
+    include_str!("../../../../locales/fr/ui-mock.ftl")
+);
+#[cfg(not(powertamer_mock))]
 const EN: &str = include_str!("../../../../locales/en/ui.ftl");
+#[cfg(not(powertamer_mock))]
 const FR: &str = include_str!("../../../../locales/fr/ui.ftl");
 
 pub fn display_language() -> String {
@@ -210,6 +224,17 @@ mod tests {
             }
         }
         result
+    }
+
+    #[test]
+    fn mock_window_identity_matches_the_build_channel() {
+        let key = "ui-window-title-simulated";
+        for locale in ["en", "fr"] {
+            assert_eq!(
+                Catalog::new(locale).format(key, None) != key,
+                cfg!(powertamer_mock)
+            );
+        }
     }
 
     #[test]

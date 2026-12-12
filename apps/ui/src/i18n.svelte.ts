@@ -1,6 +1,8 @@
 import { FluentBundle, FluentResource } from '@fluent/bundle';
 import enUi from '../../../locales/en/ui.ftl?raw';
 import frUi from '../../../locales/fr/ui.ftl?raw';
+import enMockUi from '../../../locales/en/ui-mock.ftl?raw';
+import frMockUi from '../../../locales/fr/ui-mock.ftl?raw';
 import enStatus from '../../../locales/en/status.ftl?raw';
 import frStatus from '../../../locales/fr/status.ftl?raw';
 import enGeneral from '../../../locales/en/general.ftl?raw';
@@ -21,8 +23,8 @@ export function createBundle(locale: Locale, source: string): FluentBundle {
 }
 
 const bundles = {
-  en: createBundle('en', [enUi, enStatus, enGeneral, enKeepAwake, enTiers].join('\n')),
-  fr: createBundle('fr', [frUi, frStatus, frGeneral, frKeepAwake, frTiers].join('\n')),
+  en: createBundle('en', [enUi, __PT_EXPLORATION__ ? enMockUi : '', enStatus, enGeneral, enKeepAwake, enTiers].join('\n')),
+  fr: createBundle('fr', [frUi, __PT_EXPLORATION__ ? frMockUi : '', frStatus, frGeneral, frKeepAwake, frTiers].join('\n')),
 };
 
 /** Adds messages that exist only in mock-capable builds (ADR 0022 §3); call before mounting. */
