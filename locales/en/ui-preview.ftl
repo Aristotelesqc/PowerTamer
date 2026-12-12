@@ -132,3 +132,5 @@ preview-harness-mode-preview = Overview
 preview-harness-mode-lab = Lab
 preview-harness-lab-controls = Properties
 preview-harness-lab-state = State
+preview-harness-mode-app = Application
+preview-harness-scenarios = Scenarios

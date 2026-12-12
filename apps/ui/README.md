@@ -94,6 +94,12 @@ playwright-cli -s=live --json run-code --filename=apps/ui/scripts/live-window.pl
 playwright-cli -s=live detach
 ```
 
+The script detects the mock profile from the window title. On the exploratory profile (`-MockProfile
+exploratory`, or `?profile=exploratory` in the browser fixture) it inspects only the four integrated
+pages, which the navigation tree calls Home and Settings (Accueil and Paramètres), and checks that they keep
+their relative order inside the larger tree; the placeholder pages are not inspected. The report records the
+profile in `profile`. Scenarios (`?scenario=`) are browser-fixture only.
+
 Set the environment variable before starting `powertamer-ui.exe`. Published runs live on the
 `ui-screenshots` branch, which is never merged.
 
@@ -249,6 +255,35 @@ A new `*.contract.playwright.js` must be added to `contracts.mjs` (a test fails 
 browser run: geometry only, never visual evidence. The native window still runs through
 `Capture-MockWindow.ps1 -GeometryTest`.
 
+## Scenarios (scenario laboratory)
+
+`scripts/fixtures/scenarios.js` lists named, deterministic scenarios for the simulated core of the browser
+fixture: states the real pages must be able to show, with the same snapshots, capabilities and action
+descriptors as the contracts, only with other values. Nothing touches a real machine and a scenario never
+changes the transport or the write authority (ADR 0022 section 4). Open one with
+`settings-pages.html?simulated=true&system=fr&scenario=<id>`, with `settingsFixture.applyScenario(id)`, or in
+the gallery's Application mode.
+
+| Scenario | State |
+| --- | --- |
+| `baseline` | The simulated core as it starts |
+| `keep-awake-crowded` | Four competing keep-awake tools, one unknown, mixed freshness and activity |
+| `keep-awake-unknown` | Competing tools could not be determined |
+| `keep-awake-apply-failed` | Saved but the system refused to apply it |
+| `tiers-unavailable` | The tier settings cannot be read |
+| `tiers-yielding` | Another owner controls the tiers: read only |
+| `tiers-extreme-limits` | Custom limits at the edges of their ranges |
+| `general-yielding` | General settings read only (configuration unreadable) |
+| `status-degraded` | A tier policy failed to apply |
+| `status-unrecognized-cause` | The core reports a reason this window cannot explain |
+| `disconnected` | The connection was lost and re-established with a new epoch |
+
+`scenario-layout.contract.playwright.js` runs the layout invariants (cards aligned, apart, no sideways
+overflow, headings on the grid) on every destination that shows each scenario, with expanders open, EN and FR,
+960 and 600 px, 100 and 200 % text. Add a scenario as an entry with `pages` (the destinations that show it);
+the contract and the gallery pick it up. These are browser fixtures: native equivalents belong to the
+exploratory mock profile (ADR 0022), not to this fixture.
+
 ## Inspector: where a layout comes from
 
 ```powershell
@@ -271,6 +306,7 @@ wraps the real primitive preview (`?preview=primitives`) in a frame and adds:
 
 - a component list that jumps to each section of the preview;
 - a lab ("Lab" button): pick a real component (ToggleSwitch, Button, InfoBar, Select, Slider, SettingsCard), toggle its properties and states, and use it; the same settings bar, overlay and inspector apply. Add a component in `harness/lab-components.ts` and `harness/Lab.svelte`;
+- an "Application" mode: the real settings pages on the simulated core (`scripts/fixtures/settings-pages.html`) in a named scenario you pick from a list; same settings bar, overlay and inspector;
 - a settings bar: language, theme (system, light, dark), frame width (320 px to fluid) and text size
   (100, 150, 200 %), applied to the real components;
 - a switch for the geometry overlay (hold Alt over the preview to measure an element);

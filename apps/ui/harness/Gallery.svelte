@@ -4,6 +4,8 @@
   import enSource from '../../../locales/en/ui-preview.ftl?raw';
   import frSource from '../../../locales/fr/ui-preview.ftl?raw';
   import { LAB_COMPONENTS, type Control } from './lab-components';
+  import { CONTRACTS } from '../scripts/geometry/contracts.mjs';
+  import { SCENARIO_INFO } from '../scripts/fixtures/scenarios.js';
   import { createOverlayController } from '../scripts/geometry/overlay.mjs';
   import { describeInPage, formatInspection, LAYOUT_PROPERTIES, selectorFor } from '../scripts/geometry/inspection.mjs';
   import { digest, formatDigest, reportsOf } from '../scripts/geometry/report-digest.mjs';
@@ -19,10 +21,7 @@
   const widths = [320, 480, 600, 960, 0] as const;
   const scales = [100, 150, 200] as const;
   const themes = ['system', 'light', 'dark'] as const;
-  const contracts = [
-    'settings-layout', 'toggle-switch', 'select-card', 'radio-expander',
-    'number-input', 'tab-order', 'dialog-nav',
-  ] as const;
+  const contracts = CONTRACTS.map(({ host }) => host);
 
   let width = $state<(typeof widths)[number]>(960);
   let scale = $state<(typeof scales)[number]>(100);
@@ -32,7 +31,8 @@
   let report = $state<string>();
   let reportError = $state(false);
   let frame = $state<HTMLIFrameElement>();
-  let mode = $state<'preview' | 'lab'>('preview');
+  let mode = $state<'preview' | 'lab' | 'app'>('preview');
+  let scenario = $state(Object.keys(SCENARIO_INFO)[0]);
   let labComponent = $state(LAB_COMPONENTS[0].id);
   let labValues = $state<Record<string, Record<string, string | number | boolean>>>(
     Object.fromEntries(LAB_COMPONENTS.map(({ id, controls }) => [id, Object.fromEntries(controls.map(({ name, value }) => [name, value]))])),
@@ -42,7 +42,9 @@
   let diagnostic = $state<string>();
   let copied = $state(false);
 
-  const src = $derived(mode === 'lab' ? `/harness/lab.html?lang=${locale}` : `/?preview=primitives&lang=${locale}`);
+  const src = $derived(mode === 'lab' ? `/harness/lab.html?lang=${locale}`
+    : mode === 'app' ? `/scripts/fixtures/settings-pages.html?simulated=true&system=${locale}&scenario=${scenario}`
+    : `/?preview=primitives&lang=${locale}`);
   const overlay = createOverlayController();
 
   // The overlay API takes a Playwright-like page; the preview frame stands in for it.
@@ -86,8 +88,12 @@
   });
 
   function onLoad(): void {
-    if (mode === 'lab') {
+    if (mode === 'lab' || mode === 'app') {
       sections = [];
+      if (mode === 'app') {
+        applyFrameSettings();
+        if (overlayOn) void overlay.install(page, {});
+      }
       return;
     }
     const started = performance.now();
@@ -217,10 +223,15 @@
       <div class="modes" role="group" aria-label={text('preview-harness-title')}>
         <button type="button" aria-pressed={mode === 'preview'} onclick={() => (mode = 'preview')}>{text('preview-harness-mode-preview')}</button>
         <button type="button" aria-pressed={mode === 'lab'} onclick={() => (mode = 'lab')}>{text('preview-harness-mode-lab')}</button>
+        <button type="button" aria-pressed={mode === 'app'} onclick={() => (mode = 'app')}>{text('preview-harness-mode-app')}</button>
       </div>
-      <h2>{text('preview-harness-sections')}</h2>
+      <h2>{mode === 'app' ? text('preview-harness-scenarios') : text('preview-harness-sections')}</h2>
       <ul>
-        {#if mode === 'lab'}
+        {#if mode === 'app'}
+          {#each Object.entries(SCENARIO_INFO) as [id, info] (id)}
+            <li><button type="button" title={info.description} aria-current={id === scenario} onclick={() => (scenario = id)}>{id}</button></li>
+          {/each}
+        {:else if mode === 'lab'}
           {#each LAB_COMPONENTS as item (item.id)}
             <li><button type="button" aria-current={item.id === labComponent} onclick={() => (labComponent = item.id)}>{item.id}</button></li>
           {/each}
@@ -284,8 +295,8 @@
       {/if}
       <h3>{text('preview-harness-contracts-run')}</h3>
       <ul class="commands">
-        {#each contracts as name (name)}
-          <li><code>apps/ui/scripts/{name}.contract.playwright.js</code></li>
+        {#each [...new Set(contracts)] as name (name)}
+          <li><code>apps/ui/scripts/{name}</code></li>
         {/each}
       </ul>
     </aside>
