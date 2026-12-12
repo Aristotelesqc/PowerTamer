@@ -2,10 +2,21 @@ import { fileURLToPath } from 'node:url';
 import { svelte } from '@sveltejs/vite-plugin-svelte';
 import { defineConfig } from 'vite';
 import { explorationAllowed } from './channel';
+import { componentManifest } from './components.manifest.ts';
+
+const cardVersions = {
+  v1: ['./src/components/settings-card/v1.svelte', './src/styles/components/settings-card.css'],
+  v2: ['./src/components/settings-card/v2.svelte', './src/styles/components/settings-card-v2.css'],
+} as const;
+const [cardComponent, cardStyle] = cardVersions[componentManifest['settings-card']];
 
 export default defineConfig({
   define: { __PT_EXPLORATION__: JSON.stringify(explorationAllowed(process.env)) },
   plugins: [svelte()],
+  resolve: { alias: {
+    'pt-selected-settings-card': fileURLToPath(new URL(cardComponent, import.meta.url)),
+    'pt-selected-settings-card-style': fileURLToPath(new URL(cardStyle, import.meta.url)),
+  } },
   clearScreen: false,
   // Dev only: lets the inspector map a rule in the injected stylesheet back to its source file and line.
   css: { devSourcemap: true },

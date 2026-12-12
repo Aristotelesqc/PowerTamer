@@ -556,7 +556,9 @@ The settings window uses 10–12 in-house Svelte 5 components built on native HT
 - **Required states:** Every interactive control styles rest, hover, active, disabled, `:focus-visible` (`2px solid var(--focus-outer)`, `outline-offset: 2px`, minimum 3:1 contrast), and `@media (forced-colors: active)`.
 - **Front-matter dimensions:** In the YAML front matter, `height` on text-bearing components (`settings-card`, `nav-item`, `button-*`, `combobox`, `radio-row`, `infobar-*`) represents `min-block-size` in CSS, never a fixed `height`. Fixed geometric controls (`toggle-switch`, `checkbox`, `nav-indicator`) use exact dimensions.
 
-### Settings Card (`.pt-card`)
+### Settings Card (v1: `.pt-card`)
+
+The [SettingsCard guide](docs/design/components/settings-card.md) defines the common props and gallery scenarios. The application manifest selects one implementation and its component styles per build.
 
 - **Anatomy:** Horizontal row (`min-block-size: 4.25rem` / `68 px`, `padding: 1rem` per `SettingsCardPadding`, `border-radius: 0.25rem`, `1px solid var(--stroke-card)`, `background: var(--surface-card)`):
   1. Inline-start icon slot: `1.25rem` (`20 px`) Fluent icon in `--text-primary`, `1rem` (`16 px`) gap to text.

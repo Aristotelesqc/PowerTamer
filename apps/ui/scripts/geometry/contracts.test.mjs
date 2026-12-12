@@ -11,8 +11,8 @@ test('every manifest entry points at an existing host test and has unique name a
     assert.ok(!names.has(name), `duplicate ${name}`);
     names.add(name);
     assert.ok(existsSync(new URL(host, scripts)), `${host} exists`);
-    assert.match(url, /^scripts\/fixtures\/[\w-]+\.html/);
-    assert.ok(existsSync(new URL(url.split('?')[0].replace('scripts/', ''), scripts)), `${url} fixture exists`);
+    assert.match(url, /^(?:scripts\/fixtures|harness)\/[\w-]+\.html/);
+    assert.ok(existsSync(new URL('../' + url.split('?')[0], scripts)), `${url} fixture exists`);
     assert.ok(tags.length > 0, `${name} has tags`);
   }
 });

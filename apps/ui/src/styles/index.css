@@ -5,7 +5,8 @@
 @import "./base.css" layer(base);
 @import "./components/button.css" layer(components);
 @import "./components/navigation-view.css" layer(components);
-@import "./components/settings-card.css" layer(components);
+@import "pt-selected-settings-card-style" layer(components);
+@import "./components/settings-card-icon.css" layer(components);
 @import "./components/toggle-switch.css" layer(components);
 @import "./components/radio-group.css" layer(components);
 @import "./components/info-bar.css" layer(components);

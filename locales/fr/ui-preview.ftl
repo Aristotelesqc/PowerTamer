@@ -134,3 +134,6 @@ preview-harness-lab-controls = Propriétés
 preview-harness-lab-state = État
 preview-harness-mode-app = Application
 preview-harness-scenarios = Scénarios
+
+preview-card-v1 = v1 · Contrôle en ligne
+preview-card-v2 = v2 · Zone d’action distincte
