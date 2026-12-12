@@ -45,6 +45,16 @@ until the owner prepares the first official release and chooses its number. From
 sections 1–2 apply in full. Sections 1 build identity (with ADR 0021's pre-publication table) and
 3 stand.*
 
+*Amended by [ADR 0025](0025-update-modes-pinning-downgrade.md) (2026-12-12): §2's rolling
+`dev-channel` keeps the latest 10 dev builds with per-build signed manifests instead of only the
+latest, and §3's update policies are presented as three user modes (Automatic, Ask me, Manual).
+§3's rollback and replay protection stands, with one exception: a build older than the running
+one, or older than the high-water mark, is installed only when the user confirms that exact target
+through a "revert to previous version" action or a pick from the retained builds, and never
+because a manifest is replayed. Signature, channel, architecture, `files[]`, `stable_base_floor`,
+`schema_ceilings` against the data on disk, the hard safety gates and the `.prev` swap are never
+waived. The core restarts after any install result.*
+
 *Partially superseded by [ADR 0016](0016-persistent-mutations.md) (2026-12-05), §§2, 4:
 section 3's drain before a swap and `schema_ceilings.journal` cover every journal store
 PowerTamer keeps, not only the v0.1 monitor journal. The swap, `.prev` and fail-closed

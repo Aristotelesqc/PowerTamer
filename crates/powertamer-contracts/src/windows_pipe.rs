@@ -37,7 +37,7 @@ use windows_sys::Win32::System::Threading::{
     PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
 };
 
-pub use crate::{DEFAULT_MOCK_TAG, MockPipeTag};
+pub use crate::{DEFAULT_MOCK_TAG, MockPipeTag, MockProfile};
 use crate::{
     FrameError, MAX_CONCURRENT_CLIENTS, Mode, decode_payload, encode_frame, payload_length,
 };
@@ -61,14 +61,22 @@ pub fn pipe_name(session: Option<u32>) -> String {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PipeTarget {
     Real,
-    Mock(MockPipeTag),
+    Mock(MockPipeTag, MockProfile),
 }
 
 impl PipeTarget {
     pub fn expected_mode(&self) -> Mode {
         match self {
             Self::Real => Mode::Real,
-            Self::Mock(_) => Mode::Mock,
+            Self::Mock(..) => Mode::Mock,
+        }
+    }
+
+    /// The profile a client must send and the server must report. Real targets have none.
+    pub fn expected_profile(&self) -> Option<MockProfile> {
+        match self {
+            Self::Real => None,
+            Self::Mock(_, profile) => Some(*profile),
         }
     }
 }
@@ -90,7 +98,7 @@ pub fn resolve_pipe_name(
 ) -> Result<String, MissingSessionId> {
     match target {
         PipeTarget::Real => Ok(pipe_name(session)),
-        PipeTarget::Mock(tag) => mock_pipe_name(session, tag),
+        PipeTarget::Mock(tag, _) => mock_pipe_name(session, tag),
     }
 }
 
@@ -402,9 +410,11 @@ mod tests {
     fn pipe_targets_select_the_namespace_and_expected_mode() {
         let real = PipeTarget::Real;
         let tag = MockPipeTag::parse("TAG-A").unwrap();
-        let mock = PipeTarget::Mock(tag.clone());
+        let mock = PipeTarget::Mock(tag.clone(), MockProfile::Exploratory);
         assert_eq!(real.expected_mode(), Mode::Real);
         assert_eq!(mock.expected_mode(), Mode::Mock);
+        assert_eq!(real.expected_profile(), None);
+        assert_eq!(mock.expected_profile(), Some(MockProfile::Exploratory));
         assert_eq!(
             resolve_pipe_name(&real, Some(42)).unwrap(),
             pipe_name(Some(42))

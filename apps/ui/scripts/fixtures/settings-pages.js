@@ -2,6 +2,7 @@ import { emit } from '@tauri-apps/api/event';
 import { mockIPC } from '@tauri-apps/api/mocks';
 import { mount } from 'svelte';
 import SettingsView from '../../src/views/SettingsView.svelte';
+import { SCENARIO_IDS, SCENARIO_INFO, SCENARIOS } from './scenarios.js';
 import { realSettingsSnapshots, setting } from './settings-snapshots.js';
 import '../../src/styles/index.css';
 
@@ -88,6 +89,8 @@ async function disconnect() {
 const resync = () => emit('sections-resynced', { sections: [...sections.values()] });
 
 let nextWrite;
+// nextWrite('hold') keeps the next write pending, as a busy state, until releaseWrite().
+let releaseWrite;
 mockIPC(async (command, { params } = {}) => {
   if (command === 'section_list' || command === 'section_get') {
     reads.push({ command, params });
@@ -104,6 +107,7 @@ mockIPC(async (command, { params } = {}) => {
     }
     const outcome = nextWrite;
     nextWrite = undefined;
+    if (outcome === 'hold') await new Promise((resolve) => { releaseWrite = resolve; });
     if (outcome === 'not_dispatched') {
       throw { error_code: 'degraded', details: { write_outcome: outcome, unavailable_reason: 'pipe_unavailable' } };
     }
@@ -188,6 +192,14 @@ window.settingsFixture = {
     snapshot.actions[0] = defaults.general.actions[0];
     snapshot.desired_settings.values.locale = setting(value, snapshot.revision, 'hardware_baseline');
   }),
+  scenarios: SCENARIO_IDS,
+  scenarioInfo: SCENARIO_INFO,
+  // Puts the simulated core in a named scenario (scenarios.js); resolves once it is applied.
+  async applyScenario(id) {
+    const scenario = SCENARIOS[id];
+    if (!scenario) throw new Error(`Unknown scenario ${id}. Known: ${SCENARIO_IDS.join(', ')}`);
+    await scenario.apply({ hooks: window.settingsFixture });
+  },
   disconnect,
   resync,
   async reconnect() {
@@ -196,5 +208,22 @@ window.settingsFixture = {
   },
   emptyBaseline: () => emit('sections-resynced', { sections: [] }),
   nextWrite: (outcome) => { nextWrite = outcome; },
+  releaseWrite: () => {
+    const release = releaseWrite;
+    releaseWrite = undefined;
+    release?.();
+    return !!release;
+  },
 };
-mount(SettingsView, { target: document.body, props: { systemLanguage: 'en' } });
+// ?system=fr emulates a French Windows display language for the inherited choices.
+const systemLanguage = new URLSearchParams(location.search).get('system') ?? 'en';
+// ?profile=exploratory mounts the exploratory shell exactly as a mock-capable host would.
+const exploration = new URLSearchParams(location.search).get('profile') === 'exploratory'
+  ? (await import('../../src/exploration/index.ts')).default : undefined;
+mount(SettingsView, { target: document.body, props: { systemLanguage, exploration } });
+// ?scenario=<id> starts the fixture in a named scenario (scenarios.js).
+const requestedScenario = new URLSearchParams(location.search).get('scenario');
+if (requestedScenario) {
+  document.documentElement.dataset.scenario = requestedScenario;
+  await window.settingsFixture.applyScenario(requestedScenario);
+}

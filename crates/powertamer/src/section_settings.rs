@@ -77,7 +77,11 @@ pub(crate) fn actions(section: Section, reason: Option<&str>) -> Vec<Action> {
             "lease.release_all",
         ],
         Section::KeepAwake => &["keepAwake.set_enabled"],
-        Section::General => &["general.set_locale", "general.set_tray_enabled"],
+        Section::General => &[
+            "general.set_locale",
+            "general.set_tray_enabled",
+            "general.set_theme",
+        ],
         Section::Monitors => &[
             "monitors.set_opt_in",
             "monitors.restore_now",
@@ -90,7 +94,10 @@ pub(crate) fn actions(section: Section, reason: Option<&str>) -> Vec<Action> {
         .map(|&action_id| {
             let implemented = matches!(
                 action_id,
-                "tiers.set_enabled" | "keepAwake.set_enabled" | "general.set_locale"
+                "tiers.set_enabled"
+                    | "keepAwake.set_enabled"
+                    | "general.set_locale"
+                    | "general.set_theme"
             );
             let unavailable = if action_id == "general.set_tray_enabled" {
                 Some(TRAY_VISIBILITY_UNAVAILABLE)
@@ -131,6 +138,7 @@ pub(crate) fn action_patch(
     let field = match params.action_id.as_str() {
         "tiers.set_enabled" | "keepAwake.set_enabled" => "enabled",
         "general.set_locale" => "locale",
+        "general.set_theme" => "theme",
         _ => return Err(unavailable("module_unimplemented")),
     };
     // Each supported action takes one named argument, with the same type and bounds as a patch.
@@ -235,6 +243,7 @@ pub(crate) fn resolve(
 enum Rule {
     Boolean,
     Locale,
+    Theme,
     Integer {
         default: Option<u64>,
         min: u64,
@@ -282,6 +291,11 @@ fn fields(section: Section) -> &'static [Field] {
                 rule: Rule::Boolean,
                 layer: PolicyLayer::HardwareBaseline,
             },
+            Field {
+                key: "theme",
+                rule: Rule::Theme,
+                layer: PolicyLayer::HardwareBaseline,
+            },
         ],
         Section::KeepAwake => &[Field {
             key: "enabled",
@@ -317,7 +331,7 @@ impl Field {
     fn default_value(&self) -> Value {
         match self.rule {
             Rule::Boolean => json!(self.key == "tray_icon_enabled"),
-            Rule::Locale => json!("system"),
+            Rule::Locale | Rule::Theme => json!("system"),
             Rule::Integer { default, .. } => json!(default),
             Rule::Decimal { default, .. } => json!(default),
         }
@@ -329,6 +343,14 @@ impl Field {
             Rule::Boolean => json!({"allowed_values": [true, false]}),
             Rule::Locale if value.as_str().is_some_and(valid_locale) => return Ok(()),
             Rule::Locale => json!({"constraint": "system_or_language_tag"}),
+            Rule::Theme
+                if value
+                    .as_str()
+                    .is_some_and(|v| matches!(v, "system" | "light" | "dark")) =>
+            {
+                return Ok(());
+            }
+            Rule::Theme => json!({"allowed_values": ["system", "light", "dark"]}),
             Rule::Integer { default, min, max } => {
                 if (value.is_null() && default.is_none())
                     || value.as_u64().is_some_and(|n| (min..=max).contains(&n))

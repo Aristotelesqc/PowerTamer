@@ -36,3 +36,12 @@ small {
   outline: var(--focus-width) solid var(--focus-outer);
   outline-offset: var(--focus-offset);
 }
+
+/* The Theme setting forces one scheme; every light-dark() token follows it. */
+:root[data-theme="light"] {
+  color-scheme: light;
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+}

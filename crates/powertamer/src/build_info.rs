@@ -115,8 +115,18 @@ mod tests {
                 VersionIdentity::resolve("0.1.0", None, Some(&clean), Some(channel)).unwrap();
             assert_eq!(version.channel, channel);
             assert_eq!(version.allows_mock(), allows_mock);
-            assert_eq!(version.semver, "0.1.0-local");
+            let expected = if channel == "dev" {
+                "0.1.0-dev.42+0123456"
+            } else {
+                "0.1.0-local"
+            };
+            assert_eq!(version.semver, expected);
         }
+        let dev = VersionIdentity::resolve("0.1.0", None, Some(&clean), Some("dev")).unwrap();
+        assert_eq!(dev.label, "v0.1.0-dev.42");
+        let shallow = GitIdentity::from_git(COMMIT, None, false).unwrap();
+        assert!(VersionIdentity::resolve("0.1.0", None, Some(&shallow), Some("dev")).is_err());
+        assert!(VersionIdentity::resolve("0.1.0", None, None, Some("dev")).is_err());
         for channel in ["", "production", "Stable", "local "] {
             assert!(VersionIdentity::resolve("0.1.0", None, Some(&clean), Some(channel)).is_err());
         }

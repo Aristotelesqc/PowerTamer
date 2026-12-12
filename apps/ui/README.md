@@ -94,8 +94,229 @@ playwright-cli -s=live --json run-code --filename=apps/ui/scripts/live-window.pl
 playwright-cli -s=live detach
 ```
 
+The script detects the mock profile from the window title. On the exploratory profile (`-MockProfile
+exploratory`, or `?profile=exploratory` in the browser fixture) it inspects only the four integrated
+pages, which the navigation tree calls Home and Settings (Accueil and Paramètres), and checks that they keep
+their relative order inside the larger tree; the placeholder pages are not inspected. The report records the
+profile in `profile`. Scenarios (`?scenario=`) are browser-fixture only.
+
 Set the environment variable before starting `powertamer-ui.exe`. Published runs live on the
 `ui-screenshots` branch, which is never merged.
+
+## Geometry harness
+
+`scripts/geometry/` measures layout stability objectively (#205). It has two parts:
+
+- `core.mjs`: pure geometry and report core. It works only on serializable rectangles, padding
+  and scroll metrics, and imports nothing (no PowerTamer code, Playwright, Svelte, Tauri or Vite).
+  Invariants: `stable-bounds` (position and size across states), `stable-inset` (distance to a
+  container's edges across states), `no-overflow` and `contained`.
+- `adapter.mjs`: thin Playwright adapter. It settles each state, measures locators and hands the
+  data to the core. It works on a browser fixture page and on the isolated WebView2 mock window
+  attached over CDP.
+
+Measurement rules:
+
+- **Settled state.** The adapter emulates `reducedMotion: "reduce"`, waits until no finite
+  animation or transition runs on the subject, its subtree or its ancestors, then waits two
+  animation frames. Infinite animations (a busy spinner) are a steady state and are counted in
+  the snapshot, not awaited. Busy states are measured as their own state.
+- **Tolerance.** CSS pixels. The default tolerance is 0.5 px for sub-pixel rounding at fractional
+  DPI; a shift of 1 px or more is flagged as structural. An invariant can override its tolerance,
+  and the report always prints the tolerance applied. Intended reflow is declared as an exception
+  with a reason, and the report lists it as `excepted`, never as a silent pass.
+- **Evidence.** Headless Linux Chromium runs are valid for geometry only. They are never visual
+  evidence; native WebView2 screenshots remain the visual evidence.
+
+Each run returns a JSON report (`ui-geometry-report/1`) with the scenario, invariant, expected
+and observed values, bounds before and after, displacement, tolerance, viewport,
+`devicePixelRatio`, text scale, theme, locale, runtime, revision and the reproduce command, plus
+one human line per invariant. Missing data is reported as `unavailable` with its reason.
+
+`playwright-cli run-code` accepts a single function expression without imports, so a host test
+(`async (page, { geometry, ...options }) => …`) is composed with the core and the adapter first.
+With the Vite dev server running, from the repository root:
+
+```sh
+node apps/ui/scripts/geometry/compose.mjs apps/ui/scripts/geometry-fixture.playwright.js --out target/geometry-fixture.js
+playwright-cli -s=geometry open --browser=chrome http://localhost:1420/scripts/fixtures/geometry.html
+playwright-cli -s=geometry --json run-code --filename=target/geometry-fixture.js
+playwright-cli -s=geometry close
+```
+
+`geometry-fixture.playwright.js` is the harness self-test: on `scripts/fixtures/geometry.html`,
+the stable toggle row and card must pass, the deliberately broken ones must fail on the expected
+invariant (EN and FR, 960 and 600 px, and 200 % text), a missing subject must be unavailable,
+and the knob's transition must be fully settled when measured.
+
+`settings-geometry.playwright.js` is a smoke contract for the settings shell (navigation rail and
+page column stable across destinations, no horizontal overflow). Run it in the browser against
+`scripts/fixtures/settings-pages.html?simulated=true`, or against the isolated native mock window
+through the existing verified attachment:
+
+```powershell
+apps/ui/scripts/Capture-MockWindow.ps1 -BinaryDirectory <binaries> -OutputDirectory target/geometry `
+  -GeometryTest apps/ui/scripts/settings-geometry.playwright.js -GeometryOptions '{"widths":[960,760]}'
+```
+
+The script writes `geometry-report.json` to the output directory and fails unless every
+invariant passes.
+
+Component contracts are host tests built the same way. Each one runs in the browser fixture and,
+through `-GeometryTest`, against the native mock window:
+
+| Contract | Checks | Browser fixture |
+|---|---|---|
+| `toggle-switch.contract.playwright.js` (#199) | Switch, On/Off label box and switch inset in its card stay put across Off, busy, On and Off on Keep-awake and Status; EN, FR, 960 and 600 px, 100 % and 200 % text | `settings-pages.html?simulated=true` with `{"fixtureHooks":true}` to hold the write and measure the busy state |
+| `select-card.contract.playwright.js` (#200) | Card, heading, control slot and select bounds and the select's inset stay put across every option that keeps the window language (General language, Tiers away); same matrix | `settings-pages.html?simulated=true` (EN) and `?simulated=true&system=fr` with `{"locales":["fr"]}` |
+| `radio-expander.contract.playwright.js` | Tiers: selecting any preset leaves the RadioGroup, each option row and each radio input in place; the Custom-limits expander keeps its header and chevron in place across preset changes and across collapse/expand (the header losing one stroke of height when expanded is a declared exception); same matrix | `settings-pages.html?simulated=true` |
+| `number-input.contract.playwright.js` | Tiers custom limits: an invalid draft (out of range, not a number) moves and resizes nothing: not the header, any input or its cell; frames stay at least 32 px tall. The error line, header note and summary reserve their space (DESIGN.md rule 13) | `settings-pages.html?simulated=true` |
+| `dialog-nav.contract.playwright.js` | Navigation drawer (600 px): menu button at least 40 x 40, drawer inside the viewport, items 36 px tall, left-aligned, not overlapping. "Restore defaults" dialog at every width and text scale: inside the viewport, no overflow, buttons at least 32 px tall, not overlapping, same top edge | `settings-pages.html?simulated=true` |
+| `exploration-shell.contract.playwright.js` | Exploratory mock profile (ADR 0022, #226): proposed navigation tree in three labelled groups, every exploratory destination marked, integrated pages unchanged, arrow keys across groups, narrow drawer; items 36 px tall, left-aligned, not overlapping. Browser fixture only | `settings-pages.html?simulated=true&profile=exploratory` |
+| `tab-order.contract.playwright.js` | Keyboard: on every destination, Tab goes through the page in reading order (from the heading to the end of the main region); same matrix | `settings-pages.html?simulated=true` |
+| `settings-layout.contract.playwright.js` | Page-level layout on all four destinations: card alignment and non-overlap, row controls aligned, headings on the 4 px grid, Select height; EN, FR, 960 and 600 px, 100 % and 200 % text | `settings-pages.html?simulated=true` |
+| `overlay.contract.playwright.js` | Installing, selecting and removing the overlay moves no card, navigation or page column and leaves it fixed, passive and outside `<body>` | `settings-pages.html?simulated=true`, and `overlay-csp.html` with `{"csp":true}` for the window's CSP and Trusted Types |
+
+### Invariant catalogue
+
+`core.CATALOG` lists every invariant kind with its description, required and optional parameters and
+the exceptions it accepts. A spec with an unknown or missing parameter is rejected, so a typo cannot
+silently weaken a contract. Multi-subject kinds take `subjects: [names]` or `group: name`; a group is
+measured from `adapter.all(locator)` (every rendered match, in document order, hidden matches counted
+in the snapshot).
+
+| Kind | Checks |
+|---|---|
+| `stable-bounds` | Subject keeps position and size across states |
+| `stable-inset` | Subject keeps its distance to each container edge across states |
+| `no-overflow` | No scrollable overflow beyond the client box |
+| `contained` | Subject stays inside the container's border box |
+| `aligned` | Members share an edge or centre line (`edge`: left, right, top, bottom, center-x, center-y) |
+| `no-overlap` | No two members intersect (reports the overlap depth) |
+| `on-grid` | Insets from the container's padding box (or `from: 'border'`) are multiples of `grid` (4 px per DESIGN.md) |
+| `min-size` | Subject or every member is at least `width` and/or `height` (hit targets, collapsed controls) |
+| `focus-order` | Each stop of a measured Tab sequence is at or below the previous one, and to its right on the same row. `adapter.tabSequence(page, { start, scope })` records the sequence; pass it to `adapter.run({ sequences: { name: fn } })` and name it in `sequence` |
+
+`settings-layout.contract.playwright.js` applies them to every settings page: cards share their left
+and right edges and never overlap, controls on the heading's row share their right edge, card
+headings sit on the 4 px grid, and Selects are at least 32 px tall. Cards whose control wraps under
+the heading are left out of the right-edge check (WinUI wraps by design). Browser fixture:
+`settings-pages.html?simulated=true`; native: `-GeometryTest` as above.
+
+### Reading reports: digest and comparison
+
+`geometry/digest.mjs` (Node, reads files only; never bundled) turns the `geometry-report.json` of any
+run into something short enough to act on:
+
+```sh
+node apps/ui/scripts/geometry/digest.mjs target/g-layout/geometry-report.json          # only problems, worst first, with the reproduce command
+node apps/ui/scripts/geometry/digest.mjs target/g-layout/geometry-report.json --json    # same, machine-readable (ui-geometry-digest/1)
+node apps/ui/scripts/geometry/digest.mjs --compare browser.json native.json            # pair by scenario and invariant (ui-geometry-comparison/1)
+```
+
+The comparison reports status differences (passes in one runtime, fails in the other), measurements
+whose worst shifts differ by more than the larger tolerance (override with `--slack <px>`) and scenarios
+present in only one run. Exit code 1 means failures or differences. It states measured facts only.
+
+### Diagnostic overlay
+
+`geometry/overlay.mjs` draws container bounds, a spacing grid (4 px by default) and the size,
+padding and container insets of a selected element. It is injected through Playwright/CDP only,
+so nothing under `src/` loads it and the application bundle has no overlay code
+(`geometry.test.mjs` checks this). The layer is fixed, `pointer-events: none`, placed after
+`<body>` in a shadow root, and built with DOM and CSSOM APIs only, so the strict CSP and Trusted
+Types stay as they are. To use it on the isolated native mock window:
+
+```powershell
+apps/ui/scripts/Capture-MockWindow.ps1 -BinaryDirectory <binaries> -OutputDirectory target/overlay -Overlay -GeometryOptions '{"grid":4}'
+```
+
+Use the window normally. The mock window keeps its remote debugging port open on `127.0.0.1` until you close it, so any local process can attach to it; the instance is the isolated mock only. Hold Alt and move the pointer to select an element. From the DevTools
+console, `window.__ptGeometryOverlay.configure({ grid: 8, showBounds: false })`, `.select('<css>')`
+and `.remove()` adjust or remove it. Close the window to finish. In a browser fixture, compose
+`overlay-attach.playwright.js` and run it with `playwright-cli run-code`.
+
+## Running every contract: `pnpm test:geometry`
+
+`pnpm --dir apps/ui run test:geometry` starts the Vite dev server, opens Chrome through `playwright-core`
+(`PT_CHROME=<path>` picks an executable, otherwise the installed Chrome is used), runs every contract of
+`scripts/geometry/contracts.mjs` on its fixture page and prints one line per contract plus the digest.
+It writes `target/geometry/geometry-report.json` (all reports, readable with `digest.mjs`) and
+`run-summary.json`, and exits 1 if any contract fails or is unavailable. CI runs it on the Windows runner
+and uploads the folder as the `geometry-report` artifact.
+
+```powershell
+pnpm --dir apps/ui run test:geometry -- --only tiers            # a page or component tag
+pnpm --dir apps/ui run test:geometry -- --only number-input --only dialog-nav
+pnpm --dir apps/ui run test:geometry -- --list                  # names and tags
+```
+
+A new `*.contract.playwright.js` must be added to `contracts.mjs` (a test fails otherwise). This is the
+browser run: geometry only, never visual evidence. The native window still runs through
+`Capture-MockWindow.ps1 -GeometryTest`.
+
+## Scenarios (scenario laboratory)
+
+`scripts/fixtures/scenarios.js` lists named, deterministic scenarios for the simulated core of the browser
+fixture: states the real pages must be able to show, with the same snapshots, capabilities and action
+descriptors as the contracts, only with other values. Nothing touches a real machine and a scenario never
+changes the transport or the write authority (ADR 0022 section 4). Open one with
+`settings-pages.html?simulated=true&system=fr&scenario=<id>`, with `settingsFixture.applyScenario(id)`, or in
+the gallery's Application mode.
+
+| Scenario | State |
+| --- | --- |
+| `baseline` | The simulated core as it starts |
+| `keep-awake-crowded` | Four competing keep-awake tools, one unknown, mixed freshness and activity |
+| `keep-awake-unknown` | Competing tools could not be determined |
+| `keep-awake-apply-failed` | Saved but the system refused to apply it |
+| `tiers-unavailable` | The tier settings cannot be read |
+| `tiers-yielding` | Another owner controls the tiers: read only |
+| `tiers-extreme-limits` | Custom limits at the edges of their ranges |
+| `general-yielding` | General settings read only (configuration unreadable) |
+| `status-degraded` | A tier policy failed to apply |
+| `status-unrecognized-cause` | The core reports a reason this window cannot explain |
+| `disconnected` | The connection was lost and re-established with a new epoch |
+
+`scenario-layout.contract.playwright.js` runs the layout invariants (cards aligned, apart, no sideways
+overflow, headings on the grid) on every destination that shows each scenario, with expanders open, EN and FR,
+960 and 600 px, 100 and 200 % text. Add a scenario as an entry with `pages` (the destinations that show it);
+the contract and the gallery pick it up. These are browser fixtures: native equivalents belong to the
+exploratory mock profile (ADR 0022), not to this fixture.
+
+## Inspector: where a layout comes from
+
+```powershell
+node apps/ui/scripts/geometry/inspector.mjs "http://localhost:1420/scripts/fixtures/settings-pages.html?simulated=true" ".pt-card" [--index n] [--json]
+node apps/ui/scripts/geometry/inspector.mjs --cdp http://127.0.0.1:9222 ".pt-card"   # an attached window
+```
+
+For one element it prints the Svelte component and line that render it, its box (size, padding, margin,
+border, gap), its computed layout and the CSS rules that set it, in cascade order, each with source file and
+line, the `@layer` and the design token it uses with its value (`padding: var(--space-4) [--space-4 = 1rem]`);
+declarations a later rule overrides are marked. Everything comes from Chrome's own style engine
+(`CSS.getMatchedStylesForNode`) and source maps (`css.devSourcemap` in the dev server), not from an analysis of
+ours. A production bundle, such as the Tauri release window, carries neither component locations nor source
+maps: the inspection then gives the box, computed layout and selectors with `source: null`. Facts only, no cause.
+
+## Harness gallery (development only)
+
+`pnpm --dir apps/ui dev`, then open `http://localhost:1420/harness/` (`?lang=en` for English). The gallery
+wraps the real primitive preview (`?preview=primitives`) in a frame and adds:
+
+- a component list that jumps to each section of the preview;
+- a lab ("Lab" button): pick a real component (ToggleSwitch, Button, InfoBar, Select, Slider, SettingsCard), toggle its properties and states, and use it; the same settings bar, overlay and inspector apply. Add a component in `harness/lab-components.ts` and `harness/Lab.svelte`;
+- an "Application" mode: the real settings pages on the simulated core (`scripts/fixtures/settings-pages.html`) in a named scenario you pick from a list; same settings bar, overlay and inspector;
+- a settings bar: language, theme (system, light, dark), frame width (320 px to fluid) and text size
+  (100, 150, 200 %), applied to the real components;
+- a switch for the geometry overlay (hold Alt over the preview to measure an element);
+- an inspector: switch on "Inspect element", click an element in the preview, read its component, box and
+  layout, and copy the diagnostic (rule files and lines need the CLI inspector above; the panel prints the command);
+- a contracts panel: open the `geometry-report.json` of a contract run to read its digest.
+
+It lives in `apps/ui/harness/`, outside `src/`, and is not an input of `vite build`.
+`geometry.test.mjs` runs a real production build and fails if any harness, gallery or overlay code reaches
+it. This is a browser view for humans: it never counts as visual evidence of the Windows app.
 
 ## Primitive component preview
 
@@ -138,7 +359,7 @@ Narrator checks are pending.
 
 | WinUI counterpart | Pinned references | Deliberate differences |
 |---|---|---|
-| ToggleSwitch | [ToggleSwitch theme resources](../../docs/references/winui3/microsoft-ui-xaml/CommonStyles/ToggleSwitch_themeresources.xaml), [high contrast themes](../../docs/references/winui3/windows-design-docs/accessibility/high-contrast-themes.md) | The visual state label appears before the track per `DESIGN.md`. The native checkbox supplies Space activation and the checked state. Enter activates the same input. Pointer activation uses the label's normal click behavior. The thumb and text also show state without relying on the accent color. |
+| ToggleSwitch | [ToggleSwitch theme resources](../../docs/references/winui3/microsoft-ui-xaml/CommonStyles/ToggleSwitch_themeresources.xaml), [high contrast themes](../../docs/references/winui3/windows-design-docs/accessibility/high-contrast-themes.md) | The visual state label appears before the track per `DESIGN.md`. Both On and Off labels share one grid cell, right-aligned against the track, so the control keeps the width of the longer label and the track never moves when the state changes, as in WinUI's `RightAlignedCompactToggleSwitchStyle` (#199; contract `scripts/toggle-switch.contract.playwright.js`). The native checkbox supplies Space activation and the checked state. Enter activates the same input. Pointer activation uses the label's normal click behavior. The thumb and text also show state without relying on the accent color. |
 
 ### InfoBar
 
@@ -156,7 +377,7 @@ Narrator checks are pending.
 
 | WinUI counterpart | Pinned references | Deliberate differences |
 |---|---|---|
-| ComboBox | [ComboBox theme resources](../../docs/references/winui3/microsoft-ui-xaml/ComboBox/ComboBox_themeresources.xaml), [Acrylic theme resources](../../docs/references/winui3/microsoft-ui-xaml/Materials/Acrylic/AcrylicBrush_themeresources.xaml) | The customizable native select supplies keyboard selection, type-ahead, the option check and picker placement. The picker uses the documented solid acrylic fallback to keep its surface legible over the window. |
+| ComboBox | [ComboBox theme resources](../../docs/references/winui3/microsoft-ui-xaml/ComboBox/ComboBox_themeresources.xaml), [Acrylic theme resources](../../docs/references/winui3/microsoft-ui-xaml/Materials/Acrylic/AcrylicBrush_themeresources.xaml) | The customizable native select supplies keyboard selection, type-ahead, the option check and picker placement. As in WinUI, the trigger sizes to its widest option through a hidden sizer that stacks every label (and `reserveLabels` for labels that change with state), so the selection never resizes it (#200; contract `scripts/select-card.contract.playwright.js`). The picker uses the documented solid acrylic fallback to keep its surface legible over the window. |
 
 ### Slider
 
