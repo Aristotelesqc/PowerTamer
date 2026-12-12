@@ -1,8 +1,10 @@
 import { fileURLToPath } from 'node:url';
 import { svelte } from '@sveltejs/vite-plugin-svelte';
 import { defineConfig } from 'vite';
+import { explorationAllowed } from './channel';
 
 export default defineConfig({
+  define: { __PT_EXPLORATION__: JSON.stringify(explorationAllowed(process.env)) },
   plugins: [svelte()],
   clearScreen: false,
   // Dev only: lets the inspector map a rule in the injected stylesheet back to its source file and line.
