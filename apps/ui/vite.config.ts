@@ -3,8 +3,10 @@ import { svelte } from '@sveltejs/vite-plugin-svelte';
 import { defineConfig } from 'vite';
 import { explorationAllowed } from './channel';
 
+const allowMock = explorationAllowed(process.env);
+
 export default defineConfig({
-  define: { __PT_EXPLORATION__: JSON.stringify(explorationAllowed(process.env)) },
+  define: { __PT_EXPLORATION__: JSON.stringify(allowMock) },
   plugins: [svelte()],
   clearScreen: false,
   // Dev only: lets the inspector map a rule in the injected stylesheet back to its source file and line.
@@ -27,6 +29,7 @@ export default defineConfig({
     cssTarget: 'chrome135',
     cssCodeSplit: false,
     minify: !process.env.TAURI_ENV_DEBUG,
-    sourcemap: !!process.env.TAURI_ENV_DEBUG,
+    // Source maps can retain mock identifiers from branches erased in the bundle.
+    sourcemap: allowMock && !!process.env.TAURI_ENV_DEBUG,
   },
 });

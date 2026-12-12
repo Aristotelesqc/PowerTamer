@@ -54,7 +54,7 @@ async function start(): Promise<void> {
 
   await applyTheme(cachedTheme());
   setLocale(language);
-  document.title = t(mockLaunch ? 'ui-window-title-simulated' : 'ui-window-title');
+  document.title = t(__PT_EXPLORATION__ && mockLaunch ? 'ui-window-title-simulated' : 'ui-window-title');
   if (import.meta.env.DEV && (
     import.meta.env.VITE_PRIMITIVE_PREVIEW === '1' ||
     new URLSearchParams(location.search).get('preview') === 'primitives'
