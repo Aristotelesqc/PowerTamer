@@ -4,6 +4,7 @@ import { listen } from '@tauri-apps/api/event';
 import { mount, tick } from 'svelte';
 import { createShellReader, type AccentRamp, type ShellState } from './accent-refresh';
 import { setLocale, t } from './i18n.svelte';
+import { applyTheme, cachedTheme } from './theme';
 import SettingsView from './views/SettingsView.svelte';
 
 function applyAccent(ramp: AccentRamp): void {
@@ -46,6 +47,7 @@ async function start(): Promise<void> {
     document.documentElement.dataset.backdrop = state.mica ? 'mica' : 'solid';
   }
 
+  await applyTheme(cachedTheme());
   setLocale(language);
   document.title = t(mockLaunch ? 'ui-window-title-simulated' : 'ui-window-title');
   if (import.meta.env.DEV && (

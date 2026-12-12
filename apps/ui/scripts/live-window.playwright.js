@@ -386,7 +386,7 @@ async (page, {
       await navigate('general', 'en');
     });
     if (!opened) return;
-    const order = [locale, main.getByRole('button', { name: 'Build and diagnostics', exact: true })];
+    const order = [locale, main.getByRole('radio', { checked: true }), main.getByRole('button', { name: 'Build and diagnostics', exact: true })];
     await check('general', 'Tab and Shift+Tab follow the settings order', async () => {
       await focused(heading('general', 'en'));
       for (const control of order) {

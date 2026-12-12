@@ -1,9 +1,11 @@
 <script lang="ts">
   import { version } from '../../package.json';
+  import RadioGroup from '../components/RadioGroup.svelte';
   import SettingsCard from '../components/SettingsCard.svelte';
   import SettingsExpander from '../components/SettingsExpander.svelte';
   import { t } from '../i18n.svelte';
   import type { PatchSetting, SectionSnapshot } from '../section-client';
+  import { readOnlyReason, themeOf, themes } from './section-presentation';
   import SettingRow from './SettingRow.svelte';
 
   let { snapshot, busy, patch }: {
@@ -12,6 +14,14 @@
     patch: PatchSetting;
   } = $props();
   const trayAction = $derived(snapshot.actions.find(({ action_id }) => action_id === 'general.set_tray_enabled'));
+  const themeSetting = $derived(snapshot.desired_settings.values.theme);
+  const themeReason = $derived(themeSetting
+    ? readOnlyReason(snapshot, themeSetting, 'general.set_theme') : 'ui-section-missing');
+  const themeOptions = $derived(themes.map((theme) => ({
+    value: theme,
+    title: t(`general-theme-${theme}`),
+    description: theme === 'system' ? t('general-theme-system-description') : undefined,
+  })));
   let expanded = $state(false);
 </script>
 
@@ -22,9 +32,23 @@
   field={{ kind: 'language', action: 'general.set_locale' }}>
   {#snippet icon()}<span class="pt-card-glyph">&#xE774;</span>{/snippet}
 </SettingRow>
-<SettingsCard title={t('general-appearance')} description={t('general-appearance-windows')}>
-  {#snippet icon()}<span class="pt-card-glyph">&#xE7F4;</span>{/snippet}
-</SettingsCard>
+{#if themeSetting}
+  <div class="theme" data-setting="theme" tabindex="-1">
+    <RadioGroup title={t('general-theme')} description={t('general-theme-description')}
+      value={typeof themeSetting.value === 'string' ? themeOf(themeSetting.value) : undefined} options={themeOptions}
+      disabled={!!themeReason} {busy}
+      onRequestChange={async (value) => {
+        if (themeReason) return;
+        const theme = themeOf(value);
+        // The default is inherited, so the section reset has nothing left to restore.
+        await patch(snapshot, 'theme', theme === 'system' ? { op: 'inherit' } : { op: 'override', value: theme });
+      }} />
+  </div>
+{:else}
+  <SettingsCard title={t('general-appearance')} description={t('general-appearance-windows')}>
+    {#snippet icon()}<span class="pt-card-glyph">&#xE7F4;</span>{/snippet}
+  </SettingsCard>
+{/if}
 
 <h2>{t('general-windows-integration')}</h2>
 <SettingsCard title={t('general-startup')} description={t('general-startup-unavailable')}>
@@ -56,6 +80,11 @@
     margin-block: var(--space-5) var(--space-2);
     font-size: var(--text-size-body);
     font-weight: var(--weight-semibold);
+  }
+
+  .theme {
+    padding-inline: var(--space-4);
+    padding-block: var(--space-1);
   }
 
   .support {
