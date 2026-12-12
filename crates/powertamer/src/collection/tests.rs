@@ -1,0 +1,209 @@
+use super::*;
+
+const CPU: SourceId = SourceId(0);
+const CPU_DETAIL: [u16; 4] = [17, 25, 49, 5];
+
+struct CpuSample;
+
+impl Sample for CpuSample {
+    type View<'a> = (u16, Option<&'a [u16]>);
+
+    fn view(&self, detail: Detail) -> Self::View<'_> {
+        let average = CPU_DETAIL.iter().sum::<u16>() / CPU_DETAIL.len() as u16;
+        (average, (detail == Detail::Extended).then_some(&CPU_DETAIL))
+    }
+}
+
+fn ms(value: u64) -> Duration {
+    Duration::from_millis(value)
+}
+
+fn collection() -> Collection<CpuSample> {
+    let mut result = Collection::default();
+    result.register(CPU, ms(100)).unwrap();
+    result
+}
+
+fn periodic(owner: Owner, interval: u64, detail: Detail) -> Demand {
+    Demand {
+        source: CPU,
+        owner,
+        cadence: Cadence::Every(ms(interval)),
+        detail,
+        fresh_for: ms(800),
+    }
+}
+
+#[test]
+fn there_is_no_work_before_demand_or_after_last_consumer_leaves() {
+    let mut collection = collection();
+    let now = Instant::now();
+    assert_eq!(collection.next_wake(now), None);
+    let demand = collection
+        .request(periodic(Owner::Core, 500, Detail::Summary), now)
+        .unwrap();
+    assert_eq!(collection.next_wake(now), Some(now));
+    let flight = collection.start_due(now).unwrap();
+    assert_eq!(collection.next_wake(now), None);
+    collection.release(demand);
+    assert!(!collection.is_current(flight));
+    assert_eq!(collection.next_wake(now), None);
+    assert!(!collection.finish(flight, now, now, Some(CpuSample)));
+    assert_eq!(collection.observe(demand, now), Observation::Absent);
+}
+
+#[test]
+fn overlapping_consumers_share_reads_and_keep_independent_delivery_and_detail() {
+    let mut collection = collection();
+    let now = Instant::now();
+    let slow = collection
+        .request(periodic(Owner::Connection(1), 1_000, Detail::Summary), now)
+        .unwrap();
+    let fast = collection
+        .request(periodic(Owner::Core, 250, Detail::Extended), now)
+        .unwrap();
+    let first = collection.start_due(now).unwrap();
+    assert_eq!(first.detail, Detail::Extended);
+    assert!(collection.start_due(now).is_none());
+    assert!(collection.finish(first, now, now, Some(CpuSample)));
+    assert!(collection.delivered(slow, now));
+    assert!(collection.delivered(fast, now));
+    assert_eq!(
+        collection.observe(slow, now),
+        Observation::Fresh {
+            at: now,
+            value: (24, None)
+        }
+    );
+    assert_eq!(
+        collection.observe(fast, now),
+        Observation::Fresh {
+            at: now,
+            value: (24, Some(CPU_DETAIL.as_slice()))
+        }
+    );
+
+    let next = now + ms(250);
+    assert_eq!(collection.next_wake(now), Some(next));
+    let second = collection.start_due(next).unwrap();
+    assert!(collection.finish(second, next, next, Some(CpuSample)));
+    assert!(collection.delivered(fast, next));
+    assert!(!collection.delivered(slow, next));
+    assert!(!collection.delivered(fast, next));
+
+    collection.release(fast);
+    let slowed = next + ms(1_000);
+    assert_eq!(collection.next_wake(next), Some(slowed));
+    assert_eq!(
+        collection.start_due(slowed).unwrap().detail,
+        Detail::Summary
+    );
+}
+
+#[test]
+fn a_replacement_connection_cannot_reuse_or_publish_cancelled_work() {
+    let mut collection = collection();
+    let now = Instant::now();
+    let old = collection
+        .request(periodic(Owner::Connection(11), 800, Detail::Summary), now)
+        .unwrap();
+    let stale_work = collection.start_due(now).unwrap();
+    collection.disconnect(11);
+    let new = collection
+        .request(periodic(Owner::Connection(12), 800, Detail::Summary), now)
+        .unwrap();
+    assert_eq!(collection.observe(old, now), Observation::Absent);
+    assert_eq!(collection.observe(new, now), Observation::Absent);
+    assert!(collection.start_due(now).is_none());
+    assert!(!collection.finish(stale_work, now, now, Some(CpuSample)));
+
+    let fresh = collection.start_due(now).unwrap();
+    assert!(!collection.finish(stale_work, now, now, Some(CpuSample)));
+    assert!(collection.finish(fresh, now, now, None));
+    assert_eq!(
+        collection.observe(new, now),
+        Observation::Unavailable { at: now }
+    );
+    assert_eq!(
+        collection.observe(new, now + ms(801)),
+        Observation::Stale { at: now }
+    );
+}
+
+#[test]
+fn suspend_clears_measurement_baselines_and_only_current_demand_resumes() {
+    let mut collection = collection();
+    let now = Instant::now();
+    let subscriber = collection
+        .request(periodic(Owner::Connection(1), 500, Detail::Summary), now)
+        .unwrap();
+    let first = collection.start_due(now).unwrap();
+    assert!(collection.finish(first, now, now, Some(CpuSample)));
+    assert!(collection.delivered(subscriber, now));
+
+    let later = now + ms(500);
+    let started = collection.start_due(later).unwrap();
+    collection.suspend();
+    assert_eq!(collection.observe(subscriber, later), Observation::Absent);
+    assert_eq!(collection.next_wake(later), None);
+    assert!(!collection.finish(started, later, later, Some(CpuSample)));
+    collection.disconnect(1);
+    collection.resume();
+    assert_eq!(collection.next_wake(later), None);
+}
+
+#[test]
+fn one_shots_share_a_fresh_read_without_starting_a_timer() {
+    let mut collection = collection();
+    let now = Instant::now();
+    let mut demand = periodic(Owner::Core, 500, Detail::Summary);
+    demand.cadence = Cadence::Once {
+        deadline: now + ms(500),
+    };
+    let first = collection.request(demand, now).unwrap();
+    let second = collection.request(demand, now).unwrap();
+    let acquisition = collection.start_due(now).unwrap();
+    assert!(collection.finish(acquisition, now, now, Some(CpuSample)));
+    assert!(collection.delivered(first, now));
+    assert!(collection.delivered(second, now));
+    assert!(!collection.delivered(first, now));
+    collection.release(first);
+    collection.release(second);
+    assert_eq!(collection.next_wake(now), None);
+
+    let expired = collection.request(demand, now).unwrap();
+    let started = collection.start_due(now).unwrap();
+    assert!(!collection.finish(started, now, now + ms(501), Some(CpuSample)));
+    assert_eq!(
+        collection.observe(expired, now + ms(501)),
+        Observation::Absent
+    );
+}
+
+#[test]
+fn admission_limits_cadence_and_the_number_of_outstanding_provider_calls() {
+    let mut collection = collection();
+    let now = Instant::now();
+    assert_eq!(
+        collection.request(periodic(Owner::Core, 99, Detail::Extended), now),
+        Err(AdmissionError::CadenceUnavailable)
+    );
+    for index in 0..=MAX_IN_FLIGHT {
+        let source = SourceId(index as u16);
+        if source != CPU {
+            collection.register(source, ms(100)).unwrap();
+        }
+        let demand = Demand {
+            source,
+            ..periodic(Owner::Core, 100, Detail::Summary)
+        };
+        collection.request(demand, now).unwrap();
+    }
+    let flights: Vec<_> = (0..MAX_IN_FLIGHT)
+        .map(|_| collection.start_due(now).unwrap())
+        .collect();
+    assert!(collection.start_due(now).is_none());
+    assert_eq!(collection.next_wake(now), None);
+    assert!(collection.finish(flights[0], now, now, Some(CpuSample)));
+    assert!(collection.start_due(now).is_some());
+}
