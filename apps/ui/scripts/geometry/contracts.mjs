@@ -9,6 +9,10 @@
 const SETTINGS = 'scripts/fixtures/settings-pages.html?simulated=true';
 
 export const CONTRACTS = [
+  {
+    name: 'settings-card-versions', host: 'settings-card-versions.contract.playwright.js',
+    url: 'harness/lab.html?lang=en', tags: ['layout', 'harness', 'settings-card'],
+  },
   { name: 'settings-geometry', host: 'settings-geometry.playwright.js', url: SETTINGS, tags: ['navigation', 'layout'] },
   {
     name: 'settings-layout', host: 'settings-layout.contract.playwright.js', url: SETTINGS,

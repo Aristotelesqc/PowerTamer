@@ -18,6 +18,7 @@ export const LAYOUT_PROPERTIES = [
 export function describeInPage({ selector, index, properties }) {
   const element = document.querySelectorAll(selector)[index];
   if (!element) return null;
+  const component = element.closest('[data-ui-component][data-ui-version]');
   const style = getComputedStyle(element);
   const rect = element.getBoundingClientRect();
   const metaOf = (node) => (node.__svelte_meta?.loc
@@ -31,6 +32,7 @@ export function describeInPage({ selector, index, properties }) {
   const px = (name) => Math.round(parseFloat(style.getPropertyValue(name)) * 100) / 100;
   return {
     tag: element.localName,
+    component: component ? { id: component.dataset.uiComponent, version: component.dataset.uiVersion } : null,
     id: element.id || null,
     className: String(element.className?.baseVal ?? element.className ?? ''),
     matches: document.querySelectorAll(selector).length,
@@ -79,6 +81,7 @@ export function formatInspection(inspection) {
     `Rendered by: ${source ? `${source.file}:${source.line}` : 'unknown'}${ancestors?.length ? ` (inside ${ancestors.map(({ file, line }) => `${file}:${line}`).join(' < ')})` : ''}`,
     `Box: ${rect.width} x ${rect.height} px at (${rect.x}, ${rect.y}); padding ${sides(box.padding)}; margin ${sides(box.margin)}; border ${sides(box.border)}; gap ${box.gap[0]} / ${box.gap[1]}`,
   ];
+  if (inspection.component) lines.splice(2, 0, "Component: " + inspection.component.id + " · " + inspection.component.version);
   const computed = Object.entries(inspection.computed).filter(([, value]) => value && value !== 'auto' && value !== 'normal' && value !== 'none' && value !== '0px');
   lines.push(`Computed: ${computed.map(([name, value]) => `${name}: ${value}`).join('; ')}`);
   if (rules) lines.push('Layout rules, in cascade order (the last declaration of a property wins):');

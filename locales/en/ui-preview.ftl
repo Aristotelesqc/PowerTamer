@@ -134,3 +134,6 @@ preview-harness-lab-controls = Properties
 preview-harness-lab-state = State
 preview-harness-mode-app = Application
 preview-harness-scenarios = Scenarios
+
+preview-card-v1 = v1 · Inline control
+preview-card-v2 = v2 · Separate action area
