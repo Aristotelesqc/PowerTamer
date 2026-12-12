@@ -83,3 +83,6 @@ exploration-reading-error = Source error
 exploration-unit-watts = { $value } W
 exploration-unit-celsius = { $value } °C
 exploration-unit-rpm = { $value } rpm
+
+exploration-module-preference-off = Module disabled in Settings.
+exploration-module-preference-unavailable = Module preference unavailable.

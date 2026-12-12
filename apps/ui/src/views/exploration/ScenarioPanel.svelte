@@ -5,6 +5,7 @@
   import { t } from '../../i18n.svelte';
   import type { RouteView } from '../../routes';
   import { admitted, explorationSession } from '../../exploration/admission';
+  import ModulePreferenceGate from './ModulePreferenceGate.svelte';
   import ScenarioFacts from './ScenarioFacts.svelte';
   import { defaultScenario, isScenarioId, scenarioIds, scenarios, type Scenario, type ScenarioId } from '../../exploration/scenarios';
 
@@ -72,10 +73,18 @@
   {/each}
 </div>
 {#if current}
-  {#if children}
-    {@render children(scenarios[current], current)}
+  {@const selected = current}
+  {#snippet details()}
+    {#if children}
+      {@render children(scenarios[selected], selected)}
+    {:else}
+      <ScenarioFacts {route} scenario={scenarios[selected]} />
+    {/if}
+  {/snippet}
+  {#if route.id === 'control'}
+    {@render details()}
   {:else}
-    <ScenarioFacts {route} scenario={scenarios[current]} />
+    <ModulePreferenceGate id={route.id} {epoch}>{@render details()}</ModulePreferenceGate>
   {/if}
 {/if}
 

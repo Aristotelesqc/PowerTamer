@@ -99,6 +99,24 @@ async (page, { geometry, revision, command, fixtureHooks = false, captures } = {
   await choose('stale');
   await open('processor');
   await main.getByText(/\(stale\)/).waitFor();
+  if (fixtureHooks) {
+    await page.evaluate(async () => {
+      const invoke = (method, options) => window.__TAURI_INTERNALS__.invoke(method, options);
+      const admission = await invoke('exploration_admission', {});
+      await invoke('exploration_set', { connectionEpoch: admission.connection_epoch, key: 'module.processor', value: 'off' });
+    });
+    await open('profiles');
+    await open('processor');
+    await chooser.waitFor();
+    await main.getByText('Module disabled in Settings.', { exact: true }).waitFor();
+    await page.evaluate(async () => {
+      const invoke = (method, options) => window.__TAURI_INTERNALS__.invoke(method, options);
+      const admission = await invoke('exploration_admission', {});
+      await invoke('exploration_set', { connectionEpoch: admission.connection_epoch, key: 'module.processor', value: 'on' });
+    });
+    await open('profiles');
+    await open('processor');
+  }
   await choose('modules-off');
   await main.getByText('Disabled in this scenario', { exact: true }).waitFor();
   await open('graphics');
