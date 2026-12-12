@@ -1,13 +1,18 @@
 <script lang="ts">
+  import HardwareRoute from './hardware/HardwareRoute.svelte';
   import InfoBar from '../../components/InfoBar.svelte';
   import { t } from '../../i18n.svelte';
   import type { RouteView } from '../../routes';
 
-  let { route }: { route: RouteView } = $props();
+  let { route, epoch }: { route: RouteView; epoch?: string } = $props();
 </script>
 
 <InfoBar title={t('exploration-label')} message={t('exploration-page-message')} />
-<p class="summary">{t(`exploration-summary-${route.id}`)}</p>
+{#if epoch && (route.id === 'processor' || route.id === 'graphics' || route.id === 'cooling')}
+  {#key epoch}<HardwareRoute route={route.id} {epoch} />{/key}
+{:else}
+  <p class="summary">{t(`exploration-summary-${route.id}`)}</p>
+{/if}
 
 <style>
   .summary {

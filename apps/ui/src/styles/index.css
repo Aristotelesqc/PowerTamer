@@ -12,6 +12,7 @@
 @import "./components/settings-expander.css" layer(components);
 @import "./components/select.css" layer(components);
 @import "./components/slider.css" layer(components);
+@import "pt-exploratory-load-meter-style" layer(components);
 @import "./components/number-input.css" layer(components);
 @import "./components/dialog.css" layer(components);
 @import "./components/popup-menu.css" layer(components);
