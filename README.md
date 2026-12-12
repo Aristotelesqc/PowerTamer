@@ -11,6 +11,8 @@ the checks that passed and failed.
 
 ## Runs
 
+- [pr-254/f3cb553](pr-254/f3cb553/) — Native exploratory scenario walkthrough, composed with Settings and versioned SettingsCard.
+
 - [pr-248/2585a2b](pr-248/2585a2b/) — Keep-awake coffee cup in native Windows WebView2.
 
 - [pr-248/ceb1c0d](pr-248/ceb1c0d/) — Exploratory Settings and update walkthrough. Native Windows WebView2, 31 captures and 50 passing geometry checks.
