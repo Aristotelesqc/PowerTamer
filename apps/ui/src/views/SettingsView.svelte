@@ -62,7 +62,8 @@
   const inlineBatchError = $derived(page === 'tiers' && handlingBatchValidation &&
     notice?.section === 'tiers' && notice.field === 'drowsy_dwell_sec' && !!validationKey);
   const pageNotice = $derived.by(() => {
-    // Exploratory pages read no section, so no section notice applies.
+    // Exploratory pages read no section, so no section or connection notice applies; they are
+    // illustrative placeholders until slice 4 gives them content.
     if (route.kind === 'exploratory') return undefined;
     if ($sections.connection === 'disconnected' || $sections.connection === 'degraded') {
       return {

@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { FluentBundle, FluentResource } from '@fluent/bundle';
+import { explorationAllowed } from '../channel.ts';
 import { integratedRoutes, resolveRoutes } from '../src/routes.ts';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
@@ -51,6 +52,30 @@ test('exploration catalogs define the same messages in both languages', () => {
     return [...bundle._messages.keys()].sort();
   };
   assert.deepEqual(ids(locales('fr')), ids(locales('en')));
+});
+
+test('the frontend resolves the build channel like the Rust build', () => {
+  const allowed = (env) => explorationAllowed(env);
+  for (const channel of ['local', 'pr', 'dev']) assert.equal(allowed({ POWERTAMER_BUILD_CHANNEL: channel }), true);
+  assert.equal(allowed({}), true);
+  assert.equal(allowed({ POWERTAMER_BUILD_CHANNEL: 'stable' }), false);
+  assert.equal(allowed({ POWERTAMER_RELEASE_TAG: 'v1.0.0' }), false);
+  assert.equal(allowed({ POWERTAMER_RELEASE_TAG: '' }), false);
+  assert.throws(() => allowed({ POWERTAMER_BUILD_CHANNEL: '' }));
+  assert.throws(() => allowed({ POWERTAMER_BUILD_CHANNEL: 'nightly' }));
+});
+
+test('every exploratory destination has its title and summary messages', async () => {
+  const { readFileSync } = await import('node:fs');
+  const source = readFileSync(join(root, 'src/exploration/index.ts'), 'utf8');
+  const ids = [...source.matchAll(/kind: 'exploratory', id: '([a-z]+)'/g)].map((match) => match[1]);
+  assert.equal(ids.length, 10);
+  for (const code of ['en', 'fr']) {
+    for (const id of ids) {
+      assert.match(locales(code), new RegExp(`^exploration-nav-${id} =`, 'm'), `${code} nav ${id}`);
+      assert.match(locales(code), new RegExp(`^exploration-summary-${id} =`, 'm'), `${code} summary ${id}`);
+    }
+  }
 });
 
 test('stable bundles contain no exploratory content; mock-capable bundles do', { timeout: 120_000 }, () => {
