@@ -1,11 +1,12 @@
 <script lang="ts">
   import LoadMeter from '../../../components/LoadMeter.svelte';
   import { formatNumber, t } from '../../../i18n.svelte';
+  import type { ModulePreference } from '../../../exploration/module-preferences';
   import type { Reading, Scenario } from '../../../exploration/scenarios';
   import { widgetModule, type WidgetId, type WidgetSize } from './catalogue';
 
-  let { id, size, scenario, disabledModules, keepAwake }: {
-    id: WidgetId; size: WidgetSize; scenario: Scenario; disabledModules: readonly string[]; keepAwake: string;
+  let { id, size, scenario, preferences, keepAwake }: {
+    id: WidgetId; size: WidgetSize; scenario: Scenario; preferences: Readonly<Record<string, ModulePreference>>; keepAwake: string;
   } = $props();
   const module = $derived(widgetModule(id));
   const disabled = $derived(scenario.disabled.some((value) => value === module));
@@ -25,8 +26,10 @@
   const unit = (key: string) => (value: number) => t(key, { value: formatNumber(value) });
 </script>
 
-{#if module && disabledModules.includes(module)}
+{#if module && preferences[module] === 'off'}
   <p>{t('dashboard-module-disabled-in-settings')}</p>
+{:else if module && preferences[module] !== 'on'}
+  <p>{t(preferences[module] === 'unavailable' ? 'dashboard-reading-unavailable' : 'dashboard-reading-loading')}</p>
 {:else if disabled}
   <p>{t('dashboard-module-disabled')}</p>
 {:else if id === 'processor'}

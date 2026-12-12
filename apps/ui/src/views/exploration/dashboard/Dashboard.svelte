@@ -6,7 +6,8 @@
   import Dialog from '../../../components/Dialog.svelte';
   import InfoBar from '../../../components/InfoBar.svelte';
   import Select from '../../../components/Select.svelte';
-  import { admitted, explorationSession, modulePreferenceKey } from '../../../exploration/admission';
+  import { admitted, explorationSession } from '../../../exploration/admission';
+  import { observeModulePreference, type ModulePreference } from '../../../exploration/module-preferences';
   import { defaultScenario, isScenarioId, scenarios, type ScenarioId } from '../../../exploration/scenarios';
   import { t } from '../../../i18n.svelte';
   import type { SectionSnapshot } from '../../../section-client';
@@ -32,7 +33,7 @@
   }
 
   let scenarioId = $state<ScenarioId>();
-  let disabledModules = $state.raw<string[]>([]);
+  let preferences = $state.raw<Record<string, ModulePreference>>({});
   let committed = $state.raw<WidgetPlacement[]>(defaultLayout());
   let draft = $state.raw<WidgetPlacement[]>();
   let picker = $state(false);
@@ -72,14 +73,9 @@
 
     async function load() {
       if (!await admitted(startEpoch)) throw new Error('EXPLORATION_NOT_ADMITTED');
-      const [selected, stored, preferences] = await Promise.all([
-        session.read('scenario.selected'),
-        session.read(layoutKey),
-        Promise.all(widgetModules.map((id) => session.read(modulePreferenceKey(id)))),
-      ]);
+      const [selected, stored] = await Promise.all([session.read('scenario.selected'), session.read(layoutKey)]);
       if (!open) return;
       committed = savedLayout(stored);
-      disabledModules = widgetModules.filter((_, index) => preferences[index] === 'off');
       scenarioId = isScenarioId(selected) ? selected : defaultScenario;
     }
 
@@ -87,8 +83,10 @@
       await session.write(layoutKey, JSON.stringify(items));
       if (open) committed = items;
     };
+    const stop = widgetModules.map((id) => observeModulePreference(session, id, 'on',
+      (value) => { preferences = { ...preferences, [id]: value }; }));
     void load().catch(() => { if (open) failure = true; });
-    return () => { open = false; persist = undefined; stopDrag(); session.close(); };
+    return () => { open = false; persist = undefined; stopDrag(); stop.forEach((unobserve) => unobserve()); session.close(); };
   });
 
   function name(id: WidgetId): string {
@@ -276,7 +274,7 @@
           animate:flip={{ duration: prefersReducedMotion.current ? 0 : duration }}>
           <article class="widget" data-size={item.size} aria-label={name(item.id)}>
             <h3>{name(item.id)}</h3>
-            <WidgetContent id={item.id} size={item.size} {scenario} {disabledModules} keepAwake={keepAwakeText} />
+            <WidgetContent id={item.id} size={item.size} {scenario} {preferences} keepAwake={keepAwakeText} />
             {#if draft}
               <div class="widget-actions">
                 <Select label={t('dashboard-size-for', { widget: name(item.id) })} hideLabel value={item.size}
@@ -320,7 +318,7 @@
           <li class="widget" aria-label={name(id)}>
             <h3>{name(id)}</h3>
             <p>{t('dashboard-description-' + id)}</p>
-            <WidgetContent {id} size="compact" {scenario} {disabledModules} keepAwake={keepAwakeText} />
+            <WidgetContent {id} size="compact" {scenario} {preferences} keepAwake={keepAwakeText} />
             <div>
               <Button aria-label={t('dashboard-add-widget', { widget: name(id) })} onclick={() => add(id)}>
                 {t('dashboard-add')}

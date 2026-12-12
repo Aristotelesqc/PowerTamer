@@ -34,9 +34,4 @@ export function explorationSession(epoch: string) {
   };
 }
 
-/** Shared storage key for a simulated module preference within the verified session. */
-export function modulePreferenceKey(id: string): string {
-  return 'module.' + id;
-}
-
 export const [useExploration, setExploration] = createContext<ReturnType<typeof explorationSession>>();
