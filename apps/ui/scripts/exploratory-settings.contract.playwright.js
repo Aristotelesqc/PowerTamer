@@ -101,6 +101,13 @@ async (page, { geometry, revision, command, fixtureHooks = false, captures } = {
   await heading.filter({ hasText: 'Cooling' }).waitFor();
   await main.getByRole('switch', { name: 'Cooling' }).and(page.locator(':not(:checked)')).waitFor();
   await main.getByText('Disabled', { exact: true }).waitFor();
+  const unavailableModule = main.getByRole('region', { name: 'Module disabled in Settings.' });
+  await unavailableModule.waitFor();
+  if (await main.getByRole('button', { name: /Fan curve/ }).count()) {
+    throw new Error('A disabled cooling module must not offer curve editing');
+  }
+  await main.getByRole('switch', { name: 'Cooling' }).press('Enter');
+  await unavailableModule.waitFor({ state: 'hidden' });
   await nav.getByRole('button', { name: 'Settings', exact: true }).click();
   await select(2);
 

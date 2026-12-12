@@ -3,7 +3,8 @@
   import Button from '../../components/Button.svelte';
   import SettingsCard from '../../components/SettingsCard.svelte';
   import ToggleSwitch from '../../components/ToggleSwitch.svelte';
-  import { modulePreferenceKey, useExploration } from '../../exploration/admission';
+  import { useExploration } from '../../exploration/admission';
+  import { observeModulePreference, saveModulePreference } from '../../exploration/module-preferences';
   import { t } from '../../i18n.svelte';
   import { defaultModuleState, type ModuleId } from './module-settings';
 
@@ -18,20 +19,22 @@
   let failed = $state(false);
 
   onMount(() => {
-    let live = true;
-    void session.read(modulePreferenceKey(id)).then((stored) => {
-      if (!live) return;
-      enabled = defaultState !== 'unsupported' && (stored === null ? defaultState === 'on' : stored === 'on');
+    const fallback = defaultModuleState(id);
+    if (fallback === 'unsupported') return;
+    return observeModulePreference(session, id, fallback, (preference) => {
+      ready = true;
+      failed = preference === 'unavailable';
+      if (failed) return;
+      enabled = preference === 'on';
       onState?.(enabled);
-    }).catch(() => { if (live) failed = true; }).finally(() => { if (live) ready = true; });
-    return () => { live = false; };
+    });
   });
 
   async function change(value: boolean): Promise<void> {
     if (!ready || busy || defaultState === 'unsupported') return;
     busy = true;
     try {
-      await session.write(modulePreferenceKey(id), value ? 'on' : 'off');
+      await saveModulePreference(session, id, value);
       enabled = value;
       failed = false;
       onState?.(value);

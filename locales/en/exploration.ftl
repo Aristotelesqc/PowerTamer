@@ -98,3 +98,6 @@ exploration-updates-confirm-body = Replace { $current } in the simulation with {
 exploration-updates-downgrade-warning = After returning to an earlier build, update mode becomes Manual.
 exploration-updates-cancel = Cancel
 exploration-updates-install = Install this build
+
+exploration-module-preference-off = Module disabled in Settings.
+exploration-module-preference-unavailable = Module preference unavailable.

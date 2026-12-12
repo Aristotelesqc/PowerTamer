@@ -10,7 +10,8 @@
   import { isModule } from './module-settings';
 
   let { route, open }: { route: RouteView; open: (id: string) => void } = $props();
-  let enabled = $state<boolean>();
+  let modulePreference = $state<{ id: string; enabled: boolean }>();
+  const enabled = $derived(modulePreference?.id === route.id ? modulePreference.enabled : undefined);
 </script>
 
 <InfoBar title={t('exploration-label')} message={t('exploration-page-message')} />
@@ -29,10 +30,13 @@
   <SettingsCard title={t('exploration-settings-about-license')} description={t('exploration-settings-about-license-description')} />
   <SettingsCard title={t('exploration-settings-about-security')} description={t('exploration-settings-about-security-description')} />
 {:else if isModule(route.id)}
-  {#key route.id}
-    <ModuleSetting id={route.id} onState={(value) => { enabled = value; }} />
+  {@const moduleId = route.id}
+  {#key moduleId}
+    <ModuleSetting id={moduleId} onState={(value) => { modulePreference = { id: moduleId, enabled: value }; }} />
   {/key}
-  {#if enabled === true}
+  {#if enabled === false}
+    <SettingsCard title={t('exploration-module-preference-off')} />
+  {:else if enabled}
     <p class="summary">{t('exploration-module-detail-pending')}</p>
   {/if}
 {:else}
