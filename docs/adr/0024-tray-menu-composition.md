@@ -169,6 +169,9 @@ dependency rule.
 - `docs/spec.md`, core row of the executables table: the core draws its context menu with
   Windows.UI.Composition in a short-lived Win32 window, falls back to the GDI renderer and then to
   the classic Windows menu.
+- `DESIGN.md`: a short "Tray menu" section recording the owner decision (the tray menu matches
+  the Windows 11 XAML menus) and pointing to this ADR for its values, without copying them. The
+  tray menu is drawn by the core, outside the main window and its tokens, so no token changes.
 - `docs/adr/README.md` and `docs/adr/DECISIONS.md`: move this ADR from proposed to accepted.
 
 ## Claims to verify at implementation
