@@ -1,0 +1,104 @@
+# ADR 0025: Update modes, pinning and explicit downgrade
+
+- Status: proposed
+- Date: 2026-12-12
+- Amends: [ADR 0009](0009-releases-channels-updater.md) §3 (update policy, rollback and replay
+  protection) and §2 (the rolling `dev-channel` keeps only the latest build)
+- Builds on: [ADR 0009](0009-releases-channels-updater.md), [ADR 0021](0021-dev-before-first-release.md),
+  [ADR 0004](0004-tier-state-machine.md), [ADR 0005](0005-mutation-journal.md)
+- Issues: #57
+
+## Context
+
+ADR 0009 gives the user an update policy (`disabled`, `notify_only`, `download_and_prompt`,
+`auto_stage_and_apply`) but treats every move to an older build as an attack: the updater rejects
+any manifest older than the running build or the persisted high-water mark, and the only
+exception is a confirmed `Dev -> Stable` switch. The rolling `dev-channel` also deletes every
+superseded archive once a new build is promoted.
+
+The owner will run `dev` builds as the installed application. They want to stay synchronized with
+`dev` only when they choose to, to stay on a given build, and to go back to an earlier build when
+`dev` becomes broken. With one build on the channel and a strict no-rollback rule, a broken `dev`
+build leaves no safe, supported way back except a manual reinstall.
+
+## Decision
+
+### 1. Three user-facing update modes
+
+The settings show one mode per installation, which maps onto the existing ADR 0009 policies:
+
+| Mode | ADR 0009 policy | Behavior |
+|---|---|---|
+| Automatic | `auto_stage_and_apply` | Applies a newer build only when every ADR 0009 §3 hard safety gate passes. Opt-in. |
+| Ask me | `download_and_prompt` | Downloads, verifies and stages a newer build, then waits for confirmation. Default, as in ADR 0009. |
+| Manual | `disabled` | No background check and no timer. The installed build stays as it is until the user checks or installs one by hand. |
+
+`notify_only` stays available to the core contract but needs no separate row in the settings.
+**Manual is how a user stays on a given build:** nothing replaces the installed binaries until
+the user acts. No separate pin state exists. Changing the mode never touches the installed build.
+
+### 2. Retained history of dev builds
+
+The `dev-channel` release keeps the most recent `N` dev builds, `N = 10`, instead of only the
+latest. Each retained build keeps its immutable archive, its checksum entry and its own signed
+manifest `dev-<semver-with-plus-as-dot>.json` with `.minisig`. `dev.json` and `dev.json.minisig`
+stay the pointer to the latest build and keep their ADR 0009 meaning. Retention deletes builds
+older than the newest `N` only after the new promotion succeeds. `stable` publishes every
+official release and never drops one.
+
+### 3. Explicit downgrade
+
+The user may install an older retained build that the app lists from the channel's signed
+manifests. This is the only way to install a build older than the running one on the same
+channel, and it is always a deliberate user action, never a background decision:
+
+- The target must verify against the compiled-in key list and match the channel and `x64`.
+- The user confirms the exact target version, label and publication time.
+- The check "not older than the running build" and the per-channel high-water marks are waived
+  for that single confirmed target, in the same way ADR 0009 waives the first check for a
+  confirmed `Dev -> Stable` switch. Signature, channel, architecture, `files[]` and
+  `stable_base_floor` checks are never waived.
+- The target's `schema_ceilings` must be at least the config and journal schema versions already
+  on disk. If an older build cannot read the data, the downgrade is refused and the error says
+  so; nothing is converted or deleted.
+- All ADR 0009 §3 hard safety gates, the drain and the `.prev` swap apply unchanged.
+- After a downgrade the mode becomes Manual, so the updater does not immediately move forward
+  again. The high-water mark does not move backward; the next accepted manifest is compared with
+  the mark as before.
+
+The list of builds comes from signed manifests only. A compromised mirror can still withhold
+newer builds (the freeze boundary of ADR 0009 stands), and it cannot make the app install an
+older build without the user's confirmation.
+
+### 4. Restart of the core after any install result
+
+After every install attempt the updater starts the core again, whatever the result, including a
+failed or aborted install (installer exit code 2, when the core did not quit in time). A core
+that was asked to close can quit later; leaving it stopped must not be a possible outcome.
+
+### 5. Contract
+
+Exact `general` fields and `section.action` identifiers (`updates.set_mode`,
+`updates.list_builds`, `updates.install_build`) are defined with the contract extension of #57,
+following ADR 0006: the core computes `allowed` and `unavailable_reason`, and the window never
+decides eligibility.
+
+## Rejected
+
+- **A separate "pin" setting.** Manual mode already guarantees that nothing changes without the
+  user, and a second state adds a rule to explain.
+- **Automatic rollback on a broken build.** The updater cannot know that `dev` is broken for the
+  owner's use. The existing startup `.prev` rollback covers a build that crashes before readiness.
+- **Waiving the high-water mark for every build.** It would reopen the replay attack ADR 0009
+  closes. Only the single target confirmed by the user is exempt.
+- **A branch or commit picker beyond the retained builds.** The owner chose Stable and Dev only
+  (2026-12-11); arbitrary branches would need their own decision.
+
+## Consequences & Claims to verify
+
+- Accepting this ADR updates ADR 0009 with a dated note for §§2–3, the index and the decisions
+  digest in the same pull request.
+- The release workflow keeps the last `N` dev builds and signs a per-build manifest. Verify that
+  retention never leaves `dev.json` pointing at a deleted archive.
+- Verify on Windows that a confirmed downgrade passes every safety gate, refuses an older build
+  that cannot read the on-disk schema, and restarts the core after a failed install.
