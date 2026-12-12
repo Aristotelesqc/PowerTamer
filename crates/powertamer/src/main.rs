@@ -28,6 +28,8 @@ mod singleton;
 mod tiers;
 #[cfg(any(windows, test))]
 mod tray;
+#[allow(dead_code, reason = "Consumed by the updater service in a later slice")]
+mod updater;
 mod workers;
 
 use autostart::Action as AutostartAction;
