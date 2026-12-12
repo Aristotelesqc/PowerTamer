@@ -25,6 +25,14 @@ const bundles = {
   fr: createBundle('fr', [frUi, frStatus, frGeneral, frKeepAwake, frTiers].join('\n')),
 };
 
+/** Adds messages that exist only in mock-capable builds (ADR 0022 §3); call before mounting. */
+export function registerCatalogs(sources: Record<Locale, string>): void {
+  for (const code of ['en', 'fr'] as const) {
+    const errors = bundles[code].addResource(new FluentResource(sources[code]));
+    if (errors.length) console.warn('UI_CATALOG_INVALID', code, errors);
+  }
+}
+
 let locale = $state<Locale>('en');
 let formattingLocale = $state('en');
 

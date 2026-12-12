@@ -11,6 +11,7 @@ export interface ShellState {
   language: string;
   mica: boolean;
   mock_launch?: boolean;
+  mock_profile?: 'conformance' | 'exploratory';
   accent: AccentRamp | null;
 }
 
