@@ -101,6 +101,7 @@ async (page, { geometry, command, revision, captures } = {}) => {
   const curve = main.getByRole('button', { name: /Fan curve/ });
   await curve.click();
   const first = main.getByRole('slider').first();
+  await first.and(page.locator(':enabled')).waitFor();
   await first.focus();
   await first.press('End');
   await main.getByRole('button', { name: 'Save simulation' }).click();
