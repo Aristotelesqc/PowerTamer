@@ -158,6 +158,9 @@ mod task {
         fn record_mutation(&self, action: Action) -> Result<PendingMutation, Failure>;
         fn note_uncertain_mutation(&self) -> Result<(), Failure>;
         fn clear_mutation(&self) -> Result<(), Failure>;
+        /// Resolves an account name as the scheduler stores it, such as `COMPUTER\user` in a
+        /// logon trigger, to its string SID. Returns `None` when the name does not resolve.
+        fn account_sid(&self, account: &str) -> Option<String>;
     }
 
     pub struct Task<'a> {
@@ -252,7 +255,9 @@ mod task {
             executable: impl FnOnce() -> Result<String, Failure>,
         ) -> Result<Status, Failure> {
             match self.reconcile(scheduler)? {
-                Some(xml) => read_status(&xml, self.sid, &executable()?),
+                Some(xml) => read_status(&xml, self.sid, &executable()?, |account| {
+                    scheduler.account_sid(account)
+                }),
                 None => Ok(Status::Off),
             }
         }
@@ -410,10 +415,26 @@ mod task {
         Some(Cow::Owned(decoded))
     }
 
-    fn read_status(xml: &str, sid: &str, executable: &str) -> Result<Status, Failure> {
+    fn read_status(
+        xml: &str,
+        sid: &str,
+        executable: &str,
+        account_sid: impl Fn(&str) -> Option<String>,
+    ) -> Result<Status, Failure> {
         let invalid = || Failure::schtasks("task_xml_invalid", 0);
         let task = element(xml, "Task").ok_or_else(invalid)?;
         let field = |body, tag| element(body, tag).map(str::trim);
+        // Task Scheduler stores the logon trigger's user as `COMPUTER\user` even when it was
+        // registered by SID, so accept any account name that resolves to this SID.
+        let is_this_user = |user: Option<&str>| {
+            user.is_some_and(|user| {
+                user == sid
+                    || unescape_xml(user)
+                        .filter(|account| !account.is_empty())
+                        .and_then(|account| account_sid(&account))
+                        .is_some_and(|resolved| resolved == sid)
+            })
+        };
         let disabled = |body| matches!(field(body, "Enabled"), Some("false" | "0"));
         if element(task, "Settings").is_some_and(disabled) {
             return Ok(Status::Off);
@@ -444,14 +465,14 @@ mod task {
         let principal =
             element(task, "Principals").and_then(|principals| only_child(principals, "Principal"));
         let expected_principal = principal.is_some_and(|(attributes, principal)| {
-            field(principal, "UserId") == Some(sid)
+            is_this_user(field(principal, "UserId"))
                 && field(principal, "GroupId").is_none()
                 && field(principal, "LogonType") == Some("InteractiveToken")
                 && field(principal, "RunLevel").is_none_or(|level| level == "LeastPrivilege")
                 && attribute(actions, "Context")
                     .is_none_or(|context| attribute(attributes, "id") == Some(context))
         });
-        let expected_trigger = field(trigger, "UserId") == Some(sid)
+        let expected_trigger = is_this_user(field(trigger, "UserId"))
             && field(trigger, "Delay").is_none_or(|delay| delay == "PT0S")
             && ["Repetition", "StartBoundary", "EndBoundary"]
                 .iter()
@@ -517,6 +538,9 @@ pub mod test_support {
         pub defer_next_create: Cell<bool>,
         pub ignore_removal: Cell<bool>,
         pub timeout_after_removal: Cell<bool>,
+        /// Account names by SID. A logon trigger registered for one of these SIDs is stored
+        /// under its account name, as Task Scheduler does.
+        pub accounts: RefCell<HashMap<String, String>>,
         deferred_create: RefCell<Option<(String, String)>>,
         pending: RefCell<Option<PendingRecord>>,
         next_id: Cell<usize>,
@@ -534,6 +558,25 @@ pub mod test_support {
             self.deferred_create.take();
         }
 
+        fn stored_form(&self, xml: &str) -> String {
+            let accounts = self.accounts.borrow();
+            let Some((head, rest)) = xml.split_once("<LogonTrigger>") else {
+                return xml.to_owned();
+            };
+            let Some((trigger, tail)) = rest.split_once("</LogonTrigger>") else {
+                return xml.to_owned();
+            };
+            let trigger = accounts
+                .iter()
+                .fold(trigger.to_owned(), |trigger, (sid, account)| {
+                    trigger.replace(
+                        &format!("<UserId>{sid}</UserId>"),
+                        &format!("<UserId>{account}</UserId>"),
+                    )
+                });
+            format!("{head}<LogonTrigger>{trigger}</LogonTrigger>{tail}")
+        }
+
         pub fn land_deferred_create(&self) {
             let (name, xml) = self.deferred_create.take().expect("deferred create");
             self.tasks.borrow_mut().insert(name, xml);
@@ -547,16 +590,14 @@ pub mod test_support {
         }
 
         fn create_or_replace(&self, name: &str, xml: &str) -> Result<(), Failure> {
+            let xml = self.stored_form(xml);
             if self.defer_next_create.replace(false) {
-                self.deferred_create
-                    .replace(Some((name.to_owned(), xml.to_owned())));
+                self.deferred_create.replace(Some((name.to_owned(), xml)));
                 // Distinguish the write-ahead timestamp from the timeout timestamp.
                 self.advance_time(Duration::from_secs(1));
                 return Err(Failure::uncertain("create_task", 1460));
             }
-            self.tasks
-                .borrow_mut()
-                .insert(name.to_owned(), xml.to_owned());
+            self.tasks.borrow_mut().insert(name.to_owned(), xml);
             Ok(())
         }
 
@@ -612,6 +653,14 @@ pub mod test_support {
         fn clear_mutation(&self) -> Result<(), Failure> {
             self.pending.replace(None);
             Ok(())
+        }
+
+        fn account_sid(&self, account: &str) -> Option<String> {
+            self.accounts
+                .borrow()
+                .iter()
+                .find(|(_, name)| name.eq_ignore_ascii_case(account))
+                .map(|(sid, _)| sid.clone())
         }
     }
 }
@@ -966,6 +1015,102 @@ mod tests {
     }
 
     #[test]
+    fn enable_accepts_a_trigger_user_stored_by_account_name() {
+        let fake = FakeScheduler::default();
+        fake.accounts
+            .borrow_mut()
+            .insert(SID.to_owned(), r"EXAMPLE-PC\example".to_owned());
+        let task = Task::new(SID);
+        let executable = || Ok(EXE.to_owned());
+        assert_eq!(
+            task.execute(&fake, Action::On, executable),
+            Ok((Status::On, 0))
+        );
+        let definition = fake.tasks.borrow()[NAME].clone();
+        assert!(definition.contains(r"<UserId>EXAMPLE-PC\example</UserId>"));
+        let (status, _) = task.execute(&fake, Action::Status, executable).unwrap();
+        let item = AutostartItem::on_menu_open(|| Ok(status));
+        assert!(item.checked());
+        assert_eq!(item.status_key(), None);
+        assert_eq!(item.action(), Some(Action::Off));
+
+        fake.accounts.borrow_mut().insert(
+            "S-1-5-21-100-200-300-1002".to_owned(),
+            r"EXAMPLE-PC\other".to_owned(),
+        );
+        for account in [r"EXAMPLE-PC\other", r"EXAMPLE-PC\unknown", ""] {
+            fake.tasks.borrow_mut().insert(
+                NAME.to_owned(),
+                definition.replace(
+                    r"<UserId>EXAMPLE-PC\example</UserId>",
+                    &format!("<UserId>{account}</UserId>"),
+                ),
+            );
+            assert_eq!(
+                task.execute(&fake, Action::Status, executable),
+                Ok((Status::Modified, 0)),
+                "{account}"
+            );
+        }
+    }
+
+    #[test]
+    fn reads_a_task_scheduler_export_of_its_own_task_as_on() {
+        // Shape of `schtasks /Query /XML` for a task this module registered: defaults dropped,
+        // settings reordered, and the trigger's user rewritten to its account name.
+        let export = format!(
+            r#"<?xml version="1.0" encoding="UTF-16"?>
+<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+  <RegistrationInfo>
+    <Source>PowerTamer-00000000-0000-0000-0000000000000000</Source>
+    <URI>{NAME}</URI>
+  </RegistrationInfo>
+  <Principals>
+    <Principal id="User">
+      <UserId>{SID}</UserId>
+      <LogonType>InteractiveToken</LogonType>
+    </Principal>
+  </Principals>
+  <Settings>
+    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+    <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>
+    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+    <RestartOnFailure>
+      <Count>3</Count>
+      <Interval>PT1M</Interval>
+    </RestartOnFailure>
+    <IdleSettings>
+      <StopOnIdleEnd>true</StopOnIdleEnd>
+      <RestartOnIdle>false</RestartOnIdle>
+    </IdleSettings>
+  </Settings>
+  <Triggers>
+    <LogonTrigger>
+      <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>
+      <UserId>EXAMPLE-PC\example</UserId>
+    </LogonTrigger>
+  </Triggers>
+  <Actions Context="User">
+    <Exec>
+      <Command>"C:\Example &amp; co\Démarrage\PowerTamer.exe"</Command>
+    </Exec>
+  </Actions>
+</Task>
+"#
+        );
+        let fake = FakeScheduler::default();
+        let task = Task::new(SID);
+        let status = || task.execute(&fake, Action::Status, || Ok(EXE.to_owned()));
+        fake.tasks.borrow_mut().insert(NAME.to_owned(), export);
+        assert_eq!(status(), Ok((Status::Modified, 0)));
+        fake.accounts
+            .borrow_mut()
+            .insert(SID.to_owned(), r"example-pc\EXAMPLE".to_owned());
+        assert_eq!(status(), Ok((Status::On, 0)));
+    }
+
+    #[test]
     fn registration_refuses_percent_paths_before_contacting_the_scheduler() {
         let fake = FakeScheduler::default();
         let result = Task::new(SID).execute(&fake, Action::On, || {
@@ -1012,6 +1157,10 @@ mod tests {
 
             fn note_uncertain_mutation(&self) -> Result<(), Failure> {
                 self.0.note_uncertain_mutation()
+            }
+
+            fn account_sid(&self, account: &str) -> Option<String> {
+                self.0.account_sid(account)
             }
         }
 
