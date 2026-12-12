@@ -1,0 +1,22 @@
+{
+  "v1": [
+    "PASS modules-en-light-960-100 no-window-overflow (tolerance 0.5 px, dpr 1.0000000298023224, text 1, 960x850, en, light, webview2)",
+    "PASS modules-en-light-960-100 no-page-overflow (tolerance 0.5 px, dpr 1.0000000298023224, text 1, 960x850, en, light, webview2)",
+    "PASS modules-en-light-960-100 cards-apart (tolerance 0.5 px, dpr 1.0000000298023224, text 1, 960x850, en, light, webview2)",
+    "PASS modules-en-light-960-100 switch-stays-put (tolerance 0.5 px, dpr 1.0000000298023224, text 1, 960x850, en, light, webview2)",
+    "PASS modules-fr-dark-480-200 no-window-overflow (tolerance 0.5 px, dpr 1.0000000298023224, text 2, 480x850, fr, dark, webview2)",
+    "PASS modules-fr-dark-480-200 no-page-overflow (tolerance 0.5 px, dpr 1.0000000298023224, text 2, 480x850, fr, dark, webview2)",
+    "PASS modules-fr-dark-480-200 cards-apart (tolerance 0.5 px, dpr 1.0000000298023224, text 2, 480x850, fr, dark, webview2)",
+    "PASS modules-fr-dark-480-200 switch-stays-put (tolerance 0.5 px, dpr 1.0000000298023224, text 2, 480x850, fr, dark, webview2)"
+  ],
+  "v2": [
+    "PASS modules-en-light-960-100 no-window-overflow (tolerance 0.5 px, dpr 1.0000000298023224, text 1, 960x850, en, light, webview2)",
+    "PASS modules-en-light-960-100 no-page-overflow (tolerance 0.5 px, dpr 1.0000000298023224, text 1, 960x850, en, light, webview2)",
+    "PASS modules-en-light-960-100 cards-apart (tolerance 0.5 px, dpr 1.0000000298023224, text 1, 960x850, en, light, webview2)",
+    "PASS modules-en-light-960-100 switch-stays-put (tolerance 0.5 px, dpr 1.0000000298023224, text 1, 960x850, en, light, webview2)",
+    "PASS modules-fr-dark-480-200 no-window-overflow (tolerance 0.5 px, dpr 1.0000000298023224, text 2, 480x850, fr, dark, webview2)",
+    "PASS modules-fr-dark-480-200 no-page-overflow (tolerance 0.5 px, dpr 1.0000000298023224, text 2, 480x850, fr, dark, webview2)",
+    "PASS modules-fr-dark-480-200 cards-apart (tolerance 0.5 px, dpr 1.0000000298023224, text 2, 480x850, fr, dark, webview2)",
+    "PASS modules-fr-dark-480-200 switch-stays-put (tolerance 0.5 px, dpr 1.0000000298023224, text 2, 480x850, fr, dark, webview2)"
+  ]
+}
