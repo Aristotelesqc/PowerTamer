@@ -52,7 +52,7 @@ marks a change that is accepted but not yet in effect.
 | [0021](0021-dev-before-first-release.md) `dev` before the first release | accepted | — |
 | [0022](0022-mock-profiles.md) Mock profiles | accepted | — |
 | [0023](0023-main-application-interface.md) Main application interface | accepted | — |
-| [0024](0024-tray-menu-composition.md) Tray menu composition | proposed, not in force | — (builds on 0003, 0006 §3 and 0018; supersedes nothing) |
+| [0024](0024-tray-menu-composition.md) Tray menu composition | proposed, not in force | — (builds on 0003, 0006 §3 as partially superseded by 0019, and 0018; supersedes nothing) |
 | [0025](0025-update-modes-pinning-downgrade.md) Update modes, pinning and downgrade | accepted | — |
 
 ## Process and repository
