@@ -62,6 +62,7 @@ async (page, {
   let initialViewport;
   let initialLocale;
   let initialPage;
+  let exploratory = false;
   let initialLanguage;
   let position = { page: 'window', step: 'prepare' };
 
@@ -250,9 +251,17 @@ async (page, {
           try {
             const nav = navigation(lang, narrow ? panel : page);
             const buttons = nav.getByRole('button');
-            equal(await buttons.count(), destinationOrder.length);
-            for (const [index, id] of destinationOrder.entries()) {
-              await visible(buttons.nth(index).and(navButton(nav, id, lang)));
+            if (exploratory) {
+              // The integrated pages keep their relative order inside the larger tree.
+              const names = await buttons.allTextContents();
+              const positions = destinationOrder.map((id) => names.findIndex((name) => name.includes(copy[lang].headings[id])));
+              equal(positions.every((position) => position >= 0), true);
+              equal(positions.every((position, index) => index === 0 || position > positions[index - 1]), true);
+            } else {
+              equal(await buttons.count(), destinationOrder.length);
+              for (const [index, id] of destinationOrder.entries()) {
+                await visible(buttons.nth(index).and(navButton(nav, id, lang)));
+              }
             }
           } finally {
             if (narrow) {
@@ -386,7 +395,7 @@ async (page, {
       await navigate('general', 'en');
     });
     if (!opened) return;
-    const order = [locale, main.getByRole('button', { name: 'Build and diagnostics', exact: true })];
+    const order = [locale, main.getByRole('radio', { checked: true }), main.getByRole('button', { name: 'Build and diagnostics', exact: true })];
     await check('general', 'Tab and Shift+Tab follow the settings order', async () => {
       await focused(heading('general', 'en'));
       for (const control of order) {
@@ -489,10 +498,12 @@ async (page, {
 
     async function inlineError(message, detail, field) {
       const plain = (text) => text.replace(/[\u2068\u2069]/g, '').trim();
-      const error = busiest.getByText(detail);
+      // The message slot also holds hidden sizers of every possible message (DESIGN.md rule 13):
+      // read the shown text, and the id on its slot.
+      const error = busiest.locator('.pair-error-text', { hasText: detail });
       await visible(error);
       equal(await field.getAttribute('aria-invalid', options), 'true');
-      const id = await error.getAttribute('id', options);
+      const id = await error.locator('xpath=..').getAttribute('id', options);
       equal((await field.getAttribute('aria-describedby', options)).split(' ').includes(id), true);
       await announcement.filter({ hasText: detail }).waitFor({ state: 'attached', timeout });
       equal(plain(await error.textContent(options)), message);
@@ -701,6 +712,17 @@ async (page, {
       initialViewport = page.viewportSize();
       report.defaultViewport = await page.evaluate(() => ({ width: innerWidth, height: innerHeight }));
       await visible(main.getByRole('heading', { level: 1 }));
+      // The exploratory mock profile shows the whole navigation tree (src/exploration/index.ts) and
+      // names the integrated Status and General pages Home and Settings. Only the integrated pages
+      // are inspected here; the others are illustrative placeholders.
+      exploratory = (await page.title()).includes('(Exploration)');
+      if (exploratory) {
+        copy.en.headings.status = 'Home';
+        copy.en.headings.general = 'Settings';
+        copy.fr.headings.status = 'Accueil';
+        copy.fr.headings.general = 'Paramètres';
+      }
+      report.profile = exploratory ? 'exploratory' : 'conformance';
       initialLanguage = await documentLanguage();
       const initialHeading = (await main.getByRole('heading', { level: 1 }).textContent(options)).trim();
       const headings = copy[initialLanguage].headings;

@@ -186,8 +186,11 @@
           />
         {:else if field.kind === 'language' && choice !== undefined}
           <Select
+            hideLabel
             label={t('general-language-choice')}
             describedBy={descriptionId}
+            reserveLabels={[t('general-language-inherit'), ...languages.map((language) =>
+              t('general-language-inherited', { language: formatValue(language) }))]}
             value={chosenLanguage}
             {options}
             disabled={busy}
@@ -203,14 +206,6 @@
           <small>{t(reason)}</small>
         {:else if setting?.conflict_or_skip_reason}
           <small>{t(reasonKey(setting.conflict_or_skip_reason, 'ui-reason-skipped'))}</small>
-        {/if}
-        {#if !reason && baselineOverride && field.kind !== 'language'}
-          <div>
-            <Button variant="subtle" aria-disabled={busy || undefined}
-              aria-label={t('ui-reset-setting', { setting: title })} onclick={reset}>
-              {t('ui-reset')}
-            </Button>
-          </div>
         {/if}
       </div>
     {/snippet}

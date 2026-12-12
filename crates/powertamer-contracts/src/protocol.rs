@@ -93,6 +93,9 @@ pub struct Hello {
     pub client_name: String,
     pub client_version: String,
     pub client_instance_id: String,
+    /// Mock handshakes only (ADR 0022): the profile the client expects. Real handshakes omit it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mock_profile: Option<MockProfile>,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
@@ -106,6 +109,67 @@ pub enum WelcomeType {
 pub enum Mode {
     Real,
     Mock,
+}
+
+/// Purpose of a mock instance (ADR 0022). Selected at launch and verified in the handshake.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MockProfile {
+    /// Integrated features only, with the shared contract fixtures.
+    #[default]
+    Conformance,
+    /// Conformance plus unpromoted experiments for owner review.
+    Exploratory,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct InvalidMockProfile;
+
+impl MockProfile {
+    pub fn parse(raw: &str) -> Result<Self, InvalidMockProfile> {
+        match raw {
+            "conformance" => Ok(Self::Conformance),
+            "exploratory" => Ok(Self::Exploratory),
+            _ => Err(InvalidMockProfile),
+        }
+    }
+
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Conformance => "conformance",
+            Self::Exploratory => "exploratory",
+        }
+    }
+}
+
+/// Server side of the profile check. A real server accepts no profile. A mock server requires
+/// the client's expected profile to be present and equal to its fixed launch profile, so an
+/// old client (field missing) and a wrong-profile client are both rejected.
+pub fn check_hello_profile(
+    hello: &Hello,
+    server_mode: Mode,
+    server_profile: Option<MockProfile>,
+) -> Result<(), Box<Response>> {
+    let accepted = match (server_mode, server_profile) {
+        (Mode::Real, _) => hello.mock_profile.is_none(),
+        (Mode::Mock, Some(profile)) => hello.mock_profile == Some(profile),
+        (Mode::Mock, None) => false,
+    };
+    if accepted {
+        Ok(())
+    } else {
+        Err(Box::new(Response::new(
+            None,
+            None,
+            Err(RpcError::new(ErrorCode::VersionMismatch)),
+        )))
+    }
+}
+
+/// Client side of the profile check on `welcome`. A real target must report no profile. A mock
+/// target must report exactly the profile that the client launched for.
+pub fn welcome_profile_matches(welcome: &Welcome, expected: Option<MockProfile>) -> bool {
+    welcome.mock_profile == expected
 }
 
 pub const DEFAULT_MOCK_TAG: &str = "default";
@@ -149,6 +213,9 @@ pub struct Welcome {
     pub mode: Mode,
     pub session_id: Option<u32>,
     pub capabilities: WelcomeCapabilities,
+    /// Mock servers only (ADR 0022): the server's fixed launch profile. Real servers omit it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mock_profile: Option<MockProfile>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -469,6 +536,105 @@ mod tests {
             read_frame(&mut frame.as_slice()).unwrap(),
             json!({"value":"é"})
         );
+    }
+
+    fn hello(profile: Option<MockProfile>) -> Hello {
+        Hello {
+            kind: HelloType::Hello,
+            protocol_version: VERSION,
+            supported_versions: vec![VERSION],
+            client_name: "test".into(),
+            client_version: "0.1.0".into(),
+            client_instance_id: "id".into(),
+            mock_profile: profile,
+        }
+    }
+
+    #[test]
+    fn mock_profiles_parse_only_their_two_names() {
+        assert_eq!(
+            MockProfile::parse("conformance"),
+            Ok(MockProfile::Conformance)
+        );
+        assert_eq!(
+            MockProfile::parse("exploratory"),
+            Ok(MockProfile::Exploratory)
+        );
+        for raw in ["", "Conformance", "explore", "real", "conformance "] {
+            assert_eq!(MockProfile::parse(raw), Err(InvalidMockProfile));
+        }
+        assert_eq!(MockProfile::default(), MockProfile::Conformance);
+    }
+
+    #[test]
+    fn a_mock_server_requires_the_exact_expected_profile() {
+        for server in [MockProfile::Conformance, MockProfile::Exploratory] {
+            for client in [
+                None,
+                Some(MockProfile::Conformance),
+                Some(MockProfile::Exploratory),
+            ] {
+                let result = check_hello_profile(&hello(client), Mode::Mock, Some(server));
+                assert_eq!(
+                    result.is_ok(),
+                    client == Some(server),
+                    "{server:?} {client:?}"
+                );
+            }
+        }
+        // A mock server without a profile never accepts a client.
+        assert!(check_hello_profile(&hello(None), Mode::Mock, None).is_err());
+    }
+
+    #[test]
+    fn a_real_server_accepts_no_profile() {
+        assert!(check_hello_profile(&hello(None), Mode::Real, None).is_ok());
+        assert!(
+            check_hello_profile(&hello(Some(MockProfile::Conformance)), Mode::Real, None).is_err()
+        );
+    }
+
+    #[test]
+    fn profile_field_is_omitted_when_absent_and_unknown_names_are_rejected() {
+        let real = serde_json::to_value(hello(None)).unwrap();
+        assert!(real.get("mock_profile").is_none());
+        let mock = serde_json::to_value(hello(Some(MockProfile::Exploratory))).unwrap();
+        assert_eq!(mock["mock_profile"], "exploratory");
+        // A pre-profile client sends no field, which a profile-aware mock server rejects above.
+        // Unknown profile names fail to decode, so negotiation rejects them.
+        let mut bad = mock;
+        bad["mock_profile"] = json!("other");
+        assert!(negotiate(&bad).is_err());
+    }
+
+    #[test]
+    fn welcome_profile_must_match_the_launch_target() {
+        let frame = |profile: Option<&str>| {
+            let mut value = json!({
+                "type": "welcome", "protocol_version": VERSION, "supported_versions": [VERSION],
+                "core_version": "0.1.0", "mode": "mock", "session_id": 1,
+                "capabilities": {
+                    "max_frame_bytes": MAX_FRAME_BYTES, "sections": [],
+                    "supports_leases": false, "supports_telemetry": false
+                }
+            });
+            if let Some(profile) = profile {
+                value["mock_profile"] = json!(profile);
+            }
+            serde_json::from_value::<Welcome>(value).unwrap()
+        };
+        let exploratory = Some(MockProfile::Exploratory);
+        assert!(welcome_profile_matches(
+            &frame(Some("exploratory")),
+            exploratory
+        ));
+        assert!(!welcome_profile_matches(
+            &frame(Some("conformance")),
+            exploratory
+        ));
+        assert!(!welcome_profile_matches(&frame(None), exploratory));
+        assert!(!welcome_profile_matches(&frame(Some("exploratory")), None));
+        assert!(welcome_profile_matches(&frame(None), None));
     }
 
     #[test]

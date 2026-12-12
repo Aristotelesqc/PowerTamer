@@ -36,24 +36,34 @@ pub(crate) enum MockPipeError {
 }
 
 #[cfg(powertamer_mock)]
-pub(crate) fn run(scenarios: Scenarios, tag: MockPipeTag) -> Result<(), MockPipeError> {
-    run_mock(scenarios, tag, windows_pipe::session_id())
+pub(crate) fn run(
+    scenarios: Scenarios,
+    tag: MockPipeTag,
+    profile: MockProfile,
+) -> Result<(), MockPipeError> {
+    run_mock(scenarios, tag, profile, windows_pipe::session_id())
 }
 
 #[cfg(powertamer_mock)]
 fn run_mock(
     scenarios: Scenarios,
     tag: MockPipeTag,
+    profile: MockProfile,
     session: Option<u32>,
 ) -> Result<(), MockPipeError> {
-    let name = windows_pipe::resolve_pipe_name(&windows_pipe::PipeTarget::Mock(tag), session)
-        .map_err(|_| MockPipeError::MissingSession)?;
+    let name =
+        windows_pipe::resolve_pipe_name(&windows_pipe::PipeTarget::Mock(tag, profile), session)
+            .map_err(|_| MockPipeError::MissingSession)?;
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
         .map_err(MockPipeError::Io)?;
     runtime
-        .block_on(serve(&name, session, MockStore::new(scenarios)))
+        .block_on(serve(
+            &name,
+            session,
+            MockStore::new(scenarios).with_profile(profile),
+        ))
         .map_err(MockPipeError::Io)
 }
 
@@ -242,6 +252,10 @@ async fn drain_terminal_frame(pipe: &NamedPipeServer) -> io::Result<()> {
 
 trait Sections: Send + Sized + 'static {
     const MODE: Mode;
+    /// The fixed launch profile of a mock backend (ADR 0022). Real backends have none.
+    fn mock_profile(&self) -> Option<MockProfile> {
+        None
+    }
     fn get(&self, params: GetParams) -> Result<SectionSnapshot, RpcError>;
     fn list(&self, params: ListParams) -> Result<SectionList, RpcError>;
     fn patch(&mut self, params: PatchParams) -> Result<Mutation<Self>, RpcError>;
@@ -266,6 +280,9 @@ enum Reply<B> {
 impl Sections for MockStore {
     const MODE: Mode = Mode::Mock;
 
+    fn mock_profile(&self) -> Option<MockProfile> {
+        Some(self.profile())
+    }
     fn get(&self, params: GetParams) -> Result<SectionSnapshot, RpcError> {
         self.get(params)
     }
@@ -412,7 +429,19 @@ async fn link<B: Sections>(
         }
         _ => return false,
     };
-    if let Err(response) = negotiate(&first) {
+    let hello = match negotiate(&first) {
+        Ok(hello) => hello,
+        Err(response) => {
+            return matches!(
+                timeout(CONTROL_TIMEOUT, send(pipe, &response)).await,
+                Ok(Ok(()))
+            );
+        }
+    };
+    // Fail closed before any request: a missing, unknown or mismatched mock profile is rejected
+    // and the connection closes (ADR 0022 section 2).
+    let mock_profile = server.lock().unwrap().backend.mock_profile();
+    if let Err(response) = check_hello_profile(&hello, B::MODE, mock_profile) {
         return matches!(
             timeout(CONTROL_TIMEOUT, send(pipe, &response)).await,
             Ok(Ok(()))
@@ -432,6 +461,7 @@ async fn link<B: Sections>(
             supports_telemetry: false,
             simulated: matches!(B::MODE, Mode::Mock),
         },
+        mock_profile,
     };
     if !matches!(
         timeout(CONTROL_TIMEOUT, send(pipe, &welcome)).await,

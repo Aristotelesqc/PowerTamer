@@ -83,6 +83,10 @@ fn welcome(mode: Option<&str>, session: Option<u32>) -> Value {
     });
     if let Some(mode) = mode {
         frame["mode"] = json!(mode);
+        if mode == "mock" {
+            // Mock servers report their launch profile; the default launch is conformance.
+            frame["mock_profile"] = json!("conformance");
+        }
     }
     frame
 }
@@ -98,7 +102,11 @@ fn named_pipe_handshake_requires_a_matching_mode_for_each_target() {
         let session = Some(windows_pipe::session_id().unwrap());
         for (target, matching, mismatched) in [
             (PipeTarget::Real, "real", "mock"),
-            (PipeTarget::Mock(MockPipeTag::default()), "mock", "real"),
+            (
+                PipeTarget::Mock(MockPipeTag::default(), MockProfile::Conformance),
+                "mock",
+                "real",
+            ),
         ] {
             for (mode, expected_error) in [
                 (Some(matching), None),
@@ -125,6 +133,7 @@ fn named_pipe_handshake_requires_a_matching_mode_for_each_target() {
                     });
                     let (bridge, jobs, epoch) = Bridge::channel();
                     let expected_mode = target.expected_mode();
+                    let expected_profile = target.expected_profile();
                     let task = tokio::spawn(worker(
                         jobs,
                         epoch,
@@ -132,7 +141,14 @@ fn named_pipe_handshake_requires_a_matching_mode_for_each_target() {
                             let name = name.clone();
                             async move {
                                 let mut pipe = windows_pipe::open(&name).unwrap();
-                                handshake(&mut pipe, "initial", session, expected_mode).await?;
+                                handshake(
+                                    &mut pipe,
+                                    "initial",
+                                    session,
+                                    expected_mode,
+                                    expected_profile,
+                                )
+                                .await?;
                                 Ok((pipe, "initial".into()))
                             }
                         },
@@ -158,6 +174,55 @@ fn named_pipe_handshake_requires_a_matching_mode_for_each_target() {
                 })
                 .await
                 .unwrap();
+            }
+        }
+    });
+}
+
+#[test]
+fn handshake_sends_and_requires_the_exact_profile_of_the_launch_target() {
+    tauri::async_runtime::block_on(async {
+        use MockProfile::{Conformance, Exploratory};
+        let cases = [
+            (Some(Exploratory), "mock", Some("exploratory"), true),
+            (Some(Conformance), "mock", Some("conformance"), true),
+            (Some(Exploratory), "mock", Some("conformance"), false),
+            (Some(Conformance), "mock", Some("exploratory"), false),
+            // A pre-profile server omits the field.
+            (Some(Exploratory), "mock", None, false),
+            (Some(Conformance), "mock", None, false),
+            // A real target accepts no profile.
+            (None, "real", None, true),
+            (None, "real", Some("conformance"), false),
+        ];
+        for (expected, mode, reported, accepted) in cases {
+            let (mut pipe, mut core) = duplex(4096);
+            let mut frame = welcome(Some(mode), Some(42));
+            match reported {
+                Some(profile) => frame["mock_profile"] = json!(profile),
+                None => {
+                    frame.as_object_mut().unwrap().remove("mock_profile");
+                }
+            }
+            let server = tokio::spawn(async move {
+                let hello: Hello = decode(receive(&mut core).await.unwrap()).unwrap();
+                send(&mut core, &frame).await.unwrap();
+                hello
+            });
+            let expected_mode = if expected.is_some() {
+                Mode::Mock
+            } else {
+                Mode::Real
+            };
+            let result = handshake(&mut pipe, "id", Some(42), expected_mode, expected).await;
+            // The client declares exactly the profile it launched for.
+            assert_eq!(server.await.unwrap().mock_profile, expected);
+            match (accepted, result) {
+                (true, Ok(())) => {}
+                (false, Err(error)) => assert_eq!(error.error_code, ErrorCode::VersionMismatch),
+                (accepted, result) => {
+                    panic!("{expected:?} {mode} {reported:?}: accepted={accepted}, got {result:?}")
+                }
             }
         }
     });
@@ -190,6 +255,7 @@ fn check_reconnect(mode: Mode) {
                 (new_pipe, "new"),
             ]
             .into_iter();
+            let expected_profile = (mode == Mode::Mock).then_some(MockProfile::Conformance);
             let (bridge, jobs, epoch) = Bridge::channel();
             let (events, mut notices) = mpsc::unbounded_channel();
             let worker = tokio::spawn(worker(
@@ -198,7 +264,7 @@ fn check_reconnect(mode: Mode) {
                 move || {
                     let (mut pipe, id) = connections.next().unwrap();
                     async move {
-                        handshake(&mut pipe, id, Some(42), mode).await?;
+                        handshake(&mut pipe, id, Some(42), mode, expected_profile).await?;
                         Ok((pipe, id.into()))
                     }
                 },

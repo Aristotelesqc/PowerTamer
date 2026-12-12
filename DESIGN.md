@@ -3,7 +3,7 @@ version: alpha
 name: PowerTamer Settings
 description: >-
   Fluent 2 visual language and design tokens for the PowerTamer Windows 11
-  settings window (powertamer-ui), aligned with Windows 11 Settings and WinUI 3.
+  main application window (powertamer-ui), aligned with WinUI 3 and, for preference pages, Windows 11 Settings.
 colors:
   primary: "#005FB8"
   primary-hover: "#186EBE"
@@ -239,11 +239,11 @@ components:
     typography: "{typography.caption}"
 ---
 
-# PowerTamer Settings Window
+# PowerTamer Main Application Window
 
 ## Overview
 
-PowerTamer is a serious Windows 11 system utility. Its settings window (`powertamer-ui`) follows Fluent 2 as implemented in Windows 11 Settings (`ms-settings:`) and WinUI 3, while keeping PowerTamer's own identity.
+PowerTamer is a serious Windows 11 system utility. Its main application window (`powertamer-ui`, [ADR 0023](docs/adr/0023-main-application-interface.md)) follows Fluent 2 as implemented in WinUI 3, using Windows 11 Settings (`ms-settings:`) as the pattern for preference pages, while keeping PowerTamer's own identity.
 
 - **Stance:** Calm, neutral, and legible in both light and dark themes. Never a gamer PC tuner: no neon glow, no RGB gradients, no speedometer gauges, no aggressive angles, no "boost" language, and never dark-only. Deviate from a Windows convention only deliberately and with a reason.
 - **Native integration:** The window runs in Tauri 2 on evergreen WebView2 (Windows 11 only) with a native title bar (`decorations: true`, preserving Windows 11 Snap Layouts), a Mica backdrop, Segoe UI Variable, the live Windows accent ramp, and high-contrast support. See [ADR 0001](docs/adr/0001-ui-stack.md).
@@ -256,7 +256,7 @@ The palette is mostly neutral. Color is reserved for the active Windows accent o
 
 ### Runtime Accent and Theme Pairing
 
-- **Dual-theme tokens:** Every semantic token in `tokens.css` pairs light and dark values using CSS `light-dark(light, dark)`.
+- **Dual-theme tokens:** Every semantic token in `tokens.css` pairs light and dark values using CSS `light-dark(light, dark)`. The General `theme` setting (Auto, Light, Dark) forces `color-scheme` on `:root` through `data-theme`, and the native window theme with it; Auto follows Windows.
 - **Runtime system accent:** Rust reads the current Windows ramp through WinRT `UISettings`. The page sets `--win-accent`, `--win-accent-light-1`, `--win-accent-light-2`, `--win-accent-light-3`, `--win-accent-dark-1`, and `--win-accent-dark-2` on `:root`. The pinned XAML identifies the Windows resource keys. The hex literals in CSS are the default Windows blue fallbacks carried forward from the UI stack prototype. With those fallbacks, `--accent-fill-default` uses `var(--win-accent-dark-1)` (`#005FB8`) in light mode and `var(--win-accent-light-2)` (`#60CDFF`) in dark mode.
 - **Derived accent states ([ADR 0002](docs/adr/0002-css-architecture.md)):** Hover and pressed accent fills always derive via WinUI 3's exact `color-mix(in srgb, var(--accent-fill-default) 90%, transparent)` (`--accent-fill-hover`, `AccentFillColorSecondaryBrush` `Opacity="0.9"`) and `color-mix(in srgb, var(--accent-fill-default) 80%, transparent)` (`--accent-fill-active`, `AccentFillColorTertiaryBrush` `Opacity="0.8"`); never mix with `#000000` and never use `color-mix(in oklch, …)`. Resting (`#005FB8`, `6.50:1`), hover (`#186EBE`, `5.30:1`), and High Contrast (`forced-colors: active`) all exceed WCAG AA `4.5:1`. In light mode, WinUI 3's transient mouse-down `:active` fill composites to `#317DC4` (`4.32:1` over `#F3F3F3`) / `#327EC5` (`4.26:1` over `#FBFBFB`) against `#FFFFFF` (and `#52A9D3`, `8.04:1` vs `#000000` in dark mode). Rather than altering Windows 11's pressed appearance, PowerTamer preserves WinUI 3's exact `80%` active fill and excludes the transient `:active` accent state from static YAML component contrast checks. Both `#30` and `#51` must still validate resting/hover runtime Windows accent ramps and card-composited contrast.
 - **Signal foreground rule:** `--status-*-fg` tokens are for icons and compact status glyphs only, never multi-line paragraphs. `InfoBar` body text always uses `--text-primary`.
@@ -418,11 +418,12 @@ Windows conventions set the look; these rules set the structure. Each page answe
 5. **Related values together.** Values that constrain each other, such as enter and leave thresholds, sit in one row, are saved as one patch and show one error.
 6. **Human units.** Durations in s, min or h (seconds only below 2 min), loads in %, no sample counts or internal parameter names. Prefer a `ComboBox` of sensible values over a free number for durations.
 7. **Explain the effect, not the mechanism.** Primary text says what the user will notice. Internal nouns (core, engine, profile, baseline, sampler, PDH, lease) appear only in Technical details.
-8. **Provenance only when it helps.** Show "Modified" and a reset only on values that differ from their default or preset; never "Source: Default". Revisit when profile composition ships.
+8. **Provenance only when it helps.** Show "Modified" only on values that differ from their default or preset; never "Source: Default". Resetting is per section, not per control (owner decision, 2026-12-11): each settings page ends with a "Restore defaults" card whose button, after confirmation, returns every value the page overrides to its default in one patch, and is unavailable when nothing is overridden. Switches have no Reset of their own. Revisit when profile composition ships.
 9. **State has a cause.** Every tier or mode shown to the user carries its cause and since when it has applied.
 10. **Commit like Windows.** Ordinary preferences (toggles, combo boxes, and presets with no hardware hazard or coupling) apply immediately without a confirmation button. Coupled values that depend on each other use a single Save patch. Hazardous hardware actions, calibration, explicit risk acceptance, and profile activation require preview, confirmation, or verified transactions as defined by their governing ADRs.
 11. **Numbers follow the interface language, inputs included.** Format with `Intl` in the interface locale and parse input in the same locale. A number shown as `0.5` must never sit next to an input showing `0,5`.
 12. **Wrap predictably.** Every control slot in a group aligns to the same inline edge at `>= 760 px`; below `760 px` every slot wraps under its title. No row changes layout because of the length of its caption.
+13. **No layout shift from feedback.** Validation messages, status notes and summaries that change with a value never move, resize or reflow the controls or rows around them, and never blink in and out of the layout (owner decision, 2026-12-11). Reserve their space up front: lay every possible text out hidden in the message's own grid cell, as `Select` does for its labels, so the slot is as large as the longest one, and show the current text in place. Example: the Tiers editor's per-pair error line. The Custom-limits header shows its summary and note on a reserved status line under the title. Intended reflow (responsive width, text growth, expanding a body) stays explicit in the contracts of `apps/ui/scripts/geometry`.
 
 ### Product UX Review
 
@@ -561,6 +562,7 @@ The settings window uses 10–12 in-house Svelte 5 components built on native HT
   1. Inline-start icon slot: `1.25rem` (`20 px`) Fluent icon in `--text-primary`, `1rem` (`16 px`) gap to text.
   2. Text column (`flex: 1 1 auto; min-inline-size: 0`): `Body` (`14 px` Regular `400`) title plus optional `Caption` (`12 px`, `--text-secondary`) description.
   3. Inline-end control slot (`flex-shrink: 0`): `ToggleSwitch`, `ComboBox`, `Button`, or concise status value. Flex wrapping moves the slot below the header and its icon as available space narrows. The preferred header basis is `--settings-card-content-min-inline-size` (`7.5rem` / `120 px`, adapted from `SettingsCardContentMinWidth` in `SettingsCard.xaml`).
+- **Stable control slot:** The control slot's size never depends on the control's state, so a state change neither moves the control nor reflows the card. `ToggleSwitch` reserves its longer On/Off label, and nothing appears beside or under a switch when its value changes (#199; checked by `apps/ui/scripts/toggle-switch.contract.playwright.js`).
 - **Usage:** Any standalone setting or status item.
 
 A `SettingsCard` can stack its content below the heading for a single structured read-only
@@ -601,7 +603,7 @@ in a trailing control slot.
   - Standard (default): `--control-fill-default`, `1px solid var(--stroke-control)`, directional `--stroke-control-elevation` (`border-block-end-color` in light, `border-block-start-color` in dark).
   - Accent (`data-variant="accent"`): `--accent-fill-default` fill, `--text-on-accent-primary` text. In `forced-colors: active`, apply `forced-color-adjust: none; background-color: Highlight; color: HighlightText; border: 1px solid Highlight` so backplates never obscure the label.
   - Subtle (`data-variant="subtle"`): transparent background, `--accent-text` foreground, `--control-subtle-hover` on hover.
-- **ComboBox (`.pt-select`):** Native `<select>` styled with `appearance: base-select`, `min-block-size: 2rem` (`32 px`), `0.25rem` (`4 px`) radius, directional elevation border and a native chevron at `0.75rem` (`12 px`). The trigger uses a stable `--select-inline-size` of `12rem` capped by the available width and wraps long labels. It reserves `--space-3` at each inline edge and uses `ComboBoxPadding` for its 5 px and 7 px block padding (`--button-padding-block-start` and `--select-padding-block-end`).
+- **ComboBox (`.pt-select`):** Native `<select>` styled with `appearance: base-select`, `min-block-size: 2rem` (`32 px`), `0.25rem` (`4 px`) radius, directional elevation border and a native chevron at `0.75rem` (`12 px`). Like a WinUI `ComboBox`, the trigger is as wide as its widest option (at least `--select-inline-size`, `12rem`, capped by the available width) and as tall as its tallest wrapped option, whatever is selected, so a selection never resizes it or reflows its card (#200). A hidden sizer stacks every option label, plus labels an option takes in other states, in the trigger's grid cell; it wraps long labels only when the available width is narrower than the widest one. Inside a `SettingsCard` the card title labels the control, so the `ComboBox` has no visible header (`hideLabel`). It reserves `--space-3` at each inline edge and uses `ComboBoxPadding` for its 5 px and 7 px block padding (`--button-padding-block-start` and `--select-padding-block-end`).
 - **ComboBox picker:** The `0.5rem` (`8 px`) radius frames `--surface-picker-solid` with zero padding per `ComboBoxDropdownBorderPadding`, `--stroke-flyout` and `--shadow-flyout`. The selected option displays an inline-start `--accent-fill-default` pill (`Highlight` in forced colors), sized by `--select-pill-inline-size` and `--select-pill-block-size` (`0.1875rem × 1rem`, from `ComboBoxItemPillWidth` and `ComboBoxItemPillHeight`). Option padding reserves space for it.
 
 ### Radio Buttons, Checkboxes and Sliders (`.pt-radio`, `.pt-checkbox`, `.pt-slider`)
