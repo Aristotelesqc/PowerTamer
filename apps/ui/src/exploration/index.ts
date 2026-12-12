@@ -3,6 +3,7 @@ import type { ExplorationModule } from '../routes';
 import enExploration from '../../../../locales/en/exploration.ftl?raw';
 import frExploration from '../../../../locales/fr/exploration.ftl?raw';
 import ExplorationPage from '../views/exploration/ExplorationPage.svelte';
+import Observation from '../views/exploration/Observation.svelte';
 
 // Navigation tree of docs/design/information-architecture.md. Entries marked integrated keep their
 // real page; the others show an illustrative placeholder until their slice lands (#226).
@@ -16,6 +17,7 @@ const exploration: ExplorationModule = {
   windowTitle: 'exploration-window-title',
   label: 'exploration-label',
   Page: ExplorationPage,
+  Observation,
   tree: [
     { kind: 'integrated', id: 'status', title: 'exploration-nav-home' },
     { kind: 'integrated', id: 'tiers', group: automation },

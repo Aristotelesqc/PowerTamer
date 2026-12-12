@@ -27,3 +27,24 @@ exploration-summary-lighting = Profils d’éclairage liés aux profils et aux p
 exploration-summary-activity = Changements de palier, modifications appliquées et restaurées, et mode observation.
 exploration-summary-control = Pour chaque ressource, quel outil la contrôle, ce que fait PowerTamer et pourquoi.
 exploration-summary-alerts = Règles d’alerte sur l’état mesuré et leur mode de diffusion.
+
+# Activity and simulated observation mode
+observation-title = Mode Observation
+observation-description = Prévisualisez les décisions automatiques de tous les modules. Le maintien en éveil conserve son propre interrupteur.
+observation-state-off = Observation désactivée
+observation-detail-off = Démarrez l’observation pour voir un exemple de décision.
+observation-state-entering = Préparation de l’observation
+observation-detail-entering = La simulation suspend les nouvelles actions pendant le rapprochement des changements existants. Le maintien en éveil reste indépendant.
+observation-state-settled = Observation active
+observation-detail-settled = Les actions automatiques sont consignées à titre d’exemple. Le maintien en éveil reste indépendant.
+observation-state-unresolved = Observation · récupération non résolue
+observation-detail-unresolved = Dans ce scénario, la ressource n’a pas pu être restituée de façon sûre. Les nouvelles actions automatiques restent suspendues. Le maintien en éveil reste indépendant.
+observation-decisions = Décisions simulées
+observation-no-decisions = Aucune décision pour cette session d’observation.
+observation-no-unresolved = Aucune décision n’a été consignée, car la récupération reste non résolue.
+observation-time = { DATETIME($at, hour: "numeric", minute: "2-digit", second: "2-digit") }
+observation-example-title = Appliquerait une légère limitation du processeur
+observation-example-detail = Somnolent · Absence prolongée et faible charge soutenue. Cible illustrée : performances du processeur.
+observation-open = Voir les décisions
+observation-stop = Arrêter l’observation
+observation-unavailable = L’observation est indisponible pour cette session.
