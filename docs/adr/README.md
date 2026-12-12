@@ -35,7 +35,7 @@ a rule, read its source sections here.
 
 ## Under review
 
-None.
+- [ADR 0023: `powertamer-ui` is the main application interface](0023-main-application-interface.md) (proposed, 2026-12-11, #198)
 
 ## Writing a new ADR
 
