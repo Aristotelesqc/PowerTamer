@@ -10,6 +10,7 @@ export interface RouteView {
   /** Message id of the navigation heading, if the route sits in a group. */
   group?: string;
   kind: 'integrated' | 'exploratory';
+  parent?: 'general';
 }
 
 /** Pages backed by core sections and conformance fixtures. Real and conformance windows list only these. */
@@ -27,13 +28,17 @@ export const integratedRoutes: readonly RouteView[] = (Object.keys(integrated) a
 /** One entry of the exploratory navigation tree, in display order. */
 export type TreeEntry =
   | { kind: 'integrated'; id: SettingsPage; group?: string; title?: string }
-  | { kind: 'exploratory'; id: string; title: string; icon: string; group?: string };
+  | { kind: 'exploratory'; id: string; title: string; icon: string; group?: string; parent?: 'general' };
 
 /** Loaded only for the exploratory mock profile, from a module that `stable` builds do not contain. */
 export interface ExplorationModule {
   tree: readonly TreeEntry[];
-  Page: Component<{ route: RouteView }>;
+  admit: (epoch: string) => Promise<boolean>;
+  Scope: Component<{ epoch: string; children: import('svelte').Snippet }>;
+  SettingsNavigation: Component<{ current: string; open: (id: string) => void }>;
+  Page: Component<{ route: RouteView; open: (id: string) => void }>;
   windowTitle: string;
+  applicationTitle: string;
   /** Message ids. */
   label: string;
 }

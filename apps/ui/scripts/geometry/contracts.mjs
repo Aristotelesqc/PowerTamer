@@ -19,6 +19,10 @@ export const CONTRACTS = [
     url: `${SETTINGS}&profile=exploratory`, tags: ['navigation', 'exploration', 'focus'],
   },
   {
+    name: 'exploratory-settings', host: 'exploratory-settings.contract.playwright.js',
+    url: `${SETTINGS}&profile=exploratory`, options: { fixtureHooks: true }, tags: ['exploration', 'layout', 'general'],
+  },
+  {
     name: 'toggle-switch', host: 'toggle-switch.contract.playwright.js', url: SETTINGS,
     options: { fixtureHooks: true }, tags: ['toggle-switch', 'keep-awake', 'status'],
   },

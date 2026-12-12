@@ -2,6 +2,10 @@ import { registerCatalogs } from '../i18n.svelte';
 import type { ExplorationModule } from '../routes';
 import enExploration from '../../../../locales/en/exploration.ftl?raw';
 import frExploration from '../../../../locales/fr/exploration.ftl?raw';
+import { admitted } from './admission';
+import ExplorationScope from './ExplorationScope.svelte';
+import SettingsNavigation from '../views/exploration/SettingsNavigation.svelte';
+import { settingsPages } from '../views/exploration/settings-pages';
 import ExplorationPage from '../views/exploration/ExplorationPage.svelte';
 
 // Navigation tree of docs/design/information-architecture.md. Entries marked integrated keep their
@@ -14,7 +18,11 @@ registerCatalogs({ en: enExploration, fr: frExploration });
 
 const exploration: ExplorationModule = {
   windowTitle: 'exploration-window-title',
+  applicationTitle: 'exploration-settings-application',
   label: 'exploration-label',
+  admit: admitted,
+  Scope: ExplorationScope,
+  SettingsNavigation,
   Page: ExplorationPage,
   tree: [
     { kind: 'integrated', id: 'status', title: 'exploration-nav-home' },
@@ -31,6 +39,7 @@ const exploration: ExplorationModule = {
     { kind: 'exploratory', id: 'control', title: 'exploration-nav-control', icon: '', group: insight },
     { kind: 'exploratory', id: 'alerts', title: 'exploration-nav-alerts', icon: '', group: insight },
     { kind: 'integrated', id: 'general', title: 'exploration-nav-settings' },
+    ...settingsPages,
   ],
 };
 
