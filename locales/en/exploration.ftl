@@ -81,6 +81,7 @@ exploration-updates-phase-manual-ready = A build is available. Review it to star
 exploration-updates-phase-installing = Simulating installation…
 exploration-updates-phase-installed = Simulated installation complete.
 exploration-updates-phase-error = The simulation could not finish. Check again to retry.
+exploration-updates-phase-verification-error = This build failed simulated verification. Choose a different build.
 exploration-updates-phase-incompatible = This build cannot read the current settings or journal format.
 exploration-updates-phase-unavailable = This build is unavailable for installation.
 exploration-updates-check = Check now

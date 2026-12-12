@@ -14,6 +14,7 @@ interface Build {
   channel: Channel;
   canInstall: boolean;
   incompatible?: boolean;
+  verification?: 'rejected';
 }
 
 const devBuilds: readonly Build[] = Array.from({ length: 10 }, (_, i) => ({
@@ -23,6 +24,7 @@ const devBuilds: readonly Build[] = Array.from({ length: 10 }, (_, i) => ({
   channel: 'dev',
   canInstall: i !== 6 && i !== 9,
   incompatible: i === 6,
+  verification: i === 8 ? 'rejected' : undefined,
 }));
 const stable: Build = {
   version: '0.1.0', label: 'STABLE-1', published: '2026-12-09T18:00:00Z',
@@ -40,10 +42,10 @@ interface Selection {
 }
 
 type Phase = 'idle' | 'checking' | 'current' | 'downloading' | 'verifying' | 'confirm' | 'manual-ready' |
-  'installing' | 'installed' | 'error' | 'incompatible' | 'unavailable';
+  'installing' | 'installed' | 'error' | 'verification-error' | 'incompatible' | 'unavailable';
 
 export const phases = ['idle', 'checking', 'current', 'downloading', 'verifying', 'confirm', 'manual-ready',
-  'installing', 'installed', 'error', 'incompatible', 'unavailable'] as const satisfies readonly Phase[];
+  'installing', 'installed', 'error', 'verification-error', 'incompatible', 'unavailable'] as const satisfies readonly Phase[];
 
 interface State extends Selection {
   ready: boolean;
@@ -98,12 +100,18 @@ export function createUpdates(session: ReturnType<typeof explorationSession>) {
     }
   }
 
-  async function stage(target: Build): Promise<void> {
+  async function stage(target: Build): Promise<boolean> {
     publish({ phase: 'downloading', target });
     await pause();
-    if (closed) return;
+    if (closed) return false;
     publish({ phase: 'verifying' });
     await pause();
+    if (closed) return false;
+    if (target.verification === 'rejected') {
+      publish({ phase: 'verification-error', target: undefined });
+      return false;
+    }
+    return true;
   }
 
   async function install(target: Build, download: boolean): Promise<void> {
@@ -111,7 +119,7 @@ export function createUpdates(session: ReturnType<typeof explorationSession>) {
       publish({ phase: target.incompatible ? 'incompatible' : 'unavailable', target: undefined });
       return;
     }
-    if (download) await stage(target);
+    if (download && !await stage(target)) return;
     if (closed) return;
     publish({ phase: 'installing', target });
     await pause();
@@ -153,8 +161,7 @@ export function createUpdates(session: ReturnType<typeof explorationSession>) {
       } else if (current.mode === 'manual') {
         publish({ phase: 'manual-ready', target });
       } else {
-        await stage(target);
-        if (closed) return;
+        if (!await stage(target) || closed) return;
         // Unlike background promotion, a cross-channel move always needs a deliberate choice.
         if (current.mode === 'automatic' && buildFor(current.installed)?.channel === current.channel) {
           await install(target, false);

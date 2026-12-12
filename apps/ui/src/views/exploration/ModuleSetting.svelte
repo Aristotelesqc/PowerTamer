@@ -3,7 +3,7 @@
   import Button from '../../components/Button.svelte';
   import SettingsCard from '../../components/SettingsCard.svelte';
   import ToggleSwitch from '../../components/ToggleSwitch.svelte';
-  import { useExploration } from '../../exploration/admission';
+  import { modulePreferenceKey, useExploration } from '../../exploration/admission';
   import { t } from '../../i18n.svelte';
   import { defaultModuleState, type ModuleId } from './module-settings';
 
@@ -19,7 +19,7 @@
 
   onMount(() => {
     let live = true;
-    void session.read('module.' + id).then((stored) => {
+    void session.read(modulePreferenceKey(id)).then((stored) => {
       if (!live) return;
       enabled = defaultState !== 'unsupported' && (stored === null ? defaultState === 'on' : stored === 'on');
       onState?.(enabled);
@@ -31,7 +31,7 @@
     if (!ready || busy || defaultState === 'unsupported') return;
     busy = true;
     try {
-      await session.write('module.' + id, value ? 'on' : 'off');
+      await session.write(modulePreferenceKey(id), value ? 'on' : 'off');
       enabled = value;
       failed = false;
       onState?.(value);

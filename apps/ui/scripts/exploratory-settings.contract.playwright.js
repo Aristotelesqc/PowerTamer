@@ -126,6 +126,12 @@ async (page, { geometry, revision, command, fixtureHooks = false, captures } = {
   if (!await main.getByRole('button', { name: /Review.*0\.0\.0-dev\.204/ }).isDisabled()) {
     throw new Error('An incompatible build can be installed');
   }
+  await main.getByRole('button', { name: /Review.*0\.0\.0-dev\.202/ }).click();
+  await dialog.getByRole('button', { name: 'Install this build' }).click();
+  await main.getByText('This build failed simulated verification. Choose a different build.', { exact: true }).waitFor();
+  await main.getByRole('region', { name: 'Installed build · simulated' }).getByText(/0\.0\.0-dev\.210/).waitFor();
+  await modes.getByRole('radio', { name: /^Ask me/ }).and(page.locator(':checked')).waitFor();
+  await screenshot('settings-updates-verification-rejected-en-dark-960-100', false);
   await main.getByRole('button', { name: /Review.*0\.0\.0-dev\.207/ }).click();
   await dialog.getByText(/0\.0\.0-dev\.207.*UI-207.*6:00 PM.*UTC/).waitFor();
   await dialog.getByText('After returning to an earlier build, update mode becomes Manual.').waitFor();
