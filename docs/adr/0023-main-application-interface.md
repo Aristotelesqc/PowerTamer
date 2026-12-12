@@ -1,7 +1,8 @@
 # ADR 0023: `powertamer-ui` is the main application interface
 
-- Status: proposed
+- Status: accepted
 - Date: 2026-12-11
+- Accepted: 2026-12-12
 - Partially supersedes: the Context of [ADR 0001](0001-ui-stack.md#context), where it describes
   `powertamer-ui` as "the settings window" that "must look like Windows 11 Settings"
 - Builds on: [ADR 0001](0001-ui-stack.md), [ADR 0017](0017-icon-sources.md)
@@ -47,7 +48,7 @@ briefs, where the owner revises them after hands-on exploration.
 
 ## Consequences
 
-- On acceptance, align the wording: [spec.md](../spec.md#architecture) (Architecture table,
+- Wording is aligned with this acceptance: [spec.md](../spec.md#architecture) (Architecture table,
   principle 9), DESIGN.md (title, Overview) and the Settings window section of
   [AGENTS.md](../../AGENTS.md#settings-window-powertamer-ui) say main interface or application
   window; add the note to ADR 0001; update the index and the digest.

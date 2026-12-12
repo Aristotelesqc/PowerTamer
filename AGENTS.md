@@ -8,7 +8,7 @@
    rules) from **`Supersedes`** or partial supersession (replaces or alters an earlier rule).
 2. `docs/spec.md`: current design of the product (tiers, modules, architecture, coexistence rules).
    It follows the ADRs; when they disagree, the ADR wins and the spec is fixed.
-3. `DESIGN.md`: visual language and tokens of the settings window.
+3. `DESIGN.md`: visual language and tokens of the main application window.
 4. GitHub issues: needs and backlog. Issues describe needs, not decisions.
 
 **Documentation alignment rule:** On accepting an ADR, the same pull request — or an explicitly
@@ -274,7 +274,8 @@ GitHub issues are the only tracking system.
 
 ## Settings window (`powertamer-ui`)
 
-See [ADR 0001](docs/adr/0001-ui-stack.md).
+See [ADR 0001](docs/adr/0001-ui-stack.md). `powertamer-ui` is the shared main application
+interface, not a settings-only window ([ADR 0023](docs/adr/0023-main-application-interface.md)).
 
 - Mock profiles ([ADR 0022](docs/adr/0022-mock-profiles.md)): the conformance profile mirrors only
   integrated features through the shared pipe, contracts and fixtures. The exploratory profile
