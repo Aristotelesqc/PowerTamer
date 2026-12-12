@@ -11,13 +11,23 @@
   import { t } from '../../../i18n.svelte';
   import type { SectionSnapshot } from '../../../section-client';
   import { keepAwakeActiveKey } from '../../section-presentation';
-  import { allowedSize, catalogue, widgetIds, type WidgetId } from './catalogue';
+  import { allowedSize, catalogue, isWidgetId, widgetIds, type WidgetId } from './catalogue';
   import { defaultLayout, moveWidget, packWidgets, savedLayout, type WidgetPlacement } from './layout';
   import WidgetContent from './WidgetContent.svelte';
 
   let { epoch, keepAwake, navigate }: {
     epoch: string; keepAwake?: SectionSnapshot; navigate: (id: string) => void;
   } = $props();
+
+  interface Drag {
+    id: WidgetId;
+    pointer: number;
+    capture: HTMLButtonElement;
+    startX: number;
+    startY: number;
+    scrollY: number;
+    height: number;
+  }
 
   let scenarioId = $state<ScenarioId>();
   let committed = $state.raw<WidgetPlacement[]>(defaultLayout());
@@ -26,7 +36,14 @@
   let saving = $state(false);
   let failure = $state(false);
   let announced = $state('');
+  let drag: Drag | undefined;
   let handle = $state<WidgetId>();
+  let dragX = $state(0);
+  let dragY = $state(0);
+  let pointerX = 0;
+  let pointerY = 0;
+  let scrollFrame = 0;
+  let lastFrame = 0;
   let target = $state<WidgetId>();
   let startButton = $state<HTMLButtonElement>();
   let catalogueButton = $state<HTMLButtonElement>();
@@ -63,7 +80,7 @@
       if (open) committed = items;
     };
     void load().catch(() => { if (open) failure = true; });
-    return () => { open = false; persist = undefined; session.close(); };
+    return () => { open = false; persist = undefined; stopDrag(); session.close(); };
   });
 
   function name(id: WidgetId): string {
@@ -93,8 +110,7 @@
       }
     }
     draft = undefined;
-    handle = undefined;
-    target = undefined;
+    stopDrag();
     await tick();
     startButton?.focus();
   }
@@ -110,32 +126,76 @@
     announced = t('dashboard-moved', { widget: name(id), position: to + 1 });
   }
 
-  function grab(event: DragEvent, id: WidgetId): void {
-    if (!draft || saving || !event.dataTransfer) return;
-    event.dataTransfer.effectAllowed = 'move';
-    event.dataTransfer.setData('text/plain', id);
-    const tile = (event.currentTarget as HTMLElement).closest('.widget-slot');
-    if (tile) event.dataTransfer.setDragImage(tile, event.offsetX, event.offsetY);
-    handle = id;
+  function grab(event: PointerEvent, id: WidgetId): void {
+    if (!draft || saving || drag || !event.isPrimary || event.button !== 0) return;
+    const capture = event.currentTarget as HTMLButtonElement;
+    const tile = capture.closest('.widget-slot');
+    if (!tile) return;
+    capture.setPointerCapture(event.pointerId);
+    drag = {
+      id, pointer: event.pointerId, capture,
+      startX: event.clientX, startY: event.clientY,
+      scrollY: window.scrollY, height: tile.getBoundingClientRect().height,
+    };
   }
 
-  function over(event: DragEvent, id: WidgetId): void {
-    if (!handle || id === handle) return;
-    event.preventDefault();
-    if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
-    target = id;
+  function moveDrag(event: PointerEvent): void {
+    if (!drag || event.pointerId !== drag.pointer) return;
+    const distance = Math.hypot(event.clientX - drag.startX, event.clientY - drag.startY);
+    if (!handle && distance < 4) return;
+    pointerX = event.clientX;
+    pointerY = event.clientY;
+    if (!handle) {
+      handle = drag.id;
+      lastFrame = performance.now();
+      scrollFrame = requestAnimationFrame(scrollDrag);
+    }
+    updateDrop();
   }
 
-  function drop(event: DragEvent, id: WidgetId): void {
-    if (!handle || !draft) return;
-    event.preventDefault();
-    reorder(handle, draft.findIndex((entry) => entry.id === id));
-    endDrag();
+  function updateDrop(): void {
+    if (!drag) return;
+    dragX = pointerX - drag.startX;
+    dragY = pointerY - drag.startY + window.scrollY - drag.scrollY;
+    const y = Math.max(0, Math.min(pointerY, document.documentElement.clientHeight - 1));
+    const slot = document.elementFromPoint(pointerX, y)?.closest<HTMLElement>('.widget-slot');
+    const id = slot?.dataset.widget;
+    target = isWidgetId(id) && id !== drag.id ? id : undefined;
   }
 
-  function endDrag(): void {
+  function scrollDrag(now: number): void {
+    if (!drag) return;
+    const height = document.documentElement.clientHeight;
+    const edge = Math.min(drag.height, height / 3);
+    const speed = (Math.min(0, pointerY - edge) + Math.max(0, pointerY - (height - edge))) / edge;
+    if (speed) {
+      const before = window.scrollY;
+      window.scrollBy({ top: Math.min(2, Math.max(-2, speed)) * (now - lastFrame), behavior: 'instant' });
+      if (before !== window.scrollY) updateDrop();
+    }
+    lastFrame = now;
+    scrollFrame = requestAnimationFrame(scrollDrag);
+  }
+
+  function drop(event: PointerEvent): void {
+    if (!drag || event.pointerId !== drag.pointer) return;
+    if (handle && target && draft) reorder(handle, draft.findIndex((entry) => entry.id === target));
+    stopDrag();
+  }
+
+  function cancelPointer(event: PointerEvent): void {
+    if (event.pointerId === drag?.pointer) stopDrag();
+  }
+
+  function stopDrag(): void {
+    const current = drag;
+    drag = undefined;
     handle = undefined;
     target = undefined;
+    cancelAnimationFrame(scrollFrame);
+    if (current?.capture.hasPointerCapture(current.pointer)) {
+      current.capture.releasePointerCapture(current.pointer);
+    }
   }
 
   async function closePicker(): Promise<void> {
@@ -159,6 +219,8 @@
     catalogueButton?.focus();
   }
 </script>
+
+<svelte:window onkeydown={(event) => { if (event.key === 'Escape' && drag) stopDrag(); }} />
 
 {#if scenario}
   <section class="dashboard" aria-labelledby={titleId}>
@@ -190,7 +252,8 @@
         <li class="widget-slot" data-widget={item.id}
           data-dragging={handle === item.id} data-target={target === item.id && handle !== item.id}
           style:--span-medium={medium[index]} style:--span-wide={wide[index]} style:--span-expanded={expanded[index]}
-          ondragover={(event) => over(event, item.id)} ondrop={(event) => drop(event, item.id)}
+          style:--drag-x={handle === item.id ? dragX + 'px' : undefined}
+          style:--drag-y={handle === item.id ? dragY + 'px' : undefined}
           animate:flip={{ duration: prefersReducedMotion.current ? 0 : duration }}>
           <article class="widget" data-size={item.size} aria-label={name(item.id)}>
             <h3>{name(item.id)}</h3>
@@ -201,10 +264,13 @@
                   options={catalogue[item.id].sizes.map((value) => ({ value, label: t('dashboard-size-' + value) }))}
                   onRequestChange={(value) => resize(item.id, value)} />
                 <div class="actions">
-                  <Button draggable="true" variant="subtle" aria-label={t('dashboard-drag-widget', { widget: name(item.id) })}
-                    ondragstart={(event) => grab(event, item.id)} ondragend={endDrag} tabindex={-1}>
-                    <span class="grip" aria-hidden="true">&#xE784;</span>
-                  </Button>
+                  <span class="grip">
+                    <Button variant="subtle" aria-label={t('dashboard-drag-widget', { widget: name(item.id) })}
+                      onpointerdown={(event) => grab(event, item.id)} onpointermove={moveDrag} onpointerup={drop}
+                      onpointercancel={cancelPointer} onlostpointercapture={cancelPointer} tabindex={-1}>
+                      <span class="grip-icon" aria-hidden="true">&#xE784;</span>
+                    </Button>
+                  </span>
                   <Button variant="subtle" aria-label={t('dashboard-earlier-widget', { widget: name(item.id) })}
                     aria-disabled={index === 0 || saving || undefined} onclick={() => reorder(item.id, index - 1)}>
                     {t('dashboard-earlier')}
@@ -301,9 +367,12 @@
   }
 
   .widget-slot {
+    --drag-layer: 1;
     --span-medium: 1;
     --span-wide: 1;
     --span-expanded: 1;
+    --drag-x: 0;
+    --drag-y: 0;
 
     display: grid;
     border-radius: var(--radius-control);
@@ -327,12 +396,26 @@
     container: widget / inline-size;
   }
 
+  .widget-slot[data-dragging="true"] {
+    z-index: var(--drag-layer);
+  }
+
   .widget-slot[data-dragging="true"] .widget {
-    opacity: 0;
+    pointer-events: none;
+    translate: var(--drag-x) var(--drag-y);
+    background-color: var(--surface-picker-solid);
+    box-shadow: var(--shadow-flyout);
   }
 
   .grip {
+    display: inline-flex;
+    touch-action: none;
+    user-select: none;
+  }
+
+  .grip-icon {
     font-family: var(--font-symbol);
+    cursor: grab;
   }
 
   .widget-actions {

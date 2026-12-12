@@ -13,8 +13,12 @@ async (page, { geometry, command, revision, captures } = {}) => {
   function button(name) { return main.getByRole('button', { name, exact: typeof name === 'string' }); }
 
   async function layout(expected) {
-    await page.waitForFunction((expected) => [...document.querySelectorAll('main .grid [data-widget]')]
-      .map((node) => node.dataset.widget).join(',') === expected, expected);
+    try {
+      await page.waitForFunction((expected) => [...document.querySelectorAll('main .grid [data-widget]')]
+        .map((node) => node.dataset.widget).join(',') === expected, expected, { timeout: 5000 });
+    } catch (error) {
+      throw new Error('Expected widget order ' + expected + ', got ' + await order(), { cause: error });
+    }
   }
 
   async function selectScenario(id) {
@@ -86,7 +90,43 @@ async (page, { geometry, command, revision, captures } = {}) => {
   await button(/Move.*Processor.*later/).press('Enter');
   await layout('graphics,processor,memory,cooling,power,timeline');
   const gpu = tiles.filter({ has: page.getByRole('heading', { name: 'Graphics', exact: true }) });
-  await gpu.getByRole('button', { name: /Drag.*Graphics/ }).dragTo(tiles.nth(2));
+  const grip = gpu.getByRole('button', { name: /Drag.*Graphics/ });
+  const memory = tiles.nth(2);
+  async function dragToMemory(run) {
+    const before = await grip.boundingBox();
+    const below = await memory.boundingBox();
+    if (!before || !below) throw new Error('Expected two drag items before scrolling');
+    const middle = (before.y + before.height / 2 + below.y + below.height / 2) / 2;
+    await page.evaluate((middle) => window.scrollBy({ top: middle - window.innerHeight / 2, behavior: 'instant' }), middle);
+    await grip.click({ trial: true, timeout: 5000 });
+    const source = await grip.boundingBox();
+    const destination = await memory.boundingBox();
+    if (!source || !destination) throw new Error('Expected both drag items to be visible');
+    const from = { x: source.x + source.width / 2, y: source.y + source.height / 2 };
+    const to = { x: destination.x + destination.width / 2, y: destination.y + destination.height / 2 };
+    async function hit(point) {
+      return await page.evaluate(({ x, y }) => {
+        const result = document.elementFromPoint(x, y);
+        return { widget: result?.closest('[data-widget]')?.dataset.widget, tag: result?.tagName, aria: result?.closest('button')?.getAttribute('aria-label') };
+      }, point);
+    }
+    const initial = await hit(from);
+    await page.mouse.move(from.x, from.y);
+    await page.mouse.down();
+    await page.mouse.move(to.x, to.y, { steps: 8 });
+    try {
+      await main.locator('[data-widget="memory"][data-target="true"]').waitFor({ timeout: 2500 });
+    } catch {
+      throw new Error('Drag ' + run + ': ' + JSON.stringify({ from, to, initial, hit: await hit(to),
+        dragging: await main.locator('[data-dragging="true"]').count(), scroll: await page.evaluate(() => window.scrollY) }));
+    }
+  }
+  await dragToMemory('cancel');
+  await page.keyboard.press('Escape');
+  await page.mouse.up();
+  await layout('graphics,processor,memory,cooling,power,timeline');
+  await dragToMemory('drop');
+  await page.mouse.up();
   await layout('processor,memory,graphics,cooling,power,timeline');
   await main.getByRole('combobox', { name: /Size of.*Processor/ }).selectOption('large');
   await main.locator('[data-widget="processor"] [data-size="large"]').waitFor();
