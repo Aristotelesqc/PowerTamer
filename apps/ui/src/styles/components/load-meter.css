@@ -1,0 +1,37 @@
+.pt-load-meter {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: var(--space-1) var(--space-2);
+}
+
+.pt-load-meter-track {
+  grid-column: 1 / -1;
+  inline-size: 100%;
+  block-size: var(--space-1);
+}
+
+.pt-load-meter-track::-webkit-meter-bar {
+  border: 0;
+  border-radius: var(--radius-control);
+  background: var(--stroke-control-strong);
+}
+
+.pt-load-meter-track::-webkit-meter-optimum-value {
+  border-radius: var(--radius-control);
+  background: var(--accent-fill-default);
+}
+
+@media (forced-colors: active) {
+  .pt-load-meter-track {
+    forced-color-adjust: none;
+  }
+
+  .pt-load-meter-track::-webkit-meter-bar {
+    background: CanvasText;
+  }
+
+  .pt-load-meter-track::-webkit-meter-optimum-value {
+    background: Highlight;
+  }
+}

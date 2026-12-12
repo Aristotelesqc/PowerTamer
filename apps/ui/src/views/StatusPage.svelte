@@ -7,11 +7,12 @@
   import { codedKey, controlKeys, keepAwakeActiveKey, powerSourceKeys, statusCauseKey, tierKeys } from './section-presentation';
   import SettingRow from './SettingRow.svelte';
 
-  let { snapshot, keepAwake, busy, patch }: {
+  let { snapshot, keepAwake, busy, patch, tierDurationLabel }: {
     snapshot: SectionSnapshot;
     keepAwake?: SectionSnapshot;
     busy: boolean;
     patch: PatchSetting;
+    tierDurationLabel?: string;
   } = $props();
   const context = $derived(snapshot.observed_context);
   const control = $derived(snapshot.effective_tier_and_control);
@@ -63,6 +64,9 @@
     <dl>
       <div><dt>{t('status-control')}</dt><dd>{coded(control.control_mode, controlKeys)}</dd></div>
       <div><dt>{t('status-tiers-enabled')}</dt><dd>{onOff(control.tiers_enabled)}</dd></div>
+      {#if tierDurationLabel}
+        <div><dt>{tierDurationLabel}</dt><dd>{t('ui-unknown')}</dd></div>
+      {/if}
     </dl>
   </div>
 </SettingsCard>

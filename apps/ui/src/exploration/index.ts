@@ -4,6 +4,8 @@ import enExploration from '../../../../locales/en/exploration.ftl?raw';
 import frExploration from '../../../../locales/fr/exploration.ftl?raw';
 import ExplorationPage from '../views/exploration/ExplorationPage.svelte';
 
+import Dashboard from '../views/exploration/dashboard/Dashboard.svelte';
+
 // Navigation tree of docs/design/information-architecture.md. Entries marked integrated keep their
 // real page; the others show an illustrative placeholder until their slice lands (#226).
 const automation = 'exploration-group-automation';
@@ -14,8 +16,10 @@ registerCatalogs({ en: enExploration, fr: frExploration });
 
 const exploration: ExplorationModule = {
   windowTitle: 'exploration-window-title',
+  tierDurationLabel: 'dashboard-tier-duration',
   label: 'exploration-label',
   Page: ExplorationPage,
+  Dashboard,
   tree: [
     { kind: 'integrated', id: 'status', title: 'exploration-nav-home' },
     { kind: 'integrated', id: 'tiers', group: automation },
