@@ -68,7 +68,19 @@ async (page, { geometry, revision, command, captures } = {}) => {
   await choose('multi-gpu');
   await profile.selectOption('responsive');
   await main.getByText('Prerequisite satisfied in this scenario', { exact: true }).waitFor();
-  await main.getByText('Preview ready', { exact: true }).waitFor();
+  await main.getByText('Sample plan ready', { exact: true }).waitFor();
+
+  await page.evaluate(async () => {
+    const invoke = (method, options) => window.__TAURI_INTERNALS__.invoke(method, options);
+    const admission = await invoke('exploration_admission', {});
+    if (!admission.eligible || admission.profile !== 'exploratory' || !admission.connection_epoch) {
+      throw new Error('The contract needs a verified exploratory session');
+    }
+    await invoke('exploration_set', { connectionEpoch: admission.connection_epoch, key: 'module.graphics', value: 'off' });
+  });
+  await visit(/^Home$/);
+  await visit(/^Profiles/);
+  await main.getByText(/Skipped.*Module disabled in Settings/).waitFor();
 
   await visit(/^Monitors/);
   const monitor = main.getByRole('combobox', { name: 'Monitor to inspect' });
@@ -87,9 +99,9 @@ async (page, { geometry, revision, command, captures } = {}) => {
 
   await visit(/^Profils/, 480, 200);
   await choose('external-control');
-  await main.getByText('Activation bloquée dans ce scénario', { exact: true }).waitFor();
+  await main.getByText('Plan d’exemple bloqué', { exact: true }).waitFor();
   await main.getByText(/Bloquée.*Un autre outil contrôle cette ressource/).waitFor();
-  if (await main.getByText('Serait appliquée dans ce scénario', { exact: true }).count()) {
+  if (await main.getByText('Incluse dans le plan d’exemple', { exact: true }).count()) {
     throw new Error('A blocked plan must not show an applicable contribution');
   }
   await measure('profiles-blocked-fr-dark-480-200', 'dark');

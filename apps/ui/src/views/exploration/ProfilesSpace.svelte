@@ -35,7 +35,10 @@
 </SettingsCard>
 
 <InfoBar tone={preview.status === 'blocked' ? 'caution' : 'info'}
-  title={t('profile-preview-summary-' + preview.status)} message={t('profile-preview-detail-' + preview.status)} />
+  title={t('profile-preview-summary-' + preview.status)}
+  message={t('profile-preview-state-context', {
+    profile: t('exploration-profile-' + profile), detail: t('profile-preview-detail-' + preview.status),
+  })} />
 
 <SettingsCard title={t('profile-preview-constituents')} variant="stacked">
   <ul class="constituents" role="list">
@@ -59,7 +62,7 @@
               {:else if preview.status === 'blocked'}
                 {t('profile-preview-held')}
               {:else}
-                {t(entry.kind === 'prerequisite' ? 'profile-preview-confirmed' : 'profile-preview-would-apply')}
+                {t(entry.kind === 'prerequisite' ? 'profile-preview-confirmed' : 'profile-preview-included')}
               {/if}
             </dd>
           </div>

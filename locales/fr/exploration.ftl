@@ -88,14 +88,15 @@ exploration-module-preference-off = Module désactivé dans les paramètres.
 exploration-module-preference-unavailable = Préférence du module indisponible.
 
 # Profile and monitor walkthroughs
+profile-preview-state-context = { $profile } · { $detail }
 profile-preview-current = Profil dans ce scénario
 profile-preview-select = Profil à prévisualiser
 profile-preview-select-description = Examinez les profils composants avant l’activation.
-profile-preview-summary-ready = Aperçu prêt
+profile-preview-summary-ready = Plan d’exemple prêt
 profile-preview-detail-ready = Vous pouvez examiner ce plan dans le scénario actuel.
 profile-preview-summary-partial = Le plan comporte des omissions
 profile-preview-detail-partial = Une contribution facultative a été écartée. Le reste du plan est présenté ci-dessous.
-profile-preview-summary-blocked = Activation bloquée dans ce scénario
+profile-preview-summary-blocked = Plan d’exemple bloqué
 profile-preview-detail-blocked = Une contribution obligatoire n’a pas pu être résolue.
 profile-preview-summary-reading = Lecture des préférences des modules
 profile-preview-detail-reading = L’aperçu se mettra à jour lorsque les préférences seront disponibles.
@@ -128,7 +129,7 @@ profile-preview-blocked = Bloquée · { $reason }
 profile-preview-skipped = Écartée · { $reason }
 profile-preview-held = Suspendue avec le reste du plan bloqué
 profile-preview-confirmed = Prérequis satisfait dans ce scénario
-profile-preview-would-apply = Serait appliquée dans ce scénario
+profile-preview-included = Incluse dans le plan d’exemple
 monitor-inspect-select = Moniteur à examiner
 monitor-inspect-select-description = Choisissez un écran du scénario de la machine.
 monitor-inspect-connection = Connexion
