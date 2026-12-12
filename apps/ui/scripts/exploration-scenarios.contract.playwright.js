@@ -19,7 +19,9 @@ async (page, { geometry, revision, command, fixtureHooks = false, captures } = {
   }
   async function setLanguage(locale) {
     lang = (await page.locator('html').getAttribute('lang')) === 'fr' ? 'fr' : 'en';
-    await open('settings');
+    await viewport(960);
+    await nav.getByRole('button', { name: names[lang].settings, exact: true }).click();
+    await language.waitFor();
     if (await language.inputValue() !== locale) await language.selectOption(locale);
     await page.waitForFunction((locale) => document.documentElement.lang === locale, locale);
     lang = locale;
@@ -61,6 +63,7 @@ async (page, { geometry, revision, command, fixtureHooks = false, captures } = {
   }
 
   await setLanguage('en');
+  await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' });
   await open('processor');
   await selection('hybrid');
   await main.getByText('Performance cores', { exact: true }).waitFor();
@@ -119,6 +122,7 @@ async (page, { geometry, revision, command, fixtureHooks = false, captures } = {
     await page.evaluate(() => window.settingsFixture.disconnect());
     await chooser.waitFor({ state: 'hidden' });
     await page.evaluate(() => window.settingsFixture.resync());
+    await open('cooling');
     await selection('hybrid');
 
     const url = new URL(page.url());
