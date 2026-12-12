@@ -1,4 +1,10 @@
-# Releasing v0.1.0
+# Releasing
+
+No official release exists yet. The owner chooses the timing, content and number of the first one
+([ADR 0021](adr/0021-dev-before-first-release.md)), and ordinary merges publish nothing. This
+procedure applies once the owner schedules a release. Below, `<version>` is the number the owner
+chose, for example `0.1.0`, and `<tag>` is `v<version>`. Commands and file names that still say
+`v0.1.0` come from the current workflow and should be read with `<version>`.
 
 ## Set up the repository
 
@@ -11,12 +17,13 @@ and create the draft release.
 
 ## Cut the release
 
-1. Get the owner's approval for each pull request that must be merged into `main`. Tag only the
-   integrated commit after #96, #98, #99, #101 and #103 are merged and tested.
+1. Prepare the release through a `dev -> main` promotion pull request that sets the workspace
+   version to `<version>`, with the owner's approval. Tag only the integrated commit on `main`
+   after the promoted changes are merged and tested.
 2. In the primary checkout, switch to `main` and fetch `origin` with `git fetch --tags origin`.
    Confirm the working tree is clean with `git status --short`. Record the intended commit with
    `$releaseCommit = git rev-parse origin/main` and inspect `git show "${releaseCommit}:Cargo.toml"`.
-   The workspace version must be `0.1.0`.
+   The workspace version must be `<version>`.
 3. In GitHub Actions, open **Release**, choose **Run workflow**, and select the integrated `main`
    branch. Wait for the build to pass and confirm the run checked out `$releaseCommit`. The
    rehearsal runs formatting, Clippy, tests, the x64 release build and the packaged README's CLI
@@ -32,9 +39,9 @@ and create the draft release.
    below. Complete the portable ZIP smoke test before publishing the draft with the owner's
    approval. If the publish job fails, check for an existing draft for the tag. Review any draft
    and its assets with the owner before retrying draft creation.
-6. Once `v0.1.0` ships, follow the branch transition in [ADR 0009](adr/0009-releases-channels-updater.md#2-two-branch-release-model).
-   Create `dev` from `main`, bump its workspace version to `0.2.0`, and update the PR targeting
-   instructions in a dedicated non-release PR to `main`.
+6. After the first official release ships, follow [ADR 0009](adr/0009-releases-channels-updater.md#2-two-branch-release-model)
+   in full, as ADR 0021 §3 states. `dev` already exists, so bump its workspace version to the next
+   `MINOR` after each promotion through a dedicated pull request to `dev`.
 
 ## Check the portable ZIP
 
