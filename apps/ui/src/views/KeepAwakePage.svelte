@@ -26,7 +26,7 @@
 </script>
 
 <SettingsCard title={t('keep-awake-session')} description={t(request)} variant="stacked">
-  {#snippet icon()}<span class="pt-card-glyph">&#xE708;</span>{/snippet}
+  {#snippet icon()}<span class="pt-card-glyph">&#xEC32;</span>{/snippet}
   <ul aria-live="polite" aria-atomic="true">
     <li>{t('keep-awake-windows-request', { state: t(keepAwakeActiveKey(context.active)) })}</li>
     <li>{t('keep-awake-session-intent', { state: t(context.session_enabled === true ? 'ui-on' :
@@ -46,7 +46,7 @@
 
 <SettingRow {snapshot} {busy} {patch} name="enabled" title={t('keep-awake-enabled')}
   description={t('keep-awake-idle-sleep')} field={{ kind: 'switch', action: 'keepAwake.set_enabled' }}>
-  {#snippet icon()}<span class="pt-card-glyph">&#xE7E8;</span>{/snippet}
+  {#snippet icon()}<span class="pt-card-glyph">&#xEC32;</span>{/snippet}
 </SettingRow>
 
 <SettingsCard title={t('keep-awake-windows-title')} description={t('keep-awake-windows-description')}>

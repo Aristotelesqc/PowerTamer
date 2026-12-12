@@ -24,15 +24,24 @@
   const client = createSectionClient({ invoke, listen });
   const sections = client.state;
   // Real and conformance windows list integrated pages only; the exploratory profile adds the proposed tree.
-  const routes = $derived(resolveRoutes(exploration));
-  const items = $derived(routes.map(({ id, title, icon, group, kind }) => ({
+  // Launch identity supplies the title. The native bridge owns route admission.
+  const epoch = $derived($sections.connection === 'connected'
+    ? $sections.snapshots.status?.connection_epoch : undefined);
+  let admittedEpoch = $state<string>();
+  const admitted = $derived(epoch && epoch === admittedEpoch ? exploration : undefined);
+  const routes = $derived(resolveRoutes(admitted));
+  const items = $derived(routes.filter(({ parent }) => !parent).map(({ id, title, icon, group, kind }) => ({
     id, label: t(title), icon, group: group && t(group),
     badge: kind === 'exploratory' && exploration ? t(exploration.label) : undefined,
   })));
 
   let page = $state('status');
   const route = $derived(routes.find(({ id }) => id === page) ?? routes[0]!);
-  const section = $derived(isSettingsPage(page) ? page : undefined);
+  const section = $derived(isSettingsPage(route.id) ? route.id : undefined);
+  const navPage = $derived(route.parent ?? route.id);
+  const pageTitle = $derived(route.id === 'general' && admitted ? admitted.applicationTitle : route.title);
+  const SettingsNavigation = $derived(admitted && (route.id === 'general' || route.parent === 'general')
+    ? admitted.SettingsNavigation : undefined);
   const snapshot = $derived(section && $sections.snapshots[section]);
   const busy = $derived($sections.pending !== undefined || $sections.connection !== 'connected');
   const notice = $derived($sections.notice);
@@ -62,8 +71,7 @@
   const inlineBatchError = $derived(page === 'tiers' && handlingBatchValidation &&
     notice?.section === 'tiers' && notice.field === 'drowsy_dwell_sec' && !!validationKey);
   const pageNotice = $derived.by(() => {
-    // Exploratory pages read no section, so no section or connection notice applies; they are
-    // illustrative placeholders until slice 4 gives them content.
+    // Exploratory pages use the admitted session. Core notices belong to integrated sections.
     if (route.kind === 'exploratory') return undefined;
     if ($sections.connection === 'disconnected' || $sections.connection === 'degraded') {
       return {
@@ -105,6 +113,23 @@
   let main: HTMLElement;
   const drawerId = $props.id();
   const headingId = `${drawerId}-heading`;
+
+  $effect(() => {
+    const module = exploration;
+    const requested = epoch;
+    if (!module || !requested) return;
+    let current = true;
+    void module.admit(requested).then((eligible) => {
+      if (current && eligible) admittedEpoch = requested;
+    });
+    return () => {
+      current = false;
+      admittedEpoch = undefined;
+      // An experimental route no longer exists after revocation. Return to Home
+      // so the next connection cannot reopen the interrupted interaction.
+      if (!isSettingsPage(page)) page = 'status';
+    };
+  });
 
   onMount(() => {
     // Keep this query identical to the shell layout rule below.
@@ -225,7 +250,7 @@
 
 <div class="shell">
   <div class="navigation">
-    <NavigationView label={t('ui-navigation')} {items} current={page} onSelect={selectPage} />
+    <NavigationView label={t('ui-navigation')} {items} current={navPage} onSelect={selectPage} />
   </div>
   <div class="top-bar">
     <button class="pt-hamburger" type="button" bind:this={menuButton} aria-label={t('ui-menu')}
@@ -238,19 +263,36 @@
     <button class="pt-hamburger" type="button" aria-label={t('ui-close-menu')} onclick={() => closeDrawer()}>
       {@render hamburger()}
     </button>
-    <NavigationView label={t('ui-navigation')} {items} current={page} onSelect={selectPage} />
+    <NavigationView label={t('ui-navigation')} {items} current={navPage} onSelect={selectPage} />
   </dialog>
 
   <main aria-labelledby={headingId} bind:this={main}>
     <div class="page-header">
-      <h1 id={headingId} tabindex="-1" bind:this={heading}>{t(route.title)}</h1>
-      {#if mockLaunch}
+      <h1 id={headingId} tabindex="-1" bind:this={heading}>{t(pageTitle)}</h1>
+      {#if mockLaunch && route.kind === 'integrated'}
         <InfoBar title={t('ui-simulated')} message={t('ui-simulated-message')} />
       {:else if simulated}
         <small title={t('ui-simulated-message')}>{t('ui-simulated')}</small>
       {/if}
     </div>
+    {#if admitted && epoch}
+      {#key epoch}
+        <admitted.Scope {epoch}>
+          {@render pageContent()}
+        </admitted.Scope>
+      {/key}
+    {:else}
+      {@render pageContent()}
+    {/if}
+  </main>
+</div>
+
+{#snippet pageContent()}
     <div class="rows">
+      {#if SettingsNavigation}
+        <SettingsNavigation current={route.id}
+          open={(id) => void selectPage(id)} />
+      {/if}
       <InfoBar open={!!pageNotice} title={pageNotice?.title ?? ''} tone={pageNotice?.tone}
         message={pageNotice?.message}
         dismiss={pageNotice?.dismissible ? { label: t('ui-dismiss-notice'), onclick: client.dismissNotice } : undefined}>
@@ -266,13 +308,13 @@
           {/if}
         {/snippet}
       </InfoBar>
-      {#if route.kind === 'exploratory' && exploration}
-        <exploration.Page {route} />
+      {#if route.kind === 'exploratory' && admitted}
+        <admitted.Page {route} open={(id) => void selectPage(id)} />
       {:else if snapshot}
         {#if page === 'status'}
           <StatusPage {snapshot} {keepAwake} {busy} patch={client.patch} />
         {:else if page === 'general'}
-          <GeneralPage {snapshot} {busy} patch={client.patch} />
+          <GeneralPage {snapshot} {busy} patch={client.patch} showAbout={!admitted} />
           <SectionReset {snapshot} {busy} patchMany={client.patchMany} items={[
             { title: t('general-language'), fields: ['locale'], action: 'general.set_locale' },
             { title: t('general-theme'), fields: ['theme'], action: 'general.set_theme' },
@@ -306,8 +348,7 @@
         </div>
       {/if}
     </div>
-  </main>
-</div>
+{/snippet}
 
 <style>
   .shell {
