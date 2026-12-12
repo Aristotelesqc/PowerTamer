@@ -10,6 +10,8 @@
   import { createSectionClient, settingsPages, type SettingsPage } from '../section-client';
   import GeneralPage from './GeneralPage.svelte';
   import KeepAwakePage from './KeepAwakePage.svelte';
+  import SectionReset from './SectionReset.svelte';
+  import { DROWSY_FIELDS } from './tiers-presets';
   import StatusPage from './StatusPage.svelte';
   import TiersPage from './TiersPage.svelte';
   import { reasonKey, sectionNoticeKey } from './section-presentation';
@@ -253,8 +255,18 @@
           <StatusPage {snapshot} {keepAwake} {busy} patch={client.patch} />
         {:else if page === 'general'}
           <GeneralPage {snapshot} {busy} patch={client.patch} />
+          <SectionReset {snapshot} {busy} patchMany={client.patchMany} items={[
+            { title: t('general-language'), fields: ['locale'], action: 'general.set_locale' },
+            ...(snapshot.actions.find(({ action_id }) => action_id === 'general.set_tray_enabled')?.unavailable_reason ===
+                'tray_visibility_unimplemented' ? [] : [
+              { title: t('general-tray-icon'), fields: ['tray_icon_enabled'], action: 'general.set_tray_enabled' },
+            ]),
+          ]} />
         {:else if page === 'keepAwake'}
           <KeepAwakePage {snapshot} {busy} patch={client.patch} />
+          <SectionReset {snapshot} {busy} patchMany={client.patchMany} items={[
+            { title: t('keep-awake-enabled'), fields: ['enabled'], action: 'keepAwake.set_enabled' },
+          ]} />
         {/if}
       {/if}
       {#if tiers}
@@ -262,6 +274,15 @@
           <div class="rows">
             <TiersPage snapshot={tiers} {busy} {notice} patch={client.patch} patchMany={client.patchMany}
               bind:handlingBatchValidation />
+            <SectionReset snapshot={tiers} {busy} patchMany={client.patchMany} items={[
+              {
+                title: t('tiers-enabled'), fields: ['enabled'], action: 'tiers.set_enabled',
+                note: (current) => current.desired_settings.values.enabled?.value === false
+                  ? t('ui-section-reset-tiers-enabled') : undefined,
+              },
+              { title: t('tiers-away-idle'), fields: ['away_idle_override_sec'] },
+              { title: t('tiers-drowsy-preset'), fields: DROWSY_FIELDS },
+            ]} />
           </div>
         </div>
       {/if}

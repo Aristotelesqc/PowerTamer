@@ -97,6 +97,92 @@ playwright-cli -s=live detach
 Set the environment variable before starting `powertamer-ui.exe`. Published runs live on the
 `ui-screenshots` branch, which is never merged.
 
+## Geometry harness
+
+`scripts/geometry/` measures layout stability objectively (#205). It has two parts:
+
+- `core.mjs`: pure geometry and report core. It works only on serializable rectangles, padding
+  and scroll metrics, and imports nothing (no PowerTamer code, Playwright, Svelte, Tauri or Vite).
+  Invariants: `stable-bounds` (position and size across states), `stable-inset` (distance to a
+  container's edges across states), `no-overflow` and `contained`.
+- `adapter.mjs`: thin Playwright adapter. It settles each state, measures locators and hands the
+  data to the core. It works on a browser fixture page and on the isolated WebView2 mock window
+  attached over CDP.
+
+Measurement rules:
+
+- **Settled state.** The adapter emulates `reducedMotion: "reduce"`, waits until no finite
+  animation or transition runs on the subject, its subtree or its ancestors, then waits two
+  animation frames. Infinite animations (a busy spinner) are a steady state and are counted in
+  the snapshot, not awaited. Busy states are measured as their own state.
+- **Tolerance.** CSS pixels. The default tolerance is 0.5 px for sub-pixel rounding at fractional
+  DPI; a shift of 1 px or more is flagged as structural. An invariant can override its tolerance,
+  and the report always prints the tolerance applied. Intended reflow is declared as an exception
+  with a reason, and the report lists it as `excepted`, never as a silent pass.
+- **Evidence.** Headless Linux Chromium runs are valid for geometry only. They are never visual
+  evidence; native WebView2 screenshots remain the visual evidence.
+
+Each run returns a JSON report (`ui-geometry-report/1`) with the scenario, invariant, expected
+and observed values, bounds before and after, displacement, tolerance, viewport,
+`devicePixelRatio`, text scale, theme, locale, runtime, revision and the reproduce command, plus
+one human line per invariant. Missing data is reported as `unavailable` with its reason.
+
+`playwright-cli run-code` accepts a single function expression without imports, so a host test
+(`async (page, { geometry, ...options }) => …`) is composed with the core and the adapter first.
+With the Vite dev server running, from the repository root:
+
+```sh
+node apps/ui/scripts/geometry/compose.mjs apps/ui/scripts/geometry-fixture.playwright.js --out target/geometry-fixture.js
+playwright-cli -s=geometry open --browser=chrome http://localhost:1420/scripts/fixtures/geometry.html
+playwright-cli -s=geometry --json run-code --filename=target/geometry-fixture.js
+playwright-cli -s=geometry close
+```
+
+`geometry-fixture.playwright.js` is the harness self-test: on `scripts/fixtures/geometry.html`,
+the stable toggle row and card must pass, the deliberately broken ones must fail on the expected
+invariant (EN and FR, 960 and 600 px, and 200 % text), a missing subject must be unavailable,
+and the knob's transition must be fully settled when measured.
+
+`settings-geometry.playwright.js` is a smoke contract for the settings shell (navigation rail and
+page column stable across destinations, no horizontal overflow). Run it in the browser against
+`scripts/fixtures/settings-pages.html?simulated=true`, or against the isolated native mock window
+through the existing verified attachment:
+
+```powershell
+apps/ui/scripts/Capture-MockWindow.ps1 -BinaryDirectory <binaries> -OutputDirectory target/geometry `
+  -GeometryTest apps/ui/scripts/settings-geometry.playwright.js -GeometryOptions '{"widths":[960,760]}'
+```
+
+The script writes `geometry-report.json` to the output directory and fails unless every
+invariant passes.
+
+Component contracts are host tests built the same way. Each one runs in the browser fixture and,
+through `-GeometryTest`, against the native mock window:
+
+| Contract | Checks | Browser fixture |
+|---|---|---|
+| `toggle-switch.contract.playwright.js` (#199) | Switch, On/Off label box and switch inset in its card stay put across Off, busy, On and Off on Keep-awake and Status; EN, FR, 960 and 600 px, 100 % and 200 % text | `settings-pages.html?simulated=true` with `{"fixtureHooks":true}` to hold the write and measure the busy state |
+| `select-card.contract.playwright.js` (#200) | Card, heading, control slot and select bounds and the select's inset stay put across every option that keeps the window language (General language, Tiers away); same matrix | `settings-pages.html?simulated=true` (EN) and `?simulated=true&system=fr` with `{"locales":["fr"]}` |
+| `overlay.contract.playwright.js` | Installing, selecting and removing the overlay moves no card, navigation or page column and leaves it fixed, passive and outside `<body>` | `settings-pages.html?simulated=true`, and `overlay-csp.html` with `{"csp":true}` for the window's CSP and Trusted Types |
+
+### Diagnostic overlay
+
+`geometry/overlay.mjs` draws container bounds, a spacing grid (4 px by default) and the size,
+padding and container insets of a selected element. It is injected through Playwright/CDP only,
+so nothing under `src/` loads it and the application bundle has no overlay code
+(`geometry.test.mjs` checks this). The layer is fixed, `pointer-events: none`, placed after
+`<body>` in a shadow root, and built with DOM and CSSOM APIs only, so the strict CSP and Trusted
+Types stay as they are. To use it on the isolated native mock window:
+
+```powershell
+apps/ui/scripts/Capture-MockWindow.ps1 -BinaryDirectory <binaries> -OutputDirectory target/overlay -Overlay -GeometryOptions '{"grid":4}'
+```
+
+Use the window normally. The mock window keeps its remote debugging port open on `127.0.0.1` until you close it, so any local process can attach to it; the instance is the isolated mock only. Hold Alt and move the pointer to select an element. From the DevTools
+console, `window.__ptGeometryOverlay.configure({ grid: 8, showBounds: false })`, `.select('<css>')`
+and `.remove()` adjust or remove it. Close the window to finish. In a browser fixture, compose
+`overlay-attach.playwright.js` and run it with `playwright-cli run-code`.
+
 ## Primitive component preview
 
 Run `pnpm --dir apps/ui run dev` and open `http://localhost:1420/?preview=primitives`.
@@ -138,7 +224,7 @@ Narrator checks are pending.
 
 | WinUI counterpart | Pinned references | Deliberate differences |
 |---|---|---|
-| ToggleSwitch | [ToggleSwitch theme resources](../../docs/references/winui3/microsoft-ui-xaml/CommonStyles/ToggleSwitch_themeresources.xaml), [high contrast themes](../../docs/references/winui3/windows-design-docs/accessibility/high-contrast-themes.md) | The visual state label appears before the track per `DESIGN.md`. The native checkbox supplies Space activation and the checked state. Enter activates the same input. Pointer activation uses the label's normal click behavior. The thumb and text also show state without relying on the accent color. |
+| ToggleSwitch | [ToggleSwitch theme resources](../../docs/references/winui3/microsoft-ui-xaml/CommonStyles/ToggleSwitch_themeresources.xaml), [high contrast themes](../../docs/references/winui3/windows-design-docs/accessibility/high-contrast-themes.md) | The visual state label appears before the track per `DESIGN.md`. Both On and Off labels share one grid cell, right-aligned against the track, so the control keeps the width of the longer label and the track never moves when the state changes, as in WinUI's `RightAlignedCompactToggleSwitchStyle` (#199; contract `scripts/toggle-switch.contract.playwright.js`). The native checkbox supplies Space activation and the checked state. Enter activates the same input. Pointer activation uses the label's normal click behavior. The thumb and text also show state without relying on the accent color. |
 
 ### InfoBar
 
@@ -156,7 +242,7 @@ Narrator checks are pending.
 
 | WinUI counterpart | Pinned references | Deliberate differences |
 |---|---|---|
-| ComboBox | [ComboBox theme resources](../../docs/references/winui3/microsoft-ui-xaml/ComboBox/ComboBox_themeresources.xaml), [Acrylic theme resources](../../docs/references/winui3/microsoft-ui-xaml/Materials/Acrylic/AcrylicBrush_themeresources.xaml) | The customizable native select supplies keyboard selection, type-ahead, the option check and picker placement. The picker uses the documented solid acrylic fallback to keep its surface legible over the window. |
+| ComboBox | [ComboBox theme resources](../../docs/references/winui3/microsoft-ui-xaml/ComboBox/ComboBox_themeresources.xaml), [Acrylic theme resources](../../docs/references/winui3/microsoft-ui-xaml/Materials/Acrylic/AcrylicBrush_themeresources.xaml) | The customizable native select supplies keyboard selection, type-ahead, the option check and picker placement. As in WinUI, the trigger sizes to its widest option through a hidden sizer that stacks every label (and `reserveLabels` for labels that change with state), so the selection never resizes it (#200; contract `scripts/select-card.contract.playwright.js`). The picker uses the documented solid acrylic fallback to keep its surface legible over the window. |
 
 ### Slider
 

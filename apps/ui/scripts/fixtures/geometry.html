@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Geometry harness test fixture</title>
+    <!--
+      Self-test fixture for scripts/geometry (#205). Plain HTML on purpose: it exercises
+      the harness, not PowerTamer components. Each row has a toggle with an On/Off label,
+      the label after the switch as in WinUI, a busy state with an infinite spinner, and a transition the harness must wait for.
+      data-variant="stable" reserves the widest label (as WinUI does); "broken" does not,
+      so its switch moves when the label changes. The cards change padding with the
+      selected option only in the broken variant.
+    -->
+    <style>
+      body { font-family: system-ui, sans-serif; margin: 1rem; }
+      .row {
+        display: flex; align-items: center; justify-content: space-between; gap: 1rem;
+        inline-size: 30rem; padding: 0.75rem 1rem; border: 1px solid #888; margin-block-end: 1rem;
+      }
+      .control { display: flex; align-items: center; gap: 0.75rem; }
+      .labels { display: grid; justify-items: start; }
+      .labels > span { grid-area: 1 / 1; }
+      .row[data-variant="stable"] .labels > span:not([data-current]) { visibility: hidden; }
+      .row[data-variant="broken"] .labels > span:not([data-current]) { display: none; }
+      .switch {
+        position: relative; inline-size: 2.5rem; block-size: 1.25rem; border-radius: 1rem;
+        border: 1px solid currentcolor; background: transparent;
+      }
+      .knob {
+        position: absolute; inset-block-start: 0.1875rem; inset-inline-start: 0.1875rem;
+        inline-size: 0.75rem; block-size: 0.75rem; border-radius: 50%; background: currentcolor;
+        transition: translate 300ms ease;
+      }
+      .switch[aria-checked="true"] .knob { translate: 1.25rem 0; }
+      .spinner {
+        inline-size: 1rem; block-size: 1rem; border: 2px solid currentcolor; border-block-start-color: transparent;
+        border-radius: 50%; animation: spin 800ms linear infinite;
+      }
+      .spinner[hidden] { display: none; }
+      @keyframes spin { to { rotate: 1turn; } }
+      .card { inline-size: 30rem; border: 1px solid #888; padding: 1rem; margin-block-end: 1rem; }
+      .card[data-variant="broken"]:has(option[value="long"]:checked) { padding-inline: 1.5rem; }
+      .card select { inline-size: 100%; }
+      .wide { inline-size: 40rem; }
+    </style>
+  </head>
+  <body>
+    <div class="row" data-variant="stable" data-testid="row-stable">
+      <span>Keep the PC awake</span>
+      <span class="control">
+        <span class="spinner" hidden></span>
+        <button class="switch" role="switch" aria-checked="false" aria-label="Stable"><span class="knob"></span></button>
+        <span class="labels"><span data-label="on">On</span><span data-label="off" data-current>Off</span></span>
+      </span>
+    </div>
+    <div class="row" data-variant="broken" data-testid="row-broken">
+      <span>Keep the PC awake</span>
+      <span class="control">
+        <span class="spinner" hidden></span>
+        <button class="switch" role="switch" aria-checked="false" aria-label="Broken"><span class="knob"></span></button>
+        <span class="labels"><span data-label="on">On</span><span data-label="off" data-current>Off</span></span>
+      </span>
+    </div>
+    <div class="card" data-variant="stable" data-testid="card-stable">
+      <select aria-label="Stable option"><option value="short">Short</option><option value="long">A much longer option</option></select>
+    </div>
+    <div class="card" data-variant="broken" data-testid="card-broken">
+      <select aria-label="Broken option"><option value="short">Short</option><option value="long">A much longer option</option></select>
+    </div>
+    <div class="card" data-variant="overflow" data-testid="card-overflow" style="overflow: auto">
+      <div class="wide">Content wider than its card</div>
+    </div>
+    <script type="module">
+      // Labels as a localized switch would show them; ?lang=fr selects French.
+      const fr = new URLSearchParams(location.search).get('lang') === 'fr';
+      if (fr) {
+        document.documentElement.lang = 'fr';
+        for (const node of document.querySelectorAll('[data-label="on"]')) node.textContent = 'Activé';
+        for (const node of document.querySelectorAll('[data-label="off"]')) node.textContent = 'Désactivé';
+      }
+      // States: "off", "busy" (pending write, spinner) and "on".
+      window.setToggle = (variant, state) => {
+        const row = document.querySelector(`[data-testid="row-${variant}"]`);
+        const on = state === 'on';
+        row.querySelector('.switch').setAttribute('aria-checked', String(on));
+        row.querySelector('.switch').disabled = state === 'busy';
+        row.querySelector('.spinner').hidden = state !== 'busy';
+        for (const label of row.querySelectorAll('[data-label]')) {
+          label.toggleAttribute('data-current', label.dataset.label === (on ? 'on' : 'off'));
+        }
+      };
+    </script>
+  </body>
+</html>

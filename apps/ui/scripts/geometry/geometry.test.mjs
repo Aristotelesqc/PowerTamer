@@ -1,0 +1,186 @@
+import assert from 'node:assert/strict';
+import { readdirSync, readFileSync } from 'node:fs';
+import test from 'node:test';
+import vm from 'node:vm';
+import { createPlaywrightAdapter } from './adapter.mjs';
+import { composeRunCode } from './compose.mjs';
+import { createGeometryCore } from './core.mjs';
+import { createOverlayController } from './overlay.mjs';
+
+const core = createGeometryCore();
+const source = (name) => readFileSync(new URL(name, import.meta.url), 'utf8');
+
+function snap(state, subjects, extra = {}) {
+  return { state, subjects, ...extra };
+}
+
+function box(x, y, width, height) {
+  return { rect: { x, y, width, height } };
+}
+
+function report(invariants, snapshots, environment = {}) {
+  return core.buildReport({
+    scenario: 'unit', component: 'unit', snapshots, invariants, environment, command: 'node --test',
+  });
+}
+
+test('the core, adapter and overlay import nothing', () => {
+  for (const name of ['core.mjs', 'adapter.mjs', 'overlay.mjs']) {
+    const code = source(name).replace(/\/\/.*$/gm, '').replace(/\/\*[\s\S]*?\*\//g, '');
+    assert.doesNotMatch(code, /^\s*import\b/m, `${name} has a static import`);
+    assert.doesNotMatch(code, /\bimport\s*\(/, `${name} has a dynamic import`);
+    assert.doesNotMatch(code, /\brequire\s*\(/, `${name} calls require`);
+  }
+});
+
+test('the core references no Playwright, DOM, PowerTamer or framework code', () => {
+  const code = source('core.mjs').replace(/\/\/.*$/gm, '');
+  for (const word of [
+    'playwright', 'page', 'locator', 'document', 'window', 'svelte', 'tauri', 'vite', 'powertamer', '../',
+  ]) {
+    assert.doesNotMatch(code, new RegExp(`\\b${word.replace(/[./]/g, '\\$&')}`, 'i'), `core mentions ${word}`);
+  }
+});
+
+test('the overlay knows no PowerTamer selectors', () => {
+  const code = source('overlay.mjs').replace(/\/\/.*$/gm, '');
+  assert.doesNotMatch(code, /\.pt-[a-z]|powertamer/i);
+});
+
+test('the factories run isolated, as playwright-cli run-code inlines them', () => {
+  const isolated = vm.runInNewContext(`(${createGeometryCore})()`, {});
+  assert.equal(isolated.DEFAULT_TOLERANCE_PX, 0.5);
+  const adapter = vm.runInNewContext(`(${createPlaywrightAdapter})(core)`, { core: isolated });
+  assert.equal(typeof adapter.run, 'function');
+  const overlay = vm.runInNewContext(`(${createOverlayController})()`, {});
+  assert.equal(typeof overlay.install, 'function');
+});
+
+test('the application never loads the harness or the overlay', () => {
+  // The bundle is built from index.html and src/ only; none of it may reach the harness.
+  const root = new URL('../../', import.meta.url);
+  const files = [new URL('index.html', root), ...readdirSync(new URL('src/', root), { recursive: true })
+    .filter((name) => /\.(svelte|ts|js|mjs|css|html)$/.test(name)).map((name) => new URL(`src/${name}`, root))];
+  assert.ok(files.length > 10);
+  for (const file of files) {
+    const code = readFileSync(file, 'utf8');
+    assert.doesNotMatch(code, /scripts\/geometry|geometry\/(?:core|adapter|overlay|compose)|__ptGeometryOverlay|data-pt-geometry-overlay/,
+      `${file.pathname} references the geometry harness`);
+  }
+});
+
+test('composed run-code is one function expression that injects geometry and options', async () => {
+  const code = composeRunCode('async (page, { geometry, scenario }) => ({ scenario, tolerance: geometry.core.DEFAULT_TOLERANCE_PX, '
+    + 'overlay: typeof geometry.overlay.install, page });\n', { scenario: 'demo' });
+  const run = vm.runInNewContext(`(${code})`, {});
+  assert.deepEqual(JSON.parse(JSON.stringify(await run('page'))),
+    { scenario: 'demo', tolerance: 0.5, overlay: 'function', page: 'page' });
+  assert.throws(() => composeRunCode('const x = 1;'), /single async function/);
+});
+
+test('stable bounds pass within 0.5 px and fail at a structural shift', () => {
+  const ok = report([{ id: 'stable', kind: 'stable-bounds', subject: 's' }], [
+    snap('off', { s: box(10, 10, 40, 20) }),
+    snap('on', { s: box(10.4, 9.6, 40.5, 20) }),
+  ]);
+  assert.equal(ok.status, 'pass');
+  assert.equal(ok.results[0].tolerance, 0.5);
+
+  const shifted = report([{ id: 'stable', kind: 'stable-bounds', subject: 's' }], [
+    snap('off', { s: box(10, 10, 40, 20) }),
+    snap('busy', { s: box(10, 10, 40, 20) }),
+    snap('on', { s: box(22, 10, 40, 20) }),
+  ]);
+  assert.equal(shifted.status, 'fail');
+  const failure = shifted.results[0].observations.find(({ status }) => status === 'fail');
+  assert.deepEqual(
+    { state: failure.state, baselineState: failure.baselineState, property: failure.property,
+      expected: failure.expected, observed: failure.observed, delta: failure.delta, structural: failure.structural },
+    { state: 'on', baselineState: 'off', property: 'x', expected: 10, observed: 22, delta: 12, structural: true },
+  );
+  assert.deepEqual(failure.bounds.before, { x: 10, y: 10, width: 40, height: 20 });
+  assert.deepEqual(failure.bounds.after, { x: 22, y: 10, width: 40, height: 20 });
+  assert.equal(failure.displacement, 12);
+  assert.match(shifted.summary[0], /^FAIL unit stable: s\.x expected 10, observed 22 \(\+12 px\) from "off" to "on"/);
+});
+
+test('a sub-pixel shift above a custom tolerance fails and the tolerance is reported', () => {
+  const result = report([{ id: 'tight', kind: 'stable-bounds', subject: 's', properties: ['x'], tolerance: 0.1 }], [
+    snap('a', { s: box(0, 0, 1, 1) }),
+    snap('b', { s: box(0.3, 0, 1, 1) }),
+  ]);
+  assert.equal(result.status, 'fail');
+  assert.equal(result.results[0].tolerance, 0.1);
+  assert.equal(result.results[0].observations[0].structural, false);
+  assert.match(result.summary[0], /tolerance 0\.1 px/);
+});
+
+test('declared exceptions are reported, never silently tolerated', () => {
+  const result = report([{
+    id: 'reflow', kind: 'stable-bounds', subject: 's',
+    exceptions: [{ property: 'height', reason: 'Text wraps at 600 px by design.' }],
+  }], [snap('a', { s: box(0, 0, 10, 10) }), snap('b', { s: box(0, 0, 10, 30) })]);
+  assert.equal(result.status, 'pass');
+  const excepted = result.results[0].observations.find(({ property }) => property === 'height');
+  assert.equal(excepted.status, 'excepted');
+  assert.equal(excepted.exception, 'Text wraps at 600 px by design.');
+  assert.deepEqual(result.results[0].exceptions, [{ property: 'height', reason: 'Text wraps at 600 px by design.' }]);
+  assert.throws(() => report([{ id: 'x', kind: 'stable-bounds', subject: 's', exceptions: [{ property: 'x' }] }],
+    [snap('a', { s: box(0, 0, 1, 1) }), snap('b', { s: box(0, 0, 1, 1) })]), /must state a reason/);
+});
+
+test('stable inset detects padding that depends on the state', () => {
+  const card = (padding) => ({ card: box(0, 0, 400, 60), select: box(padding, 12, 400 - 2 * padding, 36) });
+  const result = report([{ id: 'inset', kind: 'stable-inset', container: 'card', subject: 'select' }], [
+    snap('short', card(16)),
+    snap('long', card(24)),
+  ]);
+  assert.equal(result.status, 'fail');
+  const sides = Object.fromEntries(result.results[0].observations.map(({ property, delta }) => [property, delta]));
+  assert.deepEqual(sides, { top: 0, right: 8, bottom: 0, left: 8 });
+});
+
+test('no-overflow and contained report the excess in px', () => {
+  const scroll = { scrollWidth: 760, clientWidth: 600, scrollHeight: 400, clientHeight: 400 };
+  const overflow = report([{ id: 'overflow', kind: 'no-overflow', subject: 'main', axis: 'inline' }],
+    [snap('default', { main: { ...box(0, 0, 600, 400), scroll } })]);
+  assert.equal(overflow.status, 'fail');
+  assert.equal(overflow.results[0].observations[0].observed, 160);
+
+  const outside = report([{ id: 'inside', kind: 'contained', container: 'row', subject: 'switch' }],
+    [snap('on', { row: box(0, 0, 300, 40), switch: box(280, 10, 40, 20) })]);
+  assert.equal(outside.status, 'fail');
+  const right = outside.results[0].observations.find(({ property }) => property === 'right');
+  assert.equal(right.observed, -20);
+});
+
+test('missing data is unavailable, with its reason, not a pass', () => {
+  const result = report([{ id: 'stable', kind: 'stable-bounds', subject: 's' }], [
+    snap('off', { s: box(0, 0, 1, 1) }),
+    snap('on', {}, { unavailable: { s: 'locator matched 0 elements, expected 1' } }),
+  ]);
+  assert.equal(result.status, 'unavailable');
+  assert.equal(result.results[0].observations[0].reason, 'locator matched 0 elements, expected 1');
+  assert.match(result.summary[0], /^UNAVAILABLE .*locator matched 0 elements/);
+});
+
+test('the report carries the environment, policy and reproduce command', () => {
+  const result = report([{ id: 'stable', kind: 'stable-bounds', subject: 's' }],
+    [snap('a', { s: box(0, 0, 1, 1) }), snap('b', { s: box(0, 0, 1, 1) })],
+    { viewport: { width: 600, height: 800 }, devicePixelRatio: 1.25, textScale: 2, theme: 'dark', locale: 'fr', runtime: 'webview2' });
+  assert.equal(result.schema, 'ui-geometry-report/1');
+  assert.equal(result.environment.devicePixelRatio, 1.25);
+  assert.equal(result.environment.revision, 'unavailable');
+  assert.equal(result.policy.defaultTolerancePx, 0.5);
+  assert.equal(result.policy.structuralShiftPx, 1);
+  assert.equal(result.command, 'node --test');
+  assert.match(result.summary[0], /dpr 1\.25, text 2, 600x800, fr, dark, webview2/);
+  assert.doesNotThrow(() => JSON.parse(JSON.stringify(result)));
+});
+
+test('malformed measurements and specs are rejected', () => {
+  assert.throws(() => core.rect({ x: 0, y: 0, width: Number.NaN, height: 1 }), /finite number/);
+  assert.throws(() => core.rect({ x: 0, y: 0, width: -1, height: 1 }), /negative size/);
+  assert.throws(() => core.evaluate({ id: 'k', kind: 'nope', subject: 's' }, [snap('a', {})]), /unknown invariant kind/);
+  assert.throws(() => core.evaluate({ id: 'k', kind: 'stable-bounds', subject: 's' }, [snap('a', {})]), /at least two states/);
+});

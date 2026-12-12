@@ -1,6 +1,16 @@
 param(
     [Parameter(Mandatory)][string]$BinaryDirectory,
-    [Parameter(Mandatory)][string]$OutputDirectory
+    [Parameter(Mandatory)][string]$OutputDirectory,
+    # Optional geometry host test (#205), for example scripts/settings-geometry.playwright.js.
+    # When set, it runs against the same verified mock window instead of the screenshot review.
+    [string]$GeometryTest,
+    [string]$GeometryOptions = '{}',
+    # Attach the geometry overlay (#205) to the verified mock window and leave the window
+    # open for manual use; -GeometryOptions then holds overlay options, e.g. '{"grid":8}'.
+    # Close the window to finish. The mock WebView2 instance keeps its remote debugging
+    # port open on 127.0.0.1 until then, so any local process can attach to it; use it only
+    # on a machine you trust.
+    [switch]$Overlay
 )
 $ErrorActionPreference = 'Stop'
 $tag = 'phase3-evidence'
@@ -44,7 +54,7 @@ function Close-OwnedProcess($process, [string]$path, [bool]$window = $false) {
     } finally { $process.Dispose() }
 }
 
-function Invoke-WebViewReview([string]$testCode) {
+function Invoke-WebViewReview([string]$testCode, [bool]$keepOpen = $false) {
     $lease = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
     $lease.Start()
     $port = $lease.LocalEndpoint.Port
@@ -74,7 +84,14 @@ function Invoke-WebViewReview([string]$testCode) {
         [IO.File]::WriteAllText($fixture, $testCode.TrimEnd() + "`n")
         $lines = @(npx.cmd -y --package @playwright/cli playwright-cli --raw "-s=$cliSession" run-code "--filename=$fixture")
         if ($LASTEXITCODE -ne 0) { throw ($lines -join "`n") }
-        return ($lines -join "`n") | ConvertFrom-Json
+        $result = ($lines -join "`n") | ConvertFrom-Json
+        if ($keepOpen) {
+            npx.cmd -y --package @playwright/cli playwright-cli "-s=$cliSession" detach | Out-Host
+            $attached = $false
+            Write-Host 'Overlay attached: hold Alt and move the pointer to select an element. Close the window to finish.'
+            $window.WaitForExit()
+        }
+        return $result
     } finally {
         try {
             if ($attached) { npx.cmd -y --package @playwright/cli playwright-cli "-s=$cliSession" detach | Out-Host }
@@ -103,6 +120,36 @@ async (page) => {
     if (!$cold) { throw 'Cold-disconnected mock verification did not pass.' }
     $core = Start-OwnedProcess $corePath "--mock --mock-pipe=$tag"
     if ($core.WaitForExit(500)) { throw "The isolated evidence mock exited with code $($core.ExitCode)." }
+    if ($Overlay -and $GeometryTest) { throw 'Pass either -Overlay or -GeometryTest, not both.' }
+    if ($Overlay) {
+        $optionsFile = Join-Path $output 'overlay-options.json'
+        [IO.File]::WriteAllText($optionsFile, (@{ overlay = ($GeometryOptions | ConvertFrom-Json) } | ConvertTo-Json -Compress -Depth 10))
+        $composed = Join-Path $output 'overlay-run.js'
+        node (Join-Path $PSScriptRoot 'geometry/compose.mjs') (Join-Path $PSScriptRoot 'overlay-attach.playwright.js') `
+            --options-file $optionsFile --out $composed
+        if ($LASTEXITCODE -ne 0) { throw 'Could not compose the overlay.' }
+        $described = Invoke-WebViewReview ([IO.File]::ReadAllText($composed)) $true
+        $described | ConvertTo-Json -Depth 10 | Out-Host
+        return
+    }
+    if ($GeometryTest) {
+        $hostTest = (Resolve-Path -LiteralPath $GeometryTest).ProviderPath
+        $options = $GeometryOptions | ConvertFrom-Json
+        $options | Add-Member -Force -NotePropertyName 'revision' -NotePropertyValue ((git rev-parse HEAD).Trim())
+        $options | Add-Member -Force -NotePropertyName 'command' -NotePropertyValue `
+            "Capture-MockWindow.ps1 -GeometryTest $GeometryTest -GeometryOptions '$GeometryOptions'"
+        # A file avoids Windows PowerShell's quoting of JSON in native arguments.
+        $optionsFile = Join-Path $output 'geometry-options.json'
+        [IO.File]::WriteAllText($optionsFile, ($options | ConvertTo-Json -Compress -Depth 10))
+        $composed = Join-Path $output 'geometry-run.js'
+        node (Join-Path $PSScriptRoot 'geometry/compose.mjs') $hostTest --options-file $optionsFile --out $composed
+        if ($LASTEXITCODE -ne 0) { throw 'Could not compose the geometry test.' }
+        $geometry = Invoke-WebViewReview ([IO.File]::ReadAllText($composed))
+        $geometry | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath (Join-Path $output 'geometry-report.json') -Encoding utf8
+        $geometry.summary | Out-Host
+        if ($geometry.status -ne 'pass') { throw "Geometry test status: $($geometry.status). See geometry-report.json." }
+        return
+    }
     $test = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'live-window.playwright.js')).Trim()
     $argument = @{ out = $output.Replace('\', '/'); scenario = 'default'; extras = $true } | ConvertTo-Json -Compress
     $report = Invoke-WebViewReview "async (page) => ($test)(page, $argument)"
