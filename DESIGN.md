@@ -3,7 +3,7 @@ version: alpha
 name: PowerTamer Settings
 description: >-
   Fluent 2 visual language and design tokens for the PowerTamer Windows 11
-  settings window (powertamer-ui), aligned with Windows 11 Settings and WinUI 3.
+  main application window (powertamer-ui), aligned with WinUI 3 and, for preference pages, Windows 11 Settings.
 colors:
   primary: "#005FB8"
   primary-hover: "#186EBE"
@@ -239,11 +239,11 @@ components:
     typography: "{typography.caption}"
 ---
 
-# PowerTamer Settings Window
+# PowerTamer Main Application Window
 
 ## Overview
 
-PowerTamer is a serious Windows 11 system utility. Its settings window (`powertamer-ui`) follows Fluent 2 as implemented in Windows 11 Settings (`ms-settings:`) and WinUI 3, while keeping PowerTamer's own identity.
+PowerTamer is a serious Windows 11 system utility. Its main application window (`powertamer-ui`, [ADR 0023](docs/adr/0023-main-application-interface.md)) follows Fluent 2 as implemented in WinUI 3, using Windows 11 Settings (`ms-settings:`) as the pattern for preference pages, while keeping PowerTamer's own identity.
 
 - **Stance:** Calm, neutral, and legible in both light and dark themes. Never a gamer PC tuner: no neon glow, no RGB gradients, no speedometer gauges, no aggressive angles, no "boost" language, and never dark-only. Deviate from a Windows convention only deliberately and with a reason.
 - **Native integration:** The window runs in Tauri 2 on evergreen WebView2 (Windows 11 only) with a native title bar (`decorations: true`, preserving Windows 11 Snap Layouts), a Mica backdrop, Segoe UI Variable, the live Windows accent ramp, and high-contrast support. See [ADR 0001](docs/adr/0001-ui-stack.md).

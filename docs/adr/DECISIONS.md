@@ -19,7 +19,7 @@ across files.
 - "First official release" replaces the older `v0.1.0` point-in-time wording; "v0.1" still names
   a technical baseline ([ADR 0021 §4](0021-dev-before-first-release.md#4-release-anchored-wording-in-earlier-decisions)).
 
-Last aligned with ADR 0022 (accepted 2026-12-11).
+Last aligned with ADR 0023 (accepted 2026-12-12).
 
 ## ADR status and later changes
 
@@ -29,7 +29,7 @@ marks a change that is accepted but not yet in effect.
 
 | ADR | Status | Later changes (kind, sections) |
 |---|---|---|
-| [0001](0001-ui-stack.md) Settings window stack | accepted | Partially superseded by 0017 (Decision, Icons row) |
+| [0001](0001-ui-stack.md) Settings window stack | accepted | Partially superseded by 0017 (Decision, Icons row); partially superseded by 0023 (Context, settings-window wording) |
 | [0002](0002-css-architecture.md) CSS architecture | accepted | Partially superseded by 0017 (Decision, icon paragraph, for symbol glyphs only) |
 | [0003](0003-interface-language.md) Interface language | accepted | Open library and format question settled by 0010 |
 | [0004](0004-tier-state-machine.md) Tier state machine | accepted | Amended by 0008, 0013, 0014, 0015 (alignment notes in Context); partially superseded by 0016 (§1 default `Active` baseline, through 0016 §7); conditionally amended by 0011 (§1 Away display policy and HPD, once 0011's replacement ships) |
@@ -51,7 +51,7 @@ marks a change that is accepted but not yet in effect.
 | [0020](0020-real-core-contract-extensions.md) Real core contract extensions | accepted | — |
 | [0021](0021-dev-before-first-release.md) `dev` before the first release | accepted | — |
 | [0022](0022-mock-profiles.md) Mock profiles | accepted | — |
-| [0023](0023-main-application-interface.md) Main application interface | proposed, not in force | Would partially supersede the Context of 0001 if accepted |
+| [0023](0023-main-application-interface.md) Main application interface | accepted | — |
 
 ## Process and repository
 
@@ -81,6 +81,11 @@ marks a change that is accepted but not yet in effect.
   charts; Mica, native title bar, runtime accent ramp and Segoe UI Variable; strict local CSP with
   Trusted Types, no `{@html}`, no remote content. The UI's Rust side is the only pipe client.
   [ADR 0001](0001-ui-stack.md#decision)
+- `powertamer-ui` is the shared, on-demand main application interface, not a settings-only
+  window; Windows Settings is a pattern for preferences, not a universal layout model.
+  Navigation and page patterns live in DESIGN.md and design briefs, not in ADRs. Stack,
+  thin-client and on-demand rules are unchanged.
+  [ADR 0023](0023-main-application-interface.md#decision)
 - Icons are monochrome, from Segoe Fluent Icons (system font, never bundled) first, then bundled
   Fluent UI System Icons SVGs, then custom monoline SVGs. Glyphs are `aria-hidden` characters
   styled by a `.pt-*` rule; SVGs use the `.pt-icon` mask. No `Game` glyph for GPU.
@@ -297,6 +302,4 @@ marks a change that is accepted but not yet in effect.
 
 Not in force until accepted.
 
-- [ADR 0023](0023-main-application-interface.md): `powertamer-ui` is the shared, on-demand main
-  application interface rather than a settings-only window; stack and thin-client rules unchanged
-  (#198).
+None.
