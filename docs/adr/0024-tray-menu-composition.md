@@ -16,7 +16,7 @@ Windows 11 (File Explorer, the taskbar): 8 epx corners, a shadow that is strong 
 the sides, and a crisp 1 epx outline. The current menu has a heavy shadow on every side and an
 outline that looks blurred.
 
-The prototypes in [`prototypes/tray-composition/`](https://github.com/Aristotelesqc/PowerTamer/blob/09bd22b79481f6e8f0f10d2e18428b0319b886e0/prototypes/tray-composition/README.md)
+The prototypes in [`prototypes/tray-composition/`](https://github.com/Aristotelesqc/PowerTamer/blob/23f9f945b116da238ff7e9ee3723ed39dc9a2d66/prototypes/tray-composition/README.md)
 measured both options on Windows 11 build 26300 at 150 %:
 
 - **DWM ties the shadow of a popup to its corner preference.**
@@ -30,18 +30,19 @@ measured both options on Windows 11 build 26300 at 150 %:
 - **The blurred outline** comes from the `DWMWCP_ROUND` shadow, which darkens the pixels next to the
   stroke to about the stroke's own value.
 - **A composition visual tree reproduces the XAML menu, material included.** The reference is
-  File Explorer's "Sort" menu, a Windows App SDK `MenuFlyout`, in Dark over a contrast pattern
-  (black, white, grey, pure red, green and blue, sharp edges):
-  - **Material:** the real menu gives 42, 52, 47, (135, 7, 7), (7, 77, 7) and (21, 21, 223) over
-    those six colors. That is the WinUI acrylic recipe without noise: a luminosity blend with
-    `#2C2C2C` at 0.96, then a color blend with `#2C2C2C` at 0.15
-    (`AcrylicBackgroundFillColorDefaultBrush`). The menu looks opaque over grey content and lets
-    colors through. The backdrop blur is Gaussian, with a standard deviation of about 30 px at
-    150 %. The prototype's effect graph over the host backdrop gives the same six values and the
-    same blur profile.
-  - **Edges:** corners, ring and shadow match within 3 grey levels on every side over white and
-    black, with no shadow above. One pixel differs: the inner ring pixel over white (74 in the
-    prototype, 111 in the real menu; both 42 over black).
+  File Explorer's "Sort" menu, a Windows App SDK `MenuFlyout`, in Dark and Light over a contrast
+  pattern (black, white, grey, pure red, green and blue, sharp edges):
+  - **Material:** the WinUI acrylic recipe without noise (`AcrylicBackgroundFillColorDefaultBrush`):
+    a luminosity blend with the luminosity color, then a color blend with the tint. Over the six
+    colors the real menu gives, in Dark (`#2C2C2C`, luminosity 0.96, tint 0.15), 42, 52, 47,
+    (135, 7, 7), (7, 77, 7) and (21, 21, 223); in Light (`#FCFCFC`, luminosity 0.85, tint 0),
+    214, 252, 233, (255, 213, 213), (210, 255, 210) and (214, 214, 255). The menu looks opaque over
+    grey content and lets colors through. The backdrop blur is Gaussian, with a standard deviation
+    of about 30 px at 150 %. The prototype's effect graph over the host backdrop gives the same
+    twelve values and the same blur profiles.
+  - **Edges:** the shadow matches within 3 grey levels on every side over white and black, with
+    none above, in both themes. The edge pixels differ by at most about 15 levels, from sub-pixel
+    placement.
   - **Wrong reference avoided:** File Explorer's "See more" menu is a `CommandBar` overflow with
     in-app acrylic. From a windowed popup it cannot see the desktop and renders opaque. #171's
     opaque tint matched it, not a `MenuFlyout`.
@@ -86,16 +87,16 @@ Values are in effective pixels, scaled by the menu monitor's DPI:
   `CompositionEffectBrush`: a luminosity blend with the luminosity color, then a color blend with
   the tint, no noise. Dark: `#2C2C2C`, tint opacity 0.15, luminosity opacity 0.96 (measured equal
   to the real menu). Light: `#FCFCFC`, tint opacity 0, luminosity opacity 0.85, the WinUI
-  `AcrylicBackgroundFillColorDefaultBrush` values, measured on a real menu before implementation.
+  `AcrylicBackgroundFillColorDefaultBrush` values (also measured equal to the real menu).
   The backdrop is clipped 1 epx inside the menu with a 7.5 epx radius and a soft edge. The #171
   opaque tint is not drawn.
 - **Solid fallback:** a solid fill replaces the backdrop when Windows transparency effects are
   off, and whenever Windows withholds the host backdrop (for example on battery saving or in a
   Remote Desktop session), as WinUI acrylic does.
-- **Shadow:** the WinUI recipe from the Context. A `DropShadow` with
-  `InheritFromVisualContent` is cast by an opaque rounded caster drawn with Direct2D (a
-  `LayerVisual` clips its shadow to its own bounds), in transparent window insets of 10, 2, 10 and
-  18 epx. The acrylic is opaque over the caster, so the caster is not punched out. The popup's
+- **Shadow:** the WinUI recipe from the Context, in transparent window insets of 10, 2, 10 and
+  18 epx. Only the shadow is drawn, never the caster: a rounded rectangle drawn with Direct2D is
+  the `DropShadow` mask of a visual with no brush. A drawn caster shows as a dark line through the
+  backdrop's soft edge, and a `LayerVisual` clips its shadow to its own bounds. The popup's
   position and the taskbar gap from #171 refer to the menu body, not to the window.
 - **Stroke:** `#33000000` Dark and `#0F000000` Light, 1 epx, in the ring between the menu edge and
   the backdrop clip, over the shadow and the desktop. It is a translucent brush, not an opaque
@@ -172,8 +173,6 @@ dependency rule.
 
 ## Claims to verify at implementation
 
-- The Light material, stroke and shadow, measured on a Windows App SDK `MenuFlyout` over the
-  contrast pattern, as in the Dark measurement.
 - Rendering in all four contrast themes, at 100 %, 150 % and 200 %, and with mixed DPI across
   monitors.
 - Behavior with transparency effects off, Battery Saver, Remote Desktop and a WARP-only adapter.
