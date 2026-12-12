@@ -54,9 +54,9 @@ and on the [PA278QV guard prototype](../prototypes/pa278qv-guard/).
    and the non-goals), the user decides what runs.
    - Every module, automatic behaviour, notification and indicator can be turned on or off on
      its own. This includes the tray icon and any widget. The only parts that cannot be removed
-     are the core process, the on-demand settings window, and one way to open the settings and to
-     quit: with the tray icon hidden, starting PowerTamer again opens the settings, and the
-     settings window can quit the core. An option the machine or its prerequisites cannot support
+     are the core process, the on-demand main window, and one way to open the interface and to
+     quit: with the tray icon hidden, starting PowerTamer again opens the main window, and the
+     main window can quit the core. An option the machine or its prerequisites cannot support
      is shown as unavailable, not as a switch that does nothing.
    - Defaults are conservative. Anything that needs admin rights, writes to hardware (including
      DDC/CI monitor power), takes over from another tool or adds a permanent UI surface stays off
@@ -85,7 +85,7 @@ Two executables; only the first one runs all the time. It also has optional elev
 | Executable | Runs | Role |
 |---|---|---|
 | `powertamer` (core) | Always, as the user | State, rules, tiers, keep-awake, DDC/CI, plan switching. Owns the `Shell_NotifyIcon` tray icon and draws its context menu in a short-lived Win32 window. Uses the classic Windows menu if the custom popup fails |
-| `powertamer-ui` | Only while the settings window is open | Tauri 2 + WebView2, Svelte 5, plain CSS ([ADR 0001](adr/0001-ui-stack.md)). Holds no logic: its Rust side is the only client of the core's named pipe and exposes Tauri commands and a telemetry channel to the page. Closing the window ends the process; it has no tray icon of its own |
+| `powertamer-ui` | Only while the main window is open | Tauri 2 + WebView2, Svelte 5, plain CSS ([ADR 0001](adr/0001-ui-stack.md)). Holds no logic: its Rust side is the only client of the core's named pipe and exposes Tauri commands and a telemetry channel to the page. Closing the window ends the process; it has no tray icon of its own. A development-only mock may run beside the real core in a conformance profile (integrated features, verified against the shared fixtures) or an exploratory profile (unpromoted experiments in a local-only adapter), never in `stable` ([ADR 0018](adr/0018-isolated-mock-instance.md), [ADR 0022](adr/0022-mock-profiles.md)) |
 | `powertamer` (elevated roles) | On demand, optional | Admin-only actions for any module that needs them (writing plan values for the CPU module, GPU limits, fan handback). The same executable, installed as a protected copy under Program Files and started in a fixed writer or fan-recovery role by on-demand scheduled tasks with highest privileges: UAC at enrollment and for protected updates, none for ordinary starts. Security model in [ADR 0007](adr/0007-elevated-helper.md) (#47) |
 
 In v0.1.0, the tray menu shows a status line and offers keep-awake, the log folder, start with
@@ -99,8 +99,9 @@ Rules for the UI process:
   change power settings must load nothing but its own files.
 - Its cost (WebView2 processes, roughly 100–200 MB) only exists while the window is open.
 - Keeping the UI behind the pipe means its technology can change without touching the core.
-- Look and feel of Windows 11 Settings: Mica, native title bar, system accent and theme, Segoe UI
-  Variable, high-contrast support. Details and rejected options in ADR 0001.
+- Look and feel of Windows 11 Settings: Mica, native title bar, system accent, Segoe UI
+  Variable, high-contrast support. The theme follows Windows by default; General offers a
+  `theme` setting (Auto, Light, Dark) that forces the whole window, including title bar and Mica. Details and rejected options in ADR 0001.
 
 ## Tiers
 

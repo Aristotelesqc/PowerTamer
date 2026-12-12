@@ -473,6 +473,13 @@ impl OpenTrayMenu {
 }
 
 impl TrayMenuQuery {
+    /// Clears a finished query whose menu request already timed out or was answered.
+    fn drain_late(&mut self) {
+        if self.pending_tray_menu.is_none() {
+            self.collect_result();
+        }
+    }
+
     fn collect_result(&mut self) -> Option<AutostartItem> {
         let item = match self.in_flight.as_ref()?.try_recv() {
             Ok(item) => item,
@@ -774,10 +781,7 @@ impl WindowContext<'_> {
     /// be rejected. If the menu already closed, draining still clears the finished query. The
     /// next opening starts a fresh one.
     fn drain_late_autostart_status(&self) {
-        let mut query = self.tray_menu_query.borrow_mut();
-        if query.pending_tray_menu.is_none() {
-            query.collect_result();
-        }
+        self.tray_menu_query.borrow_mut().drain_late();
     }
 
     fn log_autostart_worker_error(&self, action: Action, err: &std::io::Error) {
@@ -2079,6 +2083,23 @@ fn failed_window_initialization_never_opens_pipe_admission() {
 mod autostart_tests {
     use super::*;
     use crate::autostart::Status;
+
+    #[test]
+    fn a_late_autostart_status_is_drained_after_the_menu_closed() {
+        let (send, receive) = mpsc::channel();
+        let mut query = TrayMenuQuery {
+            pending_tray_menu: None,
+            in_flight: Some(receive),
+        };
+        query.drain_late();
+        assert!(query.in_flight.is_some(), "the worker is still running");
+        send.send(AutostartItem::default()).unwrap();
+        query.drain_late();
+        assert!(
+            query.in_flight.is_none(),
+            "a finished query must not block the next opening"
+        );
+    }
 
     fn pending_query(deadline: Instant) -> (TrayMenuQuery, mpsc::Sender<AutostartItem>) {
         let (send, receive) = mpsc::channel();

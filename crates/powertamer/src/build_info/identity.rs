@@ -79,6 +79,20 @@ impl VersionIdentity {
             return Err("the working tree has tracked changes");
         }
 
+        if channel == "dev" {
+            // ADR 0021 §2: untagged CI builds of `dev` sort below the eventual release.
+            let git = git.ok_or("the dev build channel requires Git metadata")?;
+            let merges = git
+                .merge_count
+                .ok_or("the dev build channel requires full Git history")?;
+            return Ok(Self {
+                semver: format!("{version}-dev.{merges}+{}", &git.sha[..7]),
+                label: format!("v{version}-dev.{merges}"),
+                channel,
+                dirty,
+            });
+        }
+
         let suffix = if dirty { "+dirty" } else { "" };
         Ok(Self {
             semver: format!("{version}-local{suffix}"),

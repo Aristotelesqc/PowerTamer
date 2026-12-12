@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import { FluentBundle, FluentResource } from '@fluent/bundle';
 import { realSettingsSnapshots } from './fixtures/settings-snapshots.js';
 import {
-  codedKey, controlKeys, detectionSourceKeys, freshnessKeys, keepAwakeActiveKey, powerSourceKeys,
+  codedKey, controlKeys, themeOf, themes, detectionSourceKeys, freshnessKeys, keepAwakeActiveKey, powerSourceKeys,
   readOnlyReason, reasonKey, sectionNoticeKey, statusCauseKey, tierKeys,
 } from '../src/views/section-presentation.ts';
 
@@ -190,5 +190,18 @@ test('real Keep-awake values and evidence retain unknown request state in both c
       ['keep-awake-tool-source', ['source']], ['keep-awake-tool-process-freshness', ['freshness']],
       ['keep-awake-tool-config-freshness', ['freshness']],
     ]) assert.deepEqual(keys.get(key), variables, `${locale}/${key}`);
+  }
+});
+
+test('theme setting is read-only when yielded, falls back to system and has both catalogs', () => {
+  const { general } = realSettingsSnapshots();
+  assert.equal(readOnlyReason(general, general.desired_settings.values.theme, 'general.set_theme'), undefined);
+  assert.equal(themeOf(undefined), 'system');
+  assert.equal(themeOf('sepia'), 'system');
+  assert.equal(themeOf('dark'), 'dark');
+  for (const locale of ['en', 'fr']) {
+    const keys = signatures(locale);
+    for (const key of ['general-theme', 'general-theme-description', 'general-theme-system-description',
+      ...themes.map((theme) => `general-theme-${theme}`)]) assert.deepEqual(keys.get(key), [], `${locale}/${key}`);
   }
 });
