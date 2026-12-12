@@ -2,8 +2,13 @@
 //! monotonic time and runs provider calls on bounded workers. This module creates
 //! no timers, threads or provider sessions.
 
+mod history;
+
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
+
+use history::{BUDGET as HISTORY_BUDGET, History};
+pub use history::{HistoryEntry, HistoryError, HistorySnapshot, HistoryValue};
 
 const MAX_SOURCES: usize = 32;
 const MAX_SUBSCRIPTIONS: usize = 64;
@@ -76,6 +81,11 @@ pub trait Sample {
         Self: 'a;
 
     fn view(&self, detail: Detail) -> Self::View<'_>;
+
+    /// An explicitly supported numeric aggregate for this source's history series.
+    fn history_value(&self) -> HistoryValue {
+        HistoryValue::Missing
+    }
 }
 
 struct Reading<T> {
@@ -90,6 +100,7 @@ struct Source<T> {
     last_started: Option<Instant>,
     in_flight: Option<Acquisition>,
     latest: Option<Reading<T>>,
+    history: Option<History>,
 }
 
 impl<T> Source<T> {
@@ -105,6 +116,7 @@ impl<T> Source<T> {
 struct Subscriber {
     demand: Demand,
     last_delivery: Option<(Instant, u64)>,
+    retain_history: bool,
 }
 
 pub struct Collection<T> {
@@ -148,6 +160,7 @@ impl<T: Sample> Collection<T> {
                 last_started: None,
                 in_flight: None,
                 latest: None,
+                history: None,
             },
         );
         Ok(())
@@ -176,6 +189,7 @@ impl<T: Sample> Collection<T> {
             Subscriber {
                 demand,
                 last_delivery: None,
+                retain_history: false,
             },
         );
         Ok(id)
@@ -183,8 +197,61 @@ impl<T: Sample> Collection<T> {
 
     pub fn release(&mut self, id: DemandId) {
         if let Some(subscriber) = self.demands.remove(&id) {
-            self.invalidate_unused(subscriber.demand.source);
+            let source = subscriber.demand.source;
+            if subscriber.retain_history
+                && !self
+                    .demands
+                    .values()
+                    .any(|entry| entry.demand.source == source && entry.retain_history)
+                && let Some(source) = self.sources.get_mut(&source)
+            {
+                source.history = None;
+            }
+            self.invalidate_unused(source);
         }
+    }
+
+    /// Existing live demand may opt into a shared aggregate ring. Starts empty.
+    pub fn retain_history(&mut self, id: DemandId, now: Instant) -> Result<(), HistoryError> {
+        let subscriber = self.demands.get(&id).ok_or(HistoryError::UnknownDemand)?;
+        if !matches!(subscriber.demand.cadence, Cadence::Every(_)) {
+            return Err(HistoryError::RequiresLiveDemand);
+        }
+        let source = subscriber.demand.source;
+        if self.sources[&source].history.is_none() {
+            let ring = History::new(now);
+            if self.history_bytes() + ring.bytes() > HISTORY_BUDGET {
+                return Err(HistoryError::Capacity);
+            }
+            self.sources
+                .get_mut(&source)
+                .expect("registered source")
+                .history = Some(ring);
+        }
+        self.demands
+            .get_mut(&id)
+            .expect("admitted demand")
+            .retain_history = true;
+        Ok(())
+    }
+
+    /// Reads retained aggregates without changing cadence, demand or acquisition.
+    pub fn read_history(&mut self, id: DemandId, now: Instant) -> Option<HistorySnapshot> {
+        let subscriber = self.demands.get(&id).filter(|entry| entry.retain_history)?;
+        let ring = self
+            .sources
+            .get_mut(&subscriber.demand.source)?
+            .history
+            .as_mut()?;
+        Some(ring.read(now))
+    }
+
+    fn history_bytes(&self) -> usize {
+        self.sources
+            .values()
+            .filter_map(|source| source.history.as_ref())
+            .map(History::bytes)
+            .sum()
     }
 
     pub fn disconnect(&mut self, generation: u64) {
@@ -271,6 +338,12 @@ impl<T: Sample> Collection<T> {
         source.in_flight = None;
         if !current || at < acquisition.started || at > now {
             return false;
+        }
+        if let Some(history) = source.history.as_mut() {
+            let observed = value
+                .as_ref()
+                .map_or(HistoryValue::Unavailable, Sample::history_value);
+            history.push(at, now, observed);
         }
         source.latest = Some(Reading {
             acquisition,
