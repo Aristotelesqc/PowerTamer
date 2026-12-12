@@ -11,6 +11,7 @@ the checks that passed and failed.
 
 ## Runs
 
+- [pr-232/ef498d8](pr-232/ef498d8/) — new Graphics and Alerts glyphs, native -MockProfile exploratory. [Details](pr-232/ef498d8/MANIFEST.md).
 - [pr-232/8fe7dfb](pr-232/8fe7dfb/) — exploratory and default mock profiles, FR/EN, light/dark, wide/narrow. [Details](pr-232/8fe7dfb/MANIFEST.md).
 - [pr-214/900931c](pr-214/900931c/) — 2026-12-11, on-screen captures of the real window in forced Light, forced Dark and Follow Windows, startup flash check, live-window review 332 passed, 0 failed. [Details](pr-214/900931c/MANIFEST.md).
 - [pr-209/ab67e7c](pr-209/ab67e7c/) — 2026-12-11, adversarial review fixes and Custom header reserve, 332 checks and nine geometry contracts passed. [Details](pr-209/ab67e7c/MANIFEST.md).
