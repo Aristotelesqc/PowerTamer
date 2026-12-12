@@ -11,6 +11,8 @@ the checks that passed and failed.
 
 ## Runs
 
+- [pr-248/2585a2b](pr-248/2585a2b/) — Keep-awake coffee cup in native Windows WebView2.
+
 - [pr-248/ceb1c0d](pr-248/ceb1c0d/) — Exploratory Settings and update walkthrough. Native Windows WebView2, 31 captures and 50 passing geometry checks.
 
 - [pr-238/db8e1a7](pr-238/db8e1a7/) — native review on the exploratory and default mock profiles. [Details](pr-238/db8e1a7/MANIFEST.md).

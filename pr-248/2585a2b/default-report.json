@@ -1,0 +1,20 @@
+{
+  "status": "pass",
+  "revision": "2585a2bc5a1ece6ab60dd7ae891c065c629e8d84",
+  "summary": [
+    "PASS en navigation uses the Cafe glyph",
+    "PASS en Home quick action uses the Cafe glyph",
+    "PASS en Keep-awake switch uses the Cafe glyph",
+    "PASS en Keep-awake cards uses the Cafe glyph",
+    "PASS fr navigation uses the Cafe glyph",
+    "PASS fr Home quick action uses the Cafe glyph",
+    "PASS fr Keep-awake switch uses the Cafe glyph",
+    "PASS fr Keep-awake cards uses the Cafe glyph"
+  ],
+  "screenshots": [
+    "default-home-en-light-960.png",
+    "default-keep-awake-en-light-960.png",
+    "default-home-fr-dark-960.png",
+    "default-keep-awake-fr-dark-960.png"
+  ]
+}
