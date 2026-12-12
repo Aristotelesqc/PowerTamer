@@ -9,6 +9,10 @@
 const SETTINGS = 'scripts/fixtures/settings-pages.html?simulated=true';
 
 export const CONTRACTS = [
+  {
+    name: 'profiles-monitors', host: 'profiles-monitors.contract.playwright.js',
+    url: `${SETTINGS}&profile=exploratory`, tags: ['exploration', 'layout', 'scenarios'],
+  },
   { name: 'settings-geometry', host: 'settings-geometry.playwright.js', url: SETTINGS, tags: ['navigation', 'layout'] },
   {
     name: 'settings-layout', host: 'settings-layout.contract.playwright.js', url: SETTINGS,
@@ -17,6 +21,10 @@ export const CONTRACTS = [
   {
     name: 'exploration-shell', host: 'exploration-shell.contract.playwright.js',
     url: `${SETTINGS}&profile=exploratory`, tags: ['navigation', 'exploration', 'focus'],
+  },
+  {
+    name: 'exploration-scenarios', host: 'exploration-scenarios.contract.playwright.js',
+    url: `${SETTINGS}&profile=exploratory`, options: { fixtureHooks: true }, tags: ['exploration', 'layout', 'scenarios'],
   },
   {
     name: 'toggle-switch', host: 'toggle-switch.contract.playwright.js', url: SETTINGS,
