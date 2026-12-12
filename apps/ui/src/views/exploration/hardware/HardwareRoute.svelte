@@ -4,6 +4,7 @@
   import { admitted, explorationSession } from '../../../exploration/admission';
   import { defaultScenario, isScenarioId, scenarios, type ScenarioId } from '../../../exploration/scenarios';
   import { t } from '../../../i18n.svelte';
+  import ModulePreferenceGate from '../ModulePreferenceGate.svelte';
   import HardwareSpace from './HardwareSpace.svelte';
 
   let { route, epoch }: { route: 'processor' | 'graphics' | 'cooling'; epoch: string } = $props();
@@ -25,7 +26,9 @@
 </script>
 
 {#if selection}
-  <HardwareSpace {route} {epoch} scenario={scenarios[selection]} scenarioId={selection} />
+  <ModulePreferenceGate id={route} {epoch}>
+    <HardwareSpace {route} {epoch} scenario={scenarios[selection]} scenarioId={selection} />
+  </ModulePreferenceGate>
 {:else}
   <InfoBar title={t(unavailable ? 'hardware-connection-unavailable' : 'hardware-loading')} />
 {/if}

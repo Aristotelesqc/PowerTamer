@@ -84,3 +84,6 @@ hardware-curve-save = Enregistrer la simulation
 hardware-curve-discard = Annuler les modifications
 hardware-curve-saved = Courbe enregistrée pour ce scénario et cette session.
 hardware-curve-error = La courbe simulée n’a pas pu être lue ou enregistrée.
+
+exploration-module-preference-off = Module désactivé dans les paramètres.
+exploration-module-preference-unavailable = Préférence du module indisponible.

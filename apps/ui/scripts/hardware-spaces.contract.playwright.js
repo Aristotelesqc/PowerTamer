@@ -28,17 +28,19 @@ async (page, { geometry, command, revision, captures } = {}) => {
     locale = next;
   }
 
-  async function scenario(id, route) {
-    // The scenario editor is reviewed by its own contract. Use the same mock-only
-    // adapter as that editor so this hardware contract can also run independently.
-    await page.evaluate(async (id) => {
+  async function setPreview(key, value) {
+    await page.evaluate(async ({ key, value }) => {
       const invoke = (method, params) => window.__TAURI_INTERNALS__.invoke(method, params);
       const admission = await invoke('exploration_admission', {});
       if (!admission.eligible || admission.profile !== 'exploratory' || !admission.connection_epoch) {
         throw new Error('The hardware harness needs a verified exploratory connection');
       }
-      await invoke('exploration_set', { connectionEpoch: admission.connection_epoch, key: 'scenario.selected', value: id });
-    }, id);
+      await invoke('exploration_set', { connectionEpoch: admission.connection_epoch, key, value });
+    }, { key, value });
+  }
+
+  async function scenario(id, route) {
+    await setPreview('scenario.selected', id);
     await open('home');
     await open(route);
   }
@@ -112,6 +114,11 @@ async (page, { geometry, command, revision, captures } = {}) => {
   await scenario('sensor-gaps', 'cooling');
   await main.getByText('Fan control requires permission in this scenario.', { exact: true }).waitFor();
   if (await main.getByRole('slider').count()) throw new Error('A denied scenario must have no curve controls');
+  await setPreview('module.cooling', 'off');
+  await scenario('hybrid', 'cooling');
+  await main.getByText('Module disabled in Settings.', { exact: true }).waitFor();
+  if (await main.getByRole('button', { name: /Fan curve/ }).count()) throw new Error('An off module must not offer fan commands');
+  await setPreview('module.cooling', 'on');
   await scenario('modules-off', 'cooling');
   await main.getByText('Module disabled', { exact: true }).waitFor();
 
