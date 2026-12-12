@@ -236,6 +236,68 @@ pub(crate) fn decide(
     }
 }
 
+/// The three user-facing modes of ADR 0025 §1, mapped onto the ADR 0009 §3 policies.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum UpdateMode {
+    Automatic,
+    Ask,
+    Manual,
+}
+
+impl UpdateMode {
+    pub(crate) fn policy(self) -> &'static str {
+        match self {
+            Self::Automatic => "auto_stage_and_apply",
+            Self::Ask => "download_and_prompt",
+            Self::Manual => "disabled",
+        }
+    }
+}
+
+/// Accepts an explicit, user-confirmed move to an older build (ADR 0025 §3).
+///
+/// Only the running-build check and the high-water marks are waived, and only for this target.
+/// Signature and shape checks happened in [`parse_verified`]. The `stable_base_floor` and the
+/// schema ceilings against the data already on disk are never waived, so an older build that
+/// cannot read the config or journal is refused and nothing is converted.
+pub(crate) fn decide_downgrade(
+    manifest: &Manifest,
+    running: &SemVer,
+    stable_base_floor: &SemVer,
+    on_disk_schemas: (u32, u32),
+    user_confirmed: bool,
+) -> Result<(), UpdateError> {
+    if !user_confirmed {
+        return Err(UpdateError::RollbackBlocked);
+    }
+    let candidate = manifest.semver().ok_or(UpdateError::ArchiveInvalid)?;
+    if &candidate >= running {
+        return Err(UpdateError::ArchiveInvalid);
+    }
+    if manifest.channel == Channel::Stable && &candidate < stable_base_floor {
+        return Err(UpdateError::RollbackBlocked);
+    }
+    if manifest.schema_ceilings.config < on_disk_schemas.0
+        || manifest.schema_ceilings.journal < on_disk_schemas.1
+    {
+        return Err(UpdateError::ArchiveInvalid);
+    }
+    Ok(())
+}
+
+/// Picks the retained build that ran before the current one, for the single "revert to
+/// previous version" action. `previous` is the exact version string from the local install
+/// record; `None` is returned when that build is not among the verified retained manifests.
+pub(crate) fn revert_target<'a>(
+    previous: Option<&str>,
+    retained: &'a [Manifest],
+) -> Option<&'a Manifest> {
+    let previous = previous?;
+    retained
+        .iter()
+        .find(|manifest| manifest.version == previous)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -430,5 +492,59 @@ wLMDjy9FLAuxZ3q4NlEvkgtyhrr0gtTu6KC4KBJdITbbOeAi1zBIYo0v4iTgt8jJpIidRJnp94ABQkJA
             ),
             Err(UpdateError::RollbackBlocked)
         );
+    }
+
+    #[test]
+    fn downgrade_needs_confirmation_an_older_target_and_readable_data() {
+        let older = manifest("dev", "0.1.0-dev.5+abc1234");
+        let running = sv("0.1.0-dev.9+ccccccc");
+        let floor = sv("0.1.0");
+        assert_eq!(
+            decide_downgrade(&older, &running, &floor, (1, 1), true),
+            Ok(())
+        );
+        assert_eq!(
+            decide_downgrade(&older, &running, &floor, (1, 1), false),
+            Err(UpdateError::RollbackBlocked)
+        );
+        assert_eq!(
+            decide_downgrade(&older, &sv("0.1.0-dev.5+zzzzzzz"), &floor, (1, 1), true),
+            Err(UpdateError::ArchiveInvalid)
+        );
+        // On-disk journal schema 2 is newer than this build's ceiling of 1.
+        assert_eq!(
+            decide_downgrade(&older, &running, &floor, (1, 2), true),
+            Err(UpdateError::ArchiveInvalid)
+        );
+    }
+
+    #[test]
+    fn downgrade_never_goes_below_the_stable_floor() {
+        let stable = manifest("stable", "0.1.0");
+        assert_eq!(
+            decide_downgrade(&stable, &sv("0.3.0"), &sv("0.2.0"), (1, 1), true),
+            Err(UpdateError::RollbackBlocked)
+        );
+    }
+
+    #[test]
+    fn revert_target_is_the_exact_previous_build_if_retained() {
+        let retained = [
+            manifest("dev", "0.1.0-dev.5+abc1234"),
+            manifest("dev", "0.1.0-dev.6+def5678"),
+        ];
+        assert_eq!(
+            revert_target(Some("0.1.0-dev.5+abc1234"), &retained).map(|m| m.version.as_str()),
+            Some("0.1.0-dev.5+abc1234")
+        );
+        assert!(revert_target(Some("0.1.0-dev.4+0000000"), &retained).is_none());
+        assert!(revert_target(None, &retained).is_none());
+    }
+
+    #[test]
+    fn modes_map_to_the_adr_0009_policies() {
+        assert_eq!(UpdateMode::Automatic.policy(), "auto_stage_and_apply");
+        assert_eq!(UpdateMode::Ask.policy(), "download_and_prompt");
+        assert_eq!(UpdateMode::Manual.policy(), "disabled");
     }
 }
