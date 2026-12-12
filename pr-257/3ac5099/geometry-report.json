@@ -1,0 +1,339 @@
+{
+  "status": "pass",
+  "summary": [
+    "PASS activity-observing-en-light root-no-inline-overflow (tolerance 0.5 px, dpr 1.0000000298023224, text 1, 960x850, en, light, webview2)",
+    "PASS activity-observing-en-light main-no-inline-overflow (tolerance 0.5 px, dpr 1.0000000298023224, text 1, 960x850, en, light, webview2)",
+    "PASS activity-unresolved-fr-dark-480-200 root-no-inline-overflow (tolerance 0.5 px, dpr 1.0000000298023224, text 2, 480x850, fr, dark, webview2)",
+    "PASS activity-unresolved-fr-dark-480-200 main-no-inline-overflow (tolerance 0.5 px, dpr 1.0000000298023224, text 2, 480x850, fr, dark, webview2)"
+  ],
+  "reports": [
+    {
+      "schema": "ui-geometry-report/1",
+      "scenario": "activity-observing-en-light",
+      "component": "Exploratory Observation",
+      "status": "pass",
+      "policy": {
+        "unit": "CSS px",
+        "defaultTolerancePx": 0.5,
+        "structuralShiftPx": 1,
+        "settled": "reducedMotion reduce, no running finite animation on the subject, its subtree or ancestors, then two animation frames"
+      },
+      "environment": {
+        "viewport": {
+          "width": 960,
+          "height": 850
+        },
+        "devicePixelRatio": 1.0000000298023224,
+        "textScale": 1,
+        "theme": "light",
+        "locale": "en",
+        "runtime": "webview2",
+        "revision": "3ac5099df7bd45fe64cf29a28e4eb2c78873636e",
+        "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36 Edg/158.0.0.0"
+      },
+      "command": "Capture-MockWindow.ps1 -MockProfile exploratory -GeometryTest apps/ui/scripts/exploratory-observation.contract.playwright.js",
+      "states": [
+        "visible"
+      ],
+      "results": [
+        {
+          "invariant": "root-no-inline-overflow",
+          "kind": "no-overflow",
+          "subject": "root",
+          "status": "pass",
+          "tolerance": 0.5,
+          "exceptions": [],
+          "observations": [
+            {
+              "state": "visible",
+              "subject": "root",
+              "property": "inline",
+              "expected": 0,
+              "observed": 0,
+              "delta": 0,
+              "unit": "px",
+              "scroll": {
+                "scrollWidth": 960,
+                "clientWidth": 960,
+                "scrollHeight": 850,
+                "clientHeight": 850
+              },
+              "tolerance": 0.5,
+              "structural": false,
+              "status": "pass"
+            }
+          ]
+        },
+        {
+          "invariant": "main-no-inline-overflow",
+          "kind": "no-overflow",
+          "subject": "main",
+          "status": "pass",
+          "tolerance": 0.5,
+          "exceptions": [],
+          "observations": [
+            {
+              "state": "visible",
+              "subject": "main",
+              "property": "inline",
+              "expected": 0,
+              "observed": 0,
+              "delta": 0,
+              "unit": "px",
+              "scroll": {
+                "scrollWidth": 680,
+                "clientWidth": 680,
+                "scrollHeight": 485,
+                "clientHeight": 485
+              },
+              "tolerance": 0.5,
+              "structural": false,
+              "status": "pass"
+            }
+          ]
+        }
+      ],
+      "snapshots": [
+        {
+          "state": "visible",
+          "subjects": {
+            "root": {
+              "rect": {
+                "x": 0,
+                "y": 0,
+                "width": 960,
+                "height": 675.96875
+              },
+              "viewportRect": {
+                "x": 0,
+                "y": 0,
+                "width": 960,
+                "height": 675.96875
+              },
+              "padding": {
+                "top": 0,
+                "right": 0,
+                "bottom": 0,
+                "left": 0
+              },
+              "border": {
+                "top": 0,
+                "right": 0,
+                "bottom": 0,
+                "left": 0
+              },
+              "scroll": {
+                "scrollWidth": 960,
+                "clientWidth": 960,
+                "scrollHeight": 850,
+                "clientHeight": 850
+              }
+            },
+            "main": {
+              "rect": {
+                "x": 280,
+                "y": 0,
+                "width": 680,
+                "height": 485.3125
+              },
+              "viewportRect": {
+                "x": 280,
+                "y": 0,
+                "width": 680,
+                "height": 485.3125
+              },
+              "padding": {
+                "top": 24,
+                "right": 36,
+                "bottom": 40,
+                "left": 36
+              },
+              "border": {
+                "top": 0,
+                "right": 0,
+                "bottom": 0,
+                "left": 0
+              },
+              "scroll": {
+                "scrollWidth": 680,
+                "clientWidth": 680,
+                "scrollHeight": 485,
+                "clientHeight": 485
+              }
+            }
+          }
+        }
+      ],
+      "summary": [
+        "PASS activity-observing-en-light root-no-inline-overflow (tolerance 0.5 px, dpr 1.0000000298023224, text 1, 960x850, en, light, webview2)",
+        "PASS activity-observing-en-light main-no-inline-overflow (tolerance 0.5 px, dpr 1.0000000298023224, text 1, 960x850, en, light, webview2)"
+      ]
+    },
+    {
+      "schema": "ui-geometry-report/1",
+      "scenario": "activity-unresolved-fr-dark-480-200",
+      "component": "Exploratory Observation",
+      "status": "pass",
+      "policy": {
+        "unit": "CSS px",
+        "defaultTolerancePx": 0.5,
+        "structuralShiftPx": 1,
+        "settled": "reducedMotion reduce, no running finite animation on the subject, its subtree or ancestors, then two animation frames"
+      },
+      "environment": {
+        "viewport": {
+          "width": 480,
+          "height": 850
+        },
+        "devicePixelRatio": 1.0000000298023224,
+        "textScale": 2,
+        "theme": "dark",
+        "locale": "fr",
+        "runtime": "webview2",
+        "revision": "3ac5099df7bd45fe64cf29a28e4eb2c78873636e",
+        "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36 Edg/158.0.0.0"
+      },
+      "command": "Capture-MockWindow.ps1 -MockProfile exploratory -GeometryTest apps/ui/scripts/exploratory-observation.contract.playwright.js",
+      "states": [
+        "visible"
+      ],
+      "results": [
+        {
+          "invariant": "root-no-inline-overflow",
+          "kind": "no-overflow",
+          "subject": "root",
+          "status": "pass",
+          "tolerance": 0.5,
+          "exceptions": [],
+          "observations": [
+            {
+              "state": "visible",
+              "subject": "root",
+              "property": "inline",
+              "expected": 0,
+              "observed": 0,
+              "delta": 0,
+              "unit": "px",
+              "scroll": {
+                "scrollWidth": 465,
+                "clientWidth": 465,
+                "scrollHeight": 1848,
+                "clientHeight": 850
+              },
+              "tolerance": 0.5,
+              "structural": false,
+              "status": "pass"
+            }
+          ]
+        },
+        {
+          "invariant": "main-no-inline-overflow",
+          "kind": "no-overflow",
+          "subject": "main",
+          "status": "pass",
+          "tolerance": 0.5,
+          "exceptions": [],
+          "observations": [
+            {
+              "state": "visible",
+              "subject": "main",
+              "property": "inline",
+              "expected": 0,
+              "observed": 0,
+              "delta": 0,
+              "unit": "px",
+              "scroll": {
+                "scrollWidth": 465,
+                "clientWidth": 465,
+                "scrollHeight": 1752,
+                "clientHeight": 1752
+              },
+              "tolerance": 0.5,
+              "structural": false,
+              "status": "pass"
+            }
+          ]
+        }
+      ],
+      "snapshots": [
+        {
+          "state": "visible",
+          "subjects": {
+            "root": {
+              "rect": {
+                "x": 0,
+                "y": 0,
+                "width": 464.66668701171875,
+                "height": 1848.21875
+              },
+              "viewportRect": {
+                "x": 0,
+                "y": 0,
+                "width": 464.66668701171875,
+                "height": 1848.21875
+              },
+              "padding": {
+                "top": 0,
+                "right": 0,
+                "bottom": 0,
+                "left": 0
+              },
+              "border": {
+                "top": 0,
+                "right": 0,
+                "bottom": 0,
+                "left": 0
+              },
+              "scroll": {
+                "scrollWidth": 465,
+                "clientWidth": 465,
+                "scrollHeight": 1848,
+                "clientHeight": 850
+              }
+            },
+            "main": {
+              "rect": {
+                "x": 0,
+                "y": 96,
+                "width": 464.66668701171875,
+                "height": 1752.21875
+              },
+              "viewportRect": {
+                "x": 0,
+                "y": 96,
+                "width": 464.66668701171875,
+                "height": 1752.21875
+              },
+              "padding": {
+                "top": 48,
+                "right": 32,
+                "bottom": 80,
+                "left": 32
+              },
+              "border": {
+                "top": 0,
+                "right": 0,
+                "bottom": 0,
+                "left": 0
+              },
+              "scroll": {
+                "scrollWidth": 465,
+                "clientWidth": 465,
+                "scrollHeight": 1752,
+                "clientHeight": 1752
+              }
+            }
+          }
+        }
+      ],
+      "summary": [
+        "PASS activity-unresolved-fr-dark-480-200 root-no-inline-overflow (tolerance 0.5 px, dpr 1.0000000298023224, text 2, 480x850, fr, dark, webview2)",
+        "PASS activity-unresolved-fr-dark-480-200 main-no-inline-overflow (tolerance 0.5 px, dpr 1.0000000298023224, text 2, 480x850, fr, dark, webview2)"
+      ]
+    }
+  ],
+  "screenshots": [
+    "activity-observing-en-light.png",
+    "activity-unresolved-fr-dark-480-200.png"
+  ]
+}
