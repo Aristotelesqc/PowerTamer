@@ -2,7 +2,7 @@
 
 RenderRail is PowerTamer's repository-native graphical development harness. It grows alongside the actual application, using its real components and rendering. This is development infrastructure, not a new end-user product.
 
-- [VISION.md](VISION.md): owner-directed long-term vision, architecture direction and illustrative diagrams; not a specification of shipped capabilities.
+- [VISION.md](VISION.md): long-term vision recorded at the owner's request, explicit owner directions and open architecture proposals; not a specification of shipped capabilities.
 - [DESIGN.md](DESIGN.md): scoped initial design direction for RenderRail's own tooling UI, independent of the host's [DESIGN.md](../../../DESIGN.md).
 - [Parent workstream #202](https://github.com/Aristotelesqc/PowerTamer/issues/202): live status, scoped sub-issues and acceptance.
 - [UI README](../README.md#geometry-harness): existing commands, fixtures, contracts, report schemas, CDP inspection and native evidence workflow.
@@ -15,7 +15,8 @@ Snapshot of the existing code and issue/PR records at [`feedc7ff`](https://githu
 | --- | --- |
 | [`../scripts/geometry/core.mjs`](../scripts/geometry/core.mjs) | Pure serializable geometry/invariants and reports; no host or browser imports. |
 | [`../scripts/geometry/adapter.mjs`](../scripts/geometry/adapter.mjs), [`overlay.mjs`](../scripts/geometry/overlay.mjs) | Playwright/CDP measurement and passive injected bounds/grid/spacing overlay. |
-| [`../scripts/geometry/inspector.mjs`](../scripts/geometry/inspector.mjs), [`digest.mjs`](../scripts/geometry/digest.mjs) | Source/box/layout inspection when available; digest and paired comparison logic. Attribution limitations must be explicit; do not infer verified causes. |
+| [`../scripts/geometry/inspector.mjs`](../scripts/geometry/inspector.mjs) | Source/box/layout inspection when available. Attribution limitations must be explicit; do not infer verified causes. |
+| [`../scripts/geometry/report-digest.mjs`](../scripts/geometry/report-digest.mjs), [`digest.mjs`](../scripts/geometry/digest.mjs) | Pure digest/comparison logic used by the gallery and runner, plus its Node CLI. |
 | [`Gallery.svelte`](Gallery.svelte), [`Lab.svelte`](Lab.svelte), [`lab-components.ts`](lab-components.ts) | Development-only gallery, component lab, fixture frame controls, inspector and report panel. |
 | [`../scripts/fixtures/scenarios.js`](../scripts/fixtures/scenarios.js) | Eleven named browser fixture scenarios at the recorded baseline, application mode and layout contracts. |
 | [`../scripts/geometry/contracts.mjs`](../scripts/geometry/contracts.mjs), [`run-contracts.mjs`](../scripts/geometry/run-contracts.mjs) | Contract registry, unified browser geometry command and CI artifacts. |
@@ -36,7 +37,7 @@ pnpm --dir apps/ui run test:geometry -- --list
 pnpm --dir apps/ui run test:geometry
 ```
 
-The unified command starts its own dev server; stop the manual dev server first if its port conflicts. The gallery and Lab exercise real components and named fixtures; browser runs are geometry evidence, not native Windows visual acceptance. See the [UI README](../README.md#live-window-check) and [geometry harness instructions](../README.md#geometry-harness) for the existing verified isolated WebView2 attachment, capture, report digest, comparison and cleanup commands. Never attach tools to the live product instance.
+The unified command starts its own Vite server on a separate port (14200 by default, with fallback if occupied), so the manual gallery server on 1420 can keep running. The gallery and Lab exercise real components and named fixtures; browser runs are geometry evidence, not native Windows visual acceptance. See the [UI README](../README.md#live-window-check) and [geometry harness instructions](../README.md#geometry-harness) for the existing verified isolated WebView2 attachment, capture, report digest, comparison and cleanup commands. Never attach tools to the live product instance.
 
 ## Gallery choice and research evidence
 
@@ -44,4 +45,4 @@ The completed scopes [#217](https://github.com/Aristotelesqc/PowerTamer/issues/2
 
 ## Boundaries
 
-The workbench is still evolving. Its proposed independent Material 3-inspired chrome, independent theme, in-context version swaps, WYSIWYG sandbox, named branching explorations and optional perception are future directions, not claims about this code. Shared repository rules, approved ADRs, localization, CSS architecture, security, isolated mock admission and review requirements remain in force. The tooling is not permitted to exercise real system authority. Reuse existing tools before adding dependencies, and keep development artifacts out of stable builds.
+RenderRail development stays inside PowerTamer until an explicit owner decision to extract it; the current documentation does not authorize moving implementation elsewhere. The workbench is still evolving. Its proposed independent Material 3-inspired chrome, independent theme, in-context version swaps, WYSIWYG sandbox, named branching explorations and optional perception are future directions, not claims about this code. Shared repository rules, approved ADRs, localization, CSS architecture, security, isolated mock admission and review requirements remain in force. The tooling is not permitted to exercise real system authority. Reuse existing tools before adding dependencies, and keep development artifacts out of stable builds.

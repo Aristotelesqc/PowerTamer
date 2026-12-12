@@ -1,8 +1,18 @@
 # RenderRail: vision and development direction
 
-**Status:** owner-directed long-term vision and research input, not an ADR, a release gate, a claim of implementation, or a blocking dependency for #198. The [parent workstream](https://github.com/Aristotelesqc/PowerTamer/issues/202) is the live issue tracker. [README.md](README.md) maps the current tooling and [DESIGN.md](DESIGN.md) defines the initial, scoped tooling design direction. Accepted ADRs and product contracts govern all implementation.
+**Status:** long-term vision and research input recorded at the owner's request, not an ADR, a release gate, a claim of implementation, or a blocking dependency for #198. The [parent workstream](https://github.com/Aristotelesqc/PowerTamer/issues/202) is the live issue tracker. [README.md](README.md) maps the current tooling and [DESIGN.md](DESIGN.md) defines the initial, scoped tooling design direction. Accepted ADRs and product contracts govern all implementation.
 
-**Provenance:** migrated by ChatGPT at the owner's request from the body of #202 (2026-12-12T18:15:27Z), after independent documentation review. All six Mermaid diagrams, text mockups, operation examples, schemas, constraints, design principles and future slices are preserved. Historical first-slice planning is explicitly labeled; the live status, sub-issues and parent acceptance belong to #202. Implementation baseline: [`feedc7ff`](https://github.com/Aristotelesqc/PowerTamer/tree/feedc7ff4f743cd1a098177daebd60129638ebb4). The owner-approved triage in [the parent comment](https://github.com/Aristotelesqc/PowerTamer/issues/202#issuecomment-7641744211) remains in force: build useful slices from real host needs; no standalone framework or native scenario expansion without a concrete need. Later owner discussions extended the long-term direction, not the current release or implementation scope.
+**Provenance:** migrated by ChatGPT at the owner's request from the body of #202 (2026-12-12T18:15:27Z), following the documentation audit discussed on #202 and reviewed in [PR #259](https://github.com/Aristotelesqc/PowerTamer/pull/259), including [Claude's governance review](https://github.com/Aristotelesqc/PowerTamer/pull/259#pullrequestreview-6314737441) and [Gemini's architectural review](https://github.com/Aristotelesqc/PowerTamer/pull/259#pullrequestreview-6314756988). All six Mermaid diagrams, text mockups, operation examples, schemas, constraints, design principles and future slices are preserved. Historical first-slice planning is explicitly labeled; the live status, sub-issues and parent acceptance belong to #202. Implementation baseline: [`feedc7ff`](https://github.com/Aristotelesqc/PowerTamer/tree/feedc7ff4f743cd1a098177daebd60129638ebb4). The owner-approved triage in [the parent comment](https://github.com/Aristotelesqc/PowerTamer/issues/202#issuecomment-7641744211) remains in force: build useful slices from real host needs; no standalone framework or native scenario expansion without a concrete need. Later owner discussions extended the long-term direction, not the current release or implementation scope.
+
+## Owner decisions and scope of proposals
+
+The following are explicit owner directions recorded from the discussions and the linked triage. They do not amend accepted ADRs or approve particular implementations. The remainder of this document is ChatGPT's record and elaboration of those discussions, including candidate interfaces, examples, architecture hypotheses, sequencing and design suggestions. Those details remain open to critical review, feasibility evidence and the normal decision process.
+
+- The [2026-12-12 owner-authorized triage](https://github.com/Aristotelesqc/PowerTamer/issues/202#issuecomment-7641744211) remains in force: keep the workstream open, use the existing harness on product work, and avoid premature framework extraction or native scenario infrastructure expansion.
+- 2026-12-12: the harness is named **RenderRail**. Develop it inside PowerTamer for now, as repository-native, bottom-up, LLM-first design infrastructure that evolves with the real project. No extraction or migration is authorized.
+- 2026-12-12: the owner wants visual exploration on actual components, including a reversible sandbox, named and annotated versions, tags, and agent access to the same capabilities. The detailed operations and storage/transport designs below are proposals, not settled implementation decisions.
+- 2026-12-12: the harness must have its own visual identity and its own DESIGN.md in the harness directory, distinct from the host's design authority. Reuse the host-compatible stack to avoid multiplying dependencies. Material 3 was suggested as a candidate visual reference, not a fixed palette, final design or approved component library.
+- 2026-12-12: preserve the findings of the architectural discussions, diagrams and rationale in versioned documentation; study Vision-as-a-Tool in the independent research issue #258.
 
 ## Need and owner direction
 
@@ -14,7 +24,7 @@ This is deliberate preventive investment in tooling, not purely reactive tooling
 
 ## Founding principles: native design infrastructure for agentic software development
 
-> **Owner direction, clarified by ChatGPT on 2026-12-12.** The harness is a software abstraction and design layer integrated into the host project's own repository and development lifecycle. It is not a separate design application into which the project is imported. Even if the reusable tooling is eventually extracted into a separately maintained package or repository, each host should consume it as native development infrastructure.
+> **Recorded by ChatGPT from discussions with the owner on 2026-12-12.** Details are proposals unless explicitly recorded under [Owner decisions and scope of proposals](#owner-decisions-and-scope-of-proposals). The harness is a software abstraction and design layer integrated into the host project's own repository and development lifecycle. It is not a separate design application into which the project is imported. Even if the reusable tooling is eventually extracted into a separately maintained package or repository, each host should consume it as native development infrastructure.
 
 The direction is **bottom-up, repository-native, LLM-first and design-in-the-loop**.
 
@@ -166,7 +176,7 @@ Agnosticism is a design constraint, not a framework to build now: a function tha
 
 ### 2. Build a project-agnostic graphical development harness
 
-PowerTamer is the first host and dogfooding environment, not the architectural limit. Keep the harness in this repository, with explicit internal package/module boundaries and no dependency from its generic core on PowerTamer application code, domain types or tokens. Extract it only when mature and exercised against a second concrete host. Do not create a new repository, publish packages, or implement speculative React/Vue/native-renderer support now.
+PowerTamer is the first host and dogfooding environment, not the architectural limit. Keep the harness in this repository, with explicit internal package/module boundaries and no dependency from its generic core on PowerTamer application code, domain types or tokens. Extract it only when mature and exercised against a second concrete host. Do not move implementation work out of PowerTamer, publish packages, or implement speculative React/Vue/native-renderer support now. Extraction remains an explicit future owner decision.
 
 Proposed boundaries (a direction, to be refined by use; an ADR only if a real architecture decision appears):
 
@@ -215,7 +225,7 @@ Contracts, tolerances, coordinate spaces (CSS vs physical pixels), interaction t
 
 ## Expanded vision: a shared visual development workbench for humans and agents
 
-> **Owner direction, recorded by ChatGPT following discussion on 2026-12-12.** The following extends the three pillars above. It is a long-term product direction for the tooling, not an instruction to implement everything now, not a new release requirement, and not a prerequisite for #198. The current UI exploration round should continue uninterrupted. Scope and validate individual slices after that round; make architectural decisions separately where required.
+> **Recorded by ChatGPT from discussions with the owner on 2026-12-12.** Details are proposals unless explicitly recorded under [Owner decisions and scope of proposals](#owner-decisions-and-scope-of-proposals). The following extends the three pillars above. It is a long-term product direction for the tooling, not an instruction to implement everything now, not a new release requirement, and not a prerequisite for #198. The current UI exploration round should continue uninterrupted. Scope and validate individual slices after that round; make architectural decisions separately where required.
 
 ### 4. Versioned components as durable design assets
 
@@ -227,7 +237,7 @@ The objective is reversible visual iteration. A page asks for a component by a s
 - Retain accepted visual baselines; create a new version for a material design alternative rather than overwriting the baseline. Iterate freely on unaccepted drafts and make common correctness/security fixes across selectable versions when needed. Do not create a new immutable version for every trivial change or keep broken historical versions selectable indefinitely.
 - Every version has representative scenarios, notes on the design changes, and applicable contracts. Every component identity has a concise guide: purpose, appropriate and inappropriate uses, public interface, states, accessibility, related components and owner decisions. Keep these discoverable to agents and humans from the same catalogue, without maintaining conflicting duplicate documentation.
 - Verify the manifest and catalogue agree, a version change does not require editing its consumers or hard-coded test expectations, and unselected alternatives (including their styles) and development overrides are excluded from stable artifacts. Native comparisons of materially different compositions still matter.
-- Evaluate the SettingsCard experiment (draft PR #253 at the recorded baseline; not part of `dev`) through the existing review process, then grow the mechanism as real components need it. Avoid a wholesale migration or a generic registry framework before the first few real uses justify it.
+- Evaluate the SettingsCard experiment (draft PR #253 at the recorded baseline; not part of `dev`) through the existing review process. At the recorded head `e0920cd`, the manifest-driven Vite aliases and multiple version-specific stylesheets change ADR 0002's one-file-per-primitive ownership and stylesheet entry-point rules. If retaining that design, settle the scoped change in a separate accepted ADR extending or partially superseding the affected rules before dependent code merges; otherwise demonstrate a conforming design. Verify version-independent public semantic anchors, actual manifest selection, both implementations' applicable host contracts and stable bundle exclusion. Then grow the mechanism as real components need it. Avoid a wholesale migration or a generic registry framework before the first few real uses justify it.
 
 ```mermaid
 flowchart TD
@@ -490,6 +500,21 @@ For each delivered slice demonstrate a concrete use case rather than merely addi
 
 **Do not treat this roadmap as a new blocking PR stack.** Continue #198 and the current exploration work independently. Open one-level sub-issues when the coordinator scopes useful slices, preserve existing status/priority decisions, and record material deferred work. Use a separate ADR for changes to runtime, security, storage or authority boundaries; ordinary visual exploration and design refinements do not require an ADR per adjustment.
 
+
+## Architectural questions to resolve as the next slices mature
+
+The [architectural audit of PR #259](https://github.com/Aristotelesqc/PowerTamer/pull/259#pullrequestreview-6314756988) raises six useful tensions. The following records review inputs and candidate responses, **not** accepted architecture, a blocking stack, or new work assigned to current implementation PRs. Revalidate findings at the revision of the affected slice.
+
+| Question | Candidate direction and guard |
+| --- | --- |
+| Shared operation model and current composition | The current Playwright CLI composition serializes factory functions; the runner evaluates the composed function and the gallery uses iframe evaluation. Before scaling shared GUI/CLI operations, evaluate normal modules, an existing-build-tool bundled injection entry or a typed message bridge. Avoid broad eval or unsafe CSP exceptions; validate message origins, target identity, operation schemas and lifecycle. Do not replace a working small tool merely for architectural tidiness. |
+| Browser and native scenario drift | Browser fixtures and Rust native mock scenarios currently use different execution paths. Where a real native workflow needs matching scenario semantics, evaluate shared declarative data or a checked mapping with parity tests, rather than duplicate fixtures indefinitely. A common payload is a hypothesis, not a decision; respect the conformance/exploratory authority split, generation checks and owner triage against speculative native expansion. |
+| Version-specific selectors | Prefer stable semantic component and slot anchors for shared behavior/layout contracts, with version-specific assertions where visual differences are intentional. Candidate names include data-ui-component, data-ui-version and data-ui-slot. The draft #253 selection test assumes v1 as the manifest default and existing contracts use v1-specific classes; address the actual selected build, both variants and applicable full-page contracts in its review. |
+| Version switching | Keep reviewed default selection static where required for shipping and reproducible conformance. Evaluate a separate development-only runtime resolver with verified exploratory admission, generation revocation and actual stable artifact exclusion. A compile-time flag alone is not runtime authorization; ADR 0022 permits both mock profiles within compatible development builds, so do not infer a separate conformance build or rely only on a route flag. |
+| Workbench isolation | Retain the current browser iframe where it serves fast iteration. A separate native companion surface controlling an isolated WebView2 target via narrowly scoped operations is a promising candidate, not a selected topology. Compare it with other host-compatible approaches against CSP, trusted target admission, viewport/DPI invariance, focus and lifecycle; do not add a network-facing debug or command server. |
+| Sandbox representation and tooling cost | Start with a small set of validated semantic/parametric overrides (spacing, width, spans, order, compatible version) and anchored annotations. Retain direct manipulation as a longer-term user-facing goal, translating handles to semantic operations when practical and explicitly labeling exploratory pixel offsets as provisional intent. Keep the initial tooling token set and primitives lean, expanding through dogfooding; the owner wants an independent design language, not an exhaustive Material library or a requirement to wait for a second host. |
+
+Native validation remains a separate obligation. Improve reproducible capture and pairing through existing #210 and #213, and review the integrated product under AGENTS.md. Browser evidence, native geometry, visual acceptance and accessibility are distinct; none of these questions alone requires freezing unrelated product work.
 
 ## Reuse before implementation
 
