@@ -7,6 +7,8 @@ import { realSettingsSnapshots, setting } from './settings-snapshots.js';
 import '../../src/styles/index.css';
 
 let epoch = 1;
+let connected = true;
+const experimental = new Map();
 const requests = [];
 const tierBounds = {
   away_idle_override_sec: [60, 7200],
@@ -79,6 +81,8 @@ async function change(section, update) {
 }
 
 async function disconnect() {
+  connected = false;
+  experimental.clear();
   await emit('sections-resynced', null);
   epoch++;
   for (const [section, before] of sections) {
@@ -86,12 +90,28 @@ async function disconnect() {
   }
 }
 
-const resync = () => emit('sections-resynced', { sections: [...sections.values()] });
+const resync = () => {
+  connected = true;
+  return emit('sections-resynced', { sections: [...sections.values()] });
+};
 
 let nextWrite;
 // nextWrite('hold') keeps the next write pending, as a busy state, until releaseWrite().
 let releaseWrite;
-mockIPC(async (command, { params } = {}) => {
+mockIPC(async (command, { params, connectionEpoch, key, value } = {}) => {
+  if (command.startsWith('exploration_')) {
+    const profile = new URLSearchParams(location.search).get('profile');
+    const eligible = connected && profile === 'exploratory';
+    if (command === 'exploration_admission') {
+      return { eligible, profile, connection_epoch: eligible ? String(epoch) : null };
+    }
+    if (!eligible || connectionEpoch !== String(epoch)) throw new Error('Unverified fixture generation');
+    if (command === 'exploration_get') return experimental.get(key) ?? null;
+    if (command === 'exploration_set') {
+      experimental.set(key, value);
+      return;
+    }
+  }
   if (command === 'section_list' || command === 'section_get') {
     reads.push({ command, params });
     return command === 'section_list' ? { sections: [...sections.values()] } : sections.get(params.section);

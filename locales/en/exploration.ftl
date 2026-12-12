@@ -27,3 +27,24 @@ exploration-summary-lighting = Lighting profiles tied to PowerTamer profiles and
 exploration-summary-activity = Tier changes, applied and restored changes, and the observation mode.
 exploration-summary-control = For each resource, which tool owns it, what PowerTamer does and why.
 exploration-summary-alerts = Alert rules on measured state and where they are delivered.
+
+# Activity and simulated observation mode
+observation-title = Observation mode
+observation-description = Preview automatic policy decisions for all modules. Keep-awake remains under its own switch.
+observation-state-off = Observation is off
+observation-detail-off = Start observation to see a simulated decision.
+observation-state-entering = Preparing to observe
+observation-detail-entering = New policy actions are held while existing claims are reconciled in the simulation. Keep-awake remains independent.
+observation-state-settled = Observation is active
+observation-detail-settled = Automatic policy actions are recorded as examples. Keep-awake remains independent.
+observation-state-unresolved = Observation · recovery unresolved
+observation-detail-unresolved = In this scenario, the resource could not be handed back safely. New policy actions remain on hold. Keep-awake remains independent.
+observation-decisions = Simulated decisions
+observation-no-decisions = There are no decisions in this run yet.
+observation-no-unresolved = No decision was recorded because recovery remains unresolved.
+observation-time = { DATETIME($at, hour: "numeric", minute: "2-digit", second: "2-digit") }
+observation-example-title = Would apply a light processor limit
+observation-example-detail = Drowsy · Unattended and sustained low processor load. Example target: processor performance.
+observation-open = View decisions
+observation-stop = Stop observing
+observation-unavailable = Observation is unavailable for this session.
