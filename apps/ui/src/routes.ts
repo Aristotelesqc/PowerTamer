@@ -17,7 +17,7 @@ export interface RouteView {
 const integrated = {
   status: { title: 'status-title', icon: '' }, // Info
   tiers: { title: 'tiers-title', icon: '' }, // PowerButton
-  keepAwake: { title: 'keep-awake-title', icon: '' }, // QuietHours
+  keepAwake: { title: 'keep-awake-title', icon: '\uEC32' }, // Cafe
   general: { title: 'general-title', icon: '' }, // Settings
 } satisfies Record<SettingsPage, { title: string; icon: string }>;
 
