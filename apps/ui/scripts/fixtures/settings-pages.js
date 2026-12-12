@@ -217,7 +217,10 @@ window.settingsFixture = {
 };
 // ?system=fr emulates a French Windows display language for the inherited choices.
 const systemLanguage = new URLSearchParams(location.search).get('system') ?? 'en';
-mount(SettingsView, { target: document.body, props: { systemLanguage } });
+// ?profile=exploratory mounts the exploratory shell exactly as a mock-capable host would.
+const exploration = new URLSearchParams(location.search).get('profile') === 'exploratory'
+  ? (await import('../../src/exploration/index.ts')).default : undefined;
+mount(SettingsView, { target: document.body, props: { systemLanguage, exploration } });
 // ?scenario=<id> starts the fixture in a named scenario (scenarios.js).
 const requestedScenario = new URLSearchParams(location.search).get('scenario');
 if (requestedScenario) {

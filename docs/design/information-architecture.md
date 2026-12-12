@@ -55,7 +55,7 @@ Owner direction).
 | **Activity** | Tier changes, applied/restored/failed changes, observation timeline, developer trace behind an advanced switch | #135, #36, #60, #49 | none |
 | **Who controls what** | Resource → owner → PowerTamer state → reason | #136, ADR 0016 §6 | none |
 | **Alerts** | Alert rules on measured state; delivery channels, including the Android companion | #175, #176 | none |
-| **Settings** (footer) | Language and appearance; start with Windows; tray (icon, mini widgets, sensor icons); permanent widget; notifications; elevated component and drivers; updates; settings export/import; diagnostics; about (licences, security) | #33, #56, #14, #170, #172, #173, #69, #24, #126, #57, #38, #49, #149, #151 | General |
+| **Settings** (footer) | The application's own module, always on: Application, Modules, Updates, Elevated component, Data, About (see Settings module) | #33, #56, #14, #170, #172, #173, #69, #24, #126, #57, #38, #49, #149, #151 | General |
 
 That is 13 destinations plus Settings, in three groups of at most five: comparable to Windows
 Settings and enough for every open issue. Everything else in the backlog is a section or child
@@ -72,6 +72,10 @@ Principles behind the tree:
   off stays in the navigation and opens on its description. Unsupported hardware shows an
   unsupported state, not a missing item. In real mode, only integrated modules appear; a group
   with no integrated item hides its heading.
+- **Settings is a module like the others, except that it cannot be turned off** (spec principle 9:
+  the core, the on-demand window and one way to open settings and quit are the only parts that
+  cannot be removed). PowerTamer is an application of modules plus a Settings module, not one large
+  control panel (see Settings module).
 - **Telemetry lives where it is used**: widgets on Home, charts (#32) in the relevant space. No
   separate Telemetry page. Window-side sampling exists only while a page shows it
   ([ADR 0013](../adr/0013-collection-layer.md)).
@@ -100,6 +104,40 @@ binding model in two places, never two copies:
 Both views read and write the same binding, so changing it in one shows in the other. Activation
 and automatic bindings start off, saving a binding grants no module enablement or write
 authority, and observation mode (below) is the recommended way to preview a first activation.
+
+## Settings module *(Owner direction 2026-12-12, provisional)*
+
+Settings holds what concerns the application itself and the choice of which modules exist. It is
+the one module that cannot be disabled. Pages, not a long scroll; the Windows Settings pattern
+applies here and only here.
+
+| Page | Content | Already decided in |
+|---|---|---|
+| Application | Language, appearance, start with Windows, tray icon, mini widgets and sensor icons, permanent widget, notifications | #33, #56, #14, #170, #172, #173, #69 |
+| Modules | One list of every module with its switch, state (on, off, unavailable and why) and a link to its space. The switch is the same setting as the one at the top of the module's own space, never a second one. A disabled module stays in the navigation and opens on its description; disabling offers the module's handback or restore step first | spec principle 9; ADR 0008 and ADR 0016 (handback), ADR 0004 (independent switches) |
+| Updates | Update mode, release channel, pinning, previous builds (below) | ADR 0009 §3 |
+| Elevated component | Install, status and update of the elevated roles and drivers | ADR 0007, #24, #126 |
+| Data | Settings export and import, diagnostics | #38, #49 |
+| About | Version and build, licences, security | #149, #151, #57 |
+
+Updates, as the owner asked: the app must never be forced to follow `dev`.
+- **Update mode**, one choice with three values. *Automatic* applies updates when every safety gate
+  of ADR 0009 passes (`auto_stage_and_apply`). *Ask me* downloads and verifies, then waits for
+  confirmation (`download_and_prompt`, the ADR's conservative default). *Manual* makes no background
+  check and no network request, and "Check now" remains (`disabled`). ADR 0009's fourth value,
+  `notify_only`, stays in the core contract and has no row in the UI.
+- **Channel**: Stable (default) or Dev (opt-in), chosen here or from the tray (ADR 0009).
+- **Staying on a build**: *Manual* keeps the installed build until the user acts. There is no
+  separate pinning setting.
+- **Going back to an earlier build** when `dev` breaks is not covered by ADR 0009 as accepted: its
+  remote rollback guard rejects any manifest older than the running build (§3), `.prev` rollback
+  only recovers a failed startup, and the rolling `dev-channel` release publishes only the latest
+  build. The updater thread proposes the amendment as ADR 0025 (PR #235, proposed, amending ADR 0009
+  §§2–3). As proposed, the page shows the ten most recent Dev builds with an "Install this build"
+  action and a confirmation (version, label, publication date); after a rollback the mode becomes
+  *Manual*; the core restarts itself after an install; actions `updates.set_mode`,
+  `updates.list_builds`, `updates.install_build`. The control appears only once the owner accepts
+  that ADR.
 
 ## Observation mode (#135) *(Retained, provisional)*
 
@@ -175,7 +213,7 @@ as a document but not explored in the mock. Promotion follows #190.
 | Status | Home | Most affected; its Pass 3 version is a reasonable first Home |
 | Tiers | Tiers | Gains per-tier "what it does" rows once profiles exist |
 | Keep awake | Keep awake | Unchanged; also a Home and tray quick action |
-| General | Settings (footer) | Mostly a move |
+| General | Settings (footer), Application page | Mostly a move; Modules, Updates and the other pages are added |
 
 ## Owner direction (2026-12-11)
 
@@ -188,6 +226,7 @@ as a document but not explored in the mock. Promotion follows #190.
 | 5 | Navigation size | Sized for the whole backlog now (table above). |
 | 6 | Observation switch | *Retained*: top of Activity, with indicators elsewhere. |
 | 7 | Home | *Retained*: variant A, with the timeline as a default widget. |
+| 8 | Settings module | Settings is a real module (modules plus Settings), the only one that cannot be disabled; Modules and Updates pages with update mode, channel and pinning (2026-12-12). Going back to an earlier build is proposed in ADR 0025 (#235), pending acceptance. |
 
 All *Retained* items are provisional: the owner's visual review of the exploratory mock decides.
 

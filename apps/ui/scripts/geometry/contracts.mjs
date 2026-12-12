@@ -15,6 +15,10 @@ export const CONTRACTS = [
     tags: ['layout', 'general', 'keep-awake', 'tiers', 'status', 'select'],
   },
   {
+    name: 'exploration-shell', host: 'exploration-shell.contract.playwright.js',
+    url: `${SETTINGS}&profile=exploratory`, tags: ['navigation', 'exploration', 'focus'],
+  },
+  {
     name: 'toggle-switch', host: 'toggle-switch.contract.playwright.js', url: SETTINGS,
     options: { fixtureHooks: true }, tags: ['toggle-switch', 'keep-awake', 'status'],
   },
