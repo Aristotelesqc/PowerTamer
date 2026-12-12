@@ -1055,6 +1055,34 @@ mod tests {
     }
 
     #[test]
+    fn accepts_a_principal_user_stored_by_account_name() {
+        let fake = FakeScheduler::default();
+        fake.accounts
+            .borrow_mut()
+            .insert(SID.to_owned(), r"EXAMPLE-PC\example".to_owned());
+        let task = Task::new(SID);
+        let executable = || Ok(EXE.to_owned());
+        assert_eq!(
+            task.execute(&fake, Action::On, executable),
+            Ok((Status::On, 0))
+        );
+        let definition = fake.tasks.borrow()[NAME].clone();
+        let principal = format!("<UserId>{SID}</UserId>");
+        assert!(
+            definition.contains(&principal),
+            "only the principal still holds the SID"
+        );
+        fake.tasks.borrow_mut().insert(
+            NAME.to_owned(),
+            definition.replacen(&principal, r"<UserId>EXAMPLE-PC\example</UserId>", 1),
+        );
+        assert_eq!(
+            task.execute(&fake, Action::Status, executable),
+            Ok((Status::On, 0))
+        );
+    }
+
+    #[test]
     fn reads_a_task_scheduler_export_of_its_own_task_as_on() {
         // Shape of `schtasks /Query /XML` for a task this module registered: defaults dropped,
         // settings reordered, and the trigger's user rewritten to its account name.

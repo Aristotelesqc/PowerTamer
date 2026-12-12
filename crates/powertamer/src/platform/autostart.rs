@@ -376,6 +376,9 @@ impl Scheduler for Schtasks {
     }
 
     fn account_sid(&self, account: &str) -> Option<String> {
+        // [MS-TSCH] accepts `.\user` for a local account; LookupAccountNameW documents only the
+        // bare name, which it looks up on the local computer first.
+        let account = account.strip_prefix(r".\").unwrap_or(account);
         if account.is_empty() || account.contains('\0') {
             return None;
         }
