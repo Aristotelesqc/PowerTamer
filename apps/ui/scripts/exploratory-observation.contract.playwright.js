@@ -75,7 +75,10 @@ async (page, { geometry, revision, command, fixtureHooks = false, captures } = {
   await language.selectOption('fr');
   await page.waitForFunction(() => document.documentElement.lang === 'fr');
   await visit(/^Activité/);
-  await main.getByRole('switch', { name: 'Mode Observation' }).press('Space');
+  await main.getByText('Observation désactivée', { exact: true }).waitFor();
+  const translatedControl = main.getByRole('switch', { name: 'Mode Observation' });
+  await translatedControl.press('Enter');
+  await translatedControl.and(page.locator(':checked')).waitFor();
   await main.getByText('Observation · récupération non résolue', { exact: true }).waitFor();
   await main.getByText('Aucune décision n’a été consignée, car la récupération reste non résolue.', { exact: true }).waitFor();
   await page.setViewportSize({ width: 480, height: 850 });
