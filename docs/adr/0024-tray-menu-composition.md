@@ -3,7 +3,9 @@
 - Status: proposed
 - Date: 2026-12-11
 - Builds on: [ADR 0003](0003-interface-language.md), [ADR 0006](0006-contracts-protocol-mock.md)
-  §3 (tray status and menu data), [ADR 0018](0018-isolated-mock-instance.md) (mock tray), and the
+  §3 (tray status and menu data) as partially superseded by
+  [ADR 0019](0019-monitor-loss-at-return.md) (tray menu items),
+  [ADR 0018](0018-isolated-mock-instance.md) (mock tray), and the
   owner decision on #170 implemented by #171 (custom tray menu drawn by the core)
 - Issues: #206 (this decision), #170, #171, #14
 
@@ -90,14 +92,18 @@ Values are in effective pixels, scaled by the menu monitor's DPI:
   `AcrylicBackgroundFillColorDefaultBrush` values (also measured equal to the real menu).
   The backdrop is clipped 1 epx inside the menu with a 7.5 epx radius and a soft edge. The #171
   opaque tint is not drawn.
-- **Solid fallback:** a solid fill replaces the backdrop when Windows transparency effects are
-  off, and whenever Windows withholds the host backdrop (for example on battery saving or in a
-  Remote Desktop session), as WinUI acrylic does.
+- **Solid fallback:** the `AcrylicBackgroundFillColorDefaultBrush` fallback color (`#F9F9F9` Light,
+  `#2C2C2C` Dark, to confirm against microsoft-ui-xaml at implementation) replaces the backdrop when
+  Windows transparency effects are off, when Battery Saver is on, and in a remote session, as WinUI
+  acrylic does. The core reads these on opening (`UISettings.AdvancedEffectsEnabled`,
+  `PowerManager.EnergySaverStatus`, `GetSystemMetrics(SM_REMOTESESSION)`) and redraws if one
+  changes while the menu is open.
 - **Shadow:** the WinUI recipe from the Context, in transparent window insets of 10, 2, 10 and
   18 epx. Only the shadow is drawn, never the caster: a rounded rectangle drawn with Direct2D is
   the `DropShadow` mask of a visual with no brush. A drawn caster shows as a dark line through the
   backdrop's soft edge, and a `LayerVisual` clips its shadow to its own bounds. The popup's
-  position and the taskbar gap from #171 refer to the menu body, not to the window.
+  position, the taskbar gap from #171, hit testing, dismissal and UI Automation bounds refer to the
+  menu body, not to the window: a click in the insets dismisses the menu as a click outside it does.
 - **Stroke:** `#33000000` Dark and `#0F000000` Light, 1 epx, in the ring between the menu edge and
   the backdrop clip, over the shadow and the desktop. It is a translucent brush, not an opaque
   color derived from the menu surface.
@@ -149,7 +155,7 @@ dependency rule.
 - **XAML islands or a WinUI 3 popup:** the Windows App SDK runtime, a heavier process and slower
   cold opening, for one menu.
 - **A WebView window:** a separate process and opening latency. ADR 0001 keeps the WebView for the
-  settings window.
+  main window.
 - **A layered window with software blur:** no live backdrop blur behind the menu, CPU cost on every
   frame, and a shadow drawn by hand anyway.
 
@@ -176,6 +182,11 @@ dependency rule.
 
 ## Claims to verify at implementation
 
+- Creating and shutting down the dispatcher queue controller, compositor and devices on the core
+  thread at every opening: 100 consecutive openings without failure, handle or memory growth,
+  with `ShutdownQueueAsync` completed by the modal loop before the next opening. If it fails, the
+  fallback is to keep only the queue controller for the thread's lifetime, with the owner's
+  approval as §1 provides.
 - Rendering in all four contrast themes, at 100 %, 150 % and 200 %, and with mixed DPI across
   monitors.
 - Behavior with transparency effects off, Battery Saver, Remote Desktop and a WARP-only adapter.
