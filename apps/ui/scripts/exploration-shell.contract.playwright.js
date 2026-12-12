@@ -17,7 +17,7 @@ async (page, { geometry, revision, command } = {}) => {
   const groups = ['Automation', 'Hardware', 'Insight'];
   const names = [
     'Home', 'Tiers', 'Profiles', 'Keep-awake', 'Processes', 'Monitors', 'Processor', 'Graphics', 'Cooling',
-    'Lighting', 'Activity', 'Who controls what', 'Alerts', 'General',
+    'Lighting', 'Activity', 'Who controls what', 'Alerts', 'Settings',
   ];
 
   function equal(actual, expected, description) {
@@ -59,7 +59,7 @@ async (page, { geometry, revision, command } = {}) => {
   await page.keyboard.press('ArrowDown');
   await nav.getByRole('button', { name: 'Activity' }).and(page.locator(':focus')).waitFor();
   await page.keyboard.press('End');
-  await nav.getByRole('button', { name: 'General' }).and(page.locator(':focus')).waitFor();
+  await nav.getByRole('button', { name: 'Settings' }).and(page.locator(':focus')).waitFor();
 
   // Returning to an integrated page restores its content.
   await nav.getByRole('button', { name: 'Keep-awake' }).click();

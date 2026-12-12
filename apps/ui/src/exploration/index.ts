@@ -30,7 +30,7 @@ const exploration: ExplorationModule = {
     { kind: 'exploratory', id: 'activity', title: 'exploration-nav-activity', icon: '', group: insight },
     { kind: 'exploratory', id: 'control', title: 'exploration-nav-control', icon: '', group: insight },
     { kind: 'exploratory', id: 'alerts', title: 'exploration-nav-alerts', icon: '', group: insight },
-    { kind: 'integrated', id: 'general' },
+    { kind: 'integrated', id: 'general', title: 'exploration-nav-settings' },
   ],
 };
 

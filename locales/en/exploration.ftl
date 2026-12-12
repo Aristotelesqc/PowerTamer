@@ -16,6 +16,7 @@ exploration-nav-lighting = Lighting
 exploration-nav-activity = Activity
 exploration-nav-control = Who controls what
 exploration-nav-alerts = Alerts
+exploration-nav-settings = Settings
 exploration-summary-profiles = A library of profiles and meta-profiles, with the tiers, manual choice and future conditions they are bound to.
 exploration-summary-processes = Per-application rules, live processes and the startup audit.
 exploration-summary-monitors = Each monitor’s power behaviour, timeouts, recovery and what PowerTamer learned about it.
