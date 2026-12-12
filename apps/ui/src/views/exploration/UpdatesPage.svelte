@@ -5,7 +5,7 @@
   import Select from '../../components/Select.svelte';
   import SettingsCard from '../../components/SettingsCard.svelte';
   import SettingsExpander from '../../components/SettingsExpander.svelte';
-  import { t } from '../../i18n.svelte';
+  import { formatUtcDate, t } from '../../i18n.svelte';
   import { buildFor, channels, isDowngrade, modes, phases, retainedBuilds, useUpdates } from './update-session';
 
   const updates = useUpdates();
@@ -24,8 +24,8 @@
   let target = $state<ReturnType<typeof buildFor>>();
   let trigger: HTMLElement | undefined;
 
-  function buildCopy(build: NonNullable<typeof target>) {
-    return { version: build.version, label: build.label, published: Date.parse(build.published) };
+  function buildCopy(build: NonNullable<typeof target>, includeTime = false) {
+    return { version: build.version, label: build.label, published: formatUtcDate(build.published, includeTime) };
   }
 
   function review(build: NonNullable<typeof target>): void {
@@ -106,7 +106,7 @@
 <Dialog open={!!target} title={t('exploration-updates-confirm-title')} closeLabel={t('exploration-updates-cancel')}
   primary={target?.canInstall ? { label: t('exploration-updates-install'), disabled } : undefined} onRequestClose={close}>
   {#if target}
-    <p>{t('exploration-updates-confirm-body', { current: installed.version, ...buildCopy(target) })}</p>
+    <p>{t('exploration-updates-confirm-body', { current: installed.version, ...buildCopy(target, true) })}</p>
     {#if isDowngrade(installed, target)}
       <p>{t('exploration-updates-downgrade-warning')}</p>
     {/if}

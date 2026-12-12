@@ -127,7 +127,7 @@ async (page, { geometry, revision, command, fixtureHooks = false, captures } = {
     throw new Error('An incompatible build can be installed');
   }
   await main.getByRole('button', { name: /Review.*0\.0\.0-dev\.207/ }).click();
-  await dialog.getByText(/0\.0\.0-dev\.207.*UI-207/).waitFor();
+  await dialog.getByText(/0\.0\.0-dev\.207.*UI-207.*6:00 PM.*UTC/).waitFor();
   await dialog.getByText('After returning to an earlier build, update mode becomes Manual.').waitFor();
   await screenshot('settings-updates-downgrade-en-dark-960-100', false);
   await dialog.getByRole('button', { name: 'Install this build' }).click();

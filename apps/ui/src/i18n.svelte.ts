@@ -63,6 +63,14 @@ export function t(key: string, args?: MessageArgs): string {
     (locale === 'fr' ? resolve(bundles.en, key, args) : undefined) ?? key;
 }
 
+export function formatUtcDate(timestamp: string, includeTime = false): string {
+  return new Intl.DateTimeFormat(formattingLocale, {
+    dateStyle: 'medium',
+    ...(includeTime ? { timeStyle: 'short' } : {}),
+    timeZone: 'UTC',
+  }).format(Date.parse(timestamp));
+}
+
 export function formatNumber(value: number, unit?: 'second' | 'minute' | 'hour' | 'percent'): string {
   return new Intl.NumberFormat(formattingLocale, {
     ...(unit ? { style: 'unit', unit } : {}),
