@@ -1,14 +1,16 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, type Snippet } from 'svelte';
   import Select from '../../components/Select.svelte';
   import SettingsCard from '../../components/SettingsCard.svelte';
   import { t } from '../../i18n.svelte';
   import type { RouteView } from '../../routes';
   import { admitted, explorationSession } from '../../exploration/admission';
   import ScenarioFacts from './ScenarioFacts.svelte';
-  import { defaultScenario, isScenarioId, scenarioIds, scenarios, type ScenarioId } from '../../exploration/scenarios';
+  import { defaultScenario, isScenarioId, scenarioIds, scenarios, type Scenario, type ScenarioId } from '../../exploration/scenarios';
 
-  let { epoch, route }: { epoch: string; route: RouteView } = $props();
+  let { epoch, route, children }: {
+    epoch: string; route: RouteView; children?: Snippet<[scenario: Scenario, id: ScenarioId]>;
+  } = $props();
   let current = $state<ScenarioId>();
   let status = $state<'loading' | 'unavailable' | 'saved' | 'failed'>('loading');
   const statuses = ['loading', 'unavailable', 'saved', 'failed'] as const;
@@ -70,7 +72,11 @@
   {/each}
 </div>
 {#if current}
-  <ScenarioFacts {route} scenario={scenarios[current]} />
+  {#if children}
+    {@render children(scenarios[current], current)}
+  {:else}
+    <ScenarioFacts {route} scenario={scenarios[current]} />
+  {/if}
 {/if}
 
 <style>
