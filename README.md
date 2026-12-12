@@ -11,6 +11,8 @@ the checks that passed and failed.
 
 ## Runs
 
+- [pr-248/ceb1c0d](pr-248/ceb1c0d/) — Exploratory Settings and update walkthrough. Native Windows WebView2, 31 captures and 50 passing geometry checks.
+
 - [pr-238/db8e1a7](pr-238/db8e1a7/) — native review on the exploratory and default mock profiles. [Details](pr-238/db8e1a7/MANIFEST.md).
 - [pr-232/ef498d8](pr-232/ef498d8/) — new Graphics and Alerts glyphs, native -MockProfile exploratory. [Details](pr-232/ef498d8/MANIFEST.md).
 - [pr-232/8fe7dfb](pr-232/8fe7dfb/) — exploratory and default mock profiles, FR/EN, light/dark, wide/narrow. [Details](pr-232/8fe7dfb/MANIFEST.md).
