@@ -96,6 +96,8 @@ pub fn blend(
     Ok(effect(
         CLSID_D2D1Blend,
         vec![PropertyValue::CreateUInt32(mode as u32)?],
-        vec![background, foreground],
+        // Blend input 0 is the foreground (Win2D `BlendEffect.Foreground`), input 1 the
+        // background: measured, the other order inverts the recipe.
+        vec![foreground, background],
     ))
 }

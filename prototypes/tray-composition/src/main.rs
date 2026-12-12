@@ -224,23 +224,17 @@ fn main() -> Result<()> {
         // WinUI then punches the caster out of the shadow so it never shows through its
         // translucent backdrop; this acrylic is opaque and covers the caster, so no punch-out.
         if !has("noshadow") {
-            let (clip, csize, coff) = rounded_in(k, radius)?;
-            let layer = c.CreateLayerVisual()?;
-            layer.SetSize(csize)?;
-            layer.SetOffset(coff)?;
+            let (_, csize, coff) = rounded_in(k, radius)?;
+            // The caster is a Direct2D rounded rectangle; the shadow follows its alpha.
+            let gd = graphics_device(&c)?;
             let caster = c.CreateSpriteVisual()?;
-            caster.SetBrush(&c.CreateColorBrushWithColor(rgba(0, 0, 0, 255))?)?;
+            caster.SetBrush(
+                &c.CreateSurfaceBrushWithSurface(&rounded_surface(&gd, csize, radius)?)?,
+            )?;
             caster.SetSize(csize)?;
-            let g = c.CreateRoundedRectangleGeometry()?;
-            g.SetSize(csize)?;
-            g.SetCornerRadius(Vector2 {
-                X: radius,
-                Y: radius,
-            })?;
-            caster.SetClip(&c.CreateGeometricClipWithGeometry(&g)?)?;
-            drop(clip);
-            layer.Children()?.InsertAtTop(&caster)?;
+            caster.SetOffset(coff)?;
             let shadow = c.CreateDropShadow()?;
+            shadow.SetSourcePolicy(CompositionDropShadowSourcePolicy::InheritFromVisualContent)?;
             let blur = opt("blur")
                 .and_then(|v| v.first().copied())
                 .map(|v| v as f32)
@@ -252,8 +246,8 @@ fn main() -> Result<()> {
                 Z: 0.0,
             })?;
             shadow.SetColor(rgba(0, 0, 0, if light { 0x23 } else { 0x42 }))?;
-            layer.SetShadow(&shadow)?;
-            root.Children()?.InsertAtTop(&layer)?;
+            caster.SetShadow(&shadow)?;
+            root.Children()?.InsertAtTop(&caster)?;
         }
         // Backdrop, clipped 1 epx inside the menu with radius 8 - 1/2 and a soft edge
         // (Popup.cpp ApplyRootRoundedCornerClipToSystemBackdrop).
@@ -467,18 +461,94 @@ fn acrylic(c: &Compositor, light: bool) -> Result<CompositionEffectBrush> {
     Ok(brush)
 }
 
+/// A composition graphics device on a hardware D3D11/D2D device; kept alive in `KEEP`.
+fn graphics_device(c: &Compositor) -> Result<CompositionGraphicsDevice> {
+    use windows::Win32::Graphics::Direct2D::*;
+    use windows::Win32::Graphics::Direct3D::*;
+    use windows::Win32::Graphics::Direct3D11::*;
+    use windows::Win32::Graphics::Dxgi::IDXGIDevice;
+    use windows::Win32::System::WinRT::Composition::ICompositorInterop;
+    unsafe {
+        let mut d3d: Option<ID3D11Device> = None;
+        D3D11CreateDevice(
+            None,
+            D3D_DRIVER_TYPE_HARDWARE,
+            HMODULE::default(),
+            D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+            None,
+            D3D11_SDK_VERSION,
+            Some(&mut d3d),
+            None,
+            None,
+        )?;
+        let dxgi: IDXGIDevice = d3d.unwrap().cast()?;
+        let factory: ID2D1Factory1 = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)?;
+        let d2d = factory.CreateDevice(&dxgi)?;
+        c.cast::<ICompositorInterop>()?.CreateGraphicsDevice(&d2d)
+    }
+}
+
+/// An opaque black rounded rectangle filling a surface of `size`.
+fn rounded_surface(
+    gd: &CompositionGraphicsDevice,
+    size: Vector2,
+    radius: f32,
+) -> Result<CompositionDrawingSurface> {
+    use windows::Foundation::Size;
+    use windows::Graphics::DirectX::{DirectXAlphaMode, DirectXPixelFormat};
+    use windows::Win32::Graphics::Direct2D::Common::*;
+    use windows::Win32::Graphics::Direct2D::*;
+    use windows::Win32::System::WinRT::Composition::ICompositionDrawingSurfaceInterop;
+    unsafe {
+        let surf = gd.CreateDrawingSurface(
+            Size {
+                Width: size.X,
+                Height: size.Y,
+            },
+            DirectXPixelFormat::B8G8R8A8UIntNormalized,
+            DirectXAlphaMode::Premultiplied,
+        )?;
+        let si: ICompositionDrawingSurfaceInterop = surf.cast()?;
+        let mut off = POINT::default();
+        let dc: ID2D1DeviceContext = si.BeginDraw(None, &mut off)?;
+        dc.SetDpi(96.0, 96.0);
+        dc.Clear(Some(&D2D1_COLOR_F::default()));
+        let black = dc.CreateSolidColorBrush(
+            &D2D1_COLOR_F {
+                r: 0.0,
+                g: 0.0,
+                b: 0.0,
+                a: 1.0,
+            },
+            None,
+        )?;
+        let (x, y) = (off.x as f32, off.y as f32);
+        dc.FillRoundedRectangle(
+            &D2D1_ROUNDED_RECT {
+                rect: D2D_RECT_F {
+                    left: x,
+                    top: y,
+                    right: x + size.X,
+                    bottom: y + size.Y,
+                },
+                radiusX: radius,
+                radiusY: radius,
+            },
+            &black,
+        );
+        si.EndDraw()?;
+        KEEP.push((gd.cast()?, surf.cast()?));
+        Ok(surf)
+    }
+}
+
 fn draw_items(c: &Compositor, light: bool, k: f32, size: Vector2, at: Vector3) -> Result<()> {
     use windows::Foundation::Size;
     use windows::Graphics::DirectX::{DirectXAlphaMode, DirectXPixelFormat};
     use windows::Win32::Graphics::Direct2D::Common::*;
     use windows::Win32::Graphics::Direct2D::*;
-    use windows::Win32::Graphics::Direct3D::*;
-    use windows::Win32::Graphics::Direct3D11::*;
     use windows::Win32::Graphics::DirectWrite::*;
-    use windows::Win32::Graphics::Dxgi::IDXGIDevice;
-    use windows::Win32::System::WinRT::Composition::{
-        ICompositionDrawingSurfaceInterop, ICompositorInterop,
-    };
+    use windows::Win32::System::WinRT::Composition::ICompositionDrawingSurfaceInterop;
     unsafe {
         let e = |v: f32| v * k;
         // Hover fill behind the second command, ControlCornerRadius 4.
@@ -509,22 +579,7 @@ fn draw_items(c: &Compositor, light: bool, k: f32, size: Vector2, at: Vector3) -
             Y: e(4.0),
         })?;
         hover.SetClip(&c.CreateGeometricClipWithGeometry(&g)?)?;
-        let mut d3d: Option<ID3D11Device> = None;
-        D3D11CreateDevice(
-            None,
-            D3D_DRIVER_TYPE_HARDWARE,
-            HMODULE::default(),
-            D3D11_CREATE_DEVICE_BGRA_SUPPORT,
-            None,
-            D3D11_SDK_VERSION,
-            Some(&mut d3d),
-            None,
-            None,
-        )?;
-        let dxgi: IDXGIDevice = d3d.unwrap().cast()?;
-        let factory: ID2D1Factory1 = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)?;
-        let d2d = factory.CreateDevice(&dxgi)?;
-        let gd = c.cast::<ICompositorInterop>()?.CreateGraphicsDevice(&d2d)?;
+        let gd = graphics_device(c)?;
         let surf = gd.CreateDrawingSurface(
             Size {
                 Width: size.X,

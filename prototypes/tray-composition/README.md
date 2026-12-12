@@ -6,7 +6,7 @@ WinUI or a WebView?
 
 | Folder | Role |
 |---|---|
-| `.` (`tray-composition-probe`) | Popup rendered with Windows.UI.Composition: host backdrop and tint clipped to 8 epx, the WinUI directional shadow, a 1 epx stroke, Direct2D/DirectWrite rows and the slide from behind the taskbar |
+| `.` (`tray-composition-probe`) | Popup rendered with Windows.UI.Composition like a windowed WinUI `MenuFlyout`: the WinUI acrylic recipe over the host backdrop (`src/effects.rs`), clipped 1 epx inside with radius 7.5, the WinUI directional shadow, a translucent 1 epx stroke, Direct2D/DirectWrite rows and the 250 ms slide from behind the taskbar |
 | `dwm-shadow/` (`dwm-shadow-probe`) | Measures what DWM gives a Win32 popup: each corner preference with the current GDI approach, and a real `TrackPopupMenu` menu (`native`) |
 
 Both probes show a window over a plain background, capture the screen with `BitBlt`, print edge,
@@ -14,7 +14,8 @@ corner and shadow profiles in grey levels and save the capture as a BMP. Flags a
 for example:
 
 ```powershell
-cargo run --release -- dark+text+bg25+darkstroke out
+cargo run --release -- dark+text+bg25 out
+cargo run --release -- dark+text+nobg out at=975,472 size=258,349 hold=8000
 cargo run --release --manifest-path dwm-shadow/Cargo.toml -- light+opaque+roundsmall out
 ```
 
@@ -30,15 +31,31 @@ build it. They are prototypes: no error handling to speak of, global state, fixe
   region changes it, and a window region does not clip the system backdrop.
 - **The current outline looks blurred** because the `DWMWCP_ROUND` shadow darkens the pixels next
   to it to about the stroke's own value.
-- **Composition reproduces the XAML menu.** Measured against File Explorer's "See more" menu
-  (a Windows App SDK `MenuFlyout`, Dark, over `#191919`): same 8 epx corners, same shadow within
-  one or two grey levels on every side, no shadow above. The Dark stroke must be about black at
-  67 % over the body (`darkstroke`), much darker than the `#33000000` value used today.
+- **Composition reproduces the XAML menu, material included.** Reference: File Explorer's
+  "Sort" menu, a Windows App SDK `MenuFlyout` with the desktop acrylic system backdrop, Dark, over
+  a contrast pattern (black, white, grey, pure red, green and blue, sharp edges). File Explorer's
+  "See more" menu, used first, is a `CommandBar` overflow with in-app acrylic: from a windowed
+  popup it cannot see the desktop and renders opaque, so it is not a `MenuFlyout` reference.
+- **The Dark menu material is the WinUI acrylic recipe, without noise.** Over black, white, grey,
+  red, green and blue the real menu gives 42, 52, 47, (135, 7, 7), (7, 77, 7) and (21, 21, 223):
+  a luminosity blend with #2C2C2C at 0.96, then a color blend with #2C2C2C at 0.15
+  (`AcrylicBackgroundFillColorDefaultBrush`). It looks opaque over grey content and lets colors
+  through. The blur is Gaussian with a standard deviation of about 30 px at 150 %. The probe's
+  effect graph over the host backdrop gives the same six values and the same edge profiles.
+  Direct2D `Blend` takes the foreground as input 0.
+- **Ring and shadow.** With the backdrop inset 1 epx (radius 7.5, soft edge), a caster 1 epx
+  inside (radius 8, blur 17 epx, offset 8 epx, alpha `0x42`) and the `#33000000` stroke in the
+  ring, the probe matches the real menu within 3 grey levels on every side over white and black,
+  corners included. One difference remains: the inner ring pixel over white is 74 in the probe and
+  111 in the real menu (same 42 over black). A `LayerVisual` clips its shadow to its own bounds,
+  so the caster is a Direct2D surface with `InheritFromVisualContent` instead.
 - **Slide:** moving the composition window under `Shell_TrayWnd` with `SetWindowPos` + `DwmFlush`
-  shows no band and no grey first frame.
+  shows no band and no grey first frame. The probe uses the `MenuPopupThemeTransition` values:
+  half the menu height, 250 ms, cubic-bezier(0, 0, 0, 1).
 - **Gotchas:** the thread must pump messages while composing or nothing is presented, and
   `DwmExtendFrameIntoClientArea` must not be called, since it replaces the host backdrop with the
   DWM frame.
 
-Detailed tables: the comments on issue #206. Not measured yet: the Light XAML stroke, high
-contrast, 100 % and 200 %, mixed DPI, and memory and binary size in the core.
+Detailed tables: the comments on issue #206. Not measured yet: the Light theme (material and
+stroke; the probe uses the WinUI Light values #FCFCFC, tint 0, luminosity 0.85), high contrast,
+100 % and 200 %, mixed DPI, and memory and binary size in the core.
