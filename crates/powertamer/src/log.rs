@@ -52,6 +52,28 @@ pub enum FieldValue<'a> {
     I64(i64),
 }
 
+pub fn log_monitor_discovery_unknown(
+    logger: &Logger,
+    entry: &crate::journal::model::JournalEntry,
+    reason: &str,
+    error_code: Option<u32>,
+) {
+    let hash = crate::journal::model::resource_hash(&entry.resource_id);
+    let mut fields = vec![
+        ("record_id", FieldValue::Str(&entry.record_id)),
+        ("resource_hash", FieldValue::Str(&hash)),
+        ("outcome", FieldValue::Str("unknown")),
+        ("reason", FieldValue::Str(reason)),
+    ];
+    if let Some(since) = &entry.missing_since_utc {
+        fields.push(("missing_since_utc", FieldValue::Str(since)));
+    }
+    if let Some(code) = error_code {
+        fields.push(("error_code", FieldValue::U64(u64::from(code))));
+    }
+    logger.warn("monitor_recovery_discovery", &fields);
+}
+
 struct LoggerInner {
     dir: Option<PathBuf>,
     file_name: &'static str,

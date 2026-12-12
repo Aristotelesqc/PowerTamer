@@ -125,6 +125,7 @@ fn make_harness(name: &str, monitors: &[(&str, &str)], quirks: &'static [Monitor
         quirks,
         0,
     );
+    pool.observe_restore_context(Some(false), Some(DisplayState::On), false, false);
     let _ = pool.refresh_discovery_only();
 
     Harness {
@@ -148,6 +149,7 @@ fn connector_target(display_name: &str, resource_id: &str) -> DisplayTarget {
     DisplayTarget {
         resource_id: resource_id.to_string(),
         display_name: display_name.to_string(),
+        monitor_name: None,
         available: true,
         adapter_path: TEST_ADAPTER.to_string(),
         target_id: 17,

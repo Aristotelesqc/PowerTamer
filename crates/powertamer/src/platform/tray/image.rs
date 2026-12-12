@@ -74,7 +74,7 @@ fn assets(size: u32, enabled: bool) -> Assets {
     }
 }
 
-pub fn render(state: TrayState, size: u32, palette: Palette) -> Result<Icon, Failure> {
+pub fn render(state: &TrayState, size: u32, palette: Palette) -> Result<Icon, Failure> {
     let pixels = render_pixels(state.tiers_enabled, state.badge, size, palette)?;
     Icon::new(size as i32, &pixels)
 }

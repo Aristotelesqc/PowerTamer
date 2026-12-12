@@ -1116,11 +1116,11 @@ mod tests {
             ..RECT::default()
         };
         let items = model::items(
-            TrayState::from_core(MonitorStatus::default(), false, false, true),
+            &TrayState::from_core(MonitorStatus::default(), false, false, true),
             true,
             AutostartItem::default(),
             None,
-            str::to_owned,
+            |key, _| key.to_owned(),
         );
         let layout = Layout::measure(hwnd, 96, monitor, &items).unwrap();
         let geometry = Geometry {

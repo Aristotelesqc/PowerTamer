@@ -344,8 +344,6 @@ pub trait WindowObserver {
         MonitorStatus::default()
     }
 
-    fn on_tray_restore_monitors(&mut self) {}
-
     fn on_tray_toggle_keep_awake(
         &mut self,
         _config: Arc<Config>,
@@ -662,7 +660,7 @@ impl WindowContext<'_> {
                 .is_some_and(|open| {
                     !open.invalidated
                         && open.invalidate_if_changed(&shell.menu_model(
-                            state,
+                            &state,
                             self.log_path.is_some(),
                             open.autostart,
                         ))
@@ -843,7 +841,7 @@ impl WindowContext<'_> {
         }
         let completed = self.collect_keep_awake_toggle();
         let shell = self.tray_adapter(hwnd);
-        let model = shell.menu_model(self.tray_state(), self.log_path.is_some(), autostart);
+        let model = shell.menu_model(&self.tray_state(), self.log_path.is_some(), autostart);
         self.open_tray_menu.replace(Some(OpenTrayMenu {
             model: model.clone(),
             autostart,
@@ -882,8 +880,11 @@ impl WindowContext<'_> {
         };
         let live = self.tray_state();
         let shell = self.tray_adapter(hwnd);
-        if !open.accepts_selection(&shell.menu_model(live, self.log_path.is_some(), open.autostart))
-        {
+        if !open.accepts_selection(&shell.menu_model(
+            &live,
+            self.log_path.is_some(),
+            open.autostart,
+        )) {
             return 0;
         }
         item.log(self.logger);
@@ -914,9 +915,6 @@ impl WindowContext<'_> {
                     }
                 }
                 self.refresh_tray(hwnd, Refresh::StateChanged);
-            }
-            MenuAction::RestoreMonitors => {
-                self.observer.borrow_mut().on_tray_restore_monitors();
             }
             MenuAction::OpenLogs => {
                 if let Some(path) = self.log_path
@@ -1455,6 +1453,13 @@ fn handle_message(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESU
         return if opens_menu(lparam) {
             ctx.request_tray_menu(hwnd, MenuRequest::from_callback(hwnd, wparam, lparam))
         } else {
+            if let Some(id) = crate::platform::tray::finished_balloon_id(lparam)
+                && ctx
+                    .tray
+                    .balloon_finished(&ctx.tray_adapter(hwnd), ctx.logger, id)
+            {
+                ctx.refresh_tray(hwnd, Refresh::StateChanged);
+            }
             0
         };
     }
@@ -1772,7 +1777,7 @@ fn queued_ipc_and_late_keep_awake_changes_invalidate_only_the_affected_menu() {
         let mut state = core.tray_state(MonitorStatus::default());
         // Give the fixture a configured Keep-awake lane without using a machine config.
         state.can_toggle_keep_awake = !tray_pending;
-        shell.menu_model(state, true, autostart)
+        shell.menu_model(&state, true, autostart)
     };
     let mut core = CoreState::new(None, false);
     let mut open = OpenTrayMenu {
@@ -1850,21 +1855,21 @@ fn autostart_status_locale_lock_and_quit_invalidate_tracked_selections() {
     let state = TrayState::from_core(MonitorStatus::default(), false, false, true);
     let shell = Adapter::new(hwnd, &logger, "en");
     let open = || OpenTrayMenu {
-        model: shell.menu_model(state, true, off),
+        model: shell.menu_model(&state, true, off),
         autostart: off,
         invalidated: false,
     };
 
-    let mut error = state;
+    let mut error = state.clone();
     error.keep_awake_toggle_failed = true;
     for current in [
-        shell.menu_model(state, true, on),
-        shell.menu_model(state, true, AutostartItem::default()),
-        shell.menu_model(error, true, off),
+        shell.menu_model(&state, true, on),
+        shell.menu_model(&state, true, AutostartItem::default()),
+        shell.menu_model(&error, true, off),
         Adapter::new(hwnd, &logger, "en")
             .with_autostart_notice(Some("tray-status-autostart-failed"))
-            .menu_model(state, true, off),
-        Adapter::new(hwnd, &logger, "fr").menu_model(state, true, off),
+            .menu_model(&state, true, off),
+        Adapter::new(hwnd, &logger, "fr").menu_model(&state, true, off),
     ] {
         let mut open = open();
         assert!(!open.accepts_selection(&current));
@@ -1876,7 +1881,7 @@ fn autostart_status_locale_lock_and_quit_invalidate_tracked_selections() {
         MenuAction::Quit.observation().unwrap(),
     ] {
         let mut open = open();
-        let current = shell.menu_model(state, true, off);
+        let current = shell.menu_model(&state, true, off);
         assert!(open.accepts_selection(&current));
         assert!(observation_dismisses_tray_menu(observation));
         assert!(open.invalidate());
@@ -1929,8 +1934,9 @@ fn startup_and_locale_notifications_use_the_same_language_for_tray_and_active_re
     let mut runtime = power.runtime(language.effective());
     assert_eq!(runtime.set_live_enabled(true), Ok(()));
     let reason = |locale| crate::i18n::keep_awake_reason(Some(locale), |_, code| panic!("{code}"));
-    let tray_text =
-        |locale| Adapter::new(hwnd, &logger, locale).text(MenuAction::SetKeepAwake(true).key());
+    let tray_text = |locale| {
+        Adapter::new(hwnd, &logger, locale).text(MenuAction::SetKeepAwake(true).key(), None)
+    };
     assert_eq!(language.effective(), "fr");
     assert_eq!(*power.reasons.borrow(), [reason("fr")]);
     let french_menu = tray_text(language.effective());

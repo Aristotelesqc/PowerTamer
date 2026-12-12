@@ -1,7 +1,7 @@
 use super::*;
 
 #[test]
-fn tray_restore_exact_instance_reads_before_wake_and_verifies_afterward() {
+fn return_restore_writes_to_exact_instance_and_verifies() {
     let h = restore_fallback_harness("tray_exact_restore");
     h.discovery.set_outputs(vec![
         raw_output(r"\\.\DISPLAY2", 1, REAPPEARED, 0),
@@ -9,7 +9,7 @@ fn tray_restore_exact_instance_reads_before_wake_and_verifies_afterward() {
     ]);
     let initial_calls = h.ddc.calls().len();
 
-    h.pool.request_tray_restore();
+    h.pool.request_restore_with_followups(false);
     h.pool.wait_idle_for_test();
 
     let calls = h.ddc.calls();
@@ -19,7 +19,7 @@ fn tray_restore_exact_instance_reads_before_wake_and_verifies_afterward() {
             .iter()
             .map(|call| (call.kind, call.value))
             .collect::<Vec<_>>(),
-        [("get", None), ("set", Some(VCP_POWER_ON)), ("get", None)]
+        [("set", Some(VCP_POWER_ON)), ("get", None)]
     );
     assert!(restore_calls.iter().all(|call| call.resource_id == MON_A));
     assert!(h.journal.entries().is_empty());
@@ -27,7 +27,7 @@ fn tray_restore_exact_instance_reads_before_wake_and_verifies_afterward() {
 }
 
 #[test]
-fn tray_restore_uses_connector_transition_and_exact_only_followups() {
+fn return_can_retry_connector_after_exact_followups_exhaust() {
     let h = restore_fallback_harness("tray_connector_restore");
     let prior = h.journal.entries();
     expose_off_candidate(&h);
@@ -41,7 +41,7 @@ fn tray_restore_uses_connector_transition_and_exact_only_followups() {
     );
     let initial_calls = h.ddc.calls().len();
 
-    h.pool.request_tray_restore();
+    h.pool.request_restore_with_followups(false);
     h.pool.wait_idle_for_test();
 
     let calls = h.ddc.calls();
@@ -58,6 +58,8 @@ fn tray_restore_uses_connector_transition_and_exact_only_followups() {
             .iter()
             .all(|call| call.resource_id == REAPPEARED)
     );
+    let mut prior = prior;
+    prior[0].missing_since_utc = Some(prior[0].updated_at_utc.clone());
     assert_eq!(h.journal.entries(), prior);
     assert!(restore_log(&h).contains(r#""outcome":"fallback_incomplete""#));
 
@@ -86,9 +88,9 @@ fn tray_restore_uses_connector_transition_and_exact_only_followups() {
     assert_eq!(h.journal.entries(), prior);
     assert_eq!(h.pool.next_restore_followup_delay(), None);
 
-    // A new explicit request can use the connector again and verify the transition.
+    // A new return can use the connector again and verify the transition.
     expose_off_candidate(&h);
-    h.pool.request_tray_restore();
+    h.pool.request_restore_with_followups(false);
     h.pool.wait_idle_for_test();
     assert_eq!(h.ddc.current_vcp_0xd6(REAPPEARED), Some(VCP_POWER_ON));
     assert_eq!(h.ddc.write_count(), 3);
@@ -97,7 +99,7 @@ fn tray_restore_uses_connector_transition_and_exact_only_followups() {
 }
 
 #[test]
-fn tray_restore_racing_in_flight_followup_uses_its_outcome_without_another_write() {
+fn active_return_during_an_in_flight_restore_closes_without_another_write() {
     let h = restore_fallback_harness("tray_restore_followup_race");
     h.discovery.set_outputs(Vec::new());
     h.pool.request_restore_with_followups(false);
@@ -110,7 +112,7 @@ fn tray_restore_racing_in_flight_followup_uses_its_outcome_without_another_write
         MON_A,
         FakeMonitorBehavior {
             vcp_0xd6: 5,
-            next_read_result: Some(Err(DdcError::DeviceNotFound)),
+            read_result_override: Some(Err(DdcError::DeviceNotFound)),
             ..FakeMonitorBehavior::default()
         },
     );
@@ -119,7 +121,9 @@ fn tray_restore_racing_in_flight_followup_uses_its_outcome_without_another_write
     h.pool.shared.clock.sleep_ms(2_000);
     h.pool.run_due_restore_followups();
     h.ddc.wait_until_write_entered(MON_A);
-    h.pool.request_tray_restore();
+    h.discovery
+        .set_connection_targets(vec![connector_target(r"\\.\DISPLAY1", MON_A)]);
+    h.pool.on_display_change(Some(false), DisplayState::On);
     h.ddc.release_writes_for(MON_A);
     h.pool.wait_idle_for_test();
 
@@ -129,47 +133,26 @@ fn tray_restore_racing_in_flight_followup_uses_its_outcome_without_another_write
             .iter()
             .map(|call| call.kind)
             .collect::<Vec<_>>(),
-        ["set", "get", "get", "get"]
+        ["set", "get", "get"]
     );
     assert_eq!(h.ddc.max_concurrent_observed(), 1);
     assert!(h.journal.entries().is_empty());
     assert_eq!(h.pool.next_restore_followup_delay(), None);
     let log = restore_log(&h);
     assert!(log.contains(r#""outcome":"restore_unverified""#));
-    assert!(log.contains(r#""event":"ddc_restore_already_on""#));
+    assert!(log.contains(r#""observation":"active_path""#));
 }
 
 #[test]
-fn tray_restore_already_on_clears_only_after_two_exact_reads() {
-    let h = restore_fallback_harness("tray_already_on");
-    h.ddc.set_monitor(MON_A, FakeMonitorBehavior::default());
-    let initial_calls = h.ddc.calls().len();
-
-    h.pool.request_tray_restore();
-    h.pool.wait_idle_for_test();
-
-    let calls = h.ddc.calls();
-    let restore_calls = &calls[initial_calls..];
-    assert_eq!(restore_calls.len(), 2);
-    assert!(
-        restore_calls
-            .iter()
-            .all(|call| call.kind == "get" && call.resource_id == MON_A)
-    );
-    assert!(h.journal.entries().is_empty());
-    assert_eq!(h.pool.next_restore_followup_delay(), None);
-}
-
-#[test]
-fn tray_restore_refuses_persisted_ownership_conflict_before_reconciliation() {
+fn return_restore_refuses_persisted_ownership_conflict_before_reconciliation() {
     let h = make_harness(
         "tray_ownership_conflict",
         &[(r"\\.\DISPLAY1", MON_A)],
         QUIRKS_TABLE,
     );
-    let owned = tray_test_record(&h, MON_A, EntryPhase::Applied);
-    let unverified = tray_test_record(&h, MON_A, EntryPhase::RestoreUnverified);
-    let conflict = tray_test_record(&h, &MON_A.to_ascii_lowercase(), EntryPhase::Relinquished);
+    let owned = recovery_test_record(&h, MON_A, EntryPhase::Applied);
+    let unverified = recovery_test_record(&h, MON_A, EntryPhase::RestoreUnverified);
+    let conflict = recovery_test_record(&h, &MON_A.to_ascii_lowercase(), EntryPhase::Relinquished);
     h.journal
         .persist_outcomes(&[owned, unverified, conflict], &h.logger)
         .unwrap();
@@ -177,8 +160,7 @@ fn tray_restore_refuses_persisted_ownership_conflict_before_reconciliation() {
 
     let status = h.pool.tray_status();
     assert!(status.readonly);
-    assert!(!status.can_restore);
-    h.pool.request_tray_restore();
+    h.pool.request_restore_with_followups(false);
     h.pool.wait_idle_for_test();
 
     assert!(h.ddc.calls().is_empty());
@@ -188,7 +170,7 @@ fn tray_restore_refuses_persisted_ownership_conflict_before_reconciliation() {
 }
 
 #[test]
-fn tray_restore_resolves_confirmed_on_without_writing_unverified_records() {
+fn reconciliation_resolves_confirmed_on_without_writing_unverified_records() {
     let h = make_harness(
         "tray_restore",
         &[(r"\\.\DISPLAY1", MON_A), (r"\\.\DISPLAY2", MON_B)],
@@ -231,52 +213,36 @@ fn tray_restore_resolves_confirmed_on_without_writing_unverified_records() {
     h.journal
         .persist_outcomes(&[owned, unverified.clone()], &h.logger)
         .unwrap();
-    h.pool.request_tray_restore();
+    h.pool
+        .refresh_discovery_and_reconcile(Some(false), Some(DisplayState::On), false, None);
     h.pool.wait_idle_for_test();
     assert_eq!(h.journal.entries(), [unverified]);
     assert_eq!(h.ddc.write_count(), 0);
 
     h.ddc.set_monitor(MON_B, FakeMonitorBehavior::default());
-    h.pool.request_tray_restore();
+    h.pool
+        .refresh_discovery_and_reconcile(Some(false), Some(DisplayState::On), false, None);
     h.pool.wait_idle_for_test();
     assert!(h.journal.entries().is_empty());
     assert_eq!(h.ddc.write_count(), 0);
 }
 
 #[test]
-fn tray_restore_availability_uses_records_and_current_authorization() {
+fn tray_reports_display_yield_journal_degradation_and_foreign_console() {
     let h = make_harness(
         "tray_availability",
         &[(r"\\.\DISPLAY1", MON_A)],
         QUIRKS_TABLE,
     );
-    h.pool.set_instance_settings(
-        MON_A,
-        MonitorInstanceSettings {
-            opted_in: true,
-            ..MonitorInstanceSettings::default()
-        },
-    );
-    assert!(!h.pool.tray_status().can_restore);
-    h.pool.request_tray_restore();
-    let log = std::fs::read_to_string(h.log_dir.join("core.log")).unwrap();
-    assert!(log.contains(r#""reason":"no_authorizing_record""#));
-
-    let record = tray_test_record(&h, MON_A, EntryPhase::Applied);
+    let record = recovery_test_record(&h, MON_A, EntryPhase::Applied);
     h.journal.persist_outcome(record, &h.logger).unwrap();
-    assert!(h.pool.tray_status().can_restore);
     h.pool.set_display_yield(true);
     let yielded = h.pool.tray_status();
-    assert!(!yielded.can_restore);
     assert!(yielded.readonly);
     h.pool.set_display_yield(false);
     h.journal.mark_degraded();
     let degraded = h.pool.tray_status();
-    assert!(!degraded.can_restore);
-    assert_eq!(
-        crate::tray::TrayState::from_core(degraded, false, false, true).restore_item_key(),
-        "tray-restore-monitors-journal-degraded"
-    );
+    assert!(degraded.journal_degraded);
     h.pool.update_auth(SessionAuth {
         active_console_session_id: Some(2),
         ..auth_console(1)
@@ -285,54 +251,7 @@ fn tray_restore_availability_uses_records_and_current_authorization() {
     assert_eq!(h.ddc.write_count(), 0);
 }
 
-#[test]
-fn tray_restore_requires_two_on_reads_to_discard_evidence_without_writing() {
-    let h = make_harness(
-        "tray_stale_on",
-        &[(r"\\.\DISPLAY1", MON_A), (r"\\.\DISPLAY2", MON_B)],
-        QUIRKS_TABLE,
-    );
-    for resource in [MON_A, MON_B] {
-        h.ddc.set_monitor(
-            resource,
-            FakeMonitorBehavior {
-                vcp_0xd6: 4,
-                next_read_result: Some(Ok(VCP_POWER_ON)),
-                ..FakeMonitorBehavior::default()
-            },
-        );
-    }
-    let owned = tray_test_record(&h, MON_A, EntryPhase::Applied);
-    let unverified = tray_test_record(&h, MON_B, EntryPhase::RestoreUnverified);
-    h.journal
-        .persist_outcomes(&[owned, unverified.clone()], &h.logger)
-        .unwrap();
-
-    h.pool.request_tray_restore();
-    h.pool.wait_idle_for_test();
-    assert_eq!(h.journal.entries(), [unverified]);
-    let calls = h.ddc.calls();
-    assert_eq!(
-        calls
-            .iter()
-            .filter(|call| call.resource_id == MON_A)
-            .map(|call| call.kind)
-            .collect::<Vec<_>>(),
-        ["get", "get", "set", "get"]
-    );
-    assert_eq!(
-        calls
-            .iter()
-            .filter(|call| call.resource_id == MON_B)
-            .map(|call| call.kind)
-            .collect::<Vec<_>>(),
-        ["get", "get"]
-    );
-    let log = std::fs::read_to_string(h.log_dir.join("core.log")).unwrap();
-    assert!(log.contains(r#""reason":"on_not_confirmed""#));
-}
-
-fn tray_test_record(h: &Harness, resource: &str, phase: EntryPhase) -> JournalEntry {
+fn recovery_test_record(h: &Harness, resource: &str, phase: EntryPhase) -> JournalEntry {
     let (operation, command_sent) = if phase == EntryPhase::RestoreUnverified {
         (Operation::Restore, VCP_POWER_ON)
     } else {
@@ -355,4 +274,247 @@ fn tray_test_record(h: &Harness, resource: &str, phase: EntryPhase) -> JournalEn
         unseen_startups: 0,
         connection: None,
     }
+}
+
+#[test]
+fn active_path_retirement_uses_exact_fresh_authorized_evidence_and_is_durable() {
+    for scenario in [
+        "unreadable",
+        "on",
+        "non_on",
+        "unrelated_connector",
+        "topology",
+        "topology_event",
+        "session",
+        "generation",
+        "lineage",
+        "write_failure",
+    ] {
+        let h = make_harness(
+            &format!("active_path_{scenario}"),
+            &[(r"\\.\DISPLAY1", MON_A)],
+            QUIRKS_TABLE,
+        );
+        let mut record = recovery_test_record(&h, MON_A, EntryPhase::RestoreUnverified);
+        record.missing_since_utc = Some(record.updated_at_utc.clone());
+        h.journal
+            .persist_outcome(record.clone(), &h.logger)
+            .unwrap();
+        let connection_id = if scenario == "unrelated_connector" {
+            MON_B
+        } else {
+            MON_A
+        };
+        h.discovery
+            .set_connection_targets(vec![connector_target(r"\\.\DISPLAY1", connection_id)]);
+        let readback = match scenario {
+            "on" => Ok(VCP_POWER_ON),
+            "non_on" => Ok(4),
+            _ => Err(DdcError::DeviceNotFound),
+        };
+        h.ddc.set_monitor(
+            MON_A,
+            FakeMonitorBehavior {
+                read_result_override: Some(readback),
+                ..FakeMonitorBehavior::default()
+            },
+        );
+        let pool = MonitorWorkerPool {
+            shared: h.pool.shared.clone(),
+        };
+        let discovery = h.discovery.clone();
+        let logger = h.logger.clone();
+        let journal = h.journal.clone();
+        let fs = h.fs.clone();
+        h.ddc.before_next_read(Box::new(move || match scenario {
+            "topology" => {
+                let mut replacement = connector_target(r"\\.\DISPLAY1", MON_A);
+                replacement.target_id += 1;
+                discovery.set_connection_targets(vec![replacement]);
+            }
+            "topology_event" => pool.observe_topology_change(),
+            "session" => {
+                pool.observe_restore_context(Some(true), Some(DisplayState::On), false, false)
+            }
+            "generation" => pool.cancel_queued_writes(),
+            "lineage" => journal
+                .mutate_batch(
+                    |entries| {
+                        entries[0].generation += 1;
+                        true
+                    },
+                    &logger,
+                )
+                .unwrap(),
+            "write_failure" => fs.queue_write_failures(&[true]),
+            _ => {}
+        }));
+
+        h.pool.request_restore_with_followups(false);
+        h.pool.wait_idle_for_test();
+        assert_eq!(h.ddc.write_count(), 0, "{scenario}");
+        let log = restore_log(&h);
+        let retired = log
+            .lines()
+            .find(|line| line.contains(r#""event":"ddc_restore_outcome""#));
+        match scenario {
+            "unreadable" => {
+                assert!(h.journal.entries().is_empty());
+                let retired = retired.unwrap();
+                assert!(retired.contains(r#""outcome":"resolved_by_active_path""#));
+                assert!(!retired.contains(r#""observed":"#));
+            }
+            "on" => {
+                assert!(h.journal.entries().is_empty());
+                assert!(retired.unwrap().contains(r#""outcome":"verified_on","restore_path":"exact","observation":"readback","observed":1"#));
+            }
+            _ => {
+                assert!(retired.is_none(), "{scenario}");
+                let mut expected = record;
+                if scenario == "lineage" {
+                    expected.generation += 1;
+                }
+                assert_eq!(h.journal.entries(), [expected], "{scenario}");
+            }
+        }
+        if scenario == "non_on" {
+            let veto = log
+                .lines()
+                .find(|line| line.contains("ddc_restore_active_path_veto"))
+                .unwrap();
+            assert!(veto.contains(r#""observed":4"#));
+        }
+        if scenario == "write_failure" {
+            assert!(h.journal.is_degraded());
+            assert!(h.pool.is_slot_degraded(MON_A));
+        }
+    }
+}
+
+#[test]
+fn unresolved_phases_block_off_at_admission_and_if_a_lineage_arrives_after_admission() {
+    for phase in [EntryPhase::RestoreUnverified, EntryPhase::RecoveryOnly] {
+        for queued_first in [false, true] {
+            let h = make_harness(
+                &format!("block_off_{}_{}", phase.as_str(), queued_first),
+                &[(r"\\.\DISPLAY1", MON_A)],
+                QUIRKS_TABLE,
+            );
+            opt_in(&h.pool, MON_A);
+            let record = recovery_test_record(&h, MON_A, phase);
+            if queued_first {
+                let journal = h.journal.clone();
+                let logger = h.logger.clone();
+                let record = record.clone();
+                h.ddc.before_next_read(Box::new(move || {
+                    journal.persist_outcome(record, &logger).unwrap()
+                }));
+            } else {
+                h.journal
+                    .persist_outcome(record.clone(), &h.logger)
+                    .unwrap();
+                assert!(!h.pool.has_managed_monitor_to_turn_off());
+            }
+            h.pool.request_off_managed(OffTrigger::DisplayOff);
+            h.pool.wait_idle_for_test();
+            assert_eq!(h.journal.entries(), [record]);
+            assert_eq!(h.ddc.write_count(), 0);
+            assert_eq!(h.ddc.calls().len(), usize::from(queued_first));
+        }
+    }
+}
+
+#[test]
+fn startup_reestablishes_a_lost_incident_from_the_reopened_journal() {
+    let h = restore_fallback_harness("lost_restart");
+    h.discovery.set_outputs(vec![]);
+    h.pool.request_restore_with_followups(false);
+    h.pool.wait_idle_for_test();
+    for delay in [2_000, 3_000, 10_000] {
+        h.pool.shared.clock.sleep_ms(delay);
+        h.pool.run_due_restore_followups();
+        h.pool.wait_idle_for_test();
+    }
+    let incident = h.pool.tray_status().alerts.remove(0);
+    let journal_dir = h.journal.journal_dir().to_owned();
+    let prior = h.journal.entries();
+    let (gate, fs, clock) = (h._gate.clone(), h.fs.clone(), h.journal.clock().clone());
+    let (discovery, ddc) = (h.discovery.clone(), h.ddc.clone());
+    drop(h);
+
+    let logger = Arc::new(Logger::open_or_degraded(None));
+    let journal = Arc::new(JournalWriter::open(
+        gate.try_acquire().expect("restart should acquire the gate"),
+        journal_dir,
+        Some(1),
+        fs,
+        clock.clone(),
+        &logger,
+    ));
+    assert_eq!(journal.entries(), prior);
+    let pool = MonitorWorkerPool::new(
+        auth_console(1),
+        journal.clone(),
+        ddc.clone(),
+        discovery.clone(),
+        clock.clone(),
+        logger.clone(),
+    );
+    pool.observe_restore_context(Some(false), Some(DisplayState::On), false, false);
+    pool.refresh_discovery_and_reconcile(Some(false), Some(DisplayState::On), true, None);
+    pool.wait_idle_for_test();
+    assert!(pool.tray_status().alerts.is_empty());
+    for delay in [2_000, 3_000, 10_000] {
+        clock.sleep_ms(delay);
+        pool.run_due_restore_followups();
+        pool.wait_idle_for_test();
+    }
+    let status = pool.tray_status();
+    assert_eq!(status.alerts, [incident]);
+    assert_eq!(
+        crate::tray::TrayState::from_core(status, false, false, false).badge,
+        crate::tray::Badge::Error
+    );
+    assert_eq!(
+        journal.entries()[0].missing_since_utc,
+        prior[0].missing_since_utc
+    );
+    assert_eq!(ddc.write_count(), 1);
+}
+
+#[test]
+fn lost_alerts_sort_by_exhaustion_then_exact_identity() {
+    let h = make_harness("lost_ordering", &[], QUIRKS_TABLE);
+    let mut a = recovery_test_record(&h, MON_A, EntryPhase::RecoveryOnly);
+    let mut b = recovery_test_record(&h, MON_B, EntryPhase::RestoreUnverified);
+    a.record_id = "second-id".into();
+    b.record_id = "first-id".into();
+    a.missing_since_utc = Some(a.updated_at_utc.clone());
+    b.missing_since_utc = Some(b.updated_at_utc.clone());
+    h.journal
+        .persist_outcomes(&[b.clone(), a.clone()], &h.logger)
+        .unwrap();
+
+    let sorted = || {
+        h.pool
+            .tray_status()
+            .alerts
+            .into_iter()
+            .map(|alert| alert.record_id)
+            .collect::<Vec<_>>()
+    };
+    let exhaust_at = |a_time, b_time| {
+        let mut state = h.pool.shared.state.lock().unwrap();
+        for (entry, time) in [(&a, a_time), (&b, b_time)] {
+            let slot = state
+                .slots
+                .entry(MonitorWorkerPool::key(&entry.resource_id))
+                .or_default();
+            slot.lost_records.insert(entry.record_id.clone(), time);
+        }
+    };
+    exhaust_at(20, 10);
+    assert_eq!(sorted(), [b.record_id.clone(), a.record_id.clone()]);
+    exhaust_at(20, 20);
+    assert_eq!(sorted(), [a.record_id, b.record_id]);
 }

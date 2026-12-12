@@ -1,12 +1,14 @@
-use super::reconcile::clear_restore_followups;
+use super::reconcile::{clear_restore_followups, end_followups_unknown};
 use super::worker::worker_loop;
 use super::{
-    DesiredIntent, FollowupAuthorization, MonitorSlot, NORMAL_DDC_MAX_ATTEMPTS, PoolShared,
-    PoolState, RestoreCallback, RestoreFollowup, RestoreIntent, WorkerCommand, WorkerDone,
-    WorkerIntent,
+    DesiredIntent, FollowupAuthorization, INITIAL_RESTORE_BUDGET_MS, MonitorSlot,
+    NORMAL_DDC_MAX_ATTEMPTS, PoolShared, PoolState, RestoreCallback, RestoreFollowup,
+    RestoreFollowups, RestoreIntent, WorkerCommand, WorkerDone, WorkerIntent,
 };
 use crate::journal::model::{EntryPhase, resource_hash};
 use crate::log::FieldValue;
+use crate::monitors::identity::extract_edid_model_id;
+use crate::monitors::identity::resource_ids_equal;
 use crate::monitors::policy::{
     ControlMode, MonitorInstanceSettings, OffTrigger, can_authorize_shared,
 };
@@ -57,28 +59,63 @@ impl MonitorWorkerPool {
         let yielded = foreign_console
             || state.display_yielded
             || state.slots.values().any(|s| s.relinquished);
-        let authorized = !state.shutting_down
-            && can_authorize_shared(
-                &state.auth,
-                self.shared.journal.holds_gate(),
-                !degraded,
-                state.display_yielded,
-                false,
-            )
-            .is_ok();
-        crate::tray::MonitorStatus::from_journal(
-            entries.into_iter().map(|entry| {
-                let key = Self::key(&entry.resource_id);
-                let blocked = relinquished_keys.contains(&key)
-                    || state
-                        .slots
-                        .get(&key)
-                        .is_some_and(|slot| slot.degraded || slot.relinquished);
-                (entry.phase, authorized && !blocked)
-            }),
+        let mut status = crate::tray::MonitorStatus::from_journal(
+            entries.iter().map(|entry| entry.phase),
             degraded,
             yielded,
-        )
+        );
+        let mut ordered = Vec::new();
+        for entry in entries {
+            use crate::tray::{MonitorAlert, MonitorAlertKind};
+            let key = Self::key(&entry.resource_id);
+            let slot = state.slots.get(&key);
+            let exhausted = slot
+                .and_then(|slot| slot.lost_records.get(&entry.record_id))
+                .copied();
+            let unknown = slot.is_some_and(|slot| slot.unknown_records.contains(&entry.record_id));
+            let kind = if unknown && !relinquished_keys.contains(&key) {
+                MonitorAlertKind::Unknown
+            } else if exhausted.is_some()
+                && entry.missing_since_utc.is_some()
+                && entry.phase.has_unresolved_restore()
+                && !relinquished_keys.contains(&key)
+            {
+                MonitorAlertKind::Lost
+            } else if entry.phase == EntryPhase::Failed {
+                MonitorAlertKind::Failed
+            } else if entry.phase == EntryPhase::RestoreUnverified {
+                MonitorAlertKind::RestoreUnverified
+            } else {
+                continue;
+            };
+            // No name survives a core restart (ADR 0019 adds no journal field), so an empty
+            // name stands for "unnamed" and the tray renders its localized label.
+            let name = slot
+                .and_then(|slot| slot.monitor_name.clone())
+                .or_else(|| extract_edid_model_id(&entry.resource_id))
+                .unwrap_or_default();
+            ordered.push((
+                exhausted,
+                key,
+                MonitorAlert {
+                    record_id: entry.record_id,
+                    name,
+                    kind,
+                },
+            ));
+        }
+        ordered.sort_by(|(time_a, key_a, a), (time_b, key_b, b)| {
+            (a.kind, time_a, key_a, &a.record_id).cmp(&(b.kind, time_b, key_b, &b.record_id))
+        });
+        for (_, _, alert) in ordered {
+            match alert.kind {
+                crate::tray::MonitorAlertKind::Lost | crate::tray::MonitorAlertKind::Failed => {
+                    status.alerts.push(alert);
+                }
+                _ => status.notices.push(alert),
+            }
+        }
+        status
     }
 
     /// Returns whether any managed, opted-in monitor is currently active (not already owned off).
@@ -88,7 +125,7 @@ impl MonitorWorkerPool {
             .journal
             .entries()
             .into_iter()
-            .filter(|e| e.phase.is_active_owned())
+            .filter(|e| e.phase.has_unresolved_restore())
             .map(|e| Self::key(&e.resource_id))
             .collect();
         let state = self.shared.state.lock().unwrap_or_else(|p| p.into_inner());
@@ -182,7 +219,7 @@ impl MonitorWorkerPool {
         let existing = self.shared.journal.entries();
         let active_owned_keys: HashSet<String> = existing
             .iter()
-            .filter(|e| e.phase.is_active_owned())
+            .filter(|e| e.phase.has_unresolved_restore())
             .map(|e| Self::key(&e.resource_id))
             .collect();
 
@@ -280,12 +317,23 @@ impl MonitorWorkerPool {
             let already_owned = active_owned_keys.contains(&Self::key(&resource_id));
             if already_owned {
                 let rhash = resource_hash(&resource_id);
+                // ADR 0019: name the unverified case, so the log explains why protective Off
+                // stays suspended for a monitor that is still present.
+                let unverified = self.shared.journal.entries().iter().any(|entry| {
+                    entry.phase == EntryPhase::RestoreUnverified
+                        && Self::key(&entry.resource_id) == Self::key(&resource_id)
+                });
+                let reason = if unverified {
+                    "restore_unverified"
+                } else {
+                    "already_owned"
+                };
                 self.shared.logger.info(
                     "ddc_off_skipped",
                     &[
                         ("resource_hash", FieldValue::Str(&rhash)),
                         ("trigger", FieldValue::Str(trigger.as_str())),
-                        ("reason", FieldValue::Str("already_owned")),
+                        ("reason", FieldValue::Str(reason)),
                     ],
                 );
                 continue;
@@ -299,40 +347,24 @@ impl MonitorWorkerPool {
     /// When `at_lock_screen` is `true`, monitors with effective `wake_at_lock_screen == false`
     /// are skipped until unlock.
     pub fn request_restore_owned(&self, at_lock_screen: bool) {
-        self.request_restore(at_lock_screen, false, false);
-    }
-
-    /// Runs explicit recovery under the live core's ownership checks and workers.
-    /// As in offline recovery, confirmed On resolves the record without a write.
-    #[cfg(any(windows, test))]
-    pub fn request_tray_restore(&self) {
-        self.request_restore(false, true, true);
+        self.request_restore(at_lock_screen, false);
     }
 
     /// Display-on and unlock can warrant a few later retries or read-only verification checks.
     #[cfg(any(windows, test))]
     pub fn request_restore_with_followups(&self, at_lock_screen: bool) {
-        self.request_restore(at_lock_screen, true, false);
+        self.request_restore(at_lock_screen, true);
     }
 
-    fn request_restore(&self, at_lock_screen: bool, followups: bool, check_already_on: bool) {
+    fn request_restore(&self, at_lock_screen: bool, followups: bool) {
         let entries = self.shared.journal.entries();
-        if entries.is_empty() {
-            if check_already_on {
-                self.shared.logger.info(
-                    "ddc_restore_skipped",
-                    &[("reason", FieldValue::Str("no_authorizing_record"))],
-                );
-            }
-            return;
-        }
-
         let mut seen = HashSet::new();
         for entry in entries {
             let key = Self::key(&entry.resource_id);
             let rhash = resource_hash(&entry.resource_id);
             if !(entry.phase.authorizes_automatic_restore()
-                || check_already_on && entry.phase == EntryPhase::RestoreUnverified)
+                || entry.phase == EntryPhase::RestoreUnverified
+                    && (followups || entry.missing_since_utc.is_some()))
             {
                 self.shared.logger.info(
                     "ddc_restore_skipped",
@@ -385,8 +417,8 @@ impl MonitorWorkerPool {
                         RestoreFollowup::None
                     };
                     Ok(RestoreIntent {
-                        check_already_on,
                         followup,
+                        ..RestoreIntent::default()
                     })
                 }
             };
@@ -665,73 +697,133 @@ impl MonitorWorkerPool {
 
     pub(super) fn enqueue_restore(&self, resource_id: &str, intent: RestoreIntent) {
         let key = Self::key(resource_id);
-        let rhash = resource_hash(resource_id);
-        let mut spawn_failed = false;
-        let mut followup_callback = None;
-        let outcome: Option<(&'static str, bool)> = {
+        let authorization = match intent.followup {
+            RestoreFollowup::Schedule(authorization) => Some(authorization),
+            _ => None,
+        };
+        let mut unknown = Vec::new();
+        let (failure, timer_callback) = {
             let mut state = self.shared.state.lock().unwrap_or_else(|p| p.into_inner());
-            let persisted_max = self.shared.journal.max_generation_for_resource(resource_id);
-            let on_followups_changed = state.on_followups_changed.clone();
+            if authorization.is_some_and(|authorization| {
+                super::reconcile::check_followup_authorization(
+                    &self.shared,
+                    &state,
+                    &key,
+                    authorization,
+                )
+                .is_err()
+            }) {
+                return;
+            }
+            let timer_callback = state.on_followups_changed.clone();
             let slot = state.slots.entry(key.clone()).or_default();
             if slot.degraded || slot.relinquished {
-                Some((
-                    if slot.degraded {
-                        "slot_degraded"
-                    } else {
-                        "relinquished"
-                    },
-                    false,
-                ))
+                let reason = if slot.degraded {
+                    "slot_degraded"
+                } else {
+                    "relinquished"
+                };
+                (Some(reason), None)
             } else {
-                if slot.followups.take().is_some() {
-                    followup_callback = on_followups_changed;
+                let existing = slot
+                    .followups
+                    .as_ref()
+                    .filter(|followups| followups.generation == slot.generation);
+                if existing.is_some_and(|followups| Some(followups.authorization) == authorization)
+                {
+                    return;
                 }
-                slot.generation = slot.generation.max(persisted_max).saturating_add(1);
-                let generation = slot.generation;
-                slot.latest_intent = Some(DesiredIntent::On);
+                // Serialize fresh topology observations behind the active restore.
+                let preserve = intent.return_only && authorization.is_none() && existing.is_some();
+                if preserve && slot.pending.is_some() {
+                    return;
+                }
+                let mut timer_changed = false;
+                if !preserve {
+                    let old = slot.followups.take().is_some();
+                    let persisted_max =
+                        self.shared.journal.max_generation_for_resource(resource_id);
+                    slot.generation = slot.generation.max(persisted_max).saturating_add(1);
+                    let now_ms = self.shared.clock.now_monotonic_ms();
+                    slot.followups = authorization.map(|authorization| RestoreFollowups {
+                        generation: slot.generation,
+                        authorization,
+                        initial_deadline_ms: Some(now_ms.saturating_add(INITIAL_RESTORE_BUDGET_MS)),
+                        started_ms: now_ms,
+                        next: 0,
+                        terminal: None,
+                        lineages: self
+                            .shared
+                            .journal
+                            .entries()
+                            .into_iter()
+                            .filter(|entry| {
+                                entry.phase.has_unresolved_restore()
+                                    && resource_ids_equal(&entry.resource_id, resource_id)
+                            })
+                            .map(|entry| entry.record_id)
+                            .collect(),
+                        verification_only: false,
+                    });
+                    timer_changed = old || slot.followups.is_some();
+                    slot.latest_intent = Some(DesiredIntent::On);
+                }
                 slot.pending = Some(WorkerCommand {
-                    generation,
+                    generation: slot.generation,
                     intent: WorkerIntent::Restore(intent),
                     max_attempts: NORMAL_DDC_MAX_ATTEMPTS,
-                    deadline_ms: None,
+                    deadline_ms: slot
+                        .followups
+                        .as_ref()
+                        .and_then(|followups| followups.initial_deadline_ms),
                 });
 
-                if !slot.worker_running {
-                    if !try_start_slot_worker(&self.shared, slot, key, resource_id.to_string()) {
-                        spawn_failed = true;
-                        Some(("worker_spawn_failed", true))
-                    } else {
-                        None
-                    }
+                let failure = if !slot.worker_running
+                    && !try_start_slot_worker(
+                        &self.shared,
+                        slot,
+                        key.clone(),
+                        resource_id.to_owned(),
+                    ) {
+                    timer_changed |= slot.followups.is_some();
+                    end_followups_unknown(
+                        &self.shared,
+                        &key,
+                        slot,
+                        "worker_spawn_failed",
+                        &mut unknown,
+                    );
+                    Some("worker_spawn_failed")
                 } else {
                     None
-                }
+                };
+                (failure, timer_callback.filter(|_| timer_changed))
             }
         };
-        if spawn_failed {
-            notify_worker_exited(&self.shared.active_workers, &self.shared.done);
-        }
-        if let Some(callback) = followup_callback {
-            callback();
-        }
-        if let Some((reason, is_error)) = outcome {
-            if is_error {
-                self.shared.logger.error(
-                    "ddc_restore_skipped",
-                    &[
-                        ("resource_hash", FieldValue::Str(&rhash)),
-                        ("reason", FieldValue::Str(reason)),
-                    ],
-                );
+        if let Some(reason) = failure {
+            let log = if reason == "worker_spawn_failed" {
+                notify_worker_exited(&self.shared.active_workers, &self.shared.done);
+                crate::log::Logger::error
             } else {
-                self.shared.logger.info(
-                    "ddc_restore_skipped",
-                    &[
-                        ("resource_hash", FieldValue::Str(&rhash)),
-                        ("reason", FieldValue::Str(reason)),
-                    ],
-                );
-            }
+                crate::log::Logger::info
+            };
+            log(
+                &self.shared.logger,
+                "ddc_restore_skipped",
+                &[
+                    (
+                        "resource_hash",
+                        FieldValue::Str(&resource_hash(resource_id)),
+                    ),
+                    ("reason", FieldValue::Str(reason)),
+                ],
+            );
+        }
+        for (entry, reason) in unknown {
+            crate::log::log_monitor_discovery_unknown(&self.shared.logger, &entry, reason, None);
+        }
+        if let Some(callback) = timer_callback {
+            callback();
         }
     }
 
@@ -777,8 +869,9 @@ pub(super) fn try_start_slot_worker(
     if spawn_worker(Arc::clone(shared), key, resource_id) {
         true
     } else {
-        // No worker means no write: keep the intent pending and mark the slot degraded.
+        // No worker means no write.
         slot.worker_running = false;
+        slot.pending = None;
         slot.degraded = true;
         false
     }
@@ -813,6 +906,10 @@ impl Drop for WorkerExitGuard {
 /// Called with the pool state locked, so a failure is reported to the caller rather than
 /// handled here (re-locking would deadlock).
 fn spawn_worker(shared: Arc<PoolShared>, key: String, resource_id: String) -> bool {
+    #[cfg(test)]
+    if shared.fail_worker_spawn.load(Ordering::SeqCst) {
+        return false;
+    }
     let active_workers = Arc::clone(&shared.active_workers);
     let done = Arc::clone(&shared.done);
     std::thread::Builder::new()
