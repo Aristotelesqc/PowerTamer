@@ -1,0 +1,23 @@
+# RenderRail design direction
+
+**Status:** initial owner-directed scope and visual direction, not a completed design system, an approved new dependency, or an ADR. Define concrete tokens and component rules in reviewed slices when the tooling UI requires them. This document does not retroactively require a restyle of the current gallery.
+
+## Scope
+
+This document concerns RenderRail's own chrome, inspector, controls, diagnostics, history, annotation affordances and overlays. The host's [DESIGN.md](../../../DESIGN.md) governs its actual application components, including those displayed inside the gallery, Lab or inspected viewport. The host design contracts remain the rules that RenderRail evaluates. Shared engineering, accessibility, localization, CSS architecture, CSP, Trusted Types, mock isolation, security and review rules in [AGENTS.md](../../../AGENTS.md) and accepted ADRs are unchanged. No exception to an accepted architecture rule is granted here.
+
+## Visual identity
+
+[Material 3](https://m3.material.io/) is the candidate reference for a distinct, general-purpose desktop tooling language, adapted for dense developer workflows. Favor compact, legible and restrained surfaces, clear semantic state colors, consistent typography and iconography, and appropriate interaction affordances. Keep the real application the center of attention. Do not blindly reproduce mobile sizing, excessive rounding or large controls. Concrete typography, sizes, colors, radii, tokens, motion, icon set and component designs remain to be explored and reviewed; there is no frozen palette or Material UI library adoption.
+
+## Foundations and interaction
+
+- Define and own RenderRail-specific tokens and primitives separately from host tokens. Use independent light/dark/system tooling appearance where appropriate; changing that theme must not change the host's theme, text scale or rendering context.
+- Make selection, inspection, annotation and sandbox modes unambiguous. Preserve normal input except where an explicitly active tooling operation needs it; provide an obvious escape/reset. Distinguish measured geometry, advisory observations, unavailable data, contract failures, simulated data, temporary edits and accepted references in more than color alone.
+- Support keyboard/focus, accessible names/states, contrast and reduced motion; verify representative tooling states. Use RenderRail's own geometry and inspection engine on tooling fixtures without recursive embedding. Avoid accidental layout shifts from feedback, toggling overlays or selection.
+- Make the application viewport independent from opening or resizing the chrome; any deliberate viewport, theme, locale or scale change is explicit. Keep clean render evidence separate from annotated/sandbox captures. Do not replace the permanent mock/profile identity required by ADR 0022 with an optional tooling overlay.
+- Reuse the host-compatible Svelte/TypeScript/CSS stack and dependencies; isolate tooling styles, tokens, font choices, resets, focus/event handling and theme state in both directions. The generic core remains host- and framework-independent. Do not add a second runtime, a Material component package or a blanket CSS exception for visual identity. The eventual isolation topology is unchosen and must be proven in the real host; use the normal ADR process if it changes an accepted architectural invariant.
+
+## Incremental design work
+
+Develop the tooling visual foundations and patterns from concrete use, with owner review for substantial new workflows and independent critical review under AGENTS.md. Keep current host work independent; no directory migration, restyle or broad tooling project is required by this document. [VISION.md](VISION.md) gives the long-term design-in-the-loop goals and workbench sketches; it is not a substitute for the scoped design rules above.
