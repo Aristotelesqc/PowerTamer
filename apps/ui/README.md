@@ -94,6 +94,12 @@ playwright-cli -s=live --json run-code --filename=apps/ui/scripts/live-window.pl
 playwright-cli -s=live detach
 ```
 
+The script detects the mock profile from the window title. On the exploratory profile (`-MockProfile
+exploratory`, or `?profile=exploratory` in the browser fixture) it inspects only the four integrated
+pages, which the navigation tree calls Home and Settings (Accueil and Paramètres), and checks that they keep
+their relative order inside the larger tree; the placeholder pages are not inspected. The report records the
+profile in `profile`. Scenarios (`?scenario=`) are browser-fixture only.
+
 Set the environment variable before starting `powertamer-ui.exe`. Published runs live on the
 `ui-screenshots` branch, which is never merged.
 

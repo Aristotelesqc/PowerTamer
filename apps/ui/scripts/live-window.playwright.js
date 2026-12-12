@@ -62,6 +62,7 @@ async (page, {
   let initialViewport;
   let initialLocale;
   let initialPage;
+  let exploratory = false;
   let initialLanguage;
   let position = { page: 'window', step: 'prepare' };
 
@@ -250,9 +251,17 @@ async (page, {
           try {
             const nav = navigation(lang, narrow ? panel : page);
             const buttons = nav.getByRole('button');
-            equal(await buttons.count(), destinationOrder.length);
-            for (const [index, id] of destinationOrder.entries()) {
-              await visible(buttons.nth(index).and(navButton(nav, id, lang)));
+            if (exploratory) {
+              // The integrated pages keep their relative order inside the larger tree.
+              const names = await buttons.allTextContents();
+              const positions = destinationOrder.map((id) => names.findIndex((name) => name.includes(copy[lang].headings[id])));
+              equal(positions.every((position) => position >= 0), true);
+              equal(positions.every((position, index) => index === 0 || position > positions[index - 1]), true);
+            } else {
+              equal(await buttons.count(), destinationOrder.length);
+              for (const [index, id] of destinationOrder.entries()) {
+                await visible(buttons.nth(index).and(navButton(nav, id, lang)));
+              }
             }
           } finally {
             if (narrow) {
@@ -703,6 +712,17 @@ async (page, {
       initialViewport = page.viewportSize();
       report.defaultViewport = await page.evaluate(() => ({ width: innerWidth, height: innerHeight }));
       await visible(main.getByRole('heading', { level: 1 }));
+      // The exploratory mock profile shows the whole navigation tree (src/exploration/index.ts) and
+      // names the integrated Status and General pages Home and Settings. Only the integrated pages
+      // are inspected here; the others are illustrative placeholders.
+      exploratory = (await page.title()).includes('(Exploration)');
+      if (exploratory) {
+        copy.en.headings.status = 'Home';
+        copy.en.headings.general = 'Settings';
+        copy.fr.headings.status = 'Accueil';
+        copy.fr.headings.general = 'Paramètres';
+      }
+      report.profile = exploratory ? 'exploratory' : 'conformance';
       initialLanguage = await documentLanguage();
       const initialHeading = (await main.getByRole('heading', { level: 1 }).textContent(options)).trim();
       const headings = copy[initialLanguage].headings;
