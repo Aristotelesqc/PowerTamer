@@ -35,7 +35,7 @@ a rule, read its source sections here.
 ## Under review
 
 - [ADR 0022: Conformance and exploratory mock profiles](0022-mock-profiles.md) (proposed, 2026-12-09, #190)
-- [ADR 0023: Tray menu rendered with Windows.UI.Composition](0023-tray-menu-composition.md) (proposed, 2026-12-11, #206)
+- [ADR 0024: Tray menu rendered with Windows.UI.Composition](0024-tray-menu-composition.md) (proposed, 2026-12-11, #206)
 
 ## Writing a new ADR
 
