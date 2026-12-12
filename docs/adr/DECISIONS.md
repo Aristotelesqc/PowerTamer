@@ -19,7 +19,7 @@ across files.
 - "First official release" replaces the older `v0.1.0` point-in-time wording; "v0.1" still names
   a technical baseline ([ADR 0021 §4](0021-dev-before-first-release.md#4-release-anchored-wording-in-earlier-decisions)).
 
-Last aligned with ADR 0023 (accepted 2026-12-12).
+Last aligned with ADR 0025 (accepted 2026-12-12).
 
 ## ADR status and later changes
 
@@ -37,7 +37,7 @@ marks a change that is accepted but not yet in effect.
 | [0006](0006-contracts-protocol-mock.md) Contracts, protocol, mock | accepted | Partially superseded by 0007 (Context, separate elevated executable; also scopes the §4 sole-journal statement to v0.1 monitors); amended by 0008, 0013, 0014, 0015 (alignment notes); partially superseded by 0016 (§4, sole-journal statement scoped to v0.1 monitors); partially superseded and extended by 0018 (§2 mock pipe naming and session-ID fallback; extends §§2, 3, 5); partially superseded by 0019 (§3 badge precedence and tray menu); partially superseded and extended by 0020 (§§1, 3 closed value sets; extends §1 keep-awake observations, §2 write outcomes); partially superseded and extended by 0022 (§5 UI-side mock prohibition, for unpromoted exploratory content only; extends §2 mock handshake); conditionally amended by 0011 (§1 monitor off command, §5 fixtures, once 0011's replacement ships) |
 | [0007](0007-elevated-helper.md) Elevated helper | accepted | — |
 | [0008](0008-process-rules.md) Process rules | accepted | Amended by 0014 and 0015 (§6) |
-| [0009](0009-releases-channels-updater.md) Releases and updater | accepted | Partially superseded by 0007 (Context, §3 helper packaging and trust boundary); partially superseded by 0016 (§3 drain and schema ceilings cover every journal); partially superseded by 0019 (§3 hard safety gate 4); partially superseded and extended by 0021 (§2 activation staging and the tied §1 bump rules, until the first official release; extends §1 build identity and §2 promotions) |
+| [0009](0009-releases-channels-updater.md) Releases and updater | accepted | Partially superseded by 0007 (Context, §3 helper packaging and trust boundary); partially superseded by 0016 (§3 drain and schema ceilings cover every journal); partially superseded by 0019 (§3 hard safety gate 4); partially superseded and extended by 0021 (§2 activation staging and the tied §1 bump rules, until the first official release; extends §1 build identity and §2 promotions); amended by 0025 (§2 `dev-channel` keeps the latest 10 builds; §3 update modes and user-confirmed downgrade) |
 | [0010](0010-message-catalogs.md) Message catalogs | accepted | — |
 | [0011](0011-monitor-capabilities.md) Monitor capabilities | accepted; its replacement and the amendments it makes take effect only once that replacement ships | — |
 | [0012](0012-connector-scoped-monitor-recovery.md) Connector-scoped recovery | accepted | Amended by 0019 (Consequences and §2, hardware result and exact-identity follow-up timing) |
@@ -52,6 +52,7 @@ marks a change that is accepted but not yet in effect.
 | [0021](0021-dev-before-first-release.md) `dev` before the first release | accepted | — |
 | [0022](0022-mock-profiles.md) Mock profiles | accepted | — |
 | [0023](0023-main-application-interface.md) Main application interface | accepted | — |
+| [0025](0025-update-modes-pinning-downgrade.md) Update modes, pinning and downgrade | accepted | — |
 
 ## Process and repository
 
@@ -295,6 +296,16 @@ marks a change that is accepted but not yet in effect.
   unverified manual fan handback. The per-user swap never touches the protected deployment, which
   ADR 0007 maintains. [ADR 0016 §§2, 4](0016-persistent-mutations.md#4-ownership-and-lifecycle-recovery),
   [ADR 0007 §2](0007-elevated-helper.md#2-protected-deployment-and-release-verification)
+- The settings show three update modes: Automatic (`auto_stage_and_apply`), Ask me
+  (`download_and_prompt`, default) and Manual (`disabled`, with a manual check). Manual keeps the
+  installed build until the user acts, and there is no separate pin. `dev-channel` keeps the latest
+  10 builds, each with its own signed manifest. The user may confirm one downgrade, through a
+  single "revert to previous version" action or a pick from the retained builds, which waives only
+  the running-build check and the high-water marks for that target. Signature, channel,
+  architecture, `files[]`, `stable_base_floor`, schema ceilings against the data on disk, the hard
+  safety gates and the `.prev` swap are never waived, and after a downgrade the mode becomes
+  Manual. The core restarts after any install result.
+  [ADR 0025 §§1–4](0025-update-modes-pinning-downgrade.md#1-three-user-facing-update-modes)
 - The updater and `dev-channel` publication stay inactive until the owner enables them.
   [ADR 0021 §3](0021-dev-before-first-release.md#3-no-publication-until-the-owner-activates-it)
 
