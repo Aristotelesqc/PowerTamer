@@ -61,7 +61,7 @@ jobs:
               active    = $true
               targets   = @('nsis')
               resources = @{ $core = 'powertamer.exe' }
-              windows   = @{ nsis = @{ installMode = 'currentUser' } }
+              windows   = @{ nsis = @{ installMode = 'currentUser'; installerHooks = (Resolve-Path 'apps/ui/src-tauri/installer-hooks.nsh').Path } }
             }
           } | ConvertTo-Json -Depth 6
           $configPath = Join-Path $env:RUNNER_TEMP 'installer-config.json'
