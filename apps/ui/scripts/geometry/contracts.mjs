@@ -15,6 +15,10 @@ export const CONTRACTS = [
     tags: ['layout', 'general', 'keep-awake', 'tiers', 'status', 'select'],
   },
   {
+    name: 'exploratory-dashboard', host: 'exploratory-dashboard.contract.playwright.js',
+    url: `${SETTINGS}&profile=exploratory`, tags: ['exploration', 'layout', 'status'],
+  },
+  {
     name: 'exploration-shell', host: 'exploration-shell.contract.playwright.js',
     url: `${SETTINGS}&profile=exploratory`, tags: ['navigation', 'exploration', 'focus'],
   },

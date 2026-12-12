@@ -3,9 +3,17 @@ import { svelte } from '@sveltejs/vite-plugin-svelte';
 import { defineConfig } from 'vite';
 import { explorationAllowed } from './channel';
 
+const exploration = explorationAllowed(process.env);
+
 export default defineConfig({
-  define: { __PT_EXPLORATION__: JSON.stringify(explorationAllowed(process.env)) },
+  define: { __PT_EXPLORATION__: JSON.stringify(exploration) },
   plugins: [svelte()],
+  resolve: { alias: {
+    'pt-exploratory-load-meter-style': fileURLToPath(new URL(
+      exploration ? './src/styles/components/load-meter.css' : './src/styles/components/exploratory-disabled.css',
+      import.meta.url,
+    )),
+  } },
   clearScreen: false,
   // Dev only: lets the inspector map a rule in the injected stylesheet back to its source file and line.
   css: { devSourcemap: true },
