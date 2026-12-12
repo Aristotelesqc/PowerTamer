@@ -316,7 +316,14 @@ async fn connect(target: &PipeTarget) -> Result<(NamedPipeClient, String)> {
     .map_err(|_| RpcError::new(ErrorCode::UnauthorizedWriter))?;
     let id =
         windows_pipe::new_instance_id().map_err(|_| RpcError::new(ErrorCode::InternalError))?;
-    handshake(&mut pipe, &id, session, target.expected_mode()).await?;
+    handshake(
+        &mut pipe,
+        &id,
+        session,
+        target.expected_mode(),
+        target.expected_profile(),
+    )
+    .await?;
     Ok((pipe, id))
 }
 
@@ -325,6 +332,7 @@ async fn handshake(
     id: &str,
     session: Option<u32>,
     expected_mode: Mode,
+    expected_profile: Option<MockProfile>,
 ) -> Result<()> {
     let hello = Hello {
         kind: HelloType::Hello,
@@ -333,6 +341,7 @@ async fn handshake(
         client_name: "powertamer-ui".into(),
         client_version: env!("CARGO_PKG_VERSION").into(),
         client_instance_id: id.to_owned(),
+        mock_profile: expected_profile,
     };
     let message = timeout(CONTROL_TIMEOUT, async {
         send(pipe, &hello).await.map_err(|_| disconnected())?;
@@ -351,6 +360,7 @@ async fn handshake(
         || welcome.capabilities.max_frame_bytes != MAX_FRAME_BYTES
         || welcome.session_id != session
         || welcome.mode != expected_mode
+        || !welcome_profile_matches(&welcome, expected_profile)
     {
         return Err(RpcError::new(ErrorCode::VersionMismatch));
     }
