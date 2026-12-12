@@ -16,9 +16,6 @@
   let ready = $state(false);
   let busy = $state(false);
   let failed = $state(false);
-  const statusIds = ['enabled', 'disabled', 'unsupported', 'unavailable'] as const;
-  const status = $derived(defaultState === 'unsupported' ? 'unsupported' :
-    failed ? 'unavailable' : enabled ? 'enabled' : 'disabled');
 
   onMount(() => {
     let live = true;
@@ -49,14 +46,17 @@
 <SettingsCard title={t('exploration-nav-' + id)} description={t('exploration-summary-' + id)}>
   {#snippet children(titleId, descriptionId)}
     <div class="controls">
-      <div role="status" class="status">
-        {#each statusIds as key (key)}
-          <span aria-hidden={!ready || status !== key}>{t('exploration-module-' + key)}</span>
-        {/each}
-      </div>
-      {#if defaultState !== 'unsupported'}
-        <ToggleSwitch labelledBy={titleId} describedBy={descriptionId} checked={enabled ?? defaultState === 'on'}
-          disabled={!ready} {busy} onLabel={t('ui-on')} offLabel={t('ui-off')} onRequestChange={change} />
+      {#if defaultState === 'unsupported'}
+        <span class="status">{t('exploration-module-unsupported')}</span>
+      {:else}
+        <div class="switch-slot">
+          <div aria-hidden={failed || undefined} inert={failed}>
+            <ToggleSwitch labelledBy={titleId} describedBy={descriptionId} checked={enabled ?? defaultState === 'on'}
+              disabled={!ready} {busy} onLabel={t('exploration-module-enabled')} offLabel={t('exploration-module-disabled')}
+              onRequestChange={change} />
+          </div>
+          <span role="status" class="status" aria-hidden={!failed}>{t('exploration-module-unavailable')}</span>
+        </div>
       {/if}
       {#if open}
         <Button aria-label={t('exploration-module-open', { module: t('exploration-nav-' + id) })}
@@ -75,16 +75,21 @@
     min-inline-size: 0;
   }
 
-  .status {
+  .switch-slot {
     display: grid;
-    color: var(--text-secondary);
+    place-items: center end;
   }
 
-  .status span {
+  .switch-slot > div,
+  .switch-slot > span {
     grid-area: 1 / 1;
   }
 
-  .status span[aria-hidden="true"] {
+  .status {
+    color: var(--text-secondary);
+  }
+
+  .switch-slot > [aria-hidden="true"] {
     visibility: hidden;
   }
 </style>

@@ -82,8 +82,8 @@
   {/snippet}
 </SettingsCard>
 
-<SettingsExpander title={t('exploration-updates-retained')}
-  description={t($updates.channel === 'dev' ? 'exploration-updates-retained-description' : 'exploration-updates-retained-stable')}
+{#if $updates.channel === 'dev'}
+<SettingsExpander title={t('exploration-updates-retained')} description={t('exploration-updates-retained-description')}
   {expanded} onRequestExpanded={(value) => { expanded = value; }}>
   <ul class="history">
     {#each retained as build (build.version)}
@@ -99,6 +99,9 @@
     {/each}
   </ul>
 </SettingsExpander>
+{:else}
+<SettingsCard title={t('exploration-updates-retained')} description={t('exploration-updates-retained-stable')} />
+{/if}
 
 <Dialog open={!!target} title={t('exploration-updates-confirm-title')} closeLabel={t('exploration-updates-cancel')}
   primary={target?.canInstall ? { label: t('exploration-updates-install'), disabled } : undefined} onRequestClose={close}>

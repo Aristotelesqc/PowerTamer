@@ -26,7 +26,7 @@ async (page, { geometry, revision, command, fixtureHooks = false, captures } = {
     }, scale);
   }
 
-  async function screenshot(name) {
+  async function screenshot(name, fullPage = true) {
     if (!captures) return;
     const path = captures + '/' + name + '.png';
     await page.evaluate(() => {
@@ -35,7 +35,7 @@ async (page, { geometry, revision, command, fixtureHooks = false, captures } = {
       root.style.backgroundColor = dark ? '#202020' : '#F3F3F3';
     });
     try {
-      await page.screenshot({ path, fullPage: true, animations: 'disabled', scale: 'css' });
+      await page.screenshot({ path, fullPage, animations: 'disabled', scale: 'css' });
       screenshots.push(name + '.png');
     } finally {
       await page.evaluate(() => { document.documentElement.style.backgroundColor = ''; });
@@ -129,7 +129,7 @@ async (page, { geometry, revision, command, fixtureHooks = false, captures } = {
   await main.getByRole('button', { name: /Review.*0\.0\.0-dev\.207/ }).click();
   await dialog.getByText(/0\.0\.0-dev\.207.*UI-207/).waitFor();
   await dialog.getByText('After returning to an earlier build, update mode becomes Manual.').waitFor();
-  await screenshot('settings-updates-downgrade-en-dark-960-100');
+  await screenshot('settings-updates-downgrade-en-dark-960-100', false);
   await dialog.getByRole('button', { name: 'Install this build' }).click();
   await modes.getByRole('radio', { name: /^Manual/ }).and(page.locator(':checked')).waitFor();
   await main.getByRole('region', { name: 'Installed build · simulated' }).getByText(/0\.0\.0-dev\.207/).waitFor();

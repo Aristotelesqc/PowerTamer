@@ -269,7 +269,7 @@
   <main aria-labelledby={headingId} bind:this={main}>
     <div class="page-header">
       <h1 id={headingId} tabindex="-1" bind:this={heading}>{t(pageTitle)}</h1>
-      {#if mockLaunch}
+      {#if mockLaunch && route.kind === 'integrated'}
         <InfoBar title={t('ui-simulated')} message={t('ui-simulated-message')} />
       {:else if simulated}
         <small title={t('ui-simulated-message')}>{t('ui-simulated')}</small>
