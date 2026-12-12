@@ -48,10 +48,19 @@ official release and never drops one.
 
 ### 3. Explicit downgrade
 
-The user may install an older retained build that the app lists from the channel's signed
-manifests. This is the only way to install a build older than the running one on the same
+The user may go back to an older build in two ways: one gesture to the previous build, or a pick
+from the list of retained builds. Both are the only way to install a build older than the running one on the same
 channel, and it is always a deliberate user action, never a background decision:
 
+- **Revert to the previous build** is a single action, not a list: a "Revert to previous version"
+  button, available on any channel while the previously installed build is known. The target is
+  the build that ran before the current one, taken from the local install record. It is installed
+  from the retained signed archive of that build, or from the intact `.prev` set when its files
+  match the recorded `files[]` hashes, which needs no download. One confirmation names the target
+  version and the running one. If the previous build is no longer retained and `.prev` is not
+  intact, the action says so and the list remains available.
+- **Pick from the list:** the app lists the retained builds from their signed manifests and
+  installs the one the user chooses, with the same confirmation.
 - The target must verify against the compiled-in key list and match the channel and `x64`.
 - The user confirms the exact target version, label and publication time.
 - The check "not older than the running build" and the per-channel high-water marks are waived
@@ -79,7 +88,7 @@ that was asked to close can quit later; leaving it stopped must not be a possibl
 ### 5. Contract
 
 Exact `general` fields and `section.action` identifiers (`updates.set_mode`,
-`updates.list_builds`, `updates.install_build`) are defined with the contract extension of #57,
+`updates.revert_previous`, `updates.list_builds`, `updates.install_build`) are defined with the contract extension of #57,
 following ADR 0006: the core computes `allowed` and `unavailable_reason`, and the window never
 decides eligibility.
 
@@ -100,5 +109,6 @@ decides eligibility.
   digest in the same pull request.
 - The release workflow keeps the last `N` dev builds and signs a per-build manifest. Verify that
   retention never leaves `dev.json` pointing at a deleted archive.
-- Verify on Windows that a confirmed downgrade passes every safety gate, refuses an older build
+- Verify on Windows that the revert button works with no network and no list when `.prev` is
+  intact, and that a confirmed downgrade passes every safety gate, refuses an older build
   that cannot read the on-disk schema, and restarts the core after a failed install.

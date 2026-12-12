@@ -306,7 +306,7 @@ Not in force until accepted.
 - [ADR 0025](0025-update-modes-pinning-downgrade.md) would add three update modes (Automatic,
   Ask me, Manual) mapped onto the ADR 0009 §3 policies, where Manual keeps the installed build
   until the user acts. It would keep the latest 10 dev builds with per-build signed manifests and
-  let the user confirm one explicit downgrade to a retained signed build, waiving only the
+  let the user confirm one explicit downgrade, either with a single "revert to previous version" action or by picking a retained signed build, waiving only the
   running-build check and the high-water marks for that target and refusing a build that cannot
   read the on-disk schemas. The core would restart after any install result. Until it is
   accepted, ADR 0009 §3 rollback and replay protection apply unchanged.
