@@ -36,19 +36,26 @@ build it. They are prototypes: no error handling to speak of, global state, fixe
   a contrast pattern (black, white, grey, pure red, green and blue, sharp edges). File Explorer's
   "See more" menu, used first, is a `CommandBar` overflow with in-app acrylic: from a windowed
   popup it cannot see the desktop and renders opaque, so it is not a `MenuFlyout` reference.
-- **The Dark menu material is the WinUI acrylic recipe, without noise.** Over black, white, grey,
-  red, green and blue the real menu gives 42, 52, 47, (135, 7, 7), (7, 77, 7) and (21, 21, 223):
-  a luminosity blend with #2C2C2C at 0.96, then a color blend with #2C2C2C at 0.15
-  (`AcrylicBackgroundFillColorDefaultBrush`). It looks opaque over grey content and lets colors
-  through. The blur is Gaussian with a standard deviation of about 30 px at 150 %. The probe's
-  effect graph over the host backdrop gives the same six values and the same edge profiles.
-  Direct2D `Blend` takes the foreground as input 0.
+- **The menu material is the WinUI acrylic recipe, without noise**
+  (`AcrylicBackgroundFillColorDefaultBrush`): a luminosity blend with the luminosity color, then a
+  color blend with the tint. Over black, white, grey, red, green and blue the real menu gives:
+  - Dark (#2C2C2C, luminosity 0.96, tint 0.15): 42, 52, 47, (135, 7, 7), (7, 77, 7),
+    (21, 21, 223);
+  - Light (#FCFCFC, luminosity 0.85, tint 0): 214, 252, 233, (255, 213, 213), (210, 255, 210),
+    (214, 214, 255).
+
+  It looks opaque over grey content and lets colors through. The blur is Gaussian with a standard
+  deviation of about 30 px at 150 %. The probe's effect graph over the host backdrop gives the same
+  twelve values and the same edge profiles. Direct2D `Blend` takes the foreground as input 0.
 - **Ring and shadow.** With the backdrop inset 1 epx (radius 7.5, soft edge), a caster 1 epx
-  inside (radius 8, blur 17 epx, offset 8 epx, alpha `0x42`) and the `#33000000` stroke in the
-  ring, the probe matches the real menu within 3 grey levels on every side over white and black,
-  corners included. One difference remains: the inner ring pixel over white is 74 in the probe and
-  111 in the real menu (same 42 over black). A `LayerVisual` clips its shadow to its own bounds,
-  so the caster is a Direct2D surface with `InheritFromVisualContent` instead.
+  inside (radius 8, blur 17 epx, offset 8 epx, alpha `0x42` Dark, `0x23` Light) and the stroke
+  (`#33000000` Dark, `#0F000000` Light) in the ring, the probe's shadow matches the real menu
+  within 3 grey levels on every side over white and black, in both themes. The edge pixels differ
+  by at most about 15 levels, from sub-pixel placement.
+  - The caster must not be drawn: only its shadow. Drawn, it shows as a dark line through the
+    backdrop's soft edge (WinUI punches it out). The probe uses a Direct2D rounded surface as the
+    `DropShadow` mask on a visual with no brush.
+  - A `LayerVisual` clips its shadow to its own bounds, so it is not used.
 - **Slide:** moving the composition window under `Shell_TrayWnd` with `SetWindowPos` + `DwmFlush`
   shows no band and no grey first frame. The probe uses the `MenuPopupThemeTransition` values:
   half the menu height, 250 ms, cubic-bezier(0, 0, 0, 1).
@@ -56,6 +63,5 @@ build it. They are prototypes: no error handling to speak of, global state, fixe
   `DwmExtendFrameIntoClientArea` must not be called, since it replaces the host backdrop with the
   DWM frame.
 
-Detailed tables: the comments on issue #206. Not measured yet: the Light theme (material and
-stroke; the probe uses the WinUI Light values #FCFCFC, tint 0, luminosity 0.85), high contrast,
-100 % and 200 %, mixed DPI, and memory and binary size in the core.
+Detailed tables: the comments on issue #206. Not measured yet: high contrast, 100 % and 200 %,
+mixed DPI, and memory and binary size in the core.

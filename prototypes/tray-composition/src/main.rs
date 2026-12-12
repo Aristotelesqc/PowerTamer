@@ -221,20 +221,20 @@ fn main() -> Result<()> {
             };
         // Shadow (HWCompNodeWinRT::CreateDropShadowVisual): an opaque caster 1 epx inside the
         // menu on each side, radius 8, blur 16 + 1, offset (0, 8), alpha 0x42 Dark / 0x23 Light.
-        // WinUI then punches the caster out of the shadow so it never shows through its
-        // translucent backdrop; this acrylic is opaque and covers the caster, so no punch-out.
+        // Like WinUI, only the shadow is drawn, never the caster.
         if !has("noshadow") {
             let (_, csize, coff) = rounded_in(k, radius)?;
-            // The caster is a Direct2D rounded rectangle; the shadow follows its alpha.
+            // The caster shape is a Direct2D rounded rectangle used as the shadow mask only: the
+            // visual has no brush, so the caster itself is never drawn (WinUI's punch-out). Drawn,
+            // it shows as a dark line through the backdrop's soft edge.
             let gd = graphics_device(&c)?;
             let caster = c.CreateSpriteVisual()?;
-            caster.SetBrush(
-                &c.CreateSurfaceBrushWithSurface(&rounded_surface(&gd, csize, radius)?)?,
-            )?;
             caster.SetSize(csize)?;
             caster.SetOffset(coff)?;
             let shadow = c.CreateDropShadow()?;
-            shadow.SetSourcePolicy(CompositionDropShadowSourcePolicy::InheritFromVisualContent)?;
+            shadow.SetMask(
+                &c.CreateSurfaceBrushWithSurface(&rounded_surface(&gd, csize, radius)?)?,
+            )?;
             let blur = opt("blur")
                 .and_then(|v| v.first().copied())
                 .map(|v| v as f32)
@@ -432,8 +432,8 @@ fn main() -> Result<()> {
 /// The WinUI acrylic recipe over the host backdrop (AcrylicBrush.cpp, luminosity version):
 /// a luminosity blend with the luminosity color, then a color blend with the tint, no noise.
 /// Values: `AcrylicBackgroundFillColorDefaultBrush`, Dark tint #2C2C2C at 0.15 with luminosity
-/// opacity 0.96 (measured equal to the Dark MenuFlyout system backdrop), Light tint #FCFCFC at 0
-/// with luminosity opacity 0.85 (not measured).
+/// opacity 0.96, Light tint #FCFCFC at 0 with luminosity opacity 0.85, both measured equal to the
+/// MenuFlyout system backdrop.
 fn acrylic(c: &Compositor, light: bool) -> Result<CompositionEffectBrush> {
     use windows::Graphics::Effects::IGraphicsEffectSource;
     use windows::Win32::Graphics::Direct2D::Common::{
