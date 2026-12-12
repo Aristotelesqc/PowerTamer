@@ -105,6 +105,8 @@ Set the environment variable before starting `powertamer-ui.exe`. Published runs
 
 ## Geometry harness
 
+The repository-native development harness is named **RenderRail**. See [its entry point](harness/README.md) for the tooling map, [vision](harness/VISION.md) for future direction, and [tooling design scope](harness/DESIGN.md) for its own visual identity. The actual application continues to follow the root DESIGN.md and accepted ADRs. The commands below describe the existing tooling.
+
 `scripts/geometry/` measures layout stability objectively (#205). It has two parts:
 
 - `core.mjs`: pure geometry and report core. It works only on serializable rectangles, padding
