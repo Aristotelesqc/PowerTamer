@@ -1,7 +1,8 @@
 # ADR 0025: Update modes, pinning and explicit downgrade
 
-- Status: proposed
+- Status: accepted
 - Date: 2026-12-12
+- Accepted: 2026-12-12
 - Amends: [ADR 0009](0009-releases-channels-updater.md) §3 (update policy, rollback and replay
   protection) and §2 (the rolling `dev-channel` keeps only the latest build)
 - Builds on: [ADR 0009](0009-releases-channels-updater.md), [ADR 0021](0021-dev-before-first-release.md),
@@ -105,8 +106,8 @@ decides eligibility.
 
 ## Consequences & Claims to verify
 
-- Accepting this ADR updates ADR 0009 with a dated note for §§2–3, the index and the decisions
-  digest in the same pull request.
+- Accepting this ADR adds a dated note to ADR 0009 §§2–3, and updates the index and the
+  decisions digest in the same pull request.
 - The release workflow keeps the last `N` dev builds and signs a per-build manifest. Verify that
   retention never leaves `dev.json` pointing at a deleted archive.
 - Verify on Windows that the revert button works with no network and no list when `.prev` is
