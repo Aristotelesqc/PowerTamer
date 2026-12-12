@@ -21,16 +21,18 @@ async (page, { geometry, command, revision, captures } = {}) => {
     }
   }
 
-  async function selectScenario(id) {
-    await page.evaluate(async (id) => {
+  async function saveExploration(key, value) {
+    await page.evaluate(async ({ key, value }) => {
       const invoke = (method, args) => window.__TAURI_INTERNALS__.invoke(method, args);
       const admission = await invoke('exploration_admission', {});
       if (!admission.eligible || admission.profile !== 'exploratory' || !admission.connection_epoch) {
         throw new Error('The dashboard needs a verified exploratory connection');
       }
-      await invoke('exploration_set', { connectionEpoch: admission.connection_epoch, key: 'scenario.selected', value: id });
-    }, id);
+      await invoke('exploration_set', { connectionEpoch: admission.connection_epoch, key, value });
+    }, { key, value });
   }
+
+  const selectScenario = (id) => saveExploration('scenario.selected', id);
 
   async function desktop() {
     await page.setViewportSize({ width: 1200, height: 850 });
@@ -87,7 +89,15 @@ async (page, { geometry, command, revision, captures } = {}) => {
   await screenshot('default-en-light-1200');
 
   await button('Customize widgets').click();
-  await button(/Move.*Processor.*later/).press('Enter');
+  const later = button(/Move.*Processor.*later/);
+  await later.press('Enter');
+  await layout('graphics,processor,memory,cooling,power,timeline');
+  await later.and(page.locator(':focus')).waitFor();
+  const earlier = button(/Move.*Processor.*earlier/);
+  await earlier.press('Enter');
+  await layout(defaults);
+  await earlier.and(page.locator(':focus')).waitFor();
+  await later.press('Enter');
   await layout('graphics,processor,memory,cooling,power,timeline');
   const gpu = tiles.filter({ has: page.getByRole('heading', { name: 'Graphics', exact: true }) });
   const grip = gpu.getByRole('button', { name: /Drag.*Graphics/ });
@@ -152,6 +162,16 @@ async (page, { geometry, command, revision, captures } = {}) => {
   await layout(customized);
   await tiles.locator('dt').filter({ hasText: 'Discrete graphics' }).first().waitFor();
   await screenshot('customized-en-light-1200');
+  await visit('Settings');
+  await saveExploration('module.cooling', 'off');
+  await visit('Home');
+  await layout(customized);
+  await tiles.filter({ has: page.getByRole('heading', { name: 'Cooling', exact: true }) })
+    .getByText('Module disabled in Settings.', { exact: true }).waitFor();
+  await visit('Settings');
+  await saveExploration('module.cooling', 'on');
+  await visit('Home');
+  await layout(customized);
   await button('Customize widgets').click();
   await button(/Remove.*Memory/).click();
   await layout('processor,graphics,cooling,power,timeline,monitors,profiles,keepAwake');
@@ -186,6 +206,19 @@ async (page, { geometry, command, revision, captures } = {}) => {
   await page.setViewportSize({ width: 480, height: 850 });
   await button('Personnaliser les widgets').click();
   await bounds('customize-compact', 480, 200);
+  const narrowGrip = button(/Faire glisser.*Processeur/);
+  await narrowGrip.evaluate((button) => button.scrollIntoView({ block: 'center' }));
+  await narrowGrip.click({ trial: true });
+  const narrowSource = await narrowGrip.boundingBox();
+  if (!narrowSource) throw new Error('The narrow widget drag handle must be visible');
+  const y = narrowSource.y + narrowSource.height / 2;
+  await page.mouse.move(narrowSource.x + narrowSource.width / 2, y);
+  await page.mouse.down();
+  await page.mouse.move(465, y, { steps: 6 });
+  await main.locator('[data-widget="processor"][data-dragging="true"]').waitFor();
+  await bounds('drag-compact', 480, 200);
+  await page.keyboard.press('Escape');
+  await page.mouse.up();
   if (await order() !== customized) throw new Error('Language or viewport changed the widget order');
 
   return { status: reports.every(({ status }) => status === 'pass') ? 'pass' : 'fail',

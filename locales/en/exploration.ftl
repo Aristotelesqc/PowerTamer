@@ -65,6 +65,7 @@ dashboard-timeline = Example tier timeline
 dashboard-monitors = Monitors
 dashboard-profiles = Profiles
 dashboard-keepAwake = Keep awake
+dashboard-module-disabled-in-settings = Module disabled in Settings.
 dashboard-module-disabled = Module disabled in this scenario.
 dashboard-cpu-load = Processor load
 dashboard-cpu-topology = { $cores } physical cores · { $threads } logical processors

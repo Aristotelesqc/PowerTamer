@@ -2,10 +2,12 @@
   import LoadMeter from '../../../components/LoadMeter.svelte';
   import { formatNumber, t } from '../../../i18n.svelte';
   import type { Reading, Scenario } from '../../../exploration/scenarios';
-  import type { WidgetId, WidgetSize } from './catalogue';
+  import { widgetModule, type WidgetId, type WidgetSize } from './catalogue';
 
-  let { id, size, scenario, keepAwake }: { id: WidgetId; size: WidgetSize; scenario: Scenario; keepAwake: string } = $props();
-  const module = $derived(id === 'power' ? 'graphics' : id);
+  let { id, size, scenario, disabledModules, keepAwake }: {
+    id: WidgetId; size: WidgetSize; scenario: Scenario; disabledModules: readonly string[]; keepAwake: string;
+  } = $props();
+  const module = $derived(widgetModule(id));
   const disabled = $derived(scenario.disabled.some((value) => value === module));
   const cpuGroups = $derived(scenario.processor.groups);
   const cpuCores = $derived(cpuGroups.reduce((sum, group) => sum + group.cores.length, 0));
@@ -23,7 +25,9 @@
   const unit = (key: string) => (value: number) => t(key, { value: formatNumber(value) });
 </script>
 
-{#if disabled}
+{#if module && disabledModules.includes(module)}
+  <p>{t('dashboard-module-disabled-in-settings')}</p>
+{:else if disabled}
   <p>{t('dashboard-module-disabled')}</p>
 {:else if id === 'processor'}
   {#if scenario.processor.state.state === 'fresh'}

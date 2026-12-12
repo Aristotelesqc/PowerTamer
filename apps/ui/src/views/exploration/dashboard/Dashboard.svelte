@@ -6,12 +6,12 @@
   import Dialog from '../../../components/Dialog.svelte';
   import InfoBar from '../../../components/InfoBar.svelte';
   import Select from '../../../components/Select.svelte';
-  import { admitted, explorationSession } from '../../../exploration/admission';
+  import { admitted, explorationSession, modulePreferenceKey } from '../../../exploration/admission';
   import { defaultScenario, isScenarioId, scenarios, type ScenarioId } from '../../../exploration/scenarios';
   import { t } from '../../../i18n.svelte';
   import type { SectionSnapshot } from '../../../section-client';
   import { keepAwakeActiveKey } from '../../section-presentation';
-  import { allowedSize, catalogue, isWidgetId, widgetIds, type WidgetId } from './catalogue';
+  import { allowedSize, catalogue, isWidgetId, widgetIds, widgetModules, type WidgetId } from './catalogue';
   import { defaultLayout, moveWidget, packWidgets, savedLayout, type WidgetPlacement } from './layout';
   import WidgetContent from './WidgetContent.svelte';
 
@@ -27,9 +27,12 @@
     startY: number;
     scrollY: number;
     height: number;
+    minX: number;
+    maxX: number;
   }
 
   let scenarioId = $state<ScenarioId>();
+  let disabledModules = $state.raw<string[]>([]);
   let committed = $state.raw<WidgetPlacement[]>(defaultLayout());
   let draft = $state.raw<WidgetPlacement[]>();
   let picker = $state(false);
@@ -69,9 +72,14 @@
 
     async function load() {
       if (!await admitted(startEpoch)) throw new Error('EXPLORATION_NOT_ADMITTED');
-      const [selected, stored] = await Promise.all([session.read('scenario.selected'), session.read(layoutKey)]);
+      const [selected, stored, preferences] = await Promise.all([
+        session.read('scenario.selected'),
+        session.read(layoutKey),
+        Promise.all(widgetModules.map((id) => session.read(modulePreferenceKey(id)))),
+      ]);
       if (!open) return;
       committed = savedLayout(stored);
+      disabledModules = widgetModules.filter((_, index) => preferences[index] === 'off');
       scenarioId = isScenarioId(selected) ? selected : defaultScenario;
     }
 
@@ -126,16 +134,27 @@
     announced = t('dashboard-moved', { widget: name(id), position: to + 1 });
   }
 
+  async function moveWithButton(event: MouseEvent, id: WidgetId, to: number): Promise<void> {
+    const button = event.currentTarget as HTMLButtonElement;
+    reorder(id, to);
+    await tick();
+    if (button !== document.activeElement && button.isConnected) button.focus();
+  }
+
   function grab(event: PointerEvent, id: WidgetId): void {
     if (!draft || saving || drag || !event.isPrimary || event.button !== 0) return;
     const capture = event.currentTarget as HTMLButtonElement;
     const tile = capture.closest('.widget-slot');
-    if (!tile) return;
+    const grid = tile?.closest('.grid');
+    if (!tile || !grid) return;
     capture.setPointerCapture(event.pointerId);
+    const box = tile.getBoundingClientRect();
+    const bounds = grid.getBoundingClientRect();
     drag = {
       id, pointer: event.pointerId, capture,
       startX: event.clientX, startY: event.clientY,
-      scrollY: window.scrollY, height: tile.getBoundingClientRect().height,
+      scrollY: window.scrollY, height: box.height,
+      minX: bounds.left - box.left, maxX: bounds.right - box.right,
     };
   }
 
@@ -155,7 +174,7 @@
 
   function updateDrop(): void {
     if (!drag) return;
-    dragX = pointerX - drag.startX;
+    dragX = Math.max(drag.minX, Math.min(pointerX - drag.startX, drag.maxX));
     dragY = pointerY - drag.startY + window.scrollY - drag.scrollY;
     const y = Math.max(0, Math.min(pointerY, document.documentElement.clientHeight - 1));
     const slot = document.elementFromPoint(pointerX, y)?.closest<HTMLElement>('.widget-slot');
@@ -257,7 +276,7 @@
           animate:flip={{ duration: prefersReducedMotion.current ? 0 : duration }}>
           <article class="widget" data-size={item.size} aria-label={name(item.id)}>
             <h3>{name(item.id)}</h3>
-            <WidgetContent id={item.id} size={item.size} {scenario} keepAwake={keepAwakeText} />
+            <WidgetContent id={item.id} size={item.size} {scenario} {disabledModules} keepAwake={keepAwakeText} />
             {#if draft}
               <div class="widget-actions">
                 <Select label={t('dashboard-size-for', { widget: name(item.id) })} hideLabel value={item.size}
@@ -272,11 +291,11 @@
                     </Button>
                   </span>
                   <Button variant="subtle" aria-label={t('dashboard-earlier-widget', { widget: name(item.id) })}
-                    aria-disabled={index === 0 || saving || undefined} onclick={() => reorder(item.id, index - 1)}>
+                    aria-disabled={index === 0 || saving || undefined} onclick={(event) => moveWithButton(event, item.id, index - 1)}>
                     {t('dashboard-earlier')}
                   </Button>
                   <Button variant="subtle" aria-label={t('dashboard-later-widget', { widget: name(item.id) })}
-                    aria-disabled={index === active.length - 1 || saving || undefined} onclick={() => reorder(item.id, index + 1)}>
+                    aria-disabled={index === active.length - 1 || saving || undefined} onclick={(event) => moveWithButton(event, item.id, index + 1)}>
                     {t('dashboard-later')}
                   </Button>
                   <Button variant="subtle" aria-label={t('dashboard-remove-widget', { widget: name(item.id) })}
@@ -301,7 +320,7 @@
           <li class="widget" aria-label={name(id)}>
             <h3>{name(id)}</h3>
             <p>{t('dashboard-description-' + id)}</p>
-            <WidgetContent {id} size="compact" {scenario} keepAwake={keepAwakeText} />
+            <WidgetContent {id} size="compact" {scenario} {disabledModules} keepAwake={keepAwakeText} />
             <div>
               <Button aria-label={t('dashboard-add-widget', { widget: name(id) })} onclick={() => add(id)}>
                 {t('dashboard-add')}
