@@ -2,6 +2,7 @@ import { emit } from '@tauri-apps/api/event';
 import { mockIPC } from '@tauri-apps/api/mocks';
 import { mount } from 'svelte';
 import SettingsView from '../../src/views/SettingsView.svelte';
+import { SCENARIO_IDS, SCENARIO_INFO, SCENARIOS } from './scenarios.js';
 import { realSettingsSnapshots, setting } from './settings-snapshots.js';
 import '../../src/styles/index.css';
 
@@ -191,6 +192,14 @@ window.settingsFixture = {
     snapshot.actions[0] = defaults.general.actions[0];
     snapshot.desired_settings.values.locale = setting(value, snapshot.revision, 'hardware_baseline');
   }),
+  scenarios: SCENARIO_IDS,
+  scenarioInfo: SCENARIO_INFO,
+  // Puts the simulated core in a named scenario (scenarios.js); resolves once it is applied.
+  async applyScenario(id) {
+    const scenario = SCENARIOS[id];
+    if (!scenario) throw new Error(`Unknown scenario ${id}. Known: ${SCENARIO_IDS.join(', ')}`);
+    await scenario.apply({ hooks: window.settingsFixture });
+  },
   disconnect,
   resync,
   async reconnect() {
@@ -209,3 +218,9 @@ window.settingsFixture = {
 // ?system=fr emulates a French Windows display language for the inherited choices.
 const systemLanguage = new URLSearchParams(location.search).get('system') ?? 'en';
 mount(SettingsView, { target: document.body, props: { systemLanguage } });
+// ?scenario=<id> starts the fixture in a named scenario (scenarios.js).
+const requestedScenario = new URLSearchParams(location.search).get('scenario');
+if (requestedScenario) {
+  document.documentElement.dataset.scenario = requestedScenario;
+  await window.settingsFixture.applyScenario(requestedScenario);
+}
