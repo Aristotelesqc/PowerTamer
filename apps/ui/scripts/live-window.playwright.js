@@ -489,10 +489,12 @@ async (page, {
 
     async function inlineError(message, detail, field) {
       const plain = (text) => text.replace(/[\u2068\u2069]/g, '').trim();
-      const error = busiest.getByText(detail);
+      // The message slot also holds hidden sizers of every possible message (DESIGN.md rule 13):
+      // read the shown text, and the id on its slot.
+      const error = busiest.locator('.pair-error-text', { hasText: detail });
       await visible(error);
       equal(await field.getAttribute('aria-invalid', options), 'true');
-      const id = await error.getAttribute('id', options);
+      const id = await error.locator('xpath=..').getAttribute('id', options);
       equal((await field.getAttribute('aria-describedby', options)).split(' ').includes(id), true);
       await announcement.filter({ hasText: detail }).waitFor({ state: 'attached', timeout });
       equal(plain(await error.textContent(options)), message);

@@ -9,7 +9,9 @@
       the label after the switch as in WinUI, a busy state with an infinite spinner, and a transition the harness must wait for.
       data-variant="stable" reserves the widest label (as WinUI does); "broken" does not,
       so its switch moves when the label changes. The cards change padding with the
-      selected option only in the broken variant.
+      selected option only in the broken variant. The chip columns exercise the
+      multi-subject invariants: the broken one is off grid, ragged, overlapping and
+      has a chip shorter than 32 px.
     -->
     <style>
       body { font-family: system-ui, sans-serif; margin: 1rem; }
@@ -42,6 +44,16 @@
       .card[data-variant="broken"]:has(option[value="long"]:checked) { padding-inline: 1.5rem; }
       .card select { inline-size: 100%; }
       .wide { inline-size: 40rem; }
+      .tabs { display: flex; flex-direction: column; margin-block-end: 1rem; }
+      /* Invariant catalogue: chips right-aligned on a 4 px grid, at least 32 px tall. */
+      .column {
+        display: flex; flex-direction: column; align-items: flex-end; gap: 0.5rem;
+        inline-size: 20rem; padding: 1rem; border: 1px solid #888; margin-block-end: 1rem;
+      }
+      .chip { box-sizing: border-box; inline-size: 6rem; block-size: 2rem; border: 1px solid currentcolor; }
+      .column[data-variant="broken"] { padding: 1.125rem; }
+      .column[data-variant="broken"] .chip:nth-child(2) { margin-inline-end: 1.5rem; }
+      .column[data-variant="broken"] .chip:nth-child(3) { block-size: 1.5rem; margin-block-start: -1.25rem; }
     </style>
   </head>
   <body>
@@ -69,6 +81,18 @@
     </div>
     <div class="card" data-variant="overflow" data-testid="card-overflow" style="overflow: auto">
       <div class="wide">Content wider than its card</div>
+    </div>
+    <div class="column" data-variant="stable" data-testid="column-stable">
+      <span class="chip"></span><span class="chip"></span><span class="chip"></span>
+    </div>
+    <div class="column" data-variant="broken" data-testid="column-broken">
+      <span class="chip"></span><span class="chip"></span><span class="chip"></span>
+    </div>
+    <div class="tabs" data-testid="tabs-stable">
+      <button>One</button><button>Two</button><button>Three</button>
+    </div>
+    <div class="tabs" data-testid="tabs-broken">
+      <button style="order: 3">One</button><button style="order: 1">Two</button><button style="order: 2">Three</button>
     </div>
     <script type="module">
       // Labels as a localized switch would show them; ?lang=fr selects French.

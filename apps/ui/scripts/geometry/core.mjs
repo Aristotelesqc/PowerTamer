@@ -268,12 +268,329 @@ export function createGeometryCore() {
     return { limit, observations };
   }
 
+  // Members of a multi-subject invariant: an explicit `subjects` list, or every
+  // element of a measured `group` (named `group[i]`). Returns the members or an
+  // unavailable observation; fewer than `min` members cannot prove anything.
+  function membersOf(spec, snapshot, min = 2) {
+    const state = snapshot?.state ?? UNAVAILABLE;
+    const label = spec.group ?? (spec.subjects ?? []).join(',');
+    let members;
+    if (spec.group !== undefined) {
+      const group = snapshot?.groups?.[spec.group];
+      if (!group) return unavailable(state, spec.group, 'rect', snapshot?.unavailable?.[spec.group] ?? 'no measurement');
+      members = group.map((measurement, index) => ({ name: `${spec.group}[${index}]`, measurement }));
+    } else {
+      members = [];
+      for (const name of spec.subjects) {
+        const absent = missing(snapshot, name, 'rect', 'rect');
+        if (absent) return absent;
+        members.push({ name, measurement: snapshot.subjects[name] });
+      }
+    }
+    if (members.length < min) {
+      return unavailable(state, label, 'rect', `${members.length} member(s) measured, at least ${min} needed`);
+    }
+    for (const member of members) {
+      if (member.measurement?.rect == null) return unavailable(state, member.name, 'rect', 'rect not measured');
+      member.rect = rect(member.measurement.rect, `${state}.${member.name}.rect`);
+    }
+    return members;
+  }
+
+  const ALIGN_EDGES = ['left', 'right', 'top', 'bottom', 'center-x', 'center-y'];
+
+  function edgeValue(value, edge) {
+    switch (edge) {
+      case 'left': return value.x;
+      case 'right': return value.x + value.width;
+      case 'top': return value.y;
+      case 'bottom': return value.y + value.height;
+      case 'center-x': return value.x + value.width / 2;
+      default: return value.y + value.height / 2;
+    }
+  }
+
+  // Every member shares the same edge (or centre line) as the first, in every state.
+  function aligned(spec, snapshots) {
+    if (!ALIGN_EDGES.includes(spec.edge)) throw new TypeError(`${spec.id}: edge must be one of ${ALIGN_EDGES.join(', ')}`);
+    const limit = tolerance(spec);
+    const exceptions = exceptionsOf(spec, [spec.edge]);
+    const observations = [];
+    for (const snapshot of snapshots) {
+      const members = membersOf(spec, snapshot);
+      if (!Array.isArray(members)) {
+        observations.push(members);
+        continue;
+      }
+      const [reference, ...rest] = members;
+      const expected = round(edgeValue(reference.rect, spec.edge));
+      for (const member of rest) {
+        const observed = round(edgeValue(member.rect, spec.edge));
+        observations.push(compare({
+          state: snapshot.state,
+          subject: member.name,
+          reference: reference.name,
+          property: spec.edge,
+          expected,
+          observed,
+          delta: round(observed - expected),
+          unit: 'px',
+          bounds: { reference: reference.rect, subject: member.rect },
+        }, limit, exceptions));
+      }
+    }
+    return { limit, observations };
+  }
+
+  // No two members intersect, in every state. The overlap depth is the smaller of
+  // the horizontal and vertical intersection extents (0 when they do not meet).
+  function noOverlap(spec, snapshots) {
+    const limit = tolerance(spec);
+    const exceptions = exceptionsOf(spec, ['overlap']);
+    const observations = [];
+    for (const snapshot of snapshots) {
+      const members = membersOf(spec, snapshot);
+      if (!Array.isArray(members)) {
+        observations.push(members);
+        continue;
+      }
+      for (let i = 0; i < members.length; i += 1) {
+        for (let j = i + 1; j < members.length; j += 1) {
+          const a = edges(members[i].rect);
+          const b = edges(members[j].rect);
+          const inline = Math.min(a.right, b.right) - Math.max(a.left, b.left);
+          const block = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
+          const depth = round(Math.max(0, Math.min(inline, block)));
+          observations.push(compare({
+            state: snapshot.state,
+            subject: members[i].name,
+            other: members[j].name,
+            property: 'overlap',
+            expected: 0,
+            observed: depth,
+            delta: depth,
+            unit: 'px',
+            bounds: { subject: members[i].rect, other: members[j].rect },
+          }, limit, exceptions));
+        }
+      }
+    }
+    return { limit, observations };
+  }
+
+  // The subject's distance to the chosen container edges is a multiple of `grid`
+  // (DESIGN.md uses a 4 px grid), in every state. Delta is the distance to the
+  // nearest grid line. Distances run from the container's padding box (inside its
+  // border) by default, as spacing tokens apply there; `from: 'border'` measures
+  // from the border box.
+  function onGrid(spec, snapshots) {
+    const from = spec.from ?? 'padding';
+    if (!['padding', 'border'].includes(from)) throw new TypeError(`${spec.id}.from must be padding or border`);
+    const grid = finite(spec.grid, `${spec.id}.grid`);
+    if (grid <= 0) throw new TypeError(`${spec.id}.grid must be positive`);
+    const sides = spec.edges ?? EDGES;
+    for (const side of sides) {
+      if (!EDGES.includes(side)) throw new TypeError(`${spec.id}: unknown edge ${side}`);
+    }
+    const limit = tolerance(spec);
+    const exceptions = exceptionsOf(spec, sides);
+    const observations = [];
+    for (const snapshot of snapshots) {
+      const absent = missing(snapshot, spec.container, 'rect', 'rect') ?? missing(snapshot, spec.subject, 'rect', 'rect');
+      if (absent) {
+        observations.push(absent);
+        continue;
+      }
+      const outer = snapshot.subjects[spec.container];
+      if (from === 'padding' && outer.border == null) {
+        observations.push(unavailable(snapshot.state, spec.container, 'border', 'border not measured'));
+        continue;
+      }
+      const inset = insets(outer.rect, snapshot.subjects[spec.subject].rect);
+      if (from === 'padding') for (const side of EDGES) inset[side] = round(inset[side] - finite(outer.border[side], `${spec.container}.border.${side}`));
+      for (const side of sides) {
+        const nearest = Math.round(inset[side] / grid) * grid;
+        observations.push(compare({
+          state: snapshot.state,
+          subject: spec.subject,
+          container: spec.container,
+          property: side,
+          expected: round(nearest),
+          observed: inset[side],
+          delta: round(inset[side] - nearest),
+          unit: 'px',
+          grid,
+          from,
+        }, limit, exceptions));
+      }
+    }
+    return { limit, observations };
+  }
+
+  // The subject (or every group member) is at least `width` x `height`, in every
+  // state: hit targets, or a control that must not collapse.
+  function minSize(spec, snapshots) {
+    const minimum = {};
+    for (const property of ['width', 'height']) {
+      if (spec[property] !== undefined) minimum[property] = finite(spec[property], `${spec.id}.${property}`);
+    }
+    if (!Object.keys(minimum).length) throw new TypeError(`${spec.id}: min-size needs width, height or both`);
+    const limit = tolerance(spec);
+    const exceptions = exceptionsOf(spec, Object.keys(minimum));
+    const observations = [];
+    for (const snapshot of snapshots) {
+      const members = spec.subject !== undefined
+        ? (missing(snapshot, spec.subject, 'rect', 'rect')
+          ?? [{ name: spec.subject, rect: rect(snapshot.subjects[spec.subject].rect) }])
+        : membersOf(spec, snapshot, 1);
+      if (!Array.isArray(members)) {
+        observations.push(members);
+        continue;
+      }
+      for (const member of members) {
+        for (const [property, value] of Object.entries(minimum)) {
+          const observed = round(member.rect[property]);
+          observations.push(compare({
+            state: snapshot.state,
+            subject: member.name,
+            property,
+            expected: `>= ${value}`,
+            observed,
+            delta: round(Math.min(0, observed - value)),
+            unit: 'px',
+          }, limit, exceptions));
+        }
+      }
+    }
+    return { limit, observations };
+  }
+
+  // Keyboard focus follows the reading order, in every state: each stop of a Tab
+  // sequence is at or below the previous one (same row: at or to the right of it).
+  // `sequence` names a measured Tab sequence. Delta is how far the stop breaks the
+  // order; rows are the same row when their vertical ranges overlap by more than
+  // `rowOverlap` (half of the shorter stop by default).
+  function focusOrder(spec, snapshots) {
+    const limit = tolerance(spec);
+    const exceptions = exceptionsOf(spec, ['block', 'inline']);
+    const rowOverlap = spec.rowOverlap === undefined ? 0.5 : finite(spec.rowOverlap, `${spec.id}.rowOverlap`);
+    if (rowOverlap <= 0 || rowOverlap > 1) throw new TypeError(`${spec.id}.rowOverlap must be in (0, 1]`);
+    const observations = [];
+    for (const snapshot of snapshots) {
+      const stops = snapshot?.sequences?.[spec.sequence];
+      if (!Array.isArray(stops)) {
+        observations.push(unavailable(snapshot?.state ?? UNAVAILABLE, spec.sequence, 'sequence',
+          snapshot?.unavailable?.[spec.sequence] ?? 'no Tab sequence measured'));
+        continue;
+      }
+      if (stops.length < 2) {
+        observations.push(unavailable(snapshot.state, spec.sequence, 'sequence', `${stops.length} focus stop(s) found, at least 2 needed`));
+        continue;
+      }
+      for (let index = 1; index < stops.length; index += 1) {
+        const before = rect(stops[index - 1].rect, `${spec.sequence}[${index - 1}].rect`);
+        const after = rect(stops[index].rect, `${spec.sequence}[${index}].rect`);
+        const overlap = Math.min(before.y + before.height, after.y + after.height) - Math.max(before.y, after.y);
+        const sameRow = overlap > rowOverlap * Math.min(before.height, after.height);
+        const [property, value] = sameRow ? ['inline', after.x - before.x] : ['block', after.y - before.y];
+        observations.push(compare({
+          state: snapshot.state,
+          subject: stops[index].label ?? `${spec.sequence}[${index}]`,
+          previous: stops[index - 1].label ?? `${spec.sequence}[${index - 1}]`,
+          property,
+          expected: '>= 0',
+          observed: round(value),
+          delta: round(Math.min(0, value)),
+          unit: 'px',
+          bounds: { previous: before, subject: after },
+        }, limit, exceptions));
+      }
+    }
+    return { limit, observations };
+  }
+
   const KINDS = {
     'stable-bounds': stableBounds,
     'stable-inset': stableInset,
     'no-overflow': noOverflow,
     contained,
+    aligned,
+    'no-overlap': noOverlap,
+    'on-grid': onGrid,
+    'min-size': minSize,
+    'focus-order': focusOrder,
   };
+
+  // Machine-readable catalogue of the invariant kinds: what each one checks, the
+  // parameters it accepts and how many states it needs. Specs with unknown
+  // parameters are rejected, so a typo cannot silently weaken a contract.
+  const COMMON = ['id', 'kind', 'tolerance', 'exceptions'];
+  const CATALOG = [
+    {
+      kind: 'stable-bounds', minStates: 2, required: ['subject'], optional: ['properties'],
+      exceptionProperties: RECT_PROPERTIES,
+      description: 'Subject keeps its position and size across states, relative to the first state.',
+    },
+    {
+      kind: 'stable-inset', minStates: 2, required: ['subject', 'container'], optional: ['edges'],
+      exceptionProperties: EDGES,
+      description: "Subject keeps its distance to each container edge across states.",
+    },
+    {
+      kind: 'no-overflow', minStates: 1, required: ['subject'], optional: ['axis'],
+      exceptionProperties: AXES,
+      description: 'Subject has no scrollable overflow beyond its client box, in every state.',
+    },
+    {
+      kind: 'contained', minStates: 1, required: ['subject', 'container'], optional: [],
+      exceptionProperties: EDGES,
+      description: "Subject stays inside the container's border box, in every state.",
+    },
+    {
+      kind: 'aligned', minStates: 1, required: ['edge'], oneOf: ['subjects', 'group'], optional: [],
+      exceptionProperties: ALIGN_EDGES,
+      description: 'Members share an edge or centre line with the first member, in every state.',
+    },
+    {
+      kind: 'no-overlap', minStates: 1, required: [], oneOf: ['subjects', 'group'], optional: [],
+      exceptionProperties: ['overlap'],
+      description: 'No two members intersect, in every state.',
+    },
+    {
+      kind: 'on-grid', minStates: 1, required: ['subject', 'container', 'grid'], optional: ['edges', 'from'],
+      exceptionProperties: EDGES,
+      description: "Subject insets from the container's padding box (or border box) are multiples of the grid step, in every state.",
+    },
+    {
+      kind: 'min-size', minStates: 1, required: [], oneOf: ['subject', 'subjects', 'group'], optional: ['width', 'height'],
+      exceptionProperties: ['width', 'height'],
+      description: 'Subject or every member is at least the given width and/or height, in every state.',
+    },
+    {
+      kind: 'focus-order', minStates: 1, required: ['sequence'], optional: ['rowOverlap'],
+      exceptionProperties: ['block', 'inline'],
+      description: 'Each Tab stop is at or below the previous one, and to its right on the same row, in every state.',
+    },
+  ];
+
+  function validate(spec) {
+    const entry = CATALOG.find(({ kind }) => kind === spec.kind);
+    const known = [...COMMON, ...entry.required, ...(entry.oneOf ?? []), ...entry.optional];
+    for (const key of Object.keys(spec)) {
+      if (!known.includes(key)) throw new TypeError(`${spec.id}: unknown parameter ${key} for ${spec.kind}`);
+    }
+    for (const key of entry.required) {
+      if (spec[key] === undefined) throw new TypeError(`${spec.id}: ${spec.kind} needs ${key}`);
+    }
+    if (entry.oneOf) {
+      const given = entry.oneOf.filter((key) => spec[key] !== undefined);
+      if (given.length !== 1) throw new TypeError(`${spec.id}: ${spec.kind} needs exactly one of ${entry.oneOf.join(', ')}`);
+      if (spec.subjects !== undefined && (!Array.isArray(spec.subjects) || !spec.subjects.length)) {
+        throw new TypeError(`${spec.id}: subjects must be a non-empty array of names`);
+      }
+    }
+    return entry;
+  }
 
   function statusOf(observations) {
     if (observations.some(({ status }) => status === 'fail')) return 'fail';
@@ -285,15 +602,14 @@ export function createGeometryCore() {
     if (!spec || typeof spec.id !== 'string' || !spec.id) throw new TypeError('invariant needs an id');
     const check = KINDS[spec.kind];
     if (!check) throw new TypeError(`${spec.id}: unknown invariant kind ${JSON.stringify(spec.kind)}`);
+    const entry = validate(spec);
     if (!Array.isArray(snapshots) || snapshots.length === 0) throw new TypeError(`${spec.id}: no snapshots`);
-    if (spec.kind === 'stable-bounds' || spec.kind === 'stable-inset') {
-      if (snapshots.length < 2) throw new TypeError(`${spec.id}: ${spec.kind} needs at least two states`);
-    }
+    if (snapshots.length < entry.minStates) throw new TypeError(`${spec.id}: ${spec.kind} needs at least two states`);
     const { limit, observations } = check(spec, snapshots);
     return {
       invariant: spec.id,
       kind: spec.kind,
-      subject: spec.subject,
+      subject: spec.subject ?? spec.group ?? spec.subjects ?? spec.sequence,
       ...(spec.container ? { container: spec.container } : {}),
       status: statusOf(observations),
       tolerance: limit,
@@ -332,7 +648,8 @@ export function createGeometryCore() {
       return `${prefix}: ${worst.subject} ${worst.property} unavailable in "${worst.state}": ${worst.reason} (${context})`;
     }
     const where = worst.baselineState ? `from "${worst.baselineState}" to "${worst.state}"` : `in "${worst.state}"`;
-    return `${prefix}: ${worst.subject}.${worst.property} expected ${worst.expected}, observed ${worst.observed} `
+    const subject = worst.other ? `${worst.subject} and ${worst.other}` : worst.subject;
+    return `${prefix}: ${subject}.${worst.property} expected ${worst.expected}, observed ${worst.observed} `
       + `(${signed(worst.delta)} px) ${where} (${context})`;
   }
 
@@ -366,6 +683,7 @@ export function createGeometryCore() {
     DEFAULT_TOLERANCE_PX,
     STRUCTURAL_SHIFT_PX,
     UNAVAILABLE,
+    CATALOG,
     rect,
     diffRects,
     insets,

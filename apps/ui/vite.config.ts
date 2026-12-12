@@ -5,6 +5,8 @@ import { defineConfig } from 'vite';
 export default defineConfig({
   plugins: [svelte()],
   clearScreen: false,
+  // Dev only: lets the inspector map a rule in the injected stylesheet back to its source file and line.
+  css: { devSourcemap: true },
   server: {
     port: 1420,
     strictPort: true,
