@@ -9,6 +9,10 @@
 const SETTINGS = 'scripts/fixtures/settings-pages.html?simulated=true';
 
 export const CONTRACTS = [
+  {
+    name: 'profiles-monitors', host: 'profiles-monitors.contract.playwright.js',
+    url: `${SETTINGS}&profile=exploratory`, tags: ['exploration', 'layout', 'scenarios'],
+  },
   { name: 'settings-geometry', host: 'settings-geometry.playwright.js', url: SETTINGS, tags: ['navigation', 'layout'] },
   {
     name: 'settings-layout', host: 'settings-layout.contract.playwright.js', url: SETTINGS,

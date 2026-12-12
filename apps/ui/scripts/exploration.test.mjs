@@ -79,7 +79,7 @@ test('every exploratory destination has its title and summary messages', async (
 });
 
 test('stable bundles contain no exploratory content; mock-capable bundles do', { timeout: 120_000 }, () => {
-  const markers = ['exploration-nav-cooling', 'exploration-summary-cooling', 'Who controls what', 'exploration-scenario-title', 'scenario.selected'];
+  const markers = ['exploration-nav-cooling', 'exploration-summary-cooling', 'Who controls what', 'exploration-scenario-title', 'scenario.selected', 'profile-preview-select', 'monitor-inspect-diagnostic'];
   const stable = build('stable');
   for (const marker of markers) assert.equal(stable.includes(marker), false, `stable bundle contains ${marker}`);
   const dev = build('dev');
