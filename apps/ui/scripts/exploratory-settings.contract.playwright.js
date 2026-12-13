@@ -165,6 +165,10 @@ async (page, { geometry, revision, command, fixtureHooks = false, captures } = {
     checking: 'Checking whether', offline: 'cannot be reached', no_stable: 'no Stable release can be installed',
     stable_lacks_developer_mode: 'has no developer mode yet',
   };
+  const described = await developer.getAttribute('aria-describedby');
+  if (!described?.split(' ').includes(await reason.getAttribute('id'))) {
+    throw new Error('The developer switch must be described by its explanation');
+  }
   // A Select shows its old value until the write is done; wait for the committed one.
   async function selectValue(control, value) {
     await control.selectOption(value);
@@ -173,7 +177,12 @@ async (page, { geometry, revision, command, fixtureHooks = false, captures } = {
   async function returnState(value) {
     await selectValue(returnSource, value);
     await developer.and(page.locator(value === 'available' ? ':enabled' : ':disabled')).waitFor();
-    if (value !== 'available') await reason.getByText(blockedReasons[value]).and(page.locator(':not([aria-hidden="true"])')).waitFor();
+    // By position, so the check holds in both languages.
+    const index = Object.keys(blockedReasons).indexOf(value);
+    if (value === 'offline' && await page.locator('html').getAttribute('lang') === 'en') {
+      await reason.getByText(blockedReasons.offline).waitFor();
+    }
+    if (index >= 0) await reason.locator('span').nth(index).and(page.locator(':not([aria-hidden="true"])')).waitFor();
   }
   async function greyedSwitch(lang, width, scale) {
     await viewport(width, scale);
