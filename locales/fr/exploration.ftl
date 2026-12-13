@@ -73,6 +73,7 @@ exploration-monitor-primary = Moniteur principal
 exploration-monitor-secondary = Moniteur secondaire
 exploration-monitor-connected = Connecté
 exploration-monitor-missing = Absent
+exploration-memory-use = { $used } sur { $capacity } Gio
 exploration-reading-stale = { $value } (périmé)
 exploration-reading-unavailable = Indisponible
 exploration-reading-loading = Chargement

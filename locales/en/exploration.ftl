@@ -73,6 +73,7 @@ exploration-monitor-primary = Primary monitor
 exploration-monitor-secondary = Secondary monitor
 exploration-monitor-connected = Connected
 exploration-monitor-missing = Missing
+exploration-memory-use = { $used } of { $capacity } GiB
 exploration-reading-stale = { $value } (stale)
 exploration-reading-unavailable = Unavailable
 exploration-reading-loading = Loading
