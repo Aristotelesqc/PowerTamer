@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
 use history::{BUDGET as HISTORY_BUDGET, History};
-pub use history::{HistoryEntry, HistoryError, HistorySnapshot, HistoryValue};
+pub use history::{HistoryError, HistorySnapshot, HistoryValue};
 
 const MAX_SOURCES: usize = 32;
 const MAX_SUBSCRIPTIONS: usize = 64;
@@ -106,7 +106,6 @@ struct Source<T> {
 impl<T> Source<T> {
     fn invalidate(&mut self) {
         self.generation += 1;
-        self.last_started = None;
         self.latest = None;
         // A cancelled worker still occupies its slot until it returns. A replacement
         // demand cannot start a competing call against the same provider.
@@ -119,6 +118,8 @@ struct Subscriber {
     retain_history: bool,
 }
 
+/// Registry for sources whose payloads are represented by `T`. Use an enum for
+/// `T` when sources produce different payload shapes.
 pub struct Collection<T> {
     sources: BTreeMap<SourceId, Source<T>>,
     demands: BTreeMap<DemandId, Subscriber>,
@@ -258,16 +259,24 @@ impl<T: Sample> Collection<T> {
         self.release_matching(|demand| demand.owner == Owner::Connection(generation));
     }
 
-    pub fn suspend(&mut self) {
+    pub fn suspend(&mut self, now: Instant) {
+        if self.suspended {
+            return;
+        }
         self.suspended = true;
         for source in self.sources.values_mut() {
             source.invalidate();
+            if let Some(history) = source.history.as_mut() {
+                history.push(now, now, HistoryValue::Suspended);
+            }
         }
         for subscriber in self.demands.values_mut() {
             subscriber.last_delivery = None;
         }
     }
 
+    /// ADR 0013 §2 re-primes current demand on resume. The acquisition deadline
+    /// still uses the last start time, preserving the source's cooldown.
     pub fn resume(&mut self) {
         self.suspended = false;
     }

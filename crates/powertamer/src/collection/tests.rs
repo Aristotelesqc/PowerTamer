@@ -1,3 +1,4 @@
+use super::history::HistoryEntry;
 use super::*;
 
 const CPU: SourceId = SourceId(0);
@@ -54,6 +55,27 @@ fn there_is_no_work_before_demand_or_after_last_consumer_leaves() {
     assert_eq!(collection.next_wake(now), None);
     assert!(!collection.finish(flight, now, now, Some(CpuSample)));
     assert_eq!(collection.observe(demand, now), Observation::Absent);
+}
+
+#[test]
+fn resubscribing_after_last_release_keeps_the_source_cooldown() {
+    let mut collection = Collection::default();
+    collection.register(CPU, ms(1_000)).unwrap();
+    let now = Instant::now();
+    let demand = periodic(Owner::Core, 1_000, Detail::Summary);
+    let first = collection.request(demand, now).unwrap();
+    let acquisition = collection.start_due(now).unwrap();
+    assert!(collection.finish(acquisition, now, now, Some(CpuSample)));
+    collection.release(first);
+    assert_eq!(collection.next_wake(now), None);
+
+    let later = now + ms(1);
+    let replacement = collection.request(demand, later).unwrap();
+    assert_eq!(collection.observe(replacement, later), Observation::Absent);
+    assert!(collection.start_due(later).is_none());
+    let due = now + ms(1_000);
+    assert_eq!(collection.next_wake(later), Some(due));
+    assert!(collection.start_due(due).is_some());
 }
 
 #[test]
@@ -118,19 +140,22 @@ fn a_replacement_connection_cannot_reuse_or_publish_cancelled_work() {
         .unwrap();
     assert_eq!(collection.observe(old, now), Observation::Absent);
     assert_eq!(collection.observe(new, now), Observation::Absent);
+    assert_eq!(collection.next_wake(now), None);
     assert!(collection.start_due(now).is_none());
     assert!(!collection.finish(stale_work, now, now, Some(CpuSample)));
 
-    let fresh = collection.start_due(now).unwrap();
-    assert!(!collection.finish(stale_work, now, now, Some(CpuSample)));
-    assert!(collection.finish(fresh, now, now, None));
+    let due = now + ms(800);
+    assert_eq!(collection.next_wake(now), Some(due));
+    let fresh = collection.start_due(due).unwrap();
+    assert!(!collection.finish(stale_work, now, due, Some(CpuSample)));
+    assert!(collection.finish(fresh, due, due, None));
     assert_eq!(
-        collection.observe(new, now),
-        Observation::Unavailable { at: now }
+        collection.observe(new, due),
+        Observation::Unavailable { at: due }
     );
     assert_eq!(
-        collection.observe(new, now + ms(801)),
-        Observation::Stale { at: now }
+        collection.observe(new, due + ms(801)),
+        Observation::Stale { at: due }
     );
 }
 
@@ -147,13 +172,38 @@ fn suspend_clears_measurement_baselines_and_only_current_demand_resumes() {
 
     let later = now + ms(500);
     let started = collection.start_due(later).unwrap();
-    collection.suspend();
+    collection.suspend(later);
     assert_eq!(collection.observe(subscriber, later), Observation::Absent);
     assert_eq!(collection.next_wake(later), None);
     assert!(!collection.finish(started, later, later, Some(CpuSample)));
     collection.disconnect(1);
     collection.resume();
     assert_eq!(collection.next_wake(later), None);
+}
+
+#[test]
+fn resume_reprimes_current_demand_within_the_source_limit() {
+    let mut collection = collection();
+    let now = Instant::now();
+    let subscriber = collection
+        .request(periodic(Owner::Core, 100, Detail::Summary), now)
+        .unwrap();
+    let first = collection.start_due(now).unwrap();
+    assert!(collection.finish(first, now, now, Some(CpuSample)));
+
+    let resumed_at = now + ms(2);
+    collection.suspend(now + ms(1));
+    collection.resume();
+    assert_eq!(
+        collection.observe(subscriber, resumed_at),
+        Observation::Absent
+    );
+    assert!(collection.start_due(resumed_at).is_none());
+    let due = now + ms(100);
+    assert_eq!(collection.next_wake(resumed_at), Some(due));
+    let next = collection.start_due(due).unwrap();
+    assert!(collection.finish(next, due, due, Some(CpuSample)));
+    assert!(collection.delivered(subscriber, due));
 }
 
 #[test]
@@ -176,8 +226,9 @@ fn one_shots_share_a_fresh_read_without_starting_a_timer() {
     assert_eq!(collection.next_wake(now), None);
 
     let expired = collection.request(demand, now).unwrap();
-    let started = collection.start_due(now).unwrap();
-    assert!(!collection.finish(started, now, now + ms(501), Some(CpuSample)));
+    let due = now + ms(100);
+    let started = collection.start_due(due).unwrap();
+    assert!(!collection.finish(started, due, now + ms(501), Some(CpuSample)));
     assert_eq!(
         collection.observe(expired, now + ms(501)),
         Observation::Absent
@@ -239,7 +290,20 @@ fn history_starts_without_backfill_and_records_only_accepted_aggregates_and_gaps
     assert!(collection.finish(next, failure_at, failure_at, None));
     let suspended_at = failure_at + ms(500);
     let cancelled = collection.start_due(suspended_at).unwrap();
-    collection.suspend();
+    let other_source = SourceId(1);
+    collection.register(other_source, ms(100)).unwrap();
+    let other = collection
+        .request(
+            Demand {
+                source: other_source,
+                ..periodic(Owner::Core, 500, Detail::Summary)
+            },
+            suspended_at,
+        )
+        .unwrap();
+    collection.retain_history(other, suspended_at).unwrap();
+    collection.suspend(suspended_at);
+    collection.suspend(suspended_at);
     assert!(!collection.finish(cancelled, suspended_at, suspended_at, Some(CpuSample)));
 
     assert_eq!(
@@ -254,7 +318,21 @@ fn history_starts_without_backfill_and_records_only_accepted_aggregates_and_gaps
                     at: failure_at,
                     value: HistoryValue::Unavailable
                 },
+                HistoryEntry {
+                    at: suspended_at,
+                    value: HistoryValue::Suspended
+                },
             ],
+            truncated: false,
+        })
+    );
+    assert_eq!(
+        collection.read_history(other, suspended_at),
+        Some(HistorySnapshot {
+            entries: vec![HistoryEntry {
+                at: suspended_at,
+                value: HistoryValue::Suspended
+            }],
             truncated: false,
         })
     );

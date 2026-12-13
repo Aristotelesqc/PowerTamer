@@ -14,6 +14,7 @@ pub enum HistoryValue {
     Missing,
     Unavailable,
     Incomplete,
+    Suspended,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
