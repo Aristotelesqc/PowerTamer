@@ -11,6 +11,8 @@ the checks that passed and failed.
 
 ## Runs
 
+- [pr-248/66da8c3](pr-248/66da8c3/) — developer mode following ADR 0027: greyed switch with each reason, return-to-Stable confirmation. [Details](pr-248/66da8c3/README.md).
+
 - [review/4fe5634](review/4fe5634/) - Composed updates, dashboard, hardware, observation and monitor review. 103 WebView2 checks passed.
 
 - [pr-254/f3cb553](pr-254/f3cb553/) — Native exploratory scenario walkthrough, composed with Settings and versioned SettingsCard.
