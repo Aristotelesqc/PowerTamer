@@ -12,8 +12,10 @@ const cardVersion = componentManifest['settings-card'];
 const [cardComponent, cardStyle] = cardVersions[cardVersion];
 const [, labCardStyle] = cardVersions[cardVersion === 'v1' ? 'v2' : 'v1'];
 
+const exploration = explorationAllowed(process.env);
+
 export default defineConfig({
-  define: { __PT_EXPLORATION__: JSON.stringify(explorationAllowed(process.env)) },
+  define: { __PT_EXPLORATION__: JSON.stringify(exploration) },
   plugins: [svelte()],
   resolve: { alias: {
     'pt-selected-settings-card': fileURLToPath(new URL(cardComponent, import.meta.url)),
@@ -41,6 +43,8 @@ export default defineConfig({
     cssTarget: 'chrome135',
     cssCodeSplit: false,
     minify: !process.env.TAURI_ENV_DEBUG,
-    sourcemap: !!process.env.TAURI_ENV_DEBUG,
+    // Source maps can retain mock identifiers from branches erased in the bundle.
+    // For local debugging, set POWERTAMER_BUILD_CHANNEL=local and TAURI_ENV_DEBUG=true.
+    sourcemap: exploration && !!process.env.TAURI_ENV_DEBUG,
   },
 });
