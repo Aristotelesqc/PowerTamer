@@ -1,0 +1,23 @@
+[
+  "PASS home-default-en-light-1200-100 no-window-overflow (tolerance 0.5 px, dpr 1.0000000298023224, text 1, 1200x850, en, light, webview2)",
+  "PASS home-default-en-light-1200-100 no-home-overflow (tolerance 0.5 px, dpr 1.0000000298023224, text 1, 1200x850, en, light, webview2)",
+  "PASS home-default-en-light-1200-100 no-grid-overflow (tolerance 0.5 px, dpr 1.0000000298023224, text 1, 1200x850, en, light, webview2)",
+  "PASS home-customize-en-light-1200-100 no-window-overflow (tolerance 0.5 px, dpr 1.0000000298023224, text 1, 1200x850, en, light, webview2)",
+  "PASS home-customize-en-light-1200-100 no-home-overflow (tolerance 0.5 px, dpr 1.0000000298023224, text 1, 1200x850, en, light, webview2)",
+  "PASS home-customize-en-light-1200-100 no-grid-overflow (tolerance 0.5 px, dpr 1.0000000298023224, text 1, 1200x850, en, light, webview2)",
+  "PASS home-customized-fr-dark-1200-100 no-window-overflow (tolerance 0.5 px, dpr 1.0000000298023224, text 1, 1200x850, fr, dark, webview2)",
+  "PASS home-customized-fr-dark-1200-100 no-home-overflow (tolerance 0.5 px, dpr 1.0000000298023224, text 1, 1200x850, fr, dark, webview2)",
+  "PASS home-customized-fr-dark-1200-100 no-grid-overflow (tolerance 0.5 px, dpr 1.0000000298023224, text 1, 1200x850, fr, dark, webview2)",
+  "PASS home-compact-fr-dark-480-200 no-window-overflow (tolerance 0.5 px, dpr 1.0000000298023224, text 2, 480x850, fr, dark, webview2)",
+  "PASS home-compact-fr-dark-480-200 no-home-overflow (tolerance 0.5 px, dpr 1.0000000298023224, text 2, 480x850, fr, dark, webview2)",
+  "PASS home-compact-fr-dark-480-200 no-grid-overflow (tolerance 0.5 px, dpr 1.0000000298023224, text 2, 480x850, fr, dark, webview2)",
+  "PASS home-compact-fr-dark-600-200 no-window-overflow (tolerance 0.5 px, dpr 1.0000000298023224, text 2, 600x850, fr, dark, webview2)",
+  "PASS home-compact-fr-dark-600-200 no-home-overflow (tolerance 0.5 px, dpr 1.0000000298023224, text 2, 600x850, fr, dark, webview2)",
+  "PASS home-compact-fr-dark-600-200 no-grid-overflow (tolerance 0.5 px, dpr 1.0000000298023224, text 2, 600x850, fr, dark, webview2)",
+  "PASS home-customize-compact-fr-dark-480-200 no-window-overflow (tolerance 0.5 px, dpr 1.0000000298023224, text 2, 480x850, fr, dark, webview2)",
+  "PASS home-customize-compact-fr-dark-480-200 no-home-overflow (tolerance 0.5 px, dpr 1.0000000298023224, text 2, 480x850, fr, dark, webview2)",
+  "PASS home-customize-compact-fr-dark-480-200 no-grid-overflow (tolerance 0.5 px, dpr 1.0000000298023224, text 2, 480x850, fr, dark, webview2)",
+  "PASS home-drag-compact-fr-dark-480-200 no-window-overflow (tolerance 0.5 px, dpr 1.0000000298023224, text 2, 480x850, fr, dark, webview2)",
+  "PASS home-drag-compact-fr-dark-480-200 no-home-overflow (tolerance 0.5 px, dpr 1.0000000298023224, text 2, 480x850, fr, dark, webview2)",
+  "PASS home-drag-compact-fr-dark-480-200 no-grid-overflow (tolerance 0.5 px, dpr 1.0000000298023224, text 2, 480x850, fr, dark, webview2)"
+]

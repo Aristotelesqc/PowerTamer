@@ -1,0 +1,14 @@
+[
+  "PASS profiles-optional-en-light no-window-overflow (tolerance 0.5 px, dpr 1.0000000298023224, text 1, 960x850, en, light, webview2)",
+  "PASS profiles-optional-en-light no-page-overflow (tolerance 0.5 px, dpr 1.0000000298023224, text 1, 960x850, en, light, webview2)",
+  "PASS profiles-optional-en-light cards-do-not-overlap (tolerance 0.5 px, dpr 1.0000000298023224, text 1, 960x850, en, light, webview2)",
+  "PASS monitors-connected-en-light no-window-overflow (tolerance 0.5 px, dpr 1.0000000298023224, text 1, 960x850, en, light, webview2)",
+  "PASS monitors-connected-en-light no-page-overflow (tolerance 0.5 px, dpr 1.0000000298023224, text 1, 960x850, en, light, webview2)",
+  "PASS monitors-connected-en-light cards-do-not-overlap (tolerance 0.5 px, dpr 1.0000000298023224, text 1, 960x850, en, light, webview2)",
+  "PASS profiles-blocked-fr-dark-480-200 no-window-overflow (tolerance 0.5 px, dpr 1.0000000298023224, text 2, 480x850, fr, dark, webview2)",
+  "PASS profiles-blocked-fr-dark-480-200 no-page-overflow (tolerance 0.5 px, dpr 1.0000000298023224, text 2, 480x850, fr, dark, webview2)",
+  "PASS profiles-blocked-fr-dark-480-200 cards-do-not-overlap (tolerance 0.5 px, dpr 1.0000000298023224, text 2, 480x850, fr, dark, webview2)",
+  "PASS monitors-missing-fr-dark-480-200 no-window-overflow (tolerance 0.5 px, dpr 1.0000000298023224, text 2, 480x850, fr, dark, webview2)",
+  "PASS monitors-missing-fr-dark-480-200 no-page-overflow (tolerance 0.5 px, dpr 1.0000000298023224, text 2, 480x850, fr, dark, webview2)",
+  "PASS monitors-missing-fr-dark-480-200 cards-do-not-overlap (tolerance 0.5 px, dpr 1.0000000298023224, text 2, 480x850, fr, dark, webview2)"
+]
