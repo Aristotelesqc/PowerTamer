@@ -184,9 +184,10 @@ and labeling.
   bump, and no merge publishes a release or update manifest.
 - Every commit is pushed to its branch. Branch names: `<type>/<short-topic>` with `type` one of
   `feat`, `fix`, `docs`, `adr`, `chore`, `proto`, `ci`.
-- Keep the primary checkout on `main` clean and place any additional git worktrees under a single
-  sibling directory `../PowerTamer-worktrees/<short-topic>` (rather than directly beside the main
-  checkout), removing them once their pull request is merged.
+- Keep the primary checkout clean (on `dev` or `main`) and place every additional git worktree
+  strictly under a single sibling directory `../PowerTamer-worktrees/<short-topic>` (rather than
+  directly beside the primary checkout or in tool-managed directories elsewhere). Remove temporary
+  review, capture, build, or preview worktrees as soon as their task finishes.
 - Pull requests follow `.github/pull_request_template.md` and name the issues they advance
   (`Refs #N`) or close (`Closes #N`, only when every acceptance criterion is met), or say
   `No issue:` with a one-line reason.
@@ -197,6 +198,20 @@ and labeling.
   stacked directly on it to the merged pull request's base (usually `dev`), and only then delete
   the merged branch. Deleting a base branch through the CLI or the API makes GitHub close the
   pull requests that target it instead of retargeting them.
+- **Post-merge and close cleanup.** Merging a pull request (or closing an abandoned one) is not
+  complete until the merging agent or coordinator cleans up both remote and local state in this
+  order:
+  1. **Stacked pull requests first:** keep `gh pr merge --delete-branch` unused and repository
+     auto-deletion off. Check whether any open pull request targets the merged branch; if so,
+     retarget those pull requests to the merged pull request's base (usually `dev`) before
+     deleting the remote branch.
+  2. **Remote branch:** delete the merged or abandoned head branch on `origin` once no open pull
+     request targets it. Never delete permanent branches (`main`, `dev`, `ui-screenshots`).
+  3. **Local worktree and branch:** check `git status` in the associated local worktree first —
+     never force-delete untracked user or research files blindly; move or confirm them with the
+     owner first. Then remove the worktree (`git worktree remove <path>`), prune stale metadata
+     (`git worktree prune`), and delete the local branch (`git branch -d <branch>`, or `-D` only
+     for an explicitly abandoned branch).
 - Merging into `main` needs the owner's explicit approval for that pull request. With it, an agent
   may merge; without it, nobody does. Approval for one pull request does not extend to another, and
   auto-merge is never enabled without the owner asking. Never force-push, rewrite or reset `main`.
