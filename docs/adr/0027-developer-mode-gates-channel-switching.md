@@ -38,7 +38,7 @@ installed build or the update mode ([ADR 0025](0025-update-modes-pinning-downgra
 
 | | Developer mode off | Developer mode on |
 |---|---|---|
-| Channel choice (`Stable` / `Dev`) | Not shown; the channel is `Stable` | Shown |
+| Channel choice (`Stable` / `Dev`) | Not shown; the selected channel is kept (`Stable`, or `Dev` for a directly installed `Dev` build) and the installed build's identity is displayed | Shown |
 | Pick from the list of retained builds ([ADR 0025](0025-update-modes-pinning-downgrade.md) §3) | Not shown | Shown, for the selected channel |
 | "Revert to previous version" ([ADR 0025](0025-update-modes-pinning-downgrade.md) §3) | Shown | Shown |
 | Update modes (Automatic, Ask me, Manual) | Shown | Shown |
@@ -50,24 +50,40 @@ version picker, and it needs no network when `.prev` is intact.
 
 Turning developer mode on asks one confirmation that says what changes: `Dev` builds are not
 released versions and can behave differently around monitors and power settings, and the previous
-build can be restored. Turning it on does not change the channel. The installation stays on
-`Stable` until the user selects `Dev`.
+build can be restored. Turning it on changes neither the selected channel nor the installed build. An installation on
+`Stable` stays on `Stable` until the user selects `Dev`.
 
 ### 4. Turning it off
 
-- On `Stable`, turning it off only hides the controls.
-- On `Dev`, turning it off is a channel switch to `Stable`. It follows the confirmed
+Two values matter: the **installed build's channel** (I) and the **selected update channel** (C).
+The selected channel can change before an installation succeeds; the installed one changes only
+when an install completes. The decision is made on I, not on what a dropdown shows.
+
+| Developer mode | I | C | Turning it off |
+|---|---|---|---|
+| on | `Stable` | `Stable` or `Dev` | Hides the controls and resets C to `Stable`; nothing to install |
+| on | `Dev` | `Dev` or `Stable` | Confirmed `Dev -> Stable` switch below, including when C is already `Stable` |
+
+Whenever I is `Dev`, turning it off means leaving `Dev`: the controls are not merely hidden while
+the installed build stays `Dev`. Cancellation, a refusal by the core or a failed installation
+leave developer mode on and are never reported as a completed exit.
+
+- On `Stable` (I), turning it off only hides the controls.
+- On `Dev` (I), turning it off is a channel switch to `Stable`. It follows the confirmed
   `Dev -> Stable` switch of [ADR 0009 §3](0009-releases-channels-updater.md#3-signed-native-auto-updater)
   and its guards unchanged: one confirmation names the target `Stable` version, label and
   publication time, which can be older than the running build. If the user cancels, developer
   mode stays on and nothing changes. The mode is not forced to Manual by this switch; only a
-  confirmed downgrade does that ([ADR 0025](0025-update-modes-pinning-downgrade.md) §3).
+  confirmed downgrade does that ([ADR 0025](0025-update-modes-pinning-downgrade.md) §3). This
+  channel transition is distinct from an ordinary explicit downgrade (Manual). The signature,
+  schema, architecture and replay checks of ADR 0009 §3 stay hard gates.
 
 ### 5. Contract and tray
 
 The core computes the setting and its effects, as in
 [ADR 0025](0025-update-modes-pinning-downgrade.md) §5: `developer_mode` is a `general` field, the
-core refuses `updates.set_channel` toward `Dev` and `updates.install_build` for a retained list
+core refuses any arbitrary channel change (`updates.set_channel`, except the confirmed
+`Dev -> Stable` exit of §4) and `updates.install_build` for a retained list
 while it is off (`unavailable_reason`: `developer_mode_off`), and the window never decides
 eligibility. Exact field names are defined with the contract extension of #57. This decision does
 not change the tray menu. A tray channel switch, if one exists, follows the same rule and stays
@@ -96,4 +112,9 @@ hidden while developer mode is off.
   core refuses a request for either.
 - Turning developer mode off on `Dev` shows the `Stable` confirmation and leaves the mode on when
   cancelled.
-- "Revert to previous version" works in both states.
+- "Revert to previous version" works in both states, including a directly installed `Dev` build
+  with developer mode off.
+- A directly installed `Dev` build with developer mode off keeps channel `Dev`, shows its
+  identity and hides the controls; enabling the mode changes neither I nor C.
+- With I = `Dev` and C = `Stable`, turning the mode off runs the confirmed `Stable` installation;
+  cancel, refusal and failed installation leave the mode on and report no success.
