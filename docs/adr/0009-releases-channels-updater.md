@@ -224,6 +224,10 @@ permanent `canary` branch is explicitly deferred (see Rejected below).
 - **Channels:** `Stable` *(default)* and `Dev` *(opt-in)*. Users switch channels from the native
   tray menu (`#14`, via `tray.*` catalog keys) or Settings -> General (`general` section in
   [ADR 0006](0006-contracts-protocol-mock.md)).
+  *Amended by [ADR 0027](0027-developer-mode-gates-channel-switching.md#decision) (2026-12-13):
+  the user switches channel only while the `developer_mode` setting (off by default) is on, from
+  the settings; without it the installation stays on `Stable`. The confirmed `Dev -> Stable`
+  rules in §3 stand.*
 - **User-configurable update policy (Principle 9):** Update check cadence and apply behaviour are
   explicitly configurable via `section.patch` on `general`:
   - `disabled`: no background checks and zero periodic update timers (preserving

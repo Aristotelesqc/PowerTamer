@@ -80,6 +80,10 @@ The list of builds comes from signed manifests only. A compromised mirror can st
 newer builds (the freeze boundary of ADR 0009 stands), and it cannot make the app install an
 older build without the user's confirmation.
 
+*Amended by [ADR 0027](0027-developer-mode-gates-channel-switching.md#2-what-it-controls)
+(2026-12-13): "Pick from the list" is shown only while developer mode is on, for the selected
+channel. "Revert to the previous build" stays available on every channel without it.*
+
 ### 4. Restart of the core after any install result
 
 After every install attempt the updater starts the core again, whatever the result, including a
