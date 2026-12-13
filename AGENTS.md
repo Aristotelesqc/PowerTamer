@@ -188,6 +188,11 @@ and labeling.
   strictly under a single sibling directory `../PowerTamer-worktrees/<short-topic>` (rather than
   directly beside the primary checkout or in tool-managed directories elsewhere). Remove temporary
   review, capture, build, or preview worktrees as soon as their task finishes.
+- **Sync the primary checkout.** At session start and before branching a new worktree, run
+  `python scripts/sync-primary-checkout.py` so the primary checkout (expected on `dev`) and local
+  `dev` and `main` refs fast-forward non-destructively to `origin` and tools read current
+  `AGENTS.md` and ADRs on disk. The script refuses on diverged history or tracked changes and
+  preserves untracked files.
 - Pull requests follow `.github/pull_request_template.md` and name the issues they advance
   (`Refs #N`) or close (`Closes #N`, only when every acceptance criterion is met), or say
   `No issue:` with a one-line reason.
@@ -212,6 +217,9 @@ and labeling.
      owner first. Then remove the worktree (`git worktree remove <path>`), prune stale metadata
      (`git worktree prune`), and delete the local branch (`git branch -d <branch>`, or `-D` only
      for an explicitly abandoned branch).
+  4. **Primary checkout sync:** after merging a pull request into `dev` or `main`, run
+     `python scripts/sync-primary-checkout.py` to fast-forward local `dev`, `main`, and the primary
+     checkout non-destructively to `origin`.
 - Merging into `main` needs the owner's explicit approval for that pull request. With it, an agent
   may merge; without it, nobody does. Approval for one pull request does not extend to another, and
   auto-merge is never enabled without the owner asking. Never force-push, rewrite or reset `main`.
