@@ -2,6 +2,18 @@
   inline-size: min(var(--nav-width), 100%);
 }
 
+.pt-nav:has(.pt-nav-heading) {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.pt-nav-heading {
+  margin-block: var(--space-2) 0;
+  padding-inline: var(--space-3);
+  color: var(--text-secondary);
+  font: var(--weight-semibold) var(--text-size-caption)/var(--leading-caption) var(--font-text);
+}
+
 .pt-nav-list {
   display: grid;
   gap: var(--space-1);
@@ -22,6 +34,12 @@
   font: var(--weight-regular) var(--text-size-body)/var(--leading-body) var(--font-text);
   text-align: start;
   overflow-wrap: anywhere;
+}
+
+.pt-nav-badge {
+  margin-inline-start: auto;
+  color: var(--text-secondary);
+  font: var(--weight-regular) var(--text-size-caption)/var(--leading-caption) var(--font-text);
 }
 
 .pt-hamburger {

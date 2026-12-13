@@ -6,6 +6,10 @@
     description?: string;
     summary?: string;
     note?: string;
+    /** Show summary and note on a reserved line under the title instead of beside the chevron. */
+    statusLine?: boolean;
+    /** Every text that line can take; each is laid out in the same cell, so the line fits the widest at any size. */
+    reserveStatus?: string[];
     icon?: Snippet;
     expanded?: boolean;
     disabled?: boolean;
@@ -14,7 +18,7 @@
   }
 
   let {
-    title, description, summary, note, icon, expanded = false, disabled = false,
+    title, description, summary, note, statusLine = false, reserveStatus, icon, expanded = false, disabled = false,
     onRequestExpanded, children,
   }: Props = $props();
   const id = $props.id();
@@ -22,6 +26,7 @@
   const descriptionId = `${id}-description`;
   const summaryId = `${id}-summary`;
   const noteId = `${id}-note`;
+  const statusId = `${id}-status`;
   const bodyId = `${id}-body`;
   let header = $state<HTMLButtonElement>();
   let body = $state<HTMLDivElement>();
@@ -40,7 +45,7 @@
     aria-expanded={expanded}
     aria-controls={bodyId}
     aria-labelledby={titleId}
-    aria-describedby={[description && descriptionId, summary && summaryId, note && noteId].filter(Boolean).join(' ') || undefined}
+    aria-describedby={[description && descriptionId, statusLine ? (summary || note) && statusId : [summary && summaryId, note && noteId]].flat().filter(Boolean).join(' ') || undefined}
     onclick={() => onRequestExpanded(!expanded)}
   >
     {#if icon}
@@ -51,9 +56,22 @@
       {#if description}
         <span class="pt-expander-description" id={descriptionId}>{description}</span>
       {/if}
+      {#if statusLine}
+        <span class="pt-expander-status" id={statusId}>
+          {#each reserveStatus ?? [] as reserve (reserve)}
+            <span class="pt-expander-status-sizer" aria-hidden="true" data-reserve={reserve}></span>
+          {/each}
+          <span class="pt-expander-status-text">
+            {#if summary}<span>{summary}</span>{/if}
+            {#if note}{#if summary}<span>{' · '}</span>{/if}<span class="pt-expander-status-note">{note}</span>{/if}
+          </span>
+        </span>
+      {/if}
     </span>
-    {#if summary}<span class="pt-expander-value" id={summaryId}>{summary}</span>{/if}
-    {#if note}<span class="pt-expander-note" id={noteId}>{note}</span>{/if}
+    {#if !statusLine}
+      {#if summary}<span class="pt-expander-value" id={summaryId}>{summary}</span>{/if}
+      {#if note}<span class="pt-expander-note" id={noteId}>{note}</span>{/if}
+    {/if}
     <span class="pt-expander-chevron" aria-hidden="true">
       <svg viewBox="0 0 12 12" focusable="false">
         <path d="M1.65 4.15a.5.5 0 0 1 .7 0L6 7.79l3.65-3.64a.5.5 0 0 1 .7.7l-4 4a.5.5 0 0 1-.7 0l-4-4a.5.5 0 0 1 0-.7Z" />

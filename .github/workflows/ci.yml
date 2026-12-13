@@ -131,6 +131,16 @@ jobs:
         run: pnpm --dir apps/ui run lint:design
       - name: Test accent refresh
         run: pnpm --dir apps/ui run test:frontend
+      - name: Run geometry contracts
+        run: pnpm --dir apps/ui run test:geometry
+      - name: Upload geometry report
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: geometry-report
+          path: target/geometry/
+          if-no-files-found: ignore
+          retention-days: 7
       - name: Check formatting
         run: cargo fmt --manifest-path apps/ui/src-tauri/Cargo.toml --check
       - name: Lint with Clippy
@@ -161,9 +171,36 @@ jobs:
       - name: Verify generated icons
         run: cargo run --release --locked --manifest-path assets/icons/build/Cargo.toml -- --check
 
+  adr-digest:
+    name: ADR digest
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Test the digest check
+        run: bash scripts/test-check-adr-digest.sh
+      - name: Check the ADR digest
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          # Pull requests only: HEAD is the merge commit GitHub checks out for the pull request.
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            bash scripts/check-adr-digest.sh "$PR_BASE_SHA" "$PR_HEAD_SHA" HEAD
+            python3 scripts/check-adr-digest-facts.py docs/adr
+          else
+            echo "Not a pull request; the digest check runs on pull requests."
+          fi
+
   gate:
     name: CI Gate
-    needs: [changes, rust, ui, icons]
+    needs: [changes, rust, ui, icons, adr-digest]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     env:
@@ -173,15 +210,17 @@ jobs:
       UI_RESULT: ${{ needs.ui.result }}
       ICONS_TRIGGERED: ${{ needs.changes.outputs.icons }}
       ICONS_RESULT: ${{ needs.icons.result }}
+      ADR_DIGEST_RESULT: ${{ needs.adr-digest.result }}
     steps:
       - name: Verify required job results
         run: |
           set -euo pipefail
 
-          echo "changes=${CHANGES_RESULT} rust=${RUST_RESULT} ui=${UI_RESULT}(triggered=${UI_TRIGGERED}) icons=${ICONS_RESULT}(triggered=${ICONS_TRIGGERED})"
+          echo "changes=${CHANGES_RESULT} rust=${RUST_RESULT} ui=${UI_RESULT}(triggered=${UI_TRIGGERED}) icons=${ICONS_RESULT}(triggered=${ICONS_TRIGGERED}) adr-digest=${ADR_DIGEST_RESULT}"
 
           [ "$CHANGES_RESULT" = "success" ] || exit 1
           [ "$RUST_RESULT" = "success" ] || exit 1
+          [ "$ADR_DIGEST_RESULT" = "success" ] || exit 1
 
           if [ "$UI_TRIGGERED" = "true" ]; then
             [ "$UI_RESULT" = "success" ] || exit 1

@@ -1,0 +1,282 @@
+use crate::tray::{AutostartItem, MenuAction, TrayState};
+
+#[derive(Clone, PartialEq, Eq)]
+pub(in crate::platform::tray) struct Item {
+    pub(in crate::platform::tray) label: String,
+    pub(in crate::platform::tray) action: Option<MenuAction>,
+    pub(in crate::platform::tray) enabled: bool,
+    pub(in crate::platform::tray) checked: Option<bool>,
+    /// The icon shown before the label.
+    pub(in crate::platform::tray) icon: Option<Icon>,
+}
+
+impl Item {
+    pub(in crate::platform::tray) fn selection(&self) -> Option<MenuAction> {
+        self.action.filter(|_| self.enabled)
+    }
+}
+
+/// Menu icons, by ADR 0017's source order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(in crate::platform::tray) enum Icon {
+    /// A Segoe Fluent Icons glyph, also present in Segoe MDL2 Assets.
+    Glyph(u16),
+    /// Fluent UI System Icons `drink_coffee`, a pre-rendered mask (owner decision on #63).
+    Coffee,
+}
+
+fn icon(action: MenuAction) -> Icon {
+    match action {
+        MenuAction::SetKeepAwake(_) => Icon::Coffee,
+        MenuAction::RestoreMonitors => Icon::Glyph(0xE7F4), // TVMonitor.
+        MenuAction::OpenLogs => Icon::Glyph(0xE838),        // FolderOpen.
+        MenuAction::ToggleAutostart => Icon::Glyph(0xE7E8), // PowerButton: starts with Windows.
+        MenuAction::Quit => Icon::Glyph(0xE711), // Cancel, as in Windows 11 "Close window".
+    }
+}
+
+/// Status rows that only restate what the menu already shows: the core is running,
+/// and the keep-awake check mark. The tooltip keeps them, since it has no check mark.
+const CONFIRMATION_ONLY: [&str; 2] = ["tray-status-ready", "tray-status-keep-awake"];
+
+pub(in crate::platform::tray) fn items(
+    state: TrayState,
+    has_logs_path: bool,
+    autostart: AutostartItem,
+    notice: Option<&str>,
+    text: impl Fn(&str) -> String,
+) -> Vec<Item> {
+    let status = state
+        .status_keys()
+        .into_iter()
+        .flatten()
+        .filter(|key| !CONFIRMATION_ONLY.contains(key))
+        .map(|key| Item {
+            label: text(key),
+            action: None,
+            enabled: false,
+            checked: None,
+            icon: None,
+        });
+    let autostart_status =
+        notice
+            .into_iter()
+            .chain(autostart.status_key().filter(|key| {
+                notice != Some("tray-status-autostart-pending") && notice != Some(*key)
+            }))
+            .map(|key| Item {
+                label: text(key),
+                action: None,
+                enabled: false,
+                checked: None,
+                icon: None,
+            });
+    let commands = MenuAction::all(state.keep_awake_enabled).map(|action| {
+        let (key, enabled, checked) = match action {
+            MenuAction::SetKeepAwake(_) => (
+                action.key(),
+                state.can_toggle_keep_awake,
+                Some(state.keep_awake_enabled),
+            ),
+            MenuAction::RestoreMonitors => (state.restore_item_key(), state.can_restore, None),
+            MenuAction::OpenLogs => (action.key(), has_logs_path, None),
+            MenuAction::ToggleAutostart => (
+                action.key(),
+                autostart.action().is_some(),
+                Some(autostart.checked()),
+            ),
+            MenuAction::Quit => (action.key(), true, None),
+        };
+        Item {
+            label: text(key),
+            action: Some(action),
+            enabled,
+            checked,
+            icon: Some(icon(action)),
+        }
+    });
+    status.chain(autostart_status).chain(commands).collect()
+}
+
+pub(in crate::platform::tray) enum Direction {
+    Next,
+    Previous,
+    First,
+    Last,
+}
+
+pub(in crate::platform::tray) fn navigate(
+    items: &[Item],
+    focused: Option<usize>,
+    direction: Direction,
+) -> Option<usize> {
+    let len = items.len();
+    if len == 0 {
+        return None;
+    }
+    let (first, backward) = match direction {
+        Direction::Next => (focused.map_or(0, |index| (index + 1) % len), false),
+        Direction::Previous => (focused.map_or(len, |index| index + len) - 1, true),
+        Direction::First => (0, false),
+        Direction::Last => (len.saturating_sub(1), true),
+    };
+    (0..len)
+        .map(|offset| {
+            if backward {
+                (first + len - offset) % len
+            } else {
+                (first + offset) % len
+            }
+        })
+        .find(|&index| items[index].enabled)
+}
+
+/// Win32 ampersand syntax. Keep the raw string for DrawText and the native menu.
+pub(in crate::platform::tray) fn label_parts(raw: &str) -> (String, Option<char>) {
+    let mut name = String::new();
+    let mut access_key = None;
+    let mut chars = raw.chars();
+    while let Some(ch) = chars.next() {
+        if ch != '&' {
+            name.push(ch);
+        } else if let Some(next) = chars.next() {
+            if next != '&' && access_key.is_none() {
+                access_key = Some(next);
+            }
+            name.push(next);
+        }
+    }
+    (name, access_key)
+}
+
+pub(in crate::platform::tray) fn access_key(
+    items: &[Item],
+    focused: Option<usize>,
+    key: char,
+) -> Option<(usize, bool)> {
+    let mut matches = items.iter().enumerate().filter(|(_, item)| {
+        item.enabled
+            && label_parts(&item.label)
+                .1
+                .is_some_and(|ch| ch.to_lowercase().eq(key.to_lowercase()))
+    });
+    let (first, _) = matches.next()?;
+    let Some((second, _)) = matches.next() else {
+        return Some((first, true));
+    };
+    // Duplicate mnemonics cycle among matches, leaving invocation to Enter or Space.
+    let next = focused.map_or(first, |index| {
+        [first, second]
+            .into_iter()
+            .chain(matches.map(|(index, _)| index))
+            .find(|&candidate| candidate > index)
+            .unwrap_or(first)
+    });
+    Some((next, false))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tray::MonitorStatus;
+
+    #[test]
+    fn menu_preserves_status_order_actions_and_check_state() {
+        let state = TrayState::from_core(MonitorStatus::default(), false, true, false);
+        let unknown = AutostartItem::default();
+        let rows = items(state, false, unknown, unknown.status_key(), str::to_owned);
+        assert_eq!(
+            rows.iter()
+                .take_while(|row| row.action.is_none())
+                .map(|row| row.label.as_str())
+                .collect::<Vec<_>>(),
+            [
+                "tray-status-keep-awake-inactive",
+                "tray-status-autostart-unknown",
+            ]
+        );
+        assert_eq!(
+            rows.iter().filter_map(|row| row.action).collect::<Vec<_>>(),
+            MenuAction::all(state.keep_awake_enabled)
+        );
+        assert_eq!(rows[2].checked, Some(true));
+        assert_eq!(rows[5].checked, Some(false));
+        assert!(rows[..6].iter().all(|row| !row.enabled));
+        assert!(rows[6].enabled);
+
+        let degraded = TrayState::from_core(
+            MonitorStatus {
+                journal_degraded: true,
+                ..MonitorStatus::default()
+            },
+            false,
+            false,
+            true,
+        );
+        let rows = items(
+            degraded,
+            true,
+            unknown,
+            Some("tray-status-autostart-pending"),
+            str::to_owned,
+        );
+        assert_eq!(rows[1].label, "tray-status-autostart-pending");
+        assert_eq!(rows[3].label, "tray-restore-monitors-journal-degraded");
+        assert!(!rows[3].enabled);
+    }
+
+    #[test]
+    fn commands_have_distinct_icons_and_status_rows_have_none() {
+        let state = TrayState::from_core(MonitorStatus::default(), false, true, false);
+        let unknown = AutostartItem::default();
+        let rows = items(state, true, unknown, unknown.status_key(), str::to_owned);
+        assert!(
+            rows.iter()
+                .filter(|row| row.action.is_none())
+                .all(|row| row.icon.is_none())
+        );
+        let mut icons: Vec<_> = rows
+            .iter()
+            .filter_map(|row| row.action.and(row.icon))
+            .collect();
+        assert_eq!(icons.len(), MenuAction::all(false).len());
+        icons.sort_unstable();
+        icons.dedup();
+        assert_eq!(icons.len(), MenuAction::all(false).len());
+    }
+
+    #[test]
+    fn navigation_wraps_and_skips_disabled_items() {
+        let state = TrayState::from_core(MonitorStatus::default(), false, false, true);
+        let rows = items(state, false, AutostartItem::default(), None, str::to_owned);
+        assert_eq!(navigate(&rows, None, Direction::First), Some(1));
+        assert_eq!(navigate(&rows, None, Direction::Last), Some(5));
+        assert_eq!(navigate(&rows, Some(5), Direction::Next), Some(1));
+        assert_eq!(navigate(&rows, Some(1), Direction::Next), Some(5));
+        assert_eq!(navigate(&rows, Some(1), Direction::Previous), Some(5));
+        assert_eq!(navigate(&rows, None, Direction::Previous), Some(5));
+        assert_eq!(navigate(&[], None, Direction::Next), None);
+    }
+
+    #[test]
+    fn access_keys_ignore_escaped_ampersands_and_disabled_items() {
+        let labels = ["&& &É", "&Encore", "&École", "&Étude"];
+        let rows: Vec<_> = labels
+            .into_iter()
+            .enumerate()
+            .map(|(index, label)| Item {
+                label: label.to_owned(),
+                action: Some(MenuAction::Quit),
+                enabled: index != 2,
+                checked: None,
+                icon: None,
+            })
+            .collect();
+        assert_eq!(label_parts(labels[0]), ("& É".to_owned(), Some('É')));
+        assert_eq!(access_key(&rows, None, 'e'), Some((1, true)));
+        assert_eq!(access_key(&rows, None, 'é'), Some((0, false)));
+        assert_eq!(access_key(&rows, Some(0), 'é'), Some((3, false)));
+        assert_eq!(access_key(&rows, Some(3), 'é'), Some((0, false)));
+        assert_eq!(access_key(&rows[2..3], None, 'é'), None);
+    }
+}

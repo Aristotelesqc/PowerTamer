@@ -4,6 +4,10 @@ An architecture decision record (ADR) documents a PowerTamer design decision and
 The `Status:` line in each ADR is authoritative. Implementation progress is tracked in
 [GitHub Issues](https://github.com/Aristotelesqc/PowerTamer/issues).
 
+For an overview of what is decided today, with superseded rules removed, read the
+[consolidated decisions digest](DECISIONS.md). It is derived and non-normative: before relying on
+a rule, read its source sections here.
+
 | ADR | Title | Status | Date | Builds on | Supersedes | Issues |
 |---|---|---|---|---|---|---|
 | 0001 | [Settings window stack](0001-ui-stack.md) | accepted | 2026-11-27 | — | — | — |
@@ -26,11 +30,14 @@ The `Status:` line in each ADR is authoritative. Implementation progress is trac
 | 0018 | [Isolated mock core and tray instance](0018-isolated-mock-instance.md) | accepted | 2026-12-07 | [ADR 0001](0001-ui-stack.md), [ADR 0003](0003-interface-language.md), [ADR 0005](0005-mutation-journal.md), [ADR 0006](0006-contracts-protocol-mock.md), [ADR 0009](0009-releases-channels-updater.md) | in part: section 2 mock pipe naming and session-ID fallback of [ADR 0006](0006-contracts-protocol-mock.md#2-versioned-named-pipe-protocol--hardening-15) (also extends §2 handshake, §3 tray, and §5 mock boundary) | #180, #50, #14, #63, #133 |
 | 0019 | [Monitor loss at return](0019-monitor-loss-at-return.md) | accepted | 2026-12-07 | [ADR 0012](0012-connector-scoped-monitor-recovery.md#consequences) | in part: [ADR 0005](0005-mutation-journal.md#3-crash-and-restart-recovery) §§3–4 recovery evidence rules, [ADR 0006](0006-contracts-protocol-mock.md#3-tray-status--badge-contract-14-63) §3 tray status/badge rules, and [ADR 0009](0009-releases-channels-updater.md#3-signed-native-auto-updater) §3 gate 4 | #179, #109, #14, #178 |
 | 0020 | [Real core contract extensions](0020-real-core-contract-extensions.md) | accepted | 2026-12-08 | [ADR 0003](0003-interface-language.md), [ADR 0004](0004-tier-state-machine.md), [ADR 0005](0005-mutation-journal.md), [ADR 0006](0006-contracts-protocol-mock.md) | in part: the closed v1 `effective_tier` and `control_mode` value sets in [ADR 0006](0006-contracts-protocol-mock.md#1-section-contracts) §1 and §3 (also extends §1 keep-awake observations and §2 section write outcomes) | #15, #12, #50, #51, #46 |
+| 0021 | [Integration branch before the first official release](0021-dev-before-first-release.md) | accepted | 2026-12-09 | [ADR 0009](0009-releases-channels-updater.md), [ADR 0018](0018-isolated-mock-instance.md) | in part: the `v0.1.0` activation staging of [ADR 0009](0009-releases-channels-updater.md#2-two-branch-release-model) §2 and the §1 bump rules tied to it (also extends §1 build identity and §2 promotions) | #191, #189, #190, #90, #57, #5 |
+| 0022 | [Conformance and exploratory mock profiles](0022-mock-profiles.md) | accepted | 2026-12-09 | [ADR 0001](0001-ui-stack.md), [ADR 0003](0003-interface-language.md), [ADR 0006](0006-contracts-protocol-mock.md), [ADR 0009](0009-releases-channels-updater.md), [ADR 0018](0018-isolated-mock-instance.md), [ADR 0020](0020-real-core-contract-extensions.md) | in part: the UI-side mock prohibition in [ADR 0006](0006-contracts-protocol-mock.md#5-mock-core-boundary--contract-conformance-fixtures) §5, for unpromoted exploratory content only (also extends §2 handshake and [ADR 0018](0018-isolated-mock-instance.md) §§1–5) | #190, #189, #180, #191, #133 |
+| 0023 | [`powertamer-ui` is the main application interface](0023-main-application-interface.md) | accepted | 2026-12-11 | [ADR 0001](0001-ui-stack.md), [ADR 0017](0017-icon-sources.md) | in part: the Context of [ADR 0001](0001-ui-stack.md#context), where it describes `powertamer-ui` as the settings window | #198, #189 |
+| 0025 | [Update modes, pinning and explicit downgrade](0025-update-modes-pinning-downgrade.md) | accepted | 2026-12-12 | [ADR 0009](0009-releases-channels-updater.md), [ADR 0021](0021-dev-before-first-release.md), [ADR 0004](0004-tier-state-machine.md), [ADR 0005](0005-mutation-journal.md) | — | #57 |
 
 ## Under review
 
-- [ADR 0021: Integration branch before the first official release](0021-dev-before-first-release.md) (proposed, 2026-12-09, #191)
-- [ADR 0022: Conformance and exploratory mock profiles](0022-mock-profiles.md) (proposed, 2026-12-09, #190)
+- [ADR 0024: Tray menu rendered with Windows.UI.Composition](0024-tray-menu-composition.md) (proposed, 2026-12-11, #206)
 
 ## Writing a new ADR
 

@@ -38,8 +38,10 @@ export function realSettingsSnapshots(connection_epoch = '1') {
     general: snapshot('general', {
       locale: setting('system', 0, 'hardware_baseline'),
       tray_icon_enabled: setting(true, 0, 'hardware_baseline', 'tray_visibility_unimplemented'),
+      theme: setting('system', 0, 'hardware_baseline'),
     }, { locale_scope: 'all_surfaces' }, [
       action('general.set_locale'), action('general.set_tray_enabled', 'tray_visibility_unimplemented'),
+      action('general.set_theme'),
     ]),
     keepAwake: snapshot('keepAwake', { enabled: setting(false, 0, 'hardware_baseline') }, {
       active: null, session_enabled: true, apply_pending: false, apply_error: null,

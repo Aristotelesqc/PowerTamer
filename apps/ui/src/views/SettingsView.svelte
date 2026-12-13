@@ -7,26 +7,33 @@
   import InfoBar from '../components/InfoBar.svelte';
   import NavigationView from '../components/NavigationView.svelte';
   import { setLocale, t } from '../i18n.svelte';
-  import { createSectionClient, settingsPages, type SettingsPage } from '../section-client';
+  import { applyTheme } from '../theme';
+  import { createSectionClient } from '../section-client';
+  import { isSettingsPage, resolveRoutes, type ExplorationModule } from '../routes';
   import GeneralPage from './GeneralPage.svelte';
   import KeepAwakePage from './KeepAwakePage.svelte';
+  import SectionReset from './SectionReset.svelte';
+  import { DROWSY_FIELDS } from './tiers-presets';
   import StatusPage from './StatusPage.svelte';
   import TiersPage from './TiersPage.svelte';
-  import { reasonKey, sectionNoticeKey } from './section-presentation';
+  import { reasonKey, sectionNoticeKey, themeOf } from './section-presentation';
 
-  let { systemLanguage, mockLaunch = false }: { systemLanguage: string; mockLaunch?: boolean } = $props();
+  let { systemLanguage, mockLaunch = false, exploration }: {
+    systemLanguage: string; mockLaunch?: boolean; exploration?: ExplorationModule;
+  } = $props();
   const client = createSectionClient({ invoke, listen });
   const sections = client.state;
-  const pages = {
-    status: { title: 'status-title', icon: '\uE946' }, // Info
-    tiers: { title: 'tiers-title', icon: '\uE7E8' }, // PowerButton
-    keepAwake: { title: 'keep-awake-title', icon: '\uE708' }, // QuietHours
-    general: { title: 'general-title', icon: '\uE713' }, // Settings
-  } satisfies Record<SettingsPage, { title: string; icon: string }>;
-  const items = $derived(Object.entries(pages).map(([id, { title, icon }]) => ({ id, label: t(title), icon })));
+  // Real and conformance windows list integrated pages only; the exploratory profile adds the proposed tree.
+  const routes = $derived(resolveRoutes(exploration));
+  const items = $derived(routes.map(({ id, title, icon, group, kind }) => ({
+    id, label: t(title), icon, group: group && t(group),
+    badge: kind === 'exploratory' && exploration ? t(exploration.label) : undefined,
+  })));
 
-  let page = $state<SettingsPage>('status');
-  const snapshot = $derived($sections.snapshots[page]);
+  let page = $state('status');
+  const route = $derived(routes.find(({ id }) => id === page) ?? routes[0]!);
+  const section = $derived(isSettingsPage(page) ? page : undefined);
+  const snapshot = $derived(section && $sections.snapshots[section]);
   const busy = $derived($sections.pending !== undefined || $sections.connection !== 'connected');
   const notice = $derived($sections.notice);
   const simulated = $derived(snapshot?.capability.simulated === true ||
@@ -35,7 +42,7 @@
   let handlingBatchValidation = $state(false);
   const tiers = $derived($sections.snapshots.tiers);
   const keepAwake = $derived($sections.snapshots.keepAwake);
-  const onPageNotice = $derived(notice?.section === page || (page === 'status' && notice?.section === 'keepAwake'));
+  const onPageNotice = $derived((section && notice?.section === section) || (page === 'status' && notice?.section === 'keepAwake'));
   const sectionNotice = $derived(snapshot && sectionNoticeKey(snapshot));
   const reviewNotice = $derived(notice?.kind === 'uncertain' ? notice : undefined);
   const noticeKind = $derived(notice?.kind === 'not_persisted' && notice.code === 'revision_conflict'
@@ -55,6 +62,9 @@
   const inlineBatchError = $derived(page === 'tiers' && handlingBatchValidation &&
     notice?.section === 'tiers' && notice.field === 'drowsy_dwell_sec' && !!validationKey);
   const pageNotice = $derived.by(() => {
+    // Exploratory pages read no section, so no section or connection notice applies; they are
+    // illustrative placeholders until slice 4 gives them content.
+    if (route.kind === 'exploratory') return undefined;
     if ($sections.connection === 'disconnected' || $sections.connection === 'degraded') {
       return {
         title: t(outcomeKey ?? ($sections.connection === 'degraded' ? 'ui-invalid-baseline' : 'ui-disconnected')),
@@ -85,6 +95,7 @@
       };
     }
   });
+  const themeSetting = $derived($sections.snapshots.general?.desired_settings.values.theme?.value);
   const localeSetting = $derived($sections.snapshots.general?.desired_settings.values.locale?.value);
 
   let drawer: HTMLDialogElement;
@@ -111,6 +122,13 @@
     };
   });
 
+  // A string, so the effect runs only when the theme to apply changes, not on every store
+  // update. A core without `theme` must not keep a forced choice cached from an earlier run.
+  const appliedTheme = $derived($sections.snapshots.general ? themeOf(themeSetting) : undefined);
+  $effect(() => {
+    if (appliedTheme) void applyTheme(appliedTheme);
+  });
+
   $effect(() => {
     if (typeof localeSetting === 'string') {
       setLocale(localeSetting === 'system' ? systemLanguage : localeSetting);
@@ -118,7 +136,7 @@
   });
 
   $effect(() => {
-    const title = t(mockLaunch ? 'ui-window-title-simulated' : 'ui-window-title');
+    const title = t(exploration?.windowTitle ?? (mockLaunch ? 'ui-window-title-simulated' : 'ui-window-title'));
     document.title = title;
     if (isTauri()) {
       void getCurrentWindow().setTitle(title).catch((error: unknown) => {
@@ -144,7 +162,7 @@
   });
 
   async function selectPage(id: string): Promise<void> {
-    const selected = settingsPages.find((entry) => entry === id);
+    const selected = routes.find((entry) => entry.id === id)?.id;
     if (!selected) return;
     const changed = page !== selected;
     page = selected;
@@ -225,7 +243,7 @@
 
   <main aria-labelledby={headingId} bind:this={main}>
     <div class="page-header">
-      <h1 id={headingId} tabindex="-1" bind:this={heading}>{t(pages[page].title)}</h1>
+      <h1 id={headingId} tabindex="-1" bind:this={heading}>{t(route.title)}</h1>
       {#if mockLaunch}
         <InfoBar title={t('ui-simulated')} message={t('ui-simulated-message')} />
       {:else if simulated}
@@ -248,13 +266,26 @@
           {/if}
         {/snippet}
       </InfoBar>
-      {#if snapshot}
+      {#if route.kind === 'exploratory' && exploration}
+        <exploration.Page {route} />
+      {:else if snapshot}
         {#if page === 'status'}
           <StatusPage {snapshot} {keepAwake} {busy} patch={client.patch} />
         {:else if page === 'general'}
           <GeneralPage {snapshot} {busy} patch={client.patch} />
+          <SectionReset {snapshot} {busy} patchMany={client.patchMany} items={[
+            { title: t('general-language'), fields: ['locale'], action: 'general.set_locale' },
+            { title: t('general-theme'), fields: ['theme'], action: 'general.set_theme' },
+            ...(snapshot.actions.find(({ action_id }) => action_id === 'general.set_tray_enabled')?.unavailable_reason ===
+                'tray_visibility_unimplemented' ? [] : [
+              { title: t('general-tray-icon'), fields: ['tray_icon_enabled'], action: 'general.set_tray_enabled' },
+            ]),
+          ]} />
         {:else if page === 'keepAwake'}
           <KeepAwakePage {snapshot} {busy} patch={client.patch} />
+          <SectionReset {snapshot} {busy} patchMany={client.patchMany} items={[
+            { title: t('keep-awake-enabled'), fields: ['enabled'], action: 'keepAwake.set_enabled' },
+          ]} />
         {/if}
       {/if}
       {#if tiers}
@@ -262,6 +293,15 @@
           <div class="rows">
             <TiersPage snapshot={tiers} {busy} {notice} patch={client.patch} patchMany={client.patchMany}
               bind:handlingBatchValidation />
+            <SectionReset snapshot={tiers} {busy} patchMany={client.patchMany} items={[
+              {
+                title: t('tiers-enabled'), fields: ['enabled'], action: 'tiers.set_enabled',
+                note: (current) => current.desired_settings.values.enabled?.value === false
+                  ? t('ui-section-reset-tiers-enabled') : undefined,
+              },
+              { title: t('tiers-away-idle'), fields: ['away_idle_override_sec'] },
+              { title: t('tiers-drowsy-preset'), fields: DROWSY_FIELDS },
+            ]} />
           </div>
         </div>
       {/if}

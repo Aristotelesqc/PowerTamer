@@ -123,6 +123,46 @@ fn render_pixels(
     ))
 }
 
+/// A decoded menu icon: square alpha coverage, `size` pixels wide.
+pub(super) struct Mask {
+    pub(super) size: i32,
+    pub(super) alpha: Vec<u8>,
+}
+
+macro_rules! menu_png {
+    ($size:literal) => {
+        (
+            $size,
+            include_bytes!(concat!(
+                "../../../../../assets/icons/generated/menu/drink-coffee-",
+                $size,
+                ".png"
+            ))
+            .as_slice(),
+        )
+    };
+}
+
+/// The coffee cup mask whose size is closest to `size`, preferring the smaller on ties.
+pub(super) fn coffee_mask(size: i32) -> Result<Mask, Failure> {
+    const MASKS: [(u32, Png); 5] = [
+        menu_png!(16),
+        menu_png!(20),
+        menu_png!(24),
+        menu_png!(28),
+        menu_png!(32),
+    ];
+    let (mask_size, png) = MASKS
+        .into_iter()
+        .min_by_key(|&(mask, _)| (mask as i32 - size).abs())
+        .expect("menu masks");
+    let alpha = PngDecoder::start()?.alpha(png, mask_size)?;
+    Ok(Mask {
+        size: mask_size as i32,
+        alpha,
+    })
+}
+
 struct PngDecoder(usize);
 
 impl PngDecoder {

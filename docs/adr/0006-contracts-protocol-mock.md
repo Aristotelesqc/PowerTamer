@@ -83,6 +83,14 @@ allows `active: null` on passive `competing_keep_awake` detections. §2 adds typ
 `error.details.write_outcome` outcomes for failed section writes. Versioned framing, ACLs,
 the section structure, and mock provenance rules still apply.*
 
+*Partially superseded by and extended by [ADR 0022](0022-mock-profiles.md) (2026-12-11): section
+5's prohibition of UI-side mock bypasses and client-side state inference no longer covers unpromoted
+exploratory content, which may use a mock-only exploration adapter on a verified exploratory
+connection only. Section 2's mock handshake gains a mock-only profile field (conformance or
+exploratory) that fails closed. Every integrated read, write and event keeps the shared named-pipe
+path, contracts, codecs, validation, provenance and authorization, and the conformance fixture
+suite is unchanged.*
+
 ## Decision
 
 ### 1. Section contracts
@@ -661,6 +669,10 @@ breaking existing log parsing or conflating diagnostics with recovery:
 
 ### 5. Mock core boundary & contract-conformance fixtures
 
+*Partially superseded by [ADR 0022](0022-mock-profiles.md#3-isolated-exploration-adapter)
+(2026-12-11), for unpromoted exploratory content only: the first bullet below still holds for every
+integrated feature and for the conformance profile.*
+
 #### Mock core boundary
 
 The mock core sits **behind the exact same named-pipe server, codec, validation, and framing
@@ -724,7 +736,9 @@ non-destructive / adapter-backed real core instance in `#15` and `#38`. Required
 - **Localhost HTTP / WebSocket instead of named pipe:** Subject to port collisions, cross-user
   loopback probing, and browser attack surface instead of user-SID DACLs and
   `PIPE_REJECT_REMOTE_CLIENTS`.
-- **Client-side action authorization or UI-side Svelte/TS mocks:** Causes drift between core
+- **Client-side action authorization or UI-side Svelte/TS mocks** *(ADR 0022, 2026-12-11, allows an
+  isolated exploration adapter for unpromoted experiments only; this rejection stands for
+  integrated features)*: Causes drift between core
   invariants and rendered controls, and leaves pipe framing, backpressure, and error handling
   untested.
 - **Unbounded outbound event queues or synchronous pipe writes on `WndProc`:** A stalled UI could

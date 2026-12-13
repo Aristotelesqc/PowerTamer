@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <!-- The settings window's CSP and Trusted Types rules (tauri.conf.json), without
+         the IPC and frame directives a meta element cannot carry. The geometry overlay
+         must render here without a single violation (#205). -->
+    <meta http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; require-trusted-types-for 'script'; trusted-types 'none'" />
+    <title>Geometry overlay CSP fixture</title>
+  </head>
+  <body>
+    <main>
+      <section class="pt-card"><div class="pt-card-heading">Heading</div><div class="pt-card-control"><button>Control</button></div></section>
+    </main>
+  </body>
+</html>

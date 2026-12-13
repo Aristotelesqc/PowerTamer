@@ -12,11 +12,19 @@
     value: string;
     options: readonly Option[];
     placeholder?: string;
+    /** Labels an option may take in other states; the control reserves their width too. */
+    reserveLabels?: readonly string[];
     disabled?: boolean;
     onRequestChange: (value: string) => void;
   }
 
-  let { label, hideLabel = false, describedBy, value, options, placeholder, disabled = false, onRequestChange }: Props = $props();
+  let {
+    label, hideLabel = false, describedBy, value, options, placeholder, reserveLabels = [], disabled = false,
+    onRequestChange,
+  }: Props = $props();
+  const sizing = $derived([...new Set([
+    ...(placeholder ? [placeholder] : []), ...options.map((option) => option.label), ...reserveLabels,
+  ])]);
   const id = $props.id();
 
   function requestChange(event: Event & { currentTarget: HTMLSelectElement }): void {
@@ -29,11 +37,19 @@
 
 <div class="pt-select-field">
   {#if !hideLabel}<label for={id}>{label}</label>{/if}
-  <select class="pt-select" {id} {value} {disabled} aria-label={hideLabel ? label : undefined}
-    aria-describedby={describedBy} onchange={requestChange}>
-    {#if placeholder}<option value="" disabled>{placeholder}</option>{/if}
-    {#each options as option (option.value)}
-      <option value={option.value} disabled={option.disabled}>{option.label}</option>
-    {/each}
-  </select>
+  <!-- Like a WinUI ComboBox, the control is as wide as its widest option, and as tall as
+       its tallest wrapped option, whatever is selected (#200). The hidden sizer stacks
+       every label in the select's grid cell. -->
+  <div class="pt-select-box">
+    <span class="pt-select-sizer" aria-hidden="true">
+      {#each sizing as text (text)}<span>{text}</span>{/each}
+    </span>
+    <select class="pt-select" {id} {value} {disabled} aria-label={hideLabel ? label : undefined}
+      aria-describedby={describedBy} onchange={requestChange}>
+      {#if placeholder}<option value="" disabled>{placeholder}</option>{/if}
+      {#each options as option (option.value)}
+        <option value={option.value} disabled={option.disabled}>{option.label}</option>
+      {/each}
+    </select>
+  </div>
 </div>

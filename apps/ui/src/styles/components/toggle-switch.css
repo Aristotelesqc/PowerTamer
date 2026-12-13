@@ -7,6 +7,25 @@
   overflow-wrap: anywhere;
 }
 
+/* WinUI ToggleSwitch stacks OnContent and OffContent in one auto-sized column and
+   toggles their visibility, so the switch never moves when its state changes (#199).
+   Right-aligned like RightAlignedCompactToggleSwitchStyle in SettingsCard. */
+.pt-switch-state {
+  display: grid;
+  justify-items: end;
+  min-inline-size: 0;
+}
+
+.pt-switch-on,
+.pt-switch-off {
+  grid-area: 1 / 1;
+}
+
+.pt-switch-label:has(.pt-switch:checked) .pt-switch-off,
+.pt-switch-label:has(.pt-switch:not(:checked)) .pt-switch-on {
+  visibility: hidden;
+}
+
 .pt-switch-label:has(.pt-switch:disabled) {
   color: var(--text-disabled);
 }

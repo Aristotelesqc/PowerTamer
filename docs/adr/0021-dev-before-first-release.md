@@ -1,6 +1,6 @@
 # ADR 0021: Integration branch before the first official release
 
-- Status: proposed
+- Status: accepted
 - Date: 2026-12-09
 - Partially supersedes: [ADR 0009](0009-releases-channels-updater.md) §2 "Activation staging
   around `v0.1.0`" (items 1–3) and the §1 bump-sequence rules that tie the creation of `dev` and

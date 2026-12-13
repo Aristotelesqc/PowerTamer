@@ -191,7 +191,7 @@ fn tooltip_utf16(text: &str) -> [u16; 128] {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MenuAction {
-    ToggleKeepAwake,
+    SetKeepAwake(bool),
     RestoreMonitors,
     OpenLogs,
     ToggleAutostart,
@@ -199,17 +199,19 @@ pub enum MenuAction {
 }
 
 impl MenuAction {
-    pub const ALL: [Self; 5] = [
-        Self::ToggleKeepAwake,
-        Self::RestoreMonitors,
-        Self::OpenLogs,
-        Self::ToggleAutostart,
-        Self::Quit,
-    ];
+    pub const fn all(keep_awake_enabled: bool) -> [Self; 5] {
+        [
+            Self::SetKeepAwake(!keep_awake_enabled),
+            Self::RestoreMonitors,
+            Self::OpenLogs,
+            Self::ToggleAutostart,
+            Self::Quit,
+        ]
+    }
 
     pub const fn key(self) -> &'static str {
         match self {
-            Self::ToggleKeepAwake => "tray-keep-awake",
+            Self::SetKeepAwake(_) => "tray-keep-awake",
             Self::RestoreMonitors => "tray-restore-monitors",
             Self::OpenLogs => "tray-open-logs",
             Self::ToggleAutostart => "tray-autostart",
@@ -219,7 +221,7 @@ impl MenuAction {
 
     pub const fn code(self) -> &'static str {
         match self {
-            Self::ToggleKeepAwake => "toggle_keep_awake",
+            Self::SetKeepAwake(_) => "toggle_keep_awake",
             Self::RestoreMonitors => "restore_monitors",
             Self::OpenLogs => "open_logs",
             Self::ToggleAutostart => "toggle_autostart",
@@ -293,7 +295,7 @@ pub trait Shell {
     fn remove(&self) -> Result<(), Failure>;
 }
 
-#[derive(Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Failure {
     pub stage: &'static str,
     pub error_code: u32,
