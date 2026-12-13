@@ -3,10 +3,10 @@ import { svelte } from '@sveltejs/vite-plugin-svelte';
 import { defineConfig } from 'vite';
 import { explorationAllowed } from './channel';
 
-const allowMock = explorationAllowed(process.env);
+const exploration = explorationAllowed(process.env);
 
 export default defineConfig({
-  define: { __PT_EXPLORATION__: JSON.stringify(allowMock) },
+  define: { __PT_EXPLORATION__: JSON.stringify(exploration) },
   plugins: [svelte()],
   clearScreen: false,
   // Dev only: lets the inspector map a rule in the injected stylesheet back to its source file and line.
@@ -30,6 +30,7 @@ export default defineConfig({
     cssCodeSplit: false,
     minify: !process.env.TAURI_ENV_DEBUG,
     // Source maps can retain mock identifiers from branches erased in the bundle.
-    sourcemap: allowMock && !!process.env.TAURI_ENV_DEBUG,
+    // For local debugging, set POWERTAMER_BUILD_CHANNEL=local and TAURI_ENV_DEBUG=true.
+    sourcemap: exploration && !!process.env.TAURI_ENV_DEBUG,
   },
 });

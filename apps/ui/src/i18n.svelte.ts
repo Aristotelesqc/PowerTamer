@@ -27,7 +27,10 @@ const bundles = {
   fr: createBundle('fr', [frUi, __PT_EXPLORATION__ ? frMockUi : '', frStatus, frGeneral, frKeepAwake, frTiers].join('\n')),
 };
 
-/** Adds messages that exist only in mock-capable builds (ADR 0022 §3); call before mounting. */
+/**
+ * Registers catalogs from lazily loaded modules such as exploration before mounting (ADR 0022 §3).
+ * The mock identity strings are bundled statically in mock-capable builds.
+ */
 export function registerCatalogs(sources: Record<Locale, string>): void {
   for (const code of ['en', 'fr'] as const) {
     const errors = bundles[code].addResource(new FluentResource(sources[code]));
