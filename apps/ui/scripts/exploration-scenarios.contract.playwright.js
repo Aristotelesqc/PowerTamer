@@ -68,6 +68,51 @@ async (page, { geometry, revision, command, fixtureHooks = false, captures } = {
   await selection('hybrid');
   await main.getByText('Performance cores', { exact: true }).waitFor();
   await main.getByText('Efficiency cores', { exact: true }).waitFor();
+  if (fixtureHooks) {
+    const { ids, fixtureIds, key } = await page.evaluate(async () => {
+      const { exploratoryScenarios } = await import('/src/scenario-catalogue.ts');
+      const { scenarios, scenarioKey } = await import('/src/exploration/scenarios.ts');
+      return { ids: exploratoryScenarios.ids, fixtureIds: Object.keys(scenarios), key: scenarioKey };
+    });
+    const options = await chooser.locator('option:not([value=""])').evaluateAll((nodes) => nodes.map((node) => node.value));
+    if (JSON.stringify(options) !== JSON.stringify(ids) || JSON.stringify(fixtureIds.sort()) !== JSON.stringify([...ids].sort())) {
+      throw new Error('Exploratory scenario catalogue, selector and fixtures must agree');
+    }
+    if (key !== 'scenario.selected') throw new Error('The scenario selection adapter key changed');
+    const stack = main.locator('.scenario-status');
+    const live = main.getByRole('status').and(main.locator('.u-sr-only'));
+    const failure = 'The scenario could not be changed. Try again.';
+    if (await stack.getAttribute('aria-hidden') !== 'true' || await live.getAttribute('aria-live') !== 'polite') {
+      throw new Error('The visual stack and the polite live region must be separate');
+    }
+    await viewport(480);
+    await page.evaluate(() => { document.documentElement.style.fontSize = '200%'; });
+    reports.push(await adapter.run({
+      page, scenario: 'scenario-status-failed-and-recovered', component: 'exploratory scenario',
+      subjects: { stack, facts: main.getByRole('heading', { name: 'Scenario observations' }) },
+      states: [
+        { name: 'ready' },
+        { name: 'failed', apply: async () => {
+          await page.evaluate(() => window.settingsFixture.rejectNextExplorationWrite());
+          await chooser.selectOption('simple');
+          await live.filter({ hasText: failure }).waitFor();
+          await stack.getByText(failure, { exact: true }).waitFor({ state: 'visible' });
+          await selection('hybrid');
+        } },
+        { name: 'recovered', apply: async () => {
+          await choose('simple');
+          await stack.getByText(failure, { exact: true }).waitFor({ state: 'hidden' });
+          if ((await live.textContent()).trim()) throw new Error('The live region still reports a failure');
+        } },
+      ],
+      invariants: [
+        { id: 'scenario-status-bounds', kind: 'stable-bounds', subject: 'stack' },
+        { id: 'scenario-facts-stay-put', kind: 'stable-bounds', subject: 'facts' },
+      ], revision, command,
+    }));
+    await page.evaluate(() => { document.documentElement.style.fontSize = ''; });
+    await viewport(960);
+  }
   await choose('simple');
   await main.getByText('Uniform cores', { exact: true }).waitFor();
   await open('profiles');

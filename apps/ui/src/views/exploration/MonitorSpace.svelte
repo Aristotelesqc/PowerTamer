@@ -19,7 +19,7 @@
 
   function check(): void {
     if (!monitor || monitor.state !== 'connected') return;
-    checked = { scenario: scenarioId, monitor: monitor.id, reply: monitor.id === 'secondary' ? 'readable' : 'unknown' };
+    checked = { scenario: scenarioId, monitor: monitor.id, reply: monitor.sampleReply ?? 'unknown' };
   }
 </script>
 
@@ -29,6 +29,7 @@
     {#snippet children(_titleId, descriptionId)}
       <Select label={t('monitor-inspect-select')} hideLabel describedBy={descriptionId}
         value={monitor.id} {options} onRequestChange={(id) => {
+          checked = undefined;
           selected = scenario.monitors.find((candidate) => candidate.id === id)?.id;
         }} />
     {/snippet}

@@ -1,3 +1,12 @@
+import { exploratoryScenarios } from '../scenario-catalogue';
+
+/** Connection-scoped adapter key for the selected machine scenario. */
+export const scenarioKey = 'scenario.selected';
+
+export const scenarioIds = exploratoryScenarios.ids;
+export type ScenarioId = (typeof scenarioIds)[number];
+export const defaultScenario = exploratoryScenarios.defaultId;
+
 export type Reading<T> =
   | { state: 'fresh' | 'stale'; value: T }
   | { state: 'loading' | 'error' | 'unavailable' };
@@ -13,12 +22,14 @@ interface GraphicsDevice {
   load: Reading<number>;
   power: Reading<number>;
   limitAllowed: boolean;
+  baselineQualified?: boolean;
 }
 
 interface Monitor {
   id: 'primary' | 'secondary';
   resolution: readonly [width: number, height: number];
   state: 'connected' | 'missing';
+  sampleReply?: 'readable' | 'unknown';
 }
 
 export interface Scenario {
@@ -31,6 +42,7 @@ export interface Scenario {
   cooling: {
     temperature: Reading<number>;
     fanSpeed: Reading<number>;
+    validatedCurve?: boolean;
     control: 'available' | 'unsupported' | 'permission-required' | 'other-tool';
   };
   monitors: readonly Monitor[];
@@ -43,10 +55,10 @@ const fresh = (value: number): Reading<number> => ({ state: 'fresh', value });
 const unavailable = { state: 'unavailable' } as const;
 
 const primary: Monitor = { id: 'primary', resolution: [1920, 1080], state: 'connected' };
-const secondary: Monitor = { id: 'secondary', resolution: [2560, 1440], state: 'connected' };
+const secondary: Monitor = { id: 'secondary', resolution: [2560, 1440], state: 'connected', sampleReply: 'readable' };
 
 const iGpu: GraphicsDevice = { id: 'integrated', load: fresh(12), power: unavailable, limitAllowed: false };
-const dGpu: GraphicsDevice = { id: 'discrete', load: fresh(47), power: fresh(82), limitAllowed: true };
+const dGpu: GraphicsDevice = { id: 'discrete', load: fresh(47), power: fresh(82), limitAllowed: true, baselineQualified: true };
 
 const hybrid: Scenario = {
   processor: {
@@ -113,11 +125,8 @@ export const scenarios = {
     graphics: [{ ...iGpu, load: { state: 'error' } }],
     cooling: { ...hybrid.cooling, fanSpeed: { state: 'loading' } },
   },
-} as const satisfies Record<string, Scenario>;
+} as const satisfies Record<ScenarioId, Scenario>;
 
-export type ScenarioId = keyof typeof scenarios;
-export const defaultScenario: ScenarioId = 'hybrid';
-export const scenarioIds = Object.keys(scenarios) as ScenarioId[];
 export function isScenarioId(value: unknown): value is ScenarioId {
-  return typeof value === 'string' && Object.hasOwn(scenarios, value);
+  return scenarioIds.some((id) => id === value);
 }

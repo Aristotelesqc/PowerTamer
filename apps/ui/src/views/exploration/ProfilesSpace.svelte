@@ -5,16 +5,16 @@
   import SettingsCard from '../../components/SettingsCard.svelte';
   import { explorationSession } from '../../exploration/admission';
   import { observeModulePreference } from '../../exploration/module-preferences';
-  import type { Scenario, ScenarioId } from '../../exploration/scenarios';
+  import type { Scenario } from '../../exploration/scenarios';
   import { t } from '../../i18n.svelte';
   import { previewProfile, profileIds, profileModules, type Preferences, type ProfileId } from './profile-preview';
 
-  let { epoch, scenario, scenarioId }: { epoch: string; scenario: Scenario; scenarioId: ScenarioId } = $props();
+  let { epoch, scenario }: { epoch: string; scenario: Scenario } = $props();
   let selected = $state<ProfileId>();
   let preferences = $state.raw<Preferences>({});
   const profile = $derived(selected ?? scenario.profile);
   const options = $derived(profileIds.map((value) => ({ value, label: t('exploration-profile-' + value) })));
-  const preview = $derived(previewProfile(profile, scenario, scenarioId, preferences));
+  const preview = $derived(previewProfile(profile, scenario, preferences));
 
   onMount(() => {
     const session = explorationSession(epoch);

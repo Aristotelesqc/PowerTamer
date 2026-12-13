@@ -1,5 +1,5 @@
 import type { ModulePreference } from '../../exploration/module-preferences';
-import type { Scenario, ScenarioId } from '../../exploration/scenarios';
+import type { Scenario } from '../../exploration/scenarios';
 
 export const profileIds = ['balanced', 'quiet', 'responsive'] as const;
 export type ProfileId = typeof profileIds[number];
@@ -27,7 +27,7 @@ const contents: Record<ProfileId, readonly Entry[]> = {
 type Reason = 'reading' | 'preference-off' | 'preference-unavailable' | 'scenario-off' |
   'owner' | 'not-fresh' | 'unsupported' | 'permission' | 'prerequisite-missing';
 
-function issue(entry: Entry, scenario: Scenario, id: ScenarioId, preferences: Preferences): Reason | undefined {
+function issue(entry: Entry, scenario: Scenario, preferences: Preferences): Reason | undefined {
   const preference = preferences[entry.module];
   if (preference === undefined) return 'reading';
   if (preference === 'off') return 'preference-off';
@@ -41,19 +41,18 @@ function issue(entry: Entry, scenario: Scenario, id: ScenarioId, preferences: Pr
       return;
     case 'graphics':
       if (!scenario.graphics.some((device) => device.limitAllowed)) return 'unsupported';
-      // Only the two-device fixture includes a separately qualified graphics baseline.
-      return id === 'multi-gpu' ? undefined : 'prerequisite-missing';
+      return scenario.graphics.some((device) => device.limitAllowed && device.baselineQualified)
+        ? undefined : 'prerequisite-missing';
     case 'cooling':
       if (scenario.cooling.control === 'unsupported') return 'unsupported';
       if (scenario.cooling.control === 'permission-required') return 'permission';
       if (scenario.cooling.control === 'other-tool') return 'owner';
-      // This fixture includes a supported controller but no active, validated curve revision.
-      return 'prerequisite-missing';
+      return scenario.cooling.validatedCurve ? undefined : 'prerequisite-missing';
   }
 }
 
-export function previewProfile(profile: ProfileId, scenario: Scenario, id: ScenarioId, preferences: Preferences) {
-  const entries = contents[profile].map((entry) => ({ ...entry, reason: issue(entry, scenario, id, preferences) }));
+export function previewProfile(profile: ProfileId, scenario: Scenario, preferences: Preferences) {
+  const entries = contents[profile].map((entry) => ({ ...entry, reason: issue(entry, scenario, preferences) }));
   const blocked = entries.some(({ required, reason }) => required && reason && reason !== 'reading');
   const pending = entries.some(({ reason }) => reason === 'reading');
   const skipped = entries.some(({ required, reason }) => !required && reason && reason !== 'reading');

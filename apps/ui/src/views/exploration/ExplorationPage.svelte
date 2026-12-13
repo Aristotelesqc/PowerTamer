@@ -3,9 +3,10 @@
   import InfoBar from '../../components/InfoBar.svelte';
   import { t } from '../../i18n.svelte';
   import type { RouteView } from '../../routes';
+  import { exploratoryScenarios } from '../../scenario-catalogue';
 
   let { route, epoch }: { route: RouteView; epoch?: string } = $props();
-  const hasScenario = $derived(['processor', 'graphics', 'cooling', 'monitors', 'profiles', 'control'].includes(route.id));
+  const hasScenario = $derived(exploratoryScenarios.pages.includes(route.id));
 </script>
 
 <InfoBar title={t('exploration-label')} message={t('exploration-page-message')} />

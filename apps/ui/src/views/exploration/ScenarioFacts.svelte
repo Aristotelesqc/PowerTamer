@@ -43,24 +43,9 @@
       <div><dt>{t('exploration-temperature')}</dt><dd>{reading(scenario.cooling.temperature, units('exploration-unit-celsius'))}</dd></div>
       <div><dt>{t('exploration-fan-speed')}</dt><dd>{reading(scenario.cooling.fanSpeed, units('exploration-unit-rpm'))}</dd></div>
       <div><dt>{t('exploration-fan-control')}</dt><dd>{t('exploration-fan-' + scenario.cooling.control)}</dd></div>
-    {:else if route.id === 'monitors'}
-      {#each scenario.monitors as monitor (monitor.id)}
-        <div><dt>{t('exploration-monitor-' + monitor.id)}</dt>
-          <dd>{t('exploration-monitor-detail', {
-            width: formatNumber(monitor.resolution[0]), height: formatNumber(monitor.resolution[1]),
-            state: t('exploration-monitor-' + monitor.state),
-          })}</dd></div>
-      {/each}
     {:else if route.id === 'control'}
       <div><dt>{t('exploration-processor-owner')}</dt><dd>{t('exploration-owner-' + scenario.processor.owner)}</dd></div>
       <div><dt>{t('exploration-fan-control')}</dt><dd>{t('exploration-fan-' + scenario.cooling.control)}</dd></div>
-    {:else}
-      <div><dt>{t('exploration-memory')}</dt><dd>{t('exploration-memory-use', {
-        used: formatNumber(scenario.memory.usedGiB), capacity: formatNumber(scenario.memory.capacityGiB),
-      })}</dd></div>
-      {#each scenario.disabled as module (module)}
-        <div><dt>{t('exploration-nav-' + module)}</dt><dd>{t('exploration-scenario-module-disabled')}</dd></div>
-      {/each}
     {/if}
   </dl>
 </section>

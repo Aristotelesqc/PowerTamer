@@ -91,6 +91,14 @@ async (page, { geometry, revision, command, captures } = {}) => {
   await main.getByRole('button', { name: /Before managing this monitor/ }).click();
   await main.getByText(/which input and sign-in devices/).waitFor();
   await measure('monitors-connected-en-light', 'light');
+  await monitor.selectOption('primary');
+  await monitor.selectOption('secondary');
+  await main.getByText('Ready to check this display.', { exact: true }).waitFor();
+  await main.getByRole('button', { name: 'Run simulated check' }).click();
+  await choose('simple');
+  await choose('multi-gpu');
+  await monitor.selectOption('secondary');
+  await main.getByText('Ready to check this display.', { exact: true }).waitFor();
 
   await visit(/^Settings$/);
   await language.selectOption('fr');
