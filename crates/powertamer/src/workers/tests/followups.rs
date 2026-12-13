@@ -722,8 +722,6 @@ fn restore_unverified_keeps_off_suspended_and_names_the_reason() {
 #[cfg(windows)]
 #[test]
 fn every_restore_command_ends_with_a_tray_status_refresh() {
-    use std::sync::atomic::{AtomicUsize, Ordering};
-
     let h = restore_fallback_harness("restore_refreshes_tray");
     let refreshes = std::sync::Arc::new(AtomicUsize::new(0));
     let counter = std::sync::Arc::clone(&refreshes);
@@ -740,7 +738,113 @@ fn every_restore_command_ends_with_a_tray_status_refresh() {
     );
     h.pool.request_restore_with_followups(false);
     h.pool.wait_idle_for_test();
-    // The worker loop notifies the tray after each command, including partial retirements
-    // that leave another record unresolved, so the badge never goes stale.
     assert!(refreshes.load(Ordering::SeqCst) > 0);
+}
+
+#[cfg(windows)]
+#[test]
+fn partial_retirement_refreshes_tray_and_keeps_the_remaining_loss() {
+    use crate::tray::MonitorAlertKind;
+
+    let h = restore_fallback_harness("partial_retirement_refreshes_tray");
+    let first = h.journal.entries().remove(0);
+    let second = JournalEntry {
+        record_id: "unverified-restore".to_owned(),
+        operation: Operation::Restore,
+        phase: EntryPhase::RestoreUnverified,
+        confidence: Confidence::Presumed,
+        observed_state: None,
+        ..first
+    };
+    h.journal.persist_outcome(second, &h.logger).unwrap();
+
+    h.discovery.set_outputs(vec![]);
+    h.pool.request_restore_with_followups(false);
+    h.pool.wait_idle_for_test();
+    for delay in [2_000, 3_000, 10_000] {
+        advance_followup(&h.pool, delay);
+    }
+    let alerts = h.pool.tray_status().alerts;
+    assert_eq!(alerts.len(), 2);
+    assert!(
+        alerts
+            .iter()
+            .all(|alert| alert.kind == MonitorAlertKind::Lost)
+    );
+    let second = h.journal.entries().remove(1);
+
+    let refreshes = Arc::new(AtomicUsize::new(0));
+    let counter = Arc::clone(&refreshes);
+    h.pool.set_on_tray_status_changed(Arc::new(move || {
+        counter.fetch_add(1, Ordering::SeqCst);
+    }));
+    // Connector read-back can retire the authorizing record. The original interface is
+    // still missing, so the unverified record has no exact read-back to resolve it.
+    expose_off_candidate(&h);
+    h.pool.request_restore_owned(false);
+    h.pool.wait_idle_for_test();
+
+    assert!(restore_log(&h).contains(r#""outcome":"verified_fallback_transition""#));
+    assert!(refreshes.load(Ordering::SeqCst) > 0);
+    let alerts = h.pool.tray_status().alerts;
+    assert_eq!(alerts.len(), 1);
+    assert_eq!(alerts[0].kind, MonitorAlertKind::Lost);
+    assert_eq!(alerts[0].record_id, second.record_id);
+    assert_eq!(h.journal.entries(), [second]);
+}
+
+#[test]
+fn off_reports_a_later_unverified_record_at_enqueue_and_in_the_worker() {
+    use super::super::{NORMAL_DDC_MAX_ATTEMPTS, WorkerCommand, WorkerIntent, worker::worker_loop};
+    use crate::monitors::quirks::lookup_quirk_in;
+
+    let h = restore_fallback_harness("off_unverified_reason");
+    let first = h.journal.entries().remove(0);
+    let second = JournalEntry {
+        record_id: "unverified-restore".to_owned(),
+        resource_id: MON_A.to_ascii_lowercase(),
+        operation: Operation::Restore,
+        phase: EntryPhase::RestoreUnverified,
+        confidence: Confidence::Presumed,
+        observed_state: None,
+        ..first.clone()
+    };
+    h.journal
+        .persist_outcome(second.clone(), &h.logger)
+        .unwrap();
+    let trigger = OffTrigger::LockDeadline;
+    h.pool.request_off_managed(trigger);
+    h.pool.wait_idle_for_test();
+
+    // Run a queued command against the same journal to exercise the worker's recheck.
+    let key = MonitorWorkerPool::key(MON_A);
+    {
+        let mut state = h.pool.shared.state.lock().unwrap();
+        let slot = state.slots.get_mut(&key).unwrap();
+        slot.pending = Some(WorkerCommand {
+            generation: slot.generation,
+            intent: WorkerIntent::Off {
+                trigger,
+                quirk: *lookup_quirk_in(QUIRKS_TABLE, "AUS2700").unwrap(),
+            },
+            max_attempts: NORMAL_DDC_MAX_ATTEMPTS,
+            deadline_ms: None,
+        });
+    }
+    worker_loop(&h.pool.shared, &key, MON_A);
+
+    assert_eq!(h.ddc.write_count(), 1, "only the original Off write");
+    assert_eq!(h.journal.entries(), [first, second]);
+    let log = restore_log(&h);
+    let skips: Vec<_> = log
+        .lines()
+        .filter(|line| line.contains(r#""event":"ddc_off_skipped""#))
+        .collect();
+    assert_eq!(skips.len(), 2, "{log}");
+    assert!(
+        skips
+            .iter()
+            .all(|line| line.contains(r#""reason":"restore_unverified""#)),
+        "{skips:#?}"
+    );
 }

@@ -120,6 +120,25 @@ fn blocks_off(entry: &JournalEntry, resource_id: &str) -> bool {
     entry.phase.has_unresolved_restore() && resource_ids_equal(&entry.resource_id, resource_id)
 }
 
+pub(super) fn off_block_reason(
+    entries: &[JournalEntry],
+    resource_id: &str,
+) -> Option<&'static str> {
+    // ADR 0019: an unresolved record blocks a new Off. Report unverified restore
+    // even when another blocking record comes first.
+    let mut reason = None;
+    for entry in entries
+        .iter()
+        .filter(|entry| blocks_off(entry, resource_id))
+    {
+        if entry.phase == EntryPhase::RestoreUnverified {
+            return Some(EntryPhase::RestoreUnverified.as_str());
+        }
+        reason = Some("already_owned");
+    }
+    reason
+}
+
 fn execute_off_command(
     shared: &PoolShared,
     key: &str,
@@ -133,22 +152,7 @@ fn execute_off_command(
     let pre_res = {
         let state = shared.state.lock().unwrap_or_else(|p| p.into_inner());
         check_off_preconditions(shared, &state, key, resource_id, generation, &quirk).and_then(
-            |()| {
-                // ADR 0019: an unresolved record blocks a new Off. Name the unverified case so
-                // the log explains why protective Off stays suspended for a present monitor.
-                match shared
-                    .journal
-                    .entries()
-                    .iter()
-                    .find(|entry| blocks_off(entry, resource_id))
-                {
-                    Some(entry) if entry.phase == EntryPhase::RestoreUnverified => {
-                        Err("restore_unverified")
-                    }
-                    Some(_) => Err("already_owned"),
-                    None => Ok(()),
-                }
-            },
+            |()| off_block_reason(&shared.journal.entries(), resource_id).map_or(Ok(()), Err),
         )
     };
     if let Err(reason) = pre_res {

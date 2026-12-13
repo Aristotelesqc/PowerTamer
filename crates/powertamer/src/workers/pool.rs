@@ -1,5 +1,5 @@
 use super::reconcile::{clear_restore_followups, end_followups_unknown};
-use super::worker::worker_loop;
+use super::worker::{off_block_reason, worker_loop};
 use super::{
     DesiredIntent, FollowupAuthorization, INITIAL_RESTORE_BUDGET_MS, MonitorSlot,
     NORMAL_DDC_MAX_ATTEMPTS, PoolShared, PoolState, RestoreCallback, RestoreFollowup,
@@ -314,20 +314,8 @@ impl MonitorWorkerPool {
         }
 
         for (resource_id, quirk) in targets {
-            let already_owned = active_owned_keys.contains(&Self::key(&resource_id));
-            if already_owned {
+            if let Some(reason) = off_block_reason(&existing, &resource_id) {
                 let rhash = resource_hash(&resource_id);
-                // ADR 0019: name the unverified case, so the log explains why protective Off
-                // stays suspended for a monitor that is still present.
-                let unverified = self.shared.journal.entries().iter().any(|entry| {
-                    entry.phase == EntryPhase::RestoreUnverified
-                        && Self::key(&entry.resource_id) == Self::key(&resource_id)
-                });
-                let reason = if unverified {
-                    "restore_unverified"
-                } else {
-                    "already_owned"
-                };
                 self.shared.logger.info(
                     "ddc_off_skipped",
                     &[
