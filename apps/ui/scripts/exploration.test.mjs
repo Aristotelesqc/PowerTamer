@@ -13,16 +13,18 @@ import { browserScenarios, exploratoryScenarios } from '../src/scenario-catalogu
 const root = fileURLToPath(new URL('..', import.meta.url));
 const locales = (code) => readFileSync(join(root, '../../locales', code, 'exploration.ftl'), 'utf8');
 
-function build(channel) {
+function build(channel, debug = false) {
   const out = mkdtempSync(join(tmpdir(), 'pt-ui-'));
   const env = { ...process.env, POWERTAMER_BUILD_CHANNEL: channel };
   delete env.POWERTAMER_RELEASE_TAG;
+  delete env.TAURI_ENV_DEBUG;
+  if (debug) env.TAURI_ENV_DEBUG = 'true';
   execFileSync(process.execPath, [join(root, 'node_modules/vite/bin/vite.js'), 'build', '--outDir', out,
     '--emptyOutDir', '--logLevel', 'error'], { cwd: root, env, stdio: 'pipe' });
   const files = readdirSync(out, { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile());
   const text = files.map((entry) => readFileSync(join(entry.parentPath, entry.name), 'utf8')).join('\n');
   rmSync(out, { recursive: true, force: true });
-  return text;
+  return { text, hasSourceMaps: files.some((entry) => entry.name.endsWith('.map')) };
 }
 
 test('real and conformance windows list only integrated routes', () => {
@@ -106,17 +108,25 @@ test('every exploratory destination has its title and summary messages', async (
 });
 
 test('stable bundles contain no exploratory content; mock-capable bundles do', { timeout: 120_000 }, () => {
+  const mockIdentity = ['ui-window-title-simulated', 'ui-mock-disconnected-message', 'ui-simulated-message',
+    'PowerTamer (Simulated)', 'Données simulées'];
   const markers = ['exploration-nav-cooling', 'exploration-summary-cooling', 'Who controls what', 'exploration-scenario-title',
-    'scenario.selected', ...exploratoryScenarios.ids.map((id) => `exploration-scenario-${id}`)];
-  const stable = build('stable');
-  for (const marker of markers) assert.equal(stable.includes(marker), false, `stable bundle contains ${marker}`);
-  const dev = build('dev');
+    'scenario.selected', ...exploratoryScenarios.ids.map((id) => `exploration-scenario-${id}`), ...mockIdentity];
+  for (const debug of [false, true]) {
+    const stable = build('stable', debug);
+    assert.equal(stable.hasSourceMaps, false, 'stable bundle includes source maps');
+    for (const marker of markers) assert.equal(stable.text.includes(marker), false, `stable bundle contains ${marker}`);
+    for (const { description } of Object.values(browserScenarios)) {
+      assert.equal(stable.text.includes(description), false, `stable bundle contains browser fixture metadata: ${description}`);
+    }
+  }
+  const { text: dev } = build('dev');
+  for (const marker of mockIdentity) assert.ok(dev.includes(marker), `mock-capable bundle lacks ${marker}`);
   assert.equal(dev.includes('exploration-nav-cooling'), true, 'dev bundle lacks the exploration module');
   assert.ok(dev.includes('exploration-scenario-title'), 'dev bundle lacks the scenario selector');
   assert.equal(dev.includes('Who controls what'), true, 'dev bundle lacks the exploration catalog');
   for (const id of Object.keys(browserScenarios)) {
     const description = browserScenarios[id].description;
     assert.equal(dev.includes(description), false, `dev bundle contains browser fixture metadata for ${id}`);
-    assert.equal(stable.includes(description), false, `stable bundle contains browser fixture metadata for ${id}`);
   }
 });

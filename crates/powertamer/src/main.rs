@@ -4,6 +4,8 @@ mod autostart;
 mod build_info;
 mod cli;
 mod clock;
+#[allow(dead_code, reason = "wired to the event loop with #239")]
+mod collection;
 mod core;
 mod events;
 mod gate;
