@@ -108,4 +108,5 @@ separate ADR when that is needed.
 
 - The stable bundle test passes for the manifest selection and for each forced version.
 - All geometry contracts pass with `v1` selected and with the manifest set to `v2`.
+- The selected-build test and the full applicable host geometry tests are distinct checks; passing one does not replace the other. Contracts locate parts through `data-ui-component`, `data-ui-version` and `data-ui-slot`, never through version-specific class names.
 - The CSS architecture check accepts the `-v<N>` class names and the per-version stylesheets.
