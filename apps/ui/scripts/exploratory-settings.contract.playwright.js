@@ -145,7 +145,13 @@ async (page, { geometry, revision, command, fixtureHooks = false, captures } = {
   await installed.getByText(/0\.0\.0-dev\.208/).waitFor();
   await manual.and(page.locator(':checked')).waitFor();
 
-  // A directly installed Dev build follows Dev with developer mode off.
+  // ADR 0027: a Dev build has developer mode on; the channel follows the selection.
+  const developer = main.getByRole('switch', { name: 'Developer mode' });
+  const channel = main.getByRole('combobox', { name: 'Release channel' });
+  const returnSource = main.getByRole('combobox', { name: /^(Simulated return to Stable|Retour à Stable simulé)$/ });
+  const reason = main.locator('.developer .reason');
+  await developer.and(page.locator(':checked:enabled')).waitFor();
+  if (await channel.inputValue() !== 'dev') throw new Error('A Dev build starts on the Dev channel');
   await ask.click();
   await ask.and(page.locator(':checked')).waitFor();
   await check.click();
@@ -153,26 +159,55 @@ async (page, { geometry, revision, command, fixtureHooks = false, captures } = {
   await dialog.getByText(/0\.0\.0-dev\.208.*0\.0\.0-dev\.210/).waitFor();
   await page.keyboard.press('Escape');
   await dialog.waitFor({ state: 'hidden' });
-  // ADR 0027: channel choice and the list of builds exist only in developer mode.
-  const developer = main.getByRole('switch', { name: 'Developer mode' });
-  const channel = main.getByRole('combobox', { name: 'Release channel' });
-  if (await channel.count() || await main.getByRole('button', { name: /Retained builds/ }).count()) {
-    throw new Error('Channel choice and build list must stay hidden while developer mode is off');
+
+  // The row and its explanation keep their place while the core's answer changes.
+  const blockedReasons = {
+    checking: 'Checking whether', offline: 'cannot be reached', no_stable: 'no Stable release can be installed',
+    stable_lacks_developer_mode: 'has no developer mode yet',
+  };
+  async function returnState(value) {
+    await returnSource.selectOption(value);
+    await developer.and(page.locator(value === 'available' ? ':enabled' : ':disabled')).waitFor();
+    if (value !== 'available') await reason.getByText(blockedReasons[value]).and(page.locator(':not([aria-hidden="true"])')).waitFor();
   }
-  if (!await main.getByRole('button', { name: 'Revert to previous version' }).isVisible()) {
-    throw new Error('Reverting to the previous build must stay available without developer mode');
+  async function greyedSwitch(lang, width, scale) {
+    await viewport(width, scale);
+    reports.push(await adapter.run({
+      page, scenario: ['developer-switch', lang, width, scale].join('-'), component: 'Settings developer mode',
+      subjects: { toggle: developer, reason, source: returnSource },
+      states: ['available', ...Object.keys(blockedReasons), 'available'].map((value, index) => ({
+        name: index + '-' + value, apply: async () => {
+          await returnSource.selectOption(value);
+          await developer.and(page.locator(value === 'available' ? ':enabled' : ':disabled')).waitFor();
+          await developer.scrollIntoViewIfNeeded();
+        },
+      })),
+      invariants: [
+        { id: 'switch-does-not-move', kind: 'stable-bounds', subject: 'toggle', properties: ['x', 'y', 'width', 'height'] },
+        { id: 'reason-area-keeps-its-size', kind: 'stable-bounds', subject: 'reason', properties: ['x', 'y', 'width', 'height'] },
+        { id: 'following-row-does-not-move', kind: 'stable-bounds', subject: 'source', properties: ['x', 'y', 'width', 'height'] },
+      ],
+      revision, command,
+    }));
+    await viewport(960, 100);
   }
-  const enableDialog = page.getByRole('dialog', { name: 'Turn on developer mode?' });
-  await developer.click();
-  await enableDialog.waitFor();
-  await page.keyboard.press('Escape');
-  await enableDialog.waitFor({ state: 'hidden' });
-  if (await developer.isChecked()) throw new Error('Cancelling must leave developer mode off');
-  await developer.click();
-  await enableDialog.getByRole('button', { name: 'Turn on' }).click();
-  await developer.and(page.locator(':checked')).waitFor();
-  await channel.waitFor();
-  if (await channel.inputValue() !== 'dev') throw new Error('Turning developer mode on must not change the channel');
+  await greyedSwitch('en', 960, 100);
+  for (const value of Object.keys(blockedReasons)) {
+    await returnState(value);
+    await screenshot('settings-updates-developer-' + value + '-en-dark-960-100', false);
+  }
+  await returnState('available');
+  await select(0);
+  await locale.selectOption('fr');
+  await page.waitForFunction(() => document.documentElement.lang === 'fr');
+  await select(2);
+  await greyedSwitch('fr', 480, 200);
+  await select(0);
+  await locale.selectOption('en');
+  await page.waitForFunction(() => document.documentElement.lang === 'en');
+  await select(2);
+
+  // Upgrading to Stable from the Dev build keeps developer mode on.
   await channel.selectOption('stable');
   await page.waitForFunction(() => document.querySelector('main select')?.value === 'stable');
   // Stable has higher precedence despite its earlier publication. The reverse move is a downgrade.
@@ -184,23 +219,38 @@ async (page, { geometry, revision, command, fixtureHooks = false, captures } = {
   if (await downgrade.isVisible()) throw new Error('The older Stable publication is an upgrade by version');
   await install.click();
   await installed.getByText(/0\.1\.0/).waitFor();
-  await ask.and(page.locator(':checked')).waitFor();
+  await developer.and(page.locator(':checked')).waitFor();
+
+  // On Stable, turning the mode off hides the controls and resets the channel without a prompt.
+  await channel.selectOption('dev');
+  await page.waitForFunction(() => document.querySelector('main select')?.value === 'dev');
+  await developer.click();
+  await channel.waitFor({ state: 'hidden' });
+  await installed.getByText(/STABLE-1/).waitFor();
+  if (await main.getByRole('button', { name: /Retained builds/ }).count()) {
+    throw new Error('The build list must stay hidden while developer mode is off');
+  }
+  if (!await main.getByRole('button', { name: 'Revert to previous version' }).isVisible()) {
+    throw new Error('Reverting to the previous build must stay available without developer mode');
+  }
+  await screenshot('settings-updates-developer-off-stable-en-dark-960-100', false);
+  const enableDialog = page.getByRole('dialog', { name: 'Turn on developer mode?' });
+  await developer.click();
+  await enableDialog.waitFor();
+  await page.keyboard.press('Escape');
+  await enableDialog.waitFor({ state: 'hidden' });
+  if (await developer.isChecked()) throw new Error('Cancelling must leave developer mode off');
+  await developer.click();
+  await enableDialog.getByRole('button', { name: 'Turn on' }).click();
+  await developer.and(page.locator(':checked')).waitFor();
+  await channel.waitFor();
+  if (await channel.inputValue() !== 'stable') throw new Error('Expected Stable after leaving developer mode');
 
   await automatic.click();
   await automatic.and(page.locator(':checked')).waitFor();
   await main.getByRole('button', { name: /Retained builds/ }).click();
   if (await main.getByRole('listitem').count() !== 2) throw new Error('Expected the retained Stable releases');
   await main.getByRole('button', { name: /Retained builds/ }).click();
-  await channel.selectOption('dev');
-  await page.waitForFunction(() => [...document.querySelectorAll('main select')].some((select) => select.value === 'dev'));
-  // Stable is still installed. Hiding the Dev choice must neither prompt nor install.
-  await developer.click();
-  await channel.waitFor({ state: 'hidden' });
-  await installed.getByText(/STABLE-1/).waitFor();
-  await developer.click();
-  await enableDialog.getByRole('button', { name: 'Turn on' }).click();
-  await channel.waitFor();
-  if (await channel.inputValue() !== 'stable') throw new Error('Expected Stable after leaving developer mode');
   await channel.selectOption('dev');
   await page.waitForFunction(() => document.querySelector('main select')?.value === 'dev');
   await check.click();
@@ -256,15 +306,12 @@ async (page, { geometry, revision, command, fixtureHooks = false, captures } = {
   await channel.waitFor({ state: 'hidden' });
   await manual.and(page.locator(':checked')).waitFor();
 
-  // Reverting while hidden must realign the update channel to the restored build.
+  // Reverting to a Dev build with the mode off turns it on again.
   await main.getByRole('button', { name: 'Revert to previous version' }).click();
   await install.click();
   await installed.getByText(/0\.0\.0-dev\.207/).waitFor();
-  await check.click();
-  await review.click();
-  await dialog.getByText(/0\.0\.0-dev\.207.*0\.0\.0-dev\.210/).waitFor();
-  await page.keyboard.press('Escape');
-  await dialog.waitFor({ state: 'hidden' });
+  await developer.and(page.locator(':checked')).waitFor();
+  if (await channel.inputValue() !== 'stable') throw new Error('Reverting must not change the selected channel');
 
   if (fixtureHooks) {
     await page.evaluate(() => window.settingsFixture.disconnect());

@@ -7,7 +7,7 @@
   import SettingsExpander from '../../components/SettingsExpander.svelte';
   import ToggleSwitch from '../../components/ToggleSwitch.svelte';
   import { formatUtcDate, t } from '../../i18n.svelte';
-  import { buildFor, channels, isDowngrade, latestStable, modes, phases, retainedBuilds, useUpdates } from './update-session';
+  import { buildFor, channels, isDowngrade, latestStable, modes, phases, retainedBuilds, returnStates, useUpdates } from './update-session';
 
   const updates = useUpdates();
   const installed = $derived(buildFor($updates.installed)!);
@@ -21,6 +21,10 @@
     value: channel, label: t('exploration-updates-channel-' + channel),
   })));
   const retained = $derived(retainedBuilds($updates.channel));
+  const blocked = $derived(installed.channel === 'dev' && $updates.leave !== 'available');
+  const reasons = returnStates.filter((state) => state !== 'available');
+  const returnOptions = $derived(returnStates.map((value) => ({ value, label: t('exploration-updates-return-' + value) })));
+  const reasonId = $props.id();
   let expanded = $state(false);
   let target = $state<ReturnType<typeof buildFor>>();
   let developerOpen = $state(false);
@@ -99,10 +103,26 @@
   {/snippet}
 </SettingsCard>
 
-<SettingsCard title={t('exploration-updates-developer')} description={t('exploration-updates-developer-description')}>
-  {#snippet children(titleId, descriptionId)}
-    <ToggleSwitch labelledBy={titleId} describedBy={descriptionId} checked={$updates.developer} {disabled}
-      onLabel={t('ui-on')} offLabel={t('ui-off')} onRequestChange={requestDeveloper} />
+<div class="developer">
+  <SettingsCard title={t('exploration-updates-developer')} description={t('exploration-updates-developer-description')}>
+    {#snippet children(titleId, descriptionId)}
+      <ToggleSwitch labelledBy={titleId} describedBy={descriptionId + ' ' + reasonId} checked={$updates.developer}
+        disabled={disabled || blocked} onLabel={t('ui-on')} offLabel={t('ui-off')} onRequestChange={requestDeveloper} />
+    {/snippet}
+  </SettingsCard>
+  <!-- Every reason shares one cell, so the reserved height never changes (ADR 0027 §5). -->
+  <p class="reason" id={reasonId}>
+    {#each reasons as state (state)}
+      <span aria-hidden={!blocked || $updates.leave !== state}>{t('exploration-updates-unavailable-' + state)}</span>
+    {/each}
+  </p>
+</div>
+
+<SettingsCard title={t('exploration-updates-return')} description={t('exploration-updates-return-description')}>
+  {#snippet children(_, descriptionId)}
+    <Select label={t('exploration-updates-return')} hideLabel describedBy={descriptionId}
+      value={$updates.leave} options={returnOptions} {disabled}
+      onRequestChange={(state) => updates.simulateReturn(state as typeof $updates.leave)} />
   {/snippet}
 </SettingsCard>
 
@@ -136,7 +156,7 @@
 <Dialog open={developerOpen}
   title={t(developerKind === 'disable' ? 'exploration-updates-developer-disable-title' : 'exploration-updates-developer-enable-title')}
   closeLabel={t('exploration-updates-cancel')}
-  primary={{ label: t(developerKind === 'disable' ? 'exploration-updates-developer-disable' : 'exploration-updates-developer-enable'), disabled }}
+  primary={{ label: t(developerKind === 'disable' ? 'exploration-updates-developer-disable' : 'exploration-updates-developer-enable'), disabled: disabled || (developerKind === 'disable' && blocked) }}
   onRequestClose={closeDeveloper}>
   {#if developerKind === 'disable'}
     <p>{t('exploration-updates-developer-disable-body', { current: installed.version, ...buildCopy(stableTarget, true) })}</p>
@@ -151,6 +171,9 @@
     <p>{t('exploration-updates-confirm-body', { current: installed.version, ...buildCopy(target, true) })}</p>
     {#if isDowngrade(installed, target)}
       <p>{t('exploration-updates-downgrade-warning')}</p>
+    {/if}
+    {#if target.lacksDeveloperMode}
+      <p>{t('exploration-updates-no-interface-warning')}</p>
     {/if}
     {#if !target.canInstall}
       <p>{t(target.incompatible ? 'exploration-updates-phase-incompatible' : 'exploration-updates-phase-unavailable')}</p>
@@ -181,6 +204,26 @@
     display: flex;
     flex-wrap: wrap;
     gap: var(--space-2);
+  }
+
+  .developer {
+    display: grid;
+    gap: var(--space-1);
+  }
+
+  .reason {
+    display: grid;
+    margin: 0;
+    padding-inline: var(--space-4);
+    color: var(--text-secondary);
+  }
+
+  .reason span {
+    grid-area: 1 / 1;
+  }
+
+  .reason span[aria-hidden="true"] {
+    visibility: hidden;
   }
 
   .history {

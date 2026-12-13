@@ -5,6 +5,9 @@ import type { explorationSession } from '../../exploration/admission';
 export const modes = ['automatic', 'ask', 'manual'] as const;
 export const channels = ['stable', 'dev'] as const;
 export const latestStable = () => stableBuilds[0]!;
+/** ADR 0027 §5: whether the core can return an installed Dev build to Stable, and why not. */
+export const returnStates = ['available', 'checking', 'offline', 'no_stable', 'stable_lacks_developer_mode'] as const;
+export type ReturnState = typeof returnStates[number];
 type Mode = typeof modes[number];
 type Channel = typeof channels[number];
 
@@ -16,6 +19,8 @@ interface Build {
   canInstall: boolean;
   incompatible?: boolean;
   verification?: 'rejected';
+  /** A Stable release that predates the developer-mode interface. */
+  lacksDeveloperMode?: boolean;
 }
 
 const devBuilds: readonly Build[] = Array.from({ length: 10 }, (_, i) => ({
@@ -31,7 +36,7 @@ const devBuilds: readonly Build[] = Array.from({ length: 10 }, (_, i) => ({
 // Official releases are never dropped from the retained list (ADR 0025 §2).
 const stableBuilds: readonly Build[] = [
   { version: '0.1.0', label: 'STABLE-1', published: '2026-12-09T18:00:00Z', channel: 'stable', canInstall: true },
-  { version: '0.0.9', label: 'STABLE-0', published: '2026-11-20T18:00:00Z', channel: 'stable', canInstall: true },
+  { version: '0.0.9', label: 'STABLE-0', published: '2026-11-20T18:00:00Z', channel: 'stable', canInstall: true, lacksDeveloperMode: true },
 ];
 const stable = stableBuilds[0]!;
 const initialBuild = devBuilds[1]!;
@@ -41,10 +46,12 @@ const key = 'settings.updates';
 interface Selection {
   mode: Mode;
   channel: Channel;
-  /** ADR 0027: channel choice and the list of builds exist only while this is on. */
+  /** ADR 0027: always on while the installed build or the selected channel is Dev. */
   developer: boolean;
   installed: string;
   previous?: string;
+  /** Mock stand-in for the core's `can_leave_dev` result. */
+  leave: ReturnState;
 }
 
 type Phase = 'idle' | 'checking' | 'current' | 'downloading' | 'verifying' | 'confirm' | 'manual-ready' |
@@ -85,15 +92,19 @@ export function retainedBuilds(channel: Channel): readonly Build[] {
   return channel === 'dev' ? devBuilds : stableBuilds;
 }
 
-// Only developer mode permits a selection independent of the installed build.
-function channelOf(selection: Selection): Channel {
-  return selection.developer ? selection.channel : buildFor(selection.installed)!.channel;
+// ADR 0027 §1: a Dev channel implies developer mode; with the mode off the channel is Stable.
+function normalize(selection: Selection): Selection {
+  const developer = selection.developer || buildFor(selection.installed)?.channel === 'dev';
+  return { ...selection, developer, channel: developer ? selection.channel : 'stable' };
 }
 
 const pause = () => new Promise<void>((resolve) => setTimeout(resolve, 500));
 
 export function createUpdates(session: ReturnType<typeof explorationSession>) {
-  const selection: Selection = { mode: 'ask', channel: initialBuild.channel, developer: false, installed: initialBuild.version, previous: devBuilds[2]!.version };
+  const selection: Selection = {
+    mode: 'ask', channel: initialBuild.channel, developer: true,
+    installed: initialBuild.version, previous: devBuilds[2]!.version, leave: 'available',
+  };
   let current: State = { ...selection, ready: false, phase: 'idle' };
   const { subscribe, set } = writable(current);
   let closed = false;
@@ -106,9 +117,8 @@ export function createUpdates(session: ReturnType<typeof explorationSession>) {
   }
 
   async function save(changes: Partial<Selection>): Promise<void> {
-    const { mode, channel, developer, installed, previous } = current;
-    const next = { mode, channel, developer, installed, previous, ...changes };
-    next.channel = channelOf(next);
+    const { mode, channel, developer, installed, previous, leave } = current;
+    const next = normalize({ mode, channel, developer, installed, previous, leave, ...changes });
     await session.write(key, JSON.stringify(next));
     publish(next);
   }
@@ -162,14 +172,17 @@ export function createUpdates(session: ReturnType<typeof explorationSession>) {
 
   void session.read(key).then((value) => {
     const restored: Partial<Selection> = value ? JSON.parse(value) : {};
-    const next: Selection = {
+    const channel = restored.channel && channels.includes(restored.channel) ? restored.channel : undefined;
+    const installed = buildFor(restored.installed)?.version ?? selection.installed;
+    const next = normalize({
       mode: restored.mode && modes.includes(restored.mode) ? restored.mode : selection.mode,
-      channel: restored.channel && channels.includes(restored.channel) ? restored.channel : selection.channel,
-      developer: restored.developer === true,
-      installed: buildFor(restored.installed)?.version ?? selection.installed,
+      channel: channel ?? buildFor(installed)!.channel,
+      developer: value ? restored.developer === true || channel === 'dev' : selection.developer,
+      installed,
       previous: buildFor(restored.previous)?.version ?? selection.previous,
-    };
-    publish({ ...next, channel: channelOf(next), ready: true });
+      leave: restored.leave && returnStates.includes(restored.leave) ? restored.leave : selection.leave,
+    });
+    publish({ ...next, ready: true });
   }).catch(() => publish({ phase: 'error' }));
 
   return {
@@ -181,21 +194,18 @@ export function createUpdates(session: ReturnType<typeof explorationSession>) {
     }),
     setDeveloper: (developer: boolean) => action(async () => {
       if (!developer && buildFor(current.installed)?.channel === 'dev') return;
-      // Turning it on or off on Stable only shows or hides controls. The installed build and
-      // the update mode stay as they are.
+      // On Stable, turning it off also resets the channel and drops any pending Dev update. The
+      // installed build and the update mode stay as they are.
       await save({ developer, ...(developer ? {} : { channel: 'stable' as const }) });
       publish({ phase: 'idle', target: undefined });
     }),
     /** Turning developer mode off while on Dev: one confirmed switch to the latest Stable build. */
     leaveDev: () => action(async () => {
-      if (!current.developer) return;
-      const installed = buildFor(current.installed);
-      if (installed?.channel === 'stable') {
-        await save({ developer: false, channel: 'stable' });
-        publish({ phase: 'idle', target: undefined });
-        return;
-      }
+      if (buildFor(current.installed)?.channel !== 'dev' || current.leave !== 'available') return;
       await install(latest.stable, true, true);
+    }),
+    simulateReturn: (leave: ReturnState) => action(async () => {
+      await save({ leave });
     }),
     setChannel: (channel: Channel) => action(async () => {
       if (!current.developer) return;
@@ -206,7 +216,7 @@ export function createUpdates(session: ReturnType<typeof explorationSession>) {
       publish({ phase: 'checking', target: undefined });
       await pause();
       if (closed) return;
-      const target = latest[channelOf(current)];
+      const target = latest[current.channel];
       if (target.version === current.installed) {
         publish({ phase: 'current' });
       } else if (current.mode === 'manual') {
