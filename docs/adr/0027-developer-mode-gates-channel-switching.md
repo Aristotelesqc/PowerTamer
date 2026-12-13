@@ -34,6 +34,14 @@ content from `stable` ([ADR 0021](0021-dev-before-first-release.md),
 [ADR 0022](0022-mock-profiles.md)) is unrelated to it. Changing the setting never touches the
 installed build or the update mode ([ADR 0025](0025-update-modes-pinning-downgrade.md) §1).
 
+A `Dev` build installed directly (installer, manual dogfooding, or a build from before this
+setting existed) does not make the setting `true`. The two are independent: a `Dev` build with
+`developer_mode` off is a valid state. There the channel stays `Dev` and updates keep following
+it, the channel choice and the retained-build list stay hidden, and the only way off `Dev` is
+turning developer mode on and switching, or "Revert to previous version". An implementation may
+show a read-only line naming the current channel, but must not hide the fact that the build is
+`Dev`.
+
 ### 2. What it controls
 
 | | Developer mode off | Developer mode on |
