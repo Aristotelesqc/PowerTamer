@@ -5,6 +5,9 @@ mod core_pipe;
 #[cfg(powertamer_mock)]
 mod exploration;
 mod i18n;
+#[cfg(powertamer_mock)]
+mod mock_icon;
+mod single_instance;
 mod startup;
 mod webview;
 
@@ -82,6 +85,7 @@ fn setup_window(
     app: &App,
     language: String,
     title: &str,
+    instance_lock: std::sync::Arc<std::sync::Mutex<Option<single_instance::InstanceLock>>>,
     #[cfg(powertamer_mock)] mock_profile: Option<(PathBuf, MockProfile)>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let config = app
@@ -104,6 +108,16 @@ fn setup_window(
     };
     let window = builder.build()?;
     window.set_title(title)?;
+    #[cfg(powertamer_mock)]
+    if mock_launch {
+        mock_icon::apply(app, &window)?;
+    }
+    if let Ok(hwnd) = window.hwnd()
+        && let Ok(mut guard) = instance_lock.lock()
+        && let Some(lock) = guard.as_mut()
+    {
+        lock.register_window(hwnd.0 as windows_sys::Win32::Foundation::HWND);
+    }
     let mica = window_vibrancy::apply_mica(&window, None).is_ok();
     let accent = match AccentSettings::new(app.handle().clone()) {
         Ok(settings) => Some(settings),
@@ -234,6 +248,18 @@ fn main() -> ExitCode {
         title
     };
 
+    let instance_lock =
+        match single_instance::acquire(&target, powertamer_contracts::windows_pipe::session_id()) {
+            Ok(single_instance::AcquireResult::Owner(lock)) => {
+                std::sync::Arc::new(std::sync::Mutex::new(Some(lock)))
+            }
+            Ok(single_instance::AcquireResult::AlreadyRunningFocused) => return ExitCode::SUCCESS,
+            Err(code) => {
+                show_startup_error(&catalog, &title, code);
+                return ExitCode::FAILURE;
+            }
+        };
+
     // Check before Tauri creates a window so the error can be shown without WebView2.
     if !tauri::webview_version().is_ok_and(|version| webview::is_supported(&version)) {
         let mut args = fluent_bundle::FluentArgs::new();
@@ -249,6 +275,7 @@ fn main() -> ExitCode {
     let (startup, result) = Startup::new();
     let window_language = language.clone();
     let window_title = title.clone();
+    let setup_lock = std::sync::Arc::clone(&instance_lock);
     let builder = tauri::Builder::default()
         .manage(startup.clone())
         .setup(move |app| {
@@ -265,6 +292,7 @@ fn main() -> ExitCode {
                 app,
                 window_language,
                 &window_title,
+                setup_lock,
                 #[cfg(powertamer_mock)]
                 profile,
             ) {
@@ -317,6 +345,7 @@ fn main() -> ExitCode {
     }
 
     app.run(|_, _| {});
+    drop(instance_lock);
     ExitCode::SUCCESS
 }
 
