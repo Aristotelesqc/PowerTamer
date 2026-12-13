@@ -84,6 +84,7 @@ async (page, { geometry, command, revision, captures, fixtureHooks } = {}) => {
   await fixed.waitFor();
   const tier = await fixed.innerText();
   await layout(defaults);
+  await main.getByRole('article', { name: 'Memory' }).getByText(/ of .* GiB$/).waitFor();
   await main.getByRole('meter', { name: 'Processor load' }).waitFor();
   await bounds('default', 1200, 100);
   await screenshot('default-en-light-1200');
@@ -199,6 +200,7 @@ async (page, { geometry, command, revision, captures, fixtureHooks } = {}) => {
   await visit('Accueil');
   await layout(customized);
   await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
+  await main.getByRole('article', { name: 'M\u00e9moire' }).getByText(/ sur .* Gio$/).waitFor();
   await main.getByRole('article', { name: 'Moniteurs' }).getByText('Absent', { exact: true }).waitFor();
   await bounds('customized', 1200, 100);
   await screenshot('customized-fr-dark-1200');
