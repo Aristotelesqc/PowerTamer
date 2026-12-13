@@ -249,6 +249,23 @@ mod tests {
     use super::*;
     use crate::tray::MonitorStatus;
 
+    #[cfg(powertamer_mock)]
+    #[test]
+    fn mock_menu_groups_simulation_after_product_commands_and_ends_with_quit() {
+        let actions = MenuAction::mock_all(false);
+        assert_eq!(
+            actions[3..],
+            [
+                MenuAction::MockOpenSettings,
+                MenuAction::MockTogglePause,
+                MenuAction::MockToggleAway,
+                MenuAction::MockToggleDrowsy,
+                MenuAction::MockSwitchLocale,
+                MenuAction::Quit,
+            ]
+        );
+    }
+
     #[test]
     fn menu_preserves_status_order_actions_and_check_state() {
         let state = TrayState::from_core(MonitorStatus::default(), false, true, false);

@@ -264,11 +264,11 @@ impl MenuAction {
             Self::OpenLogs,
             Self::ToggleAutostart,
             Self::MockOpenSettings,
-            Self::Quit,
             Self::MockTogglePause,
             Self::MockToggleAway,
             Self::MockToggleDrowsy,
             Self::MockSwitchLocale,
+            Self::Quit,
         ]
     }
 
