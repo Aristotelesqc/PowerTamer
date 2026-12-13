@@ -92,7 +92,7 @@ async (page, { geometry, command, revision, captures } = {}) => {
   await scenario('multi-gpu', 'graphics');
   const picker = main.getByRole('combobox', { name: 'Graphics device' });
   await picker.selectOption('discrete');
-  await main.getByRole('heading', { name: 'Discrete graphics' }).waitFor();
+  await main.getByRole('region', { name: 'Discrete graphics' }).waitFor();
   await main.getByText(/82.*W/).waitFor();
   await bounds('graphics', 960, 100);
   await screenshot('multi-gpu-graphics-en-light-960');
@@ -108,6 +108,10 @@ async (page, { geometry, command, revision, captures } = {}) => {
   const second = main.getByRole('slider').nth(1);
   await second.press('Home');
   for (const slider of [first, second]) {
+    if (!await slider.evaluate((input) => {
+      const bounds = document.getElementById(input.getAttribute('aria-describedby'));
+      return bounds?.parentElement.contains(input) && bounds.parentElement.querySelectorAll('input').length === 1;
+    })) throw new Error('Each point must group its own demand and allowed range');
     if (await slider.inputValue() !== '50' || await slider.getAttribute('min') !== '0' ||
         await slider.getAttribute('max') !== '100') throw new Error('Equal demands require the same scale and position');
   }
@@ -137,7 +141,7 @@ async (page, { geometry, command, revision, captures } = {}) => {
     await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce', forcedColors: captures ? 'none' : 'active' });
     await page.setViewportSize({ width: 480, height: 850 });
     await page.evaluate(() => { document.documentElement.style.fontSize = '200%'; });
-    await main.getByRole('heading', { level: 2 }).first().waitFor();
+    await main.getByRole('region').filter({ has: page.locator('dl, .summary') }).first().waitFor();
     await bounds(route, 480, 200);
     await screenshot([state, route, 'fr-dark-480-200'].join('-'));
   }

@@ -1,5 +1,5 @@
-import { formatNumber, t } from '../../../i18n.svelte';
-import type { Reading } from '../../../exploration/scenarios';
+import { formatNumber, t } from '../../i18n.svelte';
+import type { Reading } from '../../exploration/scenarios';
 
 export function readingText(reading: Reading<number>, format: (number: number) => string): string {
   if ('value' in reading) {

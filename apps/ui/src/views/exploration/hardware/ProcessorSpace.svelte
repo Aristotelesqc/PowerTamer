@@ -1,13 +1,13 @@
 <script lang="ts">
   import InfoBar from '../../../components/InfoBar.svelte';
   import LoadMeter from '../../../components/LoadMeter.svelte';
+  import SettingsCard from '../../../components/SettingsCard.svelte';
   import SettingsExpander from '../../../components/SettingsExpander.svelte';
   import { t } from '../../../i18n.svelte';
   import type { Scenario } from '../../../exploration/scenarios';
-  import { percent, readingText } from './measurements';
+  import { percent, readingText } from '../measurements';
 
   let { processor, profile }: { processor: Scenario['processor']; profile: string } = $props();
-  const heading = $props.id();
   const topology = $derived(processor.groups.flatMap(({ cores }) => cores));
   let expanded = $state(false);
   let profileOpen = $state(false);
@@ -17,27 +17,28 @@
   <InfoBar tone="caution" title={t('hardware-processor-other-owner')}
     message={t('hardware-processor-other-owner-description')} />
 {/if}
-<section class="utilization" aria-labelledby={heading}>
-  <h2 id={heading}>{t('exploration-cpu-load')}</h2>
-  <div class="summary">
-    <strong>{readingText(processor.state, percent)}</strong>
-    <span>{t('exploration-cpu-topology', { cores: topology.length, threads: topology.flat().length })}</span>
-  </div>
-  {#each processor.groups as { kind, cores } (kind)}
-    <div class="group">
-      <h3>{t('exploration-cpu-' + kind)}</h3>
-      <p>{t('exploration-cpu-topology', { cores: cores.length, threads: cores.flat().length })}</p>
-      {#if processor.state.state === 'fresh'}
-        <ol class="cores" aria-label={t('exploration-cpu-' + kind)}>
-          {#each cores as threads, index (index)}
-            {@const load = Math.round(threads.reduce((total, reading) => total + reading, 0) / threads.length)}
-            <li><LoadMeter label={t('hardware-core-label', { core: index + 1 })} value={load} valueText={percent(load)} /></li>
-          {/each}
-        </ol>
-      {/if}
+<SettingsCard title={t('exploration-cpu-load')} variant="stacked">
+  <div class="utilization">
+    <div class="summary">
+      <strong>{readingText(processor.state, percent)}</strong>
+      <span>{t('exploration-cpu-topology', { cores: topology.length, threads: topology.flat().length })}</span>
     </div>
-  {/each}
-</section>
+    {#each processor.groups as { kind, cores } (kind)}
+      <div class="group">
+        <h3>{t('exploration-cpu-' + kind)}</h3>
+        <p>{t('exploration-cpu-topology', { cores: cores.length, threads: cores.flat().length })}</p>
+        {#if processor.state.state === 'fresh'}
+          <ol class="cores" aria-label={t('exploration-cpu-' + kind)}>
+            {#each cores as threads, index (index)}
+              {@const load = Math.round(threads.reduce((total, reading) => total + reading, 0) / threads.length)}
+              <li><LoadMeter label={t('hardware-core-label', { core: index + 1 })} value={load} valueText={percent(load)} /></li>
+            {/each}
+          </ol>
+        {/if}
+      </div>
+    {/each}
+  </div>
+</SettingsCard>
 
 <SettingsExpander title={t('hardware-threads-title')} description={t('hardware-threads-description')}
   {expanded} onRequestExpanded={(value) => { expanded = value; }}>
@@ -76,10 +77,6 @@
   .utilization {
     display: grid;
     gap: var(--space-3);
-    padding: var(--space-4);
-    border: var(--stroke-width) solid var(--stroke-card);
-    border-radius: var(--radius-control);
-    background-color: var(--surface-card);
   }
 
   .summary {
@@ -95,7 +92,6 @@
   }
 
   .group h3,
-  h2,
   .thread-details h3 {
     margin: 0;
     font-size: var(--text-size-body);

@@ -5,7 +5,7 @@
   import { admitted, explorationSession } from '../../../exploration/admission';
   import type { ScenarioId } from '../../../exploration/scenarios';
   import { t } from '../../../i18n.svelte';
-  import { celsius, percent } from './measurements';
+  import { celsius, percent } from '../measurements';
 
   let { epoch, scenarioId }: { epoch: string; scenarioId: ScenarioId } = $props();
   const prefix = $props.id();
@@ -91,19 +91,21 @@
       {@const low = draft[index - 1] ?? 0}
       {@const high = draft[index + 1] ?? 100}
       {@const bounds = t('hardware-curve-bounds', { low: percent(low), high: percent(high) })}
-      <Slider describedBy={prefix + index} label={t('hardware-curve-point', { temperature: celsius(point) })}
-        value={draft[index] ?? 0} valueText={percent(draft[index] ?? 0)}
-        min={0} max={100}
-        disabled={!ready || busy}
-        onRequestChange={(value) => {
-          const clamped = Math.max(low, Math.min(value, high));
-          limit = clamped === value ? '' : bounds;
-          if (clamped !== draft[index]) {
-            draft[index] = clamped;
-            saved = false;
-          }
-        }} />
-      <p id={prefix + index}>{bounds}</p>
+      <div class="point">
+        <Slider describedBy={prefix + index} label={t('hardware-curve-point', { temperature: celsius(point) })}
+          value={draft[index] ?? 0} valueText={percent(draft[index] ?? 0)}
+          min={0} max={100}
+          disabled={!ready || busy}
+          onRequestChange={(value) => {
+            const clamped = Math.max(low, Math.min(value, high));
+            limit = clamped === value ? '' : bounds;
+            if (clamped !== draft[index]) {
+              draft[index] = clamped;
+              saved = false;
+            }
+          }} />
+        <p id={prefix + index}>{bounds}</p>
+      </div>
     {/each}
   </div>
   <div class="actions">
@@ -148,7 +150,12 @@
 
   .points {
     display: grid;
-    gap: var(--space-2);
+    gap: var(--space-5);
+  }
+
+  .point {
+    display: grid;
+    gap: var(--space-1);
   }
 
   .actions {

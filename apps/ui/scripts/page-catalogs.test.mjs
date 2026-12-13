@@ -8,7 +8,7 @@ import {
   readOnlyReason, reasonKey, sectionNoticeKey, statusCauseKey, tierKeys,
 } from '../src/views/section-presentation.ts';
 
-const files = ['ui', 'status', 'general', 'keep-awake-settings', 'tiers'];
+const files = ['ui', 'ui-mock', 'status', 'general', 'keep-awake-settings', 'tiers'];
 
 const tiersSignatures = {
   'tiers-title': [],

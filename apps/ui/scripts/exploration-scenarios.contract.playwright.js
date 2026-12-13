@@ -89,7 +89,7 @@ async (page, { geometry, revision, command, fixtureHooks = false, captures } = {
     await page.evaluate(() => { document.documentElement.style.fontSize = '200%'; });
     reports.push(await adapter.run({
       page, scenario: 'scenario-status-failed-and-recovered', component: 'exploratory scenario',
-      subjects: { stack, facts: main.getByRole('heading', { name: 'Processor load' }) },
+      subjects: { stack, facts: main.getByRole('region', { name: 'Processor load' }).getByText('Processor load', { exact: true }) },
       states: [
         { name: 'ready' },
         { name: 'failed', apply: async () => {
@@ -122,9 +122,9 @@ async (page, { geometry, revision, command, fixtureHooks = false, captures } = {
   await choose('multi-gpu');
   await open('graphics');
   await selection('multi-gpu');
-  await main.getByRole('heading', { name: 'Integrated graphics' }).waitFor();
+  await main.getByRole('region', { name: 'Integrated graphics' }).waitFor();
   await main.getByRole('combobox', { name: 'Graphics device' }).selectOption('discrete');
-  await main.getByRole('heading', { name: 'Discrete graphics' }).waitFor();
+  await main.getByRole('region', { name: 'Discrete graphics' }).waitFor();
   await screenshot('multi-gpu-graphics-en-light-960', 'light');
 
   await choose('sensor-gaps');
