@@ -476,7 +476,8 @@ def build_parser() -> argparse.ArgumentParser:
         help=(
             "Inspect sync status without advancing local branches or updating worktree files. "
             "May fetch and prune remote-tracking refs unless --no-fetch is also given. "
-            "Exits non-zero if any branch is missing, out of sync, diverged, or dirty."
+            "Exits non-zero if any branch is missing, out of sync or diverged. "
+            "Add --require-clean to also fail on tracked changes in an up-to-date primary checkout."
         ),
     )
     parser.add_argument(

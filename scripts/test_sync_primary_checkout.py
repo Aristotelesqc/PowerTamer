@@ -198,11 +198,25 @@ class SyncPrimaryCheckoutTests(unittest.TestCase):
 
         result = SYNC.sync_branch(primary.path, worktrees, "origin", "dev", check_only=False)
 
+        self.assertFalse(result.ok, result)
         self.assertEqual(result.action, "refused-checkout-changed", result)
         self.assertEqual(git(self.primary, "symbolic-ref", "HEAD"), "refs/heads/feat/other")
         self.assertEqual(git(self.primary, "rev-parse", "HEAD"), self.initial_dev_oid)
         self.assertEqual(git(self.primary, "rev-parse", "refs/heads/dev"), self.initial_dev_oid)
         self.assertEqual((self.primary / "AGENTS.md").read_text(encoding="utf-8"), "rules v1\n")
+
+    def test_refuses_worktree_that_detached_after_discovery(self) -> None:
+        self._advance_remote_branches()
+        git(self.primary, "fetch", "origin")
+        primary, worktrees = SYNC.resolve_primary_worktree(self.primary)
+        git(self.primary, "switch", "--detach")
+
+        result = SYNC.sync_branch(primary.path, worktrees, "origin", "dev", check_only=False)
+
+        self.assertFalse(result.ok, result)
+        self.assertEqual(result.action, "refused-checkout-changed", result)
+        self.assertEqual(git(self.primary, "rev-parse", "HEAD"), self.initial_dev_oid)
+        self.assertEqual(git(self.primary, "rev-parse", "refs/heads/dev"), self.initial_dev_oid)
 
     def test_merges_pinned_commit_when_remote_tracking_ref_moves(self) -> None:
         pinned_dev, _ = self._advance_remote_branches()
