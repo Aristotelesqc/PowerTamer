@@ -1,22 +1,14 @@
 <script lang="ts">
   import { formatNumber, t } from '../../i18n.svelte';
   import type { RouteView } from '../../routes';
-  import type { Reading, Scenario } from '../../exploration/scenarios';
+  import { readingText as reading, percent } from './measurements';
+  import type { Scenario } from '../../exploration/scenarios';
 
   let { route, scenario }: { route: RouteView; scenario: Scenario } = $props();
   const heading = $props.id();
   const profile = $derived(t('exploration-profile-' + scenario.profile));
   const disabled = $derived(scenario.disabled.some((id) => id === route.id));
 
-  function reading(measurement: Reading<number>, format: (value: number) => string): string {
-    if ('value' in measurement) {
-      const value = format(measurement.value);
-      return measurement.state === 'stale' ? t('exploration-reading-stale', { value }) : value;
-    }
-    return t('exploration-reading-' + measurement.state);
-  }
-
-  const percent = (value: number) => formatNumber(value, 'percent');
   const units = (key: string) => (value: number) => t(key, { value: formatNumber(value) });
 </script>
 

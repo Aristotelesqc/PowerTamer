@@ -51,17 +51,17 @@
       message={t('monitor-inspect-missing-description')} />
   {/if}
 
-  <SettingsCard title={t('monitor-inspect-diagnostic')} description={t('monitor-inspect-diagnostic-description')}>
+  <SettingsCard variant="stacked" title={t('monitor-inspect-diagnostic')} description={t('monitor-inspect-diagnostic-description')}>
     {#snippet children(_titleId, descriptionId)}
       <Button aria-describedby={descriptionId} disabled={monitor.state === 'missing'} onclick={check}>
         {t('monitor-inspect-check')}
       </Button>
+      <p class="result" role="status">
+        {t(result ? 'monitor-inspect-result-' + result : monitor.state === 'missing'
+          ? 'monitor-inspect-result-missing' : 'monitor-inspect-result-empty')}
+      </p>
     {/snippet}
   </SettingsCard>
-  <p class="result" role="status">
-    {t(result ? 'monitor-inspect-result-' + result : monitor.state === 'missing'
-      ? 'monitor-inspect-result-missing' : 'monitor-inspect-result-empty')}
-  </p>
 
   <SettingsExpander title={t('monitor-inspect-evidence')} {expanded}
     onRequestExpanded={(value) => { expanded = value; }}>
@@ -94,7 +94,7 @@
 
   .result {
     margin: 0;
-    padding: var(--space-3) var(--space-4);
+    padding-block-start: var(--space-2);
   }
 
   .evidence {
