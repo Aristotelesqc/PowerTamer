@@ -1,6 +1,6 @@
 # RenderRail design direction
 
-**Status:** initial scope and candidate visual direction recorded from owner discussions, not a completed design system, an approved new dependency, or an ADR. Define concrete tokens and component rules in reviewed slices when the tooling UI requires them. This document does not retroactively require a restyle of the current gallery.
+**Status:** initial scope and visual direction recorded from owner discussions, not a completed design system, an approved new dependency, or an ADR. Define concrete tokens and component rules in reviewed slices when the tooling UI requires them. This document does not retroactively require a restyle of the current gallery.
 
 ## Scope
 
@@ -8,7 +8,7 @@ This document concerns RenderRail's own chrome, inspector, controls, diagnostics
 
 ## Visual identity
 
-[Material 3](https://m3.material.io/) is the candidate reference for a distinct, general-purpose desktop tooling language, adapted for dense developer workflows. Favor compact, legible and restrained surfaces, clear semantic state colors, consistent typography and iconography, and appropriate interaction affordances. Keep the real application the center of attention. Do not blindly reproduce mobile sizing, excessive rounding or large controls. Start with a lean set of namespaced tooling tokens (surface, text, border and semantic diagnostic roles) and simple host-compatible controls; add reusable tooling primitives as real needs warrant them. Measured, failing, unavailable and advisory states must remain distinguishable. Concrete typography, sizes, colors, radii, tokens, motion, icon set and component designs remain to be explored and reviewed; there is no frozen palette or Material UI library adoption.
+[Material 3](https://m3.material.io/) is the owner's chosen reference (2026-12-13) for a distinct, general-purpose desktop tooling language: minimalist, elegant and sober, with standard motion and no excess ornament, for large PC screens only and never mobile-first. Adapt it for dense developer workflows. Favor compact, legible and restrained surfaces, clear semantic state colors, consistent typography and iconography, and appropriate interaction affordances. Keep the real application the center of attention. Do not reproduce mobile sizing, excessive rounding or large controls. Start with a lean set of namespaced tooling tokens (surface, text, border and semantic diagnostic roles) and simple host-compatible controls; add reusable tooling primitives as real needs warrant them. Measured, failing, unavailable and advisory states must remain distinguishable. Concrete typography, sizes, colors, radii, tokens, motion, icon set and component designs remain to be explored and reviewed; there is no frozen palette or Material UI library adoption.
 
 ## Foundations and interaction
 
