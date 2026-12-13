@@ -10,10 +10,10 @@ Safety guarantees:
   branch updates).
 - Refuses with a non-zero exit code if any target branch has diverged from
   the remote branch.
-- Refuses with a non-zero exit code if a target branch is checked out in a
-  worktree that has tracked changes (staged, unstaged, or unmerged).
-- Preserves untracked files in all worktrees and reports their count on the
-  primary checkout.
+- Refuses to fast-forward a checked-out branch if its worktree has tracked
+  changes (staged, unstaged, or unmerged).
+- Preserves untracked files, including ignored files, and reports the count of
+  non-ignored untracked files on the primary checkout.
 """
 
 from __future__ import annotations
@@ -228,42 +228,14 @@ def sync_branch(
             detail=f"branch {branch} is checked out in multiple worktrees",
         )
 
-    if local_oid is None:
-        if check_only:
-            return BranchSyncResult(
-                branch=branch,
-                action="would-create",
-                before_oid=None,
-                after_oid=remote_oid,
-                ok=False,
-                detail=f"local branch {branch} does not exist",
-            )
-        proc = run_git(primary_path, ["update-ref", local_ref, remote_oid, ""])
-        if proc.returncode != 0:
-            return BranchSyncResult(
-                branch=branch,
-                action="error",
-                before_oid=None,
-                after_oid=remote_oid,
-                ok=False,
-                detail=proc.stderr.strip() or "git update-ref failed",
-            )
-        verified = resolve_commit_oid(primary_path, local_ref)
-        if verified != remote_oid:
-            return BranchSyncResult(
-                branch=branch,
-                action="error",
-                before_oid=None,
-                after_oid=verified,
-                ok=False,
-                detail=f"verification mismatch after creating {branch}",
-            )
+    if local_oid is None and check_only:
         return BranchSyncResult(
             branch=branch,
-            action="created",
+            action="would-create",
             before_oid=None,
-            after_oid=verified,
-            ok=True,
+            after_oid=remote_oid,
+            ok=False,
+            detail=f"local branch {branch} does not exist",
         )
 
     if local_oid == remote_oid:
@@ -275,7 +247,7 @@ def sync_branch(
             ok=True,
         )
 
-    if not is_ancestor(primary_path, local_oid, remote_oid):
+    if local_oid is not None and not is_ancestor(primary_path, local_oid, remote_oid):
         return BranchSyncResult(
             branch=branch,
             action="refused-diverged",
@@ -287,7 +259,7 @@ def sync_branch(
             ),
         )
 
-    if checked_out:
+    if local_oid is not None and checked_out:
         wt = checked_out[0]
         if wt.is_prunable or not wt.path.exists():
             return BranchSyncResult(
@@ -317,7 +289,21 @@ def sync_branch(
                 ok=False,
                 detail=f"worktree {wt.path.as_posix()} behind {remote}/{branch}",
             )
-        proc = run_git(wt.path, ["merge", "--ff-only", remote_ref])
+        head = run_git(wt.path, ["symbolic-ref", "--quiet", "HEAD"])
+        if (
+            head.returncode != 0
+            or head.stdout.strip() != local_ref
+            or resolve_commit_oid(wt.path, "HEAD") != local_oid
+        ):
+            return BranchSyncResult(
+                branch=branch,
+                action="refused-checkout-changed",
+                before_oid=local_oid,
+                after_oid=remote_oid,
+                ok=False,
+                detail=f"worktree {wt.path.as_posix()} changed while preparing to sync {branch}",
+            )
+        proc = run_git(wt.path, ["merge", "--ff-only", "--no-overwrite-ignore", remote_oid])
         if proc.returncode != 0:
             return BranchSyncResult(
                 branch=branch,
@@ -356,7 +342,8 @@ def sync_branch(
             detail=f"behind {remote}/{branch}",
         )
 
-    proc = run_git(primary_path, ["update-ref", local_ref, remote_oid, local_oid])
+    # Let Git refuse a destination branch that became checked out after discovery.
+    proc = run_git(primary_path, ["fetch", "--no-write-fetch-head", ".", f"{remote_ref}:{local_ref}"])
     if proc.returncode != 0:
         return BranchSyncResult(
             branch=branch,
@@ -364,7 +351,7 @@ def sync_branch(
             before_oid=local_oid,
             after_oid=remote_oid,
             ok=False,
-            detail=proc.stderr.strip() or "git update-ref failed",
+            detail=proc.stderr.strip() or proc.stdout.strip() or "git fetch from local repository failed",
         )
     verified = resolve_commit_oid(primary_path, local_ref)
     if verified != remote_oid:
@@ -374,11 +361,11 @@ def sync_branch(
             before_oid=local_oid,
             after_oid=verified,
             ok=False,
-            detail=f"verification mismatch after updating {branch}",
+            detail=f"verification mismatch after fetching {remote}/{branch} into {branch}",
         )
     return BranchSyncResult(
         branch=branch,
-        action="updated-ref",
+        action="created" if local_oid is None else "updated-ref",
         before_oid=local_oid,
         after_oid=verified,
         ok=True,
@@ -487,8 +474,9 @@ def build_parser() -> argparse.ArgumentParser:
         "--check",
         action="store_true",
         help=(
-            "Inspect sync status without modifying local branches or worktrees; "
-            "exits non-zero if any branch is missing, out of sync, diverged, or dirty."
+            "Inspect sync status without advancing local branches or updating worktree files. "
+            "May fetch and prune remote-tracking refs unless --no-fetch is also given. "
+            "Exits non-zero if any branch is missing, out of sync, diverged, or dirty."
         ),
     )
     parser.add_argument(

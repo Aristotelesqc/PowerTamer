@@ -14,6 +14,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 
 def load_sync_module():
@@ -176,6 +177,55 @@ class SyncPrimaryCheckoutTests(unittest.TestCase):
         self.assertIn("SYNC_BRANCH main: (missing) ->", out)
         self.assertIn("(created)", out)
 
+    def test_refuses_branch_checked_out_after_discovery(self) -> None:
+        self._advance_remote_branches()
+        git(self.primary, "fetch", "origin")
+        primary, worktrees = SYNC.resolve_primary_worktree(self.primary)
+        main_worktree = self.worktrees_dir / "main"
+        git(self.primary, "worktree", "add", str(main_worktree), "main")
+
+        result = SYNC.sync_branch(primary.path, worktrees, "origin", "main", check_only=False)
+
+        self.assertFalse(result.ok, result)
+        self.assertEqual(git(main_worktree, "rev-parse", "HEAD"), self.initial_main_oid)
+        self.assertEqual(git(main_worktree, "status", "--porcelain"), "")
+
+    def test_refuses_worktree_that_switched_branches_after_discovery(self) -> None:
+        self._advance_remote_branches()
+        git(self.primary, "fetch", "origin")
+        primary, worktrees = SYNC.resolve_primary_worktree(self.primary)
+        git(self.primary, "switch", "-c", "feat/other")
+
+        result = SYNC.sync_branch(primary.path, worktrees, "origin", "dev", check_only=False)
+
+        self.assertEqual(result.action, "refused-checkout-changed", result)
+        self.assertEqual(git(self.primary, "symbolic-ref", "HEAD"), "refs/heads/feat/other")
+        self.assertEqual(git(self.primary, "rev-parse", "HEAD"), self.initial_dev_oid)
+        self.assertEqual(git(self.primary, "rev-parse", "refs/heads/dev"), self.initial_dev_oid)
+        self.assertEqual((self.primary / "AGENTS.md").read_text(encoding="utf-8"), "rules v1\n")
+
+    def test_merges_pinned_commit_when_remote_tracking_ref_moves(self) -> None:
+        pinned_dev, _ = self._advance_remote_branches()
+        git(self.primary, "fetch", "origin")
+        newer_dev = git_commit_file(
+            self.publisher, "AGENTS.md", "rules v3\n", "docs: advance dev again"
+        )
+        git(self.publisher, "push", "origin", "dev")
+        run_git = SYNC.run_git
+
+        def fetch_before_merge(repo_path, args):
+            if args[0] == "merge":
+                git(self.primary, "fetch", "origin")
+            return run_git(repo_path, args)
+
+        with patch.object(SYNC, "run_git", side_effect=fetch_before_merge):
+            rc, out, err = self._run_sync("--no-fetch", "--branches", "dev")
+
+        self.assertEqual(rc, 0, msg=f"stdout:\n{out}\nstderr:\n{err}")
+        self.assertEqual(git(self.primary, "rev-parse", "refs/remotes/origin/dev"), newer_dev)
+        self.assertEqual(git(self.primary, "rev-parse", "HEAD"), pinned_dev)
+        self.assertEqual((self.primary / "AGENTS.md").read_text(encoding="utf-8"), "rules v2\n")
+
     def test_refuses_cleanly_when_primary_checkout_has_tracked_dirty_changes(self) -> None:
         self._advance_remote_branches()
         (self.primary / "AGENTS.md").write_text("local uncommitted edit\n", encoding="utf-8")
@@ -228,13 +278,28 @@ class SyncPrimaryCheckoutTests(unittest.TestCase):
         self.assertEqual(untracked_two.read_text(encoding="utf-8"), "keep me too\n")
         self.assertIn("tracked_dirty=0 untracked=2", out)
 
-    def test_check_mode_is_read_only_and_detects_behind_branches(self) -> None:
+    def test_refuses_to_overwrite_ignored_file(self) -> None:
+        git_commit_file(self.publisher, "local.txt", "upstream\n", "docs: add local path")
+        git(self.publisher, "push", "origin", "dev")
+        (self.primary / ".git" / "info" / "exclude").write_text("/local.txt\n", encoding="utf-8")
+        ignored = self.primary / "local.txt"
+        ignored.write_text("local data\n", encoding="utf-8")
+        self.assertEqual(git(self.primary, "check-ignore", "local.txt"), "local.txt")
+
+        rc, out, _ = self._run_sync("--branches", "dev", cwd=self.linked_wt)
+
+        self.assertNotEqual(rc, 0, out)
+        self.assertEqual(git(self.primary, "rev-parse", "HEAD"), self.initial_dev_oid)
+        self.assertEqual(ignored.read_text(encoding="utf-8"), "local data\n")
+
+    def test_check_mode_fetches_without_advancing_local_branches(self) -> None:
         new_dev, new_main = self._advance_remote_branches()
 
         rc_before, out_before, _ = self._run_sync("--check", cwd=self.linked_wt)
         self.assertNotEqual(rc_before, 0)
         self.assertIn("needs-ff", out_before)
-        # Local refs must not be modified in --check mode.
+        self.assertEqual(git(self.primary, "rev-parse", "refs/remotes/origin/dev"), new_dev)
+        self.assertEqual(git(self.primary, "rev-parse", "refs/remotes/origin/main"), new_main)
         self.assertEqual(git(self.primary, "rev-parse", "refs/heads/dev"), self.initial_dev_oid)
         self.assertEqual(git(self.primary, "rev-parse", "refs/heads/main"), self.initial_main_oid)
 

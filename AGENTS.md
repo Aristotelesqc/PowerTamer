@@ -191,8 +191,9 @@ and labeling.
 - **Sync the primary checkout.** At session start and before branching a new worktree, run
   `python scripts/sync-primary-checkout.py` so the primary checkout (expected on `dev`) and local
   `dev` and `main` refs fast-forward non-destructively to `origin` and tools read current
-  `AGENTS.md` and ADRs on disk. The script refuses on diverged history or tracked changes and
-  preserves untracked files.
+  `AGENTS.md` and ADRs on disk. The script refuses on diverged history, tracked changes, or
+  detected concurrent checkout changes, and preserves untracked files, including ignored files.
+  Other Git operations can still change worktrees or refs during a sync.
 - Pull requests follow `.github/pull_request_template.md` and name the issues they advance
   (`Refs #N`) or close (`Closes #N`, only when every acceptance criterion is met), or say
   `No issue:` with a one-line reason.
