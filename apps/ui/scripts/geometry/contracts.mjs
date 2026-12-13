@@ -19,6 +19,10 @@ export const CONTRACTS = [
     url: `${SETTINGS}&profile=exploratory`, tags: ['navigation', 'exploration', 'focus'],
   },
   {
+    name: 'exploration-scenarios', host: 'exploration-scenarios.contract.playwright.js',
+    url: `${SETTINGS}&profile=exploratory`, options: { fixtureHooks: true }, tags: ['exploration', 'layout', 'scenarios'],
+  },
+  {
     name: 'hardware-spaces', host: 'hardware-spaces.contract.playwright.js',
     url: `${SETTINGS}&profile=exploratory`, tags: ['exploration', 'layout', 'hardware'],
   },

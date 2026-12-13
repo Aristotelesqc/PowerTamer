@@ -76,7 +76,7 @@ async (page, { geometry, command, revision, captures } = {}) => {
   await main.getByRole('heading', { name: 'Performance cores' }).first().waitFor();
   if (await main.locator('meter:visible').count() !== 8) throw new Error('Expected eight visible physical cores');
   await main.getByRole('button', { name: /Logical processor detail/ }).click();
-  await main.getByRole('meter', { name: /Core.*thread/ }).last().waitFor();
+  await main.getByRole('meter', { name: /Thread/ }).last().waitFor();
   if (await main.locator('meter:visible').count() !== 20) throw new Error('Expected twelve logical loads plus eight physical cores');
   await bounds('processor', 960, 100);
   await screenshot('hybrid-processor-en-light-960');
@@ -104,8 +104,15 @@ async (page, { geometry, command, revision, captures } = {}) => {
   await first.and(page.locator(':enabled')).waitFor();
   await first.focus();
   await first.press('End');
+  await first.press('ArrowRight');
+  const second = main.getByRole('slider').nth(1);
+  await second.press('Home');
+  for (const slider of [first, second]) {
+    if (await slider.inputValue() !== '50' || await slider.getAttribute('min') !== '0' ||
+        await slider.getAttribute('max') !== '100') throw new Error('Equal demands require the same scale and position');
+  }
   await main.getByRole('button', { name: 'Save simulation' }).click();
-  await main.getByText('Curve saved for this scenario and session.', { exact: true }).waitFor();
+  await main.locator('.feedback').getByText(/Example saved/).waitFor();
   await open('home');
   await open('cooling');
   await curve.click();

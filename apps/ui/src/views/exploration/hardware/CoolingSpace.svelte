@@ -23,7 +23,7 @@
   <dl>
     <div><dt>{t('hardware-temperature')}</dt><dd>{readingText(cooling.temperature, celsius)}</dd></div>
     <div><dt>{t('hardware-fan-speed')}</dt><dd>{readingText(cooling.fanSpeed, rpm)}</dd></div>
-    <div><dt>{t('hardware-profile')}</dt><dd>{profile}</dd></div>
+    <div><dt>{t('exploration-profile')}</dt><dd>{profile}</dd></div>
   </dl>
 </section>
 

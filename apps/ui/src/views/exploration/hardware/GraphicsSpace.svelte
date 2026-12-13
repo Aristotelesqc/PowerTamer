@@ -9,7 +9,7 @@
   let { devices, profile }: { devices: Scenario['graphics']; profile: string } = $props();
   let selected = $state<string>();
   const device = $derived(devices.find(({ id }) => id === selected) ?? devices[0]);
-  const options = $derived(devices.map(({ id }) => ({ value: id, label: t('hardware-gpu-' + id) })));
+  const options = $derived(devices.map(({ id }) => ({ value: id, label: t('exploration-gpu-' + id) })));
   const heading = $props.id();
 </script>
 
@@ -18,7 +18,7 @@
     <Select label={t('hardware-gpu-device')} value={device.id} {options} onRequestChange={(id) => { selected = id; }} />
   {/if}
   <section class="telemetry" aria-labelledby={heading}>
-    <h2 id={heading}>{t('hardware-gpu-' + device.id)}</h2>
+    <h2 id={heading}>{t('exploration-gpu-' + device.id)}</h2>
     {#if device.load.state === 'fresh'}
       <LoadMeter label={t('hardware-gpu-load')} value={device.load.value} valueText={percent(device.load.value)} />
     {:else}
@@ -26,7 +26,7 @@
     {/if}
     <dl>
       <div><dt>{t('hardware-gpu-power')}</dt><dd>{readingText(device.power, watts)}</dd></div>
-      <div><dt>{t('hardware-profile')}</dt><dd>{profile}</dd></div>
+      <div><dt>{t('exploration-profile')}</dt><dd>{profile}</dd></div>
     </dl>
   </section>
   <SettingsCard title={t('hardware-gpu-limits')}

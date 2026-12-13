@@ -8,6 +8,8 @@
   import { celsius, percent } from './measurements';
 
   let { epoch, scenarioId }: { epoch: string; scenarioId: ScenarioId } = $props();
+  const prefix = $props.id();
+  let limit = $state('');
   const temperature = [35, 55, 75] as const;
   const initial = [25, 50, 80];
   let applied = $state([...initial]);
@@ -36,8 +38,15 @@
 
     async function load(): Promise<void> {
       if (!await admitted(connection)) throw new Error('EXPLORATION_NOT_ADMITTED');
-      const restored = parseCurve(await session.read(key));
+      const stored = await session.read(key);
       if (!open) return;
+      let restored: number[];
+      try {
+        restored = parseCurve(stored);
+      } catch {
+        restored = initial;
+        failed = true;
+      }
       applied = [...restored];
       draft = [...restored];
       ready = true;
@@ -46,6 +55,7 @@
     async function save(): Promise<void> {
       if (!ready || busy || !changed) return;
       busy = true;
+      limit = '';
       failed = false;
       saved = false;
       const selected = [...draft];
@@ -70,16 +80,30 @@
 
 <div class="curve">
   <p>{t('hardware-curve-preview-only')}</p>
-  <svg viewBox="0 0 200 100" preserveAspectRatio="none" aria-hidden="true" focusable="false">
+  <svg viewBox="-3 -3 206 106" preserveAspectRatio="none" aria-hidden="true" focusable="false">
+    {#each draft as value, index (index)}
+      <circle cx={index * 100} cy={100 - value} r="2" fill="currentColor" />
+    {/each}
     <polyline points={footprint} vector-effect="non-scaling-stroke" />
   </svg>
   <div class="points">
     {#each temperature as point, index (point)}
-      <Slider label={t('hardware-curve-point', { temperature: celsius(point) })}
+      {@const low = draft[index - 1] ?? 0}
+      {@const high = draft[index + 1] ?? 100}
+      {@const bounds = t('hardware-curve-bounds', { low: percent(low), high: percent(high) })}
+      <Slider describedBy={prefix + index} label={t('hardware-curve-point', { temperature: celsius(point) })}
         value={draft[index] ?? 0} valueText={percent(draft[index] ?? 0)}
-        min={draft[index - 1] ?? 0} max={draft[index + 1] ?? 100}
+        min={0} max={100}
         disabled={!ready || busy}
-        onRequestChange={(value) => { draft[index] = value; saved = false; }} />
+        onRequestChange={(value) => {
+          const clamped = Math.max(low, Math.min(value, high));
+          limit = clamped === value ? '' : bounds;
+          if (clamped !== draft[index]) {
+            draft[index] = clamped;
+            saved = false;
+          }
+        }} />
+      <p id={prefix + index}>{bounds}</p>
     {/each}
   </div>
   <div class="actions">
@@ -88,7 +112,8 @@
     <Button aria-disabled={!ready || busy || !changed || undefined}
       onclick={() => { if (ready && !busy && changed) draft = [...applied]; }}>{t('hardware-curve-discard')}</Button>
   </div>
-  <div class="feedback" role="status">
+  <span class="u-sr-only" role="status" aria-live="polite">{limit || (saved ? t('hardware-curve-saved') : failed ? t('hardware-curve-error') : '')}</span>
+  <div class="feedback" aria-hidden="true">
     <span aria-hidden={!saved}>{t('hardware-curve-saved')}</span>
     <span aria-hidden={!failed}>{t('hardware-curve-error')}</span>
   </div>

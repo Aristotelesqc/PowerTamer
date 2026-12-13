@@ -18,17 +18,17 @@
     message={t('hardware-processor-other-owner-description')} />
 {/if}
 <section class="utilization" aria-labelledby={heading}>
-  <h2 id={heading}>{t('hardware-processor-load')}</h2>
+  <h2 id={heading}>{t('exploration-cpu-load')}</h2>
   <div class="summary">
     <strong>{readingText(processor.state, percent)}</strong>
-    <span>{t('hardware-topology-size', { cores: topology.length, threads: topology.flat().length })}</span>
+    <span>{t('exploration-cpu-topology', { cores: topology.length, threads: topology.flat().length })}</span>
   </div>
   {#each processor.groups as { kind, cores } (kind)}
     <div class="group">
-      <h3>{t('hardware-core-group-' + kind)}</h3>
-      <p>{t('hardware-topology-size', { cores: cores.length, threads: cores.flat().length })}</p>
+      <h3>{t('exploration-cpu-' + kind)}</h3>
+      <p>{t('exploration-cpu-topology', { cores: cores.length, threads: cores.flat().length })}</p>
       {#if processor.state.state === 'fresh'}
-        <ol class="cores" aria-label={t('hardware-core-group-' + kind)}>
+        <ol class="cores" aria-label={t('exploration-cpu-' + kind)}>
           {#each cores as threads, index (index)}
             {@const load = Math.round(threads.reduce((total, reading) => total + reading, 0) / threads.length)}
             <li><LoadMeter label={t('hardware-core-label', { core: index + 1 })} value={load} valueText={percent(load)} /></li>
@@ -44,13 +44,18 @@
   <div class="thread-details">
     {#if processor.state.state === 'fresh'}
       {#each processor.groups as { kind, cores } (kind)}
-        <h3>{t('hardware-core-group-' + kind)}</h3>
+        <h3>{t('exploration-cpu-' + kind)}</h3>
         <ul class="threads">
           {#each cores as threads, core (core)}
-            {#each threads as load, thread (thread)}
-              <li><LoadMeter label={t('hardware-thread-label', { core: core + 1, thread: thread + 1 })}
-                value={load} valueText={percent(load)} /></li>
-            {/each}
+            <li>
+              <div role="group" aria-label={t('hardware-core-label', { core: core + 1 })}>
+                <strong>{t('hardware-core-label', { core: core + 1 })}</strong>
+                {#each threads as load, thread (thread)}
+                  <LoadMeter label={t('hardware-thread-label', { thread: thread + 1 })}
+                    value={load} valueText={percent(load)} />
+                {/each}
+              </div>
+            </li>
           {/each}
         </ul>
       {/each}

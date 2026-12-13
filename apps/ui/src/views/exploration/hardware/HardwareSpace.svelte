@@ -14,7 +14,7 @@
   } = $props();
 
   const disabled = $derived(scenario.disabled.includes(route));
-  const profile = $derived(t('hardware-profile-' + scenario.profile));
+  const profile = $derived(t('exploration-profile-' + scenario.profile));
 </script>
 
 {#if disabled}
