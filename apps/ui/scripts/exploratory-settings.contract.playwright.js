@@ -196,8 +196,7 @@ async (page, { geometry, revision, command, fixtureHooks = false, captures } = {
       subjects: { toggle: developer, reason, source: returnSource },
       states: ['available', ...blockedStates, 'available'].map((value, index) => ({
         name: index + '-' + value, apply: async () => {
-          await selectValue(returnSource, value);
-          await developer.and(page.locator(value === 'available' ? ':enabled' : ':disabled')).waitFor();
+          await returnState(value);
           await developer.scrollIntoViewIfNeeded();
         },
       })),
