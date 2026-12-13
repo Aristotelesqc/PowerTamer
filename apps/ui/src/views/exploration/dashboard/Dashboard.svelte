@@ -277,7 +277,7 @@
               <h3>{name(item.id)}</h3>
               {#if !draft && destination}
                 <Button variant="subtle" aria-label={t('dashboard-open-widget', { widget: name(item.id) })}
-                  onclick={() => navigate(destination)}><span class="grip-icon" aria-hidden="true">&#xE76C;</span></Button>
+                  onclick={() => navigate(destination)}><span class="open-icon" aria-hidden="true">&#xE76C;</span></Button>
               {/if}
             </div>
             <WidgetContent id={item.id} size={item.size} {scenario} {preferences} keepAwake={keepAwakeText} />
@@ -402,6 +402,7 @@
   }
 
   .widget-heading {
+    min-block-size: var(--control-min-block-size);
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -438,8 +439,12 @@
     user-select: none;
   }
 
+  .open-icon,
   .grip-icon {
     font-family: var(--font-symbol);
+  }
+
+  .grip-icon {
     cursor: grab;
   }
 

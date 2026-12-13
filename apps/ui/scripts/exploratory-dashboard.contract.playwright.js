@@ -166,6 +166,7 @@ async (page, { geometry, command, revision, captures, fixtureHooks } = {}) => {
   await selectScenario('multi-gpu');
   await visit('Home');
   await layout(customized);
+  await tiles.getByText('Primary monitor', { exact: true }).waitFor();
   await tiles.locator('dt').filter({ hasText: 'Discrete graphics' }).first().waitFor();
   await screenshot('customized-en-light-1200');
   await visit('Settings');
@@ -198,7 +199,7 @@ async (page, { geometry, command, revision, captures, fixtureHooks } = {}) => {
   await visit('Accueil');
   await layout(customized);
   await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
-  await main.getByText('Introuvable', { exact: true }).waitFor();
+  await main.getByRole('article', { name: 'Moniteurs' }).getByText('Absent', { exact: true }).waitFor();
   await bounds('customized', 1200, 100);
   await screenshot('customized-fr-dark-1200');
 

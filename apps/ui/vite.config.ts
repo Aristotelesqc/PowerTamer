@@ -35,6 +35,8 @@ export default defineConfig({
     cssTarget: 'chrome135',
     cssCodeSplit: false,
     minify: !process.env.TAURI_ENV_DEBUG,
-    sourcemap: !!process.env.TAURI_ENV_DEBUG,
+    // Source maps can retain mock identifiers from branches erased in the bundle.
+    // For local debugging, set POWERTAMER_BUILD_CHANNEL=local and TAURI_ENV_DEBUG=true.
+    sourcemap: exploration && !!process.env.TAURI_ENV_DEBUG,
   },
 });

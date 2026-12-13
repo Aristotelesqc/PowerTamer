@@ -3,6 +3,7 @@
 use super::{ConnectionQuery, DisplayTarget, EdidSerial};
 use std::mem::size_of;
 use std::ptr::{null, null_mut};
+use std::time::Duration;
 use windows_sys::Win32::Devices::DeviceAndDriverInstallation::{
     DICS_FLAG_GLOBAL, DIREG_DEV, HDEVINFO, SP_DEVICE_INTERFACE_DATA, SP_DEVINFO_DATA,
     SPINT_REMOVED, SetupDiCreateDeviceInfoList, SetupDiDestroyDeviceInfoList,
@@ -23,12 +24,59 @@ use windows_sys::Win32::System::Registry::{
     HKEY, KEY_QUERY_VALUE, REG_BINARY, RegCloseKey, RegQueryValueExW,
 };
 
+// Match the three-attempt budget used by PowerToys PowerDisplay for active-path queries.
+const MAX_ACTIVE_PATH_QUERY_ATTEMPTS: usize = 3;
 const EDID_IDS_VALID: u32 = 1 << 2;
 const EDID_BLOCK_SIZE: usize = 128;
 const MAX_EDID_SIZE: usize = EDID_BLOCK_SIZE * 256;
 
-/// Request a single active desktop snapshot. A topology resize aborts this attempt.
+/// Request an active desktop snapshot, allowing for a resize between the two CCD calls.
+/// Called on DDC workers where a short retry pause is acceptable.
 pub fn query_display_targets(query: ConnectionQuery<'_>) -> Result<Vec<DisplayTarget>, u32> {
+    query_active_paths(
+        active_display_buffer_sizes,
+        read_active_display_paths,
+        || {
+            std::thread::sleep(Duration::from_millis(50));
+        },
+    )?
+    .iter()
+    .map(|path| display_target(path, query))
+    .collect()
+}
+
+fn query_active_paths(
+    mut buffer_sizes: impl FnMut() -> Result<(u32, u32), u32>,
+    mut read_paths: impl FnMut(
+        &mut [DISPLAYCONFIG_PATH_INFO],
+        &mut [DISPLAYCONFIG_MODE_INFO],
+    ) -> Result<usize, u32>,
+    mut pause_before_retry: impl FnMut(),
+) -> Result<Vec<DISPLAYCONFIG_PATH_INFO>, u32> {
+    for attempt in 0..MAX_ACTIVE_PATH_QUERY_ATTEMPTS {
+        if attempt != 0 {
+            pause_before_retry();
+        }
+        let (path_count, mode_count) = buffer_sizes()?;
+        if path_count == 0 {
+            return Ok(Vec::new());
+        }
+
+        let mut paths = vec![DISPLAYCONFIG_PATH_INFO::default(); path_count as usize];
+        let mut modes = vec![DISPLAYCONFIG_MODE_INFO::default(); mode_count as usize];
+        match read_paths(&mut paths, &mut modes) {
+            Ok(path_count) => {
+                paths.truncate(path_count);
+                return Ok(paths);
+            }
+            Err(ERROR_INSUFFICIENT_BUFFER) => continue,
+            Err(error) => return Err(error),
+        }
+    }
+    Err(ERROR_INSUFFICIENT_BUFFER)
+}
+
+fn active_display_buffer_sizes() -> Result<(u32, u32), u32> {
     let mut path_count = 0;
     let mut mode_count = 0;
     // SAFETY: Both count pointers refer to writable variables.
@@ -38,11 +86,15 @@ pub fn query_display_targets(query: ConnectionQuery<'_>) -> Result<Vec<DisplayTa
     if status != ERROR_SUCCESS {
         return Err(status);
     }
-    if path_count == 0 {
-        return Ok(Vec::new());
-    }
-    let mut paths = vec![DISPLAYCONFIG_PATH_INFO::default(); path_count as usize];
-    let mut modes = vec![DISPLAYCONFIG_MODE_INFO::default(); mode_count as usize];
+    Ok((path_count, mode_count))
+}
+
+fn read_active_display_paths(
+    paths: &mut [DISPLAYCONFIG_PATH_INFO],
+    modes: &mut [DISPLAYCONFIG_MODE_INFO],
+) -> Result<usize, u32> {
+    let mut path_count = paths.len() as u32;
+    let mut mode_count = modes.len() as u32;
     // SAFETY: The arrays have the capacities passed in the in/out counts. Active-path queries
     // do not accept a topology ID pointer.
     let status = unsafe {
@@ -58,11 +110,7 @@ pub fn query_display_targets(query: ConnectionQuery<'_>) -> Result<Vec<DisplayTa
     if status != ERROR_SUCCESS {
         return Err(status);
     }
-    paths.truncate(path_count as usize);
-    paths
-        .iter()
-        .map(|path| display_target(path, query))
-        .collect()
+    Ok(path_count as usize)
 }
 
 fn display_target(
@@ -282,6 +330,102 @@ fn serial_from_edid(edid: &[u8], model: u32) -> Option<EdidSerial> {
         numeric: super::serial_number(Some(numeric)),
         text: super::serial_text(text.as_deref()).map(str::to_string),
     })
+}
+
+#[test]
+fn active_path_query_resizes_both_buffers_after_a_topology_change() {
+    let mut sizes = [(1, 2), (3, 5)].into_iter();
+    let mut queries = 0;
+    let paths = query_active_paths(
+        || Ok(sizes.next().unwrap()),
+        |paths, modes| {
+            queries += 1;
+            if queries == 1 {
+                assert_eq!((paths.len(), modes.len()), (1, 2));
+                paths[0].targetInfo.id = 99;
+                return Err(ERROR_INSUFFICIENT_BUFFER);
+            }
+
+            assert_eq!((paths.len(), modes.len()), (3, 5));
+            assert_eq!(paths[0].targetInfo.id, 0);
+            paths[0].targetInfo.id = 42;
+            Ok(1)
+        },
+        || {},
+    )
+    .unwrap();
+
+    assert_eq!(queries, 2);
+    assert_eq!(paths.len(), 1);
+    assert_eq!(paths[0].targetInfo.id, 42);
+}
+
+#[test]
+fn active_path_query_exhausts_its_budget_during_repeated_topology_changes() {
+    let pauses = std::cell::Cell::new(0);
+    let mut size_queries = 0;
+    let mut path_queries = 0;
+    let result = query_active_paths(
+        || {
+            assert_eq!(pauses.get(), size_queries);
+            size_queries += 1;
+            Ok((size_queries, size_queries))
+        },
+        |paths, modes| {
+            path_queries += 1;
+            assert_eq!((paths.len(), modes.len()), (path_queries, path_queries));
+            Err(ERROR_INSUFFICIENT_BUFFER)
+        },
+        || pauses.set(pauses.get() + 1),
+    );
+
+    assert_eq!(result.err(), Some(ERROR_INSUFFICIENT_BUFFER));
+    assert_eq!(size_queries, 3);
+    assert_eq!(path_queries, 3);
+    assert_eq!(pauses.get(), 2);
+}
+
+#[test]
+fn active_path_query_does_not_retry_console_access_denial() {
+    use windows_sys::Win32::Foundation::ERROR_ACCESS_DENIED;
+
+    let mut sizes = std::iter::once((1, 2));
+    let result = query_active_paths(
+        || Ok(sizes.next().unwrap()),
+        |_, _| Err(ERROR_ACCESS_DENIED),
+        || panic!("access denial must not cause a retry"),
+    );
+
+    assert_eq!(result.err(), Some(ERROR_ACCESS_DENIED));
+}
+
+#[test]
+fn active_path_query_returns_access_denial_after_a_topology_change() {
+    use windows_sys::Win32::Foundation::ERROR_ACCESS_DENIED;
+
+    let mut errors = [ERROR_INSUFFICIENT_BUFFER, ERROR_ACCESS_DENIED].into_iter();
+    let result = query_active_paths(|| Ok((1, 2)), |_, _| Err(errors.next().unwrap()), || {});
+
+    assert_eq!(result.err(), Some(ERROR_ACCESS_DENIED));
+    assert_eq!(errors.next(), None);
+}
+
+#[test]
+fn active_path_query_accepts_an_empty_topology_after_resizing() {
+    let mut sizes = [(1, 2), (0, 0)].into_iter();
+    let mut queries = 0;
+    let paths = query_active_paths(
+        || Ok(sizes.next().unwrap()),
+        |_, _| {
+            queries += 1;
+            Err(ERROR_INSUFFICIENT_BUFFER)
+        },
+        || {},
+    )
+    .unwrap();
+
+    assert!(paths.is_empty());
+    assert_eq!(queries, 1);
 }
 
 #[test]

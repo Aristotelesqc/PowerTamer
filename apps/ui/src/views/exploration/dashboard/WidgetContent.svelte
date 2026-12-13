@@ -2,7 +2,8 @@
   import LoadMeter from '../../../components/LoadMeter.svelte';
   import { formatNumber, t } from '../../../i18n.svelte';
   import type { ModulePreference } from '../../../exploration/module-preferences';
-  import type { Reading, Scenario } from '../../../exploration/scenarios';
+  import { readingText as reading, percent, celsius, rpm, watts } from '../measurements';
+  import type { Scenario } from '../../../exploration/scenarios';
   import { widgetModule, type WidgetId, type WidgetSize } from './catalogue';
 
   let { id, size, scenario, preferences, keepAwake }: {
@@ -15,60 +16,51 @@
   const cpuThreads = $derived(cpuGroups.reduce((sum, group) => sum + group.cores.flat().length, 0));
   const memoryPercentage = $derived(Math.round(100 * scenario.memory.usedGiB / scenario.memory.capacityGiB));
 
-  function reading(measurement: Reading<number>, unit: (value: number) => string): string {
-    if ('value' in measurement) {
-      const value = unit(measurement.value);
-      return measurement.state === 'stale' ? t('dashboard-stale', { value }) : value;
-    }
-    return t('dashboard-reading-' + measurement.state);
-  }
-  const percent = (value: number) => formatNumber(value, 'percent');
-  const unit = (key: string) => (value: number) => t(key, { value: formatNumber(value) });
 </script>
 
 {#if module && preferences[module] === 'off'}
-  <p>{t('dashboard-module-disabled-in-settings')}</p>
+  <p>{t('exploration-module-preference-off')}</p>
 {:else if module && preferences[module] !== 'on'}
-  <p>{t(preferences[module] === 'unavailable' ? 'dashboard-reading-unavailable' : 'dashboard-reading-loading')}</p>
+  <p>{t(preferences[module] === 'unavailable' ? 'exploration-reading-unavailable' : 'exploration-reading-loading')}</p>
 {:else if disabled}
-  <p>{t('dashboard-module-disabled')}</p>
+  <p>{t('exploration-scenario-module-disabled')}</p>
 {:else if id === 'processor'}
   {#if scenario.processor.state.state === 'fresh'}
-    <LoadMeter label={t('dashboard-cpu-load')} value={scenario.processor.state.value}
+    <LoadMeter label={t('exploration-cpu-load')} value={scenario.processor.state.value}
       valueText={percent(scenario.processor.state.value)} />
   {:else}
     <p>{reading(scenario.processor.state, percent)}</p>
   {/if}
-  <p>{t('dashboard-cpu-topology', { cores: cpuCores, threads: cpuThreads })}</p>
+  <p>{t('exploration-cpu-topology', { cores: cpuCores, threads: cpuThreads })}</p>
   {#if size !== 'compact' && cpuGroups.length > 1}
     <dl class="detail">
       {#each cpuGroups as group (group.kind)}
-        <div><dt>{t('dashboard-cores-' + group.kind)}</dt><dd>{formatNumber(group.cores.length)}</dd></div>
+        <div><dt>{t('exploration-cpu-' + group.kind)}</dt><dd>{formatNumber(group.cores.length)}</dd></div>
       {/each}
     </dl>
   {/if}
 {:else if id === 'graphics'}
   {#each scenario.graphics as gpu (gpu.id)}
     {#if gpu.load.state === 'fresh'}
-      <LoadMeter label={t('dashboard-gpu-' + gpu.id)} value={gpu.load.value} valueText={percent(gpu.load.value)} />
+      <LoadMeter label={t('exploration-gpu-' + gpu.id)} value={gpu.load.value} valueText={percent(gpu.load.value)} />
     {:else}
-      <p>{t('dashboard-gpu-' + gpu.id)} · {reading(gpu.load, percent)}</p>
+      <p>{t('exploration-gpu-' + gpu.id)} · {reading(gpu.load, percent)}</p>
     {/if}
   {/each}
 {:else if id === 'memory'}
   <LoadMeter label={t('dashboard-memory-load')} value={memoryPercentage} valueText={percent(memoryPercentage)} />
-  <p>{t('dashboard-memory-values', {
+  <p>{t('exploration-memory-use', {
     used: formatNumber(scenario.memory.usedGiB), capacity: formatNumber(scenario.memory.capacityGiB),
   })}</p>
 {:else if id === 'cooling'}
   <dl class="detail">
-    <div><dt>{t('dashboard-temperature')}</dt><dd>{reading(scenario.cooling.temperature, unit('dashboard-celsius'))}</dd></div>
-    <div><dt>{t('dashboard-speed')}</dt><dd>{reading(scenario.cooling.fanSpeed, unit('dashboard-rpm'))}</dd></div>
+    <div><dt>{t('exploration-temperature')}</dt><dd>{reading(scenario.cooling.temperature, celsius)}</dd></div>
+    <div><dt>{t('exploration-fan-speed')}</dt><dd>{reading(scenario.cooling.fanSpeed, rpm)}</dd></div>
   </dl>
 {:else if id === 'power'}
   <dl class="detail">
     {#each scenario.graphics as gpu (gpu.id)}
-      <div><dt>{t('dashboard-gpu-' + gpu.id)}</dt><dd>{reading(gpu.power, unit('dashboard-watts'))}</dd></div>
+      <div><dt>{t('exploration-gpu-' + gpu.id)}</dt><dd>{reading(gpu.power, watts)}</dd></div>
     {/each}
   </dl>
   <p>{t('dashboard-device-power-scope')}</p>
@@ -80,13 +72,13 @@
 {:else if id === 'monitors'}
   <dl class="detail">
     {#each scenario.monitors as monitor (monitor.id)}
-      <div><dt>{t('dashboard-monitor-' + monitor.id)}</dt><dd>{t('dashboard-monitor-' + monitor.state)}</dd></div>
+      <div><dt>{t('exploration-monitor-' + monitor.id)}</dt><dd>{t('exploration-monitor-' + monitor.state)}</dd></div>
     {/each}
   </dl>
 {:else if id === 'profiles'}
-  <p class="key-value">{t('dashboard-profile-' + scenario.profile)}</p>
+  <p class="key-value">{t('exploration-profile-' + scenario.profile)}</p>
 {:else}
-  <p class="key-value">{keepAwake}</p>
+  <p>{t('keep-awake-windows-request', { state: keepAwake })}</p>
 {/if}
 
 <style>
