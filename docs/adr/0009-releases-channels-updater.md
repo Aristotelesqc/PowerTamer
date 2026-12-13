@@ -225,10 +225,13 @@ permanent `canary` branch is explicitly deferred (see Rejected below).
   tray menu (`#14`, via `tray.*` catalog keys) or Settings -> General (`general` section in
   [ADR 0006](0006-contracts-protocol-mock.md)).
   *Amended by [ADR 0027](0027-developer-mode-gates-channel-switching.md#decision) (2026-12-13):
-  the user switches channel only while the `developer_mode` setting (off by default) is on, from
-  the settings; without it the selected channel follows the installed build (`Stable` by default, `Dev` for a
-  directly installed `Dev` build) and cannot be changed. The confirmed `Dev -> Stable`
-  rules in §3 stand.*
+  channel selection requires developer mode, which defaults to off on `Stable`. An installed or
+  selected `Dev` channel requires the mode to be on, including from the first launch of an
+  installed `Dev` build. Turning it off on `Stable` resets the selected channel to `Stable`
+  and discards pending `Dev` updates. Turning it off on an installed `Dev` build requires the
+  confirmed return in §3 and the signed `developer-mode` capability. The mode stays on until
+  the install succeeds. The confirmation, replay protections and other §3 safety gates still
+  apply.*
 - **User-configurable update policy (Principle 9):** Update check cadence and apply behaviour are
   explicitly configurable via `section.patch` on `general`:
   - `disabled`: no background checks and zero periodic update timers (preserving
@@ -311,6 +314,11 @@ permanent `canary` branch is explicitly deferred (see Rejected below).
    - `arch` (`"x64"`),
    - `version` (SemVer) and `label`,
    - `published_at_utc` (UTC RFC 3339),
+   - `capabilities` (array of capability identifiers, for example `["developer-mode"]`).
+     Newly published signed manifests include the array for every build entry. An absent field
+     declares no capabilities. [ADR 0027 §4](0027-developer-mode-gates-channel-switching.md#4-turning-it-off)
+     added this field on 2026-12-13 for the developer-mode return to Stable. All verification and
+     install guards below continue to apply.
    - `archive` (`filename`, `url`, `size_bytes`, `sha256`),
    - `files[]` (complete executable/package file set, each entry binding relative `path`,
      `size_bytes`, and `sha256` — rejecting any missing, extra, or mixed-version core/UI/sidecar

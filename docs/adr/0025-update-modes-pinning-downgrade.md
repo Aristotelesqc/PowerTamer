@@ -82,7 +82,10 @@ older build without the user's confirmation.
 
 *Amended by [ADR 0027](0027-developer-mode-gates-channel-switching.md#2-what-it-controls)
 (2026-12-13): "Pick from the list" is shown only while developer mode is on, for the selected
-channel. "Revert to the previous build" stays available on every channel without it.*
+channel. "Revert to the previous build" stays available regardless of developer mode, subject to
+the eligibility checks above. Its confirmation discloses when the target is a `Stable` build
+without the developer-mode interface. The capability required to turn off developer mode on
+`Dev` does not gate reversion.*
 
 ### 4. Restart of the core after any install result
 

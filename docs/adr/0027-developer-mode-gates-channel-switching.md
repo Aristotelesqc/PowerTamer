@@ -3,9 +3,9 @@
 - Status: accepted
 - Date: 2026-12-13
 - Accepted: 2026-12-13
-- Amends: [ADR 0009](0009-releases-channels-updater.md) (the "Channels" paragraph of "Channels,
-  Principle 9 autonomy, and non-release guards": where and when a user switches channel) and
-  [ADR 0025](0025-update-modes-pinning-downgrade.md) §3 (who sees the list of retained builds)
+- Amends: [ADR 0009](0009-releases-channels-updater.md) §3 (channel switching and the signed
+  manifest schema) and [ADR 0025](0025-update-modes-pinning-downgrade.md) §3 (access to the
+  retained-build list and the confirmation for reverting to a Stable without developer mode)
 - Builds on: [ADR 0009](0009-releases-channels-updater.md),
   [ADR 0021](0021-dev-before-first-release.md), [ADR 0025](0025-update-modes-pinning-downgrade.md)
 - Issues: #57, #248
@@ -18,93 +18,101 @@ settings, so a `Dev` build can do more harm than an ordinary application's pre-r
 ordinary user of the `Stable` application should not meet a branch or version choice in the
 normal update settings.
 
-The owner decided on 2026-12-13: the `Stable` application has a **developer mode**, off by
-default, that the user can turn on in the settings to switch to the `Dev` channel, and back from
-`Dev`. Outside developer mode, nobody changes branch.
+On 2026-12-13, the owner chose a **developer mode** that users can enable in Settings to switch
+from `Stable` to `Dev`. It starts off on `Stable` and is required on `Dev`.
 
 ## Decision
 
 ### 1. The setting
 
-Each installation has a `developer_mode` setting, `false` by default, in the `general` section
-next to the update controls. It is a presentation and authorization gate for channel switching
-and the version list. It is not a security boundary: signature, channel, architecture and the
-other ADR 0009 §3 checks apply identically, and the compile-time exclusion of mock and exploratory
-content from `stable` ([ADR 0021](0021-dev-before-first-release.md),
-[ADR 0022](0022-mock-profiles.md)) is unrelated to it. Changing the setting never touches the
-installed build or the update mode ([ADR 0025](0025-update-modes-pinning-downgrade.md) §1).
+The `developer_mode` setting lives in the `general` section next to the update controls.
+**Dev channel implies developer mode on.** This applies to the installed build's channel and
+the selected update channel. A `Stable` installation defaults to `false`. Every installed
+`Dev` build starts with developer mode on from its first launch, including after a direct
+install or a revert to a `Dev` build. While developer mode is off, the update channel is `Stable`.
 
-A `Dev` build installed directly (installer, manual dogfooding, or a build from before this
-setting existed) does not make the setting `true`. The two are independent: a `Dev` build with
-`developer_mode` off is a valid state. There the channel stays `Dev` and updates keep following
-it, the channel choice and the retained-build list stay hidden, and the only way off `Dev` is
-turning developer mode on and switching, or "Revert to previous version". An implementation may
-show a read-only line naming the current channel, but must not hide the fact that the build is
-`Dev`.
-
-While `developer_mode` is off, the selected channel always equals the installed build's channel.
-Any install that changes the installed build's channel while the mode is off (a "Revert to
-previous version" onto a build of the other channel) sets the selected channel to match, in the
-same transaction.
+Developer mode gates channel selection and access to the retained-build list. The security
+boundary remains in the core. All ADR 0009 §3 checks still apply, and the compile-time exclusion
+of mock and exploratory content from `stable` is independent of the setting
+([ADR 0021](0021-dev-before-first-release.md), [ADR 0022](0022-mock-profiles.md)).
 
 ### 2. What it controls
 
 | | Developer mode off | Developer mode on |
 |---|---|---|
-| Channel choice (`Stable` / `Dev`) | Not shown; the selected channel is kept (`Stable`, or `Dev` for a directly installed `Dev` build) and the installed build's identity is displayed | Shown |
+| Channel choice (`Stable` / `Dev`) | Hidden. The selected channel is `Stable`. The installed build's identity is displayed. | Shown |
 | Pick from the list of retained builds ([ADR 0025](0025-update-modes-pinning-downgrade.md) §3) | Not shown | Shown, for the selected channel |
-| "Revert to previous version" ([ADR 0025](0025-update-modes-pinning-downgrade.md) §3) | Shown | Shown |
+| "Revert to previous version" ([ADR 0025](0025-update-modes-pinning-downgrade.md) §3) | Shown, with the normal revert eligibility checks | Shown, with the normal revert eligibility checks |
 | Update modes (Automatic, Ask me, Manual) | Shown | Shown |
 
-"Revert to previous version" stays in every case. It is the way back from a bad build, not a
-version picker, and it needs no network when `.prev` is intact.
+Developer mode never blocks "Revert to previous version". The local install record identifies
+the previous build, including its channel, and ADR 0025 §3 governs its eligibility. An intact,
+verified `.prev` needs no network. When the target is a `Stable` build without the developer-mode
+interface, the confirmation tells the user that the interface will be unavailable in that
+version. This recovery action does not require the signed manifest capability used in §4.
 
 ### 3. Turning it on
 
 Turning developer mode on asks one confirmation that says what changes: `Dev` builds are not
 released versions and can behave differently around monitors and power settings, and the previous
-build can be restored. Turning it on changes neither the selected channel nor the installed build. An installation on
-`Stable` stays on `Stable` until the user selects `Dev`.
+build can be restored. Turning it on changes neither the selected channel nor the installed
+build.
 
 ### 4. Turning it off
 
-Two values matter: the **installed build's channel** (I) and the **selected update channel** (C).
-The selected channel can change before an installation succeeds; the installed one changes only
-when an install completes. The decision is made on I, not on what a dropdown shows.
+The selected update channel can change before an installation succeeds. The installed build's
+channel determines what turning developer mode off does.
 
-| Developer mode | I | C | Turning it off |
-|---|---|---|---|
-| on | `Stable` | `Stable` or `Dev` | Hides the controls and resets C to `Stable`; nothing to install |
-| on | `Dev` | `Dev` or `Stable` | Confirmed `Dev -> Stable` switch below, including when C is already `Stable` |
+| Installed build | Selected channel | Turning developer mode off |
+|---|---|---|
+| `Stable` | `Stable` or `Dev` | Reset the selected channel to `Stable`, discard any pending `Dev` update (including downloaded or staged builds), and hide the developer controls. No install is required. |
+| `Dev` | `Dev` or `Stable` | Require a confirmed return to `Stable`, including when `Stable` is already selected. |
 
-Whenever I is `Dev`, turning it off means leaving `Dev`: the controls are not merely hidden while
-the installed build stays `Dev`. Cancellation, a refusal by the core or a failed installation
-leave developer mode on and are never reported as a completed exit.
+The return follows [ADR 0009 §3](0009-releases-channels-updater.md#3-signed-native-auto-updater).
+The core offers the newest eligible `Stable` build only if its signed manifest declares
+`developer-mode` in `capabilities`. A missing field means the capability is absent. The
+confirmation names the target version, label and publication time. The target may be older than
+the installed build. Confirmation waives only the running-version comparison for that target.
+Signature, schema, architecture, Stable high-water marks, monotonic publication time, the
+Stable base floor and all other ADR 0009 §3 safety and recovery gates still apply.
 
-- On `Stable` (I), turning it off hides the controls and resets C to `Stable`; a `Dev` update
-  that was downloaded or staged but not installed is discarded.
-- On `Dev` (I), turning it off is a channel switch to `Stable`. It follows the confirmed
-  `Dev -> Stable` switch of [ADR 0009 §3](0009-releases-channels-updater.md#3-signed-native-auto-updater)
-  and its guards unchanged: one confirmation names the target `Stable` version, label and
-  publication time, which can be older than the running build. If the user cancels, developer
-  mode stays on and nothing changes. The core persists the intent to turn the mode off before the
-  install starts; the restarted `Stable` build applies it once it runs (ADR 0025 §4), and a
-  rollback to `.prev` leaves the mode on. The mode is not forced to Manual by this switch; only a
-  confirmed downgrade does that ([ADR 0025](0025-update-modes-pinning-downgrade.md) §3). This
-  channel transition is distinct from an ordinary explicit downgrade (Manual). The signature,
-  schema, architecture and replay checks of ADR 0009 §3 stay hard gates.
+After confirmation, the core persists the intent to turn developer mode off before starting the
+install. The mode stays on until the install succeeds at the ADR 0009 §3 readiness commit point.
+The restarted `Stable` core applies the intent and selects `Stable` after that commit
+([ADR 0025 §4](0025-update-modes-pinning-downgrade.md#4-restart-of-the-core-after-any-install-result)).
+Cancellation, refusal or failure, including a rollback to `.prev`, leave the mode and selected
+channel as they were before the attempt. A failed or cancelled intent cannot apply on a later
+launch. The channel return preserves the user's update mode. An explicit downgrade through
+ADR 0025 §3 still sets the update mode to Manual.
 
 ### 5. Contract and tray
 
-The core computes the setting and its effects, as in
-[ADR 0025](0025-update-modes-pinning-downgrade.md) §5: `developer_mode` is a `general` field, the
-core refuses every channel change (`updates.set_channel`) and `updates.install_build` for a
-retained list while it is off (`unavailable_reason`: `developer_mode_off`). The `Dev -> Stable`
-exit of §4 runs while the mode is still on and turns it off only after the `Stable` build is
-installed. And the window never decides
-eligibility. Exact field names are defined with the contract extension of #57. This decision does
-not change the tray menu. A tray channel switch, if one exists, follows the same rule and stays
-hidden while developer mode is off.
+The core owns `developer_mode` and its effects in `general`. While it is off, the core refuses
+`updates.set_channel` and `updates.install_build` for a retained-list selection with
+`unavailable_reason` set to `developer_mode_off`. The separate revert action remains available
+under §2. On `Dev`, the core authorizes a request to turn the mode off only through §4.
+
+The core computes `can_leave_dev` for the §4 return. When false, it supplies one of these
+language-neutral reasons:
+
+| Reason | Condition |
+|---|---|
+| `checking` | The core is determining whether a return is available. |
+| `offline` | The network is unavailable or the Stable manifest cannot be reached. |
+| `no_stable` | No Stable is published or none passes the ADR 0009 §3 eligibility guards, including signature, schema, architecture and anti-replay checks. |
+| `stable_lacks_developer_mode` | The newest eligible Stable does not declare `developer-mode`, including when `capabilities` is missing, as with Stable 0.1.0. |
+
+On an installed `Dev` build, the switch is disabled whenever `can_leave_dev` is false. It
+renders disabled from the start of the check and enables only after the core confirms eligibility.
+The window displays the core's result and does not determine eligibility. The explanation is
+visible in an always-present area with reserved height sized for both locales, so check and result
+states cause no layout shift or flicker. Associate the switch with that area using
+`aria-describedby` and provide matching English and French catalog entries under
+[ADR 0003](0003-interface-language.md).
+
+Issue #57 defines the wire contract for this rule, following
+[ADR 0025 §5](0025-update-modes-pinning-downgrade.md#5-contract). Any tray channel switch follows
+the same authorization rule and is hidden while developer mode is off.
 
 ## Rejected
 
@@ -125,17 +133,23 @@ hidden while developer mode is off.
 
 ## Claims to verify at implementation
 
-- A `Stable` install with developer mode off exposes no channel or version-list control and the
-  core refuses a request for either.
-- Turning developer mode off on `Dev` shows the `Stable` confirmation and leaves the mode on when
-  cancelled.
-- "Revert to previous version" works in both states, including a directly installed `Dev` build
-  with developer mode off.
-- A directly installed `Dev` build with developer mode off keeps channel `Dev`, shows its
-  identity and hides the controls; enabling the mode changes neither I nor C.
-- A revert from a `Dev` build onto a retained `Stable` build with developer mode off leaves
-  C = `Stable` and offers no `Dev` update.
-- After a successful `Dev -> Stable` exit the restarted `Stable` core reports
-  `developer_mode = false`; after a rollback to `.prev` it reports `true`.
-- With I = `Dev` and C = `Stable`, turning the mode off runs the confirmed `Stable` installation;
-  cancel, refusal and failed installation leave the mode on and report no success.
+- A directly installed `Dev` build reports `developer_mode = true` from its first launch, even
+  if the previous setting was off. Either channel being `Dev` requires the mode to be on.
+- On `Stable`, enabling the mode requires one confirmation and leaves both channels as they were.
+  Turning it off resets the selected channel to `Stable`, discards pending `Dev` updates and
+  hides the channel and retained-list controls. The core refuses actions for those hidden controls.
+- On `Dev`, turning the mode off requires the exact Stable target confirmation even when
+  `Stable` is already selected. Cancellation, refusal and install failure leave the mode on and
+  preserve the prior selection.
+- The core persists the exit intent before installation. After a successful return, the
+  restarted `Stable` core reports `developer_mode = false` and selected channel `Stable`.
+  After a rollback to `.prev`, the restarted `Dev` core reports `developer_mode = true`.
+- "Revert to previous version" works with developer mode off when the previous build is
+  eligible, including offline with a verified `.prev`. Reverting to `Dev` starts with the mode
+  on. Reverting to a `Stable` build without the interface names that consequence in the
+  confirmation and does not require the exit capability.
+- The core reports all four unavailable reasons. An absent or empty `capabilities` array in an
+  otherwise eligible Stable manifest leaves the switch disabled. Throughout the check, the switch
+  stays disabled until an eligible result arrives.
+  The localized explanation is accessible through `aria-describedby` and fits the reserved area
+  without shifting the layout or flickering.
