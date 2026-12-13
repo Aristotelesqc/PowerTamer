@@ -309,8 +309,10 @@ marks a change that is accepted but not yet in effect.
   Manual. The core restarts after any install result.
   [ADR 0025 §§1–4](0025-update-modes-pinning-downgrade.md#1-three-user-facing-update-modes)
 - Switching between `Stable` and `Dev` needs the `developer_mode` setting (off by default, one
-  confirmation to turn on). Off, the installation stays on `Stable` and shows no channel choice or
-  list of builds, but "revert to previous version" and the update modes stay. Turning it off on
+  confirmation to turn on). Off, the channel cannot be changed and follows the installed build
+  (`Stable` by default; a directly installed `Dev` build stays on `Dev` and shows that it is
+  `Dev`); no channel choice or list of builds is shown, but "revert to previous version" and the
+  update modes stay. Turning it off on
   `Dev` is the confirmed `Dev -> Stable` switch of ADR 0009 §3. The core computes eligibility. It
   is not a security boundary and does not affect the compile-time exclusion of mock content.
   [ADR 0027 §§1–5](0027-developer-mode-gates-channel-switching.md#1-the-setting)

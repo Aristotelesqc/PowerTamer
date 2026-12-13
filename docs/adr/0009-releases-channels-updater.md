@@ -226,7 +226,8 @@ permanent `canary` branch is explicitly deferred (see Rejected below).
   [ADR 0006](0006-contracts-protocol-mock.md)).
   *Amended by [ADR 0027](0027-developer-mode-gates-channel-switching.md#decision) (2026-12-13):
   the user switches channel only while the `developer_mode` setting (off by default) is on, from
-  the settings; without it the installation stays on `Stable`. The confirmed `Dev -> Stable`
+  the settings; without it the selected channel follows the installed build (`Stable` by default, `Dev` for a
+  directly installed `Dev` build) and cannot be changed. The confirmed `Dev -> Stable`
   rules in §3 stand.*
 - **User-configurable update policy (Principle 9):** Update check cadence and apply behaviour are
   explicitly configurable via `section.patch` on `general`:
