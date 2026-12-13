@@ -162,9 +162,16 @@ async (page, { geometry, revision, command, fixtureHooks = false, captures } = {
 
   // The row and its explanation keep their place while the core's answer changes.
   const blockedReasons = {
-    checking: 'Checking whether', offline: 'cannot be reached', no_stable: 'no Stable release can be installed',
-    stable_lacks_developer_mode: 'has no developer mode yet',
+    en: {
+      checking: 'Checking whether', offline: 'cannot be reached', no_stable: 'no Stable release can be installed',
+      stable_lacks_developer_mode: 'has no developer mode yet',
+    },
+    fr: {
+      checking: 'Vérification de la possibilité', offline: 'est injoignable',
+      no_stable: 'aucune version Stable ne peut remplacer', stable_lacks_developer_mode: 'n’a pas encore ce mode',
+    },
   };
+  const blockedStates = Object.keys(blockedReasons.en);
   const described = await developer.getAttribute('aria-describedby');
   if (!described?.split(' ').includes(await reason.getAttribute('id'))) {
     throw new Error('The developer switch must be described by its explanation');
@@ -177,19 +184,17 @@ async (page, { geometry, revision, command, fixtureHooks = false, captures } = {
   async function returnState(value) {
     await selectValue(returnSource, value);
     await developer.and(page.locator(value === 'available' ? ':enabled' : ':disabled')).waitFor();
-    // By position, so the check holds in both languages.
-    const index = Object.keys(blockedReasons).indexOf(value);
-    if (value === 'offline' && await page.locator('html').getAttribute('lang') === 'en') {
-      await reason.getByText(blockedReasons.offline).waitFor();
+    if (value !== 'available') {
+      const lang = await page.locator('html').getAttribute('lang');
+      await reason.getByText(blockedReasons[lang][value]).and(page.locator(':not([aria-hidden="true"])')).waitFor();
     }
-    if (index >= 0) await reason.locator('span').nth(index).and(page.locator(':not([aria-hidden="true"])')).waitFor();
   }
   async function greyedSwitch(lang, width, scale) {
     await viewport(width, scale);
     reports.push(await adapter.run({
       page, scenario: ['developer-switch', lang, width, scale].join('-'), component: 'Settings developer mode',
       subjects: { toggle: developer, reason, source: returnSource },
-      states: ['available', ...Object.keys(blockedReasons), 'available'].map((value, index) => ({
+      states: ['available', ...blockedStates, 'available'].map((value, index) => ({
         name: index + '-' + value, apply: async () => {
           await selectValue(returnSource, value);
           await developer.and(page.locator(value === 'available' ? ':enabled' : ':disabled')).waitFor();
@@ -206,7 +211,7 @@ async (page, { geometry, revision, command, fixtureHooks = false, captures } = {
     await viewport(960, 100);
   }
   await greyedSwitch('en', 960, 100);
-  for (const value of Object.keys(blockedReasons)) {
+  for (const value of blockedStates) {
     await returnState(value);
     await screenshot('settings-updates-developer-' + value + '-en-dark-960-100', false);
   }
