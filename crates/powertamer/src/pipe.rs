@@ -45,6 +45,135 @@ pub(crate) fn run(
 }
 
 #[cfg(powertamer_mock)]
+pub(crate) fn spawn_mock_for_tray(
+    scenarios: Scenarios,
+    tag: MockPipeTag,
+    profile: MockProfile,
+    on_publish: impl Fn() + Send + Sync + 'static,
+) -> Result<(MockPipeHandle, MockPipeRunner), MockPipeError> {
+    let session = windows_pipe::session_id();
+    let name =
+        windows_pipe::resolve_pipe_name(&windows_pipe::PipeTarget::Mock(tag, profile), session)
+            .map_err(|_| MockPipeError::MissingSession)?;
+    let store = MockStore::new(scenarios).with_profile(profile);
+    let mut server_inner = Server::new(store);
+    server_inner.on_publish = Some(Box::new(on_publish));
+    let server = Arc::new(Mutex::new(server_inner));
+    let handle = MockPipeHandle {
+        server: Arc::clone(&server),
+    };
+    let shutdown = Arc::new(Notify::new());
+    let thread_shutdown = Arc::clone(&shutdown);
+    let (ready_tx, ready_rx) = std::sync::mpsc::sync_channel::<Result<(), MockPipeError>>(1);
+    let thread = std::thread::Builder::new()
+        .name("powertamer-mock-pipe".into())
+        .spawn(move || {
+            let runtime = match tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+            {
+                Ok(rt) => rt,
+                Err(err) => {
+                    let _ = ready_tx.send(Err(MockPipeError::Io(err)));
+                    return;
+                }
+            };
+            runtime.block_on(async move {
+                let listener = match windows_pipe::listen(&name, true) {
+                    Ok(listener) => {
+                        let _ = ready_tx.send(Ok(()));
+                        listener
+                    }
+                    Err(err) => {
+                        let _ = ready_tx.send(Err(MockPipeError::Io(err)));
+                        return;
+                    }
+                };
+                let task = tokio::spawn(async move {
+                    let _ = supervise_bound(&name, listener, move |slot| {
+                        run_slot(slot, session, server.clone())
+                    })
+                    .await;
+                });
+                thread_shutdown.notified().await;
+                task.abort();
+                let _ = task.await;
+            });
+        })
+        .map_err(MockPipeError::Io)?;
+    match ready_rx.recv() {
+        Ok(Ok(())) => Ok((
+            handle,
+            MockPipeRunner {
+                shutdown,
+                thread: Some(thread),
+            },
+        )),
+        Ok(Err(err)) => {
+            let _ = thread.join();
+            Err(err)
+        }
+        Err(_) => {
+            let _ = thread.join();
+            Err(MockPipeError::Io(io::Error::other("mock pipe exited")))
+        }
+    }
+}
+
+#[cfg(powertamer_mock)]
+pub(crate) struct MockPipeRunner {
+    shutdown: Arc<Notify>,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+#[cfg(powertamer_mock)]
+impl MockPipeRunner {
+    pub(crate) fn stop(mut self) {
+        self.shutdown.notify_one();
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+#[cfg(powertamer_mock)]
+#[derive(Clone)]
+pub(crate) struct MockPipeHandle {
+    server: SharedServer<MockStore>,
+}
+
+#[cfg(powertamer_mock)]
+impl MockPipeHandle {
+    pub(crate) fn view(&self) -> crate::mock::MockTrayView {
+        self.server.lock().unwrap().backend.tray_view()
+    }
+
+    pub(crate) fn toggle_keep_awake(&self) -> Result<(), RpcError> {
+        let mut server = self.server.lock().unwrap();
+        let snapshot = server.backend.toggle_tray_keep_awake()?;
+        server.publish(snapshot, None);
+        Ok(())
+    }
+
+    pub(crate) fn set_locale(&self, locale: &str) -> Result<(), RpcError> {
+        let mut server = self.server.lock().unwrap();
+        let snapshot = server.backend.set_tray_locale(locale)?;
+        server.publish(snapshot, None);
+        Ok(())
+    }
+
+    pub(crate) fn apply_simulation(&self, paused: bool, manual_override: Option<Tier>) {
+        let mut server = self.server.lock().unwrap();
+        let snapshots = server
+            .backend
+            .apply_tray_simulation(paused, manual_override);
+        for snapshot in snapshots {
+            server.publish(snapshot, None);
+        }
+    }
+}
+
+#[cfg(powertamer_mock)]
 fn run_mock(
     scenarios: Scenarios,
     tag: MockPipeTag,
@@ -305,6 +434,8 @@ struct Server<B> {
     peers: Vec<Weak<Link>>,
     next_subscription: u64,
     seq: u64,
+    #[cfg(powertamer_mock)]
+    on_publish: Option<Box<dyn Fn() + Send + Sync>>,
 }
 
 struct Link {
@@ -683,6 +814,8 @@ impl<B: Sections> Server<B> {
             peers: Vec::new(),
             next_subscription: 0,
             seq: 0,
+            #[cfg(powertamer_mock)]
+            on_publish: None,
         }
     }
 
@@ -794,5 +927,9 @@ impl<B: Sections> Server<B> {
             peer.notify_changed(event.clone());
             true
         });
+        #[cfg(powertamer_mock)]
+        if let Some(callback) = &self.on_publish {
+            callback();
+        }
     }
 }

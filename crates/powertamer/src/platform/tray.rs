@@ -37,11 +37,13 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 use windows_sys::w;
 
 const ICON_ID: u16 = 1;
+#[cfg(powertamer_mock)]
+const MOCK_ICON_ID: u16 = 2;
 const NIN_KEYSELECT: u32 = NIN_SELECT | 1;
 
 /// # Safety
 /// The lParam must be null or point to the terminated UTF-16 string from WM_SETTINGCHANGE.
-pub(super) unsafe fn is_immersive_color_set(lparam: LPARAM) -> bool {
+pub(crate) unsafe fn is_immersive_color_set(lparam: LPARAM) -> bool {
     if lparam == 0 {
         return false;
     }
@@ -57,7 +59,16 @@ pub(super) unsafe fn is_immersive_color_set(lparam: LPARAM) -> bool {
 }
 
 pub fn opens_menu(lparam: LPARAM) -> bool {
-    (lparam >> 16) as u16 == ICON_ID
+    opens_menu_for(lparam, ICON_ID)
+}
+
+#[cfg(powertamer_mock)]
+pub fn opens_mock_menu(lparam: LPARAM) -> bool {
+    opens_menu_for(lparam, MOCK_ICON_ID)
+}
+
+fn opens_menu_for(lparam: LPARAM, icon_id: u16) -> bool {
+    (lparam >> 16) as u16 == icon_id
         && matches!(u32::from(lparam as u16), WM_CONTEXTMENU | NIN_KEYSELECT)
 }
 
@@ -91,6 +102,15 @@ pub struct MenuRequest {
 
 impl MenuRequest {
     pub fn from_callback(hwnd: HWND, wparam: WPARAM, lparam: LPARAM) -> Self {
+        Self::from_callback_for(hwnd, ICON_ID, wparam, lparam)
+    }
+
+    #[cfg(powertamer_mock)]
+    pub fn from_mock_callback(hwnd: HWND, wparam: WPARAM, lparam: LPARAM) -> Self {
+        Self::from_callback_for(hwnd, MOCK_ICON_ID, wparam, lparam)
+    }
+
+    fn from_callback_for(hwnd: HWND, icon_id: u16, wparam: WPARAM, lparam: LPARAM) -> Self {
         let mut anchor = callback_point(wparam);
         let missing_point = anchor.x == -1 && anchor.y == -1;
         // SAFETY: Key state applies to this thread's input queue. Sample it before
@@ -104,7 +124,7 @@ impl MenuRequest {
             let id = NOTIFYICONIDENTIFIER {
                 cbSize: std::mem::size_of::<NOTIFYICONIDENTIFIER>() as u32,
                 hWnd: hwnd,
-                uID: u32::from(ICON_ID),
+                uID: u32::from(icon_id),
                 ..Default::default()
             };
             let mut icon = RECT::default();
@@ -200,8 +220,16 @@ fn on_custom_failure(
     })
 }
 
+#[cfg(powertamer_mock)]
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct MockIdentity {
+    tag: String,
+    exploratory: bool,
+    tier_key: &'static str,
+}
+
 #[derive(Clone, PartialEq, Eq)]
-pub(super) struct MenuModel {
+pub(crate) struct MenuModel {
     locale: &'static str,
     items: Vec<Item>,
 }
@@ -210,7 +238,10 @@ pub struct Adapter<'a> {
     hwnd: HWND,
     logger: &'a Logger,
     locale: &'static str,
+    icon_id: u16,
     autostart_notice: Option<&'static str>,
+    #[cfg(powertamer_mock)]
+    mock: Option<MockIdentity>,
 }
 
 pub struct RenderedIcon {
@@ -224,7 +255,33 @@ impl<'a> Adapter<'a> {
             hwnd,
             logger,
             locale,
+            icon_id: ICON_ID,
             autostart_notice: None,
+            #[cfg(powertamer_mock)]
+            mock: None,
+        }
+    }
+
+    #[cfg(powertamer_mock)]
+    pub fn new_mock(
+        hwnd: HWND,
+        logger: &'a Logger,
+        locale: &'static str,
+        tag: String,
+        exploratory: bool,
+        tier_key: &'static str,
+    ) -> Self {
+        Self {
+            hwnd,
+            logger,
+            locale,
+            icon_id: MOCK_ICON_ID,
+            autostart_notice: None,
+            mock: Some(MockIdentity {
+                tag,
+                exploratory,
+                tier_key,
+            }),
         }
     }
 
@@ -237,7 +294,7 @@ impl<'a> Adapter<'a> {
         NOTIFYICONDATAW {
             cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32,
             hWnd: self.hwnd,
-            uID: u32::from(ICON_ID),
+            uID: u32::from(self.icon_id),
             ..Default::default()
         }
     }
@@ -270,7 +327,34 @@ impl<'a> Adapter<'a> {
         }
     }
 
-    pub(super) fn show_menu(
+    #[cfg(powertamer_mock)]
+    pub(crate) fn mock_menu_model(
+        &self,
+        state: TrayState,
+        paused: bool,
+        override_away: bool,
+        override_drowsy: bool,
+        autostart_enabled: bool,
+    ) -> MenuModel {
+        let tier_key = self
+            .mock
+            .as_ref()
+            .map_or("tray-mock-tier-active", |mock| mock.tier_key);
+        MenuModel {
+            locale: self.locale,
+            items: menu::model::mock_items(
+                state,
+                paused,
+                override_away,
+                override_drowsy,
+                autostart_enabled,
+                tier_key,
+                str::to_owned,
+            ),
+        }
+    }
+
+    pub(crate) fn show_menu(
         &self,
         model: &MenuModel,
         request: MenuRequest,
@@ -287,7 +371,7 @@ impl<'a> Adapter<'a> {
             request.anchor,
             request.keyboard,
             &items,
-            self.text("tray-product"),
+            self.header_text(),
             self.logger,
         );
         let result = on_custom_failure(
@@ -376,7 +460,7 @@ impl<'a> Adapter<'a> {
     }
 
     pub(super) fn text(&self, key: &str) -> String {
-        crate::i18n::tray_text(key, Some(self.locale), |catalog, code| {
+        let report = |catalog: &str, code: &str| {
             self.logger.warn(
                 "message_fallback",
                 &[
@@ -385,7 +469,41 @@ impl<'a> Adapter<'a> {
                     ("reason", FieldValue::Str(code)),
                 ],
             );
-        })
+        };
+        #[cfg(powertamer_mock)]
+        if key.starts_with("tray-mock-") {
+            return crate::i18n::tray_mock_text(key, Some(self.locale), report);
+        }
+        crate::i18n::tray_text(key, Some(self.locale), report)
+    }
+
+    fn header_text(&self) -> String {
+        #[cfg(powertamer_mock)]
+        if let Some(mock) = &self.mock {
+            if mock.tag != "default" {
+                return crate::i18n::tray_mock_product_tagged(
+                    mock.exploratory,
+                    &mock.tag,
+                    Some(self.locale),
+                    |catalog, code| {
+                        self.logger.warn(
+                            "message_fallback",
+                            &[
+                                ("key", FieldValue::Str("tray-mock-product-tagged")),
+                                ("locale", FieldValue::Str(catalog)),
+                                ("reason", FieldValue::Str(code)),
+                            ],
+                        );
+                    },
+                );
+            }
+            return self.text(if mock.exploratory {
+                "tray-mock-product-exploratory"
+            } else {
+                "tray-mock-product"
+            });
+        }
+        self.text("tray-product")
     }
 
     pub fn open_logs(&self, path: &Path) -> Result<(), Failure> {
@@ -415,6 +533,13 @@ impl Shell for Adapter<'_> {
 
     fn render(&self, state: TrayState) -> Result<RenderedIcon, Failure> {
         let text = |key: &str| self.text(key);
+        #[cfg(powertamer_mock)]
+        if let Some(mock) = &self.mock {
+            let header = self.header_text();
+            let tooltip = state.mock_tooltip(&header, mock.tier_key, text);
+            let icon = image::render_mock(state, icon_size(taskbar_dpi()), read_palette())?;
+            return Ok(RenderedIcon { icon, tooltip });
+        }
         let tooltip = if self.autostart_notice.is_some() {
             state.tooltip_with_notice(text, self.autostart_notice)
         } else {

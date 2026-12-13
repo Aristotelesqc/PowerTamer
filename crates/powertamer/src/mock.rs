@@ -6,7 +6,7 @@ use powertamer_contracts::*;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-#[derive(Clone, Copy, Default, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum Scenario {
     #[default]
@@ -108,6 +108,130 @@ impl MockStore {
         let section = &self.sections[&section_from_name(&params.section)?];
         self.patch(action_patch(&section.snapshot, params)?)
     }
+
+    pub(crate) fn tray_view(&self) -> MockTrayView {
+        let keep_awake = &self.sections[&Section::KeepAwake].snapshot;
+        let tiers = &self.sections[&Section::Tiers].snapshot;
+        let status = &self.sections[&Section::Status];
+        let monitors = &self.sections[&Section::Monitors];
+        let general = &self.sections[&Section::General].snapshot;
+        let control = &tiers.effective_tier_and_control;
+        MockTrayView {
+            keep_awake_enabled: keep_awake
+                .desired_settings
+                .values
+                .get("enabled")
+                .and_then(|v| v.value.as_bool())
+                .unwrap_or(false),
+            tiers_enabled: control.tiers_enabled,
+            paused: matches!(control.control_mode, ControlMode::Paused),
+            manual_override: control.manual_override.as_ref().map(|o| o.target_tier),
+            effective_tier: status.snapshot.effective_tier_and_control.effective_tier,
+            status_scenario: status.scenario,
+            monitor_scenario: monitors.scenario,
+            locale: general
+                .desired_settings
+                .values
+                .get("locale")
+                .and_then(|v| v.value.as_str())
+                .map(str::to_owned),
+        }
+    }
+
+    #[cfg(powertamer_mock)]
+    pub(crate) fn toggle_tray_keep_awake(&mut self) -> RpcResult<SectionSnapshot> {
+        let next = !self.tray_view().keep_awake_enabled;
+        self.patch(PatchParams {
+            section: "keep_awake".into(),
+            expected_revision: None,
+            profile_id: None,
+            patches: BTreeMap::from([("enabled".into(), Patch::Override { value: json!(next) })]),
+        })
+    }
+
+    #[cfg(powertamer_mock)]
+    pub(crate) fn set_tray_locale(&mut self, locale: &str) -> RpcResult<SectionSnapshot> {
+        self.patch(PatchParams {
+            section: "general".into(),
+            expected_revision: None,
+            profile_id: None,
+            patches: BTreeMap::from([(
+                "locale".into(),
+                Patch::Override {
+                    value: json!(locale),
+                },
+            )]),
+        })
+    }
+
+    #[cfg(powertamer_mock)]
+    pub(crate) fn apply_tray_simulation(
+        &mut self,
+        paused: bool,
+        manual_override: Option<Tier>,
+    ) -> Vec<SectionSnapshot> {
+        let tiers_setting_enabled = self
+            .sections
+            .get(&Section::Tiers)
+            .and_then(|s| s.snapshot.desired_settings.values.get("enabled"))
+            .and_then(|v| v.value.as_bool())
+            .unwrap_or(false);
+        let mut changed = Vec::new();
+        for key in [Section::Tiers, Section::Status] {
+            let section = self.sections.get_mut(&key).unwrap();
+            let control = &mut section.snapshot.effective_tier_and_control;
+            if paused {
+                control.control_mode = ControlMode::Paused;
+                control.tiers_enabled = false;
+                control.effective_tier = Tier::Active;
+                control.manual_override = None;
+                control.cause_code = "manual_pause".into();
+            } else if let Some(tier) = manual_override {
+                control.control_mode = ControlMode::ManualOverride;
+                control.tiers_enabled = true;
+                control.effective_tier = tier;
+                control.manual_override = Some(ManualOverride {
+                    target_tier: tier,
+                    remaining_ttl_sec: 3600,
+                    throttles_live_lease: false,
+                });
+                control.cause_code = "manual_override".into();
+            } else {
+                control.tiers_enabled = tiers_setting_enabled;
+                control.control_mode = if tiers_setting_enabled {
+                    ControlMode::Automatic
+                } else {
+                    ControlMode::Disabled
+                };
+                control.effective_tier = Tier::Active;
+                control.manual_override = None;
+                control.cause_code = if tiers_setting_enabled {
+                    "probable_local"
+                } else {
+                    "tiers_disabled"
+                }
+                .into();
+            }
+            if let Some(next_rev) = section.snapshot.revision.checked_add(1) {
+                section.snapshot.revision = next_rev;
+                section.snapshot.desired_settings.revision = next_rev;
+            }
+            changed.push(section.snapshot.clone());
+        }
+        changed
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct MockTrayView {
+    pub keep_awake_enabled: bool,
+    pub tiers_enabled: bool,
+    pub paused: bool,
+    pub manual_override: Option<Tier>,
+    pub effective_tier: Tier,
+    pub status_scenario: Scenario,
+    pub monitor_scenario: Scenario,
+    pub locale: Option<String>,
 }
 
 impl MockSection {

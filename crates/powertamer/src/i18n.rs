@@ -1,5 +1,7 @@
 //! Embedded Fluent messages for native core surfaces.
 
+#[cfg(all(powertamer_mock, any(windows, test)))]
+use fluent_bundle::FluentArgs;
 use fluent_bundle::{FluentBundle, FluentResource};
 use unic_langid::LanguageIdentifier;
 
@@ -96,6 +98,42 @@ fn tray_source(catalog: Catalog) -> &'static str {
     }
 }
 
+#[cfg(all(powertamer_mock, any(windows, test)))]
+pub fn tray_mock_text(key: &str, tag: Option<&str>, report: impl FnMut(&str, &str)) -> String {
+    resolve_with_args(key, catalog_for(tag), tray_mock_source, None, report)
+}
+
+#[cfg(all(powertamer_mock, any(windows, test)))]
+pub fn tray_mock_product_tagged(
+    exploratory: bool,
+    pipe_tag: &str,
+    locale_tag: Option<&str>,
+    report: impl FnMut(&str, &str),
+) -> String {
+    let key = if exploratory {
+        "tray-mock-product-exploratory-tagged"
+    } else {
+        "tray-mock-product-tagged"
+    };
+    let mut args = FluentArgs::new();
+    args.set("tag", pipe_tag);
+    resolve_with_args(
+        key,
+        catalog_for(locale_tag),
+        tray_mock_source,
+        Some(&args),
+        report,
+    )
+}
+
+#[cfg(all(powertamer_mock, any(windows, test)))]
+fn tray_mock_source(catalog: Catalog) -> &'static str {
+    match catalog {
+        Catalog::English => include_str!("../../../locales/en/tray-mock.ftl"),
+        Catalog::French => include_str!("../../../locales/fr/tray-mock.ftl"),
+    }
+}
+
 fn catalog_for(tag: Option<&str>) -> Catalog {
     // Keep the requested regional identifier separate from the catalog's plural rules.
     let requested: Option<LanguageIdentifier> = tag.and_then(|tag| tag.parse().ok());
@@ -108,15 +146,26 @@ fn resolve(
     key: &str,
     catalog: Catalog,
     source: impl Fn(Catalog) -> &'static str,
+    report: impl FnMut(&str, &str),
+) -> String {
+    resolve_with_args(key, catalog, source, None, report)
+}
+
+fn resolve_with_args(
+    key: &str,
+    catalog: Catalog,
+    source: impl Fn(Catalog) -> &'static str,
+    args: Option<&fluent_bundle::FluentArgs<'_>>,
     mut report: impl FnMut(&str, &str),
 ) -> String {
-    let mut attempt = |catalog: Catalog| match render(key, catalog.tag(), source(catalog)) {
-        Ok(text) => Some(text),
-        Err(code) => {
-            report(catalog.tag(), code);
-            None
-        }
-    };
+    let mut attempt =
+        |catalog: Catalog| match render_with_args(key, catalog.tag(), source(catalog), args) {
+            Ok(text) => Some(text),
+            Err(code) => {
+                report(catalog.tag(), code);
+                None
+            }
+        };
     if let Some(text) = attempt(catalog) {
         return text;
     }
@@ -128,7 +177,17 @@ fn resolve(
     key.to_owned()
 }
 
+#[cfg(test)]
 fn render(key: &str, tag: &str, source: &str) -> Result<String, &'static str> {
+    render_with_args(key, tag, source, None)
+}
+
+fn render_with_args(
+    key: &str,
+    tag: &str,
+    source: &str,
+    args: Option<&fluent_bundle::FluentArgs<'_>>,
+) -> Result<String, &'static str> {
     let language = tag.parse().map_err(|_| "locale_invalid")?;
     let resource = FluentResource::try_new(source.to_owned()).map_err(|_| "catalog_syntax")?;
     let mut bundle = FluentBundle::new(vec![language]);
@@ -139,7 +198,7 @@ fn render(key: &str, tag: &str, source: &str) -> Result<String, &'static str> {
     let message = bundle.get_message(key).ok_or("message_missing")?;
     let value = message.value().ok_or("message_value_missing")?;
     let mut errors = Vec::new();
-    let formatted = bundle.format_pattern(value, None, &mut errors);
+    let formatted = bundle.format_pattern(value, args, &mut errors);
     if !errors.is_empty() || formatted.contains('\0') {
         return Err("message_resolution_failed");
     }
@@ -440,5 +499,74 @@ mod tests {
             render(KEEP_AWAKE_REASON, "fr", source).unwrap(),
             "Texte 12 ici",
         );
+    }
+
+    #[cfg(powertamer_mock)]
+    #[test]
+    fn embedded_mock_tray_catalogs_match_placeholders_and_use_distinct_mnemonics() {
+        use crate::tray::MenuAction;
+        use std::collections::HashSet;
+
+        let plain_keys = [
+            "tray-mock-product",
+            "tray-mock-product-exploratory",
+            "tray-mock-tier-active",
+            "tray-mock-tier-away",
+            "tray-mock-tier-drowsy",
+        ];
+        let tagged_keys = [
+            "tray-mock-product-tagged",
+            "tray-mock-product-exploratory-tagged",
+        ];
+        let mock_commands = [
+            "tray-mock-pause",
+            "tray-mock-away",
+            "tray-mock-drowsy",
+            "tray-mock-switch-language",
+            "tray-mock-settings",
+        ];
+        let shared_commands = [
+            MenuAction::SetKeepAwake(false).key(),
+            MenuAction::OpenLogs.key(),
+            MenuAction::ToggleAutostart.key(),
+            MenuAction::Quit.key(),
+        ];
+
+        for catalog in [Catalog::English, Catalog::French] {
+            let tag = catalog.tag();
+            let mut mnemonics = HashSet::new();
+            for key in plain_keys {
+                let text =
+                    tray_mock_text(key, Some(tag), |locale, code| panic!("{locale}: {code}"));
+                assert!(!text.contains(['&', '\n']), "{tag}: {key}");
+            }
+            for exploratory in [false, true] {
+                let text = tray_mock_product_tagged(exploratory, "preview-a", Some(tag), |l, c| {
+                    panic!("{l}: {c}");
+                });
+                assert!(text.contains("preview-a"), "{tag}: {text}");
+                assert!(!text.contains(['&', '\n']), "{tag}: {text}");
+                let _ = tagged_keys;
+            }
+            for key in mock_commands {
+                let text =
+                    tray_mock_text(key, Some(tag), |locale, code| panic!("{locale}: {code}"));
+                assert_eq!(text.matches('&').count(), 1, "{tag}: {text}");
+                let access_key = text.split_once('&').unwrap().1.chars().next().unwrap();
+                assert!(access_key.is_ascii_alphabetic(), "{tag}: {text}");
+                assert!(
+                    mnemonics.insert(access_key.to_ascii_lowercase()),
+                    "{tag}: duplicate mnemonic {access_key} in {text}"
+                );
+            }
+            for key in shared_commands {
+                let text = tray_text(key, Some(tag), |locale, code| panic!("{locale}: {code}"));
+                let access_key = text.split_once('&').unwrap().1.chars().next().unwrap();
+                assert!(
+                    mnemonics.insert(access_key.to_ascii_lowercase()),
+                    "{tag}: mock mnemonic collision with {text}"
+                );
+            }
+        }
     }
 }
