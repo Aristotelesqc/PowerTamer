@@ -12,6 +12,7 @@
 > cited here match the pull request's `main` base at `d41af25d5dd939b85781588b50e803b9e15914c8`.
 > No tests or hardware trials were run for this report. Microsoft Learn links document the
 > public contract and may change. Source links pin full commit SHAs.
+> [PR #252](https://github.com/Aristotelesqc/PowerTamer/pull/252) implements the bounded DisplayConfig buffer retry described in section 1.
 
 # Audit comparatif de PowerDisplay et PowerTamer
 
