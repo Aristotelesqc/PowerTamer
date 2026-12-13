@@ -56,6 +56,10 @@ only entry point and the only place with the `@layer` statement: it imports the 
 stylesheet through the alias into the `components` layer. Changing the selection is a reviewed
 edit of the manifest, after design review. It is not a user setting and not a runtime switch.
 
+The same alias mechanism may select a stylesheet that is compiled out of `stable` under
+[ADR 0022](0022-mock-profiles.md) §3 (exploratory-only primitives). The alias resolves to an empty
+module in `stable` builds, and the stable bundle test checks its absence.
+
 ### 4. Exclusion and tests
 
 - Every build contains exactly one version of each versioned component, both its script and its
@@ -76,6 +80,10 @@ edit of the manifest, after design review. It is not a user setting and not a ru
 selected. A short guide per versioned component (stable ID, props, versions and their checks)
 lives in `docs/design/components/<name>.md`. Keep a rejected or superseded version only while it
 is under review; Git history keeps the accepted baselines.
+
+When a later version is adopted and the earlier one is removed, the adopted version keeps its
+`-v<N>` classes, file names and `data-ui-version`; it is not renamed to the unversioned names. The
+next alternative takes the next free number.
 
 ## Not decided here
 
@@ -108,5 +116,7 @@ separate ADR when that is needed.
 
 - The stable bundle test passes for the manifest selection and for each forced version.
 - All geometry contracts pass with `v1` selected and with the manifest set to `v2`.
-- The selected-build test and the full applicable host geometry tests are distinct checks; passing one does not replace the other. Contracts locate parts through `data-ui-component`, `data-ui-version` and `data-ui-slot`, never through version-specific class names.
+- The selected-build test and the full applicable host geometry tests are distinct checks;
+  passing one does not replace the other. Contracts locate parts through `data-ui-component`,
+  `data-ui-version` and `data-ui-slot`, never through version-specific class names.
 - The CSS architecture check accepts the `-v<N>` class names and the per-version stylesheets.
