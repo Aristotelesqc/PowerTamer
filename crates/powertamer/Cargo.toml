@@ -24,14 +24,14 @@ fluent-syntax = "=0.12.0"
 [target.'cfg(windows)'.dependencies]
 powertamer-contracts = { path = "../powertamer-contracts", features = ["windows-pipe"] }
 tokio = { version = "=1.54.1", features = ["rt", "sync", "time"] }
-windows = { version = "=0.62.2", features = [
+windows = { version = "=0.101.0", features = [
     "Win32_Foundation",
     "Win32_System_Com",
     "Win32_System_Ole",
     "Win32_System_Variant",
     "Win32_UI_Accessibility",
 ] }
-windows-core = "=0.62.2"
+windows-core = "=0.101.0"
 windows-sys = { version = "0.61", features = [
     "Win32_Devices_DeviceAndDriverInstallation",
     "Win32_Devices_Display",
