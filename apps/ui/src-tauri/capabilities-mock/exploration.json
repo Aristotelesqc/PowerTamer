@@ -1,0 +1,9 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "mock-exploration-capability",
+  "description": "Mock-only exploration adapter for the main window. Read by mock-capable builds only (ADR 0022).",
+  "windows": ["main"],
+  "permissions": [
+    "allow-exploration-admission", "allow-exploration-get", "allow-exploration-set"
+  ]
+}

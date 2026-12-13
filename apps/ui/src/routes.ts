@@ -1,0 +1,52 @@
+import type { Component } from 'svelte';
+import type { SettingsPage } from './section-client';
+
+export interface RouteView {
+  id: string;
+  /** Message id of the page title. */
+  title: string;
+  /** Segoe Fluent Icons glyph. */
+  icon: string;
+  /** Message id of the navigation heading, if the route sits in a group. */
+  group?: string;
+  kind: 'integrated' | 'exploratory';
+}
+
+/** Pages backed by core sections and conformance fixtures. Real and conformance windows list only these. */
+const integrated = {
+  status: { title: 'status-title', icon: '' }, // Info
+  tiers: { title: 'tiers-title', icon: '' }, // PowerButton
+  keepAwake: { title: 'keep-awake-title', icon: '' }, // QuietHours
+  general: { title: 'general-title', icon: '' }, // Settings
+} satisfies Record<SettingsPage, { title: string; icon: string }>;
+
+export const integratedRoutes: readonly RouteView[] = (Object.keys(integrated) as SettingsPage[]).map(
+  (id) => ({ id, ...integrated[id], kind: 'integrated' as const }),
+);
+
+/** One entry of the exploratory navigation tree, in display order. */
+export type TreeEntry =
+  | { kind: 'integrated'; id: SettingsPage; group?: string; title?: string }
+  | { kind: 'exploratory'; id: string; title: string; icon: string; group?: string };
+
+/** Loaded only for the exploratory mock profile, from a module that `stable` builds do not contain. */
+export interface ExplorationModule {
+  tree: readonly TreeEntry[];
+  Page: Component<{ route: RouteView }>;
+  windowTitle: string;
+  /** Message ids. */
+  label: string;
+}
+
+export function resolveRoutes(exploration?: Pick<ExplorationModule, 'tree'>): readonly RouteView[] {
+  if (!exploration) return integratedRoutes;
+  return exploration.tree.map((entry): RouteView => {
+    if (entry.kind === 'exploratory') return entry;
+    const base = integrated[entry.id];
+    return { id: entry.id, ...base, ...(entry.title ? { title: entry.title } : {}), group: entry.group, kind: 'integrated' };
+  });
+}
+
+export function isSettingsPage(id: string): id is SettingsPage {
+  return Object.hasOwn(integrated, id);
+}

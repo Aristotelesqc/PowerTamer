@@ -1,42 +1,60 @@
-//! The Win32 notification icon and native popup menu.
+//! The Win32 notification icon and context menu.
 
 mod image;
+mod menu;
+
+use menu::model::Item;
 
 use crate::log::{FieldValue, Logger};
 use crate::platform::messages::WM_TRAY_CALLBACK;
 use crate::tray::render::{Palette, Rgb, icon_size};
 use crate::tray::{AutostartItem, Failure, MenuAction, Shell, TrayState};
+use std::cell::Cell;
 use std::os::windows::ffi::OsStrExt;
 use std::path::Path;
 use std::ptr::{null, null_mut};
-use windows_sys::Win32::Foundation::{GetLastError, HWND, LPARAM, POINT, SetLastError, WPARAM};
-use windows_sys::Win32::Graphics::Gdi::{
-    COLOR_WINDOWTEXT, GetMonitorInfoW, GetSysColor, MONITOR_DEFAULTTONEAREST, MONITORINFO,
-    MonitorFromPoint,
+use windows_sys::Win32::Foundation::{
+    GetLastError, HWND, LPARAM, POINT, RECT, SetLastError, WPARAM,
 };
-use windows_sys::Win32::System::Com::{
-    COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx, CoUninitialize,
-};
+use windows_sys::Win32::Graphics::Gdi::{COLOR_WINDOWTEXT, GetSysColor};
 use windows_sys::Win32::System::Registry::{
     HKEY_CURRENT_USER, RRF_RT_REG_BINARY, RRF_RT_REG_DWORD, RegGetValueW,
 };
 use windows_sys::Win32::UI::Accessibility::{HCF_HIGHCONTRASTON, HIGHCONTRASTW};
 use windows_sys::Win32::UI::HiDpi::{GetDpiForSystem, GetDpiForWindow};
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_APPS, VK_F10, VK_SHIFT};
 use windows_sys::Win32::UI::Shell::{
     NIF_ICON, NIF_MESSAGE, NIF_SHOWTIP, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY, NIM_SETFOCUS,
     NIM_SETVERSION, NIN_SELECT, NOTIFY_ICON_MESSAGE, NOTIFYICON_VERSION_4, NOTIFYICONDATAW,
-    Shell_NotifyIconW, ShellExecuteW,
+    NOTIFYICONIDENTIFIER, Shell_NotifyIconGetRect, Shell_NotifyIconW, ShellExecuteW,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    AppendMenuW, CreatePopupMenu, DestroyMenu, FindWindowW, HMENU, MF_CHECKED, MF_GRAYED,
-    MF_STRING, PostMessageW, SPI_GETHIGHCONTRAST, SW_SHOWNORMAL, SetForegroundWindow,
-    SystemParametersInfoW, TPM_BOTTOMALIGN, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu,
-    WM_CONTEXTMENU, WM_NULL,
+    AppendMenuW, CreatePopupMenu, DestroyMenu, EndMenu, FindWindowW, GetCursorPos, HMENU,
+    MF_CHECKED, MF_GRAYED, MF_STRING, PostMessageW, SPI_GETHIGHCONTRAST, SW_SHOWNORMAL,
+    SetForegroundWindow, SystemParametersInfoW, TPM_BOTTOMALIGN, TPM_CENTERALIGN, TPM_RETURNCMD,
+    TPM_RIGHTBUTTON, TrackPopupMenu, WM_CONTEXTMENU, WM_NULL,
 };
 use windows_sys::w;
 
 const ICON_ID: u16 = 1;
 const NIN_KEYSELECT: u32 = NIN_SELECT | 1;
+
+/// # Safety
+/// The lParam must be null or point to the terminated UTF-16 string from WM_SETTINGCHANGE.
+pub(super) unsafe fn is_immersive_color_set(lparam: LPARAM) -> bool {
+    if lparam == 0 {
+        return false;
+    }
+    let value = lparam as *const u16;
+    "ImmersiveColorSet"
+        .encode_utf16()
+        .chain([0])
+        .enumerate()
+        .all(|(index, ch)| {
+            // SAFETY: Compare only through the terminator or first mismatch.
+            unsafe { *value.add(index) == ch }
+        })
+}
 
 pub fn opens_menu(lparam: LPARAM) -> bool {
     (lparam >> 16) as u16 == ICON_ID
@@ -51,23 +69,141 @@ fn callback_point(wparam: WPARAM) -> POINT {
     }
 }
 
-fn vertical_menu_alignment(anchor: POINT) -> u32 {
-    let mut info = MONITORINFO {
-        cbSize: std::mem::size_of::<MONITORINFO>() as u32,
-        ..Default::default()
-    };
-    // SAFETY: The monitor is selected for the screen point, and info has the required size.
-    let ok = unsafe {
-        GetMonitorInfoW(
-            MonitorFromPoint(anchor, MONITOR_DEFAULTTONEAREST),
-            &mut info,
-        )
-    };
-    if ok != 0 && anchor.y >= info.rcWork.bottom {
-        TPM_BOTTOMALIGN
+/// Windows 11 centers tray menus on the icon and opens them above it. A point on the
+/// icon moves to the middle of its top edge, on the taskbar and in its overflow flyout
+/// alike; the menu placement then keeps a gap and clamps to the screen edges.
+fn anchor_on_icon(anchor: POINT, icon: RECT) -> POINT {
+    if (icon.left..icon.right).contains(&anchor.x) && (icon.top..icon.bottom).contains(&anchor.y) {
+        POINT {
+            x: icon.left + (icon.right - icon.left) / 2,
+            y: icon.top,
+        }
     } else {
-        0 // TPM_TOPALIGN
+        anchor
     }
+}
+
+#[derive(Clone, Copy)]
+pub struct MenuRequest {
+    pub(super) anchor: POINT,
+    pub(super) keyboard: bool,
+}
+
+impl MenuRequest {
+    pub fn from_callback(hwnd: HWND, wparam: WPARAM, lparam: LPARAM) -> Self {
+        let mut anchor = callback_point(wparam);
+        let missing_point = anchor.x == -1 && anchor.y == -1;
+        // SAFETY: Key state applies to this thread's input queue. Sample it before
+        // waiting on the scheduler.
+        let key_down = |key| unsafe { GetKeyState(i32::from(key)) < 0 };
+        let mut keyboard = u32::from(lparam as u16) == NIN_KEYSELECT
+            || missing_point
+            || key_down(VK_APPS)
+            || (key_down(VK_SHIFT) && key_down(VK_F10));
+        if missing_point || !keyboard {
+            let id = NOTIFYICONIDENTIFIER {
+                cbSize: std::mem::size_of::<NOTIFYICONIDENTIFIER>() as u32,
+                hWnd: hwnd,
+                uID: u32::from(ICON_ID),
+                ..Default::default()
+            };
+            let mut icon = RECT::default();
+            // SAFETY: The identifier names this notification icon and icon is an output rect.
+            let has_icon = unsafe { Shell_NotifyIconGetRect(&id, &mut icon) } >= 0;
+            if missing_point && has_icon {
+                anchor = POINT {
+                    x: icon.left + (icon.right - icon.left) / 2,
+                    y: icon.top + (icon.bottom - icon.top) / 2,
+                };
+            } else if missing_point {
+                // SAFETY: anchor is writable. Keep the shell point if the cursor is unavailable.
+                unsafe { GetCursorPos(&mut anchor) };
+            } else if has_icon && anchor.x == icon.left && anchor.y == icon.top {
+                // The shell can use the icon corner for a keyboard-generated anchor.
+                let mut cursor = POINT::default();
+                // SAFETY: cursor is writable.
+                keyboard = unsafe { GetCursorPos(&mut cursor) } != 0
+                    && (cursor.x != anchor.x || cursor.y != anchor.y);
+            }
+            if has_icon {
+                anchor = anchor_on_icon(anchor, icon);
+            }
+        }
+        Self { anchor, keyboard }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Tracking {
+    Idle,
+    Custom,
+    Native,
+    Cancelled,
+}
+
+thread_local! {
+    static TRACKING: Cell<Tracking> = const { Cell::new(Tracking::Idle) };
+}
+
+struct MenuTracking;
+
+impl MenuTracking {
+    fn begin() -> Option<Self> {
+        TRACKING.with(|tracking| {
+            if tracking.get() != Tracking::Idle {
+                return None;
+            }
+            tracking.set(Tracking::Custom);
+            Some(Self)
+        })
+    }
+}
+
+impl Drop for MenuTracking {
+    fn drop(&mut self) {
+        TRACKING.with(|tracking| tracking.set(Tracking::Idle));
+    }
+}
+
+fn menu_cancelled() -> bool {
+    TRACKING.with(|tracking| tracking.get() == Tracking::Cancelled)
+}
+
+pub fn dismiss_menu(cancel_native: bool) {
+    TRACKING.with(|tracking| match tracking.get() {
+        Tracking::Custom => {
+            tracking.set(Tracking::Cancelled);
+            menu::dismiss();
+        }
+        Tracking::Native if cancel_native => {
+            tracking.set(Tracking::Cancelled);
+            // SAFETY: EndMenu cancels the classic menu on this thread.
+            unsafe { EndMenu() };
+        }
+        _ => {}
+    });
+}
+
+fn on_custom_failure(
+    outcome: menu::Outcome,
+    cancelled: bool,
+    report: impl FnOnce(Failure),
+    fallback: impl FnOnce() -> Result<Option<MenuAction>, Failure>,
+) -> Result<Option<MenuAction>, Failure> {
+    outcome.result.or_else(|failure| {
+        report(failure);
+        if cancelled || !outcome.retired {
+            Ok(None)
+        } else {
+            fallback()
+        }
+    })
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub(super) struct MenuModel {
+    locale: &'static str,
+    items: Vec<Item>,
 }
 
 pub struct Adapter<'a> {
@@ -116,14 +252,67 @@ impl<'a> Adapter<'a> {
         }
     }
 
-    pub fn show_menu(
+    pub(super) fn menu_model(
         &self,
         state: TrayState,
-        wparam: WPARAM,
         has_logs_path: bool,
         autostart: AutostartItem,
+    ) -> MenuModel {
+        MenuModel {
+            locale: self.locale,
+            items: menu::model::items(
+                state,
+                has_logs_path,
+                autostart,
+                self.autostart_notice,
+                str::to_owned,
+            ),
+        }
+    }
+
+    pub(super) fn show_menu(
+        &self,
+        model: &MenuModel,
+        request: MenuRequest,
     ) -> Result<Option<MenuAction>, Failure> {
-        let text = |key| self.text(key);
+        let Some(_tracking) = MenuTracking::begin() else {
+            return Ok(None);
+        };
+        let mut items = model.items.clone();
+        for item in &mut items {
+            item.label = self.text(&item.label);
+        }
+        let result = menu::show(
+            self.hwnd,
+            request.anchor,
+            request.keyboard,
+            &items,
+            self.text("tray-product"),
+            self.logger,
+        );
+        let result = on_custom_failure(
+            result,
+            menu_cancelled(),
+            |failure| failure.log(self.logger),
+            || {
+                if menu_cancelled() {
+                    return Ok(None);
+                }
+                TRACKING.with(|tracking| tracking.set(Tracking::Native));
+                self.show_native_menu(request.anchor, &items)
+            },
+        );
+        if let Err(failure) = notify(NIM_SETFOCUS, &self.data(), "icon_focus") {
+            failure.log(self.logger);
+        }
+        result
+    }
+
+    fn show_native_menu(
+        &self,
+        anchor: POINT,
+        items: &[Item],
+    ) -> Result<Option<MenuAction>, Failure> {
         // SAFETY: CreatePopupMenu has no inputs. The guard destroys the owned menu.
         let menu = unsafe {
             SetLastError(0);
@@ -133,56 +322,32 @@ impl<'a> Adapter<'a> {
             return Err(last_failure("create_menu"));
         }
         let menu = Menu(menu);
-        for key in state.status_keys().into_iter().flatten() {
-            menu.append(MF_STRING | MF_GRAYED, 0, &text(key))?;
+        for (index, item) in items.iter().enumerate() {
+            let flags = MF_STRING
+                | if item.enabled { 0 } else { MF_GRAYED }
+                | if item.checked == Some(true) {
+                    MF_CHECKED
+                } else {
+                    0
+                };
+            menu.append(flags, index + 1, &item.label)?;
         }
-        for key in self
-            .autostart_notice
-            .into_iter()
-            .chain(autostart.status_key().filter(|key| {
-                self.autostart_notice != Some("tray-status-autostart-pending")
-                    && self.autostart_notice != Some(*key)
-            }))
-        {
-            menu.append(MF_STRING | MF_GRAYED, 0, &text(key))?;
-        }
-        for (index, item) in MenuAction::ALL.into_iter().enumerate() {
-            let flags = match item {
-                MenuAction::ToggleKeepAwake => {
-                    (if state.keep_awake_enabled {
-                        MF_CHECKED
-                    } else {
-                        0
-                    }) | (if state.can_toggle_keep_awake {
-                        0
-                    } else {
-                        MF_GRAYED
-                    })
-                }
-                MenuAction::RestoreMonitors if !state.can_restore => MF_GRAYED,
-                MenuAction::OpenLogs if !has_logs_path => MF_GRAYED,
-                MenuAction::ToggleAutostart if autostart.action().is_none() => MF_GRAYED,
-                MenuAction::ToggleAutostart if autostart.checked() => MF_CHECKED,
-                _ => 0,
-            };
-            let key = if item == MenuAction::RestoreMonitors {
-                state.restore_item_key()
-            } else {
-                item.key()
-            };
-            menu.append(MF_STRING | flags, index + 1, &text(key))?;
-        }
-
-        let anchor = callback_point(wparam);
-        let alignment = vertical_menu_alignment(anchor);
+        let alignment = match menu::work_area(anchor) {
+            // A top taskbar opens downward; otherwise the menu opens above the icon.
+            Ok(info) if anchor.y < info.rcWork.top => 0, // TPM_TOPALIGN
+            _ => TPM_BOTTOMALIGN,
+        };
         // SAFETY: hwnd belongs to this thread and the menu lives through the modal loop.
         // The caller holds no mutable borrow of core state during that loop.
         let (command, error) = unsafe {
             SetForegroundWindow(self.hwnd);
+            if menu_cancelled() {
+                return Ok(None);
+            }
             SetLastError(0);
             let command = TrackPopupMenu(
                 menu.0,
-                TPM_RETURNCMD | TPM_RIGHTBUTTON | alignment,
+                TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_CENTERALIGN | alignment,
                 anchor.x,
                 anchor.y,
                 0,
@@ -193,8 +358,8 @@ impl<'a> Adapter<'a> {
             PostMessageW(self.hwnd, WM_NULL, 0, 0);
             (command, error)
         };
-        if let Err(failure) = notify(NIM_SETFOCUS, &self.data(), "icon_focus") {
-            failure.log(self.logger);
+        if menu_cancelled() {
+            return Ok(None);
         }
         if command == 0 {
             // TPM_RETURNCMD uses zero for both cancellation and failure.
@@ -207,7 +372,7 @@ impl<'a> Adapter<'a> {
                 })
             };
         }
-        Ok(MenuAction::ALL.get(command as usize - 1).copied())
+        Ok(items.get(command as usize - 1).and_then(Item::selection))
     }
 
     pub(super) fn text(&self, key: &str) -> String {
@@ -225,12 +390,9 @@ impl<'a> Adapter<'a> {
 
     pub fn open_logs(&self, path: &Path) -> Result<(), Failure> {
         let path: Vec<_> = path.as_os_str().encode_wide().chain([0]).collect();
-        // SAFETY: COM initialization is thread-local and balanced on success.
+        // SAFETY: The message loop owns the thread's COM initialization, and the path is
+        // terminated UTF-16 and remains live through ShellExecuteW.
         unsafe {
-            let hr = CoInitializeEx(
-                null(),
-                (COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) as u32,
-            );
             SetLastError(0);
             let result = ShellExecuteW(
                 self.hwnd,
@@ -240,11 +402,10 @@ impl<'a> Adapter<'a> {
                 null(),
                 SW_SHOWNORMAL,
             ) as isize;
-            let error = (result <= 32).then(|| last_failure("open_logs"));
-            if hr >= 0 {
-                CoUninitialize();
+            if result <= 32 {
+                return Err(last_failure("open_logs"));
             }
-            error.map_or(Ok(()), Err)
+            Ok(())
         }
     }
 }
@@ -369,16 +530,23 @@ fn read_palette() -> Palette {
         Palette::DARK_BACKGROUND
     };
 
-    let accent =
-        registry::<32>(accent_key, w!("AccentPalette"), RRF_RT_REG_BINARY).map(|palette| {
-            // Explorer's palette stores RGBA swatches from lightest through darkest.
-            let offset = if light { 5 * 4 } else { 4 };
-            [palette[offset], palette[offset + 1], palette[offset + 2]]
-        });
-    Palette::new(light, background, accent, None)
+    Palette::new(light, background, accent_shade(light), None)
 }
 
-fn high_contrast_color() -> Option<Rgb> {
+fn accent_shade(light: bool) -> Option<Rgb> {
+    registry::<32>(
+        w!("Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Accent"),
+        w!("AccentPalette"),
+        RRF_RT_REG_BINARY,
+    )
+    .map(|palette| {
+        // Explorer stores RGBA swatches from lightest through darkest.
+        let offset = if light { 5 * 4 } else { 4 };
+        [palette[offset], palette[offset + 1], palette[offset + 2]]
+    })
+}
+
+fn high_contrast() -> bool {
     let mut contrast = HIGHCONTRASTW {
         cbSize: std::mem::size_of::<HIGHCONTRASTW>() as u32,
         ..Default::default()
@@ -392,7 +560,11 @@ fn high_contrast_color() -> Option<Rgb> {
             0,
         )
     };
-    if ok == 0 || contrast.dwFlags & HCF_HIGHCONTRASTON == 0 {
+    ok != 0 && contrast.dwFlags & HCF_HIGHCONTRASTON != 0
+}
+
+fn high_contrast_color() -> Option<Rgb> {
+    if !high_contrast() {
         return None;
     }
     // SAFETY: COLOR_WINDOWTEXT is a valid system-color index.
@@ -437,10 +609,67 @@ mod tests {
     }
 
     #[test]
+    fn menu_anchor_moves_to_the_top_center_of_the_icon_it_falls_on() {
+        let icon = RECT {
+            left: 100,
+            top: 1040,
+            right: 132,
+            bottom: 1080,
+        };
+        let on = anchor_on_icon(POINT { x: 104, y: 1070 }, icon);
+        assert_eq!((on.x, on.y), (116, 1040));
+        let off = anchor_on_icon(POINT { x: 90, y: 1070 }, icon);
+        assert_eq!((off.x, off.y), (90, 1070));
+    }
+
+    #[test]
     fn version_four_menu_anchor_uses_signed_screen_coordinates() {
         let coordinates = (usize::from((-250i16) as u16) << 16) | usize::from((-1600i16) as u16);
         let point = callback_point(coordinates);
         assert_eq!((point.x, point.y), (-1600, -250));
+    }
+
+    #[test]
+    fn only_custom_failure_uses_the_classic_menu() {
+        for choice in [None, Some(MenuAction::Quit)] {
+            assert_eq!(
+                on_custom_failure(
+                    menu::Outcome {
+                        result: Ok(choice),
+                        retired: true
+                    },
+                    false,
+                    |_| panic!("logged a failure after success"),
+                    || panic!("fallback after success"),
+                )
+                .unwrap(),
+                choice
+            );
+        }
+        let failure = Failure {
+            stage: "custom_menu_draw",
+            error_code: 7,
+        };
+        for cancelled in [false, true] {
+            for retired in [false, true] {
+                let selected = on_custom_failure(
+                    menu::Outcome {
+                        result: Err(failure),
+                        retired,
+                    },
+                    cancelled,
+                    |reported| assert_eq!(reported, failure),
+                    || {
+                        assert!(!cancelled && retired);
+                        Ok(Some(MenuAction::OpenLogs))
+                    },
+                );
+                assert_eq!(
+                    selected.unwrap(),
+                    (!cancelled && retired).then_some(MenuAction::OpenLogs)
+                );
+            }
+        }
     }
 
     #[cfg(target_env = "msvc")]

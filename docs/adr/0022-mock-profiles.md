@@ -1,7 +1,8 @@
 # ADR 0022: Conformance and exploratory mock profiles
 
-- Status: proposed
+- Status: accepted
 - Date: 2026-12-09
+- Accepted: 2026-12-11
 - Partially supersedes: the UI-side mock prohibition in
   [ADR 0006](0006-contracts-protocol-mock.md#5-mock-core-boundary--contract-conformance-fixtures)
   §5 and its matching rejected alternative, for unpromoted exploratory content only

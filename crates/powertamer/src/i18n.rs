@@ -324,7 +324,7 @@ mod tests {
             "tray-status-autostart-path-percent",
         ]);
         let status_count = keys.len();
-        keys.extend(MenuAction::ALL.map(MenuAction::key));
+        keys.extend(MenuAction::all(false).map(MenuAction::key));
         keys.push("tray-restore-monitors-journal-degraded");
         for catalog in [Catalog::English, Catalog::French] {
             let tag = catalog.tag();
@@ -338,7 +338,7 @@ mod tests {
                 let text = tray_text(key, Some(tag), |locale, code| panic!("{locale}: {code}"));
                 assert!(!text.contains(['&', '\n']));
             }
-            for item in MenuAction::ALL {
+            for item in MenuAction::all(false) {
                 let text = tray_text(item.key(), Some(tag), |locale, code| {
                     panic!("{locale}: {code}")
                 });

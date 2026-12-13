@@ -168,7 +168,26 @@ fn fixture(key: &str) {
         scenarios,
         steps: script,
     } = load_fixture(key);
-    with_mock(scenarios, |name| steps(name, script));
+    with_mock(scenarios, |name| {
+        steps(name, expect_profile(script, MockProfile::Conformance))
+    });
+}
+
+/// The shared fixtures run unchanged against the real server. A mock server also requires the
+/// expected profile in `hello` (ADR 0022), so add it for the mock run only.
+fn expect_profile(script: Vec<Step>, profile: MockProfile) -> Vec<Step> {
+    script
+        .into_iter()
+        .map(|mut step| {
+            if let Operation::Send { send } = &mut step.operation
+                && send.get("type") == Some(&json!("hello"))
+                && send.get("mock_profile").is_none()
+            {
+                send["mock_profile"] = json!(profile);
+            }
+            step
+        })
+        .collect()
 }
 
 fn load_fixture(key: &str) -> Fixture {
@@ -247,6 +266,7 @@ fn mock_pipe_coexists_with_real_namespace_and_rejects_a_duplicate_canonical_tag(
             client_name: "conformance".into(),
             client_version: "0.1.0".into(),
             client_instance_id: id,
+            mock_profile: Some(MockProfile::Conformance),
         };
         send(&mut client, &hello).await.unwrap();
         let welcome: Welcome = serde_json::from_value(read(&mut client).await.unwrap()).unwrap();
@@ -260,7 +280,12 @@ fn mock_pipe_coexists_with_real_namespace_and_rejects_a_duplicate_canonical_tag(
 #[test]
 fn mock_startup_requires_a_windows_session() {
     assert!(matches!(
-        run_mock(Scenarios::new(), MockPipeTag::default(), None),
+        run_mock(
+            Scenarios::new(),
+            MockPipeTag::default(),
+            MockProfile::default(),
+            None
+        ),
         Err(MockPipeError::MissingSession)
     ));
 }
@@ -276,6 +301,7 @@ fn first_instance_remains_exclusive_with_eight_clients_and_reconnect() {
             client_name: "conformance".into(),
             client_version: "0.1.0".into(),
             client_instance_id: windows_pipe::new_instance_id().unwrap(),
+            mock_profile: Some(MockProfile::Conformance),
         };
         let mut clients = Vec::new();
         for _ in 0..MAX_CONCURRENT_CLIENTS {
@@ -339,6 +365,7 @@ fn failed_slot_is_replaced_while_healthy_clients_keep_their_connections() {
             client_name: "conformance".into(),
             client_version: "0.1.0".into(),
             client_instance_id: id,
+            mock_profile: Some(MockProfile::Conformance),
         };
         let request = |id: &str, method: &str, params| Request {
             envelope: RequestType::Request,
@@ -489,6 +516,7 @@ fn stalled_terminal_error_disconnects_without_holding_the_instance() {
             client_name: "conformance".into(),
             client_version: "0.1.0".into(),
             client_instance_id: windows_pipe::new_instance_id().unwrap(),
+            mock_profile: Some(MockProfile::Conformance),
         };
         send(&mut next, &hello).await.unwrap();
         assert_eq!(read(&mut next).await.unwrap()["type"], "welcome");
@@ -525,4 +553,74 @@ fn request_queue_rejects_overflow_and_cancel_removes_a_waiting_request() {
     assert_eq!(target.error.unwrap().error_code, ErrorCode::Cancelled);
     let acknowledgement = output.responses.pop_front().unwrap();
     assert_eq!(acknowledgement.result, Some(json!({"cancelled":true})));
+}
+
+async fn hello_with(profile: Option<MockProfile>, client: &mut NamedPipeClient) {
+    let hello = Hello {
+        kind: HelloType::Hello,
+        protocol_version: VERSION,
+        supported_versions: vec![VERSION],
+        client_name: "conformance".into(),
+        client_version: "0.1.0".into(),
+        client_instance_id: windows_pipe::new_instance_id().unwrap(),
+        mock_profile: profile,
+    };
+    send(client, &hello).await.unwrap();
+}
+
+fn with_profile<F, T>(profile: MockProfile, check: F)
+where
+    F: FnOnce(String) -> T,
+    T: Future<Output = ()>,
+{
+    with_pipe(
+        move |name, session| async move {
+            serve(
+                &name,
+                session,
+                MockStore::new(Scenarios::new()).with_profile(profile),
+            )
+            .await
+        },
+        check,
+    );
+}
+
+#[test]
+fn mock_welcome_reports_the_fixed_launch_profile() {
+    for profile in [MockProfile::Conformance, MockProfile::Exploratory] {
+        with_profile(profile, |name| async move {
+            let mut client = windows_pipe::open(&name).unwrap();
+            hello_with(Some(profile), &mut client).await;
+            let welcome: Welcome =
+                serde_json::from_value(read(&mut client).await.unwrap()).unwrap();
+            assert_eq!(welcome.mode, Mode::Mock);
+            assert_eq!(welcome.mock_profile, Some(profile));
+        });
+    }
+}
+
+#[test]
+fn mock_server_rejects_missing_and_mismatched_profiles_and_closes() {
+    for (server, client) in [
+        (MockProfile::Exploratory, None),
+        (MockProfile::Exploratory, Some(MockProfile::Conformance)),
+        (MockProfile::Conformance, None),
+        (MockProfile::Conformance, Some(MockProfile::Exploratory)),
+    ] {
+        with_profile(server, |name| async move {
+            let mut peer = windows_pipe::open(&name).unwrap();
+            hello_with(client, &mut peer).await;
+            let response = read(&mut peer).await.unwrap();
+            assert_eq!(response["envelope"], "response");
+            assert_eq!(response["ok"], false);
+            assert_eq!(response["error"]["error_code"], "version_mismatch");
+            assert!(
+                response.get("type").is_none(),
+                "no welcome after a rejection"
+            );
+            // No request is served and the connection is closed.
+            assert!(matches!(read(&mut peer).await, Err(FrameError::Io(_))));
+        });
+    }
 }

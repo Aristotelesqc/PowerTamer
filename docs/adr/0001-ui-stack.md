@@ -8,6 +8,11 @@
 
 ## Context
 
+*Partially superseded by [ADR 0023](0023-main-application-interface.md#decision) (2026-12-12):
+`powertamer-ui` is the shared, on-demand main application interface, not a settings-only window,
+and Windows Settings is a pattern for preferences rather than a universal layout model. The
+stack, thin-client and on-demand rules of this ADR stand.*
+
 `powertamer-ui` is the settings window: started on demand from the tray menu, fully closed when
 the window closes, no logic of its own. It must look like Windows 11 Settings, open fast, cost
 little while open with live telemetry, and be accessible (keyboard, Narrator, high contrast). Most

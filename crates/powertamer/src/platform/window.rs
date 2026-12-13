@@ -19,12 +19,15 @@ use crate::platform::messages::{
     WM_APP_KEEP_AWAKE_LANGUAGE, WM_APP_SYNC_LOCK_TIMER, WM_APP_SYNC_RESTORE_TIMER,
     WM_APP_TRAY_APPEARANCE, WM_APP_TRAY_MENU_READY, WM_APP_TRAY_STATUS, WM_TRAY_CALLBACK,
 };
-use crate::platform::tray::{Adapter, opens_menu};
+use crate::platform::tray::{
+    Adapter, MenuModel, MenuRequest, dismiss_menu, is_immersive_color_set, opens_menu,
+};
 use crate::tray::{
     AutostartItem, MenuAction, MonitorStatus, Presentation, Refresh, TrayState,
     autostart_failure_key,
 };
 use std::cell::{Cell, RefCell};
+use std::marker::PhantomData;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -35,6 +38,9 @@ use std::time::{Duration, Instant};
 use tokio::sync::OwnedSemaphorePermit;
 use windows_sys::Win32::Foundation::{
     GetLastError, HINSTANCE, HWND, LPARAM, LRESULT, SetLastError, TRUE, WPARAM,
+};
+use windows_sys::Win32::System::Com::{
+    COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx, CoUninitialize,
 };
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::System::Power::{
@@ -51,13 +57,13 @@ use windows_sys::Win32::System::SystemServices::{
 use windows_sys::Win32::UI::WindowsAndMessaging::SetForegroundWindow;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CREATESTRUCTW, CreateWindowExW, DEVICE_NOTIFY_WINDOW_HANDLE, DefWindowProcW, DestroyWindow,
-    DispatchMessageW, EndMenu, GWLP_USERDATA, GetMessageW, GetWindowLongPtrW, KillTimer, MSG,
+    DispatchMessageW, GWLP_USERDATA, GetMessageW, GetWindowLongPtrW, KillTimer, MSG,
     PBT_POWERSETTINGCHANGE, PostMessageW, PostQuitMessage, RegisterClassExW,
     RegisterWindowMessageW, SPI_SETHIGHCONTRAST, SetTimer, SetWindowLongPtrW, TranslateMessage,
-    UnregisterClassW, WM_CLOSE, WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_ENDSESSION,
-    WM_NCCREATE, WM_NCDESTROY, WM_POWERBROADCAST, WM_QUERYENDSESSION, WM_SETTINGCHANGE,
-    WM_SYSCOLORCHANGE, WM_TIMER, WM_WTSSESSION_CHANGE, WNDCLASSEXW, WS_EX_TOOLWINDOW,
-    WS_OVERLAPPED,
+    UnregisterClassW, WM_CANCELMODE, WM_CLOSE, WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED,
+    WM_ENDSESSION, WM_NCCREATE, WM_NCDESTROY, WM_POWERBROADCAST, WM_QUERYENDSESSION,
+    WM_SETTINGCHANGE, WM_SYSCOLORCHANGE, WM_TIMER, WM_WTSSESSION_CHANGE, WNDCLASSEXW,
+    WS_EX_TOOLWINDOW, WS_OVERLAPPED,
 };
 use windows_sys::core::GUID;
 
@@ -437,7 +443,7 @@ impl Registrations {
 
 #[derive(Clone, Copy)]
 struct PendingTrayMenu {
-    wparam: WPARAM,
+    request: MenuRequest,
     deadline: Instant,
 }
 
@@ -448,7 +454,34 @@ struct TrayMenuQuery {
     in_flight: Option<Receiver<AutostartItem>>,
 }
 
+struct OpenTrayMenu {
+    model: MenuModel,
+    autostart: AutostartItem,
+    invalidated: bool,
+}
+
+impl OpenTrayMenu {
+    fn invalidate(&mut self) -> bool {
+        !std::mem::replace(&mut self.invalidated, true)
+    }
+
+    fn invalidate_if_changed(&mut self, current: &MenuModel) -> bool {
+        self.model != *current && self.invalidate()
+    }
+
+    fn accepts_selection(&self, current: &MenuModel) -> bool {
+        !self.invalidated && self.model == *current
+    }
+}
+
 impl TrayMenuQuery {
+    /// Clears a finished query whose menu request already timed out or was answered.
+    fn drain_late(&mut self) {
+        if self.pending_tray_menu.is_none() {
+            self.collect_result();
+        }
+    }
+
     fn collect_result(&mut self) -> Option<AutostartItem> {
         let item = match self.in_flight.as_ref()?.try_recv() {
             Ok(item) => item,
@@ -459,7 +492,7 @@ impl TrayMenuQuery {
         Some(item)
     }
 
-    fn finish(&mut self, now: Instant) -> Option<(WPARAM, AutostartItem)> {
+    fn finish(&mut self, now: Instant) -> Option<(MenuRequest, AutostartItem)> {
         let menu = self.pending_tray_menu?;
         let item = if now >= menu.deadline {
             AutostartItem::default()
@@ -467,7 +500,7 @@ impl TrayMenuQuery {
             self.collect_result()?
         };
         self.pending_tray_menu = None;
-        Some((menu.wparam, item))
+        Some((menu.request, item))
     }
 }
 
@@ -560,7 +593,7 @@ struct WindowContext<'a> {
     language: Cell<WindowLanguage>,
     tray: Presentation,
     tray_appearance_pending: Cell<bool>,
-    tray_menu_open: Cell<bool>,
+    open_tray_menu: RefCell<Option<OpenTrayMenu>>,
     tray_menu_query: RefCell<TrayMenuQuery>,
     autostart_change: RefCell<AutostartChange>,
     keep_awake_toggle: RefCell<Option<Receiver<TrayKeepAwakeResult>>>,
@@ -589,10 +622,6 @@ impl WindowContext<'_> {
         self.core
             .borrow_mut()
             .refresh_keep_awake_language(language.effective());
-        if cause == Refresh::AppearanceChanged && self.tray_menu_open.get() {
-            // SAFETY: The open tray menu belongs to this thread and will be rebuilt on opening.
-            unsafe { EndMenu() };
-        }
         self.refresh_tray(hwnd, cause);
     }
 
@@ -624,18 +653,39 @@ impl WindowContext<'_> {
     fn refresh_tray(&self, hwnd: HWND, cause: Refresh) {
         if !self.quit_posted.get() && !self.window_destroyed.get() {
             self.collect_keep_awake_toggle();
-            self.tray.refresh(
-                &self.tray_adapter(hwnd),
-                self.logger,
-                self.tray_state(),
-                cause,
-            );
+            let shell = self.tray_adapter(hwnd);
+            let state = self.tray_state();
+            let invalidated = self
+                .open_tray_menu
+                .borrow_mut()
+                .as_mut()
+                .is_some_and(|open| {
+                    !open.invalidated
+                        && open.invalidate_if_changed(&shell.menu_model(
+                            state,
+                            self.log_path.is_some(),
+                            open.autostart,
+                        ))
+                });
+            if invalidated {
+                dismiss_menu(true);
+                if self.quit_posted.get() || self.window_destroyed.get() {
+                    return;
+                }
+            }
+            // Ending a popup can dispatch more window messages before returning.
+            let (shell, state) = if invalidated {
+                (self.tray_adapter(hwnd), self.tray_state())
+            } else {
+                (shell, state)
+            };
+            self.tray.refresh(&shell, self.logger, state, cause);
         }
     }
 
-    fn request_tray_menu(&self, hwnd: HWND, wparam: WPARAM) -> LRESULT {
+    fn request_tray_menu(&self, hwnd: HWND, request: MenuRequest) -> LRESULT {
         if self.quit_posted.get()
-            || self.tray_menu_open.get()
+            || self.open_tray_menu.borrow().is_some()
             || self.tray_menu_query.borrow().pending_tray_menu.is_some()
         {
             return 0;
@@ -654,13 +704,13 @@ impl WindowContext<'_> {
             )
         {
             drop(query);
-            return self.tray_menu(hwnd, wparam, AutostartItem::default());
+            return self.tray_menu(hwnd, request, AutostartItem::default());
         }
         let deadline = Instant::now() + Duration::from_millis(u64::from(TRAY_MENU_WAIT_MS));
         // SAFETY: The window belongs to this thread and uses WM_TIMER, with no callback pointer.
         if unsafe { SetTimer(hwnd, TIMER_ID_TRAY_MENU, TRAY_MENU_WAIT_MS, None) } == 0 {
             drop(query);
-            return self.tray_menu(hwnd, wparam, AutostartItem::default());
+            return self.tray_menu(hwnd, request, AutostartItem::default());
         }
         let logger = Arc::clone(self.logger);
         let notifier = self.notifier.clone();
@@ -675,7 +725,7 @@ impl WindowContext<'_> {
         }) {
             Ok(_) => {
                 query.in_flight = Some(autostart);
-                query.pending_tray_menu = Some(PendingTrayMenu { wparam, deadline });
+                query.pending_tray_menu = Some(PendingTrayMenu { request, deadline });
                 0
             }
             Err(err) => {
@@ -683,20 +733,57 @@ impl WindowContext<'_> {
                 // SAFETY: The window and its timer belong to this thread.
                 unsafe { KillTimer(hwnd, TIMER_ID_TRAY_MENU) };
                 self.log_autostart_worker_error(Action::Status, &err);
-                self.tray_menu(hwnd, wparam, AutostartItem::default())
+                self.tray_menu(hwnd, request, AutostartItem::default())
             }
+        }
+    }
+
+    fn cancel_tray_menu(&self, hwnd: HWND, cancel_native: bool) {
+        if self
+            .tray_menu_query
+            .borrow_mut()
+            .pending_tray_menu
+            .take()
+            .is_some()
+        {
+            // SAFETY: This is the timer on the core's window.
+            unsafe { KillTimer(hwnd, TIMER_ID_TRAY_MENU) };
+        }
+        let active = self
+            .open_tray_menu
+            .borrow_mut()
+            .as_mut()
+            .is_some_and(|open| {
+                if cancel_native {
+                    open.invalidate();
+                }
+                true
+            });
+        if active {
+            dismiss_menu(cancel_native);
         }
     }
 
     fn finish_tray_menu(&self, hwnd: HWND) -> LRESULT {
         let ready = self.tray_menu_query.borrow_mut().finish(Instant::now());
-        let Some((wparam, item)) = ready else {
+        let Some((request, item)) = ready else {
+            self.drain_late_autostart_status();
             return 0;
         };
         // SAFETY: The window and its timer belong to this thread. Leave an active
         // timer in place if a stale message arrives before the current deadline.
         unsafe { KillTimer(hwnd, TIMER_ID_TRAY_MENU) };
-        self.tray_menu(hwnd, wparam, item)
+        self.tray_menu(hwnd, request, item)
+    }
+
+    /// Drains an autostart status that arrives after its pending menu request timed out.
+    ///
+    /// An open menu keeps the entry it was drawn and validated with: applying the late result
+    /// would change its model, so the menu would close under the cursor and any selection would
+    /// be rejected. If the menu already closed, draining still clears the finished query. The
+    /// next opening starts a fresh one.
+    fn drain_late_autostart_status(&self) {
+        self.tray_menu_query.borrow_mut().drain_late();
     }
 
     fn log_autostart_worker_error(&self, action: Action, err: &std::io::Error) {
@@ -747,20 +834,41 @@ impl WindowContext<'_> {
         self.refresh_tray(hwnd, Refresh::AppearanceChanged);
     }
 
-    fn tray_menu(&self, hwnd: HWND, wparam: WPARAM, autostart: AutostartItem) -> LRESULT {
+    fn tray_menu(&self, hwnd: HWND, request: MenuRequest, autostart: AutostartItem) -> LRESULT {
         if self.quit_posted.get()
             || self.window_destroyed.get()
-            || self.tray_menu_open.replace(true)
+            || self.open_tray_menu.borrow().is_some()
         {
             return 0;
         }
+        let completed = self.collect_keep_awake_toggle();
         let shell = self.tray_adapter(hwnd);
-        if self.collect_keep_awake_toggle() {
+        let model = shell.menu_model(self.tray_state(), self.log_path.is_some(), autostart);
+        self.open_tray_menu.replace(Some(OpenTrayMenu {
+            model: model.clone(),
+            autostart,
+            invalidated: false,
+        }));
+        if completed {
             self.refresh_tray(hwnd, Refresh::StateChanged);
         }
-        let state = self.tray_state();
-        let selected = shell.show_menu(state, wparam, self.log_path.is_some(), autostart);
-        self.tray_menu_open.set(false);
+        let invalidated = self
+            .open_tray_menu
+            .borrow()
+            .as_ref()
+            .is_some_and(|open| open.invalidated);
+        let selected = if invalidated {
+            Ok(None)
+        } else {
+            shell.show_menu(&model, request)
+        };
+        if !self.quit_posted.get() && !self.window_destroyed.get() {
+            self.drain_late_autostart_status();
+            if self.collect_keep_awake_toggle() {
+                self.refresh_tray(hwnd, Refresh::StateChanged);
+            }
+        }
+        let open = self.open_tray_menu.take().expect("tracked tray menu");
         if self.quit_posted.get() || self.window_destroyed.get() {
             return 0;
         }
@@ -772,15 +880,21 @@ impl WindowContext<'_> {
                 return 0;
             }
         };
+        let live = self.tray_state();
+        let shell = self.tray_adapter(hwnd);
+        if !open.accepts_selection(&shell.menu_model(live, self.log_path.is_some(), open.autostart))
+        {
+            return 0;
+        }
         item.log(self.logger);
         if let Some(observation) = item.observation() {
             return dispatch_window_observation(self, hwnd, WM_CLOSE, observation);
         }
         match item {
-            MenuAction::ToggleKeepAwake => {
-                let enabled = !state.keep_awake_enabled;
+            MenuAction::SetKeepAwake(enabled) => {
                 let config = self.core.borrow().keep_awake_config();
-                if self.keep_awake_toggle.borrow().is_none()
+                if live.can_toggle_keep_awake
+                    && live.keep_awake_enabled != enabled
                     && let Some(config) = config
                 {
                     if let Some(permit) = config.try_write()
@@ -812,7 +926,7 @@ impl WindowContext<'_> {
                 }
             }
             MenuAction::ToggleAutostart => {
-                if let Some(action) = autostart.action() {
+                if let Some(action) = open.autostart.action() {
                     self.change_autostart(hwnd, action);
                 }
             }
@@ -820,6 +934,59 @@ impl WindowContext<'_> {
         }
         0
     }
+}
+
+// COM must be uninitialized on the thread that acquired it.
+struct MessageThreadCom(PhantomData<*mut ()>);
+
+impl MessageThreadCom {
+    fn enter() -> Option<Self> {
+        // SAFETY: Initializes the calling thread's apartment.
+        let status = unsafe {
+            CoInitializeEx(
+                std::ptr::null(),
+                (COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) as u32,
+            )
+        };
+        if status < 0 {
+            // The caller's existing apartment, if any, stays in place.
+            return None;
+        }
+        Some(Self(PhantomData))
+    }
+}
+
+impl Drop for MessageThreadCom {
+    fn drop(&mut self) {
+        // SAFETY: This guard owns one successful initialization on this thread.
+        unsafe { CoUninitialize() };
+    }
+}
+
+#[test]
+fn message_thread_com_balances_sta_initialization_and_preserves_an_existing_mta() {
+    use windows_sys::Win32::Foundation::{RPC_E_CHANGED_MODE, S_FALSE};
+    use windows_sys::Win32::System::Com::COINIT_MULTITHREADED;
+
+    std::thread::spawn(|| {
+        // SAFETY: Initializes only this test thread. Each success is balanced below.
+        let enter_mta = || unsafe { CoInitializeEx(std::ptr::null(), COINIT_MULTITHREADED as u32) };
+        let sta = MessageThreadCom::enter().unwrap();
+        drop(MessageThreadCom::enter().unwrap());
+        assert_eq!(enter_mta(), RPC_E_CHANGED_MODE);
+        drop(sta);
+
+        assert!(enter_mta() >= 0);
+        assert!(MessageThreadCom::enter().is_none());
+        assert_eq!(enter_mta(), S_FALSE);
+        // SAFETY: Balances the two successful MTA initializations above.
+        unsafe {
+            CoUninitialize();
+            CoUninitialize();
+        }
+    })
+    .join()
+    .unwrap();
 }
 
 /// Creates the hidden top-level notification window and runs the Win32 message loop until exit.
@@ -832,6 +999,8 @@ pub(crate) fn run_event_loop(
     keep_awake_apply: Arc<KeepAwakeApply>,
     on_ready: impl FnOnce(&mut CoreState) -> Option<Pipe>,
 ) -> Result<u8, &'static str> {
+    // UI Automation and ShellExecute share this STA across every popup and nested dispatch.
+    let _com = MessageThreadCom::enter();
     // SAFETY: GetModuleHandleW(null) returns the current executable's HMODULE/HINSTANCE.
     let hinstance: HINSTANCE = unsafe { GetModuleHandleW(std::ptr::null()) };
     if hinstance.is_null() {
@@ -890,7 +1059,7 @@ pub(crate) fn run_event_loop(
         panicked: Cell::new(false),
         tray: Presentation::default(),
         tray_appearance_pending: Cell::new(false),
-        tray_menu_open: Cell::new(false),
+        open_tray_menu: RefCell::default(),
         tray_menu_query: RefCell::default(),
         autostart_change: RefCell::default(),
         keep_awake_toggle: RefCell::new(None),
@@ -1248,9 +1417,7 @@ fn handle_message(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESU
     if msg == WM_DESTROY {
         ctx.begin_section_shutdown(false);
         ctx.window_destroyed.set(true);
-        ctx.tray_menu_query.borrow_mut().pending_tray_menu = None;
-        // SAFETY: The window and its timer belong to this thread.
-        unsafe { KillTimer(hwnd, TIMER_ID_TRAY_MENU) };
+        ctx.cancel_tray_menu(hwnd, true);
         if !ctx.core.borrow().is_end_session_ending() {
             ctx.tray.remove(&ctx.tray_adapter(hwnd), ctx.logger);
         }
@@ -1286,7 +1453,7 @@ fn handle_message(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESU
 
     if msg == WM_TRAY_CALLBACK {
         return if opens_menu(lparam) {
-            ctx.request_tray_menu(hwnd, wparam)
+            ctx.request_tray_menu(hwnd, MenuRequest::from_callback(hwnd, wparam, lparam))
         } else {
             0
         };
@@ -1320,9 +1487,13 @@ fn handle_message(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESU
         ctx.refresh_tray(hwnd, Refresh::AppearanceChanged);
         return 0;
     }
+    if matches!(msg, WM_DPICHANGED | WM_CANCELMODE) {
+        ctx.cancel_tray_menu(hwnd, msg != WM_CANCELMODE);
+    }
     if (matches!(msg, WM_DPICHANGED | WM_SYSCOLORCHANGE)
         || (msg == WM_SETTINGCHANGE
-            && (wparam == SPI_SETHIGHCONTRAST as usize || is_immersive_color_set(lparam))))
+            // SAFETY: This is the lParam of the active WM_SETTINGCHANGE dispatch.
+            && (wparam == SPI_SETHIGHCONTRAST as usize || unsafe { is_immersive_color_set(lparam) })))
         && !ctx.tray_appearance_pending.replace(true)
         && !ctx.notifier.post(WM_APP_TRAY_APPEARANCE, ctx.logger)
     {
@@ -1387,6 +1558,9 @@ fn dispatch_window_observation(
     msg: u32,
     obs: Observation,
 ) -> LRESULT {
+    if observation_dismisses_tray_menu(obs) {
+        ctx.cancel_tray_menu(hwnd, true);
+    }
     if matches!(
         obs,
         Observation::Close | Observation::EndSession { ending: true, .. }
@@ -1421,33 +1595,24 @@ fn dispatch_window_observation(
             // wParam TRUE) because Windows may terminate the process as soon as WM_ENDSESSION
             // returns; if the message loop drains WM_QUIT normally, run_event_loop unregisters.
             if !ctx.quit_posted.replace(true) {
+                ctx.cancel_tray_menu(hwnd, true);
                 // SAFETY: PostQuitMessage(0) exits the thread's GetMessageW loop with code 0.
-                unsafe {
-                    if ctx.tray_menu_open.get() {
-                        EndMenu();
-                    }
-                    PostQuitMessage(0);
-                }
+                unsafe { PostQuitMessage(0) };
             }
             0
         }
     }
 }
 
-fn is_immersive_color_set(lparam: LPARAM) -> bool {
-    if lparam == 0 {
-        return false;
-    }
-    let value = lparam as *const u16;
-    "ImmersiveColorSet"
-        .encode_utf16()
-        .chain([0])
-        .enumerate()
-        .all(|(index, ch)| {
-            // SAFETY: WM_SETTINGCHANGE supplies a terminated UTF-16 string. Comparing
-            // through the terminator or first mismatch avoids reading past it.
-            unsafe { *value.add(index) == ch }
-        })
+fn observation_dismisses_tray_menu(obs: Observation) -> bool {
+    matches!(
+        obs,
+        Observation::SessionLock { .. }
+            | Observation::DisplayChange
+            | Observation::TaskbarCreated
+            | Observation::Close
+            | Observation::EndSession { ending: true, .. }
+    )
 }
 
 fn decode_power_broadcast(event: u32, lparam: LPARAM) -> Option<Observation> {
@@ -1599,6 +1764,128 @@ fn closing_after_dispatch_returns_uncertain_and_keeps_admission_closed() {
 
 #[cfg(test)]
 #[test]
+fn queued_ipc_and_late_keep_awake_changes_invalidate_only_the_affected_menu() {
+    let logger = Logger::open_or_degraded(None);
+    let shell = Adapter::new(std::ptr::null_mut(), &logger, "en");
+    let autostart = AutostartItem::default();
+    let model = |core: &CoreState, tray_pending: bool| {
+        let mut state = core.tray_state(MonitorStatus::default());
+        // Give the fixture a configured Keep-awake lane without using a machine config.
+        state.can_toggle_keep_awake = !tray_pending;
+        shell.menu_model(state, true, autostart)
+    };
+    let mut core = CoreState::new(None, false);
+    let mut open = OpenTrayMenu {
+        model: model(&core, false),
+        autostart,
+        invalidated: false,
+    };
+    let queue = ApplyQueue::default();
+    queue.set_ready(true);
+    let late = Cell::new(0);
+    assert_eq!(
+        queue.request(true, Duration::ZERO, |generation| {
+            assert!(!queue.available());
+            assert!(open.accepts_selection(&model(&core, false)));
+            assert_eq!(queue.begin(generation), Some(true));
+            late.set(generation);
+            true
+        }),
+        ApplyOutcome::Uncertain("keep_awake_apply_timeout")
+    );
+    assert!(!queue.available());
+    let applied = core.apply_keep_awake(true);
+    queue.finish(late.get(), applied);
+    assert!(queue.available());
+    assert!(open.invalidate_if_changed(&model(&core, false)));
+    assert!(!open.accepts_selection(&model(&core, false)));
+
+    let mut open = OpenTrayMenu {
+        model: model(&core, false),
+        autostart,
+        invalidated: false,
+    };
+    assert!(
+        open.invalidate_if_changed(&model(&core, true)),
+        "tray save pending"
+    );
+    assert!(
+        !open.accepts_selection(&model(&core, false)),
+        "completion cannot revive an old menu"
+    );
+    let mut open = OpenTrayMenu {
+        model: model(&core, true),
+        autostart,
+        invalidated: false,
+    };
+    assert!(
+        open.invalidate_if_changed(&model(&core, false)),
+        "tray save completed"
+    );
+    let mut open = OpenTrayMenu {
+        model: model(&core, false),
+        autostart,
+        invalidated: false,
+    };
+    let _ = core.handle_observation(
+        &logger,
+        Observation::UserPresence(crate::events::UserPresence::Present),
+    );
+    assert!(
+        !open.invalidate_if_changed(&model(&core, false)),
+        "unrelated observation"
+    );
+    assert!(open.accepts_selection(&model(&core, false)));
+}
+
+#[cfg(test)]
+#[test]
+fn autostart_status_locale_lock_and_quit_invalidate_tracked_selections() {
+    use crate::autostart::Status;
+
+    let logger = Logger::open_or_degraded(None);
+    let hwnd = std::ptr::null_mut();
+    let off = AutostartItem::on_menu_open(|| Ok(Status::Off));
+    let on = AutostartItem::on_menu_open(|| Ok(Status::On));
+    let state = TrayState::from_core(MonitorStatus::default(), false, false, true);
+    let shell = Adapter::new(hwnd, &logger, "en");
+    let open = || OpenTrayMenu {
+        model: shell.menu_model(state, true, off),
+        autostart: off,
+        invalidated: false,
+    };
+
+    let mut error = state;
+    error.keep_awake_toggle_failed = true;
+    for current in [
+        shell.menu_model(state, true, on),
+        shell.menu_model(state, true, AutostartItem::default()),
+        shell.menu_model(error, true, off),
+        Adapter::new(hwnd, &logger, "en")
+            .with_autostart_notice(Some("tray-status-autostart-failed"))
+            .menu_model(state, true, off),
+        Adapter::new(hwnd, &logger, "fr").menu_model(state, true, off),
+    ] {
+        let mut open = open();
+        assert!(!open.accepts_selection(&current));
+        assert!(open.invalidate_if_changed(&current));
+        assert!(!open.invalidate_if_changed(&current));
+    }
+    for observation in [
+        Observation::SessionLock { session_id: 1 },
+        MenuAction::Quit.observation().unwrap(),
+    ] {
+        let mut open = open();
+        let current = shell.menu_model(state, true, off);
+        assert!(open.accepts_selection(&current));
+        assert!(observation_dismisses_tray_menu(observation));
+        assert!(open.invalidate());
+        assert!(!open.accepts_selection(&current));
+    }
+}
+
+#[cfg(test)]
+#[test]
 fn startup_and_locale_notifications_use_the_same_language_for_tray_and_active_request() {
     use crate::gate::{ConfigLock, win32::Win32ConfigLock};
     use crate::platform::keep_awake::tests::FakePower;
@@ -1643,7 +1930,7 @@ fn startup_and_locale_notifications_use_the_same_language_for_tray_and_active_re
     assert_eq!(runtime.set_live_enabled(true), Ok(()));
     let reason = |locale| crate::i18n::keep_awake_reason(Some(locale), |_, code| panic!("{code}"));
     let tray_text =
-        |locale| Adapter::new(hwnd, &logger, locale).text(MenuAction::ToggleKeepAwake.key());
+        |locale| Adapter::new(hwnd, &logger, locale).text(MenuAction::SetKeepAwake(true).key());
     assert_eq!(language.effective(), "fr");
     assert_eq!(*power.reasons.borrow(), [reason("fr")]);
     let french_menu = tray_text(language.effective());
@@ -1791,12 +2078,32 @@ mod autostart_tests {
     use super::*;
     use crate::autostart::Status;
 
+    #[test]
+    fn a_late_autostart_status_is_drained_after_the_menu_closed() {
+        let (send, receive) = mpsc::channel();
+        let mut query = TrayMenuQuery {
+            pending_tray_menu: None,
+            in_flight: Some(receive),
+        };
+        query.drain_late();
+        assert!(query.in_flight.is_some(), "the worker is still running");
+        send.send(AutostartItem::default()).unwrap();
+        query.drain_late();
+        assert!(
+            query.in_flight.is_none(),
+            "a finished query must not block the next opening"
+        );
+    }
+
     fn pending_query(deadline: Instant) -> (TrayMenuQuery, mpsc::Sender<AutostartItem>) {
         let (send, receive) = mpsc::channel();
         (
             TrayMenuQuery {
                 pending_tray_menu: Some(PendingTrayMenu {
-                    wparam: 42,
+                    request: MenuRequest {
+                        anchor: windows_sys::Win32::Foundation::POINT { x: 42, y: 0 },
+                        keyboard: true,
+                    },
                     deadline,
                 }),
                 in_flight: Some(receive),
@@ -1811,12 +2118,15 @@ mod autostart_tests {
         for result in [Ok(Status::On), Err(Failure::os("query_task", 5))] {
             let (mut query, send) = pending_query(now + Duration::from_secs(1));
             let item = AutostartItem::on_menu_open(|| result);
-            assert_eq!(query.finish(now), None);
+            assert!(query.finish(now).is_none());
             send.send(item).unwrap();
-            assert_eq!(query.finish(now), Some((42, item)));
+            let (request, selected) = query.finish(now).unwrap();
+            assert_eq!(request.anchor.x, 42);
+            assert!(request.keyboard);
+            assert_eq!(selected, item);
             assert!(query.pending_tray_menu.is_none());
             assert!(query.in_flight.is_none());
-            assert_eq!(query.finish(now), None);
+            assert!(query.finish(now).is_none());
         }
     }
 
@@ -1824,14 +2134,17 @@ mod autostart_tests {
     fn tray_menu_times_out_without_releasing_the_in_flight_query_or_reopening() {
         let deadline = Instant::now();
         let (mut query, send) = pending_query(deadline);
-        assert_eq!(query.finish(deadline), Some((42, AutostartItem::default())));
+        let (request, item) = query.finish(deadline).unwrap();
+        assert_eq!(request.anchor.x, 42);
+        assert!(request.keyboard);
+        assert_eq!(item, AutostartItem::default());
         assert!(query.pending_tray_menu.is_none());
         assert_eq!(query.collect_result(), None);
         assert!(query.in_flight.is_some());
 
         let late = AutostartItem::on_menu_open(|| Ok(Status::On));
         send.send(late).unwrap();
-        assert_eq!(query.finish(deadline), None);
+        assert!(query.finish(deadline).is_none());
         assert_eq!(query.collect_result(), Some(late));
         assert!(query.in_flight.is_none());
     }
@@ -1846,7 +2159,10 @@ mod autostart_tests {
                     .unwrap();
             }
             drop(send);
-            assert_eq!(query.finish(deadline), Some((42, AutostartItem::default())));
+            let (request, item) = query.finish(deadline).unwrap();
+            assert_eq!(request.anchor.x, 42);
+            assert!(request.keyboard);
+            assert_eq!(item, AutostartItem::default());
             assert!(query.pending_tray_menu.is_none());
             assert!(query.collect_result().is_some());
             assert!(query.in_flight.is_none());

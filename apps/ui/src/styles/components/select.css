@@ -10,6 +10,37 @@
   }
 }
 
+/* WinUI ComboBox sizes to its widest item, so the selection never resizes it (#200).
+   The sizer reserves the widest and tallest label with the select's own padding and
+   border, plus the picker icon and its gap at the inline end. */
+.pt-select-box {
+  display: grid;
+  min-inline-size: min(var(--select-inline-size), 100%);
+  max-inline-size: 100%;
+}
+
+.pt-select-sizer,
+.pt-select {
+  grid-area: 1 / 1;
+}
+
+.pt-select-sizer {
+  box-sizing: border-box;
+  display: grid;
+  min-inline-size: 0;
+  min-block-size: var(--control-min-block-size);
+  padding-block: var(--button-padding-block-start) var(--select-padding-block-end);
+  padding-inline: var(--space-3) calc(var(--space-3) + var(--space-2) + var(--space-3));
+  border: var(--stroke-width) solid transparent;
+  overflow-wrap: anywhere;
+  visibility: hidden;
+  pointer-events: none;
+
+  & > span {
+    grid-area: 1 / 1;
+  }
+}
+
 .pt-select,
 .pt-select::picker(select) {
   appearance: base-select;
@@ -20,7 +51,7 @@
   align-items: center;
   gap: var(--space-2);
   min-inline-size: 0;
-  inline-size: var(--select-inline-size);
+  inline-size: auto;
   max-inline-size: 100%;
   min-block-size: var(--control-min-block-size);
   padding-block: var(--button-padding-block-start) var(--select-padding-block-end);

@@ -79,7 +79,11 @@
       {"client":"client","send":{"envelope":"request","id":"locale","correlation_id":"c-locale","method":"section.patch","params":{"section":"general","expected_revision":1,"patches":{"locale":{"op":"override","value":"a_b"}}}}},
       {"client":"client","expect":{"/envelope":"response","/id":"locale","/correlation_id":"c-locale","/ok":false,"/error/error_code":"out_of_bounds","/error/details/field":"locale"}},
       {"client":"client","send":{"envelope":"request","id":"locale-valid","correlation_id":"c-locale-valid","method":"section.action","params":{"section":"general","action_id":"general.set_locale","params":{"locale":"fr-CA"}}}},
-      {"client":"client","expect":{"/envelope":"response","/id":"locale-valid","/correlation_id":"c-locale-valid","/ok":true,"/result/revision":2,"/result/desired_settings/values/locale/value":"fr-CA"}}
+      {"client":"client","expect":{"/envelope":"response","/id":"locale-valid","/correlation_id":"c-locale-valid","/ok":true,"/result/revision":2,"/result/desired_settings/values/locale/value":"fr-CA"}},
+      {"client":"client","send":{"envelope":"request","id":"theme","correlation_id":"c-theme","method":"section.patch","params":{"section":"general","expected_revision":2,"patches":{"theme":{"op":"override","value":"sepia"}}}}},
+      {"client":"client","expect":{"/envelope":"response","/id":"theme","/correlation_id":"c-theme","/ok":false,"/error/error_code":"out_of_bounds","/error/details/field":"theme"}},
+      {"client":"client","send":{"envelope":"request","id":"theme-valid","correlation_id":"c-theme-valid","method":"section.action","params":{"section":"general","action_id":"general.set_theme","params":{"theme":"dark"}}}},
+      {"client":"client","expect":{"/envelope":"response","/id":"theme-valid","/correlation_id":"c-theme-valid","/ok":true,"/result/revision":3,"/result/desired_settings/values/theme/value":"dark"}}
     ]
   },
   "authorization": {

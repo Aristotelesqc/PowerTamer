@@ -21,13 +21,35 @@ fn main() {
     println!("cargo:rustc-env=POWERTAMER_BUILD_LABEL={}", version.label);
     println!("cargo:rustc-env=POWERTAMER_DIRTY={}", version.dirty);
 
-    let manifest = tauri_build::AppManifest::new().commands(&[
+    // Exploration commands and their capability exist only in mock-capable builds (ADR 0022).
+    // The stable build never reads `capabilities-mock/`, so its bundle has no trace of them.
+    const COMMANDS: &[&str] = &[
         "get_shell_state",
         "finish_startup",
         "section_list",
         "section_get",
         "section_patch",
-    ]);
-    tauri_build::try_build(tauri_build::Attributes::new().app_manifest(manifest))
-        .expect("failed to generate Tauri build metadata");
+    ];
+    const MOCK_COMMANDS: &[&str] = &[
+        "get_shell_state",
+        "finish_startup",
+        "section_list",
+        "section_get",
+        "section_patch",
+        "exploration_admission",
+        "exploration_get",
+        "exploration_set",
+    ];
+    let (commands, pattern) = if version.allows_mock() {
+        (MOCK_COMMANDS, "capabilities*/*.json")
+    } else {
+        (COMMANDS, "capabilities/*.json")
+    };
+    let manifest = tauri_build::AppManifest::new().commands(commands);
+    tauri_build::try_build(
+        tauri_build::Attributes::new()
+            .app_manifest(manifest)
+            .capabilities_path_pattern(pattern),
+    )
+    .expect("failed to generate Tauri build metadata");
 }

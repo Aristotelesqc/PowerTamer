@@ -56,7 +56,7 @@ impl Palette {
     }
 }
 
-fn contrast(a: Rgb, b: Rgb) -> f64 {
+pub(crate) fn contrast(a: Rgb, b: Rgb) -> f64 {
     fn luminance(rgb: Rgb) -> f64 {
         let [r, g, b] = rgb.map(|channel| {
             let value = f64::from(channel) / 255.0;

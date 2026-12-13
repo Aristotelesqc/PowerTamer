@@ -41,7 +41,12 @@
 </script>
 
 <label class="pt-switch-label">
-  <span aria-hidden="true">{checked ? onLabel : offLabel}</span>
+  <!-- Both labels share one grid cell so the control keeps the width of the longer one,
+       as WinUI's ToggleSwitch does; CSS shows the one matching the input's state. -->
+  <span class="pt-switch-state" aria-hidden="true">
+    <span class="pt-switch-on">{onLabel}</span>
+    <span class="pt-switch-off">{offLabel}</span>
+  </span>
   <input
     class="pt-switch"
     type="checkbox"

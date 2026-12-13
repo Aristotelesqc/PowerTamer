@@ -29,9 +29,9 @@ use windows_sys::Win32::Security::Authorization::{
     SDDL_REVISION_1, SE_KERNEL_OBJECT,
 };
 use windows_sys::Win32::Security::{
-    EqualSid, GetSecurityDescriptorOwner, GetTokenInformation, OWNER_SECURITY_INFORMATION,
-    PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES, SECURITY_MAX_SID_SIZE, TOKEN_QUERY, TOKEN_USER,
-    TokenUser,
+    EqualSid, GetSecurityDescriptorOwner, GetTokenInformation, LookupAccountNameW,
+    OWNER_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID, SECURITY_ATTRIBUTES,
+    SECURITY_MAX_SID_SIZE, TOKEN_QUERY, TOKEN_USER, TokenUser,
 };
 use windows_sys::Win32::System::Com::CoCreateGuid;
 use windows_sys::Win32::System::JobObjects::{
@@ -374,6 +374,39 @@ impl Scheduler for Schtasks {
             _ => Err(Failure::schtasks("delete_task", code)),
         }
     }
+
+    fn account_sid(&self, account: &str) -> Option<String> {
+        // [MS-TSCH] accepts `.\user` for a local account; LookupAccountNameW documents only the
+        // bare name, which it looks up on the local computer first.
+        let account = account.strip_prefix(r".\").unwrap_or(account);
+        if account.is_empty() || account.contains('\0') {
+            return None;
+        }
+        let name: Vec<u16> = account.encode_utf16().chain(std::iter::once(0)).collect();
+        // A SID holds DWORD subauthorities, so keep the buffer DWORD-aligned.
+        let mut sid = [0u32; SECURITY_MAX_SID_SIZE as usize / 4];
+        let mut sid_len = size_of_val(&sid) as u32;
+        let mut domain = [0u16; 256];
+        let mut domain_len = domain.len() as u32;
+        let mut kind = 0;
+        // SAFETY: The name is nul-terminated and every out-parameter is writable with the
+        // capacity passed beside it. A null system name looks up the local computer first.
+        let found = unsafe {
+            LookupAccountNameW(
+                std::ptr::null(),
+                name.as_ptr(),
+                sid.as_mut_ptr().cast(),
+                &mut sid_len,
+                domain.as_mut_ptr(),
+                &mut domain_len,
+                &mut kind,
+            )
+        };
+        if found == 0 {
+            return None;
+        }
+        format_sid(sid.as_mut_ptr().cast(), "format_account_sid").ok()
+    }
 }
 
 fn release_query(child: &mut Child) -> io::Result<()> {
@@ -580,10 +613,14 @@ fn user_sid() -> Result<String, Failure> {
         return Err(failure);
     }
 
+    format_sid(buffer.user.User.Sid, "format_user_sid")
+}
+
+fn format_sid(psid: PSID, stage: &'static str) -> Result<String, Failure> {
     let mut sid = null_mut();
-    // SAFETY: TokenUser supplied a valid SID within the live buffer and sid is writable.
-    if unsafe { ConvertSidToStringSidW(buffer.user.User.Sid, &mut sid) } == 0 {
-        return Err(last_error("format_user_sid"));
+    // SAFETY: The caller passes a valid SID in a live buffer and sid is writable.
+    if unsafe { ConvertSidToStringSidW(psid, &mut sid) } == 0 {
+        return Err(last_error(stage));
     }
     let mut len = 0;
     // SAFETY: The conversion returns a valid nul-terminated UTF-16 string.
@@ -594,13 +631,13 @@ fn user_sid() -> Result<String, Failure> {
     let text = String::from_utf16(unsafe { std::slice::from_raw_parts(sid, len) });
     // SAFETY: ConvertSidToStringSidW requires its result to be freed with LocalFree.
     unsafe { LocalFree(sid.cast()) };
-    let text = text.map_err(|_| Failure::os("format_user_sid", ERROR_INVALID_DATA))?;
+    let text = text.map_err(|_| Failure::os(stage, ERROR_INVALID_DATA))?;
     if !text.strip_prefix("S-").is_some_and(|parts| {
         parts
             .split('-')
             .all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()))
     }) {
-        return Err(Failure::os("format_user_sid", ERROR_INVALID_DATA));
+        return Err(Failure::os(stage, ERROR_INVALID_DATA));
     }
     Ok(text)
 }
@@ -614,6 +651,21 @@ fn last_error(stage: &'static str) -> Failure {
 mod tests {
     use super::*;
     use std::os::windows::io::AsHandle;
+
+    #[test]
+    fn resolves_the_current_account_name_to_the_token_sid() {
+        let scheduler = Schtasks {
+            system_dir: PathBuf::new(),
+        };
+        let account = format!(
+            r"{}\{}",
+            std::env::var("USERDOMAIN").unwrap(),
+            std::env::var("USERNAME").unwrap()
+        );
+        assert_eq!(scheduler.account_sid(&account), Some(user_sid().unwrap()));
+        assert_eq!(scheduler.account_sid(""), None);
+        assert_eq!(scheduler.account_sid("a\0b"), None);
+    }
 
     #[test]
     fn decodes_scheduler_output_using_bytes_even_when_the_declaration_says_utf16() {

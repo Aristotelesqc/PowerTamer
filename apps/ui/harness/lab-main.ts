@@ -1,0 +1,13 @@
+// Entry of the lab frame (#202): one real component, driven by the gallery over postMessage.
+// Development only, like main.ts; not a build input.
+import '../src/styles/index.css';
+import './lab.css';
+import { mount } from 'svelte';
+import Lab from './Lab.svelte';
+
+if (!import.meta.env.DEV) throw new Error('The harness lab is development only');
+const target = document.getElementById('app');
+if (!target) throw new Error('Missing #app mount target');
+const lang = new URLSearchParams(location.search).get('lang') === 'en' ? 'en' : 'fr';
+document.documentElement.lang = lang;
+mount(Lab, { target, props: { locale: lang } });

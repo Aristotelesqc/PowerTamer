@@ -6,6 +6,6 @@
   "permissions": [
     "allow-get-shell-state", "allow-finish-startup", "allow-section-list", "allow-section-get",
     "allow-section-patch", "core:event:allow-listen", "core:event:allow-unlisten",
-    "core:window:allow-set-title"
+    "core:window:allow-set-title", "core:window:allow-set-theme"
   ]
 }

@@ -4,6 +4,7 @@ import { listen } from '@tauri-apps/api/event';
 import { mount, tick } from 'svelte';
 import { createShellReader, type AccentRamp, type ShellState } from './accent-refresh';
 import { setLocale, t } from './i18n.svelte';
+import { applyTheme, cachedTheme } from './theme';
 import SettingsView from './views/SettingsView.svelte';
 
 function applyAccent(ramp: AccentRamp): void {
@@ -23,6 +24,7 @@ async function start(): Promise<void> {
   const native = isTauri();
   let language = navigator.language;
   let mockLaunch = false;
+  let exploration: import('./routes').ExplorationModule | undefined;
   if (native) {
     const readShell = createShellReader(() => invoke<ShellState>('get_shell_state'), applyAccent);
 
@@ -43,9 +45,14 @@ async function start(): Promise<void> {
     const state = await readShell();
     language = state.language;
     mockLaunch = state.mock_launch === true;
+    // The module exists only in mock-capable builds; the bundler removes this branch from stable.
+    if (__PT_EXPLORATION__ && state.mock_profile === 'exploratory') {
+      exploration = (await import('./exploration')).default;
+    }
     document.documentElement.dataset.backdrop = state.mica ? 'mica' : 'solid';
   }
 
+  await applyTheme(cachedTheme());
   setLocale(language);
   document.title = t(mockLaunch ? 'ui-window-title-simulated' : 'ui-window-title');
   if (import.meta.env.DEV && (
@@ -56,7 +63,7 @@ async function start(): Promise<void> {
     const locale = new URLSearchParams(location.search).get('lang') === 'en' ? 'en' : 'fr';
     mount(PrimitivePreview, { target, props: { locale } });
   } else {
-    mount(SettingsView, { target, props: { systemLanguage: language, mockLaunch } });
+    mount(SettingsView, { target, props: { systemLanguage: language, mockLaunch, exploration } });
   }
   await tick();
 

@@ -207,6 +207,7 @@ async fn connect(name: &str) -> NamedPipeClient {
             client_name: "conformance".into(),
             client_version: "0.1.0".into(),
             client_instance_id: windows_pipe::new_instance_id().unwrap(),
+            mock_profile: None,
         },
     )
     .await
