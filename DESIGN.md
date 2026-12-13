@@ -425,6 +425,10 @@ Windows conventions set the look; these rules set the structure. Each page answe
 12. **Wrap predictably.** Every control slot in a group aligns to the same inline edge at `>= 760 px`; below `760 px` every slot wraps under its title. No row changes layout because of the length of its caption.
 13. **No layout shift from feedback.** Validation messages, status notes and summaries that change with a value never move, resize or reflow the controls or rows around them, and never blink in and out of the layout (owner decision, 2026-12-11). Reserve their space up front: lay every possible text out hidden in the message's own grid cell, as `Select` does for its labels, so the slot is as large as the longest one, and show the current text in place. Example: the Tiers editor's per-pair error line. The Custom-limits header shows its summary and note on a reserved status line under the title. Intended reflow (responsive width, text growth, expanding a body) stays explicit in the contracts of `apps/ui/scripts/geometry`.
 
+In exploratory Settings, the page title reserves room for the tallest of the six translated
+headings. Secondary navigation keeps the same bounds across destinations as contextual notices
+appear below it and scrollbars become necessary.
+
 ### Product UX Review
 
 Use the [pinned historical mockup](https://github.com/Aristotelesqc/PowerTamer/blob/13334361b5769ee983b7d8a525fc2ed69242f7b0/prototypes/settings-mockup/index.html)

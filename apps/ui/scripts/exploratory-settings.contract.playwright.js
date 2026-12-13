@@ -13,8 +13,9 @@ async (page, { geometry, revision, command, fixtureHooks = false, captures } = {
   };
 
   async function select(index) {
+    const lang = await page.locator('html').getAttribute('lang');
     await settings.getByRole('button').nth(index).click();
-    await heading.filter({ hasText: names[await page.locator('html').getAttribute('lang')][index] }).waitFor();
+    await main.getByRole('heading', { level: 1, name: names[lang][index], exact: true }).waitFor();
   }
 
   async function viewport(width, scale) {
@@ -52,6 +53,19 @@ async (page, { geometry, revision, command, fixtureHooks = false, captures } = {
     await page.waitForFunction((lang) => document.documentElement.lang === lang, lang);
     for (const [width, scale] of [[960, 100], [480, 200]]) {
       await viewport(width, scale);
+      reports.push(await adapter.run({
+        page, scenario: ['settings-navigation', lang, width, scale].join('-'), component: 'Settings navigation',
+        subjects: { settings },
+        states: names[lang].map((name, index) => ({ name, apply: async () => {
+          await select(index);
+          await page.evaluate(() => window.scrollTo(0, 0));
+        } })),
+        invariants: [
+          { id: 'navigation-bounds-across-routes', kind: 'stable-bounds', subject: 'settings',
+            properties: ['x', 'y', 'width', 'height'] },
+        ],
+        revision, command,
+      }));
       for (const scheme of ['light', 'dark']) {
         await page.emulateMedia({ colorScheme: scheme, reducedMotion: 'reduce' });
         for (let i = 0; i < names[lang].length; i += 1) {
@@ -112,48 +126,110 @@ async (page, { geometry, revision, command, fixtureHooks = false, captures } = {
   await select(2);
 
   const modes = main.getByRole('radiogroup', { name: 'Update mode' });
-  await modes.getByRole('radio', { name: /^Ask me/ }).and(page.locator(':checked')).waitFor();
+  const automatic = modes.getByRole('radio', { name: /^Automatic/ });
+  const ask = modes.getByRole('radio', { name: /^Ask me/ });
+  const manual = modes.getByRole('radio', { name: /^Manual/ });
+  const installed = main.getByRole('region', { name: 'Installed build · simulated' });
+  const check = main.getByRole('button', { name: 'Check now' });
+  const review = main.getByRole('button', { name: 'Review build', exact: true });
+  const dialog = page.getByRole('dialog', { name: 'Confirm simulated installation' });
+  const install = dialog.getByRole('button', { name: 'Install this build' });
+  const downgrade = dialog.getByText('After returning to an earlier build, update mode becomes Manual.');
+  await ask.and(page.locator(':checked')).waitFor();
+
+  // The previously installed Dev build has lower precedence but was published later.
+  await main.getByRole('button', { name: 'Revert to previous version' }).click();
+  await dialog.getByText(/0\.0\.0-dev\.209.*0\.0\.0-dev\.208.*UI-208.*7:00 PM.*UTC/).waitFor();
+  if (!await downgrade.isVisible()) throw new Error('The previous Dev build is a downgrade by version');
+  await install.click();
+  await installed.getByText(/0\.0\.0-dev\.208/).waitFor();
+  await manual.and(page.locator(':checked')).waitFor();
+
+  // Stable has higher precedence despite its earlier publication. The reverse move is a downgrade.
+  await ask.click();
+  await ask.and(page.locator(':checked')).waitFor();
+  await check.click();
+  await review.click();
+  await dialog.getByText(/0\.0\.0-dev\.208.*0\.1\.0.*STABLE-1.*6:00 PM.*UTC/).waitFor();
+  if (await downgrade.isVisible()) throw new Error('The older Stable publication is an upgrade by version');
+  await install.click();
+  await installed.getByText(/0\.1\.0/).waitFor();
+  await ask.and(page.locator(':checked')).waitFor();
+
+  await automatic.click();
+  await automatic.and(page.locator(':checked')).waitFor();
   const channel = main.getByRole('combobox', { name: 'Release channel' });
   await channel.selectOption('dev');
   await page.waitForFunction(() => [...document.querySelectorAll('main select')].some((select) => select.value === 'dev'));
-  await main.getByRole('button', { name: 'Check now' }).click();
+  await check.click();
   await main.getByText('Build staged. Review the target to confirm installation.').waitFor();
-  await main.getByRole('button', { name: 'Review build', exact: true }).click();
-  const dialog = page.getByRole('dialog', { name: 'Confirm simulated installation' });
-  await dialog.getByText(/0\.0\.0-dev\.210.*UI-210/).waitFor();
+  await review.click();
+  await dialog.getByText(/0\.1\.0.*0\.0\.0-dev\.210.*UI-210.*6:00 PM.*UTC/).waitFor();
+  if (!await downgrade.isVisible()) throw new Error('The newer Dev publication is a downgrade by version');
   await page.keyboard.press('Escape');
   await dialog.waitFor({ state: 'hidden' });
-  await main.getByRole('button', { name: 'Review build', exact: true }).and(page.locator(':focus')).waitFor();
-  await main.getByRole('button', { name: 'Review build', exact: true }).click();
-  await dialog.getByRole('button', { name: 'Install this build' }).click();
+  await installed.getByText(/0\.1\.0/).waitFor();
+  await review.and(page.locator(':focus')).waitFor();
+  await review.click();
+  await install.click();
   await main.getByText('Simulated installation complete.').waitFor();
-  await main.getByRole('region', { name: 'Installed build · simulated' }).getByText(/0\.0\.0-dev\.210/).waitFor();
+  await installed.getByText(/0\.0\.0-dev\.210/).waitFor();
+  await manual.and(page.locator(':checked')).waitFor();
+  await ask.click();
+  await ask.and(page.locator(':checked')).waitFor();
   await main.getByRole('button', { name: /Retained Dev builds/ }).click();
   if (await main.getByRole('listitem').count() !== 10) throw new Error('Expected ten retained Dev builds');
   if (!await main.getByRole('button', { name: /Review.*0\.0\.0-dev\.204/ }).isDisabled()) {
     throw new Error('An incompatible build can be installed');
   }
   await main.getByRole('button', { name: /Review.*0\.0\.0-dev\.202/ }).click();
-  await dialog.getByRole('button', { name: 'Install this build' }).click();
+  await install.click();
   await main.getByText('This build failed simulated verification. Choose a different build.', { exact: true }).waitFor();
-  await main.getByRole('region', { name: 'Installed build · simulated' }).getByText(/0\.0\.0-dev\.210/).waitFor();
-  await modes.getByRole('radio', { name: /^Ask me/ }).and(page.locator(':checked')).waitFor();
+  await installed.getByText(/0\.0\.0-dev\.210/).waitFor();
+  await ask.and(page.locator(':checked')).waitFor();
   await screenshot('settings-updates-verification-rejected-en-dark-960-100', false);
   await main.getByRole('button', { name: /Review.*0\.0\.0-dev\.207/ }).click();
   await dialog.getByText(/0\.0\.0-dev\.207.*UI-207.*6:00 PM.*UTC/).waitFor();
-  await dialog.getByText('After returning to an earlier build, update mode becomes Manual.').waitFor();
+  await downgrade.waitFor();
   await screenshot('settings-updates-downgrade-en-dark-960-100', false);
-  await dialog.getByRole('button', { name: 'Install this build' }).click();
-  await modes.getByRole('radio', { name: /^Manual/ }).and(page.locator(':checked')).waitFor();
-  await main.getByRole('region', { name: 'Installed build · simulated' }).getByText(/0\.0\.0-dev\.207/).waitFor();
+  await install.click();
+  await manual.and(page.locator(':checked')).waitFor();
+  await installed.getByText(/0\.0\.0-dev\.207/).waitFor();
 
   if (fixtureHooks) {
     await page.evaluate(() => window.settingsFixture.disconnect());
     await settings.waitFor({ state: 'hidden' });
     await nav.getByRole('button', { name: 'Cooling' }).waitFor({ state: 'hidden' });
+    await installed.waitFor({ state: 'hidden' });
+    if (await page.title() !== 'PowerTamer (Exploration)') throw new Error('Mock identity changed on disconnect');
     await page.evaluate(() => window.settingsFixture.resync());
     await nav.getByRole('button', { name: 'Cooling' }).click();
     await main.getByRole('switch', { name: 'Cooling' }).and(page.locator(':checked')).waitFor();
+    await nav.getByRole('button', { name: 'Settings', exact: true }).click();
+    await select(2);
+    await check.and(page.locator(':enabled')).waitFor();
+    await installed.getByText(/0\.0\.0-dev\.209/).waitFor();
+
+    await nav.getByRole('button', { name: 'Tiers', exact: true }).click();
+    const limits = main.getByRole('button', { name: /^Custom Drowsy limits/ });
+    const expanded = limits.and(page.locator('[aria-expanded="true"]'));
+    await limits.click();
+    const dwell = main.getByRole('combobox', { name: 'Low load needed for' });
+    const draft = await dwell.evaluate((select) =>
+      [...select.options].find((option) => option.value && option.value !== select.value).value);
+    const writes = await page.evaluate(() => window.settingsFixture.requests.length);
+    await dwell.selectOption(draft);
+    await main.getByText('Unsaved limits', { exact: true }).waitFor();
+    await page.evaluate(() => window.settingsFixture.disconnect());
+    await nav.getByRole('button', { name: 'Cooling' }).waitFor({ state: 'hidden' });
+    await page.evaluate(() => window.settingsFixture.resync());
+    await nav.getByRole('button', { name: 'Cooling' }).waitFor();
+    if (!await expanded.isVisible() || await dwell.inputValue() !== draft) {
+      throw new Error('Reconnect discarded the integrated Tiers draft or closed its editor');
+    }
+    if (await page.evaluate(() => window.settingsFixture.requests.length) !== writes) {
+      throw new Error('Reconnect submitted the integrated Tiers draft');
+    }
   }
 
   await nav.getByRole('button', { name: 'Settings', exact: true }).click();

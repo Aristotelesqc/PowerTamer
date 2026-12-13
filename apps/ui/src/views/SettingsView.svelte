@@ -39,9 +39,9 @@
   const route = $derived(routes.find(({ id }) => id === page) ?? routes[0]!);
   const section = $derived(isSettingsPage(route.id) ? route.id : undefined);
   const navPage = $derived(route.parent ?? route.id);
-  const pageTitle = $derived(route.id === 'general' && admitted ? admitted.applicationTitle : route.title);
   const SettingsNavigation = $derived(admitted && (route.id === 'general' || route.parent === 'general')
     ? admitted.SettingsNavigation : undefined);
+  const settingsRoutes = $derived(routes.filter(({ id, parent }) => id === 'general' || parent === 'general'));
   const snapshot = $derived(section && $sections.snapshots[section]);
   const busy = $derived($sections.pending !== undefined || $sections.connection !== 'connected');
   const notice = $derived($sections.notice);
@@ -248,6 +248,14 @@
   <span class="pt-nav-icon pt-nav-glyph" aria-hidden="true">&#xE700;</span>
 {/snippet}
 
+{#snippet simulatedNotice()}
+  {#if mockLaunch && route.kind === 'integrated'}
+    <InfoBar title={t('ui-simulated')} message={t('ui-simulated-message')} />
+  {:else if simulated}
+    <small title={t('ui-simulated-message')}>{t('ui-simulated')}</small>
+  {/if}
+{/snippet}
+
 <div class="shell">
   <div class="navigation">
     <NavigationView label={t('ui-navigation')} {items} current={navPage} onSelect={selectPage} />
@@ -268,30 +276,25 @@
 
   <main aria-labelledby={headingId} bind:this={main}>
     <div class="page-header">
-      <h1 id={headingId} tabindex="-1" bind:this={heading}>{t(pageTitle)}</h1>
-      {#if mockLaunch && route.kind === 'integrated'}
-        <InfoBar title={t('ui-simulated')} message={t('ui-simulated-message')} />
-      {:else if simulated}
-        <small title={t('ui-simulated-message')}>{t('ui-simulated')}</small>
-      {/if}
+      <h1 id={headingId} tabindex="-1" bind:this={heading} class:settings-title={!!SettingsNavigation}>
+        {#if SettingsNavigation}
+          <!-- Reserve the tallest translated heading at this width and text scale. -->
+          {#each settingsRoutes as destination (destination.id)}
+            <span aria-hidden={destination.id !== route.id || undefined}>
+              {t(destination.id === 'general' ? admitted?.applicationTitle ?? destination.title : destination.title)}
+            </span>
+          {/each}
+        {:else}
+          {t(route.title)}
+        {/if}
+      </h1>
+      {#if !SettingsNavigation}{@render simulatedNotice()}{/if}
     </div>
-    {#if admitted && epoch}
-      {#key epoch}
-        <admitted.Scope {epoch}>
-          {@render pageContent()}
-        </admitted.Scope>
-      {/key}
-    {:else}
-      {@render pageContent()}
-    {/if}
-  </main>
-</div>
-
-{#snippet pageContent()}
     <div class="rows">
       {#if SettingsNavigation}
         <SettingsNavigation current={route.id}
           open={(id) => void selectPage(id)} />
+        {@render simulatedNotice()}
       {/if}
       <InfoBar open={!!pageNotice} title={pageNotice?.title ?? ''} tone={pageNotice?.tone}
         message={pageNotice?.message}
@@ -308,9 +311,16 @@
           {/if}
         {/snippet}
       </InfoBar>
-      {#if route.kind === 'exploratory' && admitted}
-        <admitted.Page {route} open={(id) => void selectPage(id)} />
-      {:else if snapshot}
+      {#if admitted && epoch}
+        {#key epoch}
+          <admitted.Scope {epoch}>
+            {#if route.kind === 'exploratory'}
+              <admitted.Page {route} open={(id) => void selectPage(id)} />
+            {/if}
+          </admitted.Scope>
+        {/key}
+      {/if}
+      {#if snapshot}
         {#if page === 'status'}
           <StatusPage {snapshot} {keepAwake} {busy} patch={client.patch} />
         {:else if page === 'general'}
@@ -348,7 +358,8 @@
         </div>
       {/if}
     </div>
-{/snippet}
+  </main>
+</div>
 
 <style>
   .shell {
@@ -390,6 +401,20 @@
   h1 {
     margin-block: 0;
     overflow-wrap: anywhere;
+  }
+
+  .settings-title {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    inline-size: 100%;
+  }
+
+  .settings-title span {
+    grid-area: 1 / 1;
+  }
+
+  .settings-title [aria-hidden="true"] {
+    visibility: hidden;
   }
 
   .rows {

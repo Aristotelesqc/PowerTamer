@@ -20,7 +20,8 @@ interface Build {
 const devBuilds: readonly Build[] = Array.from({ length: 10 }, (_, i) => ({
   version: '0.0.0-dev.' + (210 - i),
   label: 'UI-' + (210 - i),
-  published: '2026-12-' + (12 - i).toString().padStart(2, '0') + 'T18:00:00Z',
+  // Include a retained build published after its higher-precedence successor.
+  published: i === 2 ? '2026-12-11T19:00:00Z' : '2026-12-' + (12 - i).toString().padStart(2, '0') + 'T18:00:00Z',
   channel: 'dev',
   canInstall: i !== 6 && i !== 9,
   incompatible: i === 6,
@@ -58,8 +59,21 @@ export function buildFor(version: string | undefined): Build | undefined {
   return builds.find((build) => build.version === version);
 }
 
+function precedence(version: string): number[] {
+  // The mock uses only stable releases and ADR 0009's dev.<count> prereleases.
+  const [release, devCount] = version.split('+', 1)[0]!.split('-dev.');
+  return [...release!.split('.').map(Number), devCount === undefined ? Infinity : Number(devCount)];
+}
+
+function compareVersions(left: string, right: string): number {
+  const leftParts = precedence(left);
+  const rightParts = precedence(right);
+  const different = leftParts.findIndex((part, index) => part !== rightParts[index]);
+  return different === -1 ? 0 : leftParts[different]! - rightParts[different]!;
+}
+
 export function isDowngrade(current: Build | undefined, target: Build): boolean {
-  return current?.channel === target.channel && target.published < current.published;
+  return current !== undefined && compareVersions(target.version, current.version) < 0;
 }
 
 export function retainedBuilds(channel: Channel): readonly Build[] {
@@ -162,8 +176,10 @@ export function createUpdates(session: ReturnType<typeof explorationSession>) {
         publish({ phase: 'manual-ready', target });
       } else {
         if (!await stage(target) || closed) return;
-        // Unlike background promotion, a cross-channel move always needs a deliberate choice.
-        if (current.mode === 'automatic' && buildFor(current.installed)?.channel === current.channel) {
+        // Automatic mode only advances within the installed channel.
+        const installed = buildFor(current.installed);
+        if (current.mode === 'automatic' && installed?.channel === target.channel &&
+            compareVersions(target.version, installed.version) > 0) {
           await install(target, false);
         } else {
           publish({ phase: 'confirm' });

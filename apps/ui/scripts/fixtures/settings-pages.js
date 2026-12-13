@@ -240,7 +240,7 @@ const systemLanguage = new URLSearchParams(location.search).get('system') ?? 'en
 // ?profile=exploratory mounts the exploratory shell exactly as a mock-capable host would.
 const exploration = new URLSearchParams(location.search).get('profile') === 'exploratory'
   ? (await import('../../src/exploration/index.ts')).default : undefined;
-mount(SettingsView, { target: document.body, props: { systemLanguage, exploration } });
+mount(SettingsView, { target: document.body, props: { systemLanguage, exploration, mockLaunch: !!exploration } });
 // ?scenario=<id> starts the fixture in a named scenario (scenarios.js).
 const requestedScenario = new URLSearchParams(location.search).get('scenario');
 if (requestedScenario) {
