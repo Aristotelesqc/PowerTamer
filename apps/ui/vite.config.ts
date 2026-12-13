@@ -8,7 +8,9 @@ const cardVersions = {
   v1: ['./src/components/settings-card/v1.svelte', './src/styles/components/settings-card.css'],
   v2: ['./src/components/settings-card/v2.svelte', './src/styles/components/settings-card-v2.css'],
 } as const;
-const [cardComponent, cardStyle] = cardVersions[componentManifest['settings-card']];
+const cardVersion = componentManifest['settings-card'];
+const [cardComponent, cardStyle] = cardVersions[cardVersion];
+const [, labCardStyle] = cardVersions[cardVersion === 'v1' ? 'v2' : 'v1'];
 
 export default defineConfig({
   define: { __PT_EXPLORATION__: JSON.stringify(explorationAllowed(process.env)) },
@@ -16,6 +18,7 @@ export default defineConfig({
   resolve: { alias: {
     'pt-selected-settings-card': fileURLToPath(new URL(cardComponent, import.meta.url)),
     'pt-selected-settings-card-style': fileURLToPath(new URL(cardStyle, import.meta.url)),
+    'pt-unselected-settings-card-style': fileURLToPath(new URL(labCardStyle, import.meta.url)),
   } },
   clearScreen: false,
   // Dev only: lets the inspector map a rule in the injected stylesheet back to its source file and line.

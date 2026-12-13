@@ -19,6 +19,7 @@
 
 .pt-card-v2-footer {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   justify-items: end;
   border-block-start: var(--stroke-width) solid var(--stroke-card);
   background-color: var(--surface-card-secondary);

@@ -81,7 +81,7 @@ export function formatInspection(inspection) {
     `Rendered by: ${source ? `${source.file}:${source.line}` : 'unknown'}${ancestors?.length ? ` (inside ${ancestors.map(({ file, line }) => `${file}:${line}`).join(' < ')})` : ''}`,
     `Box: ${rect.width} x ${rect.height} px at (${rect.x}, ${rect.y}); padding ${sides(box.padding)}; margin ${sides(box.margin)}; border ${sides(box.border)}; gap ${box.gap[0]} / ${box.gap[1]}`,
   ];
-  if (inspection.component) lines.splice(2, 0, "Component: " + inspection.component.id + " · " + inspection.component.version);
+  if (inspection.component) lines.splice(2, 0, `Component: ${inspection.component.id} · ${inspection.component.version}`);
   const computed = Object.entries(inspection.computed).filter(([, value]) => value && value !== 'auto' && value !== 'normal' && value !== 'none' && value !== '0px');
   lines.push(`Computed: ${computed.map(([name, value]) => `${name}: ${value}`).join('; ')}`);
   if (rules) lines.push('Layout rules, in cascade order (the last declaration of a property wins):');

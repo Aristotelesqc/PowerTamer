@@ -571,6 +571,12 @@ A `SettingsCard` can stack its content below the heading for a single structured
 explanation. Use this for related definitions that should stay visible and could not fit
 in a trailing control slot.
 
+### Settings Card v2 (not selected)
+
+The header pairs an optional leading icon with a semibold title and optional caption. When the
+card has content, a divider separates the header from a footer on a secondary card surface.
+The footer aligns controls to the inline end and gives stacked content the full available width.
+
 ### Settings Group (`.pt-group`)
 
 - **Anatomy:** A `Body Strong` (`14 px` Semibold `600`) section heading (`margin-block: 1.25rem 0.5rem`) followed by a vertical stack of independent `.pt-card` rows separated by `0.25rem` (`4 px`) gaps.

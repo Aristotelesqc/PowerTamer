@@ -1,5 +1,5 @@
-@import "../src/styles/components/settings-card.css" layer(components);
-@import "../src/styles/components/settings-card-v2.css" layer(components);
+/* index.css already loads the selected version. */
+@import "pt-unselected-settings-card-style" layer(components);
 
 main { padding: var(--space-4); }
 

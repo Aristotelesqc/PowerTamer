@@ -8,7 +8,7 @@
 </script>
 
 <section class="pt-card" data-ui-component="settings-card" data-ui-version="v1" data-variant={variant} aria-labelledby={titleId}>
-  <div class="pt-card-heading">
+  <div class="pt-card-heading" data-ui-slot="heading">
     {#if icon}
       <span class="pt-card-icon" aria-hidden="true">{@render icon()}</span>
     {/if}
@@ -20,7 +20,7 @@
     </div>
   </div>
   {#if children}
-    <div class="pt-card-control">
+    <div class="pt-card-control" data-ui-slot="control">
       {@render children(titleId, description ? descriptionId : undefined)}
     </div>
   {/if}
