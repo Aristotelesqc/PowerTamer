@@ -261,14 +261,14 @@ impl MenuAction {
     pub const fn mock_all(keep_awake_enabled: bool) -> [Self; 9] {
         [
             Self::SetKeepAwake(!keep_awake_enabled),
-            Self::MockTogglePause,
-            Self::MockToggleAway,
-            Self::MockToggleDrowsy,
-            Self::MockSwitchLocale,
             Self::OpenLogs,
             Self::ToggleAutostart,
             Self::MockOpenSettings,
             Self::Quit,
+            Self::MockTogglePause,
+            Self::MockToggleAway,
+            Self::MockToggleDrowsy,
+            Self::MockSwitchLocale,
         ]
     }
 

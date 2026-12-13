@@ -2,10 +2,18 @@
 
 use tauri::{App, Manager, WebviewWindow};
 use windows_sys::Win32::Foundation::{HWND, LPARAM, WPARAM};
+use windows_sys::Win32::UI::Shell::SetCurrentProcessExplicitAppUserModelID;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CreateIconFromResourceEx, DestroyIcon, GetSystemMetrics, HICON, ICON_BIG, ICON_SMALL,
     LR_DEFAULTCOLOR, SM_CXICON, SM_CXSMICON, SendMessageW, WM_SETICON,
 };
+
+pub(crate) fn set_app_id(key: &str) -> Result<(), i32> {
+    let app_id: Vec<u16> = key.encode_utf16().chain([0]).collect();
+    // SAFETY: `app_id` is NUL-terminated UTF-16 and is set before creating any window.
+    let status = unsafe { SetCurrentProcessExplicitAppUserModelID(app_id.as_ptr()) };
+    if status < 0 { Err(status) } else { Ok(()) }
+}
 
 const APP_MOCK_SIZES: &[(i32, &[u8])] = &[
     (

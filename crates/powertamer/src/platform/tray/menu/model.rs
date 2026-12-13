@@ -37,7 +37,7 @@ fn icon(action: MenuAction) -> Icon {
         #[cfg(powertamer_mock)]
         MenuAction::MockToggleAway => Icon::Glyph(0xE708), // QuietHours (Moon).
         #[cfg(powertamer_mock)]
-        MenuAction::MockToggleDrowsy => Icon::Glyph(0xEBB8), // BatterySaver (Eco leaf).
+        MenuAction::MockToggleDrowsy => Icon::Glyph(0xEBB8), // MobBatterySaver2.
         #[cfg(powertamer_mock)]
         MenuAction::MockSwitchLocale => Icon::Glyph(0xE774), // Globe.
         #[cfg(powertamer_mock)]

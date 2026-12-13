@@ -14,7 +14,7 @@ mod webview;
 use accent::{AccentRamp, AccentSettings};
 use powertamer_contracts::windows_pipe::PipeTarget;
 #[cfg(powertamer_mock)]
-use powertamer_contracts::windows_pipe::{self, MockPipeTag, MockProfile};
+use powertamer_contracts::windows_pipe::{MockPipeTag, MockProfile};
 use std::ffi::OsString;
 use std::io;
 #[cfg(powertamer_mock)]
@@ -227,11 +227,19 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    let session = powertamer_contracts::windows_pipe::session_id();
+    let instance_key = match single_instance::instance_key(&target, session) {
+        Ok(key) => key,
+        Err(code) => {
+            show_startup_error(&catalog, &title, code);
+            return ExitCode::FAILURE;
+        }
+    };
     #[cfg(powertamer_mock)]
     let profile = match &target {
         PipeTarget::Real => None,
         PipeTarget::Mock(tag, launch_profile) => {
-            match mock_profile(tag, *launch_profile, windows_pipe::session_id()) {
+            match mock_profile(tag, *launch_profile, session) {
                 Ok(directory) => Some((directory, *launch_profile)),
                 Err(code) => {
                     show_startup_error(&catalog, &title, code);
@@ -248,17 +256,25 @@ fn main() -> ExitCode {
         title
     };
 
-    let instance_lock =
-        match single_instance::acquire(&target, powertamer_contracts::windows_pipe::session_id()) {
-            Ok(single_instance::AcquireResult::Owner(lock)) => {
-                std::sync::Arc::new(std::sync::Mutex::new(Some(lock)))
-            }
-            Ok(single_instance::AcquireResult::AlreadyRunningFocused) => return ExitCode::SUCCESS,
-            Err(code) => {
-                show_startup_error(&catalog, &title, code);
-                return ExitCode::FAILURE;
-            }
-        };
+    #[cfg(powertamer_mock)]
+    if profile.is_some()
+        && let Err(status) = mock_icon::set_app_id(&instance_key)
+    {
+        eprintln!("UI_MOCK_APP_ID_FAILED: {status:#010x}");
+        show_startup_error(&catalog, &title, "UI_MOCK_APP_ID_FAILED");
+        return ExitCode::FAILURE;
+    }
+
+    let instance_lock = match single_instance::acquire(&instance_key) {
+        Ok(single_instance::AcquireResult::Owner(lock)) => {
+            std::sync::Arc::new(std::sync::Mutex::new(Some(lock)))
+        }
+        Ok(single_instance::AcquireResult::AlreadyRunning) => return ExitCode::SUCCESS,
+        Err(code) => {
+            show_startup_error(&catalog, &title, code);
+            return ExitCode::FAILURE;
+        }
+    };
 
     // Check before Tauri creates a window so the error can be shown without WebView2.
     if !tauri::webview_version().is_ok_and(|version| webview::is_supported(&version)) {

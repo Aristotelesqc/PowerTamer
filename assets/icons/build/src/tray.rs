@@ -531,6 +531,31 @@ fn build_mock_glyph_layers(
 
     let (width, height) =
         expected_dims.ok_or_else(|| format!("{}: no roles configured", path.display()))?;
+    // Rasterize the Contrast Themes silhouette separately so the bolt can clear the badge
+    // halo while the regular color layers keep the original artwork.
+    let hc_svg = apply_mock_role_map(
+        &tokenized.replace(" data-hc-transform=", " transform="),
+        &config.roles,
+        |name| match name {
+            "mockFill" | "line" => "#FFFFFF",
+            _ => "#000000",
+        },
+    );
+    let mut hc = render_native_svg(&hc_svg, path)?;
+    for pixel in hc.pixels_mut() {
+        // White coverage excludes the black bolt, which becomes a transparent cutout.
+        let alpha = pixel.red();
+        *pixel = PremultipliedColorU8::from_rgba(alpha, alpha, alpha, alpha)
+            .expect("valid white alpha mask");
+    }
+    let hc_png = hc.encode_png().map_err(|err| {
+        format!(
+            "{}: failed to encode high-contrast PNG: {err}",
+            path.display()
+        )
+    })?;
+    files.insert(format!("tray/{stem}.hc.png"), hc_png);
+
     verify_mock_tint_composition(path, &tokenized, config, &layers, width, height)
 }
 

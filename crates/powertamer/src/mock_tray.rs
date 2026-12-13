@@ -40,7 +40,7 @@ pub(crate) fn run(
     tag: MockPipeTag,
     profile: MockProfile,
 ) -> Result<(), MockPipeError> {
-    let logger = Logger::open_or_degraded(None);
+    let logger = Logger::mock_stderr();
     let sync_hwnd = Arc::new(AtomicUsize::new(0));
     let cb_hwnd = Arc::clone(&sync_hwnd);
     let (pipe_handle, pipe_runner) =
@@ -290,10 +290,10 @@ impl<'a> MockWindowContext<'a> {
 
     fn execute_action(&self, hwnd: HWND, action: MenuAction) {
         match action {
-            MenuAction::SetKeepAwake(_) => {
-                if let Err(err) = self.pipe.toggle_keep_awake() {
+            MenuAction::SetKeepAwake(enabled) => {
+                if let Err(err) = self.pipe.set_keep_awake(enabled) {
                     self.logger.warn(
-                        "mock_keep_awake_toggle_failed",
+                        "mock_keep_awake_set_failed",
                         &[("code", FieldValue::Str(error_code_str(&err)))],
                     );
                 }

@@ -136,6 +136,7 @@ struct MockAssets {
     fill: Png,
     line: Png,
     bolt: Png,
+    high_contrast: Png,
     ring: Png,
     badges: [Png; 5],
 }
@@ -147,6 +148,7 @@ macro_rules! mock_assets {
             fill: png!($base, "-", $size, ".mockFill"),
             line: png!($base, "-", $size, ".line"),
             bolt: png!($base, "-", $size, ".mockBolt"),
+            high_contrast: png!($base, "-", $size, ".hc"),
             ring: png!("badge-ring-", $size),
             badges: [
                 png!("badge-error-", $size, ".critical"),
@@ -188,10 +190,6 @@ fn render_mock_pixels(
 ) -> Result<Vec<[u8; 4]>, Failure> {
     let assets = mock_assets(size, tiers_enabled);
     let decoder = PngDecoder::start()?;
-    let fill = decoder.alpha(assets.fill, size)?;
-    let line = decoder.alpha(assets.line, size)?;
-    let bolt = decoder.alpha(assets.bolt, size)?;
-
     let badge_role = match badge {
         Badge::Error => Some((0, palette.critical)),
         Badge::Warning => Some((1, palette.caution)),
@@ -207,16 +205,30 @@ fn render_mock_pixels(
             Ok((ring, mask, color))
         })
         .transpose()?;
-    Ok(compose_mock(
-        (size * size) as usize,
-        palette,
-        &fill,
-        &line,
-        &bolt,
-        overlay
-            .as_ref()
-            .map(|(ring, mask, color)| (ring.as_slice(), mask.as_slice(), *color)),
-    ))
+    let overlay = overlay
+        .as_ref()
+        .map(|(ring, mask, color)| (ring.as_slice(), mask.as_slice(), *color));
+    let pixel_count = (size * size) as usize;
+    if palette.is_high_contrast() {
+        let silhouette = decoder.alpha(assets.high_contrast, size)?;
+        Ok(compose(
+            pixel_count,
+            &[(&silhouette, palette.line)],
+            overlay,
+        ))
+    } else {
+        let fill = decoder.alpha(assets.fill, size)?;
+        let line = decoder.alpha(assets.line, size)?;
+        let bolt = decoder.alpha(assets.bolt, size)?;
+        Ok(compose_mock(
+            pixel_count,
+            palette.line,
+            &fill,
+            &line,
+            &bolt,
+            overlay,
+        ))
+    }
 }
 
 /// A decoded menu icon: square alpha coverage, `size` pixels wide.
@@ -490,6 +502,69 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[cfg(powertamer_mock)]
+    #[test]
+    fn high_contrast_mock_bolt_cutout_stays_separate_from_every_badge_halo() {
+        let decoder = PngDecoder::start().unwrap();
+        let mut failures = Vec::new();
+        for (theme, foreground) in [("hc-white", [255; 3]), ("hc-black", [0; 3])] {
+            let palette = Palette::new(false, [0; 3], None, Some(foreground));
+            for size in [16, 20, 24, 32] {
+                let width = size as usize;
+                for enabled in [false, true] {
+                    let assets = mock_assets(size, enabled);
+                    let fill = decoder.alpha(assets.fill, size).unwrap();
+                    let line = decoder.alpha(assets.line, size).unwrap();
+                    let bolt = decoder.alpha(assets.bolt, size).unwrap();
+                    let ring = decoder.alpha(assets.ring, size).unwrap();
+                    let solid = compose(
+                        width * width,
+                        &[
+                            (&fill, foreground),
+                            (&line, foreground),
+                            (&bolt, foreground),
+                        ],
+                        None,
+                    );
+                    let plain = render_mock_pixels(enabled, Badge::None, size, palette).unwrap();
+                    for badge in [
+                        Badge::Error,
+                        Badge::Warning,
+                        Badge::Readonly,
+                        Badge::Paused,
+                        Badge::KeepAwake,
+                    ] {
+                        let pixels = render_mock_pixels(enabled, badge, size, palette).unwrap();
+                        let mut has_cutout = false;
+                        let mut touches_halo = false;
+                        for (i, pixel) in pixels.iter().enumerate() {
+                            // Role-layer rounding can differ by two from direct SVG rasterization.
+                            if solid[i][3].saturating_sub(plain[i][3]) <= 2 {
+                                continue;
+                            }
+                            let (x, y) = (i % width, i / width);
+                            // Leave a pixel of clearance from the halo, including antialiasing.
+                            let near_halo =
+                                (y.saturating_sub(1)..=(y + 1).min(width - 1)).any(|row| {
+                                    (x.saturating_sub(1)..=(x + 1).min(width - 1))
+                                        .any(|col| ring[row * width + col] != 0)
+                                });
+                            touches_halo |= near_halo;
+                            has_cutout |= !near_halo && solid[i][3] == 255 && pixel[3] == 0;
+                        }
+                        if touches_halo || !has_cutout {
+                            failures.push(format!(
+                                "{theme} {size}px enabled={enabled} {badge:?}: \
+                                 touches_halo={touches_halo}, has_cutout={has_cutout}"
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
     }
 
     #[cfg(powertamer_mock)]

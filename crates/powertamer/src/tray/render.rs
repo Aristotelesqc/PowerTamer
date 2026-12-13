@@ -126,26 +126,17 @@ pub fn compose(
 #[cfg(any(powertamer_mock, test))]
 pub fn compose_mock(
     pixel_count: usize,
-    palette: Palette,
+    line_color: Rgb,
     fill: &[u8],
     line: &[u8],
     bolt: &[u8],
     badge: Option<(&[u8], &[u8], Rgb)>,
 ) -> Vec<Pixel> {
-    // High contrast omits the bolt fill so the silhouette is a crisp cutout inside the solid cube.
-    if palette.is_high_contrast() {
-        compose(
-            pixel_count,
-            &[(fill, palette.line), (line, palette.line)],
-            badge,
-        )
-    } else {
-        compose(
-            pixel_count,
-            &[(fill, MOCK_FILL), (line, palette.line), (bolt, MOCK_BOLT)],
-            badge,
-        )
-    }
+    compose(
+        pixel_count,
+        &[(fill, MOCK_FILL), (line, line_color), (bolt, MOCK_BOLT)],
+        badge,
+    )
 }
 
 #[cfg(test)]
@@ -237,7 +228,14 @@ mod tests {
         for light in [false, true] {
             let palette = Palette::new(light, Palette::DARK_BACKGROUND, None, None);
             assert!(!palette.is_high_contrast());
-            let pixels = compose_mock(3, palette, &[255, 0, 0], &[0, 255, 0], &[0, 0, 255], None);
+            let pixels = compose_mock(
+                3,
+                palette.line,
+                &[255, 0, 0],
+                &[0, 255, 0],
+                &[0, 0, 255],
+                None,
+            );
             assert_eq!(pixels[0], [MOCK_FILL[2], MOCK_FILL[1], MOCK_FILL[0], 255]);
             assert_eq!(
                 pixels[1],
@@ -245,16 +243,5 @@ mod tests {
             );
             assert_eq!(pixels[2], [MOCK_BOLT[2], MOCK_BOLT[1], MOCK_BOLT[0], 255]);
         }
-    }
-
-    #[test]
-    fn mock_composition_cuts_out_bolt_in_high_contrast() {
-        let fg = [255, 255, 255];
-        let palette = Palette::new(false, [0; 3], None, Some(fg));
-        assert!(palette.is_high_contrast());
-        let pixels = compose_mock(3, palette, &[255, 0, 0], &[0, 255, 0], &[0, 0, 255], None);
-        assert_eq!(pixels[0], [255, 255, 255, 255]);
-        assert_eq!(pixels[1], [255, 255, 255, 255]);
-        assert_eq!(pixels[2], [0, 0, 0, 0]);
     }
 }

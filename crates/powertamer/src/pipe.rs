@@ -148,9 +148,9 @@ impl MockPipeHandle {
         self.server.lock().unwrap().backend.tray_view()
     }
 
-    pub(crate) fn toggle_keep_awake(&self) -> Result<(), RpcError> {
+    pub(crate) fn set_keep_awake(&self, enabled: bool) -> Result<(), RpcError> {
         let mut server = self.server.lock().unwrap();
-        let snapshot = server.backend.toggle_tray_keep_awake()?;
+        let snapshot = server.backend.set_tray_keep_awake(enabled)?;
         server.publish(snapshot, None);
         Ok(())
     }

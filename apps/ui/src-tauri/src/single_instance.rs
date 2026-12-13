@@ -8,12 +8,13 @@ use windows_sys::Win32::Foundation::{
 };
 use windows_sys::Win32::System::Threading::CreateMutexW;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GetPropW, IsIconic, SW_RESTORE, SW_SHOW, SetForegroundWindow, SetPropW, ShowWindow,
+    EnumWindows, GetPropW, IsIconic, IsWindowVisible, SW_RESTORE, SetForegroundWindow, SetPropW,
+    ShowWindow,
 };
 
 pub(crate) enum AcquireResult {
     Owner(InstanceLock),
-    AlreadyRunningFocused,
+    AlreadyRunning,
 }
 
 pub(crate) struct InstanceLock {
@@ -73,11 +74,7 @@ pub(crate) fn instance_key(
     }
 }
 
-pub(crate) fn acquire(
-    target: &PipeTarget,
-    session: Option<u32>,
-) -> Result<AcquireResult, &'static str> {
-    let key = instance_key(target, session)?;
+pub(crate) fn acquire(key: &str) -> Result<AcquireResult, &'static str> {
     let mutex_name: Vec<u16> = OsStr::new(&format!("Local\\{key}.Mutex"))
         .encode_wide()
         .chain([0])
@@ -102,14 +99,14 @@ pub(crate) fn acquire(
         }));
     }
 
-    // SAFETY: Another instance owns the target mutex; release our handle after focusing it.
+    // SAFETY: Another instance owns the target mutex; release our handle before focusing it.
     unsafe { CloseHandle(handle) };
     focus_existing_window(&prop_name);
-    Ok(AcquireResult::AlreadyRunningFocused)
+    Ok(AcquireResult::AlreadyRunning)
 }
 
 fn focus_existing_window(prop_name: &[u16]) {
-    // Another process may have just acquired the mutex before registering its HWND property.
+    // The owner may still be registering its window or waiting for the frontend to mount.
     for attempt in 0..10 {
         let mut target: HWND = null_mut();
         let mut search = SearchState {
@@ -123,12 +120,12 @@ fn focus_existing_window(prop_name: &[u16]) {
         if !target.is_null() {
             // SAFETY: `target` is a live top-level window found by `EnumWindows`.
             unsafe {
-                let cmd = if IsIconic(target) != 0 {
-                    SW_RESTORE
-                } else {
-                    SW_SHOW
-                };
-                ShowWindow(target, cmd);
+                if IsWindowVisible(target) == 0 {
+                    continue;
+                }
+                if IsIconic(target) != 0 {
+                    ShowWindow(target, SW_RESTORE);
+                }
                 SetForegroundWindow(target);
             }
             return;
@@ -148,7 +145,8 @@ unsafe extern "system" fn enum_proc(hwnd: HWND, lparam: LPARAM) -> i32 {
     let state = unsafe { &mut *(lparam as *mut SearchState) };
     // SAFETY: `state.prop_name` is a valid nul-terminated UTF-16 string throughout `EnumWindows`.
     let marker = unsafe { GetPropW(hwnd, state.prop_name) };
-    if !marker.is_null() {
+    // SAFETY: `hwnd` is the current enumeration candidate. Startup shows its own window.
+    if !marker.is_null() && unsafe { IsWindowVisible(hwnd) } != 0 {
         // SAFETY: `state.found` points to caller stack `HWND`.
         unsafe { *state.found = hwnd };
         return 0;

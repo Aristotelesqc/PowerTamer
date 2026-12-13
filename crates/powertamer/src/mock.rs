@@ -140,13 +140,17 @@ impl MockStore {
     }
 
     #[cfg(powertamer_mock)]
-    pub(crate) fn toggle_tray_keep_awake(&mut self) -> RpcResult<SectionSnapshot> {
-        let next = !self.tray_view().keep_awake_enabled;
+    pub(crate) fn set_tray_keep_awake(&mut self, enabled: bool) -> RpcResult<SectionSnapshot> {
         self.patch(PatchParams {
             section: "keep_awake".into(),
             expected_revision: None,
             profile_id: None,
-            patches: BTreeMap::from([("enabled".into(), Patch::Override { value: json!(next) })]),
+            patches: BTreeMap::from([(
+                "enabled".into(),
+                Patch::Override {
+                    value: json!(enabled),
+                },
+            )]),
         })
     }
 

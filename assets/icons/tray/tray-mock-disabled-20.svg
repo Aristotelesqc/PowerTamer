@@ -10,7 +10,7 @@
   <polygon points="4.5,1.5 18.5,1.5 18.5,15.5 15.5,18.5 1.5,18.5 1.5,4.5" fill="#744DA9"/>
   <polygon points="4.5,1.5 18.5,1.5 18.5,15.5 15.5,18.5 1.5,18.5 1.5,4.5" stroke="#E5E7EB" stroke-width="1" stroke-linejoin="round"/>
   <path d="M 1.5,4.5 L 15.5,4.5 L 18.5,1.5 M 15.5,4.5 L 15.5,18.5" stroke="#E5E7EB" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>
-  <polygon points="10.25,5 5,12 8.5,12 7.75,17 13,10 9.5,10" fill="#FCE100"/>
+  <polygon points="10.25,5 5,12 8.5,12 7.75,17 13,10 9.5,10" fill="#FCE100" data-hc-transform="translate(-1.25 4.25) scale(0.75)"/>
 </g>
 <line x1="1.5" y1="1.5" x2="18.5" y2="18.5" stroke="#E5E7EB" stroke-width="1" stroke-linecap="round"/>
 </svg>
