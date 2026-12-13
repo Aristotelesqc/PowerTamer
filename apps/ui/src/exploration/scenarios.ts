@@ -1,3 +1,12 @@
+import { exploratoryScenarios } from '../scenario-catalogue';
+
+/** Connection-scoped adapter key for the selected machine scenario. */
+export const scenarioKey = 'scenario.selected';
+
+export const scenarioIds = exploratoryScenarios.ids;
+export type ScenarioId = (typeof scenarioIds)[number];
+export const defaultScenario = exploratoryScenarios.defaultId;
+
 export type Reading<T> =
   | { state: 'fresh' | 'stale'; value: T }
   | { state: 'loading' | 'error' | 'unavailable' };
@@ -113,11 +122,8 @@ export const scenarios = {
     graphics: [{ ...iGpu, load: { state: 'error' } }],
     cooling: { ...hybrid.cooling, fanSpeed: { state: 'loading' } },
   },
-} as const satisfies Record<string, Scenario>;
+} as const satisfies Record<ScenarioId, Scenario>;
 
-export type ScenarioId = keyof typeof scenarios;
-export const defaultScenario: ScenarioId = 'hybrid';
-export const scenarioIds = Object.keys(scenarios) as ScenarioId[];
 export function isScenarioId(value: unknown): value is ScenarioId {
-  return typeof value === 'string' && Object.hasOwn(scenarios, value);
+  return scenarioIds.some((id) => id === value);
 }

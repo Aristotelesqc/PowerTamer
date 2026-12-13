@@ -47,7 +47,7 @@
       {#each scenario.monitors as monitor (monitor.id)}
         <div><dt>{t('exploration-monitor-' + monitor.id)}</dt>
           <dd>{t('exploration-monitor-detail', {
-            width: formatNumber(monitor.resolution[0]), height: formatNumber(monitor.resolution[1]),
+            width: monitor.resolution[0], height: monitor.resolution[1],
             state: t('exploration-monitor-' + monitor.state),
           })}</dd></div>
       {/each}
