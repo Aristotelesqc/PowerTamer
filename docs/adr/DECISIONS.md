@@ -54,6 +54,7 @@ marks a change that is accepted but not yet in effect.
 | [0023](0023-main-application-interface.md) Main application interface | accepted | — |
 | [0024](0024-tray-menu-composition.md) Tray menu composition | proposed, not in force | — (builds on 0003, 0006 §3 as partially superseded by 0019, and 0018; supersedes nothing) |
 | [0025](0025-update-modes-pinning-downgrade.md) Update modes, pinning and downgrade | accepted | — |
+| [0028](0028-in-app-mock-launcher.md) In-app isolated mock launcher | proposed, not in force | — (extends 0018 §§2–3, 0022 §§1–3, and ADR 0027 #265; supersedes nothing) |
 
 ## Process and repository
 
@@ -317,3 +318,8 @@ Not in force until accepted.
 - [ADR 0024](0024-tray-menu-composition.md): the core renders the tray menu with
   Windows.UI.Composition (XAML menu acrylic, corners, shadow, stroke and motion), falling
   back to the GDI renderer and then the classic menu (#206).
+- [ADR 0028](0028-in-app-mock-launcher.md): in mock-capable builds (`local`, `pr`, `dev`), when
+  `developer_mode` is enabled, the real core exposes an in-app isolated mock launcher in both its
+  tray menu and `powertamer-ui`, allowing explicit launch of `conformance` (`dev-conformance`) or
+  `exploratory` (`dev-exploratory`) mock pairs while keeping `powertamer-ui.exe` free of
+  child-process spawning and compiling all launcher support out of `stable` (#180, #226, #248).
