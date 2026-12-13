@@ -257,11 +257,11 @@ browser run: geometry only, never visual evidence. The native window still runs 
 
 ## Scenario catalogue
 
-[`src/scenario-catalogue.ts`](src/scenario-catalogue.ts) defines scenario IDs and where they apply.
-The browser laboratory uses the catalogue descriptions for fixture discovery. The exploratory
-selector uses the localized `exploration-scenario-<id>` labels. The frontend tests check that
-every catalogue ID has an implementation for its path. The two sets currently describe different
-states and share discovery only ([ADR 0022 §4](../../docs/adr/0022-mock-profiles.md#4-scenarios-and-promotion)).
+[`src/scenario-catalogue.ts`](src/scenario-catalogue.ts) defines each scenario's ID, adapter,
+description key and applicable routes. The gallery shows both sets. It runs browser scenarios in
+its preview and lists machine scenarios under “Verified exploratory mock only”. The machine
+entries use the same localized labels as the exploratory selector. Each adapter owns its fixture
+implementation ([ADR 0022 §4](../../docs/adr/0022-mock-profiles.md#4-scenarios-and-promotion)).
 
 ### Exploratory machine scenarios
 
@@ -270,7 +270,8 @@ Graphics, Cooling, Monitors, Profiles, and Who controls what. The fixtures in
 [`src/exploration/scenarios.ts`](src/exploration/scenarios.ts) describe the same hardware, readout quality and
 profile across those destinations. The Tauri exploration adapter retains only
 the chosen scenario ID for the current connection. Reconnecting starts at the
-default. Integrated sections still use the isolated core's normal snapshots.
+default. The catalogue also includes Home (`status`) and Activity as destinations for their
+exploratory views (#256 and #257). Integrated sections still use the isolated core's normal snapshots.
 Stable builds exclude exploratory scenarios and their labels.
 
 Run the browser contract with pnpm --dir apps/ui test:geometry -- --only

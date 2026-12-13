@@ -2,11 +2,16 @@ import { fileURLToPath } from 'node:url';
 import { svelte } from '@sveltejs/vite-plugin-svelte';
 import { defineConfig } from 'vite';
 import { explorationAllowed } from './channel';
+import { exploratoryScenarios } from './src/scenario-catalogue';
 
 const exploration = explorationAllowed(process.env);
 
 export default defineConfig({
-  define: { __PT_EXPLORATION__: JSON.stringify(exploration) },
+  define: {
+    __PT_EXPLORATION__: JSON.stringify(exploration),
+    // Project only the machine selector metadata into mock-capable app builds.
+    __PT_EXPLORATORY_SCENARIOS__: JSON.stringify(exploration ? exploratoryScenarios : null),
+  },
   plugins: [svelte()],
   clearScreen: false,
   // Dev only: lets the inspector map a rule in the injected stylesheet back to its source file and line.
