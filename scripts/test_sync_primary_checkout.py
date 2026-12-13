@@ -226,6 +226,28 @@ class SyncPrimaryCheckoutTests(unittest.TestCase):
         self.assertEqual(git(self.primary, "rev-parse", "HEAD"), pinned_dev)
         self.assertEqual((self.primary / "AGENTS.md").read_text(encoding="utf-8"), "rules v2\n")
 
+    def test_fetches_pinned_commit_when_remote_tracking_ref_moves(self) -> None:
+        _, pinned_main = self._advance_remote_branches()
+        git(self.primary, "fetch", "origin")
+        git(self.publisher, "switch", "main")
+        newer_main = git_commit_file(
+            self.publisher, "AGENTS.md", "rules v3\n", "docs: advance main again"
+        )
+        git(self.publisher, "push", "origin", "main")
+        run_git = SYNC.run_git
+
+        def move_ref_before_local_fetch(repo_path, args):
+            if args[0] == "fetch" and "." in args:
+                git(self.primary, "fetch", "origin")
+            return run_git(repo_path, args)
+
+        with patch.object(SYNC, "run_git", side_effect=move_ref_before_local_fetch):
+            rc, out, err = self._run_sync("--no-fetch", "--branches", "main")
+
+        self.assertEqual(rc, 0, msg=f"stdout:\n{out}\nstderr:\n{err}")
+        self.assertEqual(git(self.primary, "rev-parse", "refs/remotes/origin/main"), newer_main)
+        self.assertEqual(git(self.primary, "rev-parse", "refs/heads/main"), pinned_main)
+
     def test_refuses_cleanly_when_primary_checkout_has_tracked_dirty_changes(self) -> None:
         self._advance_remote_branches()
         (self.primary / "AGENTS.md").write_text("local uncommitted edit\n", encoding="utf-8")

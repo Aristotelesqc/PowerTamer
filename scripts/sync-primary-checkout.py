@@ -343,7 +343,7 @@ def sync_branch(
         )
 
     # Let Git refuse a destination branch that became checked out after discovery.
-    proc = run_git(primary_path, ["fetch", "--no-write-fetch-head", ".", f"{remote_ref}:{local_ref}"])
+    proc = run_git(primary_path, ["fetch", "--no-write-fetch-head", ".", f"{remote_oid}:{local_ref}"])
     if proc.returncode != 0:
         return BranchSyncResult(
             branch=branch,
