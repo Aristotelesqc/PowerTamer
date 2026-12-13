@@ -329,6 +329,10 @@ interface, not a settings-only window ([ADR 0023](docs/adr/0023-main-application
 - One owner per rule: `.pt-*` primitives in `src/styles/components/*.css`; no `<style>` in
   `src/components/*.svelte`; view `<style>` blocks are for local layout only and land in
   `@layer views`.
+- A primitive with several reviewed versions (`.pt-<name>` for `v1`, `.pt-<name>-v<N>` after) has
+  one stylesheet per version; the build manifest selects one through an alias imported by
+  `index.css` ([ADR 0026](docs/adr/0026-component-version-selection.md)). Find versioned parts in
+  tests through `data-ui-component` and `data-ui-slot`, not version classes.
 - `src/styles/index.css` holds the only `@layer` statement and `src/styles/properties.css` holds
   every `@property`. Never write `@layer`, `@property` or `:global()` anywhere else.
 - No raw color or magic number outside `tokens.css`: elsewhere, use its tokens (which carry the
