@@ -5,8 +5,9 @@
   import Select from '../../components/Select.svelte';
   import SettingsCard from '../../components/SettingsCard.svelte';
   import SettingsExpander from '../../components/SettingsExpander.svelte';
+  import ToggleSwitch from '../../components/ToggleSwitch.svelte';
   import { formatUtcDate, t } from '../../i18n.svelte';
-  import { buildFor, channels, isDowngrade, modes, phases, retainedBuilds, useUpdates } from './update-session';
+  import { buildFor, channels, isDowngrade, latestStable, modes, phases, retainedBuilds, useUpdates } from './update-session';
 
   const updates = useUpdates();
   const installed = $derived(buildFor($updates.installed)!);
@@ -22,7 +23,11 @@
   const retained = $derived(retainedBuilds($updates.channel));
   let expanded = $state(false);
   let target = $state<ReturnType<typeof buildFor>>();
+  let developerOpen = $state(false);
+  // Kept after closing so the dialog text does not change while it fades out.
+  let developerKind = $state<'enable' | 'disable'>('enable');
   let trigger: HTMLElement | undefined;
+  const stableTarget = latestStable();
 
   function buildCopy(build: NonNullable<typeof target>, includeTime = false) {
     return { version: build.version, label: build.label, published: formatUtcDate(build.published, includeTime) };
@@ -31,6 +36,26 @@
   function review(build: NonNullable<typeof target>): void {
     trigger = document.activeElement instanceof HTMLElement ? document.activeElement : undefined;
     target = build;
+  }
+
+  function requestDeveloper(requested: boolean): void {
+    trigger = document.activeElement instanceof HTMLElement ? document.activeElement : undefined;
+    // On Stable, turning it off only hides the controls (ADR 0027 §4); on Dev it is a switch.
+    if (!requested && $updates.channel !== 'dev') {
+      void updates.setDeveloper(false);
+      return;
+    }
+    developerKind = requested ? 'enable' : 'disable';
+    developerOpen = true;
+  }
+
+  function closeDeveloper(reason: 'close' | 'escape' | 'primary'): void {
+    developerOpen = false;
+    if (reason === 'primary' && !disabled) {
+      if (developerKind === 'enable') void updates.setDeveloper(true);
+      else void updates.leaveDev();
+    }
+    if (trigger?.checkVisibility()) trigger.focus();
   }
 
   function close(reason: 'close' | 'escape' | 'primary'): void {
@@ -66,14 +91,6 @@
 
 <RadioGroup title={t('exploration-updates-mode')} value={$updates.mode} options={modeOptions} {disabled}
   onRequestChange={(mode) => updates.setMode(mode as typeof $updates.mode)} />
-<SettingsCard title={t('exploration-updates-channel')} description={t('exploration-updates-channel-description')}>
-  {#snippet children(_, descriptionId)}
-    <Select label={t('exploration-updates-channel')} hideLabel describedBy={descriptionId}
-      value={$updates.channel} options={channelOptions} {disabled}
-      onRequestChange={(channel) => updates.setChannel(channel as typeof $updates.channel)} />
-  {/snippet}
-</SettingsCard>
-
 <SettingsCard title={t('exploration-updates-previous')} description={previous
   ? t('exploration-updates-build', buildCopy(previous)) : t('exploration-updates-no-previous')}>
   {#snippet children()}
@@ -82,7 +99,22 @@
   {/snippet}
 </SettingsCard>
 
-{#if $updates.channel === 'dev'}
+<SettingsCard title={t('exploration-updates-developer')} description={t('exploration-updates-developer-description')}>
+  {#snippet children(titleId, descriptionId)}
+    <ToggleSwitch labelledBy={titleId} describedBy={descriptionId} checked={$updates.developer} {disabled}
+      onLabel={t('ui-on')} offLabel={t('ui-off')} onRequestChange={requestDeveloper} />
+  {/snippet}
+</SettingsCard>
+
+{#if $updates.developer}
+<SettingsCard title={t('exploration-updates-channel')} description={t('exploration-updates-channel-description')}>
+  {#snippet children(_, descriptionId)}
+    <Select label={t('exploration-updates-channel')} hideLabel describedBy={descriptionId}
+      value={$updates.channel} options={channelOptions} {disabled}
+      onRequestChange={(channel) => updates.setChannel(channel as typeof $updates.channel)} />
+  {/snippet}
+</SettingsCard>
+
 <SettingsExpander title={t('exploration-updates-retained')} description={t('exploration-updates-retained-description')}
   {expanded} onRequestExpanded={(value) => { expanded = value; }}>
   <ul class="history">
@@ -99,9 +131,19 @@
     {/each}
   </ul>
 </SettingsExpander>
-{:else}
-<SettingsCard title={t('exploration-updates-retained')} description={t('exploration-updates-retained-stable')} />
 {/if}
+
+<Dialog open={developerOpen}
+  title={t(developerKind === 'disable' ? 'exploration-updates-developer-disable-title' : 'exploration-updates-developer-enable-title')}
+  closeLabel={t('exploration-updates-cancel')}
+  primary={{ label: t(developerKind === 'disable' ? 'exploration-updates-developer-disable' : 'exploration-updates-developer-enable'), disabled }}
+  onRequestClose={closeDeveloper}>
+  {#if developerKind === 'disable'}
+    <p>{t('exploration-updates-developer-disable-body', { current: installed.version, ...buildCopy(stableTarget, true) })}</p>
+  {:else}
+    <p>{t('exploration-updates-developer-enable-body')}</p>
+  {/if}
+</Dialog>
 
 <Dialog open={!!target} title={t('exploration-updates-confirm-title')} closeLabel={t('exploration-updates-cancel')}
   primary={target?.canInstall ? { label: t('exploration-updates-install'), disabled } : undefined} onRequestClose={close}>

@@ -158,7 +158,29 @@ async (page, { geometry, revision, command, fixtureHooks = false, captures } = {
 
   await automatic.click();
   await automatic.and(page.locator(':checked')).waitFor();
+  // ADR 0027: channel choice and the list of builds exist only in developer mode.
+  const developer = main.getByRole('switch', { name: 'Developer mode' });
   const channel = main.getByRole('combobox', { name: 'Release channel' });
+  if (await channel.count() || await main.getByRole('button', { name: /Retained builds/ }).count()) {
+    throw new Error('Channel choice and build list must stay hidden while developer mode is off');
+  }
+  if (!await main.getByRole('button', { name: 'Revert to previous version' }).isVisible()) {
+    throw new Error('Reverting to the previous build must stay available without developer mode');
+  }
+  const enableDialog = page.getByRole('dialog', { name: 'Turn on developer mode?' });
+  await developer.click();
+  await enableDialog.waitFor();
+  await page.keyboard.press('Escape');
+  await enableDialog.waitFor({ state: 'hidden' });
+  if (await developer.isChecked()) throw new Error('Cancelling must leave developer mode off');
+  await developer.click();
+  await enableDialog.getByRole('button', { name: 'Turn on' }).click();
+  await developer.and(page.locator(':checked')).waitFor();
+  await channel.waitFor();
+  if (await channel.inputValue() !== 'stable') throw new Error('Turning developer mode on must not change the channel');
+  await main.getByRole('button', { name: /Retained builds/ }).click();
+  if (await main.getByRole('listitem').count() !== 2) throw new Error('Expected the retained Stable releases');
+  await main.getByRole('button', { name: /Retained builds/ }).click();
   await channel.selectOption('dev');
   await page.waitForFunction(() => [...document.querySelectorAll('main select')].some((select) => select.value === 'dev'));
   await check.click();
@@ -177,7 +199,7 @@ async (page, { geometry, revision, command, fixtureHooks = false, captures } = {
   await manual.and(page.locator(':checked')).waitFor();
   await ask.click();
   await ask.and(page.locator(':checked')).waitFor();
-  await main.getByRole('button', { name: /Retained Dev builds/ }).click();
+  await main.getByRole('button', { name: /Retained builds/ }).click();
   if (await main.getByRole('listitem').count() !== 10) throw new Error('Expected ten retained Dev builds');
   if (!await main.getByRole('button', { name: /Review.*0\.0\.0-dev\.204/ }).isDisabled()) {
     throw new Error('An incompatible build can be installed');
@@ -195,6 +217,22 @@ async (page, { geometry, revision, command, fixtureHooks = false, captures } = {
   await install.click();
   await manual.and(page.locator(':checked')).waitFor();
   await installed.getByText(/0\.0\.0-dev\.207/).waitFor();
+
+  // Turning developer mode off on Dev is one confirmed switch to Stable. It is not a downgrade
+  // and leaves the update mode alone.
+  const leaveDialog = page.getByRole('dialog', { name: 'Return to Stable?' });
+  await developer.click();
+  await leaveDialog.getByText(/0\.0\.0-dev\.207.*0\.1\.0.*STABLE-1.*6:00 PM.*UTC/).waitFor();
+  await page.keyboard.press('Escape');
+  await leaveDialog.waitFor({ state: 'hidden' });
+  await developer.and(page.locator(':checked')).waitFor();
+  await installed.getByText(/0\.0\.0-dev\.207/).waitFor();
+  await developer.click();
+  await leaveDialog.getByRole('button', { name: 'Return to Stable' }).click();
+  await installed.getByText(/0\.1\.0/).waitFor();
+  await developer.and(page.locator(':not(:checked)')).waitFor();
+  await channel.waitFor({ state: 'hidden' });
+  await manual.and(page.locator(':checked')).waitFor();
 
   if (fixtureHooks) {
     await page.evaluate(() => window.settingsFixture.disconnect());
