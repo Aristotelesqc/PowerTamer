@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
 import test from 'node:test';
 import { CONTRACTS, selectContracts } from './contracts.mjs';
+import { integratedRoutes } from '../../src/routes.ts';
+import { browserScenarios } from '../../src/scenario-catalogue.ts';
 
 const scripts = new URL('../', import.meta.url);
 
@@ -33,13 +35,18 @@ test('selectContracts filters by name or tag and rejects unknown words', () => {
   assert.throws(() => selectContracts(CONTRACTS, ['nonsense']), /Unknown contract or tag: nonsense/);
 });
 
-test('every scenario has a description and the destinations that show it', async () => {
-  const { SCENARIOS, SCENARIO_INFO } = await import('../fixtures/scenarios.js');
-  assert.ok(Object.keys(SCENARIOS).length >= 10);
-  for (const [id, info] of Object.entries(SCENARIO_INFO)) {
+test('browser scenario discovery maps each catalogue entry to its operation and destinations', async () => {
+  const { SCENARIO_IDS, SCENARIO_INFO, scenarioOperations } = await import('../fixtures/scenarios.js');
+  assert.deepEqual(SCENARIO_IDS, Object.keys(browserScenarios));
+  assert.deepEqual(Object.keys(SCENARIO_INFO), SCENARIO_IDS);
+  assert.deepEqual(Object.keys(scenarioOperations).sort(), [...SCENARIO_IDS].sort());
+  assert.ok(SCENARIO_IDS.length >= 10);
+  for (const [id, { description, pages }] of Object.entries(browserScenarios)) {
     assert.match(id, /^[a-z-]+$/);
-    assert.ok(info.description.length > 10, `${id} has a description`);
-    assert.ok(info.pages.length > 0 && info.pages.every((page) => [0, 1, 2, 3].includes(page)), `${id} pages`);
-    assert.equal(typeof SCENARIOS[id].apply, 'function');
+    assert.ok(description.length > 10, `${id} has a description`);
+    assert.ok(pages.length > 0, `${id} has destinations`);
+    assert.equal(SCENARIO_INFO[id].description, description);
+    assert.deepEqual(SCENARIO_INFO[id].pages.map((index) => integratedRoutes[index]?.id), pages, `${id} pages`);
+    assert.equal(typeof scenarioOperations[id], 'function');
   }
 });

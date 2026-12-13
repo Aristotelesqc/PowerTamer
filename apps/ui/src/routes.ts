@@ -32,7 +32,7 @@ export type TreeEntry =
 /** Loaded only for the exploratory mock profile, from a module that `stable` builds do not contain. */
 export interface ExplorationModule {
   tree: readonly TreeEntry[];
-  Page: Component<{ route: RouteView }>;
+  Page: Component<{ route: RouteView; epoch?: string }>;
   Observation: Component<{ epoch: string; view?: 'activity' | 'notice'; openActivity?: () => void }>;
   windowTitle: string;
   /** Message ids. */

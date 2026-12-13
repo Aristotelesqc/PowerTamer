@@ -5,6 +5,7 @@
   import SettingsCard from '../../components/SettingsCard.svelte';
   import ToggleSwitch from '../../components/ToggleSwitch.svelte';
   import { admitted, explorationSession } from '../../exploration/admission';
+  import { defaultScenario, isScenarioId, scenarioKey, scenarios } from '../../exploration/scenarios';
   import { t } from '../../i18n.svelte';
 
   let { epoch, view = 'activity', openActivity }: {
@@ -27,7 +28,10 @@
   let request: ((enabled: boolean) => Promise<void>) | undefined;
 
   const active = $derived(!!run && run.stopped === undefined);
-  const phase = $derived(!run || !active ? 'off' : now < run.started + drainDuration ? 'entering' : run.recovery);
+  const pending = $derived(run?.stopped !== undefined &&
+    (run.recovery === 'unresolved' || run.stopped < run.started + drainDuration));
+  const phase = $derived(pending ? 'pending' : !run || !active ? 'off'
+    : now < run.started + drainDuration ? 'entering' : run.recovery);
   const decisionTime = $derived(run && run.recovery === 'settled' && (run.stopped ?? now) >= run.started + drainDuration
     ? run.started + drainDuration : undefined);
 
@@ -68,9 +72,11 @@
       try {
         let next: Run;
         if (enabled) {
-          const scenario = await session.read('scenario.selected');
-          next = { started: Date.now(), recovery: scenario === 'external-control' || scenario === 'monitor-loss'
-            ? 'unresolved' : 'settled' };
+          const selected = await session.read(scenarioKey);
+          const scenario = scenarios[isScenarioId(selected) ? selected : defaultScenario];
+          const unresolved = scenario.processor.owner !== 'system' || scenario.cooling.control === 'other-tool'
+            || scenario.monitors.some((monitor) => monitor.state === 'missing');
+          next = { started: Date.now(), recovery: unresolved ? 'unresolved' : 'settled' };
         } else {
           if (!run) return;
           next = { ...run, stopped: Date.now() };
@@ -99,10 +105,11 @@
         onLabel={t('ui-on')} offLabel={t('ui-off')} onRequestChange={(value) => { void request?.(value); }} />
     {/snippet}
   </SettingsCard>
-  <InfoBar open={ready} tone={phase === 'unresolved' ? 'caution' : 'info'} title={t('observation-state-' + phase)}
+  <InfoBar open={ready} tone={pending || phase === 'unresolved' ? 'caution' : 'info'} title={t('observation-state-' + phase)}
     message={t('observation-detail-' + phase)} />
   <SettingsCard title={t('observation-decisions')} variant="stacked">
     {#if decisionTime !== undefined}
+      {#if !active}<p>{t('observation-previous')}</p>{/if}
       <ol class="decisions">
         <li>
           <time datetime={new Date(decisionTime).toISOString()}>{t('observation-time', { at: decisionTime })}</time>
@@ -111,16 +118,18 @@
         </li>
       </ol>
     {:else}
-      <p>{t(phase === 'unresolved' ? 'observation-no-unresolved' : 'observation-no-decisions')}</p>
+      <p>{t(pending || phase === 'unresolved' ? 'observation-no-unresolved' : 'observation-no-decisions')}</p>
     {/if}
   </SettingsCard>
-{:else if active}
-  <InfoBar tone={phase === 'unresolved' ? 'caution' : 'info'} title={t('observation-state-' + phase)}
+{:else if active || pending}
+  <InfoBar tone={pending || phase === 'unresolved' ? 'caution' : 'info'} title={t('observation-state-' + phase)}
     message={t('observation-detail-' + phase)}>
     {#snippet action()}
       <div class="actions">
         <Button onclick={openActivity}>{t('observation-open')}</Button>
-        <Button aria-disabled={busy || undefined} onclick={() => { void request?.(false); }}>{t('observation-stop')}</Button>
+        {#if active}
+          <Button aria-disabled={busy || undefined} onclick={() => { void request?.(false); }}>{t('observation-stop')}</Button>
+        {/if}
       </div>
     {/snippet}
   </InfoBar>

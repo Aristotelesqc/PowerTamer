@@ -63,6 +63,12 @@ async (page, { geometry, revision, command, fixtureHooks = false, captures } = {
   await main.getByText('Observation is off', { exact: true }).waitFor();
   await decisions.getByText('Would apply a light processor limit', { exact: true }).waitFor();
 
+  await control.press('Enter');
+  await main.getByText('Preparing to observe', { exact: true }).waitFor();
+  await control.press('Enter');
+  await main.getByText('Observation stopped · recovery unconfirmed').waitFor();
+  await visit(/^Home$/);
+  await main.getByText('Observation stopped · recovery unconfirmed').waitFor();
   await page.evaluate(async () => {
     const invoke = (method, parameters) => window.__TAURI_INTERNALS__.invoke(method, parameters);
     const admission = await invoke('exploration_admission', {});
@@ -75,12 +81,18 @@ async (page, { geometry, revision, command, fixtureHooks = false, captures } = {
   await language.selectOption('fr');
   await page.waitForFunction(() => document.documentElement.lang === 'fr');
   await visit(/^Activité/);
-  await main.getByText('Observation désactivée', { exact: true }).waitFor();
+  await main.getByText('Observation arrêtée · récupération non confirmée').waitFor();
   const translatedControl = main.getByRole('switch', { name: 'Mode Observation' });
   await translatedControl.press('Enter');
   await translatedControl.and(page.locator(':checked')).waitFor();
   await main.getByText('Observation · récupération non résolue', { exact: true }).waitFor();
   await main.getByText('Aucune décision n’a été consignée, car la récupération reste non résolue.', { exact: true }).waitFor();
+  await translatedControl.press('Enter');
+  await main.getByText('Observation arrêtée · récupération non confirmée').waitFor();
+  await visit(/^Accueil$/);
+  await main.getByText('Observation arrêtée · récupération non confirmée').waitFor();
+  await visit(/^Activité/);
+  await main.getByText('Observation arrêtée · récupération non confirmée').waitFor();
   await page.setViewportSize({ width: 480, height: 850 });
   await page.evaluate(() => { document.documentElement.style.fontSize = '200%'; });
   await page.emulateMedia({ colorScheme: 'dark', forcedColors: captures ? 'none' : 'active', reducedMotion: 'reduce' });
