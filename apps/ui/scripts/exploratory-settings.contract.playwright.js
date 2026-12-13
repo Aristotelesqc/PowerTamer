@@ -146,7 +146,7 @@ async (page, { geometry, revision, command, fixtureHooks = false, captures } = {
   await manual.and(page.locator(':checked')).waitFor();
 
   // ADR 0027: a Dev build has developer mode on; the channel follows the selection.
-  const developer = main.getByRole('switch', { name: 'Developer mode' });
+  const developer = main.getByRole('switch', { name: /^(Developer mode|Mode développeur)$/ });
   const channel = main.getByRole('combobox', { name: 'Release channel' });
   const returnSource = main.getByRole('combobox', { name: /^(Simulated return to Stable|Retour à Stable simulé)$/ });
   const reason = main.locator('.developer .reason');
@@ -165,8 +165,13 @@ async (page, { geometry, revision, command, fixtureHooks = false, captures } = {
     checking: 'Checking whether', offline: 'cannot be reached', no_stable: 'no Stable release can be installed',
     stable_lacks_developer_mode: 'has no developer mode yet',
   };
+  // A Select shows its old value until the write is done; wait for the committed one.
+  async function selectValue(control, value) {
+    await control.selectOption(value);
+    await control.locator('option[value="' + value + '"]:checked').waitFor({ state: 'attached' });
+  }
   async function returnState(value) {
-    await returnSource.selectOption(value);
+    await selectValue(returnSource, value);
     await developer.and(page.locator(value === 'available' ? ':enabled' : ':disabled')).waitFor();
     if (value !== 'available') await reason.getByText(blockedReasons[value]).and(page.locator(':not([aria-hidden="true"])')).waitFor();
   }
@@ -177,7 +182,7 @@ async (page, { geometry, revision, command, fixtureHooks = false, captures } = {
       subjects: { toggle: developer, reason, source: returnSource },
       states: ['available', ...Object.keys(blockedReasons), 'available'].map((value, index) => ({
         name: index + '-' + value, apply: async () => {
-          await returnSource.selectOption(value);
+          await selectValue(returnSource, value);
           await developer.and(page.locator(value === 'available' ? ':enabled' : ':disabled')).waitFor();
           await developer.scrollIntoViewIfNeeded();
         },
@@ -208,8 +213,7 @@ async (page, { geometry, revision, command, fixtureHooks = false, captures } = {
   await select(2);
 
   // Upgrading to Stable from the Dev build keeps developer mode on.
-  await channel.selectOption('stable');
-  await page.waitForFunction(() => document.querySelector('main select')?.value === 'stable');
+  await selectValue(channel, 'stable');
   // Stable has higher precedence despite its earlier publication. The reverse move is a downgrade.
   await ask.click();
   await ask.and(page.locator(':checked')).waitFor();
@@ -222,8 +226,7 @@ async (page, { geometry, revision, command, fixtureHooks = false, captures } = {
   await developer.and(page.locator(':checked')).waitFor();
 
   // On Stable, turning the mode off hides the controls and resets the channel without a prompt.
-  await channel.selectOption('dev');
-  await page.waitForFunction(() => document.querySelector('main select')?.value === 'dev');
+  await selectValue(channel, 'dev');
   await developer.click();
   await channel.waitFor({ state: 'hidden' });
   await installed.getByText(/STABLE-1/).waitFor();
@@ -241,6 +244,8 @@ async (page, { geometry, revision, command, fixtureHooks = false, captures } = {
   await enableDialog.waitFor({ state: 'hidden' });
   if (await developer.isChecked()) throw new Error('Cancelling must leave developer mode off');
   await developer.click();
+  await enableDialog.waitFor();
+  await screenshot('settings-updates-developer-enable-dialog-en-dark-960-100', false);
   await enableDialog.getByRole('button', { name: 'Turn on' }).click();
   await developer.and(page.locator(':checked')).waitFor();
   await channel.waitFor();
@@ -251,8 +256,7 @@ async (page, { geometry, revision, command, fixtureHooks = false, captures } = {
   await main.getByRole('button', { name: /Retained builds/ }).click();
   if (await main.getByRole('listitem').count() !== 2) throw new Error('Expected the retained Stable releases');
   await main.getByRole('button', { name: /Retained builds/ }).click();
-  await channel.selectOption('dev');
-  await page.waitForFunction(() => document.querySelector('main select')?.value === 'dev');
+  await selectValue(channel, 'dev');
   await check.click();
   await main.getByText('Build staged. Review the target to confirm installation.').waitFor();
   await review.click();
@@ -290,8 +294,7 @@ async (page, { geometry, revision, command, fixtureHooks = false, captures } = {
 
   // Turning developer mode off on Dev is one confirmed switch to Stable. It is not a downgrade
   // and leaves the update mode alone.
-  await channel.selectOption('stable');
-  await page.waitForFunction(() => document.querySelector('main select')?.value === 'stable');
+  await selectValue(channel, 'stable');
   const leaveDialog = page.getByRole('dialog', { name: 'Return to Stable?' });
   await developer.click();
   await leaveDialog.getByText(/0\.0\.0-dev\.207.*0\.1\.0.*STABLE-1.*6:00 PM.*UTC/).waitFor();
@@ -299,6 +302,37 @@ async (page, { geometry, revision, command, fixtureHooks = false, captures } = {
   await leaveDialog.waitFor({ state: 'hidden' });
   await developer.and(page.locator(':checked')).waitFor();
   await installed.getByText(/0\.0\.0-dev\.207/).waitFor();
+  await screenshot('settings-updates-return-cancelled-en-dark-960-100', false);
+  if (captures) {
+    async function leaveCapture(name) {
+      await developer.click();
+      await page.getByRole('dialog').waitFor();
+      await screenshot(name, false);
+      await page.keyboard.press('Escape');
+      await page.getByRole('dialog').waitFor({ state: 'hidden' });
+    }
+    await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' });
+    await leaveCapture('settings-updates-return-dialog-en-light-960-100');
+    await select(0);
+    await locale.selectOption('fr');
+    await page.waitForFunction(() => document.documentElement.lang === 'fr');
+    await select(2);
+    await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'reduce' });
+    await leaveCapture('settings-updates-return-dialog-fr-dark-960-100');
+    await viewport(480, 200);
+    await developer.scrollIntoViewIfNeeded();
+    await screenshot('settings-updates-developer-on-fr-dark-480-200', false);
+    await leaveCapture('settings-updates-return-dialog-fr-dark-480-200');
+    await returnState('offline');
+    await developer.scrollIntoViewIfNeeded();
+    await screenshot('settings-updates-developer-offline-fr-dark-480-200', false);
+    await returnState('available');
+    await viewport(960, 100);
+    await select(0);
+    await locale.selectOption('en');
+    await page.waitForFunction(() => document.documentElement.lang === 'en');
+    await select(2);
+  }
   await developer.click();
   await leaveDialog.getByRole('button', { name: 'Return to Stable' }).click();
   await installed.getByText(/0\.1\.0/).waitFor();
