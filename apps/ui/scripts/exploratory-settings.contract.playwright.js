@@ -145,19 +145,14 @@ async (page, { geometry, revision, command, fixtureHooks = false, captures } = {
   await installed.getByText(/0\.0\.0-dev\.208/).waitFor();
   await manual.and(page.locator(':checked')).waitFor();
 
-  // Stable has higher precedence despite its earlier publication. The reverse move is a downgrade.
+  // A directly installed Dev build follows Dev with developer mode off.
   await ask.click();
   await ask.and(page.locator(':checked')).waitFor();
   await check.click();
   await review.click();
-  await dialog.getByText(/0\.0\.0-dev\.208.*0\.1\.0.*STABLE-1.*6:00 PM.*UTC/).waitFor();
-  if (await downgrade.isVisible()) throw new Error('The older Stable publication is an upgrade by version');
-  await install.click();
-  await installed.getByText(/0\.1\.0/).waitFor();
-  await ask.and(page.locator(':checked')).waitFor();
-
-  await automatic.click();
-  await automatic.and(page.locator(':checked')).waitFor();
+  await dialog.getByText(/0\.0\.0-dev\.208.*0\.0\.0-dev\.210/).waitFor();
+  await page.keyboard.press('Escape');
+  await dialog.waitFor({ state: 'hidden' });
   // ADR 0027: channel choice and the list of builds exist only in developer mode.
   const developer = main.getByRole('switch', { name: 'Developer mode' });
   const channel = main.getByRole('combobox', { name: 'Release channel' });
@@ -177,12 +172,37 @@ async (page, { geometry, revision, command, fixtureHooks = false, captures } = {
   await enableDialog.getByRole('button', { name: 'Turn on' }).click();
   await developer.and(page.locator(':checked')).waitFor();
   await channel.waitFor();
-  if (await channel.inputValue() !== 'stable') throw new Error('Turning developer mode on must not change the channel');
+  if (await channel.inputValue() !== 'dev') throw new Error('Turning developer mode on must not change the channel');
+  await channel.selectOption('stable');
+  await page.waitForFunction(() => document.querySelector('main select')?.value === 'stable');
+  // Stable has higher precedence despite its earlier publication. The reverse move is a downgrade.
+  await ask.click();
+  await ask.and(page.locator(':checked')).waitFor();
+  await check.click();
+  await review.click();
+  await dialog.getByText(/0\.0\.0-dev\.208.*0\.1\.0.*STABLE-1.*6:00 PM.*UTC/).waitFor();
+  if (await downgrade.isVisible()) throw new Error('The older Stable publication is an upgrade by version');
+  await install.click();
+  await installed.getByText(/0\.1\.0/).waitFor();
+  await ask.and(page.locator(':checked')).waitFor();
+
+  await automatic.click();
+  await automatic.and(page.locator(':checked')).waitFor();
   await main.getByRole('button', { name: /Retained builds/ }).click();
   if (await main.getByRole('listitem').count() !== 2) throw new Error('Expected the retained Stable releases');
   await main.getByRole('button', { name: /Retained builds/ }).click();
   await channel.selectOption('dev');
   await page.waitForFunction(() => [...document.querySelectorAll('main select')].some((select) => select.value === 'dev'));
+  // Stable is still installed. Hiding the Dev choice must neither prompt nor install.
+  await developer.click();
+  await channel.waitFor({ state: 'hidden' });
+  await installed.getByText(/STABLE-1/).waitFor();
+  await developer.click();
+  await enableDialog.getByRole('button', { name: 'Turn on' }).click();
+  await channel.waitFor();
+  if (await channel.inputValue() !== 'stable') throw new Error('Expected Stable after leaving developer mode');
+  await channel.selectOption('dev');
+  await page.waitForFunction(() => document.querySelector('main select')?.value === 'dev');
   await check.click();
   await main.getByText('Build staged. Review the target to confirm installation.').waitFor();
   await review.click();
@@ -220,6 +240,8 @@ async (page, { geometry, revision, command, fixtureHooks = false, captures } = {
 
   // Turning developer mode off on Dev is one confirmed switch to Stable. It is not a downgrade
   // and leaves the update mode alone.
+  await channel.selectOption('stable');
+  await page.waitForFunction(() => document.querySelector('main select')?.value === 'stable');
   const leaveDialog = page.getByRole('dialog', { name: 'Return to Stable?' });
   await developer.click();
   await leaveDialog.getByText(/0\.0\.0-dev\.207.*0\.1\.0.*STABLE-1.*6:00 PM.*UTC/).waitFor();
@@ -233,6 +255,16 @@ async (page, { geometry, revision, command, fixtureHooks = false, captures } = {
   await developer.and(page.locator(':not(:checked)')).waitFor();
   await channel.waitFor({ state: 'hidden' });
   await manual.and(page.locator(':checked')).waitFor();
+
+  // Reverting while hidden must realign the update channel to the restored build.
+  await main.getByRole('button', { name: 'Revert to previous version' }).click();
+  await install.click();
+  await installed.getByText(/0\.0\.0-dev\.207/).waitFor();
+  await check.click();
+  await review.click();
+  await dialog.getByText(/0\.0\.0-dev\.207.*0\.0\.0-dev\.210/).waitFor();
+  await page.keyboard.press('Escape');
+  await dialog.waitFor({ state: 'hidden' });
 
   if (fixtureHooks) {
     await page.evaluate(() => window.settingsFixture.disconnect());

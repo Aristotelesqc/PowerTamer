@@ -1,5 +1,4 @@
 ui-window-title = PowerTamer Settings
-ui-window-title-simulated = PowerTamer (Simulated)
 ui-webview-unsupported = To open PowerTamer, install or update Microsoft Edge WebView2 Runtime to version { $minimum } or later.
 ui-startup-failed = The PowerTamer settings window could not open. Try opening it again. Error code: { $code }.
 ui-navigation = Settings navigation
@@ -10,8 +9,6 @@ ui-disconnected = PowerTamer is disconnected
 ui-disconnected-message = Start the PowerTamer core if needed, then reconnect to read its settings.
 ui-reconnect = Reconnect
 ui-section-missing = This section is unavailable
-ui-simulated = Simulated data
-ui-simulated-message = The mock core uses sample values. Changes here do not change Windows settings.
 ui-section-degraded = This section has limited functionality
 ui-section-unsupported = This section is unsupported
 ui-section-conflict = Another tool controls these settings
@@ -83,5 +80,3 @@ ui-patch-not-persisted = The change was not saved
 ui-patch-not-persisted-message = Review the setting and try again.
 ui-patch-persisted-apply-failed = The change was saved but could not be applied
 ui-patch-persisted-apply-failed-message = Check the current settings and the live status.
-
-ui-mock-disconnected-message = Close this window and open the isolated preview again, or reconnect once its paired mock is running.

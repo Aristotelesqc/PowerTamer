@@ -30,7 +30,7 @@
   const stableTarget = latestStable();
 
   function buildCopy(build: NonNullable<typeof target>, includeTime = false) {
-    return { version: build.version, label: build.label, published: formatUtcDate(build.published, includeTime) };
+    return { channel: t('exploration-updates-channel-' + build.channel), version: build.version, label: build.label, published: formatUtcDate(build.published, includeTime) };
   }
 
   function review(build: NonNullable<typeof target>): void {
@@ -41,7 +41,7 @@
   function requestDeveloper(requested: boolean): void {
     trigger = document.activeElement instanceof HTMLElement ? document.activeElement : undefined;
     // On Stable, turning it off only hides the controls (ADR 0027 §4); on Dev it is a switch.
-    if (!requested && $updates.channel !== 'dev') {
+    if (!requested && installed.channel !== 'dev') {
       void updates.setDeveloper(false);
       return;
     }

@@ -78,7 +78,7 @@
         title: t(outcomeKey ?? ($sections.connection === 'degraded' ? 'ui-invalid-baseline' : 'ui-disconnected')),
         message: t(snapshot ? 'ui-stale-settings' : outcomeKey ? 'ui-patch-reconnect-message' :
           $sections.connection === 'degraded' ? 'ui-invalid-baseline-message' :
-            mockLaunch ? 'ui-mock-disconnected-message' : 'ui-disconnected-message'),
+            __PT_EXPLORATION__ && mockLaunch ? 'ui-mock-disconnected-message' : 'ui-disconnected-message'),
         tone: 'caution' as const, action: 'reconnect',
       };
     }
@@ -161,7 +161,7 @@
   });
 
   $effect(() => {
-    const title = t(exploration?.windowTitle ?? (mockLaunch ? 'ui-window-title-simulated' : 'ui-window-title'));
+    const title = t(exploration?.windowTitle ?? (__PT_EXPLORATION__ && mockLaunch ? 'ui-window-title-simulated' : 'ui-window-title'));
     document.title = title;
     if (isTauri()) {
       void getCurrentWindow().setTitle(title).catch((error: unknown) => {
@@ -249,9 +249,9 @@
 {/snippet}
 
 {#snippet simulatedNotice()}
-  {#if mockLaunch && route.kind === 'integrated'}
+  {#if __PT_EXPLORATION__ && mockLaunch && route.kind === 'integrated'}
     <InfoBar title={t('ui-simulated')} message={t('ui-simulated-message')} />
-  {:else if simulated}
+  {:else if __PT_EXPLORATION__ && simulated}
     <small title={t('ui-simulated-message')}>{t('ui-simulated')}</small>
   {/if}
 {/snippet}

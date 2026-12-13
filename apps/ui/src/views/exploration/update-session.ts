@@ -85,10 +85,15 @@ export function retainedBuilds(channel: Channel): readonly Build[] {
   return channel === 'dev' ? devBuilds : stableBuilds;
 }
 
+// Only developer mode permits a selection independent of the installed build.
+function channelOf(selection: Selection): Channel {
+  return selection.developer ? selection.channel : buildFor(selection.installed)!.channel;
+}
+
 const pause = () => new Promise<void>((resolve) => setTimeout(resolve, 500));
 
 export function createUpdates(session: ReturnType<typeof explorationSession>) {
-  const selection: Selection = { mode: 'ask', channel: 'stable', developer: false, installed: initialBuild.version, previous: devBuilds[2]!.version };
+  const selection: Selection = { mode: 'ask', channel: initialBuild.channel, developer: false, installed: initialBuild.version, previous: devBuilds[2]!.version };
   let current: State = { ...selection, ready: false, phase: 'idle' };
   const { subscribe, set } = writable(current);
   let closed = false;
@@ -103,6 +108,7 @@ export function createUpdates(session: ReturnType<typeof explorationSession>) {
   async function save(changes: Partial<Selection>): Promise<void> {
     const { mode, channel, developer, installed, previous } = current;
     const next = { mode, channel, developer, installed, previous, ...changes };
+    next.channel = channelOf(next);
     await session.write(key, JSON.stringify(next));
     publish(next);
   }
@@ -156,14 +162,14 @@ export function createUpdates(session: ReturnType<typeof explorationSession>) {
 
   void session.read(key).then((value) => {
     const restored: Partial<Selection> = value ? JSON.parse(value) : {};
-    publish({
+    const next: Selection = {
       mode: restored.mode && modes.includes(restored.mode) ? restored.mode : selection.mode,
       channel: restored.channel && channels.includes(restored.channel) ? restored.channel : selection.channel,
       developer: restored.developer === true,
       installed: buildFor(restored.installed)?.version ?? selection.installed,
       previous: buildFor(restored.previous)?.version ?? selection.previous,
-      ready: true,
-    });
+    };
+    publish({ ...next, channel: channelOf(next), ready: true });
   }).catch(() => publish({ phase: 'error' }));
 
   return {
@@ -174,6 +180,7 @@ export function createUpdates(session: ReturnType<typeof explorationSession>) {
       publish({ phase: 'idle', target: undefined });
     }),
     setDeveloper: (developer: boolean) => action(async () => {
+      if (!developer && buildFor(current.installed)?.channel === 'dev') return;
       // Turning it on or off on Stable only shows or hides controls. The installed build and
       // the update mode stay as they are.
       await save({ developer, ...(developer ? {} : { channel: 'stable' as const }) });
@@ -181,6 +188,7 @@ export function createUpdates(session: ReturnType<typeof explorationSession>) {
     }),
     /** Turning developer mode off while on Dev: one confirmed switch to the latest Stable build. */
     leaveDev: () => action(async () => {
+      if (!current.developer) return;
       const installed = buildFor(current.installed);
       if (installed?.channel === 'stable') {
         await save({ developer: false, channel: 'stable' });
@@ -190,6 +198,7 @@ export function createUpdates(session: ReturnType<typeof explorationSession>) {
       await install(latest.stable, true, true);
     }),
     setChannel: (channel: Channel) => action(async () => {
+      if (!current.developer) return;
       await save({ channel });
       publish({ phase: 'idle', target: undefined });
     }),
@@ -197,7 +206,7 @@ export function createUpdates(session: ReturnType<typeof explorationSession>) {
       publish({ phase: 'checking', target: undefined });
       await pause();
       if (closed) return;
-      const target = latest[current.channel];
+      const target = latest[channelOf(current)];
       if (target.version === current.installed) {
         publish({ phase: 'current' });
       } else if (current.mode === 'manual') {
@@ -214,7 +223,10 @@ export function createUpdates(session: ReturnType<typeof explorationSession>) {
         }
       }
     }),
-    install: (target: Build) => action(() => install(target, current.phase !== 'confirm' || target !== current.target)),
+    install: (target: Build) => action(async () => {
+      if (!current.developer && target !== current.target && target.version !== current.previous) return;
+      await install(target, current.phase !== 'confirm' || target !== current.target);
+    }),
   };
 }
 
