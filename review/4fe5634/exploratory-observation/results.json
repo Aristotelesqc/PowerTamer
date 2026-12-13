@@ -1,0 +1,6 @@
+[
+  "PASS activity-observing-en-light root-no-inline-overflow (tolerance 0.5 px, dpr 1.0000000298023224, text 1, 960x850, en, light, webview2)",
+  "PASS activity-observing-en-light main-no-inline-overflow (tolerance 0.5 px, dpr 1.0000000298023224, text 1, 960x850, en, light, webview2)",
+  "PASS activity-unresolved-fr-dark-480-200 root-no-inline-overflow (tolerance 0.5 px, dpr 1.0000000298023224, text 2, 480x850, fr, dark, webview2)",
+  "PASS activity-unresolved-fr-dark-480-200 main-no-inline-overflow (tolerance 0.5 px, dpr 1.0000000298023224, text 2, 480x850, fr, dark, webview2)"
+]
