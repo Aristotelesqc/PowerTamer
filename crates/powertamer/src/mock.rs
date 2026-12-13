@@ -109,6 +109,7 @@ impl MockStore {
         self.patch(action_patch(&section.snapshot, params)?)
     }
 
+    #[cfg(powertamer_mock)]
     pub(crate) fn tray_view(&self) -> MockTrayView {
         let keep_awake = &self.sections[&Section::KeepAwake].snapshot;
         let tiers = &self.sections[&Section::Tiers].snapshot;
@@ -222,6 +223,7 @@ impl MockStore {
     }
 }
 
+#[cfg(powertamer_mock)]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct MockTrayView {
     pub keep_awake_enabled: bool,
