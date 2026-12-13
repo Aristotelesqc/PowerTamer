@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="32" height="32" fill="none">
+<!-- PowerTamer mock tray glyph: Disabled state (32 px). Filled Fluent purple cube (#744DA9) and fixed yellow bolt (#FCE100) crossed by a 2 px diagonal slash with 2 px masked gap. -->
+<defs>
+  <mask id="mock-slash-gap-32" maskUnits="userSpaceOnUse" x="0" y="0" width="32" height="32">
+    <rect width="32" height="32" fill="white"/>
+    <line x1="3" y1="3" x2="29" y2="29" stroke="black" stroke-width="6" stroke-linecap="round"/>
+  </mask>
+</defs>
+<g mask="url(#mock-slash-gap-32)">
+  <polygon points="7,3 29,3 29,25 25,29 3,29 3,7" fill="#744DA9"/>
+  <polygon points="7,3 29,3 29,25 25,29 3,29 3,7" stroke="#E5E7EB" stroke-width="2" stroke-linejoin="round"/>
+  <path d="M 3,7 L 25,7 L 29,3 M 25,7 L 25,29" stroke="#E5E7EB" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+  <polygon points="17,8 9,18 14,18 13,26 21,16 16,16" fill="#FCE100"/>
+</g>
+<line x1="3" y1="3" x2="29" y2="29" stroke="#E5E7EB" stroke-width="2" stroke-linecap="round"/>
+</svg>
