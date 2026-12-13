@@ -4,24 +4,31 @@ import { defineConfig } from 'vite';
 import { explorationAllowed } from './channel';
 import { componentManifest } from './components.manifest.ts';
 
-const cardVersions = {
-  v1: ['./src/components/settings-card/v1.svelte', './src/styles/components/settings-card.css'],
-  v2: ['./src/components/settings-card/v2.svelte', './src/styles/components/settings-card-v2.css'],
-} as const;
-const cardVersion = componentManifest['settings-card'];
-const [cardComponent, cardStyle] = cardVersions[cardVersion];
-const [, labCardStyle] = cardVersions[cardVersion === 'v1' ? 'v2' : 'v1'];
+const uiPath = (path: string) => fileURLToPath(new URL(path, import.meta.url));
+const componentStyle = (name: string, version: string) =>
+  uiPath(`./src/styles/components/${name}${version === 'v1' ? '' : `-${version}`}.css`);
+
+const selectedAliases = Object.fromEntries(
+  Object.entries(componentManifest).flatMap(([name, version]) => [
+    [`pt-selected-${name}`, uiPath(`./src/components/${name}/${version}.svelte`)],
+    [`pt-selected-${name}-style`, componentStyle(name, version)],
+  ]),
+);
+
+// The lab compares these two SettingsCard versions and imports the unselected stylesheet.
+const labCardVersion = componentManifest['settings-card'] === 'v1' ? 'v2' : 'v1';
 
 const exploration = explorationAllowed(process.env);
 
 export default defineConfig({
   define: { __PT_EXPLORATION__: JSON.stringify(exploration) },
   plugins: [svelte()],
-  resolve: { alias: {
-    'pt-selected-settings-card': fileURLToPath(new URL(cardComponent, import.meta.url)),
-    'pt-selected-settings-card-style': fileURLToPath(new URL(cardStyle, import.meta.url)),
-    'pt-unselected-settings-card-style': fileURLToPath(new URL(labCardStyle, import.meta.url)),
-  } },
+  resolve: {
+    alias: {
+      ...selectedAliases,
+      'pt-unselected-settings-card-style': componentStyle('settings-card', labCardVersion),
+    },
+  },
   clearScreen: false,
   // Dev only: lets the inspector map a rule in the injected stylesheet back to its source file and line.
   css: { devSourcemap: true },

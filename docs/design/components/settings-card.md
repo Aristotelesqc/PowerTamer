@@ -20,10 +20,16 @@ Native controls own focus, disabled behavior and keyboard interaction. Controls
 with distinct actions need their own accessible names. Keep the region, control
 and description relationships across versions.
 
-| Version | Composition | Gallery and checks |
+| Version | Composition |
+| --- | --- |
+| v1 (selected) | WinUI-inspired row with a trailing control that wraps below the heading at narrow widths. |
+| v2 | Header for the title and description, with a separate footer for controls or stacked content. |
+
+| Build | Checks | Controls and evidence |
 | --- | --- | --- |
-| v1 | Original WinUI-inspired row with a trailing control that wraps at narrow widths. | SettingsCard lab, Settings layout, Select card and Toggle switch geometry contracts. |
-| v2 | A description header and separate action footer, so the action remains distinct after long localized copy. | SettingsCard lab in comparison mode, with or without the description, icon, and stacked content. |
+| Application with manifest-selected `v1` | Run the applicable host contracts with `test:geometry`. `component-selection.test.mjs` checks stable markup and CSS exclusion with the manifest selection and with `v1` forced. | Host contracts exercise controls in their pages, including selects and toggles. The PR #253 review records a passing Windows run of all 15 browser contracts. |
+| Application with manifest set to `v2` for geometry, and `v2` forced for the bundle test | Run the same applicable host contracts with `test:geometry`. `component-selection.test.mjs` separately checks stable markup and CSS exclusion with `v2` forced. | The PR #253 review records all 15 browser contracts passing with `v2` selected (2,599 invariants on Windows). |
+| Development lab with both versions | Run the `settings-card-versions` geometry contract. | Compare both action buttons for containment, slot separation and accessible descriptions in ordinary and stacked cards. The scenarios exercise English and French at 960 and 480 CSS px, including 200% text and emulated forced colors. |
 
 Both versions must prevent heading/control overlap and keep a control's position
 stable across changes in its value. Inspect wide and narrow widths, French and

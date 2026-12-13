@@ -44,6 +44,10 @@
   }
 }
 
+.pt-card-v2-copy {
+  min-inline-size: 0;
+}
+
 .pt-card-v2-title,
 .pt-card-v2-description {
   margin-block: 0;
