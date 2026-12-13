@@ -63,20 +63,33 @@ async (page, { geometry, revision, command, fixtureHooks = false, captures } = {
   await main.getByText('Observation is off', { exact: true }).waitFor();
   await decisions.getByText('Would apply a light processor limit', { exact: true }).waitFor();
 
+  async function chooseScenario(id) {
+    await page.evaluate(async (scenario) => {
+      const invoke = (method, parameters) => window.__TAURI_INTERNALS__.invoke(method, parameters);
+      const admission = await invoke('exploration_admission', {});
+      if (!admission.eligible || admission.profile !== 'exploratory' || !admission.connection_epoch) {
+        throw new Error('The contract needs a verified exploratory session');
+      }
+      await invoke('exploration_set', { connectionEpoch: admission.connection_epoch, key: 'scenario.selected', value: scenario });
+    }, id);
+  }
+  for (const id of ['stale', 'source-recovery', 'modules-off']) {
+    await chooseScenario(id);
+    await control.press('Enter');
+    await main.getByText('Observation is active', { exact: true }).waitFor();
+    await decisions.getByText(/^No Drowsy decision/).waitFor();
+    if (await decisions.locator('time').count()) throw new Error('Unexpected processor decision for ' + id);
+    await control.press('Enter');
+    await main.getByText('Observation is off', { exact: true }).waitFor();
+  }
+  await chooseScenario('hybrid');
   await control.press('Enter');
   await main.getByText('Preparing to observe', { exact: true }).waitFor();
   await control.press('Enter');
   await main.getByText('Observation stopped · recovery unconfirmed').waitFor();
   await visit(/^Home$/);
   await main.getByText('Observation stopped · recovery unconfirmed').waitFor();
-  await page.evaluate(async () => {
-    const invoke = (method, parameters) => window.__TAURI_INTERNALS__.invoke(method, parameters);
-    const admission = await invoke('exploration_admission', {});
-    if (!admission.eligible || admission.profile !== 'exploratory' || !admission.connection_epoch) {
-      throw new Error('The contract needs a verified exploratory session');
-    }
-    await invoke('exploration_set', { connectionEpoch: admission.connection_epoch, key: 'scenario.selected', value: 'external-control' });
-  });
+  await chooseScenario('external-control');
   await visit(/^Settings$/);
   await language.selectOption('fr');
   await page.waitForFunction(() => document.documentElement.lang === 'fr');
@@ -84,6 +97,7 @@ async (page, { geometry, revision, command, fixtureHooks = false, captures } = {
   await main.getByText('Observation arrêtée · récupération non confirmée').waitFor();
   const translatedControl = main.getByRole('switch', { name: 'Mode Observation' });
   await translatedControl.press('Enter');
+  await main.getByText(/^V\u00e9rification de la restitution/).waitFor();
   await translatedControl.and(page.locator(':checked')).waitFor();
   await main.getByText('Observation · récupération non résolue', { exact: true }).waitFor();
   await main.getByText('Aucune décision n’a été consignée, car la récupération reste non résolue.', { exact: true }).waitFor();

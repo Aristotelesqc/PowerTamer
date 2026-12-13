@@ -5,7 +5,7 @@
   import SettingsCard from '../../components/SettingsCard.svelte';
   import ToggleSwitch from '../../components/ToggleSwitch.svelte';
   import { admitted, explorationSession } from '../../exploration/admission';
-  import { defaultScenario, isScenarioId, scenarioKey, scenarios } from '../../exploration/scenarios';
+  import { defaultScenario, isScenarioId, scenarioKey, scenarios, type ScenarioId } from '../../exploration/scenarios';
   import { t } from '../../i18n.svelte';
 
   let { epoch, view = 'activity', openActivity }: {
@@ -14,6 +14,9 @@
 
   interface Run {
     started: number;
+    scenarioId?: ScenarioId;
+    processorReady: boolean;
+    reconciling: boolean;
     stopped?: number;
     recovery: 'settled' | 'unresolved';
   }
@@ -32,17 +35,28 @@
     (run.recovery === 'unresolved' || run.stopped < run.started + drainDuration));
   const phase = $derived(pending ? 'pending' : !run || !active ? 'off'
     : now < run.started + drainDuration ? 'entering' : run.recovery);
-  const decisionTime = $derived(run && run.recovery === 'settled' && (run.stopped ?? now) >= run.started + drainDuration
+  const detail = $derived(phase === 'entering' && run?.reconciling ? 'reconciling' : phase);
+  const caution = $derived(pending || phase === 'unresolved' || detail === 'reconciling');
+  const decisionTime = $derived(run?.processorReady && run.recovery === 'settled' && (run.stopped ?? now) >= run.started + drainDuration
     ? run.started + drainDuration : undefined);
 
   function parse(value: string | null): Run | undefined {
     if (value === null) return;
-    const saved: Partial<Run> | null = JSON.parse(value);
+    let saved: Partial<Run> | null;
+    try {
+      saved = JSON.parse(value);
+    } catch {
+      return;
+    }
     if (!saved || typeof saved.started !== 'number' || !Number.isSafeInteger(saved.started) ||
       saved.started < 0 || saved.started > Date.now() ||
       (saved.stopped !== undefined && (!Number.isSafeInteger(saved.stopped) || saved.stopped < saved.started)) ||
+      (saved.processorReady !== undefined && typeof saved.processorReady !== 'boolean') ||
+      (saved.reconciling !== undefined && typeof saved.reconciling !== 'boolean') ||
       (saved.recovery !== 'settled' && saved.recovery !== 'unresolved')) return;
-    return { started: saved.started, stopped: saved.stopped, recovery: saved.recovery };
+    return { started: saved.started, stopped: saved.stopped, recovery: saved.recovery,
+      scenarioId: isScenarioId(saved.scenarioId ?? null) ? saved.scenarioId : undefined,
+      processorReady: saved.processorReady === true, reconciling: saved.reconciling === true };
   }
 
   $effect(() => {
@@ -73,10 +87,15 @@
         let next: Run;
         if (enabled) {
           const selected = await session.read(scenarioKey);
-          const scenario = scenarios[isScenarioId(selected) ? selected : defaultScenario];
+          const scenarioId = isScenarioId(selected) ? selected : defaultScenario;
+          const scenario = scenarios[scenarioId];
           const unresolved = scenario.processor.owner !== 'system' || scenario.cooling.control === 'other-tool'
             || scenario.monitors.some((monitor) => monitor.state === 'missing');
-          next = { started: Date.now(), recovery: unresolved ? 'unresolved' : 'settled' };
+          next = {
+            scenarioId, started: Date.now(), recovery: unresolved ? 'unresolved' : 'settled',
+            processorReady: scenario.processor.state.state === 'fresh' && !scenario.disabled.includes('processor'),
+            reconciling: pending,
+          };
         } else {
           if (!run) return;
           next = { ...run, stopped: Date.now() };
@@ -105,9 +124,12 @@
         onLabel={t('ui-on')} offLabel={t('ui-off')} onRequestChange={(value) => { void request?.(value); }} />
     {/snippet}
   </SettingsCard>
-  <InfoBar open={ready} tone={pending || phase === 'unresolved' ? 'caution' : 'info'} title={t('observation-state-' + phase)}
-    message={t('observation-detail-' + phase)} />
+  <InfoBar open={ready} tone={caution ? 'caution' : 'info'} title={t('observation-state-' + phase)}
+    message={t('observation-detail-' + detail)} />
   <SettingsCard title={t('observation-decisions')} variant="stacked">
+    {#if run?.scenarioId}
+      <p>{t('observation-run-scenario', { scenario: t('exploration-scenario-' + run.scenarioId) })}</p>
+    {/if}
     {#if decisionTime !== undefined}
       {#if !active}<p>{t('observation-previous')}</p>{/if}
       <ol class="decisions">
@@ -117,13 +139,15 @@
           <p>{t('observation-example-detail')}</p>
         </li>
       </ol>
+    {:else if phase === 'settled' && !run?.processorReady}
+      <p>{t('observation-no-processor')}</p>
     {:else}
       <p>{t(pending || phase === 'unresolved' ? 'observation-no-unresolved' : 'observation-no-decisions')}</p>
     {/if}
   </SettingsCard>
 {:else if active || pending}
-  <InfoBar tone={pending || phase === 'unresolved' ? 'caution' : 'info'} title={t('observation-state-' + phase)}
-    message={t('observation-detail-' + phase)}>
+  <InfoBar tone={caution ? 'caution' : 'info'} title={t('observation-state-' + phase)}
+    message={t('observation-detail-' + detail)}>
     {#snippet action()}
       <div class="actions">
         <Button onclick={openActivity}>{t('observation-open')}</Button>
