@@ -1,5 +1,5 @@
 use super::reconcile::{clear_restore_followups, end_followups_unknown};
-use super::worker::{off_block_reason, worker_loop};
+use super::worker::{OFF_BLOCK_REASON_ALREADY_OWNED, off_block_reason, worker_loop};
 use super::{
     DesiredIntent, FollowupAuthorization, INITIAL_RESTORE_BUDGET_MS, MonitorSlot,
     NORMAL_DDC_MAX_ATTEMPTS, PoolShared, PoolState, RestoreCallback, RestoreFollowup,
@@ -88,8 +88,8 @@ impl MonitorWorkerPool {
             } else {
                 continue;
             };
-            // No name survives a core restart (ADR 0019 adds no journal field), so an empty
-            // name stands for "unnamed" and the tray renders its localized label.
+            // The friendly name is held in memory and lost on core restart. Fall back to the
+            // EDID model ID from the resource ID, then to an empty name for the localized label.
             let name = slot
                 .and_then(|slot| slot.monitor_name.clone())
                 .or_else(|| extract_edid_model_id(&entry.resource_id))
@@ -301,7 +301,7 @@ impl MonitorWorkerPool {
             let reason = if active_owned_keys.is_empty() {
                 "no_managed_monitors"
             } else {
-                "already_owned"
+                OFF_BLOCK_REASON_ALREADY_OWNED
             };
             self.shared.logger.info(
                 "ddc_off_skipped",

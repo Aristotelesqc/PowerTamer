@@ -816,7 +816,7 @@ fn off_reports_a_later_unverified_record_at_enqueue_and_in_the_worker() {
     h.pool.request_off_managed(trigger);
     h.pool.wait_idle_for_test();
 
-    // Run a queued command against the same journal to exercise the worker's recheck.
+    // Simulate an Off admitted before the RestoreUnverified record was persisted but run after it.
     let key = MonitorWorkerPool::key(MON_A);
     {
         let mut state = h.pool.shared.state.lock().unwrap();

@@ -25,6 +25,9 @@ use crate::monitors::quirks::{
 };
 use crate::monitors::{VCP_POWER_MODE, VCP_POWER_ON};
 
+pub(super) const OFF_BLOCK_REASON_ALREADY_OWNED: &str = "already_owned";
+const OFF_BLOCK_REASON_RESTORE_UNVERIFIED: &str = EntryPhase::RestoreUnverified.as_str();
+
 pub(super) fn worker_loop(shared: &PoolShared, key: &str, resource_id: &str) {
     loop {
         let next_cmd = {
@@ -132,9 +135,9 @@ pub(super) fn off_block_reason(
         .filter(|entry| blocks_off(entry, resource_id))
     {
         if entry.phase == EntryPhase::RestoreUnverified {
-            return Some(EntryPhase::RestoreUnverified.as_str());
+            return Some(OFF_BLOCK_REASON_RESTORE_UNVERIFIED);
         }
-        reason = Some("already_owned");
+        reason = Some(OFF_BLOCK_REASON_ALREADY_OWNED);
     }
     reason
 }
@@ -231,7 +234,7 @@ fn execute_off_command(
         let reason = if result.is_err() {
             "intent_persist_failed"
         } else {
-            "already_owned"
+            OFF_BLOCK_REASON_ALREADY_OWNED
         };
         shared.logger.warn(
             "ddc_off_skipped",
