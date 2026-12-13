@@ -48,11 +48,13 @@
     </dl>
   {/if}
 {:else if id === 'graphics'}
-  <dl class="detail">
-    {#each scenario.graphics as gpu (gpu.id)}
-      <div><dt>{t('dashboard-gpu-' + gpu.id)}</dt><dd>{reading(gpu.load, percent)}</dd></div>
-    {/each}
-  </dl>
+  {#each scenario.graphics as gpu (gpu.id)}
+    {#if gpu.load.state === 'fresh'}
+      <LoadMeter label={t('dashboard-gpu-' + gpu.id)} value={gpu.load.value} valueText={percent(gpu.load.value)} />
+    {:else}
+      <p>{t('dashboard-gpu-' + gpu.id)} · {reading(gpu.load, percent)}</p>
+    {/if}
+  {/each}
 {:else if id === 'memory'}
   <LoadMeter label={t('dashboard-memory-load')} value={memoryPercentage} valueText={percent(memoryPercentage)} />
   <p>{t('dashboard-memory-values', {

@@ -1,5 +1,5 @@
-import { allowedSize, catalogue, defaultWidgets, isWidgetId } from './catalogue';
-import type { WidgetId, WidgetSize } from './catalogue';
+import { allowedSize, catalogue, defaultWidgets, isWidgetId } from './catalogue.ts';
+import type { WidgetId, WidgetSize } from './catalogue.ts';
 
 export interface WidgetPlacement {
   id: WidgetId;
@@ -18,11 +18,12 @@ export function savedLayout(raw: string | null): WidgetPlacement[] {
     const decoded: unknown = JSON.parse(raw);
     if (!Array.isArray(decoded)) return defaultLayout();
     const seen = new Set<WidgetId>();
-    return decoded.flatMap((entry): WidgetPlacement[] => {
+    const valid = decoded.flatMap((entry): WidgetPlacement[] => {
       if (!entry || !isWidgetId(entry.id) || seen.has(entry.id) || !allowedSize(entry.id, entry.size)) return [];
       seen.add(entry.id);
       return [{ id: entry.id, size: entry.size }];
     });
+    return decoded.length && !valid.length ? defaultLayout() : valid;
   } catch {
     return defaultLayout();
   }
@@ -39,32 +40,7 @@ export function moveWidget(
   return next;
 }
 
-/** Pack consecutive items in reading order. Fill spare cells where a widget in
- * the current row can use them. A later row never moves ahead of an earlier one. */
+/** CSS grid wraps in source order. Only a narrow container can override a chosen span. */
 export function packWidgets(entries: readonly WidgetPlacement[], columns: 2 | 3 | 4): number[] {
-  const widths: number[] = [];
-  let remaining = columns;
-  let rowStart = 0;
-
-  function fillRoom(end: number): void {
-    for (let index = end - 1; remaining && index >= rowStart; index -= 1) {
-      const room = Math.max(...catalogue[entries[index]!.id].sizes.map((size) => spans[size])) - widths[index]!;
-      const stretch = Math.min(remaining, room);
-      widths[index]! += stretch;
-      remaining -= stretch;
-    }
-  }
-
-  for (let index = 0; index < entries.length; index += 1) {
-    const width = Math.min(columns, spans[entries[index]!.size]);
-    if (width > remaining) {
-      fillRoom(index);
-      rowStart = index;
-      remaining = columns;
-    }
-    widths.push(width);
-    remaining -= width;
-  }
-  fillRoom(entries.length);
-  return widths;
+  return entries.map(({ size }) => Math.min(columns, spans[size]));
 }

@@ -1,4 +1,4 @@
-async (page, { geometry, command, revision, captures } = {}) => {
+async (page, { geometry, command, revision, captures, fixtureHooks } = {}) => {
   const { adapter } = geometry;
   const nav = page.getByRole('navigation').first();
   const main = page.getByRole('main');
@@ -152,6 +152,12 @@ async (page, { geometry, command, revision, captures } = {}) => {
   const customized = 'processor,memory,graphics,cooling,power,timeline,monitors,profiles,keepAwake';
   await layout(customized);
   await bounds('customize', 1200, 100);
+  if (fixtureHooks) {
+    await page.evaluate(() => window.settingsFixture.rejectNextExplorationWrite());
+    await button('Save layout').click();
+    await main.getByText('The dashboard layout could not be loaded or saved.').waitFor();
+    await layout(customized);
+  }
   await button('Save layout').click();
   await button('Customize widgets').waitFor();
   if (await fixed.innerText() !== tier) throw new Error('Widget changes modified the fixed tier');

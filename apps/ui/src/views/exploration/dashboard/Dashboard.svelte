@@ -8,7 +8,7 @@
   import Select from '../../../components/Select.svelte';
   import { admitted, explorationSession } from '../../../exploration/admission';
   import { observeModulePreference, type ModulePreference } from '../../../exploration/module-preferences';
-  import { defaultScenario, isScenarioId, scenarios, type ScenarioId } from '../../../exploration/scenarios';
+  import { defaultScenario, isScenarioId, scenarioKey, scenarios, type ScenarioId } from '../../../exploration/scenarios';
   import { t } from '../../../i18n.svelte';
   import type { SectionSnapshot } from '../../../section-client';
   import { keepAwakeActiveKey } from '../../section-presentation';
@@ -73,7 +73,7 @@
 
     async function load() {
       if (!await admitted(startEpoch)) throw new Error('EXPLORATION_NOT_ADMITTED');
-      const [selected, stored] = await Promise.all([session.read('scenario.selected'), session.read(layoutKey)]);
+      const [selected, stored] = await Promise.all([session.read(scenarioKey), session.read(layoutKey)]);
       if (!open) return;
       committed = savedLayout(stored);
       scenarioId = isScenarioId(selected) ? selected : defaultScenario;
@@ -273,7 +273,13 @@
           style:--drag-y={handle === item.id ? dragY + 'px' : undefined}
           animate:flip={{ duration: prefersReducedMotion.current ? 0 : duration }}>
           <article class="widget" data-size={item.size} aria-label={name(item.id)}>
-            <h3>{name(item.id)}</h3>
+            <div class="widget-heading">
+              <h3>{name(item.id)}</h3>
+              {#if !draft && destination}
+                <Button variant="subtle" aria-label={t('dashboard-open-widget', { widget: name(item.id) })}
+                  onclick={() => navigate(destination)}><span class="grip-icon" aria-hidden="true">&#xE76C;</span></Button>
+              {/if}
+            </div>
             <WidgetContent id={item.id} size={item.size} {scenario} {preferences} keepAwake={keepAwakeText} />
             {#if draft}
               <div class="widget-actions">
@@ -299,11 +305,6 @@
                   <Button variant="subtle" aria-label={t('dashboard-remove-widget', { widget: name(item.id) })}
                     aria-disabled={saving || undefined} onclick={() => remove(item.id)}>{t('dashboard-remove')}</Button>
                 </div>
-              </div>
-            {:else if destination}
-              <div>
-                <Button variant="subtle" aria-label={t('dashboard-open-widget', { widget: name(item.id) })}
-                  onclick={() => navigate(destination)}>{t('dashboard-open')}</Button>
               </div>
             {/if}
           </article>
@@ -400,11 +401,18 @@
     outline: var(--stroke-width) dashed var(--accent-fill-default);
   }
 
+  .widget-heading {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-1);
+  }
+
   .widget {
     display: grid;
     align-content: start;
     gap: var(--space-2);
-    padding: var(--space-4);
+    padding: var(--space-3);
     min-inline-size: 0;
     border: var(--stroke-width) solid var(--stroke-card);
     border-radius: var(--radius-control);
@@ -440,9 +448,6 @@
     gap: var(--space-2);
   }
 
-  .widget[data-size="large"] {
-    min-block-size: calc(2 * var(--settings-card-min-block-size));
-  }
 
   @container home (inline-size >= 31rem) {
     .grid {

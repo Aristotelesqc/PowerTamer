@@ -13,7 +13,7 @@ export const catalogue = {
   memory: { defaultSize: 'compact', sizes: ['compact', 'wide'], route: '' },
   cooling: { defaultSize: 'wide', sizes: ['compact', 'wide', 'large'], route: 'cooling', module: 'cooling' },
   power: { defaultSize: 'compact', sizes: ['compact', 'wide'], route: 'graphics', module: 'graphics' },
-  timeline: { defaultSize: 'wide', sizes: ['compact', 'wide', 'large'], route: 'activity' },
+  timeline: { defaultSize: 'compact', sizes: ['compact', 'wide', 'large'], route: 'activity' },
   monitors: { defaultSize: 'wide', sizes: ['compact', 'wide', 'large'], route: 'monitors', module: 'monitors' },
   profiles: { defaultSize: 'compact', sizes: ['compact', 'wide'], route: 'profiles', module: 'profiles' },
   keepAwake: { defaultSize: 'compact', sizes: ['compact', 'wide'], route: 'keepAwake' },

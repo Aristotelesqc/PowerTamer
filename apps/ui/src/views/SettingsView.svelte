@@ -23,6 +23,8 @@
   } = $props();
   const client = createSectionClient({ invoke, listen });
   const sections = client.state;
+  const scenarioEpoch = $derived($sections.connection === 'connected'
+    ? $sections.snapshots.status?.connection_epoch : undefined);
   // Real and conformance windows list integrated pages only; the exploratory profile adds the proposed tree.
   const routes = $derived(resolveRoutes(exploration));
   const items = $derived(routes.map(({ id, title, icon, group, kind }) => ({
@@ -268,11 +270,10 @@
         {/snippet}
       </InfoBar>
       {#if route.kind === 'exploratory' && exploration}
-        <exploration.Page {route} />
+        <exploration.Page {route} epoch={scenarioEpoch} />
       {:else if snapshot}
         {#if page === 'status'}
-          <StatusPage {snapshot} {keepAwake} {busy} patch={client.patch}
-            tierDurationLabel={exploration && dashboardEpoch ? t(exploration.tierDurationLabel) : undefined} />
+          <StatusPage {snapshot} {keepAwake} {busy} patch={client.patch} />
           {#if exploration && dashboardEpoch}
             {#key dashboardEpoch}
               <exploration.Dashboard epoch={dashboardEpoch} {keepAwake} navigate={(id) => void selectPage(id)} />

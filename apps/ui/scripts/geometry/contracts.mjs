@@ -16,11 +16,15 @@ export const CONTRACTS = [
   },
   {
     name: 'exploratory-dashboard', host: 'exploratory-dashboard.contract.playwright.js',
-    url: `${SETTINGS}&profile=exploratory`, tags: ['exploration', 'layout', 'status'],
+    url: `${SETTINGS}&profile=exploratory`, options: { fixtureHooks: true }, tags: ['exploration', 'layout', 'status'],
   },
   {
     name: 'exploration-shell', host: 'exploration-shell.contract.playwright.js',
     url: `${SETTINGS}&profile=exploratory`, tags: ['navigation', 'exploration', 'focus'],
+  },
+  {
+    name: 'exploration-scenarios', host: 'exploration-scenarios.contract.playwright.js',
+    url: `${SETTINGS}&profile=exploratory`, options: { fixtureHooks: true }, tags: ['exploration', 'layout', 'scenarios'],
   },
   {
     name: 'toggle-switch', host: 'toggle-switch.contract.playwright.js', url: SETTINGS,

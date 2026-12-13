@@ -651,7 +651,7 @@ in a trailing control slot.
 - Built on uPlot ([ADR 0001](docs/adr/0001-ui-stack.md)), wrapped in `<figure>` with a `<figcaption>`, an accessible text table alternative, `.u-tabular` readouts, and a pause control.
 - uPlot's stylesheet is imported in `index.css` into `@layer components` before `components/telemetry-chart.css` ([ADR 0002](docs/adr/0002-css-architecture.md)).
 
-### Load Meter
+### Load Meter (`.pt-load-meter`, exploratory only)
 
 The exploratory hardware spaces use a native `meter` for bounded utilization.
 It exposes the complete label and localized percentage. The value and label stay

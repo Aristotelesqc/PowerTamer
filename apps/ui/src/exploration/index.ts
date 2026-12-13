@@ -16,7 +16,6 @@ registerCatalogs({ en: enExploration, fr: frExploration });
 
 const exploration: ExplorationModule = {
   windowTitle: 'exploration-window-title',
-  tierDurationLabel: 'dashboard-tier-duration',
   label: 'exploration-label',
   Page: ExplorationPage,
   Dashboard,
