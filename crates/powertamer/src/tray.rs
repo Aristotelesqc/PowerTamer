@@ -196,14 +196,24 @@ impl TrayState {
         tier_key: &str,
         text: impl Fn(&str) -> String,
     ) -> [u16; 128] {
-        let mut tip = header.to_owned();
-        tip.push('\n');
-        tip.push_str(&text(tier_key));
-        for key in self.status_keys().into_iter().flatten() {
+        let build = |first: String| {
+            let mut tip = first;
             tip.push('\n');
-            tip.push_str(&text(key));
-        }
-        tray_utf16(&tip)
+            tip.push_str(&text(tier_key));
+            for key in self.status_keys().into_iter().flatten() {
+                tip.push('\n');
+                tip.push_str(&text(key));
+            }
+            tip
+        };
+        let identified = build(format!("{header} {}", crate::build_info::tray_identity()));
+        // Same rule as the real tooltip: status outranks the build identity when space runs out.
+        let fits = identified.encode_utf16().count() < 128;
+        tray_utf16(&if fits {
+            identified
+        } else {
+            build(header.to_owned())
+        })
     }
 
     pub fn status_lines(&self, text: impl Fn(&str, Option<&str>) -> String) -> Vec<String> {

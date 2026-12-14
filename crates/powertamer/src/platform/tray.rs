@@ -566,11 +566,7 @@ impl Shell for Adapter<'_> {
         let text = |key: &str, monitor: Option<&str>| self.text(key, monitor);
         #[cfg(powertamer_mock)]
         if let Some(mock) = &self.mock {
-            let header = format!(
-                "{} {}",
-                self.header_text(),
-                crate::build_info::tray_identity()
-            );
+            let header = self.header_text();
             let tooltip = state.mock_tooltip(&header, mock.tier_key, |key| self.text(key, None));
             let icon = image::render_mock(state, icon_size(taskbar_dpi()), read_palette())?;
             return Ok(RenderedIcon { icon, tooltip });
