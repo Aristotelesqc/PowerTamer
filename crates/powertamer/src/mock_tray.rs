@@ -335,6 +335,7 @@ impl<'a> MockWindowContext<'a> {
                 // SAFETY: Terminates only this isolated mock process message loop.
                 unsafe { PostQuitMessage(0) };
             }
+            MenuAction::LaunchMockConformance | MenuAction::LaunchMockExploratory => {}
             MenuAction::OpenLogs => {}
         }
     }

@@ -712,8 +712,8 @@ mod tests {
             &TrayState::from_core(MonitorStatus::default(), false, false, true),
             false,
             AutostartItem::default(),
-            None,
-            None,
+            super::super::model::MenuNotices::default(),
+            false,
             |key, _| key.to_owned(),
         );
         let work = RECT {

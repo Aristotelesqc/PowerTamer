@@ -10,6 +10,11 @@
   [ADR 0021](0021-dev-before-first-release.md), [ADR 0025](0025-update-modes-pinning-downgrade.md)
 - Issues: #57, #248
 
+*Extended by [ADR 0028](0028-in-app-mock-launcher.md) (2026-12-14), §§1–5: on mock-capable
+builds (`local`, `pr`, `dev`), `developer_mode` on the real core also gates the in-app conformance
+and exploratory mock launchers in both the real tray menu and `powertamer-ui`; `stable` builds
+exclude the launcher at compile time regardless of `developer_mode`.*
+
 ## Context
 
 ADR 0009 offers two update channels, `Stable` (default) and `Dev` (opt-in), and lets any user switch

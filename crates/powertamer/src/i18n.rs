@@ -620,4 +620,47 @@ mod tests {
             }
         }
     }
+
+    #[cfg(powertamer_mock)]
+    #[test]
+    fn real_tray_mock_launchers_use_distinct_mnemonics_and_valid_notices() {
+        use crate::tray::MenuAction;
+        use std::collections::HashSet;
+
+        let status_keys = [
+            "tray-mock-status-launch-failed",
+            "tray-mock-status-launch-timeout",
+            "tray-mock-status-launch-unverified",
+            "tray-mock-status-breakaway-limited",
+        ];
+
+        for catalog in [Catalog::English, Catalog::French] {
+            let tag = catalog.tag();
+            let mut mnemonics = HashSet::new();
+            for item in MenuAction::all(false) {
+                let text = tray_text(item.key(), Some(tag), |locale, code| {
+                    panic!("{locale}: {code}")
+                });
+                let access_key = text.split_once('&').unwrap().1.chars().next().unwrap();
+                assert!(mnemonics.insert(access_key.to_ascii_lowercase()));
+            }
+            for item in MenuAction::mock_launch_actions() {
+                let text = tray_mock_text(item.key(), Some(tag), |locale, code| {
+                    panic!("{locale}: {code}")
+                });
+                assert_eq!(text.matches('&').count(), 1, "{tag}: {text}");
+                let access_key = text.split_once('&').unwrap().1.chars().next().unwrap();
+                assert!(access_key.is_ascii_alphabetic(), "{tag}: {text}");
+                assert!(
+                    mnemonics.insert(access_key.to_ascii_lowercase()),
+                    "{tag}: duplicate mnemonic {access_key} in {text}"
+                );
+            }
+            for key in status_keys {
+                let text =
+                    tray_mock_text(key, Some(tag), |locale, code| panic!("{locale}: {code}"));
+                assert!(!text.contains(['&', '\n']), "{tag}: {key}");
+            }
+        }
+    }
 }

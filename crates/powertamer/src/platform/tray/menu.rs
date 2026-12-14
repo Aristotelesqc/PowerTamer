@@ -1119,8 +1119,8 @@ mod tests {
             &TrayState::from_core(MonitorStatus::default(), false, false, true),
             true,
             AutostartItem::default(),
-            None,
-            None,
+            model::MenuNotices::default(),
+            false,
             |key, _| key.to_owned(),
         );
         let layout = Layout::measure(hwnd, 96, monitor, &items).unwrap();

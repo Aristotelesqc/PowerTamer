@@ -33,6 +33,10 @@ fn icon(action: MenuAction) -> Icon {
         MenuAction::ToggleAutostart => Icon::Glyph(0xE7E8), // PowerButton: starts with Windows.
         MenuAction::Quit => Icon::Glyph(0xE711),     // Cancel, as in Windows 11 "Close window".
         #[cfg(powertamer_mock)]
+        MenuAction::LaunchMockConformance => Icon::Glyph(0xE943), // Code.
+        #[cfg(powertamer_mock)]
+        MenuAction::LaunchMockExploratory => Icon::Glyph(0xE890), // View.
+        #[cfg(powertamer_mock)]
         MenuAction::MockTogglePause => Icon::Glyph(0xE769), // Pause.
         #[cfg(powertamer_mock)]
         MenuAction::MockToggleAway => Icon::Glyph(0xE708), // QuietHours (Moon).
@@ -49,14 +53,24 @@ fn icon(action: MenuAction) -> Icon {
 /// and the keep-awake check mark. The tooltip keeps them, since it has no check mark.
 const CONFIRMATION_ONLY: [&str; 2] = ["tray-status-ready", "tray-status-keep-awake"];
 
+#[derive(Clone, Copy, Default)]
+pub(in crate::platform::tray) struct MenuNotices<'a> {
+    pub(in crate::platform::tray) autostart: Option<&'a str>,
+    pub(in crate::platform::tray) ui: Option<&'a str>,
+    pub(in crate::platform::tray) mock: Option<&'a str>,
+}
+
 pub(in crate::platform::tray) fn items(
     state: &TrayState,
     has_logs_path: bool,
     autostart: AutostartItem,
-    notice: Option<&str>,
-    ui_notice: Option<&str>,
+    notices: MenuNotices<'_>,
+    developer_mode: bool,
     text: impl Fn(&str, Option<&str>) -> String,
 ) -> Vec<Item> {
+    #[cfg(not(powertamer_mock))]
+    let _ = developer_mode;
+
     let status = state
         .status_lines_where(&text, |key| !CONFIRMATION_ONLY.contains(&key))
         .into_iter()
@@ -67,21 +81,44 @@ pub(in crate::platform::tray) fn items(
             checked: None,
             icon: None,
         });
-    let autostart_status =
-        notice
-            .into_iter()
-            .chain(autostart.status_key().filter(|key| {
-                notice != Some("tray-status-autostart-pending") && notice != Some(*key)
-            }))
-            .chain(ui_notice)
-            .map(|key| Item {
-                label: text(key, None),
-                action: None,
-                enabled: false,
-                checked: None,
-                icon: None,
-            });
-    let commands = MenuAction::all(state.keep_awake_enabled).map(|action| {
+    #[cfg(powertamer_mock)]
+    let mock_status = notices.mock.filter(|_| developer_mode);
+    #[cfg(not(powertamer_mock))]
+    let mock_status: Option<&str> = {
+        let _ = notices.mock;
+        None
+    };
+    let autostart_status = notices
+        .autostart
+        .into_iter()
+        .chain(autostart.status_key().filter(|key| {
+            notices.autostart != Some("tray-status-autostart-pending")
+                && notices.autostart != Some(*key)
+        }))
+        .chain(notices.ui)
+        .chain(mock_status)
+        .map(|key| Item {
+            label: text(key, None),
+            action: None,
+            enabled: false,
+            checked: None,
+            icon: None,
+        });
+    let base = MenuAction::all(state.keep_awake_enabled);
+    #[cfg(powertamer_mock)]
+    let actions: Vec<MenuAction> = if developer_mode {
+        base[..base.len() - 1]
+            .iter()
+            .copied()
+            .chain(MenuAction::mock_launch_actions())
+            .chain(std::iter::once(MenuAction::Quit))
+            .collect()
+    } else {
+        base.to_vec()
+    };
+    #[cfg(not(powertamer_mock))]
+    let actions = base;
+    let commands = actions.into_iter().map(|action| {
         let (key, enabled, checked) = match action {
             MenuAction::OpenApp => (action.key(), true, None),
             MenuAction::SetKeepAwake(_) => (
@@ -95,6 +132,10 @@ pub(in crate::platform::tray) fn items(
                 autostart.action().is_some(),
                 Some(autostart.checked()),
             ),
+            #[cfg(powertamer_mock)]
+            MenuAction::LaunchMockConformance | MenuAction::LaunchMockExploratory => {
+                (action.key(), true, None)
+            }
             MenuAction::Quit => (action.key(), true, None),
             #[cfg(powertamer_mock)]
             MenuAction::MockTogglePause
@@ -154,7 +195,9 @@ pub(in crate::platform::tray) fn mock_items(
             MenuAction::OpenLogs => (false, None),
             MenuAction::ToggleAutostart => (true, Some(autostart_enabled)),
             MenuAction::MockOpenSettings | MenuAction::Quit => (true, None),
-            MenuAction::OpenApp => (false, None),
+            MenuAction::OpenApp
+            | MenuAction::LaunchMockConformance
+            | MenuAction::LaunchMockExploratory => (false, None),
         };
         Item {
             label: text(action.key()),
@@ -274,8 +317,11 @@ mod tests {
             &state,
             false,
             unknown,
-            unknown.status_key(),
-            None,
+            MenuNotices {
+                autostart: unknown.status_key(),
+                ..MenuNotices::default()
+            },
+            false,
             |key, _| key.to_owned(),
         );
         assert_eq!(
@@ -312,8 +358,12 @@ mod tests {
             &degraded,
             true,
             unknown,
-            Some("tray-status-autostart-pending"),
-            Some("tray-status-ui-launch-failed"),
+            MenuNotices {
+                autostart: Some("tray-status-autostart-pending"),
+                ui: Some("tray-status-ui-launch-failed"),
+                ..MenuNotices::default()
+            },
+            false,
             |key, _| key.to_owned(),
         );
         assert_eq!(rows[1].label, "tray-status-autostart-pending");
@@ -334,6 +384,73 @@ mod tests {
         );
     }
 
+    #[cfg(powertamer_mock)]
+    #[test]
+    fn developer_mode_gates_mock_launchers_in_real_menu() {
+        let state = TrayState::from_core(MonitorStatus::default(), false, false, true);
+        let unknown = AutostartItem::default();
+        let without_dev = items(
+            &state,
+            false,
+            unknown,
+            MenuNotices {
+                mock: Some("tray-mock-status-launch-failed"),
+                ..MenuNotices::default()
+            },
+            false,
+            |key, _| key.to_owned(),
+        );
+        assert!(
+            !without_dev
+                .iter()
+                .any(|row| row.label == "tray-mock-status-launch-failed")
+        );
+        assert_eq!(
+            without_dev
+                .iter()
+                .filter_map(|row| row.action)
+                .collect::<Vec<_>>(),
+            MenuAction::all(false)
+        );
+        let with_dev = items(
+            &state,
+            false,
+            unknown,
+            MenuNotices {
+                mock: Some("tray-mock-status-launch-failed"),
+                ..MenuNotices::default()
+            },
+            true,
+            |key, _| key.to_owned(),
+        );
+        assert!(
+            with_dev
+                .iter()
+                .any(|row| row.action.is_none() && row.label == "tray-mock-status-launch-failed")
+        );
+        let actions: Vec<_> = with_dev.iter().filter_map(|row| row.action).collect();
+        assert_eq!(
+            actions,
+            [
+                MenuAction::OpenApp,
+                MenuAction::SetKeepAwake(true),
+                MenuAction::OpenLogs,
+                MenuAction::ToggleAutostart,
+                MenuAction::LaunchMockConformance,
+                MenuAction::LaunchMockExploratory,
+                MenuAction::Quit,
+            ]
+        );
+        let mut icons: Vec<_> = with_dev
+            .iter()
+            .filter_map(|row| row.action.and(row.icon))
+            .collect();
+        assert_eq!(icons.len(), actions.len());
+        icons.sort_unstable();
+        icons.dedup();
+        assert_eq!(icons.len(), actions.len());
+    }
+
     #[test]
     fn commands_have_distinct_icons_and_status_rows_have_none() {
         let state = TrayState::from_core(MonitorStatus::default(), false, true, false);
@@ -342,8 +459,11 @@ mod tests {
             &state,
             true,
             unknown,
-            unknown.status_key(),
-            None,
+            MenuNotices {
+                autostart: unknown.status_key(),
+                ..MenuNotices::default()
+            },
+            false,
             |key, _| key.to_owned(),
         );
         assert!(
@@ -368,8 +488,8 @@ mod tests {
             &state,
             false,
             AutostartItem::default(),
-            None,
-            None,
+            MenuNotices::default(),
+            false,
             |key, _| key.to_owned(),
         );
         assert_eq!(navigate(&rows, None, Direction::First), Some(1));

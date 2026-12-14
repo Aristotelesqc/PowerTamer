@@ -299,6 +299,10 @@ pub enum MenuAction {
     ToggleAutostart,
     Quit,
     #[cfg(powertamer_mock)]
+    LaunchMockConformance,
+    #[cfg(powertamer_mock)]
+    LaunchMockExploratory,
+    #[cfg(powertamer_mock)]
     MockTogglePause,
     #[cfg(powertamer_mock)]
     MockToggleAway,
@@ -319,6 +323,11 @@ impl MenuAction {
             Self::ToggleAutostart,
             Self::Quit,
         ]
+    }
+
+    #[cfg(powertamer_mock)]
+    pub const fn mock_launch_actions() -> [Self; 2] {
+        [Self::LaunchMockConformance, Self::LaunchMockExploratory]
     }
 
     #[cfg(powertamer_mock)]
@@ -344,6 +353,10 @@ impl MenuAction {
             Self::ToggleAutostart => "tray-autostart",
             Self::Quit => "tray-quit",
             #[cfg(powertamer_mock)]
+            Self::LaunchMockConformance => "tray-mock-launch-conformance",
+            #[cfg(powertamer_mock)]
+            Self::LaunchMockExploratory => "tray-mock-launch-exploratory",
+            #[cfg(powertamer_mock)]
             Self::MockTogglePause => "tray-mock-pause",
             #[cfg(powertamer_mock)]
             Self::MockToggleAway => "tray-mock-away",
@@ -363,6 +376,10 @@ impl MenuAction {
             Self::OpenLogs => "open_logs",
             Self::ToggleAutostart => "toggle_autostart",
             Self::Quit => "quit",
+            #[cfg(powertamer_mock)]
+            Self::LaunchMockConformance => "launch_mock_conformance",
+            #[cfg(powertamer_mock)]
+            Self::LaunchMockExploratory => "launch_mock_exploratory",
             #[cfg(powertamer_mock)]
             Self::MockTogglePause => "mock_toggle_pause",
             #[cfg(powertamer_mock)]

@@ -3,7 +3,7 @@
 mod image;
 mod menu;
 
-use menu::model::Item;
+use menu::model::{Item, MenuNotices};
 
 use crate::log::{FieldValue, Logger};
 use crate::platform::messages::WM_TRAY_CALLBACK;
@@ -265,6 +265,8 @@ pub struct Adapter<'a> {
     autostart_notice: Option<&'static str>,
     ui_notice: Option<&'static str>,
     #[cfg(powertamer_mock)]
+    mock_notice: Option<&'static str>,
+    #[cfg(powertamer_mock)]
     mock: Option<MockIdentity>,
 }
 
@@ -282,6 +284,8 @@ impl<'a> Adapter<'a> {
             icon_id: ICON_ID,
             autostart_notice: None,
             ui_notice: None,
+            #[cfg(powertamer_mock)]
+            mock_notice: None,
             #[cfg(powertamer_mock)]
             mock: None,
         }
@@ -303,6 +307,7 @@ impl<'a> Adapter<'a> {
             icon_id: MOCK_ICON_ID,
             autostart_notice: None,
             ui_notice: None,
+            mock_notice: None,
             mock: Some(MockIdentity {
                 tag,
                 exploratory,
@@ -318,6 +323,12 @@ impl<'a> Adapter<'a> {
 
     pub fn with_ui_notice(mut self, notice: Option<&'static str>) -> Self {
         self.ui_notice = notice;
+        self
+    }
+
+    #[cfg(powertamer_mock)]
+    pub fn with_mock_notice(mut self, notice: Option<&'static str>) -> Self {
+        self.mock_notice = notice;
         self
     }
 
@@ -345,15 +356,24 @@ impl<'a> Adapter<'a> {
         state: &TrayState,
         has_logs_path: bool,
         autostart: AutostartItem,
+        developer_mode: bool,
     ) -> MenuModel {
+        #[cfg(powertamer_mock)]
+        let mock_notice = self.mock_notice;
+        #[cfg(not(powertamer_mock))]
+        let mock_notice = None;
         MenuModel {
             locale: self.locale,
             items: menu::model::items(
                 state,
                 has_logs_path,
                 autostart,
-                self.autostart_notice,
-                self.ui_notice,
+                MenuNotices {
+                    autostart: self.autostart_notice,
+                    ui: self.ui_notice,
+                    mock: mock_notice,
+                },
+                developer_mode,
                 |key, monitor| self.text(key, monitor),
             ),
         }
