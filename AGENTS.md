@@ -92,6 +92,52 @@ Distinguish four kinds of acceptance in tickets and reviews:
 - **Release acceptance** requires the applicable distribution and release gates in
   [ADR 0009](docs/adr/0009-releases-channels-updater.md) and the owner's approval.
 
+### Human-first workflows and product-wide integration
+
+**Why this rule exists (2026-12-14).** After the main application UI and custom tray had
+been integrated into `dev`, the owner found that opening the application still required
+launching its executable from PowerShell. The normal tray entry point was missing (#279).
+Focused implementations, automated checks and reviews by several agents from different model
+families had all missed this basic omission. The agents' terminal-based development and test
+workflows bypassed the very entry point a desktop user needed. Narrow implementation scope
+was appropriate for individual coding agents; the failure was that no coordinator retained
+and verified the complete human-facing product journey. Preserve this rationale when
+condensing these instructions: local correctness and green checks do not establish product
+usability, and agreement among independent models does not replace evidence of integration.
+
+- **Think as a desktop user.** Consider how a human discovers, enters, uses, leaves and returns
+  to a feature through the normal product surfaces, without a shell, development scripts,
+  source checkout or knowledge of internal commands. A feature that works only when launched
+  or invoked through development tooling is not fully integrated into the graphical product.
+  Intentional developer-only tools and explicitly documented CLI features are different.
+- **Keep the whole product in view.** Coding delegates should stay within their assigned
+  slices and flag missing prerequisites or user-facing entry points rather than silently
+  expand scope. Coordinators own the cross-slice journeys and their sequencing: consider
+  what a human can actually accomplish with the combined installed product, not merely which
+  issues, contracts or pull requests are complete. At meaningful integration points, check
+  the affected end-to-end workflows and identify missing links even when no existing ticket
+  or test covers them. Track consequential gaps in the existing backlog and address them
+  proportionately; do not turn every local review into a whole-product audit.
+- **Exercise the actual interaction path.** User-facing workflows must be tested at the
+  appropriate integration level, including the normal entry point, relevant controls,
+  resulting visible state and return path. Prefer reproducible programmatic interactions:
+  Playwright through the shared window's actual controls, Windows UI Automation, or native
+  input simulation for the tray and other desktop surfaces. Check observable outcomes,
+  not just successful API calls. Directly launching an executable or injecting a state
+  may be valid test setup, but cannot establish that the bypassed user interaction works.
+  Use graphical computer-use tools or direct visual inspection when they add necessary
+  evidence; screenshot-driven interaction at every step is not required. Reuse and extend
+  existing test tooling rather than introduce a parallel harness. Respect mock/conformance
+  boundaries and all real-operation safety requirements.
+- **Keep dogfooding seamless.** The owner should normally use the installed application and
+  its ordinary update and interaction paths to discover and exercise changes. Automate the
+  relevant repeatable journeys where practical; combine manual checks at meaningful
+  integration milestones and when changed behavior warrants them. Do not require a full
+  UX acceptance checklist, reinstall, manual capture campaign or owner intervention for
+  every build or routine PR. Record missing evidence and material deferred validation
+  under the existing review and promotion rules. A development shortcut must not become
+  a prerequisite for ordinary human use.
+
 ### Visual review evidence
 
 For each UI slice or pull request with a user-visible visual or interaction change, obtain and
