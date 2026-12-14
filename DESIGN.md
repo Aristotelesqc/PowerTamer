@@ -245,10 +245,52 @@ components:
 
 PowerTamer is a serious Windows 11 system utility. Its main application window (`powertamer-ui`, [ADR 0023](docs/adr/0023-main-application-interface.md)) follows Fluent 2 as implemented in WinUI 3, using Windows 11 Settings (`ms-settings:`) as the pattern for preference pages, while keeping PowerTamer's own identity.
 
-- **Stance:** Calm, neutral, and legible in both light and dark themes. Never a gamer PC tuner: no neon glow, no RGB gradients, no speedometer gauges, no aggressive angles, no "boost" language, and never dark-only. Deviate from a Windows convention only deliberately and with a reason.
+- **Stance:** Calm, neutral, and legible in both light and dark themes. Never a gamer PC tuner: no neon glow, no RGB gradients, no decorative automotive-style instrumentation, no aggressive angles, no "boost" language, and never dark-only. Purpose-built gauges that communicate meaningful measurements are permitted. Deviate from a Windows convention only deliberately and with a reason.
 - **Native integration:** The window runs in Tauri 2 on evergreen WebView2 (Windows 11 only) with a native title bar (`decorations: true`, preserving Windows 11 Snap Layouts), a Mica backdrop, Segoe UI Variable, the live Windows accent ramp, and high-contrast support. See [ADR 0001](docs/adr/0001-ui-stack.md).
-- **Visual and behavioural reference:** Compare every control in light, dark, and high contrast against Microsoft's [WinUI 3 Gallery](https://github.com/microsoft/WinUI-Gallery/tree/6da9e3ab57e4bdfd00082d47b151ac96b5d7ce9a) at commit `6da9e3a` and the Windows 11 Settings app. Use the Gallery as a reference, not code to copy: components stay plain HTML and modern CSS.
+- **Visual and behavioural reference:** Compare conventional controls in light, dark, and high contrast against applicable patterns in Microsoft's [WinUI 3 Gallery](https://github.com/microsoft/WinUI-Gallery/tree/6da9e3ab57e4bdfd00082d47b151ac96b5d7ce9a) at commit `6da9e3a` and the Windows 11 Settings app. For original domain-specific components, use the same visual language and interaction principles without requiring a matching Gallery example. Use the Gallery as a reference, not code to copy: components stay plain HTML and modern CSS.
 - **Relationship to `tokens.css`:** `src/styles/tokens.css` is the executable source of CSS values ([ADR 0002](docs/adr/0002-css-architecture.md)). The YAML front matter stores light-theme sRGB baselines, the type ramp, radii, spacing, and component dimensions. The tables below also document the dark theme, translucent fills, runtime accent, and forced colors. `pnpm --dir apps/ui run check:tokens` checks documented token names, duplicate declarations within a CSS scope, and directly comparable literals.
+
+### Design from first principles
+
+**Fluent is the design language, not the boundary of the component vocabulary.**
+PowerTamer is a system utility with several distinct kinds of workspace, not a reproduction
+of Windows Settings. Agents are expected to exercise creative design judgment, including
+imagining a module from a blank canvas. The best solution can use existing components,
+new components, or a combination of both.
+
+**Why this matters (2026-12-14, #276).** The owner found that WinUI-compliant controls
+formed a generic settings page rather than a cooling workspace. Expressive fan, curve and
+sensor objects, compact previews and visible relationships showed why domain-specific design
+matters. Design for the task without copying another application's appearance or layout.
+Preserve this rationale when condensing the guidance.
+
+- **Conventional interactions:** Use the familiar WinUI anatomy, states and behavior of
+  buttons, toggles, menus, fields and ordinary expanders. Reuse a suitable in-house
+  implementation rather than inventing an alternative for a solved problem.
+- **Original components:** Design the representation around the actual domain object,
+  such as a fan, temperature curve, sensor expression, processor topology or ownership
+  relationship. Choose an appropriate visual metaphor, layout, interaction, and
+  information density. Data-driven geometry, graphs, gauges for meaningful measurements,
+  compact previews, connected objects and focused editing surfaces are valid design
+  tools when useful. Avoid decorative instrumentation and gamer-tuner aesthetics.
+- **Original compositions:** Consider the workspace as a whole: what the user needs to
+  see together, compare, navigate, change and understand. A grid, overview/detail layout,
+  inline editor or other original composition can be more effective than stacked
+  SettingsCards. Neither cards nor tabs nor any particular diagram are mandatory.
+  Use existing modules when they are the best fit, not simply because they exist.
+- **Coherent constraints:** Keep the shared visual language, semantic colors, type ramp,
+  spacing, surfaces, focus, motion, localization and accessible interaction principles.
+  Use the token and CSS architecture under ADR 0002; do not invent undocumented WinUI
+  values or treat creativity as permission to bypass an ADR, safety guard or settled
+  owner decision. A novel interaction must have meaningful keyboard and accessible
+  equivalents and remain usable in light, dark and contrast themes.
+- **Explore and evaluate:** Consider alternative compositions when useful, using the
+  actual shared renderer and RenderRail where appropriate. Assess hierarchy, clarity,
+  density, legibility, discoverability, functional expressiveness, coherent interaction
+  and aesthetics in context. A set of individually compliant controls can still form
+  a poor design. Grow the component library from successful designs and promote
+  genuinely reusable parts using the existing component conventions. No arbitrary
+  novelty requirement, mandatory alternative count or additional approval gate.
 
 ## Colors
 
@@ -409,20 +451,20 @@ Use **Segoe UI Variable** optical families. Never set `font-size` on `html` or `
 
 ### Page Organization
 
-Windows conventions set the look; these rules set the structure. Each page answers one main question: Status, "what is PowerTamer doing now, and why?"; Tiers, "when does it act, and how hard?"; Keep awake, "will my PC stay awake?"; General, "how does PowerTamer itself behave?". Navigation order is Status, Tiers, Keep awake, General: app-level settings come last.
+The following rules were developed for preference and status pages: Status, "what is PowerTamer doing now, and why?"; Tiers, "when does it act, and how hard?"; Keep awake, "will my PC stay awake?"; General, "how does PowerTamer itself behave?". App-level settings come last in navigation. Use these patterns where appropriate, not as a universal workspace template. For specialized monitoring, editing and control modules, the one-control card anatomy, card counts, grouping/order, control-slot alignment and preference-specific reset layout are scoped to ordinary settings groups, not the module's overall composition. The underlying goals of clear hierarchy, useful first viewport, related values together, stable interactions, truthful state, accessible responsive layout and safe commits apply throughout. See [Design from first principles](#design-from-first-principles).
 
 1. **Answer first.** By default, the first viewport of each page (`960 × 760` and `600 × 760`, English and French) answers the page's main question without scrolling. Users come for one answer. Documented exceptions apply for accessibility text scaling, longer translations, and safety notices.
 2. **Quiet when normal.** A read-only value that is nominal ("No", "None", "Off") and offers no action is not a top-level card; it goes into a details expander. Exceptions become `InfoBar` notices. By default in the nominal Status scenario, the page has at most four top-level blocks, with documented exceptions for safety notices, accessibility scaling, and translations. "Quiet when normal" never hides degraded state, unverified recovery, or unresolved safety and ownership faults: exceptions must stand out.
-3. **One card, one idea, one control.** A card has a title, a one- or two-line description by default (with documented exceptions for complex controls, accessibility scaling, translations, and safety notices), and one control or one paired row. The control shows the current value: no "Current value:" echo and no visible repetition of the title.
-4. **Group, then order by use.** A page with more than three cards uses `Body Strong` group headings (`.pt-group`). Within a page: master switch, then common settings, then an advanced expander, then troubleshooting and About. Use at most five top-level cards per group by default, with documented exceptions for complex controls, accessibility scaling, translations, and safety notices. Hierarchy comes from structure, not styling.
+3. **One setting card, one idea, one control.** An ordinary SettingsCard has a title, a one- or two-line description by default (with documented exceptions for complex controls, accessibility scaling, translations, and safety notices), and one control or one paired row. The control shows the current value: no "Current value:" echo and no visible repetition of the title.
+4. **Group preferences, then order by use.** A preference page with more than three settings cards uses `Body Strong` group headings (`.pt-group`). Within a page: master switch, then common settings, then an advanced expander, then troubleshooting and About. Use at most five top-level cards per group by default, with documented exceptions for complex controls, accessibility scaling, translations, and safety notices. Hierarchy comes from structure, not styling.
 5. **Related values together.** Values that constrain each other, such as enter and leave thresholds, sit in one row, are saved as one patch and show one error.
 6. **Human units.** Durations in s, min or h (seconds only below 2 min), loads in %, no sample counts or internal parameter names. Prefer a `ComboBox` of sensible values over a free number for durations.
-7. **Explain the effect, not the mechanism.** Primary text says what the user will notice. Internal nouns (core, engine, profile, baseline, sampler, PDH, lease) appear only in Technical details.
+7. **Explain the effect, not the mechanism.** Primary text says what the user will notice. Internal implementation nouns (core, engine, sampler, PDH, lease) appear only in Technical details unless they are themselves the subject of a user-facing diagnostic workflow. Domain concepts the user actively works with, including profiles and baselines, can be named in their appropriate workspace.
 8. **Provenance only when it helps.** Show "Modified" only on values that differ from their default or preset; never "Source: Default". Resetting is per section, not per control (owner decision, 2026-12-11): each settings page ends with a "Restore defaults" card whose button, after confirmation, returns every value the page overrides to its default in one patch, and is unavailable when nothing is overridden. Switches have no Reset of their own. Revisit when profile composition ships.
 9. **State has a cause.** Every tier or mode shown to the user carries its cause and since when it has applied.
 10. **Commit like Windows.** Ordinary preferences (toggles, combo boxes, and presets with no hardware hazard or coupling) apply immediately without a confirmation button. Coupled values that depend on each other use a single Save patch. Hazardous hardware actions, calibration, explicit risk acceptance, and profile activation require preview, confirmation, or verified transactions as defined by their governing ADRs.
 11. **Numbers follow the interface language, inputs included.** Format with `Intl` in the interface locale and parse input in the same locale. A number shown as `0.5` must never sit next to an input showing `0,5`.
-12. **Wrap predictably.** Every control slot in a group aligns to the same inline edge at `>= 760 px`; below `760 px` every slot wraps under its title. No row changes layout because of the length of its caption.
+12. **Wrap predictably.** Every ordinary settings control slot in a group aligns to the same inline edge at `>= 760 px`; below `760 px` every slot wraps under its title. No row changes layout because of the length of its caption.
 13. **No layout shift from feedback.** Validation messages, status notes and summaries that change with a value never move, resize or reflow the controls or rows around them, and never blink in and out of the layout (owner decision, 2026-12-11). Reserve their space up front: lay every possible text out hidden in the message's own grid cell, as `Select` does for its labels, so the slot is as large as the longest one, and show the current text in place. Example: the Tiers editor's per-pair error line. The Custom-limits header shows its summary and note on a reserved status line under the title. Intended reflow (responsive width, text growth, expanding a body) stays explicit in the contracts of `apps/ui/scripts/geometry`.
 
 In exploratory Settings, the page title reserves room for the tallest of the six translated
@@ -432,10 +474,14 @@ appear below it and scrollbars become necessary.
 ### Product UX Review
 
 Use the [pinned historical mockup](https://github.com/Aristotelesqc/PowerTamer/blob/13334361b5769ee983b7d8a525fc2ed69242f7b0/prototypes/settings-mockup/index.html)
-to recover the user's tasks, vocabulary and mental model. Compare the shared Svelte views with
-that reference and record deliberate departures. Derive component appearance and behavior from
-the pinned WinUI references, technical behavior and scope from the accepted ADRs and contracts,
-and settled product UX from this document and the owner's review decisions.
+to recover the user's tasks, vocabulary and mental model where relevant. It is historical evidence,
+not a ceiling on new compositions. Record deliberate departures from settled UX, and distinguish
+original exploratory design proposals from decisions already accepted by the owner. Derive
+conventional control appearance and behavior from the pinned WinUI references, original
+domain-specific designs from the principles above, technical behavior and scope from accepted
+ADRs and contracts, and settled product UX from this document and the owner's review decisions.
+Review the actual workspace as a composition, including how users move between related objects,
+rather than treating component parity as sufficient.
 
 Explore representative workflows in Svelte before requesting production plumbing. When a design
 needs more evidence, identify which part depends on Windows behavior, an implementation or an
@@ -554,7 +600,7 @@ Shapes follow Fluent 2's restrained geometry: crisp rectangular containers with 
 
 ## Components
 
-The settings window uses 10–12 in-house Svelte 5 components built on native HTML elements ([ADR 0001](docs/adr/0001-ui-stack.md)). Primitive CSS rules live in `src/styles/components/<name>.css` under `@layer components`, using flat `.pt-<component>` and `.pt-<component>-<part>` class names. Components in `src/components/*.svelte` never contain `<style>` blocks ([ADR 0002](docs/adr/0002-css-architecture.md)). A component with several reviewed versions has one stylesheet per version and the build manifest selects one ([ADR 0026](docs/adr/0026-component-version-selection.md)); this document describes each selectable version and says which one is selected.
+The main window uses an evolving library of in-house Svelte 5 components built on native HTML elements and appropriate data-driven graphics ([ADR 0001](docs/adr/0001-ui-stack.md)). Primitive CSS rules live in `src/styles/components/<name>.css` under `@layer components`, using flat `.pt-<component>` and `.pt-<component>-<part>` class names. Components in `src/components/*.svelte` never contain `<style>` blocks ([ADR 0002](docs/adr/0002-css-architecture.md)). A component with several reviewed versions has one stylesheet per version and the build manifest selects one ([ADR 0026](docs/adr/0026-component-version-selection.md)); this document describes each selectable version and says which one is selected.
 
 - **Variants and states:** Use `data-variant`, `data-tone`, and `data-size` for variants. Style states with native pseudo-classes (`:hover:not(:disabled)`, `:active:not(:disabled)`, `:focus-visible`, `:disabled`, `:checked`, `:user-invalid`, `:open`, `:popover-open`, `:modal`), ARIA attribute selectors (`[aria-expanded="true"]`, `[aria-current="page"]`), and `:has()`. Never use BEM or state classes (`.is-open`, `.active`).
 - **Required states:** Every interactive control styles rest, hover, active, disabled, `:focus-visible` (`2px solid var(--focus-outer)`, `outline-offset: 2px`, minimum 3:1 contrast), and `@media (forced-colors: active)`.
@@ -569,7 +615,7 @@ The [SettingsCard guide](docs/design/components/settings-card.md) defines the co
   2. Text column (`flex: 1 1 auto; min-inline-size: 0`): `Body` (`14 px` Regular `400`) title plus optional `Caption` (`12 px`, `--text-secondary`) description.
   3. Inline-end control slot (`flex-shrink: 0`): `ToggleSwitch`, `ComboBox`, `Button`, or concise status value. Flex wrapping moves the slot below the header and its icon as available space narrows. The preferred header basis is `--settings-card-content-min-inline-size` (`7.5rem` / `120 px`, adapted from `SettingsCardContentMinWidth` in `SettingsCard.xaml`).
 - **Stable control slot:** The control slot's size never depends on the control's state, so a state change neither moves the control nor reflows the card. `ToggleSwitch` reserves its longer On/Off label, and nothing appears beside or under a switch when its value changes (#199; checked by `apps/ui/scripts/toggle-switch.contract.playwright.js`).
-- **Usage:** Any standalone setting or status item.
+- **Usage:** Standalone preferences and concise status items where the row pattern fits. Do not use SettingsCard as the default shell for specialized domain objects or workspaces.
 
 A `SettingsCard` can stack its content below the heading for a single structured read-only
 explanation. Use this for related definitions that should stay visible and could not fit
@@ -709,12 +755,12 @@ The settings window renders language-neutral state and authorization data from t
 
 ### Visual and Structural
 
-- **Do** align every control with Windows 11 Settings and WinUI 3 Gallery `6da9e3a` in light, dark, and high contrast.
+- **Do** align conventional controls with Windows 11 Settings and WinUI 3 Gallery `6da9e3a` in light, dark, and high contrast. Design original components in the same visual language when the domain warrants them.
 - **Do** keep `<h1>` first at the top of every page without a descriptive subtitle paragraph beneath it.
-- **Do** stack independent top-level settings as separate `.pt-card` rows with `0.25rem` (`4 px`) gaps.
-- **Don't** use gamer-tuner aesthetics: no neon glow, no RGB gradients, no speedometer gauges, no aggressive angles, no dark-only themes.
+- **Do** stack independent top-level preferences as separate `.pt-card` rows with `0.25rem` (`4 px`) gaps where the settings pattern applies. Give specialized workspaces a purpose-built composition when appropriate.
+- **Don't** use gamer-tuner aesthetics: no neon glow, no RGB gradients, no decorative automotive-style instrumentation, no aggressive angles, no dark-only themes. Use meaningful measurement gauges when appropriate.
 - **Don't** render radio choices as bordered tile boxes, or checkboxes as coloured chips.
-- **Don't** fuse independent settings into one divider-joined container or replace the narrow navigation drawer with horizontal tabs.
+- **Don't** fuse independent preferences into one divider-joined container or replace the narrow application navigation drawer with horizontal tabs. This does not prohibit grouping related domain objects or using local workspace navigation.
 - **Don't** tint navigation icons with the accent color when selected, or bold selected navigation labels.
 
 ### Content and Localization

@@ -59,7 +59,7 @@ model wrote it, except for links.
 | --- | --- |
 | Accepted ADRs, section contracts and [product specification](docs/spec.md) | ADRs and contracts govern consequential software architecture, authority, protocols, persistence, safety, and the meaning of observed, saved and applied state. The specification governs functional requirements within those constraints. |
 | [Historical settings mockup](https://github.com/Aristotelesqc/PowerTamer/blob/13334361b5769ee983b7d8a525fc2ed69242f7b0/prototypes/settings-mockup/index.html) | Complementary UX evidence for product intent, information architecture, tasks and mental models. Evaluate its ideas against current needs. Hardware claims and obsolete behavior require independent evidence. |
-| Pinned Microsoft references | The WinUI 3 Gallery revision, the local reference subset in `docs/references/winui3/`, and Windows Settings inform component appearance, interaction and accessibility. |
+| Pinned Microsoft references | The WinUI 3 Gallery revision, the local reference subset in `docs/references/winui3/`, and Windows Settings govern conventional control patterns and inform the visual language, interaction and accessibility of original components. They are not an exhaustive catalogue of permitted designs. |
 | [DESIGN.md](DESIGN.md) and linked design briefs | Information architecture, navigation, page patterns, accepted UX interactions, owner decisions and tokens. Explore alternatives in the isolated shared Svelte mock within its accepted boundary. |
 
 Start with the owner's needs and representative scenarios. Explore them in the shared Svelte
@@ -91,6 +91,73 @@ Distinguish four kinds of acceptance in tickets and reviews:
   applicable authorization, system effects, recovery, accessibility and hardware checks.
 - **Release acceptance** requires the applicable distribution and release gates in
   [ADR 0009](docs/adr/0009-releases-channels-updater.md) and the owner's approval.
+
+### Creative design from first principles
+
+Agents have an affirmative mandate to design original modules, components, visual
+representations and interaction patterns. Start from the user's tasks, domain objects,
+relationships, information hierarchy and available space. Imagine the best composition
+even from a blank canvas, before deciding which existing components to reuse. The
+[creative design principles in DESIGN.md](DESIGN.md#design-from-first-principles) govern
+this work. The existing component library, historical mockup and Microsoft Gallery are
+resources, not limits on the design space.
+
+Use familiar WinUI controls for familiar interactions (buttons, switches, menus, ordinary
+expanders and fields). Reuse existing components when they solve the problem well.
+Create purpose-built components when the domain warrants them; a lack of an existing
+PowerTamer or Microsoft equivalent is not a reason to reject a design. Do not invent
+novelty for its own sake or force a specialized workspace into generic settings rows.
+Preserve the visual language, tokens, accessibility, accepted interactions and ADR
+constraints. Substantial changes to settled UX still require the owner's direction;
+original proposals and exploration within the isolated mock are encouraged.
+
+Review the whole composition for usefulness, visual quality, density, hierarchy,
+discoverability and expressive fit to the domain, not only control-level parity or
+geometry. Explore meaningful alternatives when they help resolve a design question,
+using the existing shared UI and RenderRail as appropriate. No prescribed number of
+alternatives, new review gate or prerequisite tooling project. The library should grow
+from successful designs, not dictate them.
+
+### Human-first workflows and product-wide integration
+
+**Why this rule exists (2026-12-14, #279).** Even after UI and tray integration, opening
+PowerTamer required PowerShell. Terminal-based tests bypassed the missing graphical entry point;
+reviews by multiple vendors' model families missed it. Narrow coding slices were appropriate,
+but coordinators failed to verify the whole journey. Preserve this rationale when condensing:
+local correctness, green checks and cross-model agreement do not establish product usability.
+
+- **Think as a desktop user.** Consider how a human discovers, enters, uses, leaves and returns
+  to a feature through the normal product surfaces, without a shell, development scripts,
+  source checkout or knowledge of internal commands. A feature that works only when launched
+  or invoked through development tooling is not fully integrated into the graphical product.
+  Intentional developer-only tools and explicitly documented CLI features are different.
+- **Keep the whole product in view.** Coding delegates should stay within their assigned
+  slices and flag missing prerequisites or user-facing entry points rather than silently
+  expand scope. Coordinators own the cross-slice journeys and their sequencing: consider
+  what a human can actually accomplish with the combined installed product, not merely which
+  issues, contracts or pull requests are complete. At meaningful integration points, check
+  the affected end-to-end workflows and identify missing links even when no existing ticket
+  or test covers them. Track consequential gaps in the existing backlog and address them
+  proportionately; do not turn every local review into a whole-product audit.
+- **Exercise the actual interaction path.** User-facing workflows must be tested at the
+  appropriate integration level, including the normal entry point, relevant controls,
+  resulting visible state and return path. Prefer reproducible programmatic interactions:
+  Playwright through the shared window's actual controls, Windows UI Automation, or native
+  input simulation for the tray and other desktop surfaces. Check observable outcomes,
+  not just successful API calls. Directly launching an executable or injecting a state
+  may be valid test setup, but cannot establish that the bypassed user interaction works.
+  Use graphical computer-use tools or direct visual inspection when they add necessary
+  evidence; screenshot-driven interaction at every step is not required. Reuse and extend
+  existing test tooling rather than introduce a parallel harness. Respect mock/conformance
+  boundaries and all real-operation safety requirements.
+- **Keep dogfooding seamless.** The owner should normally use the installed application and
+  its ordinary update and interaction paths to discover and exercise changes. Automate the
+  relevant repeatable journeys where practical; combine manual checks at meaningful
+  integration milestones and when changed behavior warrants them. Do not require a full
+  UX acceptance checklist, reinstall, manual capture campaign or owner intervention for
+  every build or routine PR. Record missing evidence and material deferred validation
+  under the existing review and promotion rules. A development shortcut must not become
+  a prerequisite for ordinary human use.
 
 ### Visual review evidence
 
@@ -314,22 +381,29 @@ interface, not a settings-only window ([ADR 0023](docs/adr/0023-main-application
 - Before writing HTML, CSS or client-side JS, consult Modern Web Guidance
   (`npx -y modern-web-guidance@1.0.2 search "<query>"`, then `retrieve`). The version is pinned;
   raise it only in a pull request after reviewing the new release.
-- No Tailwind, no CSS-in-JS, no component library. Plain CSS on the project's tokens.
+- No Tailwind, no CSS-in-JS, no third-party component library. Plain CSS on the project's tokens.
+  Grow the in-house component library when the design warrants it.
 - Local WinUI 3 reference (mandatory): `docs/references/winui3/` holds a pinned, read-only subset
   of Microsoft's WinUI 3 theme resources and MenuFlyout C++ sources (`microsoft-ui-xaml/`), `SettingsCard`/`SettingsExpander`
   XAML (`community-toolkit/`), and Windows 11 design guidance (`windows-design-docs/`). Before
-  creating or modifying any `.pt-*` component or token, consult `DESIGN.md` and the matching files
-  in `docs/references/winui3/` — never invent unverified WinUI 3 colours, opacities, sizes, radii,
-  or animation timings. Extract only the values PowerTamer actually uses into `DESIGN.md` and
-  `tokens.css`; never hand-edit `docs/references/winui3/` or copy XAML into app code (update only
-  via `tools/sync-winui-ref.ps1` in a dedicated pull request).
-- Visual and behavioural reference for every control: Microsoft's
+  creating or modifying any `.pt-*` component or token, consult `DESIGN.md` and relevant files
+  in `docs/references/winui3/`. Never invent values and attribute them to WinUI. For standard
+  controls, derive their appearance and interaction from the matching references. For original
+  components, use the shared tokens and applicable Fluent principles; design their anatomy,
+  composition and data geometry for the task without requiring a matching XAML control.
+  Semantic tokens are mapped from WinUI 3 theme resources (ADR 0002). Original components
+  use the shared tokens and must not introduce undocumented values. Follow ADR 0002 for token
+  ownership and documentation. Extract only needed reference values into `DESIGN.md` and
+  `tokens.css`; never hand-edit `docs/references/winui3/`
+  or copy XAML into app code (update only via `tools/sync-winui-ref.ps1` in a dedicated pull request).
+- Visual and behavioural reference for conventional controls: Microsoft's
   [WinUI 3 Gallery](https://github.com/microsoft/WinUI-Gallery) at commit
   [`6da9e3a`](https://github.com/microsoft/WinUI-Gallery/tree/6da9e3ab57e4bdfd00082d47b151ac96b5d7ce9a)
-  (MIT), also available as an app from the Microsoft Store. Compare each component with its
-  Gallery page in light, dark and high contrast. It is a reference to look at, not code to copy:
-  our components stay plain HTML and CSS. Colour and size values come from the WinUI 3 theme
-  resources (ADR 0002). Move the pinned commit only in a pull request.
+  (MIT), also available as an app from the Microsoft Store. Compare standard controls with their
+  applicable Gallery pages in light, dark and high contrast. For original domain-specific
+  components, assess the actual rendered design against DESIGN.md, user needs and applicable
+  reference patterns; there is no requirement for a matching Gallery page. Our components stay
+  plain HTML and CSS. Move the pinned commit only in a pull request.
 - No remote content in the window; keep the CSP strict.
 - No `{@html}` in Svelte templates (Trusted Types, ADR 0001).
 
