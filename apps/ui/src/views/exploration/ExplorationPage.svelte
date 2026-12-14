@@ -19,9 +19,7 @@
 </script>
 
 <InfoBar title={t('exploration-label')} message={t('exploration-page-message')} />
-{#if hasScenario && epoch}
-  {#key epoch}<ScenarioPanel {route} {epoch} />{/key}
-{:else if route.id === 'settings-modules'}
+{#if route.id === 'settings-modules'}
   <SettingsModules {open} />
 {:else if route.id === 'settings-updates'}
   <UpdatesPage />
@@ -40,11 +38,16 @@
   {#key moduleId}
     <ModuleSetting id={moduleId} onState={(value) => { modulePreference = { id: moduleId, enabled: value }; }} />
   {/key}
-  {#if enabled === false}
+  {#if hasScenario && epoch}
+    <!-- ScenarioPanel owns the disabled-module notice through ModulePreferenceGate. -->
+    {#key epoch}<ScenarioPanel {route} {epoch} />{/key}
+  {:else if enabled === false}
     <SettingsCard title={t('exploration-module-preference-off')} />
   {:else if enabled}
     <p class="summary">{t('exploration-module-detail-pending')}</p>
   {/if}
+{:else if hasScenario && epoch}
+  {#key epoch}<ScenarioPanel {route} {epoch} />{/key}
 {:else}
   <p class="summary">{t('exploration-summary-' + route.id)}</p>
 {/if}
