@@ -8,7 +8,7 @@ use menu::model::Item;
 use crate::log::{FieldValue, Logger};
 use crate::platform::messages::WM_TRAY_CALLBACK;
 use crate::tray::render::{Palette, Rgb, icon_size};
-use crate::tray::{AutostartItem, Failure, MenuAction, Shell, TrayState};
+use crate::tray::{AutostartItem, Failure, MenuAction, Shell, TrayState, tray_utf16};
 use std::cell::Cell;
 use std::os::windows::ffi::OsStrExt;
 use std::path::Path;
@@ -24,9 +24,11 @@ use windows_sys::Win32::UI::Accessibility::{HCF_HIGHCONTRASTON, HIGHCONTRASTW};
 use windows_sys::Win32::UI::HiDpi::{GetDpiForSystem, GetDpiForWindow};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_APPS, VK_F10, VK_SHIFT};
 use windows_sys::Win32::UI::Shell::{
-    NIF_ICON, NIF_MESSAGE, NIF_SHOWTIP, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY, NIM_SETFOCUS,
-    NIM_SETVERSION, NIN_SELECT, NOTIFY_ICON_MESSAGE, NOTIFYICON_VERSION_4, NOTIFYICONDATAW,
-    NOTIFYICONIDENTIFIER, Shell_NotifyIconGetRect, Shell_NotifyIconW, ShellExecuteW,
+    NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_SHOWTIP, NIF_STATE, NIF_TIP, NIIF_ERROR, NIM_ADD,
+    NIM_DELETE, NIM_MODIFY, NIM_SETFOCUS, NIM_SETVERSION, NIN_BALLOONHIDE, NIN_BALLOONTIMEOUT,
+    NIN_BALLOONUSERCLICK, NIN_SELECT, NIS_HIDDEN, NOTIFY_ICON_MESSAGE, NOTIFYICON_VERSION_4,
+    NOTIFYICONDATAW, NOTIFYICONIDENTIFIER, Shell_NotifyIconGetRect, Shell_NotifyIconW,
+    ShellExecuteW,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreatePopupMenu, DestroyMenu, EndMenu, FindWindowW, GetCursorPos, HMENU,
@@ -37,11 +39,13 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 use windows_sys::w;
 
 const ICON_ID: u16 = 1;
+#[cfg(powertamer_mock)]
+const MOCK_ICON_ID: u16 = 2;
 const NIN_KEYSELECT: u32 = NIN_SELECT | 1;
 
 /// # Safety
 /// The lParam must be null or point to the terminated UTF-16 string from WM_SETTINGCHANGE.
-pub(super) unsafe fn is_immersive_color_set(lparam: LPARAM) -> bool {
+pub(crate) unsafe fn is_immersive_color_set(lparam: LPARAM) -> bool {
     if lparam == 0 {
         return false;
     }
@@ -57,8 +61,25 @@ pub(super) unsafe fn is_immersive_color_set(lparam: LPARAM) -> bool {
 }
 
 pub fn opens_menu(lparam: LPARAM) -> bool {
-    (lparam >> 16) as u16 == ICON_ID
+    opens_menu_for(lparam, ICON_ID)
+}
+
+#[cfg(powertamer_mock)]
+pub fn opens_mock_menu(lparam: LPARAM) -> bool {
+    opens_menu_for(lparam, MOCK_ICON_ID)
+}
+
+fn opens_menu_for(lparam: LPARAM, icon_id: u16) -> bool {
+    (lparam >> 16) as u16 == icon_id
         && matches!(u32::from(lparam as u16), WM_CONTEXTMENU | NIN_KEYSELECT)
+}
+
+pub fn finished_balloon_id(lparam: LPARAM) -> Option<u16> {
+    matches!(
+        u32::from(lparam as u16),
+        NIN_BALLOONHIDE | NIN_BALLOONTIMEOUT | NIN_BALLOONUSERCLICK
+    )
+    .then_some((lparam >> 16) as u16)
 }
 
 fn callback_point(wparam: WPARAM) -> POINT {
@@ -91,6 +112,15 @@ pub struct MenuRequest {
 
 impl MenuRequest {
     pub fn from_callback(hwnd: HWND, wparam: WPARAM, lparam: LPARAM) -> Self {
+        Self::from_callback_for(hwnd, ICON_ID, wparam, lparam)
+    }
+
+    #[cfg(powertamer_mock)]
+    pub fn from_mock_callback(hwnd: HWND, wparam: WPARAM, lparam: LPARAM) -> Self {
+        Self::from_callback_for(hwnd, MOCK_ICON_ID, wparam, lparam)
+    }
+
+    fn from_callback_for(hwnd: HWND, icon_id: u16, wparam: WPARAM, lparam: LPARAM) -> Self {
         let mut anchor = callback_point(wparam);
         let missing_point = anchor.x == -1 && anchor.y == -1;
         // SAFETY: Key state applies to this thread's input queue. Sample it before
@@ -104,7 +134,7 @@ impl MenuRequest {
             let id = NOTIFYICONIDENTIFIER {
                 cbSize: std::mem::size_of::<NOTIFYICONIDENTIFIER>() as u32,
                 hWnd: hwnd,
-                uID: u32::from(ICON_ID),
+                uID: u32::from(icon_id),
                 ..Default::default()
             };
             let mut icon = RECT::default();
@@ -200,8 +230,16 @@ fn on_custom_failure(
     })
 }
 
+#[cfg(powertamer_mock)]
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct MockIdentity {
+    tag: String,
+    exploratory: bool,
+    tier_key: &'static str,
+}
+
 #[derive(Clone, PartialEq, Eq)]
-pub(super) struct MenuModel {
+pub(crate) struct MenuModel {
     locale: &'static str,
     items: Vec<Item>,
 }
@@ -210,7 +248,10 @@ pub struct Adapter<'a> {
     hwnd: HWND,
     logger: &'a Logger,
     locale: &'static str,
+    icon_id: u16,
     autostart_notice: Option<&'static str>,
+    #[cfg(powertamer_mock)]
+    mock: Option<MockIdentity>,
 }
 
 pub struct RenderedIcon {
@@ -224,7 +265,33 @@ impl<'a> Adapter<'a> {
             hwnd,
             logger,
             locale,
+            icon_id: ICON_ID,
             autostart_notice: None,
+            #[cfg(powertamer_mock)]
+            mock: None,
+        }
+    }
+
+    #[cfg(powertamer_mock)]
+    pub fn new_mock(
+        hwnd: HWND,
+        logger: &'a Logger,
+        locale: &'static str,
+        tag: String,
+        exploratory: bool,
+        tier_key: &'static str,
+    ) -> Self {
+        Self {
+            hwnd,
+            logger,
+            locale,
+            icon_id: MOCK_ICON_ID,
+            autostart_notice: None,
+            mock: Some(MockIdentity {
+                tag,
+                exploratory,
+                tier_key,
+            }),
         }
     }
 
@@ -237,7 +304,7 @@ impl<'a> Adapter<'a> {
         NOTIFYICONDATAW {
             cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32,
             hWnd: self.hwnd,
-            uID: u32::from(ICON_ID),
+            uID: u32::from(self.icon_id),
             ..Default::default()
         }
     }
@@ -254,7 +321,7 @@ impl<'a> Adapter<'a> {
 
     pub(super) fn menu_model(
         &self,
-        state: TrayState,
+        state: &TrayState,
         has_logs_path: bool,
         autostart: AutostartItem,
     ) -> MenuModel {
@@ -265,12 +332,39 @@ impl<'a> Adapter<'a> {
                 has_logs_path,
                 autostart,
                 self.autostart_notice,
-                str::to_owned,
+                |key, monitor| self.text(key, monitor),
             ),
         }
     }
 
-    pub(super) fn show_menu(
+    #[cfg(powertamer_mock)]
+    pub(crate) fn mock_menu_model(
+        &self,
+        state: &TrayState,
+        paused: bool,
+        override_away: bool,
+        override_drowsy: bool,
+        autostart_enabled: bool,
+    ) -> MenuModel {
+        let tier_key = self
+            .mock
+            .as_ref()
+            .map_or("tray-mock-tier-active", |mock| mock.tier_key);
+        MenuModel {
+            locale: self.locale,
+            items: menu::model::mock_items(
+                state,
+                paused,
+                override_away,
+                override_drowsy,
+                autostart_enabled,
+                tier_key,
+                |key| self.text(key, None),
+            ),
+        }
+    }
+
+    pub(crate) fn show_menu(
         &self,
         model: &MenuModel,
         request: MenuRequest,
@@ -278,16 +372,12 @@ impl<'a> Adapter<'a> {
         let Some(_tracking) = MenuTracking::begin() else {
             return Ok(None);
         };
-        let mut items = model.items.clone();
-        for item in &mut items {
-            item.label = self.text(&item.label);
-        }
         let result = menu::show(
             self.hwnd,
             request.anchor,
             request.keyboard,
-            &items,
-            self.text("tray-product"),
+            &model.items,
+            self.header_text(),
             self.logger,
         );
         let result = on_custom_failure(
@@ -299,7 +389,7 @@ impl<'a> Adapter<'a> {
                     return Ok(None);
                 }
                 TRACKING.with(|tracking| tracking.set(Tracking::Native));
-                self.show_native_menu(request.anchor, &items)
+                self.show_native_menu(request.anchor, &model.items)
             },
         );
         if let Err(failure) = notify(NIM_SETFOCUS, &self.data(), "icon_focus") {
@@ -375,8 +465,8 @@ impl<'a> Adapter<'a> {
         Ok(items.get(command as usize - 1).and_then(Item::selection))
     }
 
-    pub(super) fn text(&self, key: &str) -> String {
-        crate::i18n::tray_text(key, Some(self.locale), |catalog, code| {
+    pub(super) fn text(&self, key: &str, monitor: Option<&str>) -> String {
+        let report = |catalog: &str, code: &str| {
             self.logger.warn(
                 "message_fallback",
                 &[
@@ -385,7 +475,44 @@ impl<'a> Adapter<'a> {
                     ("reason", FieldValue::Str(code)),
                 ],
             );
-        })
+        };
+        #[cfg(powertamer_mock)]
+        if key.starts_with("tray-mock-") {
+            return crate::i18n::tray_mock_text(key, Some(self.locale), report);
+        }
+        crate::i18n::tray_text_with_monitor(key, Some(self.locale), monitor, report)
+    }
+
+    fn header_text(&self) -> String {
+        #[cfg(powertamer_mock)]
+        if let Some(mock) = &self.mock {
+            if mock.tag != "default" {
+                return crate::i18n::tray_mock_product_tagged(
+                    mock.exploratory,
+                    &mock.tag,
+                    Some(self.locale),
+                    |catalog, code| {
+                        self.logger.warn(
+                            "message_fallback",
+                            &[
+                                ("key", FieldValue::Str("tray-mock-product-tagged")),
+                                ("locale", FieldValue::Str(catalog)),
+                                ("reason", FieldValue::Str(code)),
+                            ],
+                        );
+                    },
+                );
+            }
+            return self.text(
+                if mock.exploratory {
+                    "tray-mock-product-exploratory"
+                } else {
+                    "tray-mock-product"
+                },
+                None,
+            );
+        }
+        self.text("tray-product", None)
     }
 
     pub fn open_logs(&self, path: &Path) -> Result<(), Failure> {
@@ -413,13 +540,16 @@ impl<'a> Adapter<'a> {
 impl Shell for Adapter<'_> {
     type Icon = RenderedIcon;
 
-    fn render(&self, state: TrayState) -> Result<RenderedIcon, Failure> {
-        let text = |key: &str| self.text(key);
-        let tooltip = if self.autostart_notice.is_some() {
-            state.tooltip_with_notice(text, self.autostart_notice)
-        } else {
-            state.tooltip(text)
-        };
+    fn render(&self, state: &TrayState) -> Result<RenderedIcon, Failure> {
+        let text = |key: &str, monitor: Option<&str>| self.text(key, monitor);
+        #[cfg(powertamer_mock)]
+        if let Some(mock) = &self.mock {
+            let header = self.header_text();
+            let tooltip = state.mock_tooltip(&header, mock.tier_key, |key| self.text(key, None));
+            let icon = image::render_mock(state, icon_size(taskbar_dpi()), read_palette())?;
+            return Ok(RenderedIcon { icon, tooltip });
+        }
+        let tooltip = state.tooltip_with_notice(text, self.autostart_notice);
         let icon = image::render(state, icon_size(taskbar_dpi()), read_palette())?;
         Ok(RenderedIcon { icon, tooltip })
     }
@@ -440,6 +570,45 @@ impl Shell for Adapter<'_> {
 
     fn remove(&self) -> Result<(), Failure> {
         notify(NIM_DELETE, &self.data(), "icon_delete")
+    }
+
+    fn show_monitor_balloon(&self, id: u16, name: &str) -> Result<(), Failure> {
+        // Version 4 reports the shell icon ID in balloon callbacks. A hidden icon
+        // per submission carries its own ID and leaves the interactive icon in place.
+        let registration = NOTIFYICONDATAW {
+            uID: u32::from(id),
+            uFlags: NIF_MESSAGE | NIF_STATE,
+            uCallbackMessage: WM_TRAY_CALLBACK,
+            dwState: NIS_HIDDEN,
+            dwStateMask: NIS_HIDDEN,
+            ..self.data()
+        };
+        notify(NIM_ADD, &registration, "monitor_balloon_add")?;
+        let mut version = registration;
+        version.Anonymous.uVersion = NOTIFYICON_VERSION_4;
+        let data = NOTIFYICONDATAW {
+            uFlags: NIF_INFO,
+            dwInfoFlags: NIIF_ERROR,
+            szInfoTitle: tray_utf16(&self.header_text()),
+            szInfo: tray_utf16(&self.text("tray-balloon-monitor-lost", Some(name))),
+            ..registration
+        };
+        let result = notify(NIM_SETVERSION, &version, "monitor_balloon_set_version")
+            .and_then(|()| notify(NIM_MODIFY, &data, "monitor_balloon_show"));
+        if result.is_err()
+            && let Err(failure) = self.hide_monitor_balloon(id)
+        {
+            failure.log(self.logger);
+        }
+        result
+    }
+
+    fn hide_monitor_balloon(&self, id: u16) -> Result<(), Failure> {
+        let data = NOTIFYICONDATAW {
+            uID: u32::from(id),
+            ..self.data()
+        };
+        notify(NIM_DELETE, &data, "monitor_balloon_hide")
     }
 }
 
@@ -597,6 +766,20 @@ fn registry<const N: usize>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn version_four_balloon_callbacks_keep_the_submitted_icon_identity() {
+        for event in [NIN_BALLOONHIDE, NIN_BALLOONTIMEOUT, NIN_BALLOONUSERCLICK] {
+            assert_eq!(
+                finished_balloon_id(((17 << 16) | event) as LPARAM),
+                Some(17)
+            );
+        }
+        assert_eq!(
+            finished_balloon_id(((17 << 16) | WM_CONTEXTMENU) as LPARAM),
+            None
+        );
+    }
     use windows_sys::Win32::UI::WindowsAndMessaging::WM_RBUTTONUP;
 
     #[test]
@@ -627,6 +810,32 @@ mod tests {
         let coordinates = (usize::from((-250i16) as u16) << 16) | usize::from((-1600i16) as u16);
         let point = callback_point(coordinates);
         assert_eq!((point.x, point.y), (-1600, -250));
+    }
+
+    #[cfg(powertamer_mock)]
+    #[test]
+    fn mock_menu_labels_are_translated_and_keep_access_keys() {
+        let logger = Logger::mock_stderr();
+        let state = TrayState::for_mock(true, crate::tray::Badge::None, false);
+        for locale in ["en", "fr"] {
+            let adapter = Adapter::new_mock(
+                std::ptr::null_mut(),
+                &logger,
+                locale,
+                "default".to_owned(),
+                false,
+                "tray-mock-tier-active",
+            );
+            let model = adapter.mock_menu_model(&state, false, false, false, false);
+            for item in &model.items {
+                assert!(!item.label.starts_with("tray-"), "{locale}: {}", item.label);
+                assert!(
+                    item.action.is_none() || item.label.contains('&'),
+                    "{locale}: {}",
+                    item.label
+                );
+            }
+        }
     }
 
     #[test]

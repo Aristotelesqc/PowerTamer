@@ -98,12 +98,14 @@ The script detects the mock profile from the window title. On the exploratory pr
 exploratory`, or `?profile=exploratory` in the browser fixture) it inspects only the four integrated
 pages, which the navigation tree calls Home and Settings (Accueil and Paramètres), and checks that they keep
 their relative order inside the larger tree; the placeholder pages are not inspected. The report records the
-profile in `profile`. Scenarios (`?scenario=`) are browser-fixture only.
+profile in `profile`. The `?scenario=` URL switch belongs to the browser fixture.
 
 Set the environment variable before starting `powertamer-ui.exe`. Published runs live on the
 `ui-screenshots` branch, which is never merged.
 
 ## Geometry harness
+
+The repository-native development harness is named **RenderRail**. See [its entry point](harness/README.md) for the tooling map, [vision](harness/VISION.md) for future direction, and [tooling design scope](harness/DESIGN.md) for its own visual identity. The actual application continues to follow the root DESIGN.md and accepted ADRs. The commands below describe the existing tooling.
 
 `scripts/geometry/` measures layout stability objectively (#205). It has two parts:
 
@@ -173,6 +175,7 @@ through `-GeometryTest`, against the native mock window:
 | `number-input.contract.playwright.js` | Tiers custom limits: an invalid draft (out of range, not a number) moves and resizes nothing: not the header, any input or its cell; frames stay at least 32 px tall. The error line, header note and summary reserve their space (DESIGN.md rule 13) | `settings-pages.html?simulated=true` |
 | `dialog-nav.contract.playwright.js` | Navigation drawer (600 px): menu button at least 40 x 40, drawer inside the viewport, items 36 px tall, left-aligned, not overlapping. "Restore defaults" dialog at every width and text scale: inside the viewport, no overflow, buttons at least 32 px tall, not overlapping, same top edge | `settings-pages.html?simulated=true` |
 | `exploration-shell.contract.playwright.js` | Exploratory mock profile (ADR 0022, #226): proposed navigation tree in three labelled groups, every exploratory destination marked, integrated pages unchanged, arrow keys across groups, narrow drawer; items 36 px tall, left-aligned, not overlapping. Browser fixture only | `settings-pages.html?simulated=true&profile=exploratory` |
+| `exploratory-dashboard.contract.playwright.js` | Home grid and catalogue: add, resize, drag, keyboard reorder, remove, cancel, save and preserve layout across language, viewport and scenario changes; two themes and 480/600 px at 200% text | `settings-pages.html?simulated=true&profile=exploratory`; native with `-MockProfile exploratory` |
 | `tab-order.contract.playwright.js` | Keyboard: on every destination, Tab goes through the page in reading order (from the heading to the end of the main region); same matrix | `settings-pages.html?simulated=true` |
 | `settings-layout.contract.playwright.js` | Page-level layout on all four destinations: card alignment and non-overlap, row controls aligned, headings on the 4 px grid, Select height; EN, FR, 960 and 600 px, 100 % and 200 % text | `settings-pages.html?simulated=true` |
 | `overlay.contract.playwright.js` | Installing, selecting and removing the overlay moves no card, navigation or page column and leaves it fixed, passive and outside `<body>` | `settings-pages.html?simulated=true`, and `overlay-csp.html` with `{"csp":true}` for the window's CSP and Trusted Types |
@@ -255,34 +258,44 @@ A new `*.contract.playwright.js` must be added to `contracts.mjs` (a test fails 
 browser run: geometry only, never visual evidence. The native window still runs through
 `Capture-MockWindow.ps1 -GeometryTest`.
 
-## Scenarios (scenario laboratory)
+## Scenario catalogue
 
-`scripts/fixtures/scenarios.js` lists named, deterministic scenarios for the simulated core of the browser
-fixture: states the real pages must be able to show, with the same snapshots, capabilities and action
-descriptors as the contracts, only with other values. Nothing touches a real machine and a scenario never
-changes the transport or the write authority (ADR 0022 section 4). Open one with
+[`src/scenario-catalogue.ts`](src/scenario-catalogue.ts) defines each scenario's ID, adapter,
+description key and applicable routes. The gallery shows both sets. It runs browser scenarios in
+its preview and lists machine scenarios under “Verified exploratory mock only”. The machine
+entries use the same localized labels as the exploratory selector. Each adapter owns its fixture
+implementation ([ADR 0022 §4](../../docs/adr/0022-mock-profiles.md#4-scenarios-and-promotion)).
+
+### Exploratory machine scenarios
+
+A verified exploratory mock can select a shared machine scenario from Processor,
+Graphics, Cooling, Monitors, Profiles, and Who controls what. The fixtures in
+[`src/exploration/scenarios.ts`](src/exploration/scenarios.ts) describe the same hardware, readout quality and
+profile across those destinations. The Tauri exploration adapter retains only
+the chosen scenario ID for the current connection. Reconnecting starts at the
+default. The catalogue also includes Home (`status`) and Activity as destinations for their
+exploratory views (#256 and #257). Integrated sections still use the isolated core's normal snapshots.
+Stable builds exclude exploratory scenarios and their labels.
+
+Run the browser contract with pnpm --dir apps/ui test:geometry -- --only
+exploration-scenarios. Run the same contract on Windows via Capture-MockWindow.ps1
+with -MockProfile exploratory and -GeometryTest
+apps/ui/scripts/exploration-scenarios.contract.playwright.js. Set the captures
+property in -GeometryOptions to the absolute output directory for native images.
+
+### Browser scenario laboratory
+
+[`scripts/fixtures/scenarios.js`](scripts/fixtures/scenarios.js) maps each browser scenario ID to
+operations on the browser fixture's simulated core. They exercise integrated pages using the shapes
+of the section contracts. Live conformance uses the shared pipe and its own fixtures. Open a browser
+scenario with
 `settings-pages.html?simulated=true&system=fr&scenario=<id>`, with `settingsFixture.applyScenario(id)`, or in
 the gallery's Application mode.
 
-| Scenario | State |
-| --- | --- |
-| `baseline` | The simulated core as it starts |
-| `keep-awake-crowded` | Four competing keep-awake tools, one unknown, mixed freshness and activity |
-| `keep-awake-unknown` | Competing tools could not be determined |
-| `keep-awake-apply-failed` | Saved but the system refused to apply it |
-| `tiers-unavailable` | The tier settings cannot be read |
-| `tiers-yielding` | Another owner controls the tiers: read only |
-| `tiers-extreme-limits` | Custom limits at the edges of their ranges |
-| `general-yielding` | General settings read only (configuration unreadable) |
-| `status-degraded` | A tier policy failed to apply |
-| `status-unrecognized-cause` | The core reports a reason this window cannot explain |
-| `disconnected` | The connection was lost and re-established with a new epoch |
-
 `scenario-layout.contract.playwright.js` runs the layout invariants (cards aligned, apart, no sideways
 overflow, headings on the grid) on every destination that shows each scenario, with expanders open, EN and FR,
-960 and 600 px, 100 and 200 % text. Add a scenario as an entry with `pages` (the destinations that show it);
-the contract and the gallery pick it up. These are browser fixtures: native equivalents belong to the
-exploratory mock profile (ADR 0022), not to this fixture.
+960 and 600 px, 100 and 200 % text. Add a browser scenario to the catalogue with the applicable
+route IDs and provide its fixture operation. The gallery and contract use the same discovery data.
 
 ## Inspector: where a layout comes from
 

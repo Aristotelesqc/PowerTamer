@@ -9,10 +9,26 @@
 const SETTINGS = 'scripts/fixtures/settings-pages.html?simulated=true';
 
 export const CONTRACTS = [
+  {
+    name: 'settings-card-versions', host: 'settings-card-versions.contract.playwright.js',
+    url: 'harness/lab.html?lang=en', tags: ['layout', 'harness', 'settings-card'],
+  },
+  {
+    name: 'profiles-monitors', host: 'profiles-monitors.contract.playwright.js',
+    url: `${SETTINGS}&profile=exploratory`, tags: ['exploration', 'layout', 'scenarios'],
+  },
+  {
+    name: 'exploratory-observation', host: 'exploratory-observation.contract.playwright.js',
+    url: `${SETTINGS}&profile=exploratory`, options: { fixtureHooks: true }, tags: ['exploration', 'layout', 'status'],
+  },
   { name: 'settings-geometry', host: 'settings-geometry.playwright.js', url: SETTINGS, tags: ['navigation', 'layout'] },
   {
     name: 'settings-layout', host: 'settings-layout.contract.playwright.js', url: SETTINGS,
     tags: ['layout', 'general', 'keep-awake', 'tiers', 'status', 'select'],
+  },
+  {
+    name: 'exploratory-dashboard', host: 'exploratory-dashboard.contract.playwright.js',
+    url: `${SETTINGS}&profile=exploratory`, options: { fixtureHooks: true }, tags: ['exploration', 'layout', 'status'],
   },
   {
     name: 'exploration-shell', host: 'exploration-shell.contract.playwright.js',
@@ -21,6 +37,14 @@ export const CONTRACTS = [
   {
     name: 'exploratory-settings', host: 'exploratory-settings.contract.playwright.js',
     url: `${SETTINGS}&profile=exploratory`, options: { fixtureHooks: true }, tags: ['exploration', 'layout', 'general'],
+  },
+  {
+    name: 'exploration-scenarios', host: 'exploration-scenarios.contract.playwright.js',
+    url: `${SETTINGS}&profile=exploratory`, options: { fixtureHooks: true }, tags: ['exploration', 'layout', 'scenarios'],
+  },
+  {
+    name: 'hardware-spaces', host: 'hardware-spaces.contract.playwright.js',
+    url: `${SETTINGS}&profile=exploratory`, tags: ['exploration', 'layout', 'hardware'],
   },
   {
     name: 'toggle-switch', host: 'toggle-switch.contract.playwright.js', url: SETTINGS,

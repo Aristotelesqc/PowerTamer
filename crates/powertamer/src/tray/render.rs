@@ -3,6 +3,11 @@
 pub type Rgb = [u8; 3];
 type Pixel = [u8; 4];
 
+#[cfg(any(powertamer_mock, test))]
+pub const MOCK_FILL: Rgb = [0x74, 0x4d, 0xa9];
+#[cfg(any(powertamer_mock, test))]
+pub const MOCK_BOLT: Rgb = [0xfc, 0xe1, 0x00];
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Palette {
     pub line: Rgb,
@@ -53,6 +58,11 @@ impl Palette {
             palette.accent = accent;
         }
         palette
+    }
+
+    #[cfg(any(powertamer_mock, test))]
+    pub fn is_high_contrast(self) -> bool {
+        self.line == self.caution && self.line == self.critical
     }
 }
 
@@ -111,6 +121,22 @@ pub fn compose(
         }
     }
     pixels
+}
+
+#[cfg(any(powertamer_mock, test))]
+pub fn compose_mock(
+    pixel_count: usize,
+    line_color: Rgb,
+    fill: &[u8],
+    line: &[u8],
+    bolt: &[u8],
+    badge: Option<(&[u8], &[u8], Rgb)>,
+) -> Vec<Pixel> {
+    compose(
+        pixel_count,
+        &[(fill, MOCK_FILL), (line, line_color), (bolt, MOCK_BOLT)],
+        badge,
+    )
 }
 
 #[cfg(test)]
@@ -195,5 +221,27 @@ mod tests {
             [96, 120, 144, 168, 192, 240].map(icon_size),
             [16, 20, 24, 24, 32, 32]
         );
+    }
+
+    #[test]
+    fn mock_composition_keeps_purple_fill_and_fixed_bolt_in_color_themes() {
+        for light in [false, true] {
+            let palette = Palette::new(light, Palette::DARK_BACKGROUND, None, None);
+            assert!(!palette.is_high_contrast());
+            let pixels = compose_mock(
+                3,
+                palette.line,
+                &[255, 0, 0],
+                &[0, 255, 0],
+                &[0, 0, 255],
+                None,
+            );
+            assert_eq!(pixels[0], [MOCK_FILL[2], MOCK_FILL[1], MOCK_FILL[0], 255]);
+            assert_eq!(
+                pixels[1],
+                [palette.line[2], palette.line[1], palette.line[0], 255]
+            );
+            assert_eq!(pixels[2], [MOCK_BOLT[2], MOCK_BOLT[1], MOCK_BOLT[0], 255]);
+        }
     }
 }

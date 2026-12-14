@@ -1,5 +1,5 @@
 import type { Component } from 'svelte';
-import type { SettingsPage } from './section-client';
+import type { SectionSnapshot, SettingsPage } from './section-client';
 
 export interface RouteView {
   id: string;
@@ -36,7 +36,9 @@ export interface ExplorationModule {
   admit: (epoch: string) => Promise<boolean>;
   Scope: Component<{ epoch: string; children: import('svelte').Snippet }>;
   SettingsNavigation: Component<{ current: string; open: (id: string) => void }>;
-  Page: Component<{ route: RouteView; open: (id: string) => void }>;
+  Page: Component<{ route: RouteView; epoch?: string; open: (id: string) => void }>;
+  Dashboard: Component<{ epoch: string; keepAwake?: SectionSnapshot; navigate: (id: string) => void }>;
+  Observation: Component<{ epoch: string; view?: 'activity' | 'notice'; openActivity?: () => void }>;
   windowTitle: string;
   applicationTitle: string;
   /** Message ids. */

@@ -1,5 +1,6 @@
 <script lang="ts">
   import { version } from '../../../package.json';
+  import ScenarioPanel from './ScenarioPanel.svelte';
   import InfoBar from '../../components/InfoBar.svelte';
   import SettingsCard from '../../components/SettingsCard.svelte';
   import { t } from '../../i18n.svelte';
@@ -8,14 +9,19 @@
   import SettingsModules from './SettingsModules.svelte';
   import UpdatesPage from './UpdatesPage.svelte';
   import { isModule } from './module-settings';
+  import { scenarioPages } from '../../exploration/scenarios';
 
-  let { route, open }: { route: RouteView; open: (id: string) => void } = $props();
+  let { route, epoch, open }: { route: RouteView; epoch?: string; open: (id: string) => void } = $props();
+  // Activity uses its own scenario view in #257. Keep its current placeholder here.
+  const hasScenario = $derived(route.id !== 'activity' && scenarioPages.some((page) => page === route.id));
   let modulePreference = $state<{ id: string; enabled: boolean }>();
   const enabled = $derived(modulePreference?.id === route.id ? modulePreference.enabled : undefined);
 </script>
 
 <InfoBar title={t('exploration-label')} message={t('exploration-page-message')} />
-{#if route.id === 'settings-modules'}
+{#if hasScenario && epoch}
+  {#key epoch}<ScenarioPanel {route} {epoch} />{/key}
+{:else if route.id === 'settings-modules'}
   <SettingsModules {open} />
 {:else if route.id === 'settings-updates'}
   <UpdatesPage />

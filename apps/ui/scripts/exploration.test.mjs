@@ -8,9 +8,10 @@ import { fileURLToPath } from 'node:url';
 import { FluentBundle, FluentResource } from '@fluent/bundle';
 import { explorationAllowed } from '../channel.ts';
 import { integratedRoutes, resolveRoutes } from '../src/routes.ts';
+import { browserScenarios, exploratoryScenarios, scenarioCatalogue } from '../src/scenario-catalogue.ts';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
-const locales = (code) => readFileSync(join(root, '../../locales', code, 'exploration.ftl'), 'utf8');
+const locales = (code, section = 'exploration') => readFileSync(join(root, '../../locales', code, `${section}.ftl`), 'utf8');
 
 function build(channel, debug = false) {
   const out = mkdtempSync(join(tmpdir(), 'pt-ui-'));
@@ -56,6 +57,55 @@ test('exploration catalogs define the same messages in both languages', () => {
   assert.deepEqual(ids(locales('fr')), ids(locales('en')));
 });
 
+test('one catalogue partitions scenario IDs and defines their applicability', () => {
+  const { ids, defaultId, pages } = exploratoryScenarios;
+  const browserIds = Object.keys(browserScenarios);
+  const allIds = [...browserIds, ...ids];
+  assert.equal(new Set(allIds).size, allIds.length);
+  assert.deepEqual([...allIds].sort(), Object.keys(scenarioCatalogue).sort());
+  assert.ok(ids.includes(defaultId));
+  const routeSource = readFileSync(join(root, 'src/exploration/index.ts'), 'utf8');
+  const routeIds = [...routeSource.matchAll(/kind: '(?:integrated|exploratory)', id: '(\w+)'/g)].map((match) => match[1]);
+  for (const page of pages) assert.ok(routeIds.includes(page), page);
+  assert.ok(pages.includes('status'), 'Home route');
+  assert.ok(pages.includes('activity'), 'Activity route');
+  for (const id of ids) {
+    assert.equal(scenarioCatalogue[id].adapter, 'exploratory');
+    assert.deepEqual(scenarioCatalogue[id].pages, pages, `${id} applies to all machine views`);
+  }
+  for (const id of browserIds) assert.equal(scenarioCatalogue[id].adapter, 'browser');
+});
+
+test('the gallery and machine selector can resolve all scenario messages in both languages', () => {
+  const galleryKeys = ['preview-harness-scenarios-exploratory-only',
+    ...Object.values(scenarioCatalogue).map(({ description }) => description)];
+  assert.equal(new Set(galleryKeys).size, galleryKeys.length);
+  for (const locale of ['en', 'fr']) {
+    const bundle = new FluentBundle(locale);
+    assert.deepEqual(bundle.addResource(new FluentResource(locales(locale, 'ui-preview'))), []);
+    assert.deepEqual(bundle.addResource(new FluentResource(locales(locale))), []);
+    for (const key of [...galleryKeys, ...exploratoryScenarios.ids.map((id) => `exploration-scenario-${id}`)]) {
+      const message = bundle.getMessage(key);
+      assert.ok(message?.value, `${locale}: ${key}`);
+      const errors = [];
+      assert.ok(bundle.formatPattern(message.value, undefined, errors).trim(), `${locale}: ${key}`);
+      assert.deepEqual(errors, [], `${locale}: ${key}`);
+    }
+  }
+});
+
+test('monitor resolution dimensions are ungrouped in both languages', () => {
+  for (const locale of ['en', 'fr']) {
+    const bundle = new FluentBundle(locale, { useIsolating: false });
+    assert.deepEqual(bundle.addResource(new FluentResource(locales(locale))), []);
+    const message = bundle.getMessage('monitor-inspect-dimensions');
+    const errors = [];
+    assert.equal(bundle.formatPattern(message.value, { width: 2560, height: 1440 }, errors),
+      `2560 × 1440`, locale);
+    assert.deepEqual(errors, []);
+  }
+});
+
 test('the frontend resolves the build channel like the Rust build', () => {
   const allowed = (env) => explorationAllowed(env);
   for (const channel of ['local', 'pr', 'dev']) assert.equal(allowed({ POWERTAMER_BUILD_CHANNEL: channel }), true);
@@ -83,15 +133,29 @@ test('every exploratory destination has its title and summary messages', async (
 test('stable bundles contain no exploratory content; mock-capable bundles do', { timeout: 120_000 }, () => {
   const mockIdentity = ['ui-window-title-simulated', 'ui-mock-disconnected-message', 'ui-simulated-message',
     'PowerTamer (Simulated)', 'Données simulées'];
-  const markers = ['exploration-nav-cooling', 'exploration-summary-cooling', 'Who controls what', 'exploration-updates-retained', 'settings.updates', ...mockIdentity];
+  const markers = ['exploration-nav-cooling', 'exploration-summary-cooling', 'Who controls what', 'exploration-scenario-title',
+    'scenario.selected', 'profile-preview-select', 'monitor-inspect-diagnostic', 'hardware-curve-save', 'pt-load-meter-track',
+    'hardware.curve.', 'observation-title', 'activity.observation', 'dashboard-title', 'dashboard.layout',
+    ...exploratoryScenarios.ids.flatMap((id) => [`exploration-scenario-${id}`, scenarioCatalogue[id].description]), 'exploration-updates-retained', 'settings.updates', ...mockIdentity];
   for (const debug of [false, true]) {
     const stable = build('stable', debug);
     assert.equal(stable.hasSourceMaps, false, 'stable bundle includes source maps');
     for (const marker of markers) assert.equal(stable.text.includes(marker), false, `stable bundle contains ${marker}`);
+    for (const { description } of Object.values(browserScenarios)) {
+      assert.equal(stable.text.includes(description), false, `stable bundle contains browser fixture metadata: ${description}`);
+    }
   }
   const { text: dev } = build('dev');
   for (const marker of mockIdentity) assert.ok(dev.includes(marker), `mock-capable bundle lacks ${marker}`);
   assert.equal(dev.includes('exploration-nav-cooling'), true, 'dev bundle lacks the exploration module');
   assert.equal(dev.includes('exploration-updates-retained'), true, 'dev bundle lacks the Settings module');
+  assert.ok(dev.includes('exploration-scenario-title'), 'dev bundle lacks the scenario selector');
+  assert.ok(dev.includes('hardware-curve-save'), 'dev bundle lacks the hardware spaces');
+  assert.ok(dev.includes('activity.observation'), 'dev bundle lacks Observation');
+  assert.ok(dev.includes('dashboard-title'), 'dev bundle lacks the dashboard');
   assert.equal(dev.includes('Who controls what'), true, 'dev bundle lacks the exploration catalog');
+  for (const id of Object.keys(browserScenarios)) {
+    const description = browserScenarios[id].description;
+    assert.equal(dev.includes(description), false, `dev bundle contains browser fixture metadata for ${id}`);
+  }
 });

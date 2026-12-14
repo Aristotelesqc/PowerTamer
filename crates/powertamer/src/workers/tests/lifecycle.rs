@@ -252,6 +252,7 @@ fn case_8_hpd_loss_on_off_never_writes_other_monitor_and_retains_missing_record(
     assert!(missing_entry.missing_since_utc.is_some());
     assert_eq!(missing_entry.unseen_startups, 1);
     assert_eq!(h.ddc.write_count(), 1);
+    h.pool.wait_idle_for_test();
 
     // On WM_DISPLAYCHANGE after monitor reconnects, reconciliation restores it.
     h.discovery.set_snapshot(DiscoverySnapshot {
@@ -521,7 +522,9 @@ fn real_test_1_scenario_lock_off_hpd_drop_display_on_reappear_unlock() {
     assert!(!h.pool.has_managed_monitor_to_turn_off());
     assert_eq!(restored_callbacks.load(Ordering::SeqCst), 0);
 
-    // Step 5: MON_A briefly reappears on a different \\.\DISPLAYn through WM_DISPLAYCHANGE.
+    h.discovery
+        .set_connection_targets(vec![connector_target(r"\\.\DISPLAY3", MON_A)]);
+    // Step 5: MON_A reappears with an active display path on a different \\.\DISPLAYn through WM_DISPLAYCHANGE.
     h.discovery.set_snapshot(DiscoverySnapshot {
         monitors: vec![
             FakeDiscovery::make_monitor(r"\\.\DISPLAY3", MON_A),
@@ -532,7 +535,7 @@ fn real_test_1_scenario_lock_off_hpd_drop_display_on_reappear_unlock() {
     h.ddc.set_monitor(
         MON_A,
         FakeMonitorBehavior {
-            vcp_0xd6: 5,
+            vcp_0xd6: 1,
             missing: false,
             ..FakeMonitorBehavior::default()
         },
@@ -544,6 +547,8 @@ fn real_test_1_scenario_lock_off_hpd_drop_display_on_reappear_unlock() {
     assert!(h.journal.entries().is_empty());
     assert_eq!(restored_callbacks.load(Ordering::SeqCst), 1);
     assert!(h.pool.has_managed_monitor_to_turn_off());
+
+    assert_eq!(h.ddc.write_count(), 1);
 
     // Step 6: Unlock runs cleanly; other_mon was never written.
     h.pool.request_restore_owned(false);
@@ -564,7 +569,7 @@ fn real_test_1_scenario_lock_off_hpd_drop_display_on_reappear_unlock() {
     assert!(log_contents.contains(r#""reason":"missing_after_retries""#));
     assert!(log_contents.contains(r#""event":"recovery_device_found""#));
     assert!(log_contents.contains(r#""event":"ddc_restore_retry_on_display_change""#));
-    assert!(log_contents.contains(r#""event":"ddc_restore_attempt""#));
+    assert!(log_contents.contains(r#""observation":"readback","observed":1"#));
     assert!(log_contents.contains(r#""event":"ddc_restore_outcome""#));
 }
 
@@ -597,7 +602,7 @@ fn restore_retry_exhaustion_retains_record_and_logs_skip() {
     assert_eq!(h.journal.entries().len(), 1);
     assert_eq!(h.journal.entries()[0].operation, Operation::Off);
 
-    // 2. Reappear on \\.\DISPLAY3, but SetVCPFeature fails 3 times -> clears missing_since_utc
+    // 2. Reappear without an active path, then SetVCPFeature fails 3 times -> retains missing evidence
     //    and persists Failed with error code 31 logged on each attempt.
     h.discovery.set_snapshot(DiscoverySnapshot {
         monitors: vec![
@@ -623,7 +628,7 @@ fn restore_retry_exhaustion_retains_record_and_logs_skip() {
     let entries = h.journal.entries();
     assert_eq!(entries.len(), 1);
     assert_eq!(entries[0].phase, EntryPhase::Failed);
-    assert!(entries[0].missing_since_utc.is_none());
+    assert!(entries[0].missing_since_utc.is_some());
     assert_eq!(h.ddc.current_vcp_0xd6(MON_B), Some(1));
 
     h.logger.flush();

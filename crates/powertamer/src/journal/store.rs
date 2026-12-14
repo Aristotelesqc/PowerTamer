@@ -549,11 +549,22 @@ impl JournalWriter {
         entries: &[JournalEntry],
         logger: &Logger,
     ) -> Result<(), JournalWriteError> {
+        self.persist_intents_if(entries, logger, |_| true)
+            .map(|_| ())
+    }
+
+    /// Checks the committed journal under its I/O lock before persisting write-ahead intents.
+    pub fn persist_intents_if(
+        &self,
+        entries: &[JournalEntry],
+        logger: &Logger,
+        allowed: impl FnOnce(&[JournalEntry]) -> bool,
+    ) -> Result<bool, JournalWriteError> {
         if self.lease.is_none() {
             return Err(JournalWriteError::Degraded);
         }
         if entries.is_empty() {
-            return Ok(());
+            return Ok(true);
         }
         let _io = self.io_lock.lock().unwrap_or_else(|p| p.into_inner());
         let mut candidate = {
@@ -563,6 +574,9 @@ impl JournalWriter {
             }
             state.entries.clone()
         };
+        if !allowed(&candidate) {
+            return Ok(false);
+        }
         for entry in entries {
             upsert_entry(&mut candidate, entry.clone());
         }
@@ -570,7 +584,7 @@ impl JournalWriter {
             Ok(()) => {
                 let mut state = self.state.lock().unwrap_or_else(|p| p.into_inner());
                 state.entries = candidate;
-                Ok(())
+                Ok(true)
             }
             Err(err) => {
                 drop(_io);

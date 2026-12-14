@@ -315,14 +315,30 @@
         {#key epoch}
           <admitted.Scope {epoch}>
             {#if route.kind === 'exploratory'}
-              <admitted.Page {route} open={(id) => void selectPage(id)} />
+              {#if route.id === 'activity'}
+                <admitted.Observation {epoch} />
+              {:else}
+                <admitted.Page {route} {epoch} open={(id) => void selectPage(id)} />
+              {/if}
             {/if}
           </admitted.Scope>
         {/key}
       {/if}
-      {#if snapshot}
+      {#if route.kind === 'exploratory'}
+        <!-- exploratory pages render above -->
+      {:else if snapshot}
         {#if page === 'status'}
+          {#if admitted && epoch}
+            {#key epoch}
+              <admitted.Observation {epoch} view="notice" openActivity={() => void selectPage('activity')} />
+            {/key}
+          {/if}
           <StatusPage {snapshot} {keepAwake} {busy} patch={client.patch} />
+          {#if admitted && epoch}
+            {#key epoch}
+              <admitted.Dashboard {epoch} {keepAwake} navigate={(id) => void selectPage(id)} />
+            {/key}
+          {/if}
         {:else if page === 'general'}
           <GeneralPage {snapshot} {busy} patch={client.patch} showAbout={!admitted} />
           <SectionReset {snapshot} {busy} patchMany={client.patchMany} items={[

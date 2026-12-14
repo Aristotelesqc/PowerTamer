@@ -390,6 +390,8 @@ fn fallback_without_post_write_proof_preserves_original_evidence() {
         h.pool.wait_idle_for_test();
 
         assert_eq!(h.ddc.write_count(), 2);
+        let mut prior = prior;
+        prior[0].missing_since_utc = Some(prior[0].updated_at_utc.clone());
         assert_eq!(h.journal.entries(), prior);
         assert!(restore_log(&h).contains(r#""outcome":"fallback_incomplete""#));
     }
@@ -455,10 +457,11 @@ fn failed_restore_open_leaves_only_the_missing_metadata_update() {
         h.pool.wait_idle_for_test();
 
         assert_eq!(h.ddc.write_count(), 1);
-        assert_eq!(h.fs.ops().len(), before + 1);
+        let left_device_list = target != MON_A;
+        assert_eq!(h.fs.ops().len(), before + usize::from(left_device_list));
         let entries = h.journal.entries();
         assert_eq!(entries[0].operation, Operation::Off);
-        assert!(entries[0].missing_since_utc.is_some());
+        assert_eq!(entries[0].missing_since_utc.is_some(), left_device_list);
         assert!(restore_log(&h).contains(r#""reason":"missing_after_retries""#));
     }
 }

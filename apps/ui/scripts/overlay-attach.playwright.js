@@ -5,6 +5,7 @@ async (page, { geometry, overlay: options = {} } = {}) => {
   // In the page: hold Alt and move the pointer to select an element, or call
   // window.__ptGeometryOverlay.configure({ grid: 8 }) / .select('css') / .remove().
   // PowerTamer's containers; the overlay itself knows no project selectors.
-  const containers = ['nav', 'main', '.pt-card', '.pt-card-heading', '.pt-card-control', '.pt-expander'];
+  const card = '[data-ui-component="settings-card"]';
+  const containers = ['nav', 'main', card, `${card} > [data-ui-slot="heading"]`, `${card} > [data-ui-slot="control"]`, '.pt-expander'];
   return geometry.overlay.install(page, { containers, ...options });
 }
