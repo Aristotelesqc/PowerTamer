@@ -1,0 +1,156 @@
+async (page, { geometry, command, revision } = {}) => {
+  const { adapter } = geometry;
+  const nav = page.getByRole('navigation').first();
+  const main = page.getByRole('main');
+  const root = page.locator('html');
+  const language = main.locator('[data-setting="locale"]').getByRole('combobox');
+  const reports = [];
+
+  function assert(condition, message) {
+    if (!condition) throw new Error(message);
+  }
+
+  async function setLanguage(locale) {
+    const current = (await root.getAttribute('lang')) === 'fr' ? 'fr' : 'en';
+    if (current === locale) return;
+    await page.setViewportSize({ width: 960, height: 850 });
+    await nav.getByRole('button', { name: current === 'fr' ? 'Paramètres' : 'Settings', exact: true }).click();
+    await language.selectOption(locale);
+    await page.waitForFunction((expected) => document.documentElement.lang === expected, locale);
+  }
+
+  async function openCooling(width = 1440, height = 900) {
+    await page.setViewportSize({ width, height });
+    const navBtn = nav.getByRole('button', { name: /^(Cooling|Refroidissement)/ });
+    if (await navBtn.isVisible()) {
+      await navBtn.click();
+    } else {
+      await page.getByRole('button', { name: /^(Menu|Fermer le menu)$/ }).click();
+      await page.getByRole('dialog').getByRole('button', { name: /^(Cooling|Refroidissement)/ }).click();
+    }
+    await main.locator('.cooling-workspace').waitFor();
+  }
+
+  async function checkBounds(tag) {
+    reports.push(await adapter.run({
+      page,
+      scenario: tag,
+      component: 'cooling-v2',
+      states: [{ name: 'visible' }],
+      subjects: { main, root },
+      revision,
+      command,
+      invariants: [
+        { id: 'no-window-overflow', kind: 'no-overflow', subject: 'root', axis: 'inline' },
+        { id: 'no-page-overflow', kind: 'no-overflow', subject: 'main', axis: 'inline' },
+      ],
+    }));
+  }
+
+  // 1. Wide desktop layout (1440px, English, Light): full-width workspace, 3 sections, auto-fill, align-items: start.
+  await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' });
+  await setLanguage('en');
+  await openCooling(1440, 900);
+
+  const mainWidth = await main.evaluate((el) => el.getBoundingClientRect().width);
+  assert(mainWidth > 1050, `Expected wide cooling workspace > 1050px at 1440px viewport, got ${mainWidth}`);
+
+  for (const name of ['Controls', 'Curves', 'Custom Sensors']) {
+    await main.getByRole('heading', { level: 2, name }).waitFor();
+  }
+
+  const controlCards = main.locator('.control-card');
+  const controlCount = await controlCards.count();
+  assert(controlCount >= 6, `Expected rich desktop control topology (>=6), got ${controlCount}`);
+
+  // Verify uniform column widths with auto-fill (last-row card matches first-row card width).
+  const firstBox = await controlCards.nth(0).boundingBox();
+  const secondBox = await controlCards.nth(1).boundingBox();
+  const lastBox = await controlCards.nth(controlCount - 1).boundingBox();
+  assert(firstBox && secondBox && lastBox, 'Expected measurable control card boxes');
+  assert(Math.abs(firstBox.width - lastBox.width) <= 2,
+    `Expected auto-fill uniform column widths (${firstBox.width} vs ${lastBox.width})`);
+
+  // Verify expanding <details> on card 0 does not stretch sibling card 1 in the same row (align-items: start).
+  const siblingHeightBefore = secondBox.height;
+  await controlCards.nth(0).locator('.tuning-summary').click();
+  await controlCards.nth(0).locator('.tuning-grid').waitFor({ state: 'visible' });
+  const card0After = await controlCards.nth(0).boundingBox();
+  const siblingAfter = await controlCards.nth(1).boundingBox();
+  assert(card0After.height > firstBox.height + 40, 'Expected tuning details expansion to increase card height');
+  assert(Math.abs(siblingAfter.height - siblingHeightBefore) <= 1,
+    `Sibling card stretched when neighbor expanded (${siblingHeightBefore} -> ${siblingAfter.height})`);
+  await controlCards.nth(0).locator('.tuning-summary').click();
+
+  // 2. Popover overflow menu & + Add menu.
+  await main.getByRole('button', { name: 'Add' }).click();
+  const addMenu = main.locator('.pt-menu:popover-open');
+  await addMenu.waitFor({ state: 'visible' });
+  await addMenu.getByRole('menuitem', { name: 'Mix sensor' }).click();
+  await addMenu.waitFor({ state: 'hidden' });
+  assert(await main.locator('.sensor-card').count() === 3, 'Expected new Mix sensor card added');
+
+  await controlCards.nth(0).getByRole('button', { name: /Actions for/ }).click();
+  const ctrlMenu = controlCards.nth(0).locator('.pt-menu:popover-open');
+  await ctrlMenu.waitFor({ state: 'visible' });
+  await ctrlMenu.getByRole('menuitemcheckbox', { name: 'Manual speed override' }).click();
+  await controlCards.nth(0).locator('.manual-tag').waitFor({ state: 'visible' });
+  // Switch back to curve control via overflow menu.
+  await controlCards.nth(0).getByRole('button', { name: /Actions for/ }).click();
+  await ctrlMenu.waitFor({ state: 'visible' });
+  await ctrlMenu.getByRole('menuitemcheckbox', { name: 'Manual speed override' }).click();
+  await controlCards.nth(0).locator('.manual-tag').waitFor({ state: 'hidden' });
+
+  // 3. Wide split inspector (>= 1100px): open via Edit, adjust curve point, observe live readout update, close with Esc.
+  const firstCurveEdit = main.locator('.curve-card').first().getByRole('button', { name: 'Edit', exact: true });
+  await firstCurveEdit.click();
+  const inspector = main.locator('aside.inspector-pane');
+  await inspector.waitFor({ state: 'visible' });
+  assert(await page.locator('dialog.curve-dialog[open]').count() === 0, 'Wide layout must use split inspector, not modal dialog');
+
+  const beforePct = await controlCards.nth(0).locator('.readout-pct').innerText();
+  const speedInput = inspector.getByRole('spinbutton', { name: /Speed/ });
+  await speedInput.fill('88');
+  await speedInput.press('Enter');
+  const afterPct = await controlCards.nth(0).locator('.readout-pct').innerText();
+  assert(afterPct !== beforePct, `Expected live readout update on Control card (${beforePct} -> ${afterPct})`);
+
+  await checkBounds('cooling-v2-wide-1440-en-light-inspector');
+  await page.keyboard.press('Escape');
+  await inspector.waitFor({ state: 'hidden' });
+
+  // 4. Narrow/medium (< 1100px, 960px, French, Dark): native modal <dialog> opens via showModal() with no manual ARIA overrides.
+  await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'reduce' });
+  await setLanguage('fr');
+  await openCooling(960, 850);
+
+  for (const name of ['Commandes', 'Courbes', 'Capteurs personnalisés']) {
+    await main.getByRole('heading', { level: 2, name }).waitFor();
+  }
+
+  const frEditBtn = main.locator('.curve-card').first().getByRole('button', { name: 'Modifier', exact: true });
+  await frEditBtn.click();
+  const modal = page.locator('dialog.curve-dialog');
+  await modal.waitFor({ state: 'visible' });
+  assert(await modal.evaluate((el) => el.matches(':modal')), 'Narrow editor must open with showModal()');
+  assert(await modal.getAttribute('role') === null, 'Native <dialog> must not set role="dialog"');
+  assert(await modal.getAttribute('aria-modal') === null, 'Native <dialog> must not set aria-modal');
+
+  await checkBounds('cooling-v2-narrow-960-fr-dark-dialog');
+  await page.keyboard.press('Escape');
+  await modal.waitFor({ state: 'hidden' });
+
+  // 5. 480px narrow + Simulation drawer expanded + 200% text scale.
+  await page.setViewportSize({ width: 480, height: 850 });
+  await page.evaluate(() => { document.documentElement.style.fontSize = '200%'; });
+  await main.locator('.simulation-summary').click();
+  await main.locator('.simulation-body').waitFor({ state: 'visible' });
+  await checkBounds('cooling-v2-narrow-480-fr-dark-200');
+  await page.evaluate(() => { document.documentElement.style.fontSize = ''; });
+
+  return {
+    status: reports.every(({ status }) => status === 'pass') ? 'pass' : 'fail',
+    summary: reports.flatMap((report) => report.summary),
+    reports,
+  };
+}

@@ -5,6 +5,7 @@
     busy?: boolean;
     onLabel: string;
     offLabel: string;
+    hideStateLabel?: boolean;
     describedBy?: string;
     onRequestChange?: (checked: boolean) => void;
   } & ({ label: string; labelledBy?: never } | { labelledBy: string; label?: never });
@@ -15,6 +16,7 @@
     busy = false,
     onLabel,
     offLabel,
+    hideStateLabel = false,
     label,
     labelledBy,
     describedBy,
@@ -43,10 +45,12 @@
 <label class="pt-switch-label">
   <!-- Both labels share one grid cell so the control keeps the width of the longer one,
        as WinUI's ToggleSwitch does; CSS shows the one matching the input's state. -->
-  <span class="pt-switch-state" aria-hidden="true">
-    <span class="pt-switch-on">{onLabel}</span>
-    <span class="pt-switch-off">{offLabel}</span>
-  </span>
+  {#if !hideStateLabel}
+    <span class="pt-switch-state" aria-hidden="true">
+      <span class="pt-switch-on">{onLabel}</span>
+      <span class="pt-switch-off">{offLabel}</span>
+    </span>
+  {/if}
   <input
     class="pt-switch"
     type="checkbox"

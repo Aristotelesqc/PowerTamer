@@ -31,6 +31,10 @@ async (page, { geometry, revision, command, fixtureHooks = false, captures } = {
       .some((element) => element.value === id && !element.disabled), id);
   }
   async function choose(id) {
+    const simSummary = main.locator('.simulation-summary');
+    if (await simSummary.count() && !(await main.locator('.simulation-drawer').getAttribute('open') !== null)) {
+      await simSummary.click();
+    }
     await chooser.selectOption(id);
     await selection(id);
   }
@@ -71,6 +75,12 @@ async (page, { geometry, revision, command, fixtureHooks = false, captures } = {
   }
   async function checkGeometry(route, width, scale, theme) {
     await open(route);
+    if (route === 'cooling') {
+      const simDetails = main.locator('.simulation-drawer');
+      if (await simDetails.count() && !(await simDetails.getAttribute('open'))) {
+        await main.locator('.simulation-summary').click();
+      }
+    }
     await viewport(width);
     await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce', forcedColors: width === 480 && !captures ? 'active' : 'none' });
     await page.evaluate((scale) => { document.documentElement.style.fontSize = scale === 200 ? '200%' : ''; }, scale);

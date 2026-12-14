@@ -22,6 +22,10 @@
   border-radius: var(--radius-control);
   background-color: var(--control-fill-default);
 
+  &[data-compact="true"] {
+    inline-size: min(var(--cooling-control-number-inline-size), 100%);
+  }
+
   &:has(.pt-number:disabled) {
     border-color: var(--stroke-control);
     background-color: var(--control-fill-disabled);

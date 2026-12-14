@@ -88,8 +88,8 @@
       <ProfilesSpace {epoch} scenario={scenarios[selected]} />
     {:else if route.id === 'monitors'}
       {#key selected}<MonitorSpace scenario={scenarios[selected]} scenarioId={selected} />{/key}
-    {:else if route.id === 'processor' || route.id === 'graphics' || route.id === 'cooling'}
-      <HardwareSpace route={route.id} {epoch} scenario={scenarios[selected]} scenarioId={selected} />
+    {:else if route.id === 'processor' || route.id === 'graphics'}
+      <HardwareSpace route={route.id} scenario={scenarios[selected]} />
     {:else if children}
       {@render children(scenarios[selected], selected)}
     {:else}

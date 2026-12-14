@@ -5,7 +5,7 @@
   font-family: var(--font-text);
 }
 
-:root:has(.settings-title) {
+:root:has(.settings-title, [data-workspace="wide"]) {
   scrollbar-gutter: stable;
 }
 
