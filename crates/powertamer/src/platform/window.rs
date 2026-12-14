@@ -80,6 +80,8 @@ pub struct WindowNotifier {
     hwnd: Arc<AtomicUsize>,
     tray_status_pending: Arc<AtomicBool>,
     pending_locale: Arc<Mutex<Option<LocalePreference>>>,
+    #[cfg(powertamer_mock)]
+    mock_launch_notice: Arc<Mutex<Option<&'static str>>>,
 }
 
 impl WindowNotifier {
@@ -110,6 +112,12 @@ impl WindowNotifier {
     fn notify_locale_changed(&self, preference: LocalePreference, logger: &Logger) {
         *self.pending_locale.lock().unwrap() = Some(preference);
         self.post(WM_APP_KEEP_AWAKE_LANGUAGE, logger);
+    }
+
+    #[cfg(powertamer_mock)]
+    fn notify_mock_launch_completed(&self, notice: Option<&'static str>, logger: &Logger) {
+        *self.mock_launch_notice.lock().unwrap() = notice;
+        self.notify_tray_status_changed(logger);
     }
 
     fn post(&self, message: u32, logger: &Logger) -> bool {
@@ -610,10 +618,24 @@ impl WindowContext<'_> {
         }
     }
 
+    fn developer_mode(&self) -> bool {
+        #[cfg(powertamer_mock)]
+        {
+            crate::mock_launcher::effective_developer_mode(crate::build_info::channel(), None)
+        }
+        #[cfg(not(powertamer_mock))]
+        {
+            false
+        }
+    }
+
     fn tray_adapter(&self, hwnd: HWND) -> Adapter<'_> {
-        Adapter::new(hwnd, self.logger, self.language.get().effective())
+        let adapter = Adapter::new(hwnd, self.logger, self.language.get().effective())
             .with_autostart_notice(self.autostart_change.borrow().notice_key())
-            .with_ui_notice(self.ui_launch_notice.get())
+            .with_ui_notice(self.ui_launch_notice.get());
+        #[cfg(powertamer_mock)]
+        let adapter = adapter.with_mock_notice(*self.notifier.mock_launch_notice.lock().unwrap());
+        adapter
     }
 
     fn open_app(&self, hwnd: HWND) {
@@ -673,6 +695,7 @@ impl WindowContext<'_> {
                             &state,
                             self.log_path.is_some(),
                             open.autostart,
+                            self.developer_mode(),
                         ))
                 });
             if invalidated {
@@ -851,7 +874,12 @@ impl WindowContext<'_> {
         }
         let completed = self.collect_keep_awake_toggle();
         let shell = self.tray_adapter(hwnd);
-        let model = shell.menu_model(&self.tray_state(), self.log_path.is_some(), autostart);
+        let model = shell.menu_model(
+            &self.tray_state(),
+            self.log_path.is_some(),
+            autostart,
+            self.developer_mode(),
+        );
         self.open_tray_menu.replace(Some(OpenTrayMenu {
             model: model.clone(),
             autostart,
@@ -894,6 +922,7 @@ impl WindowContext<'_> {
             &live,
             self.log_path.is_some(),
             open.autostart,
+            self.developer_mode(),
         )) {
             return 0;
         }
@@ -940,6 +969,26 @@ impl WindowContext<'_> {
                 if let Some(action) = open.autostart.action() {
                     self.change_autostart(hwnd, action);
                 }
+            }
+            #[cfg(powertamer_mock)]
+            MenuAction::LaunchMockConformance | MenuAction::LaunchMockExploratory => {
+                let profile = match item {
+                    MenuAction::LaunchMockConformance => {
+                        powertamer_contracts::MockProfile::Conformance
+                    }
+                    MenuAction::LaunchMockExploratory => {
+                        powertamer_contracts::MockProfile::Exploratory
+                    }
+                    _ => unreachable!(),
+                };
+                crate::ui_launcher::allow_any_foreground();
+                let logger = Arc::clone(self.logger);
+                let notifier = self.notifier.clone();
+                crate::mock_launcher::launch_mock_in_background(
+                    profile,
+                    Arc::clone(&logger),
+                    move |notice| notifier.notify_mock_launch_completed(notice, &logger),
+                );
             }
             _ => {}
         }
@@ -1794,7 +1843,7 @@ fn queued_ipc_and_late_keep_awake_changes_invalidate_only_the_affected_menu() {
         let mut state = core.tray_state(MonitorStatus::default());
         // Give the fixture a configured Keep-awake lane without using a machine config.
         state.can_toggle_keep_awake = !tray_pending;
-        shell.menu_model(&state, true, autostart)
+        shell.menu_model(&state, true, autostart, false)
     };
     let mut core = CoreState::new(None, false);
     let mut open = OpenTrayMenu {
@@ -1872,7 +1921,7 @@ fn autostart_status_locale_lock_and_quit_invalidate_tracked_selections() {
     let state = TrayState::from_core(MonitorStatus::default(), false, false, true);
     let shell = Adapter::new(hwnd, &logger, "en");
     let open = || OpenTrayMenu {
-        model: shell.menu_model(&state, true, off),
+        model: shell.menu_model(&state, true, off, false),
         autostart: off,
         invalidated: false,
     };
@@ -1880,13 +1929,13 @@ fn autostart_status_locale_lock_and_quit_invalidate_tracked_selections() {
     let mut error = state.clone();
     error.keep_awake_toggle_failed = true;
     for current in [
-        shell.menu_model(&state, true, on),
-        shell.menu_model(&state, true, AutostartItem::default()),
-        shell.menu_model(&error, true, off),
+        shell.menu_model(&state, true, on, false),
+        shell.menu_model(&state, true, AutostartItem::default(), false),
+        shell.menu_model(&error, true, off, false),
         Adapter::new(hwnd, &logger, "en")
             .with_autostart_notice(Some("tray-status-autostart-failed"))
-            .menu_model(&state, true, off),
-        Adapter::new(hwnd, &logger, "fr").menu_model(&state, true, off),
+            .menu_model(&state, true, off, false),
+        Adapter::new(hwnd, &logger, "fr").menu_model(&state, true, off, false),
     ] {
         let mut open = open();
         assert!(!open.accepts_selection(&current));
@@ -1898,7 +1947,7 @@ fn autostart_status_locale_lock_and_quit_invalidate_tracked_selections() {
         MenuAction::Quit.observation().unwrap(),
     ] {
         let mut open = open();
-        let current = shell.menu_model(&state, true, off);
+        let current = shell.menu_model(&state, true, off, false);
         assert!(open.accepts_selection(&current));
         assert!(observation_dismisses_tray_menu(observation));
         assert!(open.invalidate());

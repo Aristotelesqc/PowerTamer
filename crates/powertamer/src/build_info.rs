@@ -33,6 +33,11 @@ pub(crate) fn version_line() -> String {
     format_version(build.semver, build.label, build.channel)
 }
 
+#[cfg(powertamer_mock)]
+pub(crate) fn channel() -> &'static str {
+    POWERTAMER_BUILD_INFO.channel
+}
+
 fn format_version(semver: &str, label: &str, channel: &str) -> String {
     format!("powertamer {semver} ({label}, {channel})")
 }
