@@ -16,7 +16,8 @@
 <SettingsCard title={t('about-channel')} description={t(`about-channel-${build.channel}`)}>
   {#snippet icon()}<span class="pt-card-glyph">&#xE9D9;</span>{/snippet}
 </SettingsCard>
-<p class="note">{t(build.dirty ? 'about-dirty' : 'about-note')}</p>
+<p class="note">{t('about-note')}</p>
+{#if build.dirty}<p class="note">{t('about-dirty')}</p>{/if}
 
 <style>
   .note {

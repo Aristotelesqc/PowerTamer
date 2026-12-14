@@ -30,7 +30,7 @@ about-channel-dev = Développement (dev)
 about-channel-stable = Stable
 about-channel-local = Build local
 about-channel-pr = Aperçu de pull request
-about-note = Indiquez ces trois lignes lorsque vous signalez un problème. L’info-bulle de l’icône de la zone de notification affiche la même version.
+about-note = Indiquez ces trois lignes lorsque vous signalez un problème. Survoler l’icône de la zone de notification affiche aussi la version.
 about-dirty = Ce build contient des modifications non commitées : le commit ne l’identifie pas entièrement.
 general-diagnostics-description = Consultez la page État pour voir les signaux système et les problèmes signalés.
 

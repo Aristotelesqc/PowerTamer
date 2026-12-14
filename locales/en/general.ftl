@@ -30,7 +30,7 @@ about-channel-dev = Development (dev)
 about-channel-stable = Stable
 about-channel-local = Local build
 about-channel-pr = Pull request preview
-about-note = Include these three lines when you report a problem. The tray icon tooltip shows the same version.
+about-note = Include these three lines when you report a problem. Hovering the tray icon also shows the version.
 about-dirty = This build has uncommitted changes, so the commit does not fully identify it.
 general-diagnostics-description = System signals and reported policy problems are available under Status.
 

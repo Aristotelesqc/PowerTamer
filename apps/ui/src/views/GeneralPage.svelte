@@ -67,6 +67,7 @@
 {#if showAbout}
 <h2>{t('general-about')}</h2>
 <AboutSection />
+<p class="hint">{t('general-diagnostics-description')}</p>
 {/if}
 
 <style>
@@ -74,6 +75,11 @@
     margin-block: var(--space-5) var(--space-2);
     font-size: var(--text-size-body);
     font-weight: var(--weight-semibold);
+  }
+
+  .hint {
+    margin-block: var(--space-2) 0;
+    color: var(--text-secondary);
   }
 
   .theme {

@@ -707,6 +707,45 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn long_tooltips_drop_the_build_identity_and_keep_every_status_line() {
+        let state = TrayState::from_core(MonitorStatus::default(), true, true, true);
+        let long = |key: &str, _: Option<&str>| match key {
+            "tray-product" => "PowerTamer".to_owned(),
+            _ => format!("{key}{}", "x".repeat(40)),
+        };
+        let units = |tip: [u16; 128]| {
+            let end = tip.iter().position(|&unit| unit == 0).unwrap();
+            String::from_utf16(&tip[..end]).unwrap()
+        };
+        let tip = units(state.tooltip_with_notice(long, Some("tray-autostart-notice")));
+        assert!(tip.starts_with("PowerTamer\n"), "{tip}");
+        assert!(!tip.contains(&crate::build_info::tray_identity()));
+        let short = units(state.tooltip_with_notice(|_, _| "ok".to_owned(), None));
+        assert!(
+            short.contains(&crate::build_info::tray_identity()),
+            "{short}"
+        );
+    }
+
+    #[cfg(powertamer_mock)]
+    #[test]
+    fn long_mock_tooltips_drop_the_build_identity() {
+        let state = TrayState::for_mock(true, Badge::None, true);
+        let units = |tip: [u16; 128]| {
+            let end = tip.iter().position(|&unit| unit == 0).unwrap();
+            String::from_utf16(&tip[..end]).unwrap()
+        };
+        let long =
+            units(state.mock_tooltip("Mock", "tier", |key| format!("{key}{}", "x".repeat(40))));
+        assert!(long.starts_with("Mock\n"), "{long}");
+        let short = units(state.mock_tooltip("Mock", "tier", |_| "ok".to_owned()));
+        assert!(
+            short.contains(&crate::build_info::tray_identity()),
+            "{short}"
+        );
+    }
+
+    #[test]
     fn tooltip_distinguishes_preference_request_and_save_failure() {
         let mut state = TrayState::from_core(MonitorStatus::default(), false, true, true);
         assert_eq!(state.badge, Badge::None);
