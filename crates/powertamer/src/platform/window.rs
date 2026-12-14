@@ -20,7 +20,8 @@ use crate::platform::messages::{
     WM_APP_TRAY_APPEARANCE, WM_APP_TRAY_MENU_READY, WM_APP_TRAY_STATUS, WM_TRAY_CALLBACK,
 };
 use crate::platform::tray::{
-    Adapter, MenuModel, MenuRequest, dismiss_menu, is_immersive_color_set, opens_menu,
+    Adapter, MenuModel, MenuRequest, activates_icon, dismiss_menu, is_immersive_color_set,
+    opens_menu,
 };
 use crate::tray::{
     AutostartItem, MenuAction, MonitorStatus, Presentation, Refresh, TrayState,
@@ -594,6 +595,7 @@ struct WindowContext<'a> {
     open_tray_menu: RefCell<Option<OpenTrayMenu>>,
     tray_menu_query: RefCell<TrayMenuQuery>,
     autostart_change: RefCell<AutostartChange>,
+    ui_launch_notice: Cell<Option<&'static str>>,
     keep_awake_toggle: RefCell<Option<Receiver<TrayKeepAwakeResult>>>,
     keep_awake_apply: Arc<KeepAwakeApply>,
     section_pipe: RefCell<Option<Pipe>>,
@@ -611,6 +613,14 @@ impl WindowContext<'_> {
     fn tray_adapter(&self, hwnd: HWND) -> Adapter<'_> {
         Adapter::new(hwnd, self.logger, self.language.get().effective())
             .with_autostart_notice(self.autostart_change.borrow().notice_key())
+            .with_ui_notice(self.ui_launch_notice.get())
+    }
+
+    fn open_app(&self, hwnd: HWND) {
+        let next_notice = crate::ui_launcher::launch_real_ui(self.logger).err();
+        if self.ui_launch_notice.replace(next_notice) != next_notice {
+            self.refresh_tray(hwnd, Refresh::StateChanged);
+        }
     }
 
     fn refresh_language(&self, hwnd: HWND) {
@@ -892,6 +902,9 @@ impl WindowContext<'_> {
             return dispatch_window_observation(self, hwnd, WM_CLOSE, observation);
         }
         match item {
+            MenuAction::OpenApp => {
+                self.open_app(hwnd);
+            }
             MenuAction::SetKeepAwake(enabled) => {
                 let config = self.core.borrow().keep_awake_config();
                 if live.can_toggle_keep_awake
@@ -1060,6 +1073,7 @@ pub(crate) fn run_event_loop(
         open_tray_menu: RefCell::default(),
         tray_menu_query: RefCell::default(),
         autostart_change: RefCell::default(),
+        ui_launch_notice: Cell::new(None),
         keep_awake_toggle: RefCell::new(None),
         keep_awake_apply: keep_awake_apply.clone(),
         section_pipe: RefCell::default(),
@@ -1452,6 +1466,9 @@ fn handle_message(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESU
     if msg == WM_TRAY_CALLBACK {
         return if opens_menu(lparam) {
             ctx.request_tray_menu(hwnd, MenuRequest::from_callback(hwnd, wparam, lparam))
+        } else if activates_icon(lparam) {
+            ctx.open_app(hwnd);
+            0
         } else {
             if let Some(id) = crate::platform::tray::finished_balloon_id(lparam)
                 && ctx

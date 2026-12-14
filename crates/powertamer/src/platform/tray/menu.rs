@@ -1120,6 +1120,7 @@ mod tests {
             true,
             AutostartItem::default(),
             None,
+            None,
             |key, _| key.to_owned(),
         );
         let layout = Layout::measure(hwnd, 96, monitor, &items).unwrap();

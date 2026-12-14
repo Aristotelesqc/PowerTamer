@@ -32,6 +32,8 @@ mod singleton;
 mod tiers;
 #[cfg(any(windows, test))]
 mod tray;
+#[cfg(windows)]
+mod ui_launcher;
 #[allow(dead_code, reason = "Consumed by the updater service in a later slice")]
 mod updater;
 mod workers;

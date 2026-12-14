@@ -55,23 +55,12 @@ pub(crate) fn instance_key(
     target: &PipeTarget,
     session: Option<u32>,
 ) -> Result<String, &'static str> {
-    match target {
-        PipeTarget::Real => {
-            let suffix = session.map_or_else(|| "unknown".into(), |id| id.to_string());
-            Ok(format!("PowerTamer.UI.Real.s{suffix}"))
-        }
-        #[cfg(powertamer_mock)]
-        PipeTarget::Mock(tag, profile) => {
-            let session = session.ok_or("UI_SESSION_ID_UNAVAILABLE")?;
-            Ok(format!(
-                "PowerTamer.UI.Mock.s{session}.{}.{}",
-                tag.as_str(),
-                profile.as_str()
-            ))
-        }
-        #[cfg(not(powertamer_mock))]
-        PipeTarget::Mock(..) => Err("UI_UNEXPECTED_ARGUMENT"),
+    #[cfg(not(powertamer_mock))]
+    if matches!(target, PipeTarget::Mock(..)) {
+        return Err("UI_UNEXPECTED_ARGUMENT");
     }
+    powertamer_contracts::windows_pipe::ui_instance_key(target, session)
+        .map_err(|_| "UI_SESSION_ID_UNAVAILABLE")
 }
 
 pub(crate) fn acquire(key: &str) -> Result<AcquireResult, &'static str> {

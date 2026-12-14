@@ -431,6 +431,7 @@ mod tests {
             "tray-status-autostart-uninstall-retry",
             "tray-status-autostart-busy-or-blocked",
             "tray-status-autostart-path-percent",
+            "tray-status-ui-launch-failed",
         ]);
         let status_count = keys.len();
         keys.extend(MenuAction::all(false).map(MenuAction::key));

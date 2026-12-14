@@ -74,6 +74,19 @@ fn opens_menu_for(lparam: LPARAM, icon_id: u16) -> bool {
         && matches!(u32::from(lparam as u16), WM_CONTEXTMENU | NIN_KEYSELECT)
 }
 
+pub fn activates_icon(lparam: LPARAM) -> bool {
+    activates_icon_for(lparam, ICON_ID)
+}
+
+#[cfg(powertamer_mock)]
+pub fn activates_mock_icon(lparam: LPARAM) -> bool {
+    activates_icon_for(lparam, MOCK_ICON_ID)
+}
+
+fn activates_icon_for(lparam: LPARAM, icon_id: u16) -> bool {
+    (lparam >> 16) as u16 == icon_id && u32::from(lparam as u16) == NIN_SELECT
+}
+
 pub fn finished_balloon_id(lparam: LPARAM) -> Option<u16> {
     matches!(
         u32::from(lparam as u16),
@@ -250,6 +263,7 @@ pub struct Adapter<'a> {
     locale: &'static str,
     icon_id: u16,
     autostart_notice: Option<&'static str>,
+    ui_notice: Option<&'static str>,
     #[cfg(powertamer_mock)]
     mock: Option<MockIdentity>,
 }
@@ -267,6 +281,7 @@ impl<'a> Adapter<'a> {
             locale,
             icon_id: ICON_ID,
             autostart_notice: None,
+            ui_notice: None,
             #[cfg(powertamer_mock)]
             mock: None,
         }
@@ -287,6 +302,7 @@ impl<'a> Adapter<'a> {
             locale,
             icon_id: MOCK_ICON_ID,
             autostart_notice: None,
+            ui_notice: None,
             mock: Some(MockIdentity {
                 tag,
                 exploratory,
@@ -297,6 +313,11 @@ impl<'a> Adapter<'a> {
 
     pub fn with_autostart_notice(mut self, notice: Option<&'static str>) -> Self {
         self.autostart_notice = notice;
+        self
+    }
+
+    pub fn with_ui_notice(mut self, notice: Option<&'static str>) -> Self {
+        self.ui_notice = notice;
         self
     }
 
@@ -332,6 +353,7 @@ impl<'a> Adapter<'a> {
                 has_logs_path,
                 autostart,
                 self.autostart_notice,
+                self.ui_notice,
                 |key, monitor| self.text(key, monitor),
             ),
         }
@@ -789,6 +811,21 @@ mod tests {
         assert!(opens_menu(event(ICON_ID, NIN_KEYSELECT)));
         assert!(!opens_menu(event(ICON_ID, WM_RBUTTONUP)));
         assert!(!opens_menu(event(ICON_ID + 1, WM_CONTEXTMENU)));
+    }
+
+    #[test]
+    fn version_four_primary_click_activates_only_matching_icon() {
+        let event = |id, message| ((id as LPARAM) << 16) | message as LPARAM;
+        assert!(activates_icon(event(ICON_ID, NIN_SELECT)));
+        assert!(!activates_icon(event(ICON_ID, NIN_KEYSELECT)));
+        assert!(!activates_icon(event(ICON_ID, WM_CONTEXTMENU)));
+        assert!(!activates_icon(event(ICON_ID + 1, NIN_SELECT)));
+        #[cfg(powertamer_mock)]
+        {
+            assert!(activates_mock_icon(event(MOCK_ICON_ID, NIN_SELECT)));
+            assert!(!activates_mock_icon(event(ICON_ID, NIN_SELECT)));
+            assert!(!activates_mock_icon(event(MOCK_ICON_ID, NIN_KEYSELECT)));
+        }
     }
 
     #[test]
