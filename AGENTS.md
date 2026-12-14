@@ -120,16 +120,11 @@ from successful designs, not dictate them.
 
 ### Human-first workflows and product-wide integration
 
-**Why this rule exists (2026-12-14).** After the main application UI and custom tray had
-been integrated into `dev`, the owner found that opening the application still required
-launching its executable from PowerShell. The normal tray entry point was missing (#279).
-Focused implementations, automated checks and reviews by several agents from different model
-families had all missed this basic omission. The agents' terminal-based development and test
-workflows bypassed the very entry point a desktop user needed. Narrow implementation scope
-was appropriate for individual coding agents; the failure was that no coordinator retained
-and verified the complete human-facing product journey. Preserve this rationale when
-condensing these instructions: local correctness and green checks do not establish product
-usability, and agreement among independent models does not replace evidence of integration.
+**Why this rule exists (2026-12-14, #279).** Even after UI and tray integration, opening
+PowerTamer required PowerShell. Terminal-based tests bypassed the missing graphical entry point;
+reviews by multiple vendors' model families missed it. Narrow coding slices were appropriate,
+but coordinators failed to verify the whole journey. Preserve this rationale when condensing:
+local correctness, green checks and cross-model agreement do not establish product usability.
 
 - **Think as a desktop user.** Consider how a human discovers, enters, uses, leaves and returns
   to a feature through the normal product surfaces, without a shell, development scripts,
@@ -396,8 +391,10 @@ interface, not a settings-only window ([ADR 0023](docs/adr/0023-main-application
   controls, derive their appearance and interaction from the matching references. For original
   components, use the shared tokens and applicable Fluent principles; design their anatomy,
   composition and data geometry for the task without requiring a matching XAML control.
-  Follow ADR 0002 for token ownership, new values and documentation. Extract only needed
-  reference values into `DESIGN.md` and `tokens.css`; never hand-edit `docs/references/winui3/`
+  Semantic tokens are mapped from WinUI 3 theme resources (ADR 0002). Original components
+  use the shared tokens and must not introduce undocumented values. Follow ADR 0002 for token
+  ownership and documentation. Extract only needed reference values into `DESIGN.md` and
+  `tokens.css`; never hand-edit `docs/references/winui3/`
   or copy XAML into app code (update only via `tools/sync-winui-ref.ps1` in a dedicated pull request).
 - Visual and behavioural reference for conventional controls: Microsoft's
   [WinUI 3 Gallery](https://github.com/microsoft/WinUI-Gallery) at commit

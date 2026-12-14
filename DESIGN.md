@@ -245,7 +245,7 @@ components:
 
 PowerTamer is a serious Windows 11 system utility. Its main application window (`powertamer-ui`, [ADR 0023](docs/adr/0023-main-application-interface.md)) follows Fluent 2 as implemented in WinUI 3, using Windows 11 Settings (`ms-settings:`) as the pattern for preference pages, while keeping PowerTamer's own identity.
 
-- **Stance:** Calm, neutral, and legible in both light and dark themes. Never a gamer PC tuner: no neon glow, no RGB gradients, no speedometer gauges, no aggressive angles, no "boost" language, and never dark-only. Deviate from a Windows convention only deliberately and with a reason.
+- **Stance:** Calm, neutral, and legible in both light and dark themes. Never a gamer PC tuner: no neon glow, no RGB gradients, no decorative automotive-style instrumentation, no aggressive angles, no "boost" language, and never dark-only. Purpose-built gauges that communicate meaningful measurements are permitted. Deviate from a Windows convention only deliberately and with a reason.
 - **Native integration:** The window runs in Tauri 2 on evergreen WebView2 (Windows 11 only) with a native title bar (`decorations: true`, preserving Windows 11 Snap Layouts), a Mica backdrop, Segoe UI Variable, the live Windows accent ramp, and high-contrast support. See [ADR 0001](docs/adr/0001-ui-stack.md).
 - **Visual and behavioural reference:** Compare conventional controls in light, dark, and high contrast against applicable patterns in Microsoft's [WinUI 3 Gallery](https://github.com/microsoft/WinUI-Gallery/tree/6da9e3ab57e4bdfd00082d47b151ac96b5d7ce9a) at commit `6da9e3a` and the Windows 11 Settings app. For original domain-specific components, use the same visual language and interaction principles without requiring a matching Gallery example. Use the Gallery as a reference, not code to copy: components stay plain HTML and modern CSS.
 - **Relationship to `tokens.css`:** `src/styles/tokens.css` is the executable source of CSS values ([ADR 0002](docs/adr/0002-css-architecture.md)). The YAML front matter stores light-theme sRGB baselines, the type ramp, radii, spacing, and component dimensions. The tables below also document the dark theme, translucent fills, runtime accent, and forced colors. `pnpm --dir apps/ui run check:tokens` checks documented token names, duplicate declarations within a CSS scope, and directly comparable literals.
@@ -258,14 +258,11 @@ of Windows Settings. Agents are expected to exercise creative design judgment, i
 imagining a module from a blank canvas. The best solution can use existing components,
 new components, or a combination of both.
 
-**Why this matters (2026-12-14).** The owner identified a recurring problem in the early
-exploratory interfaces, especially Cooling (#276): individual controls followed WinUI
-references, but the overall result looked like a generic settings form rather than a
-purpose-built monitoring and editing workspace. A specialized fan-management application
-illustrated the value of expressive fan, curve and sensor objects, useful compact previews
-and relationships visible at a glance. The lesson is to design for the task, not to copy
-that application's appearance or impose its particular layout. Preserve this rationale
-when condensing the design guidance.
+**Why this matters (2026-12-14, #276).** The owner found that WinUI-compliant controls
+formed a generic settings page rather than a cooling workspace. Expressive fan, curve and
+sensor objects, compact previews and visible relationships showed why domain-specific design
+matters. Design for the task without copying another application's appearance or layout.
+Preserve this rationale when condensing the guidance.
 
 - **Conventional interactions:** Use the familiar WinUI anatomy, states and behavior of
   buttons, toggles, menus, fields and ordinary expanders. Reuse a suitable in-house
@@ -761,7 +758,7 @@ The settings window renders language-neutral state and authorization data from t
 - **Do** align conventional controls with Windows 11 Settings and WinUI 3 Gallery `6da9e3a` in light, dark, and high contrast. Design original components in the same visual language when the domain warrants them.
 - **Do** keep `<h1>` first at the top of every page without a descriptive subtitle paragraph beneath it.
 - **Do** stack independent top-level preferences as separate `.pt-card` rows with `0.25rem` (`4 px`) gaps where the settings pattern applies. Give specialized workspaces a purpose-built composition when appropriate.
-- **Don't** use gamer-tuner aesthetics: no neon glow, no RGB gradients, no speedometer gauges, no aggressive angles, no dark-only themes.
+- **Don't** use gamer-tuner aesthetics: no neon glow, no RGB gradients, no decorative automotive-style instrumentation, no aggressive angles, no dark-only themes. Use meaningful measurement gauges when appropriate.
 - **Don't** render radio choices as bordered tile boxes, or checkboxes as coloured chips.
 - **Don't** fuse independent preferences into one divider-joined container or replace the narrow application navigation drawer with horizontal tabs. This does not prohibit grouping related domain objects or using local workspace navigation.
 - **Don't** tint navigation icons with the accent color when selected, or bold selected navigation labels.
