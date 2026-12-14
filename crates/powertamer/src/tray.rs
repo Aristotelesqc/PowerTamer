@@ -171,15 +171,22 @@ impl TrayState {
         text: impl Fn(&str, Option<&str>) -> String,
         notice: Option<&str>,
     ) -> [u16; 128] {
-        let mut lines = vec![text("tray-product", None)];
-        if self.alerts.is_empty() && self.notices.is_empty() {
-            lines.extend(notice.map(|key| text(key, None)));
-        }
-        lines.extend(self.status_lines(&text));
-        if !self.alerts.is_empty() || !self.notices.is_empty() {
-            lines.extend(notice.map(|key| text(key, None)));
-        }
-        tray_utf16(&lines.join("\n"))
+        let build = |product: String| {
+            let mut lines = vec![product];
+            if self.alerts.is_empty() && self.notices.is_empty() {
+                lines.extend(notice.map(|key| text(key, None)));
+            }
+            lines.extend(self.status_lines(&text));
+            if !self.alerts.is_empty() || !self.notices.is_empty() {
+                lines.extend(notice.map(|key| text(key, None)));
+            }
+            lines.join("\n")
+        };
+        let product = text("tray-product", None);
+        let identified = build(format!("{product} {}", crate::build_info::tray_identity()));
+        // The notification area keeps 127 UTF-16 units. Status lines outrank the build identity.
+        let fits = identified.encode_utf16().count() < 128;
+        tray_utf16(&if fits { identified } else { build(product) })
     }
 
     #[cfg(powertamer_mock)]
@@ -700,11 +707,24 @@ pub(crate) mod tests {
         for locale in ["en", "fr"] {
             let text =
                 |key: &str| crate::i18n::tray_text(key, Some(locale), |_, code| panic!("{code}"));
-            let expected = std::iter::once("tray-product")
-                .chain(state.status_keys().into_iter().flatten())
-                .map(text)
-                .collect::<Vec<_>>()
-                .join("\n");
+            let lines = |product: String| {
+                std::iter::once(product)
+                    .chain(state.status_keys().into_iter().flatten().map(text))
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            };
+            let identified = lines(format!(
+                "{} {}",
+                text("tray-product"),
+                crate::build_info::tray_identity()
+            ));
+            // When the identity does not fit (long French states), the status wins.
+            let fits = identified.encode_utf16().count() < 128;
+            let expected = if fits {
+                identified
+            } else {
+                lines(text("tray-product"))
+            };
             let tip = state.tooltip_with_notice(|key, _| text(key), None);
             let end = tip.iter().position(|&unit| unit == 0).unwrap();
             assert_eq!(String::from_utf16(&tip[..end]).unwrap(), expected);

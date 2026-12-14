@@ -15,11 +15,14 @@ fn main() {
         environment::watch(Path::new(path));
     }
     let manifest_dir = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").unwrap());
-    let (version, _) =
+    let (version, git) =
         environment::resolve(&manifest_dir.join("../../.."), env!("CARGO_PKG_VERSION"));
     println!("cargo:rustc-env=POWERTAMER_SEMVER={}", version.semver);
     println!("cargo:rustc-env=POWERTAMER_BUILD_LABEL={}", version.label);
     println!("cargo:rustc-env=POWERTAMER_DIRTY={}", version.dirty);
+    if let Some(git) = git {
+        println!("cargo:rustc-env=POWERTAMER_COMMIT_SHA7={}", &git.sha[..7]);
+    }
 
     // Exploration commands and their capability exist only in mock-capable builds (ADR 0022).
     // The stable build never reads `capabilities-mock/`, so its bundle has no trace of them.
