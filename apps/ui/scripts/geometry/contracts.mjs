@@ -31,6 +31,10 @@ export const CONTRACTS = [
     url: `${SETTINGS}&profile=exploratory`, options: { fixtureHooks: true }, tags: ['exploration', 'layout', 'scenarios'],
   },
   {
+    name: 'hardware-spaces', host: 'hardware-spaces.contract.playwright.js',
+    url: `${SETTINGS}&profile=exploratory`, tags: ['exploration', 'layout', 'hardware'],
+  },
+  {
     name: 'toggle-switch', host: 'toggle-switch.contract.playwright.js', url: SETTINGS,
     options: { fixtureHooks: true }, tags: ['toggle-switch', 'keep-awake', 'status'],
   },
