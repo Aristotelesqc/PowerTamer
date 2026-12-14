@@ -31,6 +31,16 @@ fn icon(action: MenuAction) -> Icon {
         MenuAction::OpenLogs => Icon::Glyph(0xE838), // FolderOpen.
         MenuAction::ToggleAutostart => Icon::Glyph(0xE7E8), // PowerButton: starts with Windows.
         MenuAction::Quit => Icon::Glyph(0xE711),     // Cancel, as in Windows 11 "Close window".
+        #[cfg(powertamer_mock)]
+        MenuAction::MockTogglePause => Icon::Glyph(0xE769), // Pause.
+        #[cfg(powertamer_mock)]
+        MenuAction::MockToggleAway => Icon::Glyph(0xE708), // QuietHours (Moon).
+        #[cfg(powertamer_mock)]
+        MenuAction::MockToggleDrowsy => Icon::Glyph(0xEBB8), // MobBatterySaver2.
+        #[cfg(powertamer_mock)]
+        MenuAction::MockSwitchLocale => Icon::Glyph(0xE774), // Globe.
+        #[cfg(powertamer_mock)]
+        MenuAction::MockOpenSettings => Icon::Glyph(0xE713), // Settings.
     }
 }
 
@@ -82,6 +92,12 @@ pub(in crate::platform::tray) fn items(
                 Some(autostart.checked()),
             ),
             MenuAction::Quit => (action.key(), true, None),
+            #[cfg(powertamer_mock)]
+            MenuAction::MockTogglePause
+            | MenuAction::MockToggleAway
+            | MenuAction::MockToggleDrowsy
+            | MenuAction::MockSwitchLocale
+            | MenuAction::MockOpenSettings => (action.key(), false, None),
         };
         Item {
             label: text(key, None),
@@ -92,6 +108,58 @@ pub(in crate::platform::tray) fn items(
         }
     });
     status.chain(autostart_status).chain(commands).collect()
+}
+
+#[cfg(powertamer_mock)]
+pub(in crate::platform::tray) fn mock_items(
+    state: &TrayState,
+    paused: bool,
+    override_away: bool,
+    override_drowsy: bool,
+    autostart_enabled: bool,
+    tier_key: &'static str,
+    text: impl Fn(&str) -> String,
+) -> Vec<Item> {
+    let tier_row = std::iter::once(Item {
+        label: text(tier_key),
+        action: None,
+        enabled: false,
+        checked: None,
+        icon: None,
+    });
+    let status = state
+        .status_keys()
+        .into_iter()
+        .flatten()
+        .filter(|key| !CONFIRMATION_ONLY.contains(key))
+        .map(|key| Item {
+            label: text(key),
+            action: None,
+            enabled: false,
+            checked: None,
+            icon: None,
+        });
+    let commands = MenuAction::mock_all(state.keep_awake_enabled).map(|action| {
+        let (enabled, checked) = match action {
+            MenuAction::SetKeepAwake(_) => (true, Some(state.keep_awake_enabled)),
+            MenuAction::MockTogglePause => (true, Some(paused)),
+            MenuAction::MockToggleAway => (true, Some(override_away)),
+            MenuAction::MockToggleDrowsy => (true, Some(override_drowsy)),
+            MenuAction::MockSwitchLocale => (true, None),
+            // Mock stays isolated from real logs on disk (ADR 0018 §4).
+            MenuAction::OpenLogs => (false, None),
+            MenuAction::ToggleAutostart => (true, Some(autostart_enabled)),
+            MenuAction::MockOpenSettings | MenuAction::Quit => (true, None),
+        };
+        Item {
+            label: text(action.key()),
+            action: Some(action),
+            enabled,
+            checked,
+            icon: Some(icon(action)),
+        }
+    });
+    tier_row.chain(status).chain(commands).collect()
 }
 
 pub(in crate::platform::tray) enum Direction {
@@ -175,6 +243,23 @@ pub(in crate::platform::tray) fn access_key(
 mod tests {
     use super::*;
     use crate::tray::MonitorStatus;
+
+    #[cfg(powertamer_mock)]
+    #[test]
+    fn mock_menu_groups_simulation_after_product_commands_and_ends_with_quit() {
+        let actions = MenuAction::mock_all(false);
+        assert_eq!(
+            actions[3..],
+            [
+                MenuAction::MockOpenSettings,
+                MenuAction::MockTogglePause,
+                MenuAction::MockToggleAway,
+                MenuAction::MockToggleDrowsy,
+                MenuAction::MockSwitchLocale,
+                MenuAction::Quit,
+            ]
+        );
+    }
 
     #[test]
     fn menu_preserves_status_order_actions_and_check_state() {

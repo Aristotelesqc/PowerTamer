@@ -6,7 +6,8 @@
     "accent": "#60CDFF",
     "critical": "#FF99A4",
     "caution": "#FCE100",
-    "badgeSymbol": "#000000"
+    "badgeSymbol": "#000000",
+    "mockFill": "#744DA9"
   },
   "themes": {
     "dark": {
@@ -15,7 +16,8 @@
       "accent": "#60CDFF",
       "critical": "#FF99A4",
       "caution": "#FCE100",
-      "badgeSymbol": "#000000"
+      "badgeSymbol": "#000000",
+      "mockFill": "#744DA9"
     },
     "light": {
       "line": "#1F1F1F",
@@ -23,7 +25,8 @@
       "accent": "#0078D4",
       "critical": "#C42B1C",
       "caution": "#9D5D00",
-      "badgeSymbol": "#FFFFFF"
+      "badgeSymbol": "#FFFFFF",
+      "mockFill": "#744DA9"
     },
     "hc-white": {
       "line": "#FFFFFF",
@@ -31,7 +34,8 @@
       "accent": "#FFFFFF",
       "critical": "#FFFFFF",
       "caution": "#FFFFFF",
-      "badgeSymbol": "#FFFFFF"
+      "badgeSymbol": "#FFFFFF",
+      "mockFill": "#FFFFFF"
     },
     "hc-black": {
       "line": "#000000",
@@ -39,7 +43,8 @@
       "accent": "#000000",
       "critical": "#000000",
       "caution": "#000000",
-      "badgeSymbol": "#000000"
+      "badgeSymbol": "#000000",
+      "mockFill": "#000000"
     }
   }
 }

@@ -21,7 +21,13 @@ pub enum Badge {
 }
 
 impl Badge {
-    fn choose(error: bool, warning: bool, readonly: bool, paused: bool, keep_awake: bool) -> Self {
+    pub(crate) fn choose(
+        error: bool,
+        warning: bool,
+        readonly: bool,
+        paused: bool,
+        keep_awake: bool,
+    ) -> Self {
         [
             (error, Self::Error),
             (warning, Self::Warning),
@@ -130,6 +136,22 @@ impl TrayState {
         }
     }
 
+    #[cfg(powertamer_mock)]
+    pub(crate) fn for_mock(tiers_enabled: bool, badge: Badge, keep_awake_enabled: bool) -> Self {
+        Self {
+            tiers_enabled,
+            badge,
+            keep_awake_active: keep_awake_enabled,
+            keep_awake_enabled,
+            can_toggle_keep_awake: true,
+            keep_awake_toggle_failed: false,
+            keep_awake_apply_failed: false,
+            journal_degraded: false,
+            alerts: Vec::new(),
+            notices: Vec::new(),
+        }
+    }
+
     pub fn status_key(&self) -> &'static str {
         match self.badge {
             Badge::Error if self.journal_degraded => "tray-status-journal-degraded",
@@ -158,6 +180,23 @@ impl TrayState {
             lines.extend(notice.map(|key| text(key, None)));
         }
         tray_utf16(&lines.join("\n"))
+    }
+
+    #[cfg(powertamer_mock)]
+    pub(crate) fn mock_tooltip(
+        &self,
+        header: &str,
+        tier_key: &str,
+        text: impl Fn(&str) -> String,
+    ) -> [u16; 128] {
+        let mut tip = header.to_owned();
+        tip.push('\n');
+        tip.push_str(&text(tier_key));
+        for key in self.status_keys().into_iter().flatten() {
+            tip.push('\n');
+            tip.push_str(&text(key));
+        }
+        tray_utf16(&tip)
     }
 
     pub fn status_lines(&self, text: impl Fn(&str, Option<&str>) -> String) -> Vec<String> {
@@ -191,7 +230,7 @@ impl TrayState {
         lines
     }
 
-    fn status_keys(&self) -> [Option<&'static str>; 3] {
+    pub(crate) fn status_keys(&self) -> [Option<&'static str>; 3] {
         let primary = self.status_key();
         let keep_awake = match (self.keep_awake_enabled, self.keep_awake_active) {
             (true, true) => Some("tray-status-keep-awake"),
@@ -241,6 +280,16 @@ pub enum MenuAction {
     OpenLogs,
     ToggleAutostart,
     Quit,
+    #[cfg(powertamer_mock)]
+    MockTogglePause,
+    #[cfg(powertamer_mock)]
+    MockToggleAway,
+    #[cfg(powertamer_mock)]
+    MockToggleDrowsy,
+    #[cfg(powertamer_mock)]
+    MockSwitchLocale,
+    #[cfg(powertamer_mock)]
+    MockOpenSettings,
 }
 
 impl MenuAction {
@@ -253,12 +302,37 @@ impl MenuAction {
         ]
     }
 
+    #[cfg(powertamer_mock)]
+    pub const fn mock_all(keep_awake_enabled: bool) -> [Self; 9] {
+        [
+            Self::SetKeepAwake(!keep_awake_enabled),
+            Self::OpenLogs,
+            Self::ToggleAutostart,
+            Self::MockOpenSettings,
+            Self::MockTogglePause,
+            Self::MockToggleAway,
+            Self::MockToggleDrowsy,
+            Self::MockSwitchLocale,
+            Self::Quit,
+        ]
+    }
+
     pub const fn key(self) -> &'static str {
         match self {
             Self::SetKeepAwake(_) => "tray-keep-awake",
             Self::OpenLogs => "tray-open-logs",
             Self::ToggleAutostart => "tray-autostart",
             Self::Quit => "tray-quit",
+            #[cfg(powertamer_mock)]
+            Self::MockTogglePause => "tray-mock-pause",
+            #[cfg(powertamer_mock)]
+            Self::MockToggleAway => "tray-mock-away",
+            #[cfg(powertamer_mock)]
+            Self::MockToggleDrowsy => "tray-mock-drowsy",
+            #[cfg(powertamer_mock)]
+            Self::MockSwitchLocale => "tray-mock-switch-language",
+            #[cfg(powertamer_mock)]
+            Self::MockOpenSettings => "tray-mock-settings",
         }
     }
 
@@ -268,6 +342,16 @@ impl MenuAction {
             Self::OpenLogs => "open_logs",
             Self::ToggleAutostart => "toggle_autostart",
             Self::Quit => "quit",
+            #[cfg(powertamer_mock)]
+            Self::MockTogglePause => "mock_toggle_pause",
+            #[cfg(powertamer_mock)]
+            Self::MockToggleAway => "mock_toggle_away",
+            #[cfg(powertamer_mock)]
+            Self::MockToggleDrowsy => "mock_toggle_drowsy",
+            #[cfg(powertamer_mock)]
+            Self::MockSwitchLocale => "mock_switch_locale",
+            #[cfg(powertamer_mock)]
+            Self::MockOpenSettings => "mock_open_settings",
         }
     }
 
