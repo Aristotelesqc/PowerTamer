@@ -11,6 +11,8 @@ the checks that passed and failed.
 
 ## Runs
 
+- [pr-276/eb9f73f](pr-276/eb9f73f/) - Compact fan workspace, XY curves and sensor recipes. 16 WebView2 checks passed.
+
 - [pr-276/4d6d305](pr-276/4d6d305/) - Exploratory fans, calibration and curves. All 16 hardware checks passed in WebView2.
 
 - [pr-248/66da8c3](pr-248/66da8c3/) — developer mode following ADR 0027: greyed switch with each reason, return-to-Stable confirmation. [Details](pr-248/66da8c3/README.md).

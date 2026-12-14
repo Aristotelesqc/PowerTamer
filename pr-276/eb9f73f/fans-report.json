@@ -1,0 +1,18 @@
+[
+  "PASS processor-en-light-960-100 no-window-overflow (tolerance 0.5 px, dpr 1.0000000298023224, text 1, 960x850, en, light, webview2)",
+  "PASS processor-en-light-960-100 no-page-overflow (tolerance 0.5 px, dpr 1.0000000298023224, text 1, 960x850, en, light, webview2)",
+  "PASS graphics-en-light-960-100 no-window-overflow (tolerance 0.5 px, dpr 1.0000000298023224, text 1, 960x850, en, light, webview2)",
+  "PASS graphics-en-light-960-100 no-page-overflow (tolerance 0.5 px, dpr 1.0000000298023224, text 1, 960x850, en, light, webview2)",
+  "PASS cooling-en-light-960-100 no-window-overflow (tolerance 0.5 px, dpr 1.0000000298023224, text 1, 960x850, en, light, webview2)",
+  "PASS cooling-en-light-960-100 no-page-overflow (tolerance 0.5 px, dpr 1.0000000298023224, text 1, 960x850, en, light, webview2)",
+  "PASS processor-fr-dark-480-200 no-window-overflow (tolerance 0.5 px, dpr 1.0000000298023224, text 2, 480x850, fr, dark, webview2)",
+  "PASS processor-fr-dark-480-200 no-page-overflow (tolerance 0.5 px, dpr 1.0000000298023224, text 2, 480x850, fr, dark, webview2)",
+  "PASS graphics-fr-dark-480-200 no-window-overflow (tolerance 0.5 px, dpr 1.0000000298023224, text 2, 480x850, fr, dark, webview2)",
+  "PASS graphics-fr-dark-480-200 no-page-overflow (tolerance 0.5 px, dpr 1.0000000298023224, text 2, 480x850, fr, dark, webview2)",
+  "PASS cooling-fr-dark-480-200 no-window-overflow (tolerance 0.5 px, dpr 1.0000000298023224, text 2, 480x850, fr, dark, webview2)",
+  "PASS cooling-fr-dark-480-200 no-page-overflow (tolerance 0.5 px, dpr 1.0000000298023224, text 2, 480x850, fr, dark, webview2)",
+  "PASS fans-fr-dark-480-200 no-window-overflow (tolerance 0.5 px, dpr 1.0000000298023224, text 2, 480x850, fr, dark, webview2)",
+  "PASS fans-fr-dark-480-200 no-page-overflow (tolerance 0.5 px, dpr 1.0000000298023224, text 2, 480x850, fr, dark, webview2)",
+  "PASS fans-fr-dark-600-200 no-window-overflow (tolerance 0.5 px, dpr 1.0000000298023224, text 2, 600x850, fr, dark, webview2)",
+  "PASS fans-fr-dark-600-200 no-page-overflow (tolerance 0.5 px, dpr 1.0000000298023224, text 2, 600x850, fr, dark, webview2)"
+]
