@@ -137,7 +137,8 @@ async (page, { geometry, revision, command, fixtureHooks = false, captures } = {
   await main.getByText('Uniform cores', { exact: true }).waitFor();
   await open('profiles');
   await selection('simple');
-  await main.getByText('Quiet', { exact: true }).waitFor();
+  await main.getByRole('region', { name: 'Profile in this scenario' })
+    .getByText('Quiet', { exact: true }).waitFor();
 
   await choose('multi-gpu');
   await open('graphics');
@@ -160,8 +161,8 @@ async (page, { geometry, revision, command, fixtureHooks = false, captures } = {
   await choose('monitor-loss');
   await open('monitors');
   await selection('monitor-loss');
-  await main.getByText(/Missing/).waitFor();
-  await main.locator('dd').filter({ hasText: /2560\u2069? × \u2068?1440/ }).waitFor();
+  await main.getByRole('combobox', { name: 'Monitor to inspect' }).selectOption('secondary');
+  await main.getByText('Missing', { exact: true }).waitFor();
   await choose('stale');
   await open('processor');
   await main.getByText(/\(stale\)/).waitFor();
@@ -198,7 +199,8 @@ async (page, { geometry, revision, command, fixtureHooks = false, captures } = {
   await checkGeometry('monitors', 960, 100, 'dark');
   if (fixtureHooks) await checkScenarioOptions();
   await choose('monitor-loss');
-  await main.locator('dd').filter({ hasText: /2560\u2069? × \u2068?1440/ }).waitFor();
+  await main.getByRole('combobox', { name: 'Moniteur à examiner' }).selectOption('secondary');
+  await main.getByText('Écran introuvable', { exact: true }).waitFor();
   await screenshot('monitor-loss-monitors-fr-dark-960', 'dark');
   await checkGeometry('cooling', 480, 200, 'dark');
   await choose('stale');
