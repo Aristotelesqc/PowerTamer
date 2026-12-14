@@ -19,7 +19,7 @@ across files.
 - "First official release" replaces the older `v0.1.0` point-in-time wording; "v0.1" still names
   a technical baseline ([ADR 0021 §4](0021-dev-before-first-release.md#4-release-anchored-wording-in-earlier-decisions)).
 
-Last aligned with ADR 0027 (accepted 2026-12-13).
+Last aligned with ADR 0028 (accepted 2026-12-14).
 
 ## ADR status and later changes
 
@@ -46,17 +46,17 @@ marks a change that is accepted but not yet in effect.
 | [0015](0015-fans.md) Fans and sensors | accepted | — |
 | [0016](0016-persistent-mutations.md) Persistent mutations | accepted | — |
 | [0017](0017-icon-sources.md) Icon sources | accepted | — |
-| [0018](0018-isolated-mock-instance.md) Isolated mock instance | accepted | Amended by 0022 (§§1–5, mock profile, identity and exclusion) |
+| [0018](0018-isolated-mock-instance.md) Isolated mock instance | accepted | Amended by 0022 (§§1–5, mock profile, identity and exclusion); extended by 0028 (§§2–3, core-owned in-app mock launcher in developer mode) |
 | [0019](0019-monitor-loss-at-return.md) Monitor loss at return | accepted | — |
 | [0020](0020-real-core-contract-extensions.md) Real core contract extensions | accepted | — |
 | [0021](0021-dev-before-first-release.md) `dev` before the first release | accepted | — |
-| [0022](0022-mock-profiles.md) Mock profiles | accepted | — |
+| [0022](0022-mock-profiles.md) Mock profiles | accepted | Extended by 0028 (§§1–3, explicit in-app conformance/exploratory launcher in developer mode) |
 | [0023](0023-main-application-interface.md) Main application interface | accepted | — |
 | [0024](0024-tray-menu-composition.md) Tray menu composition | proposed, not in force | — (builds on 0003, 0006 §3 as partially superseded by 0019, and 0018; supersedes nothing) |
 | [0025](0025-update-modes-pinning-downgrade.md) Update modes, pinning and downgrade | accepted | Amended by 0027 (§3 retained-list selection requires developer mode and the revert confirmation discloses a Stable target without the interface) |
 | [0026](0026-component-version-selection.md) Build-time selection of component versions | accepted | — |
-| [0027](0027-developer-mode-gates-channel-switching.md) Developer mode gates channel switching | accepted | — |
-| [0028](0028-in-app-mock-launcher.md) In-app isolated mock launcher | proposed, not in force | — (extends 0018 §§2–3, 0022 §§1–3, and the ADR 0027 developer mode gate; supersedes nothing) |
+| [0027](0027-developer-mode-gates-channel-switching.md) Developer mode gates channel switching | accepted | Extended by 0028 (`developer_mode` on mock-capable real cores also gates the in-app mock launcher) |
+| [0028](0028-in-app-mock-launcher.md) In-app isolated mock launcher | accepted | — |
 
 ## Process and repository
 
@@ -286,6 +286,16 @@ marks a change that is accepted but not yet in effect.
   is UX review only). The profile is part of window activation and WebView2 storage identity, and
   both profiles are compiled out of `stable`. Promotion switches a view to the integrated path.
   [ADR 0022](0022-mock-profiles.md#decision)
+- In mock-capable builds (`local`, `pr`, `dev`) on a real core with effective `developer_mode` on,
+  the core exposes explicit launchers for `conformance` (`dev-conformance`) and `exploratory`
+  (`dev-exploratory`) in both the real tray's developer section (#133) and `powertamer-ui`;
+  `powertamer-ui.exe` never spawns mock processes (UI triggers a core IPC action), and all
+  launcher code, items, actions and keys are compiled out of `stable` (`developer_mode_off` refused
+  at runtime; mode change alone leaves running mocks open). Launches serialize per `(session, tag)`,
+  verify sibling `powertamer.exe` handshake before launching/focusing UI, hold `update.lock` for
+  their lifetime (installs refuse launches and gate replacement on exit), and start detached with
+  `CREATE_BREAKAWAY_FROM_JOB` (disclosing bounded lifetime if breakaway is refused).
+  [ADR 0028 §§1–5](0028-in-app-mock-launcher.md#decision)
 
 ## Updates
 
@@ -353,26 +363,3 @@ Not in force until accepted.
 - [ADR 0024](0024-tray-menu-composition.md): the core renders the tray menu with
   Windows.UI.Composition (XAML menu acrylic, corners, shadow, stroke and motion), falling
   back to the GDI renderer and then the classic menu (#206).
-- [ADR 0028](0028-in-app-mock-launcher.md) depends on ADR 0027. It proposes a real-core-owned
-  launcher for `conformance` (`dev-conformance`) and `exploratory` (`dev-exploratory`) mocks
-  in mock-capable builds (`local`, `pr`, `dev`) with effective developer mode enabled. The
-  entry points are the developer section of the real tray (#133) and `powertamer-ui`. The UI
-  never spawns the mock processes, and all launcher support is compiled out of `stable`.
-  [ADR 0028 §§1–4](0028-in-app-mock-launcher.md#1-build-channel-and-compile-time-gate)
-  - The real core serializes launches by Windows session and canonical tag. Activation requires
-    a bounded, verified handshake for the requested mock mode, profile, session and sibling
-    executable path, with no fallback across targets.
-  - Installed mock processes hold the existing shared `update.lock` for their lifetime. Install,
-    drain and rollback refuse mock launches. An install encountering a running installed mock
-    returns a localized busy reason or requests graceful closure of verified owned processes and
-    waits for their verified exit within a bound. Refusal or cancellation at this gate preserves
-    the installed build, channel and effective developer mode. Replacement requires the exclusive
-    lock and ADR 0009 safety gates, with no process kills by name or migration of mock state to
-    real state.
-    [ADR 0028 §4](0028-in-app-mock-launcher.md#4-core-owned-launch-and-thin-ui-boundary)
-  - Preserve mock isolation and the ADR 0018 visual identity. Start mock processes detached and
-    break away from the real core's job when permitted. If breakaway is refused, bound the mock
-    lifetime to the launching real core and disclose that limit. Task Scheduler behavior remains
-    to be verified on Windows.
-    [ADR 0028 §5](0028-in-app-mock-launcher.md#5-full-isolation-preserved),
-    [implementation claims](0028-in-app-mock-launcher.md#claims-to-verify-at-implementation)

@@ -10,6 +10,8 @@ use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
 use windows_sys::Win32::Foundation::{HWND, LPARAM};
 use windows_sys::Win32::System::Threading::{
     CREATE_NEW_PROCESS_GROUP, DETACHED_PROCESS, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
@@ -138,6 +140,28 @@ fn process_matches_exe(pid: u32, expected_canonical: &Path) -> bool {
         .is_ok_and(|actual| actual == expected_canonical)
 }
 
+/// How long a just-spawned UI process may take to show its window. Clicks in this window are
+/// ignored instead of spawning a second executable.
+const STARTUP_GRACE: Duration = Duration::from_secs(10);
+
+/// A UI process this core spawned and that may not have shown its window yet.
+struct Pending {
+    key: String,
+    child: Child,
+    started: Instant,
+}
+
+static PENDING: Mutex<Vec<Pending>> = Mutex::new(Vec::new());
+
+/// Whether a launch for the same instance key is still starting.
+fn starting(pending: &mut Vec<Pending>, key: &str, now: Instant) -> bool {
+    pending.retain_mut(|entry| {
+        now.duration_since(entry.started) < STARTUP_GRACE
+            && matches!(entry.child.try_wait(), Ok(None))
+    });
+    pending.iter().any(|entry| entry.key == key)
+}
+
 fn launch_ui(
     target: &PipeTarget,
     args: &[String],
@@ -159,6 +183,14 @@ fn launch_ui(
     if try_focus_existing_window(target, &ui_exe) {
         return Ok(());
     }
+    // A repeated click (double-click) while the first launch is still starting spawns nothing.
+    let key = windows_pipe::ui_instance_key(target, windows_pipe::session_id()).unwrap_or_default();
+    let mut pending = PENDING
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if starting(&mut pending, &key, Instant::now()) {
+        return Ok(());
+    }
     match Command::new(ui_exe)
         .args(args)
         .creation_flags(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP)
@@ -166,6 +198,11 @@ fn launch_ui(
     {
         Ok(child) => {
             allow_foreground_for_child(&child);
+            pending.push(Pending {
+                key,
+                child,
+                started: Instant::now(),
+            });
             Ok(())
         }
         Err(err) => {
@@ -204,6 +241,46 @@ pub(crate) fn launch_mock_ui(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn sleeper() -> Child {
+        Command::new("cmd")
+            .args(["/C", "ping -n 30 127.0.0.1 >NUL"])
+            .spawn()
+            .unwrap()
+    }
+
+    #[test]
+    fn a_repeated_click_while_the_ui_is_starting_is_ignored() {
+        let now = Instant::now();
+        let child = sleeper();
+        let pid = child.id();
+        let mut pending = vec![Pending {
+            key: "k".into(),
+            child,
+            started: now,
+        }];
+        assert!(starting(&mut pending, "k", now));
+        assert!(!starting(&mut pending, "other", now));
+        // The grace period ends, so a later click may spawn (the UI then focuses itself).
+        assert!(!starting(&mut pending, "k", now + STARTUP_GRACE));
+        assert!(pending.is_empty());
+        let _ = Command::new("taskkill")
+            .args(["/F", "/T", "/PID", &pid.to_string()])
+            .output();
+    }
+
+    #[test]
+    fn an_exited_ui_no_longer_blocks_a_new_launch() {
+        let mut done = Command::new("cmd").args(["/C", "exit 0"]).spawn().unwrap();
+        done.wait().unwrap();
+        let now = Instant::now();
+        let mut pending = vec![Pending {
+            key: "k".into(),
+            child: done,
+            started: now,
+        }];
+        assert!(!starting(&mut pending, "k", now));
+    }
 
     #[test]
     fn builds_sibling_ui_executable_path_and_window_property_names() {
