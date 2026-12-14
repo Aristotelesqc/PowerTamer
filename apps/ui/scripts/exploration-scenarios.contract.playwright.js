@@ -95,8 +95,8 @@ async (page, { geometry, revision, command, fixtureHooks = false, captures } = {
   }
   await open('processor');
   await selection('hybrid');
-  await main.getByText('Performance cores', { exact: true }).waitFor();
-  await main.getByText('Efficiency cores', { exact: true }).waitFor();
+  await main.locator('.utilization').getByText('Performance cores', { exact: true }).waitFor();
+  await main.locator('.utilization').getByText('Efficiency cores', { exact: true }).waitFor();
   if (fixtureHooks) {
     await checkScenarioOptions();
     const stack = main.locator('.scenario-status');
@@ -109,7 +109,7 @@ async (page, { geometry, revision, command, fixtureHooks = false, captures } = {
     await page.evaluate(() => { document.documentElement.style.fontSize = '200%'; });
     reports.push(await adapter.run({
       page, scenario: 'scenario-status-failed-and-recovered', component: 'exploratory scenario',
-      subjects: { stack, facts: main.getByRole('heading', { name: 'Scenario observations' }) },
+      subjects: { stack, facts: main.getByRole('region', { name: 'Processor load' }).getByText('Processor load', { exact: true }) },
       states: [
         { name: 'ready' },
         { name: 'failed', apply: async () => {
@@ -134,7 +134,7 @@ async (page, { geometry, revision, command, fixtureHooks = false, captures } = {
     await viewport(960);
   }
   await choose('simple');
-  await main.getByText('Uniform cores', { exact: true }).waitFor();
+  await main.locator('.utilization').getByText('Uniform cores', { exact: true }).waitFor();
   await open('profiles');
   await selection('simple');
   await main.getByRole('region', { name: 'Profile in this scenario' })
@@ -143,14 +143,15 @@ async (page, { geometry, revision, command, fixtureHooks = false, captures } = {
   await choose('multi-gpu');
   await open('graphics');
   await selection('multi-gpu');
-  await main.getByText('Integrated graphics', { exact: true }).waitFor();
-  await main.getByText('Discrete graphics', { exact: true }).waitFor();
+  await main.getByRole('region', { name: 'Integrated graphics' }).waitFor();
+  await main.getByRole('combobox', { name: 'Graphics device' }).selectOption('discrete');
+  await main.getByRole('region', { name: 'Discrete graphics' }).waitFor();
   await screenshot('multi-gpu-graphics-en-light-960', 'light');
 
   await choose('sensor-gaps');
   await open('cooling');
   await selection('sensor-gaps');
-  await main.getByText('Permission required', { exact: true }).waitFor();
+  await main.getByText('Fan control requires permission in this scenario.', { exact: true }).waitFor();
   await main.getByText('Unavailable', { exact: true }).first().waitFor();
   await choose('external-control');
   await open('control');
@@ -185,9 +186,9 @@ async (page, { geometry, revision, command, fixtureHooks = false, captures } = {
     await open('processor');
   }
   await choose('modules-off');
-  await main.getByText('Disabled in this scenario', { exact: true }).waitFor();
+  await main.getByText('Module disabled', { exact: true }).waitFor();
   await open('graphics');
-  await main.getByText('Disabled in this scenario', { exact: true }).waitFor();
+  await main.getByText('Module disabled', { exact: true }).waitFor();
   await choose('source-recovery');
   await main.getByText(/Source error/).waitFor();
   await open('processor');
