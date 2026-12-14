@@ -17,6 +17,10 @@ export const CONTRACTS = [
     name: 'profiles-monitors', host: 'profiles-monitors.contract.playwright.js',
     url: `${SETTINGS}&profile=exploratory`, tags: ['exploration', 'layout', 'scenarios'],
   },
+  {
+    name: 'exploratory-observation', host: 'exploratory-observation.contract.playwright.js',
+    url: `${SETTINGS}&profile=exploratory`, options: { fixtureHooks: true }, tags: ['exploration', 'layout', 'status'],
+  },
   { name: 'settings-geometry', host: 'settings-geometry.playwright.js', url: SETTINGS, tags: ['navigation', 'layout'] },
   {
     name: 'settings-layout', host: 'settings-layout.contract.playwright.js', url: SETTINGS,

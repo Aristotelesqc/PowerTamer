@@ -33,6 +33,7 @@ export type TreeEntry =
 export interface ExplorationModule {
   tree: readonly TreeEntry[];
   Page: Component<{ route: RouteView; epoch?: string }>;
+  Observation: Component<{ epoch: string; view?: 'activity' | 'notice'; openActivity?: () => void }>;
   windowTitle: string;
   /** Message ids. */
   label: string;
