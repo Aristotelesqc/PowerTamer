@@ -23,18 +23,25 @@
   } = $props();
   const client = createSectionClient({ invoke, listen });
   const sections = client.state;
-  const scenarioEpoch = $derived($sections.connection === 'connected'
-    ? $sections.snapshots.status?.connection_epoch : undefined);
   // Real and conformance windows list integrated pages only; the exploratory profile adds the proposed tree.
-  const routes = $derived(resolveRoutes(exploration));
-  const items = $derived(routes.map(({ id, title, icon, group, kind }) => ({
+  // Launch identity supplies the title. The native bridge owns route admission.
+  const epoch = $derived($sections.connection === 'connected'
+    ? $sections.snapshots.status?.connection_epoch : undefined);
+  let admittedEpoch = $state<string>();
+  const admitted = $derived(epoch && epoch === admittedEpoch ? exploration : undefined);
+  const routes = $derived(resolveRoutes(admitted));
+  const items = $derived(routes.filter(({ parent }) => !parent).map(({ id, title, icon, group, kind }) => ({
     id, label: t(title), icon, group: group && t(group),
     badge: kind === 'exploratory' && exploration ? t(exploration.label) : undefined,
   })));
 
   let page = $state('status');
   const route = $derived(routes.find(({ id }) => id === page) ?? routes[0]!);
-  const section = $derived(isSettingsPage(page) ? page : undefined);
+  const section = $derived(isSettingsPage(route.id) ? route.id : undefined);
+  const navPage = $derived(route.parent ?? route.id);
+  const SettingsNavigation = $derived(admitted && (route.id === 'general' || route.parent === 'general')
+    ? admitted.SettingsNavigation : undefined);
+  const settingsRoutes = $derived(routes.filter(({ id, parent }) => id === 'general' || parent === 'general'));
   const snapshot = $derived(section && $sections.snapshots[section]);
   const busy = $derived($sections.pending !== undefined || $sections.connection !== 'connected');
   const notice = $derived($sections.notice);
@@ -44,9 +51,6 @@
   let handlingBatchValidation = $state(false);
   const tiers = $derived($sections.snapshots.tiers);
   const keepAwake = $derived($sections.snapshots.keepAwake);
-  const dashboardEpoch = $derived($sections.connection === 'connected' ? $sections.snapshots.status?.connection_epoch : undefined);
-  const observationEpoch = $derived($sections.connection === 'connected'
-    ? $sections.snapshots.status?.connection_epoch : undefined);
   const onPageNotice = $derived((section && notice?.section === section) || (page === 'status' && notice?.section === 'keepAwake'));
   const sectionNotice = $derived(snapshot && sectionNoticeKey(snapshot));
   const reviewNotice = $derived(notice?.kind === 'uncertain' ? notice : undefined);
@@ -67,8 +71,7 @@
   const inlineBatchError = $derived(page === 'tiers' && handlingBatchValidation &&
     notice?.section === 'tiers' && notice.field === 'drowsy_dwell_sec' && !!validationKey);
   const pageNotice = $derived.by(() => {
-    // Exploratory pages read no section, so no section or connection notice applies; they are
-    // illustrative placeholders until slice 4 gives them content.
+    // Exploratory pages use the admitted session. Core notices belong to integrated sections.
     if (route.kind === 'exploratory') return undefined;
     if ($sections.connection === 'disconnected' || $sections.connection === 'degraded') {
       return {
@@ -110,6 +113,23 @@
   let main: HTMLElement;
   const drawerId = $props.id();
   const headingId = `${drawerId}-heading`;
+
+  $effect(() => {
+    const module = exploration;
+    const requested = epoch;
+    if (!module || !requested) return;
+    let current = true;
+    void module.admit(requested).then((eligible) => {
+      if (current && eligible) admittedEpoch = requested;
+    });
+    return () => {
+      current = false;
+      admittedEpoch = undefined;
+      // An experimental route no longer exists after revocation. Return to Home
+      // so the next connection cannot reopen the interrupted interaction.
+      if (!isSettingsPage(page)) page = 'status';
+    };
+  });
 
   onMount(() => {
     // Keep this query identical to the shell layout rule below.
@@ -228,9 +248,17 @@
   <span class="pt-nav-icon pt-nav-glyph" aria-hidden="true">&#xE700;</span>
 {/snippet}
 
+{#snippet simulatedNotice()}
+  {#if __PT_EXPLORATION__ && mockLaunch && route.kind === 'integrated'}
+    <InfoBar title={t('ui-simulated')} message={t('ui-simulated-message')} />
+  {:else if __PT_EXPLORATION__ && simulated}
+    <small title={t('ui-simulated-message')}>{t('ui-simulated')}</small>
+  {/if}
+{/snippet}
+
 <div class="shell">
   <div class="navigation">
-    <NavigationView label={t('ui-navigation')} {items} current={page} onSelect={selectPage} />
+    <NavigationView label={t('ui-navigation')} {items} current={navPage} onSelect={selectPage} />
   </div>
   <div class="top-bar">
     <button class="pt-hamburger" type="button" bind:this={menuButton} aria-label={t('ui-menu')}
@@ -243,19 +271,31 @@
     <button class="pt-hamburger" type="button" aria-label={t('ui-close-menu')} onclick={() => closeDrawer()}>
       {@render hamburger()}
     </button>
-    <NavigationView label={t('ui-navigation')} {items} current={page} onSelect={selectPage} />
+    <NavigationView label={t('ui-navigation')} {items} current={navPage} onSelect={selectPage} />
   </dialog>
 
   <main aria-labelledby={headingId} bind:this={main}>
     <div class="page-header">
-      <h1 id={headingId} tabindex="-1" bind:this={heading}>{t(route.title)}</h1>
-      {#if __PT_EXPLORATION__ && mockLaunch}
-        <InfoBar title={t('ui-simulated')} message={t('ui-simulated-message')} />
-      {:else if __PT_EXPLORATION__ && simulated}
-        <small title={t('ui-simulated-message')}>{t('ui-simulated')}</small>
-      {/if}
+      <h1 id={headingId} tabindex="-1" bind:this={heading} class:settings-title={!!SettingsNavigation}>
+        {#if SettingsNavigation}
+          <!-- Reserve the tallest translated heading at this width and text scale. -->
+          {#each settingsRoutes as destination (destination.id)}
+            <span aria-hidden={destination.id !== route.id || undefined}>
+              {t(destination.id === 'general' ? admitted?.applicationTitle ?? destination.title : destination.title)}
+            </span>
+          {/each}
+        {:else}
+          {t(route.title)}
+        {/if}
+      </h1>
+      {#if !SettingsNavigation}{@render simulatedNotice()}{/if}
     </div>
     <div class="rows">
+      {#if SettingsNavigation}
+        <SettingsNavigation current={route.id}
+          open={(id) => void selectPage(id)} />
+        {@render simulatedNotice()}
+      {/if}
       <InfoBar open={!!pageNotice} title={pageNotice?.title ?? ''} tone={pageNotice?.tone}
         message={pageNotice?.message}
         dismiss={pageNotice?.dismissible ? { label: t('ui-dismiss-notice'), onclick: client.dismissNotice } : undefined}>
@@ -271,27 +311,36 @@
           {/if}
         {/snippet}
       </InfoBar>
-      {#if route.kind === 'exploratory' && exploration}
-        {#if route.id === 'activity' && observationEpoch}
-          {#key observationEpoch}<exploration.Observation epoch={observationEpoch} />{/key}
-        {:else}
-          <exploration.Page {route} epoch={scenarioEpoch} />
-        {/if}
+      {#if admitted && epoch}
+        {#key epoch}
+          <admitted.Scope {epoch}>
+            {#if route.kind === 'exploratory'}
+              {#if route.id === 'activity'}
+                <admitted.Observation {epoch} />
+              {:else}
+                <admitted.Page {route} {epoch} open={(id) => void selectPage(id)} />
+              {/if}
+            {/if}
+          </admitted.Scope>
+        {/key}
+      {/if}
+      {#if route.kind === 'exploratory'}
+        <!-- exploratory pages render above -->
       {:else if snapshot}
         {#if page === 'status'}
-          {#if exploration && observationEpoch}
-            {#key observationEpoch}
-              <exploration.Observation epoch={observationEpoch} view="notice" openActivity={() => void selectPage('activity')} />
+          {#if admitted && epoch}
+            {#key epoch}
+              <admitted.Observation {epoch} view="notice" openActivity={() => void selectPage('activity')} />
             {/key}
           {/if}
           <StatusPage {snapshot} {keepAwake} {busy} patch={client.patch} />
-          {#if exploration && dashboardEpoch}
-            {#key dashboardEpoch}
-              <exploration.Dashboard epoch={dashboardEpoch} {keepAwake} navigate={(id) => void selectPage(id)} />
+          {#if admitted && epoch}
+            {#key epoch}
+              <admitted.Dashboard {epoch} {keepAwake} navigate={(id) => void selectPage(id)} />
             {/key}
           {/if}
         {:else if page === 'general'}
-          <GeneralPage {snapshot} {busy} patch={client.patch} />
+          <GeneralPage {snapshot} {busy} patch={client.patch} showAbout={!admitted} />
           <SectionReset {snapshot} {busy} patchMany={client.patchMany} items={[
             { title: t('general-language'), fields: ['locale'], action: 'general.set_locale' },
             { title: t('general-theme'), fields: ['theme'], action: 'general.set_theme' },
@@ -368,6 +417,20 @@
   h1 {
     margin-block: 0;
     overflow-wrap: anywhere;
+  }
+
+  .settings-title {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    inline-size: 100%;
+  }
+
+  .settings-title span {
+    grid-area: 1 / 1;
+  }
+
+  .settings-title [aria-hidden="true"] {
+    visibility: hidden;
   }
 
   .rows {

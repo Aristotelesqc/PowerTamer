@@ -35,6 +35,10 @@ export const CONTRACTS = [
     url: `${SETTINGS}&profile=exploratory`, tags: ['navigation', 'exploration', 'focus'],
   },
   {
+    name: 'exploratory-settings', host: 'exploratory-settings.contract.playwright.js',
+    url: `${SETTINGS}&profile=exploratory`, options: { fixtureHooks: true }, tags: ['exploration', 'layout', 'general'],
+  },
+  {
     name: 'exploration-scenarios', host: 'exploration-scenarios.contract.playwright.js',
     url: `${SETTINGS}&profile=exploratory`, options: { fixtureHooks: true }, tags: ['exploration', 'layout', 'scenarios'],
   },

@@ -136,7 +136,7 @@ test('stable bundles contain no exploratory content; mock-capable bundles do', {
   const markers = ['exploration-nav-cooling', 'exploration-summary-cooling', 'Who controls what', 'exploration-scenario-title',
     'scenario.selected', 'profile-preview-select', 'monitor-inspect-diagnostic', 'hardware-curve-save', 'pt-load-meter-track',
     'hardware.curve.', 'observation-title', 'activity.observation', 'dashboard-title', 'dashboard.layout',
-    ...exploratoryScenarios.ids.flatMap((id) => [`exploration-scenario-${id}`, scenarioCatalogue[id].description]), ...mockIdentity];
+    ...exploratoryScenarios.ids.flatMap((id) => [`exploration-scenario-${id}`, scenarioCatalogue[id].description]), 'exploration-updates-retained', 'settings.updates', ...mockIdentity];
   for (const debug of [false, true]) {
     const stable = build('stable', debug);
     assert.equal(stable.hasSourceMaps, false, 'stable bundle includes source maps');
@@ -148,6 +148,7 @@ test('stable bundles contain no exploratory content; mock-capable bundles do', {
   const { text: dev } = build('dev');
   for (const marker of mockIdentity) assert.ok(dev.includes(marker), `mock-capable bundle lacks ${marker}`);
   assert.equal(dev.includes('exploration-nav-cooling'), true, 'dev bundle lacks the exploration module');
+  assert.equal(dev.includes('exploration-updates-retained'), true, 'dev bundle lacks the Settings module');
   assert.ok(dev.includes('exploration-scenario-title'), 'dev bundle lacks the scenario selector');
   assert.ok(dev.includes('hardware-curve-save'), 'dev bundle lacks the hardware spaces');
   assert.ok(dev.includes('activity.observation'), 'dev bundle lacks Observation');

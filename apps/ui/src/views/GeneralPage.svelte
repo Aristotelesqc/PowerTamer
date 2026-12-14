@@ -8,10 +8,11 @@
   import { readOnlyReason, themeOf, themes } from './section-presentation';
   import SettingRow from './SettingRow.svelte';
 
-  let { snapshot, busy, patch }: {
+  let { snapshot, busy, patch, showAbout = true }: {
     snapshot: SectionSnapshot;
     busy: boolean;
     patch: PatchSetting;
+    showAbout?: boolean;
   } = $props();
   const trayAction = $derived(snapshot.actions.find(({ action_id }) => action_id === 'general.set_tray_enabled'));
   const themeSetting = $derived(snapshot.desired_settings.values.theme);
@@ -65,6 +66,7 @@
   </SettingRow>
 {/if}
 
+{#if showAbout}
 <h2>{t('general-about')}</h2>
 <SettingsExpander title={t('general-build-title')} description={t('general-build-version', { version })}
   {expanded} onRequestExpanded={(value) => { expanded = value; }}>
@@ -74,6 +76,7 @@
     <p>{t('general-diagnostics-description')}</p>
   </div>
 </SettingsExpander>
+{/if}
 
 <style>
   h2 {

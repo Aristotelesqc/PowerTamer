@@ -22,7 +22,7 @@ $output = (Resolve-Path -LiteralPath $OutputDirectory).ProviderPath
 $corePath = (Resolve-Path -LiteralPath (Join-Path $binaries 'powertamer.exe')).ProviderPath
 $uiPath = (Resolve-Path -LiteralPath (Join-Path $binaries 'powertamer-ui.exe')).ProviderPath
 $session = [Diagnostics.Process]::GetCurrentProcess().SessionId
-$profile = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) "io.powertamer.ui\webview-mock\s$session\tag-$tag"
+$profile = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) "io.powertamer.ui\webview-mock\s$session\tag-$tag\profile-$MockProfile"
 $cliSession = "powertamer-review-$PID"
 
 function Start-OwnedProcess([string]$path, [string]$arguments, [int]$port = 0) {

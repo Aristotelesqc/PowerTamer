@@ -425,6 +425,10 @@ Windows conventions set the look; these rules set the structure. Each page answe
 12. **Wrap predictably.** Every control slot in a group aligns to the same inline edge at `>= 760 px`; below `760 px` every slot wraps under its title. No row changes layout because of the length of its caption.
 13. **No layout shift from feedback.** Validation messages, status notes and summaries that change with a value never move, resize or reflow the controls or rows around them, and never blink in and out of the layout (owner decision, 2026-12-11). Reserve their space up front: lay every possible text out hidden in the message's own grid cell, as `Select` does for its labels, so the slot is as large as the longest one, and show the current text in place. Example: the Tiers editor's per-pair error line. The Custom-limits header shows its summary and note on a reserved status line under the title. Intended reflow (responsive width, text growth, expanding a body) stays explicit in the contracts of `apps/ui/scripts/geometry`.
 
+In exploratory Settings, the page title reserves room for the tallest of the six translated
+headings. Secondary navigation keeps the same bounds across destinations as contextual notices
+appear below it and scrollbars become necessary.
+
 ### Product UX Review
 
 Use the [pinned historical mockup](https://github.com/Aristotelesqc/PowerTamer/blob/13334361b5769ee983b7d8a525fc2ed69242f7b0/prototypes/settings-mockup/index.html)
@@ -543,7 +547,7 @@ Shapes follow Fluent 2's restrained geometry: crisp rectangular containers with 
 
 - Use monochrome, `currentcolor` symbols for navigation, commands, status, and cards. Choose the first fitting source in [ADR 0017](docs/adr/0017-icon-sources.md#decision): system **Segoe Fluent Icons** via `--font-symbol`, then regular or filled **Fluent UI System Icons** SVGs, then a custom monoline SVG on the Fluent grid and stroke. Bundle only SVGs the UI uses.
 - Put symbol glyphs in `aria-hidden="true"` markup and apply `font-family: var(--font-symbol)` in the owning `.pt-*` rule. Use glyphs available on supported Windows 11 builds and avoid deprecated `U+E0xx`–`U+E5xx` code points.
-- The navigation shell uses the Windows symbol font stack for **GlobalNavigationButton** (`U+E700`), **Info** (`U+E946`, Status), **PowerButton** (`U+E7E8`, Tiers), **QuietHours** (`U+E708`, Keep-awake), and **Settings** (`U+E713`, General). The native title bar displays the app icon and localized window title.
+- The navigation shell uses the Windows symbol font stack for **GlobalNavigationButton** (`U+E700`), **Info** (`U+E946`, Status), **PowerButton** (`U+E7E8`, Tiers), **Cafe** (`U+EC32`, Keep-awake), and **Settings** (`U+E713`, General). The native title bar displays the app icon and localized window title.
 - Render SVG icons through `.pt-icon` (`components/icon.css`) as `currentcolor` masks selected through `--icon` from the variables in `src/styles/icons.css`. The mask keeps `forced-color-adjust: none` under `forced-colors: active` so it follows the surrounding system text color ([ADR 0002](docs/adr/0002-css-architecture.md), as partially superseded by ADR 0017).
 - Standard sizes: `1rem` (`16 px`) in navigation rows and `InfoBar`s, `1.25rem` (`20 px`) in `SettingsCard`s, and `0.75rem` (`12 px`) for expander and combo-box chevrons.
 - Navigation icons stay `--text-primary` even when the row is selected. Inline monochrome SVGs use `--icon-fill` (`currentcolor`) to follow their surrounding text or signal color. Decorative icons belong in `aria-hidden="true"` markup. Keep glyphs out of CSS `content`.

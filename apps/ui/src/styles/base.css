@@ -5,6 +5,10 @@
   font-family: var(--font-text);
 }
 
+:root:has(.settings-title) {
+  scrollbar-gutter: stable;
+}
+
 body {
   margin: 0;
   font-size: var(--text-size-body);

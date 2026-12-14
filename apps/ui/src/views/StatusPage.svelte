@@ -78,11 +78,11 @@
   <SettingRow snapshot={keepAwake} {busy} {patch} name="enabled" title={t('keep-awake-enabled')}
     description={t('keep-awake-windows-request', { state: t(keepAwakeActiveKey(keepAwake.observed_context.active)) })}
     field={{ kind: 'switch', action: 'keepAwake.set_enabled' }}>
-    {#snippet icon()}<span class="pt-card-glyph">&#xE708;</span>{/snippet}
+    {#snippet icon()}<span class="pt-card-glyph">&#xEC32;</span>{/snippet}
   </SettingRow>
 {:else}
   <SettingsCard title={t('keep-awake-title')} description={t('status-keep-awake-unavailable')}>
-    {#snippet icon()}<span class="pt-card-glyph">&#xE708;</span>{/snippet}
+    {#snippet icon()}<span class="pt-card-glyph">&#xEC32;</span>{/snippet}
   </SettingsCard>
 {/if}
 
