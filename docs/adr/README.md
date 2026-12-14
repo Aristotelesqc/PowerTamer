@@ -40,6 +40,7 @@ a rule, read its source sections here.
 ## Under review
 
 - [ADR 0024: Tray menu rendered with Windows.UI.Composition](0024-tray-menu-composition.md) (proposed, 2026-12-11, #206)
+- [ADR 0028: In-app isolated mock launcher in developer mode](0028-in-app-mock-launcher.md) (proposed, 2026-12-13, #180, #226, #248)
 
 ## Writing a new ADR
 

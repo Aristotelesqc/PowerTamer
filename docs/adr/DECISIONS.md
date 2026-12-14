@@ -56,6 +56,7 @@ marks a change that is accepted but not yet in effect.
 | [0025](0025-update-modes-pinning-downgrade.md) Update modes, pinning and downgrade | accepted | Amended by 0027 (§3 retained-list selection requires developer mode and the revert confirmation discloses a Stable target without the interface) |
 | [0026](0026-component-version-selection.md) Build-time selection of component versions | accepted | — |
 | [0027](0027-developer-mode-gates-channel-switching.md) Developer mode gates channel switching | accepted | — |
+| [0028](0028-in-app-mock-launcher.md) In-app isolated mock launcher | proposed, not in force | — (extends 0018 §§2–3, 0022 §§1–3, and the ADR 0027 developer mode gate; supersedes nothing) |
 
 ## Process and repository
 
@@ -352,3 +353,26 @@ Not in force until accepted.
 - [ADR 0024](0024-tray-menu-composition.md): the core renders the tray menu with
   Windows.UI.Composition (XAML menu acrylic, corners, shadow, stroke and motion), falling
   back to the GDI renderer and then the classic menu (#206).
+- [ADR 0028](0028-in-app-mock-launcher.md) depends on ADR 0027. It proposes a real-core-owned
+  launcher for `conformance` (`dev-conformance`) and `exploratory` (`dev-exploratory`) mocks
+  in mock-capable builds (`local`, `pr`, `dev`) with effective developer mode enabled. The
+  entry points are the developer section of the real tray (#133) and `powertamer-ui`. The UI
+  never spawns the mock processes, and all launcher support is compiled out of `stable`.
+  [ADR 0028 §§1–4](0028-in-app-mock-launcher.md#1-build-channel-and-compile-time-gate)
+  - The real core serializes launches by Windows session and canonical tag. Activation requires
+    a bounded, verified handshake for the requested mock mode, profile, session and sibling
+    executable path, with no fallback across targets.
+  - Installed mock processes hold the existing shared `update.lock` for their lifetime. Install,
+    drain and rollback refuse mock launches. An install encountering a running installed mock
+    returns a localized busy reason or requests graceful closure of verified owned processes and
+    waits for their verified exit within a bound. Refusal or cancellation at this gate preserves
+    the installed build, channel and effective developer mode. Replacement requires the exclusive
+    lock and ADR 0009 safety gates, with no process kills by name or migration of mock state to
+    real state.
+    [ADR 0028 §4](0028-in-app-mock-launcher.md#4-core-owned-launch-and-thin-ui-boundary)
+  - Preserve mock isolation and the ADR 0018 visual identity. Start mock processes detached and
+    break away from the real core's job when permitted. If breakaway is refused, bound the mock
+    lifetime to the launching real core and disclose that limit. Task Scheduler behavior remains
+    to be verified on Windows.
+    [ADR 0028 §5](0028-in-app-mock-launcher.md#5-full-isolation-preserved),
+    [implementation claims](0028-in-app-mock-launcher.md#claims-to-verify-at-implementation)
