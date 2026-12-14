@@ -45,6 +45,8 @@
   const tiers = $derived($sections.snapshots.tiers);
   const keepAwake = $derived($sections.snapshots.keepAwake);
   const dashboardEpoch = $derived($sections.connection === 'connected' ? $sections.snapshots.status?.connection_epoch : undefined);
+  const observationEpoch = $derived($sections.connection === 'connected'
+    ? $sections.snapshots.status?.connection_epoch : undefined);
   const onPageNotice = $derived((section && notice?.section === section) || (page === 'status' && notice?.section === 'keepAwake'));
   const sectionNotice = $derived(snapshot && sectionNoticeKey(snapshot));
   const reviewNotice = $derived(notice?.kind === 'uncertain' ? notice : undefined);
@@ -270,9 +272,18 @@
         {/snippet}
       </InfoBar>
       {#if route.kind === 'exploratory' && exploration}
-        <exploration.Page {route} epoch={scenarioEpoch} />
+        {#if route.id === 'activity' && observationEpoch}
+          {#key observationEpoch}<exploration.Observation epoch={observationEpoch} />{/key}
+        {:else}
+          <exploration.Page {route} epoch={scenarioEpoch} />
+        {/if}
       {:else if snapshot}
         {#if page === 'status'}
+          {#if exploration && observationEpoch}
+            {#key observationEpoch}
+              <exploration.Observation epoch={observationEpoch} view="notice" openActivity={() => void selectPage('activity')} />
+            {/key}
+          {/if}
           <StatusPage {snapshot} {keepAwake} {busy} patch={client.patch} />
           {#if exploration && dashboardEpoch}
             {#key dashboardEpoch}

@@ -34,6 +34,7 @@ export interface ExplorationModule {
   tree: readonly TreeEntry[];
   Page: Component<{ route: RouteView; epoch?: string }>;
   Dashboard: Component<{ epoch: string; keepAwake?: SectionSnapshot; navigate: (id: string) => void }>;
+  Observation: Component<{ epoch: string; view?: 'activity' | 'notice'; openActivity?: () => void }>;
   windowTitle: string;
   /** Message ids. */
   label: string;

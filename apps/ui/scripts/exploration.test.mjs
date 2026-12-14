@@ -135,7 +135,7 @@ test('stable bundles contain no exploratory content; mock-capable bundles do', {
     'PowerTamer (Simulated)', 'Données simulées'];
   const markers = ['exploration-nav-cooling', 'exploration-summary-cooling', 'Who controls what', 'exploration-scenario-title',
     'scenario.selected', 'profile-preview-select', 'monitor-inspect-diagnostic', 'hardware-curve-save', 'pt-load-meter-track',
-    'hardware.curve.', 'dashboard-title', 'dashboard.layout',
+    'hardware.curve.', 'observation-title', 'activity.observation', 'dashboard-title', 'dashboard.layout',
     ...exploratoryScenarios.ids.flatMap((id) => [`exploration-scenario-${id}`, scenarioCatalogue[id].description]), ...mockIdentity];
   for (const debug of [false, true]) {
     const stable = build('stable', debug);
@@ -150,6 +150,7 @@ test('stable bundles contain no exploratory content; mock-capable bundles do', {
   assert.equal(dev.includes('exploration-nav-cooling'), true, 'dev bundle lacks the exploration module');
   assert.ok(dev.includes('exploration-scenario-title'), 'dev bundle lacks the scenario selector');
   assert.ok(dev.includes('hardware-curve-save'), 'dev bundle lacks the hardware spaces');
+  assert.ok(dev.includes('activity.observation'), 'dev bundle lacks Observation');
   assert.ok(dev.includes('dashboard-title'), 'dev bundle lacks the dashboard');
   assert.equal(dev.includes('Who controls what'), true, 'dev bundle lacks the exploration catalog');
   for (const id of Object.keys(browserScenarios)) {

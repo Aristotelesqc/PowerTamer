@@ -3,6 +3,7 @@ import type { ExplorationModule, TreeEntry } from '../routes';
 import enExploration from '../../../../locales/en/exploration.ftl?raw';
 import frExploration from '../../../../locales/fr/exploration.ftl?raw';
 import ExplorationPage from '../views/exploration/ExplorationPage.svelte';
+import Observation from '../views/exploration/Observation.svelte';
 
 import Dashboard from '../views/exploration/dashboard/Dashboard.svelte';
 
@@ -38,6 +39,7 @@ const exploration: ExplorationModule = {
   label: 'exploration-label',
   Page: ExplorationPage,
   Dashboard,
+  Observation,
   tree,
 };
 
