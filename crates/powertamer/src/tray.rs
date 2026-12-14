@@ -4,7 +4,8 @@ use crate::autostart::{self, Action, Status};
 use crate::events::Observation;
 use crate::journal::model::EntryPhase;
 use crate::log::{FieldValue, Logger};
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
+use std::collections::HashSet;
 
 #[cfg(any(windows, test))]
 pub mod render;
@@ -34,18 +35,44 @@ impl Badge {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum MonitorAlertKind {
+    Lost,
+    Failed,
+    Unknown,
+    RestoreUnverified,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MonitorAlert {
+    pub record_id: String,
+    pub name: String,
+    pub kind: MonitorAlertKind,
+}
+
+impl MonitorAlert {
+    fn status_key(&self) -> &'static str {
+        match self.kind {
+            MonitorAlertKind::Lost => "tray-status-monitor-lost",
+            MonitorAlertKind::Failed => "tray-status-monitor-failed",
+            MonitorAlertKind::Unknown => "tray-status-monitor-unknown",
+            MonitorAlertKind::RestoreUnverified => "tray-status-monitor-restore-unverified",
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct MonitorStatus {
     pub journal_degraded: bool,
     pub failed: bool,
-    pub restore_unverified: bool,
-    pub can_restore: bool,
+    pub alerts: Vec<MonitorAlert>,
+    pub notices: Vec<MonitorAlert>,
     pub readonly: bool,
 }
 
 impl MonitorStatus {
     pub fn from_journal(
-        phases: impl IntoIterator<Item = (EntryPhase, bool)>,
+        phases: impl IntoIterator<Item = EntryPhase>,
         journal_degraded: bool,
         yielded: bool,
     ) -> Self {
@@ -54,19 +81,15 @@ impl MonitorStatus {
             readonly: yielded,
             ..Self::default()
         };
-        for (phase, authorized) in phases {
+        for phase in phases {
             status.readonly |= phase == EntryPhase::Relinquished;
             status.failed |= phase == EntryPhase::Failed;
-            status.restore_unverified |= phase == EntryPhase::RestoreUnverified;
-            status.can_restore |= !journal_degraded
-                && authorized
-                && (phase.authorizes_automatic_restore() || phase == EntryPhase::RestoreUnverified);
         }
         status
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TrayState {
     pub tiers_enabled: bool,
     pub badge: Badge,
@@ -75,8 +98,9 @@ pub struct TrayState {
     pub can_toggle_keep_awake: bool,
     pub keep_awake_toggle_failed: bool,
     pub keep_awake_apply_failed: bool,
-    pub can_restore: bool,
     journal_degraded: bool,
+    alerts: Vec<MonitorAlert>,
+    notices: Vec<MonitorAlert>,
 }
 
 impl TrayState {
@@ -89,8 +113,8 @@ impl TrayState {
         Self {
             tiers_enabled: true,
             badge: Badge::choose(
-                monitors.failed || monitors.journal_degraded,
-                monitors.restore_unverified,
+                monitors.failed || monitors.journal_degraded || !monitors.alerts.is_empty(),
+                false,
                 monitors.readonly,
                 false,
                 keep_awake_active,
@@ -100,12 +124,13 @@ impl TrayState {
             can_toggle_keep_awake,
             keep_awake_toggle_failed: false,
             keep_awake_apply_failed: false,
-            can_restore: monitors.can_restore,
             journal_degraded: monitors.journal_degraded,
+            alerts: monitors.alerts,
+            notices: monitors.notices,
         }
     }
 
-    pub fn status_key(self) -> &'static str {
+    pub fn status_key(&self) -> &'static str {
         match self.badge {
             Badge::Error if self.journal_degraded => "tray-status-journal-degraded",
             Badge::Error | Badge::Warning => "tray-status-monitor-attention",
@@ -119,35 +144,54 @@ impl TrayState {
         }
     }
 
-    pub fn restore_item_key(self) -> &'static str {
-        if self.journal_degraded {
-            "tray-restore-monitors-journal-degraded"
-        } else {
-            MenuAction::RestoreMonitors.key()
-        }
-    }
-
-    pub fn tooltip(self, text: impl Fn(&str) -> String) -> [u16; 128] {
-        self.tooltip_with_notice(text, None)
-    }
-
     pub fn tooltip_with_notice(
-        self,
-        text: impl Fn(&str) -> String,
+        &self,
+        text: impl Fn(&str, Option<&str>) -> String,
         notice: Option<&str>,
     ) -> [u16; 128] {
-        let mut tip = text("tray-product");
-        for key in notice
-            .into_iter()
-            .chain(self.status_keys().into_iter().flatten())
-        {
-            tip.push('\n');
-            tip.push_str(&text(key));
+        let mut lines = vec![text("tray-product", None)];
+        if self.alerts.is_empty() && self.notices.is_empty() {
+            lines.extend(notice.map(|key| text(key, None)));
         }
-        tooltip_utf16(&tip)
+        lines.extend(self.status_lines(&text));
+        if !self.alerts.is_empty() || !self.notices.is_empty() {
+            lines.extend(notice.map(|key| text(key, None)));
+        }
+        tray_utf16(&lines.join("\n"))
     }
 
-    pub fn status_keys(self) -> [Option<&'static str>; 3] {
+    pub fn status_lines(&self, text: impl Fn(&str, Option<&str>) -> String) -> Vec<String> {
+        self.status_lines_where(text, |_| true)
+    }
+
+    /// Status lines whose static key passes `keep`. The first monitor status always stays.
+    pub fn status_lines_where(
+        &self,
+        text: impl Fn(&str, Option<&str>) -> String,
+        keep: impl Fn(&str) -> bool,
+    ) -> Vec<String> {
+        let [primary, failure, keep_awake] = self.status_keys().map(|key| key.filter(|&k| keep(k)));
+        let mut lines = Vec::new();
+        let monitor = self.alerts.first().or_else(|| self.notices.first());
+        if let Some(primary) = primary.filter(|_| {
+            self.journal_degraded
+                || self.alerts.is_empty() && (self.badge != Badge::None || monitor.is_none())
+        }) {
+            lines.push(text(primary, None));
+        }
+        if let Some(monitor) = monitor {
+            lines.push(text(monitor.status_key(), Some(&monitor.name)));
+        }
+        lines.extend(
+            [failure, keep_awake]
+                .into_iter()
+                .flatten()
+                .map(|key| text(key, None)),
+        );
+        lines
+    }
+
+    fn status_keys(&self) -> [Option<&'static str>; 3] {
         let primary = self.status_key();
         let keep_awake = match (self.keep_awake_enabled, self.keep_awake_active) {
             (true, true) => Some("tray-status-keep-awake"),
@@ -168,15 +212,17 @@ impl TrayState {
         ]
     }
 
-    fn same_icon_and_tooltip(self, other: Self) -> bool {
+    fn same_icon_and_tooltip(&self, other: &Self) -> bool {
         self.tiers_enabled == other.tiers_enabled
             && self.badge == other.badge
             && self.status_keys() == other.status_keys()
+            && self.alerts == other.alerts
+            && self.notices == other.notices
     }
 }
 
-fn tooltip_utf16(text: &str) -> [u16; 128] {
-    let mut tip = [0; 128];
+pub fn tray_utf16<const N: usize>(text: &str) -> [u16; N] {
+    let mut tip = [0; N];
     let mut len = 0;
     for ch in text.chars().take_while(|&ch| ch != '\0') {
         let end = len + ch.len_utf16();
@@ -192,17 +238,15 @@ fn tooltip_utf16(text: &str) -> [u16; 128] {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MenuAction {
     SetKeepAwake(bool),
-    RestoreMonitors,
     OpenLogs,
     ToggleAutostart,
     Quit,
 }
 
 impl MenuAction {
-    pub const fn all(keep_awake_enabled: bool) -> [Self; 5] {
+    pub const fn all(keep_awake_enabled: bool) -> [Self; 4] {
         [
             Self::SetKeepAwake(!keep_awake_enabled),
-            Self::RestoreMonitors,
             Self::OpenLogs,
             Self::ToggleAutostart,
             Self::Quit,
@@ -212,7 +256,6 @@ impl MenuAction {
     pub const fn key(self) -> &'static str {
         match self {
             Self::SetKeepAwake(_) => "tray-keep-awake",
-            Self::RestoreMonitors => "tray-restore-monitors",
             Self::OpenLogs => "tray-open-logs",
             Self::ToggleAutostart => "tray-autostart",
             Self::Quit => "tray-quit",
@@ -222,7 +265,6 @@ impl MenuAction {
     pub const fn code(self) -> &'static str {
         match self {
             Self::SetKeepAwake(_) => "toggle_keep_awake",
-            Self::RestoreMonitors => "restore_monitors",
             Self::OpenLogs => "open_logs",
             Self::ToggleAutostart => "toggle_autostart",
             Self::Quit => "quit",
@@ -288,11 +330,13 @@ impl AutostartItem {
 pub trait Shell {
     type Icon;
 
-    fn render(&self, state: TrayState) -> Result<Self::Icon, Failure>;
+    fn render(&self, state: &TrayState) -> Result<Self::Icon, Failure>;
     fn add(&self, icon: &Self::Icon) -> Result<(), Failure>;
     fn modify(&self, icon: &Self::Icon) -> Result<(), Failure>;
     fn set_version(&self) -> Result<(), Failure>;
     fn remove(&self) -> Result<(), Failure>;
+    fn show_monitor_balloon(&self, id: u16, name: &str) -> Result<(), Failure>;
+    fn hide_monitor_balloon(&self, id: u16) -> Result<(), Failure>;
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -332,22 +376,33 @@ impl Refresh {
 
 #[derive(Default)]
 pub struct Presentation {
-    shown: Cell<Option<TrayState>>,
+    shown: RefCell<Option<TrayState>>,
+    notified: RefCell<HashSet<String>>,
+    balloon: RefCell<Option<(u16, String)>>,
+    last_balloon_id: Cell<u16>,
 }
 
 impl Presentation {
     pub fn refresh(&self, shell: &impl Shell, logger: &Logger, state: TrayState, cause: Refresh) {
-        let previous = self.shown.get();
         if cause == Refresh::TaskbarCreated {
-            self.shown.set(None);
+            self.shown.take();
+            if let Some((id, _)) = self.balloon.take() {
+                // Explorer can also send TaskbarCreated on a DPI change.
+                let _ = shell.hide_monitor_balloon(id);
+            }
         }
         if cause == Refresh::StateChanged
-            && previous.is_some_and(|previous| state.same_icon_and_tooltip(previous))
+            && self
+                .shown
+                .borrow()
+                .as_ref()
+                .is_some_and(|previous| state.same_icon_and_tooltip(previous))
         {
+            self.sync_balloon(shell, logger, &state);
             return;
         }
-        let result = shell.render(state).and_then(|icon| {
-            if self.shown.get().is_some() {
+        let result = shell.render(&state).and_then(|icon| {
+            if self.shown.borrow().is_some() {
                 return shell.modify(&icon);
             }
 
@@ -369,12 +424,77 @@ impl Presentation {
             Ok(())
         });
         match result {
-            Ok(()) => self.shown.set(Some(state)),
-            Err(failure) => failure.log(logger),
+            Ok(()) => {
+                self.shown.replace(Some(state.clone()));
+                self.sync_balloon(shell, logger, &state);
+            }
+            Err(failure) => {
+                failure.log(logger);
+                if self.shown.borrow().is_some() {
+                    self.sync_balloon(shell, logger, &state);
+                }
+            }
         }
     }
 
+    fn sync_balloon(&self, shell: &impl Shell, logger: &Logger, state: &TrayState) {
+        let lost = || {
+            state
+                .alerts
+                .iter()
+                .filter(|alert| alert.kind == MonitorAlertKind::Lost)
+        };
+        let balloon = self.balloon.borrow().clone();
+        if let Some((id, record_id)) = balloon {
+            if lost().any(|alert| alert.record_id == record_id) {
+                return;
+            }
+            if let Err(failure) = shell.hide_monitor_balloon(id) {
+                failure.log(logger);
+                return;
+            }
+            self.balloon.take();
+        }
+        if let Some(alert) = lost().find(|alert| !self.notified.borrow().contains(&alert.record_id))
+        {
+            // The main tray icon uses ID 1. Never reuse a balloon ID in this session.
+            let Some(id) = self.last_balloon_id.get().max(1).checked_add(1) else {
+                return;
+            };
+            self.last_balloon_id.set(id);
+            match shell.show_monitor_balloon(id, &alert.name) {
+                Ok(()) => {
+                    self.notified.borrow_mut().insert(alert.record_id.clone());
+                    self.balloon.replace(Some((id, alert.record_id.clone())));
+                }
+                Err(failure) => failure.log(logger),
+            }
+        }
+    }
+
+    pub fn balloon_finished(&self, shell: &impl Shell, logger: &Logger, id: u16) -> bool {
+        if !self
+            .balloon
+            .borrow()
+            .as_ref()
+            .is_some_and(|(active, _)| *active == id)
+        {
+            return false;
+        }
+        self.balloon.take();
+        if let Err(failure) = shell.hide_monitor_balloon(id) {
+            failure.log(logger);
+        }
+        true
+    }
+
     pub fn remove(&self, shell: &impl Shell, logger: &Logger) {
+        if let Some((id, _)) = self.balloon.take()
+            && let Err(failure) = shell.hide_monitor_balloon(id)
+        {
+            failure.log(logger);
+        }
+        self.notified.borrow_mut().clear();
         if self.shown.take().is_some()
             && let Err(failure) = shell.remove()
         {
@@ -384,9 +504,8 @@ impl Presentation {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
-    use std::cell::RefCell;
 
     #[test]
     fn selects_one_badge_in_adr_precedence_order() {
@@ -408,13 +527,12 @@ mod tests {
 
     #[test]
     fn derives_tray_state_from_monitor_phases_and_live_request() {
-        for (phases, degraded, yielded, restore_enabled, expected) in [
-            (&[][..], false, false, false, Badge::KeepAwake),
-            (&[][..], true, false, false, Badge::Error),
-            (&[][..], false, true, false, Badge::Readonly),
+        for (phases, degraded, yielded, expected) in [
+            (&[][..], false, false, Badge::KeepAwake),
+            (&[][..], true, false, Badge::Error),
+            (&[][..], false, true, Badge::Readonly),
             (
                 &[EntryPhase::Relinquished][..],
-                false,
                 false,
                 false,
                 Badge::Readonly,
@@ -423,33 +541,25 @@ mod tests {
                 &[EntryPhase::RecoveryOnly][..],
                 false,
                 false,
-                true,
                 Badge::KeepAwake,
             ),
             (
                 &[EntryPhase::RestoreUnverified][..],
                 false,
                 false,
-                true,
-                Badge::Warning,
+                Badge::KeepAwake,
             ),
             (
                 &[EntryPhase::RestoreUnverified, EntryPhase::Failed][..],
                 false,
                 false,
-                true,
                 Badge::Error,
             ),
         ] {
-            let monitors = MonitorStatus::from_journal(
-                phases.iter().map(|&phase| (phase, true)),
-                degraded,
-                yielded,
-            );
+            let monitors = MonitorStatus::from_journal(phases.iter().copied(), degraded, yielded);
             let state = TrayState::from_core(monitors, true, true, true);
             assert!(state.tiers_enabled);
             assert_eq!(state.badge, expected);
-            assert_eq!(state.can_restore, restore_enabled);
         }
         let rejected = TrayState::from_core(MonitorStatus::default(), false, true, true);
         assert_eq!(rejected.badge, Badge::None);
@@ -460,18 +570,18 @@ mod tests {
     #[test]
     fn tooltip_reserves_the_terminator_without_splitting_a_surrogate_pair() {
         let text = format!("{}🚀z", "é".repeat(126));
-        let tip = tooltip_utf16(&text);
+        let tip = tray_utf16::<128>(&text);
         assert_eq!(&tip[126..], &[0, 0]);
         assert_eq!(String::from_utf16(&tip[..126]).unwrap(), "é".repeat(126));
 
         let text = format!("{}🚀z", "é".repeat(125));
-        let tip = tooltip_utf16(&text);
+        let tip = tray_utf16::<128>(&text);
         assert_eq!(tip[127], 0);
         assert_eq!(
             String::from_utf16(&tip[..127]).unwrap(),
             format!("{}🚀", "é".repeat(125))
         );
-        assert_eq!(tooltip_utf16("x\0hidden"), tooltip_utf16("x"));
+        assert_eq!(tray_utf16::<128>("x\0hidden"), tray_utf16::<128>("x"));
     }
 
     #[test]
@@ -507,25 +617,27 @@ mod tests {
                 .map(text)
                 .collect::<Vec<_>>()
                 .join("\n");
-            let tip = state.tooltip(text);
+            let tip = state.tooltip_with_notice(|key, _| text(key), None);
             let end = tip.iter().position(|&unit| unit == 0).unwrap();
             assert_eq!(String::from_utf16(&tip[..end]).unwrap(), expected);
         }
     }
 
     #[derive(Default)]
-    struct FakeShell {
-        calls: RefCell<Vec<&'static str>>,
+    pub(crate) struct FakeShell {
+        pub(crate) calls: RefCell<Vec<&'static str>>,
         add_fails: Cell<bool>,
         modify_fails: Cell<bool>,
+        hide_fails: Cell<bool>,
+        pub(crate) balloon_ids: RefCell<Vec<u16>>,
     }
 
     impl Shell for FakeShell {
         type Icon = TrayState;
 
-        fn render(&self, state: TrayState) -> Result<TrayState, Failure> {
+        fn render(&self, state: &TrayState) -> Result<TrayState, Failure> {
             self.calls.borrow_mut().push("render");
-            Ok(state)
+            Ok(state.clone())
         }
 
         fn add(&self, _icon: &TrayState) -> Result<(), Failure> {
@@ -559,6 +671,23 @@ mod tests {
             self.calls.borrow_mut().push("delete");
             Ok(())
         }
+
+        fn show_monitor_balloon(&self, id: u16, _name: &str) -> Result<(), Failure> {
+            self.calls.borrow_mut().push("balloon");
+            self.balloon_ids.borrow_mut().push(id);
+            Ok(())
+        }
+
+        fn hide_monitor_balloon(&self, _id: u16) -> Result<(), Failure> {
+            self.calls.borrow_mut().push("hide");
+            if self.hide_fails.get() {
+                return Err(Failure {
+                    stage: "hide",
+                    error_code: 1,
+                });
+            }
+            Ok(())
+        }
     }
 
     #[test]
@@ -568,11 +697,11 @@ mod tests {
         let presenter = Presentation::default();
         let state = TrayState::from_core(MonitorStatus::default(), false, false, true);
 
-        presenter.refresh(&shell, &logger, state, Refresh::StateChanged);
-        presenter.refresh(&shell, &logger, state, Refresh::StateChanged);
-        presenter.refresh(&shell, &logger, state, Refresh::AppearanceChanged);
+        presenter.refresh(&shell, &logger, state.clone(), Refresh::StateChanged);
+        presenter.refresh(&shell, &logger, state.clone(), Refresh::StateChanged);
+        presenter.refresh(&shell, &logger, state.clone(), Refresh::AppearanceChanged);
         let event = Refresh::for_observation(Observation::TaskbarCreated, false).unwrap();
-        presenter.refresh(&shell, &logger, state, event);
+        presenter.refresh(&shell, &logger, state.clone(), event);
         presenter.remove(&shell, &logger);
         assert_eq!(
             shell.calls.into_inner(),
@@ -592,15 +721,132 @@ mod tests {
         shell.add_fails.set(true);
         shell.modify_fails.set(true);
 
-        presenter.refresh(&shell, &logger, state, Refresh::StateChanged);
+        presenter.refresh(&shell, &logger, state.clone(), Refresh::StateChanged);
         assert_eq!(*shell.calls.borrow(), ["render", "add", "modify"]);
         shell.calls.borrow_mut().clear();
         shell.modify_fails.set(false);
-        presenter.refresh(&shell, &logger, state, Refresh::StateChanged);
-        presenter.refresh(&shell, &logger, state, Refresh::StateChanged);
+        presenter.refresh(&shell, &logger, state.clone(), Refresh::StateChanged);
+        presenter.refresh(&shell, &logger, state.clone(), Refresh::StateChanged);
         assert_eq!(
             shell.calls.into_inner(),
             ["render", "add", "modify", "version"]
         );
+    }
+
+    #[test]
+    fn lost_monitor_balloon_is_shown_once_and_hidden_when_the_record_closes() {
+        let logger = Logger::open_or_degraded(None);
+        let shell = FakeShell::default();
+        let presenter = Presentation::default();
+        let ready = TrayState::from_core(MonitorStatus::default(), false, false, true);
+        let lost = TrayState::from_core(
+            MonitorStatus {
+                alerts: vec![MonitorAlert {
+                    record_id: "test-record".into(),
+                    name: "Panel X".into(),
+                    kind: MonitorAlertKind::Lost,
+                }],
+                ..MonitorStatus::default()
+            },
+            false,
+            false,
+            true,
+        );
+        assert_eq!(lost.badge, Badge::Error);
+        assert_eq!(
+            lost.status_lines(|key, name| crate::i18n::tray_text_with_monitor(
+                key,
+                Some("en"),
+                name,
+                |_, code| panic!("{code}")
+            )),
+            ["Panel X did not respond"]
+        );
+        presenter.refresh(&shell, &logger, ready.clone(), Refresh::StateChanged);
+        presenter.refresh(&shell, &logger, lost.clone(), Refresh::StateChanged);
+        presenter.refresh(&shell, &logger, lost.clone(), Refresh::StateChanged);
+        presenter.refresh(&shell, &logger, lost, Refresh::AppearanceChanged);
+        presenter.refresh(&shell, &logger, ready, Refresh::StateChanged);
+        assert_eq!(
+            *shell.calls.borrow(),
+            [
+                "render", "add", "version", "render", "modify", "balloon", "render", "modify",
+                "render", "modify", "hide",
+            ]
+        );
+    }
+
+    fn lost_monitors(ids: &[&str]) -> TrayState {
+        TrayState::from_core(
+            MonitorStatus {
+                alerts: ids
+                    .iter()
+                    .map(|&id| MonitorAlert {
+                        record_id: id.into(),
+                        name: id.into(),
+                        kind: MonitorAlertKind::Lost,
+                    })
+                    .collect(),
+                ..MonitorStatus::default()
+            },
+            false,
+            false,
+            true,
+        )
+    }
+
+    #[test]
+    fn simultaneous_balloons_advance_after_hide_or_timeout_and_ignore_stale_completion() {
+        let logger = Logger::open_or_degraded(None);
+        for timeout_first in [false, true] {
+            let shell = FakeShell::default();
+            let presenter = Presentation::default();
+            let both = lost_monitors(&["first", "second"]);
+            let second = lost_monitors(&["second"]);
+            presenter.refresh(&shell, &logger, both.clone(), Refresh::StateChanged);
+            let first_id = shell.balloon_ids.borrow()[0];
+            if timeout_first {
+                assert!(presenter.balloon_finished(&shell, &logger, first_id));
+                presenter.refresh(&shell, &logger, both, Refresh::StateChanged);
+            }
+            presenter.refresh(&shell, &logger, second, Refresh::StateChanged);
+            assert_eq!(*shell.balloon_ids.borrow(), [first_id, first_id + 1]);
+            assert!(!presenter.balloon_finished(&shell, &logger, first_id));
+            assert!(presenter.balloon_finished(&shell, &logger, first_id + 1));
+        }
+    }
+
+    #[test]
+    fn failed_hide_leaves_the_active_balloon_until_the_shell_completes_it() {
+        let logger = Logger::open_or_degraded(None);
+        let shell = FakeShell::default();
+        let presenter = Presentation::default();
+        presenter.refresh(
+            &shell,
+            &logger,
+            lost_monitors(&["first", "second"]),
+            Refresh::StateChanged,
+        );
+        let first_id = shell.balloon_ids.borrow()[0];
+        shell.hide_fails.set(true);
+        let second = lost_monitors(&["second"]);
+        presenter.refresh(&shell, &logger, second.clone(), Refresh::StateChanged);
+        assert_eq!(*shell.balloon_ids.borrow(), [first_id]);
+        assert!(presenter.balloon_finished(&shell, &logger, first_id));
+        presenter.refresh(&shell, &logger, second, Refresh::StateChanged);
+        assert_eq!(*shell.balloon_ids.borrow(), [first_id, first_id + 1]);
+    }
+
+    #[test]
+    fn transient_loss_alert_removal_does_not_replay_the_balloon() {
+        let logger = Logger::open_or_degraded(None);
+        let shell = FakeShell::default();
+        let presenter = Presentation::default();
+        let lost = lost_monitors(&["first"]);
+        presenter.refresh(&shell, &logger, lost.clone(), Refresh::StateChanged);
+        presenter.refresh(&shell, &logger, lost_monitors(&[]), Refresh::StateChanged);
+        presenter.refresh(&shell, &logger, lost.clone(), Refresh::StateChanged);
+        presenter.refresh(&shell, &logger, lost, Refresh::TaskbarCreated);
+        assert_eq!(shell.balloon_ids.borrow().len(), 1);
     }
 }
