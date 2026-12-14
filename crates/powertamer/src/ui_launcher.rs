@@ -15,6 +15,8 @@ use windows_sys::Win32::System::Threading::{
     CREATE_NEW_PROCESS_GROUP, DETACHED_PROCESS, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
     QueryFullProcessImageNameW,
 };
+#[cfg(powertamer_mock)]
+use windows_sys::Win32::UI::WindowsAndMessaging::ASFW_ANY;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     AllowSetForegroundWindow, EnumWindows, GetPropW, GetWindowThreadProcessId, IsIconic,
     IsWindowVisible, SW_RESTORE, SetForegroundWindow, ShowWindow,
@@ -46,6 +48,13 @@ fn window_prop_name(target: &PipeTarget, session: Option<u32>) -> Option<Vec<u16
 pub(crate) fn allow_foreground_for_child(child: &Child) {
     // SAFETY: Best-effort Win32 grant for the spawned child PID so it can focus cleanly.
     unsafe { AllowSetForegroundWindow(child.id()) };
+}
+
+/// Grants foreground activation right for async background-spawned mock UI processes.
+#[cfg(powertamer_mock)]
+pub(crate) fn allow_any_foreground() {
+    // SAFETY: Invoked only during user-initiated tray mock launch so background-spawned UI can focus.
+    unsafe { AllowSetForegroundWindow(ASFW_ANY) };
 }
 
 /// Focuses an already-open sibling `powertamer-ui.exe` window matching `target`, verifying its image path.

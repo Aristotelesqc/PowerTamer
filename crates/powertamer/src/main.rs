@@ -17,6 +17,8 @@ mod log;
 #[cfg(all(windows, any(powertamer_mock, test)))]
 mod mock;
 #[cfg(all(windows, powertamer_mock))]
+mod mock_launcher;
+#[cfg(all(windows, powertamer_mock))]
 mod mock_tray;
 mod monitors;
 mod paths;
