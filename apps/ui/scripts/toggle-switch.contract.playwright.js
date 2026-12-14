@@ -54,9 +54,10 @@ async (page, {
             await setTextScale(1);
             await go(destination.index, width);
             await setTextScale(scale);
-            const card = main.locator('.pt-card').filter({ has: page.getByRole('switch') }).first();
-            const toggle = card.getByRole('switch');
-            const control = card.locator('.pt-switch-label');
+            const card = main.locator('[data-ui-component="settings-card"]').filter({ has: page.getByRole('switch') }).first();
+            const slot = card.locator(':scope > [data-ui-slot="control"]');
+            const toggle = slot.getByRole('switch');
+            const control = slot.locator('.pt-switch-label');
             const initial = await toggle.isChecked();
             const settledAt = (checked) => toggle.and(page.locator(checked ? ':checked' : ':not(:checked)'))
               .and(page.locator(':not([aria-busy="true"])')).waitFor();

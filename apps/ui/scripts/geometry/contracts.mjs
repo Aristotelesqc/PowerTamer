@@ -10,6 +10,10 @@ const SETTINGS = 'scripts/fixtures/settings-pages.html?simulated=true';
 
 export const CONTRACTS = [
   {
+    name: 'settings-card-versions', host: 'settings-card-versions.contract.playwright.js',
+    url: 'harness/lab.html?lang=en', tags: ['layout', 'harness', 'settings-card'],
+  },
+  {
     name: 'exploratory-observation', host: 'exploratory-observation.contract.playwright.js',
     url: `${SETTINGS}&profile=exploratory`, options: { fixtureHooks: true }, tags: ['exploration', 'layout', 'status'],
   },

@@ -1,1 +1,15 @@
-main { padding: 16px; }
+/* index.css already loads the selected version. */
+@import "pt-unselected-settings-card-style" layer(components);
+
+main { padding: var(--space-4); }
+
+.card-comparison {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, calc(2 * var(--settings-card-content-min-inline-size))), 1fr));
+  gap: var(--space-4);
+}
+
+.card-comparison h2 {
+  font-size: var(--text-size-body);
+  margin-block: 0 var(--space-2);
+}

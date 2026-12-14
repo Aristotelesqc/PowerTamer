@@ -429,6 +429,7 @@ pub mod test_support {
     type BlockGatePair = Arc<(Mutex<BlockGate>, Condvar)>;
     type BlockGateMap = Arc<Mutex<HashMap<String, BlockGatePair>>>;
     type ConnectorOpenHook = Arc<dyn Fn() + Send + Sync>;
+    type ReadHook = Box<dyn FnOnce() + Send>;
 
     /// Controllable mock `DdcBackend`.
     #[derive(Clone)]
@@ -441,6 +442,7 @@ pub mod test_support {
         on_write: Arc<Mutex<Option<OnWriteHook>>>,
         connector_discovery: Arc<Mutex<Option<FakeDiscovery>>>,
         before_connector_open: Arc<Mutex<Option<ConnectorOpenHook>>>,
+        before_next_read: Arc<Mutex<Option<ReadHook>>>,
     }
 
     impl FakeDdcBackend {
@@ -455,6 +457,7 @@ pub mod test_support {
                 on_write: Arc::new(Mutex::new(None)),
                 connector_discovery: Arc::default(),
                 before_connector_open: Arc::default(),
+                before_next_read: Arc::default(),
             }
         }
 
@@ -549,6 +552,10 @@ pub mod test_support {
         /// Registers a callback invoked whenever `set_vcp` succeeds (e.g., to simulate HPD loss).
         pub fn set_on_write(&self, hook: OnWriteHook) {
             *self.on_write.lock().unwrap_or_else(|p| p.into_inner()) = Some(hook);
+        }
+
+        pub fn before_next_read(&self, hook: ReadHook) {
+            *self.before_next_read.lock().unwrap() = Some(hook);
         }
 
         pub fn set_connector_discovery(&self, discovery: FakeDiscovery) {
@@ -650,6 +657,10 @@ pub mod test_support {
 
         fn get_vcp(&self, resource_id: &str, vcp_code: u8) -> Result<u32, DdcError> {
             self.record_concurrency_enter();
+            let hook = self.before_next_read.lock().unwrap().take();
+            if let Some(hook) = hook {
+                hook();
+            }
             let key = Self::key(resource_id);
             self.calls
                 .lock()

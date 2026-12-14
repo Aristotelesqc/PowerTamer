@@ -16,6 +16,8 @@ mod keep_awake;
 mod log;
 #[cfg(all(windows, any(powertamer_mock, test)))]
 mod mock;
+#[cfg(all(windows, powertamer_mock))]
+mod mock_tray;
 mod monitors;
 mod paths;
 #[cfg(windows)]
@@ -54,6 +56,7 @@ enum CliAction {
     Mock {
         tag: MockPipeTag,
         profile: MockProfile,
+        tray: bool,
         states: Vec<(String, String)>,
     },
     ListMonitors {
@@ -110,6 +113,10 @@ enum CliError {
     MockProfileRequiresMock,
     #[cfg(powertamer_mock)]
     MockPipeRequiresMock,
+    #[cfg(powertamer_mock)]
+    MockTrayRequiresMock,
+    #[cfg(powertamer_mock)]
+    DuplicateMockTray,
     MissingKeepAwake,
     InvalidKeepAwake(String),
     MissingAutostart,
@@ -178,6 +185,8 @@ where
     #[cfg(powertamer_mock)]
     let mut mock_profile: Option<MockProfile> = None;
     #[cfg(powertamer_mock)]
+    let mut mock_tray = false;
+    #[cfg(powertamer_mock)]
     let mut mock_states = Vec::new();
     let mut mode: Option<RequestedMode> = None;
 
@@ -186,6 +195,13 @@ where
         {
             if arg == "--mock" {
                 set_mode(&mut mode, RequestedMode::Mock)?;
+                continue;
+            }
+            if arg == "--tray" {
+                if mock_tray {
+                    return Err(CliError::DuplicateMockTray);
+                }
+                mock_tray = true;
                 continue;
             }
             if let Some(value) = arg.strip_prefix("--mock-state=") {
@@ -335,6 +351,9 @@ where
         if mock_profile.is_some() && chosen != RequestedMode::Mock {
             return Err(CliError::MockProfileRequiresMock);
         }
+        if mock_tray && chosen != RequestedMode::Mock {
+            return Err(CliError::MockTrayRequiresMock);
+        }
         if (!mock_states.is_empty() && chosen != RequestedMode::Mock)
             || (chosen == RequestedMode::Mock && (log_dir.is_some() || journal_dir.is_some()))
         {
@@ -381,6 +400,7 @@ where
             tag: mock_tag.unwrap_or_default(),
             // An omitted profile means conformance; the handshake still verifies it.
             profile: mock_profile.unwrap_or_default(),
+            tray: mock_tray,
             states: mock_states,
         }),
         RequestedMode::ListMonitors => Ok(CliAction::ListMonitors { config_dir }),
@@ -450,8 +470,9 @@ fn main() -> ExitCode {
                 Ok(CliAction::Mock {
                     tag,
                     profile,
+                    tray,
                     states,
-                }) => run_mock(tag, profile, states),
+                }) => run_mock(tag, profile, tray, states),
                 Ok(CliAction::ListMonitors { config_dir }) => cli::run_list_monitors(config_dir),
                 Ok(CliAction::OptIn {
                     resource_id,
@@ -525,6 +546,10 @@ fn main() -> ExitCode {
                 Err(CliError::MockProfileRequiresMock) => {
                     mock_cli_error("mock_profile_requires_mock")
                 }
+                #[cfg(powertamer_mock)]
+                Err(CliError::MockTrayRequiresMock) => mock_cli_error("mock_tray_requires_mock"),
+                #[cfg(powertamer_mock)]
+                Err(CliError::DuplicateMockTray) => mock_cli_error("duplicate_mock_tray"),
                 Err(CliError::MissingKeepAwake) => {
                     cli::write_stderr_line("powertamer: missing_arg: --keep-awake");
                     ExitCode::from(2)
@@ -561,7 +586,12 @@ fn mock_cli_error(code: &str) -> ExitCode {
 }
 
 #[cfg(all(windows, powertamer_mock))]
-fn run_mock(tag: MockPipeTag, profile: MockProfile, states: Vec<(String, String)>) -> ExitCode {
+fn run_mock(
+    tag: MockPipeTag,
+    profile: MockProfile,
+    tray: bool,
+    states: Vec<(String, String)>,
+) -> ExitCode {
     let scenarios = states
         .into_iter()
         .try_fold(mock::Scenarios::new(), |mut map, (key, value)| {
@@ -572,7 +602,12 @@ fn run_mock(tag: MockPipeTag, profile: MockProfile, states: Vec<(String, String)
     let Some(scenarios) = scenarios else {
         return mock_cli_error("invalid_mock_state");
     };
-    match pipe::run(scenarios, tag, profile) {
+    let result = if tray {
+        mock_tray::run(scenarios, tag, profile)
+    } else {
+        pipe::run(scenarios, tag, profile)
+    };
+    match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(pipe::MockPipeError::MissingSession) => {
             cli::write_stderr_line(r#"{"origin":"mock","error_code":"session_id_unavailable"}"#);
@@ -591,7 +626,12 @@ fn run_mock(tag: MockPipeTag, profile: MockProfile, states: Vec<(String, String)
 }
 
 #[cfg(all(not(windows), powertamer_mock))]
-fn run_mock(_tag: MockPipeTag, _profile: MockProfile, _states: Vec<(String, String)>) -> ExitCode {
+fn run_mock(
+    _tag: MockPipeTag,
+    _profile: MockProfile,
+    _tray: bool,
+    _states: Vec<(String, String)>,
+) -> ExitCode {
     cli::write_stderr_line(r#"{"origin":"mock","error_code":"unsupported_platform"}"#);
     ExitCode::FAILURE
 }
@@ -647,6 +687,7 @@ mod tests {
                 Ok(CliAction::Mock {
                     tag: MockPipeTag::parse("tag-a").unwrap(),
                     profile: MockProfile::Conformance,
+                    tray: false,
                     states: vec![("tiers".into(), "conflict".into())],
                 }),
             );
@@ -656,6 +697,7 @@ mod tests {
             Ok(CliAction::Mock {
                 tag: MockPipeTag::parse("tag-a").unwrap(),
                 profile: MockProfile::Conformance,
+                tray: false,
                 states: vec![],
             }),
         );
@@ -684,6 +726,7 @@ mod tests {
                 Ok(CliAction::Mock {
                     tag: MockPipeTag::default(),
                     profile,
+                    tray: false,
                     states: vec![],
                 }),
             );
@@ -758,6 +801,7 @@ mod tests {
     fn stable_cli_treats_mock_options_as_unknown() {
         for flag in [
             "--mock",
+            "--tray",
             "--mock-pipe",
             "--mock-pipe=ui",
             "--mock-profile=exploratory",
@@ -797,12 +841,31 @@ mod tests {
             Ok(CliAction::Mock {
                 tag: MockPipeTag::default(),
                 profile: MockProfile::Conformance,
+                tray: false,
                 states: vec![],
             })
+        );
+        assert_eq!(
+            parse_args(args(&["powertamer", "--mock", "--tray"])),
+            Ok(CliAction::Mock {
+                tag: MockPipeTag::default(),
+                profile: MockProfile::Conformance,
+                tray: true,
+                states: vec![],
+            })
+        );
+        assert_eq!(
+            parse_args(args(&["powertamer", "--tray"])),
+            Err(CliError::MockTrayRequiresMock)
+        );
+        assert_eq!(
+            parse_args(args(&["powertamer", "--mock", "--tray", "--tray"])),
+            Err(CliError::DuplicateMockTray)
         );
         let expected = Ok(CliAction::Mock {
             tag: MockPipeTag::default(),
             profile: MockProfile::Conformance,
+            tray: false,
             states: vec![
                 ("tiers".into(), "conflict".into()),
                 ("status".into(), "unknown".into()),

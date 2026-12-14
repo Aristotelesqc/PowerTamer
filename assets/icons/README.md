@@ -3,7 +3,8 @@
 ## Layout
 
 - `app/` — Full-colour app icon SVGs (`app-<size>.svg`). Never tinted.
-- `tray/` — Tray state glyphs (`tray-enabled-<size>.svg`, `tray-disabled-<size>.svg`), badge overlays (`badge-<kind>-<size>.svg`), ring eraser masks (`badge-ring-<size>.svg`), and `themes.json`.
+- `app-mock/` — Full-colour purple mock app icon SVGs (`app-mock-<size>.svg`) for non-`stable` (`--mock-pipe`) windows. Never tinted.
+- `tray/` — Tray state glyphs (`tray-enabled-<size>.svg`, `tray-disabled-<size>.svg`, and simulated-instance `tray-mock-enabled-<size>.svg`, `tray-mock-disabled-<size>.svg`), badge overlays (`badge-<kind>-<size>.svg`), ring eraser masks (`badge-ring-<size>.svg`), and `themes.json`.
 - `menu/` — Tray menu command icons copied unchanged from Fluent UI System Icons (`<name>_<size>_regular.svg`, MIT, see its README). Rendered as white alpha masks.
 - `build/` — Standalone Rust rasterizer crate (`powertamer-icon-build`).
 - `generated/` — Rendered app and tray PNGs, `menu/` command icon masks, `app/powertamer.ico`, `brand/` banner and social preview PNGs, and `manifest.json` produced by the build tool.

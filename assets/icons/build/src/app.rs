@@ -20,10 +20,23 @@ pub fn select_source_size(target: u32, available: &[u32]) -> Option<u32> {
 }
 
 pub fn build_app_icons(app_dir: &Path) -> Result<AppBuildOutput, String> {
-    let sources = discover_app_sources(app_dir)?;
+    build_icon_set(app_dir, "app-", "app", "powertamer.ico")
+}
+
+pub fn build_mock_app_icons(app_dir: &Path) -> Result<AppBuildOutput, String> {
+    build_icon_set(app_dir, "app-mock-", "app-mock", "powertamer-mock.ico")
+}
+
+fn build_icon_set(
+    app_dir: &Path,
+    svg_prefix: &str,
+    out_dir: &str,
+    ico_name: &str,
+) -> Result<AppBuildOutput, String> {
+    let sources = discover_app_sources(app_dir, svg_prefix)?;
     if sources.is_empty() {
         return Err(format!(
-            "{}: no app-*.svg source files found",
+            "{}: no {svg_prefix}*.svg source files found",
             app_dir.display()
         ));
     }
@@ -48,7 +61,10 @@ pub fn build_app_icons(app_dir: &Path) -> Result<AppBuildOutput, String> {
         let tree = &trees[&source_size];
 
         let png = render_app_png(tree, target_size, source_path)?;
-        files.insert(format!("app/app-{target_size}.png"), png.clone());
+        files.insert(
+            format!("{out_dir}/{svg_prefix}{target_size}.png"),
+            png.clone(),
+        );
         ico_pngs.push((target_size, png));
         manifest_entries.push((target_size, source_name.clone()));
     }
@@ -57,13 +73,9 @@ pub fn build_app_icons(app_dir: &Path) -> Result<AppBuildOutput, String> {
         .iter()
         .map(|(size, bytes)| (*size, bytes.as_slice()))
         .collect();
-    let ico_bytes = ico::build_ico(&ico_refs).map_err(|err| {
-        format!(
-            "{}: failed to build powertamer.ico: {err}",
-            app_dir.display()
-        )
-    })?;
-    files.insert("app/powertamer.ico".to_string(), ico_bytes);
+    let ico_bytes = ico::build_ico(&ico_refs)
+        .map_err(|err| format!("{}: failed to build {ico_name}: {err}", app_dir.display()))?;
+    files.insert(format!("{out_dir}/{ico_name}"), ico_bytes);
 
     Ok(AppBuildOutput {
         files,
@@ -71,7 +83,10 @@ pub fn build_app_icons(app_dir: &Path) -> Result<AppBuildOutput, String> {
     })
 }
 
-fn discover_app_sources(app_dir: &Path) -> Result<BTreeMap<u32, (String, PathBuf)>, String> {
+fn discover_app_sources(
+    app_dir: &Path,
+    svg_prefix: &str,
+) -> Result<BTreeMap<u32, (String, PathBuf)>, String> {
     let read_dir = fs::read_dir(app_dir)
         .map_err(|err| format!("{}: failed to read directory: {err}", app_dir.display()))?;
 
@@ -91,7 +106,7 @@ fn discover_app_sources(app_dir: &Path) -> Result<BTreeMap<u32, (String, PathBuf
             .file_name()
             .into_string()
             .map_err(|_| format!("{}: non-UTF-8 SVG file name", path.display()))?;
-        let size = parse_app_svg_size(&file_name, &path)?;
+        let size = parse_app_svg_size(&file_name, svg_prefix, &path)?;
         if sources.insert(size, (file_name, path.clone())).is_some() {
             return Err(format!(
                 "{}: duplicate app source size {size}",
@@ -103,15 +118,15 @@ fn discover_app_sources(app_dir: &Path) -> Result<BTreeMap<u32, (String, PathBuf
     Ok(sources)
 }
 
-fn parse_app_svg_size(file_name: &str, path: &Path) -> Result<u32, String> {
+fn parse_app_svg_size(file_name: &str, svg_prefix: &str, path: &Path) -> Result<u32, String> {
     let rest = file_name
-        .strip_prefix("app-")
+        .strip_prefix(svg_prefix)
         .and_then(|s| s.strip_suffix(".svg"))
-        .ok_or_else(|| format!("{}: expected app-<size>.svg", path.display()))?;
+        .ok_or_else(|| format!("{}: expected {svg_prefix}<size>.svg", path.display()))?;
     let size = rest
         .parse::<u32>()
         .map_err(|_| format!("{}: invalid size in app SVG file name", path.display()))?;
-    if size == 0 || format!("app-{size}.svg") != file_name {
+    if size == 0 || format!("{svg_prefix}{size}.svg") != file_name {
         return Err(format!(
             "{}: non-canonical size in app SVG file name",
             path.display()
@@ -173,7 +188,7 @@ fn render_app_png(
 mod tests {
     use std::path::Path;
 
-    use super::{APP_SIZES, parse_app_svg, select_source_size};
+    use super::{APP_SIZES, parse_app_svg, parse_app_svg_size, select_source_size};
 
     #[test]
     fn selects_exact_or_smallest_larger_source() {
@@ -224,5 +239,15 @@ mod tests {
 
         let square = r#"<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48"/>"#;
         assert!(parse_app_svg(square, Path::new("app-48.svg")).is_ok());
+    }
+
+    #[test]
+    fn parses_mock_app_svg_names() {
+        assert_eq!(
+            parse_app_svg_size("app-mock-48.svg", "app-mock-", Path::new("app-mock-48.svg"))
+                .expect("valid mock svg name"),
+            48
+        );
+        assert!(parse_app_svg_size("app-48.svg", "app-mock-", Path::new("app-48.svg")).is_err());
     }
 }
