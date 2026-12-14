@@ -1,4 +1,12 @@
 <script lang="ts">
+  import MetricBar from '../src/components/MetricBar.svelte';
+  import SensorCard from '../src/components/SensorCard.svelte';
+  import FanControlCard from '../src/components/FanControlCard.svelte';
+  import CalibrationDialog from '../src/components/CalibrationDialog.svelte';
+  import CurvePreview from '../src/components/CurvePreview.svelte';
+  import CurveEditor from '../src/components/CurveEditor.svelte';
+  import enFans from '../../../locales/en/exploration.ftl?raw';
+  import frFans from '../../../locales/fr/exploration.ftl?raw';
   import Button from '../src/components/Button.svelte';
   import InfoBar from '../src/components/InfoBar.svelte';
   import Select from '../src/components/Select.svelte';
@@ -12,6 +20,11 @@
   import frSource from '../../../locales/fr/ui-preview.ftl?raw';
 
   let { locale }: { locale: 'en' | 'fr' } = $props();
+  const fanBundle = $derived(createBundle(locale, locale === 'fr' ? frFans : enFans));
+  const fan = (key: string, args?: Record<string, string>) => resolve(fanBundle, key, args) ?? key;
+  const percent = (v: number) => new Intl.NumberFormat(locale, { style: 'percent' }).format(v / 100);
+  const degrees = (v: number) => fan('exploration-unit-celsius', { value: String(v) });
+  let levels = $state([20, 50, 80]);
   const english = createBundle('en', enSource);
   const french = createBundle('fr', frSource);
   function text(key: `preview-${string}`): string {
@@ -36,6 +49,7 @@
       checked = props.checked === true;
       selected = String(props.value ?? 'balanced');
       slider = Number(props.value ?? 45);
+      levels = [Math.min(slider, 20), slider, Math.max(slider, 80)];
       open = true;
       revision += 1;
     };
@@ -121,6 +135,28 @@
         disabled={props.disabled === true}
         onRequestChange={(value) => (slider = value)}
       />
+    {:else if component === 'FanControlCard'}
+      <FanControlCard title={fan('fans-radiator')} description={fan('fans-calibrated')} enabled={checked}
+        onEnabled={(value) => { checked = value; }} onLabel={text('preview-switch-label-on')} offLabel={text('preview-switch-label-off')}>
+        <MetricBar label={fan('fans-target')} value={checked ? slider : 0} valueText={checked ? percent(slider) : fan('fans-released')} />
+      </FanControlCard>
+    {:else if component === 'MetricBar'}
+      <MetricBar label={fan('fans-target')} value={slider} valueText={percent(slider)} />
+    {:else if component === 'SensorCard'}
+      <SensorCard title={fan('fans-cpu')} description={fan('fans-input')} reading={degrees(slider)} />
+    {:else if component === 'CurvePreview'}
+      <CurvePreview values={levels} position={0.5} demand={slider} label={percent(slider)} />
+    {:else if component === 'CurveEditor'}
+      <CurveEditor values={levels} position={0.5} demand={levels[1]!} label={percent(levels[1]!)}
+        labels={[35, 55, 75].map(degrees)} format={percent}
+        bounds={(low, high) => fan('hardware-curve-bounds', { low: percent(low), high: percent(high) })}
+        onChange={(values) => { levels = values; }} />
+    {:else if component === 'CalibrationDialog'}
+      <Button onclick={() => { open = true; }}>{fan('fans-calibrate')}</Button>
+      <CalibrationDialog {open} title={fan('fans-calibration', { name: fan('fans-intake') })}
+        cancel={fan('fans-cancel')} accept={fan('fans-apply')} onFinish={() => { open = false; }}>
+        <MetricBar label={fan('fans-target')} value={slider} valueText={percent(slider)} />
+      </CalibrationDialog>
     {:else if component === 'SettingsCard'}
       <div class="card-comparison">
         {#each cardVersions.filter(({ version }) => props.version === 'compare' || props.version === version) as { version, Card } (version)}

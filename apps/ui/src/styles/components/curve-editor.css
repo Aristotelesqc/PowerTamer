@@ -1,0 +1,9 @@
+.pt-curve-editor {
+  display: grid;
+  gap: var(--space-5);
+}
+
+.pt-curve-editor-point {
+  display: grid;
+  gap: var(--space-1);
+}

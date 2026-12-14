@@ -1,0 +1,41 @@
+.pt-curve-preview {
+  color: var(--accent-fill-default);
+}
+
+.pt-curve-preview svg {
+  display: block;
+  inline-size: 100%;
+}
+
+.pt-curve-preview svg[data-variant="editable"] {
+  cursor: crosshair;
+  touch-action: none;
+}
+
+.pt-curve-preview path {
+  stroke: var(--stroke-card);
+  fill: none;
+}
+
+.pt-curve-preview polyline {
+  stroke: var(--accent-fill-default);
+  stroke-width: var(--space-1);
+  fill: none;
+}
+
+.pt-curve-preview circle {
+  fill: var(--accent-fill-default);
+}
+
+.pt-curve-preview [data-ui-slot="current"] {
+  fill: var(--text-primary);
+  stroke: var(--surface-card);
+  stroke-width: var(--stroke-width);
+}
+
+@media (forced-colors: active) {
+  .pt-curve-preview {
+    forced-color-adjust: none;
+    color: Highlight;
+  }
+}

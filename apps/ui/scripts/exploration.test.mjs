@@ -1,3 +1,4 @@
+import { advance, defaults, evaluate, restore, sensors, target } from '../src/views/exploration/hardware/fan-model.ts';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
@@ -134,7 +135,8 @@ test('stable bundles contain no exploratory content; mock-capable bundles do', {
   const mockIdentity = ['ui-window-title-simulated', 'ui-mock-disconnected-message', 'ui-simulated-message',
     'PowerTamer (Simulated)', 'Données simulées'];
   const markers = ['exploration-nav-cooling', 'exploration-summary-cooling', 'Who controls what', 'exploration-scenario-title',
-    'scenario.selected', 'profile-preview-select', 'monitor-inspect-diagnostic', 'hardware-curve-save', 'pt-load-meter-track',
+    'scenario.selected', 'profile-preview-select', 'monitor-inspect-diagnostic', 'hardware-curve-save', 'fans-workspace', 'hardware.fans.',
+    'pt-metric-bar', 'pt-sensor-card', 'pt-fan-control-card', 'pt-calibration-dialog', 'pt-curve-preview', 'pt-curve-editor', 'pt-load-meter-track',
     'hardware.curve.', 'observation-title', 'activity.observation', 'dashboard-title', 'dashboard.layout',
     ...exploratoryScenarios.ids.flatMap((id) => [`exploration-scenario-${id}`, scenarioCatalogue[id].description]), 'exploration-updates-retained', 'settings.updates', ...mockIdentity];
   for (const debug of [false, true]) {
@@ -150,6 +152,9 @@ test('stable bundles contain no exploratory content; mock-capable bundles do', {
   assert.equal(dev.includes('exploration-nav-cooling'), true, 'dev bundle lacks the exploration module');
   assert.equal(dev.includes('exploration-updates-retained'), true, 'dev bundle lacks the Settings module');
   assert.ok(dev.includes('exploration-scenario-title'), 'dev bundle lacks the scenario selector');
+  for (const component of ['metric-bar', 'sensor-card', 'fan-control-card', 'calibration-dialog', 'curve-preview', 'curve-editor']) {
+    assert.ok(dev.includes('pt-' + component), 'Missing selected fan style ' + component);
+  }
   assert.ok(dev.includes('hardware-curve-save'), 'dev bundle lacks the hardware spaces');
   assert.ok(dev.includes('activity.observation'), 'dev bundle lacks Observation');
   assert.ok(dev.includes('dashboard-title'), 'dev bundle lacks the dashboard');
@@ -158,4 +163,38 @@ test('stable bundles contain no exploratory content; mock-capable bundles do', {
     const description = browserScenarios[id].description;
     assert.equal(dev.includes(description), false, `dev bundle contains browser fixture metadata for ${id}`);
   }
+});
+
+test('fan examples interpolate, combine, limit rates and retain independent controls', () => {
+  const state = defaults();
+  const [radiator, intake] = state.fans;
+  state.cpu = 45;
+  state.gpu = 95;
+  assert.deepEqual(evaluate(state).map(v => v.demand), [38, 100]);
+  assert.equal(target(intake, state), 100);
+  state.combine = 'minimum';
+  assert.equal(target(intake, state), 38);
+  radiator.enabled = false;
+  intake.fall = 1;
+  advance(state);
+  assert.equal(radiator.speed, 40);
+  assert.equal(intake.speed, 39);
+  state.combine = 'maximum';
+  advance(state);
+  assert.equal(intake.speed, 49);
+  state.window = 2;
+  state.cpu = 75;
+  assert.equal(sensors(state).rolling, 60);
+  intake.mode = 'manual';
+  intake.manual = 18;
+  intake.speed = 0;
+  assert.equal(target(intake, state), 0);
+  intake.manual = 85;
+  intake.maximum = 70;
+  assert.equal(target(intake, state), 70);
+  const restored = restore(JSON.stringify(state));
+  assert.deepEqual(restored, state);
+  restored.curves[0].points = [20, 90, 30];
+  assert.throws(() => restore(JSON.stringify(restored)));
+  assert.throws(() => restore('null'));
 });

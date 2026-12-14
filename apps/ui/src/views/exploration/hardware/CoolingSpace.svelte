@@ -1,17 +1,15 @@
 <script lang="ts">
   import InfoBar from '../../../components/InfoBar.svelte';
   import SettingsCard from '../../../components/SettingsCard.svelte';
-  import SettingsExpander from '../../../components/SettingsExpander.svelte';
   import type { Scenario, ScenarioId } from '../../../exploration/scenarios';
   import { t } from '../../../i18n.svelte';
-  import FanCurveEditor from './FanCurveEditor.svelte';
+  import FanWorkspace from './FanWorkspace.svelte';
   import { celsius, readingText, rpm } from '../measurements';
 
   let { cooling, profile, epoch, scenarioId }: {
     cooling: Scenario['cooling']; profile: string; epoch: string; scenarioId: ScenarioId;
   } = $props();
   const canEdit = $derived(cooling.control === 'available' && cooling.temperature.state === 'fresh');
-  let expanded = $state(false);
 </script>
 
 {#if cooling.control === 'other-tool'}
@@ -26,10 +24,7 @@
 </SettingsCard>
 
 {#if canEdit}
-  <SettingsExpander title={t('hardware-fan-curve-title')} description={t('hardware-fan-curve-description')}
-    {expanded} onRequestExpanded={(value) => { expanded = value; }}>
-    {#if expanded}<FanCurveEditor {epoch} {scenarioId} />{/if}
-  </SettingsExpander>
+  <FanWorkspace {epoch} {scenarioId} />
 {:else}
   <SettingsCard title={t('hardware-fan-curve-title')} description={t(cooling.control === 'available'
     ? 'hardware-fan-no-temperature' : 'hardware-fan-' + cooling.control)} />

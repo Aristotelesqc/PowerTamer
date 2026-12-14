@@ -100,6 +100,33 @@ async (page, { geometry, command, revision, captures } = {}) => {
   await scenario('hybrid', 'cooling');
   const curve = main.getByRole('button', { name: /Fan curve/ });
   await curve.click();
+  const fans = main.locator('[data-ui-component="fan-control-card"]');
+  const radiator = fans.first();
+  if (await fans.count() !== 4) throw new Error('Expected four isolated fan examples');
+  const demand = radiator.getByRole('meter');
+  const before = await demand.getAttribute('aria-valuetext');
+  await main.getByRole('slider', { name: 'Processor', exact: true }).press('End');
+  if (before === await demand.getAttribute('aria-valuetext')) throw new Error('Temperature did not affect the fan');
+  await main.getByRole('button', { name: 'Advance 1 s' }).first().click();
+  await radiator.getByRole('button', { name: 'Adjustments' }).click();
+  const dialog = page.locator('dialog[open]');
+  await dialog.getByRole('combobox', { name: 'Control source' }).selectOption('manual');
+  await dialog.getByRole('combobox', { name: 'Manual target unit' }).selectOption('rpm');
+  await dialog.getByRole('slider', { name: 'Manual target' }).press('End');
+  await dialog.getByRole('button', { name: 'Use in simulation' }).click();
+  if (await demand.getAttribute('aria-valuetext') !== '100%') throw new Error('Manual target not applied');
+  await radiator.getByRole('button', { name: 'Calibrate' }).click();
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+  await radiator.getByText('Example thresholds').waitFor();
+  await radiator.getByRole('button', { name: 'Calibrate' }).click();
+  await screenshot('fans-calibration-en-light-960');
+  await dialog.getByRole('button', { name: 'Use in simulation' }).click();
+  await radiator.getByText('Calibrated in simulation').waitFor();
+  await radiator.getByRole('switch').press('Space');
+  if (await radiator.getByRole('combobox').isEnabled()) throw new Error('Released fan still accepts assignments');
+  await main.getByRole('button', { name: 'Discard changes' }).click();
+  if (await demand.getAttribute('aria-valuetext') !== before) throw new Error('Discard did not restore the fan');
+  await screenshot('fans-overview-en-light-960');
   const first = main.getByRole('slider').first();
   await first.and(page.locator(':enabled')).waitFor();
   await first.focus();
@@ -123,6 +150,30 @@ async (page, { geometry, command, revision, captures } = {}) => {
   await page.waitForFunction(() => document.querySelector('main input[type="range"]')?.value === '50');
   await bounds('cooling', 960, 100);
   await screenshot('hybrid-cooling-en-light-960');
+  const editor = main.locator('[data-ui-component="curve-editor"]');
+  const plot = editor.getByRole('img');
+  await plot.scrollIntoViewIfNeeded();
+  const box = await plot.boundingBox();
+  if (!box) throw new Error('Curve plot missing');
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 4);
+  await page.mouse.up();
+  if (Number(await second.inputValue()) <= 50) throw new Error('Dragging the curve did not update the slider');
+  await main.getByRole('button', { name: 'Discard changes' }).click();
+  await main.getByRole('button', { name: /^Edit.*Responsive curve/ }).click();
+  await main.getByRole('combobox', { name: 'Control points' }).selectOption('9');
+  if (await editor.getByRole('slider').count() !== 9) throw new Error('Missing resampled points');
+  await main.getByRole('combobox', { name: 'Temperature source' }).first().selectOption('custom');
+  await main.getByRole('combobox', { name: 'Function' }).last().selectOption('minimum');
+  await main.getByRole('combobox', { name: 'Function' }).first().selectOption('average');
+  await main.getByRole('combobox', { name: 'Temperature source' }).last().selectOption('rolling');
+  await main.getByRole('slider', { name: 'Time window' }).press('End');
+  for (const id of ['curve-editor','sensor-card','fan-control-card','metric-bar','curve-preview']) {
+    if (await main.locator('[data-ui-component="' + id + '"]').first().getAttribute('data-ui-version') !== 'v1') {
+      throw new Error('Unexpected component version for ' + id);
+    }
+  }
   await scenario('sensor-gaps', 'cooling');
   await main.getByText('Fan control requires permission in this scenario.', { exact: true }).waitFor();
   if (await main.getByRole('slider').count()) throw new Error('A denied scenario must have no curve controls');
@@ -145,6 +196,15 @@ async (page, { geometry, command, revision, captures } = {}) => {
     await bounds(route, 480, 200);
     await screenshot([state, route, 'fr-dark-480-200'].join('-'));
   }
+  await scenario('hybrid', 'cooling');
+  await fans.first().waitFor();
+  await main.getByRole('button', { name: /Courbe de ventilation|Courbe du ventilateur/ }).click();
+  await page.setViewportSize({ width: 480, height: 850 });
+  await page.evaluate(() => { document.documentElement.style.fontSize = '200%'; });
+  await bounds('fans', 480, 200);
+  await screenshot('fans-fr-dark-480-200');
+  await page.setViewportSize({ width: 600, height: 850 });
+  await bounds('fans', 600, 200);
   return { status: reports.every(({ status }) => status === 'pass') ? 'pass' : 'fail',
     summary: reports.flatMap(({ summary }) => summary), reports, screenshots };
 }

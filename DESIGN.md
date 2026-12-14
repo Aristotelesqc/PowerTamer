@@ -746,3 +746,13 @@ All static XAML colors, opacities, corner radii, thumb sizes, and animation timi
 - Confirm in `#30` and `#51` that runtime Windows accent ramps and card-composited surfaces (`#FBFBFB` / `#2B2B2B`) pass WCAG AA contrast in WebView2.
 - Confirm floating overlay shadow blur/spread/opacity and side-by-side layout parity in a live Windows 11 Settings / WinUI 3 Gallery `6da9e3a` check.
 - Confirm `forced-colors` rendering of `ToggleSwitch` and accent buttons across all four Windows 11 contrast themes.
+
+## Exploratory fan library
+
+The Fans workspace uses six manifest-selected v1 components in exploratory builds only.
+FanControlCard pairs a SettingsCard heading with a switch and a content stack. MetricBar
+wraps LoadMeter for a percentage and formatted reading. SensorCard shows an identified
+source, a prominent reading and optional controls. CurvePreview plots evenly spaced
+points with a distinct current marker. CurveEditor pairs the plot with bounded keyboard
+sliders and their descriptions. CalibrationDialog uses the standard dialog with a
+result stack and explicit confirmation. See the individual guides in docs/design/components.

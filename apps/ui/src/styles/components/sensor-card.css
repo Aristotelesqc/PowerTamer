@@ -1,0 +1,13 @@
+.pt-sensor-card {
+  display: grid;
+}
+
+.pt-sensor-card-body {
+  display: grid;
+  gap: var(--space-3);
+  min-inline-size: 0;
+}
+
+.pt-sensor-card-body strong {
+  font-size: var(--text-size-subtitle);
+}

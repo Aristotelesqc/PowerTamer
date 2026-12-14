@@ -1,0 +1,9 @@
+.pt-fan-control-card {
+  display: grid;
+}
+
+.pt-fan-control-card-body {
+  display: grid;
+  gap: var(--space-3);
+  min-inline-size: 0;
+}
