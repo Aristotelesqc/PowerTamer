@@ -8,7 +8,7 @@
    rules) from **`Supersedes`** or partial supersession (replaces or alters an earlier rule).
 2. `docs/spec.md`: current design of the product (tiers, modules, architecture, coexistence rules).
    It follows the ADRs; when they disagree, the ADR wins and the spec is fixed.
-3. `DESIGN.md`: visual language and tokens of the main application window.
+3. `DESIGN.md`: visual language and tokens of the main application window. For RenderRail's own development-tooling interface, see [its scoped design direction](apps/ui/harness/DESIGN.md) and [vision](apps/ui/harness/VISION.md). Host components rendered or inspected by the harness remain governed by the root `DESIGN.md`; accepted ADRs and shared engineering/security rules govern both. The vision is not an ADR or a new implementation mandate.
 4. GitHub issues: needs and backlog. Issues describe needs, not decisions.
 
 **Documentation alignment rule:** On accepting an ADR, the same pull request — or an explicitly
