@@ -340,7 +340,7 @@ impl<'a> Adapter<'a> {
     #[cfg(powertamer_mock)]
     pub(crate) fn mock_menu_model(
         &self,
-        state: TrayState,
+        state: &TrayState,
         paused: bool,
         override_away: bool,
         override_drowsy: bool,
@@ -359,7 +359,7 @@ impl<'a> Adapter<'a> {
                 override_drowsy,
                 autostart_enabled,
                 tier_key,
-                str::to_owned,
+                |key| self.text(key, None),
             ),
         }
     }
@@ -810,6 +810,32 @@ mod tests {
         let coordinates = (usize::from((-250i16) as u16) << 16) | usize::from((-1600i16) as u16);
         let point = callback_point(coordinates);
         assert_eq!((point.x, point.y), (-1600, -250));
+    }
+
+    #[cfg(powertamer_mock)]
+    #[test]
+    fn mock_menu_labels_are_translated_and_keep_access_keys() {
+        let logger = Logger::mock_stderr();
+        let state = TrayState::for_mock(true, crate::tray::Badge::None, false);
+        for locale in ["en", "fr"] {
+            let adapter = Adapter::new_mock(
+                std::ptr::null_mut(),
+                &logger,
+                locale,
+                "default".to_owned(),
+                false,
+                "tray-mock-tier-active",
+            );
+            let model = adapter.mock_menu_model(&state, false, false, false, false);
+            for item in &model.items {
+                assert!(!item.label.starts_with("tray-"), "{locale}: {}", item.label);
+                assert!(
+                    item.action.is_none() || item.label.contains('&'),
+                    "{locale}: {}",
+                    item.label
+                );
+            }
+        }
     }
 
     #[test]

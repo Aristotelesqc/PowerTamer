@@ -240,7 +240,7 @@ impl<'a> MockWindowContext<'a> {
             .refresh(&adapter, self.logger, state.clone(), cause);
 
         let current_model = adapter.mock_menu_model(
-            state,
+            &state,
             self.paused.get(),
             self.manual_override.get() == Some(Tier::Away),
             self.manual_override.get() == Some(Tier::Drowsy),
@@ -258,7 +258,7 @@ impl<'a> MockWindowContext<'a> {
         let state = mock_tray_state_from_view(&view);
         let adapter = self.adapter(hwnd, &view);
         let model = adapter.mock_menu_model(
-            state,
+            &state,
             self.paused.get(),
             self.manual_override.get() == Some(Tier::Away),
             self.manual_override.get() == Some(Tier::Drowsy),

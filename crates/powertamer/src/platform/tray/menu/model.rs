@@ -112,7 +112,7 @@ pub(in crate::platform::tray) fn items(
 
 #[cfg(powertamer_mock)]
 pub(in crate::platform::tray) fn mock_items(
-    state: TrayState,
+    state: &TrayState,
     paused: bool,
     override_away: bool,
     override_drowsy: bool,
