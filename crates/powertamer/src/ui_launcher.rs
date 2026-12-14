@@ -243,9 +243,11 @@ mod tests {
     #[test]
     fn a_repeated_click_while_the_ui_is_starting_is_ignored() {
         let now = Instant::now();
+        let child = sleeper();
+        let pid = child.id();
         let mut pending = vec![Pending {
             key: "k".into(),
-            child: sleeper(),
+            child,
             started: now,
         }];
         assert!(starting(&mut pending, "k", now));
