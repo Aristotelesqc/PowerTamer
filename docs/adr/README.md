@@ -35,6 +35,7 @@ a rule, read its source sections here.
 | 0023 | [`powertamer-ui` is the main application interface](0023-main-application-interface.md) | accepted | 2026-12-11 | [ADR 0001](0001-ui-stack.md), [ADR 0017](0017-icon-sources.md) | in part: the Context of [ADR 0001](0001-ui-stack.md#context), where it describes `powertamer-ui` as the settings window | #198, #189 |
 | 0025 | [Update modes, pinning and explicit downgrade](0025-update-modes-pinning-downgrade.md) | accepted | 2026-12-12 | [ADR 0009](0009-releases-channels-updater.md), [ADR 0021](0021-dev-before-first-release.md), [ADR 0004](0004-tier-state-machine.md), [ADR 0005](0005-mutation-journal.md) | — | #57 |
 | 0026 | [Build-time selection of component versions](0026-component-version-selection.md) | accepted | 2026-12-13 | [ADR 0001](0001-ui-stack.md), [ADR 0002](0002-css-architecture.md), [ADR 0022](0022-mock-profiles.md) | amends [ADR 0002](0002-css-architecture.md#decision) for versioned primitives only | #202, #253 |
+| 0027 | [Developer mode gates channel switching](0027-developer-mode-gates-channel-switching.md) | accepted | 2026-12-13 | [ADR 0009](0009-releases-channels-updater.md), [ADR 0021](0021-dev-before-first-release.md), [ADR 0025](0025-update-modes-pinning-downgrade.md) | amends [ADR 0009](0009-releases-channels-updater.md#3-signed-native-auto-updater) §3 (channel switching and signed manifest capabilities) and [ADR 0025](0025-update-modes-pinning-downgrade.md#3-explicit-downgrade) §3 (retained-build list and revert confirmation) | #57, #248 |
 
 ## Under review
 
