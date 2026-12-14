@@ -8,7 +8,7 @@ use menu::model::Item;
 use crate::log::{FieldValue, Logger};
 use crate::platform::messages::WM_TRAY_CALLBACK;
 use crate::tray::render::{Palette, Rgb, icon_size};
-use crate::tray::{AutostartItem, Failure, MenuAction, Shell, TrayState};
+use crate::tray::{AutostartItem, Failure, MenuAction, Shell, TrayState, tray_utf16};
 use std::cell::Cell;
 use std::os::windows::ffi::OsStrExt;
 use std::path::Path;
@@ -24,9 +24,11 @@ use windows_sys::Win32::UI::Accessibility::{HCF_HIGHCONTRASTON, HIGHCONTRASTW};
 use windows_sys::Win32::UI::HiDpi::{GetDpiForSystem, GetDpiForWindow};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_APPS, VK_F10, VK_SHIFT};
 use windows_sys::Win32::UI::Shell::{
-    NIF_ICON, NIF_MESSAGE, NIF_SHOWTIP, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY, NIM_SETFOCUS,
-    NIM_SETVERSION, NIN_SELECT, NOTIFY_ICON_MESSAGE, NOTIFYICON_VERSION_4, NOTIFYICONDATAW,
-    NOTIFYICONIDENTIFIER, Shell_NotifyIconGetRect, Shell_NotifyIconW, ShellExecuteW,
+    NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_SHOWTIP, NIF_STATE, NIF_TIP, NIIF_ERROR, NIM_ADD,
+    NIM_DELETE, NIM_MODIFY, NIM_SETFOCUS, NIM_SETVERSION, NIN_BALLOONHIDE, NIN_BALLOONTIMEOUT,
+    NIN_BALLOONUSERCLICK, NIN_SELECT, NIS_HIDDEN, NOTIFY_ICON_MESSAGE, NOTIFYICON_VERSION_4,
+    NOTIFYICONDATAW, NOTIFYICONIDENTIFIER, Shell_NotifyIconGetRect, Shell_NotifyIconW,
+    ShellExecuteW,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreatePopupMenu, DestroyMenu, EndMenu, FindWindowW, GetCursorPos, HMENU,
@@ -70,6 +72,14 @@ pub fn opens_mock_menu(lparam: LPARAM) -> bool {
 fn opens_menu_for(lparam: LPARAM, icon_id: u16) -> bool {
     (lparam >> 16) as u16 == icon_id
         && matches!(u32::from(lparam as u16), WM_CONTEXTMENU | NIN_KEYSELECT)
+}
+
+pub fn finished_balloon_id(lparam: LPARAM) -> Option<u16> {
+    matches!(
+        u32::from(lparam as u16),
+        NIN_BALLOONHIDE | NIN_BALLOONTIMEOUT | NIN_BALLOONUSERCLICK
+    )
+    .then_some((lparam >> 16) as u16)
 }
 
 fn callback_point(wparam: WPARAM) -> POINT {
@@ -311,7 +321,7 @@ impl<'a> Adapter<'a> {
 
     pub(super) fn menu_model(
         &self,
-        state: TrayState,
+        state: &TrayState,
         has_logs_path: bool,
         autostart: AutostartItem,
     ) -> MenuModel {
@@ -322,7 +332,7 @@ impl<'a> Adapter<'a> {
                 has_logs_path,
                 autostart,
                 self.autostart_notice,
-                str::to_owned,
+                |key, monitor| self.text(key, monitor),
             ),
         }
     }
@@ -362,15 +372,11 @@ impl<'a> Adapter<'a> {
         let Some(_tracking) = MenuTracking::begin() else {
             return Ok(None);
         };
-        let mut items = model.items.clone();
-        for item in &mut items {
-            item.label = self.text(&item.label);
-        }
         let result = menu::show(
             self.hwnd,
             request.anchor,
             request.keyboard,
-            &items,
+            &model.items,
             self.header_text(),
             self.logger,
         );
@@ -383,7 +389,7 @@ impl<'a> Adapter<'a> {
                     return Ok(None);
                 }
                 TRACKING.with(|tracking| tracking.set(Tracking::Native));
-                self.show_native_menu(request.anchor, &items)
+                self.show_native_menu(request.anchor, &model.items)
             },
         );
         if let Err(failure) = notify(NIM_SETFOCUS, &self.data(), "icon_focus") {
@@ -459,7 +465,7 @@ impl<'a> Adapter<'a> {
         Ok(items.get(command as usize - 1).and_then(Item::selection))
     }
 
-    pub(super) fn text(&self, key: &str) -> String {
+    pub(super) fn text(&self, key: &str, monitor: Option<&str>) -> String {
         let report = |catalog: &str, code: &str| {
             self.logger.warn(
                 "message_fallback",
@@ -474,7 +480,7 @@ impl<'a> Adapter<'a> {
         if key.starts_with("tray-mock-") {
             return crate::i18n::tray_mock_text(key, Some(self.locale), report);
         }
-        crate::i18n::tray_text(key, Some(self.locale), report)
+        crate::i18n::tray_text_with_monitor(key, Some(self.locale), monitor, report)
     }
 
     fn header_text(&self) -> String {
@@ -497,13 +503,16 @@ impl<'a> Adapter<'a> {
                     },
                 );
             }
-            return self.text(if mock.exploratory {
-                "tray-mock-product-exploratory"
-            } else {
-                "tray-mock-product"
-            });
+            return self.text(
+                if mock.exploratory {
+                    "tray-mock-product-exploratory"
+                } else {
+                    "tray-mock-product"
+                },
+                None,
+            );
         }
-        self.text("tray-product")
+        self.text("tray-product", None)
     }
 
     pub fn open_logs(&self, path: &Path) -> Result<(), Failure> {
@@ -531,20 +540,16 @@ impl<'a> Adapter<'a> {
 impl Shell for Adapter<'_> {
     type Icon = RenderedIcon;
 
-    fn render(&self, state: TrayState) -> Result<RenderedIcon, Failure> {
-        let text = |key: &str| self.text(key);
+    fn render(&self, state: &TrayState) -> Result<RenderedIcon, Failure> {
+        let text = |key: &str, monitor: Option<&str>| self.text(key, monitor);
         #[cfg(powertamer_mock)]
         if let Some(mock) = &self.mock {
             let header = self.header_text();
-            let tooltip = state.mock_tooltip(&header, mock.tier_key, text);
+            let tooltip = state.mock_tooltip(&header, mock.tier_key, |key| self.text(key, None));
             let icon = image::render_mock(state, icon_size(taskbar_dpi()), read_palette())?;
             return Ok(RenderedIcon { icon, tooltip });
         }
-        let tooltip = if self.autostart_notice.is_some() {
-            state.tooltip_with_notice(text, self.autostart_notice)
-        } else {
-            state.tooltip(text)
-        };
+        let tooltip = state.tooltip_with_notice(text, self.autostart_notice);
         let icon = image::render(state, icon_size(taskbar_dpi()), read_palette())?;
         Ok(RenderedIcon { icon, tooltip })
     }
@@ -565,6 +570,45 @@ impl Shell for Adapter<'_> {
 
     fn remove(&self) -> Result<(), Failure> {
         notify(NIM_DELETE, &self.data(), "icon_delete")
+    }
+
+    fn show_monitor_balloon(&self, id: u16, name: &str) -> Result<(), Failure> {
+        // Version 4 reports the shell icon ID in balloon callbacks. A hidden icon
+        // per submission carries its own ID and leaves the interactive icon in place.
+        let registration = NOTIFYICONDATAW {
+            uID: u32::from(id),
+            uFlags: NIF_MESSAGE | NIF_STATE,
+            uCallbackMessage: WM_TRAY_CALLBACK,
+            dwState: NIS_HIDDEN,
+            dwStateMask: NIS_HIDDEN,
+            ..self.data()
+        };
+        notify(NIM_ADD, &registration, "monitor_balloon_add")?;
+        let mut version = registration;
+        version.Anonymous.uVersion = NOTIFYICON_VERSION_4;
+        let data = NOTIFYICONDATAW {
+            uFlags: NIF_INFO,
+            dwInfoFlags: NIIF_ERROR,
+            szInfoTitle: tray_utf16(&self.header_text()),
+            szInfo: tray_utf16(&self.text("tray-balloon-monitor-lost", Some(name))),
+            ..registration
+        };
+        let result = notify(NIM_SETVERSION, &version, "monitor_balloon_set_version")
+            .and_then(|()| notify(NIM_MODIFY, &data, "monitor_balloon_show"));
+        if result.is_err()
+            && let Err(failure) = self.hide_monitor_balloon(id)
+        {
+            failure.log(self.logger);
+        }
+        result
+    }
+
+    fn hide_monitor_balloon(&self, id: u16) -> Result<(), Failure> {
+        let data = NOTIFYICONDATAW {
+            uID: u32::from(id),
+            ..self.data()
+        };
+        notify(NIM_DELETE, &data, "monitor_balloon_hide")
     }
 }
 
@@ -722,6 +766,20 @@ fn registry<const N: usize>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn version_four_balloon_callbacks_keep_the_submitted_icon_identity() {
+        for event in [NIN_BALLOONHIDE, NIN_BALLOONTIMEOUT, NIN_BALLOONUSERCLICK] {
+            assert_eq!(
+                finished_balloon_id(((17 << 16) | event) as LPARAM),
+                Some(17)
+            );
+        }
+        assert_eq!(
+            finished_balloon_id(((17 << 16) | WM_CONTEXTMENU) as LPARAM),
+            None
+        );
+    }
     use windows_sys::Win32::UI::WindowsAndMessaging::WM_RBUTTONUP;
 
     #[test]

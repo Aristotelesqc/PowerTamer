@@ -237,7 +237,7 @@ impl<'a> MockWindowContext<'a> {
         let state = mock_tray_state_from_view(&view);
         let adapter = self.adapter(hwnd, &view);
         self.presentation
-            .refresh(&adapter, self.logger, state, cause);
+            .refresh(&adapter, self.logger, state.clone(), cause);
 
         let current_model = adapter.mock_menu_model(
             state,
@@ -330,7 +330,7 @@ impl<'a> MockWindowContext<'a> {
                 // SAFETY: Terminates only this isolated mock process message loop.
                 unsafe { PostQuitMessage(0) };
             }
-            MenuAction::OpenLogs | MenuAction::RestoreMonitors => {}
+            MenuAction::OpenLogs => {}
         }
     }
 
