@@ -125,6 +125,11 @@ impl EntryPhase {
         )
     }
 
+    /// Whether this lineage still needs resolution and blocks a new Off.
+    pub const fn has_unresolved_restore(self) -> bool {
+        !matches!(self, Self::Relinquished)
+    }
+
     /// Whether this record represents an active automatic owned-off obligation
     /// (excluding `recovery_only`, `restore_unverified`, and `relinquished`).
     pub const fn is_active_owned(self) -> bool {

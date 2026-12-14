@@ -61,12 +61,16 @@ pub fn plan_reconciliation_action(
     }
 
     if entry.phase == EntryPhase::RestoreUnverified {
-        if matches!(ctx.monitor_presence, MonitorPresence::Present(_))
-            && ctx.readback_0xd6 == Some(VCP_POWER_ON)
-        {
-            return ReconcileAction::DropConfirmedOn;
-        }
-        return ReconcileAction::NoOp;
+        return match ctx.monitor_presence {
+            MonitorPresence::Present(_) if ctx.readback_0xd6 == Some(VCP_POWER_ON) => {
+                ReconcileAction::DropConfirmedOn
+            }
+            MonitorPresence::Present(_) => ReconcileAction::NoOp,
+            MonitorPresence::Missing => ReconcileAction::MarkMissing {
+                increment_unseen_startups: ctx.is_startup,
+            },
+            MonitorPresence::Ambiguous => ReconcileAction::KeepAmbiguous,
+        };
     }
 
     match ctx.monitor_presence {
