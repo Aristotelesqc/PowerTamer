@@ -5,6 +5,8 @@ import frExploration from '../../../../locales/fr/exploration.ftl?raw';
 import ExplorationPage from '../views/exploration/ExplorationPage.svelte';
 import Observation from '../views/exploration/Observation.svelte';
 
+import Dashboard from '../views/exploration/dashboard/Dashboard.svelte';
+
 // Navigation tree of docs/design/information-architecture.md. Entries marked integrated keep their
 // real page; the others show an illustrative placeholder until their slice lands (#226).
 const automation = 'exploration-group-automation';
@@ -36,6 +38,7 @@ const exploration: ExplorationModule = {
   windowTitle: 'exploration-window-title',
   label: 'exploration-label',
   Page: ExplorationPage,
+  Dashboard,
   Observation,
   tree,
 };

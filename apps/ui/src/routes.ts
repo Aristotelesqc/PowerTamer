@@ -1,5 +1,5 @@
 import type { Component } from 'svelte';
-import type { SettingsPage } from './section-client';
+import type { SectionSnapshot, SettingsPage } from './section-client';
 
 export interface RouteView {
   id: string;
@@ -33,6 +33,7 @@ export type TreeEntry =
 export interface ExplorationModule {
   tree: readonly TreeEntry[];
   Page: Component<{ route: RouteView; epoch?: string }>;
+  Dashboard: Component<{ epoch: string; keepAwake?: SectionSnapshot; navigate: (id: string) => void }>;
   Observation: Component<{ epoch: string; view?: 'activity' | 'notice'; openActivity?: () => void }>;
   windowTitle: string;
   /** Message ids. */

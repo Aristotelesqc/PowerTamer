@@ -44,6 +44,7 @@
   let handlingBatchValidation = $state(false);
   const tiers = $derived($sections.snapshots.tiers);
   const keepAwake = $derived($sections.snapshots.keepAwake);
+  const dashboardEpoch = $derived($sections.connection === 'connected' ? $sections.snapshots.status?.connection_epoch : undefined);
   const observationEpoch = $derived($sections.connection === 'connected'
     ? $sections.snapshots.status?.connection_epoch : undefined);
   const onPageNotice = $derived((section && notice?.section === section) || (page === 'status' && notice?.section === 'keepAwake'));
@@ -284,6 +285,11 @@
             {/key}
           {/if}
           <StatusPage {snapshot} {keepAwake} {busy} patch={client.patch} />
+          {#if exploration && dashboardEpoch}
+            {#key dashboardEpoch}
+              <exploration.Dashboard epoch={dashboardEpoch} {keepAwake} navigate={(id) => void selectPage(id)} />
+            {/key}
+          {/if}
         {:else if page === 'general'}
           <GeneralPage {snapshot} {busy} patch={client.patch} />
           <SectionReset {snapshot} {busy} patchMany={client.patchMany} items={[
