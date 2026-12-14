@@ -23,12 +23,14 @@ interface GraphicsDevice {
   load: Reading<number>;
   power: Reading<number>;
   limitAllowed: boolean;
+  baselineQualified?: boolean;
 }
 
 interface Monitor {
   id: 'primary' | 'secondary';
   resolution: readonly [width: number, height: number];
   state: 'connected' | 'missing';
+  sampleReply?: 'readable' | 'unknown';
 }
 
 export interface Scenario {
@@ -41,6 +43,7 @@ export interface Scenario {
   cooling: {
     temperature: Reading<number>;
     fanSpeed: Reading<number>;
+    validatedCurve?: boolean;
     control: 'available' | 'unsupported' | 'permission-required' | 'other-tool';
   };
   monitors: readonly Monitor[];
@@ -53,10 +56,10 @@ const fresh = (value: number): Reading<number> => ({ state: 'fresh', value });
 const unavailable = { state: 'unavailable' } as const;
 
 const primary: Monitor = { id: 'primary', resolution: [1920, 1080], state: 'connected' };
-const secondary: Monitor = { id: 'secondary', resolution: [2560, 1440], state: 'connected' };
+const secondary: Monitor = { id: 'secondary', resolution: [2560, 1440], state: 'connected', sampleReply: 'readable' };
 
 const iGpu: GraphicsDevice = { id: 'integrated', load: fresh(12), power: unavailable, limitAllowed: false };
-const dGpu: GraphicsDevice = { id: 'discrete', load: fresh(47), power: fresh(82), limitAllowed: true };
+const dGpu: GraphicsDevice = { id: 'discrete', load: fresh(47), power: fresh(82), limitAllowed: true, baselineQualified: true };
 
 const hybrid: Scenario = {
   processor: {

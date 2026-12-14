@@ -14,6 +14,10 @@ export const CONTRACTS = [
     url: 'harness/lab.html?lang=en', tags: ['layout', 'harness', 'settings-card'],
   },
   {
+    name: 'profiles-monitors', host: 'profiles-monitors.contract.playwright.js',
+    url: `${SETTINGS}&profile=exploratory`, tags: ['exploration', 'layout', 'scenarios'],
+  },
+  {
     name: 'exploratory-observation', host: 'exploratory-observation.contract.playwright.js',
     url: `${SETTINGS}&profile=exploratory`, options: { fixtureHooks: true }, tags: ['exploration', 'layout', 'status'],
   },

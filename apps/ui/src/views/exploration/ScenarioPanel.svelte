@@ -5,6 +5,8 @@
   import { t } from '../../i18n.svelte';
   import type { RouteView } from '../../routes';
   import { admitted, explorationSession } from '../../exploration/admission';
+  import MonitorSpace from './MonitorSpace.svelte';
+  import ProfilesSpace from './ProfilesSpace.svelte';
   import ModulePreferenceGate from './ModulePreferenceGate.svelte';
   import ScenarioFacts from './ScenarioFacts.svelte';
   import { defaultScenario, isScenarioId, scenarioIds, scenarioKey, scenarios, type Scenario, type ScenarioId } from '../../exploration/scenarios';
@@ -81,7 +83,11 @@
 {#if current}
   {@const selected = current}
   {#snippet details()}
-    {#if children}
+    {#if route.id === 'profiles'}
+      <ProfilesSpace {epoch} scenario={scenarios[selected]} />
+    {:else if route.id === 'monitors'}
+      {#key selected}<MonitorSpace scenario={scenarios[selected]} scenarioId={selected} />{/key}
+    {:else if children}
       {@render children(scenarios[selected], selected)}
     {:else}
       <ScenarioFacts {route} scenario={scenarios[selected]} />
