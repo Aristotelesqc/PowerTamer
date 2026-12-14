@@ -52,8 +52,32 @@ pub enum FieldValue<'a> {
     I64(i64),
 }
 
+pub fn log_monitor_discovery_unknown(
+    logger: &Logger,
+    entry: &crate::journal::model::JournalEntry,
+    reason: &str,
+    error_code: Option<u32>,
+) {
+    let hash = crate::journal::model::resource_hash(&entry.resource_id);
+    let mut fields = vec![
+        ("record_id", FieldValue::Str(&entry.record_id)),
+        ("resource_hash", FieldValue::Str(&hash)),
+        ("outcome", FieldValue::Str("unknown")),
+        ("reason", FieldValue::Str(reason)),
+    ];
+    if let Some(since) = &entry.missing_since_utc {
+        fields.push(("missing_since_utc", FieldValue::Str(since)));
+    }
+    if let Some(code) = error_code {
+        fields.push(("error_code", FieldValue::U64(u64::from(code))));
+    }
+    logger.warn("monitor_recovery_discovery", &fields);
+}
+
 struct LoggerInner {
     dir: Option<PathBuf>,
+    #[cfg(all(windows, powertamer_mock))]
+    mock_stderr: bool,
     file_name: &'static str,
     file: Option<File>,
     current_size: u64,
@@ -109,6 +133,8 @@ impl Logger {
             contended_drops: AtomicU64::new(0),
             inner: Mutex::new(LoggerInner {
                 dir: dir.map(Path::to_path_buf),
+                #[cfg(all(windows, powertamer_mock))]
+                mock_stderr: false,
                 file_name: LOG_FILE_NAME,
                 file: None,
                 current_size: 0,
@@ -128,6 +154,16 @@ impl Logger {
                 fail_writes: false,
             }),
         }
+    }
+
+    /// Sends mock diagnostics to stderr without opening a log directory (ADR 0018 §6).
+    #[cfg(all(windows, powertamer_mock))]
+    pub fn mock_stderr() -> Self {
+        let mut logger = Self::open_or_degraded(None);
+        let inner = logger.inner.get_mut().expect("new logger");
+        inner.mock_stderr = true;
+        inner.degraded = false;
+        logger
     }
 
     /// Opens or creates `core.log` inside `dir` with explicit rotation limits.
@@ -186,6 +222,8 @@ impl Logger {
             contended_drops: AtomicU64::new(0),
             inner: Mutex::new(LoggerInner {
                 dir: Some(dir.to_path_buf()),
+                #[cfg(all(windows, powertamer_mock))]
+                mock_stderr: false,
                 file_name,
                 file: Some(file),
                 current_size,
@@ -349,6 +387,17 @@ impl LoggerInner {
         event: &str,
         fields: &[(&str, FieldValue<'_>)],
     ) {
+        #[cfg(all(windows, powertamer_mock))]
+        if self.mock_stderr {
+            let mut mock_fields = Vec::with_capacity(fields.len() + 1);
+            mock_fields.push(("origin", FieldValue::Str("mock")));
+            mock_fields.extend_from_slice(fields);
+            let line = format_json_line(ts, level, event, run_id, self.next_seq, &mock_fields);
+            crate::cli::write_stderr_line(&line);
+            self.next_seq = self.next_seq.saturating_add(1);
+            return;
+        }
+
         if self.dir.is_none() {
             self.degraded = true;
             self.dropped_lines = self.dropped_lines.saturating_add(1);

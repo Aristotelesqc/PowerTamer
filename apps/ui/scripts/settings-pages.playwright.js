@@ -836,7 +836,7 @@ async (page) => {
             await narrowNav.filter({ hasText: name }).click();
             await heading(name).waitFor();
             const fits = await main.evaluate((surface) => {
-              const elements = surface.querySelectorAll('.pt-card, .pt-expander, .pt-radio-group, .tier-overview');
+              const elements = surface.querySelectorAll('[data-ui-component="settings-card"], .pt-expander, .pt-radio-group, .tier-overview');
               return surface.scrollWidth <= surface.clientWidth + 1 &&
                 Array.from(elements).every((element) => !element.getClientRects().length ||
                   element.scrollWidth <= element.clientWidth + 1);

@@ -45,12 +45,14 @@ fn run() -> Result<(), String> {
         )
     })?;
     let app_dir = icons_dir.join("app");
+    let app_mock_dir = icons_dir.join("app-mock");
     let brand_dir = assets_dir.join("brand");
     let tray_dir = icons_dir.join("tray");
     let menu_dir = icons_dir.join("menu");
     let generated_dir = icons_dir.join("generated");
 
     let app_out = app::build_app_icons(&app_dir)?;
+    let app_mock_out = app::build_mock_app_icons(&app_mock_dir)?;
     let brand_out = brand::build_brand_assets(&brand_dir, &app_dir.join("app-256.svg"))?;
     let tray_out = tray::build_tray_icons(&tray_dir)?;
     let menu_out = menu::build_menu_icons(&menu_dir)?;
@@ -66,9 +68,10 @@ fn run() -> Result<(), String> {
         brand_out.font_faces
     );
 
-    let manifest = serialize_manifest(&app_out, &brand_out, &menu_out, &tray_out);
+    let manifest = serialize_manifest(&app_out, &app_mock_out, &brand_out, &menu_out, &tray_out);
     let mut expected = BTreeMap::new();
     expected.extend(app_out.files);
+    expected.extend(app_mock_out.files);
     expected.extend(brand_out.files);
     expected.extend(tray_out.files);
     expected.extend(menu_out.files);
@@ -90,6 +93,7 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Mode, String> {
 
 fn serialize_manifest(
     app_out: &app::AppBuildOutput,
+    app_mock_out: &app::AppBuildOutput,
     brand_out: &brand::BrandBuildOutput,
     menu_out: &menu::MenuBuildOutput,
     tray_out: &tray::TrayBuildOutput,
@@ -97,7 +101,7 @@ fn serialize_manifest(
     let mut out = String::new();
     out.push_str("{\n");
 
-    // Top-level keys are written in alphabetical order: app, brand, menu, rings, roles, tray.
+    // Top-level keys are written in alphabetical order: app, appMock, brand, menu, rings, roles, tray.
     out.push_str("  \"app\": [\n");
     for (idx, (size, source)) in app_out.manifest_entries.iter().enumerate() {
         let comma = if idx + 1 < app_out.manifest_entries.len() {
@@ -106,6 +110,21 @@ fn serialize_manifest(
             ""
         };
         // Writing to a String is infallible.
+        let _ = writeln!(
+            out,
+            "    {{ \"size\": {size}, \"source\": {} }}{comma}",
+            json::escape_string(source)
+        );
+    }
+    out.push_str("  ],\n");
+
+    out.push_str("  \"appMock\": [\n");
+    for (idx, (size, source)) in app_mock_out.manifest_entries.iter().enumerate() {
+        let comma = if idx + 1 < app_mock_out.manifest_entries.len() {
+            ","
+        } else {
+            ""
+        };
         let _ = writeln!(
             out,
             "    {{ \"size\": {size}, \"source\": {} }}{comma}",

@@ -15,6 +15,22 @@
     { "size": 96, "source": "app-256.svg" },
     { "size": 256, "source": "app-256.svg" }
   ],
+  "appMock": [
+    { "size": 16, "source": "app-mock-16.svg" },
+    { "size": 20, "source": "app-mock-24.svg" },
+    { "size": 24, "source": "app-mock-24.svg" },
+    { "size": 30, "source": "app-mock-32.svg" },
+    { "size": 32, "source": "app-mock-32.svg" },
+    { "size": 36, "source": "app-mock-48.svg" },
+    { "size": 40, "source": "app-mock-48.svg" },
+    { "size": 48, "source": "app-mock-48.svg" },
+    { "size": 60, "source": "app-mock-256.svg" },
+    { "size": 64, "source": "app-mock-256.svg" },
+    { "size": 72, "source": "app-mock-256.svg" },
+    { "size": 80, "source": "app-mock-256.svg" },
+    { "size": 96, "source": "app-mock-256.svg" },
+    { "size": 256, "source": "app-mock-256.svg" }
+  ],
   "brand": [
     { "output": "brand/banner-dark.png", "width": 1280, "height": 320, "source": "banner-dark.svg" },
     { "output": "brand/banner-dark@2x.png", "width": 2560, "height": 640, "source": "banner-dark.svg" },
@@ -41,7 +57,8 @@
     "accent",
     "critical",
     "caution",
-    "badgeSymbol"
+    "badgeSymbol",
+    "mockFill"
   ],
   "tray": {
     "badge-error-16": ["critical"],
@@ -71,6 +88,14 @@
     "tray-enabled-16": ["line", "accent"],
     "tray-enabled-20": ["line", "accent"],
     "tray-enabled-24": ["line", "backEdges", "accent"],
-    "tray-enabled-32": ["line", "backEdges", "accent"]
+    "tray-enabled-32": ["line", "backEdges", "accent"],
+    "tray-mock-disabled-16": ["line", "mockFill", "mockBolt"],
+    "tray-mock-disabled-20": ["line", "mockFill", "mockBolt"],
+    "tray-mock-disabled-24": ["line", "mockFill", "mockBolt"],
+    "tray-mock-disabled-32": ["line", "mockFill", "mockBolt"],
+    "tray-mock-enabled-16": ["line", "mockFill", "mockBolt"],
+    "tray-mock-enabled-20": ["line", "mockFill", "mockBolt"],
+    "tray-mock-enabled-24": ["line", "mockFill", "mockBolt"],
+    "tray-mock-enabled-32": ["line", "mockFill", "mockBolt"]
   }
 }

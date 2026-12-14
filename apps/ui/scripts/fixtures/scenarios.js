@@ -63,7 +63,7 @@ export const SCENARIO_IDS = Object.keys(browserScenarios);
 export const SCENARIO_INFO = Object.fromEntries(
   Object.entries(browserScenarios).map(([id, { description, pages }]) => [id, {
     description,
-    // The gallery and layout contract consume navigation positions.
+    // The layout contract consumes navigation positions.
     pages: pages.map((page) => integratedRoutes.findIndex((route) => route.id === page)),
   }]),
 );

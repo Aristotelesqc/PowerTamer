@@ -5,8 +5,8 @@ async (page, {
 } = {}) => {
   // Page layout contract for the settings destinations (#202 invariant catalogue).
   // On each destination, as first shown: settings cards share their left and right
-  // edges and never overlap, the controls of cards whose control shares the
-  // heading's row share their right edge, every card's heading sits on the 4 px grid (DESIGN.md) inside its card,
+  // edges and never overlap, the heading and control stay apart inside each card,
+  // every heading sits on the 4 px grid (DESIGN.md), v1 inline controls share their right edge,
   // and every Select is at least 32 px tall (DESIGN.md ComboBox). Runs in the
   // browser fixture (settings-pages.html) and in the isolated WebView2 mock window
   // (Capture-MockWindow.ps1 -GeometryTest). Destinations are reached by position,
@@ -53,43 +53,51 @@ async (page, {
             await setTextScale(1);
             await go(destination.index, width);
             await setTextScale(scale);
-            const cards = main.locator('.pt-card:visible');
+            const cards = main.locator('[data-ui-component="settings-card"]:visible');
             const subjects = { cards: adapter.all(cards) };
             const invariants = [
               { id: 'cards-left-aligned', kind: 'aligned', group: 'cards', edge: 'left' },
               { id: 'cards-right-aligned', kind: 'aligned', group: 'cards', edge: 'right' },
               { id: 'cards-apart', kind: 'no-overlap', group: 'cards' },
             ];
-            // Only controls that share their row with the card heading are compared:
-            // a narrow card wraps its control under the heading, start-aligned, by
-            // design (WinUI SettingsCard), so wrapped rows are left out, not excused.
-            const inline = await cards.evaluateAll((nodes) => nodes.map((card) => {
-              const control = card.querySelector(':scope > .pt-card-control');
-              const head = card.querySelector(':scope > .pt-card-heading');
-              if (card.dataset.variant === 'stacked' || !control || !head) return false;
-              return control.getBoundingClientRect().top < head.getBoundingClientRect().bottom - 0.5;
+            const slots = await cards.evaluateAll((nodes) => nodes.map((card) => {
+              const control = card.querySelector(':scope > [data-ui-slot="control"]');
+              const head = card.querySelector(':scope > [data-ui-slot="heading"]');
+              // v1 wraps a narrow row's control under its heading, start-aligned.
+              // v2 places controls in a separate footer at all widths.
+              const inline = card.dataset.uiVersion === 'v1' && card.dataset.variant !== 'stacked' &&
+                control && head && control.getBoundingClientRect().top < head.getBoundingClientRect().bottom - 0.5;
+              return { hasControl: Boolean(control), inline: Boolean(inline) };
             }));
-            const rowControls = inline.flatMap((value, index) => (value ? [index] : []));
+            const rowControls = slots.flatMap(({ inline }, index) => (inline ? [`control-${index}`] : []));
             if (rowControls.length > 1) {
-              for (const index of rowControls) subjects[`control-${index}`] = cards.nth(index).locator(':scope > .pt-card-control');
               invariants.push({
                 id: 'row-controls-right-aligned', kind: 'aligned', edge: 'right',
-                subjects: rowControls.map((index) => `control-${index}`),
+                subjects: rowControls,
               });
             }
-            const selects = main.locator('.pt-card select:visible');
+            const selects = cards.locator('select:visible');
             if (await selects.count()) {
               subjects.selects = adapter.all(selects);
               invariants.push({ id: 'selects-min-height', kind: 'min-size', group: 'selects', height: 32 });
             }
-            const count = await cards.count();
-            for (let index = 0; index < count; index += 1) {
-              subjects[`card-${index}`] = cards.nth(index);
-              subjects[`card-${index}-heading`] = cards.nth(index).locator(':scope > .pt-card-heading');
-              invariants.push({
-                id: `card-${index}-heading-on-grid`, kind: 'on-grid', grid: 4, edges: ['left'],
-                container: `card-${index}`, subject: `card-${index}-heading`,
-              });
+            for (const [index, { hasControl }] of slots.entries()) {
+              const card = `card-${index}`;
+              const head = `card-${index}-heading`;
+              const control = `control-${index}`;
+              subjects[card] = cards.nth(index);
+              subjects[head] = subjects[card].locator(':scope > [data-ui-slot="heading"]');
+              invariants.push(
+                { id: `${head}-on-grid`, kind: 'on-grid', grid: 4, edges: ['left'], container: card, subject: head },
+                { id: `${head}-contained`, kind: 'contained', container: card, subject: head },
+              );
+              if (hasControl) {
+                subjects[control] = subjects[card].locator(':scope > [data-ui-slot="control"]');
+                invariants.push(
+                  { id: `${control}-contained`, kind: 'contained', container: card, subject: control },
+                  { id: `${card}-slots-apart`, kind: 'no-overlap', subjects: [head, control] },
+                );
+              }
             }
             reports.push(await adapter.run({
               page,
