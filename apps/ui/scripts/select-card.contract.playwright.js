@@ -87,7 +87,7 @@ async (page, {
             await setTextScale(1);
             await go(target.index, width);
             await setTextScale(scale);
-            const card = main.locator(`.pt-card:has(${target.select})`).first();
+            const card = main.locator(`[data-ui-component="settings-card"]:has(${target.select})`).first();
             const states = order.map((value, position) => ({
               name: position === order.length - 1 ? `${value}-again` : value,
               apply: position === 0 ? undefined : () => choose(select, value),
@@ -97,7 +97,9 @@ async (page, {
               scenario: `select-card-${target.id}-${lang}-${width}${scale === 1 ? '' : `-text-${scale * 100}`}`,
               component: 'Select in SettingsCard',
               subjects: {
-                card, heading: card.locator('.pt-card-heading'), control: card.locator('.pt-card-control'), select,
+                card, select,
+                heading: card.locator(':scope > [data-ui-slot="heading"]'),
+                control: card.locator(':scope > [data-ui-slot="control"]'),
               },
               states,
               invariants: [

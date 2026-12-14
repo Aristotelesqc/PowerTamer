@@ -1,37 +1,80 @@
+import type { ExplorationRouteId } from './exploration';
 import type { SettingsPage } from './section-client';
 
 const integratedPages = ['status', 'tiers', 'keepAwake', 'general'] as const;
+const exploratoryPages = [
+  'status', 'processor', 'graphics', 'cooling', 'monitors', 'profiles', 'activity', 'control',
+] as const satisfies readonly ExplorationRouteId[];
 
-/** Scenario discovery for the browser laboratory. The fixture owns the simulated core operations. */
-export const browserScenarios = {
-  baseline: { description: 'The simulated core as it starts.', pages: integratedPages },
+type ScenarioAdapter = 'browser' | 'exploratory';
+type ScenarioEntry = { description: `preview-scenario-${string}-description` } & (
+  | { adapter: 'browser'; pages: readonly SettingsPage[] }
+  | { adapter: 'exploratory'; pages: readonly ExplorationRouteId[] }
+);
+
+/** Shared discovery metadata. Fixture operations and machine payloads stay in their adapters. */
+export const scenarioCatalogue = {
+  baseline: { adapter: 'browser', description: 'preview-scenario-baseline-description', pages: integratedPages },
   'keep-awake-crowded': {
-    description: 'Four competing keep-awake tools, one unknown, mixed freshness and activity.', pages: ['keepAwake'],
+    adapter: 'browser', description: 'preview-scenario-keep-awake-crowded-description', pages: ['keepAwake'],
   },
-  'keep-awake-unknown': { description: 'Competing tools could not be determined.', pages: ['keepAwake'] },
+  'keep-awake-unknown': {
+    adapter: 'browser', description: 'preview-scenario-keep-awake-unknown-description', pages: ['keepAwake'],
+  },
   'keep-awake-apply-failed': {
-    description: 'The setting is saved but the system refused to apply it.', pages: ['keepAwake'],
+    adapter: 'browser', description: 'preview-scenario-keep-awake-apply-failed-description', pages: ['keepAwake'],
   },
-  'tiers-unavailable': { description: 'The tier settings cannot be read.', pages: ['tiers'] },
-  'tiers-yielding': { description: 'Another owner controls the tiers: read only.', pages: ['tiers'] },
+  'tiers-unavailable': {
+    adapter: 'browser', description: 'preview-scenario-tiers-unavailable-description', pages: ['tiers'],
+  },
+  'tiers-yielding': { adapter: 'browser', description: 'preview-scenario-tiers-yielding-description', pages: ['tiers'] },
   'tiers-extreme-limits': {
-    description: 'Custom limits at the edges of their ranges, with the longest values.', pages: ['tiers'],
+    adapter: 'browser', description: 'preview-scenario-tiers-extreme-limits-description', pages: ['tiers'],
   },
   'general-yielding': {
-    description: 'The general settings are read only because the configuration cannot be read.', pages: ['general'],
+    adapter: 'browser', description: 'preview-scenario-general-yielding-description', pages: ['general'],
   },
-  'status-degraded': { description: 'A tier policy failed to apply; the cause is shown.', pages: ['status'] },
-  'status-unrecognized-cause': { description: 'The core reports a reason this window cannot explain.', pages: ['status'] },
-  disconnected: { description: 'The connection to the core was lost and re-established with a new epoch.', pages: integratedPages },
-} as const satisfies Record<string, { description: string; pages: readonly SettingsPage[] }>;
+  'status-degraded': {
+    adapter: 'browser', description: 'preview-scenario-status-degraded-description', pages: ['status'],
+  },
+  'status-unrecognized-cause': {
+    adapter: 'browser', description: 'preview-scenario-status-unrecognized-cause-description', pages: ['status'],
+  },
+  disconnected: { adapter: 'browser', description: 'preview-scenario-disconnected-description', pages: integratedPages },
+  hybrid: { adapter: 'exploratory', description: 'preview-scenario-hybrid-description', pages: exploratoryPages },
+  simple: { adapter: 'exploratory', description: 'preview-scenario-simple-description', pages: exploratoryPages },
+  'multi-gpu': { adapter: 'exploratory', description: 'preview-scenario-multi-gpu-description', pages: exploratoryPages },
+  'sensor-gaps': {
+    adapter: 'exploratory', description: 'preview-scenario-sensor-gaps-description', pages: exploratoryPages,
+  },
+  'external-control': {
+    adapter: 'exploratory', description: 'preview-scenario-external-control-description', pages: exploratoryPages,
+  },
+  'monitor-loss': {
+    adapter: 'exploratory', description: 'preview-scenario-monitor-loss-description', pages: exploratoryPages,
+  },
+  stale: { adapter: 'exploratory', description: 'preview-scenario-stale-description', pages: exploratoryPages },
+  'modules-off': {
+    adapter: 'exploratory', description: 'preview-scenario-modules-off-description', pages: exploratoryPages,
+  },
+  'source-recovery': {
+    adapter: 'exploratory', description: 'preview-scenario-source-recovery-description', pages: exploratoryPages,
+  },
+} as const satisfies Record<string, ScenarioEntry>;
 
-const defaultExploratoryScenario = 'hybrid';
-const exploratoryPages: readonly string[] = ['processor', 'graphics', 'cooling', 'monitors', 'profiles', 'control'];
+type Catalogue = typeof scenarioCatalogue;
+type CatalogueId = keyof Catalogue;
+export type ScenarioId<Adapter extends ScenarioAdapter = ScenarioAdapter> = {
+  [Id in CatalogueId]: Catalogue[Id]['adapter'] extends Adapter ? Id : never;
+}[CatalogueId];
 
-/** Scenario discovery for verified exploration. Labels come from the exploration catalogs by ID. */
+const entries = Object.entries(scenarioCatalogue);
+export const browserScenarios = Object.fromEntries(entries.filter(([, entry]) => entry.adapter === 'browser')) as
+  Pick<Catalogue, ScenarioId<'browser'>>;
+
+const machineEntries = entries.filter(([, entry]) => entry.adapter === 'exploratory');
 export const exploratoryScenarios = {
-  ids: [defaultExploratoryScenario, 'simple', 'multi-gpu', 'sensor-gaps', 'external-control', 'monitor-loss',
-    'stale', 'modules-off', 'source-recovery'],
-  defaultId: defaultExploratoryScenario,
-  pages: exploratoryPages,
+  ids: machineEntries.map(([id]) => id as ScenarioId<'exploratory'>),
+  defaultId: 'hybrid' satisfies ScenarioId<'exploratory'>,
+  pages: [...new Set(machineEntries.flatMap(([, entry]) => entry.pages))],
 } as const;

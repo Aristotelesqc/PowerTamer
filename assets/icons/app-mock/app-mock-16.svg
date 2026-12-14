@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16" fill="none">
+<!-- PowerTamer mock app icon (16 px, pixel-fitted and simplified). Fluent purple walls with #FCE100 bolt. -->
+<defs>
+  <clipPath id="clip">
+    <polygon points="3.5,1.5 14.5,1.5 14.5,12.5 12.5,14.5 1.5,14.5 1.5,3.5"/>
+  </clipPath>
+  <linearGradient id="wall-back" x1="7%" y1="25%" x2="93%" y2="75%">
+    <stop offset="0%" stop-color="#5E3196"/>
+    <stop offset="100%" stop-color="#4E2482"/>
+  </linearGradient>
+  <linearGradient id="wall-left" x1="7%" y1="25%" x2="93%" y2="75%">
+    <stop offset="0%" stop-color="#4E2682"/>
+    <stop offset="100%" stop-color="#3D1B6B"/>
+  </linearGradient>
+  <linearGradient id="wall-floor" x1="7%" y1="25%" x2="93%" y2="75%">
+    <stop offset="0%" stop-color="#3D1C6A"/>
+    <stop offset="100%" stop-color="#2E1255"/>
+  </linearGradient>
+  <linearGradient id="wall-right" x1="7%" y1="25%" x2="93%" y2="75%">
+    <stop offset="0%" stop-color="#572C8D"/>
+    <stop offset="100%" stop-color="#461F78"/>
+  </linearGradient>
+  <linearGradient id="glass-top" x1="7%" y1="25%" x2="93%" y2="75%">
+    <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.32"/>
+    <stop offset="100%" stop-color="#E5D9F5" stop-opacity="0.12"/>
+  </linearGradient>
+  <linearGradient id="glass-front" x1="7%" y1="25%" x2="93%" y2="75%">
+    <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.10"/>
+    <stop offset="100%" stop-color="#C9B2E8" stop-opacity="0.03"/>
+  </linearGradient>
+  <linearGradient id="bevel" x1="7%" y1="25%" x2="93%" y2="75%">
+    <stop offset="0%" stop-color="#B9A3D9"/>
+    <stop offset="100%" stop-color="#9B7EC6"/>
+  </linearGradient>
+  <linearGradient id="rim" x1="7%" y1="25%" x2="93%" y2="75%">
+    <stop offset="0%" stop-color="#8F6FC0"/>
+    <stop offset="100%" stop-color="#8B6BB8"/>
+  </linearGradient>
+</defs>
+<g clip-path="url(#clip)">
+  <polygon points="3.5,1.5 14.5,1.5 14.5,12.5 3.5,12.5" fill="url(#wall-back)"/>
+  <polygon points="1.5,3.5 3.5,1.5 3.5,12.5 1.5,14.5" fill="url(#wall-left)"/>
+  <polygon points="3.5,12.5 14.5,12.5 12.5,14.5 1.5,14.5" fill="url(#wall-floor)"/>
+  <polygon points="12.5,3.5 14.5,1.5 14.5,12.5 12.5,14.5" fill="url(#wall-right)"/>
+  <polygon points="8.5,5 5,9 7,9 6.5,12 10,8 8,8" fill="#FCE100"/>
+  <polygon points="3.5,1.5 14.5,1.5 12.5,3.5 1.5,3.5" fill="url(#glass-top)"/>
+  <polygon points="1.5,3.5 12.5,3.5 12.5,14.5 1.5,14.5" fill="url(#glass-front)"/>
+  <path d="M 1.5,3.5 L 12.5,3.5 L 14.5,1.5 M 12.5,3.5 L 12.5,14.5" stroke="url(#bevel)" stroke-width="1" stroke-opacity="0.7" stroke-linecap="round" stroke-linejoin="round"/>
+</g>
+<polygon points="3.5,1.5 14.5,1.5 14.5,12.5 12.5,14.5 1.5,14.5 1.5,3.5" stroke="url(#rim)" stroke-width="1" stroke-linejoin="round"/>
+</svg>

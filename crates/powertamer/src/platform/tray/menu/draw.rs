@@ -357,8 +357,14 @@ impl Layout {
         let mut rows = Vec::with_capacity(items.len());
         let mut dividers = Vec::new();
         for (index, item) in items.iter().enumerate() {
+            // The mock's simulation controls form their own group after the product commands.
+            #[cfg(powertamer_mock)]
+            let starts_simulation = item.action == Some(crate::tray::MenuAction::MockTogglePause);
+            #[cfg(not(powertamer_mock))]
+            let starts_simulation = false;
             if index > 0
-                && (item.action == Some(crate::tray::MenuAction::Quit)
+                && (starts_simulation
+                    || item.action == Some(crate::tray::MenuAction::Quit)
                     || (item.action.is_some() && items[index - 1].action.is_none()))
             {
                 dividers.push(RECT {

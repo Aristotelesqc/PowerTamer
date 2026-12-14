@@ -101,8 +101,8 @@ async (page, {
           await go(2, width);
           await setTextScale(scale);
           const toggle = main.getByRole('switch');
-          const card = main.locator('.pt-card:visible').last();
-          const restore = card.getByRole('button');
+          const card = main.locator('[data-ui-component="settings-card"]:visible').last();
+          const restore = card.locator(':scope > [data-ui-slot="control"]').getByRole('button');
           const dialog = page.locator('dialog.pt-dialog[open]');
           const flipped = await restore.getAttribute('aria-disabled') === 'true';
           const was = await toggle.isChecked();
