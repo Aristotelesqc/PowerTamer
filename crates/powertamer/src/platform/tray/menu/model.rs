@@ -27,6 +27,7 @@ pub(in crate::platform::tray) enum Icon {
 
 fn icon(action: MenuAction) -> Icon {
     match action {
+        MenuAction::OpenApp => Icon::Glyph(0xE8A7), // OpenInNewWindow.
         MenuAction::SetKeepAwake(_) => Icon::Coffee,
         MenuAction::OpenLogs => Icon::Glyph(0xE838), // FolderOpen.
         MenuAction::ToggleAutostart => Icon::Glyph(0xE7E8), // PowerButton: starts with Windows.
@@ -53,6 +54,7 @@ pub(in crate::platform::tray) fn items(
     has_logs_path: bool,
     autostart: AutostartItem,
     notice: Option<&str>,
+    ui_notice: Option<&str>,
     text: impl Fn(&str, Option<&str>) -> String,
 ) -> Vec<Item> {
     let status = state
@@ -71,6 +73,7 @@ pub(in crate::platform::tray) fn items(
             .chain(autostart.status_key().filter(|key| {
                 notice != Some("tray-status-autostart-pending") && notice != Some(*key)
             }))
+            .chain(ui_notice)
             .map(|key| Item {
                 label: text(key, None),
                 action: None,
@@ -80,6 +83,7 @@ pub(in crate::platform::tray) fn items(
             });
     let commands = MenuAction::all(state.keep_awake_enabled).map(|action| {
         let (key, enabled, checked) = match action {
+            MenuAction::OpenApp => (action.key(), true, None),
             MenuAction::SetKeepAwake(_) => (
                 action.key(),
                 state.can_toggle_keep_awake,
@@ -150,6 +154,7 @@ pub(in crate::platform::tray) fn mock_items(
             MenuAction::OpenLogs => (false, None),
             MenuAction::ToggleAutostart => (true, Some(autostart_enabled)),
             MenuAction::MockOpenSettings | MenuAction::Quit => (true, None),
+            MenuAction::OpenApp => (false, None),
         };
         Item {
             label: text(action.key()),
@@ -265,9 +270,14 @@ mod tests {
     fn menu_preserves_status_order_actions_and_check_state() {
         let state = TrayState::from_core(MonitorStatus::default(), false, true, false);
         let unknown = AutostartItem::default();
-        let rows = items(&state, false, unknown, unknown.status_key(), |key, _| {
-            key.to_owned()
-        });
+        let rows = items(
+            &state,
+            false,
+            unknown,
+            unknown.status_key(),
+            None,
+            |key, _| key.to_owned(),
+        );
         assert_eq!(
             rows.iter()
                 .take_while(|row| row.action.is_none())
@@ -282,10 +292,12 @@ mod tests {
             rows.iter().filter_map(|row| row.action).collect::<Vec<_>>(),
             MenuAction::all(state.keep_awake_enabled)
         );
-        assert_eq!(rows[2].checked, Some(true));
-        assert_eq!(rows[4].checked, Some(false));
-        assert!(rows[..5].iter().all(|row| !row.enabled));
-        assert!(rows[5].enabled);
+        assert!(rows[2].enabled);
+        assert_eq!(rows[3].checked, Some(true));
+        assert_eq!(rows[5].checked, Some(false));
+        assert!(rows[..2].iter().all(|row| !row.enabled));
+        assert!(rows[3..6].iter().all(|row| !row.enabled));
+        assert!(rows[6].enabled);
 
         let degraded = TrayState::from_core(
             MonitorStatus {
@@ -301,16 +313,19 @@ mod tests {
             true,
             unknown,
             Some("tray-status-autostart-pending"),
+            Some("tray-status-ui-launch-failed"),
             |key, _| key.to_owned(),
         );
         assert_eq!(rows[1].label, "tray-status-autostart-pending");
+        assert_eq!(rows[2].label, "tray-status-ui-launch-failed");
         assert_eq!(rows[0].label, "tray-status-journal-degraded");
         assert_eq!(
             rows.iter()
-                .skip(2)
+                .skip(3)
                 .map(|row| row.label.as_str())
                 .collect::<Vec<_>>(),
             [
+                "tray-open-app",
                 "tray-keep-awake",
                 "tray-open-logs",
                 "tray-autostart",
@@ -323,9 +338,14 @@ mod tests {
     fn commands_have_distinct_icons_and_status_rows_have_none() {
         let state = TrayState::from_core(MonitorStatus::default(), false, true, false);
         let unknown = AutostartItem::default();
-        let rows = items(&state, true, unknown, unknown.status_key(), |key, _| {
-            key.to_owned()
-        });
+        let rows = items(
+            &state,
+            true,
+            unknown,
+            unknown.status_key(),
+            None,
+            |key, _| key.to_owned(),
+        );
         assert!(
             rows.iter()
                 .filter(|row| row.action.is_none())
@@ -344,15 +364,21 @@ mod tests {
     #[test]
     fn navigation_wraps_and_skips_disabled_items() {
         let state = TrayState::from_core(MonitorStatus::default(), false, false, true);
-        let rows = items(&state, false, AutostartItem::default(), None, |key, _| {
-            key.to_owned()
-        });
+        let rows = items(
+            &state,
+            false,
+            AutostartItem::default(),
+            None,
+            None,
+            |key, _| key.to_owned(),
+        );
         assert_eq!(navigate(&rows, None, Direction::First), Some(1));
-        assert_eq!(navigate(&rows, None, Direction::Last), Some(4));
-        assert_eq!(navigate(&rows, Some(4), Direction::Next), Some(1));
-        assert_eq!(navigate(&rows, Some(1), Direction::Next), Some(4));
-        assert_eq!(navigate(&rows, Some(1), Direction::Previous), Some(4));
-        assert_eq!(navigate(&rows, None, Direction::Previous), Some(4));
+        assert_eq!(navigate(&rows, None, Direction::Last), Some(5));
+        assert_eq!(navigate(&rows, Some(5), Direction::Next), Some(1));
+        assert_eq!(navigate(&rows, Some(1), Direction::Next), Some(2));
+        assert_eq!(navigate(&rows, Some(2), Direction::Next), Some(5));
+        assert_eq!(navigate(&rows, Some(1), Direction::Previous), Some(5));
+        assert_eq!(navigate(&rows, None, Direction::Previous), Some(5));
         assert_eq!(navigate(&[], None, Direction::Next), None);
     }
 

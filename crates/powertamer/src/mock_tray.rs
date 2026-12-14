@@ -5,16 +5,15 @@ use crate::log::{FieldValue, Logger};
 use crate::mock::{MockTrayView, Scenario, Scenarios};
 use crate::platform::messages::{WM_APP_MOCK_SYNC, WM_TRAY_CALLBACK};
 use crate::platform::tray::{
-    Adapter, MenuModel, MenuRequest, dismiss_menu, is_immersive_color_set, opens_mock_menu,
+    Adapter, MenuModel, MenuRequest, activates_mock_icon, dismiss_menu, is_immersive_color_set,
+    opens_mock_menu,
 };
 use crate::tray::{Badge, MenuAction, Presentation, Refresh, TrayState};
-use crate::{pipe, pipe::MockPipeError};
+use crate::{pipe, pipe::MockPipeError, ui_launcher};
 use powertamer_contracts::{MockPipeTag, MockProfile, Tier};
 use std::cell::{Cell, RefCell};
 use std::ffi::OsStr;
 use std::os::windows::ffi::OsStrExt;
-use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::ptr::null_mut;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -277,7 +276,11 @@ impl<'a> MockWindowContext<'a> {
 
         match selected {
             Ok(Some(action)) => {
-                if invalidated && !matches!(action, MenuAction::Quit | MenuAction::MockOpenSettings)
+                if invalidated
+                    && !matches!(
+                        action,
+                        MenuAction::Quit | MenuAction::MockOpenSettings | MenuAction::OpenApp
+                    )
                 {
                     return;
                 }
@@ -325,7 +328,9 @@ impl<'a> MockWindowContext<'a> {
                 // In-memory simulated toggle only; never writes real HKCU\...\Run or tasks.
                 self.autostart_enabled.set(!self.autostart_enabled.get());
             }
-            MenuAction::MockOpenSettings => launch_mock_ui(&self.tag, self.profile, self.logger),
+            MenuAction::MockOpenSettings | MenuAction::OpenApp => {
+                let _ = ui_launcher::launch_mock_ui(&self.tag, self.profile, self.logger);
+            }
             MenuAction::Quit => {
                 // SAFETY: Terminates only this isolated mock process message loop.
                 unsafe { PostQuitMessage(0) };
@@ -391,48 +396,6 @@ pub(crate) fn mock_tray_state_from_view(view: &MockTrayView) -> TrayState {
     TrayState::for_mock(view.tiers_enabled, badge, view.keep_awake_enabled)
 }
 
-pub(crate) fn sibling_ui_exe(current_exe: &Path) -> PathBuf {
-    current_exe.with_file_name("powertamer-ui.exe")
-}
-
-pub(crate) fn sibling_ui_args(tag: &MockPipeTag, profile: MockProfile) -> [String; 2] {
-    [
-        format!("--mock-pipe={}", tag.as_str()),
-        format!("--mock-profile={}", profile.as_str()),
-    ]
-}
-
-fn launch_mock_ui(tag: &MockPipeTag, profile: MockProfile, logger: &Logger) {
-    let Ok(current_exe) = std::env::current_exe() else {
-        logger.warn(
-            "mock_ui_launch_failed",
-            &[("reason", FieldValue::Str("current_exe"))],
-        );
-        return;
-    };
-    let ui_exe = sibling_ui_exe(&current_exe);
-    if !ui_exe.is_file() {
-        logger.warn(
-            "mock_ui_launch_failed",
-            &[("reason", FieldValue::Str("missing_sibling_exe"))],
-        );
-        return;
-    }
-    let args = sibling_ui_args(tag, profile);
-    if let Err(err) = Command::new(ui_exe).args(args).spawn() {
-        logger.warn(
-            "mock_ui_launch_failed",
-            &[
-                ("reason", FieldValue::Str("spawn")),
-                (
-                    "os_code",
-                    FieldValue::I64(i64::from(err.raw_os_error().unwrap_or(0))),
-                ),
-            ],
-        );
-    }
-}
-
 unsafe extern "system" fn window_proc(
     hwnd: HWND,
     msg: u32,
@@ -472,6 +435,8 @@ unsafe extern "system" fn window_proc(
             if opens_mock_menu(lparam) {
                 let request = MenuRequest::from_mock_callback(hwnd, wparam, lparam);
                 ctx.handle_tray_menu(hwnd, request);
+            } else if activates_mock_icon(lparam) {
+                let _ = ui_launcher::launch_mock_ui(&ctx.tag, ctx.profile, ctx.logger);
             }
             0
         }
@@ -555,22 +520,5 @@ mod tests {
         let mut drowsy = base;
         drowsy.effective_tier = Tier::Drowsy;
         assert_eq!(mock_tier_key(&drowsy), "tray-mock-tier-drowsy");
-    }
-
-    #[test]
-    fn builds_sibling_ui_executable_path_and_flags() {
-        let exe = Path::new(r"C:\Program Files\PowerTamer\powertamer.exe");
-        assert_eq!(
-            sibling_ui_exe(exe),
-            PathBuf::from(r"C:\Program Files\PowerTamer\powertamer-ui.exe")
-        );
-        let tag = MockPipeTag::parse("preview-a").unwrap();
-        assert_eq!(
-            sibling_ui_args(&tag, MockProfile::Exploratory),
-            [
-                "--mock-pipe=preview-a".to_string(),
-                "--mock-profile=exploratory".to_string(),
-            ]
-        );
     }
 }

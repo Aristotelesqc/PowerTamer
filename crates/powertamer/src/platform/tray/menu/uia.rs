@@ -713,6 +713,7 @@ mod tests {
             false,
             AutostartItem::default(),
             None,
+            None,
             |key, _| key.to_owned(),
         );
         let work = RECT {

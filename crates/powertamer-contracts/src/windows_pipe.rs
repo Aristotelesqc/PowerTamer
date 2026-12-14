@@ -102,6 +102,26 @@ pub fn resolve_pipe_name(
     }
 }
 
+pub fn ui_instance_key(
+    target: &PipeTarget,
+    session: Option<u32>,
+) -> Result<String, MissingSessionId> {
+    match target {
+        PipeTarget::Real => {
+            let suffix = session.map_or_else(|| "unknown".into(), |id| id.to_string());
+            Ok(format!("PowerTamer.UI.Real.s{suffix}"))
+        }
+        PipeTarget::Mock(tag, profile) => {
+            let session = session.ok_or(MissingSessionId)?;
+            Ok(format!(
+                "PowerTamer.UI.Mock.s{session}.{}.{}",
+                tag.as_str(),
+                profile.as_str()
+            ))
+        }
+    }
+}
+
 struct LocalAllocation(*mut c_void);
 
 impl Drop for LocalAllocation {
@@ -426,6 +446,19 @@ mod tests {
         );
         assert_eq!(mock_pipe_name(None, &tag), Err(MissingSessionId));
         assert_eq!(resolve_pipe_name(&mock, None), Err(MissingSessionId));
+        assert_eq!(
+            ui_instance_key(&real, Some(42)).unwrap(),
+            "PowerTamer.UI.Real.s42"
+        );
+        assert_eq!(
+            ui_instance_key(&real, None).unwrap(),
+            "PowerTamer.UI.Real.sunknown"
+        );
+        assert_eq!(
+            ui_instance_key(&mock, Some(42)).unwrap(),
+            "PowerTamer.UI.Mock.s42.tag-a.exploratory"
+        );
+        assert_eq!(ui_instance_key(&mock, None), Err(MissingSessionId));
     }
 
     #[test]

@@ -276,6 +276,7 @@ pub fn tray_utf16<const N: usize>(text: &str) -> [u16; N] {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MenuAction {
+    OpenApp,
     SetKeepAwake(bool),
     OpenLogs,
     ToggleAutostart,
@@ -293,8 +294,9 @@ pub enum MenuAction {
 }
 
 impl MenuAction {
-    pub const fn all(keep_awake_enabled: bool) -> [Self; 4] {
+    pub const fn all(keep_awake_enabled: bool) -> [Self; 5] {
         [
+            Self::OpenApp,
             Self::SetKeepAwake(!keep_awake_enabled),
             Self::OpenLogs,
             Self::ToggleAutostart,
@@ -319,6 +321,7 @@ impl MenuAction {
 
     pub const fn key(self) -> &'static str {
         match self {
+            Self::OpenApp => "tray-open-app",
             Self::SetKeepAwake(_) => "tray-keep-awake",
             Self::OpenLogs => "tray-open-logs",
             Self::ToggleAutostart => "tray-autostart",
@@ -338,6 +341,7 @@ impl MenuAction {
 
     pub const fn code(self) -> &'static str {
         match self {
+            Self::OpenApp => "open_app",
             Self::SetKeepAwake(_) => "toggle_keep_awake",
             Self::OpenLogs => "open_logs",
             Self::ToggleAutostart => "toggle_autostart",
