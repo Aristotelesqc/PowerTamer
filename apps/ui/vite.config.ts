@@ -2,6 +2,7 @@ import { fileURLToPath } from 'node:url';
 import { svelte } from '@sveltejs/vite-plugin-svelte';
 import { defineConfig } from 'vite';
 import { explorationAllowed } from './channel';
+import { exploratoryScenarios } from './src/scenario-catalogue';
 import { componentManifest } from './components.manifest.ts';
 
 const uiPath = (path: string) => fileURLToPath(new URL(path, import.meta.url));
@@ -21,7 +22,11 @@ const labCardVersion = componentManifest['settings-card'] === 'v1' ? 'v2' : 'v1'
 const exploration = explorationAllowed(process.env);
 
 export default defineConfig({
-  define: { __PT_EXPLORATION__: JSON.stringify(exploration) },
+  define: {
+    __PT_EXPLORATION__: JSON.stringify(exploration),
+    // Project only the machine selector metadata into mock-capable app builds.
+    __PT_EXPLORATORY_SCENARIOS__: JSON.stringify(exploration ? exploratoryScenarios : null),
+  },
   plugins: [svelte()],
   resolve: {
     alias: {

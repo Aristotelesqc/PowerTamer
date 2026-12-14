@@ -2,11 +2,13 @@ import { emit } from '@tauri-apps/api/event';
 import { mockIPC } from '@tauri-apps/api/mocks';
 import { mount } from 'svelte';
 import SettingsView from '../../src/views/SettingsView.svelte';
-import { SCENARIO_IDS, SCENARIO_INFO, SCENARIOS } from './scenarios.js';
+import { SCENARIO_IDS, SCENARIO_INFO, scenarioOperations } from './scenarios.js';
 import { realSettingsSnapshots, setting } from './settings-snapshots.js';
 import '../../src/styles/index.css';
 
 let epoch = 1;
+let connected = true;
+const experimental = new Map();
 const requests = [];
 const tierBounds = {
   away_idle_override_sec: [60, 7200],
@@ -79,6 +81,8 @@ async function change(section, update) {
 }
 
 async function disconnect() {
+  connected = false;
+  experimental.clear();
   await emit('sections-resynced', null);
   epoch++;
   for (const [section, before] of sections) {
@@ -86,12 +90,33 @@ async function disconnect() {
   }
 }
 
-const resync = () => emit('sections-resynced', { sections: [...sections.values()] });
+const resync = () => {
+  connected = true;
+  return emit('sections-resynced', { sections: [...sections.values()] });
+};
 
 let nextWrite;
+let rejectExplorationWrite = false;
 // nextWrite('hold') keeps the next write pending, as a busy state, until releaseWrite().
 let releaseWrite;
-mockIPC(async (command, { params } = {}) => {
+mockIPC(async (command, { params, connectionEpoch, key, value } = {}) => {
+  if (command.startsWith('exploration_')) {
+    const profile = new URLSearchParams(location.search).get('profile');
+    const eligible = connected && profile === 'exploratory';
+    if (command === 'exploration_admission') {
+      return { eligible, profile, connection_epoch: eligible ? String(epoch) : null };
+    }
+    if (!eligible || connectionEpoch !== String(epoch)) throw new Error('Unverified fixture generation');
+    if (command === 'exploration_get') return experimental.get(key) ?? null;
+    if (command === 'exploration_set') {
+      if (rejectExplorationWrite) {
+        rejectExplorationWrite = false;
+        throw new Error('Exploration write rejected by fixture');
+      }
+      experimental.set(key, value);
+      return;
+    }
+  }
   if (command === 'section_list' || command === 'section_get') {
     reads.push({ command, params });
     return command === 'section_list' ? { sections: [...sections.values()] } : sections.get(params.section);
@@ -196,9 +221,8 @@ window.settingsFixture = {
   scenarioInfo: SCENARIO_INFO,
   // Puts the simulated core in a named scenario (scenarios.js); resolves once it is applied.
   async applyScenario(id) {
-    const scenario = SCENARIOS[id];
-    if (!scenario) throw new Error(`Unknown scenario ${id}. Known: ${SCENARIO_IDS.join(', ')}`);
-    await scenario.apply({ hooks: window.settingsFixture });
+    if (!Object.hasOwn(SCENARIO_INFO, id)) throw new Error(`Unknown scenario ${id}. Known: ${SCENARIO_IDS.join(', ')}`);
+    await scenarioOperations[id](window.settingsFixture);
   },
   disconnect,
   resync,
@@ -207,6 +231,7 @@ window.settingsFixture = {
     await resync();
   },
   emptyBaseline: () => emit('sections-resynced', { sections: [] }),
+  rejectNextExplorationWrite: () => { rejectExplorationWrite = true; },
   nextWrite: (outcome) => { nextWrite = outcome; },
   releaseWrite: () => {
     const release = releaseWrite;
