@@ -12,15 +12,7 @@
   <h2 id={heading}>{t('exploration-scenario-facts')}</h2>
   <dl>
     <div><dt>{t('exploration-profile')}</dt><dd>{profile}</dd></div>
-    {#if route.id === 'monitors'}
-      {#each scenario.monitors as monitor (monitor.id)}
-        <div><dt>{t('exploration-monitor-' + monitor.id)}</dt>
-          <dd>{t('exploration-monitor-detail', {
-            width: monitor.resolution[0], height: monitor.resolution[1],
-            state: t('exploration-monitor-' + monitor.state),
-          })}</dd></div>
-      {/each}
-    {:else if route.id === 'control'}
+    {#if route.id === 'control'}
       <div><dt>{t('exploration-processor-owner')}</dt><dd>{t('exploration-owner-' + scenario.processor.owner)}</dd></div>
       <div><dt>{t('exploration-fan-control')}</dt><dd>{t('exploration-fan-' + scenario.cooling.control)}</dd></div>
     {:else}
