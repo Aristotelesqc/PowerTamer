@@ -8,10 +8,10 @@ import { fileURLToPath } from 'node:url';
 import { FluentBundle, FluentResource } from '@fluent/bundle';
 import { explorationAllowed } from '../channel.ts';
 import { integratedRoutes, resolveRoutes } from '../src/routes.ts';
-import { browserScenarios, exploratoryScenarios } from '../src/scenario-catalogue.ts';
+import { browserScenarios, exploratoryScenarios, scenarioCatalogue } from '../src/scenario-catalogue.ts';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
-const locales = (code) => readFileSync(join(root, '../../locales', code, 'exploration.ftl'), 'utf8');
+const locales = (code, section = 'exploration') => readFileSync(join(root, '../../locales', code, `${section}.ftl`), 'utf8');
 
 function build(channel, debug = false) {
   const out = mkdtempSync(join(tmpdir(), 'pt-ui-'));
@@ -57,17 +57,40 @@ test('exploration catalogs define the same messages in both languages', () => {
   assert.deepEqual(ids(locales('fr')), ids(locales('en')));
 });
 
-test('exploratory scenario discovery has a default, known routes and localized labels', () => {
+test('one catalogue partitions scenario IDs and defines their applicability', () => {
   const { ids, defaultId, pages } = exploratoryScenarios;
-  assert.equal(new Set(ids).size, ids.length);
+  const browserIds = Object.keys(browserScenarios);
+  const allIds = [...browserIds, ...ids];
+  assert.equal(new Set(allIds).size, allIds.length);
+  assert.deepEqual([...allIds].sort(), Object.keys(scenarioCatalogue).sort());
   assert.ok(ids.includes(defaultId));
   const routeSource = readFileSync(join(root, 'src/exploration/index.ts'), 'utf8');
-  const routeIds = [...routeSource.matchAll(/kind: 'exploratory', id: '([a-z]+)'/g)].map((match) => match[1]);
+  const routeIds = [...routeSource.matchAll(/kind: '(?:integrated|exploratory)', id: '(\w+)'/g)].map((match) => match[1]);
   for (const page of pages) assert.ok(routeIds.includes(page), page);
+  assert.ok(pages.includes('status'), 'Home route');
+  assert.ok(pages.includes('activity'), 'Activity route');
+  for (const id of ids) {
+    assert.equal(scenarioCatalogue[id].adapter, 'exploratory');
+    assert.deepEqual(scenarioCatalogue[id].pages, pages, `${id} applies to all machine views`);
+  }
+  for (const id of browserIds) assert.equal(scenarioCatalogue[id].adapter, 'browser');
+});
+
+test('the gallery and machine selector can resolve all scenario messages in both languages', () => {
+  const galleryKeys = ['preview-harness-scenarios-exploratory-only',
+    ...Object.values(scenarioCatalogue).map(({ description }) => description)];
+  assert.equal(new Set(galleryKeys).size, galleryKeys.length);
   for (const locale of ['en', 'fr']) {
     const bundle = new FluentBundle(locale);
+    assert.deepEqual(bundle.addResource(new FluentResource(locales(locale, 'ui-preview'))), []);
     assert.deepEqual(bundle.addResource(new FluentResource(locales(locale))), []);
-    for (const id of ids) assert.ok(bundle.hasMessage(`exploration-scenario-${id}`), `${locale}: ${id}`);
+    for (const key of [...galleryKeys, ...exploratoryScenarios.ids.map((id) => `exploration-scenario-${id}`)]) {
+      const message = bundle.getMessage(key);
+      assert.ok(message?.value, `${locale}: ${key}`);
+      const errors = [];
+      assert.ok(bundle.formatPattern(message.value, undefined, errors).trim(), `${locale}: ${key}`);
+      assert.deepEqual(errors, [], `${locale}: ${key}`);
+    }
   }
 });
 
@@ -111,7 +134,8 @@ test('stable bundles contain no exploratory content; mock-capable bundles do', {
   const mockIdentity = ['ui-window-title-simulated', 'ui-mock-disconnected-message', 'ui-simulated-message',
     'PowerTamer (Simulated)', 'Données simulées'];
   const markers = ['exploration-nav-cooling', 'exploration-summary-cooling', 'Who controls what', 'exploration-scenario-title',
-    'scenario.selected', 'profile-preview-select', 'monitor-inspect-diagnostic', ...exploratoryScenarios.ids.map((id) => `exploration-scenario-${id}`), ...mockIdentity];
+    'scenario.selected', 'profile-preview-select', 'monitor-inspect-diagnostic',
+    ...exploratoryScenarios.ids.flatMap((id) => [`exploration-scenario-${id}`, scenarioCatalogue[id].description]), ...mockIdentity];
   for (const debug of [false, true]) {
     const stable = build('stable', debug);
     assert.equal(stable.hasSourceMaps, false, 'stable bundle includes source maps');

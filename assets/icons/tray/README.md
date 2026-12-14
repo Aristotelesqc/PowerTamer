@@ -20,6 +20,22 @@ The build tool (`powertamer-icon-build`) isolates the colour-role hex literals f
    - The lightning bolt stays fully readable on Enabled (zero pixels clipped at 24 px; at most a corner graze on one pixel of the lower-right slant at 16/20/32 px, leaving every bolt tip intact).
    - The Disabled diagonal slash remains clearly visible across the top-left 60 % of the icon (crossing the top-left cube corner and the full lightning bolt) even when a badge erases the bottom-right corner.
 
+### Mock tray glyphs
+
+`tray-mock-{enabled,disabled}-<size>.svg` uses `mockFill` (`#744DA9`) for the filled purple cube,
+`line` for the cube edges and disabled slash, and `mockBolt` for the fixed yellow bolt (`#FCE100`).
+The generator tokenizes `#FCE100` as `mockBolt` in mock tray sources before substituting the
+theme roles. Use the `caution` literal `#FCE100` only for the shared Warning badge source.
+The bolt and purple fill have **4.71:1** contrast on both light and dark taskbars. Against the
+reference taskbar backgrounds the fill has **2.62:1** contrast in dark and **5.60:1** in light.
+The cube outline provides the edge contrast listed for `line` below.
+
+Contrast Themes use a separate `<stem>.hc.png` silhouette with a transparent bolt. The SVG
+bolt's `data-hc-transform` scales the 16 and 20 px cutouts and positions each size clear of the
+shared badge halo. The same silhouette and disabled slash apply with or without a badge. The
+solid cube and the cutout have **21.00:1** contrast on the reference `hc-white` and `hc-black`
+backgrounds. Windows supplies the foreground and background in runtime Contrast Themes.
+
 ## Badge Priority Order
 
 At most one badge is shown at a time. When multiple conditions apply, the core picks the highest-priority (lowest-numbered) badge:

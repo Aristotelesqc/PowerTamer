@@ -1,11 +1,12 @@
-import { exploratoryScenarios } from '../scenario-catalogue';
+import type { ScenarioId as CatalogueScenarioId } from '../scenario-catalogue';
 
 /** Connection-scoped adapter key for the selected machine scenario. */
 export const scenarioKey = 'scenario.selected';
 
-export const scenarioIds = exploratoryScenarios.ids;
-export type ScenarioId = (typeof scenarioIds)[number];
-export const defaultScenario = exploratoryScenarios.defaultId;
+export const scenarioIds = __PT_EXPLORATORY_SCENARIOS__.ids;
+export const scenarioPages = __PT_EXPLORATORY_SCENARIOS__.pages;
+export type ScenarioId = CatalogueScenarioId<'exploratory'>;
+export const defaultScenario = __PT_EXPLORATORY_SCENARIOS__.defaultId;
 
 export type Reading<T> =
   | { state: 'fresh' | 'stale'; value: T }

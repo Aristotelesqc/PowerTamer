@@ -62,7 +62,7 @@ async (page, {
               const collapsed = main.locator('.pt-expander [aria-expanded="false"]:visible');
               while (await collapsed.count()) await collapsed.first().click();
               await setTextScale(scale);
-              const cards = main.locator('.pt-card:visible');
+              const cards = main.locator('[data-ui-component="settings-card"]:visible');
               const subjects = { cards: adapter.all(cards) };
               const invariants = [
                 { id: 'cards-left-aligned', kind: 'aligned', group: 'cards', edge: 'left' },
@@ -72,7 +72,7 @@ async (page, {
               const count = await cards.count();
               for (let card = 0; card < count; card += 1) {
                 subjects[`card-${card}`] = cards.nth(card);
-                subjects[`card-${card}-heading`] = cards.nth(card).locator(':scope > .pt-card-heading');
+                subjects[`card-${card}-heading`] = cards.nth(card).locator(':scope > [data-ui-slot="heading"]');
                 invariants.push(
                   { id: `card-${card}-no-inline-overflow`, kind: 'no-overflow', subject: `card-${card}`, axis: 'inline' },
                   {

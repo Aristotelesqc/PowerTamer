@@ -7,7 +7,7 @@ async (page, { geometry, revision, command, fixtureHooks = false, captures } = {
   const language = main.locator('[data-setting="locale"]').getByRole('combobox');
   const chooser = main.getByRole('combobox', { name: /^(Machine scenario|Scénario de la machine)$/ });
   const names = {
-    en: { settings: 'Settings', processor: 'Processor', graphics: 'Graphics', cooling: 'Cooling', monitors: 'Monitors', control: 'Who controls what', profiles: 'Profiles' },
+    en: { settings: 'Settings', status: 'Home', activity: 'Activity', processor: 'Processor', graphics: 'Graphics', cooling: 'Cooling', monitors: 'Monitors', control: 'Who controls what', profiles: 'Profiles' },
     fr: { settings: 'Paramètres', processor: 'Processeur', graphics: 'Graphique', cooling: 'Refroidissement', monitors: 'Moniteurs', control: 'Qui contrôle quoi', profiles: 'Profils' },
   };
   let lang = 'en';
@@ -33,6 +33,29 @@ async (page, { geometry, revision, command, fixtureHooks = false, captures } = {
   async function choose(id) {
     await chooser.selectOption(id);
     await selection(id);
+  }
+  async function checkScenarioOptions() {
+    const { expected, fixtureIds, browserFixtureIds, key } = await page.evaluate(async () => {
+      const { exploratoryScenarios } = await import('/src/scenario-catalogue.ts');
+      const { scenarios, scenarioKey } = await import('/src/exploration/scenarios.ts');
+      const { scenarioOperations } = await import('/scripts/fixtures/scenarios.js');
+      const { t } = await import('/src/i18n.svelte.ts');
+      return {
+        expected: exploratoryScenarios.ids.map((id) => [id, t('exploration-scenario-' + id)]),
+        fixtureIds: Object.keys(scenarios),
+        browserFixtureIds: Object.keys(scenarioOperations),
+        key: scenarioKey,
+      };
+    });
+    const options = await chooser.locator('option:not([value=""])')
+      .evaluateAll((nodes) => nodes.map((node) => [node.value, node.textContent]));
+    const ids = expected.map(([id]) => id);
+    if (JSON.stringify(options) !== JSON.stringify(expected) || JSON.stringify(fixtureIds.sort()) !== JSON.stringify(ids.sort())) {
+      throw new Error('Exploratory scenario catalogue, fixtures and localized selector must agree');
+    }
+    const allFixtureIds = [...fixtureIds, ...browserFixtureIds];
+    if (new Set(allFixtureIds).size !== allFixtureIds.length) throw new Error('Scenario IDs must be unique across fixture adapters');
+    if (key !== 'scenario.selected') throw new Error('The scenario selection adapter key changed');
   }
   async function screenshot(tag, theme) {
     if (!captures) return;
@@ -64,21 +87,18 @@ async (page, { geometry, revision, command, fixtureHooks = false, captures } = {
 
   await setLanguage('en');
   await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' });
+  if (fixtureHooks) {
+    for (const route of ['status', 'activity']) {
+      await open(route);
+      if (await chooser.count()) throw new Error(`${route} must keep its current view pending its scenario implementation`);
+    }
+  }
   await open('processor');
   await selection('hybrid');
   await main.getByText('Performance cores', { exact: true }).waitFor();
   await main.getByText('Efficiency cores', { exact: true }).waitFor();
   if (fixtureHooks) {
-    const { ids, fixtureIds, key } = await page.evaluate(async () => {
-      const { exploratoryScenarios } = await import('/src/scenario-catalogue.ts');
-      const { scenarios, scenarioKey } = await import('/src/exploration/scenarios.ts');
-      return { ids: exploratoryScenarios.ids, fixtureIds: Object.keys(scenarios), key: scenarioKey };
-    });
-    const options = await chooser.locator('option:not([value=""])').evaluateAll((nodes) => nodes.map((node) => node.value));
-    if (JSON.stringify(options) !== JSON.stringify(ids) || JSON.stringify(fixtureIds.sort()) !== JSON.stringify([...ids].sort())) {
-      throw new Error('Exploratory scenario catalogue, selector and fixtures must agree');
-    }
-    if (key !== 'scenario.selected') throw new Error('The scenario selection adapter key changed');
+    await checkScenarioOptions();
     const stack = main.locator('.scenario-status');
     const live = main.getByRole('status').and(main.locator('.u-sr-only'));
     const failure = 'The scenario could not be changed. Try again.';
@@ -177,6 +197,7 @@ async (page, { geometry, revision, command, fixtureHooks = false, captures } = {
   await checkGeometry('graphics', 480, 200, 'light');
   await setLanguage('fr');
   await checkGeometry('monitors', 960, 100, 'dark');
+  if (fixtureHooks) await checkScenarioOptions();
   await choose('monitor-loss');
   await main.getByRole('combobox', { name: 'Moniteur à examiner' }).selectOption('secondary');
   await main.getByText('Écran introuvable', { exact: true }).waitFor();

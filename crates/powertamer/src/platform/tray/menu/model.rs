@@ -28,10 +28,19 @@ pub(in crate::platform::tray) enum Icon {
 fn icon(action: MenuAction) -> Icon {
     match action {
         MenuAction::SetKeepAwake(_) => Icon::Coffee,
-        MenuAction::RestoreMonitors => Icon::Glyph(0xE7F4), // TVMonitor.
-        MenuAction::OpenLogs => Icon::Glyph(0xE838),        // FolderOpen.
+        MenuAction::OpenLogs => Icon::Glyph(0xE838), // FolderOpen.
         MenuAction::ToggleAutostart => Icon::Glyph(0xE7E8), // PowerButton: starts with Windows.
-        MenuAction::Quit => Icon::Glyph(0xE711), // Cancel, as in Windows 11 "Close window".
+        MenuAction::Quit => Icon::Glyph(0xE711),     // Cancel, as in Windows 11 "Close window".
+        #[cfg(powertamer_mock)]
+        MenuAction::MockTogglePause => Icon::Glyph(0xE769), // Pause.
+        #[cfg(powertamer_mock)]
+        MenuAction::MockToggleAway => Icon::Glyph(0xE708), // QuietHours (Moon).
+        #[cfg(powertamer_mock)]
+        MenuAction::MockToggleDrowsy => Icon::Glyph(0xEBB8), // MobBatterySaver2.
+        #[cfg(powertamer_mock)]
+        MenuAction::MockSwitchLocale => Icon::Glyph(0xE774), // Globe.
+        #[cfg(powertamer_mock)]
+        MenuAction::MockOpenSettings => Icon::Glyph(0xE713), // Settings.
     }
 }
 
@@ -40,19 +49,17 @@ fn icon(action: MenuAction) -> Icon {
 const CONFIRMATION_ONLY: [&str; 2] = ["tray-status-ready", "tray-status-keep-awake"];
 
 pub(in crate::platform::tray) fn items(
-    state: TrayState,
+    state: &TrayState,
     has_logs_path: bool,
     autostart: AutostartItem,
     notice: Option<&str>,
-    text: impl Fn(&str) -> String,
+    text: impl Fn(&str, Option<&str>) -> String,
 ) -> Vec<Item> {
     let status = state
-        .status_keys()
+        .status_lines_where(&text, |key| !CONFIRMATION_ONLY.contains(&key))
         .into_iter()
-        .flatten()
-        .filter(|key| !CONFIRMATION_ONLY.contains(key))
-        .map(|key| Item {
-            label: text(key),
+        .map(|label| Item {
+            label: label.replace('&', "&&"),
             action: None,
             enabled: false,
             checked: None,
@@ -65,7 +72,7 @@ pub(in crate::platform::tray) fn items(
                 notice != Some("tray-status-autostart-pending") && notice != Some(*key)
             }))
             .map(|key| Item {
-                label: text(key),
+                label: text(key, None),
                 action: None,
                 enabled: false,
                 checked: None,
@@ -78,7 +85,6 @@ pub(in crate::platform::tray) fn items(
                 state.can_toggle_keep_awake,
                 Some(state.keep_awake_enabled),
             ),
-            MenuAction::RestoreMonitors => (state.restore_item_key(), state.can_restore, None),
             MenuAction::OpenLogs => (action.key(), has_logs_path, None),
             MenuAction::ToggleAutostart => (
                 action.key(),
@@ -86,9 +92,15 @@ pub(in crate::platform::tray) fn items(
                 Some(autostart.checked()),
             ),
             MenuAction::Quit => (action.key(), true, None),
+            #[cfg(powertamer_mock)]
+            MenuAction::MockTogglePause
+            | MenuAction::MockToggleAway
+            | MenuAction::MockToggleDrowsy
+            | MenuAction::MockSwitchLocale
+            | MenuAction::MockOpenSettings => (action.key(), false, None),
         };
         Item {
-            label: text(key),
+            label: text(key, None),
             action: Some(action),
             enabled,
             checked,
@@ -96,6 +108,58 @@ pub(in crate::platform::tray) fn items(
         }
     });
     status.chain(autostart_status).chain(commands).collect()
+}
+
+#[cfg(powertamer_mock)]
+pub(in crate::platform::tray) fn mock_items(
+    state: &TrayState,
+    paused: bool,
+    override_away: bool,
+    override_drowsy: bool,
+    autostart_enabled: bool,
+    tier_key: &'static str,
+    text: impl Fn(&str) -> String,
+) -> Vec<Item> {
+    let tier_row = std::iter::once(Item {
+        label: text(tier_key),
+        action: None,
+        enabled: false,
+        checked: None,
+        icon: None,
+    });
+    let status = state
+        .status_keys()
+        .into_iter()
+        .flatten()
+        .filter(|key| !CONFIRMATION_ONLY.contains(key))
+        .map(|key| Item {
+            label: text(key),
+            action: None,
+            enabled: false,
+            checked: None,
+            icon: None,
+        });
+    let commands = MenuAction::mock_all(state.keep_awake_enabled).map(|action| {
+        let (enabled, checked) = match action {
+            MenuAction::SetKeepAwake(_) => (true, Some(state.keep_awake_enabled)),
+            MenuAction::MockTogglePause => (true, Some(paused)),
+            MenuAction::MockToggleAway => (true, Some(override_away)),
+            MenuAction::MockToggleDrowsy => (true, Some(override_drowsy)),
+            MenuAction::MockSwitchLocale => (true, None),
+            // Mock stays isolated from real logs on disk (ADR 0018 §4).
+            MenuAction::OpenLogs => (false, None),
+            MenuAction::ToggleAutostart => (true, Some(autostart_enabled)),
+            MenuAction::MockOpenSettings | MenuAction::Quit => (true, None),
+        };
+        Item {
+            label: text(action.key()),
+            action: Some(action),
+            enabled,
+            checked,
+            icon: Some(icon(action)),
+        }
+    });
+    tier_row.chain(status).chain(commands).collect()
 }
 
 pub(in crate::platform::tray) enum Direction {
@@ -180,11 +244,30 @@ mod tests {
     use super::*;
     use crate::tray::MonitorStatus;
 
+    #[cfg(powertamer_mock)]
+    #[test]
+    fn mock_menu_groups_simulation_after_product_commands_and_ends_with_quit() {
+        let actions = MenuAction::mock_all(false);
+        assert_eq!(
+            actions[3..],
+            [
+                MenuAction::MockOpenSettings,
+                MenuAction::MockTogglePause,
+                MenuAction::MockToggleAway,
+                MenuAction::MockToggleDrowsy,
+                MenuAction::MockSwitchLocale,
+                MenuAction::Quit,
+            ]
+        );
+    }
+
     #[test]
     fn menu_preserves_status_order_actions_and_check_state() {
         let state = TrayState::from_core(MonitorStatus::default(), false, true, false);
         let unknown = AutostartItem::default();
-        let rows = items(state, false, unknown, unknown.status_key(), str::to_owned);
+        let rows = items(&state, false, unknown, unknown.status_key(), |key, _| {
+            key.to_owned()
+        });
         assert_eq!(
             rows.iter()
                 .take_while(|row| row.action.is_none())
@@ -200,9 +283,9 @@ mod tests {
             MenuAction::all(state.keep_awake_enabled)
         );
         assert_eq!(rows[2].checked, Some(true));
-        assert_eq!(rows[5].checked, Some(false));
-        assert!(rows[..6].iter().all(|row| !row.enabled));
-        assert!(rows[6].enabled);
+        assert_eq!(rows[4].checked, Some(false));
+        assert!(rows[..5].iter().all(|row| !row.enabled));
+        assert!(rows[5].enabled);
 
         let degraded = TrayState::from_core(
             MonitorStatus {
@@ -214,22 +297,35 @@ mod tests {
             true,
         );
         let rows = items(
-            degraded,
+            &degraded,
             true,
             unknown,
             Some("tray-status-autostart-pending"),
-            str::to_owned,
+            |key, _| key.to_owned(),
         );
         assert_eq!(rows[1].label, "tray-status-autostart-pending");
-        assert_eq!(rows[3].label, "tray-restore-monitors-journal-degraded");
-        assert!(!rows[3].enabled);
+        assert_eq!(rows[0].label, "tray-status-journal-degraded");
+        assert_eq!(
+            rows.iter()
+                .skip(2)
+                .map(|row| row.label.as_str())
+                .collect::<Vec<_>>(),
+            [
+                "tray-keep-awake",
+                "tray-open-logs",
+                "tray-autostart",
+                "tray-quit"
+            ]
+        );
     }
 
     #[test]
     fn commands_have_distinct_icons_and_status_rows_have_none() {
         let state = TrayState::from_core(MonitorStatus::default(), false, true, false);
         let unknown = AutostartItem::default();
-        let rows = items(state, true, unknown, unknown.status_key(), str::to_owned);
+        let rows = items(&state, true, unknown, unknown.status_key(), |key, _| {
+            key.to_owned()
+        });
         assert!(
             rows.iter()
                 .filter(|row| row.action.is_none())
@@ -248,13 +344,15 @@ mod tests {
     #[test]
     fn navigation_wraps_and_skips_disabled_items() {
         let state = TrayState::from_core(MonitorStatus::default(), false, false, true);
-        let rows = items(state, false, AutostartItem::default(), None, str::to_owned);
+        let rows = items(&state, false, AutostartItem::default(), None, |key, _| {
+            key.to_owned()
+        });
         assert_eq!(navigate(&rows, None, Direction::First), Some(1));
-        assert_eq!(navigate(&rows, None, Direction::Last), Some(5));
-        assert_eq!(navigate(&rows, Some(5), Direction::Next), Some(1));
-        assert_eq!(navigate(&rows, Some(1), Direction::Next), Some(5));
-        assert_eq!(navigate(&rows, Some(1), Direction::Previous), Some(5));
-        assert_eq!(navigate(&rows, None, Direction::Previous), Some(5));
+        assert_eq!(navigate(&rows, None, Direction::Last), Some(4));
+        assert_eq!(navigate(&rows, Some(4), Direction::Next), Some(1));
+        assert_eq!(navigate(&rows, Some(1), Direction::Next), Some(4));
+        assert_eq!(navigate(&rows, Some(1), Direction::Previous), Some(4));
+        assert_eq!(navigate(&rows, None, Direction::Previous), Some(4));
         assert_eq!(navigate(&[], None, Direction::Next), None);
     }
 

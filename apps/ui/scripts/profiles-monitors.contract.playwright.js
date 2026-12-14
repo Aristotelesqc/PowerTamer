@@ -25,7 +25,7 @@ async (page, { geometry, revision, command, captures } = {}) => {
   async function measure(scenario, theme) {
     reports.push(await adapter.run({
       page, scenario, component: 'Exploratory profiles and monitors', revision, command,
-      subjects: { root: page.locator('html'), main, cards: adapter.all(main.locator('.pt-card')) },
+      subjects: { root: page.locator('html'), main, cards: adapter.all(main.locator('[data-ui-component="settings-card"]')) },
       states: [{ name: 'visible' }],
       invariants: [
         { id: 'no-window-overflow', kind: 'no-overflow', subject: 'root', axis: 'inline' },

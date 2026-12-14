@@ -3,18 +3,20 @@
   import { createBundle, resolve } from '../src/i18n.svelte';
   import enSource from '../../../locales/en/ui-preview.ftl?raw';
   import frSource from '../../../locales/fr/ui-preview.ftl?raw';
+  import enExploration from '../../../locales/en/exploration.ftl?raw';
+  import frExploration from '../../../locales/fr/exploration.ftl?raw';
   import { LAB_COMPONENTS, type Control } from './lab-components';
   import { CONTRACTS } from '../scripts/geometry/contracts.mjs';
-  import { SCENARIO_INFO } from '../scripts/fixtures/scenarios.js';
+  import { browserScenarios, exploratoryScenarios, scenarioCatalogue } from '../src/scenario-catalogue';
   import { createOverlayController } from '../scripts/geometry/overlay.mjs';
   import { describeInPage, formatInspection, LAYOUT_PROPERTIES, selectorFor } from '../scripts/geometry/inspection.mjs';
   import { digest, formatDigest, reportsOf } from '../scripts/geometry/report-digest.mjs';
 
   let { initialLocale }: { initialLocale: 'en' | 'fr' } = $props();
-  const english = createBundle('en', enSource);
-  const french = createBundle('fr', frSource);
+  const english = createBundle('en', [enSource, enExploration].join('\n'));
+  const french = createBundle('fr', [frSource, frExploration].join('\n'));
   let locale = $state<'en' | 'fr'>(initialLocale);
-  function text(key: `preview-${string}`): string {
+  function text(key: `preview-${string}` | `exploration-scenario-${string}`): string {
     return (locale === 'fr' ? resolve(french, key) : undefined) ?? resolve(english, key) ?? key;
   }
 
@@ -32,7 +34,7 @@
   let reportError = $state(false);
   let frame = $state<HTMLIFrameElement>();
   let mode = $state<'preview' | 'lab' | 'app'>('preview');
-  let scenario = $state(Object.keys(SCENARIO_INFO)[0]);
+  let scenario = $state(Object.keys(browserScenarios)[0]);
   let labComponent = $state(LAB_COMPONENTS[0].id);
   let labValues = $state<Record<string, Record<string, string | number | boolean>>>(
     Object.fromEntries(LAB_COMPONENTS.map(({ id, controls }) => [id, Object.fromEntries(controls.map(({ name, value }) => [name, value]))])),
@@ -228,8 +230,8 @@
       <h2>{mode === 'app' ? text('preview-harness-scenarios') : text('preview-harness-sections')}</h2>
       <ul>
         {#if mode === 'app'}
-          {#each Object.entries(SCENARIO_INFO) as [id, info] (id)}
-            <li><button type="button" title={info.description} aria-current={id === scenario} onclick={() => (scenario = id)}>{id}</button></li>
+          {#each Object.entries(browserScenarios) as [id, info] (id)}
+            <li><button type="button" title={text(info.description)} aria-current={id === scenario} onclick={() => (scenario = id)}>{id}</button></li>
           {/each}
         {:else if mode === 'lab'}
           {#each LAB_COMPONENTS as item (item.id)}
@@ -241,6 +243,14 @@
           {/each}
         {/if}
       </ul>
+      {#if mode === 'app'}
+        <h3 id="exploratory-scenarios">{text('preview-harness-scenarios-exploratory-only')}</h3>
+        <ul aria-labelledby="exploratory-scenarios">
+          {#each exploratoryScenarios.ids as id (id)}
+            <li title={text(scenarioCatalogue[id].description)}>{text(`exploration-scenario-${id}`)}</li>
+          {/each}
+        </ul>
+      {/if}
       {#if overlayOn}<p class="hint">{text('preview-harness-overlay-hint')}</p>{/if}
     </nav>
 
