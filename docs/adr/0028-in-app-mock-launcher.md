@@ -1,7 +1,8 @@
 # ADR 0028: In-app isolated mock launcher in developer mode
 
-- Status: proposed
+- Status: accepted
 - Date: 2026-12-13
+- Accepted: 2026-12-14
 - Extends: [ADR 0018](0018-isolated-mock-instance.md#decision) (§§2–3, isolated mock launch path),
   [ADR 0022](0022-mock-profiles.md#decision) (§§1–3, mock profile selection), and
   [ADR 0027](0027-developer-mode-gates-channel-switching.md) (developer mode gate)
@@ -177,15 +178,12 @@ Every instance launched through the in-app launcher keeps all isolation guarante
 
 ## Consequences
 
-- ADR 0027 must land before ADR 0028. Upon acceptance, add dated `Extended by` notes to
-  [ADR 0018](0018-isolated-mock-instance.md), [ADR 0022](0022-mock-profiles.md), and ADR 0027,
-  and align `docs/adr/README.md` and `docs/adr/DECISIONS.md`.
-- While ADR 0028 remains `proposed`, [ADR 0018](0018-isolated-mock-instance.md) and
-  [ADR 0022](0022-mock-profiles.md) are not marked `Amended by` or `Extended by`, and no normative
-  digest rules change.
+- Dated `Extended by` notes are recorded in [ADR 0018](0018-isolated-mock-instance.md),
+  [ADR 0022](0022-mock-profiles.md), and [ADR 0027](0027-developer-mode-gates-channel-switching.md),
+  with `docs/adr/README.md` and `docs/adr/DECISIONS.md` aligned.
 - Exact contract action/descriptor names and localized catalog keys (`tray.*` and UI
   Developer/Settings keys in English and French under [ADR 0003](0003-interface-language.md)) are
-  defined in the implementing pull requests after acceptance.
+  defined in the implementing pull requests.
 
 ## Claims to verify at implementation
 

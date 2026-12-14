@@ -13,6 +13,12 @@
   [ADR 0018](0018-isolated-mock-instance.md), [ADR 0020](0020-real-core-contract-extensions.md)
 - Issues: #190 (this decision), #189, #180, #191, #133
 
+*Extended by [ADR 0028](0028-in-app-mock-launcher.md) (2026-12-14), §§1–5: on mock-capable
+builds (`local`, `pr`, `dev`) with effective `developer_mode` on, the real core exposes explicit
+per-profile launchers for `conformance` (`dev-conformance`) and `exploratory` (`dev-exploratory`)
+in the real tray and main UI without weakening profile gating, handshake validation or `stable`
+exclusion.*
+
 ## Context
 
 Owner review of the future settings window needs realistic workflows before the team commits to

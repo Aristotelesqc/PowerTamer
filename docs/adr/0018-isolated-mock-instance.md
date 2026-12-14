@@ -19,6 +19,12 @@ catalogs and assets. The namespace, transport, peer, reconnect, side-effect, ico
 guarantees of §§1–6 stand for both profiles. The rejected in-process mock alternative stands for
 integrated features; ADR 0022 allows a mock-only adapter for unpromoted experiments.*
 
+*Extended by [ADR 0028](0028-in-app-mock-launcher.md) (2026-12-14), §§1–5: on mock-capable
+builds (`local`, `pr`, `dev`) with effective `developer_mode` on, the real core may launch the
+paired `dev-conformance` and `dev-exploratory` mock core (`--tray`) and UI from the real tray or
+from a real-core IPC action while keeping `powertamer-ui.exe` thin and preserving all ADR 0018
+isolation, `update.lock` and `stable` exclusion invariants.*
+
 ## Context
 
 Running `powertamer --mock` with `powertamer-ui` in a Windows session that already has a resident
