@@ -17,3 +17,5 @@ export interface Props {
 ```
 
 Run the hardware-spaces Chrome contract and the stable bundle exclusion test. The component receives display data and callbacks only.
+
+The read-only preview shows the sampled curve and its current operating point without editable handles. The editor shows the grid, handles and current-input guides. Both use the same sampler and coordinates, not a decorative sparkline. Keep current and selected points visually distinct.

@@ -3,6 +3,7 @@
   import Button from '../../../components/Button.svelte';
   import CalibrationDialog from '../../../components/CalibrationDialog.svelte';
   import CurveEditor from '../../../components/CurveEditor.svelte';
+  import CurvePreview from '../../../components/CurvePreview.svelte';
   import Dialog from '../../../components/Dialog.svelte';
   import FanControlCard from '../../../components/FanControlCard.svelte';
   import MetricBar from '../../../components/MetricBar.svelte';
@@ -31,6 +32,13 @@
   let editing = $state(0);
   let ruleIndex = $state(0);
   let workspace = $state<HTMLDivElement>();
+  let sensorEditor = $state<HTMLDivElement>();
+  async function editSensor(index: number) {
+    ruleIndex = index;
+    await tick();
+    sensorEditor?.scrollIntoView({ block: 'start' });
+    sensorEditor?.querySelector<HTMLSelectElement>('select')?.focus({ preventScroll: true });
+  }
   const curve = $derived(draft.curves[editing]!);
   const rule = $derived(draft.rules[ruleIndex]!);
   const ruleName = (i: number) => t('fans-rule', { number: i + 1, name: t('fans-' + draft.rules[i]!.group) });
@@ -164,13 +172,20 @@
 
 {#if ready}
   <div class="workspace" bind:this={workspace}>
-    <div class="actions">
-      {#each panels as id (id)}
-        <Button aria-pressed={panel === id} variant={panel === id ? 'accent' : 'standard'}
-          onclick={() => void show(id)}>{t('fans-' + id)}</Button>
-      {/each}
-      <Button aria-pressed={running} onclick={() => { running = !running; }}>{t(running ? 'fans-pause' : 'fans-play')}</Button>
-      <Button disabled={running} onclick={() => advance(draft)}>{t('fans-step')}</Button>
+    <div class="workspace-toolbar">
+      <div class="actions" role="group" aria-label={t('fans-workspace')}>
+        {#each panels as id (id)}
+          <Button aria-pressed={panel === id} variant={panel === id ? 'accent' : 'standard'}
+            onclick={() => void show(id)}>{t('fans-' + id)}</Button>
+        {/each}
+      </div>
+      <div class="simulation-tools" role="group" aria-label={t('fans-simulation')}>
+        <small>{t('fans-simulation')}</small>
+        <div class="actions">
+          <Button aria-pressed={running} onclick={() => { running = !running; }}>{t(running ? 'fans-pause' : 'fans-play')}</Button>
+          <Button disabled={running} onclick={() => advance(draft)}>{t('fans-step')}</Button>
+        </div>
+      </div>
     </div>
     {#if panel === 'controls'}
       <div class="grid">
@@ -179,12 +194,27 @@
           {@const j = fan.mode === 'combined' ? Math.max(0, dominant) : fan.mode === 'responsive' ? 1 : 0}
           <FanControlCard title={names[i]!}
             description={fan.enabled ? speed(i, fan.speed) : t('fans-released')}
+            readingDetail={fan.enabled ? t('fans-simulated-capacity', { value: percent(fan.speed) }) : undefined}
             enabled={fan.enabled} onEnabled={(value) => { fan.enabled = value; }}
             onLabel={t('ui-on')} offLabel={t('ui-off')}>
+            {#snippet preview()}
+              {#if fan.enabled && (fan.mode === 'quiet' || fan.mode === 'responsive')}
+                <CurvePreview xs={draft.curves[j]!.xs} values={draft.curves[j]!.points}
+                  smooth={draft.curves[j]!.smooth} position={values[j]!.position} demand={values[j]!.demand}
+                  label={curves[j]!.label + ' · ' + summary(j)} />
+              {:else if fan.enabled && fan.mode === 'combined'}
+                <div class="curve-inputs">
+                  {#each values as output, index (index)}
+                    <div><small>{curves[index]!.label}</small><strong class="u-tabular">{percent(output.demand)}</strong></div>
+                  {/each}
+                </div>
+              {/if}
+            {/snippet}
             <Select hideLabel label={t('fans-driver')} value={fan.mode} options={options(modes)} disabled={!fan.enabled}
               onRequestChange={(value) => { fan.mode = modes.find(mode => mode === value)!; }} />
-            <MetricBar label={fan.mode === 'manual' ? t('fans-manual') : fan.mode === 'combined'
-              ? dominant < 0 ? t('fans-' + draft.combine) : curves[dominant]!.label : sourceName(draft.curves[j]!.source)}
+            <MetricBar label={t('fans-target') + (fan.enabled && fan.mode !== 'manual' ? ' · ' +
+              (fan.mode === 'combined' ? dominant < 0 ? t('fans-' + draft.combine) : curves[dominant]!.label
+                : sourceName(draft.curves[j]!.source)) : '')}
               value={fan.enabled ? demand : 0} valueText={fan.enabled ? percent(demand) : t('ui-off')} />
             <div class="actions">
               {#if fan.mode !== 'manual'}
@@ -202,32 +232,40 @@
     {:else if panel === 'curves'}
       <div class="grid">
         {#each draft.curves as c, i (i)}
-          <div class="mini">
+          <div class="curve-option" data-selected={editing === i}>
+            <div class="curve-option-reading">
+              <strong class="u-tabular">{percent(values[i]!.demand)}</strong>
+              <small>{celsius(values[i]!.temperature)}</small>
+            </div>
+            <CurvePreview xs={c.xs} values={c.points} smooth={c.smooth}
+              position={values[i]!.position} demand={values[i]!.demand} label={curves[i]!.label + ' · ' + summary(i)} />
             <Button aria-pressed={editing === i} variant={editing === i ? 'accent' : 'standard'}
               onclick={() => { editing = i; }}>{curves[i]!.label}</Button>
-            <small>{sourceName(c.source)} · {summary(i)}</small>
+            <small class="source-caption">{sourceName(c.source)}</small>
           </div>
         {/each}
       </div>
-      <div class="actions">
-        <Select label={t('fans-source')} value={String(curve.source)} options={sourceOptions}
-          onRequestChange={v => { curve.source = sources.find(id => id === v) ?? Number(v); }} />
-        <Select label={t('fans-shape')} value={curve.smooth ? 'smooth' : 'linear'} options={options(['smooth','linear'])}
-          onRequestChange={v => { curve.smooth = v === 'smooth'; }} />
-        <Button onclick={() => void show('sensors', typeof curve.source === 'number' ? curve.source : undefined)}>
-          {t('fans-inputs')}
-        </Button>
-      </div>
-      <small>{linked(editing) ? t('fans-used', { names: linked(editing) }) : t('fans-none')}</small>
-      {#if typeof curve.source === 'number'}<strong>{describe(draft.rules[curve.source]!)}</strong>{/if}
-      {#key editing}
-        <CurveEditor xs={curve.xs} values={curve.points} smooth={curve.smooth} position={values[editing]!.position}
-          demand={values[editing]!.demand} label={summary(editing)}
-          text={{ point: t('fans-point'), x: t('fans-x'), y: t('fans-y'), degrees: celsius, percent,
-            add: t('fans-add'), remove: t('fans-remove'), error: (low, high) => t('hardware-curve-bounds', { low, high }) }}
-          onChange={(xs, points) => { curve.xs = xs; curve.points = points; }} />
-      {/key}
-      <small>{t('fans-xy')}</small>
+      <section class="curve-stage" aria-label={t('fans-edit')}>
+        <div class="actions">
+          <Select label={t('fans-source')} value={String(curve.source)} options={sourceOptions}
+            onRequestChange={v => { curve.source = sources.find(id => id === v) ?? Number(v); }} />
+          <Select label={t('fans-shape')} value={curve.smooth ? 'smooth' : 'linear'} options={options(['smooth','linear'])}
+            onRequestChange={v => { curve.smooth = v === 'smooth'; }} />
+          <Button onclick={() => void show('sensors', typeof curve.source === 'number' ? curve.source : undefined)}>
+            {t('fans-inputs')}
+          </Button>
+        </div>
+        <small>{linked(editing) ? t('fans-used', { names: linked(editing) }) : t('fans-none')}</small>
+        {#if typeof curve.source === 'number'}<strong>{describe(draft.rules[curve.source]!)}</strong>{/if}
+        {#key editing}
+          <CurveEditor xs={curve.xs} values={curve.points} smooth={curve.smooth} position={values[editing]!.position}
+            demand={values[editing]!.demand} label={summary(editing)}
+            text={{ point: t('fans-point'), x: t('fans-x'), y: t('fans-y'), degrees: celsius, percent,
+              add: t('fans-add'), remove: t('fans-remove'), error: (low, high) => t('hardware-curve-bounds', { low, high }) }}
+            onChange={(xs, points) => { curve.xs = xs; curve.points = points; }} />
+        {/key}
+        <small>{t('fans-xy')}</small>
+      </section>
       {#if dominant >= 0}<strong>{t('fans-dominant', { name: curves[dominant]!.label })}</strong>{/if}
       <SettingsCard title={t('fans-combined')} description={t('fans-pair', {
         first: percent(values[0]!.demand), second: percent(values[1]!.demand),
@@ -243,6 +281,15 @@
             valueText={celsius(draft[id])} onRequestChange={(v) => { draft[id] = v; }} />
         {/each}
       </div>
+      <div class="grid">
+        {#each draft.rules as item, i (i)}
+          <SensorCard title={ruleName(i)} description={describe(item)} reading={celsius(readings[i]!)}>
+            <small class="source-caption">{sourceLinks(i) ? t('fans-used', { names: sourceLinks(i) }) : t('fans-none')}</small>
+            <Button variant={ruleIndex === i ? 'accent' : 'standard'} aria-pressed={ruleIndex === i}
+              aria-label={t('fans-open', { name: ruleName(i) })} onclick={() => void editSensor(i)}>{t('fans-edit-sensor')}</Button>
+          </SensorCard>
+        {/each}
+      </div>
       <div class="actions">
         <Select label={t('fans-custom')} value={String(ruleIndex)}
           options={draft.rules.map((_, i) => ({ value: String(i), label: ruleName(i) }))}
@@ -255,54 +302,57 @@
           if (removeRule(draft, ruleIndex)) ruleIndex = Math.min(ruleIndex, draft.rules.length - 1);
         }}>{t('fans-delete')}</Button>
       </div>
-      <SensorCard title={formula} description={sourceLinks(ruleIndex) ? t('fans-used', { names: sourceLinks(ruleIndex) }) : t('fans-none')}
-        reading={celsius(readings[ruleIndex]!)}>
-        {#if winner}<strong>{t('fans-dominant', { name: winner })}</strong>{/if}
-        <div class="actions">
-          <Select label={t('fans-recipe')} value={rule.id} options={options(recipes)}
-            onRequestChange={v => { draft.rules[ruleIndex] = recipe(recipes.find(id => id === v)!); }} />
-          <Select label={t('fans-inputs')} value={rule.group} options={options(groups)}
-            onRequestChange={v => {
-              rule.group = groups.find(id => id === v)!;
-              if (rule.across === 'sum' || rule.across === 'difference') rule.across = 'maximum';
-            }} />
-          {#if rule.group === 'cores' || rule.group === 'both' || rule.group === 'mix'}
-            <Select label={t('fans-across')} value={rule.across}
-              options={options(rule.group === 'mix' ? functions.filter(op => op !== 'difference' || rule.inputs.length === 2) : operations)}
-              onRequestChange={v => { rule.across = functions.find(id => id === v)!; }} />
-            <Select label={t('fans-order')} value={rule.timeFirst ? 'timeFirst' : 'groupFirst'}
-              options={options(['timeFirst', 'groupFirst'])} onRequestChange={v => { rule.timeFirst = v === 'timeFirst'; }} />
-          {/if}
-          <Select label={t('fans-time')} value={rule.over} options={options(operations)}
-            onRequestChange={v => { rule.over = operations.find(id => id === v)!; }} />
-        </div>
-        {#if rule.group === 'mix'}
-          <small>{t('fans-mix-info')}</small>
+      <div class="sensor-editor" bind:this={sensorEditor}>
+        <SensorCard title={ruleName(ruleIndex)} description={formula}
+          reading={celsius(readings[ruleIndex]!)}>
+          <small class="source-caption">{sourceLinks(ruleIndex) ? t('fans-used', { names: sourceLinks(ruleIndex) }) : t('fans-none')}</small>
+          {#if winner}<strong>{t('fans-dominant', { name: winner })}</strong>{/if}
           <div class="actions">
-            {#each available as id (id)}
-              <Button aria-pressed={rule.inputs.includes(id)}
-                disabled={rule.inputs.length === 1 && rule.inputs.includes(id)}
-                variant={rule.inputs.includes(id) ? 'accent' : 'standard'} onclick={() => toggleInput(id)}>
-                {sourceName(id)} · {celsius(typeof id === 'number' ? readings[id]! : draft[id])}
-              </Button>
+            <Select label={t('fans-recipe')} value={rule.id} options={options(recipes)}
+              onRequestChange={v => { draft.rules[ruleIndex] = recipe(recipes.find(id => id === v)!); }} />
+            <Select label={t('fans-inputs')} value={rule.group} options={options(groups)}
+              onRequestChange={v => {
+                rule.group = groups.find(id => id === v)!;
+                if (rule.across === 'sum' || rule.across === 'difference') rule.across = 'maximum';
+              }} />
+            {#if rule.group === 'cores' || rule.group === 'both' || rule.group === 'mix'}
+              <Select label={t('fans-across')} value={rule.across}
+                options={options(rule.group === 'mix' ? functions.filter(op => op !== 'difference' || rule.inputs.length === 2) : operations)}
+                onRequestChange={v => { rule.across = functions.find(id => id === v)!; }} />
+              <Select label={t('fans-order')} value={rule.timeFirst ? 'timeFirst' : 'groupFirst'}
+                options={options(['timeFirst', 'groupFirst'])} onRequestChange={v => { rule.timeFirst = v === 'timeFirst'; }} />
+            {/if}
+            <Select label={t('fans-time')} value={rule.over} options={options(operations)}
+              onRequestChange={v => { rule.over = operations.find(id => id === v)!; }} />
+          </div>
+          {#if rule.group === 'mix'}
+            <small>{t('fans-mix-info')}</small>
+            <div class="actions">
+              {#each available as id (id)}
+                <Button aria-pressed={rule.inputs.includes(id)}
+                  disabled={rule.inputs.length === 1 && rule.inputs.includes(id)}
+                  variant={rule.inputs.includes(id) ? 'accent' : 'standard'} onclick={() => toggleInput(id)}>
+                  {sourceName(id)} · {celsius(typeof id === 'number' ? readings[id]! : draft[id])}
+                </Button>
+              {/each}
+            </div>
+          {/if}
+          {#if rule.group === 'cores'}
+            <Slider label={t('fans-count-core')} min={1} max={coreCount} value={rule.count}
+              valueText={String(rule.count)} onRequestChange={v => { rule.count = v; }} />
+          {/if}
+          <Slider label={t('fans-window')} min={1} max={30} value={rule.seconds}
+            valueText={t('fans-seconds', { count: rule.seconds })} onRequestChange={v => { rule.seconds = v; }} />
+          <div class="actions">
+            {#each curves as c, i (i)}
+              <Button onclick={() => {
+                draft.curves[i]!.source = ruleIndex;
+                void show('curves', i);
+              }}>{t('fans-assign', { name: c.label })}</Button>
             {/each}
           </div>
-        {/if}
-        {#if rule.group === 'cores'}
-          <Slider label={t('fans-count-core')} min={1} max={coreCount} value={rule.count}
-            valueText={String(rule.count)} onRequestChange={v => { rule.count = v; }} />
-        {/if}
-        <Slider label={t('fans-window')} min={1} max={30} value={rule.seconds}
-          valueText={t('fans-seconds', { count: rule.seconds })} onRequestChange={v => { rule.seconds = v; }} />
-        <div class="actions">
-          {#each curves as c, i (i)}
-            <Button onclick={() => {
-              draft.curves[i]!.source = ruleIndex;
-              void show('curves', i);
-            }}>{t('fans-assign', { name: c.label })}</Button>
-          {/each}
-        </div>
-      </SensorCard>
+        </SensorCard>
+      </div>
     {/if}
     {#if panel !== 'controls'}{@render targets()}{/if}
     {@render actions()}
@@ -390,11 +440,59 @@
     padding: var(--space-4);
   }
 
-  .mini {
+  .workspace-toolbar {
     display: flex;
-    flex-direction: column;
-    color: var(--text-secondary);
+    justify-content: space-between;
+    align-items: end;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+  }
+
+  .simulation-tools {
+    display: grid;
     gap: var(--space-1);
+    min-inline-size: 0;
+    color: var(--text-secondary);
+  }
+
+  .curve-option,
+  .curve-stage {
+    display: grid;
+    gap: var(--space-2);
+    min-inline-size: 0;
+    padding: var(--space-3);
+    border: var(--stroke-width) solid var(--stroke-card);
+    border-radius: var(--radius-control);
+    background: var(--surface-card);
+  }
+
+  .curve-option[data-selected="true"] {
+    border-color: var(--accent-fill-default);
+  }
+
+  .curve-option-reading,
+  .curve-inputs div {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: var(--space-1);
+  }
+
+  .curve-option-reading strong {
+    font-size: var(--text-size-title);
+    line-height: var(--leading-title);
+  }
+
+  .curve-inputs {
+    display: grid;
+    gap: var(--space-1);
+  }
+
+  .curve-inputs small,
+  .source-caption,
+  .curve-option-reading small {
+    color: var(--text-secondary);
   }
 
   .actions {

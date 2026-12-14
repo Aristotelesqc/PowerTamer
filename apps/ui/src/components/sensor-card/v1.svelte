@@ -1,14 +1,16 @@
 <script lang="ts">
-  import SettingsCard from '../SettingsCard.svelte';
   import type { Props } from './contract';
   let { title, reading, description, children }: Props = $props();
+  const id = $props.id();
 </script>
 
-<div class="pt-sensor-card" data-ui-component="sensor-card" data-ui-version="v1">
-  <SettingsCard {title} {description} variant="stacked">
-    <div class="pt-sensor-card-body">
-      <strong data-ui-slot="reading">{reading}</strong>
-      {@render children?.()}
-    </div>
-  </SettingsCard>
-</div>
+<section class="pt-sensor-card" aria-labelledby={id} data-ui-component="sensor-card" data-ui-version="v1">
+  <div class="pt-sensor-card-heading">
+    <strong id={id}>{title}</strong>
+    <strong class="pt-sensor-card-reading u-tabular" data-ui-slot="reading">{reading}</strong>
+  </div>
+  <p class="pt-sensor-card-description">{description}</p>
+  {#if children}
+    <div class="pt-sensor-card-body">{@render children()}</div>
+  {/if}
+</section>

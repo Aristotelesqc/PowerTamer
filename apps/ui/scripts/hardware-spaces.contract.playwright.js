@@ -109,11 +109,19 @@ async (page, { geometry, command, revision, captures } = {}) => {
   const button = name => main.getByRole('button', { name, exact: true }).first();
   const demand = radiator.getByRole('meter');
   const before = await demand.getAttribute('aria-valuetext');
+  const reading = radiator.locator('[data-ui-slot="reading"]');
+  const beforeSpeed = await reading.textContent();
+  await radiator.getByRole('img').waitFor();
   await button('Temperature sensors').click();
+  if (await main.locator('[data-ui-component="sensor-card"]').count() < 3) {
+    throw new Error('Derived sensor inventory missing');
+  }
   await main.getByRole('slider', { name: 'Processor', exact: true }).press('End');
   await button('Fans').click();
   if (before === await demand.getAttribute('aria-valuetext')) throw new Error('Temperature did not affect the fan');
+  if (beforeSpeed !== await reading.textContent()) throw new Error('Target change was presented as an immediate speed change');
   await button('Advance 1 s').click();
+  if (beforeSpeed === await reading.textContent()) throw new Error('Simulated speed did not respond to the next tick');
   await radiator.getByRole('button', { name: 'Adjustments' }).click();
   const dialog = page.getByRole('dialog', { name: 'Radiator', exact: true });
   await dialog.getByRole('combobox', { name: 'Control source' }).selectOption('manual');
@@ -136,6 +144,9 @@ async (page, { geometry, command, revision, captures } = {}) => {
   await radiator.getByRole('combobox').selectOption('responsive');
   await radiator.getByRole('button', { name: 'Curves' }).click();
   await main.getByRole('button', { name: 'Responsive curve', pressed: true }).waitFor();
+  if (await main.locator('[data-ui-component="curve-preview"]').count() !== 3) {
+    throw new Error('Both curve previews and the focused editor must be present');
+  }
   await button('Sources').click();
   await button('New sensor').click();
   await main.getByRole('combobox', { name: 'Sources', exact: true }).selectOption('mix');

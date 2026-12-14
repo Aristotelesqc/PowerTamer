@@ -461,3 +461,7 @@ fans-dominant = Source dominante · { $name }
 fans-play = Démarrer
 fans-pause = Pause
 fans-delete = Supprimer le capteur
+
+fans-simulation = Simulation
+fans-simulated-capacity = { $value } de la capacité simulée
+fans-edit-sensor = Modifier le capteur

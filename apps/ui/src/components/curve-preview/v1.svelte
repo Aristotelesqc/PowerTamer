@@ -34,11 +34,17 @@
       e.currentTarget.setPointerCapture(e.pointerId);
       move(e);
     }} onpointermove={move}>
-    <path d="M10 10H290 M10 35H290 M10 60H290 M10 85H290 M10 110H290 M10 10V110 M80 10V110 M150 10V110 M220 10V110 M290 10V110" />
+    {#if onMove}
+      <path d="M10 10H290 M10 35H290 M10 60H290 M10 85H290 M10 110H290 M10 10V110 M80 10V110 M150 10V110 M220 10V110 M290 10V110" />
+    {/if}
+    <polygon points={`10,110 ${points} 290,110`} />
     <polyline points={points} vector-effect="non-scaling-stroke" />
-    {#each values as value, i (i)}
-      <circle cx={x(axis[i]!)} cy={y(value)} r={selected === i ? 6 : 3} data-selected={selected === i} />
-    {/each}
+    {#if onMove}
+      <path data-ui-slot="guides" d={`M10 ${y(demand)} H${x(position * 100)} V110`} stroke-dasharray="3 3" vector-effect="non-scaling-stroke" />
+      {#each values as value, i (i)}
+        <circle cx={x(axis[i]!)} cy={y(value)} r={selected === i ? 5 : 3} data-selected={selected === i} />
+      {/each}
+    {/if}
     <circle data-ui-slot="current" cx={x(position * 100)} cy={y(demand)} r="4" />
   </svg>
 </div>

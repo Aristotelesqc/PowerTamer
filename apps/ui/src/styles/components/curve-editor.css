@@ -21,3 +21,65 @@
   justify-content: space-between;
   color: var(--text-secondary);
 }
+
+.pt-curve-editor-readout {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  color: var(--text-secondary);
+}
+
+.pt-curve-editor-readout strong {
+  color: var(--text-primary);
+  font-size: var(--text-size-subtitle);
+  line-height: var(--leading-subtitle);
+}
+
+.pt-curve-editor-chart {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--space-1);
+  align-items: center;
+  min-inline-size: 0;
+}
+
+.pt-curve-editor-y {
+  position: relative;
+  align-self: stretch;
+  color: var(--text-secondary);
+}
+
+.pt-curve-editor-y-size {
+  visibility: hidden;
+}
+
+.pt-curve-editor-y [data-value] {
+  position: absolute;
+  inset-inline-end: 0;
+  transform: translateY(-50%);
+}
+
+/* Match the plot's y=10..110 in its 120-unit viewBox. */
+.pt-curve-editor-y [data-value="100"] {
+  inset-block-start: calc(100% / 12);
+}
+
+.pt-curve-editor-y [data-value="50"] {
+  inset-block-start: 50%;
+}
+
+.pt-curve-editor-y [data-value="0"] {
+  inset-block-start: calc(100% * 11 / 12);
+}
+
+.pt-curve-editor-axis {
+  grid-column: 2;
+}
+
+@container (inline-size < 16rem) {
+  .pt-curve-editor-y [data-value="50"] {
+    display: none;
+  }
+}

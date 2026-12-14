@@ -20,3 +20,5 @@ export interface Props {
 ```
 
 Run the hardware-spaces Chrome contract and the stable bundle exclusion test. The component receives display data and callbacks only.
+
+The focused editing surface includes an output readout and labeled percentage and temperature axes; pointer coordinates still follow the plot's SVG transform. Keep the numeric entry path available at narrow widths and enlarged text.

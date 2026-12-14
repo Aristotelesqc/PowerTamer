@@ -33,9 +33,19 @@
 </script>
 
 <div class="pt-curve-editor" data-ui-component="curve-editor" data-ui-version="v1">
-  <CurvePreview {values} {xs} {smooth} {position} {demand} {label} selected={index} onMove={edit} onInsert={add} />
-  <div class="pt-curve-editor-axis" aria-hidden="true">
-    {#each [0, 25, 50, 75, 100] as v (v)}<small>{text.degrees(v)}</small>{/each}
+  <div class="pt-curve-editor-readout">
+    <span>{text.y}</span>
+    <strong class="u-tabular" data-ui-slot="output">{label}</strong>
+  </div>
+  <div class="pt-curve-editor-chart">
+    <div class="pt-curve-editor-y" aria-hidden="true">
+      <small class="pt-curve-editor-y-size">{text.percent(100)}</small>
+      {#each [100, 50, 0] as v (v)}<small data-value={v}>{text.percent(v)}</small>{/each}
+    </div>
+    <CurvePreview {values} {xs} {smooth} {position} {demand} {label} selected={index} onMove={edit} onInsert={add} />
+    <div class="pt-curve-editor-axis" aria-hidden="true">
+      {#each [0, 25, 50, 75, 100] as v (v)}<small>{text.degrees(v)}</small>{/each}
+    </div>
   </div>
   <div class="pt-curve-editor-point" data-ui-slot="point">
     <Select label={text.point} value={String(index)}

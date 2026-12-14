@@ -461,3 +461,7 @@ fans-dominant = Leading input · { $name }
 fans-play = Run
 fans-pause = Pause
 fans-delete = Remove sensor
+
+fans-simulation = Simulation
+fans-simulated-capacity = { $value } of simulated capacity
+fans-edit-sensor = Edit sensor

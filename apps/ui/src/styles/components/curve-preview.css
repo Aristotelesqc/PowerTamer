@@ -17,10 +17,19 @@
   fill: none;
 }
 
+.pt-curve-preview polygon {
+  fill: var(--surface-card-secondary);
+}
+
 .pt-curve-preview polyline {
   stroke: var(--accent-fill-default);
-  stroke-width: var(--space-1);
+  stroke-width: var(--focus-width);
   fill: none;
+}
+
+.pt-curve-preview [data-ui-slot="guides"] {
+  stroke: var(--accent-fill-default);
+  stroke-width: var(--stroke-width);
 }
 
 .pt-curve-preview circle {
@@ -42,5 +51,9 @@
   .pt-curve-preview {
     forced-color-adjust: none;
     color: Highlight;
+  }
+
+  .pt-curve-preview polygon {
+    fill: Canvas;
   }
 }

@@ -17,7 +17,36 @@
   gap: var(--space-1);
 }
 
-.pt-fan-control-card-heading small {
+.pt-fan-control-card-instrument {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  min-inline-size: 0;
+}
+
+.pt-fan-control-card-reading {
+  flex: 1 1 calc(6 * var(--space-5));
+  min-inline-size: 0;
+}
+
+.pt-fan-control-card-reading strong {
+  display: block;
+  font-size: var(--text-size-subtitle);
+  line-height: var(--leading-subtitle);
+  font-weight: var(--weight-semibold);
+}
+
+.pt-fan-control-card-reading small {
   display: block;
   color: var(--text-secondary);
+}
+
+.pt-fan-control-card-preview {
+  flex: 1 1 calc(4 * var(--space-5));
+  min-inline-size: 0;
+}
+
+.pt-fan-control-card-preview:empty {
+  display: none;
 }
