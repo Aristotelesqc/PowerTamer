@@ -41,6 +41,13 @@ symbol glyphs only: they are characters in `aria-hidden="true"` markup, styled w
 with `forced-color-adjust: none` under `forced-colors: active`. All layer, token, class and
 enforcement rules stand.*
 
+*Amended by [ADR 0026](0026-component-version-selection.md#decision) (2026-12-13), for primitives
+with more than one reviewed version only: the primitive keeps one stylesheet per version
+(`<name>.css` for `v1`, `<name>-v<N>.css` after), later versions suffix their classes with
+`-v<N>`, and `index.css` imports the version selected by the build manifest through an alias, as
+the only entry point. Every other rule here stands, including one `@layer` statement, one owner
+per kind of rule and no `<style>` block in a component.*
+
 ### Layers
 
 `src/styles/index.css` is the single entry point, imported first by `main.ts`. It holds the only

@@ -19,7 +19,7 @@ across files.
 - "First official release" replaces the older `v0.1.0` point-in-time wording; "v0.1" still names
   a technical baseline ([ADR 0021 §4](0021-dev-before-first-release.md#4-release-anchored-wording-in-earlier-decisions)).
 
-Last aligned with ADR 0025 (accepted 2026-12-12).
+Last aligned with ADR 0027 (accepted 2026-12-13).
 
 ## ADR status and later changes
 
@@ -30,14 +30,14 @@ marks a change that is accepted but not yet in effect.
 | ADR | Status | Later changes (kind, sections) |
 |---|---|---|
 | [0001](0001-ui-stack.md) Settings window stack | accepted | Partially superseded by 0017 (Decision, Icons row); partially superseded by 0023 (Context, settings-window wording) |
-| [0002](0002-css-architecture.md) CSS architecture | accepted | Partially superseded by 0017 (Decision, icon paragraph, for symbol glyphs only) |
+| [0002](0002-css-architecture.md) CSS architecture | accepted | Partially superseded by 0017 (Decision, icon paragraph, for symbol glyphs only); amended by 0026 (Decision, versioned primitives only: one stylesheet per version, `index.css` imports the selected one) |
 | [0003](0003-interface-language.md) Interface language | accepted | Open library and format question settled by 0010 |
 | [0004](0004-tier-state-machine.md) Tier state machine | accepted | Amended by 0008, 0013, 0014, 0015 (alignment notes in Context); partially superseded by 0016 (§1 default `Active` baseline, through 0016 §7); conditionally amended by 0011 (§1 Away display policy and HPD, once 0011's replacement ships) |
 | [0005](0005-mutation-journal.md) Mutation journal | accepted | Extended by 0016 (persistent mutations beyond monitors, including the Deferred section); amended by 0012 (§2, optional `connection` evidence); partially superseded by 0012 (§3, restore-only exception for a missing exact identity); partially superseded by 0016 (§6, uninstall deletion default); partially superseded by 0019 (§§3–4, recovery evidence); conditionally amended by 0011 (Context, §1 model exceptions, §3 quirk trigger, §7 model fields, once 0011's replacement ships) |
 | [0006](0006-contracts-protocol-mock.md) Contracts, protocol, mock | accepted | Partially superseded by 0007 (Context, separate elevated executable; also scopes the §4 sole-journal statement to v0.1 monitors); amended by 0008, 0013, 0014, 0015 (alignment notes); partially superseded by 0016 (§4, sole-journal statement scoped to v0.1 monitors); partially superseded and extended by 0018 (§2 mock pipe naming and session-ID fallback; extends §§2, 3, 5); partially superseded by 0019 (§3 badge precedence and tray menu); partially superseded and extended by 0020 (§§1, 3 closed value sets; extends §1 keep-awake observations, §2 write outcomes); partially superseded and extended by 0022 (§5 UI-side mock prohibition, for unpromoted exploratory content only; extends §2 mock handshake); conditionally amended by 0011 (§1 monitor off command, §5 fixtures, once 0011's replacement ships) |
 | [0007](0007-elevated-helper.md) Elevated helper | accepted | — |
 | [0008](0008-process-rules.md) Process rules | accepted | Amended by 0014 and 0015 (§6) |
-| [0009](0009-releases-channels-updater.md) Releases and updater | accepted | Partially superseded by 0007 (Context, §3 helper packaging and trust boundary); partially superseded by 0016 (§3 drain and schema ceilings cover every journal); partially superseded by 0019 (§3 hard safety gate 4); partially superseded and extended by 0021 (§2 activation staging and the tied §1 bump rules, until the first official release; extends §1 build identity and §2 promotions); amended by 0025 (§2 `dev-channel` keeps the latest 10 builds; §3 update modes and user-confirmed downgrade) |
+| [0009](0009-releases-channels-updater.md) Releases and updater | accepted | Partially superseded by 0007 (Context, §3 helper packaging and trust boundary); partially superseded by 0016 (§3 drain and schema ceilings cover every journal); partially superseded by 0019 (§3 hard safety gate 4); partially superseded and extended by 0021 (§2 activation staging and the tied §1 bump rules, until the first official release; extends §1 build identity and §2 promotions); amended by 0025 (§2 `dev-channel` keeps the latest 10 builds; §3 update modes and user-confirmed downgrade); amended by 0027 (§3 channel switching and signed manifest capabilities) |
 | [0010](0010-message-catalogs.md) Message catalogs | accepted | — |
 | [0011](0011-monitor-capabilities.md) Monitor capabilities | accepted; its replacement and the amendments it makes take effect only once that replacement ships | — |
 | [0012](0012-connector-scoped-monitor-recovery.md) Connector-scoped recovery | accepted | Amended by 0019 (Consequences and §2, hardware result and exact-identity follow-up timing) |
@@ -53,7 +53,9 @@ marks a change that is accepted but not yet in effect.
 | [0022](0022-mock-profiles.md) Mock profiles | accepted | — |
 | [0023](0023-main-application-interface.md) Main application interface | accepted | — |
 | [0024](0024-tray-menu-composition.md) Tray menu composition | proposed, not in force | — (builds on 0003, 0006 §3 as partially superseded by 0019, and 0018; supersedes nothing) |
-| [0025](0025-update-modes-pinning-downgrade.md) Update modes, pinning and downgrade | accepted | — |
+| [0025](0025-update-modes-pinning-downgrade.md) Update modes, pinning and downgrade | accepted | Amended by 0027 (§3 retained-list selection requires developer mode and the revert confirmation discloses a Stable target without the interface) |
+| [0026](0026-component-version-selection.md) Build-time selection of component versions | accepted | — |
+| [0027](0027-developer-mode-gates-channel-switching.md) Developer mode gates channel switching | accepted | — |
 | [0028](0028-in-app-mock-launcher.md) In-app isolated mock launcher | proposed, not in force | — (extends 0018 §§2–3, 0022 §§1–3, and the ADR 0027 developer mode gate; supersedes nothing) |
 
 ## Process and repository
@@ -98,6 +100,14 @@ marks a change that is accepted but not yet in effect.
   `tokens.css`, flat `.pt-*` classes with `data-*` variants and native or ARIA state, exactly six
   utilities, and lint, architecture and token-sync checks.
   [ADR 0002](0002-css-architecture.md#decision)
+- A component may have several reviewed versions (`v1`, `v2`, …) with the same stable ID, props
+  contract, behavior and accessibility. `v1` keeps `.pt-<name>`; later versions use
+  `.pt-<name>-v<N>`, `src/components/<name>/v<N>.svelte` and one stylesheet each. The manifest
+  `components.manifest.ts` selects one version per build through Vite aliases, and `index.css`
+  stays the only entry point. A build contains only the selected version; the gallery imports the
+  others directly. Tests and contracts find components through `data-ui-component`,
+  `data-ui-version` and `data-ui-slot`. Switching versions at runtime is not covered and needs
+  its own ADR. [ADR 0026](0026-component-version-selection.md#decision)
 
 ## Language and messages
 
@@ -308,6 +318,31 @@ marks a change that is accepted but not yet in effect.
   safety gates and the `.prev` swap are never waived, and after a downgrade the mode becomes
   Manual. The core restarts after any install result.
   [ADR 0025 §§1–4](0025-update-modes-pinning-downgrade.md#1-three-user-facing-update-modes)
+- An installed or selected `Dev` channel requires `developer_mode` on, including from the first
+  launch of a directly installed `Dev` build. `Stable` defaults to off. Turning the mode on
+  needs one confirmation and keeps the installed build and selected channel. While off, the
+  channel is `Stable` and the core denies channel choice and retained-list installs. The update
+  modes and "Revert to previous version" remain available under their existing eligibility
+  rules. Revert needs no network with an intact, verified `.prev` and discloses when its Stable
+  target lacks the developer-mode interface. The mode gates access to these controls while the
+  core retains the security checks and Stable retains its compile-time exclusions.
+  [ADR 0027 §§1–3](0027-developer-mode-gates-channel-switching.md#1-the-setting)
+- Turning developer mode off on installed `Stable` resets the selection to `Stable` and discards
+  any pending `Dev` update. On installed `Dev`, even with `Stable` already selected, it requires
+  a confirmed return under ADR 0009 §3. Only the newest eligible Stable can be offered, and it
+  must declare `developer-mode` in the per-build signed manifest `capabilities` array. Missing
+  `capabilities` means none are declared. The running-version comparison is the only waiver.
+  The core persists the exit intent before installation, and the restarted Stable core selects
+  `Stable` and turns the mode off after a successful commit. Cancellation, refusal, failure or
+  `.prev` rollback preserve the prior mode and channel selection. The channel return preserves the
+  update mode. The revert action remains independent of this exit capability.
+  [ADR 0027 §4](0027-developer-mode-gates-channel-switching.md#4-turning-it-off),
+  [ADR 0009 §3](0009-releases-channels-updater.md#3-signed-native-auto-updater)
+- On installed `Dev`, the switch is disabled until the core reports `can_leave_dev`. The core
+  supplies `checking`, `offline`, `no_stable` or `stable_lacks_developer_mode` when unavailable.
+  The UI displays the result and an English or French explanation in an always-present area of
+  reserved height associated with the switch via `aria-describedby`.
+  [ADR 0027 §5](0027-developer-mode-gates-channel-switching.md#5-contract-and-tray)
 - The updater and `dev-channel` publication stay inactive until the owner enables them.
   [ADR 0021 §3](0021-dev-before-first-release.md#3-no-publication-until-the-owner-activates-it)
 

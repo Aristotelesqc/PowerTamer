@@ -188,6 +188,12 @@ and labeling.
   strictly under a single sibling directory `../PowerTamer-worktrees/<short-topic>` (rather than
   directly beside the primary checkout or in tool-managed directories elsewhere). Remove temporary
   review, capture, build, or preview worktrees as soon as their task finishes.
+- **Sync the primary checkout.** At session start and before branching a new worktree, run
+  `python scripts/sync-primary-checkout.py` so the primary checkout (expected on `dev`) and local
+  `dev` and `main` refs fast-forward non-destructively to `origin` and tools read current
+  `AGENTS.md` and ADRs on disk. The script refuses on diverged history, tracked changes, or
+  detected concurrent checkout changes, and preserves untracked files, including ignored files.
+  Other Git operations can still change worktrees or refs during a sync.
 - Pull requests follow `.github/pull_request_template.md` and name the issues they advance
   (`Refs #N`) or close (`Closes #N`, only when every acceptance criterion is met), or say
   `No issue:` with a one-line reason.
@@ -212,6 +218,9 @@ and labeling.
      owner first. Then remove the worktree (`git worktree remove <path>`), prune stale metadata
      (`git worktree prune`), and delete the local branch (`git branch -d <branch>`, or `-D` only
      for an explicitly abandoned branch).
+  4. **Primary checkout sync:** after merging a pull request into `dev` or `main`, run
+     `python scripts/sync-primary-checkout.py` to fast-forward local `dev`, `main`, and the primary
+     checkout non-destructively to `origin`.
 - Merging into `main` needs the owner's explicit approval for that pull request. With it, an agent
   may merge; without it, nobody does. Approval for one pull request does not extend to another, and
   auto-merge is never enabled without the owner asking. Never force-push, rewrite or reset `main`.
@@ -329,6 +338,10 @@ interface, not a settings-only window ([ADR 0023](docs/adr/0023-main-application
 - One owner per rule: `.pt-*` primitives in `src/styles/components/*.css`; no `<style>` in
   `src/components/*.svelte`; view `<style>` blocks are for local layout only and land in
   `@layer views`.
+- A primitive with several reviewed versions (`.pt-<name>` for `v1`, `.pt-<name>-v<N>` after) has
+  one stylesheet per version; the build manifest selects one through an alias imported by
+  `index.css` ([ADR 0026](docs/adr/0026-component-version-selection.md)). Find versioned parts in
+  tests through `data-ui-component` and `data-ui-slot`, not version classes.
 - `src/styles/index.css` holds the only `@layer` statement and `src/styles/properties.css` holds
   every `@property`. Never write `@layer`, `@property` or `:global()` anywhere else.
 - No raw color or magic number outside `tokens.css`: elsewhere, use its tokens (which carry the
