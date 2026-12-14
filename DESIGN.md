@@ -556,7 +556,9 @@ The settings window uses 10–12 in-house Svelte 5 components built on native HT
 - **Required states:** Every interactive control styles rest, hover, active, disabled, `:focus-visible` (`2px solid var(--focus-outer)`, `outline-offset: 2px`, minimum 3:1 contrast), and `@media (forced-colors: active)`.
 - **Front-matter dimensions:** In the YAML front matter, `height` on text-bearing components (`settings-card`, `nav-item`, `button-*`, `combobox`, `radio-row`, `infobar-*`) represents `min-block-size` in CSS, never a fixed `height`. Fixed geometric controls (`toggle-switch`, `checkbox`, `nav-indicator`) use exact dimensions.
 
-### Settings Card (`.pt-card`)
+### Settings Card v1 (`.pt-card`, selected)
+
+The [SettingsCard guide](docs/design/components/settings-card.md) defines the common props and gallery scenarios. The application manifest selects one implementation and its component styles per build.
 
 - **Anatomy:** Horizontal row (`min-block-size: 4.25rem` / `68 px`, `padding: 1rem` per `SettingsCardPadding`, `border-radius: 0.25rem`, `1px solid var(--stroke-card)`, `background: var(--surface-card)`):
   1. Inline-start icon slot: `1.25rem` (`20 px`) Fluent icon in `--text-primary`, `1rem` (`16 px`) gap to text.
@@ -568,6 +570,23 @@ The settings window uses 10–12 in-house Svelte 5 components built on native HT
 A `SettingsCard` can stack its content below the heading for a single structured read-only
 explanation. Use this for related definitions that should stay visible and could not fit
 in a trailing control slot.
+
+### Settings Card v2 (`.pt-card-v2`, comparison version)
+
+- **Anatomy.** A grid card with a `4.25rem` (`68 px`) minimum block size
+  (`--settings-card-min-block-size`), a `1px` `--stroke-card` border, a `0.25rem` `--radius-control`
+  corner radius, and a `--surface-card` background.
+  1. The header (`data-ui-slot="heading"`) centers an optional decorative `1.25rem` (`20 px`)
+     leading icon and the copy in a flex row with `1rem` padding and gap (`--space-4`). The copy
+     can shrink and wrap within its available width. It contains a Body Strong title (`14 px`,
+     Semibold `600`) and an optional Caption description (`12 px`, `--text-secondary`).
+  2. The footer (`data-ui-slot="control"`) appears when the caller supplies content. It has a
+     `1px` `--stroke-card` divider at the block start, a `--surface-card-secondary` background,
+     and `1rem` padding (`--space-4`). A single grid column can shrink to the available width.
+     Controls align to the inline end. With `data-variant="stacked"`, the content stretches
+     across the column.
+- **Forced colors.** The card border and footer divider use `CanvasText`, and both surfaces
+  resolve to `Canvas`.
 
 ### Settings Group (`.pt-group`)
 

@@ -2,12 +2,33 @@ import { fileURLToPath } from 'node:url';
 import { svelte } from '@sveltejs/vite-plugin-svelte';
 import { defineConfig } from 'vite';
 import { explorationAllowed } from './channel';
+import { componentManifest } from './components.manifest.ts';
+
+const uiPath = (path: string) => fileURLToPath(new URL(path, import.meta.url));
+const componentStyle = (name: string, version: string) =>
+  uiPath(`./src/styles/components/${name}${version === 'v1' ? '' : `-${version}`}.css`);
+
+const selectedAliases = Object.fromEntries(
+  Object.entries(componentManifest).flatMap(([name, version]) => [
+    [`pt-selected-${name}`, uiPath(`./src/components/${name}/${version}.svelte`)],
+    [`pt-selected-${name}-style`, componentStyle(name, version)],
+  ]),
+);
+
+// The lab compares these two SettingsCard versions and imports the unselected stylesheet.
+const labCardVersion = componentManifest['settings-card'] === 'v1' ? 'v2' : 'v1';
 
 const exploration = explorationAllowed(process.env);
 
 export default defineConfig({
   define: { __PT_EXPLORATION__: JSON.stringify(exploration) },
   plugins: [svelte()],
+  resolve: {
+    alias: {
+      ...selectedAliases,
+      'pt-unselected-settings-card-style': componentStyle('settings-card', labCardVersion),
+    },
+  },
   clearScreen: false,
   // Dev only: lets the inspector map a rule in the injected stylesheet back to its source file and line.
   css: { devSourcemap: true },

@@ -211,7 +211,11 @@ async (page, {
           ['region', labels.tiers, 0xE7E8], ['region', labels.awayIdle, 0xE917],
           ['region', labels.tierOverview, 0xE946], ['button', labels.customLimits, 0xE713],
         ]) {
-          const glyph = main.getByRole(role, { name, exact: true }).locator('[aria-hidden="true"] > .pt-card-glyph');
+          const item = main.getByRole(role, { name, exact: true });
+          const glyphHost = role === 'region'
+            ? item.and(main.locator('[data-ui-component="settings-card"]')).locator(':scope > [data-ui-slot="heading"]')
+            : item;
+          const glyph = glyphHost.locator('[aria-hidden="true"] > .pt-card-glyph');
           await visible(glyph);
           equal((await glyph.textContent(options)).codePointAt(0), codepoint);
           equal(await glyph.evaluate((node) => getComputedStyle(node).fontFamily.includes('Segoe Fluent Icons')), true);

@@ -54,6 +54,7 @@ export const LAB_COMPONENTS: readonly LabComponent[] = [
   {
     id: 'SettingsCard',
     controls: [
+      { name: 'version', type: 'enum', options: ['compare', 'v1', 'v2'], value: 'compare' },
       { name: 'description', type: 'boolean', value: true },
       { name: 'icon', type: 'boolean', value: false },
       { name: 'stacked', type: 'boolean', value: false },

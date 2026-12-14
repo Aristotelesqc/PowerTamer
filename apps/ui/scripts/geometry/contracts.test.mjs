@@ -1,9 +1,42 @@
 import assert from 'node:assert/strict';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import test from 'node:test';
 import { CONTRACTS, selectContracts } from './contracts.mjs';
 
 const scripts = new URL('../', import.meta.url);
+
+test('the SettingsCard comparison preserves failed, unavailable and empty measurements', async () => {
+  const source = readFileSync(new URL('settings-card-versions.contract.playwright.js', scripts), 'utf8');
+  const run = (0, eval)(`(${source})`);
+  let hasDescription = false;
+  const locator = {
+    and: () => locator,
+    locator: () => locator,
+    getByRole: () => locator,
+    evaluate: async () => hasDescription,
+  };
+  const page = {
+    url: () => 'http://localhost/harness/lab.html',
+    locator: () => locator,
+    goto: async () => {},
+    setViewportSize: async () => {},
+    emulateMedia: async () => {},
+    evaluate: async (_callback, props) => { hasDescription = props?.description; },
+    waitForFunction: async () => {},
+  };
+  for (const [statuses, expected] of [
+    [[], 'unavailable'],
+    [['pass', 'pass', 'pass', 'pass'], 'pass'],
+    [['pass', 'unavailable', 'pass', 'pass'], 'unavailable'],
+    [['pass', 'unavailable', 'fail', 'pass'], 'fail'],
+  ]) {
+    const reports = statuses.map((status) => ({ status, summary: [status] }));
+    let measured = 0;
+    const adapter = { all: (group) => ({ group }), run: async () => reports[measured++] };
+    const result = await run(page, { geometry: { adapter }, locales: statuses.length ? ['en'] : [] });
+    assert.deepEqual(result, { status: expected, summary: statuses, reports });
+  }
+});
 
 test('every manifest entry points at an existing host test and has unique name and tags', () => {
   const names = new Set();
@@ -11,8 +44,8 @@ test('every manifest entry points at an existing host test and has unique name a
     assert.ok(!names.has(name), `duplicate ${name}`);
     names.add(name);
     assert.ok(existsSync(new URL(host, scripts)), `${host} exists`);
-    assert.match(url, /^scripts\/fixtures\/[\w-]+\.html/);
-    assert.ok(existsSync(new URL(url.split('?')[0].replace('scripts/', ''), scripts)), `${url} fixture exists`);
+    assert.match(url, /^(?:scripts\/fixtures|harness)\/[\w-]+\.html/);
+    assert.ok(existsSync(new URL('../' + url.split('?')[0], scripts)), `${url} fixture exists`);
     assert.ok(tags.length > 0, `${name} has tags`);
   }
 });
