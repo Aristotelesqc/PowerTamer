@@ -32,6 +32,10 @@ export default defineConfig({
     alias: {
       ...selectedAliases,
       'pt-unselected-settings-card-style': componentStyle('settings-card', labCardVersion),
+      'pt-exploratory-load-meter-style': fileURLToPath(new URL(
+        exploration ? './src/styles/components/load-meter.css' : './src/styles/components/exploratory-disabled.css',
+        import.meta.url,
+      )),
     },
   },
   clearScreen: false,
