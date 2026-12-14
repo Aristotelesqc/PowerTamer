@@ -750,9 +750,7 @@ All static XAML colors, opacities, corner radii, thumb sizes, and animation timi
 ## Exploratory fan library
 
 The Fans workspace uses six manifest-selected v1 components in exploratory builds only.
-FanControlCard pairs a SettingsCard heading with a switch and a content stack. MetricBar
+FanControlCard uses a compact card surface with an inline switch, speed, assignment and actions. MetricBar
 wraps LoadMeter for a percentage and formatted reading. SensorCard shows an identified
-source, a prominent reading and optional controls. CurvePreview plots evenly spaced
-points with a distinct current marker. CurveEditor pairs the plot with bounded keyboard
-sliders and their descriptions. CalibrationDialog uses the standard dialog with a
+source, a prominent reading and optional controls. CurvePreview plots ordered XY points with linear or monotone cubic interpolation and a distinct current marker. CurveEditor pairs the plot with point selection, bounded NumberInputs and add/remove actions. CalibrationDialog uses the standard dialog with a
 result stack and explicit confirmation. See the individual guides in docs/design/components.

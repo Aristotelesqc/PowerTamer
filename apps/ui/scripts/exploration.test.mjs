@@ -1,4 +1,4 @@
-import { advance, defaults, evaluate, restore, sensors, target } from '../src/views/exploration/hardware/fan-model.ts';
+import { advance, calculate, sensors, removeRule, defaults, evaluate, recipe, restore, target } from '../src/views/exploration/hardware/fan-model.ts';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
@@ -168,6 +168,7 @@ test('stable bundles contain no exploratory content; mock-capable bundles do', {
 test('fan examples interpolate, combine, limit rates and retain independent controls', () => {
   const state = defaults();
   const [radiator, intake] = state.fans;
+  state.curves[0].source = 'cpu';
   state.cpu = 45;
   state.gpu = 95;
   assert.deepEqual(evaluate(state).map(v => v.demand), [38, 100]);
@@ -182,9 +183,9 @@ test('fan examples interpolate, combine, limit rates and retain independent cont
   state.combine = 'maximum';
   advance(state);
   assert.equal(intake.speed, 49);
-  state.window = 2;
+  state.rules[1].seconds = 2;
   state.cpu = 75;
-  assert.equal(sensors(state).rolling, 60);
+  assert.equal(calculate([...state.history, state], state.rules[1]), 60);
   intake.mode = 'manual';
   intake.manual = 18;
   intake.speed = 0;
@@ -197,4 +198,38 @@ test('fan examples interpolate, combine, limit rates and retain independent cont
   restored.curves[0].points = [20, 90, 30];
   assert.throws(() => restore(JSON.stringify(restored)));
   assert.throws(() => restore('null'));
+});
+
+test('sensor order distinguishes peaks on different channels', () => {
+  const inputs = [{ cpu: 20, gpu: 80, board: 35, psu: 40, time: 0 }, { cpu: 80, gpu: 20, board: 35, psu: 40, time: 1 }];
+  const rule = { ...recipe('peaks'), group: 'both' };
+  assert.equal(calculate(inputs, rule), 80);
+  rule.timeFirst = false;
+  assert.equal(calculate(inputs, rule), 50);
+  const hot = recipe('peaks');
+  const frames = Array.from({ length: 5 }, (_, time) => ({ cpu: 60, gpu: 30, time }));
+  assert.equal(calculate(frames, hot), 67.3);
+});
+
+test('sensor mixes can read earlier slots and refuse cycles', () => {
+  const s = defaults();
+  const rule = { ...recipe('hotter'), group: 'mix', inputs: [0, 'psu'], across: 'difference' };
+  s.rules.push(rule);
+  assert.equal(sensors(s)[2], 11);
+  s.gpu = 75;
+  assert.equal(sensors(s)[2], 37);
+  assert.deepEqual(restore(JSON.stringify(s)), s);
+  rule.inputs = [2, 'cpu'];
+  assert.throws(() => restore(JSON.stringify(s)));
+});
+
+test('deletion protects consumers and preserves later links', () => {
+  const s = defaults();
+  s.rules.push({ ...recipe('hotter'), group: 'mix', inputs: [0, 'board'] });
+  s.curves[1].source = 2;
+  assert.equal(removeRule(s, 0), false);
+  assert.equal(removeRule(s, 2), false);
+  assert.equal(removeRule(s, 1), true);
+  assert.equal(s.curves[1].source, 1);
+  assert.deepEqual(restore(JSON.stringify(s)), s);
 });

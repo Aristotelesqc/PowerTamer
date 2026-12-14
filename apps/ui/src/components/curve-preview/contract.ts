@@ -3,5 +3,9 @@ export interface Props {
   position: number;
   demand: number;
   label: string;
-  onMove?: (index: number, value: number) => void;
+  xs?: number[];
+  smooth?: boolean;
+  selected?: number;
+  onInsert?: (x: number, y: number) => void;
+  onMove?: (index: number, x: number, y: number) => void;
 }

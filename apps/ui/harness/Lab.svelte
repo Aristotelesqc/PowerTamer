@@ -24,6 +24,7 @@
   const fan = (key: string, args?: Record<string, string>) => resolve(fanBundle, key, args) ?? key;
   const percent = (v: number) => new Intl.NumberFormat(locale, { style: 'percent' }).format(v / 100);
   const degrees = (v: number) => fan('exploration-unit-celsius', { value: String(v) });
+  let xs = $state([0, 50, 100]);
   let levels = $state([20, 50, 80]);
   const english = createBundle('en', enSource);
   const french = createBundle('fr', frSource);
@@ -49,6 +50,7 @@
       checked = props.checked === true;
       selected = String(props.value ?? 'balanced');
       slider = Number(props.value ?? 45);
+      xs = [0, 50, 100];
       levels = [Math.min(slider, 20), slider, Math.max(slider, 80)];
       open = true;
       revision += 1;
@@ -147,10 +149,11 @@
     {:else if component === 'CurvePreview'}
       <CurvePreview values={levels} position={0.5} demand={slider} label={percent(slider)} />
     {:else if component === 'CurveEditor'}
-      <CurveEditor values={levels} position={0.5} demand={levels[1]!} label={percent(levels[1]!)}
-        labels={[35, 55, 75].map(degrees)} format={percent}
-        bounds={(low, high) => fan('hardware-curve-bounds', { low: percent(low), high: percent(high) })}
-        onChange={(values) => { levels = values; }} />
+      <CurveEditor {xs} smooth={true} values={levels} position={0.5} demand={levels[1]!} label={percent(levels[1]!)}
+        text={{ point: fan('fans-point'), x: fan('fans-x'), y: fan('fans-y'), degrees, percent,
+          add: fan('fans-add'), remove: fan('fans-remove'),
+          error: (min, max) => fan('hardware-curve-bounds', { low: String(min), high: String(max) }) }}
+        onChange={(x, y) => { xs = x; levels = y; }} />
     {:else if component === 'CalibrationDialog'}
       <Button onclick={() => { open = true; }}>{fan('fans-calibrate')}</Button>
       <CalibrationDialog {open} title={fan('fans-calibration', { name: fan('fans-intake') })}

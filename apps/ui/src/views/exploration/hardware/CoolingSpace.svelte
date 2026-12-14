@@ -15,6 +15,9 @@
 {#if cooling.control === 'other-tool'}
   <InfoBar tone="caution" title={t('hardware-fan-other-tool')} message={t('hardware-fan-other-tool-description')} />
 {/if}
+{#if canEdit}
+  <FanWorkspace {epoch} {scenarioId} />
+{:else}
 <SettingsCard title={t('hardware-cooling-observations')} variant="stacked">
   <dl>
     <div><dt>{t('hardware-temperature')}</dt><dd>{readingText(cooling.temperature, celsius)}</dd></div>
@@ -23,9 +26,6 @@
   </dl>
 </SettingsCard>
 
-{#if canEdit}
-  <FanWorkspace {epoch} {scenarioId} />
-{:else}
   <SettingsCard title={t('hardware-fan-curve-title')} description={t(cooling.control === 'available'
     ? 'hardware-fan-no-temperature' : 'hardware-fan-' + cooling.control)} />
 {/if}

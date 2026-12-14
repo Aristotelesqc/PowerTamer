@@ -1,9 +1,23 @@
 .pt-fan-control-card {
   display: grid;
+  min-inline-size: 0;
+  grid-template-columns: minmax(0, 1fr);
+  padding: var(--space-2) var(--space-3);
+  gap: var(--space-1);
+  border: var(--stroke-width) solid var(--stroke-card);
+  border-radius: var(--radius-control);
+  background: var(--surface-card);
 }
 
-.pt-fan-control-card-body {
-  display: grid;
-  gap: var(--space-3);
-  min-inline-size: 0;
+.pt-fan-control-card-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+}
+
+.pt-fan-control-card-heading small {
+  display: block;
+  color: var(--text-secondary);
 }

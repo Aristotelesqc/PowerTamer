@@ -27,6 +27,11 @@
   fill: var(--accent-fill-default);
 }
 
+.pt-curve-preview circle[data-selected="true"] {
+  stroke: var(--text-primary);
+  stroke-width: var(--stroke-width);
+}
+
 .pt-curve-preview [data-ui-slot="current"] {
   fill: var(--text-primary);
   stroke: var(--surface-card);
