@@ -75,7 +75,7 @@ async (page, { geometry, revision, command, fixtureHooks = false, captures } = {
           if (scheme === 'dark') {
             reports.push(await adapter.run({
               page, scenario, component: 'Settings module',
-              subjects: { root: page.locator('html'), main, cards: adapter.all(main.locator('.pt-card')) },
+              subjects: { root: page.locator('html'), main, cards: adapter.all(main.locator('[data-ui-component="settings-card"]')) },
               states: [{ name: 'visible' }],
               invariants: [
                 { id: 'no-inline-overflow', kind: 'no-overflow', subject: 'root', axis: 'inline' },
