@@ -95,13 +95,13 @@ test('the gallery and machine selector can resolve all scenario messages in both
 });
 
 test('monitor resolution dimensions are ungrouped in both languages', () => {
-  for (const [locale, state] of [['en', 'Connected'], ['fr', 'Connecté']]) {
+  for (const locale of ['en', 'fr']) {
     const bundle = new FluentBundle(locale, { useIsolating: false });
     assert.deepEqual(bundle.addResource(new FluentResource(locales(locale))), []);
-    const message = bundle.getMessage('exploration-monitor-detail');
+    const message = bundle.getMessage('monitor-inspect-dimensions');
     const errors = [];
-    assert.equal(bundle.formatPattern(message.value, { width: 2560, height: 1440, state }, errors),
-      `2560 × 1440 · ${state}`, locale);
+    assert.equal(bundle.formatPattern(message.value, { width: 2560, height: 1440 }, errors),
+      `2560 × 1440`, locale);
     assert.deepEqual(errors, []);
   }
 });
@@ -134,7 +134,7 @@ test('stable bundles contain no exploratory content; mock-capable bundles do', {
   const mockIdentity = ['ui-window-title-simulated', 'ui-mock-disconnected-message', 'ui-simulated-message',
     'PowerTamer (Simulated)', 'Données simulées'];
   const markers = ['exploration-nav-cooling', 'exploration-summary-cooling', 'Who controls what', 'exploration-scenario-title',
-    'scenario.selected', 'dashboard-title', 'dashboard.layout', 'pt-load-meter-track',
+    'scenario.selected', 'profile-preview-select', 'monitor-inspect-diagnostic', 'dashboard-title', 'dashboard.layout', 'pt-load-meter-track',
     ...exploratoryScenarios.ids.flatMap((id) => [`exploration-scenario-${id}`, scenarioCatalogue[id].description]), ...mockIdentity];
   for (const debug of [false, true]) {
     const stable = build('stable', debug);
