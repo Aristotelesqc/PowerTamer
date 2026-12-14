@@ -41,6 +41,7 @@ a rule, read its source sections here.
 ## Under review
 
 - [ADR 0024: Tray menu rendered with Windows.UI.Composition](0024-tray-menu-composition.md) (proposed, 2026-12-11, #206)
+- [ADR 0029: In-app pull request and local preview launcher in isolated mock mode](0029-pr-mock-preview-launcher.md) (proposed, 2026-12-14, #180, #226)
 
 ## Writing a new ADR
 

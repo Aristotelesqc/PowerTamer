@@ -57,6 +57,7 @@ marks a change that is accepted but not yet in effect.
 | [0026](0026-component-version-selection.md) Build-time selection of component versions | accepted | — |
 | [0027](0027-developer-mode-gates-channel-switching.md) Developer mode gates channel switching | accepted | Extended by 0028 (`developer_mode` on mock-capable real cores also gates the in-app mock launcher) |
 | [0028](0028-in-app-mock-launcher.md) In-app isolated mock launcher | accepted | — |
+| [0029](0029-pr-mock-preview-launcher.md) In-app pull request and local preview launcher | proposed, not in force | — (extends 0018, 0022, 0027, 0028; preserves 0009 and 0025 for the real core) |
 
 ## Process and repository
 
@@ -363,3 +364,9 @@ Not in force until accepted.
 - [ADR 0024](0024-tray-menu-composition.md): the core renders the tray menu with
   Windows.UI.Composition (XAML menu acrylic, corners, shadow, stroke and motion), falling
   back to the GDI renderer and then the classic menu (#206).
+- [ADR 0029](0029-pr-mock-preview-launcher.md): on mock-capable real cores (`local`, `pr`,
+  `dev`) with `developer_mode` on, the real core discovers, verifies (upstream-only provenance and
+  `SHA-256` for PR CI builds, typed manifest for staged local previews), caches outside `bin\`,
+  and launches matched `powertamer` + `powertamer-ui` pairs strictly in isolated mock mode, while
+  keeping `stable` compiled out, `powertamer-ui` thin/offline, and ADR 0009/0025 unchanged for
+  the real resident core (#180, #226).
