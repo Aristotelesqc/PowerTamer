@@ -33,6 +33,24 @@ pub(crate) fn version_line() -> String {
     format_version(build.semver, build.label, build.channel)
 }
 
+/// Short build identity for the tray tooltip, such as `0.1.0-dev.134 (9465784)`.
+pub(crate) fn tray_identity() -> String {
+    let build = &POWERTAMER_BUILD_INFO;
+    format_tray_identity(build.semver, build.commit_sha7)
+}
+
+fn format_tray_identity(semver: &str, commit_sha7: Option<&str>) -> String {
+    let Some(commit) = commit_sha7 else {
+        return semver.to_owned();
+    };
+    // Dev builds already carry the commit as SemVer build metadata; show it once.
+    let base = semver
+        .strip_suffix(commit)
+        .and_then(|rest| rest.strip_suffix('+'))
+        .unwrap_or(semver);
+    format!("{base} ({commit})")
+}
+
 #[cfg(powertamer_mock)]
 pub(crate) fn channel() -> &'static str {
     POWERTAMER_BUILD_INFO.channel
@@ -45,6 +63,21 @@ fn format_version(semver: &str, label: &str, channel: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::{format_version, identity::*};
+
+    #[test]
+    fn tray_identity_shows_the_commit_once() {
+        use super::format_tray_identity as f;
+        assert_eq!(
+            f("0.1.0-dev.134+9465784", Some("9465784")),
+            "0.1.0-dev.134 (9465784)"
+        );
+        assert_eq!(f("0.1.0", Some("9465784")), "0.1.0 (9465784)");
+        assert_eq!(
+            f("0.1.0-local+dirty", Some("9465784")),
+            "0.1.0-local+dirty (9465784)"
+        );
+        assert_eq!(f("0.1.0-local", None), "0.1.0-local");
+    }
 
     const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567\n1234567890\n";
 

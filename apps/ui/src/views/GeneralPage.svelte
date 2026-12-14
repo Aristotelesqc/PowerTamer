@@ -1,8 +1,7 @@
 <script lang="ts">
-  import { version } from '../../package.json';
   import RadioGroup from '../components/RadioGroup.svelte';
   import SettingsCard from '../components/SettingsCard.svelte';
-  import SettingsExpander from '../components/SettingsExpander.svelte';
+  import AboutSection from './AboutSection.svelte';
   import { t } from '../i18n.svelte';
   import type { PatchSetting, SectionSnapshot } from '../section-client';
   import { readOnlyReason, themeOf, themes } from './section-presentation';
@@ -23,7 +22,6 @@
     title: t(`general-theme-${theme}`),
     description: theme === 'system' ? t('general-theme-system-description') : undefined,
   })));
-  let expanded = $state(false);
 </script>
 
 <h2>{t('general-preferences')}</h2>
@@ -68,14 +66,8 @@
 
 {#if showAbout}
 <h2>{t('general-about')}</h2>
-<SettingsExpander title={t('general-build-title')} description={t('general-build-version', { version })}
-  {expanded} onRequestExpanded={(value) => { expanded = value; }}>
-  {#snippet icon()}<span class="pt-card-glyph">&#xE946;</span>{/snippet}
-  <div class="support">
-    <p>{t('general-build-description')}</p>
-    <p>{t('general-diagnostics-description')}</p>
-  </div>
-</SettingsExpander>
+<AboutSection />
+<p class="hint">{t('general-diagnostics-description')}</p>
 {/if}
 
 <style>
@@ -85,18 +77,13 @@
     font-weight: var(--weight-semibold);
   }
 
+  .hint {
+    margin-block: var(--space-2) 0;
+    color: var(--text-secondary);
+  }
+
   .theme {
     padding-inline: var(--space-4);
     padding-block: var(--space-1);
-  }
-
-  .support {
-    display: grid;
-    gap: var(--space-2);
-    padding: var(--space-4);
-  }
-
-  p {
-    margin: 0;
   }
 </style>

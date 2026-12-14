@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { version } from '../../../package.json';
+  import AboutSection from '../AboutSection.svelte';
   import ScenarioPanel from './ScenarioPanel.svelte';
   import InfoBar from '../../components/InfoBar.svelte';
   import SettingsCard from '../../components/SettingsCard.svelte';
@@ -30,7 +30,7 @@
   <SettingsCard title={t('exploration-data-settings')} description={t('exploration-data-settings-description')} />
   <SettingsCard title={t('exploration-data-diagnostics')} description={t('general-diagnostics-description')} />
 {:else if route.id === 'settings-about'}
-  <SettingsCard title={t('general-build-title')} description={t('general-build-version', { version })} />
+  <AboutSection />
   <SettingsCard title={t('exploration-settings-about-license')} description={t('exploration-settings-about-license-description')} />
   <SettingsCard title={t('exploration-settings-about-security')} description={t('exploration-settings-about-security-description')} />
 {:else if isModule(route.id)}

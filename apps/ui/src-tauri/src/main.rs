@@ -35,8 +35,25 @@ struct Shell {
     accent: Option<AccentSettings>,
 }
 
+/// Identity of this build, resolved at compile time (ADR 0009).
+#[derive(Serialize)]
+struct BuildInfo {
+    version: &'static str,
+    commit: Option<&'static str>,
+    channel: &'static str,
+    dirty: bool,
+}
+
+const BUILD_INFO: BuildInfo = BuildInfo {
+    version: env!("POWERTAMER_SEMVER"),
+    commit: option_env!("POWERTAMER_COMMIT_SHA7"),
+    channel: env!("POWERTAMER_BUILD_CHANNEL"),
+    dirty: matches!(env!("POWERTAMER_DIRTY").as_bytes(), b"true"),
+};
+
 #[derive(Serialize)]
 struct ShellState {
+    build: BuildInfo,
     language: String,
     mica: bool,
     #[cfg(powertamer_mock)]
@@ -49,6 +66,7 @@ struct ShellState {
 #[tauri::command]
 fn get_shell_state(shell: State<'_, Shell>) -> ShellState {
     ShellState {
+        build: BUILD_INFO,
         language: shell.language.clone(),
         mica: shell.mica,
         #[cfg(powertamer_mock)]

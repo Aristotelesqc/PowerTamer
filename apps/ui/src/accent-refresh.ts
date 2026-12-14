@@ -8,6 +8,7 @@ export interface AccentRamp {
 }
 
 export interface ShellState {
+  build?: import('./build-info').BuildInfo;
   language: string;
   mica: boolean;
   mock_launch?: boolean;

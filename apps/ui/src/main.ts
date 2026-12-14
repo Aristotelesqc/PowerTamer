@@ -3,6 +3,7 @@ import { invoke, isTauri } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { mount, tick } from 'svelte';
 import { createShellReader, type AccentRamp, type ShellState } from './accent-refresh';
+import { setBuildInfo } from './build-info';
 import { setLocale, t } from './i18n.svelte';
 import { applyTheme, cachedTheme } from './theme';
 import SettingsView from './views/SettingsView.svelte';
@@ -44,6 +45,7 @@ async function start(): Promise<void> {
     // Resolve the native launch identity before showing the settings window.
     const state = await readShell();
     language = state.language;
+    setBuildInfo(state.build);
     mockLaunch = state.mock_launch === true;
     // The module exists only in mock-capable builds; the bundler removes this branch from stable.
     if (__PT_EXPLORATION__ && state.mock_profile === 'exploratory') {

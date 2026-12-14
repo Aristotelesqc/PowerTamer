@@ -171,15 +171,22 @@ impl TrayState {
         text: impl Fn(&str, Option<&str>) -> String,
         notice: Option<&str>,
     ) -> [u16; 128] {
-        let mut lines = vec![text("tray-product", None)];
-        if self.alerts.is_empty() && self.notices.is_empty() {
-            lines.extend(notice.map(|key| text(key, None)));
-        }
-        lines.extend(self.status_lines(&text));
-        if !self.alerts.is_empty() || !self.notices.is_empty() {
-            lines.extend(notice.map(|key| text(key, None)));
-        }
-        tray_utf16(&lines.join("\n"))
+        let build = |product: String| {
+            let mut lines = vec![product];
+            if self.alerts.is_empty() && self.notices.is_empty() {
+                lines.extend(notice.map(|key| text(key, None)));
+            }
+            lines.extend(self.status_lines(&text));
+            if !self.alerts.is_empty() || !self.notices.is_empty() {
+                lines.extend(notice.map(|key| text(key, None)));
+            }
+            lines.join("\n")
+        };
+        let product = text("tray-product", None);
+        let identified = build(format!("{product} {}", crate::build_info::tray_identity()));
+        // The notification area keeps 127 UTF-16 units. Status lines outrank the build identity.
+        let fits = identified.encode_utf16().count() < 128;
+        tray_utf16(&if fits { identified } else { build(product) })
     }
 
     #[cfg(powertamer_mock)]
@@ -189,14 +196,24 @@ impl TrayState {
         tier_key: &str,
         text: impl Fn(&str) -> String,
     ) -> [u16; 128] {
-        let mut tip = header.to_owned();
-        tip.push('\n');
-        tip.push_str(&text(tier_key));
-        for key in self.status_keys().into_iter().flatten() {
+        let build = |first: String| {
+            let mut tip = first;
             tip.push('\n');
-            tip.push_str(&text(key));
-        }
-        tray_utf16(&tip)
+            tip.push_str(&text(tier_key));
+            for key in self.status_keys().into_iter().flatten() {
+                tip.push('\n');
+                tip.push_str(&text(key));
+            }
+            tip
+        };
+        let identified = build(format!("{header} {}", crate::build_info::tray_identity()));
+        // Same rule as the real tooltip: status outranks the build identity when space runs out.
+        let fits = identified.encode_utf16().count() < 128;
+        tray_utf16(&if fits {
+            identified
+        } else {
+            build(header.to_owned())
+        })
     }
 
     pub fn status_lines(&self, text: impl Fn(&str, Option<&str>) -> String) -> Vec<String> {
@@ -690,6 +707,45 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn long_tooltips_drop_the_build_identity_and_keep_every_status_line() {
+        let state = TrayState::from_core(MonitorStatus::default(), true, true, true);
+        let long = |key: &str, _: Option<&str>| match key {
+            "tray-product" => "PowerTamer".to_owned(),
+            _ => format!("{key}{}", "x".repeat(40)),
+        };
+        let units = |tip: [u16; 128]| {
+            let end = tip.iter().position(|&unit| unit == 0).unwrap();
+            String::from_utf16(&tip[..end]).unwrap()
+        };
+        let tip = units(state.tooltip_with_notice(long, Some("tray-autostart-notice")));
+        assert!(tip.starts_with("PowerTamer\n"), "{tip}");
+        assert!(!tip.contains(&crate::build_info::tray_identity()));
+        let short = units(state.tooltip_with_notice(|_, _| "ok".to_owned(), None));
+        assert!(
+            short.contains(&crate::build_info::tray_identity()),
+            "{short}"
+        );
+    }
+
+    #[cfg(powertamer_mock)]
+    #[test]
+    fn long_mock_tooltips_drop_the_build_identity() {
+        let state = TrayState::for_mock(true, Badge::None, true);
+        let units = |tip: [u16; 128]| {
+            let end = tip.iter().position(|&unit| unit == 0).unwrap();
+            String::from_utf16(&tip[..end]).unwrap()
+        };
+        let long =
+            units(state.mock_tooltip("Mock", "tier", |key| format!("{key}{}", "x".repeat(40))));
+        assert!(long.starts_with("Mock\n"), "{long}");
+        let short = units(state.mock_tooltip("Mock", "tier", |_| "ok".to_owned()));
+        assert!(
+            short.contains(&crate::build_info::tray_identity()),
+            "{short}"
+        );
+    }
+
+    #[test]
     fn tooltip_distinguishes_preference_request_and_save_failure() {
         let mut state = TrayState::from_core(MonitorStatus::default(), false, true, true);
         assert_eq!(state.badge, Badge::None);
@@ -717,11 +773,24 @@ pub(crate) mod tests {
         for locale in ["en", "fr"] {
             let text =
                 |key: &str| crate::i18n::tray_text(key, Some(locale), |_, code| panic!("{code}"));
-            let expected = std::iter::once("tray-product")
-                .chain(state.status_keys().into_iter().flatten())
-                .map(text)
-                .collect::<Vec<_>>()
-                .join("\n");
+            let lines = |product: String| {
+                std::iter::once(product)
+                    .chain(state.status_keys().into_iter().flatten().map(text))
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            };
+            let identified = lines(format!(
+                "{} {}",
+                text("tray-product"),
+                crate::build_info::tray_identity()
+            ));
+            // When the identity does not fit (long French states), the status wins.
+            let fits = identified.encode_utf16().count() < 128;
+            let expected = if fits {
+                identified
+            } else {
+                lines(text("tray-product"))
+            };
             let tip = state.tooltip_with_notice(|key, _| text(key), None);
             let end = tip.iter().position(|&unit| unit == 0).unwrap();
             assert_eq!(String::from_utf16(&tip[..end]).unwrap(), expected);
