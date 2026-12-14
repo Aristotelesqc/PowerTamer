@@ -3,6 +3,8 @@
   import InfoBar from '../src/components/InfoBar.svelte';
   import Select from '../src/components/Select.svelte';
   import SettingsCard from '../src/components/SettingsCard.svelte';
+  import SettingsCardV1 from '../src/components/settings-card/v1.svelte';
+  import SettingsCardV2 from '../src/components/settings-card/v2.svelte';
   import Slider from '../src/components/Slider.svelte';
   import ToggleSwitch from '../src/components/ToggleSwitch.svelte';
   import { createBundle, resolve } from '../src/i18n.svelte';
@@ -47,6 +49,10 @@
     { value: 'efficient', label: text('preview-option-efficient') },
     { value: 'unavailable', label: text('preview-option-unavailable'), disabled: true },
   ]);
+  const cardVersions = [
+    { version: 'v1', Card: SettingsCardV1 },
+    { version: 'v2', Card: SettingsCardV2 },
+  ] as const;
   const tone = $derived((props.tone as 'info' | 'success' | 'caution' | 'critical') ?? 'info');
 </script>
 
@@ -116,16 +122,23 @@
         onRequestChange={(value) => (slider = value)}
       />
     {:else if component === 'SettingsCard'}
-      <SettingsCard
-        title={text('preview-card-title')}
-        description={props.description === true ? text('preview-card-description') : undefined}
-        icon={props.icon === true ? monitor : undefined}
-        variant={props.stacked === true ? 'stacked' : undefined}
-      >
-        {#snippet children(_titleId, descriptionId)}
-          <Button aria-describedby={descriptionId}>{text('preview-card-button')}</Button>
-        {/snippet}
-      </SettingsCard>
+      <div class="card-comparison">
+        {#each cardVersions.filter(({ version }) => props.version === 'compare' || props.version === version) as { version, Card } (version)}
+          <article>
+            <h2>{text(version === 'v1' ? 'preview-card-v1' : 'preview-card-v2')}</h2>
+            <Card
+              title={text('preview-card-title')}
+              description={props.description === true ? text('preview-card-description') : undefined}
+              icon={props.icon === true ? monitor : undefined}
+              variant={props.stacked === true ? 'stacked' : undefined}
+            >
+              {#snippet children(_titleId, descriptionId)}
+                <Button aria-describedby={descriptionId}>{text('preview-card-button')}</Button>
+              {/snippet}
+            </Card>
+          </article>
+        {/each}
+      </div>
     {/if}
   {/key}
 </main>

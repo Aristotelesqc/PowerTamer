@@ -155,3 +155,6 @@ preview-scenario-monitor-loss-description = The secondary monitor is missing.
 preview-scenario-stale-description = Processor, graphics and cooling show stale readings.
 preview-scenario-modules-off-description = The processor, graphics and cooling modules are disabled for this scenario.
 preview-scenario-source-recovery-description = Processor load and fan speed are loading, and the graphics load source reports an error.
+
+preview-card-v1 = v1 · Inline control
+preview-card-v2 = v2 · Separate action area

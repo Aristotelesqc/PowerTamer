@@ -11,7 +11,9 @@ async (page, {
   // (README "Geometry harness").
   const { adapter, overlay: controller } = geometry;
   // PowerTamer's containers; the overlay itself knows no project selectors.
-  const containers = ['nav', 'main', '.pt-card', '.pt-card-heading', '.pt-card-control', '.pt-expander'];
+  const cardSelector = '[data-ui-component="settings-card"]';
+  const controlSelector = `${cardSelector} > [data-ui-slot="control"]`;
+  const containers = ['nav', 'main', cardSelector, `${cardSelector} > [data-ui-slot="heading"]`, controlSelector, '.pt-expander'];
   const overlay = {
     install: (page, options = {}) => controller.install(page, { containers, ...options }),
     remove: (page) => controller.remove(page),
@@ -75,8 +77,8 @@ async (page, {
         });
       });
       await hostStyle();
-      await exercise('overlay-csp', { card: page.locator('.pt-card'), control: page.locator('.pt-card-control') },
-        '.pt-card-control');
+      await exercise('overlay-csp', { card: page.locator(cardSelector), control: page.locator(controlSelector) },
+        controlSelector);
       const violations = await page.evaluate(() => window.__cspViolations);
       expect(violations.length === 0, `CSP violations: ${violations.join('; ')}`);
     } else {
@@ -89,11 +91,12 @@ async (page, {
           await nav.getByRole('button').nth(index).click();
           await main.getByRole('heading', { level: 1 }).waitFor();
           await page.setViewportSize({ width, height });
-          const cards = await main.locator('.pt-card').count();
+          const cards = main.locator(cardSelector);
+          const count = await cards.count();
           const subjects = { main };
           if (width >= 760) subjects.nav = nav;
-          for (let card = 0; card < Math.min(cards, 6); card += 1) subjects[`card-${card + 1}`] = main.locator('.pt-card').nth(card);
-          await exercise(`overlay-destination-${index + 1}-${width}`, subjects, 'main .pt-card .pt-card-control');
+          for (let card = 0; card < Math.min(count, 6); card += 1) subjects[`card-${card + 1}`] = cards.nth(card);
+          await exercise(`overlay-destination-${index + 1}-${width}`, subjects, `main ${controlSelector}`);
         }
       }
     }

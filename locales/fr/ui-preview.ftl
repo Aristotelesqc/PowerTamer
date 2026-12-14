@@ -155,3 +155,6 @@ preview-scenario-monitor-loss-description = Le moniteur secondaire est absent.
 preview-scenario-stale-description = Le processeur, le circuit graphique et le refroidissement affichent des relevés périmés.
 preview-scenario-modules-off-description = Les modules du processeur, du circuit graphique et du refroidissement sont désactivés dans ce scénario.
 preview-scenario-source-recovery-description = La charge du processeur et la vitesse des ventilateurs sont en cours de chargement. La source de la charge graphique signale une erreur.
+
+preview-card-v1 = v1 · Contrôle en ligne
+preview-card-v2 = v2 · Zone d’action distincte
