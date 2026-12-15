@@ -62,6 +62,9 @@ async (page, {
               const collapsed = main.locator('.pt-expander [aria-expanded="false"]:visible');
               while (await collapsed.count()) await collapsed.first().click();
               await setTextScale(scale);
+              // The Monitors page draws its own layout (.layout-groups, monitor tiles) instead of settings
+              // cards; profiles-monitors and monitors-layout.test.mjs measure its geometry.
+              if (await main.locator('.layout-groups').count()) continue;
               const cards = main.locator('[data-ui-component="settings-card"]:visible');
               const subjects = { cards: adapter.all(cards) };
               const invariants = [

@@ -1,7 +1,7 @@
 async (page, {
   geometry, revision, command,
   targets = [
-    { id: 'general-language', index: 3, select: '[data-setting="locale"] select' },
+    { id: 'general-language', index: 4, select: '[data-setting="locale"] select' },
     { id: 'tiers-away', index: 1, select: 'select' },
   ],
   locales = ['en', 'fr'], widths = [960, 600], textScales = [1, 2],
@@ -45,7 +45,7 @@ async (page, {
   }
 
   async function setLocale(value) {
-    await go(3, 960);
+    await go(4, 960);
     await choose(locale, value);
     await page.waitForFunction((value) => document.documentElement.lang === value, value);
   }
@@ -59,7 +59,7 @@ async (page, {
   }
 
   try {
-    await go(3, 960);
+    await go(4, 960);
     initialLocale = await locale.inputValue();
     for (const lang of locales) {
       await setLocale(lang);
