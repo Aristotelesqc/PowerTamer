@@ -1,5 +1,5 @@
-tiers-title = Tiers
-tiers-enabled = Automatic tiers
+tiers-title = Power tiers
+tiers-enabled = Automatic power tiers
 tiers-enabled-description = Save your preference for switching to Away and Drowsy automatically.
 tiers-runtime-unavailable = Automatic tier switching is currently unavailable.
 tiers-setting-unavailable = Unavailable

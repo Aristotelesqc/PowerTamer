@@ -53,7 +53,7 @@ async (page, { geometry, revision, command, fixtureHooks = false, captures } = {
 
   await visit(/^Home$/);
   await main.getByText('Observation is active', { exact: true }).waitFor();
-  await main.getByRole('region', { name: 'Effective tier' }).waitFor();
+  await main.getByRole('region', { name: 'Effective power tier' }).waitFor();
   await main.getByRole('button', { name: 'View decisions' }).click();
   await decisions.getByText('Would apply a light processor limit', { exact: true }).waitFor();
   await visit(/^Home$/);

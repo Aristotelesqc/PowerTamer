@@ -14,12 +14,15 @@ export interface RouteView {
 }
 
 /** Pages backed by core sections and conformance fixtures. Real and conformance windows list only these. */
-const integrated = {
-  status: { title: 'status-title', icon: '' }, // Info
-  tiers: { title: 'tiers-title', icon: '' }, // PowerButton
-  keepAwake: { title: 'keep-awake-title', icon: '\uEC32' }, // Cafe
-  general: { title: 'general-title', icon: '' }, // Settings
-} satisfies Record<SettingsPage, { title: string; icon: string }>;
+// Navigation of docs/design/information-architecture.md, limited to integrated spaces. A group
+// with no integrated item has no heading.
+const automation = 'ui-nav-group-automation';
+const integrated: Record<SettingsPage, { title: string; icon: string; group?: string }> = {
+  status: { title: 'ui-nav-home', icon: '' }, // Info
+  tiers: { title: 'tiers-title', icon: '', group: automation }, // PowerButton
+  keepAwake: { title: 'keep-awake-title', icon: '\uEC32', group: automation }, // Cafe
+  general: { title: 'ui-nav-settings', icon: '' }, // Settings
+};
 
 export const integratedRoutes: readonly RouteView[] = (Object.keys(integrated) as SettingsPage[]).map(
   (id) => ({ id, ...integrated[id], kind: 'integrated' as const }),
@@ -50,7 +53,7 @@ export function resolveRoutes(exploration?: Pick<ExplorationModule, 'tree'>): re
   return exploration.tree.map((entry): RouteView => {
     if (entry.kind === 'exploratory') return entry;
     const base = integrated[entry.id];
-    return { id: entry.id, ...base, ...(entry.title ? { title: entry.title } : {}), group: entry.group, kind: 'integrated' };
+    return { id: entry.id, ...base, ...(entry.title ? { title: entry.title } : {}), group: entry.group ?? base.group, kind: 'integrated' };
   });
 }
 

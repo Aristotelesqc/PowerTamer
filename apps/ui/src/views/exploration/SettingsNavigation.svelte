@@ -7,7 +7,7 @@
   const links = [{ id: 'general', title: 'exploration-settings-application' }, ...settingsPages];
 </script>
 
-<nav aria-label={t('exploration-nav-settings')}>
+<nav aria-label={t('ui-nav-settings')}>
   {#each links as { id, title } (id)}
     <Button variant={current === id ? 'accent' : 'standard'} aria-current={current === id ? 'page' : undefined}
       onclick={() => open(id)}>{t(title)}</Button>
