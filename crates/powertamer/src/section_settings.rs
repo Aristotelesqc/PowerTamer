@@ -84,6 +84,7 @@ pub(crate) fn actions(section: Section, reason: Option<&str>) -> Vec<Action> {
         ],
         Section::Monitors => &[
             "monitors.set_layout_scale",
+            "monitors.set_layout_anchor",
             "monitors.set_opt_in",
             "monitors.restore_now",
             "monitors.forget_record",
@@ -100,6 +101,7 @@ pub(crate) fn actions(section: Section, reason: Option<&str>) -> Vec<Action> {
                     | "general.set_locale"
                     | "general.set_theme"
                     | "monitors.set_layout_scale"
+                    | "monitors.set_layout_anchor"
             );
             let unavailable = if action_id == "general.set_tray_enabled" {
                 Some(TRAY_VISIBILITY_UNAVAILABLE)
@@ -142,6 +144,7 @@ pub(crate) fn action_patch(
         "general.set_locale" => "locale",
         "general.set_theme" => "theme",
         "monitors.set_layout_scale" => "layout_scale",
+        "monitors.set_layout_anchor" => "layout_anchor",
         _ => return Err(unavailable("module_unimplemented")),
     };
     // Each supported action takes one named argument, with the same type and bounds as a patch.
@@ -249,6 +252,9 @@ enum Rule {
     Theme,
     /// How the Monitors page draws the layout: real size, or pixels as Windows Settings does.
     LayoutScale,
+    /// Which edge of neighbouring monitors stays aligned in real size when Windows shows no exact
+    /// alignment: start (top, or left when stacked vertically), center or end (bottom, or right).
+    LayoutAnchor,
     Integer {
         default: Option<u64>,
         min: u64,
@@ -302,11 +308,18 @@ fn fields(section: Section) -> &'static [Field] {
                 layer: PolicyLayer::HardwareBaseline,
             },
         ],
-        Section::Monitors => &[Field {
-            key: "layout_scale",
-            rule: Rule::LayoutScale,
-            layer: PolicyLayer::HardwareBaseline,
-        }],
+        Section::Monitors => &[
+            Field {
+                key: "layout_scale",
+                rule: Rule::LayoutScale,
+                layer: PolicyLayer::HardwareBaseline,
+            },
+            Field {
+                key: "layout_anchor",
+                rule: Rule::LayoutAnchor,
+                layer: PolicyLayer::HardwareBaseline,
+            },
+        ],
         Section::KeepAwake => &[Field {
             key: "enabled",
             rule: Rule::Boolean,
@@ -343,6 +356,7 @@ impl Field {
             Rule::Boolean => json!(self.key == "tray_icon_enabled"),
             Rule::Locale | Rule::Theme => json!("system"),
             Rule::LayoutScale => json!("physical"),
+            Rule::LayoutAnchor => json!("start"),
             Rule::Integer { default, .. } => json!(default),
             Rule::Decimal { default, .. } => json!(default),
         }
@@ -370,6 +384,14 @@ impl Field {
                 return Ok(());
             }
             Rule::LayoutScale => json!({"allowed_values": ["physical", "windows"]}),
+            Rule::LayoutAnchor
+                if value
+                    .as_str()
+                    .is_some_and(|v| matches!(v, "start" | "center" | "end")) =>
+            {
+                return Ok(());
+            }
+            Rule::LayoutAnchor => json!({"allowed_values": ["start", "center", "end"]}),
             Rule::Integer { default, min, max } => {
                 if (value.is_null() && default.is_none())
                     || value.as_u64().is_some_and(|n| (min..=max).contains(&n))

@@ -1618,10 +1618,17 @@ fn monitors_publish_discovery_and_save_the_layout_scale() {
         pending.desired_settings.values["layout_scale"].value,
         "physical"
     );
-    // Only the layout scale is writable; the monitor actions are not implemented yet.
+    assert_eq!(
+        pending.desired_settings.values["layout_anchor"].value,
+        "start"
+    );
+    // Only the layout settings are writable; the monitor actions are not implemented yet.
     for action in &pending.actions {
-        let expected =
-            (action.action_id != "monitors.set_layout_scale").then_some("module_unimplemented");
+        let expected = (!matches!(
+            action.action_id.as_str(),
+            "monitors.set_layout_scale" | "monitors.set_layout_anchor"
+        ))
+        .then_some("module_unimplemented");
         assert_eq!(
             action.unavailable_reason.as_deref(),
             expected,
@@ -1658,6 +1665,29 @@ fn monitors_publish_discovery_and_save_the_layout_scale() {
         crate::section_settings::resolve(Section::Monitors, 2, &overrides, None).values["layout_scale"]
             .value,
         "windows"
+    );
+    let anchor = |value: &str| {
+        BTreeMap::from([(
+            "layout_anchor".to_string(),
+            Patch::Override {
+                value: json!(value),
+            },
+        )])
+    };
+    let invalid = crate::section_settings::apply_patch(
+        Section::Monitors,
+        anchor("middle"),
+        None,
+        3,
+        &mut overrides,
+    );
+    assert!(matches!(invalid, Err(error) if error.error_code == ErrorCode::OutOfBounds));
+    crate::section_settings::apply_patch(Section::Monitors, anchor("end"), None, 3, &mut overrides)
+        .unwrap();
+    assert_eq!(
+        crate::section_settings::resolve(Section::Monitors, 3, &overrides, None).values["layout_anchor"]
+            .value,
+        "end"
     );
     // The section accepts the write; persistence is the shared config path of writable sections.
     assert!(
