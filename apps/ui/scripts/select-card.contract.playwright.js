@@ -1,8 +1,8 @@
 async (page, {
   geometry, revision, command,
   targets = [
-    { id: 'general-language', index: 4, select: '[data-setting="locale"] select' },
-    { id: 'tiers-away', index: 1, select: 'select' },
+    { id: 'general-language', route: 'general', select: '[data-setting="locale"] select' },
+    { id: 'tiers-away', route: 'tiers', select: 'select' },
   ],
   locales = ['en', 'fr'], widths = [960, 600], textScales = [1, 2],
 } = {}) => {
@@ -25,9 +25,9 @@ async (page, {
   const skipped = [];
   let initialLocale;
 
-  async function go(index, width) {
+  async function go(route, width) {
     await page.setViewportSize({ width: Math.max(width, 960), height });
-    await nav.getByRole('button').nth(index).click();
+    await nav.locator(`[data-route-id="${route}"]`).click();
     await heading.waitFor();
     if (width < 960) await page.setViewportSize({ width, height });
   }
@@ -45,7 +45,7 @@ async (page, {
   }
 
   async function setLocale(value) {
-    await go(4, 960);
+    await go('general', 960);
     await choose(locale, value);
     await page.waitForFunction((value) => document.documentElement.lang === value, value);
   }
@@ -59,12 +59,12 @@ async (page, {
   }
 
   try {
-    await go(4, 960);
+    await go('general', 960);
     initialLocale = await locale.inputValue();
     for (const lang of locales) {
       await setLocale(lang);
       for (const target of targets) {
-        await go(target.index, 960);
+        await go(target.route, 960);
         const select = main.locator(target.select).first();
         const original = await select.inputValue();
         const candidates = await select.evaluate((node) => [...node.options]
@@ -74,7 +74,7 @@ async (page, {
         for (const value of candidates) {
           await choose(select, value);
           if (await language() === lang) values.push(value);
-          else await setLocale(lang).then(() => go(target.index, 960));
+          else await setLocale(lang).then(() => go(target.route, 960));
         }
         await choose(select, original);
         if (values.length < 2) {
@@ -85,7 +85,7 @@ async (page, {
         for (const width of widths) {
           for (const scale of textScales) {
             await setTextScale(1);
-            await go(target.index, width);
+            await go(target.route, width);
             await setTextScale(scale);
             const card = main.locator(`[data-ui-component="settings-card"]:has(${target.select})`).first();
             const states = order.map((value, position) => ({

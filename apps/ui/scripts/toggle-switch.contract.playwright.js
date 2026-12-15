@@ -1,6 +1,6 @@
 async (page, {
   geometry, revision, command,
-  destinations = [{ id: 'keep-awake', index: 2 }, { id: 'status', index: 0 }],
+  destinations = [{ id: 'keep-awake', route: 'keepAwake' }, { id: 'status', route: 'status' }],
   locales = ['en', 'fr'], widths = [960, 600], textScales = [1, 2], fixtureHooks = false,
 } = {}) => {
   // ToggleSwitch layout contract (#199, #205). For each destination with a switch in
@@ -21,16 +21,16 @@ async (page, {
   const reports = [];
   let initialLocale;
 
-  async function go(index, width) {
+  async function go(route, width) {
     // The sidebar exists from 760 px; navigate wide, then narrow to the target width.
     await page.setViewportSize({ width: Math.max(width, 960), height });
-    await nav.getByRole('button').nth(index).click();
+    await nav.locator(`[data-route-id="${route}"]`).click();
     await heading.waitFor();
     if (width < 960) await page.setViewportSize({ width, height });
   }
 
   async function setLocale(value) {
-    await go(4, 960);
+    await go('general', 960);
     if (await locale.inputValue() !== value) await locale.selectOption(value);
     await page.waitForFunction((value) => document.documentElement.lang === value, value);
   }
@@ -44,7 +44,7 @@ async (page, {
   }
 
   try {
-    await go(4, 960);
+    await go('general', 960);
     initialLocale = await locale.inputValue();
     for (const lang of locales) {
       await setLocale(lang);
@@ -52,7 +52,7 @@ async (page, {
         for (const scale of textScales) {
           for (const destination of destinations) {
             await setTextScale(1);
-            await go(destination.index, width);
+            await go(destination.route, width);
             await setTextScale(scale);
             const card = main.locator('[data-ui-component="settings-card"]').filter({ has: page.getByRole('switch') }).first();
             const slot = card.locator(':scope > [data-ui-slot="control"]');

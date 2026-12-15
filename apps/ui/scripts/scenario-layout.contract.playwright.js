@@ -33,9 +33,9 @@ async (page, {
     await nav.waitFor();
   }
 
-  async function go(index, width) {
+  async function go(route, width) {
     await page.setViewportSize({ width: Math.max(width, 960), height });
-    await nav.getByRole('button').nth(index).click();
+    await nav.locator(`[data-route-id="${route}"]`).click();
     await heading.waitFor();
     if (width < 960) await page.setViewportSize({ width, height });
   }
@@ -55,9 +55,9 @@ async (page, {
         await open(id, lang);
         for (const width of widths) {
           for (const scale of textScales) {
-            for (const index of info[id].pages) {
+            for (const route of info[id].pages) {
               await setTextScale(1);
-              await go(index, width);
+              await go(route, width);
               // Open every expander: the scenario's content is in them.
               const collapsed = main.locator('.pt-expander [aria-expanded="false"]:visible');
               while (await collapsed.count()) await collapsed.first().click();
@@ -86,8 +86,8 @@ async (page, {
               }
               reports.push(await adapter.run({
                 page,
-                scenario: `scenario-${id}-page${index}-${lang}-${width}${scale === 1 ? '' : `-text-${scale * 100}`}`,
-                component: `Settings page ${index} in scenario ${id}`,
+                scenario: `scenario-${id}-page-${route}-${lang}-${width}${scale === 1 ? '' : `-text-${scale * 100}`}`,
+                component: `Settings page ${route} in scenario ${id}`,
                 subjects,
                 states: [{ name: 'default' }],
                 invariants,

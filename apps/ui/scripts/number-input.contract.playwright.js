@@ -19,15 +19,15 @@ async (page, {
   const reports = [];
   let initialLocale;
 
-  async function go(index, width) {
+  async function go(route, width) {
     await page.setViewportSize({ width: Math.max(width, 960), height });
-    await nav.getByRole('button').nth(index).click();
+    await nav.locator(`[data-route-id="${route}"]`).click();
     await heading.waitFor();
     if (width < 960) await page.setViewportSize({ width, height });
   }
 
   async function setLocale(value) {
-    await go(4, 960);
+    await go('general', 960);
     if (await locale.inputValue() !== value) await locale.selectOption(value);
     await page.waitForFunction((value) => document.documentElement.lang === value, value);
   }
@@ -41,14 +41,14 @@ async (page, {
   }
 
   try {
-    await go(4, 960);
+    await go('general', 960);
     initialLocale = await locale.inputValue();
     for (const lang of locales) {
       await setLocale(lang);
       for (const width of widths) {
         for (const scale of textScales) {
           await setTextScale(1);
-          await go(1, width);
+          await go('tiers', width);
           await setTextScale(scale);
           const id = `${lang}-${width}${scale === 1 ? '' : `-text-${scale * 100}`}`;
           const expander = main.locator('.pt-expander').last();
