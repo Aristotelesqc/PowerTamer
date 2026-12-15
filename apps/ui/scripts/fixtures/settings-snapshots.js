@@ -67,8 +67,8 @@ export function realSettingsSnapshots(connection_epoch = '1') {
     monitors: snapshot('monitors', {}, {
       discovery: 'observed', discovery_error: null,
       monitors: [
-        monitor('1', 'EXA0027', 'Example 27', { x: 0, y: 0, width: 2560, height: 1440, refresh_hz: 144 }),
-        monitor('2', 'EXA0024', 'Example 24', { x: -1080, y: -240, width: 1080, height: 1920, refresh_hz: 60 }),
+        monitor('1', 'EXA0027', 'Example 27', { x: 0, y: 0, width: 2560, height: 1440, refresh_hz: 144, rotation: 0 }),
+        monitor('2', 'EXA0024', 'Example 24', { x: -1080, y: -240, width: 1080, height: 1920, refresh_hz: 60, rotation: 90 }),
       ],
       ambiguous_displays: [],
     }, ['monitors.set_opt_in', 'monitors.restore_now', 'monitors.forget_record'].map((id) => action(id, 'module_unimplemented')), 'read_only_section'),

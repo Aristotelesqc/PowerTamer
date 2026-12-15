@@ -5,7 +5,7 @@
   import SettingsCard from '../components/SettingsCard.svelte';
   import { t } from '../i18n.svelte';
   import type { SectionSnapshot } from '../section-client';
-  import { layOut, monitorLabels, readDiscovery, type Monitor } from './monitors-layout';
+  import { layOut, monitorLabels, readDiscovery, type Monitor, type Rotation } from './monitors-layout';
 
   let { snapshot }: { snapshot: SectionSnapshot } = $props();
   const group = $props.id();
@@ -49,10 +49,13 @@
   }
 </script>
 
-{#snippet choice(item: Monitor)}
+{#snippet choice(item: Monitor, rotation: Rotation = 0)}
   <input class="u-sr-only" type="radio" name={group} value={item.resource_id}
     checked={selected?.resource_id === item.resource_id} onchange={() => { chosen = item.resource_id; }} />
-  <span class="screen">{label(item)}</span>
+  <span class="screen" data-rotation={rotation}>
+    <span class="panel">{label(item)}</span>
+    <span class="buttons" aria-hidden="true"><span></span><span></span><span></span></span>
+  </span>
 {/snippet}
 
 {#if discovery.state === 'failed'}
@@ -72,7 +75,7 @@
           {#each layout.tiles as tile (tile.monitor.resource_id)}
             <label class="tile" style:--tile-left={tile.left} style:--tile-top={tile.top}
               style:--tile-width={tile.width} style:--tile-height={tile.height}>
-              {@render choice(tile.monitor)}
+              {@render choice(tile.monitor, tile.rotation)}
             </label>
           {/each}
         </div>
@@ -144,9 +147,13 @@
     color: var(--text-secondary);
   }
 
+  /* The sandbox the monitors sit in, recessed below the card. */
   .layout-groups {
     display: grid;
     gap: var(--space-4);
+    padding: var(--space-4);
+    border-radius: var(--radius-control);
+    background-color: var(--monitor-layout-area);
   }
 
   .tile {
@@ -192,28 +199,74 @@
     min-block-size: var(--settings-card-min-block-size);
   }
 
+  /* The bezel: a dark frame with a subtle stroke around the screen. */
   .screen {
+    position: relative;
+    display: grid;
+    min-inline-size: 0;
+    padding: var(--monitors-bezel-size);
+    border: var(--stroke-width) solid var(--monitor-stroke);
+    border-radius: var(--radius-control);
+    background-color: var(--monitor-bezel);
+    cursor: default;
+  }
+
+  .panel {
     display: grid;
     place-items: center;
     min-inline-size: 0;
     padding: var(--space-1);
     overflow: hidden;
-    border: var(--stroke-width) solid var(--stroke-control-elevation);
-    border-radius: var(--radius-control);
-    background-color: var(--control-fill-default);
+    border-radius: calc(var(--radius-control) / 2);
+    background-color: var(--monitor-screen);
     color: var(--text-primary);
     font-weight: var(--weight-semibold);
     text-align: center;
     overflow-wrap: anywhere;
-    cursor: default;
   }
 
-  .tile:hover .screen {
-    background-color: var(--control-fill-hover);
+  /* Two or three button dots sit on the bezel at the panel's native bottom-right corner. Turning the
+     monitor clockwise carries them to the left edge (90), the top edge (180) and the right edge (270).
+     Physical sides, because a monitor does not mirror in right-to-left languages. */
+  .buttons {
+    --button-gap: var(--monitors-button-size);
+    --button-inset: calc((var(--monitors-bezel-size) - var(--monitors-button-size)) / 2);
+    --button-corner: calc(var(--monitors-bezel-size) + var(--space-1));
+
+    position: absolute;
+    display: flex;
+    flex-direction: row;
+    gap: var(--button-gap);
+    inset: auto var(--button-corner) var(--button-inset) auto;
+    pointer-events: none;
   }
 
-  .tile:has(input:checked) .screen {
-    border-color: transparent;
+  .buttons span {
+    inline-size: var(--monitors-button-size);
+    block-size: var(--monitors-button-size);
+    border-radius: var(--radius-full);
+    background-color: var(--monitor-button);
+  }
+
+  .screen[data-rotation="90"] .buttons {
+    flex-direction: column;
+    inset: auto auto var(--button-corner) var(--button-inset);
+  }
+
+  .screen[data-rotation="180"] .buttons {
+    inset: var(--button-inset) auto auto var(--button-corner);
+  }
+
+  .screen[data-rotation="270"] .buttons {
+    flex-direction: column;
+    inset: var(--button-corner) var(--button-inset) auto auto;
+  }
+
+  .tile:hover .panel {
+    background-color: var(--monitor-screen-hover);
+  }
+
+  .tile:has(input:checked) .panel {
     background-color: var(--accent-fill-default);
     color: var(--text-on-accent-primary);
   }
@@ -243,15 +296,20 @@
   }
 
   @media (forced-colors: active) {
-    .screen {
-      border-color: ButtonText;
+    .panel {
+      border: var(--stroke-width) solid ButtonText;
     }
 
-    .tile:has(input:checked) .screen {
+    .tile:has(input:checked) .panel {
       forced-color-adjust: none;
       border-color: Highlight;
       background-color: Highlight;
       color: HighlightText;
+    }
+
+    .buttons span {
+      forced-color-adjust: none;
+      background-color: ButtonText;
     }
   }
 </style>

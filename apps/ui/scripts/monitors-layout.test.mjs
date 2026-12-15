@@ -51,3 +51,15 @@ test('identical monitors get numbers in layout order', () => {
   assert.deepEqual([...labels.values()], ['Same (1)', 'Same (2)', 'EXA0003']);
   assert.equal(labels.get('monitor:2'), 'Same (1)');
 });
+
+test('rotation reads quarter turns and falls back to native', () => {
+  const read = (rotation) => readDiscovery({
+    discovery: 'observed',
+    monitors: [{ resource_id: 'a', display_name: 'A', desktop_mode: { x: 0, y: 0, width: 1920, height: 1080, refresh_hz: 60, rotation } }],
+  }).monitors[0].desktop_mode.rotation;
+  assert.deepEqual([0, 90, 180, 270].map(read), [0, 90, 180, 270]);
+  // Absent, off-grid, negative, fractional or non-numeric turns are native.
+  assert.deepEqual([undefined, 45, -90, 360, 90.5, '90', null].map(read), [0, 0, 0, 0, 0, 0, 0]);
+  const tiles = layOut(readDiscovery(realSettingsSnapshots().monitors.observed_context).monitors).tiles;
+  assert.deepEqual(tiles.map(({ monitor: { monitor_name: name }, rotation }) => [name, rotation]), [['Example 24', 90], ['Example 27', 0]]);
+});

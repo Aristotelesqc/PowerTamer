@@ -6,7 +6,11 @@ export interface DisplayMode {
   width: number;
   height: number;
   refresh_hz: number | null;
+  /** Degrees the monitor is turned clockwise from its native orientation. */
+  rotation: Rotation;
 }
+
+export type Rotation = 0 | 90 | 180 | 270;
 
 export interface Monitor {
   resource_id: string;
@@ -35,6 +39,7 @@ export interface Tile {
   top: number;
   width: number;
   height: number;
+  rotation: Rotation;
 }
 
 export interface Layout {
@@ -50,13 +55,17 @@ const record = (value: unknown): Record<string, unknown> | undefined =>
 const text = (value: unknown): string | null => typeof value === 'string' && value ? value : null;
 const integer = (value: unknown): number | undefined => Number.isSafeInteger(value) ? value as number : undefined;
 
+/** Absent or anything but a quarter turn reads as native. */
+const rotation = (value: unknown): Rotation =>
+  value === 90 || value === 180 || value === 270 ? value : 0;
+
 function displayMode(value: unknown): DisplayMode | null {
   const mode = record(value);
   if (!mode) return null;
   const [x, y, width, height] = [mode.x, mode.y, mode.width, mode.height].map(integer);
   if (x === undefined || y === undefined || !width || !height || width < 0 || height < 0) return null;
   const refresh = integer(mode.refresh_hz);
-  return { x, y, width, height, refresh_hz: refresh && refresh > 0 ? refresh : null };
+  return { x, y, width, height, refresh_hz: refresh && refresh > 0 ? refresh : null, rotation: rotation(mode.rotation) };
 }
 
 function monitor(value: unknown): Monitor | undefined {
@@ -104,6 +113,7 @@ export function layOut(monitors: readonly Monitor[]): Layout {
     top: (mode.y - top) / height * 100,
     width: mode.width / width * 100,
     height: mode.height / height * 100,
+    rotation: mode.rotation,
   }));
   return { ratio: width / height, tiles, unplaced };
 }
