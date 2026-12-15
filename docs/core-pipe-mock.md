@@ -15,7 +15,8 @@ current backend before switching. `welcome.mode` identifies the connected backen
 | Keep-awake detections | `competing_keep_awake` is `null` before the sampler publishes. Each entry carries a tool ID, observed detection source, process presence and any readable saved settings, with source, confidence, freshness and observation time. An entry's `active` is `null` because process presence and saved settings cannot attribute a live Windows request. Reads that include this section request a one-shot refresh on the existing sampler. |
 | Status and Tiers observations | `presence`, `display_state` and `power_source` come from the core's Windows notifications and are `unknown` before evidence arrives. Session lock, console connection, remote connection, logon and suspend are nullable observations. `input_origin` is `unknown_origin`. `energy_saver`, `active_scheme`, `away_inhibitors`, `external_owners` and `cpu_metrics` are `null`. `pdh_sampler_state` is `unavailable` and `sampling_suspended` is `true`. |
 | Tiers settings and control | `tiers.json` holds the enable preference and the user settings validated by the mock. Every resident snapshot projects the saved preference as `tiers_enabled`. When the projected value changes, Status and the other sections advance their revisions and emit `section.changed` alongside Tiers. The effective tier and control mode are both `unavailable`, with cause `tier_engine_unimplemented`. The slice has no tier overrides, stream leases or verified applied settings. |
-| Monitors, CPU, GPU and Profiles | The registered sections return `module_unimplemented`. The existing monitor and recovery paths continue to run independently of this pipe. |
+| Monitors | Read-only (`read_only_section`, like Status). `observed_context` publishes the monitor worker's latest discovery: `discovery` is `pending` before the first enumeration, `observed` after a successful one and `failed` with the Win32 code in `discovery_error` otherwise. `monitors` lists the unambiguous monitors (`resource_id`, `display_name`, `edid_model_id`, `physical_monitor_count`) and `ambiguous_displays` the outputs whose physical mapping cannot be proven (`display_name`, `physical_monitor_count`, `reason`). Both lists are `null` until a discovery succeeds. Discovery runs at startup and on display changes in the core that holds the monitor gate. The monitor actions report `module_unimplemented`, and the monitor and recovery paths continue to run independently of this pipe. |
+| CPU, GPU and Profiles | The reserved sections return `module_unimplemented`. |
 
 The resident backend accepts baseline patches and the setter actions for locale, keep-awake and
 tiers. It resolves inherited and released fields to defaults. A patch containing
@@ -127,8 +128,10 @@ the shared contracts that include the `unavailable` tier and control codes.
 
 ## Shared protocol and mock behavior
 
-- The default list has ADR 0006's five active names. Monitors and the three reserved names
-  return unsupported snapshots with `module_unimplemented`. Explicit list selection takes
+- The default list has ADR 0006's five active names. The three reserved names return
+  unsupported snapshots with `module_unimplemented`. Monitors is read-only in both backends;
+  in the mock's normal scenario it reports two simulated monitors and one ambiguous display,
+  `unknown` has not discovered yet and `degraded` reports a failed enumeration. Explicit list selection takes
   precedence over `include_reserved` and preserves the caller's order.
 - Status is read-only. Only the baseline profile is writable. A revision starts at 1 and advances
   once per successful patch. In the mock, inherit and release remove an override in memory and expose the

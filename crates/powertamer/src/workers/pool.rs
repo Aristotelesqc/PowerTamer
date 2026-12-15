@@ -31,6 +31,11 @@ impl MonitorWorkerPool {
         state.on_restore_succeeded = Some(cb);
     }
 
+    /// Registers the callback that receives every monitor discovery result (once per pool).
+    pub fn set_on_discovery(&self, cb: super::DiscoveryCallback) {
+        let _ = self.shared.on_discovery.set(cb);
+    }
+
     #[cfg(windows)]
     pub fn set_on_tray_status_changed(&self, cb: RestoreCallback) {
         let _ = self.shared.on_tray_status_changed.set(cb);

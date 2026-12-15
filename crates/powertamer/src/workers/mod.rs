@@ -206,6 +206,8 @@ struct MonitorSlot {
 }
 
 type RestoreCallback = Arc<dyn Fn() + Send + Sync>;
+/// Receives every discovery result: the latest snapshot, or the Win32 error that prevented it.
+pub type DiscoveryCallback = Arc<dyn Fn(Result<&DiscoverySnapshot, u32>) + Send + Sync>;
 
 struct PoolState {
     auth: SessionAuth,
@@ -233,6 +235,7 @@ struct PoolShared {
     retry_backoff_ms: u64,
     #[cfg(windows)]
     on_tray_status_changed: std::sync::OnceLock<RestoreCallback>,
+    on_discovery: std::sync::OnceLock<DiscoveryCallback>,
     state: Mutex<PoolState>,
     restore_observations: Mutex<RestoreObservations>,
     active_workers: Arc<AtomicUsize>,
@@ -299,6 +302,7 @@ impl MonitorWorkerPool {
                 retry_backoff_ms,
                 #[cfg(windows)]
                 on_tray_status_changed: std::sync::OnceLock::new(),
+                on_discovery: std::sync::OnceLock::new(),
                 state: Mutex::new(PoolState {
                     auth,
                     control_mode: ControlMode::Active,
@@ -350,6 +354,20 @@ impl MonitorWorkerPool {
             .as_deref()
             .and_then(|m| lookup_quirk_in(quirks, m))
             .is_some_and(|q| q.default_wake_at_lock_screen)
+    }
+}
+
+impl PoolShared {
+    /// Stores a successful discovery as the latest topology and reports the result. The callback
+    /// runs after the state lock is released.
+    fn publish_discovery(&self, result: Result<&DiscoverySnapshot, u32>) {
+        if let Ok(snapshot) = result {
+            let mut state = self.state.lock().unwrap_or_else(|p| p.into_inner());
+            state.latest_snapshot = snapshot.clone();
+        }
+        if let Some(notify) = self.on_discovery.get() {
+            notify(result);
+        }
     }
 }
 

@@ -9,6 +9,7 @@ use crate::events::{DisplayState, Observation, PowerSource, UnknownSource, UserP
 use crate::i18n::LocalePreference;
 use crate::keep_awake::{Evidence, Freshness, ObservedContext, PowerFailure, SavedSetting};
 use crate::log::{FieldValue, Logger};
+use crate::monitors::identity::DiscoverySnapshot;
 use crate::platform::keep_awake::SectionRefresh;
 use crate::section_settings::*;
 use config::{SaveError, Values, WRITABLE};
@@ -59,6 +60,53 @@ pub(crate) struct Observations {
     pub user_presence: Option<UserPresence>,
     pub suspended: Option<bool>,
     pub keep_awake: KeepAwakeObservation,
+    /// Latest monitor discovery result. `None` until the first discovery runs.
+    pub monitors: Option<MonitorsObservation>,
+}
+
+/// Monitor topology as last discovered by the monitor worker pool.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum MonitorsObservation {
+    Observed(DiscoverySnapshot),
+    /// Win32 error code of the failed enumeration.
+    Failed(u32),
+}
+
+impl MonitorsObservation {
+    pub(crate) fn from_result(result: Result<&DiscoverySnapshot, u32>) -> Self {
+        match result {
+            Ok(snapshot) => Self::Observed(snapshot.clone()),
+            Err(code) => Self::Failed(code),
+        }
+    }
+}
+
+/// Read-only `monitors.observed_context`: the discovered monitors and the displays whose physical
+/// mapping is ambiguous. Lists are `null` until a discovery succeeds.
+pub(crate) fn monitors_context(
+    observation: Option<&MonitorsObservation>,
+) -> serde_json::Map<String, Value> {
+    object(match observation {
+        None => json!({"discovery": "pending", "discovery_error": null,
+            "monitors": null, "ambiguous_displays": null}),
+        Some(MonitorsObservation::Failed(code)) => json!({"discovery": "failed",
+            "discovery_error": code, "monitors": null, "ambiguous_displays": null}),
+        Some(MonitorsObservation::Observed(snapshot)) => json!({
+            "discovery": "observed",
+            "discovery_error": null,
+            "monitors": snapshot.monitors.iter().map(|monitor| json!({
+                "resource_id": monitor.resource_id,
+                "display_name": monitor.display_name,
+                "edid_model_id": monitor.edid_model_id,
+                "physical_monitor_count": monitor.physical_monitor_count,
+            })).collect::<Vec<_>>(),
+            "ambiguous_displays": snapshot.ambiguous.iter().map(|display| json!({
+                "display_name": display.display_name,
+                "physical_monitor_count": display.physical_monitor_count,
+                "reason": display.reason,
+            })).collect::<Vec<_>>(),
+        }),
+    })
 }
 
 impl Observations {
@@ -381,7 +429,9 @@ impl RealStore {
             .chain(Section::RESERVED)
             .map(|section| {
                 let (settings, unavailable) = match section {
-                    Section::Status => (Values::new(), Some("read_only_section")),
+                    Section::Status | Section::Monitors => {
+                        (Values::new(), Some("read_only_section"))
+                    }
                     section if WRITABLE.contains(&section) => match &config {
                         Some(config) => match config.load_startup(section) {
                             Ok(settings) => (settings, None),
@@ -434,6 +484,7 @@ impl RealStore {
                 "competing_keep_awake": self.competitors,
             })),
             Section::General => object(json!({"locale_scope": LOCALE_SCOPE})),
+            Section::Monitors => monitors_context(self.observations.monitors.as_ref()),
             _ => Default::default(),
         };
         SectionSnapshot {
@@ -515,11 +566,16 @@ impl RealStore {
             keep_awake = current.keep_awake;
             changed.push(Section::KeepAwake);
         }
+        if current.monitors != self.observations.monitors {
+            changed.push(Section::Monitors);
+        }
         current.keep_awake = self.observations.keep_awake;
+        let monitors = std::mem::replace(&mut current.monitors, self.observations.monitors.clone());
         if current != self.observations {
             changed.extend([Section::Status, Section::Tiers]);
         }
         current.keep_awake = keep_awake;
+        current.monitors = monitors;
         self.observations = current;
         changed
     }
