@@ -17,3 +17,8 @@ declare module 'pt-selected-curve-preview' {
   const Selected: import('svelte').Component<import('./components/curve-preview/contract').Props>;
   export default Selected;
 }
+
+declare module 'pt-selected-calibration-dialog' {
+  const Selected: import('svelte').Component<import('./components/calibration-dialog/contract').Props>;
+  export default Selected;
+}

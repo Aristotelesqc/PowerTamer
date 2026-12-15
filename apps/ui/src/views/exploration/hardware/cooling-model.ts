@@ -6,6 +6,8 @@ export type MixSensorMode = 'max' | 'min' | 'average' | 'sum' | 'difference' | '
 export type MixCurveMode = 'max' | 'min' | 'average' | 'sum' | 'difference';
 /** Reduction across the inputs of one frame (space). `difference` needs exactly two inputs; `sum` and `difference` apply to sensors only. */
 export type SpatialMode = MixSensorMode;
+/** Operation applied to the inputs an aggregate sensor keeps. Which inputs it keeps is `selectTop`, a separate choice. */
+export type AggregateOperation = Exclude<SpatialMode, 'top-n'>;
 /** Reduction across the frames of a window (time). */
 export type TemporalMode = 'max' | 'min' | 'average';
 export type AggregateGroup = 'sources' | 'cores';
@@ -49,8 +51,9 @@ export interface AggregateCustomSensor {
   customName?: string;
   group: AggregateGroup;
   sourceIds: string[];
-  spatial: SpatialMode;
-  topN: number;
+  spatial: AggregateOperation;
+  /** Keeps only the N hottest inputs of each frame before `spatial` applies; null keeps all of them. */
+  selectTop: number | null;
   temporal: TemporalMode;
   windowSec: number;
   /** True reduces each input over time first, then across inputs. False reduces across inputs per frame first. */
@@ -289,7 +292,14 @@ export function parseCoolingState(raw: string | null, scenarioId: ScenarioId): C
     const base = createDefaultCoolingState(scenarioId);
     return {
       temps: { ...base.temps, ...parsed.temps },
-      sensors: parsed.sensors,
+      sensors: parsed.sensors.map((sensor) => {
+        // Earlier sessions folded the hottest-N selection into the operation; split them.
+        const legacy = sensor as unknown as { kind: string; spatial?: string; topN?: number };
+        if (legacy.kind === 'aggregate' && legacy.spatial === 'top-n') {
+          return { ...sensor, spatial: 'average', selectTop: legacy.topN ?? 1 } as CustomSensor;
+        }
+        return sensor;
+      }),
       curves: parsed.curves,
       controls: parsed.controls,
       nextId: typeof parsed.nextId === 'number' && Number.isFinite(parsed.nextId) ? parsed.nextId : 1,
@@ -488,14 +498,18 @@ export function reduceValues(values: readonly number[], mode: SpatialMode, topN 
  */
 export function aggregateFrames(
   frames: readonly (readonly number[])[],
-  spatial: SpatialMode,
-  topN: number,
+  spatial: AggregateOperation,
+  selectTop: number | null,
   temporal: TemporalMode,
   timeFirst: boolean,
 ): number | null {
   if (frames.length === 0) return null;
+  const across = (values: readonly number[]) => reduceValues(
+    selectTop === null ? values : [...values].sort((a, b) => b - a).slice(0, clamp(Math.round(selectTop), 1, values.length)),
+    spatial,
+  );
   if (!timeFirst) {
-    const perFrame = frames.map((frame) => reduceValues(frame, spatial, topN));
+    const perFrame = frames.map(across);
     if (perFrame.some((value) => value === null)) return null;
     return reduceValues(perFrame as number[], temporal);
   }
@@ -506,7 +520,7 @@ export function aggregateFrames(
     if (reduced === null) return null;
     perInput.push(reduced);
   }
-  return reduceValues(perInput, spatial, topN);
+  return across(perInput);
 }
 
 /** Raw input frame of an aggregate sensor, or the reading that explains why there is none. */
@@ -533,17 +547,17 @@ function aggregateFrame(
 /** Builds the sensor of a named preset. The presets mirror the recipes of the #276 prototype. */
 export function createPresetSensor(preset: SensorPresetId, id: string, customName: string): AggregateCustomSensor {
   const base = {
-    id, kind: 'aggregate' as const, customName, history: [] as number[][], topN: 10,
+    id, kind: 'aggregate' as const, customName, history: [] as number[][],
   };
   switch (preset) {
     case 'hotter':
-      return { ...base, group: 'sources', sourceIds: ['cpu', 'gpu'], spatial: 'max', temporal: 'max', windowSec: 1, timeFirst: false };
+      return { ...base, group: 'sources', sourceIds: ['cpu', 'gpu'], spatial: 'max', selectTop: null, temporal: 'max', windowSec: 1, timeFirst: false };
     case 'smoothed':
-      return { ...base, group: 'sources', sourceIds: ['cpu'], spatial: 'max', temporal: 'average', windowSec: 5, timeFirst: false };
+      return { ...base, group: 'sources', sourceIds: ['cpu'], spatial: 'max', selectTop: null, temporal: 'average', windowSec: 5, timeFirst: false };
     case 'peaks':
-      return { ...base, group: 'cores', sourceIds: [], spatial: 'top-n', temporal: 'max', windowSec: 5, timeFirst: true };
+      return { ...base, group: 'cores', sourceIds: [], spatial: 'average', selectTop: 10, temporal: 'max', windowSec: 5, timeFirst: true };
     default:
-      return { ...base, group: 'cores', sourceIds: [], spatial: 'top-n', temporal: 'max', windowSec: 5, timeFirst: false };
+      return { ...base, group: 'cores', sourceIds: [], spatial: 'average', selectTop: 10, temporal: 'max', windowSec: 5, timeFirst: false };
   }
 }
 
@@ -592,15 +606,15 @@ function evaluateSensors(state: CoolingState, scenario: Scenario): Map<string, R
         const window = clamp(Math.round(sensor.windowSec), 1, MAX_WINDOW_SEC);
         const earlier = window > 1 ? compatible.slice(-(window - 1)) : [];
         const frames = [...earlier, input.frame];
-        const value = aggregateFrames(frames, sensor.spatial, sensor.topN, sensor.temporal, sensor.timeFirst);
+        const value = aggregateFrames(frames, sensor.spatial, sensor.selectTop, sensor.temporal, sensor.timeFirst);
         if (value !== null) out = { state: input.fresh ? 'fresh' : 'stale', value: Math.round(value * 10) / 10 };
       }
     } else {
       const src = evalCustom(sensor.sourceId);
       if ('value' in src) {
-        const window = Math.max(1, sensor.history.length);
-        const sum = sensor.history.reduce((a, b) => a + b, 0);
-        const avg = window > 0 ? sum / window : src.value;
+        // With no recorded history (just reset), the average is the current value, never a zero-filled window.
+        const samples = sensor.history.length > 0 ? sensor.history : [src.value];
+        const avg = samples.reduce((a, b) => a + b, 0) / samples.length;
         out = { state: src.state, value: Math.round(avg * 10) / 10 };
       } else {
         out = src;
@@ -810,4 +824,48 @@ export function stepControlSpeed(control: FanControl, target: number, elapsedSec
   }
   const maxDelta = Math.max(0.5, control.stepDownPctPerSec) * elapsedSeconds;
   return Math.round(Math.max(target, speed - maxDelta) * 10) / 10;
+}
+
+/** Sensors, curves and controls that read a sensor. A used sensor cannot be deleted. */
+export function sensorUsers(state: CoolingState, id: string): string[] {
+  return [
+    ...state.sensors.filter((sensor) =>
+      sensor.id !== id && (sensor.kind === 'time-avg'
+        ? sensor.sourceId === id
+        : (sensor.kind === 'mix' || sensor.group === 'sources') && sensor.sourceIds.includes(id))).map((s) => s.id),
+    ...state.curves.filter((curve) => curve.kind === 'graph' && curve.sourceId === id).map((c) => c.id),
+  ];
+}
+
+/** Curves that mix a curve and controls that follow it. A used curve cannot be deleted. */
+export function curveUsers(state: CoolingState, id: string): string[] {
+  return [
+    ...state.curves.filter((curve) => curve.kind === 'mix' && curve.curveIds.includes(id)).map((c) => c.id),
+    ...state.controls.filter((control) => control.curveId === id).map((c) => c.id),
+  ];
+}
+
+const INPUT_KEYS = ['group', 'sourceIds', 'sourceId'];
+const NAME_KEYS = ['customName', 'nameKey'];
+
+function dependsOn(sensors: readonly CustomSensor[], id: string, upstreamId: string): boolean {
+  return wouldCreateSensorCycle(sensors, upstreamId, id) && id !== upstreamId;
+}
+
+/**
+ * Applies a patch to a sensor and keeps recorded history honest. Frames recorded from an old input
+ * set or an old definition are never mixed with new ones: the sensor's own history is cleared when
+ * its inputs change, and the history of every sensor downstream is cleared when its definition
+ * changes, because those frames hold values the old definition produced.
+ */
+export function applySensorPatch(state: CoolingState, id: string, patch: Partial<CustomSensor>): void {
+  const target = state.sensors.find((sensor) => sensor.id === id);
+  if (!target) return;
+  const keys = Object.keys(patch).filter((key) => !NAME_KEYS.includes(key) && key !== 'history');
+  Object.assign(target, patch);
+  if (keys.length === 0) return;
+  if (keys.some((key) => INPUT_KEYS.includes(key)) && 'history' in target) target.history = [];
+  for (const sensor of state.sensors) {
+    if (sensor.id !== id && 'history' in sensor && dependsOn(state.sensors, sensor.id, id)) sensor.history = [];
+  }
 }

@@ -111,6 +111,47 @@ async (page, { geometry, command, revision } = {}) => {
   await ctrlMenu.getByRole('menuitemcheckbox', { name: 'Manual speed override' }).click();
   await controlCards.nth(0).locator('.manual-tag').waitFor({ state: 'hidden' });
 
+  // Calibration: a simulated flow with speed previews and proposed thresholds. Cancel changes nothing; Apply marks the fan calibrated.
+  const psuCard = controlCards.nth(controlCount - 1);
+  assert((await psuCard.locator('.status-note').innerText()) === 'Uncalibrated', 'Expected an uncalibrated last fan');
+  const psuMenu = psuCard.locator('.pt-menu:popover-open');
+  await psuCard.getByRole('button', { name: /Actions for/ }).click();
+  await psuMenu.getByRole('menuitem', { name: 'Calibrate channel' }).click();
+  const calibration = page.getByRole('dialog', { name: /Simulated calibration/ });
+  await calibration.waitFor({ state: 'visible' });
+  assert(await calibration.locator('.pt-metric-bar').count() === 4, 'Expected four speed previews in the calibration dialog');
+  assert(/Start\s*\d+\s*%\s*·\s*Stop\s*\d+/.test((await calibration.innerText()).replace(/[⁦-⁩]/g, '')), 'Expected proposed thresholds in the calibration dialog');
+  await calibration.getByRole('button', { name: 'Cancel' }).click();
+  await calibration.waitFor({ state: 'hidden' });
+  assert((await psuCard.locator('.status-note').innerText()) === 'Uncalibrated', 'Cancel must leave the fan uncalibrated');
+  await psuCard.getByRole('button', { name: /Actions for/ }).click();
+  await psuMenu.getByRole('menuitem', { name: 'Calibrate channel' }).click();
+  await calibration.waitFor({ state: 'visible' });
+  await calibration.getByRole('button', { name: 'Apply' }).click();
+  await calibration.waitFor({ state: 'hidden' });
+  assert((await psuCard.locator('.status-note').innerText()) === 'Calibrated', 'Apply must mark the fan calibrated');
+  await psuCard.getByRole('button', { name: /Actions for/ }).click();
+  await psuMenu.getByRole('menuitem', { name: 'Roll back calibration' }).click();
+  assert((await psuCard.locator('.status-note').innerText()) === 'Uncalibrated', 'Rollback must restore the previous state');
+
+  // Manual command unit: percent or RPM, illustrative only.
+  await controlCards.nth(0).getByRole('button', { name: /Actions for/ }).click();
+  await ctrlMenu.waitFor({ state: 'visible' });
+  await ctrlMenu.getByRole('menuitemcheckbox', { name: 'Manual speed override' }).click();
+  await controlCards.nth(0).getByRole('combobox', { name: /Manual command unit/ }).selectOption('rpm');
+  await controlCards.nth(0).getByRole('spinbutton', { name: /Manual speed in RPM/ }).waitFor();
+  await controlCards.nth(0).getByRole('button', { name: /Actions for/ }).click();
+  await ctrlMenu.waitFor({ state: 'visible' });
+  await ctrlMenu.getByRole('menuitemcheckbox', { name: 'Manual speed override' }).click();
+
+  // A curve that a control still uses is not deleted, and the refusal names its users.
+  const firstCurve = main.locator('.curve-card').first();
+  const curveCount = await main.locator('.curve-card').count();
+  await firstCurve.getByRole('button', { name: /Actions for/ }).click();
+  await firstCurve.locator('.pt-menu:popover-open').getByRole('menuitem', { name: 'Delete' }).click();
+  await main.getByText(/was not deleted/).waitFor();
+  assert(await main.locator('.curve-card').count() === curveCount, 'A used curve must not be deleted');
+
   // 3. Wide split inspector (>= 1100px): open via Edit, adjust curve point, observe live readout update, close with Esc.
   const firstCurveEdit = main.locator('.curve-card').first().getByRole('button', { name: 'Edit', exact: true });
   await firstCurveEdit.click();
@@ -136,6 +177,10 @@ async (page, { geometry, command, revision } = {}) => {
   await main.getByRole('button', { name: /^(Advance 1 s|Avancer de 1 s)$/ }).click();
   const steppedSpeed = await controlCards.nth(0).locator('.readout-pct').innerText();
   assert(steppedSpeed !== beforeSpeed, `Expected the time step to move the simulated speed (${beforeSpeed} -> ${steppedSpeed})`);
+  const discard = main.getByRole('button', { name: 'Discard changes' });
+  assert(await discard.isEnabled(), 'Expected unsaved changes after the time step');
+  await discard.click();
+  assert(await discard.isDisabled(), 'Discard must restore the saved state');
   await main.locator('.simulation-summary').click();
 
   // 4. Narrow/medium (< 1100px, 960px, French, Dark): native modal <dialog> opens via showModal() with no manual ARIA overrides.

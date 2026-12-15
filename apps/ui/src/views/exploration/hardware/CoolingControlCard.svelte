@@ -26,7 +26,9 @@
     curveOptions,
     canWrite,
     onUpdate,
+    canRollback,
     onCalibrate,
+    onRollback,
     onResetTuning,
   }: {
     control: FanControl;
@@ -44,13 +46,18 @@
     curveOptions: readonly CurveOption[];
     canWrite: boolean;
     onUpdate: (patch: Partial<FanControl>) => void;
+    /** True when an accepted calibration can still be rolled back. */
+    canRollback: boolean;
+    /** Opens the calibration dialog; thresholds change only when it is accepted. */
     onCalibrate: () => void;
+    onRollback: () => void;
     onResetTuning: () => void;
   } = $props();
 
   let renaming = $state(false);
   let draftName = $state('');
-  let calibrating = $state(false);
+  // Illustrative only: the unit changes how the manual command is entered, never what a device receives.
+  let manualUnit = $state<'percent' | 'rpm'>('percent');
 
   const displayName = $derived(control.customName ?? (control.nameKey ? t(control.nameKey) : control.id));
   const percentText = $derived(
@@ -73,6 +80,11 @@
       : readingText(rpm, formatRpm),
   );
 
+  const manualUnitOptions = $derived([
+    { value: 'percent', label: t('cooling-manual-unit-percent') },
+    { value: 'rpm', label: t('cooling-manual-unit-rpm') },
+  ]);
+
   const menuItems = $derived([
     {
       id: 'manual',
@@ -81,7 +93,8 @@
       label: t('cooling-action-manual-override'),
       disabled: !canWrite,
     },
-    { id: 'calibrate', label: t('cooling-action-calibrate'), disabled: !canWrite || calibrating },
+    { id: 'calibrate', label: t('cooling-action-calibrate'), disabled: !canWrite },
+    { id: 'rollback', label: t('cooling-action-rollback-calibration'), disabled: !canWrite || !canRollback },
     { id: 'rename', label: t('cooling-action-rename'), disabled: !canWrite },
     { id: 'sep', kind: 'separator' as const },
     { id: 'reset', label: t('cooling-action-reset-tuning'), disabled: !canWrite },
@@ -91,9 +104,9 @@
     if (id === 'manual') {
       onUpdate({ manualMode: !control.manualMode, enabled: true });
     } else if (id === 'calibrate') {
-      calibrating = true;
       onCalibrate();
-      setTimeout(() => { calibrating = false; }, 650);
+    } else if (id === 'rollback') {
+      onRollback();
     } else if (id === 'rename') {
       draftName = displayName;
       renaming = true;
@@ -162,20 +175,46 @@
     <div class="assign-control">
       {#if control.manualMode}
         <div class="manual-box">
-          <NumberInput
-            compact
+          <Select
+            size="compact"
             hideLabel
-            inlineErrors={false}
-            label={t('cooling-control-manual-speed', { name: displayName })}
-            value={control.manualPercent}
-            min={0}
-            max={100}
-            step={1}
+            label={t('cooling-manual-unit-label', { name: displayName })}
+            value={manualUnit}
+            options={manualUnitOptions}
             disabled={!canWrite || !control.enabled}
-            errorMessage={() => numberError(0, 100)}
-            rejectionMessage={() => numberError(0, 100)}
-            onRequestChange={(value) => onUpdate({ manualPercent: clamp(Math.round(value), 0, 100) })}
+            onRequestChange={(value) => { manualUnit = value === 'rpm' ? 'rpm' : 'percent'; }}
           />
+          {#if manualUnit === 'rpm'}
+            <NumberInput
+              compact
+              hideLabel
+              inlineErrors={false}
+              label={t('cooling-control-manual-speed-rpm', { name: displayName })}
+              value={Math.round(control.manualPercent * control.maxRpm / 100)}
+              min={0}
+              max={control.maxRpm}
+              step={10}
+              disabled={!canWrite || !control.enabled}
+              errorMessage={() => numberError(0, control.maxRpm)}
+              rejectionMessage={() => numberError(0, control.maxRpm)}
+              onRequestChange={(value) => onUpdate({ manualPercent: clamp(Math.round(value * 100 / control.maxRpm), 0, 100) })}
+            />
+          {:else}
+            <NumberInput
+              compact
+              hideLabel
+              inlineErrors={false}
+              label={t('cooling-control-manual-speed', { name: displayName })}
+              value={control.manualPercent}
+              min={0}
+              max={100}
+              step={1}
+              disabled={!canWrite || !control.enabled}
+              errorMessage={() => numberError(0, 100)}
+              rejectionMessage={() => numberError(0, 100)}
+              onRequestChange={(value) => onUpdate({ manualPercent: clamp(Math.round(value), 0, 100) })}
+            />
+          {/if}
           <span class="manual-tag">{t('cooling-manual-tag')}</span>
         </div>
       {:else}
@@ -221,7 +260,7 @@
   <footer class="card-footer">
     <div class="footer-meta">
       <span class="status-note">
-        {calibrating ? t('cooling-calibrating') : control.calibrated ? t('cooling-calibrated') : t('cooling-uncalibrated')}
+        {control.calibrated ? t('cooling-calibrated') : t('cooling-uncalibrated')}
       </span>
       <details class="tuning-details">
         <summary class="tuning-summary">

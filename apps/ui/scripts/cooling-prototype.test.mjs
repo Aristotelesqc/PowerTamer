@@ -7,8 +7,11 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import {
+  applySensorPatch,
   createDefaultCoolingState,
+  curveUsers,
   evaluateCooling,
+  sensorUsers,
   stepCoolingSimulation,
 } from '../src/views/exploration/hardware/cooling-model.ts';
 
@@ -35,12 +38,14 @@ function build(setup) {
 
 function apply(state, step) {
   if (step.op === 'temps') Object.assign(state.temps, step.temps);
+  else if (step.op === 'patch-sensor') applySensorPatch(state, step.id, step.patch);
   else if (step.op === 'step') for (let i = 0; i < (step.count ?? 1); i += 1) stepCoolingSimulation(state, scenario, 1);
   else throw new Error(`unknown fixture step ${step.op}`);
 }
 
-function lookup(evaluated, path) {
+function lookup(evaluated, path, state) {
   const [kind, id, field] = path.split('.');
+  if (kind === 'users') return (id === 'sensor' ? sensorUsers : curveUsers)(state, path.split('.')[2]).join(',');
   if (kind === 'sensor') {
     const reading = evaluated.sensorReadings.get(id);
     return field === 'state' ? reading?.state : reading && 'value' in reading ? reading.value : null;
@@ -59,7 +64,7 @@ for (const file of readdirSync(dir).filter((name) => name.endsWith('.json')).sor
         for (const step of checkpoint.steps ?? []) apply(state, step);
         const evaluated = evaluateCooling(state, scenario);
         for (const [path, expected] of Object.entries(checkpoint.expect)) {
-          const actual = lookup(evaluated, path);
+          const actual = lookup(evaluated, path, state);
           if (typeof expected === 'number') {
             assert.ok(actual !== null && Math.abs(actual - expected) <= 0.05,
               `${fixture.id} ${checkpoint.label ?? ''} ${path}: expected ${expected}, got ${actual}`);

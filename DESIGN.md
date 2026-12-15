@@ -795,7 +795,8 @@ All static XAML colors, opacities, corner radii, thumb sizes, and animation timi
 
 ## Exploratory cooling components
 
-The Cooling workspace uses two manifest-selected v1 components in exploratory builds only. MetricBar wraps LoadMeter for a
+The Cooling workspace uses three manifest-selected v1 components in exploratory builds only. MetricBar wraps LoadMeter for a
 percentage and its formatted reading; a fan card uses it for the target, next to the simulated speed. CurvePreview plots one curve
 with its current operating point and dashed guides to both axes; the caller supplies the sampling function so the plot and the
 simulation share one interpolation. See the guides in docs/design/components.
+CalibrationDialog is the standard dialog with a stacked result region: illustrative speeds, the proposed start and stop thresholds, and an explicit accept or cancel.

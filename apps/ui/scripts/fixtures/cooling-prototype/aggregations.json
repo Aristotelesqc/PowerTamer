@@ -19,7 +19,6 @@
               "gpu"
             ],
             "spatial": "average",
-            "topN": 2,
             "temporal": "max",
             "windowSec": 2,
             "timeFirst": false,
@@ -28,7 +27,8 @@
                 50,
                 80
               ]
-            ]
+            ],
+            "selectTop": null
           },
           {
             "id": "time-first",
@@ -39,7 +39,6 @@
               "gpu"
             ],
             "spatial": "average",
-            "topN": 2,
             "temporal": "max",
             "windowSec": 2,
             "timeFirst": true,
@@ -48,7 +47,8 @@
                 50,
                 80
               ]
-            ]
+            ],
+            "selectTop": null
           }
         ]
       },
@@ -79,7 +79,6 @@
               "gpu"
             ],
             "spatial": "max",
-            "topN": 2,
             "temporal": "average",
             "windowSec": 1,
             "timeFirst": false,
@@ -88,7 +87,8 @@
                 99,
                 99
               ]
-            ]
+            ],
+            "selectTop": null
           }
         ]
       },
@@ -117,11 +117,11 @@
               "gpu"
             ],
             "spatial": "max",
-            "topN": 2,
             "temporal": "max",
             "windowSec": 3,
             "timeFirst": false,
-            "history": []
+            "history": [],
+            "selectTop": null
           }
         ]
       },
@@ -172,7 +172,7 @@
       ]
     },
     {
-      "id": "per-core-inputs-and-top-n",
+      "id": "per-core-inputs-and-hottest-selection",
       "description": "Illustrative per-core readings: core i is cpu + ((7i + 3 tick) mod 17) - 8, clamped to 20..100.",
       "setup": {
         "temps": {
@@ -185,11 +185,11 @@
             "group": "cores",
             "sourceIds": [],
             "spatial": "max",
-            "topN": 2,
             "temporal": "max",
             "windowSec": 1,
             "timeFirst": false,
-            "history": []
+            "history": [],
+            "selectTop": null
           },
           {
             "id": "coolest-core",
@@ -197,19 +197,55 @@
             "group": "cores",
             "sourceIds": [],
             "spatial": "min",
-            "topN": 2,
             "temporal": "max",
             "windowSec": 1,
             "timeFirst": false,
-            "history": []
+            "history": [],
+            "selectTop": null
           },
           {
             "id": "top3",
             "kind": "aggregate",
             "group": "cores",
             "sourceIds": [],
-            "spatial": "top-n",
-            "topN": 3,
+            "spatial": "average",
+            "temporal": "max",
+            "windowSec": 1,
+            "timeFirst": false,
+            "history": [],
+            "selectTop": 3
+          },
+          {
+            "id": "top3-max",
+            "kind": "aggregate",
+            "group": "cores",
+            "sourceIds": [],
+            "spatial": "max",
+            "selectTop": 3,
+            "temporal": "max",
+            "windowSec": 1,
+            "timeFirst": false,
+            "history": []
+          },
+          {
+            "id": "top3-min",
+            "kind": "aggregate",
+            "group": "cores",
+            "sourceIds": [],
+            "spatial": "min",
+            "selectTop": 3,
+            "temporal": "max",
+            "windowSec": 1,
+            "timeFirst": false,
+            "history": []
+          },
+          {
+            "id": "top3-sum",
+            "kind": "aggregate",
+            "group": "cores",
+            "sourceIds": [],
+            "spatial": "sum",
+            "selectTop": 3,
             "temporal": "max",
             "windowSec": 1,
             "timeFirst": false,
@@ -222,8 +258,12 @@
           "expect": {
             "sensor.hottest-core": 58,
             "sensor.coolest-core": 42,
-            "sensor.top3": 57
-          }
+            "sensor.top3": 57,
+            "sensor.top3-max": 58,
+            "sensor.top3-min": 56,
+            "sensor.top3-sum": 171
+          },
+          "label": "the selection (3 hottest of 58,57,56,...) is separate from the operation applied to it"
         }
       ]
     },
@@ -239,24 +279,24 @@
             "kind": "aggregate",
             "group": "cores",
             "sourceIds": [],
-            "spatial": "top-n",
-            "topN": 10,
+            "spatial": "average",
             "temporal": "max",
             "windowSec": 5,
             "timeFirst": true,
-            "history": []
+            "history": [],
+            "selectTop": 10
           },
           {
             "id": "sustained",
             "kind": "aggregate",
             "group": "cores",
             "sourceIds": [],
-            "spatial": "top-n",
-            "topN": 10,
+            "spatial": "average",
             "temporal": "max",
             "windowSec": 5,
             "timeFirst": false,
-            "history": []
+            "history": [],
+            "selectTop": 10
           }
         ]
       },
@@ -335,6 +375,228 @@
             "sensor.sum": 105,
             "sensor.diff": 15,
             "sensor.diff3": null
+          }
+        }
+      ]
+    },
+    {
+      "id": "history-is-cleared-when-an-upstream-definition-changes",
+      "description": "Recorded frames hold values produced by the old definition, so they are dropped when the definition or the inputs change.",
+      "setup": {
+        "temps": {
+          "cpu": 60,
+          "gpu": 40
+        },
+        "sensors": [
+          {
+            "id": "hot",
+            "kind": "mix",
+            "mode": "max",
+            "topN": 2,
+            "sourceIds": [
+              "cpu",
+              "gpu"
+            ]
+          },
+          {
+            "id": "smooth",
+            "kind": "aggregate",
+            "group": "sources",
+            "sourceIds": [
+              "hot"
+            ],
+            "spatial": "max",
+            "selectTop": null,
+            "temporal": "average",
+            "windowSec": 3,
+            "timeFirst": false,
+            "history": [
+              [
+                90
+              ],
+              [
+                90
+              ]
+            ]
+          },
+          {
+            "id": "slow",
+            "kind": "time-avg",
+            "sourceId": "hot",
+            "windowSec": 3,
+            "history": [
+              90,
+              90
+            ]
+          }
+        ]
+      },
+      "checkpoints": [
+        {
+          "label": "old frames count: (90+90+60)/3",
+          "expect": {
+            "sensor.smooth": 80,
+            "sensor.slow": 90
+          }
+        },
+        {
+          "label": "hot becomes a minimum: the old 90s are not mixed with the new 40",
+          "steps": [
+            {
+              "op": "patch-sensor",
+              "id": "hot",
+              "patch": {
+                "mode": "min"
+              }
+            }
+          ],
+          "expect": {
+            "sensor.hot": 40,
+            "sensor.smooth": 40,
+            "sensor.slow": 40
+          }
+        }
+      ]
+    },
+    {
+      "id": "history-is-cleared-when-the-inputs-change",
+      "setup": {
+        "temps": {
+          "cpu": 60,
+          "gpu": 40
+        },
+        "sensors": [
+          {
+            "id": "s",
+            "kind": "aggregate",
+            "group": "sources",
+            "sourceIds": [
+              "cpu"
+            ],
+            "spatial": "max",
+            "selectTop": null,
+            "temporal": "average",
+            "windowSec": 3,
+            "timeFirst": false,
+            "history": [
+              [
+                100
+              ],
+              [
+                100
+              ]
+            ]
+          }
+        ]
+      },
+      "checkpoints": [
+        {
+          "expect": {
+            "sensor.s": 86.7
+          }
+        },
+        {
+          "label": "a new input set starts a new window",
+          "steps": [
+            {
+              "op": "patch-sensor",
+              "id": "s",
+              "patch": {
+                "sourceIds": [
+                  "gpu"
+                ]
+              }
+            }
+          ],
+          "expect": {
+            "sensor.s": 40
+          }
+        },
+        {
+          "label": "a change of function over time keeps the raw frames",
+          "steps": [
+            {
+              "op": "step"
+            },
+            {
+              "op": "patch-sensor",
+              "id": "s",
+              "patch": {
+                "temporal": "max"
+              }
+            }
+          ],
+          "expect": {
+            "sensor.s": 40
+          }
+        }
+      ]
+    },
+    {
+      "id": "a-used-sensor-and-a-used-curve-are-reported",
+      "setup": {
+        "temps": {
+          "cpu": 60
+        },
+        "sensors": [
+          {
+            "id": "base",
+            "kind": "mix",
+            "mode": "max",
+            "topN": 1,
+            "sourceIds": [
+              "cpu"
+            ]
+          },
+          {
+            "id": "derived",
+            "kind": "time-avg",
+            "sourceId": "base",
+            "windowSec": 3,
+            "history": []
+          }
+        ],
+        "curves": [
+          {
+            "id": "g",
+            "kind": "graph",
+            "sourceId": "derived",
+            "interpolation": "linear",
+            "points": [
+              {
+                "temp": 30,
+                "speed": 20
+              },
+              {
+                "temp": 90,
+                "speed": 80
+              }
+            ]
+          },
+          {
+            "id": "m",
+            "kind": "mix",
+            "mode": "max",
+            "curveIds": [
+              "g"
+            ]
+          }
+        ],
+        "controls": [
+          {
+            "id": "f",
+            "curveId": "m"
+          }
+        ]
+      },
+      "checkpoints": [
+        {
+          "expect": {
+            "users.sensor.base": "derived",
+            "users.sensor.derived": "g",
+            "users.sensor.cpu": "base",
+            "users.curve.g": "m",
+            "users.curve.m": "f"
           }
         }
       ]

@@ -11,6 +11,7 @@
     CORE_COUNT,
     MAX_WINDOW_SEC,
     type AggregateGroup,
+    type AggregateOperation,
     type CustomSensor,
     type SpatialMode,
     type TemporalMode,
@@ -77,7 +78,7 @@
     ...(!readsCores && (inputCount === 2 || spatialMode === 'difference')
       ? [{ value: 'difference', label: t('cooling-mix-difference') }]
       : []),
-    { value: 'top-n', label: t('cooling-sensor-top-n') },
+    ...(sensor.kind === 'aggregate' ? [] : [{ value: 'top-n', label: t('cooling-sensor-top-n') }]),
   ]);
   const temporalModes = $derived([
     { value: 'max', label: t('cooling-mix-max') },
@@ -93,8 +94,14 @@
     { value: 'time-first', label: t('cooling-aggregate-order-time-first') },
   ]);
   const topCount = $derived(
-    Math.min(sensor.kind === 'time-avg' ? 1 : sensor.topN, Math.max(1, inputCount)),
+    Math.min(sensor.kind === 'mix' ? sensor.topN : 1, Math.max(1, inputCount)),
   );
+  const keptCount = $derived(
+    sensor.kind === 'aggregate' ? Math.min(sensor.selectTop ?? inputCount, Math.max(1, inputCount)) : 0,
+  );
+  function setKept(next: number): void {
+    onUpdate({ selectTop: next >= inputCount ? null : Math.max(1, next) });
+  }
   const hottestFloor = $derived(
     cores ? [...cores].sort((a, b) => b - a)[Math.min(topCount, cores.length) - 1] ?? 0 : 0,
   );
@@ -134,8 +141,8 @@
         disabled={!canWrite}
         onRequestChange={(value) => onUpdate(
           value === 'cores'
-            ? { group: 'cores' as AggregateGroup, spatial: 'top-n' as SpatialMode, history: [] }
-            : { group: 'sources' as AggregateGroup, sourceIds: sensor.sourceIds.length > 0 ? sensor.sourceIds : ['cpu'], history: [] },
+            ? { group: 'cores' as AggregateGroup, selectTop: 10, history: [], ...(sensor.kind === 'aggregate' && (sensor.spatial === 'sum' || sensor.spatial === 'difference') ? { spatial: 'average' as AggregateOperation } : {}) }
+            : { group: 'sources' as AggregateGroup, selectTop: null, sourceIds: sensor.sourceIds.length > 0 ? sensor.sourceIds : ['cpu'], history: [] },
         )}
       />
     {/if}
@@ -148,7 +155,7 @@
         options={spatialModes}
         disabled={!canWrite}
         onRequestChange={(value) => onUpdate(
-          sensor.kind === 'mix' ? { mode: value as SpatialMode } : { spatial: value as SpatialMode },
+          sensor.kind === 'mix' ? { mode: value as SpatialMode } : { spatial: value as AggregateOperation },
         )}
       />
       {#if !readsCores}
@@ -171,7 +178,26 @@
       {/if}
     </div>
 
-    {#if spatialMode === 'top-n'}
+    {#if sensor.kind === 'aggregate'}
+      <div class="stepper-row">
+        <span class="stepper-label">{t('cooling-aggregate-select-top')}</span>
+        <div class="stepper" role="group" aria-label={t('cooling-aggregate-select-top')}>
+          <Button
+            aria-label={t('cooling-sensor-top-n-decrease')}
+            disabled={!canWrite || keptCount <= 1}
+            onclick={() => setKept(keptCount - 1)}
+          >-</Button>
+          <span class="stepper-value u-tabular">{formatNumber(keptCount)}</span>
+          <Button
+            aria-label={t('cooling-sensor-top-n-increase')}
+            disabled={!canWrite || keptCount >= inputCount}
+            onclick={() => setKept(keptCount + 1)}
+          >+</Button>
+        </div>
+      </div>
+    {/if}
+
+    {#if sensor.kind === 'mix' && spatialMode === 'top-n'}
       <div class="stepper-row">
         <span class="stepper-label">{t('cooling-sensor-top-n-count')}</span>
         <div class="stepper">
