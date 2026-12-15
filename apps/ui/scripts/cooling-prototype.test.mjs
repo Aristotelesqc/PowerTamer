@@ -14,6 +14,7 @@ import {
   sensorUsers,
   stepCoolingSimulation,
 } from '../src/views/exploration/hardware/cooling-model.ts';
+import { calibrationUndoKey, clearScenarioUndo, createSnapshotSaver } from '../src/views/exploration/hardware/cooling-save.ts';
 
 const dir = fileURLToPath(new URL('./fixtures/cooling-prototype/', import.meta.url));
 const scenario = {
@@ -76,3 +77,32 @@ for (const file of readdirSync(dir).filter((name) => name.endsWith('.json')).sor
     });
   }
 }
+
+test('a save stays bound to the scenario it started for and out-of-order completions are fenced', async () => {
+  const pending = [];
+  const keys = [];
+  const save = createSnapshotSaver((key) => new Promise((resolve) => { keys.push(key); pending.push(resolve); }));
+  const a1 = save('A', 'a-1');
+  const a2 = save('A', 'a-2');
+  const b = save('B', 'b-1');
+  pending[2]();
+  assert.deepEqual(await b, { id: 'B', snapshot: 'b-1', current: true });
+  pending[1]();
+  assert.deepEqual(await a2, { id: 'A', snapshot: 'a-2', current: true });
+  pending[0]();
+  assert.deepEqual(await a1, { id: 'A', snapshot: 'a-1', current: false });
+  assert.deepEqual(keys, ['hardware.cooling.v2.A', 'hardware.cooling.v2.A', 'hardware.cooling.v2.B']);
+});
+
+test('calibration rollback data is scoped by scenario and control', () => {
+  const entry = { startPct: 25, stopPct: 15, calibrated: false };
+  let undo = {
+    [calibrationUndoKey('simple', 'fan-1')]: entry,
+    [calibrationUndoKey('rich', 'fan-1')]: entry,
+  };
+  assert.notEqual(calibrationUndoKey('simple', 'fan-1'), calibrationUndoKey('rich', 'fan-1'));
+  assert.equal(calibrationUndoKey('rich', 'fan-2') in undo, false);
+  undo = clearScenarioUndo(undo, 'simple');
+  assert.equal(calibrationUndoKey('simple', 'fan-1') in undo, false);
+  assert.equal(calibrationUndoKey('rich', 'fan-1') in undo, true);
+});

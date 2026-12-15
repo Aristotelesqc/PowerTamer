@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte';
   import Button from '../../../components/Button.svelte';
+  import { calibrationUndoKey, clearScenarioUndo, createSnapshotSaver } from './cooling-save';
   import CalibrationDialog from '../../../components/CalibrationDialog.svelte';
   import MetricBar from '../../../components/MetricBar.svelte';
   import InfoBar from '../../../components/InfoBar.svelte';
@@ -185,6 +186,7 @@
 
   function finishCalibration(accepted: boolean): void {
     const id = calibrationFor;
+    const scenarioKey = currentScenarioId;
     const start = proposedStart;
     const stop = proposedStop;
     calibrationFor = null;
@@ -194,7 +196,7 @@
       if (!target) return;
       calibrationUndo = {
         ...calibrationUndo,
-        [id]: { startPct: target.startPct, stopPct: target.stopPct, calibrated: target.calibrated },
+        [calibrationUndoKey(scenarioKey, id)]: { startPct: target.startPct, stopPct: target.stopPct, calibrated: target.calibrated },
       };
       target.startPct = start;
       target.stopPct = stop;
@@ -203,9 +205,10 @@
   }
 
   function rollbackCalibration(id: string): void {
-    const previous = calibrationUndo[id];
+    const key = calibrationUndoKey(currentScenarioId, id);
+    const previous = calibrationUndo[key];
     if (!previous) return;
-    const { [id]: _removed, ...rest } = calibrationUndo;
+    const { [key]: _removed, ...rest } = calibrationUndo;
     calibrationUndo = rest;
     mutateCooling((draft) => {
       const target = draft.controls.find((item) => item.id === id);
@@ -220,7 +223,8 @@
     running = false;
     editingCurveId = null;
     refusal = null;
-    calibrationUndo = {};
+    calibrationFor = null;
+    calibrationUndo = clearScenarioUndo(calibrationUndo, currentScenarioId);
     stateByScenario = { ...stateByScenario, [currentScenarioId]: restored };
     saveState = 'idle';
   }
@@ -416,6 +420,7 @@
         scenarioStatus = 'saved';
         running = false;
         editingCurveId = null;
+        calibrationFor = null;
         if (!stateByScenario[id]) {
           await loadScenarioAndState(id);
         }
@@ -426,17 +431,20 @@
       }
     }
 
+    const saveSnapshot = createSnapshotSaver((key, value) => session.write(key, value));
+
     async function saveCooling(): Promise<void> {
       if (!open || !scenarioId) return;
+      // Capture the scenario with its snapshot: the active scenario may change while the write is pending.
+      const id = scenarioId;
+      const snapshot = JSON.stringify(coolingState);
       try {
-        const snapshot = JSON.stringify(coolingState);
-        await session.write(`hardware.cooling.v2.${scenarioId}`, snapshot);
-        if (open) {
-          saveState = 'saved';
-          baselineByScenario = { ...baselineByScenario, [scenarioId]: snapshot };
-        }
+        const result = await saveSnapshot(id, snapshot);
+        if (!open) return;
+        if (result.current) baselineByScenario = { ...baselineByScenario, [id]: snapshot };
+        if (scenarioId === id) saveState = 'saved';
       } catch {
-        if (open) saveState = 'error';
+        if (open && scenarioId === id) saveState = 'error';
       }
     }
 
@@ -557,6 +565,8 @@
               onclick={() => {
                 running = false;
                 editingCurveId = null;
+                calibrationFor = null;
+                calibrationUndo = clearScenarioUndo(calibrationUndo, currentScenarioId);
                 const reset = createDefaultCoolingState(currentScenarioId);
                 seedControlSpeeds(reset, scenario);
                 stateByScenario = { ...stateByScenario, [currentScenarioId]: reset };
@@ -686,7 +696,7 @@
                     const target = draft.controls.find((item) => item.id === control.id);
                     if (target) Object.assign(target, patch);
                   })}
-                  canRollback={control.id in calibrationUndo}
+                  canRollback={calibrationUndoKey(currentScenarioId, control.id) in calibrationUndo}
                   onCalibrate={() => { calibrationFor = control.id; }}
                   onRollback={() => rollbackCalibration(control.id)}
                   onResetTuning={() => mutateCooling((draft) => {
@@ -942,11 +952,12 @@
 
 <CalibrationDialog
   open={calibrationFor !== null && calibrationControl !== undefined}
-  title={t('cooling-calibration-title', { name: calibrationControl ? controlName(calibrationControl) : '' })}
+  title={t('cooling-calibration-title')}
   cancel={t('cooling-calibration-cancel')}
   accept={t('cooling-calibration-accept')}
   onFinish={finishCalibration}
 >
+  <p><strong>{calibrationControl ? controlName(calibrationControl) : ''}</strong></p>
   <p>{t('cooling-calibration-info')}</p>
   {#each [25, 50, 75, 100] as level (level)}
     <MetricBar
