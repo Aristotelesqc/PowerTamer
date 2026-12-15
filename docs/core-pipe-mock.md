@@ -129,7 +129,7 @@ the shared contracts that include the `unavailable` tier and control codes.
 ## Shared protocol and mock behavior
 
 - The default list has ADR 0006's five active names. The three reserved names return
-  unsupported snapshots with `module_unimplemented`. Monitors is read-only in both backends;
+  unsupported snapshots with `module_unimplemented`. Monitors saves only its layout scale in both backends;
   in the mock's normal scenario it reports two simulated monitors and one ambiguous display,
   `unknown` has not discovered yet and `degraded` reports a failed enumeration. Explicit list selection takes
   precedence over `include_reserved` and preserves the caller's order.
