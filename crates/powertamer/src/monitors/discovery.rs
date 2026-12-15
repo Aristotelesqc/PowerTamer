@@ -122,7 +122,11 @@ pub mod win32 {
         mode.dmSize = std::mem::size_of::<DEVMODEW>() as u16;
         // SAFETY: `name` is nul-terminated UTF-16 and `mode.dmSize` is initialized.
         let ok = unsafe { EnumDisplaySettingsW(name.as_ptr(), ENUM_CURRENT_SETTINGS, &mut mode) };
+        // SAFETY: For display devices, Windows fills the position view of the union.
+        let position = unsafe { mode.Anonymous1.Anonymous2.dmPosition };
         (ok != 0 && mode.dmPelsWidth != 0 && mode.dmPelsHeight != 0).then_some(DisplayMode {
+            x: position.x,
+            y: position.y,
             width: mode.dmPelsWidth,
             height: mode.dmPelsHeight,
             // 0 and 1 mean the hardware default rate.

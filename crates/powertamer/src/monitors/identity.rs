@@ -44,9 +44,12 @@ pub struct MonitorDetails {
     pub desktop_mode: Option<DisplayMode>,
 }
 
-/// Desktop resolution and refresh rate of a display output.
+/// Desktop position, resolution and refresh rate of a display output.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DisplayMode {
+    /// Top-left corner in virtual-desktop pixels; the primary display is at (0, 0).
+    pub x: i32,
+    pub y: i32,
     pub width: u32,
     pub height: u32,
     /// `None` when Windows reports the hardware default instead of a rate.

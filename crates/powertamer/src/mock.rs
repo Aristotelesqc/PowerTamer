@@ -397,10 +397,12 @@ fn mock_monitors(scenario: Scenario) -> serde_json::Map<String, Value> {
         state_flags: 1,
         physical_monitor_count: 1,
     };
-    let details = |name: &str, width, height, refresh| MonitorDetails {
+    let details = |name: &str, x, width, height, refresh| MonitorDetails {
         monitor_name: Some(name.to_owned()),
         adapter_name: Some("Simulated Graphics Adapter".into()),
         desktop_mode: Some(DisplayMode {
+            x,
+            y: 0,
             width,
             height,
             refresh_hz: Some(refresh),
@@ -418,8 +420,8 @@ fn mock_monitors(scenario: Scenario) -> serde_json::Map<String, Value> {
                 }],
             },
             vec![
-                details("Simulated 27 inch", 2560, 1440, 144),
-                details("Simulated 32 inch", 3840, 2160, 60),
+                details("Simulated 27 inch", 0, 2560, 1440, 144),
+                details("Simulated 32 inch", 2560, 3840, 2160, 60),
             ],
         )),
         Scenario::Unknown => None,

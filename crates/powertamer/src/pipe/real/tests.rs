@@ -1648,6 +1648,8 @@ fn monitors_publish_discovery_as_a_read_only_section() {
             monitor_name: Some("Example 27".into()),
             adapter_name: None,
             desktop_mode: Some(DisplayMode {
+                x: -2560,
+                y: 0,
                 width: 2560,
                 height: 1440,
                 refresh_hz: Some(144),
@@ -1666,7 +1668,7 @@ fn monitors_publish_discovery_as_a_read_only_section() {
     assert_eq!(observed["monitors"][0]["adapter_name"], Value::Null);
     assert_eq!(
         observed["monitors"][0]["desktop_mode"],
-        json!({"width": 2560, "height": 1440, "refresh_hz": 144})
+        json!({"x": -2560, "y": 0, "width": 2560, "height": 1440, "refresh_hz": 144})
     );
     assert_eq!(
         observed["ambiguous_displays"][0]["reason"],
