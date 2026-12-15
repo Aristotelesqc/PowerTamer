@@ -70,6 +70,17 @@ intent and compare alternatives. Record deliberate departures and owner decision
 Avoid exposing contract fields merely because they exist. Design navigation and cross-module
 tasks early, independently of engineering implementation order.
 
+**Promotion cycle.** Promotion happens only on the owner's explicit order. The owner chooses
+which exploratory design is promoted, which variant of it, and when. An agent never selects,
+schedules or starts a promotion on its own initiative; it may point out that a design looks ready
+and ask. A design does not need to be finished to be promoted: once the owner judges a module good
+enough as a base, it is integrated into `dev` so the owner can dogfood it with real data and keep
+iterating there. The cycle is: abstract, simulated design in the exploratory mock, then dogfooding
+of the integrated module on `dev`, then UI iterations, either directly on the integrated view or
+back in the mock when an alternative needs exploring. A promoted view shows only data from the
+real capability. A partial page (fewer widgets, fewer controls) is acceptable; illustrative data
+in the integrated view is not. Promotion to `main` keeps its own acceptance rules.
+
 Keep Svelte and Tauri shared across modes. Work within the accepted mock and isolation boundaries
 ([ADR 0006](docs/adr/0006-contracts-protocol-mock.md#5-mock-core-boundary-38),
 [ADR 0018](docs/adr/0018-isolated-mock-instance.md)). The core owns authorization, persistence and
