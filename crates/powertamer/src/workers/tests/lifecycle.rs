@@ -1296,11 +1296,175 @@ fn discovery_results_reach_the_registered_callback() {
     }));
 
     assert!(pool.refresh_discovery_only().is_ok());
+    // The basic observation comes first; the details follow from the presentation worker.
+    assert!(wait_until(|| seen.lock().unwrap().len() == 2));
     discovery.set_enumerate_error(Some(31));
     assert_eq!(pool.refresh_discovery_only(), Err(31));
-    assert_eq!(*seen.lock().unwrap(), [Ok((1, 1)), Err(31)]);
+    assert_eq!(*seen.lock().unwrap(), [Ok((1, 0)), Ok((1, 1)), Err(31)]);
 
     drop(pool);
     drop(logger);
+    let _ = std::fs::remove_dir_all(&log_dir);
+}
+
+fn wait_until(condition: impl Fn() -> bool) -> bool {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < deadline {
+        if condition() {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    condition()
+}
+
+/// Details published so far, as `(monitor_name of the first monitor, resource id)`, plus a gate
+/// that holds the first `describe` call until released.
+struct BlockedDescribe {
+    calls: Arc<AtomicUsize>,
+    open: Arc<(Mutex<bool>, Condvar)>,
+    published: Arc<Mutex<Vec<(String, usize)>>>,
+}
+
+impl BlockedDescribe {
+    fn install(h: &Harness) -> Self {
+        let this = Self {
+            calls: Arc::new(AtomicUsize::new(0)),
+            open: Arc::new((Mutex::new(false), Condvar::new())),
+            published: Arc::new(Mutex::new(Vec::new())),
+        };
+        let (calls, open) = (this.calls.clone(), this.open.clone());
+        h.discovery
+            .set_describe_hook(Some(Arc::new(move |snapshot| {
+                // Only the first call blocks; later ones answer at once.
+                if calls.fetch_add(1, Ordering::SeqCst) == 0 {
+                    let (lock, cv) = &*open;
+                    let mut released = lock.lock().unwrap();
+                    while !*released {
+                        released = cv.wait(released).unwrap();
+                    }
+                }
+                snapshot
+                    .monitors
+                    .iter()
+                    .map(|monitor| crate::monitors::identity::MonitorDetails {
+                        monitor_name: Some(monitor.resource_id.clone()),
+                        ..Default::default()
+                    })
+                    .collect()
+            })));
+        let sink = this.published.clone();
+        h.pool.set_on_discovery(Arc::new(move |result| {
+            if let Ok((_, details)) = result {
+                let name = details
+                    .first()
+                    .and_then(|d| d.monitor_name.clone())
+                    .unwrap_or_default();
+                sink.lock().unwrap().push((name, details.len()));
+            }
+        }));
+        this
+    }
+
+    fn release(&self) {
+        *self.open.0.lock().unwrap() = true;
+        self.open.1.notify_all();
+    }
+}
+
+#[test]
+fn blocked_details_do_not_delay_discovery_or_shutdown() {
+    let h = make_harness("blocked-details", &[(r"\\.\DISPLAY1", MON_A)], QUIRKS_TABLE);
+    let blocked = BlockedDescribe::install(&h);
+
+    let started = Instant::now();
+    assert!(h.pool.refresh_discovery_only().is_ok());
+    assert!(wait_until(|| blocked.calls.load(Ordering::SeqCst) == 1));
+    // The basic observation was published without details while describe is still blocked.
+    assert_eq!(*blocked.published.lock().unwrap(), [(String::new(), 0)]);
+    h.pool.shutdown_restore_bounded(500);
+    assert!(started.elapsed() < Duration::from_secs(4));
+
+    // Late details of a closed pool are never published.
+    blocked.release();
+    std::thread::sleep(Duration::from_millis(50));
+    assert_eq!(blocked.published.lock().unwrap().len(), 1);
+    let log_dir = h.log_dir.clone();
+    drop(h);
+    let _ = std::fs::remove_dir_all(&log_dir);
+}
+
+#[test]
+fn late_details_of_an_older_generation_never_overwrite_a_newer_one() {
+    let h = make_harness("stale-details", &[(r"\\.\DISPLAY1", MON_A)], QUIRKS_TABLE);
+    let blocked = BlockedDescribe::install(&h);
+    assert!(h.pool.refresh_discovery_only().is_ok());
+    assert!(wait_until(|| blocked.calls.load(Ordering::SeqCst) == 1));
+
+    // Unplug and replug under the same display name with another interface.
+    h.discovery.set_snapshot(DiscoverySnapshot {
+        monitors: vec![FakeDiscovery::make_monitor(r"\\.\DISPLAY1", MON_B)],
+        ambiguous: Vec::new(),
+    });
+    assert!(h.pool.refresh_discovery_only().is_ok());
+    blocked.release();
+    assert!(wait_until(|| blocked
+        .published
+        .lock()
+        .unwrap()
+        .contains(&(MON_B.to_owned(), 1))));
+    assert!(
+        !blocked
+            .published
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|(name, _)| name == MON_A)
+    );
+    let log_dir = h.log_dir.clone();
+    drop(h);
+    let _ = std::fs::remove_dir_all(&log_dir);
+}
+
+#[test]
+fn a_discovery_failure_supersedes_pending_details() {
+    let h = make_harness("failed-details", &[(r"\\.\DISPLAY1", MON_A)], QUIRKS_TABLE);
+    let blocked = BlockedDescribe::install(&h);
+    assert!(h.pool.refresh_discovery_only().is_ok());
+    assert!(wait_until(|| blocked.calls.load(Ordering::SeqCst) == 1));
+    h.discovery.set_enumerate_error(Some(31));
+    assert_eq!(h.pool.refresh_discovery_only(), Err(31));
+    blocked.release();
+    std::thread::sleep(Duration::from_millis(50));
+    assert_eq!(*blocked.published.lock().unwrap(), [(String::new(), 0)]);
+    let log_dir = h.log_dir.clone();
+    drop(h);
+    let _ = std::fs::remove_dir_all(&log_dir);
+}
+
+#[test]
+fn a_refresh_storm_coalesces_to_one_pending_details_request() {
+    let h = make_harness("storm-details", &[(r"\\.\DISPLAY1", MON_A)], QUIRKS_TABLE);
+    let blocked = BlockedDescribe::install(&h);
+    assert!(h.pool.refresh_discovery_only().is_ok());
+    assert!(wait_until(|| blocked.calls.load(Ordering::SeqCst) == 1));
+    for _ in 0..100 {
+        assert!(h.pool.refresh_discovery_only().is_ok());
+    }
+    blocked.release();
+    // One request in flight plus one coalesced latest request, never one per refresh.
+    assert!(wait_until(|| blocked.published.lock().unwrap().len() == 102));
+    std::thread::sleep(Duration::from_millis(50));
+    assert_eq!(blocked.calls.load(Ordering::SeqCst), 2);
+    let enriched = blocked
+        .published
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|(_, len)| *len == 1)
+        .count();
+    assert_eq!(enriched, 1);
+    let log_dir = h.log_dir.clone();
+    drop(h);
     let _ = std::fs::remove_dir_all(&log_dir);
 }

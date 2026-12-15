@@ -1768,3 +1768,38 @@ fn monitors_publish_discovery_and_save_the_layout_scale() {
     assert_eq!(failed["discovery_error"], 31);
     assert_eq!(failed["monitors"], Value::Null);
 }
+
+#[test]
+fn basic_topology_stays_visible_without_details_and_keeps_known_details() {
+    use crate::monitors::identity::{DiscoveredMonitor, DiscoverySnapshot, MonitorDetails};
+    let snapshot = DiscoverySnapshot {
+        monitors: vec![DiscoveredMonitor {
+            display_name: r"\\.\DISPLAY1".into(),
+            resource_id: "ID1".into(),
+            edid_model_id: None,
+            state_flags: 1,
+            physical_monitor_count: 1,
+        }],
+        ambiguous: Vec::new(),
+    };
+    let details = vec![MonitorDetails {
+        monitor_name: Some("Example 27".into()),
+        ..Default::default()
+    }];
+    let known = MonitorsObservation::Observed(snapshot.clone(), details.clone());
+
+    // Basic observation of the same topology keeps the details; another topology drops them.
+    let mut basic = MonitorsObservation::from_result(Ok((&snapshot, &[])));
+    basic.keep_details_of(Some(&known));
+    assert_eq!(basic, known);
+    let mut other = snapshot.clone();
+    other.monitors[0].resource_id = "ID2".into();
+    let mut replugged = MonitorsObservation::from_result(Ok((&other, &[])));
+    replugged.keep_details_of(Some(&known));
+    assert_eq!(replugged, MonitorsObservation::Observed(other, Vec::new()));
+
+    // Without details the monitor is still listed, with its optional facts null.
+    let context = monitors_context(Some(&replugged));
+    assert_eq!(context["monitors"][0]["resource_id"], "ID2");
+    assert_eq!(context["monitors"][0]["monitor_name"], Value::Null);
+}

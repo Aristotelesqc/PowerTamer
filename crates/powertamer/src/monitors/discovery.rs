@@ -288,10 +288,22 @@ pub mod test_support {
     use super::MonitorDiscovery;
     use crate::monitors::connection::{ConnectionQuery, DisplayTarget};
     use crate::monitors::identity::{
-        DiscoveredMonitor, DiscoverySnapshot, RawDisplayOutput, RawMonitorDevice,
+        DiscoveredMonitor, DiscoverySnapshot, MonitorDetails, RawDisplayOutput, RawMonitorDevice,
         extract_edid_model_id,
     };
     use std::sync::{Arc, Mutex};
+
+    /// Test hook that replaces `describe`, e.g. to block it on a barrier.
+    pub type DescribeHook = Arc<dyn Fn(&DiscoverySnapshot) -> Vec<MonitorDetails> + Send + Sync>;
+
+    #[derive(Clone, Default)]
+    struct DescribeHolder(Arc<Mutex<Option<DescribeHook>>>);
+
+    impl std::fmt::Debug for DescribeHolder {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("DescribeHolder")
+        }
+    }
 
     /// Controllable mock `MonitorDiscovery` backend.
     #[derive(Debug, Clone)]
@@ -299,6 +311,7 @@ pub mod test_support {
         topology: Arc<Mutex<(DiscoverySnapshot, Vec<RawDisplayOutput>)>>,
         connection_targets: Arc<Mutex<Vec<DisplayTarget>>>,
         enumerate_error: Arc<Mutex<Option<u32>>>,
+        describe_hook: DescribeHolder,
     }
 
     impl FakeDiscovery {
@@ -308,6 +321,7 @@ pub mod test_support {
                 topology: Arc::new(Mutex::new((DiscoverySnapshot::default(), Vec::new()))),
                 connection_targets: Arc::default(),
                 enumerate_error: Arc::default(),
+                describe_hook: DescribeHolder::default(),
             }
             .with_snapshot(snapshot)
         }
@@ -361,6 +375,10 @@ pub mod test_support {
                 .unwrap_or_else(|p| p.into_inner()) = targets;
         }
 
+        pub fn set_describe_hook(&self, hook: Option<DescribeHook>) {
+            *self.describe_hook.0.lock().unwrap() = hook;
+        }
+
         pub fn set_enumerate_error(&self, error: Option<u32>) {
             *self.enumerate_error.lock().unwrap() = error;
         }
@@ -378,6 +396,14 @@ pub mod test_support {
     }
 
     impl MonitorDiscovery for FakeDiscovery {
+        fn describe(&self, snapshot: &DiscoverySnapshot) -> Vec<MonitorDetails> {
+            let hook = self.describe_hook.0.lock().unwrap().clone();
+            match hook {
+                Some(hook) => hook(snapshot),
+                None => vec![MonitorDetails::default(); snapshot.monitors.len()],
+            }
+        }
+
         fn enumerate(&self) -> Result<DiscoverySnapshot, u32> {
             if let Some(code) = *self.enumerate_error.lock().unwrap() {
                 return Err(code);
