@@ -17,6 +17,7 @@
 
   let {
     control,
+    target,
     percent,
     rpm,
     curveOptions,
@@ -26,6 +27,8 @@
     onResetTuning,
   }: {
     control: FanControl;
+    /** Setpoint (demand after limits). The speed below follows it through the step limits. */
+    target: number | null;
     percent: number | null;
     rpm: Reading<number>;
     curveOptions: readonly CurveOption[];
@@ -45,6 +48,13 @@
       ? t('cooling-control-off')
       : percent !== null
         ? t('cooling-unit-percent', { value: formatNumber(Math.round(percent * 10) / 10) })
+        : t('exploration-reading-unavailable'),
+  );
+  const targetText = $derived(
+    !control.enabled
+      ? t('cooling-control-off')
+      : target !== null
+        ? t('cooling-unit-percent', { value: formatNumber(Math.round(target * 10) / 10) })
         : t('exploration-reading-unavailable'),
   );
   const rpmText = $derived(
@@ -176,6 +186,7 @@
   <div class="readout-row u-tabular">
     <strong class="readout-pct">{percentText}</strong>
     <span class="readout-rpm">{rpmText}</span>
+    <span class="readout-target">{t('cooling-control-target', { value: targetText })}</span>
   </div>
 
   <footer class="card-footer">
@@ -390,6 +401,13 @@
     font-size: var(--text-size-subtitle);
     font-weight: var(--weight-semibold);
     line-height: var(--leading-subtitle);
+  }
+
+  .readout-target {
+    flex-basis: 100%;
+    color: var(--text-secondary);
+    font-size: var(--text-size-caption);
+    line-height: var(--leading-caption);
   }
 
   .readout-rpm {

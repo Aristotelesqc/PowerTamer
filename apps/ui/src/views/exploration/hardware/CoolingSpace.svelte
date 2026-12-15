@@ -34,8 +34,8 @@
     evaluateCooling,
     parseCoolingState,
     PHYSICAL_SENSORS,
+    seedControlSpeeds,
     stepCoolingSimulation,
-    syncControlsToTargets,
     wouldCreateCurveCycle,
     wouldCreateSensorCycle,
     type CoolingState,
@@ -150,10 +150,9 @@
     return state === 'saved' ? '' : t('exploration-scenario-status-' + state);
   }
 
-  function mutateCooling(mutator: (draft: CoolingState) => void, sync = true): void {
+  function mutateCooling(mutator: (draft: CoolingState) => void): void {
     const draft = cloneCoolingState(coolingState);
     mutator(draft);
-    if (sync) syncControlsToTargets(draft, scenario);
     stateByScenario = { ...stateByScenario, [currentScenarioId]: draft };
     saveState = 'idle';
   }
@@ -251,7 +250,7 @@
         const delta = Math.sin(tickCount * 0.7) * 0.6;
         draft.temps.cpu = Math.max(20, Math.min(100, Math.round((draft.temps.cpu + delta) * 10) / 10));
         stepCoolingSimulation(draft, scenario, 1);
-      }, false);
+      });
     }, 1000);
     return () => clearInterval(handle);
   });
@@ -277,8 +276,8 @@
       const key = `hardware.cooling.v2.${id}`;
       const stored = await session.read(key);
       if (!open) return;
+      // A restored state keeps its saved speeds; only a fresh default is seeded.
       const restored = parseCoolingState(stored, id) ?? createDefaultCoolingState(id);
-      syncControlsToTargets(restored, scenarios[id]);
       stateByScenario = { ...stateByScenario, [id]: restored };
     }
 
@@ -430,7 +429,7 @@
             </Button>
             <Button
               disabled={!moduleEnabled || scenarioDisabled}
-              onclick={() => mutateCooling((draft) => stepCoolingSimulation(draft, scenario, 1), false)}
+              onclick={() => mutateCooling((draft) => stepCoolingSimulation(draft, scenario, 1))}
             >
               {t('cooling-sim-step')}
             </Button>
@@ -440,7 +439,7 @@
                 running = false;
                 editingCurveId = null;
                 const reset = createDefaultCoolingState(currentScenarioId);
-                syncControlsToTargets(reset, scenario);
+                seedControlSpeeds(reset, scenario);
                 stateByScenario = { ...stateByScenario, [currentScenarioId]: reset };
                 saveState = 'idle';
               }}
@@ -475,7 +474,7 @@
               onRequestChange={(value) => {
                 mutateCooling((draft) => {
                   draft.temps[source.id as PhysicalSensorId] = value;
-                }, !running);
+                });
               }}
             />
           {/each}
@@ -542,6 +541,7 @@
                 {@const out = evaluation.controlOutputs.get(control.id)}
                 <CoolingControlCard
                   {control}
+                  target={out?.target ?? null}
                   percent={out?.percent ?? null}
                   rpm={out?.rpm ?? { state: 'unavailable' }}
                   {curveOptions}

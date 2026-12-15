@@ -410,6 +410,7 @@ cooling-new-time-avg-name = Moyenne temporelle { $index }
 cooling-copy-name = { $name } (copie)
 cooling-unit-percent = { $value } %
 cooling-unit-seconds = { $value } s
+cooling-control-target = Cible : { $value }
 cooling-control-off = Arrêté
 cooling-control-actions = Actions pour { $name }
 cooling-control-enable = Activer { $name }

@@ -71,6 +71,7 @@ export interface FanControl {
   minPct: number;
   maxPct: number;
   maxRpm: number;
+  /** Simulated speed, in percent of duty. Only the simulation step moves it; it is never the setpoint. */
   currentPct: number;
 }
 
@@ -80,12 +81,23 @@ export interface CoolingState {
   curves: FanCurve[];
   controls: FanControl[];
   nextId: number;
+  /** Simulation clock, in steps. Drives the illustrative per-core readings. */
+  tick: number;
+}
+
+export interface ControlOutput {
+  /** Setpoint after curve, offset, start/stop thresholds and limits. Null when nothing drives the control. */
+  target: number | null;
+  /** Simulated speed that follows the target through the step limits. */
+  percent: number | null;
+  rpm: Reading<number>;
+  active: boolean;
 }
 
 export interface EvaluatedCooling {
   sensorReadings: Map<string, Reading<number>>;
   curveOutputs: Map<string, { percent: number | null; drivingCurveId?: string; inputTemp?: number | null }>;
-  controlOutputs: Map<string, { percent: number | null; rpm: Reading<number>; active: boolean }>;
+  controlOutputs: Map<string, ControlOutput>;
 }
 
 export const PHYSICAL_SENSORS: readonly { id: PhysicalSensorId; nameKey: string }[] = [
@@ -225,8 +237,8 @@ export function createDefaultCoolingState(scenarioId: ScenarioId): CoolingState 
         makeControl('ctrl-psu', 'cooling-default-ctrl-psu', 'curve-psu-thermal', 1400, false),
       ];
 
-  const state: CoolingState = { temps, sensors, curves, controls, nextId: 1 };
-  syncControlsToTargets(state);
+  const state: CoolingState = { temps, sensors, curves, controls, nextId: 1, tick: 0 };
+  seedControlSpeeds(state);
   return state;
 }
 
@@ -252,6 +264,7 @@ export function parseCoolingState(raw: string | null, scenarioId: ScenarioId): C
       curves: parsed.curves,
       controls: parsed.controls,
       nextId: typeof parsed.nextId === 'number' && Number.isFinite(parsed.nextId) ? parsed.nextId : 1,
+      tick: typeof parsed.tick === 'number' && Number.isSafeInteger(parsed.tick) ? parsed.tick : 0,
     };
   } catch {
     return null;
@@ -561,7 +574,12 @@ export function computeControlTargetPercent(
   return clamp(demand, control.minPct, control.maxPct);
 }
 
-export function syncControlsToTargets(state: CoolingState, scenario?: Scenario): void {
+/**
+ * Seeds each control's simulated speed with its current target. Used only to build a starting
+ * state (default or reset); edits must never call it, so a changed input moves the target and
+ * the simulation step moves the speed.
+ */
+export function seedControlSpeeds(state: CoolingState, scenario?: Scenario): void {
   const sensorReadings = scenario
     ? evaluateSensors(state, scenario)
     : new Map<string, Reading<number>>(
@@ -596,7 +614,7 @@ export function syncControlsToTargets(state: CoolingState, scenario?: Scenario):
 export function evaluateCooling(state: CoolingState, scenario: Scenario): EvaluatedCooling {
   const sensorReadings = evaluateSensors(state, scenario);
   const curveOutputs = evaluateCurves(state, sensorReadings);
-  const controlOutputs = new Map<string, { percent: number | null; rpm: Reading<number>; active: boolean }>();
+  const controlOutputs = new Map<string, ControlOutput>();
 
   const fanState = scenario.cooling.fanSpeed.state;
   const controlAllowed = scenario.cooling.control === 'available';
@@ -621,6 +639,7 @@ export function evaluateCooling(state: CoolingState, scenario: Scenario): Evalua
     }
 
     controlOutputs.set(control.id, {
+      target: control.enabled ? (target !== null ? Math.round(target * 10) / 10 : null) : 0,
       percent: effectivePct !== null ? Math.round(effectivePct * 10) / 10 : null,
       rpm,
       active: control.enabled && controlAllowed,
@@ -647,15 +666,25 @@ export function stepCoolingSimulation(state: CoolingState, scenario: Scenario, e
   for (const control of state.controls) {
     const target = computeControlTargetPercent(control, curveOutputs);
     if (target === null) continue;
-    const diff = target - control.currentPct;
-    if (Math.abs(diff) < 0.1) {
-      control.currentPct = Math.round(target * 10) / 10;
-    } else if (diff > 0) {
-      const maxDelta = Math.max(0.5, control.stepUpPctPerSec) * elapsedSeconds;
-      control.currentPct = Math.round(Math.min(target, control.currentPct + maxDelta) * 10) / 10;
-    } else {
-      const maxDelta = Math.max(0.5, control.stepDownPctPerSec) * elapsedSeconds;
-      control.currentPct = Math.round(Math.max(target, control.currentPct - maxDelta) * 10) / 10;
-    }
+    control.currentPct = stepControlSpeed(control, target, elapsedSeconds);
   }
+  state.tick += 1;
+}
+
+/**
+ * Moves the simulated speed one step toward the target. A start and a stop bypass the step
+ * limits (ADR 0015 section 2, step 4); ordinary changes respect the configured steps.
+ */
+export function stepControlSpeed(control: FanControl, target: number, elapsedSeconds = 1): number {
+  const speed = control.currentPct;
+  if (target <= 0) return 0;
+  if (speed <= 0) return Math.round(Math.min(target, Math.max(control.minPct, control.startPct)) * 10) / 10;
+  const diff = target - speed;
+  if (Math.abs(diff) < 0.1) return Math.round(target * 10) / 10;
+  if (diff > 0) {
+    const maxDelta = Math.max(0.5, control.stepUpPctPerSec) * elapsedSeconds;
+    return Math.round(Math.min(target, speed + maxDelta) * 10) / 10;
+  }
+  const maxDelta = Math.max(0.5, control.stepDownPctPerSec) * elapsedSeconds;
+  return Math.round(Math.max(target, speed - maxDelta) * 10) / 10;
 }

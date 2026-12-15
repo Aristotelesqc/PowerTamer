@@ -108,16 +108,25 @@ async (page, { geometry, command, revision } = {}) => {
   await inspector.waitFor({ state: 'visible' });
   assert(await page.locator('dialog.curve-dialog[open]').count() === 0, 'Wide layout must use split inspector, not modal dialog');
 
-  const beforePct = await controlCards.nth(0).locator('.readout-pct').innerText();
+  // The target (setpoint) follows an edited curve at once; the simulated speed follows only the time step.
+  const beforeTarget = await controlCards.nth(0).locator('.readout-target').innerText();
+  const beforeSpeed = await controlCards.nth(0).locator('.readout-pct').innerText();
   const speedInput = inspector.getByRole('spinbutton', { name: /Speed/ });
   await speedInput.fill('88');
   await speedInput.press('Enter');
-  const afterPct = await controlCards.nth(0).locator('.readout-pct').innerText();
-  assert(afterPct !== beforePct, `Expected live readout update on Control card (${beforePct} -> ${afterPct})`);
-
+  const afterTarget = await controlCards.nth(0).locator('.readout-target').innerText();
+  const afterSpeed = await controlCards.nth(0).locator('.readout-pct').innerText();
+  assert(afterTarget !== beforeTarget, `Expected the target readout to follow the edited curve (${beforeTarget} -> ${afterTarget})`);
+  assert(afterSpeed === beforeSpeed, `Simulated speed must not jump with the target (${beforeSpeed} -> ${afterSpeed})`);
   await checkBounds('cooling-v2-wide-1440-en-light-inspector');
   await page.keyboard.press('Escape');
   await inspector.waitFor({ state: 'hidden' });
+
+  await main.locator('.simulation-summary').click();
+  await main.getByRole('button', { name: /^(Advance 1 s|Avancer de 1 s)$/ }).click();
+  const steppedSpeed = await controlCards.nth(0).locator('.readout-pct').innerText();
+  assert(steppedSpeed !== beforeSpeed, `Expected the time step to move the simulated speed (${beforeSpeed} -> ${steppedSpeed})`);
+  await main.locator('.simulation-summary').click();
 
   // 4. Narrow/medium (< 1100px, 960px, French, Dark): native modal <dialog> opens via showModal() with no manual ARIA overrides.
   await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'reduce' });
