@@ -384,7 +384,9 @@ impl Scenario {
 /// unambiguous monitors and one clone-mode display; Unknown has not discovered yet; Degraded
 /// reports a failed enumeration; the other scenarios found no monitor.
 fn mock_monitors(scenario: Scenario) -> serde_json::Map<String, Value> {
-    use crate::monitors::identity::{AmbiguousDisplay, DiscoveredMonitor, DiscoverySnapshot};
+    use crate::monitors::identity::{
+        AmbiguousDisplay, DiscoveredMonitor, DiscoverySnapshot, DisplayMode, MonitorDetails,
+    };
     use crate::pipe::real::{MonitorsObservation, monitors_context};
     let monitor = |index: u32, model: &str| DiscoveredMonitor {
         display_name: format!("\\\\.\\DISPLAY{index}"),
@@ -395,21 +397,37 @@ fn mock_monitors(scenario: Scenario) -> serde_json::Map<String, Value> {
         state_flags: 1,
         physical_monitor_count: 1,
     };
+    let details = |name: &str, width, height, refresh| MonitorDetails {
+        monitor_name: Some(name.to_owned()),
+        adapter_name: Some("Simulated Graphics Adapter".into()),
+        desktop_mode: Some(DisplayMode {
+            width,
+            height,
+            refresh_hz: Some(refresh),
+        }),
+    };
     let observation = match scenario {
-        Scenario::Normal => Some(MonitorsObservation::Observed(DiscoverySnapshot {
-            monitors: vec![monitor(1, "SIM0001"), monitor(2, "SIM0002")],
-            ambiguous: vec![AmbiguousDisplay {
-                display_name: "\\\\.\\DISPLAY3".into(),
-                physical_monitor_count: 2,
-                interface_ids: Vec::new(),
-                reason: "clone_or_multi_monitor",
-            }],
-        })),
+        Scenario::Normal => Some(MonitorsObservation::Observed(
+            DiscoverySnapshot {
+                monitors: vec![monitor(1, "SIM0001"), monitor(2, "SIM0002")],
+                ambiguous: vec![AmbiguousDisplay {
+                    display_name: "\\\\.\\DISPLAY3".into(),
+                    physical_monitor_count: 2,
+                    interface_ids: Vec::new(),
+                    reason: "clone_or_multi_monitor",
+                }],
+            },
+            vec![
+                details("Simulated 27 inch", 2560, 1440, 144),
+                details("Simulated 32 inch", 3840, 2160, 60),
+            ],
+        )),
         Scenario::Unknown => None,
         Scenario::Degraded => Some(MonitorsObservation::Failed(31)),
-        Scenario::Unsupported | Scenario::Conflict => {
-            Some(MonitorsObservation::Observed(DiscoverySnapshot::default()))
-        }
+        Scenario::Unsupported | Scenario::Conflict => Some(MonitorsObservation::Observed(
+            DiscoverySnapshot::default(),
+            Vec::new(),
+        )),
     };
     monitors_context(observation.as_ref())
 }
@@ -433,6 +451,14 @@ mod monitor_tests {
                 .unwrap()
                 .len(),
             2
+        );
+        assert_eq!(
+            normal.observed_context["monitors"][0]["monitor_name"],
+            "Simulated 27 inch"
+        );
+        assert_eq!(
+            normal.observed_context["monitors"][1]["desktop_mode"]["width"],
+            3840
         );
         assert!(
             normal

@@ -11,7 +11,7 @@ use crate::journal::store::JournalWriter;
 use crate::log::Logger;
 use crate::monitors::ddc::DdcBackend;
 use crate::monitors::discovery::MonitorDiscovery;
-use crate::monitors::identity::{DiscoverySnapshot, extract_edid_model_id};
+use crate::monitors::identity::{DiscoverySnapshot, MonitorDetails, extract_edid_model_id};
 use crate::monitors::policy::{
     ControlMode, MonitorInstanceSettings, OffTrigger, SessionAuth, YieldCause,
 };
@@ -206,8 +206,10 @@ struct MonitorSlot {
 }
 
 type RestoreCallback = Arc<dyn Fn() + Send + Sync>;
-/// Receives every discovery result: the latest snapshot, or the Win32 error that prevented it.
-pub type DiscoveryCallback = Arc<dyn Fn(Result<&DiscoverySnapshot, u32>) + Send + Sync>;
+/// Receives every discovery result: the latest snapshot with display-only details for each of
+/// its monitors (same order), or the Win32 error that prevented it.
+pub type DiscoveryCallback =
+    Arc<dyn Fn(Result<(&DiscoverySnapshot, &[MonitorDetails]), u32>) + Send + Sync>;
 
 struct PoolState {
     auth: SessionAuth,
@@ -358,15 +360,22 @@ impl MonitorWorkerPool {
 }
 
 impl PoolShared {
-    /// Stores a successful discovery as the latest topology and reports the result. The callback
-    /// runs after the state lock is released.
+    /// Stores a successful discovery as the latest topology and reports the result. Details are
+    /// read only when a callback is registered, and the callback runs after the state lock is
+    /// released. Runs on the coordinator or a DDC worker, never on the window thread.
     fn publish_discovery(&self, result: Result<&DiscoverySnapshot, u32>) {
         if let Ok(snapshot) = result {
             let mut state = self.state.lock().unwrap_or_else(|p| p.into_inner());
             state.latest_snapshot = snapshot.clone();
         }
         if let Some(notify) = self.on_discovery.get() {
-            notify(result);
+            match result {
+                Ok(snapshot) => {
+                    let details = self.discovery.describe(snapshot);
+                    notify(Ok((snapshot, &details)));
+                }
+                Err(code) => notify(Err(code)),
+            }
         }
     }
 }

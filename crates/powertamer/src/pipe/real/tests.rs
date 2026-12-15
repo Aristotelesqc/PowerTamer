@@ -1604,7 +1604,9 @@ fn an_external_edit_refreshes_shared_intent_without_retargeting_the_local_reques
 
 #[test]
 fn monitors_publish_discovery_as_a_read_only_section() {
-    use crate::monitors::identity::{AmbiguousDisplay, DiscoveredMonitor};
+    use crate::monitors::identity::{
+        AmbiguousDisplay, DiscoveredMonitor, DisplayMode, MonitorDetails,
+    };
     let live = LiveRequest::new();
     let dir = TempConfig::new();
     let mut store = live.store(Arc::new(dir.config()));
@@ -1624,23 +1626,34 @@ fn monitors_publish_discovery_as_a_read_only_section() {
         && action.unavailable_reason.as_deref() == Some("module_unimplemented")));
 
     let mut latest = live.observations.borrow().clone();
-    latest.monitors = Some(MonitorsObservation::Observed(DiscoverySnapshot {
-        monitors: vec![DiscoveredMonitor {
-            display_name: r"\\.\DISPLAY1".into(),
-            resource_id:
-                r"\\?\DISPLAY#SIM0001#5&10000000&0&UID1#{e6f07b5f-ee97-4a90-b076-33f57bf4eaa7}"
-                    .into(),
-            edid_model_id: Some("SIM0001".into()),
-            state_flags: 1,
-            physical_monitor_count: 1,
+    latest.monitors = Some(MonitorsObservation::Observed(
+        DiscoverySnapshot {
+            monitors: vec![DiscoveredMonitor {
+                display_name: r"\\.\DISPLAY1".into(),
+                resource_id:
+                    r"\\?\DISPLAY#SIM0001#5&10000000&0&UID1#{e6f07b5f-ee97-4a90-b076-33f57bf4eaa7}"
+                        .into(),
+                edid_model_id: Some("SIM0001".into()),
+                state_flags: 1,
+                physical_monitor_count: 1,
+            }],
+            ambiguous: vec![AmbiguousDisplay {
+                display_name: r"\\.\DISPLAY2".into(),
+                physical_monitor_count: 2,
+                interface_ids: Vec::new(),
+                reason: "clone_or_multi_monitor",
+            }],
+        },
+        vec![MonitorDetails {
+            monitor_name: Some("Example 27".into()),
+            adapter_name: None,
+            desktop_mode: Some(DisplayMode {
+                width: 2560,
+                height: 1440,
+                refresh_hz: Some(144),
+            }),
         }],
-        ambiguous: vec![AmbiguousDisplay {
-            display_name: r"\\.\DISPLAY2".into(),
-            physical_monitor_count: 2,
-            interface_ids: Vec::new(),
-            reason: "clone_or_multi_monitor",
-        }],
-    }));
+    ));
     // Only Monitors changes; Status and Tiers keep their revisions.
     assert_eq!(store.observe(latest.clone()), [Section::Monitors]);
     let observed = store.snapshot(Section::Monitors).observed_context;
@@ -1649,6 +1662,12 @@ fn monitors_publish_discovery_as_a_read_only_section() {
     assert_eq!(observed["monitors"][0]["display_name"], r"\\.\DISPLAY1");
     assert_eq!(observed["monitors"][0]["edid_model_id"], "SIM0001");
     assert_eq!(observed["monitors"][0]["physical_monitor_count"], 1);
+    assert_eq!(observed["monitors"][0]["monitor_name"], "Example 27");
+    assert_eq!(observed["monitors"][0]["adapter_name"], Value::Null);
+    assert_eq!(
+        observed["monitors"][0]["desktop_mode"],
+        json!({"width": 2560, "height": 1440, "refresh_hz": 144})
+    );
     assert_eq!(
         observed["ambiguous_displays"][0]["reason"],
         "clone_or_multi_monitor"

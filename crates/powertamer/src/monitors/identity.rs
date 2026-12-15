@@ -33,6 +33,26 @@ pub struct DiscoveredMonitor {
     pub physical_monitor_count: u32,
 }
 
+/// Display-only facts about a discovered monitor. Never used for identity or control.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct MonitorDetails {
+    /// Friendly name from the EDID, as Windows Settings shows it.
+    pub monitor_name: Option<String>,
+    /// Name of the display adapter driving the output.
+    pub adapter_name: Option<String>,
+    /// Current desktop mode of the output.
+    pub desktop_mode: Option<DisplayMode>,
+}
+
+/// Desktop resolution and refresh rate of a display output.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DisplayMode {
+    pub width: u32,
+    pub height: u32,
+    /// `None` when Windows reports the hardware default instead of a rate.
+    pub refresh_hz: Option<u32>,
+}
+
 /// A display output or resource whose physical-to-interface mapping cannot be proven 1:1.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AmbiguousDisplay {

@@ -9,7 +9,7 @@ use crate::events::{DisplayState, Observation, PowerSource, UnknownSource, UserP
 use crate::i18n::LocalePreference;
 use crate::keep_awake::{Evidence, Freshness, ObservedContext, PowerFailure, SavedSetting};
 use crate::log::{FieldValue, Logger};
-use crate::monitors::identity::DiscoverySnapshot;
+use crate::monitors::identity::{DiscoverySnapshot, MonitorDetails};
 use crate::platform::keep_awake::SectionRefresh;
 use crate::section_settings::*;
 use config::{SaveError, Values, WRITABLE};
@@ -67,15 +67,18 @@ pub(crate) struct Observations {
 /// Monitor topology as last discovered by the monitor worker pool.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum MonitorsObservation {
-    Observed(DiscoverySnapshot),
+    /// The snapshot and the display-only details of each of its monitors, in the same order.
+    Observed(DiscoverySnapshot, Vec<MonitorDetails>),
     /// Win32 error code of the failed enumeration.
     Failed(u32),
 }
 
 impl MonitorsObservation {
-    pub(crate) fn from_result(result: Result<&DiscoverySnapshot, u32>) -> Self {
+    pub(crate) fn from_result(
+        result: Result<(&DiscoverySnapshot, &[MonitorDetails]), u32>,
+    ) -> Self {
         match result {
-            Ok(snapshot) => Self::Observed(snapshot.clone()),
+            Ok((snapshot, details)) => Self::Observed(snapshot.clone(), details.to_vec()),
             Err(code) => Self::Failed(code),
         }
     }
@@ -91,15 +94,23 @@ pub(crate) fn monitors_context(
             "monitors": null, "ambiguous_displays": null}),
         Some(MonitorsObservation::Failed(code)) => json!({"discovery": "failed",
             "discovery_error": code, "monitors": null, "ambiguous_displays": null}),
-        Some(MonitorsObservation::Observed(snapshot)) => json!({
+        Some(MonitorsObservation::Observed(snapshot, details)) => json!({
             "discovery": "observed",
             "discovery_error": null,
-            "monitors": snapshot.monitors.iter().map(|monitor| json!({
-                "resource_id": monitor.resource_id,
-                "display_name": monitor.display_name,
-                "edid_model_id": monitor.edid_model_id,
-                "physical_monitor_count": monitor.physical_monitor_count,
-            })).collect::<Vec<_>>(),
+            "monitors": snapshot.monitors.iter().enumerate().map(|(index, monitor)| {
+                let detail = details.get(index).cloned().unwrap_or_default();
+                json!({
+                    "resource_id": monitor.resource_id,
+                    "display_name": monitor.display_name,
+                    "edid_model_id": monitor.edid_model_id,
+                    "physical_monitor_count": monitor.physical_monitor_count,
+                    "monitor_name": detail.monitor_name,
+                    "adapter_name": detail.adapter_name,
+                    "desktop_mode": detail.desktop_mode.map(|mode| json!({
+                        "width": mode.width, "height": mode.height, "refresh_hz": mode.refresh_hz,
+                    })),
+                })
+            }).collect::<Vec<_>>(),
             "ambiguous_displays": snapshot.ambiguous.iter().map(|display| json!({
                 "display_name": display.display_name,
                 "physical_monitor_count": display.physical_monitor_count,

@@ -1292,13 +1292,13 @@ fn discovery_results_reach_the_registered_callback() {
     pool.set_on_discovery(Arc::new(move |result| {
         sink.lock()
             .unwrap()
-            .push(result.map(|snapshot| snapshot.monitors.len()));
+            .push(result.map(|(snapshot, details)| (snapshot.monitors.len(), details.len())));
     }));
 
     assert!(pool.refresh_discovery_only().is_ok());
     discovery.set_enumerate_error(Some(31));
     assert_eq!(pool.refresh_discovery_only(), Err(31));
-    assert_eq!(*seen.lock().unwrap(), [Ok(1), Err(31)]);
+    assert_eq!(*seen.lock().unwrap(), [Ok((1, 1)), Err(31)]);
 
     drop(pool);
     drop(logger);
