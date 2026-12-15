@@ -162,7 +162,7 @@
       {#if isTauri() && !simulated && layout.tiles.length > 0}
         <Button aria-disabled={identifying || undefined} onclick={() => void identify()}>{t('monitors-identify')}</Button>
       {/if}
-      {#if isTauri()}
+      {#if isTauri() && !simulated}
         <Button onclick={() => void openDisplaySettings()}>{t('monitors-windows-settings')}</Button>
       {/if}
     </div>

@@ -1,5 +1,5 @@
 monitors-layout = Monitor layout
-monitors-layout-description = Select a monitor to see its details.
+monitors-layout-description = Select a monitor to see its details. Physical placement is approximate.
 monitors-identify = Identify
 monitors-identify-failed = The monitors could not be identified.
 monitors-windows-settings = Windows display settings

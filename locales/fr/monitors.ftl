@@ -1,5 +1,5 @@
 monitors-layout = Disposition des écrans
-monitors-layout-description = Sélectionnez un écran pour afficher ses détails.
+monitors-layout-description = Sélectionnez un écran pour afficher ses détails. Le placement physique est approximatif.
 monitors-identify = Identifier
 monitors-identify-failed = Impossible d’identifier les écrans.
 monitors-windows-settings = Paramètres d’affichage de Windows
