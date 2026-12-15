@@ -15,3 +15,22 @@ PowerTamer's accepted cooling decisions, propose how the pure engine (#121), Bac
 the native adapters (#123 to #126) should reach functional parity without weakening ADR 0015's
 safety rules, triage the exploratory UI prototypes #276 and #285, and support every numerical
 claim with reproducible fixtures.
+
+## Recovered conversation archive (2026-12-15)
+
+The preceding paragraphs describe what the original coordinator had available. GPT-6.2
+subsequently recovered the following material from the original PowerTamer conversation.
+The exact Gemini-side submission remains unverified.
+
+| Document | Scope |
+| --- | --- |
+| [Revision 2 prompt](2026-12-14-cooling-fan-control-parity-prompt-rev2.md) | Original proposed French prompt |
+| [Repository context handoff](2026-12-14-cooling-fan-control-parity-context.md) | Original curated context file |
+| [Revision 2.1 prompt](2026-12-14-cooling-fan-control-parity-prompt-rev2.1.md) | Original proposed French correction prompt |
+| [Review of revision 1](2026-12-14-cooling-fan-control-parity-review-rev1.md) | GPT-6.2 historical review |
+| [Review of revision 2](2026-12-14-cooling-fan-control-parity-review-rev2.md) | GPT-6.2 historical review |
+| [Review of revision 2.1](2026-12-14-cooling-fan-control-parity-review-rev2.1.md) | GPT-6.2 historical review and non-adaptive comparison |
+| [Reconciliation and archival limitations](2026-12-14-cooling-fan-control-parity-reconciliation.md) | Later clarifications, including B4 |
+
+The research and Claude verification bodies remain unmodified. None of the archival material
+changes the accepted ADRs.
