@@ -1,0 +1,514 @@
+{
+  "status": "pass",
+  "summary": [
+    "PASS cooling-v2-wide-1440-en-light-inspector no-window-overflow (tolerance 0.5 px, dpr 1.0000000298023224, text 1, 1440x900, en, light, webview2)",
+    "PASS cooling-v2-wide-1440-en-light-inspector no-page-overflow (tolerance 0.5 px, dpr 1.0000000298023224, text 1, 1440x900, en, light, webview2)",
+    "PASS cooling-v2-narrow-960-fr-dark-dialog no-window-overflow (tolerance 0.5 px, dpr 1.0000000298023224, text 1, 960x850, fr, dark, webview2)",
+    "PASS cooling-v2-narrow-960-fr-dark-dialog no-page-overflow (tolerance 0.5 px, dpr 1.0000000298023224, text 1, 960x850, fr, dark, webview2)",
+    "PASS cooling-v2-narrow-480-fr-dark-200 no-window-overflow (tolerance 0.5 px, dpr 1.0000000298023224, text 2, 480x850, fr, dark, webview2)",
+    "PASS cooling-v2-narrow-480-fr-dark-200 no-page-overflow (tolerance 0.5 px, dpr 1.0000000298023224, text 2, 480x850, fr, dark, webview2)"
+  ],
+  "reports": [
+    {
+      "schema": "ui-geometry-report/1",
+      "scenario": "cooling-v2-wide-1440-en-light-inspector",
+      "component": "cooling-v2",
+      "status": "pass",
+      "policy": {
+        "unit": "CSS px",
+        "defaultTolerancePx": 0.5,
+        "structuralShiftPx": 1,
+        "settled": "reducedMotion reduce, no running finite animation on the subject, its subtree or ancestors, then two animation frames"
+      },
+      "environment": {
+        "viewport": {
+          "width": 1440,
+          "height": 900
+        },
+        "devicePixelRatio": 1.0000000298023224,
+        "textScale": 1,
+        "theme": "light",
+        "locale": "en",
+        "runtime": "webview2",
+        "revision": "332f568ecf767724768009dfd25b969c62bab9b6",
+        "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36 Edg/158.0.0.0"
+      },
+      "command": "Capture-MockWindow.ps1 -GeometryTest apps/ui/scripts/cooling-v2.contract.playwright.js -GeometryOptions '{\"captures\":\"C:/ptcap/out\"}'",
+      "states": [
+        "visible"
+      ],
+      "results": [
+        {
+          "invariant": "no-window-overflow",
+          "kind": "no-overflow",
+          "subject": "root",
+          "status": "pass",
+          "tolerance": 0.5,
+          "exceptions": [],
+          "observations": [
+            {
+              "state": "visible",
+              "subject": "root",
+              "property": "inline",
+              "expected": 0,
+              "observed": 0,
+              "delta": 0,
+              "unit": "px",
+              "scroll": {
+                "scrollWidth": 1425,
+                "clientWidth": 1425,
+                "scrollHeight": 2948,
+                "clientHeight": 900
+              },
+              "tolerance": 0.5,
+              "structural": false,
+              "status": "pass"
+            }
+          ]
+        },
+        {
+          "invariant": "no-page-overflow",
+          "kind": "no-overflow",
+          "subject": "main",
+          "status": "pass",
+          "tolerance": 0.5,
+          "exceptions": [],
+          "observations": [
+            {
+              "state": "visible",
+              "subject": "main",
+              "property": "inline",
+              "expected": 0,
+              "observed": 0,
+              "delta": 0,
+              "unit": "px",
+              "scroll": {
+                "scrollWidth": 1145,
+                "clientWidth": 1145,
+                "scrollHeight": 2948,
+                "clientHeight": 2948
+              },
+              "tolerance": 0.5,
+              "structural": false,
+              "status": "pass"
+            }
+          ]
+        }
+      ],
+      "snapshots": [
+        {
+          "state": "visible",
+          "subjects": {
+            "main": {
+              "rect": {
+                "x": 280,
+                "y": -0.0001220703125,
+                "width": 1144.666748046875,
+                "height": 2947.84375
+              },
+              "viewportRect": {
+                "x": 280,
+                "y": -1276.666748046875,
+                "width": 1144.666748046875,
+                "height": 2947.84375
+              },
+              "padding": {
+                "top": 24,
+                "right": 36,
+                "bottom": 40,
+                "left": 36
+              },
+              "border": {
+                "top": 0,
+                "right": 0,
+                "bottom": 0,
+                "left": 0
+              },
+              "scroll": {
+                "scrollWidth": 1145,
+                "clientWidth": 1145,
+                "scrollHeight": 2948,
+                "clientHeight": 2948
+              }
+            },
+            "root": {
+              "rect": {
+                "x": 0,
+                "y": -1276.666748046875,
+                "width": 1424.666748046875,
+                "height": 2947.84375
+              },
+              "viewportRect": {
+                "x": 0,
+                "y": -1276.666748046875,
+                "width": 1424.666748046875,
+                "height": 2947.84375
+              },
+              "padding": {
+                "top": 0,
+                "right": 0,
+                "bottom": 0,
+                "left": 0
+              },
+              "border": {
+                "top": 0,
+                "right": 0,
+                "bottom": 0,
+                "left": 0
+              },
+              "scroll": {
+                "scrollWidth": 1425,
+                "clientWidth": 1425,
+                "scrollHeight": 2948,
+                "clientHeight": 900
+              }
+            }
+          }
+        }
+      ],
+      "summary": [
+        "PASS cooling-v2-wide-1440-en-light-inspector no-window-overflow (tolerance 0.5 px, dpr 1.0000000298023224, text 1, 1440x900, en, light, webview2)",
+        "PASS cooling-v2-wide-1440-en-light-inspector no-page-overflow (tolerance 0.5 px, dpr 1.0000000298023224, text 1, 1440x900, en, light, webview2)"
+      ]
+    },
+    {
+      "schema": "ui-geometry-report/1",
+      "scenario": "cooling-v2-narrow-960-fr-dark-dialog",
+      "component": "cooling-v2",
+      "status": "pass",
+      "policy": {
+        "unit": "CSS px",
+        "defaultTolerancePx": 0.5,
+        "structuralShiftPx": 1,
+        "settled": "reducedMotion reduce, no running finite animation on the subject, its subtree or ancestors, then two animation frames"
+      },
+      "environment": {
+        "viewport": {
+          "width": 960,
+          "height": 850
+        },
+        "devicePixelRatio": 1.0000000298023224,
+        "textScale": 1,
+        "theme": "dark",
+        "locale": "fr",
+        "runtime": "webview2",
+        "revision": "332f568ecf767724768009dfd25b969c62bab9b6",
+        "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36 Edg/158.0.0.0"
+      },
+      "command": "Capture-MockWindow.ps1 -GeometryTest apps/ui/scripts/cooling-v2.contract.playwright.js -GeometryOptions '{\"captures\":\"C:/ptcap/out\"}'",
+      "states": [
+        "visible"
+      ],
+      "results": [
+        {
+          "invariant": "no-window-overflow",
+          "kind": "no-overflow",
+          "subject": "root",
+          "status": "pass",
+          "tolerance": 0.5,
+          "exceptions": [],
+          "observations": [
+            {
+              "state": "visible",
+              "subject": "root",
+              "property": "inline",
+              "expected": 0,
+              "observed": 0,
+              "delta": 0,
+              "unit": "px",
+              "scroll": {
+                "scrollWidth": 945,
+                "clientWidth": 945,
+                "scrollHeight": 2569,
+                "clientHeight": 850
+              },
+              "tolerance": 0.5,
+              "structural": false,
+              "status": "pass"
+            }
+          ]
+        },
+        {
+          "invariant": "no-page-overflow",
+          "kind": "no-overflow",
+          "subject": "main",
+          "status": "pass",
+          "tolerance": 0.5,
+          "exceptions": [],
+          "observations": [
+            {
+              "state": "visible",
+              "subject": "main",
+              "property": "inline",
+              "expected": 0,
+              "observed": 0,
+              "delta": 0,
+              "unit": "px",
+              "scroll": {
+                "scrollWidth": 665,
+                "clientWidth": 665,
+                "scrollHeight": 2568,
+                "clientHeight": 2568
+              },
+              "tolerance": 0.5,
+              "structural": false,
+              "status": "pass"
+            }
+          ]
+        }
+      ],
+      "snapshots": [
+        {
+          "state": "visible",
+          "subjects": {
+            "main": {
+              "rect": {
+                "x": 280,
+                "y": -0.0001220703125,
+                "width": 664.6666870117188,
+                "height": 2568.48974609375
+              },
+              "viewportRect": {
+                "x": 280,
+                "y": -1350.666748046875,
+                "width": 664.6666870117188,
+                "height": 2568.48974609375
+              },
+              "padding": {
+                "top": 24,
+                "right": 36,
+                "bottom": 40,
+                "left": 36
+              },
+              "border": {
+                "top": 0,
+                "right": 0,
+                "bottom": 0,
+                "left": 0
+              },
+              "scroll": {
+                "scrollWidth": 665,
+                "clientWidth": 665,
+                "scrollHeight": 2568,
+                "clientHeight": 2568
+              }
+            },
+            "root": {
+              "rect": {
+                "x": 0,
+                "y": -1350.666748046875,
+                "width": 944.6666870117188,
+                "height": 2568.48974609375
+              },
+              "viewportRect": {
+                "x": 0,
+                "y": -1350.666748046875,
+                "width": 944.6666870117188,
+                "height": 2568.48974609375
+              },
+              "padding": {
+                "top": 0,
+                "right": 0,
+                "bottom": 0,
+                "left": 0
+              },
+              "border": {
+                "top": 0,
+                "right": 0,
+                "bottom": 0,
+                "left": 0
+              },
+              "scroll": {
+                "scrollWidth": 945,
+                "clientWidth": 945,
+                "scrollHeight": 2569,
+                "clientHeight": 850
+              }
+            }
+          }
+        }
+      ],
+      "summary": [
+        "PASS cooling-v2-narrow-960-fr-dark-dialog no-window-overflow (tolerance 0.5 px, dpr 1.0000000298023224, text 1, 960x850, fr, dark, webview2)",
+        "PASS cooling-v2-narrow-960-fr-dark-dialog no-page-overflow (tolerance 0.5 px, dpr 1.0000000298023224, text 1, 960x850, fr, dark, webview2)"
+      ]
+    },
+    {
+      "schema": "ui-geometry-report/1",
+      "scenario": "cooling-v2-narrow-480-fr-dark-200",
+      "component": "cooling-v2",
+      "status": "pass",
+      "policy": {
+        "unit": "CSS px",
+        "defaultTolerancePx": 0.5,
+        "structuralShiftPx": 1,
+        "settled": "reducedMotion reduce, no running finite animation on the subject, its subtree or ancestors, then two animation frames"
+      },
+      "environment": {
+        "viewport": {
+          "width": 480,
+          "height": 850
+        },
+        "devicePixelRatio": 1.0000000298023224,
+        "textScale": 2,
+        "theme": "dark",
+        "locale": "fr",
+        "runtime": "webview2",
+        "revision": "332f568ecf767724768009dfd25b969c62bab9b6",
+        "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36 Edg/158.0.0.0"
+      },
+      "command": "Capture-MockWindow.ps1 -GeometryTest apps/ui/scripts/cooling-v2.contract.playwright.js -GeometryOptions '{\"captures\":\"C:/ptcap/out\"}'",
+      "states": [
+        "visible"
+      ],
+      "results": [
+        {
+          "invariant": "no-window-overflow",
+          "kind": "no-overflow",
+          "subject": "root",
+          "status": "pass",
+          "tolerance": 0.5,
+          "exceptions": [],
+          "observations": [
+            {
+              "state": "visible",
+              "subject": "root",
+              "property": "inline",
+              "expected": 0,
+              "observed": 0,
+              "delta": 0,
+              "unit": "px",
+              "scroll": {
+                "scrollWidth": 465,
+                "clientWidth": 465,
+                "scrollHeight": 11193,
+                "clientHeight": 850
+              },
+              "tolerance": 0.5,
+              "structural": false,
+              "status": "pass"
+            }
+          ]
+        },
+        {
+          "invariant": "no-page-overflow",
+          "kind": "no-overflow",
+          "subject": "main",
+          "status": "pass",
+          "tolerance": 0.5,
+          "exceptions": [],
+          "observations": [
+            {
+              "state": "visible",
+              "subject": "main",
+              "property": "inline",
+              "expected": 0,
+              "observed": 0,
+              "delta": 0,
+              "unit": "px",
+              "scroll": {
+                "scrollWidth": 465,
+                "clientWidth": 465,
+                "scrollHeight": 11097,
+                "clientHeight": 11097
+              },
+              "tolerance": 0.5,
+              "structural": false,
+              "status": "pass"
+            }
+          ]
+        }
+      ],
+      "snapshots": [
+        {
+          "state": "visible",
+          "subjects": {
+            "main": {
+              "rect": {
+                "x": 0,
+                "y": 96,
+                "width": 464.66668701171875,
+                "height": 11096.5625
+              },
+              "viewportRect": {
+                "x": 0,
+                "y": -409.3333435058594,
+                "width": 464.66668701171875,
+                "height": 11096.5625
+              },
+              "padding": {
+                "top": 48,
+                "right": 32,
+                "bottom": 80,
+                "left": 32
+              },
+              "border": {
+                "top": 0,
+                "right": 0,
+                "bottom": 0,
+                "left": 0
+              },
+              "scroll": {
+                "scrollWidth": 465,
+                "clientWidth": 465,
+                "scrollHeight": 11097,
+                "clientHeight": 11097
+              }
+            },
+            "root": {
+              "rect": {
+                "x": 0,
+                "y": -505.3333435058594,
+                "width": 464.66668701171875,
+                "height": 11192.5625
+              },
+              "viewportRect": {
+                "x": 0,
+                "y": -505.3333435058594,
+                "width": 464.66668701171875,
+                "height": 11192.5625
+              },
+              "padding": {
+                "top": 0,
+                "right": 0,
+                "bottom": 0,
+                "left": 0
+              },
+              "border": {
+                "top": 0,
+                "right": 0,
+                "bottom": 0,
+                "left": 0
+              },
+              "scroll": {
+                "scrollWidth": 465,
+                "clientWidth": 465,
+                "scrollHeight": 11193,
+                "clientHeight": 850
+              }
+            }
+          }
+        }
+      ],
+      "summary": [
+        "PASS cooling-v2-narrow-480-fr-dark-200 no-window-overflow (tolerance 0.5 px, dpr 1.0000000298023224, text 2, 480x850, fr, dark, webview2)",
+        "PASS cooling-v2-narrow-480-fr-dark-200 no-page-overflow (tolerance 0.5 px, dpr 1.0000000298023224, text 2, 480x850, fr, dark, webview2)"
+      ]
+    }
+  ],
+  "screenshots": [
+    "cooling-en-light-1440.png",
+    "cooling-en-dark-1440.png",
+    "cooling-calibration-en-dark-1440.png",
+    "cooling-fr-light-1440.png",
+    "cooling-fr-dark-1440.png",
+    "cooling-calibration-fr-dark-1440.png",
+    "cooling-en-dark-960.png",
+    "cooling-fr-light-960.png",
+    "cooling-calibration-fr-light-960.png",
+    "cooling-en-light-480.png",
+    "cooling-fr-dark-480.png",
+    "cooling-fr-dark-480-200.png",
+    "cooling-calibration-fr-dark-480-200.png"
+  ]
+}

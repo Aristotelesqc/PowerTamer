@@ -11,6 +11,8 @@ the checks that passed and failed.
 
 ## Runs
 
+- [pr-293/332f568](pr-293/332f568/) - Consolidated Cooling workspace (#285 and #276 convergence), EN/FR, light/dark, 1440/960/480 px, calibration dialog, 200% text. 6 geometry checks passed in WebView2.
+
 - [pr-276/eb9f73f](pr-276/eb9f73f/) - Compact fan workspace, XY curves and sensor recipes. 16 WebView2 checks passed.
 
 - [pr-276/4d6d305](pr-276/4d6d305/) - Exploratory fans, calibration and curves. All 16 hardware checks passed in WebView2.
