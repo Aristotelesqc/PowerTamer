@@ -5,7 +5,7 @@ async (page, { geometry, revision, command } = {}) => {
   const { adapter } = geometry;
   const reports = [];
   const root = page.locator('html');
-  const nav = page.getByRole('navigation', { name: 'Settings navigation' });
+  const nav = page.getByRole('navigation', { name: 'Navigation' });
   const itemInvariants = (prefix) => [
     { id: `${prefix}-items-min-height`, kind: 'min-size', group: 'items', height: 36 },
     { id: `${prefix}-items-left-aligned`, kind: 'aligned', group: 'items', edge: 'left' },
@@ -68,7 +68,7 @@ async (page, { geometry, revision, command } = {}) => {
   // Narrow window: the drawer carries the same groups and reaches every destination.
   await page.setViewportSize({ width: 600, height: 900 });
   await page.getByRole('button', { name: 'Menu', exact: true }).click();
-  const drawer = page.getByRole('dialog', { name: 'Settings navigation' });
+  const drawer = page.getByRole('dialog', { name: 'Navigation' });
   await drawer.getByRole('list', { name: 'Insight' }).waitFor();
   reports.push(await adapter.run({
     page, scenario: 'exploration-drawer-600', component: 'NavigationView drawer (grouped)',

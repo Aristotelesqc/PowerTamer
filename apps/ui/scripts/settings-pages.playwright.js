@@ -1,8 +1,8 @@
 async (page) => {
   const main = page.getByRole('main');
   const menu = page.getByRole('button', { name: 'Menu', exact: true, includeHidden: true });
-  const drawer = page.getByRole('dialog', { name: 'Settings navigation' });
-  const sidebar = page.getByRole('navigation', { name: 'Settings navigation' });
+  const drawer = page.getByRole('dialog', { name: 'Navigation' });
+  const sidebar = page.getByRole('navigation', { name: 'Navigation' });
   const heading = (name) => main.getByRole('heading', { name, exact: true, level: 1 });
   const passed = [];
 

@@ -23,7 +23,7 @@ async (page, {
   const copy = {
     en: {
       headings: { status: 'Status', general: 'General', 'keep-awake': 'Keep-awake', tiers: 'Tiers' },
-      navigation: 'Settings navigation', menu: 'Menu', closeMenu: 'Close menu', simulated: 'Simulated data',
+      navigation: 'Navigation', menu: 'Menu', closeMenu: 'Close menu', simulated: 'Simulated data',
       statusTier: 'Effective tier', signals: 'System signals', tierOverview: 'How the three tiers work',
       language: 'Language', tray: 'Show the PowerTamer tray icon', startup: 'Start with Windows',
       awake: 'Keep the PC awake', competitors: 'Other keep-awake tools', tiers: 'Automatic tiers',
@@ -38,7 +38,7 @@ async (page, {
     },
     fr: {
       headings: { status: 'État', general: 'Général', 'keep-awake': 'Maintien en éveil', tiers: 'Paliers' },
-      navigation: 'Navigation dans les paramètres', menu: 'Menu', closeMenu: 'Fermer le menu', simulated: 'Données simulées',
+      navigation: 'Navigation', menu: 'Menu', closeMenu: 'Fermer le menu', simulated: 'Données simulées',
       statusTier: 'Palier en cours', signals: 'Signaux système', tierOverview: 'Fonctionnement des trois paliers',
       language: 'Langue', tray: 'Afficher l’icône PowerTamer dans la zone de notification', startup: 'Démarrer avec Windows',
       awake: 'Garder le PC éveillé', competitors: 'Autres outils de maintien en éveil', tiers: 'Paliers automatiques',
