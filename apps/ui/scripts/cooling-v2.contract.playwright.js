@@ -1,10 +1,11 @@
-async (page, { geometry, command, revision } = {}) => {
+async (page, { geometry, command, revision, captures } = {}) => {
   const { adapter } = geometry;
   const nav = page.getByRole('navigation').first();
   const main = page.getByRole('main');
   const root = page.locator('html');
   const language = main.locator('[data-setting="locale"]').getByRole('combobox');
   const reports = [];
+  const screenshots = [];
 
   function assert(condition, message) {
     if (!condition) throw new Error(message);
@@ -212,9 +213,59 @@ async (page, { geometry, command, revision } = {}) => {
   await checkBounds('cooling-v2-narrow-480-fr-dark-200');
   await page.evaluate(() => { document.documentElement.style.fontSize = ''; });
 
+
+  // Native review captures (only when the host passes a captures directory).
+  async function capture(tag, theme) {
+    if (!captures) return;
+    await page.evaluate((scheme) => {
+      document.documentElement.style.backgroundColor = scheme === 'dark' ? '#202020' : '#F3F3F3';
+    }, theme);
+    try {
+      await page.screenshot({ path: captures + '/' + tag + '.png', scale: 'css', animations: 'disabled', fullPage: true });
+      screenshots.push(tag + '.png');
+    } finally {
+      await page.evaluate(() => { document.documentElement.style.backgroundColor = ''; });
+    }
+  }
+
+  async function captureCalibration(tag, theme) {
+    if (!captures) return;
+    const last = main.locator('.control-card').last();
+    await last.getByRole('button', { name: /Actions for|Actions pour/ }).click();
+    await last.locator('.pt-menu:popover-open').getByRole('menuitem', { name: /Calibrate channel|Calibrer/ }).click();
+    const dialog = page.getByRole('dialog', { name: /Simulated calibration|Calibration simulée/ });
+    await dialog.waitFor({ state: 'visible' });
+    await capture(tag, theme);
+    await dialog.getByRole('button', { name: /^(Cancel|Annuler)$/ }).click();
+    await dialog.waitFor({ state: 'hidden' });
+  }
+
+  if (captures) {
+    await page.evaluate(() => { document.documentElement.style.fontSize = ''; });
+    for (const [lang, theme, width, height] of [
+      ['en', 'light', 1440, 900], ['en', 'dark', 1440, 900], ['fr', 'light', 1440, 900], ['fr', 'dark', 1440, 900],
+      ['en', 'dark', 960, 850], ['fr', 'light', 960, 850], ['en', 'light', 480, 850], ['fr', 'dark', 480, 850],
+    ]) {
+      await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
+      await setLanguage(lang);
+      await openCooling(width, height);
+      await capture(`cooling-${lang}-${theme}-${width}`, theme);
+      if (width === 1440 && theme === 'dark') await captureCalibration(`cooling-calibration-${lang}-${theme}-${width}`, theme);
+      if (width === 960 && theme === 'light') await captureCalibration(`cooling-calibration-${lang}-${theme}-${width}`, theme);
+    }
+    await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'reduce' });
+    await setLanguage('fr');
+    await openCooling(480, 850);
+    await page.evaluate(() => { document.documentElement.style.fontSize = '200%'; });
+    await capture('cooling-fr-dark-480-200', 'dark');
+    await captureCalibration('cooling-calibration-fr-dark-480-200', 'dark');
+    await page.evaluate(() => { document.documentElement.style.fontSize = ''; });
+  }
+
   return {
     status: reports.every(({ status }) => status === 'pass') ? 'pass' : 'fail',
     summary: reports.flatMap((report) => report.summary),
     reports,
+    screenshots,
   };
 }
