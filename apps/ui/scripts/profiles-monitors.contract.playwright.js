@@ -22,9 +22,21 @@ async (page, { geometry, revision, command, captures } = {}) => {
       .some((item) => item.value === id && !item.disabled), id);
   }
 
+  async function measureLayout(scenario) {
+    reports.push(await adapter.run({
+      page, scenario, component: 'Monitor layout', revision, command,
+      subjects: { root: page.locator('html'), screens: adapter.all(main.locator('.tile .screen')) },
+      states: [{ name: 'visible' }],
+      invariants: [
+        { id: 'no-window-overflow', kind: 'no-overflow', subject: 'root', axis: 'inline' },
+        { id: 'screens-do-not-overlap', kind: 'no-overlap', group: 'screens' },
+      ],
+    }));
+  }
+
   async function measure(scenario, theme) {
     reports.push(await adapter.run({
-      page, scenario, component: 'Exploratory profiles and monitors', revision, command,
+      page, scenario, component: 'Exploratory profiles and the Monitors page', revision, command,
       subjects: { root: page.locator('html'), main, cards: adapter.all(main.locator('[data-ui-component="settings-card"]')) },
       states: [{ name: 'visible' }],
       invariants: [
@@ -82,23 +94,23 @@ async (page, { geometry, revision, command, captures } = {}) => {
   await visit(/^Profiles/);
   await main.getByText(/Skipped.*Module disabled in Settings/).waitFor();
 
+  // The integrated Monitors page draws the core's monitors; the scenario selector does not apply to it.
   await visit(/^Monitors/);
-  const monitor = main.getByRole('combobox', { name: 'Monitor to inspect' });
-  await monitor.selectOption('secondary');
-  const check = main.getByRole('button', { name: 'Run simulated check' });
-  await check.press('Enter');
-  await main.getByText('The display replied to the sample query. Software wake is still unverified.', { exact: true }).waitFor();
-  await main.getByRole('button', { name: /Before managing this monitor/ }).click();
-  await main.getByText(/which input and sign-in devices/).waitFor();
-  await measure('monitors-connected-en-light', 'light');
-  await monitor.selectOption('primary');
-  await monitor.selectOption('secondary');
-  await main.getByText('Ready to check this display.', { exact: true }).waitFor();
-  await main.getByRole('button', { name: 'Run simulated check' }).click();
-  await choose('simple');
-  await choose('multi-gpu');
-  await monitor.selectOption('secondary');
-  await main.getByText('Ready to check this display.', { exact: true }).waitFor();
+  const layout = main.getByRole('radiogroup', { name: 'Monitor layout' });
+  const monitorTitle = (name) => main.getByRole('heading', { level: 2, name, exact: true });
+  // Keyboard order follows the drawing: the portrait monitor on the left comes first and starts selected.
+  await monitorTitle('Example 24').waitFor();
+  // Fluent isolates placeables with invisible marks, so values match by pattern.
+  await main.getByText(/^\W*1080\W+×\W+1920\W*$/).waitFor();
+  await layout.getByRole('radio', { name: 'Example 24' }).focus();
+  await page.keyboard.press('ArrowRight');
+  await monitorTitle('Example 27').waitFor();
+  await main.getByText(/^\W*144\W+Hz$/).waitFor();
+  await layout.locator('label', { hasText: 'Example 24' }).click();
+  await monitorTitle('Example 24').waitFor();
+  if (await selector.count()) throw new Error('The integrated Monitors page has no machine scenario');
+  await measureLayout('monitors-layout-en-light');
+  await measure('monitors-en-light', 'light');
 
   await visit(/^Settings$/);
   await language.selectOption('fr');
@@ -114,15 +126,12 @@ async (page, { geometry, revision, command, captures } = {}) => {
   }
   await measure('profiles-blocked-fr-dark-480-200', 'dark');
 
-  await visit(/^Moniteurs/, 480, 200);
-  await choose('monitor-loss');
-  await main.getByRole('combobox', { name: 'Moniteur à examiner' }).selectOption('secondary');
-  await main.getByText('Écran introuvable', { exact: true }).waitFor();
-  await main.getByText('Dernière résolution connue', { exact: true }).waitFor();
-  if (!await main.getByRole('button', { name: 'Lancer la vérification simulée' }).isDisabled()) {
-    throw new Error('A missing monitor must not expose an active check');
-  }
-  await measure('monitors-missing-fr-dark-480-200', 'dark');
+  await visit(/^Écrans/, 480, 200);
+  await main.getByRole('radiogroup', { name: 'Disposition des écrans' }).locator('label', { hasText: 'Example 27' }).click();
+  await main.getByRole('heading', { level: 2, name: 'Example 27', exact: true }).waitFor();
+  await main.getByText('Fréquence de rafraîchissement', { exact: true }).waitFor();
+  await measureLayout('monitors-layout-fr-dark-480-200');
+  await measure('monitors-fr-dark-480-200', 'dark');
 
   return { status: reports.every(({ status }) => status === 'pass') ? 'pass' : 'fail',
     summary: reports.flatMap(({ summary }) => summary), reports, screenshots };

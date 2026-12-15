@@ -12,6 +12,7 @@
   import { isSettingsPage, resolveRoutes, type ExplorationModule } from '../routes';
   import GeneralPage from './GeneralPage.svelte';
   import KeepAwakePage from './KeepAwakePage.svelte';
+  import MonitorsPage from './MonitorsPage.svelte';
   import SectionReset from './SectionReset.svelte';
   import { DROWSY_FIELDS } from './tiers-presets';
   import StatusPage from './StatusPage.svelte';
@@ -349,6 +350,8 @@
               { title: t('general-tray-icon'), fields: ['tray_icon_enabled'], action: 'general.set_tray_enabled' },
             ]),
           ]} />
+        {:else if page === 'monitors'}
+          <MonitorsPage {snapshot} />
         {:else if page === 'keepAwake'}
           <KeepAwakePage {snapshot} {busy} patch={client.patch} />
           <SectionReset {snapshot} {busy} patchMany={client.patchMany} items={[

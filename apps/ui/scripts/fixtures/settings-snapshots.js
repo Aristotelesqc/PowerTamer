@@ -9,6 +9,11 @@ const action = (action_id, unavailable_reason = null) => ({
   action_id, allowed: unavailable_reason === null, unavailable_reason,
 });
 
+const monitor = (index, edid_model_id, monitor_name, desktop_mode) => ({
+  resource_id: `monitor:EXAMPLE#${index}`, display_name: `\\\\.\\DISPLAY${index}`, edid_model_id,
+  physical_monitor_count: 1, monitor_name, adapter_name: 'Example Graphics Adapter', desktop_mode,
+});
+
 export function realSettingsSnapshots(connection_epoch = '1') {
   const windows = {
     presence: 'present', input_origin: 'unknown_origin', display_state: 'on', power_source: 'short_term',
@@ -59,6 +64,14 @@ export function realSettingsSnapshots(connection_epoch = '1') {
         },
       ],
     }, [action('keepAwake.set_enabled')]),
+    monitors: snapshot('monitors', {}, {
+      discovery: 'observed', discovery_error: null,
+      monitors: [
+        monitor('1', 'EXA0027', 'Example 27', { x: 0, y: 0, width: 2560, height: 1440, refresh_hz: 144 }),
+        monitor('2', 'EXA0024', 'Example 24', { x: -1080, y: -240, width: 1080, height: 1920, refresh_hz: 60 }),
+      ],
+      ambiguous_displays: [],
+    }, ['monitors.set_opt_in', 'monitors.restore_now', 'monitors.forget_record'].map((id) => action(id, 'module_unimplemented')), 'read_only_section'),
     tiers: snapshot('tiers', Object.fromEntries(Object.entries({
       enabled: false, drowsy_dwell_sec: 120, drowsy_enter_core_pct: 25, drowsy_exit_core_pct: 50,
       drowsy_enter_total_pct: 10, drowsy_exit_total_pct: 20, drowsy_enter_busy_cores: 0.5,

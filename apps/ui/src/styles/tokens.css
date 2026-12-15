@@ -123,6 +123,8 @@
   /* ComboBox_themeresources.xaml: ComboBoxItemPillWidth / Height. */
   --select-pill-inline-size: 0.1875rem;
   --select-pill-block-size: 1rem;
+  /* Monitors page: tallest drawing of the monitor layout, close to Windows Settings > Display. */
+  --monitors-diagram-block-size: 12rem;
   /* Settings mockup slide offset and DESIGN.md picker entrance scale. */
   --select-picker-enter-offset: 0.375rem;
   --select-picker-enter-scale: 0.9;

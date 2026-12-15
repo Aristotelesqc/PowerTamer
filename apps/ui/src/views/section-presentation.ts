@@ -62,7 +62,7 @@ export function reasonKey(reason: string | null | undefined, fallback = 'ui-reas
 
 export function sectionNoticeKey(snapshot: SectionSnapshot): string | undefined {
   const { write_role, unavailable_reason, owner_hint } = snapshot.capability;
-  if (snapshot.section === 'status' && unavailable_reason === 'read_only_section') return;
+  if ((snapshot.section === 'status' || snapshot.section === 'monitors') && unavailable_reason === 'read_only_section') return;
   switch (unavailable_reason ?? owner_hint) {
     case 'external_owner':
     case 'yielded_external_owner':

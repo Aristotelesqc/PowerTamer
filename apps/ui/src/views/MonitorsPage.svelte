@@ -1,0 +1,257 @@
+<script lang="ts">
+  import { invoke, isTauri } from '@tauri-apps/api/core';
+  import Button from '../components/Button.svelte';
+  import InfoBar from '../components/InfoBar.svelte';
+  import SettingsCard from '../components/SettingsCard.svelte';
+  import { t } from '../i18n.svelte';
+  import type { SectionSnapshot } from '../section-client';
+  import { layOut, monitorLabels, readDiscovery, type Monitor } from './monitors-layout';
+
+  let { snapshot }: { snapshot: SectionSnapshot } = $props();
+  const group = $props.id();
+  const discovery = $derived(readDiscovery(snapshot.observed_context));
+  const monitors = $derived(discovery.state === 'observed' ? discovery.monitors : []);
+  const layout = $derived(layOut(monitors));
+  const labels = $derived(monitorLabels(monitors));
+  // Simulated monitors do not match this computer's displays, so nothing is drawn on them.
+  const simulated = $derived(snapshot.capability.simulated === true || snapshot.observed_context.simulated === true);
+  let chosen = $state<string>();
+  const selected = $derived(monitors.find(({ resource_id }) => resource_id === chosen) ??
+    layout.tiles[0]?.monitor ?? monitors[0]);
+  let failure = $state<string>();
+  let identifying = $state(false);
+
+  const label = (item: Monitor) => labels.get(item.resource_id) ?? item.display_name;
+  const unknown = (value: string | null | undefined) => value ?? t('monitors-unknown');
+
+  async function identify(): Promise<void> {
+    if (identifying) return;
+    identifying = true;
+    try {
+      await invoke('identify_monitors', {
+        monitors: layout.tiles.map(({ monitor }) => ({ display_name: monitor.display_name, label: label(monitor) })),
+      });
+      failure = undefined;
+    } catch {
+      failure = 'monitors-identify-failed';
+    } finally {
+      identifying = false;
+    }
+  }
+
+  async function openDisplaySettings(): Promise<void> {
+    try {
+      await invoke('open_display_settings');
+      failure = undefined;
+    } catch {
+      failure = 'monitors-windows-settings-failed';
+    }
+  }
+</script>
+
+{#snippet choice(item: Monitor)}
+  <input class="u-sr-only" type="radio" name={group} value={item.resource_id}
+    checked={selected?.resource_id === item.resource_id} onchange={() => { chosen = item.resource_id; }} />
+  <span class="screen">{label(item)}</span>
+{/snippet}
+
+{#if discovery.state === 'failed'}
+  <InfoBar tone="caution" title={t('monitors-failed')}
+    message={t('monitors-failed-message', { code: discovery.code ?? '?' })} />
+{:else if discovery.state === 'pending'}
+  <SettingsCard title={t('monitors-pending')} />
+{:else if monitors.length === 0}
+  <SettingsCard title={t('monitors-none')} />
+{:else}
+  <section class="layout" aria-labelledby="{group}-title">
+    <h2 id="{group}-title" class="u-sr-only">{t('monitors-layout')}</h2>
+    <p class="hint">{t('monitors-layout-description')}</p>
+    <div class="layout-groups" role="radiogroup" aria-labelledby="{group}-title">
+      {#if layout.tiles.length > 0}
+        <div class="diagram" style:--diagram-ratio={layout.ratio}>
+          {#each layout.tiles as tile (tile.monitor.resource_id)}
+            <label class="tile" style:--tile-left={tile.left} style:--tile-top={tile.top}
+              style:--tile-width={tile.width} style:--tile-height={tile.height}>
+              {@render choice(tile.monitor)}
+            </label>
+          {/each}
+        </div>
+      {/if}
+      {#if layout.unplaced.length > 0}
+        <div class="unplaced">
+          <span class="hint">{t('monitors-unplaced')}</span>
+          {#each layout.unplaced as item (item.resource_id)}
+            <label class="tile">{@render choice(item)}</label>
+          {/each}
+        </div>
+      {/if}
+    </div>
+    <div class="commands">
+      {#if isTauri() && !simulated && layout.tiles.length > 0}
+        <Button aria-disabled={identifying || undefined} onclick={() => void identify()}>{t('monitors-identify')}</Button>
+      {/if}
+      {#if isTauri()}
+        <Button onclick={() => void openDisplaySettings()}>{t('monitors-windows-settings')}</Button>
+      {/if}
+    </div>
+  </section>
+  {#if failure}
+    <InfoBar tone="caution" title={t(failure)}
+      dismiss={{ label: t('ui-dismiss-notice'), onclick: () => { failure = undefined; } }} />
+  {/if}
+  {#if selected}
+    <h2 class="monitor-title">{label(selected)}</h2>
+    <SettingsCard title={t('monitors-adapter')}>
+      <span class="value">{unknown(selected.adapter_name)}</span>
+    </SettingsCard>
+    <SettingsCard title={t('monitors-resolution')}>
+      <span class="value u-tabular">{selected.desktop_mode ? t('monitors-dimensions', {
+        // Ungrouped, as Windows writes resolutions.
+        width: String(selected.desktop_mode.width), height: String(selected.desktop_mode.height),
+      }) : t('monitors-unknown')}</span>
+    </SettingsCard>
+    <SettingsCard title={t('monitors-refresh')}>
+      <span class="value u-tabular">{selected.desktop_mode?.refresh_hz
+        ? t('monitors-refresh-value', { rate: selected.desktop_mode.refresh_hz }) : t('monitors-unknown')}</span>
+    </SettingsCard>
+    <SettingsCard title={t('monitors-model')}>
+      <span class="value">{unknown(selected.edid_model_id)}</span>
+    </SettingsCard>
+    <SettingsCard title={t('monitors-output')}>
+      <span class="value">{selected.display_name}</span>
+    </SettingsCard>
+  {/if}
+{/if}
+{#if discovery.state === 'observed' && discovery.ambiguous.length > 0}
+  <InfoBar title={t('monitors-ambiguous', {
+    outputs: discovery.ambiguous.map(({ display_name }) => display_name.replace(/^\\\\\.\\/, '')).join(', '),
+  })}
+    message={t('monitors-ambiguous-message')} />
+{/if}
+
+<style>
+  .layout {
+    display: grid;
+    gap: var(--space-4);
+    padding: var(--space-4);
+    border: var(--stroke-width) solid var(--stroke-card);
+    border-radius: var(--radius-overlay);
+    background-color: var(--surface-card);
+  }
+
+  .hint {
+    margin: 0;
+    color: var(--text-secondary);
+  }
+
+  .layout-groups {
+    display: grid;
+    gap: var(--space-4);
+  }
+
+  .tile {
+    /* Anchors the visually hidden radio inside its tile. */
+    position: relative;
+    display: grid;
+    box-sizing: border-box;
+    padding: var(--space-1);
+  }
+
+  /* The page sets the ratio and each tile's box, in percent of the virtual desktop. */
+  .diagram {
+    --diagram-ratio: 1;
+
+    position: relative;
+    inline-size: min(100%, calc(var(--monitors-diagram-block-size) * var(--diagram-ratio)));
+    aspect-ratio: var(--diagram-ratio);
+    margin-inline: auto;
+  }
+
+  .diagram .tile {
+    --tile-left: 0;
+    --tile-top: 0;
+    --tile-width: 100;
+    --tile-height: 100;
+
+    position: absolute;
+    inset-inline-start: calc(var(--tile-left) * 1%);
+    inset-block-start: calc(var(--tile-top) * 1%);
+    inline-size: calc(var(--tile-width) * 1%);
+    block-size: calc(var(--tile-height) * 1%);
+  }
+
+  .unplaced {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2);
+  }
+
+  .unplaced .tile {
+    min-inline-size: var(--settings-card-content-min-inline-size);
+    min-block-size: var(--settings-card-min-block-size);
+  }
+
+  .screen {
+    display: grid;
+    place-items: center;
+    min-inline-size: 0;
+    padding: var(--space-1);
+    overflow: hidden;
+    border: var(--stroke-width) solid var(--stroke-control-elevation);
+    border-radius: var(--radius-control);
+    background-color: var(--control-fill-default);
+    color: var(--text-primary);
+    font-weight: var(--weight-semibold);
+    text-align: center;
+    overflow-wrap: anywhere;
+    cursor: default;
+  }
+
+  .tile:hover .screen {
+    background-color: var(--control-fill-hover);
+  }
+
+  .tile:has(input:checked) .screen {
+    border-color: transparent;
+    background-color: var(--accent-fill-default);
+    color: var(--text-on-accent-primary);
+  }
+
+  .tile:has(input:focus-visible) .screen {
+    outline: var(--focus-width) solid var(--focus-outer);
+    outline-offset: var(--focus-offset);
+  }
+
+  .commands {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: var(--space-2);
+  }
+
+  .monitor-title {
+    margin-block: var(--space-4) 0;
+    font-size: var(--text-size-body-strong);
+    font-weight: var(--weight-semibold);
+    line-height: var(--leading-body-strong);
+  }
+
+  .value {
+    color: var(--text-secondary);
+    overflow-wrap: anywhere;
+  }
+
+  @media (forced-colors: active) {
+    .screen {
+      border-color: ButtonText;
+    }
+
+    .tile:has(input:checked) .screen {
+      forced-color-adjust: none;
+      border-color: Highlight;
+      background-color: Highlight;
+      color: HighlightText;
+    }
+  }
+</style>
