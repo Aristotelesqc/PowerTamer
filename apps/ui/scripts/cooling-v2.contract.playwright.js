@@ -90,6 +90,14 @@ async (page, { geometry, command, revision } = {}) => {
   await addMenu.waitFor({ state: 'hidden' });
   assert(await main.locator('.sensor-card').count() === 3, 'Expected new Mix sensor card added');
 
+  // A preset adds an aggregate sensor that reads the simulated processor cores and applies time before space.
+  await main.getByRole('button', { name: 'Add' }).click();
+  await addMenu.waitFor({ state: 'visible' });
+  await addMenu.getByRole('menuitem', { name: 'Preset: core peaks' }).click();
+  await addMenu.waitFor({ state: 'hidden' });
+  assert(await main.locator('.sensor-card').count() === 4, 'Expected the core peaks preset sensor card added');
+  assert(await main.locator('.sensor-card .core-strip').count() === 1, 'Expected the per-core strip on the preset sensor');
+
   await controlCards.nth(0).getByRole('button', { name: /Actions for/ }).click();
   const ctrlMenu = controlCards.nth(0).locator('.pt-menu:popover-open');
   await ctrlMenu.waitFor({ state: 'visible' });

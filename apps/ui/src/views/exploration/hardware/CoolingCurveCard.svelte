@@ -95,6 +95,10 @@
     { value: 'max', label: t('cooling-mix-max') },
     { value: 'min', label: t('cooling-mix-min') },
     { value: 'average', label: t('cooling-mix-average') },
+    { value: 'sum', label: t('cooling-mix-sum') },
+    ...(curve.kind === 'mix' && (curve.curveIds.length === 2 || curve.mode === 'difference')
+      ? [{ value: 'difference', label: t('cooling-mix-difference') }]
+      : []),
   ]);
 
   function handleMenuAction(id: string): void {
@@ -161,7 +165,7 @@
           value=""
           placeholder={t('cooling-curve-add-placeholder')}
           options={availableCurvesToAdd}
-          disabled={!canWrite || availableCurvesToAdd.length === 0}
+          disabled={!canWrite || availableCurvesToAdd.length === 0 || curve.mode === 'difference'}
           onRequestChange={(value) => {
             if (value && !curve.curveIds.includes(value)) {
               onUpdate({ curveIds: [...curve.curveIds, value] });

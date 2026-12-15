@@ -1,0 +1,343 @@
+{
+  "suite": "aggregations",
+  "description": "Spatial and temporal reductions, the order they apply in, per-core inputs, presets and arithmetic operations.",
+  "cases": [
+    {
+      "id": "order-of-reductions-changes-the-result",
+      "setup": {
+        "temps": {
+          "cpu": 70,
+          "gpu": 40
+        },
+        "sensors": [
+          {
+            "id": "space-first",
+            "kind": "aggregate",
+            "group": "sources",
+            "sourceIds": [
+              "cpu",
+              "gpu"
+            ],
+            "spatial": "average",
+            "topN": 2,
+            "temporal": "max",
+            "windowSec": 2,
+            "timeFirst": false,
+            "history": [
+              [
+                50,
+                80
+              ]
+            ]
+          },
+          {
+            "id": "time-first",
+            "kind": "aggregate",
+            "group": "sources",
+            "sourceIds": [
+              "cpu",
+              "gpu"
+            ],
+            "spatial": "average",
+            "topN": 2,
+            "temporal": "max",
+            "windowSec": 2,
+            "timeFirst": true,
+            "history": [
+              [
+                50,
+                80
+              ]
+            ]
+          }
+        ]
+      },
+      "checkpoints": [
+        {
+          "label": "frames [50,80] then [70,40]: per-frame averages 65 and 55 give max 65; per-input maxima 70 and 80 give 75",
+          "expect": {
+            "sensor.space-first": 65,
+            "sensor.time-first": 75
+          }
+        }
+      ]
+    },
+    {
+      "id": "window-of-one-ignores-history",
+      "setup": {
+        "temps": {
+          "cpu": 70,
+          "gpu": 40
+        },
+        "sensors": [
+          {
+            "id": "w1",
+            "kind": "aggregate",
+            "group": "sources",
+            "sourceIds": [
+              "cpu",
+              "gpu"
+            ],
+            "spatial": "max",
+            "topN": 2,
+            "temporal": "average",
+            "windowSec": 1,
+            "timeFirst": false,
+            "history": [
+              [
+                99,
+                99
+              ]
+            ]
+          }
+        ]
+      },
+      "checkpoints": [
+        {
+          "expect": {
+            "sensor.w1": 70
+          }
+        }
+      ]
+    },
+    {
+      "id": "history-is-recorded-by-the-step",
+      "setup": {
+        "temps": {
+          "cpu": 60,
+          "gpu": 40
+        },
+        "sensors": [
+          {
+            "id": "hot",
+            "kind": "aggregate",
+            "group": "sources",
+            "sourceIds": [
+              "cpu",
+              "gpu"
+            ],
+            "spatial": "max",
+            "topN": 2,
+            "temporal": "max",
+            "windowSec": 3,
+            "timeFirst": false,
+            "history": []
+          }
+        ]
+      },
+      "checkpoints": [
+        {
+          "label": "no history yet",
+          "expect": {
+            "sensor.hot": 60
+          }
+        },
+        {
+          "label": "a hotter frame enters the window",
+          "steps": [
+            {
+              "op": "temps",
+              "temps": {
+                "cpu": 80
+              }
+            },
+            {
+              "op": "step"
+            },
+            {
+              "op": "temps",
+              "temps": {
+                "cpu": 50
+              }
+            }
+          ],
+          "expect": {
+            "sensor.hot": 80
+          }
+        },
+        {
+          "label": "the window of 3 slides past it",
+          "steps": [
+            {
+              "op": "step"
+            },
+            {
+              "op": "step"
+            }
+          ],
+          "expect": {
+            "sensor.hot": 50
+          }
+        }
+      ]
+    },
+    {
+      "id": "per-core-inputs-and-top-n",
+      "description": "Illustrative per-core readings: core i is cpu + ((7i + 3 tick) mod 17) - 8, clamped to 20..100.",
+      "setup": {
+        "temps": {
+          "cpu": 50
+        },
+        "sensors": [
+          {
+            "id": "hottest-core",
+            "kind": "aggregate",
+            "group": "cores",
+            "sourceIds": [],
+            "spatial": "max",
+            "topN": 2,
+            "temporal": "max",
+            "windowSec": 1,
+            "timeFirst": false,
+            "history": []
+          },
+          {
+            "id": "coolest-core",
+            "kind": "aggregate",
+            "group": "cores",
+            "sourceIds": [],
+            "spatial": "min",
+            "topN": 2,
+            "temporal": "max",
+            "windowSec": 1,
+            "timeFirst": false,
+            "history": []
+          },
+          {
+            "id": "top3",
+            "kind": "aggregate",
+            "group": "cores",
+            "sourceIds": [],
+            "spatial": "top-n",
+            "topN": 3,
+            "temporal": "max",
+            "windowSec": 1,
+            "timeFirst": false,
+            "history": []
+          }
+        ]
+      },
+      "checkpoints": [
+        {
+          "expect": {
+            "sensor.hottest-core": 58,
+            "sensor.coolest-core": 42,
+            "sensor.top3": 57
+          }
+        }
+      ]
+    },
+    {
+      "id": "presets-peaks-and-sustained-differ-only-by-order",
+      "setup": {
+        "temps": {
+          "cpu": 50
+        },
+        "sensors": [
+          {
+            "id": "peaks",
+            "kind": "aggregate",
+            "group": "cores",
+            "sourceIds": [],
+            "spatial": "top-n",
+            "topN": 10,
+            "temporal": "max",
+            "windowSec": 5,
+            "timeFirst": true,
+            "history": []
+          },
+          {
+            "id": "sustained",
+            "kind": "aggregate",
+            "group": "cores",
+            "sourceIds": [],
+            "spatial": "top-n",
+            "topN": 10,
+            "temporal": "max",
+            "windowSec": 5,
+            "timeFirst": false,
+            "history": []
+          }
+        ]
+      },
+      "checkpoints": [
+        {
+          "label": "three frames: two recorded steps and the current one",
+          "steps": [
+            {
+              "op": "step",
+              "count": 2
+            }
+          ],
+          "expect": {
+            "sensor.peaks": 56.4,
+            "sensor.sustained": 53.1
+          }
+        }
+      ]
+    },
+    {
+      "id": "mix-sensor-arithmetic",
+      "setup": {
+        "temps": {
+          "cpu": 60,
+          "gpu": 45
+        },
+        "sensors": [
+          {
+            "id": "min",
+            "kind": "mix",
+            "mode": "min",
+            "topN": 2,
+            "sourceIds": [
+              "cpu",
+              "gpu"
+            ]
+          },
+          {
+            "id": "sum",
+            "kind": "mix",
+            "mode": "sum",
+            "topN": 2,
+            "sourceIds": [
+              "cpu",
+              "gpu"
+            ]
+          },
+          {
+            "id": "diff",
+            "kind": "mix",
+            "mode": "difference",
+            "topN": 2,
+            "sourceIds": [
+              "cpu",
+              "gpu"
+            ]
+          },
+          {
+            "id": "diff3",
+            "kind": "mix",
+            "mode": "difference",
+            "topN": 2,
+            "sourceIds": [
+              "cpu",
+              "gpu",
+              "board"
+            ]
+          }
+        ]
+      },
+      "checkpoints": [
+        {
+          "label": "difference needs exactly two inputs",
+          "expect": {
+            "sensor.min": 45,
+            "sensor.sum": 105,
+            "sensor.diff": 15,
+            "sensor.diff3": null
+          }
+        }
+      ]
+    }
+  ]
+}

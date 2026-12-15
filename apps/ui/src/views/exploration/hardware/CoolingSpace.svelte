@@ -31,6 +31,7 @@
   import {
     cloneCoolingState,
     createDefaultCoolingState,
+    createPresetSensor,
     evaluateCooling,
     parseCoolingState,
     PHYSICAL_SENSORS,
@@ -44,6 +45,7 @@
     type FanCurve,
     type GraphCurve,
     type PhysicalSensorId,
+    type SensorPresetId,
   } from './cooling-model';
 
   let { epoch }: { epoch: string } = $props();
@@ -91,11 +93,16 @@
     scenarioIds.map((id) => ({ value: id, label: t('exploration-scenario-' + id) })),
   );
 
+  const sensorPresets: readonly SensorPresetId[] = ['hotter', 'smoothed', 'peaks', 'sustained'];
+
   const addMenuItems = $derived([
     { id: 'graph-curve', label: t('cooling-add-graph-curve') },
     { id: 'mix-curve', label: t('cooling-add-mix-curve') },
     { id: 'mix-sensor', label: t('cooling-add-mix-sensor') },
     { id: 'time-avg-sensor', label: t('cooling-add-time-avg-sensor') },
+    { id: 'aggregate-sensor', label: t('cooling-add-aggregate-sensor') },
+    { id: 'sep-presets', kind: 'separator' as const },
+    ...sensorPresets.map((preset) => ({ id: `preset-${preset}`, label: t(`cooling-add-preset-${preset}`) })),
   ]);
 
   function sensorName(id: string): string {
@@ -195,6 +202,27 @@
           topN: 2,
           sourceIds: ['cpu', 'gpu'],
         });
+      } else if (actionId === 'aggregate-sensor') {
+        draft.sensors.push({
+          id: `sensor-aggregate-${n}`,
+          kind: 'aggregate',
+          customName: t('cooling-new-aggregate-name', { index: formatNumber(n) }),
+          group: 'sources',
+          sourceIds: ['cpu', 'gpu'],
+          spatial: 'max',
+          topN: 2,
+          temporal: 'average',
+          windowSec: 5,
+          timeFirst: false,
+          history: [],
+        });
+      } else if (actionId.startsWith('preset-')) {
+        const preset = actionId.slice('preset-'.length) as SensorPresetId;
+        draft.sensors.push(createPresetSensor(
+          preset,
+          `sensor-preset-${preset}-${n}`,
+          t(`cooling-preset-${preset}-name`, { index: formatNumber(n) }),
+        ));
       } else if (actionId === 'time-avg-sensor') {
         draft.sensors.push({
           id: `sensor-avg-${n}`,
@@ -703,10 +731,11 @@
                     .map((candidate) => candidate.id),
                 ]}
                 {@const sourceOptions = validSourceIds.map((id) => ({ value: id, label: sensorOptionLabel(id) }))}
-                {@const availableSourcesToAdd = sensor.kind === 'mix'
+                {@const listsSources = sensor.kind === 'mix' || (sensor.kind === 'aggregate' && sensor.group === 'sources')}
+                {@const availableSourcesToAdd = listsSources
                   ? sourceOptions.filter((opt) => !sensor.sourceIds.includes(opt.value))
                   : []}
-                {@const memberInfos = sensor.kind === 'mix'
+                {@const memberInfos = listsSources
                   ? sensor.sourceIds.map((sid) => ({
                       id: sid,
                       name: sensorName(sid),
@@ -719,6 +748,7 @@
                   {sourceOptions}
                   {availableSourcesToAdd}
                   {memberInfos}
+                  cores={evaluation.cores}
                   canDelete={coolingState.sensors.length > 0}
                   {canWrite}
                   onUpdate={(patch) => mutateCooling((draft) => {
@@ -736,9 +766,10 @@
                   onDelete={() => mutateCooling((draft) => {
                     draft.sensors = draft.sensors.filter((item) => item.id !== sensor.id);
                     for (const item of draft.sensors) {
-                      if (item.kind === 'mix') {
+                      if (item.kind === 'mix' || item.kind === 'aggregate') {
                         item.sourceIds = item.sourceIds.filter((sid) => sid !== sensor.id);
-                        if (item.sourceIds.length === 0) item.sourceIds = ['cpu'];
+                        if (item.kind === 'aggregate') item.history = [];
+                        if (item.sourceIds.length === 0 && (item.kind === 'mix' || item.group === 'sources')) item.sourceIds = ['cpu'];
                       } else if (item.sourceId === sensor.id) {
                         item.sourceId = 'cpu';
                       }
