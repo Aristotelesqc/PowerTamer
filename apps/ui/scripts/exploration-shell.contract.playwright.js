@@ -16,7 +16,7 @@ async (page, { geometry, revision, command } = {}) => {
   const buttons = nav.getByRole('button');
   const groups = ['Automation', 'Hardware', 'Insight'];
   const names = [
-    'Home', 'Tiers', 'Profiles', 'Keep-awake', 'Processes', 'Monitors', 'Processor', 'Graphics', 'Cooling',
+    'Home', 'Power tiers', 'Profiles', 'Keep-awake', 'Processes', 'Monitors', 'Processor', 'Graphics', 'Cooling',
     'Lighting', 'Activity', 'Who controls what', 'Alerts', 'Settings',
   ];
 
@@ -38,7 +38,7 @@ async (page, { geometry, revision, command } = {}) => {
 
   // The integrated pages still render their real content, with the Home title for Status.
   equal(await heading.innerText(), 'Home', 'Status opens as Home');
-  await main.getByRole('region', { name: 'Effective tier' }).waitFor();
+  await main.getByRole('region', { name: 'Effective power tier' }).waitFor();
 
   // An exploratory destination is labelled in its header and shows no real data.
   await nav.getByRole('button', { name: 'Cooling' }).click();
