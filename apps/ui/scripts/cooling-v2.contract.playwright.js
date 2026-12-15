@@ -72,6 +72,8 @@ async (page, { geometry, command, revision } = {}) => {
     `Expected auto-fill uniform column widths (${firstBox.width} vs ${lastBox.width})`);
 
   // Verify expanding <details> on card 0 does not stretch sibling card 1 in the same row (align-items: start).
+  assert(await controlCards.nth(0).locator('.pt-curve-preview').count() === 1, 'Expected the assigned curve preview on a curve-driven control');
+  assert(await controlCards.nth(0).locator('.readout-target .pt-metric-bar').count() === 1, 'Expected the target meter on the control card');
   const siblingHeightBefore = secondBox.height;
   await controlCards.nth(0).locator('.tuning-summary').click();
   await controlCards.nth(0).locator('.tuning-grid').waitFor({ state: 'visible' });

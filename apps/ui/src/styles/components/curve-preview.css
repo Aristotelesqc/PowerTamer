@@ -1,0 +1,46 @@
+.pt-curve-preview {
+  color: var(--accent-fill-default);
+}
+
+.pt-curve-preview svg {
+  display: block;
+  inline-size: 100%;
+}
+
+.pt-curve-preview polygon {
+  fill: var(--surface-card-secondary);
+}
+
+.pt-curve-preview polyline {
+  stroke: var(--accent-fill-default);
+  stroke-width: var(--focus-width);
+  fill: none;
+}
+
+.pt-curve-preview [data-ui-slot="guides"] {
+  stroke: var(--accent-fill-default);
+  stroke-width: var(--stroke-width);
+  stroke-dasharray: 3 3;
+  fill: none;
+}
+
+.pt-curve-preview circle {
+  fill: var(--accent-fill-default);
+}
+
+.pt-curve-preview [data-ui-slot="current"] {
+  fill: var(--text-primary);
+  stroke: var(--surface-card);
+  stroke-width: var(--stroke-width);
+}
+
+@media (forced-colors: active) {
+  .pt-curve-preview {
+    forced-color-adjust: none;
+    color: Highlight;
+  }
+
+  .pt-curve-preview polygon {
+    fill: Canvas;
+  }
+}

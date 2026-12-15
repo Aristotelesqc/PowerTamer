@@ -1,5 +1,7 @@
 <script lang="ts">
   import Button from '../../../components/Button.svelte';
+  import CurvePreview from '../../../components/CurvePreview.svelte';
+  import MetricBar from '../../../components/MetricBar.svelte';
   import NumberInput from '../../../components/NumberInput.svelte';
   import PopupMenu from '../../../components/PopupMenu.svelte';
   import Select from '../../../components/Select.svelte';
@@ -20,6 +22,7 @@
     target,
     percent,
     rpm,
+    preview,
     curveOptions,
     canWrite,
     onUpdate,
@@ -31,6 +34,13 @@
     target: number | null;
     percent: number | null;
     rpm: Reading<number>;
+    /** The assigned graph curve with the operating point, or null (manual, mixed or unassigned). */
+    preview: {
+      sample: (temperature: number) => number;
+      temperature: number | null;
+      demand: number | null;
+      points: readonly { temperature: number; demand: number }[];
+    } | null;
     curveOptions: readonly CurveOption[];
     canWrite: boolean;
     onUpdate: (patch: Partial<FanControl>) => void;
@@ -186,8 +196,27 @@
   <div class="readout-row u-tabular">
     <strong class="readout-pct">{percentText}</strong>
     <span class="readout-rpm">{rpmText}</span>
-    <span class="readout-target">{t('cooling-control-target', { value: targetText })}</span>
   </div>
+
+  <div class="readout-target">
+    <MetricBar
+      label={t('cooling-target-label')}
+      value={control.enabled ? (target ?? 0) : 0}
+      valueText={targetText}
+    />
+  </div>
+
+  {#if preview && !control.manualMode}
+    <div class="curve-preview">
+      <CurvePreview
+        label={t('cooling-control-curve-preview', { name: displayName })}
+        sample={preview.sample}
+        temperature={preview.temperature}
+        demand={preview.demand}
+        points={preview.points}
+      />
+    </div>
+  {/if}
 
   <footer class="card-footer">
     <div class="footer-meta">
@@ -404,10 +433,14 @@
   }
 
   .readout-target {
-    flex-basis: 100%;
     color: var(--text-secondary);
     font-size: var(--text-size-caption);
     line-height: var(--leading-caption);
+  }
+
+  .curve-preview {
+    inline-size: 100%;
+    max-inline-size: calc(var(--cooling-sparkline-block-size) * 3);
   }
 
   .readout-rpm {

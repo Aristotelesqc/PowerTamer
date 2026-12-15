@@ -33,6 +33,7 @@
     createDefaultCoolingState,
     createPresetSensor,
     evaluateCooling,
+    interpolateGraphCurve,
     parseCoolingState,
     PHYSICAL_SENSORS,
     seedControlSpeeds,
@@ -152,6 +153,18 @@
       .filter((ctrl) => !ctrl.manualMode && ctrl.curveId === activeGraphCurve.id)
       .map((ctrl) => controlName(ctrl));
   });
+
+  function controlPreview(control: FanControl) {
+    const curve = coolingState.curves.find((item) => item.id === control.curveId);
+    if (control.manualMode || curve?.kind !== 'graph') return null;
+    const out = evaluation.curveOutputs.get(curve.id);
+    return {
+      sample: (temperature: number) => interpolateGraphCurve(curve.points, temperature, curve.interpolation),
+      temperature: out?.inputTemp ?? null,
+      demand: out?.percent ?? null,
+      points: curve.points.map((point) => ({ temperature: point.temp, demand: point.speed })),
+    };
+  }
 
   function scenarioStatusMessage(state: (typeof scenarioStatuses)[number]): string {
     return state === 'saved' ? '' : t('exploration-scenario-status-' + state);
@@ -572,6 +585,7 @@
                   target={out?.target ?? null}
                   percent={out?.percent ?? null}
                   rpm={out?.rpm ?? { state: 'unavailable' }}
+                  preview={controlPreview(control)}
                   {curveOptions}
                   {canWrite}
                   onUpdate={(patch) => mutateCooling((draft) => {
