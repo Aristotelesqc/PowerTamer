@@ -444,9 +444,7 @@ impl RealStore {
             .chain(Section::RESERVED)
             .map(|section| {
                 let (settings, unavailable) = match section {
-                    Section::Status | Section::Monitors => {
-                        (Values::new(), Some("read_only_section"))
-                    }
+                    Section::Status => (Values::new(), Some("read_only_section")),
                     section if WRITABLE.contains(&section) => match &config {
                         Some(config) => match config.load_startup(section) {
                             Ok(settings) => (settings, None),

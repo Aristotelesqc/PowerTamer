@@ -64,9 +64,6 @@ pub(crate) fn scope(section: Section) -> Scope {
 }
 
 pub(crate) fn actions(section: Section, reason: Option<&str>) -> Vec<Action> {
-    // Monitors is read-only because its actions are not implemented yet; report that cause.
-    let reason =
-        reason.filter(|&code| !(section == Section::Monitors && code == "read_only_section"));
     let actions = match section {
         Section::Status => &["core.quit"][..],
         Section::Tiers => &[
@@ -86,6 +83,7 @@ pub(crate) fn actions(section: Section, reason: Option<&str>) -> Vec<Action> {
             "general.set_theme",
         ],
         Section::Monitors => &[
+            "monitors.set_layout_scale",
             "monitors.set_opt_in",
             "monitors.restore_now",
             "monitors.forget_record",
@@ -101,6 +99,7 @@ pub(crate) fn actions(section: Section, reason: Option<&str>) -> Vec<Action> {
                     | "keepAwake.set_enabled"
                     | "general.set_locale"
                     | "general.set_theme"
+                    | "monitors.set_layout_scale"
             );
             let unavailable = if action_id == "general.set_tray_enabled" {
                 Some(TRAY_VISIBILITY_UNAVAILABLE)
@@ -142,6 +141,7 @@ pub(crate) fn action_patch(
         "tiers.set_enabled" | "keepAwake.set_enabled" => "enabled",
         "general.set_locale" => "locale",
         "general.set_theme" => "theme",
+        "monitors.set_layout_scale" => "layout_scale",
         _ => return Err(unavailable("module_unimplemented")),
     };
     // Each supported action takes one named argument, with the same type and bounds as a patch.
@@ -247,6 +247,8 @@ enum Rule {
     Boolean,
     Locale,
     Theme,
+    /// How the Monitors page draws the layout: real size, or pixels as Windows Settings does.
+    LayoutScale,
     Integer {
         default: Option<u64>,
         min: u64,
@@ -300,6 +302,11 @@ fn fields(section: Section) -> &'static [Field] {
                 layer: PolicyLayer::HardwareBaseline,
             },
         ],
+        Section::Monitors => &[Field {
+            key: "layout_scale",
+            rule: Rule::LayoutScale,
+            layer: PolicyLayer::HardwareBaseline,
+        }],
         Section::KeepAwake => &[Field {
             key: "enabled",
             rule: Rule::Boolean,
@@ -335,6 +342,7 @@ impl Field {
         match self.rule {
             Rule::Boolean => json!(self.key == "tray_icon_enabled"),
             Rule::Locale | Rule::Theme => json!("system"),
+            Rule::LayoutScale => json!("physical"),
             Rule::Integer { default, .. } => json!(default),
             Rule::Decimal { default, .. } => json!(default),
         }
@@ -354,6 +362,14 @@ impl Field {
                 return Ok(());
             }
             Rule::Theme => json!({"allowed_values": ["system", "light", "dark"]}),
+            Rule::LayoutScale
+                if value
+                    .as_str()
+                    .is_some_and(|v| matches!(v, "physical" | "windows")) =>
+            {
+                return Ok(());
+            }
+            Rule::LayoutScale => json!({"allowed_values": ["physical", "windows"]}),
             Rule::Integer { default, min, max } => {
                 if (value.is_null() && default.is_none())
                     || value.as_u64().is_some_and(|n| (min..=max).contains(&n))

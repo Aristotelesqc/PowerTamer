@@ -1603,7 +1603,7 @@ fn an_external_edit_refreshes_shared_intent_without_retargeting_the_local_reques
 }
 
 #[test]
-fn monitors_publish_discovery_as_a_read_only_section() {
+fn monitors_publish_discovery_and_save_the_layout_scale() {
     use crate::monitors::identity::{
         AmbiguousDisplay, DiscoveredMonitor, DisplayMode, MonitorDetails, PhysicalSize,
     };
@@ -1611,19 +1611,65 @@ fn monitors_publish_discovery_as_a_read_only_section() {
     let dir = TempConfig::new();
     let mut store = live.store(Arc::new(dir.config()));
     let pending = store.snapshot(Section::Monitors);
-    assert_eq!(
-        pending.capability.unavailable_reason.as_deref(),
-        Some("read_only_section")
-    );
-    assert!(matches!(
-        pending.capability.write_role,
-        WriteRole::ReadOnlyYielding
-    ));
+    assert_eq!(pending.capability.unavailable_reason, None);
     assert_eq!(pending.observed_context["discovery"], "pending");
     assert_eq!(pending.observed_context["monitors"], Value::Null);
-    assert!(!pending.actions.is_empty());
-    assert!(pending.actions.iter().all(|action| !action.allowed
-        && action.unavailable_reason.as_deref() == Some("module_unimplemented")));
+    assert_eq!(
+        pending.desired_settings.values["layout_scale"].value,
+        "physical"
+    );
+    // Only the layout scale is writable; the monitor actions are not implemented yet.
+    for action in &pending.actions {
+        let expected =
+            (action.action_id != "monitors.set_layout_scale").then_some("module_unimplemented");
+        assert_eq!(
+            action.unavailable_reason.as_deref(),
+            expected,
+            "{}",
+            action.action_id
+        );
+    }
+    let scale = |value: &str| {
+        BTreeMap::from([(
+            "layout_scale".to_string(),
+            Patch::Override {
+                value: json!(value),
+            },
+        )])
+    };
+    let mut overrides = crate::section_settings::Overrides::new();
+    let invalid = crate::section_settings::apply_patch(
+        Section::Monitors,
+        scale("huge"),
+        None,
+        2,
+        &mut overrides,
+    );
+    assert!(matches!(invalid, Err(error) if error.error_code == ErrorCode::OutOfBounds));
+    crate::section_settings::apply_patch(
+        Section::Monitors,
+        scale("windows"),
+        None,
+        2,
+        &mut overrides,
+    )
+    .unwrap();
+    assert_eq!(
+        crate::section_settings::resolve(Section::Monitors, 2, &overrides, None).values["layout_scale"]
+            .value,
+        "windows"
+    );
+    // The section accepts the write; persistence is the shared config path of writable sections.
+    assert!(
+        store
+            .patch(PatchParams {
+                section: "monitors".into(),
+                expected_revision: Some(pending.revision),
+                profile_id: None,
+                patches: scale("windows"),
+            })
+            .is_ok()
+    );
 
     let mut latest = live.observations.borrow().clone();
     latest.monitors = Some(MonitorsObservation::Observed(

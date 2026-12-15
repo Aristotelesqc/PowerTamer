@@ -248,7 +248,7 @@ impl MockSection {
             (_, Scenario::Conflict) => Some("external_owner"),
             (_, Scenario::Degraded) => Some("subsystem_degraded"),
             (_, Scenario::Unknown) => Some("evidence_unknown"),
-            (Section::Status | Section::Monitors, Scenario::Normal) => Some("read_only_section"),
+            (Section::Status, Scenario::Normal) => Some("read_only_section"),
             (_, Scenario::Normal) => None,
         };
         let write_role = match reason {
@@ -447,9 +447,10 @@ mod monitor_tests {
     #[test]
     fn simulated_monitors_follow_the_resident_shape() {
         let normal = MockSection::new(Section::Monitors, Scenario::Normal).snapshot;
+        assert_eq!(normal.capability.unavailable_reason, None);
         assert_eq!(
-            normal.capability.unavailable_reason.as_deref(),
-            Some("read_only_section")
+            normal.desired_settings.values["layout_scale"].value,
+            "physical"
         );
         assert_eq!(normal.observed_context["simulated"], true);
         assert_eq!(normal.observed_context["discovery"], "observed");
@@ -468,12 +469,11 @@ mod monitor_tests {
             normal.observed_context["monitors"][1]["desktop_mode"]["width"],
             3840
         );
-        assert!(
-            normal
-                .actions
-                .iter()
-                .all(|action| action.unavailable_reason.as_deref() == Some("module_unimplemented"))
-        );
+        assert!(normal.actions.iter().all(|action| {
+            action.unavailable_reason.as_deref()
+                == (action.action_id != "monitors.set_layout_scale")
+                    .then_some("module_unimplemented")
+        }));
 
         let unknown = MockSection::new(Section::Monitors, Scenario::Unknown).snapshot;
         assert_eq!(unknown.observed_context["discovery"], "pending");
