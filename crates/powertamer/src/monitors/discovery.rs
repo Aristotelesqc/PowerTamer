@@ -139,7 +139,8 @@ pub mod win32 {
             // 0 and 1 mean the hardware default rate.
             refresh_hz: (mode.dmDisplayFrequency > 1).then_some(mode.dmDisplayFrequency),
             // SAFETY: For display devices, Windows fills the orientation in the same union view.
-            // DMDO_DEFAULT, DMDO_90, DMDO_180 and DMDO_270 are 0 to 3.
+            // DMDO_90, DMDO_180 and DMDO_270 (1 to 3) turn the image counter-clockwise, which
+            // keeps it upright on a monitor turned clockwise by the same angle.
             rotation: match unsafe { mode.Anonymous1.Anonymous2.dmDisplayOrientation } {
                 1 => 90,
                 2 => 180,

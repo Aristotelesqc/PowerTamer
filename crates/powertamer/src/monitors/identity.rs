@@ -63,7 +63,8 @@ pub struct DisplayMode {
     pub height: u32,
     /// `None` when Windows reports the hardware default instead of a rate.
     pub refresh_hz: Option<u32>,
-    /// Clockwise rotation of the desktop image in degrees: 0, 90, 180 or 270.
+    /// Degrees the monitor is turned clockwise from its native orientation: 0, 90, 180 or 270.
+    /// Windows turns the image by the same angle counter-clockwise to keep it upright.
     pub rotation: u16,
 }
 
