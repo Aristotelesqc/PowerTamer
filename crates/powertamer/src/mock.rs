@@ -248,7 +248,7 @@ impl MockSection {
             (_, Scenario::Conflict) => Some("external_owner"),
             (_, Scenario::Degraded) => Some("subsystem_degraded"),
             (_, Scenario::Unknown) => Some("evidence_unknown"),
-            (Section::Status | Section::Monitors, Scenario::Normal) => Some("read_only_section"),
+            (Section::Status, Scenario::Normal) => Some("read_only_section"),
             (_, Scenario::Normal) => None,
         };
         let write_role = match reason {
@@ -386,6 +386,7 @@ impl Scenario {
 fn mock_monitors(scenario: Scenario) -> serde_json::Map<String, Value> {
     use crate::monitors::identity::{
         AmbiguousDisplay, DiscoveredMonitor, DiscoverySnapshot, DisplayMode, MonitorDetails,
+        PhysicalSize,
     };
     use crate::pipe::real::{MonitorsObservation, monitors_context};
     let monitor = |index: u32, model: &str| DiscoveredMonitor {
@@ -397,7 +398,7 @@ fn mock_monitors(scenario: Scenario) -> serde_json::Map<String, Value> {
         state_flags: 1,
         physical_monitor_count: 1,
     };
-    let details = |name: &str, x, width, height, refresh| MonitorDetails {
+    let details = |name: &str, x, width, height, refresh, (width_mm, height_mm)| MonitorDetails {
         monitor_name: Some(name.to_owned()),
         adapter_name: Some("Simulated Graphics Adapter".into()),
         desktop_mode: Some(DisplayMode {
@@ -406,6 +407,11 @@ fn mock_monitors(scenario: Scenario) -> serde_json::Map<String, Value> {
             width,
             height,
             refresh_hz: Some(refresh),
+            rotation: 0,
+        }),
+        physical_size_mm: Some(PhysicalSize {
+            width: width_mm,
+            height: height_mm,
         }),
     };
     let observation = match scenario {
@@ -420,8 +426,8 @@ fn mock_monitors(scenario: Scenario) -> serde_json::Map<String, Value> {
                 }],
             },
             vec![
-                details("Simulated 27 inch", 0, 2560, 1440, 144),
-                details("Simulated 32 inch", 2560, 3840, 2160, 60),
+                details("Simulated 27 inch", 0, 2560, 1440, 144, (597, 336)),
+                details("Simulated 32 inch", 2560, 3840, 2160, 60, (708, 398)),
             ],
         )),
         Scenario::Unknown => None,
@@ -441,9 +447,10 @@ mod monitor_tests {
     #[test]
     fn simulated_monitors_follow_the_resident_shape() {
         let normal = MockSection::new(Section::Monitors, Scenario::Normal).snapshot;
+        assert_eq!(normal.capability.unavailable_reason, None);
         assert_eq!(
-            normal.capability.unavailable_reason.as_deref(),
-            Some("read_only_section")
+            normal.desired_settings.values["layout_scale"].value,
+            "physical"
         );
         assert_eq!(normal.observed_context["simulated"], true);
         assert_eq!(normal.observed_context["discovery"], "observed");
@@ -462,12 +469,11 @@ mod monitor_tests {
             normal.observed_context["monitors"][1]["desktop_mode"]["width"],
             3840
         );
-        assert!(
-            normal
-                .actions
-                .iter()
-                .all(|action| action.unavailable_reason.as_deref() == Some("module_unimplemented"))
-        );
+        assert!(normal.actions.iter().all(|action| {
+            action.unavailable_reason.as_deref()
+                == (action.action_id != "monitors.set_layout_scale")
+                    .then_some("module_unimplemented")
+        }));
 
         let unknown = MockSection::new(Section::Monitors, Scenario::Unknown).snapshot;
         assert_eq!(unknown.observed_context["discovery"], "pending");
