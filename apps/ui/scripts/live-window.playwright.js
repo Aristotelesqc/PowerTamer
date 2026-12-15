@@ -22,11 +22,11 @@ async (page, {
   };
   const copy = {
     en: {
-      headings: { status: 'Status', general: 'General', 'keep-awake': 'Keep-awake', tiers: 'Tiers' },
+      headings: { status: 'Home', general: 'Settings', 'keep-awake': 'Keep-awake', tiers: 'Power tiers' },
       navigation: 'Navigation', menu: 'Menu', closeMenu: 'Close menu', simulated: 'Simulated data',
-      statusTier: 'Effective tier', signals: 'System signals', tierOverview: 'How the three tiers work',
+      statusTier: 'Effective power tier', signals: 'System signals', tierOverview: 'How the three tiers work',
       language: 'Language', tray: 'Show the PowerTamer tray icon', startup: 'Start with Windows',
-      awake: 'Keep the PC awake', competitors: 'Other keep-awake tools', tiers: 'Automatic tiers',
+      awake: 'Keep the PC awake', competitors: 'Other keep-awake tools', tiers: 'Automatic power tiers',
       awayIdle: 'Switch to Away after', followWindows: 'Match display turn-off timeout',
       drowsyPreset: 'Drowsy sensitivity', customLimits: 'Custom Drowsy limits',
       dwell: 'Low load needed for', confirm: 'Exit confirmation delay',
@@ -37,11 +37,11 @@ async (page, {
       obsoleteTiers: /Manual test lasts|Current value:|Source:/,
     },
     fr: {
-      headings: { status: 'État', general: 'Général', 'keep-awake': 'Maintien en éveil', tiers: 'Paliers' },
+      headings: { status: 'Accueil', general: 'Paramètres', 'keep-awake': 'Maintien en éveil', tiers: 'Paliers d’alimentation' },
       navigation: 'Navigation', menu: 'Menu', closeMenu: 'Fermer le menu', simulated: 'Données simulées',
-      statusTier: 'Palier en cours', signals: 'Signaux système', tierOverview: 'Fonctionnement des trois paliers',
+      statusTier: 'Palier d’alimentation en cours', signals: 'Signaux système', tierOverview: 'Fonctionnement des trois paliers',
       language: 'Langue', tray: 'Afficher l’icône PowerTamer dans la zone de notification', startup: 'Démarrer avec Windows',
-      awake: 'Garder le PC éveillé', competitors: 'Autres outils de maintien en éveil', tiers: 'Paliers automatiques',
+      awake: 'Garder le PC éveillé', competitors: 'Autres outils de maintien en éveil', tiers: 'Paliers d’alimentation automatiques',
       awayIdle: 'Passer en Absence après', followWindows: 'Selon le délai d’extinction de l’écran',
       drowsyPreset: 'Sensibilité de la somnolence', customLimits: 'Limites personnalisées de Somnolence',
       dwell: 'Faible charge pendant', confirm: 'Délai de confirmation avant la sortie',
