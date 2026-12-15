@@ -33,7 +33,9 @@ impl MonitorWorkerPool {
 
     /// Registers the callback that receives every monitor discovery result (once per pool).
     pub fn set_on_discovery(&self, cb: super::DiscoveryCallback) {
-        let _ = self.shared.on_discovery.set(cb);
+        if self.shared.on_discovery.set(Arc::clone(&cb)).is_ok() {
+            self.shared.start_presentation(cb);
+        }
     }
 
     #[cfg(windows)]
@@ -470,6 +472,7 @@ impl MonitorWorkerPool {
                 return;
             };
             state.shutting_down = true;
+            self.shared.presentation.close();
             clear_restore_followups(&mut state);
             let shared_auth_ok = can_authorize_shared(
                 &state.auth,

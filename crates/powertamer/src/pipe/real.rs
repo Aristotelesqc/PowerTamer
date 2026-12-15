@@ -74,6 +74,18 @@ pub(crate) enum MonitorsObservation {
 }
 
 impl MonitorsObservation {
+    /// When this observation has no details and `previous` observed the same topology, takes
+    /// over the details of `previous`.
+    pub(crate) fn keep_details_of(&mut self, previous: Option<&Self>) {
+        if let (Self::Observed(snapshot, details), Some(Self::Observed(old, old_details))) =
+            (&mut *self, previous)
+            && details.is_empty()
+            && snapshot == old
+        {
+            details.clone_from(old_details);
+        }
+    }
+
     pub(crate) fn from_result(
         result: Result<(&DiscoverySnapshot, &[MonitorDetails]), u32>,
     ) -> Self {
