@@ -452,6 +452,10 @@ mod monitor_tests {
             normal.desired_settings.values["layout_scale"].value,
             "physical"
         );
+        assert_eq!(
+            normal.desired_settings.values["layout_anchor"].value,
+            "start"
+        );
         assert_eq!(normal.observed_context["simulated"], true);
         assert_eq!(normal.observed_context["discovery"], "observed");
         assert_eq!(
@@ -471,8 +475,11 @@ mod monitor_tests {
         );
         assert!(normal.actions.iter().all(|action| {
             action.unavailable_reason.as_deref()
-                == (action.action_id != "monitors.set_layout_scale")
-                    .then_some("module_unimplemented")
+                == (!matches!(
+                    action.action_id.as_str(),
+                    "monitors.set_layout_scale" | "monitors.set_layout_anchor"
+                ))
+                .then_some("module_unimplemented")
         }));
 
         let unknown = MockSection::new(Section::Monitors, Scenario::Unknown).snapshot;
