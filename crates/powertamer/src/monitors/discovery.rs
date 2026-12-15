@@ -31,7 +31,8 @@ pub trait MonitorDiscovery: Send + Sync {
 pub mod win32 {
     use super::MonitorDiscovery;
     use crate::monitors::connection::{
-        ConnectionQuery, DisplayTarget, win32::query_display_targets,
+        ConnectionQuery, DisplayTarget,
+        win32::{physical_size_mm, query_display_targets},
     };
     use crate::monitors::identity::{
         DiscoverySnapshot, DisplayMode, MonitorDetails, RawDisplayOutput, RawMonitorDevice,
@@ -85,6 +86,12 @@ pub mod win32 {
                             resource_ids_equal(&target.resource_id, &monitor.resource_id)
                         })
                         .and_then(|target| target.monitor_name.clone()),
+                    physical_size_mm: targets
+                        .iter()
+                        .find(|target| {
+                            resource_ids_equal(&target.resource_id, &monitor.resource_id)
+                        })
+                        .and_then(|target| physical_size_mm(&target.resource_id)),
                     adapter_name: adapters
                         .iter()
                         .find(|(output, _)| output.eq_ignore_ascii_case(&monitor.display_name))
@@ -131,6 +138,14 @@ pub mod win32 {
             height: mode.dmPelsHeight,
             // 0 and 1 mean the hardware default rate.
             refresh_hz: (mode.dmDisplayFrequency > 1).then_some(mode.dmDisplayFrequency),
+            // SAFETY: For display devices, Windows fills the orientation in the same union view.
+            // DMDO_DEFAULT, DMDO_90, DMDO_180 and DMDO_270 are 0 to 3.
+            rotation: match unsafe { mode.Anonymous1.Anonymous2.dmDisplayOrientation } {
+                1 => 90,
+                2 => 180,
+                3 => 270,
+                _ => 0,
+            },
         })
     }
 

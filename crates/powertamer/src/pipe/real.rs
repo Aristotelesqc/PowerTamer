@@ -108,7 +108,10 @@ pub(crate) fn monitors_context(
                     "adapter_name": detail.adapter_name,
                     "desktop_mode": detail.desktop_mode.map(|mode| json!({
                         "x": mode.x, "y": mode.y, "width": mode.width, "height": mode.height,
-                        "refresh_hz": mode.refresh_hz,
+                        "refresh_hz": mode.refresh_hz, "rotation": mode.rotation,
+                    })),
+                    "physical_size_mm": detail.physical_size_mm.map(|size| json!({
+                        "width": size.width, "height": size.height,
                     })),
                 })
             }).collect::<Vec<_>>(),

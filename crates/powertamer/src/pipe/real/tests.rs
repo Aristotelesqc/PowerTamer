@@ -1605,7 +1605,7 @@ fn an_external_edit_refreshes_shared_intent_without_retargeting_the_local_reques
 #[test]
 fn monitors_publish_discovery_as_a_read_only_section() {
     use crate::monitors::identity::{
-        AmbiguousDisplay, DiscoveredMonitor, DisplayMode, MonitorDetails,
+        AmbiguousDisplay, DiscoveredMonitor, DisplayMode, MonitorDetails, PhysicalSize,
     };
     let live = LiveRequest::new();
     let dir = TempConfig::new();
@@ -1653,6 +1653,11 @@ fn monitors_publish_discovery_as_a_read_only_section() {
                 width: 2560,
                 height: 1440,
                 refresh_hz: Some(144),
+                rotation: 90,
+            }),
+            physical_size_mm: Some(PhysicalSize {
+                width: 597,
+                height: 336,
             }),
         }],
     ));
@@ -1668,7 +1673,11 @@ fn monitors_publish_discovery_as_a_read_only_section() {
     assert_eq!(observed["monitors"][0]["adapter_name"], Value::Null);
     assert_eq!(
         observed["monitors"][0]["desktop_mode"],
-        json!({"x": -2560, "y": 0, "width": 2560, "height": 1440, "refresh_hz": 144})
+        json!({"x": -2560, "y": 0, "width": 2560, "height": 1440, "refresh_hz": 144, "rotation": 90})
+    );
+    assert_eq!(
+        observed["monitors"][0]["physical_size_mm"],
+        json!({"width": 597, "height": 336})
     );
     assert_eq!(
         observed["ambiguous_displays"][0]["reason"],

@@ -42,6 +42,15 @@ pub struct MonitorDetails {
     pub adapter_name: Option<String>,
     /// Current desktop mode of the output.
     pub desktop_mode: Option<DisplayMode>,
+    /// Visible image size from the EDID, in millimetres, in the panel's native orientation.
+    pub physical_size_mm: Option<PhysicalSize>,
+}
+
+/// Image size of a monitor in millimetres.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PhysicalSize {
+    pub width: u32,
+    pub height: u32,
 }
 
 /// Desktop position, resolution and refresh rate of a display output.
@@ -54,6 +63,8 @@ pub struct DisplayMode {
     pub height: u32,
     /// `None` when Windows reports the hardware default instead of a rate.
     pub refresh_hz: Option<u32>,
+    /// Clockwise rotation of the desktop image in degrees: 0, 90, 180 or 270.
+    pub rotation: u16,
 }
 
 /// A display output or resource whose physical-to-interface mapping cannot be proven 1:1.

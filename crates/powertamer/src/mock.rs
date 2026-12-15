@@ -386,6 +386,7 @@ impl Scenario {
 fn mock_monitors(scenario: Scenario) -> serde_json::Map<String, Value> {
     use crate::monitors::identity::{
         AmbiguousDisplay, DiscoveredMonitor, DiscoverySnapshot, DisplayMode, MonitorDetails,
+        PhysicalSize,
     };
     use crate::pipe::real::{MonitorsObservation, monitors_context};
     let monitor = |index: u32, model: &str| DiscoveredMonitor {
@@ -397,7 +398,7 @@ fn mock_monitors(scenario: Scenario) -> serde_json::Map<String, Value> {
         state_flags: 1,
         physical_monitor_count: 1,
     };
-    let details = |name: &str, x, width, height, refresh| MonitorDetails {
+    let details = |name: &str, x, width, height, refresh, (width_mm, height_mm)| MonitorDetails {
         monitor_name: Some(name.to_owned()),
         adapter_name: Some("Simulated Graphics Adapter".into()),
         desktop_mode: Some(DisplayMode {
@@ -406,6 +407,11 @@ fn mock_monitors(scenario: Scenario) -> serde_json::Map<String, Value> {
             width,
             height,
             refresh_hz: Some(refresh),
+            rotation: 0,
+        }),
+        physical_size_mm: Some(PhysicalSize {
+            width: width_mm,
+            height: height_mm,
         }),
     };
     let observation = match scenario {
@@ -420,8 +426,8 @@ fn mock_monitors(scenario: Scenario) -> serde_json::Map<String, Value> {
                 }],
             },
             vec![
-                details("Simulated 27 inch", 0, 2560, 1440, 144),
-                details("Simulated 32 inch", 2560, 3840, 2160, 60),
+                details("Simulated 27 inch", 0, 2560, 1440, 144, (597, 336)),
+                details("Simulated 32 inch", 2560, 3840, 2160, 60, (708, 398)),
             ],
         )),
         Scenario::Unknown => None,
