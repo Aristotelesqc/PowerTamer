@@ -47,10 +47,11 @@ async (page, { geometry, revision, command, captures } = {}) => {
       { id: await select.getAttribute('id'), value });
   }
 
-  async function measure(scenario, theme) {
+  // The Monitors page has no cards: its blocks are the layout, the chosen monitor's header and its details.
+  async function measure(scenario, theme, blocks = main.locator('[data-ui-component="settings-card"]')) {
     reports.push(await adapter.run({
       page, scenario, component: 'Exploratory profiles and the Monitors page', revision, command,
-      subjects: { root: page.locator('html'), main, cards: adapter.all(main.locator('[data-ui-component="settings-card"]')) },
+      subjects: { root: page.locator('html'), main, cards: adapter.all(blocks) },
       states: [{ name: 'visible' }],
       invariants: [
         { id: 'no-window-overflow', kind: 'no-overflow', subject: 'root', axis: 'inline' },
@@ -114,11 +115,34 @@ async (page, { geometry, revision, command, captures } = {}) => {
   // Keyboard order follows the drawing: the portrait monitor on the left comes first and starts selected.
   await monitorTitle('Example 24').waitFor();
   // Fluent isolates placeables with invisible marks, so values match by pattern.
-  await main.getByText(/^\W*1080\W+×\W+1920\W*$/).waitFor();
+  const monitorBlocks = main.locator('.layout, .monitor-header, .pt-expander');
+  const summary = main.locator('.monitor-summary');
+  const details = main.getByRole('button', { name: /^(Details|Détails)$/ });
+  const facts = main.locator('.facts');
+  await summary.filter({ hasText: /^\W*24\W+in\W+·\W+1080\W+×\W+1920\W+·\W+60\W+Hz\W+·\W+Portrait\W*$/ }).waitFor();
+  // The details are folded by default, open from the keyboard and list only known facts.
+  if (await details.getAttribute('aria-expanded') !== 'false' || await facts.isVisible()) {
+    throw new Error('The details are collapsed by default');
+  }
+  await details.focus();
+  await page.keyboard.press('Enter');
+  await facts.waitFor();
+  if (await details.getAttribute('aria-expanded') !== 'true') throw new Error('Enter opens the details');
+  await facts.getByText('Physical size', { exact: true }).waitFor();
+  await facts.getByText(/^\W*531\W+×\W+299\W+mm\W*$/).waitFor();
+  await facts.getByText(/^\W*-1080\W*,\W+-240\W*$/).waitFor();
+  await facts.getByText('Windows output', { exact: true }).waitFor();
+  await measure('monitors-details-en-light', 'light', monitorBlocks);
+  await page.keyboard.press('Space');
+  await facts.waitFor({ state: 'hidden' });
+  if (await main.locator('[data-ui-component="settings-card"]', { hasText: 'Graphics adapter' }).count()) {
+    throw new Error('Facts are not cards');
+  }
   await layout.getByRole('radio', { name: 'Example 24' }).focus();
   await page.keyboard.press('ArrowRight');
   await monitorTitle('Example 27').waitFor();
-  await main.getByText(/^\W*144\W+Hz$/).waitFor();
+  await summary.filter({ hasText: /^\W*27\W+in\W+·\W+2560\W+×\W+1440\W+·\W+144\W+Hz\W*$/ }).waitFor();
+  if (/Portrait|Landscape/.test(await summary.innerText())) throw new Error('A native orientation is not worth a word');
   await layout.locator('label', { hasText: 'Example 24' }).click();
   await monitorTitle('Example 24').waitFor();
   if (await selector.count()) throw new Error('The integrated Monitors page has no machine scenario');
@@ -141,7 +165,7 @@ async (page, { geometry, revision, command, captures } = {}) => {
   await measureLayout('monitors-layout-real-end-en-light');
   await setChoice(alignment, 'start');
   await measureLayout('monitors-layout-en-light');
-  await measure('monitors-en-light', 'light');
+  await measure('monitors-en-light', 'light', monitorBlocks);
 
   await visit(/^Settings$/);
   await language.selectOption('fr');
@@ -160,11 +184,14 @@ async (page, { geometry, revision, command, captures } = {}) => {
   await visit(/^Écrans/, 480, 200);
   await main.getByRole('radiogroup', { name: 'Disposition des écrans' }).locator('label', { hasText: 'Example 27' }).click();
   await main.getByRole('heading', { level: 2, name: 'Example 27', exact: true }).waitFor();
-  await main.getByText('Fréquence de rafraîchissement', { exact: true }).waitFor();
+  await main.locator('.monitor-summary').filter({ hasText: /^\W*27\W+po\W+·\W+2560\W+×\W+1440\W+·\W+144\W+Hz\W*$/ }).waitFor();
+  await main.getByRole('button', { name: 'Détails', exact: true }).click();
+  await main.locator('.facts').getByText('Fréquence de rafraîchissement', { exact: true }).waitFor();
+  await main.locator('.facts').getByText('Position sur le bureau', { exact: true }).waitFor();
   await main.getByRole('combobox', { name: 'Échelle', exact: true }).waitFor();
   await main.getByRole('combobox', { name: 'Alignement', exact: true }).waitFor();
   await measureLayout('monitors-layout-fr-dark-480-200');
-  await measure('monitors-fr-dark-480-200', 'dark');
+  await measure('monitors-fr-dark-480-200', 'dark', monitorBlocks);
 
   return { status: reports.every(({ status }) => status === 'pass') ? 'pass' : 'fail',
     summary: reports.flatMap(({ summary }) => summary), reports, screenshots };

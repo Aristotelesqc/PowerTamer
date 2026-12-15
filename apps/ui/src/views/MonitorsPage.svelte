@@ -4,6 +4,7 @@
   import InfoBar from '../components/InfoBar.svelte';
   import Select from '../components/Select.svelte';
   import SettingsCard from '../components/SettingsCard.svelte';
+  import SettingsExpander from '../components/SettingsExpander.svelte';
   import { t } from '../i18n.svelte';
   import type { PatchSetting, SectionSnapshot } from '../section-client';
   import {
@@ -46,7 +47,41 @@
   let identifying = $state(false);
 
   const label = (item: Monitor) => labels.get(item.resource_id) ?? item.display_name;
-  const unknown = (value: string | null | undefined) => value ?? t('monitors-unknown');
+  let detailsOpen = $state(false);
+
+  const orientationKeys: Record<Rotation, string> = {
+    0: 'monitors-landscape', 90: 'monitors-portrait', 180: 'monitors-landscape-flipped', 270: 'monitors-portrait-flipped',
+  };
+  // Known facts only; numbers go in as text so Fluent applies no grouping.
+  const dimensions = (width: number, height: number) =>
+    t('monitors-dimensions', { width: String(width), height: String(height) });
+  const diagonal = (item: Monitor) => item.physical_size_mm
+    ? Math.round(Math.hypot(item.physical_size_mm.width, item.physical_size_mm.height) / 25.4) : 0;
+  const summaryOf = (item: Monitor) => {
+    const mode = item.desktop_mode;
+    return [
+      diagonal(item) > 0 ? t('monitors-diagonal', { inches: String(diagonal(item)) }) : '',
+      mode ? dimensions(mode.width, mode.height) : '',
+      mode?.refresh_hz ? t('monitors-refresh-value', { rate: String(mode.refresh_hz) }) : '',
+      mode && mode.rotation !== 0 ? t(orientationKeys[mode.rotation]) : '',
+    ].filter(Boolean).join(' · ');
+  };
+  const detailsOf = (item: Monitor): [string, string][] => {
+    const mode = item.desktop_mode;
+    const size = item.physical_size_mm;
+    return ([
+      [t('monitors-physical-size'), size ? t('monitors-size-mm', {
+        width: String(Math.round(size.width)), height: String(Math.round(size.height)),
+      }) : ''],
+      [t('monitors-resolution'), mode ? dimensions(mode.width, mode.height) : ''],
+      [t('monitors-refresh'), mode?.refresh_hz ? t('monitors-refresh-value', { rate: String(mode.refresh_hz) }) : ''],
+      [t('monitors-orientation'), mode ? t(orientationKeys[mode.rotation]) : ''],
+      [t('monitors-position'), mode ? t('monitors-position-value', { x: String(mode.x), y: String(mode.y) }) : ''],
+      [t('monitors-adapter'), item.adapter_name ?? ''],
+      [t('monitors-model'), item.edid_model_id ?? ''],
+      [t('monitors-output'), item.display_name],
+    ] as [string, string][]).filter(([, value]) => value !== '');
+  };
 
   // The defaults are inherited, so resetting the section has nothing left to restore.
   const save = (field: 'layout_scale' | 'layout_anchor', value: string, initial: string) =>
@@ -137,26 +172,18 @@
       dismiss={{ label: t('ui-dismiss-notice'), onclick: () => { failure = undefined; } }} />
   {/if}
   {#if selected}
-    <h2 class="monitor-title">{label(selected)}</h2>
-    <SettingsCard title={t('monitors-adapter')}>
-      <span class="value">{unknown(selected.adapter_name)}</span>
-    </SettingsCard>
-    <SettingsCard title={t('monitors-resolution')}>
-      <span class="value u-tabular">{selected.desktop_mode ? t('monitors-dimensions', {
-        // Ungrouped, as Windows writes resolutions.
-        width: String(selected.desktop_mode.width), height: String(selected.desktop_mode.height),
-      }) : t('monitors-unknown')}</span>
-    </SettingsCard>
-    <SettingsCard title={t('monitors-refresh')}>
-      <span class="value u-tabular">{selected.desktop_mode?.refresh_hz
-        ? t('monitors-refresh-value', { rate: selected.desktop_mode.refresh_hz }) : t('monitors-unknown')}</span>
-    </SettingsCard>
-    <SettingsCard title={t('monitors-model')}>
-      <span class="value">{unknown(selected.edid_model_id)}</span>
-    </SettingsCard>
-    <SettingsCard title={t('monitors-output')}>
-      <span class="value">{selected.display_name}</span>
-    </SettingsCard>
+    <header class="monitor-header">
+      <h2 class="monitor-title">{label(selected)}</h2>
+      {#if summaryOf(selected)}<p class="monitor-summary u-tabular">{summaryOf(selected)}</p>{/if}
+    </header>
+    <SettingsExpander title={t('monitors-details')} expanded={detailsOpen}
+      onRequestExpanded={(value) => { detailsOpen = value; }}>
+      <dl class="facts u-tabular">
+        {#each detailsOf(selected) as [name, value] (name)}
+          <div class="fact"><dt>{name}</dt><dd>{value}</dd></div>
+        {/each}
+      </dl>
+    </SettingsExpander>
   {/if}
 {/if}
 {#if discovery.state === 'observed' && discovery.ambiguous.length > 0}
@@ -323,16 +350,54 @@
     gap: var(--space-2);
   }
 
+  .monitor-header {
+    display: grid;
+    margin-block-start: var(--space-4);
+  }
+
   .monitor-title {
-    margin-block: var(--space-4) 0;
+    margin: 0;
     font-size: var(--text-size-body-strong);
     font-weight: var(--weight-semibold);
     line-height: var(--leading-body-strong);
   }
 
-  .value {
+  .monitor-summary {
+    margin: 0;
     color: var(--text-secondary);
     overflow-wrap: anywhere;
+  }
+
+  /* Label and value in two columns; one column when the page is narrow or zoomed. */
+  .facts {
+    display: grid;
+    grid-template-columns: max-content minmax(0, 1fr);
+    gap: var(--space-2) var(--space-4);
+    margin: 0;
+  }
+
+  .fact {
+    display: contents;
+  }
+
+  .facts dt {
+    color: var(--text-secondary);
+  }
+
+  .facts dd {
+    margin: 0;
+    overflow-wrap: anywhere;
+  }
+
+  @media (width <= 30em) {
+    .facts {
+      grid-template-columns: minmax(0, 1fr);
+      gap: 0;
+    }
+
+    .fact dd {
+      margin-block-end: var(--space-2);
+    }
   }
 
   @media (forced-colors: active) {
