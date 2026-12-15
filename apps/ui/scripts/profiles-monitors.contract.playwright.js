@@ -34,6 +34,19 @@ async (page, { geometry, revision, command, captures } = {}) => {
     }));
   }
 
+  // The width of the portrait monitor relative to the landscape one: real size and Windows pixels differ.
+  async function proportion() {
+    const widths = await Promise.all(['Example 24', 'Example 27'].map(async (name) =>
+      (await layout.locator('label', { hasText: name }).boundingBox()).width));
+    return widths[0] / widths[1];
+  }
+
+  async function setChoice(select, value) {
+    await select.selectOption(value);
+    await page.waitForFunction(({ id, value }) => document.getElementById(id)?.value === value,
+      { id: await select.getAttribute('id'), value });
+  }
+
   async function measure(scenario, theme) {
     reports.push(await adapter.run({
       page, scenario, component: 'Exploratory profiles and the Monitors page', revision, command,
@@ -109,6 +122,24 @@ async (page, { geometry, revision, command, captures } = {}) => {
   await layout.locator('label', { hasText: 'Example 24' }).click();
   await monitorTitle('Example 24').waitFor();
   if (await selector.count()) throw new Error('The integrated Monitors page has no machine scenario');
+  const scale = main.getByRole('combobox', { name: 'Scale', exact: true });
+  const alignment = main.getByRole('combobox', { name: 'Alignment', exact: true });
+  await scale.waitFor();
+  await alignment.waitFor();
+  if (await scale.inputValue() !== 'physical' || await alignment.inputValue() !== 'start') {
+    throw new Error('Real size and the top edge are the defaults');
+  }
+  const real = await proportion();
+  await measureLayout('monitors-layout-real-en-light');
+  await setChoice(scale, 'windows');
+  if (!await alignment.isDisabled()) throw new Error('The alignment applies to real size only');
+  const pixels = await proportion();
+  if (Math.abs(real - pixels) < 0.02) throw new Error(`Switching the scale must change the tile proportions: ${real} and ${pixels}`);
+  await measureLayout('monitors-layout-windows-en-light');
+  await setChoice(scale, 'physical');
+  await setChoice(alignment, 'end');
+  await measureLayout('monitors-layout-real-end-en-light');
+  await setChoice(alignment, 'start');
   await measureLayout('monitors-layout-en-light');
   await measure('monitors-en-light', 'light');
 
@@ -130,6 +161,8 @@ async (page, { geometry, revision, command, captures } = {}) => {
   await main.getByRole('radiogroup', { name: 'Disposition des écrans' }).locator('label', { hasText: 'Example 27' }).click();
   await main.getByRole('heading', { level: 2, name: 'Example 27', exact: true }).waitFor();
   await main.getByText('Fréquence de rafraîchissement', { exact: true }).waitFor();
+  await main.getByRole('combobox', { name: 'Échelle', exact: true }).waitFor();
+  await main.getByRole('combobox', { name: 'Alignement', exact: true }).waitFor();
   await measureLayout('monitors-layout-fr-dark-480-200');
   await measure('monitors-fr-dark-480-200', 'dark');
 

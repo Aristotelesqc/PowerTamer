@@ -12,6 +12,12 @@ export interface DisplayMode {
 
 export type Rotation = 0 | 90 | 180 | 270;
 
+/** The panel's size in millimetres, in its native orientation. */
+export interface PhysicalSize {
+  width: number;
+  height: number;
+}
+
 export interface Monitor {
   resource_id: string;
   display_name: string;
@@ -19,6 +25,7 @@ export interface Monitor {
   monitor_name: string | null;
   adapter_name: string | null;
   desktop_mode: DisplayMode | null;
+  physical_size_mm: PhysicalSize | null;
 }
 
 export interface AmbiguousDisplay {
@@ -68,6 +75,13 @@ function displayMode(value: unknown): DisplayMode | null {
   return { x, y, width, height, refresh_hz: refresh && refresh > 0 ? refresh : null, rotation: rotation(mode.rotation) };
 }
 
+function physicalSize(value: unknown): PhysicalSize | null {
+  const size = record(value);
+  const [width, height] = [size?.width, size?.height];
+  return typeof width === 'number' && typeof height === 'number' && Number.isFinite(width) && Number.isFinite(height) &&
+    width > 0 && height > 0 ? { width, height } : null;
+}
+
 function monitor(value: unknown): Monitor | undefined {
   const item = record(value);
   const resource_id = text(item?.resource_id);
@@ -79,6 +93,7 @@ function monitor(value: unknown): Monitor | undefined {
     monitor_name: text(item.monitor_name),
     adapter_name: text(item.adapter_name),
     desktop_mode: displayMode(item.desktop_mode),
+    physical_size_mm: physicalSize(item.physical_size_mm),
   };
 }
 
@@ -97,23 +112,142 @@ export function readDiscovery(context: Record<string, unknown>): Discovery {
   return { state: 'observed', monitors: list(context.monitors, monitor), ambiguous: list(context.ambiguous_displays, ambiguous) };
 }
 
-export function layOut(monitors: readonly Monitor[]): Layout {
-  const placed = monitors.filter((item): item is Monitor & { desktop_mode: DisplayMode } => item.desktop_mode !== null);
+export type LayoutScale = 'physical' | 'windows';
+/** Which edge of a neighbour stays fixed when Windows shows no exact alignment. */
+export type LayoutAnchor = 'start' | 'center' | 'end';
+
+export interface LayoutOptions {
+  /** Windows pixels (default) or real size. */
+  scale?: LayoutScale;
+  anchor?: LayoutAnchor;
+}
+
+type Placeable = Monitor & { desktop_mode: DisplayMode };
+
+/** A rectangle in layout units: pixels in Windows mode, millimetres at real size. */
+interface Box {
+  monitor: Placeable;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+/** Pixel tolerance of an exact alignment in Windows. */
+const ALIGNED = 1;
+
+const median = (values: readonly number[]): number | undefined => {
+  if (values.length === 0) return;
+  const sorted = [...values].sort((a, b) => a - b);
+  const middle = sorted.length >> 1;
+  return sorted.length % 2 ? sorted[middle] : (sorted[middle - 1]! + sorted[middle]!) / 2;
+};
+
+const turned = (mode: DisplayMode) => mode.rotation === 90 || mode.rotation === 270;
+
+const overlaps = (a: Box, b: Box): boolean => {
+  const slack = 1e-6;
+  return a.x < b.x + b.width - slack && b.x < a.x + a.width - slack &&
+    a.y < b.y + b.height - slack && b.y < a.y + a.height - slack;
+};
+
+/** Which side of `from` the monitor `to` touches, when they share an edge with a positive overlap length. */
+function side(from: DisplayMode, to: DisplayMode): 'right' | 'left' | 'below' | 'above' | undefined {
+  const rows = Math.min(from.y + from.height, to.y + to.height) - Math.max(from.y, to.y);
+  const columns = Math.min(from.x + from.width, to.x + to.width) - Math.max(from.x, to.x);
+  if (rows > 0 && to.x === from.x + from.width) return 'right';
+  if (rows > 0 && to.x + to.width === from.x) return 'left';
+  if (columns > 0 && to.y === from.y + from.height) return 'below';
+  if (columns > 0 && to.y + to.height === from.y) return 'above';
+}
+
+/** Each monitor's rectangle at real size, placed against the monitors it touches in Windows. */
+function realSize(placed: readonly Placeable[], anchor: LayoutAnchor): Box[] {
+  const known = placed.flatMap(({ desktop_mode: mode, physical_size_mm: mm }) =>
+    mm ? [(turned(mode) ? mm.height : mm.width) / mode.width] : []);
+  const fallback = median(known) ?? 1;
+  const size = ({ desktop_mode: mode, physical_size_mm: mm }: Placeable) => {
+    if (!mm) return { width: mode.width * fallback, height: mode.height * fallback };
+    return turned(mode) ? { width: mm.height, height: mm.width } : { width: mm.width, height: mm.height };
+  };
+  const primary = placed.find(({ desktop_mode: mode }) => mode.x === 0 && mode.y === 0) ?? placed[0]!;
+  const boxes = new Map<Placeable, Box>([[primary, { monitor: primary, x: 0, y: 0, ...size(primary) }]]);
+  const queue = [primary];
+  for (let head = 0; head < queue.length; head += 1) {
+    const from = queue[head]!;
+    const base = boxes.get(from)!;
+    const a = from.desktop_mode;
+    const perPixel = base.width / a.width;
+    for (const next of placed) {
+      if (boxes.has(next)) continue;
+      const b = next.desktop_mode;
+      const where = side(a, b);
+      if (!where) continue;
+      const box: Box = { monitor: next, x: 0, y: 0, ...size(next) };
+      const sideBySide = where === 'right' || where === 'left';
+      // Along the shared edge, in the axis across the placement direction.
+      const [start, length, origin, otherStart, otherLength] = sideBySide
+        ? [a.y, a.height, base.y, b.y, b.height] : [a.x, a.width, base.x, b.x, b.width];
+      const [span, other] = sideBySide ? [base.height, box.height] : [base.width, box.width];
+      const startGap = otherStart - start;
+      const endGap = otherStart + otherLength - (start + length);
+      const centreGap = startGap + (otherLength - length) / 2;
+      let along: number;
+      if (Math.abs(startGap) <= ALIGNED) along = origin;
+      else if (Math.abs(endGap) <= ALIGNED) along = origin + span - other;
+      else if (Math.abs(centreGap) <= ALIGNED) along = origin + (span - other) / 2;
+      else if (anchor === 'end') along = origin + span + endGap * perPixel - other;
+      else if (anchor === 'center') along = origin + (span - other) / 2 + centreGap * perPixel;
+      else along = origin + startGap * perPixel;
+      if (sideBySide) {
+        box.y = along;
+        box.x = where === 'right' ? base.x + base.width : base.x - box.width;
+      } else {
+        box.x = along;
+        box.y = where === 'below' ? base.y + base.height : base.y - box.height;
+      }
+      // Panels of different sizes can collide further along; push outward until the way is clear.
+      for (let blocker = [...boxes.values()].find((item) => overlaps(box, item)); blocker;
+        blocker = [...boxes.values()].find((item) => overlaps(box, item))) {
+        if (where === 'right') box.x = blocker.x + blocker.width;
+        else if (where === 'left') box.x = blocker.x - box.width;
+        else if (where === 'below') box.y = blocker.y + blocker.height;
+        else box.y = blocker.y - box.height;
+      }
+      boxes.set(next, box);
+      queue.push(next);
+    }
+  }
+  const origin = primary.desktop_mode;
+  return placed.map((item) => boxes.get(item) ?? {
+    // Not connected to the primary: keep the pixel offset from it.
+    monitor: item, x: (item.desktop_mode.x - origin.x) * fallback, y: (item.desktop_mode.y - origin.y) * fallback,
+    ...size(item),
+  });
+}
+
+export function layOut(monitors: readonly Monitor[], { scale = 'windows', anchor = 'start' }: LayoutOptions = {}): Layout {
+  const placed = monitors.filter((item): item is Placeable => item.desktop_mode !== null);
   const unplaced = monitors.filter(({ desktop_mode }) => desktop_mode === null);
   if (placed.length === 0) return { ratio: 16 / 9, tiles: [], unplaced };
-  const left = Math.min(...placed.map(({ desktop_mode: mode }) => mode.x));
-  const top = Math.min(...placed.map(({ desktop_mode: mode }) => mode.y));
-  const width = Math.max(...placed.map(({ desktop_mode: mode }) => mode.x + mode.width)) - left;
-  const height = Math.max(...placed.map(({ desktop_mode: mode }) => mode.y + mode.height)) - top;
+  const boxes: Box[] = scale === 'physical' ? realSize(placed, anchor) : placed.map((item) => ({
+    monitor: item, x: item.desktop_mode.x, y: item.desktop_mode.y,
+    width: item.desktop_mode.width, height: item.desktop_mode.height,
+  }));
+  const left = Math.min(...boxes.map(({ x }) => x));
+  const top = Math.min(...boxes.map(({ y }) => y));
+  const width = Math.max(...boxes.map((box) => box.x + box.width)) - left;
+  const height = Math.max(...boxes.map((box) => box.y + box.height)) - top;
   // Keyboard order follows the drawing: left to right, then top to bottom.
-  const ordered = [...placed].sort((a, b) => a.desktop_mode.x - b.desktop_mode.x || a.desktop_mode.y - b.desktop_mode.y);
-  const tiles = ordered.map(({ desktop_mode: mode, ...rest }) => ({
-    monitor: { ...rest, desktop_mode: mode },
-    left: (mode.x - left) / width * 100,
-    top: (mode.y - top) / height * 100,
-    width: mode.width / width * 100,
-    height: mode.height / height * 100,
-    rotation: mode.rotation,
+  const key = (value: number) => Math.round(value * 1000);
+  const ordered = [...boxes].sort((a, b) => key(a.x) - key(b.x) || key(a.y) - key(b.y));
+  const tiles = ordered.map((box) => ({
+    monitor: box.monitor,
+    left: (box.x - left) / width * 100,
+    top: (box.y - top) / height * 100,
+    width: box.width / width * 100,
+    height: box.height / height * 100,
+    rotation: box.monitor.desktop_mode.rotation,
   }));
   return { ratio: width / height, tiles, unplaced };
 }
@@ -124,8 +258,8 @@ export function monitorTitle(item: Monitor): string {
 }
 
 /** Titles by resource id. Identical monitors get a number in layout order, as Windows numbers outputs. */
-export function monitorLabels(monitors: readonly Monitor[]): ReadonlyMap<string, string> {
-  const { tiles, unplaced } = layOut(monitors);
+export function monitorLabels(monitors: readonly Monitor[], options?: LayoutOptions): ReadonlyMap<string, string> {
+  const { tiles, unplaced } = layOut(monitors, options);
   const ordered = [...tiles.map(({ monitor }) => monitor), ...unplaced];
   const counts = new Map<string, number>();
   for (const item of ordered) counts.set(monitorTitle(item), (counts.get(monitorTitle(item)) ?? 0) + 1);

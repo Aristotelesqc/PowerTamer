@@ -9,9 +9,9 @@ const action = (action_id, unavailable_reason = null) => ({
   action_id, allowed: unavailable_reason === null, unavailable_reason,
 });
 
-const monitor = (index, edid_model_id, monitor_name, desktop_mode) => ({
+const monitor = (index, edid_model_id, monitor_name, desktop_mode, physical_size_mm) => ({
   resource_id: `monitor:EXAMPLE#${index}`, display_name: `\\\\.\\DISPLAY${index}`, edid_model_id,
-  physical_monitor_count: 1, monitor_name, adapter_name: 'Example Graphics Adapter', desktop_mode,
+  physical_monitor_count: 1, monitor_name, adapter_name: 'Example Graphics Adapter', desktop_mode, physical_size_mm,
 });
 
 export function realSettingsSnapshots(connection_epoch = '1') {
@@ -64,14 +64,20 @@ export function realSettingsSnapshots(connection_epoch = '1') {
         },
       ],
     }, [action('keepAwake.set_enabled')]),
-    monitors: snapshot('monitors', {}, {
+    monitors: snapshot('monitors', {
+      layout_scale: setting('physical', 0, 'hardware_baseline'),
+      layout_anchor: setting('start', 0, 'hardware_baseline'),
+    }, {
       discovery: 'observed', discovery_error: null,
       monitors: [
-        monitor('1', 'EXA0027', 'Example 27', { x: 0, y: 0, width: 2560, height: 1440, refresh_hz: 144, rotation: 0 }),
-        monitor('2', 'EXA0024', 'Example 24', { x: -1080, y: -240, width: 1080, height: 1920, refresh_hz: 60, rotation: 90 }),
+        monitor('1', 'EXA0027', 'Example 27', { x: 0, y: 0, width: 2560, height: 1440, refresh_hz: 144, rotation: 0 }, { width: 597, height: 336 }),
+        monitor('2', 'EXA0024', 'Example 24', { x: -1080, y: -240, width: 1080, height: 1920, refresh_hz: 60, rotation: 90 }, { width: 531, height: 299 }),
       ],
       ambiguous_displays: [],
-    }, ['monitors.set_opt_in', 'monitors.restore_now', 'monitors.forget_record'].map((id) => action(id, 'module_unimplemented')), 'read_only_section'),
+    }, [
+      action('monitors.set_layout_scale'), action('monitors.set_layout_anchor'),
+      ...['monitors.set_opt_in', 'monitors.restore_now', 'monitors.forget_record'].map((id) => action(id, 'module_unimplemented')),
+    ]),
     tiers: snapshot('tiers', Object.fromEntries(Object.entries({
       enabled: false, drowsy_dwell_sec: 120, drowsy_enter_core_pct: 25, drowsy_exit_core_pct: 50,
       drowsy_enter_total_pct: 10, drowsy_exit_total_pct: 20, drowsy_enter_busy_cores: 0.5,

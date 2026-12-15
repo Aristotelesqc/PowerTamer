@@ -2,17 +2,41 @@
   import { invoke, isTauri } from '@tauri-apps/api/core';
   import Button from '../components/Button.svelte';
   import InfoBar from '../components/InfoBar.svelte';
+  import Select from '../components/Select.svelte';
   import SettingsCard from '../components/SettingsCard.svelte';
   import { t } from '../i18n.svelte';
-  import type { SectionSnapshot } from '../section-client';
-  import { layOut, monitorLabels, readDiscovery, type Monitor, type Rotation } from './monitors-layout';
+  import type { PatchSetting, SectionSnapshot } from '../section-client';
+  import {
+    layOut, monitorLabels, readDiscovery, type LayoutAnchor, type LayoutScale, type Monitor, type Rotation,
+  } from './monitors-layout';
+  import { readOnlyReason } from './section-presentation';
 
-  let { snapshot }: { snapshot: SectionSnapshot } = $props();
+  let { snapshot, busy, patch }: { snapshot: SectionSnapshot; busy: boolean; patch: PatchSetting } = $props();
   const group = $props.id();
   const discovery = $derived(readDiscovery(snapshot.observed_context));
   const monitors = $derived(discovery.state === 'observed' ? discovery.monitors : []);
-  const layout = $derived(layOut(monitors));
-  const labels = $derived(monitorLabels(monitors));
+  const scaleSetting = $derived(snapshot.desired_settings.values.layout_scale);
+  const anchorSetting = $derived(snapshot.desired_settings.values.layout_anchor);
+  // Real size and the top edge are the defaults, also when the core has not published the setting.
+  const scale = $derived<LayoutScale>(scaleSetting?.value === 'windows' ? 'windows' : 'physical');
+  const anchor = $derived<LayoutAnchor>(anchorSetting?.value === 'center' || anchorSetting?.value === 'end'
+    ? anchorSetting.value : 'start');
+  const scaleLocked = $derived(busy || !scaleSetting ||
+    !!readOnlyReason(snapshot, scaleSetting, 'monitors.set_layout_scale'));
+  // The alignment only matters at real size.
+  const anchorLocked = $derived(busy || scale === 'windows' || !anchorSetting ||
+    !!readOnlyReason(snapshot, anchorSetting, 'monitors.set_layout_anchor'));
+  const layout = $derived(layOut(monitors, { scale, anchor }));
+  const labels = $derived(monitorLabels(monitors, { scale, anchor }));
+  const scaleOptions = $derived([
+    { value: 'physical', label: t('monitors-scale-physical') },
+    { value: 'windows', label: t('monitors-scale-windows') },
+  ]);
+  const anchorOptions = $derived([
+    { value: 'start', label: t('monitors-anchor-start') },
+    { value: 'center', label: t('monitors-anchor-center') },
+    { value: 'end', label: t('monitors-anchor-end') },
+  ]);
   // Simulated monitors do not match this computer's displays, so nothing is drawn on them.
   const simulated = $derived(snapshot.capability.simulated === true || snapshot.observed_context.simulated === true);
   let chosen = $state<string>();
@@ -23,6 +47,10 @@
 
   const label = (item: Monitor) => labels.get(item.resource_id) ?? item.display_name;
   const unknown = (value: string | null | undefined) => value ?? t('monitors-unknown');
+
+  // The defaults are inherited, so resetting the section has nothing left to restore.
+  const save = (field: 'layout_scale' | 'layout_anchor', value: string, initial: string) =>
+    void patch(snapshot, field, value === initial ? { op: 'inherit' } : { op: 'override', value });
 
   async function identify(): Promise<void> {
     if (identifying) return;
@@ -88,6 +116,12 @@
           {/each}
         </div>
       {/if}
+    </div>
+    <div class="options">
+      <Select label={t('monitors-scale')} value={scale} options={scaleOptions} disabled={scaleLocked}
+        onRequestChange={(value) => save('layout_scale', value, 'physical')} />
+      <Select label={t('monitors-anchor')} value={anchor} options={anchorOptions} disabled={anchorLocked}
+        onRequestChange={(value) => save('layout_anchor', value, 'start')} />
     </div>
     <div class="commands">
       {#if isTauri() && !simulated && layout.tiles.length > 0}
@@ -274,6 +308,12 @@
   .tile:has(input:focus-visible) .screen {
     outline: var(--focus-width) solid var(--focus-outer);
     outline-offset: var(--focus-offset);
+  }
+
+  .options {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-4);
   }
 
   .commands {

@@ -351,7 +351,7 @@
             ]),
           ]} />
         {:else if page === 'monitors'}
-          <MonitorsPage {snapshot} />
+          <MonitorsPage {snapshot} {busy} patch={client.patch} />
         {:else if page === 'keepAwake'}
           <KeepAwakePage {snapshot} {busy} patch={client.patch} />
           <SectionReset {snapshot} {busy} patchMany={client.patchMany} items={[
