@@ -243,14 +243,12 @@ pub(crate) struct MockTrayView {
 impl MockSection {
     fn new(section: Section, scenario: Scenario) -> Self {
         let reason = match (section, scenario) {
-            (Section::Monitors | Section::Cpu | Section::Gpu | Section::Profiles, _) => {
-                Some("module_unimplemented")
-            }
+            (Section::Cpu | Section::Gpu | Section::Profiles, _) => Some("module_unimplemented"),
             (_, Scenario::Unsupported) => Some("unsupported_hardware"),
             (_, Scenario::Conflict) => Some("external_owner"),
             (_, Scenario::Degraded) => Some("subsystem_degraded"),
             (_, Scenario::Unknown) => Some("evidence_unknown"),
-            (Section::Status, Scenario::Normal) => Some("read_only_section"),
+            (Section::Status | Section::Monitors, Scenario::Normal) => Some("read_only_section"),
             (_, Scenario::Normal) => None,
         };
         let write_role = match reason {
@@ -273,6 +271,7 @@ impl MockSection {
             }),
             Section::KeepAwake => json!({"competing_keep_awake": null}),
             Section::General => json!({"locale_scope": LOCALE_SCOPE}),
+            Section::Monitors => Value::Object(mock_monitors(scenario)),
             _ => json!({}),
         };
         observed["simulated"] = json!(true);
@@ -378,5 +377,105 @@ impl Scenario {
             Self::Conflict => "conflict",
             Self::Unknown => "unknown",
         }
+    }
+}
+
+/// Simulated `monitors.observed_context`, in the resident core's shape. Normal shows two
+/// unambiguous monitors and one clone-mode display; Unknown has not discovered yet; Degraded
+/// reports a failed enumeration; the other scenarios found no monitor.
+fn mock_monitors(scenario: Scenario) -> serde_json::Map<String, Value> {
+    use crate::monitors::identity::{
+        AmbiguousDisplay, DiscoveredMonitor, DiscoverySnapshot, DisplayMode, MonitorDetails,
+    };
+    use crate::pipe::real::{MonitorsObservation, monitors_context};
+    let monitor = |index: u32, model: &str| DiscoveredMonitor {
+        display_name: format!("\\\\.\\DISPLAY{index}"),
+        resource_id: format!(
+            "\\\\?\\DISPLAY#{model}#5&10000000&0&UID{index}#{{e6f07b5f-ee97-4a90-b076-33f57bf4eaa7}}"
+        ),
+        edid_model_id: Some(model.to_owned()),
+        state_flags: 1,
+        physical_monitor_count: 1,
+    };
+    let details = |name: &str, x, width, height, refresh| MonitorDetails {
+        monitor_name: Some(name.to_owned()),
+        adapter_name: Some("Simulated Graphics Adapter".into()),
+        desktop_mode: Some(DisplayMode {
+            x,
+            y: 0,
+            width,
+            height,
+            refresh_hz: Some(refresh),
+        }),
+    };
+    let observation = match scenario {
+        Scenario::Normal => Some(MonitorsObservation::Observed(
+            DiscoverySnapshot {
+                monitors: vec![monitor(1, "SIM0001"), monitor(2, "SIM0002")],
+                ambiguous: vec![AmbiguousDisplay {
+                    display_name: "\\\\.\\DISPLAY3".into(),
+                    physical_monitor_count: 2,
+                    interface_ids: Vec::new(),
+                    reason: "clone_or_multi_monitor",
+                }],
+            },
+            vec![
+                details("Simulated 27 inch", 0, 2560, 1440, 144),
+                details("Simulated 32 inch", 2560, 3840, 2160, 60),
+            ],
+        )),
+        Scenario::Unknown => None,
+        Scenario::Degraded => Some(MonitorsObservation::Failed(31)),
+        Scenario::Unsupported | Scenario::Conflict => Some(MonitorsObservation::Observed(
+            DiscoverySnapshot::default(),
+            Vec::new(),
+        )),
+    };
+    monitors_context(observation.as_ref())
+}
+
+#[cfg(test)]
+mod monitor_tests {
+    use super::*;
+
+    #[test]
+    fn simulated_monitors_follow_the_resident_shape() {
+        let normal = MockSection::new(Section::Monitors, Scenario::Normal).snapshot;
+        assert_eq!(
+            normal.capability.unavailable_reason.as_deref(),
+            Some("read_only_section")
+        );
+        assert_eq!(normal.observed_context["simulated"], true);
+        assert_eq!(normal.observed_context["discovery"], "observed");
+        assert_eq!(
+            normal.observed_context["monitors"]
+                .as_array()
+                .unwrap()
+                .len(),
+            2
+        );
+        assert_eq!(
+            normal.observed_context["monitors"][0]["monitor_name"],
+            "Simulated 27 inch"
+        );
+        assert_eq!(
+            normal.observed_context["monitors"][1]["desktop_mode"]["width"],
+            3840
+        );
+        assert!(
+            normal
+                .actions
+                .iter()
+                .all(|action| action.unavailable_reason.as_deref() == Some("module_unimplemented"))
+        );
+
+        let unknown = MockSection::new(Section::Monitors, Scenario::Unknown).snapshot;
+        assert_eq!(unknown.observed_context["discovery"], "pending");
+        let degraded = MockSection::new(Section::Monitors, Scenario::Degraded).snapshot;
+        assert_eq!(degraded.observed_context["discovery"], "failed");
+        assert_eq!(
+            degraded.capability.unavailable_reason.as_deref(),
+            Some("subsystem_degraded")
+        );
     }
 }

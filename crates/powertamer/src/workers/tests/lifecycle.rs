@@ -1252,3 +1252,55 @@ fn issue36_same_account_session_handoff_migrates_dead_session_after_gate_release
     drop(logger);
     let _ = std::fs::remove_dir_all(&log_dir);
 }
+
+#[test]
+fn discovery_results_reach_the_registered_callback() {
+    let log_dir = std::env::temp_dir().join(format!(
+        "powertamer-workers-test-discovery-callback-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&log_dir);
+    let logger = Arc::new(Logger::open(&log_dir).expect("open test logger"));
+    let fs = Arc::new(FakeJournalFs::new());
+    let clock = Arc::new(FakeClock::new(1_709_210_096_789));
+    let gate = FakeGate::new();
+    let discovery = Arc::new(FakeDiscovery::new(DiscoverySnapshot {
+        monitors: vec![FakeDiscovery::make_monitor(r"\\.\DISPLAY1", MON_A)],
+        ambiguous: Vec::new(),
+    }));
+    let journal = Arc::new(JournalWriter::open(
+        gate.try_acquire().expect("gate free"),
+        PathBuf::from("journal-discovery"),
+        Some(1),
+        fs,
+        clock.clone(),
+        &logger,
+    ));
+    let pool = MonitorWorkerPool::with_options(
+        auth_console(1),
+        journal,
+        Arc::new(FakeDdcBackend::new()),
+        discovery.clone(),
+        clock,
+        logger.clone(),
+        DEFAULT_MAX_CONCURRENT_DDC,
+        QUIRKS_TABLE,
+        0,
+    );
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let sink = seen.clone();
+    pool.set_on_discovery(Arc::new(move |result| {
+        sink.lock()
+            .unwrap()
+            .push(result.map(|(snapshot, details)| (snapshot.monitors.len(), details.len())));
+    }));
+
+    assert!(pool.refresh_discovery_only().is_ok());
+    discovery.set_enumerate_error(Some(31));
+    assert_eq!(pool.refresh_discovery_only(), Err(31));
+    assert_eq!(*seen.lock().unwrap(), [Ok((1, 1)), Err(31)]);
+
+    drop(pool);
+    drop(logger);
+    let _ = std::fs::remove_dir_all(&log_dir);
+}

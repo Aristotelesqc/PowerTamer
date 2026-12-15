@@ -64,6 +64,9 @@ pub(crate) fn scope(section: Section) -> Scope {
 }
 
 pub(crate) fn actions(section: Section, reason: Option<&str>) -> Vec<Action> {
+    // Monitors is read-only because its actions are not implemented yet; report that cause.
+    let reason =
+        reason.filter(|&code| !(section == Section::Monitors && code == "read_only_section"));
     let actions = match section {
         Section::Status => &["core.quit"][..],
         Section::Tiers => &[

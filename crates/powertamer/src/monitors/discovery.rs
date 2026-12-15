@@ -1,7 +1,7 @@
 //! Runtime monitor discovery (`EnumDisplayMonitors` + `EnumDisplayDevicesW`).
 
 use crate::monitors::connection::{ConnectionQuery, DisplayTarget};
-use crate::monitors::identity::{DiscoverySnapshot, RawDisplayOutput};
+use crate::monitors::identity::{DiscoverySnapshot, MonitorDetails, RawDisplayOutput};
 
 /// Abstraction over runtime display topology enumeration.
 pub trait MonitorDiscovery: Send + Sync {
@@ -11,8 +11,15 @@ pub trait MonitorDiscovery: Send + Sync {
     /// Enumerates exact identities and retains the raw output and child list for restore.
     fn enumerate_for_restore(&self) -> Result<(DiscoverySnapshot, Vec<RawDisplayOutput>), u32>;
 
-    /// Queries active connector mappings on a mutation worker only.
+    /// Queries active connector mappings. It can pause briefly before a retry, so call it only
+    /// from a worker or coordinator thread, never from the window thread.
     fn connection_targets(&self, query: ConnectionQuery<'_>) -> Result<Vec<DisplayTarget>, u32>;
+
+    /// Reads display-only facts for each monitor of `snapshot`, in the same order. A fact that
+    /// cannot be read is `None`; this never fails. Same threading rule as `connection_targets`.
+    fn describe(&self, snapshot: &DiscoverySnapshot) -> Vec<MonitorDetails> {
+        vec![MonitorDetails::default(); snapshot.monitors.len()]
+    }
 }
 
 /// Real Win32 monitor discovery adapter.
@@ -26,12 +33,15 @@ pub mod win32 {
     use crate::monitors::connection::{
         ConnectionQuery, DisplayTarget, win32::query_display_targets,
     };
-    use crate::monitors::identity::{DiscoverySnapshot, RawDisplayOutput, RawMonitorDevice};
+    use crate::monitors::identity::{
+        DiscoverySnapshot, DisplayMode, MonitorDetails, RawDisplayOutput, RawMonitorDevice,
+        resource_ids_equal,
+    };
     use windows_sys::Win32::Devices::Display::GetNumberOfPhysicalMonitorsFromHMONITOR;
     use windows_sys::Win32::Foundation::{GetLastError, LPARAM, RECT, TRUE};
     use windows_sys::Win32::Graphics::Gdi::{
-        DISPLAY_DEVICEW, EnumDisplayDevicesW, EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR,
-        MONITORINFOEXW,
+        DEVMODEW, DISPLAY_DEVICEW, ENUM_CURRENT_SETTINGS, EnumDisplayDevicesW, EnumDisplayMonitors,
+        EnumDisplaySettingsW, GetMonitorInfoW, HDC, HMONITOR, MONITORINFOEXW,
     };
     use windows_sys::core::BOOL;
 
@@ -61,6 +71,67 @@ pub mod win32 {
         ) -> Result<Vec<DisplayTarget>, u32> {
             query_display_targets(query)
         }
+
+        fn describe(&self, snapshot: &DiscoverySnapshot) -> Vec<MonitorDetails> {
+            let targets = query_display_targets(ConnectionQuery::Topology).unwrap_or_default();
+            let adapters = adapter_names();
+            snapshot
+                .monitors
+                .iter()
+                .map(|monitor| MonitorDetails {
+                    monitor_name: targets
+                        .iter()
+                        .find(|target| {
+                            resource_ids_equal(&target.resource_id, &monitor.resource_id)
+                        })
+                        .and_then(|target| target.monitor_name.clone()),
+                    adapter_name: adapters
+                        .iter()
+                        .find(|(output, _)| output.eq_ignore_ascii_case(&monitor.display_name))
+                        .map(|(_, adapter)| adapter.clone()),
+                    desktop_mode: desktop_mode(&monitor.display_name),
+                })
+                .collect()
+        }
+    }
+
+    /// Maps each GDI output name (`\\.\DISPLAYn`) to the name of the adapter that drives it.
+    fn adapter_names() -> Vec<(String, String)> {
+        (0..MAX_CHILDREN_PER_OUTPUT)
+            .map_while(|index| {
+                // SAFETY: DISPLAY_DEVICEW is a plain Win32 struct where zeroed is valid.
+                let mut dd: DISPLAY_DEVICEW = unsafe { std::mem::zeroed() };
+                dd.cb = std::mem::size_of::<DISPLAY_DEVICEW>() as u32;
+                // SAFETY: A null device name enumerates adapters; `dd.cb` is initialized.
+                let ok = unsafe { EnumDisplayDevicesW(std::ptr::null(), index, &mut dd, 0) };
+                (ok != 0).then(|| {
+                    (
+                        utf16_z_to_string(&dd.DeviceName),
+                        utf16_z_to_string(&dd.DeviceString).trim().to_owned(),
+                    )
+                })
+            })
+            .filter(|(_, adapter)| !adapter.is_empty())
+            .collect()
+    }
+
+    fn desktop_mode(display_name: &str) -> Option<DisplayMode> {
+        let name: Vec<u16> = display_name.encode_utf16().chain(Some(0)).collect();
+        // SAFETY: DEVMODEW is a plain Win32 struct where zeroed is valid.
+        let mut mode: DEVMODEW = unsafe { std::mem::zeroed() };
+        mode.dmSize = std::mem::size_of::<DEVMODEW>() as u16;
+        // SAFETY: `name` is nul-terminated UTF-16 and `mode.dmSize` is initialized.
+        let ok = unsafe { EnumDisplaySettingsW(name.as_ptr(), ENUM_CURRENT_SETTINGS, &mut mode) };
+        // SAFETY: For display devices, Windows fills the position view of the union.
+        let position = unsafe { mode.Anonymous1.Anonymous2.dmPosition };
+        (ok != 0 && mode.dmPelsWidth != 0 && mode.dmPelsHeight != 0).then_some(DisplayMode {
+            x: position.x,
+            y: position.y,
+            width: mode.dmPelsWidth,
+            height: mode.dmPelsHeight,
+            // 0 and 1 mean the hardware default rate.
+            refresh_hz: (mode.dmDisplayFrequency > 1).then_some(mode.dmDisplayFrequency),
+        })
     }
 
     pub(crate) fn enumerate_raw_outputs() -> Result<Vec<RawDisplayOutput>, u32> {
