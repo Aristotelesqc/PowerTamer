@@ -41,6 +41,7 @@ a rule, read its source sections here.
 ## Under review
 
 - [ADR 0024: Tray menu rendered with Windows.UI.Composition](0024-tray-menu-composition.md) (proposed, 2026-12-11, #206)
+- [ADR 0030: Move monitors in the Windows layout from the Monitors page](0030-monitor-layout-write.md) (proposed, 2026-12-15, #16, #226)
 
 ## Writing a new ADR
 
