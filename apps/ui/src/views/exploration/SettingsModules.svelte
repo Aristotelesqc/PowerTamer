@@ -8,7 +8,7 @@
   let { open }: { open: (id: string) => void } = $props();
 </script>
 
-<SettingsCard title={t('exploration-nav-settings')} description={t('exploration-module-settings-description')}>
+<SettingsCard title={t('ui-nav-settings')} description={t('exploration-module-settings-description')}>
   {#snippet icon()}<span class="pt-card-glyph">&#xE713;</span>{/snippet}
 </SettingsCard>
 
