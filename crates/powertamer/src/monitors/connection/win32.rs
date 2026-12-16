@@ -1,6 +1,7 @@
 //! Event-scoped CCD discovery and optional EDID serial corroboration.
 
 use super::{ConnectionQuery, DisplayTarget, EdidSerial};
+use crate::monitors::identity::PhysicalSize;
 use std::mem::size_of;
 use std::ptr::{null, null_mut};
 use std::time::Duration;
@@ -222,6 +223,44 @@ impl Drop for DeviceKey {
 }
 
 fn read_edid_serial(path: &[u16], model: u32) -> Option<EdidSerial> {
+    serial_from_edid(&read_edid(path)?, model)
+}
+
+/// Visible image size of the monitor behind a CCD monitor device path, from its cached EDID.
+pub fn physical_size_mm(resource_id: &str) -> Option<PhysicalSize> {
+    let path: Vec<u16> = resource_id.encode_utf16().chain(Some(0)).collect();
+    size_from_edid(&read_edid(&path)?)
+}
+
+/// Prefers the first detailed timing descriptor (millimetres) when it agrees with the basic
+/// block's centimetres; EDIDs sometimes put an aspect ratio or zero in either place.
+fn size_from_edid(edid: &[u8]) -> Option<PhysicalSize> {
+    let block = edid.get(..EDID_BLOCK_SIZE)?;
+    if block[..8] != [0x00, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x00]
+        || block.iter().copied().fold(0u8, u8::wrapping_add) != 0
+    {
+        return None;
+    }
+    let basic = (block[21] != 0 && block[22] != 0).then(|| PhysicalSize {
+        width: u32::from(block[21]) * 10,
+        height: u32::from(block[22]) * 10,
+    });
+    let timing = &block[54..72];
+    let detailed = (timing[0] != 0 || timing[1] != 0)
+        .then(|| PhysicalSize {
+            width: u32::from(timing[12]) | (u32::from(timing[14] & 0xf0) << 4),
+            height: u32::from(timing[13]) | (u32::from(timing[14] & 0x0f) << 8),
+        })
+        .filter(|size| size.width >= 50 && size.height >= 50);
+    let near = |mm: u32, cm10: u32| mm.abs_diff(cm10) * 100 <= cm10 * 15;
+    match (detailed, basic) {
+        (Some(mm), Some(cm)) if near(mm.width, cm.width) && near(mm.height, cm.height) => Some(mm),
+        (_, Some(cm)) => Some(cm),
+        (mm, None) => mm,
+    }
+}
+
+fn read_edid(path: &[u16]) -> Option<Vec<u8>> {
     // SAFETY: A null class GUID and parent are permitted for a set used to open a known interface.
     let set = unsafe { SetupDiCreateDeviceInfoList(null(), null_mut()) };
     if set == INVALID_HANDLE_VALUE as HDEVINFO {
@@ -292,7 +331,7 @@ fn read_edid_serial(path: &[u16], model: u32) -> Option<EdidSerial> {
         return None;
     }
     edid.truncate(size as usize);
-    serial_from_edid(&edid, model)
+    Some(edid)
 }
 
 fn serial_from_edid(edid: &[u8], model: u32) -> Option<EdidSerial> {
@@ -336,6 +375,43 @@ fn serial_from_edid(edid: &[u8], model: u32) -> Option<EdidSerial> {
         numeric: super::serial_number(Some(numeric)),
         text: super::serial_text(text.as_deref()).map(str::to_string),
     })
+}
+
+#[test]
+fn physical_size_prefers_detailed_timing_millimetres_that_match_the_basic_block() {
+    let edid = |cm: (u8, u8), mm: (u32, u32), clock: u8| {
+        let mut block = [0u8; EDID_BLOCK_SIZE];
+        block[..8].copy_from_slice(&[0x00, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x00]);
+        (block[21], block[22]) = cm;
+        block[54] = clock;
+        block[66] = mm.0 as u8;
+        block[67] = mm.1 as u8;
+        block[68] = (((mm.0 >> 8) as u8) << 4) | ((mm.1 >> 8) as u8 & 0x0f);
+        let sum = block[..127].iter().copied().fold(0u8, u8::wrapping_add);
+        block[127] = 0u8.wrapping_sub(sum);
+        block
+    };
+    let size = |width, height| Some(PhysicalSize { width, height });
+    // A 27-inch panel: 60 x 34 cm in the basic block, 597 x 336 mm in the timing.
+    assert_eq!(
+        size_from_edid(&edid((60, 34), (597, 336), 1)),
+        size(597, 336)
+    );
+    // An aspect ratio (16 x 9) in the timing falls back to centimetres.
+    assert_eq!(size_from_edid(&edid((60, 34), (16, 9), 1)), size(600, 340));
+    // A timing that disagrees with the basic block falls back to centimetres.
+    assert_eq!(
+        size_from_edid(&edid((60, 34), (1600, 900), 1)),
+        size(600, 340)
+    );
+    // No basic size (projectors): the timing alone.
+    assert_eq!(size_from_edid(&edid((0, 0), (597, 336), 1)), size(597, 336));
+    // No size anywhere, or no timing descriptor.
+    assert_eq!(size_from_edid(&edid((0, 0), (597, 336), 0)), None);
+    // A bad checksum is rejected.
+    let mut broken = edid((60, 34), (597, 336), 1);
+    broken[127] ^= 1;
+    assert_eq!(size_from_edid(&broken), None);
 }
 
 #[test]
