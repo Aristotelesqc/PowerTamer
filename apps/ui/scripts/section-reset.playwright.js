@@ -2,7 +2,7 @@ async (page) => {
   // Section "Restore defaults" (one per settings page, replacing per-switch Reset).
   // Run on scripts/fixtures/settings-pages.html with playwright-cli run-code (owner decision 2026-12-11).
   const main = page.getByRole('main');
-  const nav = page.getByRole('navigation', { name: 'Settings navigation' });
+  const nav = page.getByRole('navigation', { name: 'Navigation' });
   const restore = main.getByRole('button', { name: 'Restore', exact: true });
   const dialog = page.getByRole('dialog', { name: 'Restore the defaults on this page?' });
   const read = (section) => page.evaluate((section) => window.__TAURI_INTERNALS__.invoke('section_get', { params: { section } }), section);

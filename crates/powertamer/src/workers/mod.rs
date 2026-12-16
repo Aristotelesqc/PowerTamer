@@ -11,7 +11,7 @@ use crate::journal::store::JournalWriter;
 use crate::log::Logger;
 use crate::monitors::ddc::DdcBackend;
 use crate::monitors::discovery::MonitorDiscovery;
-use crate::monitors::identity::{DiscoverySnapshot, extract_edid_model_id};
+use crate::monitors::identity::{DiscoverySnapshot, MonitorDetails, extract_edid_model_id};
 use crate::monitors::policy::{
     ControlMode, MonitorInstanceSettings, OffTrigger, SessionAuth, YieldCause,
 };
@@ -206,6 +206,10 @@ struct MonitorSlot {
 }
 
 type RestoreCallback = Arc<dyn Fn() + Send + Sync>;
+/// Receives every discovery result: the latest snapshot with display-only details for each of
+/// its monitors (same order), or the Win32 error that prevented it.
+pub type DiscoveryCallback =
+    Arc<dyn Fn(Result<(&DiscoverySnapshot, &[MonitorDetails]), u32>) + Send + Sync>;
 
 struct PoolState {
     auth: SessionAuth,
@@ -233,6 +237,8 @@ struct PoolShared {
     retry_backoff_ms: u64,
     #[cfg(windows)]
     on_tray_status_changed: std::sync::OnceLock<RestoreCallback>,
+    on_discovery: std::sync::OnceLock<DiscoveryCallback>,
+    presentation: Arc<Presentation>,
     state: Mutex<PoolState>,
     restore_observations: Mutex<RestoreObservations>,
     active_workers: Arc<AtomicUsize>,
@@ -299,6 +305,8 @@ impl MonitorWorkerPool {
                 retry_backoff_ms,
                 #[cfg(windows)]
                 on_tray_status_changed: std::sync::OnceLock::new(),
+                on_discovery: std::sync::OnceLock::new(),
+                presentation: Arc::new(Presentation::default()),
                 state: Mutex::new(PoolState {
                     auth,
                     control_mode: ControlMode::Active,
@@ -350,6 +358,118 @@ impl MonitorWorkerPool {
             .as_deref()
             .and_then(|m| lookup_quirk_in(quirks, m))
             .is_some_and(|q| q.default_wake_at_lock_screen)
+    }
+}
+
+/// Latest-wins hand-off to the one presentation worker that reads display-only details.
+#[derive(Default)]
+struct Presentation {
+    state: Mutex<PresentationState>,
+    wake: Condvar,
+}
+
+#[derive(Default)]
+struct PresentationState {
+    /// Sequence of the latest discovery observation, successes and failures alike. It is
+    /// separate from every restore generation and from the section revision.
+    sequence: u64,
+    /// At most one request: a newer one replaces it.
+    pending: Option<(u64, DiscoverySnapshot)>,
+    started: bool,
+    closed: bool,
+}
+
+impl Presentation {
+    fn lock(&self) -> std::sync::MutexGuard<'_, PresentationState> {
+        self.state.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    /// Stops the worker without waiting for it; a blocked native call finishes on its own.
+    fn close(&self) {
+        self.lock().closed = true;
+        self.wake.notify_all();
+    }
+
+    fn run(&self, discovery: &dyn MonitorDiscovery, notify: &DiscoveryCallback) {
+        loop {
+            let (sequence, snapshot) = {
+                let mut state = self.lock();
+                loop {
+                    if state.closed {
+                        return;
+                    }
+                    if let Some(request) = state.pending.take() {
+                        break request;
+                    }
+                    state = self.wake.wait(state).unwrap_or_else(|p| p.into_inner());
+                }
+            };
+            // No lock is held during the native calls.
+            let details = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                discovery.describe(&snapshot)
+            }));
+            let Ok(details) = details else { continue };
+            // The check and the publication are atomic with respect to newer observations.
+            let state = self.lock();
+            if !state.closed && state.sequence == sequence {
+                notify(Ok((&snapshot, &details)));
+            }
+        }
+    }
+}
+
+impl Drop for PoolShared {
+    fn drop(&mut self) {
+        self.presentation.close();
+    }
+}
+
+impl PoolShared {
+    /// Stores a successful discovery as the latest topology and publishes the basic observation
+    /// without display-only details. The details follow from the presentation worker, so a slow
+    /// native call never delays restore. Runs on the coordinator or a DDC worker, never on the
+    /// window thread.
+    fn publish_discovery(&self, result: Result<&DiscoverySnapshot, u32>) {
+        if let Ok(snapshot) = result {
+            let mut state = self.state.lock().unwrap_or_else(|p| p.into_inner());
+            state.latest_snapshot = snapshot.clone();
+        }
+        let Some(notify) = self.on_discovery.get() else {
+            return;
+        };
+        let mut state = self.presentation.lock();
+        state.sequence += 1;
+        match result {
+            Ok(snapshot) => {
+                state.pending = Some((state.sequence, snapshot.clone()));
+                notify(Ok((snapshot, &[])));
+                drop(state);
+                self.presentation.wake.notify_one();
+            }
+            Err(code) => {
+                state.pending = None;
+                notify(Err(code));
+            }
+        }
+    }
+
+    /// Starts the single presentation worker once the discovery callback is known.
+    fn start_presentation(&self, notify: DiscoveryCallback) {
+        {
+            let mut state = self.presentation.lock();
+            if state.started || state.closed {
+                return;
+            }
+            state.started = true;
+        }
+        let presentation = Arc::clone(&self.presentation);
+        let discovery = Arc::clone(&self.discovery);
+        let spawned = std::thread::Builder::new()
+            .name("monitor-presentation".to_owned())
+            .spawn(move || presentation.run(discovery.as_ref(), &notify));
+        if spawned.is_err() {
+            self.logger.warn("monitor_presentation_spawn_failed", &[]);
+        }
     }
 }
 

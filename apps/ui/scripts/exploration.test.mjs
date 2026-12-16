@@ -30,7 +30,9 @@ function build(channel, debug = false) {
 test('real and conformance windows list only integrated routes', () => {
   assert.deepEqual(integratedRoutes.map(({ id }) => id), ['status', 'tiers', 'keepAwake', 'general']);
   assert.equal(resolveRoutes().every(({ kind }) => kind === 'integrated'), true);
-  assert.equal(resolveRoutes().every(({ group }) => group === undefined), true);
+  assert.deepEqual(resolveRoutes().map(({ title, group }) => `${title}:${group ?? ''}`), [
+    'ui-nav-home:', 'tiers-title:ui-nav-group-automation', 'keep-awake-title:ui-nav-group-automation', 'ui-nav-settings:',
+  ]);
 });
 
 test('exploratory tree keeps every integrated page once and marks the rest', () => {
@@ -45,7 +47,7 @@ test('exploratory tree keeps every integrated page once and marks the rest', () 
     'status:integrated', 'cooling:exploratory', 'general:integrated',
   ]);
   assert.equal(routes[0].title, 'home');
-  assert.equal(routes[2].title, 'general-title');
+  assert.equal(routes[2].title, 'ui-nav-settings');
 });
 
 test('exploration catalogs define the same messages in both languages', () => {

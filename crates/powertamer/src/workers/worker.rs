@@ -1193,8 +1193,7 @@ fn execute_restore_command(
         let generations = restore_context_generations(shared);
         let (snapshot, outputs) = match shared.discovery.enumerate_for_restore() {
             Ok((s, outputs)) => {
-                let mut state = shared.state.lock().unwrap_or_else(|p| p.into_inner());
-                state.latest_snapshot = s.clone();
+                shared.publish_discovery(Ok(&s));
                 (s, outputs)
             }
             Err(code) => {

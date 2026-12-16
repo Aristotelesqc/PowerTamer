@@ -17,7 +17,12 @@ use crate::journal::store::{AtomicReplaceError, temp_path_for, write_atomic_repl
 use crate::section_settings::{Overrides, apply_patch};
 
 pub(super) type Values = BTreeMap<String, Value>;
-pub(super) const WRITABLE: [Section; 3] = [Section::General, Section::KeepAwake, Section::Tiers];
+pub(super) const WRITABLE: [Section; 4] = [
+    Section::General,
+    Section::KeepAwake,
+    Section::Tiers,
+    Section::Monitors,
+];
 
 pub(crate) struct Config {
     dir: PathBuf,
@@ -248,6 +253,7 @@ impl Config {
             Section::General => self.dir.join("general.json"),
             Section::KeepAwake => crate::paths::keep_awake_config_path(&self.dir),
             Section::Tiers => self.dir.join("tiers.json"),
+            Section::Monitors => self.dir.join("monitors.json"),
             _ => unreachable!("only writable sections have a config file"),
         }
     }

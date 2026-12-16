@@ -374,7 +374,7 @@ async (page, { geometry, revision, command, fixtureHooks = false, captures } = {
     await check.and(page.locator(':enabled')).waitFor();
     await installed.getByText(/0\.0\.0-dev\.209/).waitFor();
 
-    await nav.getByRole('button', { name: 'Tiers', exact: true }).click();
+    await nav.getByRole('button', { name: 'Power tiers', exact: true }).click();
     const limits = main.getByRole('button', { name: /^Custom Drowsy limits/ });
     const expanded = limits.and(page.locator('[aria-expanded="true"]'));
     await limits.click();

@@ -1517,6 +1517,19 @@ pub fn run(
         ..Default::default()
     };
     let (observation_tx, observations) = tokio::sync::watch::channel(initial_observations);
+    let discovery_tx = observation_tx.clone();
+    pool.set_on_discovery(Arc::new(move |result| {
+        let mut next = crate::pipe::real::MonitorsObservation::from_result(result);
+        discovery_tx.send_if_modified(|last| {
+            // A basic observation of an unchanged topology keeps the details already read.
+            next.keep_details_of(last.monitors.as_ref());
+            if last.monitors.as_ref() == Some(&next) {
+                return false;
+            }
+            last.monitors = Some(next);
+            true
+        });
+    }));
     let keep_awake_apply = Arc::new(platform::window::KeepAwakeApply::new(logger.clone()));
     let window = keep_awake_apply.clone();
     state.section_observations = Some(observation_tx);
