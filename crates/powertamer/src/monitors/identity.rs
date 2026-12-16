@@ -33,6 +33,41 @@ pub struct DiscoveredMonitor {
     pub physical_monitor_count: u32,
 }
 
+/// Display-only facts about a discovered monitor. Never used for identity or control.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct MonitorDetails {
+    /// Friendly name from the EDID, as Windows Settings shows it.
+    pub monitor_name: Option<String>,
+    /// Name of the display adapter driving the output.
+    pub adapter_name: Option<String>,
+    /// Current desktop mode of the output.
+    pub desktop_mode: Option<DisplayMode>,
+    /// Visible image size from the EDID, in millimetres, in the panel's native orientation.
+    pub physical_size_mm: Option<PhysicalSize>,
+}
+
+/// Image size of a monitor in millimetres.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PhysicalSize {
+    pub width: u32,
+    pub height: u32,
+}
+
+/// Desktop position, resolution and refresh rate of a display output.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DisplayMode {
+    /// Top-left corner in virtual-desktop pixels; the primary display is at (0, 0).
+    pub x: i32,
+    pub y: i32,
+    pub width: u32,
+    pub height: u32,
+    /// `None` when Windows reports the hardware default instead of a rate.
+    pub refresh_hz: Option<u32>,
+    /// Degrees the monitor is turned clockwise from its native orientation: 0, 90, 180 or 270.
+    /// Windows turns the image by the same angle counter-clockwise to keep it upright.
+    pub rotation: u16,
+}
+
 /// A display output or resource whose physical-to-interface mapping cannot be proven 1:1.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AmbiguousDisplay {

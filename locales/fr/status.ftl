@@ -1,5 +1,5 @@
 status-title = État
-status-tier = Palier en cours
+status-tier = Palier d’alimentation en cours
 status-tier-active = Actif
 status-tier-away = Absence
 status-tier-drowsy = Somnolence
