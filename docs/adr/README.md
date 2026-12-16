@@ -41,7 +41,7 @@ a rule, read its source sections here.
 ## Under review
 
 - [ADR 0024: Tray menu rendered with Windows.UI.Composition](0024-tray-menu-composition.md) (proposed, 2026-12-11, #206)
-- [ADR 0030: Move monitors in the Windows layout from the Monitors page](0030-monitor-layout-write.md) (proposed, 2026-12-15, #16, #226)
+- [ADR 0030: Move monitors in the Windows layout from the Monitors page](0030-monitor-layout-write.md) (proposed, 2026-12-16, builds on [ADR 0005](0005-mutation-journal.md), [ADR 0006](0006-contracts-protocol-mock.md), [ADR 0011](0011-monitor-capabilities.md), [ADR 0016](0016-persistent-mutations.md) and [ADR 0023](0023-main-application-interface.md); partially supersedes ADR 0016 §§1–4 and ADR 0005 for user-confirmed position-only layout edits on acceptance, #16, #226)
 
 ## Writing a new ADR
 

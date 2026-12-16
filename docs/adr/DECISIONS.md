@@ -57,7 +57,7 @@ marks a change that is accepted but not yet in effect.
 | [0026](0026-component-version-selection.md) Build-time selection of component versions | accepted | — |
 | [0027](0027-developer-mode-gates-channel-switching.md) Developer mode gates channel switching | accepted | Extended by 0028 (`developer_mode` on mock-capable real cores also gates the in-app mock launcher) |
 | [0028](0028-in-app-mock-launcher.md) In-app isolated mock launcher | accepted | — |
-| [0030](0030-monitor-layout-write.md) Monitor layout write | proposed, not in force | — (builds on 0005, 0006, 0011 and 0023; supersedes nothing) |
+| [0030](0030-monitor-layout-write.md) Monitor layout write | proposed, not in force | — (builds on 0005, 0006, 0011, 0016 and 0023; would partially supersede 0016 §§1–4 and 0005 on acceptance as a scoped interactive exception) |
 
 ## Process and repository
 
@@ -364,8 +364,16 @@ Not in force until accepted.
 - [ADR 0024](0024-tray-menu-composition.md): the core renders the tray menu with
   Windows.UI.Composition (XAML menu acrylic, corners, shadow, stroke and motion), falling
   back to the GDI renderer and then the classic menu (#206).
-- [ADR 0030](0030-monitor-layout-write.md): the Monitors page may move monitors in the Windows
-  layout by drag and drop and keyboard, behind an off-by-default setting. The core applies source
-  positions with `SetDisplayConfig` (`SDC_APPLY | SDC_USE_SUPPLIED_DISPLAY_CONFIG |
-  SDC_SAVE_TO_DATABASE`) after `SDC_VALIDATE`; monitors must touch and the primary stays at (0,0);
-  no journal and no restore (#16, #226).
+- [ADR 0030](0030-monitor-layout-write.md): behind an off-by-default setting, the Monitors page
+  may edit monitor positions via an explicit **Draft + Apply** flow (with Cancel and Escape
+  discarding the draft) exclusively in Windows pixel coordinates; the physical-size view stays
+  read-only, with anchor-based physical editing kept as a planned future extension. Requests carry
+  `expected_topology_generation` and stable live source identity (`adapter_luid + source_id`),
+  allow valid negative coordinates, normalize only relative to primary `(0,0)`, enforce checked
+  `i32` arithmetic and connected positive shared-edge contact (PowerTamer policy), fence edits
+  during pending/in-flight recovery, unstable topology, or disallowed sessions without delaying
+  urgent recovery, and apply via `SDC_VALIDATE` (no `SDC_SAVE_TO_DATABASE`), pre-apply recheck,
+  `SDC_APPLY | SDC_USE_SUPPLIED_DISPLAY_CONFIG | SDC_SAVE_TO_DATABASE`, and fresh read-back (noting
+  the unavoidable cross-process race). Scoped interactive exception to ADR 0016 and ADR 0005: a
+  user-confirmed, position-only layout edit creates no restore ownership, with no exception for
+  non-position settings or automatic/profile/tier operations (#16, #226).
