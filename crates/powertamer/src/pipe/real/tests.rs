@@ -1601,3 +1601,205 @@ fn an_external_edit_refreshes_shared_intent_without_retargeting_the_local_reques
         },
     );
 }
+
+#[test]
+fn monitors_publish_discovery_and_save_the_layout_scale() {
+    use crate::monitors::identity::{
+        AmbiguousDisplay, DiscoveredMonitor, DisplayMode, MonitorDetails, PhysicalSize,
+    };
+    let live = LiveRequest::new();
+    let dir = TempConfig::new();
+    let mut store = live.store(Arc::new(dir.config()));
+    let pending = store.snapshot(Section::Monitors);
+    assert_eq!(pending.capability.unavailable_reason, None);
+    assert_eq!(pending.observed_context["discovery"], "pending");
+    assert_eq!(pending.observed_context["monitors"], Value::Null);
+    assert_eq!(
+        pending.desired_settings.values["layout_scale"].value,
+        "physical"
+    );
+    assert_eq!(
+        pending.desired_settings.values["layout_anchor"].value,
+        "start"
+    );
+    // Only the layout settings are writable; the monitor actions are not implemented yet.
+    for action in &pending.actions {
+        let expected = (!matches!(
+            action.action_id.as_str(),
+            "monitors.set_layout_scale" | "monitors.set_layout_anchor"
+        ))
+        .then_some("module_unimplemented");
+        assert_eq!(
+            action.unavailable_reason.as_deref(),
+            expected,
+            "{}",
+            action.action_id
+        );
+    }
+    let scale = |value: &str| {
+        BTreeMap::from([(
+            "layout_scale".to_string(),
+            Patch::Override {
+                value: json!(value),
+            },
+        )])
+    };
+    let mut overrides = crate::section_settings::Overrides::new();
+    let invalid = crate::section_settings::apply_patch(
+        Section::Monitors,
+        scale("huge"),
+        None,
+        2,
+        &mut overrides,
+    );
+    assert!(matches!(invalid, Err(error) if error.error_code == ErrorCode::OutOfBounds));
+    crate::section_settings::apply_patch(
+        Section::Monitors,
+        scale("windows"),
+        None,
+        2,
+        &mut overrides,
+    )
+    .unwrap();
+    assert_eq!(
+        crate::section_settings::resolve(Section::Monitors, 2, &overrides, None).values["layout_scale"]
+            .value,
+        "windows"
+    );
+    let anchor = |value: &str| {
+        BTreeMap::from([(
+            "layout_anchor".to_string(),
+            Patch::Override {
+                value: json!(value),
+            },
+        )])
+    };
+    let invalid = crate::section_settings::apply_patch(
+        Section::Monitors,
+        anchor("middle"),
+        None,
+        3,
+        &mut overrides,
+    );
+    assert!(matches!(invalid, Err(error) if error.error_code == ErrorCode::OutOfBounds));
+    crate::section_settings::apply_patch(Section::Monitors, anchor("end"), None, 3, &mut overrides)
+        .unwrap();
+    assert_eq!(
+        crate::section_settings::resolve(Section::Monitors, 3, &overrides, None).values["layout_anchor"]
+            .value,
+        "end"
+    );
+    // The section accepts the write; persistence is the shared config path of writable sections.
+    assert!(
+        store
+            .patch(PatchParams {
+                section: "monitors".into(),
+                expected_revision: Some(pending.revision),
+                profile_id: None,
+                patches: scale("windows"),
+            })
+            .is_ok()
+    );
+
+    let mut latest = live.observations.borrow().clone();
+    latest.monitors = Some(MonitorsObservation::Observed(
+        DiscoverySnapshot {
+            monitors: vec![DiscoveredMonitor {
+                display_name: r"\\.\DISPLAY1".into(),
+                resource_id:
+                    r"\\?\DISPLAY#SIM0001#5&10000000&0&UID1#{e6f07b5f-ee97-4a90-b076-33f57bf4eaa7}"
+                        .into(),
+                edid_model_id: Some("SIM0001".into()),
+                state_flags: 1,
+                physical_monitor_count: 1,
+            }],
+            ambiguous: vec![AmbiguousDisplay {
+                display_name: r"\\.\DISPLAY2".into(),
+                physical_monitor_count: 2,
+                interface_ids: Vec::new(),
+                reason: "clone_or_multi_monitor",
+            }],
+        },
+        vec![MonitorDetails {
+            monitor_name: Some("Example 27".into()),
+            adapter_name: None,
+            desktop_mode: Some(DisplayMode {
+                x: -2560,
+                y: 0,
+                width: 2560,
+                height: 1440,
+                refresh_hz: Some(144),
+                rotation: 90,
+            }),
+            physical_size_mm: Some(PhysicalSize {
+                width: 597,
+                height: 336,
+            }),
+        }],
+    ));
+    // Only Monitors changes; Status and Tiers keep their revisions.
+    assert_eq!(store.observe(latest.clone()), [Section::Monitors]);
+    let observed = store.snapshot(Section::Monitors).observed_context;
+    assert_eq!(observed["discovery"], "observed");
+    assert_eq!(observed["discovery_error"], Value::Null);
+    assert_eq!(observed["monitors"][0]["display_name"], r"\\.\DISPLAY1");
+    assert_eq!(observed["monitors"][0]["edid_model_id"], "SIM0001");
+    assert_eq!(observed["monitors"][0]["physical_monitor_count"], 1);
+    assert_eq!(observed["monitors"][0]["monitor_name"], "Example 27");
+    assert_eq!(observed["monitors"][0]["adapter_name"], Value::Null);
+    assert_eq!(
+        observed["monitors"][0]["desktop_mode"],
+        json!({"x": -2560, "y": 0, "width": 2560, "height": 1440, "refresh_hz": 144, "rotation": 90})
+    );
+    assert_eq!(
+        observed["monitors"][0]["physical_size_mm"],
+        json!({"width": 597, "height": 336})
+    );
+    assert_eq!(
+        observed["ambiguous_displays"][0]["reason"],
+        "clone_or_multi_monitor"
+    );
+    assert!(store.observe(latest.clone()).is_empty());
+
+    latest.monitors = Some(MonitorsObservation::Failed(31));
+    assert_eq!(store.observe(latest), [Section::Monitors]);
+    let failed = store.snapshot(Section::Monitors).observed_context;
+    assert_eq!(failed["discovery"], "failed");
+    assert_eq!(failed["discovery_error"], 31);
+    assert_eq!(failed["monitors"], Value::Null);
+}
+
+#[test]
+fn basic_topology_stays_visible_without_details_and_keeps_known_details() {
+    use crate::monitors::identity::{DiscoveredMonitor, DiscoverySnapshot, MonitorDetails};
+    let snapshot = DiscoverySnapshot {
+        monitors: vec![DiscoveredMonitor {
+            display_name: r"\\.\DISPLAY1".into(),
+            resource_id: "ID1".into(),
+            edid_model_id: None,
+            state_flags: 1,
+            physical_monitor_count: 1,
+        }],
+        ambiguous: Vec::new(),
+    };
+    let details = vec![MonitorDetails {
+        monitor_name: Some("Example 27".into()),
+        ..Default::default()
+    }];
+    let known = MonitorsObservation::Observed(snapshot.clone(), details.clone());
+
+    // Basic observation of the same topology keeps the details; another topology drops them.
+    let mut basic = MonitorsObservation::from_result(Ok((&snapshot, &[])));
+    basic.keep_details_of(Some(&known));
+    assert_eq!(basic, known);
+    let mut other = snapshot.clone();
+    other.monitors[0].resource_id = "ID2".into();
+    let mut replugged = MonitorsObservation::from_result(Ok((&other, &[])));
+    replugged.keep_details_of(Some(&known));
+    assert_eq!(replugged, MonitorsObservation::Observed(other, Vec::new()));
+
+    // Without details the monitor is still listed, with its optional facts null.
+    let context = monitors_context(Some(&replugged));
+    assert_eq!(context["monitors"][0]["resource_id"], "ID2");
+    assert_eq!(context["monitors"][0]["monitor_name"], Value::Null);
+}

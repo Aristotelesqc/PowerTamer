@@ -1,5 +1,5 @@
 status-title = Status
-status-tier = Effective tier
+status-tier = Effective power tier
 status-tier-active = Active
 status-tier-away = Away
 status-tier-drowsy = Drowsy

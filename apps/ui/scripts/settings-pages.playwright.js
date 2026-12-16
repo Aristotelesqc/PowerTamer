@@ -1,8 +1,8 @@
 async (page) => {
   const main = page.getByRole('main');
   const menu = page.getByRole('button', { name: 'Menu', exact: true, includeHidden: true });
-  const drawer = page.getByRole('dialog', { name: 'Settings navigation' });
-  const sidebar = page.getByRole('navigation', { name: 'Settings navigation' });
+  const drawer = page.getByRole('dialog', { name: 'Navigation' });
+  const sidebar = page.getByRole('navigation', { name: 'Navigation' });
   const heading = (name) => main.getByRole('heading', { name, exact: true, level: 1 });
   const passed = [];
 
@@ -33,28 +33,28 @@ async (page) => {
   equal(await menu.isVisible(), false, 'The desktop sidebar starts at 760 px');
   equal(await sidebar.evaluate((nav) => nav.parentElement.getBoundingClientRect().width), 280, 'Sidebar width');
   equal(await sidebar.locator('..').locator('img').count(), 0, 'The desktop rail has no branding image');
-  const destinations = ['Status', 'Tiers', 'Keep-awake', 'General'];
+  const destinations = ['Home', 'Power tiers', 'Keep-awake', 'Settings'];
   const buttons = sidebar.getByRole('button');
   equal(await buttons.count(), destinations.length, 'Desktop navigation destination count');
   for (const [index, name] of destinations.entries()) {
     await buttons.nth(index).and(sidebar.getByRole('button', { name, exact: true })).waitFor();
   }
-  await sidebar.getByRole('button', { name: 'Status' }).focus();
+  await sidebar.getByRole('button', { name: 'Home' }).focus();
   await page.keyboard.press('End');
-  await focused(sidebar.getByRole('button', { name: 'General' }));
+  await focused(sidebar.getByRole('button', { name: 'Settings' }));
   await page.keyboard.press('Home');
   await page.keyboard.press('ArrowDown');
-  await focused(sidebar.getByRole('button', { name: 'Tiers' }));
+  await focused(sidebar.getByRole('button', { name: 'Power tiers' }));
   await page.keyboard.press('Enter');
-  await focused(heading('Tiers'));
-  equal(await sidebar.getByRole('button', { name: 'Tiers' }).getAttribute('aria-current'), 'page',
+  await focused(heading('Power tiers'));
+  equal(await sidebar.getByRole('button', { name: 'Power tiers' }).getAttribute('aria-current'), 'page',
     'Keyboard selection marks the current page');
-  await sidebar.getByRole('button', { name: 'Status' }).click();
-  await focused(heading('Status'));
+  await sidebar.getByRole('button', { name: 'Home' }).click();
+  await focused(heading('Home'));
   passed.push('Desktop sidebar stays 280 px wide at 760 px and supports keyboard navigation');
 
   await page.setViewportSize({ width: 600, height: 800 });
-  await main.getByRole('region', { name: 'Effective tier' }).locator('strong').filter({ hasText: /^Unavailable$/ }).waitFor();
+  await main.getByRole('region', { name: 'Effective power tier' }).locator('strong').filter({ hasText: /^Unavailable$/ }).waitFor();
   await main.getByText('PowerTamer cannot report an effective tier yet.').waitFor();
   const systemSignals = main.getByRole('button', { name: 'System signals', exact: true });
   await main.getByText('On short-term power').waitFor({ state: 'hidden' });
@@ -87,7 +87,7 @@ async (page) => {
   passed.push('Status quick action shows rejections and uses core-confirmed Keep-awake changes');
 
   await menu.press('Enter');
-  await focused(drawer.getByRole('button', { name: 'Status', exact: true }));
+  await focused(drawer.getByRole('button', { name: 'Home', exact: true }));
   equal(await menu.getAttribute('aria-expanded'), 'true', 'Opening expands the accessible trigger');
   equal(await menu.getAttribute('aria-controls'), await drawer.getAttribute('id'), 'The trigger identifies the drawer');
   await drawer.evaluate((dialog) => {
@@ -103,7 +103,7 @@ async (page) => {
   await page.mouse.click(570, 420);
   await closedWithFocus(menu);
   await menu.click();
-  await drawer.getByRole('button', { name: 'Status', exact: true }).click();
+  await drawer.getByRole('button', { name: 'Home', exact: true }).click();
   await closedWithFocus(menu);
   await menu.click();
   await drawer.getByRole('button', { name: 'Close menu' }).click();
@@ -121,7 +121,7 @@ async (page) => {
     dialog.close();
     document.querySelector('main h1').focus();
   });
-  await closedWithFocus(heading('Status'));
+  await closedWithFocus(heading('Home'));
   passed.push('Programmatic dismissal recovers lost focus and preserves focus already moved into the page');
 
   await menu.click();
@@ -131,7 +131,7 @@ async (page) => {
     dialog.close();
     button.click();
   }));
-  await focused(drawer.getByRole('button', { name: 'Status', exact: true }));
+  await focused(drawer.getByRole('button', { name: 'Home', exact: true }));
   equal(await menu.getAttribute('aria-expanded'), 'true', 'A queued close leaves the reopened drawer expanded');
   await page.keyboard.press('Escape');
   await closedWithFocus(menu);
@@ -141,15 +141,15 @@ async (page) => {
   await menu.click();
   await drawer.waitFor();
   await page.setViewportSize({ width: 760, height: 800 });
-  await closedWithFocus(heading('Status'));
+  await closedWithFocus(heading('Home'));
   await sidebar.waitFor();
   equal(await menu.isVisible(), false, 'The hamburger is hidden at the desktop threshold');
   await page.setViewportSize({ width: 759, height: 800 });
   await menu.waitFor();
   await sidebar.waitFor({ state: 'hidden' });
-  await closedWithFocus(heading('Status'));
+  await closedWithFocus(heading('Home'));
   await menu.click();
-  await focused(drawer.getByRole('button', { name: 'Status', exact: true }));
+  await focused(drawer.getByRole('button', { name: 'Home', exact: true }));
   await page.keyboard.press('Escape');
   await closedWithFocus(menu);
   passed.push('Resizing across 759 and 760 px closes the drawer, restores visible focus and allows reopening');
@@ -197,12 +197,12 @@ async (page) => {
     'The existing PowerToys competitor node moves with its tool identity');
   passed.push('Real competitor evidence shows source, freshness and unknown live state while preserving DOM identity');
 
-  await navigate('General');
+  await navigate('Settings');
   const locale = main.getByRole('combobox');
   await locale.selectOption('fr');
   await main.getByRole('heading', { name: 'Général', exact: true }).waitFor();
   await locale.selectOption('en');
-  await main.getByRole('heading', { name: 'General', exact: true }).waitFor();
+  await main.getByRole('heading', { name: 'Settings', exact: true }).waitFor();
   const localeContract = () => page.evaluate(async () => {
     const snapshot = await window.__TAURI_INTERNALS__.invoke('section_get', { params: { section: 'general' } });
     return {
@@ -234,8 +234,8 @@ async (page) => {
   await main.getByText('This section is unavailable').waitFor();
   passed.push('General shows confirmed locale scope, the unsupported tray action and real config notices');
 
-  await navigate('Tiers');
-  const enabled = main.getByRole('switch', { name: 'Automatic tiers', exact: true });
+  await navigate('Power tiers');
+  const enabled = main.getByRole('switch', { name: 'Automatic power tiers', exact: true });
   const away = main.getByRole('combobox', { name: 'Switch to Away after', exact: true });
   const preset = main.getByRole('radiogroup', { name: 'Drowsy sensitivity', exact: true });
   const presetRadio = (value) => preset.locator(`input[value="${value}"]`);
@@ -340,7 +340,7 @@ async (page) => {
     equal(plain(await announcement.textContent()).trim(), message, 'The live region repeats the inline error');
   }
 
-  const automatic = main.getByRole('region', { name: 'Automatic tiers', exact: true });
+  const automatic = main.getByRole('region', { name: 'Automatic power tiers', exact: true });
   const awayCard = main.getByRole('region', { name: 'Switch to Away after', exact: true });
   const overview = main.getByRole('region', { name: 'How the three tiers work', exact: true });
   for (const [card, codepoint] of [[automatic, 0xE7E8], [awayCard, 0xE917], [overview, 0xE946], [expander, 0xE713]]) {
@@ -383,7 +383,7 @@ async (page) => {
   await selectValue(away, 'inherit');
   passed.push('Unavailable tier settings render read-only while usable null Away settings inherit the Windows timeout');
 
-  equal(await enabled.isChecked(), false, 'Automatic tiers starts off');
+  equal(await enabled.isChecked(), false, 'Automatic power tiers starts off');
   equal(await main.getByText(obsolete).count(), 0, 'Obsolete Tiers labels are absent');
   equal(await announcement.count(), 1, 'Tiers has a single polite validation region');
   await expander.click();
@@ -821,8 +821,8 @@ async (page) => {
   try {
     await page.evaluate(() => { document.documentElement.style.fontSize = '200%'; });
     for (const [language, labels] of [
-      ['en', ['Status', 'Tiers', 'Keep-awake', 'General']],
-      ['fr', ['État', 'Paliers', 'Maintien en éveil', 'Général']],
+      ['en', ['Home', 'Power tiers', 'Keep-awake', 'Settings']],
+      ['fr', ['Accueil', 'Paliers d’alimentation', 'Maintien en éveil', 'Paramètres']],
     ]) {
       await setLocale(language);
       const navigationButton = page.locator('button.menu-button, button.pt-hamburger').first();
@@ -859,16 +859,16 @@ async (page) => {
   simulatedFixture.searchParams.set('simulated', 'true');
   await page.goto(simulatedFixture.href);
   await main.getByText('Simulated data', { exact: true }).waitFor();
-  await main.getByRole('region', { name: 'Effective tier' }).getByText('Active', { exact: true }).waitFor();
-  await navigate('Tiers');
+  await main.getByRole('region', { name: 'Effective power tier' }).getByText('Active', { exact: true }).waitFor();
+  await navigate('Power tiers');
   await main.getByText('Simulated data', { exact: true }).waitFor();
-  await main.getByRole('switch', { name: 'Automatic tiers', exact: true }).waitFor();
+  await main.getByRole('switch', { name: 'Automatic power tiers', exact: true }).waitFor();
   equal(await main.getByText(runtimeUnavailable, { exact: false }).count(), 0, 'Active simulated tiers have no unavailable note');
   await navigate('Keep-awake');
   await main.getByText('Simulated data', { exact: true }).waitFor();
   await main.getByRole('region', { name: 'Current Windows session' })
     .getByText(/Windows power request:.*Unknown/).waitFor();
-  await navigate('General');
+  await navigate('Settings');
   await main.getByText('Simulated data', { exact: true }).waitFor();
   await main.getByRole('combobox').waitFor();
   passed.push('Simulated snapshots remain labeled and render all four pages through the drawer');
