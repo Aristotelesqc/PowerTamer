@@ -190,6 +190,31 @@ async (page, { geometry, revision, command, captures } = {}) => {
   await main.locator('.facts').getByText('Position sur le bureau', { exact: true }).waitFor();
   await main.getByRole('combobox', { name: 'Échelle', exact: true }).waitFor();
   await main.getByRole('combobox', { name: 'Alignement', exact: true }).waitFor();
+  // Choosing another monitor keeps the page where it is, so two monitors' details can be compared.
+  const portrait = main.getByRole('radiogroup', { name: 'Disposition des écrans' }).locator('label', { hasText: 'Example 24' });
+  await portrait.evaluate((tile) => {
+    tile.scrollIntoView({ block: 'start' });
+    window.scrollBy(0, tile.getBoundingClientRect().height / 2);
+  });
+  const scrolled = () => page.evaluate(() => [window.scrollY, document.querySelector('main').scrollTop]);
+  const before = await scrolled();
+  const tile = await portrait.boundingBox();
+  await portrait.click({ position: { x: tile.width / 2, y: tile.height - 8 } });
+  await main.getByRole('heading', { level: 2, name: 'Example 24', exact: true }).waitFor();
+  const after = await scrolled();
+  if (after.some((value, index) => value !== before[index])) {
+    throw new Error(`Choosing a monitor must not scroll the page: ${before} then ${after}`);
+  }
+  if (!await page.evaluate(() => document.activeElement?.matches('main input[type="radio"]:checked'))) {
+    throw new Error('The chosen monitor keeps keyboard focus');
+  }
+  // The choice and the open details survive a visit to another page.
+  await visit(/^Accueil$/, 480, 200);
+  await visit(/^Écrans/, 480, 200);
+  await main.getByRole('heading', { level: 2, name: 'Example 24', exact: true }).waitFor();
+  if (await main.getByRole('button', { name: 'Détails', exact: true }).getAttribute('aria-expanded') !== 'true') {
+    throw new Error('The details stay open when the page is visited again');
+  }
   await measureLayout('monitors-layout-fr-dark-480-200');
   await measure('monitors-fr-dark-480-200', 'dark', monitorBlocks);
 

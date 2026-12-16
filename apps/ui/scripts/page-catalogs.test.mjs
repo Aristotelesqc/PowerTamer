@@ -5,7 +5,7 @@ import { FluentBundle, FluentResource } from '@fluent/bundle';
 import { realSettingsSnapshots } from './fixtures/settings-snapshots.js';
 import {
   codedKey, controlKeys, themeOf, themes, detectionSourceKeys, freshnessKeys, keepAwakeActiveKey, powerSourceKeys,
-  readOnlyReason, reasonKey, sectionNoticeKey, statusCauseKey, tierKeys,
+  readOnlyReason, reasonKey, sectionNoticeKey, sectionNoticeMessageKey, statusCauseKey, tierKeys,
 } from '../src/views/section-presentation.ts';
 
 const files = ['ui', 'ui-mock', 'status', 'general', 'keep-awake-settings', 'tiers', 'monitors'];
@@ -162,6 +162,19 @@ test('real Status and General snapshots select the expected messages', () => {
       ...general, capability: { ...general.capability, write_role: 'read_only_yielding', unavailable_reason: reason },
     }), noticeKey);
   }
+});
+
+test('an unreadable Monitors preference file says what still works', () => {
+  const { monitors, general } = realSettingsSnapshots();
+  const unreadable = (snapshot) => ({
+    ...snapshot, capability: { ...snapshot.capability, write_role: 'read_only_yielding', unavailable_reason: 'config_unreadable' },
+  });
+  assert.equal(sectionNoticeKey(unreadable(monitors)), 'monitors-view-unreadable');
+  assert.equal(sectionNoticeMessageKey(unreadable(monitors)), 'monitors-view-unreadable-message');
+  // Other sections keep the general notice and its reason.
+  assert.equal(sectionNoticeKey(unreadable(general)), 'ui-section-degraded');
+  assert.equal(sectionNoticeMessageKey(unreadable(general)), 'ui-reason-config-unreadable');
+  assert.equal(sectionNoticeMessageKey(monitors), undefined);
 });
 
 test('real Keep-awake values and evidence retain unknown request state in both catalogs', () => {

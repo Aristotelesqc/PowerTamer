@@ -1,3 +1,9 @@
+<script module lang="ts">
+  // The chosen monitor and its folded details outlive the page while the window is open: leaving
+  // Monitors and coming back finds them as they were. A monitor that is gone falls back to the first.
+  const remembered = $state<{ chosen?: string; detailsOpen: boolean }>({ detailsOpen: false });
+</script>
+
 <script lang="ts">
   import { invoke, isTauri } from '@tauri-apps/api/core';
   import Button from '../components/Button.svelte';
@@ -40,14 +46,12 @@
   ]);
   // Simulated monitors do not match this computer's displays, so nothing is drawn on them.
   const simulated = $derived(snapshot.capability.simulated === true || snapshot.observed_context.simulated === true);
-  let chosen = $state<string>();
-  const selected = $derived(monitors.find(({ resource_id }) => resource_id === chosen) ??
+  const selected = $derived(monitors.find(({ resource_id }) => resource_id === remembered.chosen) ??
     layout.tiles[0]?.monitor ?? monitors[0]);
   let failure = $state<string>();
   let identifying = $state(false);
 
   const label = (item: Monitor) => labels.get(item.resource_id) ?? item.display_name;
-  let detailsOpen = $state(false);
 
   const orientationKeys: Record<Rotation, string> = {
     0: 'monitors-landscape', 90: 'monitors-portrait', 180: 'monitors-landscape-flipped', 270: 'monitors-portrait-flipped',
@@ -83,6 +87,17 @@
     ] as [string, string][]).filter(([, value]) => value !== '');
   };
 
+  // A click on a tile picks its monitor without the browser scrolling to the radio, which sits hidden
+  // at the tile's top edge: the page stays where the reader left it, open details included.
+  function pick(event: MouseEvent): void {
+    if (!(event.target instanceof Element) || event.target instanceof HTMLInputElement) return;
+    const input = event.target.closest('.tile')?.querySelector('input');
+    if (!input) return;
+    event.preventDefault();
+    remembered.chosen = input.value;
+    input.focus({ preventScroll: true });
+  }
+
   // The defaults are inherited, so resetting the section has nothing left to restore.
   const save = (field: 'layout_scale' | 'layout_anchor', value: string, initial: string) =>
     void patch(snapshot, field, value === initial ? { op: 'inherit' } : { op: 'override', value });
@@ -114,7 +129,7 @@
 
 {#snippet choice(item: Monitor, rotation: Rotation = 0)}
   <input class="u-sr-only" type="radio" name={group} value={item.resource_id}
-    checked={selected?.resource_id === item.resource_id} onchange={() => { chosen = item.resource_id; }} />
+    checked={selected?.resource_id === item.resource_id} onchange={() => { remembered.chosen = item.resource_id; }} />
   <span class="screen" data-rotation={rotation}>
     <span class="panel">{label(item)}</span>
     <span class="buttons" aria-hidden="true"><span></span><span></span><span></span></span>
@@ -132,7 +147,7 @@
   <section class="layout" aria-labelledby="{group}-title">
     <h2 id="{group}-title" class="u-sr-only">{t('monitors-layout')}</h2>
     <p class="hint">{t('monitors-layout-description')}</p>
-    <div class="layout-groups" role="radiogroup" aria-labelledby="{group}-title">
+    <div class="layout-groups" role="radiogroup" aria-labelledby="{group}-title" onclick={pick}>
       {#if layout.tiles.length > 0}
         <div class="diagram" style:--diagram-ratio={layout.ratio}>
           {#each layout.tiles as tile (tile.monitor.resource_id)}
@@ -176,8 +191,8 @@
       <h2 class="monitor-title">{label(selected)}</h2>
       {#if summaryOf(selected)}<p class="monitor-summary u-tabular">{summaryOf(selected)}</p>{/if}
     </header>
-    <SettingsExpander title={t('monitors-details')} expanded={detailsOpen}
-      onRequestExpanded={(value) => { detailsOpen = value; }}>
+    <SettingsExpander title={t('monitors-details')} expanded={remembered.detailsOpen}
+      onRequestExpanded={(value) => { remembered.detailsOpen = value; }}>
       <dl class="facts u-tabular">
         {#each detailsOf(selected) as [name, value] (name)}
           <div class="fact"><dt>{name}</dt><dd>{value}</dd></div>

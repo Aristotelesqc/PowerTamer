@@ -17,7 +17,7 @@
   import { DROWSY_FIELDS } from './tiers-presets';
   import StatusPage from './StatusPage.svelte';
   import TiersPage from './TiersPage.svelte';
-  import { reasonKey, sectionNoticeKey, themeOf } from './section-presentation';
+  import { reasonKey, sectionNoticeKey, sectionNoticeMessageKey, themeOf } from './section-presentation';
 
   let { systemLanguage, mockLaunch = false, exploration }: {
     systemLanguage: string; mockLaunch?: boolean; exploration?: ExplorationModule;
@@ -97,11 +97,8 @@
     }
     if (!snapshot) return { title: t('ui-section-missing') };
     if (sectionNotice) {
-      const reason = reasonKey(snapshot.capability.unavailable_reason ?? snapshot.capability.owner_hint);
-      return {
-        title: t(sectionNotice), message: reason === 'ui-reason-read-only' ? undefined : t(reason),
-        tone: 'caution' as const,
-      };
+      const message = sectionNoticeMessageKey(snapshot);
+      return { title: t(sectionNotice), message: message && t(message), tone: 'caution' as const };
     }
   });
   const themeSetting = $derived($sections.snapshots.general?.desired_settings.values.theme?.value);

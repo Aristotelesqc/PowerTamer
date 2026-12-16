@@ -63,6 +63,10 @@ export function reasonKey(reason: string | null | undefined, fallback = 'ui-reas
 export function sectionNoticeKey(snapshot: SectionSnapshot): string | undefined {
   const { write_role, unavailable_reason, owner_hint } = snapshot.capability;
   if ((snapshot.section === 'status' || snapshot.section === 'monitors') && unavailable_reason === 'read_only_section') return;
+  // Monitors saves only the page's display preferences, so its notice can say what still works.
+  if (snapshot.section === 'monitors' && (unavailable_reason ?? owner_hint) === 'config_unreadable') {
+    return 'monitors-view-unreadable';
+  }
   switch (unavailable_reason ?? owner_hint) {
     case 'external_owner':
     case 'yielded_external_owner':
@@ -79,6 +83,14 @@ export function sectionNoticeKey(snapshot: SectionSnapshot): string | undefined 
   }
   if (write_role === 'unsupported') return 'ui-section-unsupported';
   if (write_role === 'read_only_yielding') return 'ui-section-read-only';
+}
+
+/** The message under a section notice, or nothing when the notice says it all. */
+export function sectionNoticeMessageKey(snapshot: SectionSnapshot): string | undefined {
+  const key = sectionNoticeKey(snapshot);
+  if (key === 'monitors-view-unreadable') return 'monitors-view-unreadable-message';
+  const reason = reasonKey(snapshot.capability.unavailable_reason ?? snapshot.capability.owner_hint);
+  return key && reason !== 'ui-reason-read-only' ? reason : undefined;
 }
 
 export function codedKey(value: unknown, keys: Readonly<Record<string, string>>): string {
