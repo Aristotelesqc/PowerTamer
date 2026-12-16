@@ -80,11 +80,14 @@ undone on exit, suspend, or restart.
     (`adapter_luid` + `source_id`, with a validated active target mapping from the core's live
     snapshot) — never by UI display name, array index, or connector ordinal.
 - **Fencing and restore priority (normative):**
-  - Layout edits serialize on the core's monitor gate (`monitors.lock` / monitor worker gate) in
-    strict priority order: **urgent monitor recovery under [ADR 0005](0005-mutation-journal.md),
-    [ADR 0012](0012-connector-scoped-monitor-recovery.md), and
-    [ADR 0019](0019-monitor-loss-at-return.md) always takes priority and is never delayed for a
-    layout edit.**
+  - Layout edits serialize on the core's monitor gate (`monitors.lock` / monitor worker gate) under
+    the following rule: **Recovery has strict admission/dispatch priority. Refuse a new layout edit
+    when recovery is pending or in flight; recheck before each native mutation and never start a
+    subsequent Apply when recovery has become pending. A synchronous native call already in flight
+    is not assumed cancellable. Preserve actual native-call ownership, fence conflicting work,
+    report residual contention honestly, and follow the qualified recovery path without allowing UI
+    work or an unbounded gate wait to consume P0 shutdown/recovery budgets. Do not enable layout
+    writes on a configuration where this coexistence cannot be qualified.**
   - The core **refuses** a layout edit (fails closed, never queues behind or preempts recovery, and
     never retries stale requested positions against a changed topology) whenever:
     - any relevant owned monitor restore or unresolved recovery record is pending or in flight, or
@@ -265,9 +268,25 @@ and the page shows what Windows reports, not what was requested.
     is rejected cleanly.
   - **Partial or failed read-back:** post-apply read-back failure reports `unavailable` or
     `mismatch` honestly without claiming `verified` or echoing requested coordinates as observed.
-  - **Relevant owned restore vs unrelated restore:** pending or in-flight monitor recovery fences
-    layout edits and never waits on a layout edit; an unrelated resolved or non-blocking state behaves
-    according to the gate rules without delaying recovery.
+  - **Hardware coexistence qualification:** Verify on the reference hardware configuration that
+    layout edits and P0 recovery satisfy strict admission/dispatch priority without UI work or
+    unbounded gate waits consuming P0 shutdown/recovery budgets before enabling layout writes.
+  - **Pending restore before admission:** when an owned restore or unresolved recovery record is
+    already pending or in flight, a layout edit is refused immediately with zero native
+    `SetDisplayConfig` calls.
+  - **Restore arriving during blocked `SDC_VALIDATE`:** pre-apply recheck detects pending recovery
+    and never starts `SDC_APPLY`, while preserving actual native-call ownership until `SDC_VALIDATE`
+    returns.
+  - **Restore arriving during blocked `SDC_APPLY`:** no fictitious cancellation or premature gate
+    release; actual native-call ownership is preserved until `SetDisplayConfig` returns, conflicting
+    work is fenced, residual contention is reported honestly, and the qualified recovery path
+    proceeds without UI work or an unbounded gate wait consuming P0 shutdown/recovery budgets.
+  - **Suspend / shutdown and late read-back:** suspend/shutdown refuses new admission and respects
+    P0 shutdown/recovery budgets while keeping in-flight native ownership intact; late read-back
+    never reports requested coordinates as `verified` after topology change or fencing, treating
+    topology generation and native in-flight ownership independently.
+  - **Unrelated resolved or non-blocking state:** behaves according to the gate rules without
+    blocking normal layout admission.
 
 ## Alignment on acceptance
 

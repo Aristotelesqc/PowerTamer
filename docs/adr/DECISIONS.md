@@ -370,9 +370,13 @@ Not in force until accepted.
   read-only, with anchor-based physical editing kept as a planned future extension. Requests carry
   `expected_topology_generation` and stable live source identity (`adapter_luid + source_id`),
   allow valid negative coordinates, normalize only relative to primary `(0,0)`, enforce checked
-  `i32` arithmetic and connected positive shared-edge contact (PowerTamer policy), fence edits
-  during pending/in-flight recovery, unstable topology, or disallowed sessions without delaying
-  urgent recovery, and apply via `SDC_VALIDATE` (no `SDC_SAVE_TO_DATABASE`), pre-apply recheck,
+  `i32` arithmetic and connected positive shared-edge contact (PowerTamer policy), enforce strict
+  recovery admission/dispatch priority (refuse new edits during pending/in-flight recovery,
+  unstable topology, or disallowed sessions; recheck before Apply; never assume in-flight native
+  calls are cancellable; preserve native-call ownership, fence conflicting work, report residual
+  contention honestly, keep P0 shutdown/recovery budgets bounded, and enable layout writes only on
+  qualified configurations), and apply via `SDC_VALIDATE` (no `SDC_SAVE_TO_DATABASE`), pre-apply
+  recheck,
   `SDC_APPLY | SDC_USE_SUPPLIED_DISPLAY_CONFIG | SDC_SAVE_TO_DATABASE`, and fresh read-back (noting
   the unavoidable cross-process race). Scoped interactive exception to ADR 0016 and ADR 0005: a
   user-confirmed, position-only layout edit creates no restore ownership, with no exception for
