@@ -154,10 +154,15 @@ language-neutral codes ([ADR 0006](0006-contracts-protocol-mock.md)):
     management/write opt-in. Neither consent grants the other: a user interested in brightness or
     feature discovery need not opt into power management (`0xD6`/`0x10` writes), and opting into
     power management does not automatically authorize general VCP discovery probes.
-  - **No bulk startup probes:** PowerTamer never runs bulk discovery probes at startup across
-    connected monitors. The first probe for an instance runs only after explicit, informed user
-    request/consent. Repeat probes run only on explicit user request or a defined epoch-invalidation
-    policy. An instance without `probe_consent` shows only the Windows facts of §2.
+  - **No bulk startup probes and zero automatic epoch re-probing in v1:** PowerTamer never runs
+    bulk discovery probes at startup across connected monitors (even when persisted `probe_consent`
+    is present). In the first implementation, an epoch invalidation resets probed evidence to
+    `unknown` and **never automatically schedules native reads**. Both the initial probe and every
+    repeat discovery or re-discovery probe require an **explicit user request** for that operation
+    (which may issue a bounded sequence of individually marked VCP reads for that single user action)
+    alongside `probe_consent` and a qualified transport; automatic re-probing on epoch change stays
+    explicitly deferred to a later decision. An instance without `probe_consent` or on an
+    unqualified transport shows only the Windows facts of §2.
 - **Codes probed and read-only boundary:**
   - Codes probed: those the Control area needs, starting with `0x10` brightness, `0x12` contrast,
     `0x60` input source, `0x62` volume, `0x14` colour preset, and `0xD6` power mode. A new code is
@@ -172,9 +177,11 @@ language-neutral codes ([ADR 0006](0006-contracts-protocol-mock.md)):
     If the driver or I2C/DDC bus blocks, the native call remains in flight until Windows returns.
   - **Explicit probe/domain state machine:** Each probe domain tracks explicit states:
     `Idle`, `InFlight { epoch }`, `TimedOutStillInFlight { epoch }`, and `Fenced`.
-    - Admission requires: `probe_consent`, current `epoch`, eligible console/session state,
-      `!recovery_pending && !recovery_in_flight`, idle transport/domain, no active crash marker or
-      fence, and model not excluded.
+    - Admission requires: **qualified transport/configuration** (or an explicitly supervised
+      qualification experiment under its separate controlled test protocol — never bypassed by user
+      opt-in), explicit user discovery request for the operation, `probe_consent`, current `epoch`,
+      eligible console/session state, `!recovery_pending && !recovery_in_flight`, idle
+      transport/domain, no active crash marker or fence, and model not excluded.
     - When a read's logical deadline elapses before Windows returns, the caller reports timeout and
       transitions `InFlight { epoch } -> TimedOutStillInFlight { epoch }`. A logical timeout
       **never** releases in-flight native-call ownership, **never** clears the durable call marker
@@ -182,7 +189,8 @@ language-neutral codes ([ADR 0006](0006-contracts-protocol-mock.md)):
     - On late native completion, the worker checks the epoch: if `epoch` changed or the domain was
       fenced, the result is rejected as stale (kept out of valid evidence and never authorizing a
       write), and ownership clears only once the native call has actually returned.
-  - **Hybrid serialization strategy (candidate subject to hardware qualification before activation):**
+  - **Hybrid serialization strategy and three-state transport qualification (candidate subject to
+    hardware qualification before normal activation):**
     - Probes are serialized against each other **per adapter** (conservative adapter/transport
       domain).
     - Incompatible operations on the **same monitor instance** are mutually excluded.
@@ -192,13 +200,26 @@ language-neutral codes ([ADR 0006](0006-contracts-protocol-mock.md)):
       admitted while recovery is pending or in flight.
     - Avoid an artificial software-level global lock that unconditionally blocks recovery on
       unrelated screens.
-    - **Explicit non-assumption and qualification gate:** PowerTamer **does NOT assume** that
-      separate physical outputs guarantee independent driver, display-engine, or I2C/DDC transport
-      resources. If an uncancellable native probe is already blocked in a shared driver/bus
-      domain when recovery arrives, conflicting operations are fenced, recovery reports
+    - **Explicit non-assumption and three-state qualification gate:** PowerTamer **does NOT assume**
+      that separate physical outputs guarantee independent driver, display-engine, or I2C/DDC
+      transport resources; hybrid serialization stays a **candidate strategy**, not a guarantee of
+      independent physical outputs. If an uncancellable native probe is already blocked in a shared
+      driver/bus domain when recovery arrives, conflicting operations are fenced, recovery reports
       `degraded`/`unavailable` honestly, and follows the qualified existing recovery path.
-      **Coexistence with P0 recovery guarantees MUST be demonstrated experimentally on real hardware
-      before enabling probes by default.**
+    - **Three transport/configuration states (opt-in cannot bypass qualification):**
+      1. **`unqualified`:** Ordinary probes are unavailable regardless of user `probe_consent`
+         (zero native DDC/CI calls).
+      2. **`qualification_experiment`:** An explicitly supervised qualification experiment run under
+         a separate controlled test protocol to evaluate P0 recovery coexistence; ordinary user
+         discovery UI and `probe_consent` never enter this state.
+      3. **`qualified`:** Coexistence with P0 recovery guarantees has been demonstrated for the
+         relevant transport, driver, and configuration; ordinary probing still requires explicit
+         per-instance `probe_consent`, an explicit user discovery request, and all normal admission
+         conditions.
+    - **Scoped evidence, fail closed:** Qualification is evidence scoped strictly to the relevant
+      transport, driver, and configuration — never a global assertion after one successful hardware
+      test. Any changed or unknown transport/driver/configuration evidence fails closed to
+      `unqualified`.
 - **Epoch and storage separation:**
   - A probe result is evidence about one instance, connection, and epoch. The same epoch rules as
     ADR 0011 §1–§2 apply: a changed full EDID hash, a new connection or transport, or a known
@@ -270,8 +291,9 @@ preserved unchanged; nothing in this ADR expands the active recovery path.
   [ADR 0012](0012-connector-scoped-monitor-recovery.md) holds strict priority over new probe
   admission and never waits for this crash marker; any residual contention when an uncancellable
   native probe is already in flight on a shared transport is handled by fencing and explicit
-  `degraded`/`unavailable` reporting, subject to hardware qualification before probes enable by
-  default.
+  `degraded`/`unavailable` reporting, subject to the three-state hardware qualification gate
+  (`unqualified` / `qualification_experiment` / `qualified`) before normal probe activation
+  (unqualified transports fail closed regardless of `probe_consent`).
 
 ### 6. Exactly what this ADR replaces in ADR 0011
 
@@ -372,7 +394,7 @@ reports tie the crash to builds.
 
 ## Claims to verify and test cases at implementation
 
-- **Hardware qualification before enabling probes by default:**
+- **Hardware qualification before normal probe activation (`unqualified` -> `qualification_experiment` -> `qualified`):**
   - Verify experimentally on the reference multi-monitor setup whether probes on one output of a
     shared adapter contend with or delay P0 `0xD6` recovery on another output (do not assume
     physical outputs imply independent driver or I2C/DDC resources).
@@ -390,8 +412,14 @@ reports tie the crash to builds.
     `TimedOutStillInFlight { epoch }`, retains in-flight ownership and the durable marker, spawns
     no overlapping call, clears ownership/marker only on native completion, and rejects late
     results if topology `epoch` changed (never authorizing a write).
-  - **Topology epoch change:** epoch change invalidates probe results back to `unknown` and
-    prevents stale probe evidence from being stored.
+  - **Topology epoch change and zero unsolicited reads:** epoch change invalidates probe results back
+    to `unknown`, prevents stale probe evidence from being stored, and issues zero automatic native
+    reads; startup with persisted `probe_consent` also issues zero unsolicited native reads (every
+    discovery or re-discovery requires an explicit user request, allowing a bounded sequence of
+    individually marked calls per user action).
+  - **Unqualified transport + persisted `probe_consent`:** an `unqualified` (or changed/unknown)
+    transport/driver/configuration refuses native DDC/CI I/O and fails closed even when
+    `probe_consent` is persisted and the user requests discovery.
   - **Orphan marker at startup:** leftover `(instance_hash, model_id, vcp_code)` marker disables
     probing (leaving the Monitors page and P0 recovery active) and surfaces the suspect
     monitor/code clue to the user without claiming proof of causation or auto-blacklisting.

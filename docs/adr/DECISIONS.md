@@ -374,10 +374,15 @@ Not in force until accepted.
   for a DDC/CI feature is probed by one `GetVCPFeatureAndVCPFeatureReply` read per code
   (`read_responded | not_confirmed | excluded | unknown`, with write qualification strictly
   distinct), requires separate per-instance discovery-only consent (`probe_consent`, distinct from
-  ADR 0011 management opt-in), has no bulk startup probes, and never writes. Uses an explicit
-  `Idle | InFlight | TimedOutStillInFlight | Fenced` state machine (timeout never cancels Win32
-  or releases ownership), a hybrid per-adapter probe serialization and strict recovery-priority
-  candidate subject to hardware qualification of P0 coexistence, a preventive exclusion list
+  ADR 0011 management opt-in) plus an explicit user discovery request per operation, has no bulk
+  startup probes and zero automatic epoch re-probing in v1 (epoch invalidation resets to `unknown`),
+  and never writes. Uses an explicit `Idle | InFlight | TimedOutStillInFlight | Fenced` state
+  machine (timeout never cancels Win32 or releases ownership), a three-state transport/configuration
+  qualification gate (`unqualified` refuses ordinary probes regardless of consent;
+  `qualification_experiment` runs only under a separate controlled protocol; `qualified` scoped to
+  relevant transport/driver/configuration, failing closed on changed/unknown evidence), hybrid
+  per-adapter probe serialization (candidate, not a guarantee of independent physical outputs) with
+  strict recovery-priority, a preventive exclusion list
   (`LTM2C02`, `GSM7714`), and a fail-closed durable per-native-call crash marker
   `(instance_hash, model_id, vcp_code)` cleared only after native return (orphan marker on startup
   is a clue, not proof, disabling probing and surfacing the suspect monitor/code without silent
