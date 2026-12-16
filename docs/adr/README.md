@@ -41,7 +41,7 @@ a rule, read its source sections here.
 ## Under review
 
 - [ADR 0024: Tray menu rendered with Windows.UI.Composition](0024-tray-menu-composition.md) (proposed, 2026-12-11, #206)
-- [ADR 0031: Monitor facts from Windows and per-code VCP support probes](0031-monitor-facts-and-vcp-probes.md) (proposed, 2026-12-15, builds on [ADR 0005](0005-mutation-journal.md), [ADR 0006](0006-contracts-protocol-mock.md), [ADR 0011](0011-monitor-capabilities.md) and [ADR 0012](0012-connector-scoped-monitor-recovery.md); partially supersedes ADR 0011 §1-§2, #16, #80, #244)
+- [ADR 0031: Monitor facts from Windows and per-code VCP support probes](0031-monitor-facts-and-vcp-probes.md) (proposed, 2026-12-16, builds on [ADR 0005](0005-mutation-journal.md), [ADR 0006](0006-contracts-protocol-mock.md), [ADR 0011](0011-monitor-capabilities.md), [ADR 0012](0012-connector-scoped-monitor-recovery.md) and [ADR 0019](0019-monitor-loss-at-return.md); partially supersedes ADR 0011 §1–§2 on acceptance, #296, #16, #80, #178, #244)
 
 ## Writing a new ADR
 

@@ -57,7 +57,7 @@ marks a change that is accepted but not yet in effect.
 | [0026](0026-component-version-selection.md) Build-time selection of component versions | accepted | — |
 | [0027](0027-developer-mode-gates-channel-switching.md) Developer mode gates channel switching | accepted | Extended by 0028 (`developer_mode` on mock-capable real cores also gates the in-app mock launcher) |
 | [0028](0028-in-app-mock-launcher.md) In-app isolated mock launcher | accepted | — |
-| [0031](0031-monitor-facts-and-vcp-probes.md) Monitor facts and VCP support probes | proposed, not in force | — (builds on 0005, 0006, 0011 and 0012; would partially supersede 0011 §1 last bullet second paragraph and §2 storage sentence on acceptance) |
+| [0031](0031-monitor-facts-and-vcp-probes.md) Monitor facts and VCP support probes | proposed, not in force | — (builds on 0005, 0006, 0011, 0012 and 0019; would partially supersede 0011 §1 last bullet second paragraph and §2 storage sentence on acceptance) |
 
 ## Process and repository
 
@@ -368,11 +368,19 @@ Not in force until accepted.
   (`GetCapabilitiesStringLength`, `CapabilitiesRequestAndCapabilitiesReply`, high-level calls
   such as `GetMonitorCapabilities`) stays, including when the user asks, because the documented
   kernel crash is in that path. Monitor facts come from EDID, `root\wmi` monitor classes,
-  `IDXGIOutput6::GetDesc1` and CCD advanced colour, with no DDC/CI; `WmiMonitorBrightness` is
-  for internal panels (unconfirmed). Support for a DDC/CI feature is probed by one
-  `GetVCPFeatureAndVCPFeatureReply` read per code (`supported` on success, otherwise
-  `not_confirmed`), serialised per monitor, bounded, off the UI path, opt-in per instance,
-  never writing. Writes of new codes are out of scope and need their own decision (#80). Safe
-  sources stay; an exclusion list (`LTM2C02`, `GSM7714`) and a crash marker limit probing. The
-  ban may be revisited only on a Microsoft fix note or KB, Microsoft documentation of safety,
-  or PowerToys lifting its mitigations (#16, #80, #244).
+  `IDXGIOutput6::GetDesc1` and CCD advanced colour with validated identity mapping, honest
+  `reported`/`default`/`estimated`/`absent` markers, local-only serials, and no raw EDID, serials,
+  or device paths in exports; `WmiMonitorBrightness` is for internal panels (unconfirmed). Support
+  for a DDC/CI feature is probed by one `GetVCPFeatureAndVCPFeatureReply` read per code
+  (`read_responded | not_confirmed | excluded | unknown`, with write qualification strictly
+  distinct), requires separate per-instance discovery-only consent (`probe_consent`, distinct from
+  ADR 0011 management opt-in), has no bulk startup probes, and never writes. Uses an explicit
+  `Idle | InFlight | TimedOutStillInFlight | Fenced` state machine (timeout never cancels Win32
+  or releases ownership), a hybrid per-adapter probe serialization and strict recovery-priority
+  candidate subject to hardware qualification of P0 coexistence, a preventive exclusion list
+  (`LTM2C02`, `GSM7714`), and a fail-closed durable per-native-call crash marker
+  `(instance_hash, model_id, vcp_code)` cleared only after native return (orphan marker on startup
+  is a clue, not proof, disabling probing and surfacing the suspect monitor/code without silent
+  blacklisting). General VCP controls and future write qualification are tracked in #296,
+  preserving `0xD6`/`0x10` recovery semantics and ADR 0011's conditional activation (#296, #16,
+  #80, #178, #244).
