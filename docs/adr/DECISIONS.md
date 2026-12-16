@@ -365,18 +365,29 @@ Not in force until accepted.
   Windows.UI.Composition (XAML menu acrylic, corners, shadow, stroke and motion), falling
   back to the GDI renderer and then the classic menu (#206).
 - [ADR 0029](0029-pr-mock-preview-launcher.md): separates three responsibilities:
-  (1) a domain-agnostic on-demand `tools/pt-build` CLI (no permanent daemon) with `[profile.preview]`,
-  anti-TOCTOU sealed source snapshots (canonical content digest, excluding `target/`/`node_modules/`/`.git/`,
-  rejecting reparse points/symlinks/ADS), lazy `repo.git` mirror, and a multi-key bounded cache
-  `(canonical_source_or_composition_digest, profile, toolchain, features, dirty_digest)`;
+  (1) a domain-agnostic on-demand trusted `tools/pt-build` CLI (never resolved from an unapproved
+  candidate checkout or its `PATH`; no permanent daemon) with `[profile.preview]`, `prepare ->
+  approve -> compile` anti-TOCTOU sealed snapshots (executing zero candidate code during `prepare`,
+  excluding `target/`/`node_modules/`/`.git/` while passing trusted build identity explicitly,
+  requiring generated assets or failing explicitly, and rejecting reparse points/symlinks/ADS),
+  lazy `repo.git` mirror, and a canonical core+UI build-input cache key (source/composition digest,
+  dirty digest, target triple, Cargo profile/features/toolchain, Node/pnpm, MSVC/Windows SDK,
+  recipe version, flags/env, lockfiles — recorded in `manifest.json` with integrity hashes only,
+  not publisher auth or bit-for-bit reproducibility claims);
   (2) a core-owned Preview Manager gated behind `#[cfg(powertamer_mock)]` and `developer_mode`
   (compiled completely out of `stable`, keeping `powertamer-ui` thin/offline) with provider-agnostic
-  multi-source discovery (HTTPS `git ls-remote` + conditional WinHTTP without needing a local mirror,
-  local mirror, registered worktrees, and cached/`local-previews\`), four-state revision separation,
-  explicit human trigger (no auto-compile/launch; CI PR artifact download deferred), unelevated
-  streaming orchestration, honest cooperative mock isolation for conforming builds, two-stage explicit
-  owner approval (excluding external forks), sibling invariant + pre-spawn revalidation, and
-  execution outside `bin\`/`update.lock`; and
+  multi-source discovery (public HTTPS `git ls-remote` without implicit auth or local mirror,
+  allowing `provenance: unknown` listing + `rate_limited`/`offline` states while failing closed on
+  remote build admission until `head.repo == "Aristotelesqc/PowerTamer"` AND exact `SHA-40` verify
+  together; offline compilation conditional on local cached deps/tools), four-state revision
+  separation, explicit human trigger (retaining exact approved `SHA-40` on HEAD movement; CI PR
+  artifact download deferred), unelevated streaming orchestration, honest cooperative mock isolation
+  for conforming builds, identity-derived comparison tags (`pr-<n>-<prefix>` within `[a-z0-9_-]{1,32}`,
+  never aliasing different full digests on prefix collisions), sibling invariant + pre-spawn
+  revalidation, and execution outside `bin\`/`update.lock`; and
   (3) a permanent dual-mode `install.ps1` (`#57` signed default + permanent `-FromSource` via
-  `pt-build`) plus an explicit user-confirmed `local` -> `Stable`/`Dev` transition enforcing all
-  ADR 0009 §3 / ADR 0025 verification and safety gates (#180, #226, #57, #297–#300).
+  trusted `pt-build`, distinguishing first install from replacing an existing real core with
+  ordinary privileges, no arbitrary PR promoted to real, safe shutdown/restoration, `update.lock`,
+  `schema_ceilings`, `.prev` rollback, and never passing off a source build as signed) plus an
+  explicit user-confirmed `local` -> `Stable`/`Dev` transition enforcing all ADR 0009 §3 / ADR 0025
+  verification and safety gates without blanket migration authorization (#180, #226, #57, #297–#300).
