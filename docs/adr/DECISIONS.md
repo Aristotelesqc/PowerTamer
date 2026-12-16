@@ -57,7 +57,7 @@ marks a change that is accepted but not yet in effect.
 | [0026](0026-component-version-selection.md) Build-time selection of component versions | accepted | — |
 | [0027](0027-developer-mode-gates-channel-switching.md) Developer mode gates channel switching | accepted | Extended by 0028 (`developer_mode` on mock-capable real cores also gates the in-app mock launcher) |
 | [0028](0028-in-app-mock-launcher.md) In-app isolated mock launcher | accepted | — |
-| [0029](0029-pr-mock-preview-launcher.md) In-app pull request and local preview launcher | proposed, not in force | — (extends 0018, 0022, 0027, 0028; preserves 0009 and 0025 for the real core) |
+| [0029](0029-pr-mock-preview-launcher.md) Build manager, multi-source mock preview launcher, and dual-mode installation | proposed, not in force | — (extends 0018, 0022, 0027, 0028; preserves 0009 and 0025 for the real core, with a narrow proposed amendment to 0009 §3 and 0021 §2 only for explicit `local` -> signed channel transitions) |
 
 ## Process and repository
 
@@ -364,9 +364,19 @@ Not in force until accepted.
 - [ADR 0024](0024-tray-menu-composition.md): the core renders the tray menu with
   Windows.UI.Composition (XAML menu acrylic, corners, shadow, stroke and motion), falling
   back to the GDI renderer and then the classic menu (#206).
-- [ADR 0029](0029-pr-mock-preview-launcher.md): on mock-capable real cores (`local`, `pr`,
-  `dev`) with `developer_mode` on, the real core discovers, verifies (upstream-only provenance and
-  `SHA-256` for PR CI builds, typed manifest for staged local previews), caches outside `bin\`,
-  and launches matched `powertamer` + `powertamer-ui` pairs strictly in isolated mock mode, while
-  keeping `stable` compiled out, `powertamer-ui` thin/offline, and ADR 0009/0025 unchanged for
-  the real resident core (#180, #226).
+- [ADR 0029](0029-pr-mock-preview-launcher.md): separates three responsibilities:
+  (1) a domain-agnostic on-demand `tools/pt-build` CLI (no permanent daemon) with `[profile.preview]`,
+  anti-TOCTOU sealed source snapshots (canonical content digest, excluding `target/`/`node_modules/`/`.git/`,
+  rejecting reparse points/symlinks/ADS), lazy `repo.git` mirror, and a multi-key bounded cache
+  `(canonical_source_or_composition_digest, profile, toolchain, features, dirty_digest)`;
+  (2) a core-owned Preview Manager gated behind `#[cfg(powertamer_mock)]` and `developer_mode`
+  (compiled completely out of `stable`, keeping `powertamer-ui` thin/offline) with provider-agnostic
+  multi-source discovery (HTTPS `git ls-remote` + conditional WinHTTP without needing a local mirror,
+  local mirror, registered worktrees, and cached/`local-previews\`), four-state revision separation,
+  explicit human trigger (no auto-compile/launch; CI PR artifact download deferred), unelevated
+  streaming orchestration, honest cooperative mock isolation for conforming builds, two-stage explicit
+  owner approval (excluding external forks), sibling invariant + pre-spawn revalidation, and
+  execution outside `bin\`/`update.lock`; and
+  (3) a permanent dual-mode `install.ps1` (`#57` signed default + permanent `-FromSource` via
+  `pt-build`) plus an explicit user-confirmed `local` -> `Stable`/`Dev` transition enforcing all
+  ADR 0009 §3 / ADR 0025 verification and safety gates (#180, #226, #57, #297–#300).

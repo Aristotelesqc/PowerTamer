@@ -1,272 +1,451 @@
-# ADR 0029: In-app pull request and local preview launcher in isolated mock mode
+# ADR 0029: Build manager, multi-source mock preview launcher, and dual-mode installation
 
 - Status: proposed
-- Date: 2026-12-14
-- Extends: [ADR 0018](0018-isolated-mock-instance.md#decision) (§§1–6, isolated mock namespace,
-  handshake, visual identity, build gate, and side-effect boundary),
+- Date: 2026-12-16
+- Extends (on acceptance): [ADR 0018](0018-isolated-mock-instance.md#decision) (§§1–6, isolated mock
+  namespace, handshake, visual identity, build gate, and side-effect boundary),
   [ADR 0022](0022-mock-profiles.md#decision) (§§1–3, mock profiles and fail-closed validation),
   [ADR 0027](0027-developer-mode-gates-channel-switching.md) (developer mode gate), and
   [ADR 0028](0028-in-app-mock-launcher.md#decision) (§§1–5, in-app mock launcher)
+- Amends (on acceptance, narrow): [ADR 0009](0009-releases-channels-updater.md#3-signed-native-auto-updater)
+  §3 and [ADR 0021](0021-dev-before-first-release.md#2-versions-and-build-identity-before-publication)
+  §2 solely to permit an explicit, user-confirmed transition of an installed `local` build onto an
+  official signed `Stable` or `Dev` channel under full ADR 0009 §3 verification and safety gates
 - Builds on: [ADR 0001](0001-ui-stack.md), [ADR 0003](0003-interface-language.md),
-  [ADR 0006](0006-contracts-protocol-mock.md), [ADR 0009](0009-releases-channels-updater.md),
-  [ADR 0010](0010-message-catalogs.md), [ADR 0021](0021-dev-before-first-release.md),
-  [ADR 0023](0023-main-application-interface.md), [ADR 0025](0025-update-modes-pinning-downgrade.md)
-- Issues: #180, #226
+  [ADR 0006](0006-contracts-protocol-mock.md), [ADR 0007](0007-elevated-helper.md),
+  [ADR 0009](0009-releases-channels-updater.md), [ADR 0010](0010-message-catalogs.md),
+  [ADR 0021](0021-dev-before-first-release.md), [ADR 0023](0023-main-application-interface.md),
+  [ADR 0025](0025-update-modes-pinning-downgrade.md)
+- Issues: #180, #226, #57, #297, #298, #299, #300
 
 ## Context
 
 [ADR 0028](0028-in-app-mock-launcher.md) lets developers and the owner launch isolated
 `dev-conformance` and `dev-exploratory` mock instances from the running real application's tray or
-`powertamer-ui`, using the installed build's sibling executables. While that removes manual
-PowerShell scripts for testing the currently installed build, reviewing an open pull request or
-testing a local worktree build still requires leaving the application, finding CI artifacts or
-target outputs, and launching paired mock processes from a shell.
+`powertamer-ui`, using the installed build's sibling executables. However, previewing an unmerged
+pull request, comparing branches or multi-PR compositions, testing dirty local worktrees, or
+installing from source still requires manual PowerShell scripts, ad-hoc Cargo/Vite builds, and
+manual cache management.
 
-Under [ADR 0009](0009-releases-channels-updater.md) and
+At the same time, under [ADR 0009](0009-releases-channels-updater.md) and
 [ADR 0025](0025-update-modes-pinning-downgrade.md), the **real** resident core installed under
 `%LOCALAPPDATA%\PowerTamer\bin\` updates strictly through signed `Stable` or `Dev` releases (and
-explicit user-confirmed downgrades or reverts among retained signed builds). Because PowerTamer
-writes to monitors, power plans, and system settings, switching the resident real core to arbitrary
-branches or unmerged pull requests would compromise the trusted dogfood baseline and its hardware
-and journal safety guarantees.
+explicit user-confirmed downgrades or reverts among retained signed builds). Switching the resident
+real core to arbitrary branches or unmerged pull requests would compromise the trusted dogfood
+baseline and its hardware and journal safety guarantees.
 
-At the same time, reviewing UI workflows, contract behavior, and exploratory prototypes in an
-isolated mock instance carries zero hardware or persistence risk under
-[ADR 0018 §6](0018-isolated-mock-instance.md#6-mock-side-effect-boundary) and
-[ADR 0022 §3](0022-mock-profiles.md#3-isolated-exploration-adapter). A developer-mode preview
-launcher inside the real application can let the owner and contributors preview both upstream
-pull-request CI builds and staged local worktree builds side by side with the resident real core,
-provided that:
+Three distinct concerns need a coherent architecture rather than a single monolithic downloader:
 
-1. The real installed binary's update rules ([ADR 0009](0009-releases-channels-updater.md),
-   [ADR 0025](0025-update-modes-pinning-downgrade.md)) remain completely unchanged.
-2. Ordinary `Stable` builds compile the preview launcher completely out.
-3. `powertamer-ui.exe` remains strictly offline and thin
-   ([ADR 0001](0001-ui-stack.md), [ADR 0006](0006-contracts-protocol-mock.md),
-   [ADR 0028 §4](0028-in-app-mock-launcher.md#4-core-owned-launch-and-thin-ui-boundary)).
-4. Remote pull-request previews are restricted to trusted upstream commits with fail-closed
-   integrity and provenance checks, and all previews run strictly in isolated mock mode.
+1. **Build Manager (`tools/pt-build`, `#297`):** turning verified source inputs (branches, upstream
+   PRs, commit SHAs, dirty worktrees, and multi-PR compositions) into staged, manifest-described
+   binary pairs using a fast preview Cargo profile and a bounded multi-key cache, reusable by
+   developers, agents, `install.ps1 -FromSource`, and the in-app Preview Manager.
+2. **Preview Manager (`#298`, `#299`):** discovering previews across remote and local sources without
+   requiring a pre-existing local git mirror, orchestrating explicit user-approved local
+   compilation via `pt-build`, and launching/comparing isolated mock instances from the real core
+   while keeping `stable` compiled out and `powertamer-ui.exe` thin and offline.
+3. **Installation Manager (`install.ps1` + updater, `#300`, `#57`):** providing a permanent
+   dual-mode `install.ps1` (default signed-release install once `#57` publishes releases, plus
+   permanent `-FromSource` delegation to `pt-build`) and an explicit user-confirmed migration path
+   from a `local` source installation onto official `Stable` or `Dev` signed channels.
+
+Crucially, both compiling source code and executing mock binaries happen with the interactive user's
+ordinary privileges: [ADR 0018](0018-isolated-mock-instance.md) and
+[ADR 0022](0022-mock-profiles.md) provide **cooperative isolation for conforming builds**, not an
+OS-enforced security sandbox. The architecture must state that boundary honestly and pair it with
+explicit source trust boundaries, anti-TOCTOU snapshot sealing, and per-build owner confirmation.
 
 ## Decision
 
-### 1. Build-channel and compile-time exclusion (`stable`)
+### 1. Three distinct architectural responsibilities and global gates
 
-- The entire pull-request and local preview subsystem — preview discovery, HTTP fetching,
-  provenance and integrity verification, archive extraction, cache management, typed IPC actions and
-  state fields, UI selector controls, and localized catalog keys — is gated behind
-  `#[cfg(powertamer_mock)]` (channels `local`, `pr`, and `dev` under
-  [ADR 0018 §5](0018-isolated-mock-instance.md#5-build-channel-gate) and
-  [ADR 0021 §2](0021-dev-before-first-release.md#2-versions-and-build-identity-before-publication)).
-- Compile the entire preview launcher completely out of `stable` builds: zero preview HTTP endpoints
-  or cache paths, zero preview IPC actions or descriptors, zero preview UI controls, and zero
-  preview catalog keys exist in assembled `stable` artifacts, regardless of `developer_mode`.
+PowerTamer separates build, preview, and installation responsibilities cleanly:
 
-### 2. Runtime gate (`developer_mode`) and preservation of real-core updates
+| Component | Role | Runtime / Privilege | Compile-time gate |
+|---|---|---|---|
+| **Build Manager (`tools/pt-build`)** | Domain-agnostic CLI that seals source snapshots, compiles matched `powertamer.exe` + `powertamer-ui.exe` pairs, manages bounded caches, and emits typed manifests | On-demand child process or standalone CLI; **no permanent daemon**; strictly unelevated | Developer / build tool (not shipped inside `stable` runtime binary) |
+| **Preview Manager (inside real `powertamer.exe`)** | Multi-source catalog discovery, explicit user approval, `pt-build` invocation, progress/log streaming, and isolated mock launch/comparison | Core-owned under `welcome.mode == "real"` + `developer_mode == true`; strictly unelevated | `#[cfg(powertamer_mock)]` (compiled completely out of `stable`) |
+| **Installation Manager (`install.ps1` + core updater)** | Dual-mode setup of `%LOCALAPPDATA%\PowerTamer\bin\` (`#57` signed default + permanent `-FromSource`) and explicit `local` -> signed channel transition | User-session install script + core updater under ADR 0009 / ADR 0025 locks | Core updater gates unchanged (`local` keeps auto-updates off) |
 
-- On mock-capable builds (`local`, `pr`, `dev`), the preview launcher is available **only** on a
-  **real** core instance (`welcome.mode == "real"`) when `developer_mode == true` under
-  [ADR 0027](0027-developer-mode-gates-channel-switching.md).
-- When `developer_mode == false`:
-  - Preview selector controls remain hidden in `powertamer-ui` (and any real-tray affordance).
-  - The real core computes eligibility and refuses any preview discovery, download, cache cleanup,
-    or launch IPC request with `unavailable_reason: developer_mode_off`.
-- Mock instances (`welcome.mode == "mock"`) never expose or execute the preview launcher; previews
-  are launched only from the real core.
-- Turning `developer_mode` off leaves already-running isolated preview mocks running while blocking
-  new preview operations.
-- **Preservation of [ADR 0009](0009-releases-channels-updater.md) and
-  [ADR 0025](0025-update-modes-pinning-downgrade.md) for the real core:** The resident real core in
-  `%LOCALAPPDATA%\PowerTamer\bin\` continues to update strictly through signed `Stable` and `Dev`
-  channel manifests (and explicit confirmed downgrades or `.prev` reverts among retained signed
-  builds). It never switches to, downloads, stages, or runs unmerged pull requests or arbitrary
-  branches as the real core.
+#### Compile-time `stable` exclusion and `developer_mode` runtime gate
 
-### 3. Core-owned thin-UI boundary
+- **Compile-time exclusion (`stable`):** The entire Preview Manager — source discovery, `pt-build`
+  orchestration, preview cache management, typed IPC actions and section fields, UI selector/build
+  controls, and EN/FR Fluent catalog keys — is gated behind `#[cfg(powertamer_mock)]` (channels
+  `local`, `pr`, and `dev` under [ADR 0018 §5](0018-isolated-mock-instance.md#5-build-channel-gate)
+  and [ADR 0021 §2](0021-dev-before-first-release.md#2-versions-and-build-identity-before-publication)).
+  Assembled `stable` artifacts contain zero preview code, endpoints, IPC descriptors, UI controls,
+  or catalog keys, regardless of `developer_mode`.
+- **Runtime gate (`developer_mode`):** On mock-capable builds (`local`, `pr`, `dev`), the Preview
+  Manager is available **only** on a real core instance (`welcome.mode == "real"`) when
+  `developer_mode == true` under [ADR 0027](0027-developer-mode-gates-channel-switching.md).
+  - When `developer_mode == false`, preview controls remain hidden and direct preview IPC requests
+    fail with `unavailable_reason: developer_mode_off`.
+  - Mock instances (`welcome.mode == "mock"`) never expose or execute the Preview Manager.
+  - Turning `developer_mode` off blocks new preview discovery, builds, and launches while leaving
+    already-running isolated preview mocks open.
+- **Core-owned thin-UI boundary:** Preserving [ADR 0001](0001-ui-stack.md),
+  [ADR 0006](0006-contracts-protocol-mock.md),
+  [ADR 0018 §2](0018-isolated-mock-instance.md#2-ui-client-targeting-and-handshake-enforcement), and
+  [ADR 0028 §4](0028-in-app-mock-launcher.md#4-core-owned-launch-and-thin-ui-boundary),
+  **`powertamer-ui.exe` NEVER queries remote APIs, scans git repos or preview caches, invokes
+  `pt-build`, validates manifests, or spawns preview processes.** `powertamer-ui` keeps
+  `default-src 'none'`, zero remote fetches, and zero external URLs in WebView2, interacting solely
+  through typed core IPC actions and localized EN/FR Fluent catalog keys
+  ([ADR 0003](0003-interface-language.md), [ADR 0010](0010-message-catalogs.md)).
 
-- Preserve [ADR 0001](0001-ui-stack.md), [ADR 0006](0006-contracts-protocol-mock.md),
-  [ADR 0018 §2](0018-isolated-mock-instance.md#2-ui-client-targeting-and-handshake-enforcement),
-  and [ADR 0028 §4](0028-in-app-mock-launcher.md#4-core-owned-launch-and-thin-ui-boundary):
-  **`powertamer-ui.exe` NEVER queries GitHub APIs or local preview directories directly, downloads
-  archives, verifies integrity or provenance, extracts files, manages preview caches, or spawns
-  preview processes.**
-- `powertamer-ui` keeps `default-src 'none'`, zero remote fetches, and zero external URLs in
-  WebView2. It invokes typed core IPC actions and renders core-computed preview lists, progress
-  states, and `allowed` / `unavailable_reason` values using localized English and French catalog
-  keys ([ADR 0003](0003-interface-language.md), [ADR 0010](0010-message-catalogs.md)).
-- The real `powertamer.exe` owns all HTTPS fetches (via Windows native **WinHTTP** over
-  OS-verified `>= TLS 1.2` with bounded host and redirect allowlisting, consistent with
-  [ADR 0009 §3](0009-releases-channels-updater.md#zero-browser-network-adr-0001-and-native-windows-httpcrypto-baseline)),
-  local preview discovery, **BCrypt** `SHA-256` and provenance verification, safe ZIP extraction,
-  cache retention/cleanup, and isolated mock process spawning.
-- Exact IPC action names, section fields, and localized catalog keys are defined in the
-  implementing pull requests.
+---
 
-### 4. Two preview sources behind one developer-mode selector
+### 2. Build Manager (`tools/pt-build`, `#297`)
 
-Under `developer_mode == true` on a real mock-capable core, `powertamer-ui` presents a single
-developer-mode preview selector unified across two core-curated sources:
+- **Autonomous on-demand CLI (no permanent daemon):** `tools/pt-build` runs strictly on demand as a
+  one-shot CLI process invoked by developers, coding agents, `install.ps1 -FromSource`, or as a
+  child process of the real core's Preview Manager. There is no permanent `pt-build` background
+  service or daemon.
+- **Domain-agnostic scope:** `pt-build` has zero knowledge of monitors, fans, sensors, power plans,
+  tiers, or mutation journals. Its sole responsibility is converting verified source inputs into
+  staged, manifest-described binary packages (`powertamer.exe` + `powertamer-ui.exe` + typed
+  manifest + `SHA-256` digests).
+- **Supported source inputs:**
+  - Branch refs, upstream pull request numbers (restricted to `Aristotelesqc/PowerTamer` when
+    discovered or fetched as remote PRs), and exact full commit SHAs (`SHA-40`);
+  - Registered local repositories and dirty local worktrees (capturing tracked modifications and
+    non-ignored edits deterministically);
+  - Explicit multi-PR compositions (an ordered set of upstream PRs/refs composed onto a base commit).
+- **Dedicated `[profile.preview]` Cargo profile:** Add a dedicated `[profile.preview]` tailored for
+  faster compile and link turnaround during visual and functional validation. Any compile-time and
+  artifact-size delta relative to `[profile.release]` MUST be measured experimentally on Windows
+  during `#297` rather than assumed or claimed ahead of measurement.
+- **Anti-TOCTOU snapshot sealing:**
+  1. Before asking for interactive build approval or invoking Cargo/Node/Vite, `pt-build`
+     materializes a **sealed source snapshot** of the exact resolved tree (including dirty edits or
+     composed PR patches) inside a controlled build staging directory.
+  2. Snapshot materialization strictly excludes `target/`, `node_modules/`, `.git/`, and build
+     caches, rejects symlinks, junctions, Windows reparse points, Alternate Data Streams (ADS),
+     rooted/`..` paths, and case-folded duplicate paths, and verifies bounded file count and total
+     byte limits.
+  3. `pt-build` computes a deterministic **canonical content digest** (`SHA-256` over sorted
+     normalized relative paths, entry metadata, and file contents) of that sealed snapshot.
+  4. Compilation runs **strictly from the sealed snapshot** after re-verifying its canonical content
+     digest immediately before invoking Cargo/pnpm/Vite — never directly against a live mutable
+     developer worktree that could change mid-build.
+  5. *Honest same-user threat note:* Because snapshot and cache directories reside in per-user
+     writable storage under `%LOCALAPPDATA%\PowerTamer\`, another process running under the **same**
+     Windows user account can technically tamper with files on disk. Revalidating the sealed
+     snapshot before compile and revalidating staged executables immediately before spawn under
+     serialized per-directory locks closes ordinary race windows and detects tampering, without
+     claiming kernel-enforced Mandatory Access Control against same-user malware.
+- **Multi-key bounded cache (never `SHA-40` alone):**
+  - Cache keys MUST NOT rely on commit `SHA-40` alone, which cannot distinguish dirty worktrees,
+    multi-PR compositions, Cargo profiles, Rust toolchains, or feature flags.
+  - Runnable package cache identity uses the multi-key tuple:
+    `(canonical_source_or_composition_digest, cargo_profile, rust_toolchain, cargo_features, dirty_digest)`.
+    Short hashes (`sha7`) are used **only** for human display labels, never as cache keys or
+    security identities.
+  - Storage under `%LOCALAPPDATA%\PowerTamer\build-cache\` (strictly outside
+    `%LOCALAPPDATA%\PowerTamer\bin\`) separates three independent layers:
+    1. **Source & dependency caches:** a dedicated bare mirror
+       (`%LOCALAPPDATA%\PowerTamer\build-cache\repo.git`, created and synced **lazily only when a
+       build needs it**) plus shared Cargo registry/git and pnpm caches;
+    2. **Intermediate target cache:** short serialized `CARGO_TARGET_DIR` paths avoiding Windows
+       path-length issues and accelerating incremental rebuilds under an exclusive per-target-dir
+       build lock;
+    3. **Runnable staged packages:** immutable-intended output directories containing sibling
+       `powertamer.exe` + `powertamer-ui.exe` in the **same parent directory**, plus a typed
+       package manifest (`manifest.json`) binding relative sibling paths (rejecting `..`, rooted
+       paths, or external paths), `size_bytes`, `sha256` digests, full commit/composition identity,
+       canonical snapshot digest, build profile/channel, and declared supported mock profiles.
+  - Bounded retention enforces maximum package count, archive/expanded size, and total disk budget,
+    and acquires/respects per-directory locks so active builds, staging directories, and running
+    preview executables are never pruned mid-flight.
 
-1. **Upstream pull request CI previews:**
-   - **Upstream-only trust gate:** A pull request is eligible **only** when its head commit belongs
-     to the upstream repository (`Aristotelesqc/PowerTamer`). Untrusted external fork pull requests
-     (`head.repo != "Aristotelesqc/PowerTamer"` or fork-sourced artifacts) are never listed as
-     downloadable remote previews, fetched, or executed automatically. *(Fork contributions can
-     still be tested locally after checkout and review via the local preview path below.)*
-   - **Fail-closed integrity and provenance verification:** Before extraction or execution, the
-     real core MUST verify both provenance and cryptographic integrity of the preview package:
-     - Provenance binds the package to a CI workflow run on `Aristotelesqc/PowerTamer` for the
-       specific PR number and head commit SHA (via GitHub Build Provenance Attestation or
-       CI-verified provenance metadata matching the repository, workflow, PR, and commit; arbitrary
-       or unsigned URLs are rejected).
-     - Archive download enforces bounded `size_bytes` and streaming `SHA-256` verification.
-     - Extraction rejects path-traversal entries (`..`, rooted paths, alternate data streams,
-       symlinks/reparse points) and verifies every entry against a per-file `files[]` manifest
-       (`path`, `size_bytes`, `sha256`), rejecting missing, extra, or mixed-version files.
-   - **Matched pair packaging:** Every upstream PR preview package MUST include **both** sibling
-     `powertamer.exe` and `powertamer-ui.exe` built from the exact same PR commit so Rust core
-     contracts and Svelte/Tauri UI assets stay matched.
-   - **Immutable commit-scoped cache:** Verified packages are staged and atomically promoted
-     (stage-then-rename after full verification, writing a completeness marker last) into an
-     immutable commit-scoped directory:
-     `%LOCALAPPDATA%\PowerTamer\pr-previews\pr-<number>-<sha7>\`. Incomplete or unverified staging
-     directories are never launchable.
+---
 
-2. **Local developer previews:**
-   - **Dedicated staging directory:** Local developer and agent worktree builds staged under
-     `%LOCALAPPDATA%\PowerTamer\local-previews\<id>\` (with `<id>` matching `[a-z0-9_-]{1,26}` so
-     `local-<id>` stays within the 32-character tag bound) appear in the same preview selector
-     alongside upstream PR previews, eliminating the need for PowerShell launch scripts.
-   - **Typed local manifest:** Each local preview directory carries a typed local manifest naming
-     relative sibling `powertamer.exe` and `powertamer-ui.exe` paths inside that exact preview
-     directory (rejecting `..`, rooted paths, or external executable paths), their `sha256`
-     digests, commit/build label metadata, and declared mock capabilities. The core validates the
-     manifest and executable digests before admitting the preview as launchable.
+### 3. Preview Manager (`#[cfg(powertamer_mock)]` + `developer_mode`, `#298`, `#299`)
 
-### 5. Strict mock-only execution and full isolation
+#### Decoupled responsibilities and multi-source catalog (`#298`)
 
-Every preview launched through this subsystem preserves all isolation guarantees of
-[ADR 0018](0018-isolated-mock-instance.md#decision),
+- **Clean architectural separation:** Source discovery, source retrieval/mirroring, and compilation
+  are separate boundaries. GitHub is the initial remote provider behind a provider-agnostic
+  discovery interface rather than hardcoded into Preview Manager state contracts or UI components.
+- **No dependence on a pre-existing or fresh local git mirror:** Catalog discovery MUST function
+  out of the box even when no local repository clone or `build-cache\repo.git` bare mirror exists.
+- **Four unified catalog sources:** Under `developer_mode == true` on a real mock-capable core, the
+  Preview Manager exposes one catalog aggregating:
+  1. **Public remote repository over HTTPS (no mandatory auth):** Enumerates branches and PR refs
+     and their remote `HEAD` commit SHAs via `git ls-remote` over HTTPS, avoiding GitHub's 60
+     requests/hour unauthenticated REST API quota. Optional on-demand PR metadata enrichment (title,
+     head repository check, status) uses **WinHTTP** over OS-verified `>= TLS 1.2` with
+     conditional requests (`ETag` / `If-None-Match`). *Rate-limit reality:* GitHub only guarantees
+     that `304 Not Modified` responses are exempt from rate limits on **authenticated** requests;
+     unauthenticated discovery MUST handle `403`/`429` limits gracefully with cached metadata and
+     clear localized status rather than requiring stored tokens or blocking local sources.
+  2. **Build Manager's local bare mirror** (when present from prior builds, never required for
+     discovery).
+  3. **Registered local repositories and worktrees** (user-registered workspace paths, supporting
+     branches and dirty states).
+  4. **Local build cache and externally staged `local-previews\<id>\` packages** (including
+     worktree outputs staged by agents or external `pt-build` invocations).
+- **Explicit four-state revision separation:** Every catalog item and UI view clearly separates:
+  1. **Remote `HEAD`** (latest remote SHA if online discovery succeeded),
+  2. **Locally available revision** (commit/dirty state present in local mirror or registered
+     worktree),
+  3. **Last compiled revision** (matching multi-key staged package available for launch), and
+  4. **Currently running mock instance(s)** (live pipe tag, profile, directory, and running build
+     commit/digest).
+- **Offline mode:** When offline or remote-rate-limited, already-available local repositories,
+  local mirror commits, and cached/externally staged packages remain discoverable, buildable (where
+  sources exist locally), and launchable.
+
+#### Explicit human trigger, deferred CI artifacts, and build orchestration (`#299`)
+
+- **Never auto-compile or auto-launch:** Remote `HEAD` updates are surfaced in the catalog UI so
+  the owner sees that a PR or branch moved ahead of the last compiled build, and NEVER trigger
+  automatic compilation or automatic process launch.
+- **Local compilation as primary preview mechanism; CI binary artifact download deferred:** On-demand
+  local compilation via `tools/pt-build` is the primary preview mechanism. Downloading pre-built
+  GitHub Actions PR CI artifacts is **explicitly deferred** to a separate future decision (avoiding
+  GitHub Actions API auth requirements, non-`release-assets` CDN redirects, and PR workflow
+  attestation constraints under [ADR 0009 §2](0009-releases-channels-updater.md#branch-and-release-rules)
+  where `id-token: write`, `attestations: write`, and signing keys are never granted to PR
+  workflows).
+- **In-app compilation orchestration:**
+  - The real core spawns `tools/pt-build` strictly **unelevated** on demand (never through
+    [ADR 0007](0007-elevated-helper.md)'s elevated helper).
+  - Structured build phases (`snapshotting`, `awaiting_approval`, `fetching`, `compiling_core`,
+    `compiling_ui`, `staging`, `ready`, `cancelled`, `failed`), bounded log output, and typed error
+    codes stream over the named pipe to `powertamer-ui`.
+  - Users can cancel an active build cleanly (terminating the `pt-build` process tree and releasing
+    build locks).
+  - **Lifecycle coordination with resident core:** Entering `updating_draining` or shutdown closes
+    new build/launch admission and cancels or drains active preview builds within teardown bounds so
+    preview compilation never delays real-core P0 recovery or resident updater transitions.
+  - **Side-by-side comparison:** Users may run and switch between multiple distinct isolated mock
+    previews simultaneously (for example, comparing two PRs or a PR against a local baseline), each
+    bound to its own deterministic mock pipe tag and WebView2 user-data profile.
+
+---
+
+### 4. Honest cooperative trust model, anti-TOCTOU admission, and mock-only execution
+
+#### Honest cooperative trust boundary
+
+- **Ordinary user privileges & cooperative isolation:** Both compilation (`build.rs`, Cargo
+  proc-macros, `pnpm` lifecycle scripts, `vite.config.ts`) and preview execution run with the
+  interactive user's ordinary privileges — **never** through `powertamer-elevated.exe`.
+  **Mock isolation ([ADR 0018](0018-isolated-mock-instance.md),
+  [ADR 0022](0022-mock-profiles.md)) prevents real hardware, power-plan, DDC/CI, journal, and
+  config side effects only for conforming builds. Unreviewed executables or build scripts can ignore
+  `--mock`, invoke Win32 APIs directly, read or modify user files, or spawn arbitrary processes.**
+  Stronger containment for untrusted code, if ever required, needs a separately qualified OS
+  sandbox or VM.
+- **Upstream-only gate & untrusted code refusal:** Do not execute untrusted binaries or
+  unreviewed code. Remote PR discovery and in-app remote compilation refuse external fork PRs
+  (`head.repo != "Aristotelesqc/PowerTamer"`). External contributions can still be checked out,
+  manually reviewed, and built locally with explicit per-build owner approval.
+- **Smart App Control / SmartScreen reality:** Locally compiled unsigned binaries remain subject
+  to Windows 11 Smart App Control / SmartScreen policies on the host machine; if blocked by OS
+  policy, the core surfaces an actionable localized error rather than bypassing OS checks.
+
+#### Two-stage explicit owner consent & anti-TOCTOU admission sequence
+
+Every build and preview launch passes through a fail-closed, two-stage approval and revalidation
+pipeline:
+
+```text
+select source (branch / upstream PR / SHA / worktree / composition) + profile
+  -> enforce upstream-only filter for remote PRs (reject head.repo != Aristotelesqc/PowerTamer)
+  -> materialize sealed snapshot (exclude build/deps, reject symlinks/reparse/ADS/traversal/case-folds)
+  -> compute canonical content digest over sealed snapshot
+  -> [Gate 1: Owner Build Approval] show exact source, full SHA(s)/composition, & canonical digest
+  -> revalidate sealed snapshot digest immediately before compile -> run unelevated pt-build
+  -> stage sibling powertamer.exe + powertamer-ui.exe + typed manifest (bounded sizes & digests)
+  -> [Gate 2: Owner Launch Approval] show exact source/commit/digest + explicit profile
+  -> acquire per-directory launch/cleanup exclusion lock -> revalidate sibling path, reparse/ADS, & SHA-256
+  -> spawn unelevated isolated mock pair -> verify Hello/Welcome handshake & build identity -> fail closed
+```
+
+- **No silent approval inheritance:** `developer_mode == true` unlocks the Preview Manager UI, not
+  blanket automatic approval. Both compiling new/updated sources and launching a staged package
+  require explicit user action referencing the exact source, full commit/composition identity,
+  canonical digest, and mock profile.
+
+#### Strict mock-only execution, sibling invariant, and collision handling
+
+Preserving [ADR 0018](0018-isolated-mock-instance.md#decision),
 [ADR 0022](0022-mock-profiles.md#decision), and
 [ADR 0028 §5](0028-in-app-mock-launcher.md#5-full-isolation-preserved):
 
-- **Mock-only spawn arguments:** The real core starts **only** isolated mock pairs — never a real
+- **Mock-only spawn arguments:** The real core spawns **only** isolated mock pairs — never a real
   core (`welcome.mode == "real"`):
   - `<preview-dir>\powertamer.exe --mock --mock-pipe=<preview-tag> --mock-profile=<profile> --tray`
   - `<preview-dir>\powertamer-ui.exe --mock-pipe=<preview-tag> --mock-profile=<profile>`
-- **Deterministic tags and explicit profile selection:**
-  - Use deterministic lowercase ASCII tags matching `[a-z0-9_-]{1,32}`
-    ([ADR 0018 §1](0018-isolated-mock-instance.md#1-isolated-mock-named-pipe-namespace)):
-    `pr-<number>` for upstream PR previews and `local-<id>` for local previews.
-  - The user explicitly selects `conformance` or `exploratory`
-    ([ADR 0022 §1](0022-mock-profiles.md#1-two-mock-profiles)), constrained to profiles declared
-    supported by the preview's verified manifest; there is no silent fallback between profiles.
-- **Exact-directory peer verification and collision handling:**
-  - Serialize launch admission per **(Windows session, preview-tag)** across discovery, startup
-    verification, and window activation.
-  - A target on `\\.\pipe\PowerTamer.Mock.v1.s<session_id>.<preview-tag>` is treated as matching
-    only after a verified `Hello`/`Welcome` handshake confirms the current session,
-    `welcome.mode == "mock"`, the requested `mock_profile`, and that the server process resolves
-    strictly to `<preview-dir>\powertamer.exe` inside that specific preview's directory.
-  - Never fall back to the real pipe (`PowerTamer.Core.v1.s<session_id>`), `default`,
-    `dev-conformance` / `dev-exploratory`, or installed binaries in `%LOCALAPPDATA%\PowerTamer\bin\`.
-  - If an instance on `pr-<number>` or `local-<id>` is already running from the **same** preview
-    directory and profile, focus or reopen its window. If the tag is held by a **different** commit
-    directory (for example, an older PR commit before a new push) or a different profile, fail
-    closed with a localized busy/mismatch notice (or require explicit user-confirmed closure of the
-    older instance first) rather than silently focusing a mismatched build.
-- **Zero real side effects and distinct visual identity:**
-  - Preview instances keep the purple filled-cube mock icon and "Simulated data" banner
-    ([ADR 0018 §4](0018-isolated-mock-instance.md#4-distinct-visual-identity)), localized profile
-    identity ([ADR 0022 §2](0022-mock-profiles.md#2-launch-identity-and-fail-closed-profile-validation)),
-    isolated WebView2 user-data storage scoped to `(session, preview-tag, profile)`, and zero
-    access to real hardware, Windows power plans, DDC/CI, journals, real config, logs, registry,
-    autostart, updater, or elevated helper
-    ([ADR 0018 §6](0018-isolated-mock-instance.md#6-mock-side-effect-boundary)).
+- **Same-parent-directory sibling invariant & path hygiene:** Both `pt-build` cache packages and
+  externally staged `%LOCALAPPDATA%\PowerTamer\local-previews\<id>\` packages MUST place
+  `powertamer.exe` and `powertamer-ui.exe` as direct siblings inside the **same parent directory**
+  (preserving [ADR 0018 §1](0018-isolated-mock-instance.md#1-isolated-mock-named-pipe-namespace)'s
+  sibling peer check). Manifests referencing `..`, rooted paths, external paths, ADS, or
+  symlinks/reparse points resolving outside `<preview-dir>` are rejected before spawn.
+- **Deterministic tags and explicit profile:**
+  - Tags match `[a-z0-9_-]{1,32}`: e.g., `pr-<number>` (or `preview-<short_key>` for branch/SHA/
+    multi-PR comparisons) and `local-<id>` (`<id>` matching `[a-z0-9_-]{1,26}`).
+  - The user selects `conformance` or `exploratory` explicitly, constrained to profiles declared in
+    the package's verified manifest with no silent fallback.
+- **Serialized per-(session, tag) peer verification and collision handling:**
+  - Launch admission serializes per `(Windows session, preview-tag)`.
+  - An active target on `\\.\pipe\PowerTamer.Mock.v1.s<session_id>.<preview-tag>` counts as
+    matching **only** after a verified `Hello`/`Welcome` handshake confirms the current session,
+    `welcome.mode == "mock"`, the requested `mock_profile`, that the server process resolves to
+    `<preview-dir>\powertamer.exe`, **and** that the running server's build commit / manifest
+    digest matches the staged package (preventing stale-hit collisions when `local-previews\<id>\`
+    is restaged in place).
+  - Never fall back to `PowerTamer.Core.v1.s<session_id>`, `dev-conformance`/`dev-exploratory`, or
+    `%LOCALAPPDATA%\PowerTamer\bin\`.
+  - Matching directory + profile + commit/digest focuses or reopens the existing window; mismatched
+    commit/digest or profile fails closed with a localized busy/mismatch notice (requiring explicit
+    closure of the older instance before relaunching).
+- **Zero real side effects (for conforming builds) & visual identity:** Keeps the purple filled-cube
+  icon and "Simulated data" banner ([ADR 0018 §4](0018-isolated-mock-instance.md#4-distinct-visual-identity)),
+  localized profile identity ([ADR 0022 §2](0022-mock-profiles.md#2-launch-identity-and-fail-closed-profile-validation)),
+  and WebView2 storage scoped strictly to `(session, preview-tag, profile)`.
+- **Separation from `bin\`, `update.lock`, and breakaway lifetime:** Preview packages and
+  `build-cache\` live strictly outside `%LOCALAPPDATA%\PowerTamer\bin\`. Running previews do **not**
+  acquire or hold `update.lock` ([ADR 0009 §3](0009-releases-channels-updater.md#safe-windows-binary-swap-and-startup-rollback-adr-0004-adr-0005)),
+  so active previews never block real-core updates or `.prev` swaps. Breakaway process flags
+  (`DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP | CREATE_BREAKAWAY_FROM_JOB`) and denied-breakaway
+  fallback/disclosure follow [ADR 0028 §5](0028-in-app-mock-launcher.md#5-full-isolation-preserved).
 
-### 6. Cache hygiene, retention, and updater/shutdown coordination
+---
 
-- **Separation from `bin\` and `update.lock`:** Preview caches (`pr-previews\` and
-  `local-previews\`) reside strictly outside `%LOCALAPPDATA%\PowerTamer\bin\`. Because preview
-  binaries execute from their own isolated cache directory and never load executables from `bin\`,
-  preview processes do **not** acquire or hold `update.lock`
-  ([ADR 0009 §3](0009-releases-channels-updater.md#safe-windows-binary-swap-and-startup-rollback-adr-0004-adr-0005)),
-  and a running preview never blocks real-core `Stable`/`Dev` updates or `.prev` swaps.
-- **Real-core shutdown and install admission coordination:** When the real core enters
-  `updating_draining` or shutdown, it closes preview launch and download admission so new spawns or
-  extractions cannot race core teardown.
-- **Breakaway lifetime consistency ([ADR 0028 §5](0028-in-app-mock-launcher.md#5-full-isolation-preserved)):**
-  The real core starts each preview process with
-  `DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP | CREATE_BREAKAWAY_FROM_JOB` when breakaway is
-  permitted so an active preview can survive a real-core restart or update. When Windows denies
-  breakaway, retain the detached console and process-group flags, bound the preview lifetime to
-  the launching real core, and disclose that limit in localized launcher feedback.
-- **Bounded retention and explicit cleanup:** The real core enforces bounded retention on
-  `pr-previews\` (for example, keeping the newest `K` cached entries or pruning stale/incomplete
-  staging directories) and exposes an explicit user-triggered cleanup action in the UI. Retention
-  and cleanup MUST skip any preview directory whose sibling executables are currently running
-  (verifying or respecting active process handles/locks rather than deleting in-use previews).
+### 5. Installation Manager — Dual-mode `install.ps1` and `local` -> signed transition (`#300`, `#57`)
+
+- **Preservation of [ADR 0009](0009-releases-channels-updater.md) and
+  [ADR 0025](0025-update-modes-pinning-downgrade.md) for the real resident core:**
+  `%LOCALAPPDATA%\PowerTamer\bin\` continues to update strictly through signed `Stable` and `Dev`
+  manifests (and explicit confirmed downgrades or `.prev` reverts among retained signed builds).
+  Automatic background updates remain **off** on `local` and `pr` builds.
+- **Permanent dual-mode `install.ps1` (no duplication with `#57`):**
+  1. **Default mode (official signed release install):** Once `#57` activates signed official
+     releases, `install.ps1` fetches and verifies official Minisign-signed packages (`stable.json` /
+     `dev.json` + `.minisig` + `SHA-256` + `files[]`) without requiring MSVC, Rust, Node, or admin
+     elevation, installs into `%LOCALAPPDATA%\PowerTamer\bin\`, sets up per-user autostart/shortcuts
+     if requested, and runs smoke verification. *(Until official releases are published under
+     [ADR 0021 §3](0021-dev-before-first-release.md#3-no-publication-until-the-owner-activates-it),
+     default mode fails closed with a clear message pointing to `-FromSource`.)*
+  2. **Permanent `-FromSource` mode:** Detects and guides build prerequisites (Git, Rust, Node.js,
+     pnpm, MSVC/Windows SDK), delegates compilation to `tools/pt-build`, verifies the resulting
+     manifest and digests, and installs the matched real-capable build into
+     `%LOCALAPPDATA%\PowerTamer\bin\` (`channel = local`, matching
+     [ADR 0021 §2](0021-dev-before-first-release.md#2-versions-and-build-identity-before-publication)).
+     `-FromSource` remains **permanently supported** even after a future Authenticode installer
+     ships.
+- **Explicit user-confirmed transition from `local` to an official signed channel (`Stable` / `Dev`):**
+  - While automatic update checks and automatic applies stay disabled on `local` builds, once
+    official signed channels exist (`#57`), a user running an installed `local` build in
+    `%LOCALAPPDATA%\PowerTamer\bin\` may initiate an **explicit, user-confirmed transition** onto
+    the official `Stable` or `Dev` channel (with `Dev` still gated on `developer_mode == true` per
+    [ADR 0027](0027-developer-mode-gates-channel-switching.md)).
+  - This narrow exception waives only the `non_release_build` / running-version comparison for that
+    user-confirmed migration, displaying the target channel, `version`, `label`, and
+    `published_at_utc`. It NEVER waives Minisign signature verification against compiled-in
+    `[active_key, next_key]`, channel/`arch` checks, `size_bytes` + `SHA-256` + `files[]`
+    completeness, `schema_ceilings` against local config/journals, exclusive `update.lock`,
+    `updating_draining`, peer-session checks, hard safety gates, or `.prev` backup and startup
+    rollback.
+- **Deferred / non-priority:** Automatic source-compiled updates of the real resident core remain
+  explicitly deferred and non-priority.
 
 ## Rejected alternatives
 
 - **Hot-swapping the real resident core (`bin\`) to a PR branch or arbitrary commit.** Violates
   [ADR 0009](0009-releases-channels-updater.md) and
   [ADR 0025](0025-update-modes-pinning-downgrade.md), exposes hardware, DDC/CI, and journals to
-  unreviewed PR code, and risks leaving the resident baseline broken.
-- **Listing, downloading, and spawning external fork PRs without owner action.** Exposes the
-  developer's machine to untrusted code execution from arbitrary GitHub PRs targeting the public
-  repository. Restricting remote previews to `Aristotelesqc/PowerTamer` commits with verified
-  provenance and keeping fork builds behind explicit local checkout/staging mitigates this risk.
-- **Fetching PR metadata, downloading archives, or spawning preview binaries from
-  `powertamer-ui.exe`.** Violates [ADR 0001](0001-ui-stack.md) (strict offline CSP),
+  unreviewed code, and risks breaking the resident recovery baseline.
+- **Treating `--mock` or GitHub commit provenance as an OS security sandbox, or auto-building/running
+  external fork PRs.** Runs unreviewed code with the interactive user's privileges; cooperative mock
+  isolation protects real state only for conforming code.
+- **Keying the build cache by commit `SHA-40` alone.** Fails to distinguish dirty worktree edits,
+  multi-PR compositions, Cargo profiles, Rust toolchains, or feature flags.
+- **Running `pt-build` as a permanent background daemon or via `powertamer-elevated.exe`.** Adds
+  unnecessary background resource overhead and violates the principle of least privilege
+  ([ADR 0007](0007-elevated-helper.md)).
+- **Requiring a pre-existing local git clone/mirror for catalog discovery, or auto-compiling remote
+  HEAD updates.** Breaks out-of-the-box discovery in installed builds and wastes CPU/disk or
+  compiles unreviewed upstream pushes without explicit user consent.
+- **Making GitHub Actions PR CI binary downloads the primary preview path now.** Deferred due to
+  PR workflow attestation limits ([ADR 0009 §2](0009-releases-channels-updater.md#branch-and-release-rules)),
+  Actions artifact API authentication, and non-release CDN redirects.
+- **Fetching, building, or spawning previews from `powertamer-ui.exe`, or holding `update.lock` on
+  preview caches.** Violates [ADR 0001](0001-ui-stack.md),
   [ADR 0006](0006-contracts-protocol-mock.md), and
-  [ADR 0028 §4](0028-in-app-mock-launcher.md#4-core-owned-launch-and-thin-ui-boundary).
-- **Executing previews out of `bin\` or holding `update.lock` for preview caches.** Would
-  unnecessarily block real-core `Dev`/`Stable` updates whenever a PR preview is open, even though
-  preview binaries live in separate directories.
+  [ADR 0028 §4](0028-in-app-mock-launcher.md#4-core-owned-launch-and-thin-ui-boundary), and would
+  needlessly block real-core updates.
 
 ## Consequences
 
-- Because this ADR is `proposed`, dated `Extended by` alignment notes in
+- **Alignment on acceptance:** Because this ADR is `proposed`, alignment edits to earlier accepted
+  ADRs are deferred until acceptance per [AGENTS.md](../../AGENTS.md#sources-of-truth). Upon
+  acceptance, add dated `Extended by` notes to
   [ADR 0018](0018-isolated-mock-instance.md), [ADR 0022](0022-mock-profiles.md),
   [ADR 0027](0027-developer-mode-gates-channel-switching.md), and
-  [ADR 0028](0028-in-app-mock-launcher.md) are deferred until acceptance per
-  [AGENTS.md](../../AGENTS.md#sources-of-truth).
-- Implementing PRs will define:
-  - the CI workflow step that packages matched `powertamer.exe` + `powertamer-ui.exe` preview
-    archives with `files[]` digests and provenance metadata for upstream PRs,
-  - the typed core IPC contract and section fields for preview discovery, download/extraction
-    status, local manifest validation, launch, and cache cleanup, and
-  - matched English and French Fluent catalog keys (`general.*` / developer tools) under
-    [ADR 0003](0003-interface-language.md) and [ADR 0010](0010-message-catalogs.md), all gated
-    behind `#[cfg(powertamer_mock)]`.
-- Local agent and developer workflows can stage worktree mock builds into `local-previews\` and
-  exercise them interactively from the installed real app without PowerShell launch scripts.
+  [ADR 0028](0028-in-app-mock-launcher.md), and narrow `Amended by` notes to
+  [ADR 0009 §3](0009-releases-channels-updater.md#3-signed-native-auto-updater) and
+  [ADR 0021 §2](0021-dev-before-first-release.md#2-versions-and-build-identity-before-publication)
+  covering only the explicit `local` -> signed channel transition.
+- **Implementation slices:**
+  - `#297`: `tools/pt-build` CLI, `[profile.preview]` + experimental compile-time/disk benchmark vs
+    `[profile.release]`, sealed anti-TOCTOU snapshots, lazy `repo.git` mirror, short serialized
+    `CARGO_TARGET_DIR`, multi-key bounded cache, and typed package manifests.
+  - `#298`: `#[cfg(powertamer_mock)]` Preview Manager multi-source discovery (`git ls-remote`,
+    conditional WinHTTP PR metadata, local mirror, registered worktrees, cached/`local-previews\`),
+    four-state revision contract, offline mode, and isolated mock launcher/comparison.
+  - `#299`: In-app `pt-build` orchestration, two-stage explicit owner approval gates, progress/log
+    streaming, cancellation, `updating_draining`/shutdown fencing, and matched EN/FR Fluent keys.
+  - `#300`: Permanent dual-mode `install.ps1` (`#57` signed default + `-FromSource`) and explicit
+    `local` -> signed channel migration preserving all ADR 0009 §3 / ADR 0025 safety gates.
 
 ## Claims to verify at implementation
 
 - **Compile-time `stable` exclusion:** Inspect assembled `stable` core, Tauri host, and frontend
-  bundles to verify zero preview discovery, HTTP, cache, IPC, UI selector, or catalog artifacts
-  exist, including when `developer_mode` is on.
-- **`developer_mode_off` runtime gate:** On mock-capable real builds (`local`, `pr`, `dev`), verify
-  preview controls stay hidden when `developer_mode == false` and direct preview IPC requests fail
-  with `unavailable_reason: developer_mode_off`. Verify mock instances (`welcome.mode == "mock"`)
-  never expose the launcher.
-- **Thin-UI and offline boundary:** Verify `powertamer-ui.exe` performs zero GitHub/HTTPS network
-  requests, zero archive reads/extractions, and zero child `powertamer.exe` spawns; all preview
-  operations flow through the real `powertamer.exe` over the named pipe.
-- **Upstream-only & fail-closed verification:** Submit an external-fork PR metadata fixture, an
-  unverified/tampered archive digest, a mismatched provenance attestation, a mixed-version
-  `files[]` archive, and a path-traversal ZIP (`../` and ADS) — verify each fails closed before
-  promotion into `pr-previews\`. Verify local preview manifests referencing executables outside
-  their own `local-previews\<id>\` directory or failing `sha256` checks are rejected.
-- **Exact-directory peer verification & stale-commit collision:** Launch `pr-<n>` at commit A, then
-  attempt to launch `pr-<n>` at commit B (or with a different profile) while commit A is still
-  running; verify the launcher does not silently focus commit A or fall back to the real pipe or
-  `bin\`. Launch matching commit A again and verify window focus/reopen.
-- **Mock side-effect isolation:** Verify running PR and local previews perform zero mutations on
-  real hardware, power plans, DDC/CI, journals, real config, registry, autostart, or elevated
-  helper, and persist WebView2 storage strictly within `(session, preview-tag, profile)`.
-- **Cache retention & updater independence:** Verify `update.lock` on `bin\` is not held by
-  running PR/local previews, a real-core `Dev`/`Stable` update succeeds while a breakaway-capable
-  preview remains running, denied-breakaway environments bound and disclose preview lifetime, and
-  retention/cleanup skips in-use preview directories while pruning stale ones.
+  bundles to confirm zero preview discovery, `pt-build` invocation, cache paths, IPC descriptors,
+  UI controls, or catalog keys exist, even when `developer_mode == true`.
+- **`developer_mode_off` & mock-mode gates:** On mock-capable real builds (`local`, `pr`, `dev`),
+  verify preview controls stay hidden when `developer_mode == false` and direct preview IPC
+  requests return `unavailable_reason: developer_mode_off`. Verify `welcome.mode == "mock"` never
+  exposes or executes the Preview Manager.
+- **Thin-UI boundary:** Verify `powertamer-ui.exe` performs zero network requests, zero git/cache
+  filesystem scans, and zero child spawns (`pt-build` or `powertamer.exe`).
+- **Anti-TOCTOU snapshot sealing & multi-key cache (`#297`):** Verify canonical digest invariance;
+  verify exclusion of `target/`/`node_modules/`/`.git/`; verify rejection of symlinks, junctions,
+  reparse points, ADS, `..`, rooted paths, and case-folded duplicate paths; verify pre-build and
+  pre-spawn revalidation detects post-approval tampering; and verify multi-key cache misses on
+  dirty edits, profile changes, toolchain changes, feature flag changes, and multi-PR compositions.
+- **Experimental `[profile.preview]` measurements (`#297`):** Record measured Windows compile time
+  and disk footprint comparing `[profile.preview]` vs `[profile.release]` before claiming speedups.
+- **Multi-source catalog, offline mode & explicit triggers (`#298`, `#299`):** Verify discovery
+  functions with zero pre-existing local mirror (`git ls-remote` outside REST 60 req/hr quota);
+  verify graceful handling of unauthenticated REST rate limits (`403`/`429`) and conditional
+  requests; verify offline catalog operation for local worktrees and cached packages; and verify
+  remote `HEAD` changes never trigger automatic compilation or launch.
+- **Honest trust & approval gates (`#299`):** Verify unapproved builds/launches fail closed; verify
+  external fork PRs (`head.repo != "Aristotelesqc/PowerTamer"`) are rejected from remote build and
+  launch; and verify neither `pt-build` nor previews ever invoke `powertamer-elevated.exe`.
+  Verify conforming previews mutate zero real hardware, power plans, DDC/CI, journals, config,
+  registry, or autostart (without claiming containment of malicious non-conforming binaries).
+- **Build lifecycle & bounded caches:** Verify clean build cancellation releases locks; verify
+  `updating_draining` and core shutdown fence new builds; verify archive/expanded/file-count/disk
+  limits fail closed; and verify retention/cleanup never deletes actively building or running
+  directories.
+- **Sibling invariant, peer verification & collision handling:** Verify manifests pointing outside
+  `<preview-dir>` or lacking direct sibling `powertamer.exe` + `powertamer-ui.exe` fail closed;
+  verify `pr-<n>` / `local-<id>` collision checks reject stale-commit or different-profile running
+  instances (including in-place `local-previews\<id>\` restages) with zero fallback to the real
+  pipe or `bin\`.
+- **`update.lock` independence & breakaway behavior:** Verify running previews do not hold
+  `update.lock`, real-core updates succeed while breakaway-capable previews remain open, and
+  denied-breakaway environments bound and disclose preview lifetime.
+- **Dual-mode `install.ps1` & `local` -> signed transition (`#300`):** Verify `-FromSource`
+  delegates to `pt-build` and installs `channel = local` with auto-updates off; verify default mode
+  enforces Minisign once `#57` ships (and fails closed before publication); and verify explicit
+  `local` -> `Stable`/`Dev` migration enforces full ADR 0009 §3 signatures, `schema_ceilings`,
+  `update.lock`, hard safety gates, and `.prev` rollback.
