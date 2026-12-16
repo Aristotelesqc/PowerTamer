@@ -1,7 +1,8 @@
 # ADR 0031: Monitor facts from Windows and per-code VCP support probes
 
-- Status: proposed
+- Status: accepted
 - Date: 2026-12-16
+- Accepted: 2026-12-16
 - Builds on: [ADR 0005](0005-mutation-journal.md) (what the journal owns),
   [ADR 0006](0006-contracts-protocol-mock.md) (section contracts),
   [ADR 0011](0011-monitor-capabilities.md) (discovery, evidence and learning),
@@ -441,13 +442,13 @@ reports tie the crash to builds.
   USB-C to HDMI route.
 - Whether the probe list needs vendor-specific codes. Not decided; none is in scope.
 
-## Alignment on acceptance
+## Alignment on acceptance (2026-12-16)
 
-- `docs/adr/README.md` and `docs/adr/DECISIONS.md`: move this ADR from proposed to accepted.
-- Add a dated `Partially superseded by` note to
-  [ADR 0011](0011-monitor-capabilities.md) naming §1 (last bullet, second paragraph) and §2
-  (storage sentence), with the surviving rules of section 6. ADR 0011 is not edited in this
-  pull request.
-- Update `docs/spec.md` (Monitors section) with the facts, `probe_consent`, probe states,
-  crash-marker/fencing rules, and the ban, and `docs/core-pipe-mock.md` with the contract fields,
-  in the implementing pull request (#296).
+- `docs/adr/README.md` and `docs/adr/DECISIONS.md`: moved ADR 0031 from proposed to accepted.
+- Added a dated `Partially superseded by` note to [ADR 0011](0011-monitor-capabilities.md) naming
+  §1 (last bullet, second paragraph) and §2 (storage sentence), with the surviving rules of §6.
+- Updated directly contradicted capability-string and VCP read-scope wording in
+  [docs/spec.md](../spec.md#monitors).
+- Update `docs/spec.md` (Monitors section) with full facts, `probe_consent`, probe states, and
+  crash-marker/fencing details, and `docs/core-pipe-mock.md` with the contract fields, in the
+  implementing pull request (#296).

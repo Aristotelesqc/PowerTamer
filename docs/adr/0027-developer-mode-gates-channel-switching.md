@@ -15,6 +15,12 @@ builds (`local`, `pr`, `dev`), `developer_mode` on the real core also gates the 
 and exploratory mock launchers in both the real tray menu and `powertamer-ui`; `stable` builds
 exclude the launcher at compile time regardless of `developer_mode`.*
 
+*Extended by [ADR 0029](0029-pr-mock-preview-launcher.md#decision) (2026-12-16): on mock-capable
+real cores (`local`, `pr`, `dev`), `developer_mode` also gates the Preview Manager (without
+granting silent build/launch approval), and `Dev` target selection during an explicit `local` ->
+signed channel transition remains gated on `developer_mode == true`; `stable` excludes the
+Preview Manager at compile time regardless of `developer_mode`.*
+
 ## Context
 
 ADR 0009 offers two update channels, `Stable` (default) and `Dev` (opt-in), and lets any user switch

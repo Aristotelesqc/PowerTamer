@@ -163,12 +163,17 @@ than `SetThreadExecutionState`, so `powercfg /requests` shows why the PC stays u
   VCP read-back, clearing its alert. Early return suppresses the alert. `restore_unverified`
   stays visible in status and diagnostics without raising a standalone warning badge.
 - Never read a monitor's DDC/CI capability string (`GetCapabilitiesStringLength`,
-  `CapabilitiesRequestAndCapabilitiesReply`). On some monitors, reading a malformed string can
-  trigger a Windows kernel bug that crashes the system, and nothing in user mode (worker thread,
-  timeout, panic handler) can contain a kernel crash. See
+  `CapabilitiesRequestAndCapabilitiesReply`, or high-level calls such as `GetMonitorCapabilities`),
+  even on explicit user request ([ADR 0031 §1](adr/0031-monitor-facts-and-vcp-probes.md#1-the-ban-on-the-capabilities-request-stays-and-also-covers-a-users-request)).
+  On some monitors, reading a malformed string can trigger a Windows kernel bug that crashes the
+  system, and nothing in user mode (worker thread, timeout, panic handler) can contain a kernel
+  crash. See
   [Microsoft's PowerToys Power Display documentation](https://learn.microsoft.com/en-us/windows/powertoys/power-display).
-  Use the model quirks table to guide power control, and read VCP `0xD6` to check the monitor's
-  reported power state.
+  Use the model quirks table to guide power control, read VCP `0xD6` to check the monitor's
+  reported power state, and under [ADR 0031](adr/0031-monitor-facts-and-vcp-probes.md) publish
+  non-DDC Windows monitor facts and allow read-only per-code VCP probes for listed codes under
+  separate `probe_consent` and qualification/crash-marker guards (writes of new VCP codes remain
+  out of scope until `#296` is separately decided).
 - Events, no polling: `WTSRegisterSessionNotification` (lock/unlock) and
   `RegisterPowerSettingNotification(GUID_CONSOLE_DISPLAY_STATE)` (displays off/on).
 - Waking at the lock screen is a per-monitor option, not a global behaviour: for example when a
