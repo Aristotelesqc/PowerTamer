@@ -1,13 +1,14 @@
 # ADR 0029: Build manager, multi-source mock preview launcher, and dual-mode installation
 
-- Status: proposed
+- Status: accepted
 - Date: 2026-12-16
-- Extends (on acceptance): [ADR 0018](0018-isolated-mock-instance.md#decision) (§§1–6, isolated mock
+- Accepted: 2026-12-16
+- Extends: [ADR 0018](0018-isolated-mock-instance.md#decision) (§§1–6, isolated mock
   namespace, handshake, visual identity, build gate, and side-effect boundary),
   [ADR 0022](0022-mock-profiles.md#decision) (§§1–3, mock profiles and fail-closed validation),
   [ADR 0027](0027-developer-mode-gates-channel-switching.md) (developer mode gate), and
   [ADR 0028](0028-in-app-mock-launcher.md#decision) (§§1–5, in-app mock launcher)
-- Amends (on acceptance, narrow): [ADR 0009](0009-releases-channels-updater.md#3-signed-native-auto-updater)
+- Amends (narrow): [ADR 0009](0009-releases-channels-updater.md#3-signed-native-auto-updater)
   §3 and [ADR 0021](0021-dev-before-first-release.md#2-versions-and-build-identity-before-publication)
   §2 solely to permit an explicit, user-confirmed transition of an installed `local` build onto an
   official signed `Stable` or `Dev` channel under full ADR 0009 §3 verification and safety gates
@@ -467,15 +468,14 @@ Preserving [ADR 0018](0018-isolated-mock-instance.md#decision),
 
 ## Consequences
 
-- **Alignment on acceptance:** Because this ADR is `proposed`, alignment edits to earlier accepted
-  ADRs are deferred until acceptance per [AGENTS.md](../../AGENTS.md#sources-of-truth). Upon
-  acceptance, add dated `Extended by` notes to
+- **Alignment on acceptance (2026-12-16):** Dated `Extended by` notes were added to
   [ADR 0018](0018-isolated-mock-instance.md), [ADR 0022](0022-mock-profiles.md),
   [ADR 0027](0027-developer-mode-gates-channel-switching.md), and
-  [ADR 0028](0028-in-app-mock-launcher.md), and narrow `Amended by` notes to
+  [ADR 0028](0028-in-app-mock-launcher.md), narrow `Amended by` notes were added to
   [ADR 0009 §3](0009-releases-channels-updater.md#3-signed-native-auto-updater) and
   [ADR 0021 §2](0021-dev-before-first-release.md#2-versions-and-build-identity-before-publication)
-  covering only the explicit `local` -> signed channel transition.
+  covering only the explicit `local` -> signed channel transition, and the
+  [ADR index](README.md) and [decisions digest](DECISIONS.md) were updated.
 - **Implementation slices:**
   - `#297`: `tools/pt-build` CLI, `[profile.preview]` + experimental compile-time/disk benchmark vs
     `[profile.release]`, sealed anti-TOCTOU snapshots, lazy `repo.git` mirror, short serialized

@@ -13,6 +13,12 @@
   [ADR 0027](0027-developer-mode-gates-channel-switching.md)
 - Issues: #180, #226, #248
 
+*Extended by [ADR 0029](0029-pr-mock-preview-launcher.md#decision) (2026-12-16), §§1–5: extends the
+in-app mock launcher on mock-capable real cores (`developer_mode == true`) with a Preview Manager
+for multi-source builds via `tools/pt-build`, two-stage explicit owner approval, identity-derived
+comparison tags, full-digest handshake verification, and `bin\` / `update.lock` separation, while
+preserving `stable` compile-time exclusion, thin-UI boundaries, and breakaway behavior.*
+
 ## Context
 
 Under [ADR 0018](0018-isolated-mock-instance.md) and [ADR 0022](0022-mock-profiles.md), isolated
