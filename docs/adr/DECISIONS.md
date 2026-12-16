@@ -19,7 +19,7 @@ across files.
 - "First official release" replaces the older `v0.1.0` point-in-time wording; "v0.1" still names
   a technical baseline ([ADR 0021 §4](0021-dev-before-first-release.md#4-release-anchored-wording-in-earlier-decisions)).
 
-Last aligned with ADR 0029 (accepted 2026-12-16).
+Last aligned with ADR 0030 (accepted 2026-12-16).
 
 ## ADR status and later changes
 
@@ -33,18 +33,18 @@ marks a change that is accepted but not yet in effect.
 | [0002](0002-css-architecture.md) CSS architecture | accepted | Partially superseded by 0017 (Decision, icon paragraph, for symbol glyphs only); amended by 0026 (Decision, versioned primitives only: one stylesheet per version, `index.css` imports the selected one) |
 | [0003](0003-interface-language.md) Interface language | accepted | Open library and format question settled by 0010 |
 | [0004](0004-tier-state-machine.md) Tier state machine | accepted | Amended by 0008, 0013, 0014, 0015 (alignment notes in Context); partially superseded by 0016 (§1 default `Active` baseline, through 0016 §7); conditionally amended by 0011 (§1 Away display policy and HPD, once 0011's replacement ships) |
-| [0005](0005-mutation-journal.md) Mutation journal | accepted | Extended by 0016 (persistent mutations beyond monitors, including the Deferred section); amended by 0012 (§2, optional `connection` evidence); partially superseded by 0012 (§3, restore-only exception for a missing exact identity); partially superseded by 0016 (§6, uninstall deletion default); partially superseded by 0019 (§§3–4, recovery evidence); conditionally amended by 0011 (Context, §1 model exceptions, §3 quirk trigger, §7 model fields, once 0011's replacement ships) |
-| [0006](0006-contracts-protocol-mock.md) Contracts, protocol, mock | accepted | Partially superseded by 0007 (Context, separate elevated executable; also scopes the §4 sole-journal statement to v0.1 monitors); amended by 0008, 0013, 0014, 0015 (alignment notes); partially superseded by 0016 (§4, sole-journal statement scoped to v0.1 monitors); partially superseded and extended by 0018 (§2 mock pipe naming and session-ID fallback; extends §§2, 3, 5); partially superseded by 0019 (§3 badge precedence and tray menu); partially superseded and extended by 0020 (§§1, 3 closed value sets; extends §1 keep-awake observations, §2 write outcomes); partially superseded and extended by 0022 (§5 UI-side mock prohibition, for unpromoted exploratory content only; extends §2 mock handshake); conditionally amended by 0011 (§1 monitor off command, §5 fixtures, once 0011's replacement ships) |
+| [0005](0005-mutation-journal.md) Mutation journal | accepted | Extended by 0016 (persistent mutations beyond monitors, including the Deferred section); amended by 0012 (§2, optional `connection` evidence); partially superseded by 0012 (§3, restore-only exception for a missing exact identity); partially superseded by 0016 (§6, uninstall deletion default); partially superseded by 0019 (§§3–4, recovery evidence); partially superseded by 0030 (scoped interactive exception: user-confirmed, position-only layout edits create no restore ownership while existing records, fences, and recovery priority remain in force); conditionally amended by 0011 (Context, §1 model exceptions, §3 quirk trigger, §7 model fields, once 0011's replacement ships) |
+| [0006](0006-contracts-protocol-mock.md) Contracts, protocol, mock | accepted | Partially superseded by 0007 (Context, separate elevated executable; also scopes the §4 sole-journal statement to v0.1 monitors); amended by 0008, 0013, 0014, 0015 (alignment notes); partially superseded by 0016 (§4, sole-journal statement scoped to v0.1 monitors); partially superseded and extended by 0018 (§2 mock pipe naming and session-ID fallback; extends §§2, 3, 5); partially superseded by 0019 (§3 badge precedence and tray menu); partially superseded and extended by 0020 (§§1, 3 closed value sets; extends §1 keep-awake observations, §2 write outcomes); partially superseded and extended by 0022 (§5 UI-side mock prohibition, for unpromoted exploratory content only; extends §2 mock handshake); extended by 0030 (`monitors` layout write action, typed outcomes, conformance mock support, and monitor-gate fencing); conditionally amended by 0011 (§1 monitor off command, §5 fixtures, once 0011's replacement ships) |
 | [0007](0007-elevated-helper.md) Elevated helper | accepted | — |
 | [0008](0008-process-rules.md) Process rules | accepted | Amended by 0014 and 0015 (§6) |
 | [0009](0009-releases-channels-updater.md) Releases and updater | accepted | Partially superseded by 0007 (Context, §3 helper packaging and trust boundary); partially superseded by 0016 (§3 drain and schema ceilings cover every journal); partially superseded by 0019 (§3 hard safety gate 4); partially superseded and extended by 0021 (§2 activation staging and the tied §1 bump rules, until the first official release; extends §1 build identity and §2 promotions); amended by 0025 (§2 `dev-channel` keeps the latest 10 builds; §3 update modes and user-confirmed downgrade); amended by 0027 (§3 channel switching and signed manifest capabilities); narrowly amended by 0029 (§3 explicit `local` -> signed channel transition waives only `non_release_build` / running-version comparison) |
 | [0010](0010-message-catalogs.md) Message catalogs | accepted | — |
-| [0011](0011-monitor-capabilities.md) Monitor capabilities | accepted; its replacement and the amendments it makes take effect only once that replacement ships | — |
+| [0011](0011-monitor-capabilities.md) Monitor capabilities | accepted; its replacement and the amendments it makes take effect only once that replacement ships | Extended by 0030 (interactive position-only Windows layout writes via `SetDisplayConfig` under strict recovery admission/dispatch priority and coexistence qualification) |
 | [0012](0012-connector-scoped-monitor-recovery.md) Connector-scoped recovery | accepted | Amended by 0019 (Consequences and §2, hardware result and exact-identity follow-up timing) |
 | [0013](0013-collection-layer.md) Collection layer | accepted | Amended by 0008, 0014, 0015 (alignment notes in Context) |
 | [0014](0014-profiles.md) Profiles | accepted | Extended by 0015 (registers the `fans` profile type under §§1–5) |
 | [0015](0015-fans.md) Fans and sensors | accepted | — |
-| [0016](0016-persistent-mutations.md) Persistent mutations | accepted | — |
+| [0016](0016-persistent-mutations.md) Persistent mutations | accepted | Partially superseded by 0030 (§§1–4, scoped interactive exception for user-confirmed, position-only Windows layout edits only) |
 | [0017](0017-icon-sources.md) Icon sources | accepted | — |
 | [0018](0018-isolated-mock-instance.md) Isolated mock instance | accepted | Amended by 0022 (§§1–5, mock profile, identity and exclusion); extended by 0028 (§§2–3, core-owned in-app mock launcher in developer mode); extended by 0029 (§§1–6, Preview Manager, identity-derived comparison tags, full-digest handshake verification, and `bin\` / `update.lock` separation) |
 | [0019](0019-monitor-loss-at-return.md) Monitor loss at return | accepted | — |
@@ -58,6 +58,7 @@ marks a change that is accepted but not yet in effect.
 | [0027](0027-developer-mode-gates-channel-switching.md) Developer mode gates channel switching | accepted | Extended by 0028 (`developer_mode` on mock-capable real cores also gates the in-app mock launcher); extended by 0029 (`developer_mode` also gates the Preview Manager without granting silent approval, and gates `Dev` target selection in explicit `local` -> signed transitions) |
 | [0028](0028-in-app-mock-launcher.md) In-app isolated mock launcher | accepted | Extended by 0029 (§§1–5, Preview Manager multi-source `pt-build` orchestration, two-stage approval, identity-derived comparison tags, and `update.lock` independence) |
 | [0029](0029-pr-mock-preview-launcher.md) Build manager, multi-source mock preview launcher, and dual-mode installation | accepted | — |
+| [0030](0030-monitor-layout-write.md) Monitor layout write | accepted | — |
 
 ## Process and repository
 
@@ -192,6 +193,34 @@ marks a change that is accepted but not yet in effect.
   neither a new Off nor automatic update apply. A new Off for the instance is blocked while its
   prior record is unresolved. The tray no longer offers "Turn monitors back on".
   [ADR 0019 §§2, 4](0019-monitor-loss-at-return.md#2-report-exhausted-loss)
+- **Interactive Windows layout edits (`monitors` page):** behind an off-by-default setting, the
+  Monitors page supports user-confirmed, position-only desktop layout edits via an explicit
+  **Draft + Apply** flow (with required keyboard arrow moves and Cancel/Escape discarding the
+  draft; pointer drags and single arrow presses never call `SetDisplayConfig`). First-implementation
+  editing operates **exclusively in Windows pixel coordinates** (`layout_scale = "windows"`,
+  1:1 with `DISPLAYCONFIG_SOURCE_MODE.position`); the physical-size view (`realSize`) stays
+  read-only, with anchor-based physical editing kept as a planned future extension. Requests carry
+  `expected_topology_generation` and stable live source identity (`adapter_luid + source_id`, active
+  extended sources only; clone groups and inactive outputs disabled), allow valid negative
+  coordinates, normalize only relative to primary `(0, 0)` without positive-coordinate shifting,
+  and enforce server-side checked `i32` arithmetic, pairwise non-overlap, and a single connected
+  component of positive shared-edge contact (PowerTamer policy, not Windows guarantee). The core
+  enforces strict recovery admission/dispatch priority on the monitor gate (refusing new edits when
+  recovery is pending/in flight, journal degraded, topology unstable/stale, or session disallowed;
+  rechecking before Apply; never assuming an in-flight synchronous native call is cancellable;
+  preserving actual native-call ownership, fencing conflicting work, reporting residual contention
+  honestly, keeping P0 shutdown/recovery budgets bounded, and enabling layout writes only on
+  qualified configurations), and applies via fresh `QueryDisplayConfig`, `SDC_VALIDATE` (no
+  `SDC_SAVE_TO_DATABASE` or `SDC_ALLOW_CHANGES`), pre-apply recheck,
+  `SDC_APPLY | SDC_USE_SUPPLIED_DISPLAY_CONFIG | SDC_SAVE_TO_DATABASE` (without
+  `SDC_ALLOW_CHANGES`), and fresh post-apply read-back publishing the observed Windows layout and
+  typed outcome (`verified | mismatch | unavailable | failed`, noting the unavoidable cross-process
+  race). **Scoped interactive exception** to ADR 0016 §§1–4 and ADR 0005: a user-confirmed,
+  position-only layout edit creates no restore ownership or journal entry; no automatic, scheduled,
+  profile-, or tier-driven operation and no non-position setting (resolution, refresh rate,
+  rotation, scaling, HDR/colour, input source, display disable/detach) may use this exception, and
+  all existing monitor recovery records and fences remain in force.
+  [ADR 0030 §§1–6](0030-monitor-layout-write.md#decision)
 
 ## Persistent mutations and recovery
 

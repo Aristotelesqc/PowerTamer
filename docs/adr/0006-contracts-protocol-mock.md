@@ -91,6 +91,12 @@ exploratory) that fails closed. Every integrated read, write and event keeps the
 path, contracts, codecs, validation, provenance and authorization, and the conformance fixture
 suite is unchanged.*
 
+*Extended by [ADR 0030](0030-monitor-layout-write.md#decision) (2026-12-16): the `monitors` section
+adds a core-owned layout write action (`LayoutRequest` carrying `expected_topology_generation` and
+stable live `adapter_luid + source_id` identities) with typed outcomes (`verified`, `mismatch`,
+`unavailable`, `failed`), matching conformance mock validation/state updates (never touching real
+displays), and strict recovery-priority fencing on the monitor gate.*
+
 ## Decision
 
 ### 1. Section contracts

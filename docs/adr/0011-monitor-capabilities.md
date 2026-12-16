@@ -24,6 +24,13 @@ cannot distinguish a defective unit from a model trait. In one reference-PC test
 failed and the owner had to press the monitor's power button. This contradicted the embedded
 entry's `ddc_wake_works = Yes`. Other cycles on the same instance did wake in software. [#16], [#80].
 
+*Extended by [ADR 0030](0030-monitor-layout-write.md#decision) (2026-12-16): adds user-confirmed,
+position-only Windows desktop layout writes via `SetDisplayConfig` (`SDC_VALIDATE` then
+`SDC_APPLY | SDC_USE_SUPPLIED_DISPLAY_CONFIG | SDC_SAVE_TO_DATABASE` without `SDC_ALLOW_CHANGES`)
+serialized on the monitor gate, under strict recovery admission/dispatch priority (refusing new
+edits when recovery is pending/in flight, rechecking before Apply, preserving non-cancellable
+in-flight native-call ownership, and gating enablement on hardware coexistence qualification).*
+
 ## Decision
 
 ### 1. Discover and identify each monitor
