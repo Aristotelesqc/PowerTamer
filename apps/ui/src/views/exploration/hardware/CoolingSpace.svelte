@@ -1,6 +1,9 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte';
   import Button from '../../../components/Button.svelte';
+  import { calibrationUndoKey, clearScenarioUndo, createSnapshotSaver } from './cooling-save';
+  import CalibrationDialog from '../../../components/CalibrationDialog.svelte';
+  import MetricBar from '../../../components/MetricBar.svelte';
   import InfoBar from '../../../components/InfoBar.svelte';
   import PopupMenu from '../../../components/PopupMenu.svelte';
   import Select from '../../../components/Select.svelte';
@@ -22,20 +25,26 @@
     type ScenarioId,
   } from '../../../exploration/scenarios';
   import { formatNumber, t } from '../../../i18n.svelte';
-  import { celsius } from '../measurements';
+  import { celsius, rpm as formatRpm } from '../measurements';
   import CoolingControlCard from './CoolingControlCard.svelte';
   import CoolingCurveCard from './CoolingCurveCard.svelte';
   import CoolingCurveEditor from './CoolingCurveEditor.svelte';
   import CoolingIcons from './CoolingIcons.svelte';
   import CoolingSensorCard from './CoolingSensorCard.svelte';
   import {
+    applySensorPatch,
     cloneCoolingState,
+    dutyToRpm,
+    curveUsers,
     createDefaultCoolingState,
+    createPresetSensor,
     evaluateCooling,
+    interpolateGraphCurve,
     parseCoolingState,
     PHYSICAL_SENSORS,
+    seedControlSpeeds,
+    sensorUsers,
     stepCoolingSimulation,
-    syncControlsToTargets,
     wouldCreateCurveCycle,
     wouldCreateSensorCycle,
     type CoolingState,
@@ -44,6 +53,7 @@
     type FanCurve,
     type GraphCurve,
     type PhysicalSensorId,
+    type SensorPresetId,
   } from './cooling-model';
 
   let { epoch }: { epoch: string } = $props();
@@ -91,11 +101,16 @@
     scenarioIds.map((id) => ({ value: id, label: t('exploration-scenario-' + id) })),
   );
 
+  const sensorPresets: readonly SensorPresetId[] = ['hotter', 'smoothed', 'peaks', 'sustained'];
+
   const addMenuItems = $derived([
     { id: 'graph-curve', label: t('cooling-add-graph-curve') },
     { id: 'mix-curve', label: t('cooling-add-mix-curve') },
     { id: 'mix-sensor', label: t('cooling-add-mix-sensor') },
     { id: 'time-avg-sensor', label: t('cooling-add-time-avg-sensor') },
+    { id: 'aggregate-sensor', label: t('cooling-add-aggregate-sensor') },
+    { id: 'sep-presets', kind: 'separator' as const },
+    ...sensorPresets.map((preset) => ({ id: `preset-${preset}`, label: t(`cooling-add-preset-${preset}`) })),
   ]);
 
   function sensorName(id: string): string {
@@ -146,14 +161,95 @@
       .map((ctrl) => controlName(ctrl));
   });
 
+  function controlPreview(control: FanControl) {
+    const curve = coolingState.curves.find((item) => item.id === control.curveId);
+    if (control.manualMode || curve?.kind !== 'graph') return null;
+    const out = evaluation.curveOutputs.get(curve.id);
+    return {
+      sample: (temperature: number) => interpolateGraphCurve(curve.points, temperature, curve.interpolation),
+      temperature: out?.inputTemp ?? null,
+      demand: out?.percent ?? null,
+      points: curve.points.map((point) => ({ temperature: point.temp, demand: point.speed })),
+    };
+  }
+
+  let baselineByScenario = $state<Partial<Record<ScenarioId, string>>>({});
+  const dirty = $derived(JSON.stringify(coolingState) !== baselineByScenario[currentScenarioId]);
+
+  let calibrationFor = $state<string | null>(null);
+  let calibrationUndo = $state<Record<string, { startPct: number; stopPct: number; calibrated: boolean }>>({});
+  const calibrationIndex = $derived(coolingState.controls.findIndex((item) => item.id === calibrationFor));
+  const calibrationControl = $derived(coolingState.controls[calibrationIndex]);
+  // Illustrative proposal that only depends on the position of the fan in the list; never measured.
+  const proposedStart = $derived(20 + Math.max(0, calibrationIndex));
+  const proposedStop = $derived(8 + Math.max(0, calibrationIndex));
+
+  function finishCalibration(accepted: boolean): void {
+    const id = calibrationFor;
+    const scenarioKey = currentScenarioId;
+    const start = proposedStart;
+    const stop = proposedStop;
+    calibrationFor = null;
+    if (!accepted || !id) return;
+    mutateCooling((draft) => {
+      const target = draft.controls.find((item) => item.id === id);
+      if (!target) return;
+      calibrationUndo = {
+        ...calibrationUndo,
+        [calibrationUndoKey(scenarioKey, id)]: { startPct: target.startPct, stopPct: target.stopPct, calibrated: target.calibrated },
+      };
+      target.startPct = start;
+      target.stopPct = stop;
+      target.calibrated = true;
+    });
+  }
+
+  function rollbackCalibration(id: string): void {
+    const key = calibrationUndoKey(currentScenarioId, id);
+    const previous = calibrationUndo[key];
+    if (!previous) return;
+    const { [key]: _removed, ...rest } = calibrationUndo;
+    calibrationUndo = rest;
+    mutateCooling((draft) => {
+      const target = draft.controls.find((item) => item.id === id);
+      if (target) Object.assign(target, previous);
+    });
+  }
+
+  function discardChanges(): void {
+    const baseline = baselineByScenario[currentScenarioId];
+    const restored = baseline ? parseCoolingState(baseline, currentScenarioId) : null;
+    if (!restored) return;
+    running = false;
+    editingCurveId = null;
+    refusal = null;
+    calibrationFor = null;
+    calibrationUndo = clearScenarioUndo(calibrationUndo, currentScenarioId);
+    stateByScenario = { ...stateByScenario, [currentScenarioId]: restored };
+    saveState = 'idle';
+  }
+
+  let refusal = $state<{ name: string; users: string } | null>(null);
+
+  function userName(id: string): string {
+    const curve = coolingState.curves.find((item) => item.id === id);
+    if (curve) return curveName(curve);
+    const control = coolingState.controls.find((item) => item.id === id);
+    if (control) return controlName(control);
+    return sensorName(id);
+  }
+
+  function refuseDelete(name: string, userIds: string[]): void {
+    refusal = { name, users: userIds.map(userName).join(', ') };
+  }
+
   function scenarioStatusMessage(state: (typeof scenarioStatuses)[number]): string {
     return state === 'saved' ? '' : t('exploration-scenario-status-' + state);
   }
 
-  function mutateCooling(mutator: (draft: CoolingState) => void, sync = true): void {
+  function mutateCooling(mutator: (draft: CoolingState) => void): void {
     const draft = cloneCoolingState(coolingState);
     mutator(draft);
-    if (sync) syncControlsToTargets(draft, scenario);
     stateByScenario = { ...stateByScenario, [currentScenarioId]: draft };
     saveState = 'idle';
   }
@@ -196,6 +292,27 @@
           topN: 2,
           sourceIds: ['cpu', 'gpu'],
         });
+      } else if (actionId === 'aggregate-sensor') {
+        draft.sensors.push({
+          id: `sensor-aggregate-${n}`,
+          kind: 'aggregate',
+          customName: t('cooling-new-aggregate-name', { index: formatNumber(n) }),
+          group: 'sources',
+          sourceIds: ['cpu', 'gpu'],
+          spatial: 'max',
+          selectTop: null,
+          temporal: 'average',
+          windowSec: 5,
+          timeFirst: false,
+          history: [],
+        });
+      } else if (actionId.startsWith('preset-')) {
+        const preset = actionId.slice('preset-'.length) as SensorPresetId;
+        draft.sensors.push(createPresetSensor(
+          preset,
+          `sensor-preset-${preset}-${n}`,
+          t(`cooling-preset-${preset}-name`, { index: formatNumber(n) }),
+        ));
       } else if (actionId === 'time-avg-sensor') {
         draft.sensors.push({
           id: `sensor-avg-${n}`,
@@ -251,7 +368,7 @@
         const delta = Math.sin(tickCount * 0.7) * 0.6;
         draft.temps.cpu = Math.max(20, Math.min(100, Math.round((draft.temps.cpu + delta) * 10) / 10));
         stepCoolingSimulation(draft, scenario, 1);
-      }, false);
+      });
     }, 1000);
     return () => clearInterval(handle);
   });
@@ -277,9 +394,10 @@
       const key = `hardware.cooling.v2.${id}`;
       const stored = await session.read(key);
       if (!open) return;
+      // A restored state keeps its saved speeds; only a fresh default is seeded.
       const restored = parseCoolingState(stored, id) ?? createDefaultCoolingState(id);
-      syncControlsToTargets(restored, scenarios[id]);
       stateByScenario = { ...stateByScenario, [id]: restored };
+      baselineByScenario = { ...baselineByScenario, [id]: JSON.stringify(restored) };
     }
 
     async function init(): Promise<void> {
@@ -302,6 +420,7 @@
         scenarioStatus = 'saved';
         running = false;
         editingCurveId = null;
+        calibrationFor = null;
         if (!stateByScenario[id]) {
           await loadScenarioAndState(id);
         }
@@ -312,13 +431,20 @@
       }
     }
 
+    const saveSnapshot = createSnapshotSaver((key, value) => session.write(key, value));
+
     async function saveCooling(): Promise<void> {
       if (!open || !scenarioId) return;
+      // Capture the scenario with its snapshot: the active scenario may change while the write is pending.
+      const id = scenarioId;
+      const snapshot = JSON.stringify(coolingState);
       try {
-        await session.write(`hardware.cooling.v2.${scenarioId}`, JSON.stringify(coolingState));
-        if (open) saveState = 'saved';
+        const result = await saveSnapshot(id, snapshot);
+        if (!open) return;
+        if (result.current) baselineByScenario = { ...baselineByScenario, [id]: snapshot };
+        if (scenarioId === id) saveState = 'saved';
       } catch {
-        if (open) saveState = 'error';
+        if (open && scenarioId === id) saveState = 'error';
       }
     }
 
@@ -430,7 +556,7 @@
             </Button>
             <Button
               disabled={!moduleEnabled || scenarioDisabled}
-              onclick={() => mutateCooling((draft) => stepCoolingSimulation(draft, scenario, 1), false)}
+              onclick={() => mutateCooling((draft) => stepCoolingSimulation(draft, scenario, 1))}
             >
               {t('cooling-sim-step')}
             </Button>
@@ -439,8 +565,10 @@
               onclick={() => {
                 running = false;
                 editingCurveId = null;
+                calibrationFor = null;
+                calibrationUndo = clearScenarioUndo(calibrationUndo, currentScenarioId);
                 const reset = createDefaultCoolingState(currentScenarioId);
-                syncControlsToTargets(reset, scenario);
+                seedControlSpeeds(reset, scenario);
                 stateByScenario = { ...stateByScenario, [currentScenarioId]: reset };
                 saveState = 'idle';
               }}
@@ -453,6 +581,15 @@
             >
               {t('hardware-curve-save')}
             </Button>
+            <Button
+              disabled={!moduleEnabled || scenarioDisabled || !dirty}
+              onclick={discardChanges}
+            >
+              {t('hardware-curve-discard')}
+            </Button>
+            {#if dirty && saveState === 'idle'}
+              <span class="sim-feedback" role="status" aria-live="polite">{t('cooling-unsaved')}</span>
+            {/if}
             {#if saveState !== 'idle'}
               <span class="sim-feedback" role="status" aria-live="polite">
                 {saveState === 'saved' ? t('hardware-curve-saved') : t('hardware-curve-error')}
@@ -475,7 +612,7 @@
               onRequestChange={(value) => {
                 mutateCooling((draft) => {
                   draft.temps[source.id as PhysicalSensorId] = value;
-                }, !running);
+                });
               }}
             />
           {/each}
@@ -496,6 +633,13 @@
         tone="caution"
         title={t(scenario.cooling.control === 'other-tool' ? 'hardware-fan-other-tool' : 'exploration-fan-' + scenario.cooling.control)}
         message={t(scenario.cooling.control === 'other-tool' ? 'hardware-fan-other-tool-description' : 'hardware-fan-' + scenario.cooling.control)}
+      />
+    {/if}
+    {#if refusal}
+      <InfoBar
+        tone="caution"
+        title={t('cooling-delete-refused-title', { name: refusal.name })}
+        message={t('cooling-delete-refused-message', { users: refusal.users })}
       />
     {/if}
     {#if scenario.cooling.temperature.state === 'stale'}
@@ -542,18 +686,19 @@
                 {@const out = evaluation.controlOutputs.get(control.id)}
                 <CoolingControlCard
                   {control}
+                  target={out?.target ?? null}
                   percent={out?.percent ?? null}
                   rpm={out?.rpm ?? { state: 'unavailable' }}
+                  preview={controlPreview(control)}
                   {curveOptions}
                   {canWrite}
                   onUpdate={(patch) => mutateCooling((draft) => {
                     const target = draft.controls.find((item) => item.id === control.id);
                     if (target) Object.assign(target, patch);
                   })}
-                  onCalibrate={() => mutateCooling((draft) => {
-                    const target = draft.controls.find((item) => item.id === control.id);
-                    if (target) target.calibrated = true;
-                  })}
+                  canRollback={calibrationUndoKey(currentScenarioId, control.id) in calibrationUndo}
+                  onCalibrate={() => { calibrationFor = control.id; }}
+                  onRollback={() => rollbackCalibration(control.id)}
                   onResetTuning={() => mutateCooling((draft) => {
                     const target = draft.controls.find((item) => item.id === control.id);
                     if (target) {
@@ -646,17 +791,15 @@
                     draft.curves.push(copy);
                   })}
                   onDelete={() => {
+                    const users = curveUsers(coolingState, curve.id);
+                    if (users.length > 0) {
+                      refuseDelete(curveName(curve), users);
+                      return;
+                    }
+                    refusal = null;
                     if (editingCurveId === curve.id) editingCurveId = null;
                     mutateCooling((draft) => {
                       draft.curves = draft.curves.filter((item) => item.id !== curve.id);
-                      for (const item of draft.curves) {
-                        if (item.kind === 'mix') {
-                          item.curveIds = item.curveIds.filter((cid) => cid !== curve.id);
-                        }
-                      }
-                      for (const ctrl of draft.controls) {
-                        if (ctrl.curveId === curve.id) ctrl.curveId = null;
-                      }
                     });
                   }}
                 />
@@ -703,10 +846,11 @@
                     .map((candidate) => candidate.id),
                 ]}
                 {@const sourceOptions = validSourceIds.map((id) => ({ value: id, label: sensorOptionLabel(id) }))}
-                {@const availableSourcesToAdd = sensor.kind === 'mix'
+                {@const listsSources = sensor.kind === 'mix' || (sensor.kind === 'aggregate' && sensor.group === 'sources')}
+                {@const availableSourcesToAdd = listsSources
                   ? sourceOptions.filter((opt) => !sensor.sourceIds.includes(opt.value))
                   : []}
-                {@const memberInfos = sensor.kind === 'mix'
+                {@const memberInfos = listsSources
                   ? sensor.sourceIds.map((sid) => ({
                       id: sid,
                       name: sensorName(sid),
@@ -719,12 +863,10 @@
                   {sourceOptions}
                   {availableSourcesToAdd}
                   {memberInfos}
+                  cores={evaluation.cores}
                   canDelete={coolingState.sensors.length > 0}
                   {canWrite}
-                  onUpdate={(patch) => mutateCooling((draft) => {
-                    const target = draft.sensors.find((item) => item.id === sensor.id);
-                    if (target) Object.assign(target, patch);
-                  })}
+                  onUpdate={(patch) => mutateCooling((draft) => applySensorPatch(draft, sensor.id, patch))}
                   onDuplicate={() => mutateCooling((draft) => {
                     const n = draft.nextId++;
                     const copy = JSON.parse(JSON.stringify(sensor)) as CustomSensor;
@@ -733,22 +875,17 @@
                     delete copy.nameKey;
                     draft.sensors.push(copy);
                   })}
-                  onDelete={() => mutateCooling((draft) => {
-                    draft.sensors = draft.sensors.filter((item) => item.id !== sensor.id);
-                    for (const item of draft.sensors) {
-                      if (item.kind === 'mix') {
-                        item.sourceIds = item.sourceIds.filter((sid) => sid !== sensor.id);
-                        if (item.sourceIds.length === 0) item.sourceIds = ['cpu'];
-                      } else if (item.sourceId === sensor.id) {
-                        item.sourceId = 'cpu';
-                      }
+                  onDelete={() => {
+                    const users = sensorUsers(coolingState, sensor.id);
+                    if (users.length > 0) {
+                      refuseDelete(sensorName(sensor.id), users);
+                      return;
                     }
-                    for (const curve of draft.curves) {
-                      if (curve.kind === 'graph' && curve.sourceId === sensor.id) {
-                        curve.sourceId = 'cpu';
-                      }
-                    }
-                  })}
+                    refusal = null;
+                    mutateCooling((draft) => {
+                      draft.sensors = draft.sensors.filter((item) => item.id !== sensor.id);
+                    });
+                  }}
                 />
               {/each}
             </div>
@@ -812,6 +949,25 @@
     />
   {/if}
 </dialog>
+
+<CalibrationDialog
+  open={calibrationFor !== null && calibrationControl !== undefined}
+  title={t('cooling-calibration-title')}
+  cancel={t('cooling-calibration-cancel')}
+  accept={t('cooling-calibration-accept')}
+  onFinish={finishCalibration}
+>
+  <p><strong>{calibrationControl ? controlName(calibrationControl) : ''}</strong></p>
+  <p>{t('cooling-calibration-info')}</p>
+  {#each [25, 50, 75, 100] as level (level)}
+    <MetricBar
+      label={t('cooling-unit-percent', { value: formatNumber(level) })}
+      value={level}
+      valueText={formatRpm(dutyToRpm(level, calibrationControl?.maxRpm ?? 0))}
+    />
+  {/each}
+  <strong>{t('cooling-calibration-thresholds', { start: formatNumber(proposedStart), stop: formatNumber(proposedStop) })}</strong>
+</CalibrationDialog>
 
 <style>
   .cooling-workspace {

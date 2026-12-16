@@ -2,8 +2,16 @@ import type { Reading, Scenario, ScenarioId } from '../../../exploration/scenari
 
 export type PhysicalSensorId = 'cpu' | 'gpu' | 'board' | 'psu';
 
-export type MixSensorMode = 'max' | 'average' | 'top-n';
-export type MixCurveMode = 'max' | 'min' | 'average';
+export type MixSensorMode = 'max' | 'min' | 'average' | 'sum' | 'difference' | 'top-n';
+export type MixCurveMode = 'max' | 'min' | 'average' | 'sum' | 'difference';
+/** Reduction across the inputs of one frame (space). `difference` needs exactly two inputs; `sum` and `difference` apply to sensors only. */
+export type SpatialMode = MixSensorMode;
+/** Operation applied to the inputs an aggregate sensor keeps. Which inputs it keeps is `selectTop`, a separate choice. */
+export type AggregateOperation = Exclude<SpatialMode, 'top-n'>;
+/** Reduction across the frames of a window (time). */
+export type TemporalMode = 'max' | 'min' | 'average';
+export type AggregateGroup = 'sources' | 'cores';
+export type SensorPresetId = 'hotter' | 'smoothed' | 'peaks' | 'sustained';
 export type CurveInterpolation = 'linear' | 'smooth';
 
 export interface CurvePoint {
@@ -31,7 +39,29 @@ export interface TimeAvgCustomSensor {
   history: number[];
 }
 
-export type CustomSensor = MixCustomSensor | TimeAvgCustomSensor;
+/**
+ * Spatial and temporal aggregation in a chosen order. Inputs are either selected sensors or the
+ * simulated per-core readings of the processor. `history` holds the earlier raw input frames,
+ * oldest first; the current frame is added when the sensor is evaluated.
+ */
+export interface AggregateCustomSensor {
+  id: string;
+  kind: 'aggregate';
+  nameKey?: string;
+  customName?: string;
+  group: AggregateGroup;
+  sourceIds: string[];
+  spatial: AggregateOperation;
+  /** Keeps only the N hottest inputs of each frame before `spatial` applies; null keeps all of them. */
+  selectTop: number | null;
+  temporal: TemporalMode;
+  windowSec: number;
+  /** True reduces each input over time first, then across inputs. False reduces across inputs per frame first. */
+  timeFirst: boolean;
+  history: number[][];
+}
+
+export type CustomSensor = MixCustomSensor | TimeAvgCustomSensor | AggregateCustomSensor;
 
 export interface GraphCurve {
   id: string;
@@ -71,6 +101,7 @@ export interface FanControl {
   minPct: number;
   maxPct: number;
   maxRpm: number;
+  /** Simulated speed, in percent of duty. Only the simulation step moves it; it is never the setpoint. */
   currentPct: number;
 }
 
@@ -80,12 +111,25 @@ export interface CoolingState {
   curves: FanCurve[];
   controls: FanControl[];
   nextId: number;
+  /** Simulation clock, in steps. Drives the illustrative per-core readings. */
+  tick: number;
+}
+
+export interface ControlOutput {
+  /** Setpoint after curve, offset, start/stop thresholds and limits. Null when nothing drives the control. */
+  target: number | null;
+  /** Simulated speed that follows the target through the step limits. */
+  percent: number | null;
+  rpm: Reading<number>;
+  active: boolean;
 }
 
 export interface EvaluatedCooling {
+  /** Simulated per-core temperatures of the processor, or null when its reading is unusable. */
+  cores: number[] | null;
   sensorReadings: Map<string, Reading<number>>;
   curveOutputs: Map<string, { percent: number | null; drivingCurveId?: string; inputTemp?: number | null }>;
-  controlOutputs: Map<string, { percent: number | null; rpm: Reading<number>; active: boolean }>;
+  controlOutputs: Map<string, ControlOutput>;
 }
 
 export const PHYSICAL_SENSORS: readonly { id: PhysicalSensorId; nameKey: string }[] = [
@@ -225,8 +269,8 @@ export function createDefaultCoolingState(scenarioId: ScenarioId): CoolingState 
         makeControl('ctrl-psu', 'cooling-default-ctrl-psu', 'curve-psu-thermal', 1400, false),
       ];
 
-  const state: CoolingState = { temps, sensors, curves, controls, nextId: 1 };
-  syncControlsToTargets(state);
+  const state: CoolingState = { temps, sensors, curves, controls, nextId: 1, tick: 0 };
+  seedControlSpeeds(state);
   return state;
 }
 
@@ -248,10 +292,18 @@ export function parseCoolingState(raw: string | null, scenarioId: ScenarioId): C
     const base = createDefaultCoolingState(scenarioId);
     return {
       temps: { ...base.temps, ...parsed.temps },
-      sensors: parsed.sensors,
+      sensors: parsed.sensors.map((sensor) => {
+        // Earlier sessions folded the hottest-N selection into the operation; split them.
+        const legacy = sensor as unknown as { kind: string; spatial?: string; topN?: number };
+        if (legacy.kind === 'aggregate' && legacy.spatial === 'top-n') {
+          return { ...sensor, spatial: 'average', selectTop: legacy.topN ?? 1 } as CustomSensor;
+        }
+        return sensor;
+      }),
       curves: parsed.curves,
       controls: parsed.controls,
       nextId: typeof parsed.nextId === 'number' && Number.isFinite(parsed.nextId) ? parsed.nextId : 1,
+      tick: typeof parsed.tick === 'number' && Number.isSafeInteger(parsed.tick) ? parsed.tick : 0,
     };
   } catch {
     return null;
@@ -389,8 +441,8 @@ export function wouldCreateSensorCycle(
     visited.add(current);
     const sensor = map.get(current);
     if (!sensor) continue;
-    if (sensor.kind === 'mix') stack.push(...sensor.sourceIds);
-    else stack.push(sensor.sourceId);
+    if (sensor.kind === 'time-avg') stack.push(sensor.sourceId);
+    else if (sensor.kind === 'mix' || sensor.group === 'sources') stack.push(...sensor.sourceIds);
   }
   return false;
 }
@@ -413,6 +465,100 @@ export function wouldCreateCurveCycle(
     if (curve?.kind === 'mix') stack.push(...curve.curveIds);
   }
   return false;
+}
+
+export const CORE_COUNT = 16;
+export const MAX_WINDOW_SEC = 120;
+
+/** Illustrative per-core temperatures: a hot spot that moves with the simulation clock. Never hardware data. */
+export function coreTemperatures(cpuTemp: number, tick: number): number[] {
+  return Array.from({ length: CORE_COUNT }, (_, i) =>
+    Math.round(clamp(cpuTemp + ((((i * 7 + tick * 3) % 17) + 17) % 17) - 8, 20, 100) * 10) / 10);
+}
+
+/** Reduces values by a spatial mode. Returns null when the mode cannot apply (difference needs exactly two). */
+export function reduceValues(values: readonly number[], mode: SpatialMode, topN = 1): number | null {
+  if (values.length === 0) return null;
+  switch (mode) {
+    case 'max': return Math.max(...values);
+    case 'min': return Math.min(...values);
+    case 'average': return values.reduce((a, b) => a + b, 0) / values.length;
+    case 'sum': return values.reduce((a, b) => a + b, 0);
+    case 'difference': return values.length === 2 ? values[0]! - values[1]! : null;
+    default: {
+      const top = [...values].sort((a, b) => b - a).slice(0, clamp(Math.round(topN), 1, values.length));
+      return top.reduce((a, b) => a + b, 0) / top.length;
+    }
+  }
+}
+
+/**
+ * Applies the spatial and temporal reductions of a window of frames in the configured order.
+ * Order matters: the maximum over time of per-frame averages differs from the average of per-input maxima.
+ */
+export function aggregateFrames(
+  frames: readonly (readonly number[])[],
+  spatial: AggregateOperation,
+  selectTop: number | null,
+  temporal: TemporalMode,
+  timeFirst: boolean,
+): number | null {
+  if (frames.length === 0) return null;
+  const across = (values: readonly number[]) => reduceValues(
+    selectTop === null ? values : [...values].sort((a, b) => b - a).slice(0, clamp(Math.round(selectTop), 1, values.length)),
+    spatial,
+  );
+  if (!timeFirst) {
+    const perFrame = frames.map(across);
+    if (perFrame.some((value) => value === null)) return null;
+    return reduceValues(perFrame as number[], temporal);
+  }
+  const width = frames[0]!.length;
+  const perInput: number[] = [];
+  for (let i = 0; i < width; i += 1) {
+    const reduced = reduceValues(frames.map((frame) => frame[i]!), temporal);
+    if (reduced === null) return null;
+    perInput.push(reduced);
+  }
+  return across(perInput);
+}
+
+/** Raw input frame of an aggregate sensor, or the reading that explains why there is none. */
+function aggregateFrame(
+  sensor: AggregateCustomSensor,
+  read: (id: string) => Reading<number> | undefined,
+  tick: number,
+): { frame: number[]; fresh: boolean } | { reading: Reading<number> } {
+  const ids = sensor.group === 'cores' ? ['cpu'] : sensor.sourceIds;
+  const inputs = ids.map((id) => read(id) ?? ({ state: 'unavailable' } as Reading<number>));
+  const usable = inputs.filter((r): r is { state: 'fresh' | 'stale'; value: number } => 'value' in r);
+  if (inputs.length === 0 || usable.length !== inputs.length) {
+    if (inputs.some((r) => r.state === 'error')) return { reading: { state: 'error' } };
+    if (inputs.some((r) => r.state === 'loading')) return { reading: { state: 'loading' } };
+    return { reading: { state: 'unavailable' } };
+  }
+  const fresh = usable.every((r) => r.state === 'fresh');
+  return {
+    frame: sensor.group === 'cores' ? coreTemperatures(usable[0]!.value, tick) : usable.map((r) => r.value),
+    fresh,
+  };
+}
+
+/** Builds the sensor of a named preset. The presets mirror the recipes of the #276 prototype. */
+export function createPresetSensor(preset: SensorPresetId, id: string, customName: string): AggregateCustomSensor {
+  const base = {
+    id, kind: 'aggregate' as const, customName, history: [] as number[][],
+  };
+  switch (preset) {
+    case 'hotter':
+      return { ...base, group: 'sources', sourceIds: ['cpu', 'gpu'], spatial: 'max', selectTop: null, temporal: 'max', windowSec: 1, timeFirst: false };
+    case 'smoothed':
+      return { ...base, group: 'sources', sourceIds: ['cpu'], spatial: 'max', selectTop: null, temporal: 'average', windowSec: 5, timeFirst: false };
+    case 'peaks':
+      return { ...base, group: 'cores', sourceIds: [], spatial: 'average', selectTop: 10, temporal: 'max', windowSec: 5, timeFirst: true };
+    default:
+      return { ...base, group: 'cores', sourceIds: [], spatial: 'average', selectTop: 10, temporal: 'max', windowSec: 5, timeFirst: false };
+  }
 }
 
 function evaluateSensors(state: CoolingState, scenario: Scenario): Map<string, Reading<number>> {
@@ -444,29 +590,31 @@ function evaluateSensors(state: CoolingState, scenario: Scenario): Map<string, R
       const values = readings.filter((r): r is { state: 'fresh' | 'stale'; value: number } => 'value' in r);
       if (values.length > 0 && values.length === readings.length) {
         const allFresh = values.every((r) => r.state === 'fresh');
-        const nums = values.map((r) => r.value);
-        let computed = nums[0]!;
-        if (sensor.mode === 'max') {
-          computed = Math.max(...nums);
-        } else if (sensor.mode === 'average') {
-          computed = nums.reduce((a, b) => a + b, 0) / nums.length;
-        } else {
-          const sorted = [...nums].sort((a, b) => b - a);
-          const slice = sorted.slice(0, clamp(sensor.topN, 1, sorted.length));
-          computed = slice.reduce((a, b) => a + b, 0) / slice.length;
-        }
-        out = { state: allFresh ? 'fresh' : 'stale', value: Math.round(computed * 10) / 10 };
+        const computed = reduceValues(values.map((r) => r.value), sensor.mode, sensor.topN);
+        if (computed !== null) out = { state: allFresh ? 'fresh' : 'stale', value: Math.round(computed * 10) / 10 };
       } else if (readings.some((r) => r.state === 'error')) {
         out = { state: 'error' };
       } else if (readings.some((r) => r.state === 'loading')) {
         out = { state: 'loading' };
       }
+    } else if (sensor.kind === 'aggregate') {
+      const input = aggregateFrame(sensor, evalCustom, state.tick);
+      if ('reading' in input) {
+        out = input.reading;
+      } else {
+        const compatible = sensor.history.filter((frame) => frame.length === input.frame.length);
+        const window = clamp(Math.round(sensor.windowSec), 1, MAX_WINDOW_SEC);
+        const earlier = window > 1 ? compatible.slice(-(window - 1)) : [];
+        const frames = [...earlier, input.frame];
+        const value = aggregateFrames(frames, sensor.spatial, sensor.selectTop, sensor.temporal, sensor.timeFirst);
+        if (value !== null) out = { state: input.fresh ? 'fresh' : 'stale', value: Math.round(value * 10) / 10 };
+      }
     } else {
       const src = evalCustom(sensor.sourceId);
       if ('value' in src) {
-        const window = Math.max(1, sensor.history.length);
-        const sum = sensor.history.reduce((a, b) => a + b, 0);
-        const avg = window > 0 ? sum / window : src.value;
+        // With no recorded history (just reset), the average is the current value, never a zero-filled window.
+        const samples = sensor.history.length > 0 ? sensor.history : [src.value];
+        const avg = samples.reduce((a, b) => a + b, 0) / samples.length;
         out = { state: src.state, value: Math.round(avg * 10) / 10 };
       } else {
         out = src;
@@ -507,25 +655,17 @@ function evaluateCurves(
         out = { percent: null, inputTemp: null };
       }
     } else {
-      const children = curve.curveIds
-        .map((cid) => ({ id: cid, eval: evalCurve(cid) }))
-        .filter((entry): entry is { id: string; eval: { percent: number; drivingCurveId?: string } } => entry.eval.percent !== null);
-      if (children.length > 0) {
-        if (curve.mode === 'max') {
-          let best = children[0]!;
-          for (const child of children) {
-            if (child.eval.percent > best.eval.percent) best = child;
-          }
-          out = { percent: Math.round(best.eval.percent * 10) / 10, drivingCurveId: best.id };
-        } else if (curve.mode === 'min') {
-          let best = children[0]!;
-          for (const child of children) {
-            if (child.eval.percent < best.eval.percent) best = child;
-          }
-          out = { percent: Math.round(best.eval.percent * 10) / 10, drivingCurveId: best.id };
+      // ADR 0015: every referenced input is required, so one unresolved child leaves the mix unresolved.
+      const children = curve.curveIds.map((cid) => ({ id: cid, percent: evalCurve(cid).percent }));
+      if (children.length > 0 && children.every((child) => child.percent !== null)) {
+        const values = children.map((child) => child.percent as number);
+        if (curve.mode === 'max' || curve.mode === 'min') {
+          const best = children.reduce((a, b) =>
+            (curve.mode === 'max' ? b.percent! > a.percent! : b.percent! < a.percent!) ? b : a);
+          out = { percent: Math.round(best.percent! * 10) / 10, drivingCurveId: best.id };
         } else {
-          const avg = children.reduce((acc, child) => acc + child.eval.percent, 0) / children.length;
-          out = { percent: Math.round(avg * 10) / 10 };
+          const combined = reduceValues(values, curve.mode);
+          if (combined !== null) out = { percent: Math.round(clamp(combined, 0, 100) * 10) / 10 };
         }
       }
     }
@@ -561,7 +701,12 @@ export function computeControlTargetPercent(
   return clamp(demand, control.minPct, control.maxPct);
 }
 
-export function syncControlsToTargets(state: CoolingState, scenario?: Scenario): void {
+/**
+ * Seeds each control's simulated speed with its current target. Used only to build a starting
+ * state (default or reset); edits must never call it, so a changed input moves the target and
+ * the simulation step moves the speed.
+ */
+export function seedControlSpeeds(state: CoolingState, scenario?: Scenario): void {
   const sensorReadings = scenario
     ? evaluateSensors(state, scenario)
     : new Map<string, Reading<number>>(
@@ -596,7 +741,7 @@ export function syncControlsToTargets(state: CoolingState, scenario?: Scenario):
 export function evaluateCooling(state: CoolingState, scenario: Scenario): EvaluatedCooling {
   const sensorReadings = evaluateSensors(state, scenario);
   const curveOutputs = evaluateCurves(state, sensorReadings);
-  const controlOutputs = new Map<string, { percent: number | null; rpm: Reading<number>; active: boolean }>();
+  const controlOutputs = new Map<string, ControlOutput>();
 
   const fanState = scenario.cooling.fanSpeed.state;
   const controlAllowed = scenario.cooling.control === 'available';
@@ -621,13 +766,16 @@ export function evaluateCooling(state: CoolingState, scenario: Scenario): Evalua
     }
 
     controlOutputs.set(control.id, {
+      target: control.enabled ? (target !== null ? Math.round(target * 10) / 10 : null) : 0,
       percent: effectivePct !== null ? Math.round(effectivePct * 10) / 10 : null,
       rpm,
       active: control.enabled && controlAllowed,
     });
   }
 
-  return { sensorReadings, curveOutputs, controlOutputs };
+  const cpu = sensorReadings.get('cpu');
+  const cores = cpu && 'value' in cpu ? coreTemperatures(cpu.value, state.tick) : null;
+  return { cores, sensorReadings, curveOutputs, controlOutputs };
 }
 
 export function stepCoolingSimulation(state: CoolingState, scenario: Scenario, elapsedSeconds = 1): void {
@@ -642,20 +790,82 @@ export function stepCoolingSimulation(state: CoolingState, scenario: Scenario, e
       }
     }
   }
+  for (const sensor of state.sensors) {
+    if (sensor.kind !== 'aggregate') continue;
+    const input = aggregateFrame(sensor, (id) => sensorReadings.get(id), state.tick);
+    if ('frame' in input) {
+      const compatible = sensor.history.filter((frame) => frame.length === input.frame.length);
+      sensor.history = [...compatible, input.frame].slice(-(MAX_WINDOW_SEC - 1));
+    }
+  }
+  state.tick += 1;
   const updatedReadings = evaluateSensors(state, scenario);
   const curveOutputs = evaluateCurves(state, updatedReadings);
   for (const control of state.controls) {
     const target = computeControlTargetPercent(control, curveOutputs);
     if (target === null) continue;
-    const diff = target - control.currentPct;
-    if (Math.abs(diff) < 0.1) {
-      control.currentPct = Math.round(target * 10) / 10;
-    } else if (diff > 0) {
-      const maxDelta = Math.max(0.5, control.stepUpPctPerSec) * elapsedSeconds;
-      control.currentPct = Math.round(Math.min(target, control.currentPct + maxDelta) * 10) / 10;
-    } else {
-      const maxDelta = Math.max(0.5, control.stepDownPctPerSec) * elapsedSeconds;
-      control.currentPct = Math.round(Math.max(target, control.currentPct - maxDelta) * 10) / 10;
-    }
+    control.currentPct = stepControlSpeed(control, target, elapsedSeconds);
+  }
+}
+
+/**
+ * Moves the simulated speed one step toward the target. A start and a stop bypass the step
+ * limits (ADR 0015 section 2, step 4); ordinary changes respect the configured steps.
+ */
+export function stepControlSpeed(control: FanControl, target: number, elapsedSeconds = 1): number {
+  const speed = control.currentPct;
+  if (target <= 0) return 0;
+  if (speed <= 0) return Math.round(Math.min(target, Math.max(control.minPct, control.startPct)) * 10) / 10;
+  const diff = target - speed;
+  if (Math.abs(diff) < 0.1) return Math.round(target * 10) / 10;
+  if (diff > 0) {
+    const maxDelta = Math.max(0.5, control.stepUpPctPerSec) * elapsedSeconds;
+    return Math.round(Math.min(target, speed + maxDelta) * 10) / 10;
+  }
+  const maxDelta = Math.max(0.5, control.stepDownPctPerSec) * elapsedSeconds;
+  return Math.round(Math.max(target, speed - maxDelta) * 10) / 10;
+}
+
+/** Sensors, curves and controls that read a sensor. A used sensor cannot be deleted. */
+export function sensorUsers(state: CoolingState, id: string): string[] {
+  return [
+    ...state.sensors.filter((sensor) =>
+      sensor.id !== id && (sensor.kind === 'time-avg'
+        ? sensor.sourceId === id
+        : (sensor.kind === 'mix' || sensor.group === 'sources') && sensor.sourceIds.includes(id))).map((s) => s.id),
+    ...state.curves.filter((curve) => curve.kind === 'graph' && curve.sourceId === id).map((c) => c.id),
+  ];
+}
+
+/** Curves that mix a curve and controls that follow it. A used curve cannot be deleted. */
+export function curveUsers(state: CoolingState, id: string): string[] {
+  return [
+    ...state.curves.filter((curve) => curve.kind === 'mix' && curve.curveIds.includes(id)).map((c) => c.id),
+    ...state.controls.filter((control) => control.curveId === id).map((c) => c.id),
+  ];
+}
+
+const INPUT_KEYS = ['group', 'sourceIds', 'sourceId'];
+const NAME_KEYS = ['customName', 'nameKey'];
+
+function dependsOn(sensors: readonly CustomSensor[], id: string, upstreamId: string): boolean {
+  return wouldCreateSensorCycle(sensors, upstreamId, id) && id !== upstreamId;
+}
+
+/**
+ * Applies a patch to a sensor and keeps recorded history honest. Frames recorded from an old input
+ * set or an old definition are never mixed with new ones: the sensor's own history is cleared when
+ * its inputs change, and the history of every sensor downstream is cleared when its definition
+ * changes, because those frames hold values the old definition produced.
+ */
+export function applySensorPatch(state: CoolingState, id: string, patch: Partial<CustomSensor>): void {
+  const target = state.sensors.find((sensor) => sensor.id === id);
+  if (!target) return;
+  const keys = Object.keys(patch).filter((key) => !NAME_KEYS.includes(key) && key !== 'history');
+  Object.assign(target, patch);
+  if (keys.length === 0) return;
+  if (keys.some((key) => INPUT_KEYS.includes(key)) && 'history' in target) target.history = [];
+  for (const sensor of state.sensors) {
+    if (sensor.id !== id && 'history' in sensor && dependsOn(state.sensors, sensor.id, id)) sensor.history = [];
   }
 }

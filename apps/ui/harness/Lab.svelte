@@ -1,4 +1,8 @@
 <script lang="ts">
+  import CurvePreview from '../src/components/CurvePreview.svelte';
+  import MetricBar from '../src/components/MetricBar.svelte';
+  import enCooling from '../../../locales/en/exploration.ftl?raw';
+  import frCooling from '../../../locales/fr/exploration.ftl?raw';
   import Button from '../src/components/Button.svelte';
   import InfoBar from '../src/components/InfoBar.svelte';
   import Select from '../src/components/Select.svelte';
@@ -12,6 +16,11 @@
   import frSource from '../../../locales/fr/ui-preview.ftl?raw';
 
   let { locale }: { locale: 'en' | 'fr' } = $props();
+  const coolingBundle = $derived(createBundle(locale, locale === 'fr' ? frCooling : enCooling));
+  const cooling = (key: string) => resolve(coolingBundle, key) ?? key;
+  const percent = (v: number) => new Intl.NumberFormat(locale, { style: 'percent' }).format(v / 100);
+  // A fixed illustrative curve: 20 % up to 40 degrees, then a straight rise to 100 % at 90 degrees.
+  const sampleCurve = (temperature: number) => Math.max(20, Math.min(100, 20 + (temperature - 40) * 1.6));
   const english = createBundle('en', enSource);
   const french = createBundle('fr', frSource);
   function text(key: `preview-${string}`): string {
@@ -120,6 +129,16 @@
         pageSteps={4}
         disabled={props.disabled === true}
         onRequestChange={(value) => (slider = value)}
+      />
+    {:else if component === 'MetricBar'}
+      <MetricBar label={cooling('cooling-target-label')} value={slider} valueText={percent(slider)} />
+    {:else if component === 'CurvePreview'}
+      <CurvePreview
+        label={cooling('cooling-target-label')}
+        sample={sampleCurve}
+        temperature={slider}
+        demand={sampleCurve(slider)}
+        points={[{ temperature: 40, demand: 20 }, { temperature: 90, demand: 100 }]}
       />
     {:else if component === 'SettingsCard'}
       <div class="card-comparison">

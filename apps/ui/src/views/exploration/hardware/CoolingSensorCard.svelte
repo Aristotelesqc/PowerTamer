@@ -6,7 +6,16 @@
   import { formatNumber, t } from '../../../i18n.svelte';
   import { celsius, readingText } from '../measurements';
   import CoolingIcons from './CoolingIcons.svelte';
-  import { clamp, type CustomSensor, type MixSensorMode } from './cooling-model';
+  import {
+    clamp,
+    CORE_COUNT,
+    MAX_WINDOW_SEC,
+    type AggregateGroup,
+    type AggregateOperation,
+    type CustomSensor,
+    type SpatialMode,
+    type TemporalMode,
+  } from './cooling-model';
 
   interface SensorOption {
     value: string;
@@ -25,6 +34,7 @@
     sourceOptions,
     availableSourcesToAdd,
     memberInfos,
+    cores,
     canDelete,
     canWrite,
     onUpdate,
@@ -36,6 +46,8 @@
     sourceOptions: readonly SensorOption[];
     availableSourcesToAdd: readonly SensorOption[];
     memberInfos: readonly SensorMemberInfo[];
+    /** Simulated per-core temperatures, shown when an aggregate sensor reads the processor cores. */
+    cores: readonly number[] | null;
     canDelete: boolean;
     canWrite: boolean;
     onUpdate: (patch: Partial<CustomSensor>) => void;
@@ -51,11 +63,48 @@
     { id: 'delete', label: t('cooling-action-delete'), disabled: !canWrite || !canDelete },
   ]);
 
-  const mixModes = $derived([
+  const spatialMode = $derived<SpatialMode>(
+    sensor.kind === 'mix' ? sensor.mode : sensor.kind === 'aggregate' ? sensor.spatial : 'max',
+  );
+  const readsCores = $derived(sensor.kind === 'aggregate' && sensor.group === 'cores');
+  const inputCount = $derived(
+    readsCores ? CORE_COUNT : sensor.kind === 'time-avg' ? 1 : sensor.sourceIds.length,
+  );
+  const spatialModes = $derived([
     { value: 'max', label: t('cooling-mix-max') },
+    { value: 'min', label: t('cooling-mix-min') },
     { value: 'average', label: t('cooling-mix-average') },
-    { value: 'top-n', label: t('cooling-sensor-top-n') },
+    ...(readsCores ? [] : [{ value: 'sum', label: t('cooling-mix-sum') }]),
+    ...(!readsCores && (inputCount === 2 || spatialMode === 'difference')
+      ? [{ value: 'difference', label: t('cooling-mix-difference') }]
+      : []),
+    ...(sensor.kind === 'aggregate' ? [] : [{ value: 'top-n', label: t('cooling-sensor-top-n') }]),
   ]);
+  const temporalModes = $derived([
+    { value: 'max', label: t('cooling-mix-max') },
+    { value: 'min', label: t('cooling-mix-min') },
+    { value: 'average', label: t('cooling-mix-average') },
+  ]);
+  const groupOptions = $derived([
+    { value: 'sources', label: t('cooling-aggregate-group-sources') },
+    { value: 'cores', label: t('cooling-aggregate-group-cores') },
+  ]);
+  const orderOptions = $derived([
+    { value: 'space-first', label: t('cooling-aggregate-order-space-first') },
+    { value: 'time-first', label: t('cooling-aggregate-order-time-first') },
+  ]);
+  const topCount = $derived(
+    Math.min(sensor.kind === 'mix' ? sensor.topN : 1, Math.max(1, inputCount)),
+  );
+  const keptCount = $derived(
+    sensor.kind === 'aggregate' ? Math.min(sensor.selectTop ?? inputCount, Math.max(1, inputCount)) : 0,
+  );
+  function setKept(next: number): void {
+    onUpdate({ selectTop: next >= inputCount ? null : Math.max(1, next) });
+  }
+  const hottestFloor = $derived(
+    cores ? [...cores].sort((a, b) => b - a)[Math.min(topCount, cores.length) - 1] ?? 0 : 0,
+  );
 
   function handleMenuAction(id: string): void {
     if (id === 'duplicate') onDuplicate();
@@ -66,7 +115,7 @@
 <article class="sensor-card">
   <header class="card-head">
     <span class="card-icon" aria-hidden="true">
-      <CoolingIcons name={sensor.kind === 'mix' ? 'sensor-mix' : 'sensor-avg'} />
+      <CoolingIcons name={sensor.kind === 'time-avg' ? 'sensor-avg' : 'sensor-mix'} />
     </span>
     <h3 class="card-title" title={displayName}>{displayName}</h3>
     <div class="card-menu">
@@ -81,52 +130,151 @@
     </div>
   </header>
 
-  {#if sensor.kind === 'mix'}
+  {#if sensor.kind !== 'time-avg'}
+    {#if sensor.kind === 'aggregate'}
+      <Select
+        size="compact"
+        hideLabel
+        label={t('cooling-aggregate-group-label', { name: displayName })}
+        value={sensor.group}
+        options={groupOptions}
+        disabled={!canWrite}
+        onRequestChange={(value) => onUpdate(
+          value === 'cores'
+            ? { group: 'cores' as AggregateGroup, selectTop: 10, history: [], ...(sensor.kind === 'aggregate' && (sensor.spatial === 'sum' || sensor.spatial === 'difference') ? { spatial: 'average' as AggregateOperation } : {}) }
+            : { group: 'sources' as AggregateGroup, selectTop: null, sourceIds: sensor.sourceIds.length > 0 ? sensor.sourceIds : ['cpu'], history: [] },
+        )}
+      />
+    {/if}
     <div class="mix-controls">
       <Select
         size="compact"
         hideLabel
         label={t('cooling-sensor-function-label', { name: displayName })}
-        value={sensor.mode}
-        options={mixModes}
+        value={spatialMode}
+        options={spatialModes}
         disabled={!canWrite}
-        onRequestChange={(value) => onUpdate({ mode: value as MixSensorMode })}
+        onRequestChange={(value) => onUpdate(
+          sensor.kind === 'mix' ? { mode: value as SpatialMode } : { spatial: value as AggregateOperation },
+        )}
       />
-      <Select
-        size="compact"
-        hideLabel
-        label={t('cooling-sensor-add-source', { name: displayName })}
-        value=""
-        placeholder={t('cooling-sensor-add-placeholder')}
-        options={availableSourcesToAdd}
-        disabled={!canWrite || availableSourcesToAdd.length === 0}
-        onRequestChange={(value) => {
-          if (value && !sensor.sourceIds.includes(value)) {
-            onUpdate({ sourceIds: [...sensor.sourceIds, value] });
-          }
-        }}
-      />
+      {#if !readsCores}
+        <Select
+          size="compact"
+          hideLabel
+          label={t('cooling-sensor-add-source', { name: displayName })}
+          value=""
+          placeholder={t('cooling-sensor-add-placeholder')}
+          options={availableSourcesToAdd}
+          disabled={!canWrite || availableSourcesToAdd.length === 0 || spatialMode === 'difference'}
+          onRequestChange={(value) => {
+            if (value && !sensor.sourceIds.includes(value)) {
+              onUpdate(sensor.kind === 'aggregate'
+                ? { sourceIds: [...sensor.sourceIds, value], history: [] }
+                : { sourceIds: [...sensor.sourceIds, value] });
+            }
+          }}
+        />
+      {/if}
     </div>
 
-    {#if sensor.mode === 'top-n'}
+    {#if sensor.kind === 'aggregate'}
       <div class="stepper-row">
-        <span class="stepper-label">{t('cooling-sensor-top-n-count')}</span>
-        <div class="stepper">
+        <span class="stepper-label">{t('cooling-aggregate-select-top')}</span>
+        <div class="stepper" role="group" aria-label={t('cooling-aggregate-select-top')}>
           <Button
             aria-label={t('cooling-sensor-top-n-decrease')}
-            disabled={!canWrite || sensor.topN <= 1}
-            onclick={() => onUpdate({ topN: Math.max(1, sensor.topN - 1) })}
+            disabled={!canWrite || keptCount <= 1}
+            onclick={() => setKept(keptCount - 1)}
           >-</Button>
-          <span class="stepper-value u-tabular">{formatNumber(sensor.topN)}</span>
+          <span class="stepper-value u-tabular">{formatNumber(keptCount)}</span>
           <Button
             aria-label={t('cooling-sensor-top-n-increase')}
-            disabled={!canWrite || sensor.topN >= Math.max(1, sensor.sourceIds.length)}
-            onclick={() => onUpdate({ topN: Math.min(Math.max(1, sensor.sourceIds.length), sensor.topN + 1) })}
+            disabled={!canWrite || keptCount >= inputCount}
+            onclick={() => setKept(keptCount + 1)}
           >+</Button>
         </div>
       </div>
     {/if}
 
+    {#if sensor.kind === 'mix' && spatialMode === 'top-n'}
+      <div class="stepper-row">
+        <span class="stepper-label">{t('cooling-sensor-top-n-count')}</span>
+        <div class="stepper">
+          <Button
+            aria-label={t('cooling-sensor-top-n-decrease')}
+            disabled={!canWrite || topCount <= 1}
+            onclick={() => onUpdate({ topN: Math.max(1, topCount - 1) })}
+          >-</Button>
+          <span class="stepper-value u-tabular">{formatNumber(topCount)}</span>
+          <Button
+            aria-label={t('cooling-sensor-top-n-increase')}
+            disabled={!canWrite || topCount >= Math.max(1, inputCount)}
+            onclick={() => onUpdate({ topN: Math.min(Math.max(1, inputCount), topCount + 1) })}
+          >+</Button>
+        </div>
+      </div>
+    {/if}
+
+    {#if sensor.kind === 'aggregate'}
+      <div class="mix-controls">
+        <Select
+          size="compact"
+          hideLabel
+          label={t('cooling-aggregate-temporal-label', { name: displayName })}
+          value={sensor.temporal}
+          options={temporalModes}
+          disabled={!canWrite}
+          onRequestChange={(value) => onUpdate({ temporal: value as TemporalMode })}
+        />
+        <Select
+          size="compact"
+          hideLabel
+          label={t('cooling-aggregate-order-label', { name: displayName })}
+          value={sensor.timeFirst ? 'time-first' : 'space-first'}
+          options={orderOptions}
+          disabled={!canWrite}
+          onRequestChange={(value) => onUpdate({ timeFirst: value === 'time-first' })}
+        />
+      </div>
+      <div class="stepper-row">
+        <span class="stepper-label">{t('cooling-sensor-window-label')}</span>
+        <div class="stepper" role="group" aria-label={t('cooling-sensor-window-label')}>
+          <Button
+            aria-label={t('cooling-sensor-window-decrease')}
+            disabled={!canWrite || sensor.windowSec <= 1}
+            onclick={() => onUpdate({ windowSec: clamp(sensor.windowSec - 1, 1, MAX_WINDOW_SEC) })}
+          >-</Button>
+          <span class="stepper-value u-tabular">{t('cooling-unit-seconds', { value: formatNumber(sensor.windowSec) })}</span>
+          <Button
+            aria-label={t('cooling-sensor-window-increase')}
+            disabled={!canWrite || sensor.windowSec >= MAX_WINDOW_SEC}
+            onclick={() => onUpdate({ windowSec: clamp(sensor.windowSec + 1, 1, MAX_WINDOW_SEC) })}
+          >+</Button>
+        </div>
+      </div>
+    {/if}
+
+    {#if readsCores}
+      <svg
+        class="core-strip"
+        viewBox="0 0 160 32"
+        role="img"
+        aria-label={t('cooling-aggregate-cores-label', { name: displayName, count: formatNumber(CORE_COUNT) })}
+      >
+        {#each cores ?? [] as core, i (i)}
+          {@const height = Math.max(1, ((clamp(core, 20, 100) - 20) / 80) * 30)}
+          <rect
+            class="core-bar"
+            data-top={core >= hottestFloor ? 'true' : undefined}
+            x={i * 10}
+            y={32 - height}
+            width="8"
+            {height}
+          />
+        {/each}
+      </svg>
+    {:else}
     <ul class="member-list" aria-label={t('cooling-sensor-sources-list', { name: displayName })}>
       {#each memberInfos as member (member.id)}
         <li class="member-item">
@@ -146,6 +294,7 @@
         </li>
       {/each}
     </ul>
+    {/if}
 
     <footer class="sensor-footer u-tabular">
       <span class="footer-label">{t('cooling-output-label')}</span>
@@ -332,6 +481,20 @@
     gap: var(--space-2);
     padding-block-start: var(--space-2);
     border-block-start: var(--stroke-width) solid var(--stroke-divider);
+  }
+
+  .core-strip {
+    display: block;
+    inline-size: 100%;
+    block-size: var(--space-9);
+  }
+
+  .core-bar {
+    fill: var(--text-disabled);
+
+    &[data-top="true"] {
+      fill: var(--accent-fill-default);
+    }
   }
 
   .readout-val {
