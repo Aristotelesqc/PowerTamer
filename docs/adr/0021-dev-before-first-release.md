@@ -10,6 +10,12 @@
 - Builds on: [ADR 0009](0009-releases-channels-updater.md), [ADR 0018](0018-isolated-mock-instance.md)
 - Issues: #191 (this ADR), #189, #190, #90, #57, #5
 
+*Amended by [ADR 0029](0029-pr-mock-preview-launcher.md#5-installation-manager--dual-mode-installps1-and-local---signed-transition-300-57)
+(2026-12-16, narrow): §2's `local` build identity continues to keep automatic background updates
+disabled, and once official signed channels are activated under §3, an installed `local` build may
+perform a single explicit, user-confirmed transition onto `Stable` or `Dev` under all ADR 0009 §3
+and ADR 0025 verification and safety gates.*
+
 ## Context
 
 ADR 0009 creates the permanent `dev` integration branch only after `v0.1.0` ships from `main`, and

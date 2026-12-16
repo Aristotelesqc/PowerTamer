@@ -60,6 +60,15 @@ section 3's drain before a swap and `schema_ceilings.journal` cover every journa
 PowerTamer keeps, not only the v0.1 monitor journal. The swap, `.prev` and fail-closed
 readiness rules stand.*
 
+*Amended by [ADR 0029](0029-pr-mock-preview-launcher.md#5-installation-manager--dual-mode-installps1-and-local---signed-transition-300-57)
+(2026-12-16, narrow): §3's `non_release_build` / running-version comparison may be waived solely
+for a single, explicit, user-confirmed transition of an installed `local` build onto an official
+signed `Stable` or `Dev` channel (with `Dev` gated on `developer_mode == true`). Automatic updates
+remain off on `local` and `pr`, there is no blanket migration authorization, and Minisign signature
+verification (`[active_key, next_key]`), channel/`arch`, `size_bytes` + `SHA-256` + `files[]`,
+`schema_ceilings`, exclusive `update.lock`, `updating_draining`, peer-session checks, hard safety
+gates, and `.prev` backup and rollback are never waived.*
+
 ## Decision
 
 ### 1. Versioning and build identity

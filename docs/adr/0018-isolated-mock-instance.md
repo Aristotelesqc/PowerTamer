@@ -25,6 +25,14 @@ paired `dev-conformance` and `dev-exploratory` mock core (`--tray`) and UI from 
 from a real-core IPC action while keeping `powertamer-ui.exe` thin and preserving all ADR 0018
 isolation, `update.lock` and `stable` exclusion invariants.*
 
+*Extended by [ADR 0029](0029-pr-mock-preview-launcher.md#decision) (2026-12-16), §§1–6: on
+mock-capable builds (`local`, `pr`, `dev`) with effective `developer_mode` on, the real core's
+Preview Manager may orchestrate `tools/pt-build` and launch side-by-side isolated preview mocks
+using identity-derived `<preview-tag>` names within `[a-z0-9_-]{1,32}`, full package/build
+digest verification on `Hello`/`Welcome` (never aliasing distinct digests on prefix collisions),
+same-parent-directory sibling checks, and storage outside `bin\` and `update.lock`, while
+preserving `stable` compile-time exclusion, thin-UI boundaries, and cooperative isolation limits.*
+
 ## Context
 
 Running `powertamer --mock` with `powertamer-ui` in a Windows session that already has a resident
