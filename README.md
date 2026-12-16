@@ -11,6 +11,8 @@ the checks that passed and failed.
 
 ## Runs
 
+- [review/eacef7e](review/eacef7e/) - Composed local assembly of #289 (`feat/monitors-page` + `origin/dev`) and #285 (`feat/cooling-v2` / #293 convergence). 6 dark-mode Cooling captures in WebView2 (`--mock`), 30/30 unit tests, 6 `cooling-v2` and 25 `profiles-monitors` geometry checks passed; live desktop #289 Monitors + `Identify` validation, Contrast Themes, and Narrator remain open. [Conflict resolutions](review/eacef7e/assembly-resolutions.patch).
+
 - [pr-293/332f568](pr-293/332f568/) - Consolidated Cooling workspace (#285 and #276 convergence), EN/FR, light/dark, 1440/960/480 px, calibration dialog, 200% text. 6 geometry checks passed in WebView2.
 
 - [pr-276/eb9f73f](pr-276/eb9f73f/) - Compact fan workspace, XY curves and sensor recipes. 16 WebView2 checks passed.

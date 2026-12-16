@@ -1,0 +1,116 @@
+# Composed Assembly Conflict Resolutions (2026-12-16)
+# Assembly HEAD: eacef7eea508a526637c5d5a662ded7aa1cc80ab
+# Assembly Tree: 7bbbcba12eebc3cb8b79b8783b1c3b5901c2e93a
+# Parent 1 (#289, feat/monitors-page merged with origin/dev 4a93b5ba5995e1edc11548a27478613f7714cbbd): 7ae1e0eada1cb97313eab5b60c8962744006b12d
+# Parent 2 (#285, origin/feat/cooling-v2): b0d13d825b0aee4ec519339c88537c4b8e0976da
+# origin/dev base: 4a93b5ba5995e1edc11548a27478613f7714cbbd
+
+=== git show --cc eacef7eea508a526637c5d5a662ded7aa1cc80ab -- apps/ui/package.json apps/ui/src/views/exploration/ScenarioPanel.svelte ===
+commit eacef7eea508a526637c5d5a662ded7aa1cc80ab
+Merge: 7ae1e0e b0d13d8
+Author: AristotelesQC <AristotelesQC@users.noreply.github.com>
+Date:   Wed Dec 16 07:05:57 2026 -0500
+
+    Merge remote-tracking branch 'origin/feat/cooling-v2' into HEAD
+    
+    # Conflicts:
+    #       apps/ui/package.json
+    #       apps/ui/src/views/exploration/ScenarioPanel.svelte
+
+diff --cc apps/ui/package.json
+index 3a3701c,6a0b83e..d3277c0
+--- a/apps/ui/package.json
++++ b/apps/ui/package.json
+@@@ -11,7 -11,7 +11,7 @@@
+      "lint": "stylelint \"src/**/*.{css,svelte}\"",
+      "check:architecture": "node scripts/check-css-architecture.mjs && node --test scripts/check-css-architecture.test.mjs",
+      "check:tokens": "node scripts/check-tokens-sync.mjs && node --test scripts/check-tokens-sync.test.mjs",
+-     "test:frontend": "node --test --test-concurrency=1 scripts/dashboard-layout.test.mjs scripts/accent-refresh.test.mjs scripts/build-identity.test.mjs scripts/section-client.test.mjs scripts/monitors-layout.test.mjs scripts/page-catalogs.test.mjs scripts/exploration.test.mjs scripts/component-selection.test.mjs scripts/geometry/geometry.test.mjs scripts/geometry/digest.test.mjs scripts/geometry/contracts.test.mjs scripts/geometry/inspector.test.mjs",
+ -    "test:frontend": "node --test --test-concurrency=1 scripts/dashboard-layout.test.mjs scripts/accent-refresh.test.mjs scripts/build-identity.test.mjs scripts/section-client.test.mjs scripts/page-catalogs.test.mjs scripts/exploration.test.mjs scripts/cooling-prototype.test.mjs scripts/component-selection.test.mjs scripts/geometry/geometry.test.mjs scripts/geometry/digest.test.mjs scripts/geometry/contracts.test.mjs scripts/geometry/inspector.test.mjs",
+++    "test:frontend": "node --test --test-concurrency=1 scripts/dashboard-layout.test.mjs scripts/accent-refresh.test.mjs scripts/build-identity.test.mjs scripts/section-client.test.mjs scripts/monitors-layout.test.mjs scripts/page-catalogs.test.mjs scripts/exploration.test.mjs scripts/cooling-prototype.test.mjs scripts/component-selection.test.mjs scripts/geometry/geometry.test.mjs scripts/geometry/digest.test.mjs scripts/geometry/contracts.test.mjs scripts/geometry/inspector.test.mjs",
+      "test:geometry": "node scripts/geometry/run-contracts.mjs",
+      "lint:design": "designmd lint ../../DESIGN.md"
+    },
+diff --cc apps/ui/src/views/exploration/ScenarioPanel.svelte
+index ee10b46,884a986..acbbbd3
+--- a/apps/ui/src/views/exploration/ScenarioPanel.svelte
++++ b/apps/ui/src/views/exploration/ScenarioPanel.svelte
+@@@ -85,8 -86,10 +85,8 @@@
+    {#snippet details()}
+      {#if route.id === 'profiles'}
+        <ProfilesSpace {epoch} scenario={scenarios[selected]} />
+-     {:else if route.id === 'processor' || route.id === 'graphics' || route.id === 'cooling'}
+-       <HardwareSpace route={route.id} {epoch} scenario={scenarios[selected]} scenarioId={selected} />
+ -    {:else if route.id === 'monitors'}
+ -      {#key selected}<MonitorSpace scenario={scenarios[selected]} scenarioId={selected} />{/key}
++     {:else if route.id === 'processor' || route.id === 'graphics'}
++       <HardwareSpace route={route.id} scenario={scenarios[selected]} />
+      {:else if children}
+        {@render children(scenarios[selected], selected)}
+      {:else}
+
+=== git diff 7ae1e0eada1cb97313eab5b60c8962744006b12d eacef7eea508a526637c5d5a662ded7aa1cc80ab -- apps/ui/package.json apps/ui/src/views/exploration/ScenarioPanel.svelte ===
+diff --git a/apps/ui/package.json b/apps/ui/package.json
+index 3a3701c..d3277c0 100644
+--- a/apps/ui/package.json
++++ b/apps/ui/package.json
+@@ -11,7 +11,7 @@
+     "lint": "stylelint \"src/**/*.{css,svelte}\"",
+     "check:architecture": "node scripts/check-css-architecture.mjs && node --test scripts/check-css-architecture.test.mjs",
+     "check:tokens": "node scripts/check-tokens-sync.mjs && node --test scripts/check-tokens-sync.test.mjs",
+-    "test:frontend": "node --test --test-concurrency=1 scripts/dashboard-layout.test.mjs scripts/accent-refresh.test.mjs scripts/build-identity.test.mjs scripts/section-client.test.mjs scripts/monitors-layout.test.mjs scripts/page-catalogs.test.mjs scripts/exploration.test.mjs scripts/component-selection.test.mjs scripts/geometry/geometry.test.mjs scripts/geometry/digest.test.mjs scripts/geometry/contracts.test.mjs scripts/geometry/inspector.test.mjs",
++    "test:frontend": "node --test --test-concurrency=1 scripts/dashboard-layout.test.mjs scripts/accent-refresh.test.mjs scripts/build-identity.test.mjs scripts/section-client.test.mjs scripts/monitors-layout.test.mjs scripts/page-catalogs.test.mjs scripts/exploration.test.mjs scripts/cooling-prototype.test.mjs scripts/component-selection.test.mjs scripts/geometry/geometry.test.mjs scripts/geometry/digest.test.mjs scripts/geometry/contracts.test.mjs scripts/geometry/inspector.test.mjs",
+     "test:geometry": "node scripts/geometry/run-contracts.mjs",
+     "lint:design": "designmd lint ../../DESIGN.md"
+   },
+diff --git a/apps/ui/src/views/exploration/ScenarioPanel.svelte b/apps/ui/src/views/exploration/ScenarioPanel.svelte
+index ee10b46..acbbbd3 100644
+--- a/apps/ui/src/views/exploration/ScenarioPanel.svelte
++++ b/apps/ui/src/views/exploration/ScenarioPanel.svelte
+@@ -85,8 +85,8 @@
+   {#snippet details()}
+     {#if route.id === 'profiles'}
+       <ProfilesSpace {epoch} scenario={scenarios[selected]} />
+-    {:else if route.id === 'processor' || route.id === 'graphics' || route.id === 'cooling'}
+-      <HardwareSpace route={route.id} {epoch} scenario={scenarios[selected]} scenarioId={selected} />
++    {:else if route.id === 'processor' || route.id === 'graphics'}
++      <HardwareSpace route={route.id} scenario={scenarios[selected]} />
+     {:else if children}
+       {@render children(scenarios[selected], selected)}
+     {:else}
+
+=== git diff b0d13d825b0aee4ec519339c88537c4b8e0976da eacef7eea508a526637c5d5a662ded7aa1cc80ab -- apps/ui/package.json apps/ui/src/views/exploration/ScenarioPanel.svelte ===
+diff --git a/apps/ui/package.json b/apps/ui/package.json
+index 6a0b83e..d3277c0 100644
+--- a/apps/ui/package.json
++++ b/apps/ui/package.json
+@@ -11,7 +11,7 @@
+     "lint": "stylelint \"src/**/*.{css,svelte}\"",
+     "check:architecture": "node scripts/check-css-architecture.mjs && node --test scripts/check-css-architecture.test.mjs",
+     "check:tokens": "node scripts/check-tokens-sync.mjs && node --test scripts/check-tokens-sync.test.mjs",
+-    "test:frontend": "node --test --test-concurrency=1 scripts/dashboard-layout.test.mjs scripts/accent-refresh.test.mjs scripts/build-identity.test.mjs scripts/section-client.test.mjs scripts/page-catalogs.test.mjs scripts/exploration.test.mjs scripts/cooling-prototype.test.mjs scripts/component-selection.test.mjs scripts/geometry/geometry.test.mjs scripts/geometry/digest.test.mjs scripts/geometry/contracts.test.mjs scripts/geometry/inspector.test.mjs",
++    "test:frontend": "node --test --test-concurrency=1 scripts/dashboard-layout.test.mjs scripts/accent-refresh.test.mjs scripts/build-identity.test.mjs scripts/section-client.test.mjs scripts/monitors-layout.test.mjs scripts/page-catalogs.test.mjs scripts/exploration.test.mjs scripts/cooling-prototype.test.mjs scripts/component-selection.test.mjs scripts/geometry/geometry.test.mjs scripts/geometry/digest.test.mjs scripts/geometry/contracts.test.mjs scripts/geometry/inspector.test.mjs",
+     "test:geometry": "node scripts/geometry/run-contracts.mjs",
+     "lint:design": "designmd lint ../../DESIGN.md"
+   },
+diff --git a/apps/ui/src/views/exploration/ScenarioPanel.svelte b/apps/ui/src/views/exploration/ScenarioPanel.svelte
+index 884a986..acbbbd3 100644
+--- a/apps/ui/src/views/exploration/ScenarioPanel.svelte
++++ b/apps/ui/src/views/exploration/ScenarioPanel.svelte
+@@ -5,7 +5,6 @@
+   import { t } from '../../i18n.svelte';
+   import type { RouteView } from '../../routes';
+   import { admitted, explorationSession } from '../../exploration/admission';
+-  import MonitorSpace from './MonitorSpace.svelte';
+   import ProfilesSpace from './ProfilesSpace.svelte';
+   import ModulePreferenceGate from './ModulePreferenceGate.svelte';
+   import HardwareSpace from './hardware/HardwareSpace.svelte';
+@@ -86,8 +85,6 @@
+   {#snippet details()}
+     {#if route.id === 'profiles'}
+       <ProfilesSpace {epoch} scenario={scenarios[selected]} />
+-    {:else if route.id === 'monitors'}
+-      {#key selected}<MonitorSpace scenario={scenarios[selected]} scenarioId={selected} />{/key}
+     {:else if route.id === 'processor' || route.id === 'graphics'}
+       <HardwareSpace route={route.id} scenario={scenarios[selected]} />
+     {:else if children}
