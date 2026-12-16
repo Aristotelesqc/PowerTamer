@@ -19,7 +19,7 @@ across files.
 - "First official release" replaces the older `v0.1.0` point-in-time wording; "v0.1" still names
   a technical baseline ([ADR 0021 §4](0021-dev-before-first-release.md#4-release-anchored-wording-in-earlier-decisions)).
 
-Last aligned with ADR 0030 (accepted 2026-12-16).
+Last aligned with ADR 0031 (accepted 2026-12-16).
 
 ## ADR status and later changes
 
@@ -39,7 +39,7 @@ marks a change that is accepted but not yet in effect.
 | [0008](0008-process-rules.md) Process rules | accepted | Amended by 0014 and 0015 (§6) |
 | [0009](0009-releases-channels-updater.md) Releases and updater | accepted | Partially superseded by 0007 (Context, §3 helper packaging and trust boundary); partially superseded by 0016 (§3 drain and schema ceilings cover every journal); partially superseded by 0019 (§3 hard safety gate 4); partially superseded and extended by 0021 (§2 activation staging and the tied §1 bump rules, until the first official release; extends §1 build identity and §2 promotions); amended by 0025 (§2 `dev-channel` keeps the latest 10 builds; §3 update modes and user-confirmed downgrade); amended by 0027 (§3 channel switching and signed manifest capabilities); narrowly amended by 0029 (§3 explicit `local` -> signed channel transition waives only `non_release_build` / running-version comparison) |
 | [0010](0010-message-catalogs.md) Message catalogs | accepted | — |
-| [0011](0011-monitor-capabilities.md) Monitor capabilities | accepted; its replacement and the amendments it makes take effect only once that replacement ships | Extended by 0030 (interactive position-only Windows layout writes via `SetDisplayConfig` under strict recovery admission/dispatch priority and coexistence qualification) |
+| [0011](0011-monitor-capabilities.md) Monitor capabilities | accepted; its replacement and the amendments it makes take effect only once that replacement ships | Extended by 0030 (interactive position-only Windows layout writes via `SetDisplayConfig` under strict recovery admission/dispatch priority and coexistence qualification); partially superseded immediately by 0031 (§1 last bullet second paragraph and §2 storage sentence: Windows facts, read-only per-code VCP probes under separate `probe_consent` and §§3, 5 guards, and local storage; §1 capabilities-string ban widened to high-level calls and user requests; `0xD6`/`0x10` writes, §2 learning, §§3–5, and storage/privacy stand) |
 | [0012](0012-connector-scoped-monitor-recovery.md) Connector-scoped recovery | accepted | Amended by 0019 (Consequences and §2, hardware result and exact-identity follow-up timing) |
 | [0013](0013-collection-layer.md) Collection layer | accepted | Amended by 0008, 0014, 0015 (alignment notes in Context) |
 | [0014](0014-profiles.md) Profiles | accepted | Extended by 0015 (registers the `fans` profile type under §§1–5) |
@@ -59,6 +59,7 @@ marks a change that is accepted but not yet in effect.
 | [0028](0028-in-app-mock-launcher.md) In-app isolated mock launcher | accepted | Extended by 0029 (§§1–5, Preview Manager multi-source `pt-build` orchestration, two-stage approval, identity-derived comparison tags, and `update.lock` independence) |
 | [0029](0029-pr-mock-preview-launcher.md) Build manager, multi-source mock preview launcher, and dual-mode installation | accepted | — |
 | [0030](0030-monitor-layout-write.md) Monitor layout write | accepted | — |
+| [0031](0031-monitor-facts-and-vcp-probes.md) Monitor facts and VCP support probes | accepted | — |
 
 ## Process and repository
 
@@ -221,6 +222,51 @@ marks a change that is accepted but not yet in effect.
   rotation, scaling, HDR/colour, input source, display disable/detach) may use this exception, and
   all existing monitor recovery records and fences remain in force.
   [ADR 0030 §§1–6](0030-monitor-layout-write.md#decision)
+- **Monitor facts and per-code VCP probes (`#296`, `#16`, `#244`):**
+  - **Capabilities-string ban:** PowerTamer never calls `GetCapabilitiesStringLength`,
+    `CapabilitiesRequestAndCapabilitiesReply`, or high-level functions that rely on it (such as
+    `GetMonitorCapabilities`), even on explicit user request, developer mode, or setting, because the
+    documented kernel bugcheck (`0x139`) cannot be contained in user mode. Revisit only via a new
+    ADR backed by a Microsoft fix note/KB or PowerToys lifting its mitigations tied to a Windows
+    fix. [ADR 0031 §§1, 7](0031-monitor-facts-and-vcp-probes.md#1-the-ban-on-the-capabilities-request-stays-and-also-covers-a-users-request)
+  - **Non-DDC Windows monitor facts:** Published from EDID, `root\wmi` (`WmiMonitorID`,
+    `WmiMonitorBasicDisplayParams`, `WmiMonitorConnectionParams`,
+    `WmiMonitorListedSupportedSourceModes`), `IDXGIOutput6::GetDesc1` (re-read on display change,
+    never cached across one), and CCD advanced colour (`AdvancedColorInfo`), only after validating
+    the live identity mapping (`absent` on ambiguous/mismatched mappings). Reliability codes stay
+    honest (`reported`, `default` for missing/invalid EDID or clone sets, `estimated`, `absent`);
+    `WmiMonitorBrightness` is read only for internal panels (external treated as unconfirmed, never
+    claiming DDC/CI support). Serials stay strictly in local memory/private store; raw EDID, serials,
+    device interface paths, and install-local hashes are forbidden in exported diagnostics,
+    snapshots, or logs. Windows facts never authorize writes.
+    [ADR 0031 §2](0031-monitor-facts-and-vcp-probes.md#2-monitor-facts-come-from-what-windows-already-exposes)
+  - **Read-only per-code VCP probes, separate consent, and qualification gate:** Listed
+    Control-area codes only (`0x10`, `0x12`, `0x60`, `0x62`, `0x14`, `0xD6`; never table or
+    unlisted codes) are probed one code at a time via `GetVCPFeatureAndVCPFeatureReply`, yielding
+    `read_responded | not_confirmed | excluded | unknown` (never wire `supported` or `unsupported`),
+    with write qualification strictly distinct (`read_responded` never authorizes a write).
+    Requires separate per-instance discovery-only consent (`probe_consent`, distinct from ADR 0011
+    §4 management opt-in — neither grants the other), an explicit user discovery request per
+    operation, zero bulk startup probes, and zero automatic epoch re-probing in v1 (epoch
+    invalidation resets to `unknown`). Probes never write (`SetVCPFeature`, save-settings, and
+    vendor-specific codes forbidden); writes beyond existing `0xD6`/`0x10` stay out of scope and
+    require their own decision under `#296`, preserving ADR 0011's conditional activation and
+    `0xD6`/`0x10` recovery semantics. Uses an explicit `Idle | InFlight { epoch } |
+    TimedOutStillInFlight { epoch } | Fenced` state machine (logical timeout never cancels
+    synchronous Win32 calls or releases ownership/marker; late results on changed epoch/fenced
+    domain are rejected as stale), candidate hybrid per-adapter probe serialization with strict
+    recovery admission/dispatch priority (no assumption that separate physical outputs have
+    independent driver/I2C/DDC resources; residual contention fenced and reported
+    `degraded`/`unavailable` honestly), and a three-state transport/configuration qualification gate
+    (`unqualified` refuses ordinary probes regardless of consent; `qualification_experiment` runs
+    only under a separate controlled protocol; `qualified` scoped strictly to relevant
+    transport/driver/configuration, failing closed on changed/unknown evidence). Preventive
+    exclusion list (`LTM2C02`, `GSM7714`) reports `excluded` with zero DDC/CI calls; each native
+    call persists a fail-closed durable crash marker `(instance_hash, model_id, vcp_code)` cleared
+    only after native return (an orphaned startup marker is a clue, not proof, disabling probing
+    without disabling the Monitors page or P0 recovery and surfacing the suspect monitor/code for
+    user review rather than silently auto-blacklisting).
+    [ADR 0031 §§3–6](0031-monitor-facts-and-vcp-probes.md#3-ddcci-feature-support-is-probed-one-vcp-code-at-a-time)
 
 ## Persistent mutations and recovery
 
