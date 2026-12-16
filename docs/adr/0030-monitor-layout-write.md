@@ -1,13 +1,14 @@
 # ADR 0030: Move monitors in the Windows layout from the Monitors page
 
-- Status: proposed
+- Status: accepted
 - Date: 2026-12-16
+- Accepted: 2026-12-16
 - Builds on: [ADR 0005](0005-mutation-journal.md) (what the monitor journal owns),
   [ADR 0006](0006-contracts-protocol-mock.md) (section contracts, write outcomes),
   [ADR 0011](0011-monitor-capabilities.md) (discovery through `QueryDisplayConfig`, monitor gate),
   [ADR 0016](0016-persistent-mutations.md) (general persistent mutation and recovery contract),
   [ADR 0023](0023-main-application-interface.md) (main application interface)
-- Supersedes in part (scoped interactive exception, on acceptance):
+- Supersedes in part (scoped interactive exception):
   [ADR 0016](0016-persistent-mutations.md) §§1–4 (the persistent-mutation and lifecycle-recovery
   rules for "Other device or configuration changes" / display settings, solely for user-confirmed,
   position-only desktop layout edits) and [ADR 0005](0005-mutation-journal.md) (creating no
@@ -288,15 +289,14 @@ and the page shows what Windows reports, not what was requested.
   - **Unrelated resolved or non-blocking state:** behaves according to the gate rules without
     blocking normal layout admission.
 
-## Alignment on acceptance
+## Alignment on acceptance (2026-12-16)
 
-- `docs/adr/README.md` and `docs/adr/DECISIONS.md`: move this ADR from proposed to accepted.
-- Add dated `Partially superseded by` / `Scoped interactive exception` notes to
+- `docs/adr/README.md` and `docs/adr/DECISIONS.md`: moved ADR 0030 from proposed to accepted.
+- Dated `Partially superseded by` (scoped interactive exception) notes were added to
   [ADR 0016](0016-persistent-mutations.md) (naming §§1–4 for user-confirmed, position-only desktop
   layout edits, preserving all other mutation and recovery rules) and
   [ADR 0005](0005-mutation-journal.md), plus dated `Extended by` notes to
   [ADR 0011](0011-monitor-capabilities.md) and [ADR 0006](0006-contracts-protocol-mock.md) naming
-  the new layout write action and fencing rules (those earlier ADRs are not edited in this pull
-  request).
+  the new layout write action and fencing rules.
 - Add the setting, Draft + Apply flow, fencing rules, and `monitors` layout write action to
   `docs/spec.md` and `docs/core-pipe-mock.md` with the implementing pull request.

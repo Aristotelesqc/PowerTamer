@@ -36,6 +36,13 @@ unresolved recovery, uninstall keeps the minimum local recovery store by default
 deleting `%LOCALAPPDATA%\PowerTamer\`; explicit discard stays available. Section 6's three
 outcomes, `--restore-owned` and the v0.1 monitor journal (schema 1) stand.*
 
+*Partially superseded by [ADR 0030](0030-monitor-layout-write.md#6-normative-interactive-exception-to-adr-0016-and-adr-0005--adr-0011)
+(2026-12-16, scoped interactive exception): a user-confirmed, position-only Windows desktop layout
+edit from the Monitors page (`DISPLAYCONFIG_SOURCE_MODE.position` only) creates no monitor restore
+ownership or journal entry; no automatic, scheduled, profile-, or tier-driven operation and no
+non-position setting may use this exception. All existing monitor recovery records, fences, and
+strict recovery admission/dispatch priority over layout writes remain in force.*
+
 ## Decision
 
 ### 1. Ownership confidence, pre-write checks and yield

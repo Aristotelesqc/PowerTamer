@@ -25,6 +25,14 @@ reboot. A fan left in manual mode can need handback before any ordinary restart.
 contract for these cases, with identity, verification and recovery defined by each resource kind.
 This decision authorizes no mutation code by itself.
 
+*Partially superseded by [ADR 0030](0030-monitor-layout-write.md#6-normative-interactive-exception-to-adr-0016-and-adr-0005--adr-0011)
+(2026-12-16, scoped interactive exception, §§1–4): a user-confirmed, position-only Windows desktop
+layout edit from the Monitors page (`DISPLAYCONFIG_SOURCE_MODE.position` only) is a direct OS
+configuration action, not an owned policy mutation, and creates no restore ownership under §§1–4
+("Other device or configuration changes" / display settings). There is no exception for resolution,
+refresh rate, rotation, scaling, HDR/colour, input source, display disable/detach, or any automatic,
+scheduled, profile-, or tier-driven change; all other mutation and recovery rules stand.*
+
 ## Decision
 
 ### 1. Resource kinds and restore targets
