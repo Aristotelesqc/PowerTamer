@@ -6,9 +6,11 @@
 
 <script lang="ts">
   import { invoke, isTauri } from '@tauri-apps/api/core';
-  import type { Attachment } from 'svelte/attachments';
   import Button from '../components/Button.svelte';
+  import DisclosureButton from '../components/DisclosureButton.svelte';
+  import DisclosurePanel from '../components/DisclosurePanel.svelte';
   import InfoBar from '../components/InfoBar.svelte';
+  import MonitorLayout from '../components/MonitorLayout.svelte';
   import RadioGroup from '../components/RadioGroup.svelte';
   import Select from '../components/Select.svelte';
   import SettingsCard from '../components/SettingsCard.svelte';
@@ -56,6 +58,9 @@
   let identifying = $state(false);
 
   const label = (item: Monitor) => labels.get(item.resource_id) ?? item.display_name;
+  const tiles = $derived(layout.tiles.map(({ monitor, ...box }) => ({ id: monitor.resource_id, label: label(monitor), ...box })));
+  const unplaced = $derived(layout.unplaced.map((item) => ({ id: item.resource_id, label: label(item) })));
+  const canIdentify = $derived(isTauri() && !simulated && layout.tiles.length > 0);
 
   const orientationKeys: Record<Rotation, string> = {
     0: 'monitors-landscape', 90: 'monitors-portrait', 180: 'monitors-landscape-flipped', 270: 'monitors-portrait-flipped',
@@ -91,24 +96,6 @@
     ] as [string, string][]).filter(([, value]) => value !== '');
   };
 
-  // A click on a tile picks its monitor without the browser scrolling to the radio, which sits hidden
-  // at the tile's top edge: the page stays where the reader left it, open details included.
-  function pick(event: MouseEvent): void {
-    if (!(event.target instanceof Element) || event.target instanceof HTMLInputElement) return;
-    const input = event.target.closest('.tile')?.querySelector('input');
-    if (!input) return;
-    event.preventDefault();
-    remembered.chosen = input.value;
-    input.focus({ preventScroll: true });
-  }
-
-  // The radios inside give the group its focus and arrow keys, so this listener only changes how a
-  // pointer click focuses the chosen radio; it adds no interaction of its own to the container.
-  const pickOnClick: Attachment<HTMLElement> = (element) => {
-    element.addEventListener('click', pick);
-    return () => element.removeEventListener('click', pick);
-  };
-
   // The defaults are inherited, so resetting the section has nothing left to restore.
   const save = (field: 'layout_scale' | 'layout_anchor', value: string, initial: string) =>
     patch(snapshot, field, value === initial ? { op: 'inherit' } : { op: 'override', value });
@@ -138,13 +125,28 @@
   }
 </script>
 
-{#snippet choice(item: Monitor, rotation: Rotation = 0)}
-  <input class="u-sr-only" type="radio" name={group} value={item.resource_id}
-    checked={selected?.resource_id === item.resource_id} onchange={() => { remembered.chosen = item.resource_id; }} />
-  <span class="screen" data-rotation={rotation}>
-    <span class="panel">{label(item)}</span>
-    <span class="buttons" aria-hidden="true"><span></span><span></span><span></span></span>
-  </span>
+{#snippet commands()}
+  {#if showViews}
+    <DisclosureButton controls="{group}-preferences" expanded={customizing}
+      onRequestExpanded={(value) => { customizing = value; }}>{t('monitors-customize')}</DisclosureButton>
+  {/if}
+  {#if canIdentify}
+    <Button aria-disabled={identifying || undefined} onclick={() => void identify()}>{t('monitors-identify')}</Button>
+  {/if}
+{/snippet}
+
+{#snippet preferences()}
+  <DisclosurePanel id="{group}-preferences" expanded={customizing}>
+    <RadioGroup title={t('monitors-scale')} options={scaleOptions} value={scale} {busy}
+      disabled={scaleLocked} onRequestChange={async (value) => { await save('layout_scale', value, 'physical'); }} />
+    {#if showPlacement}
+      <div class="placement">
+        <Select label={t('monitors-anchor')} value={anchor} options={anchorOptions} disabled={anchorLocked}
+          describedBy="{group}-placement" onRequestChange={(value) => save('layout_anchor', value, 'start')} />
+        <p class="hint" id="{group}-placement">{t('monitors-anchor-hint')}</p>
+      </div>
+    {/if}
+  </DisclosurePanel>
 {/snippet}
 
 {#if discovery.state === 'failed'}
@@ -160,63 +162,10 @@
     <p class="hint">{t('monitors-layout-description')}</p>
     <!-- One canvas: the drawing on a stage of constant height, its commands along the bottom edge as
          in Windows Settings > Display, and the diagram preferences unfolding below without moving it. -->
-    <div class="canvas">
-      <div class="layout-groups" role="radiogroup" aria-labelledby="{group}-title" {@attach pickOnClick}>
-        {#if layout.tiles.length > 0}
-          <div class="stage">
-            <div class="diagram" style:--diagram-ratio={layout.ratio}>
-              {#each layout.tiles as tile (tile.monitor.resource_id)}
-                <label class="tile" style:--tile-left={tile.left} style:--tile-top={tile.top}
-                  style:--tile-width={tile.width} style:--tile-height={tile.height}>
-                  {@render choice(tile.monitor, tile.rotation)}
-                </label>
-              {/each}
-            </div>
-          </div>
-        {/if}
-        {#if layout.unplaced.length > 0}
-          <div class="unplaced">
-            <span class="hint">{t('monitors-unplaced')}</span>
-            {#each layout.unplaced as item (item.resource_id)}
-              <label class="tile">{@render choice(item)}</label>
-            {/each}
-          </div>
-        {/if}
-      </div>
-      {#if showViews || (isTauri() && !simulated && layout.tiles.length > 0)}
-        <div class="commands">
-          {#if showViews}
-            <div class="customize-command">
-              <Button variant="subtle" aria-expanded={customizing} aria-controls="{group}-preferences"
-                onclick={() => { customizing = !customizing; }}>
-                <span class="customize">
-                  {t('monitors-customize')}
-                  <svg class:open={customizing} viewBox="0 0 12 12" aria-hidden="true" focusable="false">
-                    <path d="M1.65 4.15a.5.5 0 0 1 .7 0L6 7.79l3.65-3.64a.5.5 0 0 1 .7.7l-4 4a.5.5 0 0 1-.7 0l-4-4a.5.5 0 0 1 0-.7Z" />
-                  </svg>
-                </span>
-              </Button>
-            </div>
-          {/if}
-          {#if isTauri() && !simulated && layout.tiles.length > 0}
-            <Button aria-disabled={identifying || undefined} onclick={() => void identify()}>{t('monitors-identify')}</Button>
-          {/if}
-        </div>
-      {/if}
-      {#if showViews}
-        <div class="preferences" id="{group}-preferences" hidden={!customizing}>
-          <RadioGroup title={t('monitors-scale')} options={scaleOptions} value={scale} {busy}
-            disabled={scaleLocked} onRequestChange={async (value) => { await save('layout_scale', value, 'physical'); }} />
-          {#if showPlacement}
-            <div class="placement">
-              <Select label={t('monitors-anchor')} value={anchor} options={anchorOptions} disabled={anchorLocked}
-                describedBy="{group}-placement" onRequestChange={(value) => save('layout_anchor', value, 'start')} />
-              <p class="hint" id="{group}-placement">{t('monitors-anchor-hint')}</p>
-            </div>
-          {/if}
-        </div>
-      {/if}
-    </div>
+    <MonitorLayout labelledBy="{group}-title" ratio={layout.ratio} {tiles} {unplaced}
+      unplacedLabel={t('monitors-unplaced')} selected={selected?.resource_id}
+      onSelect={(id) => { remembered.chosen = id; }}
+      commands={showViews || canIdentify ? commands : undefined} footer={showViews ? preferences : undefined} />
   </section>
   {#if failure}
     <InfoBar tone="caution" title={t(failure)}
@@ -260,213 +209,6 @@
   .hint {
     margin: 0;
     color: var(--text-secondary);
-  }
-
-  /* A single framed area, recessed like the Windows display arrangement. */
-  .canvas {
-    display: grid;
-    container-type: inline-size;
-    overflow: clip;
-    border: var(--stroke-width) solid var(--stroke-card);
-    border-radius: var(--radius-overlay);
-    background-color: var(--monitor-layout-area);
-  }
-
-  /* The monitors float in the middle of the canvas with room on every side. */
-  .layout-groups {
-    display: grid;
-    gap: var(--space-4);
-    padding: var(--space-10) var(--space-4) var(--space-6);
-  }
-
-  /* Constant height in both drawings: switching only redraws inside it, nothing below moves. */
-  .stage {
-    display: grid;
-    place-items: center;
-    block-size: var(--monitors-diagram-block-size);
-  }
-
-  .tile {
-    /* Anchors the visually hidden radio inside its tile. */
-    position: relative;
-    display: grid;
-    box-sizing: border-box;
-    padding: var(--space-1);
-    container-type: inline-size;
-  }
-
-  /* The page sets the ratio and each tile's box, in percent of the virtual desktop. */
-  .diagram {
-    --diagram-ratio: 1;
-
-    position: relative;
-    inline-size: min(100%, calc(var(--monitors-diagram-block-size) * var(--diagram-ratio)));
-    aspect-ratio: var(--diagram-ratio);
-  }
-
-  .diagram .tile {
-    --tile-left: 0;
-    --tile-top: 0;
-    --tile-width: 100;
-    --tile-height: 100;
-
-    position: absolute;
-    inset-inline-start: calc(var(--tile-left) * 1%);
-    inset-block-start: calc(var(--tile-top) * 1%);
-    inline-size: calc(var(--tile-width) * 1%);
-    block-size: calc(var(--tile-height) * 1%);
-  }
-
-  .unplaced {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: var(--space-2);
-  }
-
-  .unplaced .tile {
-    min-inline-size: var(--settings-card-content-min-inline-size);
-    min-block-size: var(--settings-card-min-block-size);
-  }
-
-  /* The bezel: a dark frame with a subtle stroke around the screen. */
-  .screen {
-    position: relative;
-    display: grid;
-    min-inline-size: 0;
-    padding: var(--monitors-bezel-size);
-    border: var(--stroke-width) solid var(--monitor-stroke);
-    border-radius: var(--radius-control);
-    background-color: var(--monitor-bezel);
-    cursor: default;
-  }
-
-  .panel {
-    display: grid;
-    place-items: center;
-    min-inline-size: 0;
-    padding: var(--space-1);
-    overflow: hidden;
-    border-radius: calc(var(--radius-control) / 2);
-    background-color: var(--monitor-screen);
-    color: var(--text-primary);
-    font-weight: var(--weight-semibold);
-    text-align: center;
-    overflow-wrap: anywhere;
-  }
-
-  /* A narrow panel, such as a 1440p portrait monitor drawn in pixels beside a 4K one, keeps its whole
-     model name on one line with caption text before a name is ever split. */
-  @container (inline-size < 6rem) {
-    .panel {
-      padding: 0;
-      font-size: var(--text-size-caption);
-      line-height: var(--leading-caption);
-    }
-  }
-
-  /* Two or three button dots sit on the bezel at the panel's native bottom-right corner. Turning the
-     monitor clockwise carries them to the left edge (90), the top edge (180) and the right edge (270).
-     Physical sides, because a monitor does not mirror in right-to-left languages. */
-  .buttons {
-    --button-gap: var(--monitors-button-size);
-    --button-inset: calc((var(--monitors-bezel-size) - var(--monitors-button-size)) / 2);
-    --button-corner: calc(var(--monitors-bezel-size) + var(--space-1));
-
-    position: absolute;
-    display: flex;
-    flex-direction: row;
-    gap: var(--button-gap);
-    inset: auto var(--button-corner) var(--button-inset) auto;
-    pointer-events: none;
-  }
-
-  .buttons span {
-    inline-size: var(--monitors-button-size);
-    block-size: var(--monitors-button-size);
-    border-radius: var(--radius-full);
-    background-color: var(--monitor-button);
-  }
-
-  .screen[data-rotation="90"] .buttons {
-    flex-direction: column;
-    inset: auto auto var(--button-corner) var(--button-inset);
-  }
-
-  .screen[data-rotation="180"] .buttons {
-    inset: var(--button-inset) auto auto var(--button-corner);
-  }
-
-  .screen[data-rotation="270"] .buttons {
-    flex-direction: column;
-    inset: var(--button-corner) var(--button-inset) auto auto;
-  }
-
-  .tile:hover .panel {
-    background-color: var(--monitor-screen-hover);
-  }
-
-  .tile:has(input:checked) .panel {
-    background-color: var(--accent-fill-default);
-    color: var(--text-on-accent-primary);
-  }
-
-  .tile:has(input:focus-visible) .screen {
-    outline: var(--focus-width) solid var(--focus-outer);
-    outline-offset: var(--focus-offset);
-  }
-
-  .commands,
-  .customize {
-    display: flex;
-    align-items: center;
-    gap: var(--space-2);
-  }
-
-  /* Along the canvas's bottom edge: the drawing's own preferences first, Identify at the end. */
-  .commands {
-    flex-wrap: wrap;
-    justify-content: flex-end;
-    padding: 0 var(--space-4) var(--space-4);
-  }
-
-  .customize-command {
-    margin-inline-end: auto;
-  }
-
-  .customize svg {
-    flex: none;
-    inline-size: var(--space-3);
-    fill: var(--icon-fill);
-  }
-
-  .customize .open {
-    rotate: 180deg;
-  }
-
-  /* Unfolds under the canvas's commands, on the card surface, so the drawing stays in view above. */
-  .preferences:not([hidden]) {
-    display: grid;
-    gap: var(--space-4);
-    padding: var(--space-4);
-    border-block-start: var(--stroke-width) solid var(--stroke-card);
-    background-color: var(--surface-card);
-  }
-
-  @media (prefers-reduced-motion: no-preference) {
-    .diagram,
-    .diagram .tile {
-      transition-duration: var(--motion-duration-slow);
-      transition-timing-function: var(--motion-ease-decelerate);
-    }
-
-    .diagram {
-      transition-property: inline-size, aspect-ratio;
-    }
-
-    .diagram .tile {
-      transition-property: inset-inline-start, inset-block-start, inline-size, block-size;
-    }
   }
 
   .placement {
@@ -525,24 +267,6 @@
 
     .fact dd {
       margin-block-end: var(--space-2);
-    }
-  }
-
-  @media (forced-colors: active) {
-    .panel {
-      border: var(--stroke-width) solid ButtonText;
-    }
-
-    .tile:has(input:checked) .panel {
-      forced-color-adjust: none;
-      border-color: Highlight;
-      background-color: Highlight;
-      color: HighlightText;
-    }
-
-    .buttons span {
-      forced-color-adjust: none;
-      background-color: ButtonText;
     }
   }
 </style>

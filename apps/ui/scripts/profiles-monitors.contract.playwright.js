@@ -25,7 +25,7 @@ async (page, { geometry, revision, command, captures } = {}) => {
   async function measureLayout(scenario) {
     reports.push(await adapter.run({
       page, scenario, component: 'Monitor layout', revision, command,
-      subjects: { root: page.locator('html'), screens: adapter.all(main.locator('.tile .screen')) },
+      subjects: { root: page.locator('html'), screens: adapter.all(main.locator('[data-ui-slot="tile"] [data-ui-slot="screen"]')) },
       states: [{ name: 'visible' }],
       invariants: [
         { id: 'no-window-overflow', kind: 'no-overflow', subject: 'root', axis: 'inline' },
@@ -45,7 +45,7 @@ async (page, { geometry, revision, command, captures } = {}) => {
   async function canvasEdges() {
     return main.evaluate((element) => {
       const box = (selector) => element.querySelector(selector).getBoundingClientRect();
-      return { stage: box('.stage').height, commands: box('.commands').top, header: box('.monitor-header').top };
+      return { stage: box('[data-ui-slot="stage"]').height, commands: box('[data-ui-slot="commands"]').top, header: box('.monitor-header').top };
     });
   }
 
@@ -59,7 +59,7 @@ async (page, { geometry, revision, command, captures } = {}) => {
 
   // A monitor's name may wrap between words, never inside one: a line per word at most.
   async function expectWholeWords(moment) {
-    const split = await main.locator('.diagram .panel').evaluateAll((panels) => panels.filter((panel) => {
+    const split = await main.locator('[data-ui-slot="diagram"] [data-ui-slot="panel"]').evaluateAll((panels) => panels.filter((panel) => {
       const range = document.createRange();
       range.selectNodeContents(panel);
       const lines = new Set([...range.getClientRects()].map(({ top }) => Math.round(top))).size;
@@ -70,7 +70,7 @@ async (page, { geometry, revision, command, captures } = {}) => {
 
   // RadioButtonsTopHeaderMargin: 8 px between the group's header and its first option.
   async function expectLegendSpacing() {
-    const gap = await main.locator('.preferences .pt-radio-group').evaluate((group) =>
+    const gap = await main.locator('[data-ui-component="disclosure-panel"] .pt-radio-group').evaluate((group) =>
       group.querySelector('.pt-radio-row').getBoundingClientRect().top -
       group.querySelector('.pt-radio-legend').getBoundingClientRect().bottom);
     if (gap < 7.5) throw new Error(`The first option is glued to the legend: ${gap}px`);
@@ -191,8 +191,16 @@ async (page, { geometry, revision, command, captures } = {}) => {
   const physical = main.getByRole('radio', { name: 'Physical dimensions', exact: true });
   const windows = main.getByRole('radio', { name: 'Resolution', exact: true });
   if (await physical.isVisible()) throw new Error('Preferences start collapsed');
+  const disclosure = main.locator('[data-ui-component="disclosure-panel"]');
+  // The preferences unfold like the shared expander, and the canvas is measured once they have.
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
   await customize.press('Enter');
   await physical.and(page.locator(':checked')).waitFor();
+  await disclosure.evaluate(async (panel) => {
+    const unfolding = panel.getAnimations().filter(({ transitionProperty }) => ['block-size', 'height'].includes(transitionProperty));
+    if (!unfolding.length) throw new Error('The preferences must unfold');
+    await Promise.all(panel.getAnimations().map(animation => animation.finished));
+  });
   await expectLegendSpacing();
   const edges = await canvasEdges();
   if (await main.getByRole('combobox', { name: 'Reference for offset monitors' }).count()) {
@@ -206,7 +214,7 @@ async (page, { geometry, revision, command, captures } = {}) => {
   await windows.and(page.locator(':checked')).waitFor();
   await layout.evaluate(async group => {
     const transitions = group.getAnimations({ subtree: true });
-    if (!transitions.some(animation => animation.effect.target.matches('.tile'))) throw new Error('Missing tile transition');
+    if (!transitions.some(animation => animation.effect.target.matches('[data-ui-slot="tile"]'))) throw new Error('Missing tile transition');
   });
   expectSameEdges(edges, await canvasEdges(), 'during the animation');
   await layout.evaluate(async (group) => {
@@ -222,6 +230,8 @@ async (page, { geometry, revision, command, captures } = {}) => {
   await physical.and(page.locator(':checked')).waitFor();
   if (await layout.evaluate(group => group.getAnimations({ subtree: true }).length)) throw new Error('Reduced motion');
   await customize.click();
+  await physical.waitFor({ state: 'hidden' });
+  if (await disclosure.evaluate(panel => panel.getAnimations().length)) throw new Error('Reduced motion folds at once');
   await measureLayout('monitors-layout-en-light');
   await measure('monitors-en-light', 'light', monitorBlocks);
 

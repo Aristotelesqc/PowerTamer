@@ -1,6 +1,9 @@
 <script lang="ts">
   import Button from '../src/components/Button.svelte';
+  import DisclosureButton from '../src/components/DisclosureButton.svelte';
+  import DisclosurePanel from '../src/components/DisclosurePanel.svelte';
   import InfoBar from '../src/components/InfoBar.svelte';
+  import MonitorLayout from '../src/components/MonitorLayout.svelte';
   import Select from '../src/components/Select.svelte';
   import SettingsCard from '../src/components/SettingsCard.svelte';
   import SettingsCardV1 from '../src/components/settings-card/v1.svelte';
@@ -10,6 +13,7 @@
   import { createBundle, resolve } from '../src/i18n.svelte';
   import enSource from '../../../locales/en/ui-preview.ftl?raw';
   import frSource from '../../../locales/fr/ui-preview.ftl?raw';
+  import { MONITOR_ARRANGEMENTS } from './monitor-layout-samples';
 
   let { locale }: { locale: 'en' | 'fr' } = $props();
   const english = createBundle('en', enSource);
@@ -26,6 +30,8 @@
   let selected = $state('balanced');
   let slider = $state(45);
   let open = $state(true);
+  let disclosed = $state(false);
+  let chosen = $state<string>();
   let revision = $state(0);
 
   $effect(() => {
@@ -37,6 +43,8 @@
       selected = String(props.value ?? 'balanced');
       slider = Number(props.value ?? 45);
       open = true;
+      disclosed = props.expanded === true;
+      chosen = props.selected === 'none' ? undefined : String(props.selected ?? 'first');
       revision += 1;
     };
     window.addEventListener('message', listen);
@@ -53,6 +61,8 @@
     { version: 'v1', Card: SettingsCardV1 },
     { version: 'v2', Card: SettingsCardV2 },
   ] as const;
+  const arrangement = $derived(MONITOR_ARRANGEMENTS[String(props.arrangement)] ?? MONITOR_ARRANGEMENTS['portrait-left']);
+  const tiles = $derived(arrangement.tiles.map(({ labelKey, ...tile }) => ({ ...tile, label: text(labelKey) })));
   const tone = $derived((props.tone as 'info' | 'success' | 'caution' | 'critical') ?? 'info');
 </script>
 
@@ -139,6 +149,31 @@
           </article>
         {/each}
       </div>
+    {:else if component === 'Disclosure'}
+      <DisclosureButton controls="lab-disclosure" expanded={disclosed} disabled={props.disabled === true}
+        onRequestExpanded={(value) => (disclosed = value)}>{text('preview-disclosure-title')}</DisclosureButton>
+      <DisclosurePanel id="lab-disclosure" expanded={disclosed}>
+        <p>{text('preview-disclosure-body')}</p>
+      </DisclosurePanel>
+    {:else if component === 'MonitorLayout'}
+      <h2 id="lab-monitor-layout">{text('preview-monitor-layout')}</h2>
+      <MonitorLayout labelledBy="lab-monitor-layout" ratio={arrangement.ratio} {tiles}
+        unplaced={props.unplaced === true ? [{ id: 'detached', label: text('preview-monitor-detached') }] : []}
+        unplacedLabel={text('preview-monitor-unplaced')} selected={chosen} onSelect={(id) => (chosen = id)}
+        commands={props.commands === true ? labCommands : undefined}
+        footer={props.commands === true ? labFooter : undefined} />
     {/if}
   {/key}
 </main>
+
+{#snippet labCommands()}
+  <DisclosureButton controls="lab-monitor-preferences" expanded={disclosed}
+    onRequestExpanded={(value) => (disclosed = value)}>{text('preview-disclosure-title')}</DisclosureButton>
+  <Button>{text('preview-monitor-identify')}</Button>
+{/snippet}
+
+{#snippet labFooter()}
+  <DisclosurePanel id="lab-monitor-preferences" expanded={disclosed}>
+    <p>{text('preview-disclosure-body')}</p>
+  </DisclosurePanel>
+{/snippet}
