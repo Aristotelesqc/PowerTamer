@@ -50,6 +50,6 @@ briefs, where the owner revises them after hands-on exploration.
 
 - Wording is aligned with this acceptance: [spec.md](../spec.md#architecture) (Architecture table,
   principle 9), DESIGN.md (title, Overview) and the Settings window section of
-  [AGENTS.md](../../AGENTS.md#settings-window-powertamer-ui) say main interface or application
+  [AGENTS.md](../../apps/ui/AGENTS.md#settings-window-powertamer-ui) say main interface or application
   window; add the note to ADR 0001; update the index and the digest.
 - Nothing in code or behaviour changes.
