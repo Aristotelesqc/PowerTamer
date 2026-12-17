@@ -144,6 +144,10 @@ plugins or from Windows tasks outside OpenRGB.
   profile as the base profile, and suspend and resume profiles as later rules. What does not map
   (exit profile, plugin schedules, Windows tasks, custom arguments) is listed as "not imported".
   Nothing is created until the user accepts each proposal.
+- **Why PowerTamer takes the scheduling.** The owner's experience is that OpenRGB's own
+  suspend, resume and startup options are unreliable because they depend on how Windows delivers
+  those events to OpenRGB. PowerTamer's rule engine already observes those events (ADR 0004,
+  ADR 0013) and becomes the single scheduler while the integration is on.
 - **Takeover is a separate user action with a backup.** It clears the conflicting OpenRGB settings
   only through an OpenRGB mechanism that is safe while OpenRGB runs (its SDK settings packets, to
   verify) or with OpenRGB closed. It records the previous values in the journal so that turning
@@ -151,6 +155,46 @@ plugins or from Windows tasks outside OpenRGB.
   rewrite on exit. The takeover is not part of the first slice.
 - **Not decided here:** how to detect plugin schedulers and Windows tasks. They are reported as
   "possible conflict, not checked" until a reviewed detector exists.
+
+### 9. Target architecture: lighting rules and meta-profiles
+
+The display-off rule of this ADR is the first case of a general **lighting rule engine**. It is the
+direction, not part of the first slice, and each step needs its own review.
+
+- **Rules.** A rule is a trigger, an optional condition and a target OpenRGB profile (§§3–4). The
+  closed trigger set grows with tiers (ADR 0004), PowerTamer profiles (ADR 0014), lock, suspend and
+  resume. Priority stays fixed and documented ([ADR 0033](0033-lighting-display-off-priority.md)).
+- **OpenRGB profiles stay "zone behaviour".** An OpenRGB profile describes what each device and zone
+  does. PowerTamer never edits it (§1).
+- **Lighting meta-profiles.** A named set of rules (and its base profile) that the user can save and
+  switch, and that an ADR 0014 profile can reference as one more module, so that tiers and profiles
+  can bring their own lighting. This needs the lighting module to be registered under ADR 0014 §1.
+- **Tiers.** Tier rules wait until tiers are testable in the interface; the resolver already
+  isolates priority so that adding them changes no other rule.
+- **Windows Dynamic Lighting (Settings, Personalization, Dynamic lighting).** Windows 11 controls
+  devices that implement the HID LampArray standard, and its "Background light control" setting
+  orders which app controls the lights. Community reports show OpenRGB and Dynamic Lighting
+  fighting over the same devices, and other RGB services (vendor apps) can also override either.
+  PowerTamer's rules do not talk to LampArray in this ADR. A later decision will pick one of:
+  show the Windows setting and its state next to the Lighting page and ask the user to choose one
+  controller, or add a second backend that drives LampArray devices directly, behind the same rule
+  engine. Until then the page may only report that Dynamic Lighting is active, when it can be read.
+  Sources are community reports; no official Microsoft or OpenRGB document on the interaction was
+  found, so this stays a claim to verify.
+
+### 10. Finding, installing and updating OpenRGB
+
+- **Several copies.** OpenRGB can be installed or portable, and several copies can run. PowerTamer
+  lists the OpenRGB processes it can see with their executable paths and the SDK port each listens
+  on, warns when more than one runs or two share a profile folder, and talks only to the configured
+  port (§1). It never stops or starts an OpenRGB process on its own.
+- **Install.** When no OpenRGB is found, the Lighting page can offer an install the user starts,
+  with `winget install --id OpenRGB.OpenRGB --exact --source winget` (package ID to re-check at
+  implementation time). It states that the installer may ask for elevation, that some devices need
+  OpenRGB's SMBus driver or elevated mode, and that OpenRGB's SDK server still has to be started.
+- **Updates.** PowerTamer may notify that a newer OpenRGB exists and offer a user-started
+  `winget upgrade`. It never updates OpenRGB on its own, because an update can change the SDK
+  protocol or device detection (§1 negotiates the version and refuses what lacks profile support).
 
 ## Rejected
 
