@@ -563,8 +563,11 @@
     padding-block: var(--space-1);
   }
 
+  /* Margin 1,30,0,6 of SettingsSectionHeaderTextBlockStyle, less the 4 px gap of the .rows grid. */
   .group-heading {
-    margin-block: var(--space-5) var(--space-2);
+    margin-block: calc(var(--section-heading-space-before) - var(--space-1))
+      calc(var(--section-heading-space-after) - var(--space-1));
+    margin-inline-start: var(--section-heading-inset);
   }
 
   .card-control,

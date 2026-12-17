@@ -6,13 +6,16 @@
   box-sizing: border-box;
   display: flex;
   align-items: start;
-  gap: var(--space-3);
+  /* InfoBar_themeresources.xaml: InfoBarIconMargin 0,16,14,16 and the 14 px title margin, so the
+     16 px icon sits 16 px from the top: 14 px padding + (20 px line − 16 px icon) / 2. */
+  gap: var(--infobar-icon-gap);
   min-block-size: var(--infobar-min-block-size);
-  padding-block: var(--space-3);
+  padding-block: var(--infobar-padding-block);
   padding-inline: var(--space-4);
   border: var(--stroke-width) solid var(--stroke-card);
   border-radius: var(--radius-control);
   background-color: var(--status-info-bg);
+  background-clip: padding-box;
   color: var(--status-info-fg);
 
   &[data-tone="success"] {

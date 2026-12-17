@@ -60,6 +60,8 @@
 
   &:focus-visible {
     outline-offset: calc(-1 * var(--focus-width));
+    /* Inset focus: the base inner ring would land outside the item. */
+    box-shadow: none;
   }
 
   &[aria-disabled="true"] {

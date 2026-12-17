@@ -51,7 +51,8 @@
   --space-3: 0.75rem;
   /* SettingsCard.xaml: SettingsCardPadding */
   --space-4: 1rem;
-  /* DESIGN.md spacing grid; 20 epx also used by SettingsCardHeaderIconMaxSize in SettingsCard.xaml. */
+  /* DESIGN.md spacing grid; 20 epx also used by SettingsCardHeaderIconMaxSize and the
+     inline-end of SettingsCardHeaderIconMargin in SettingsCard.xaml. */
   --space-5: 1.25rem;
   /* ContentDialog_themeresources.xaml: ContentDialogPadding */
   --space-6: 1.5rem;
@@ -75,6 +76,13 @@
   --settings-card-min-block-size: 4.25rem;
   /* SettingsCard.xaml: SettingsCardContentMinWidth */
   --settings-card-content-min-inline-size: 7.5rem;
+  /* SettingsCard.xaml: SettingsCardHeaderIconMargin 2,0,20,0, inline-start */
+  --settings-card-icon-margin-inline-start: 0.125rem;
+  /* WinUI Gallery SettingsPage.xaml and CommunityToolkit SettingsPageExample.xaml:
+     SettingsSectionHeaderTextBlockStyle Margin 1,30,0,6 */
+  --section-heading-space-before: 1.875rem;
+  --section-heading-space-after: 0.375rem;
+  --section-heading-inset: 0.0625rem;
   /* NavigationView_themeresources.xaml: NavigationViewItemOnLeftMinHeight */
   --nav-item-min-block-size: var(--space-9);
   /* NavigationView_themeresources.xaml: NavigationViewSelectionIndicatorWidth / Height */
@@ -107,6 +115,10 @@
   /* InfoBar_themeresources.xaml: InfoBarMinHeight and InfoBarIconFontSize */
   --infobar-min-block-size: 3rem;
   --infobar-icon-size: 1rem;
+  /* InfoBar_themeresources.xaml: InfoBarTitleHorizontalOrientationMargin, block-start */
+  --infobar-padding-block: 0.875rem;
+  /* InfoBar_themeresources.xaml: InfoBarIconMargin 0,16,14,16, inline-end */
+  --infobar-icon-gap: 0.875rem;
   /* InfoBar_themeresources.xaml: InfoBarCloseButtonSize */
   --infobar-dismiss-size: 2.375rem;
   /* ContentDialog_themeresources.xaml: ContentDialogMaxWidth */
@@ -134,9 +146,11 @@
   --slider-dot-pressed-size: 0.625rem;
   /* SettingsExpander.xaml: SettingsExpanderItemBorderThickness */
   --stroke-width: 0.0625rem;
-  /* DESIGN.md CSS focus ring; Windows keyboard-accessibility.md describes the two-tone visual. */
+  /* Two-tone focus visual: FocusVisualPrimaryThickness 2 (outer) and FocusVisualSecondaryThickness 1
+     (inner), drawn outside the control as with FocusVisualMargin -3 (SettingsCard.xaml, Button). */
   --focus-width: 0.125rem;
-  --focus-offset: 0.125rem;
+  --focus-inner-width: 0.0625rem;
+  --focus-offset: var(--focus-inner-width);
 
   /* Common_themeresources_any.xaml: ControlFaster/Fast/NormalAnimationDuration */
   --motion-duration-fast: 83ms;
@@ -183,6 +197,10 @@
   --stroke-control: light-dark(#0000000f, #ffffff12);
   /* ControlElevationBorderBrush at its 0.33 stop → ControlStrokeColorSecondary */
   --stroke-control-elevation: light-dark(#00000029, #ffffff18);
+  /* AccentControlElevationBorderBrush: ControlStrokeColorOnAccentDefault on the top and sides,
+     ControlStrokeColorOnAccentSecondary on the bottom edge (the brush is flipped, ScaleY -1). */
+  --stroke-accent: #ffffff14;
+  --stroke-accent-elevation: light-dark(#00000066, #00000023);
   /* ControlStrongStrokeColorDefault */
   --stroke-control-strong: light-dark(#00000072, #ffffff8b);
   /* ControlStrongStrokeColorDisabled */
@@ -235,6 +253,8 @@
   /* FocusStrokeColorOuter / FocusStrokeColorInner */
   --focus-outer: light-dark(#000000e4, #fff);
   --focus-inner: light-dark(#ffffffb3, #000000b3);
+  /* The inner 1 px ring of the focus visual, inside the outer outline. */
+  --shadow-focus-inner: 0 0 0 var(--focus-inner-width) var(--focus-inner);
 
   /* SystemFillColorAttentionBrush: SystemAccentColor / SystemAccentColorLight2 */
   --status-info-fg: light-dark(var(--win-accent), var(--win-accent-light-2));
@@ -276,6 +296,8 @@
     --stroke-control-elevation: ButtonText;
     --stroke-control-strong: ButtonText;
     --stroke-control-strong-disabled: GrayText;
+    --stroke-accent: Highlight;
+    --stroke-accent-elevation: Highlight;
     --control-fill-default: ButtonFace;
     --control-fill-hover: ButtonFace;
     --control-fill-active: ButtonFace;
@@ -302,6 +324,7 @@
     --accent-fill-disabled: Canvas;
     --focus-outer: Highlight;
     --focus-inner: Canvas;
+    --shadow-focus-inner: none;
     --status-info-fg: CanvasText;
     --status-info-bg: Canvas;
     --status-success-fg: CanvasText;
