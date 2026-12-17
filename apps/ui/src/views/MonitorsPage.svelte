@@ -6,6 +6,7 @@
 
 <script lang="ts">
   import { invoke, isTauri } from '@tauri-apps/api/core';
+  import type { Attachment } from 'svelte/attachments';
   import Button from '../components/Button.svelte';
   import InfoBar from '../components/InfoBar.svelte';
   import Select from '../components/Select.svelte';
@@ -98,6 +99,13 @@
     input.focus({ preventScroll: true });
   }
 
+  // The radios inside give the group its focus and arrow keys, so this listener only changes how a
+  // pointer click focuses the chosen radio; it adds no interaction of its own to the container.
+  const pickOnClick: Attachment<HTMLElement> = (element) => {
+    element.addEventListener('click', pick);
+    return () => element.removeEventListener('click', pick);
+  };
+
   // The defaults are inherited, so resetting the section has nothing left to restore.
   const save = (field: 'layout_scale' | 'layout_anchor', value: string, initial: string) =>
     void patch(snapshot, field, value === initial ? { op: 'inherit' } : { op: 'override', value });
@@ -147,7 +155,7 @@
   <section class="layout" aria-labelledby="{group}-title">
     <h2 id="{group}-title" class="u-sr-only">{t('monitors-layout')}</h2>
     <p class="hint">{t('monitors-layout-description')}</p>
-    <div class="layout-groups" role="radiogroup" aria-labelledby="{group}-title" onclick={pick}>
+    <div class="layout-groups" role="radiogroup" aria-labelledby="{group}-title" {@attach pickOnClick}>
       {#if layout.tiles.length > 0}
         <div class="diagram" style:--diagram-ratio={layout.ratio}>
           {#each layout.tiles as tile (tile.monitor.resource_id)}
