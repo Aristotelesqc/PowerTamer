@@ -82,9 +82,13 @@ trigger boundary that ADR 0014 §2 reserves.
 ### 4. Resolution
 
 - The core keeps the set of active rules and resolves one **target** profile: the active rule
-  with the highest priority, or the base profile when none is active. Priority between triggers
-  is fixed by [ADR 0033](0033-lighting-display-off-priority.md) for `display_off` and, for the
-  others, follows ADR 0014 §2 (the specific tier or profile wins over the generic one).
+  with the highest priority, or the base profile when none is active.
+- **Priority.** While Windows reports the displays off and a display-off rule exists, that rule
+  wins over every other trigger, so a tier, profile or lock change during that time does not
+  change the lighting. [ADR 0033](0033-lighting-display-off-priority.md) is a separate decision
+  that amends this rule: it fixes the exact semantics (dimmed state, wake, unknown state, order of
+  the other triggers) and holds the worked example. For triggers other than display-off, the
+  specific tier or profile wins over the generic one (ADR 0014 §2).
 - The core sends a load command only when the resolved target changes. A repeat of the same
   target sends nothing. A generation counter fences results of stale commands.
 - Rules never flicker: leaving one rule and entering another sends one command for the new

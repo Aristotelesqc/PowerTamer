@@ -22,7 +22,8 @@ the displays are off, and lock or suspend events can arrive in any order.
 2. **Display `On` recomputes, it does not blindly return to the base profile.** When the state
    becomes `On`, the target is resolved again from the remaining active rules (for example a
    `Drowsy` rule that is still active), falling back to the base profile only when none is.
-3. **`Dimmed` is not `Off`.** It changes nothing.
+3. **`Dimmed` is not `Off`.** It changes nothing: if the displays were off, the off state and its
+   target are kept until the state becomes `On`, whatever other trigger resolves meanwhile.
 4. **Only the Windows console display signal counts.** A monitor that PowerTamer itself powers
    off over DDC/CI under ADR 0004 is not this signal. Whether Windows reports `Off` then is to
    be measured. A `tier` rule could cover that case later, but tiers are not yet testable in the interface, so that case is not covered by the first slice.
@@ -34,6 +35,22 @@ the displays are off, and lock or suspend events can arrive in any order.
 7. **Order of other triggers.** Among `tier`, `profile` and `session_locked`, the manual or
    specific selection wins, then the active tier rule, then the lock rule, following ADR 0014 §2.
    The owner can change this order only through a later decision.
+
+## Worked example (no flicker, testable)
+
+Rules: display-off loads `N`; a tier rule for `Drowsy` loads `D`; base profile `B`. Start: displays
+on, tier `Active`, nothing loaded by PowerTamer.
+
+| Event | Resolved target | Command sent |
+|---|---|---|
+| Console display state `Off` | `N` (display-off wins) | load `N` (1) |
+| `Dimmed` | unchanged: Dimmed does not clear the off state | none |
+| Tier becomes `Drowsy` | still `N` (display-off outranks the tier rule) | none |
+| Console display state `On` | `D` (the tier rule still active) | load `D` (2) |
+
+Two commands in total, and `N` is loaded exactly once. If the tier had not changed, `On` would load
+`B` (one command, same count). A command that fails is retried at the next event and the target is
+not considered loaded (ADR 0032 §5).
 
 ## Consequences
 
