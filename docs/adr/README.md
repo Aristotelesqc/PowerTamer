@@ -44,6 +44,8 @@ a rule, read its source sections here.
 ## Under review
 
 - [ADR 0024: Tray menu rendered with Windows.UI.Composition](0024-tray-menu-composition.md) (proposed, 2026-12-11, #206)
+- [ADR 0032: OpenRGB lighting rules through the local SDK server](0032-openrgb-lighting-rules.md) (proposed, 2026-12-17, #70)
+- [ADR 0033: Display-off priority for lighting rules](0033-lighting-display-off-priority.md) (proposed, 2026-12-17, #70; amends ADR 0032 §4)
 
 ## Writing a new ADR
 

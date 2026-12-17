@@ -60,6 +60,8 @@ marks a change that is accepted but not yet in effect.
 | [0029](0029-pr-mock-preview-launcher.md) Build manager, multi-source mock preview launcher, and dual-mode installation | accepted | — |
 | [0030](0030-monitor-layout-write.md) Monitor layout write | accepted | — |
 | [0031](0031-monitor-facts-and-vcp-probes.md) Monitor facts and VCP support probes | accepted | — |
+| [0032](0032-openrgb-lighting-rules.md) OpenRGB lighting rules | proposed, not in force | Amended by 0033 (§4 priority between triggers, once both are accepted) |
+| [0033](0033-lighting-display-off-priority.md) Display-off priority for lighting rules | proposed, not in force | — (amends 0032 §4; supersedes nothing in force) |
 
 ## Process and repository
 
@@ -503,3 +505,10 @@ Not in force until accepted.
 - [ADR 0024](0024-tray-menu-composition.md): the core renders the tray menu with
   Windows.UI.Composition (XAML menu acrylic, corners, shadow, stroke and motion), falling
   back to the GDI renderer and then the classic menu (#206).
+- [ADR 0032](0032-openrgb-lighting-rules.md): optional lighting rules that load user-chosen OpenRGB
+  profiles through the loopback-only SDK server (no LED, colour or mode packets, no built-in
+  profile names, a user-chosen base profile as the only restore target, load acknowledgement is
+  not verification, unreachable OpenRGB never affects monitors) (#70).
+- [ADR 0033](0033-lighting-display-off-priority.md): the Windows console `display_off` trigger
+  outranks every other lighting trigger; display `On` recomputes the target from remaining active
+  rules (#70).

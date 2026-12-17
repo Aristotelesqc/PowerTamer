@@ -1,0 +1,146 @@
+# ADR 0032: OpenRGB lighting rules through the local SDK server
+
+- Status: proposed
+- Date: 2026-12-17
+- Builds on: [ADR 0004](0004-tier-state-machine.md) (tiers and display state),
+  [ADR 0005](0005-mutation-journal.md) and [ADR 0016](0016-persistent-mutations.md) (what is owned
+  and how it is recovered), [ADR 0006](0006-contracts-protocol-mock.md) (section contracts),
+  [ADR 0013](0013-collection-layer.md) (event delivery), [ADR 0014](0014-profiles.md) (profile
+  and trigger precedence), [ADR 0023](0023-main-application-interface.md) (main interface)
+- Issues: #70 (OpenRGB integration), #59, #13, #36
+- Amended by: [ADR 0033](0033-lighting-display-off-priority.md) (display-off priority, §4)
+
+## Context
+
+The owner runs OpenRGB and the PC lights stay on all night while the displays are off. He wants
+the lights off when Windows turns the displays off and back on when they wake. He also wants the
+integration to go further: rules tied to PowerTamer events, a configurable choice of what each
+rule does, and a Lighting page. Issue #70 already specifies a light integration, not a lighting
+engine, and an independent review of #70 (2026-11-30) asked for clear ownership and restore
+semantics because OpenRGB cannot always say which profile is active.
+
+Facts checked in OpenRGB's `NetworkProtocol.h` (master, SDK protocol version 6):
+
+- The SDK server listens on TCP port 6742 (default) after the user starts it. Packets start with
+  the `ORGB` magic, then device index, packet ID and size.
+- Profile packets exist: get profile list (150), save profile (151), load profile (152), delete
+  profile (153), get active profile (156). Profile support dates from SDK protocol 2. The active
+  profile query and its notifications are newer; this ADR treats them as optional and checks the
+  negotiated version.
+- There is no "unload profile" or "turn lights off" packet. "Off" is an ordinary profile.
+- The server has no authentication.
+
+## Decision
+
+### 1. A bounded client of the local SDK server
+
+- PowerTamer connects only to the loopback address (`127.0.0.1`). The user may change the port.
+  No host name or remote address is configurable, stored or accepted from any input.
+- The client negotiates the protocol version and requires profile support. It sends only these
+  packets: protocol version (40), client name (50), get profile list (150), load profile (152),
+  get active profile (156, only when the negotiated version offers it) and, on an explicit user
+  action only, save profile (151). It never sends a device, LED, colour, mode, zone, plugin,
+  settings, delete or upload packet. A closed allowlist in code and tests enforces this.
+- Save profile exists so that the user can capture the current lighting as a named profile from
+  the Lighting page. It refuses a name that already appears in the profile list.
+- The client is a small first-party implementation on `std::net` with no new dependency. Existing
+  Rust crates are complete LED-control clients, which is the scope this ADR excludes.
+- The client runs on a dedicated worker with a 1 s connect timeout and a 2 s read and write
+  timeout, one attempt per triggering event, no tight retry and no polling. It never runs on the
+  window message loop and never delays monitor off or restore (ADR 0004, ADR 0012).
+
+### 2. Configuration, with no built-in profile names
+
+- The integration is off by default. Turning it on grants nothing else.
+- PowerTamer ships no profile name. Every profile is chosen by the user from the list the server
+  returns. A stored name that is no longer in the list is shown as missing, never silently
+  replaced.
+- A **base profile** is the profile PowerTamer loads when no rule is active. The user must choose
+  it before any rule can run, because OpenRGB cannot report or restore a previous state
+  (§5). The Lighting page offers to capture the current lighting as the base profile.
+- A **rule** is one trigger and one profile to load while it is active. A rule has no exit
+  profile of its own: when it stops being active, the resolved target is recomputed (§4).
+- Rules and the base profile live in the core's settings. Rule lists, names and profile lists are
+  user data, not message catalog strings (ADR 0003).
+
+### 3. Triggers
+
+The trigger set is closed and each trigger comes from an observation the core already has:
+
+| Trigger | Source | Slice |
+|---|---|---|
+| `display_off` | Windows console display state is `Off` (ADR 0004) | first |
+| `tier` (`Active`, `Away`, `Drowsy`) | effective tier (ADR 0004) | second |
+| `profile` | active PowerTamer profile (ADR 0014) | second |
+| `session_locked` | session lock (ADR 0004 §§2–3) | second |
+| `suspend`, `shutdown` | power events | not a rule: handled by §6 |
+
+A new trigger needs an amendment. Schedules, running applications and power source wait for the
+trigger boundary that ADR 0014 §2 reserves.
+
+### 4. Resolution
+
+- The core keeps the set of active rules and resolves one **target** profile: the active rule
+  with the highest priority, or the base profile when none is active. Priority between triggers
+  is fixed by [ADR 0033](0033-lighting-display-off-priority.md) for `display_off` and, for the
+  others, follows ADR 0014 §2 (the specific tier or profile wins over the generic one).
+- The core sends a load command only when the resolved target changes. A repeat of the same
+  target sends nothing. A generation counter fences results of stale commands.
+- Rules never flicker: leaving one rule and entering another sends one command for the new
+  target, not an exit followed by an enter.
+
+### 5. Ownership and recovery
+
+- Loading a profile is an owned change under ADR 0016 §1, "Other device or configuration
+  changes". The journal records the integration enabled state, the base profile, the profile last
+  requested, the time and the outcome. The **restore target is always the user's base profile**,
+  never "the previous state", which OpenRGB cannot tell us.
+- A load acknowledgement is not proof of the real state. The state is **verified** only when
+  the server supports the active profile query and it names the requested profile. Otherwise the
+  interface says "requested, not verified".
+- If the active profile query is available and names a profile other than the one PowerTamer
+  last loaded, the user changed lighting in OpenRGB. PowerTamer yields: it sends nothing until
+  the next change of its own target, and shows the observation.
+- If a command fails while lights are owed back to the base profile, the journal keeps the
+  restore as owed. It is retried at the next event, at core start and on the page's **Retry**
+  action, never on a timer.
+
+### 6. Lifecycle
+
+- Core start: if the journal holds an owed restore, load the base profile once. Otherwise send
+  nothing; the first target is resolved from current observations at startup reconciliation.
+- Disabling the integration, quitting the core and uninstall each send at most one final load of
+  the base profile when a PowerTamer load is still owned, then stop. Shutdown, logoff and
+  suspend never delay on OpenRGB beyond the 2 s timeout inside ADR 0005's shared shutdown budget.
+- OpenRGB not running, server stopped or protocol too old: the page shows "OpenRGB not
+  reachable" or the cause. Nothing else in PowerTamer changes behaviour.
+
+### 7. Contract and interface
+
+- A `lighting` section (ADR 0006) carries the integration state, reachability, protocol version,
+  the profile list, the active profile when known, rules, base profile and last outcomes. Writes
+  change the settings and request **Retry** and **Capture current lighting** actions.
+- The Lighting page lives under Hardware in the main interface (ADR 0023). The exploratory mock
+  carries it first and the real capability is promoted on the owner's order, as for every page.
+
+## Rejected
+
+- Launching `OpenRGB.exe` with a profile argument for each change: slow, spawns processes and
+  cannot report errors.
+- Sending LED colours or modes directly to turn lights off: makes PowerTamer a lighting driver,
+  needs a device model and cannot restore what OpenRGB was showing.
+- Hard-coded profile names such as "Off" and "Normal": the owner chooses what each rule loads.
+- Another RGB suite: each is its own integration decision.
+
+## Consequences
+
+- The user must start the SDK server in OpenRGB and have at least a base profile; the page
+  says so and can create the base profile from the current lighting.
+- Exact previous-state restoration is impossible; the base profile is the documented fallback.
+- The `lighting` section and mock fixtures are new contract surface.
+
+## Claims to verify
+
+- The active profile query (156) and its protocol version on the owner's OpenRGB build.
+- That the SDK server stays reachable while Windows has displays off, and the time to load a
+  profile with the owner's devices.
