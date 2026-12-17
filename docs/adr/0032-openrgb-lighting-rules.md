@@ -8,7 +8,6 @@
   [ADR 0013](0013-collection-layer.md) (event delivery), [ADR 0014](0014-profiles.md) (profile
   and trigger precedence), [ADR 0023](0023-main-application-interface.md) (main interface)
 - Issues: #70 (OpenRGB integration), #59, #13, #36
-- Amended by: [ADR 0033](0033-lighting-display-off-priority.md) (display-off priority, §4)
 
 ## Context
 
@@ -35,8 +34,9 @@ Facts checked in OpenRGB's `NetworkProtocol.h` (master, SDK protocol version 6):
 
 ### 1. A bounded client of the local SDK server
 
-- PowerTamer connects only to the loopback address (`127.0.0.1`). The user may change the port.
-  No host name or remote address is configurable, stored or accepted from any input.
+- PowerTamer connects only to the loopback address (`127.0.0.1`), on OpenRGB's default SDK
+  port 6742. The port is not a setting in this slice; making it one needs an amendment. No host
+  name or remote address is configurable, stored or accepted from any input.
 - The client negotiates the protocol version and requires profile support. It sends only these
   packets: protocol version (40), client name (50), get profile list (150), load profile (152),
   get active profile (156, only when the negotiated version offers it) and, on an explicit user
@@ -84,16 +84,54 @@ trigger boundary that ADR 0014 §2 reserves.
 
 - The core keeps the set of active rules and resolves one **target** profile: the active rule
   with the highest priority, or the base profile when none is active.
-- **Priority.** While Windows reports the displays off and a display-off rule exists, that rule
-  wins over every other trigger, so a tier, profile or lock change during that time does not
-  change the lighting. [ADR 0033](0033-lighting-display-off-priority.md) is a separate decision
-  that amends this rule: it fixes the exact semantics (dimmed state, wake, unknown state, order of
-  the other triggers) and holds the worked example. For triggers other than display-off, the
-  specific tier or profile wins over the generic one (ADR 0014 §2).
+- **Priority.** The rules of priority between triggers below decide which active rule wins.
 - The core sends a load command only when the resolved target changes. A repeat of the same
   target sends nothing. A generation counter fences results of stale commands.
 - Rules never flicker: leaving one rule and entering another sends one command for the new
   target, not an exit followed by an enter.
+
+#### Priority between triggers
+
+The first use case is a PC left on overnight: the displays go off and the lights must go off with
+them, whatever else PowerTamer is doing. The tier can change while the displays are off, and lock
+or suspend events can arrive in any order.
+
+1. **`display_off` outranks every other lighting trigger.** While Windows reports the console
+   display state as `Off` and a `display_off` rule exists, its profile is the target. Tier,
+   profile and lock changes during that time update the remembered state but send no command.
+2. **Display `On` recomputes, it does not blindly return to the base profile.** When the state
+   becomes `On`, the target is resolved again from the remaining active rules (for example a
+   `Drowsy` rule that is still active), falling back to the base profile only when none is.
+3. **`Dimmed` is not `Off`.** It changes nothing: if the displays were off, the off state and its
+   target are kept until the state becomes `On`, whatever other trigger resolves meanwhile.
+4. **Only the Windows console display signal counts.** A monitor that PowerTamer itself powers
+   off over DDC/CI under ADR 0004 is not this signal. Whether Windows reports `Off` then is to
+   be measured. A `tier` rule could cover that case later, but tiers are not yet testable in
+   the interface, so that case is not covered by the first slice.
+5. **Unknown state at start.** Until startup reconciliation (ADR 0004) gives a display state,
+   nothing is sent. The first resolution uses that state.
+6. **A user quit or disable still restores.** The final base-profile load of §6 applies even if
+   the display is off at that moment, because PowerTamer no longer holds the rule that justified
+   the change. A Windows shutdown, restart or logoff does not restore (§6).
+7. **Order of other triggers.** Among `tier`, `profile` and `session_locked`, the manual or
+   specific selection wins, then the active tier rule, then the lock rule, following ADR 0014 §2.
+   The owner can change this order only through a later decision.
+
+Worked example (no flicker, testable). Rules: display-off loads `N`; a tier rule for `Drowsy`
+loads `D`; base profile `B`. Start: displays on, tier `Active`, nothing loaded by PowerTamer.
+
+| Event | Resolved target | Command sent |
+|---|---|---|
+| Console display state `Off` | `N` (display-off wins) | load `N` (1) |
+| `Dimmed` | unchanged: Dimmed does not clear the off state | none |
+| Tier becomes `Drowsy` | still `N` (display-off outranks the tier rule) | none |
+| Console display state `On` | `D` (the tier rule still active) | load `D` (2) |
+
+Two commands in total, and `N` is loaded exactly once. If the tier had not changed, `On` would load
+`B` (one command, same count). A command that fails is retried at the next event and the target is
+not considered loaded (§5). The lock rule can never turn lights on over a sleeping display. Rule 4
+leaves a gap in the first slice: lights stay on if only DDC/CI powers the screens off. Measure it
+(issue #70) before relying on it.
 
 ### 5. Ownership and recovery
 
@@ -116,13 +154,17 @@ trigger boundary that ADR 0014 §2 reserves.
 
 ### 6. Lifecycle
 
-- Core start: an owed restore found in the journal waits for the first display state from
-  startup reconciliation (ADR 0033 item 5). If the displays are on, load the base profile once;
-  if they are off, the display-off rule decides and the debt stays journaled. Otherwise send
-  nothing; the first target is resolved from current observations at startup reconciliation.
-- Disabling the integration, quitting the core and uninstall each send at most one final load of
-  the base profile when a PowerTamer load is still owned, then stop. Shutdown, logoff and
-  suspend never delay on OpenRGB beyond the 2 s timeout inside ADR 0005's shared shutdown budget.
+- Core start: an owed restore found in the journal waits for the first display state from startup
+  reconciliation (§4, priority rule 5). If the displays are on, load the base profile once; if they
+  are off, the display-off rule decides and the debt stays journaled. Otherwise send nothing; the
+  first target is resolved from current observations at startup reconciliation.
+- Disabling the integration, quitting PowerTamer from its menu and uninstall each send at most one
+  final load of the base profile when a restore is owed, then stop. A failed final load leaves the
+  debt in the journal.
+- A Windows shutdown, restart or logoff (`WM_ENDSESSION`) sends nothing to OpenRGB and does not
+  wait for it: the owed restore stays in the journal and is paid at the next start, once the
+  display state is known. A night-time restart therefore never turns the lights on. Suspend sends
+  nothing either; the display state after resume decides.
 - OpenRGB not running, server stopped or protocol too old: the page shows "OpenRGB not
   reachable" or the cause. Nothing else in PowerTamer changes behaviour.
 
@@ -158,9 +200,9 @@ plugins or from Windows tasks outside OpenRGB.
   ADR 0013) and becomes the single scheduler while the integration is on.
 - **Takeover is a separate user action with a backup.** It clears the conflicting OpenRGB settings
   only through an OpenRGB mechanism that is safe while OpenRGB runs (its SDK settings packets, to
-  verify, which needs the §1 allowlist amended) or with OpenRGB closed. It records the previous values in the journal so that turning
-  the integration off can put them back, and it never touches an OpenRGB file that OpenRGB may
-  rewrite on exit. The takeover is not part of the first slice.
+  verify, which needs the §1 allowlist amended) or with OpenRGB closed. It records the previous
+  values in the journal so that turning the integration off can put them back, and it never touches
+  an OpenRGB file that OpenRGB may rewrite on exit. The takeover is not part of the first slice.
 - **Not decided here:** how to detect plugin schedulers and Windows tasks. They are reported as
   "possible conflict, not checked" until a reviewed detector exists.
 
@@ -171,7 +213,7 @@ direction, not part of the first slice, and each step needs its own review.
 
 - **Rules.** A rule is a trigger, an optional condition and a target OpenRGB profile (§§3–4). The
   closed trigger set grows with tiers (ADR 0004), PowerTamer profiles (ADR 0014), lock, suspend and
-  resume. Priority stays fixed and documented ([ADR 0033](0033-lighting-display-off-priority.md)).
+  resume. Priority stays fixed and documented (§4).
 - **OpenRGB profiles stay "zone behaviour".** An OpenRGB profile describes what each device and zone
   does. PowerTamer never edits it (§1).
 - **Lighting meta-profiles.** A named set of rules (and its base profile) that the user can save and
@@ -194,8 +236,8 @@ direction, not part of the first slice, and each step needs its own review.
 
 - **Several copies.** OpenRGB can be installed or portable, and several copies can run. PowerTamer
   lists the OpenRGB processes it can see with their executable paths and the SDK port each listens
-  on, warns when more than one runs or two share a profile folder, and talks only to the configured
-  port (§1). It never stops or starts an OpenRGB process on its own.
+  on, warns when more than one runs or two share a profile folder, and talks only to port 6742
+  (§1). It never stops or starts an OpenRGB process on its own.
 - **Install.** When no OpenRGB is found, the Lighting page can offer an install the user starts,
   with `winget install --id OpenRGB.OpenRGB --exact --source winget` (package ID to re-check at
   implementation time). It states that the installer may ask for elevation, that some devices need
