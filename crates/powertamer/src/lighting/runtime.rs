@@ -108,6 +108,8 @@ impl LightingLink {
 
 pub struct LightingHandle {
     link: LightingLink,
+    /// Cleared when Windows ends the session: the owed restore then stays in the journal.
+    restore_at_exit: bool,
 }
 
 impl LightingHandle {
@@ -142,6 +144,7 @@ impl LightingHandle {
                 tx,
                 status: status_rx,
             },
+            restore_at_exit: true,
         })
     }
 
@@ -153,10 +156,20 @@ impl LightingHandle {
     pub fn display_state(&self, state: DisplayState) {
         let _ = self.link.tx.send(Event::Display(state));
     }
+
+    /// Windows is shutting down, restarting or logging off: nothing is sent to OpenRGB at exit
+    /// and the exit does not wait for it. An owed restore stays in the journal and is paid at
+    /// the next start once the display state is known (ADR 0032 §6).
+    pub fn keep_debt_for_next_start(&mut self) {
+        self.restore_at_exit = false;
+    }
 }
 
 impl Drop for LightingHandle {
     fn drop(&mut self) {
+        if !self.restore_at_exit {
+            return;
+        }
         let (ack_tx, ack_rx) = mpsc::channel();
         if self.link.tx.send(Event::Shutdown(ack_tx)).is_ok() {
             let _ = ack_rx.recv_timeout(SHUTDOWN_WAIT);
@@ -315,7 +328,7 @@ impl<B: Backend> Engine<B> {
         }
     }
 
-    /// Core start: an owed restore waits for the first display state (ADR 0033 item 5), so
+    /// Core start: an owed restore waits for the first display state (ADR 0032 §4, priority rule 5), so
     /// nothing is sent before it is known. `on_display` pays the debt when the displays are on.
     fn startup(&mut self, owed: OwedState) {
         self.pending_restore = owed.owed_base;
@@ -345,7 +358,7 @@ impl<B: Backend> Engine<B> {
     }
 
     /// One more attempt at an owed restore, on request. Never while the displays are off:
-    /// the display-off rule still holds then (ADR 0033).
+    /// the display-off rule still holds then (ADR 0032 §4).
     fn retry(&mut self) {
         let owed = self
             .pending_restore

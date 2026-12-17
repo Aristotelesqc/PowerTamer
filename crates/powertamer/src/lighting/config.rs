@@ -15,7 +15,7 @@ pub struct LightingConfig {
     pub enabled: bool,
     pub port: u16,
     pub base_profile: Option<String>,
-    /// Profile to load while the console display state is off (ADR 0033).
+    /// Profile to load while the console display state is off (ADR 0032 §4).
     pub display_off_profile: Option<String>,
 }
 

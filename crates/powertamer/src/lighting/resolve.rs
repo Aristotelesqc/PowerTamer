@@ -1,5 +1,4 @@
-//! Pure target resolution and the "send only on change" controller (ADR 0032 section 4,
-//! ADR 0033).
+//! Pure target resolution and the "send only on change" controller (ADR 0032 section 4).
 
 use super::config::LightingConfig;
 
@@ -15,7 +14,7 @@ pub fn resolve(config: &LightingConfig, observed: &Observed) -> Option<String> {
         return None;
     }
     let base = config.base_profile.as_ref()?;
-    // Highest priority first (ADR 0033 item 1). Display-off is the only trigger so far.
+    // Highest priority first (ADR 0032 §4, priority rule 1). Display-off is the only trigger so far.
     if observed.display_off
         && let Some(profile) = &config.display_off_profile
     {

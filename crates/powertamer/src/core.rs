@@ -700,6 +700,14 @@ impl MonitorRuntime {
         self.lighting = lighting;
     }
 
+    /// Windows is ending the session: the lighting worker keeps any owed restore for the next
+    /// start instead of loading the base profile at exit (ADR 0032 §6).
+    fn keep_lighting_debt_for_next_start(&mut self) {
+        if let Some(lighting) = &mut self.lighting {
+            lighting.keep_debt_for_next_start();
+        }
+    }
+
     fn cancel_lock_timer(
         &mut self,
         logger: &Logger,
@@ -1620,6 +1628,10 @@ pub fn run(
     if !ending_session && let Some(keep_awake) = &mut state.keep_awake {
         // Also cover a bare WM_QUIT or message-loop failure.
         keep_awake.stop(false);
+    }
+    if ending_session {
+        // A night-time restart must not turn the lights on: the debt is paid at the next start.
+        runtime.keep_lighting_debt_for_next_start();
     }
     drop(runtime);
     drop(pool);
