@@ -73,6 +73,16 @@ class IssueReference(unittest.TestCase):
         self.assertIn("names no issue", findings[0])
 
 
+    def test_template_instruction_is_not_a_reason(self):
+        line = "If it advances no issue, write `No issue:` and a one-line reason."
+        findings = m.check(pr(body=GOOD_BODY.replace("Refs #12.", line)), None)
+        self.assertIn("names no issue", findings[0])
+
+    def test_reference_inside_code_block_does_not_count(self):
+        body = GOOD_BODY.replace("Refs #12.", "```\nRefs #12.\n```")
+        self.assertIn("names no issue", m.check(pr(body=body), None)[0])
+
+
 class BranchNames(unittest.TestCase):
     def test_types_and_claude_prefix_pass(self):
         for head in ("feat/a", "ci/pr-metadata", "adr/0034-x", "claude/project-thread-x1"):
@@ -95,6 +105,11 @@ class Targets(unittest.TestCase):
         self.assertEqual(m.check(pr(head="dev", base="main"), None), [])
         self.assertEqual(m.check(pr(head="fix/urgent", base="main"), None), [])
         self.assertEqual(m.check(pr(head="main", base="dev"), None), [])
+
+    def test_fork_dev_into_main_fails(self):
+        fork = pr(head="dev", base="main")
+        fork["head"]["repo"] = {"full_name": "someone/r", "owner": {"login": "someone"}}
+        self.assertTrue(any("targets `main`" in f for f in m.check(fork, None)))
 
     def test_feature_into_main_fails(self):
         self.assertIn("targets `main`", m.check(pr(head="feat/a", base="main"), None)[0])

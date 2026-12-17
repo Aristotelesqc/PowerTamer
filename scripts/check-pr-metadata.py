@@ -46,12 +46,17 @@ ISSUE_REF_RE = re.compile(
     r"|\b(?:refs|closes|fixes|resolves|part of)\s*:?\s+https://github\.com/[\w.-]+/[\w.-]+/issues/\d+",
     re.IGNORECASE,
 )
-NO_ISSUE_RE = re.compile(r"\bNo issue[ \t]*:[ \t]*\S", re.IGNORECASE)
+# At the start of a line or list item, with a reason that is not the template's own backtick.
+NO_ISSUE_RE = re.compile(
+    r"^[ \t]*(?:[-*][ \t]+)?No issue[ \t]*:[ \t]*[^\s`]", re.IGNORECASE | re.MULTILINE
+)
 HTML_COMMENT_RE = re.compile(r"<!--.*?-->", re.DOTALL)
+FENCE_RE = re.compile(r"^(```|~~~).*?^\1[ \t]*$", re.DOTALL | re.MULTILINE)
 
 
 def strip_comments(body: str) -> str:
-    return HTML_COMMENT_RE.sub("", body or "")
+    """Drop HTML comments and fenced code blocks: only the body's own prose counts."""
+    return FENCE_RE.sub("", HTML_COMMENT_RE.sub("", body or ""))
 
 
 def missing_sections(body: str) -> list[str]:
@@ -116,11 +121,11 @@ def check(pr: dict, base_pr_numbers: list[int] | None) -> list[str]:
     elif not cross_repo and not BRANCH_RE.match(head):
         findings.append(
             f"Branch `{head}` does not follow `<type>/<short-topic>` with type one of "
-            + ", ".join(f"`{t}`" for t in BRANCH_TYPES)
+            + ", ".join(f"`{t}`" for t in BRANCH_TYPES + EXTRA_BRANCH_PREFIXES)
             + "."
         )
 
-    if base == "main" and head != "dev" and not head.startswith("fix/"):
+    if base == "main" and (cross_repo or (head != "dev" and not head.startswith("fix/"))):
         findings.append(
             "Only a `dev -> main` promotion or a hotfix from a `fix/*` branch targets `main`; "
             "target `dev`."
@@ -165,7 +170,9 @@ class GitHub:
         query = urllib.parse.urlencode(
             {"head": f"{owner}:{branch}", "state": "all", "per_page": 100}
         )
-        return [p["number"] for p in self.get(f"pulls?{query}")]
+        pulls = self.get(f"pulls?{query}")
+        # Open pull requests first, so the hint names the live base rather than an abandoned one.
+        return [p["number"] for p in sorted(pulls, key=lambda p: p["state"] != "open")]
 
 
 def report(pr: dict, findings: list[str]) -> None:
