@@ -41,7 +41,8 @@ Facts checked in OpenRGB's `NetworkProtocol.h` (master, SDK protocol version 6):
   packets: protocol version (40), client name (50), get profile list (150), load profile (152),
   get active profile (156, only when the negotiated version offers it) and, on an explicit user
   action only, save profile (151). It never sends a device, LED, colour, mode, zone, plugin,
-  settings, delete or upload packet. A closed allowlist in code and tests enforces this.
+  settings, delete or upload packet in this slice. A closed allowlist in code and tests
+  enforces this; widening it (for example for the §8 takeover) needs an amendment to this ADR.
 - Save profile exists so that the user can capture the current lighting as a named profile from
   the Lighting page. It refuses a name that already appears in the profile list.
 - The client is a small first-party implementation on `std::net` with no new dependency. Existing
@@ -105,16 +106,19 @@ trigger boundary that ADR 0014 §2 reserves.
   the active profile query and it names the requested profile. Otherwise the interface says
   "requested, not verified". The client checks that the name is in the profile list before it
   sends the load.
-- If the active profile query is available and names a profile other than the one PowerTamer
-  last loaded, the user changed lighting in OpenRGB. PowerTamer yields: it sends nothing until
-  the next change of its own target, and shows the observation.
+- After a load, if the active profile query names another profile, the target is not in place.
+  PowerTamer records the mismatch, keeps any restore owed and tries again at the next eligible
+  event. It does not poll, so it cannot tell a change made in OpenRGB from a load that did not
+  take, and it shows the observation on the page.
 - If a command fails while lights are owed back to the base profile, the journal keeps the
   restore as owed. It is retried at the next event, at core start and on the page's **Retry**
   action, never on a timer.
 
 ### 6. Lifecycle
 
-- Core start: if the journal holds an owed restore, load the base profile once. Otherwise send
+- Core start: an owed restore found in the journal waits for the first display state from
+  startup reconciliation (ADR 0033 item 5). If the displays are on, load the base profile once;
+  if they are off, the display-off rule decides and the debt stays journaled. Otherwise send
   nothing; the first target is resolved from current observations at startup reconciliation.
 - Disabling the integration, quitting the core and uninstall each send at most one final load of
   the base profile when a PowerTamer load is still owned, then stop. Shutdown, logoff and
@@ -154,7 +158,7 @@ plugins or from Windows tasks outside OpenRGB.
   ADR 0013) and becomes the single scheduler while the integration is on.
 - **Takeover is a separate user action with a backup.** It clears the conflicting OpenRGB settings
   only through an OpenRGB mechanism that is safe while OpenRGB runs (its SDK settings packets, to
-  verify) or with OpenRGB closed. It records the previous values in the journal so that turning
+  verify, which needs the §1 allowlist amended) or with OpenRGB closed. It records the previous values in the journal so that turning
   the integration off can put them back, and it never touches an OpenRGB file that OpenRGB may
   rewrite on exit. The takeover is not part of the first slice.
 - **Not decided here:** how to detect plugin schedulers and Windows tasks. They are reported as

@@ -508,7 +508,9 @@ Not in force until accepted.
 - [ADR 0032](0032-openrgb-lighting-rules.md): optional lighting rules that load user-chosen OpenRGB
   profiles through the loopback-only SDK server (no LED, colour or mode packets, no built-in
   profile names, a user-chosen base profile as the only restore target, load acknowledgement is
-  not verification, unreachable OpenRGB never affects monitors; OpenRGB's own startup and
+  not verification, a mismatching active profile keeps the restore owed and is retried at the next
+  event, an owed restore waits for the first display state at core start, unreachable OpenRGB never
+  affects monitors; OpenRGB's own startup and
   suspend/resume profiles are detected and shown, importable read-only, and only cleared by an
   explicit takeover with backup, not in the first slice; the rule engine, lighting meta-profiles,
   Windows Dynamic Lighting coexistence and winget install/update of OpenRGB are direction only) (#70).
