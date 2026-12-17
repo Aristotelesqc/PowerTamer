@@ -26,7 +26,8 @@ the displays are off, and lock or suspend events can arrive in any order.
    target are kept until the state becomes `On`, whatever other trigger resolves meanwhile.
 4. **Only the Windows console display signal counts.** A monitor that PowerTamer itself powers
    off over DDC/CI under ADR 0004 is not this signal. Whether Windows reports `Off` then is to
-   be measured. A `tier` rule could cover that case later, but tiers are not yet testable in the interface, so that case is not covered by the first slice.
+   be measured. A `tier` rule could cover that case later, but tiers are not yet testable in
+   the interface, so that case is not covered by the first slice.
 5. **Unknown state at start.** Until startup reconciliation (ADR 0004) gives a display state,
    nothing is sent. The first resolution uses that state.
 6. **Quit and disable still restore.** The final base-profile load of ADR 0032 §6 applies even if
