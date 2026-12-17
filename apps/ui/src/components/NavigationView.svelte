@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
+  import { prefersReducedMotion } from 'svelte/motion';
 
   interface Item {
     id: string;
@@ -35,6 +36,47 @@
       enabledItems[0]?.id,
   );
 
+  let nav: HTMLElement;
+  // The first selection has no previous pill to move from, so it appears without motion.
+  const shown: { id?: string } = {};
+
+  $effect(() => {
+    const next = current;
+    const previous = shown.id;
+    shown.id = next;
+    if (previous !== undefined && next !== undefined && previous !== next && !prefersReducedMotion.current) {
+      moveIndicator(previous, next);
+    }
+  });
+
+  // NavigationView.cpp AnimateSelectionChanged: between items in the same column, the pill
+  // stretches toward the new item, then shrinks onto it. The far edge stays fixed in both phases.
+  function moveIndicator(from: string, to: string): void {
+    const item = (id: string) => nav.querySelector<HTMLElement>(`[data-nav-id="${CSS.escape(id)}"]`);
+    const source = item(from);
+    const target = item(to);
+    if (!source || !target || !target.checkVisibility()) return;
+    const before = source.getBoundingClientRect();
+    const after = target.getBoundingClientRect();
+    const height = Number.parseFloat(getComputedStyle(target, '::before').blockSize);
+    const distance = before.top + before.height / 2 - (after.top + after.height / 2);
+    // Items at another inline position or depth would cross fade in WinUI, which has no such items here.
+    if (before.left !== after.left || !height || Math.abs(distance) < 1) return;
+
+    const token = getComputedStyle(nav);
+    const read = (name: string) => token.getPropertyValue(name).trim();
+    const duration = Number.parseFloat(read('--motion-duration-indicator'));
+    const stretch = Number.parseFloat(read('--motion-duration-indicator-stretch')) / duration;
+    if (!duration || !stretch) return;
+    const start = `0 ${distance}px`;
+    const stretched = `1 ${(Math.abs(distance) + height) / height}`;
+    target.animate([
+      { offset: 0, translate: start, scale: '1 1', easing: read('--motion-ease-indicator-stretch') },
+      { offset: stretch, translate: distance < 0 ? start : '0 0', scale: stretched, easing: read('--motion-ease-indicator-settle') },
+      { offset: 1, translate: '0 0', scale: '1 1' },
+    ], { duration, pseudoElement: '::before' });
+  }
+
   function moveFocus(event: KeyboardEvent & { currentTarget: HTMLButtonElement }): void {
     if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
     if (!['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) return;
@@ -63,7 +105,7 @@
   }
 </script>
 
-<nav class="pt-nav" aria-label={label}>
+<nav class="pt-nav" aria-label={label} bind:this={nav}>
   {#each segments as segment, index (index)}
   {#if segment.group}<p class="pt-nav-heading" id="{headingBase}-{index}">{segment.group}</p>{/if}
   <ul class="pt-nav-list" role="list" aria-labelledby={segment.group ? `${headingBase}-${index}` : undefined}>
@@ -72,6 +114,7 @@
         <button
           class="pt-nav-item"
           type="button"
+          data-nav-id={item.id}
           disabled={item.disabled}
           tabindex={item.id === tabStop ? 0 : -1}
           aria-current={item.id === current ? 'page' : undefined}

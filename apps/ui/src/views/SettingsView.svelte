@@ -3,6 +3,7 @@
   import { listen } from '@tauri-apps/api/event';
   import { getCurrentWindow } from '@tauri-apps/api/window';
   import { onMount, tick } from 'svelte';
+  import { prefersReducedMotion } from 'svelte/motion';
   import Button from '../components/Button.svelte';
   import InfoBar from '../components/InfoBar.svelte';
   import NavigationView from '../components/NavigationView.svelte';
@@ -184,6 +185,25 @@
         }
       });
     }
+  });
+
+  // Windows Settings refreshes the page on a navigation pane selection: the new content
+  // slides up into place as it fades in. The first page and moves between a page and its
+  // subpages appear without it.
+  const shownPage: { id?: string } = {};
+  $effect(() => {
+    const next = navPage;
+    const previous = shownPage.id;
+    shownPage.id = next;
+    if (previous === undefined || previous === next || prefersReducedMotion.current) return;
+    const content = main.querySelector<HTMLElement>(':scope > .rows');
+    if (!content) return;
+    const token = getComputedStyle(content);
+    const read = (name: string) => token.getPropertyValue(name).trim();
+    content.animate([
+      { opacity: 0, translate: `0 ${read('--page-enter-offset')}` },
+      { opacity: 1, translate: '0 0' },
+    ], { duration: Number.parseFloat(read('--motion-duration-slow')), easing: read('--motion-ease-decelerate') });
   });
 
   async function selectPage(id: string): Promise<void> {

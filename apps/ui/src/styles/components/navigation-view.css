@@ -117,6 +117,9 @@
     block-size: var(--nav-indicator-block-size);
     border-radius: var(--radius-full);
     background-color: var(--accent-fill-default);
+
+    /* NavigationView.svelte stretches the pill from its top edge when the selection moves. */
+    transform-origin: center top;
   }
 }
 
@@ -179,14 +182,6 @@
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  .pt-nav-item[aria-current="page"]::before {
-    transition: scale var(--motion-duration-normal) var(--motion-ease-standard);
-
-    @starting-style {
-      scale: 1 var(--nav-indicator-start-scale);
-    }
-  }
-
   .pt-nav-drawer {
     --nav-drawer-offset: -100%;
     --nav-drawer-duration: var(--motion-duration-normal);
