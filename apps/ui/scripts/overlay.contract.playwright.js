@@ -1,5 +1,5 @@
 async (page, {
-  geometry, revision, command, destinations = [0, 1, 2, 3], widths = [960, 600], csp = false,
+  geometry, revision, command, destinations = [0, 1, 2, 3, 4], widths = [960, 600], csp = false,
 } = {}) => {
   // Geometry overlay contract (#205). Installing, selecting and removing the
   // CDP-injected overlay must not move any measured element, must leave it out of

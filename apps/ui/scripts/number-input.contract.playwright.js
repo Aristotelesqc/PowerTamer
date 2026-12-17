@@ -27,7 +27,7 @@ async (page, {
   }
 
   async function setLocale(value) {
-    await go(3, 960);
+    await go(4, 960);
     if (await locale.inputValue() !== value) await locale.selectOption(value);
     await page.waitForFunction((value) => document.documentElement.lang === value, value);
   }
@@ -41,7 +41,7 @@ async (page, {
   }
 
   try {
-    await go(3, 960);
+    await go(4, 960);
     initialLocale = await locale.inputValue();
     for (const lang of locales) {
       await setLocale(lang);

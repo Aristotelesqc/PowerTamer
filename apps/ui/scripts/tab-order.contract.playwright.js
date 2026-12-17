@@ -1,6 +1,6 @@
 async (page, {
   geometry, revision, command,
-  destinations = [{ id: 'status', index: 0 }, { id: 'tiers', index: 1 }, { id: 'keep-awake', index: 2 }, { id: 'general', index: 3 }],
+  destinations = [{ id: 'status', index: 0 }, { id: 'tiers', index: 1 }, { id: 'keep-awake', index: 2 }, { id: 'lighting', index: 3 }, { id: 'general', index: 4 }],
   locales = ['en', 'fr'], widths = [960, 600], textScales = [1, 2],
 } = {}) => {
   // Keyboard focus order contract (#202). On every settings destination, Tab moves
@@ -28,7 +28,7 @@ async (page, {
   }
 
   async function setLocale(value) {
-    await go(3, 960);
+    await go(4, 960);
     if (await locale.inputValue() !== value) await locale.selectOption(value);
     await page.waitForFunction((value) => document.documentElement.lang === value, value);
   }
@@ -42,7 +42,7 @@ async (page, {
   }
 
   try {
-    await go(3, 960);
+    await go(4, 960);
     initialLocale = await locale.inputValue();
     for (const lang of locales) {
       await setLocale(lang);
