@@ -17,16 +17,16 @@ an agent session's own account and have not been reproduced from the repository 
   worktree directories. A worktree the sandbox cannot see looks deleted, and `prune` then removes
   its metadata from `.git/worktrees/`. *Reported.*
 - On Windows, `git worktree remove` can leave a directory behind, typically an
-  `apps/ui/node_modules` skeleton (locked files, pnpm links). Before deleting the leftover
-  directory, confirm `git worktree list` no longer shows it and look inside it: run
-  `git status --untracked-files=all` in the worktree before removing it, and move any user or
-  research file out first. *Reported.*
+  `apps/ui/node_modules` skeleton (locked files, pnpm links). Before removing a worktree, run
+  `git status --untracked-files=all` in it and move any user or research file out. Delete a
+  leftover directory only once `git worktree list` no longer shows it and you have looked inside
+  it. *Reported.*
 
 ## PowerShell quoting
 
-- Quote a bare `--` separator as `'--'`, as `AGENTS.md` and CI already do:
-  `pnpm --dir apps/ui exec tauri build --no-bundle '--' --locked`, and likewise
-  `pnpm --dir apps/ui test:geometry '--' --only <name>`. PowerShell can consume an unquoted `--`.
+- Quote a bare `--` separator that must reach the program as `'--'`, as `apps/ui/AGENTS.md` and
+  CI already do: `pnpm --dir apps/ui exec tauri build --no-bundle '--' --locked`. PowerShell and
+  npm's `.ps1` shims can consume an unquoted `--`.
 - Avoid `python -c "..."` with embedded double quotes: PowerShell's native argument passing can
   strip or split them. Put the code in a script file, or pipe a here-string to `python -`.
 - Prefer directory flags (`git -C <path>`, `pnpm --dir`, `cargo --manifest-path`) to
@@ -36,8 +36,9 @@ an agent session's own account and have not been reproduced from the repository 
 ## UI geometry contracts
 
 - Locally, run only the contracts you need, one at a time:
-  `pnpm --dir apps/ui test:geometry '--' --only <name|tag>` (see
-  [the UI README](../../../apps/ui/README.md)). A full local run has stalled on Windows; CI runs the
+  `pnpm --dir apps/ui run test:geometry -- --only <name|tag>` (see
+  [the UI README](../../../apps/ui/README.md); the runner ignores a literal `--`, so either form
+  works). A full local run has stalled on Windows; CI runs the
   full suite on `windows-latest`. *Stall reported, not reproduced.*
 - Locate pages and controls through a stable attribute, not position (`nth()`): navigation order
   changes between profiles. #289 adds `data-route-id` to navigation items for this; until it
@@ -50,8 +51,9 @@ refuses the local branch because it is not merged into `dev` or `HEAD`. Do not r
 blindly. Check that the local tip is contained in the merged head, which is the merge commit's
 second parent:
 
-```sh
-git merge-base --is-ancestor <local-branch> <merge-commit>^2 && git branch -D <local-branch>
+```powershell
+git merge-base --is-ancestor <local-branch> <merge-commit>^2
+if ($LASTEXITCODE -eq 0) { git branch -D <local-branch> }
 ```
 
 The stacked-merge order (merge the base, retarget, then delete) stays as in `AGENTS.md`.

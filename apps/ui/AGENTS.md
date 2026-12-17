@@ -26,7 +26,7 @@ real capability. A partial page (fewer widgets, fewer controls) is acceptable; i
 in the integrated view is not. Promotion to `main` keeps its own acceptance rules.
 
 Keep Svelte and Tauri shared across modes. Work within the accepted mock and isolation boundaries
-([ADR 0006](../../docs/adr/0006-contracts-protocol-mock.md#5-mock-core-boundary-38),
+([ADR 0006](../../docs/adr/0006-contracts-protocol-mock.md#5-mock-core-boundary--contract-conformance-fixtures),
 [ADR 0018](../../docs/adr/0018-isolated-mock-instance.md)). The core owns authorization,
 persistence and system actions. Changes to accepted architectural invariants require a separate accepted ADR
 before dependent work. Update the design reference and review evidence for ordinary owner-approved

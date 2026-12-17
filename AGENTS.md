@@ -58,14 +58,16 @@ model wrote it, except for links.
 The design sources, promotion cycle, creative design mandate, human-first workflow rules,
 visual review evidence, settings-window and CSS rules and UI checks are in
 [apps/ui/AGENTS.md](apps/ui/AGENTS.md). Read it before any UI, tray or other visual change,
-before work that adds or changes a user-facing entry point, and before reviewing either,
-wherever the files live. Coordinators apply its human-first rules to every cross-slice
-journey. Native builds and captures follow the
+before work that adds, changes or should expose a capability a user reaches, and before
+reviewing either, wherever the files live. Coordinators apply its
+[human-first rules](apps/ui/AGENTS.md#human-first-workflows-and-product-wide-integration) to
+every cross-slice journey. Native builds and captures follow the
 [native validation skill](.agents/skills/powertamer-native-validation/SKILL.md).
 
 Start with the owner's needs and representative scenarios. Explore them in the shared Svelte
 interface, review the workflow with the owner, then refine feasibility and contracts, implement
-and verify the real capability, and explicitly promote each slice. Run focused feasibility
+and verify the real capability, and explicitly promote each slice
+([promotion cycle](apps/ui/AGENTS.md#design-sources-and-promotion)). Run focused feasibility
 research earlier when it can resolve a design question. Use the historical mockup to identify
 intent and compare alternatives. Record deliberate departures and owner decisions in the review.
 Avoid exposing contract fields merely because they exist. Design navigation and cross-module
@@ -279,4 +281,5 @@ cargo test --workspace
 cargo build --release
 ```
 
-UI checks: see [apps/ui/AGENTS.md](apps/ui/AGENTS.md#build-and-test).
+UI checks, Node and pnpm pins and the deep-worktree `CARGO_TARGET_DIR` note: see
+[apps/ui/AGENTS.md](apps/ui/AGENTS.md#build-and-test).

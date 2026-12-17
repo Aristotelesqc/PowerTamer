@@ -34,9 +34,12 @@ Where this skill and those rules disagree, the rules win. This skill is the prac
 - The owner dogfoods a resident real core. Never stop it: no `taskkill /IM powertamer.exe`, no
   `Stop-Process -Name powertamer`, nothing that matches by image name. Stop only the processes
   you started, by the PID you recorded when you started them.
-- Run review builds against an isolated mock core: `powertamer.exe --mock --mock-pipe=<tag>`
-  (`--mock-profile=exploratory` and `--tray` where needed), paired with its own UI, as in
+- Run review builds against an isolated mock core, `powertamer.exe --mock --mock-pipe=<tag>`
+  (`--mock-profile=exploratory` and `--tray` where needed), paired with
+  `powertamer-ui.exe --mock-pipe=<tag>` and the same profile, as in
   [ADR 0018](../../../docs/adr/0018-isolated-mock-instance.md). It coexists with the resident core.
+  `apps/ui/scripts/Capture-MockWindow.ps1 -BinaryDirectory <folder> -OutputDirectory <dir>` does
+  this and stops only the processes it started.
 - A capture on the real core needs the resident instance gone: the core holds a per-session
   single-instance guard. Ask the owner to quit PowerTamer from its tray menu, then start the
   review build; never kill the resident process yourself. Label real-core captures as measured
@@ -45,7 +48,7 @@ Where this skill and those rules disagree, the rules win. This skill is the prac
 ## Captures
 
 - Capture the states the change affects, in the languages, schemes, widths and text scaling that
-  exercise it (for dialogs, earlier runs used French at 480 px and 200 % text). Name and file them
+  exercise it (for dialogs, earlier runs used French at 480 px and 200% text). Name and file them
   as the ui-screenshots README says, with the checks report.
 - Open and look at every image yourself before describing it. Never describe a capture from its
   file name, a test count or another agent's report.
