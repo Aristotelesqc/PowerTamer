@@ -61,7 +61,7 @@ async function start(h, ...sections) {
   await Promise.resolve();
   const request = h.requests.at(-1);
   assert.equal(request.command, 'section_list');
-  assert.deepEqual(request.args.params.sections, ['status', 'general', 'keepAwake', 'tiers']);
+  assert.deepEqual(request.args.params.sections, ['status', 'general', 'keepAwake', 'tiers', 'lighting']);
   assert.deepEqual([...h.events.keys()], ['sections-resynced', 'section-changed']);
   request.resolve({ sections });
   await refresh;

@@ -1369,10 +1369,7 @@ pub fn run(
 
     let clock: Arc<dyn crate::clock::Clock> = Arc::new(SystemClock::new());
     let fs = Arc::new(RealJournalFs);
-    let lighting_dirs = (
-        paths::resolve_config_dir(config_dir_override.clone()),
-        paths::resolve_journal_dir(journal_dir_override.clone()),
-    );
+    let lighting_journal_dir = paths::resolve_journal_dir(journal_dir_override.clone());
     let journal_custom = journal_dir_override.is_some();
     let (journal_label, journal) = match paths::resolve_journal_dir(journal_dir_override) {
         Ok(journal_dir) => {
@@ -1545,6 +1542,15 @@ pub fn run(
             true
         });
     }));
+    // Optional OpenRGB lighting rules (ADR 0032). The worker stays idle until enabled.
+    let lighting = lighting_journal_dir.as_ref().ok().and_then(|journal_dir| {
+        let config = section_config
+            .as_deref()
+            .map(crate::pipe::real::Config::startup_lighting)
+            .unwrap_or_default();
+        crate::lighting::runtime::LightingHandle::start(config, journal_dir, Arc::clone(&logger))
+    });
+    let lighting_link = lighting.as_ref().map(|handle| handle.link());
     let keep_awake_apply = Arc::new(platform::window::KeepAwakeApply::new(logger.clone()));
     let window = keep_awake_apply.clone();
     state.section_observations = Some(observation_tx);
@@ -1555,6 +1561,7 @@ pub fn run(
         competitors,
         refresh,
         window,
+        lighting_link,
         logger.clone(),
     ) {
         Ok(started) => {
@@ -1589,13 +1596,7 @@ pub fn run(
         clock,
         Arc::clone(&logger),
     );
-    if let (Ok(config_dir), Ok(journal_dir)) = &lighting_dirs {
-        runtime.set_lighting(crate::lighting::runtime::LightingHandle::start(
-            config_dir,
-            journal_dir,
-            Arc::clone(&logger),
-        ));
-    }
+    runtime.set_lighting(lighting);
     let exit_code = match platform::window::run_event_loop(
         &logger,
         &mut state,

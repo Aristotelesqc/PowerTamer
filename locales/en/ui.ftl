@@ -4,6 +4,7 @@ ui-startup-failed = The PowerTamer settings window could not open. Try opening i
 ui-navigation = Navigation
 ui-nav-home = Home
 ui-nav-group-automation = Automation
+ui-nav-group-hardware = Hardware
 ui-nav-settings = Settings
 ui-menu = Menu
 ui-close-menu = Close menu

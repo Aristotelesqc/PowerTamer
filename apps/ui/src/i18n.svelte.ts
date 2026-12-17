@@ -11,6 +11,8 @@ import enKeepAwake from '../../../locales/en/keep-awake-settings.ftl?raw';
 import frKeepAwake from '../../../locales/fr/keep-awake-settings.ftl?raw';
 import enTiers from '../../../locales/en/tiers.ftl?raw';
 import frTiers from '../../../locales/fr/tiers.ftl?raw';
+import enLighting from '../../../locales/en/lighting.ftl?raw';
+import frLighting from '../../../locales/fr/lighting.ftl?raw';
 
 type Locale = 'en' | 'fr';
 type MessageArgs = Record<string, string | number>;
@@ -23,8 +25,8 @@ export function createBundle(locale: Locale, source: string): FluentBundle {
 }
 
 const bundles = {
-  en: createBundle('en', [enUi, __PT_EXPLORATION__ ? enMockUi : '', enStatus, enGeneral, enKeepAwake, enTiers].join('\n')),
-  fr: createBundle('fr', [frUi, __PT_EXPLORATION__ ? frMockUi : '', frStatus, frGeneral, frKeepAwake, frTiers].join('\n')),
+  en: createBundle('en', [enUi, __PT_EXPLORATION__ ? enMockUi : '', enStatus, enGeneral, enKeepAwake, enTiers, enLighting].join('\n')),
+  fr: createBundle('fr', [frUi, __PT_EXPLORATION__ ? frMockUi : '', frStatus, frGeneral, frKeepAwake, frTiers, frLighting].join('\n')),
 };
 
 /**

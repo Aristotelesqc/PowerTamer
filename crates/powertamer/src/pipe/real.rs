@@ -8,6 +8,8 @@ use super::*;
 use crate::events::{DisplayState, Observation, PowerSource, UnknownSource, UserPresence};
 use crate::i18n::LocalePreference;
 use crate::keep_awake::{Evidence, Freshness, ObservedContext, PowerFailure, SavedSetting};
+use crate::lighting::config::LightingConfig;
+use crate::lighting::runtime::{LightingLink, Status as LightingStatus};
 use crate::log::{FieldValue, Logger};
 use crate::monitors::identity::{DiscoverySnapshot, MonitorDetails};
 use crate::platform::keep_awake::SectionRefresh;
@@ -208,6 +210,7 @@ pub(crate) struct Pipe {
 }
 
 impl Pipe {
+    #[allow(clippy::too_many_arguments)] // one handle per core service the pipe exposes
     pub(crate) fn start(
         session: Option<u32>,
         config: Option<Arc<Config>>,
@@ -215,6 +218,7 @@ impl Pipe {
         competitors: watch::Receiver<Option<ObservedContext>>,
         refresh: Option<SectionRefresh>,
         window: Window,
+        lighting: Option<LightingLink>,
         logger: Arc<Logger>,
     ) -> io::Result<Self> {
         Self::start_named(
@@ -224,10 +228,12 @@ impl Pipe {
             competitors,
             refresh,
             window,
+            lighting,
             logger,
         )
     }
 
+    #[allow(clippy::too_many_arguments)] // see `start`
     fn start_named(
         (name, session): (String, Option<u32>),
         config: Option<Arc<Config>>,
@@ -235,6 +241,7 @@ impl Pipe {
         competitors: watch::Receiver<Option<ObservedContext>>,
         refresh: Option<SectionRefresh>,
         window: Window,
+        lighting: Option<LightingLink>,
         logger: Arc<Logger>,
     ) -> io::Result<Self> {
         let (stop, stopped) = oneshot::channel();
@@ -258,6 +265,7 @@ impl Pipe {
                                 let mut store =
                                     RealStore::new(config, observations, refresh, window);
                                 store.stopping = worker_stopping;
+                                store.lighting = lighting;
                                 store
                             })
                             .await?;
@@ -374,6 +382,28 @@ async fn serve_resident(
             }
         }
     };
+    let mut lighting = server
+        .lock()
+        .unwrap()
+        .backend
+        .lighting
+        .as_ref()
+        .map(|link| link.status.clone());
+    let publish_lighting = async {
+        let Some(status) = lighting.as_mut() else {
+            return pending::<()>().await;
+        };
+        loop {
+            if status.changed().await.is_err() {
+                pending::<()>().await;
+            }
+            status.borrow_and_update();
+            server
+                .lock()
+                .unwrap()
+                .publish_observation(Section::Lighting);
+        }
+    };
     let publish_tray_saves = async {
         while let Some(TraySave { enabled, permit }) = tray_updates.recv().await {
             let _permit = permit;
@@ -395,7 +425,10 @@ async fn serve_resident(
         }),
         race(
             publish_observations,
-            race(publish_competitors, publish_tray_saves),
+            race(
+                publish_competitors,
+                race(publish_tray_saves, publish_lighting),
+            ),
         ),
     )
     .await
@@ -442,6 +475,7 @@ struct RealStore {
     window: Window,
     competitors: Option<Vec<Value>>,
     refresh: Option<SectionRefresh>,
+    lighting: Option<LightingLink>,
 }
 
 impl RealStore {
@@ -487,6 +521,7 @@ impl RealStore {
             window,
             competitors: None,
             refresh,
+            lighting: None,
         }
     }
 
@@ -510,6 +545,11 @@ impl RealStore {
             })),
             Section::General => object(json!({"locale_scope": LOCALE_SCOPE})),
             Section::Monitors => monitors_context(self.observations.monitors.as_ref()),
+            Section::Lighting => self
+                .lighting
+                .as_ref()
+                .map_or_else(LightingStatus::default, |link| link.status.borrow().clone())
+                .to_context(),
             _ => Default::default(),
         };
         SectionSnapshot {
@@ -628,11 +668,65 @@ impl RealStore {
     }
 
     fn demand(&self, section: Section) {
+        if section == Section::Lighting
+            && let Some(lighting) = &self.lighting
+        {
+            lighting.refresh();
+        }
         if section == Section::KeepAwake
             && let Some(refresh) = &self.refresh
         {
             refresh.request();
         }
+    }
+}
+
+impl RealStore {
+    /// `lighting.refresh` and `lighting.capture` ask the lighting worker; the result arrives
+    /// through the published status (ADR 0032 section 7).
+    fn lighting_action(
+        &mut self,
+        snapshot: &SectionSnapshot,
+        params: ActionParams,
+    ) -> RpcResult<Mutation<Self>> {
+        let allowed = snapshot
+            .actions
+            .iter()
+            .find(|action| action.action_id == params.action_id)
+            .ok_or_else(|| unavailable("unknown_action"))?;
+        if !allowed.allowed {
+            return Err(unavailable(
+                allowed
+                    .unavailable_reason
+                    .as_deref()
+                    .unwrap_or("action_unavailable"),
+            ));
+        }
+        check_revision(snapshot.revision, params.expected_revision)?;
+        let link = self
+            .lighting
+            .clone()
+            .ok_or_else(|| unavailable("lighting_unavailable"))?;
+        match params.action_id.as_str() {
+            "lighting.refresh" => link.refresh(),
+            _ => {
+                let name = params
+                    .params
+                    .as_object()
+                    .filter(|args| args.len() == 1)
+                    .and_then(|args| args.get("name"))
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| RpcError::new(ErrorCode::InvalidParams))?;
+                if !link.capture(name) {
+                    return Err(RpcError::new(ErrorCode::InvalidParams));
+                }
+            }
+        }
+        Ok(Mutation::Deferred(Box::new(move || {
+            Box::new(move |server, request| {
+                server.changed(request, server.backend.snapshot(Section::Lighting))
+            })
+        })))
     }
 }
 
@@ -719,6 +813,13 @@ impl Sections for RealStore {
                             }
                         }
                         state.settings = settings;
+                        if section == Section::Lighting
+                            && let Some(lighting) = &backend.lighting
+                        {
+                            lighting.configure(LightingConfig::from_values(&values_only(
+                                &backend.sections[&section].settings,
+                            )));
+                        }
                         if section == Section::KeepAwake {
                             if matches!(apply_outcome, ApplyOutcome::Uncertain(_)) {
                                 backend.await_keep_awake_observation(apply_generation);
@@ -783,7 +884,16 @@ impl Sections for RealStore {
     }
 
     fn action(&mut self, params: ActionParams) -> RpcResult<Mutation<Self>> {
-        let snapshot = self.snapshot(section_from_name(&params.section)?);
+        let section = section_from_name(&params.section)?;
+        let snapshot = self.snapshot(section);
+        if section == Section::Lighting
+            && matches!(
+                params.action_id.as_str(),
+                "lighting.refresh" | "lighting.capture"
+            )
+        {
+            return self.lighting_action(&snapshot, params);
+        }
         self.patch(action_patch(&snapshot, params)?)
     }
 }

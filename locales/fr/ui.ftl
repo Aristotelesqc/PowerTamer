@@ -4,6 +4,7 @@ ui-startup-failed = Impossible d’ouvrir la fenêtre des paramètres de PowerTa
 ui-navigation = Navigation
 ui-nav-home = Accueil
 ui-nav-group-automation = Automatisation
+ui-nav-group-hardware = Matériel
 ui-nav-settings = Paramètres
 ui-menu = Menu
 ui-close-menu = Fermer le menu

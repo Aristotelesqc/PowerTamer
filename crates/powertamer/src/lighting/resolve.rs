@@ -1,21 +1,12 @@
 //! Pure target resolution and the "send only on change" controller (ADR 0032 section 4,
 //! ADR 0033).
 
-use super::config::{LightingConfig, Trigger};
+use super::config::LightingConfig;
 
 /// Observations that can activate a rule. Display-off is the only one wired so far.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Observed {
     pub display_off: bool,
-}
-
-/// Highest priority first (ADR 0033 item 1).
-const PRIORITY: [Trigger; 1] = [Trigger::DisplayOff];
-
-fn active(trigger: Trigger, observed: &Observed) -> bool {
-    match trigger {
-        Trigger::DisplayOff => observed.display_off,
-    }
 }
 
 /// Returns the profile that should be loaded, or `None` when the integration is off.
@@ -24,12 +15,11 @@ pub fn resolve(config: &LightingConfig, observed: &Observed) -> Option<String> {
         return None;
     }
     let base = config.base_profile.as_ref()?;
-    for trigger in PRIORITY {
-        if active(trigger, observed)
-            && let Some(rule) = config.rules.iter().find(|rule| rule.trigger == trigger)
-        {
-            return Some(rule.profile.clone());
-        }
+    // Highest priority first (ADR 0033 item 1). Display-off is the only trigger so far.
+    if observed.display_off
+        && let Some(profile) = &config.display_off_profile
+    {
+        return Some(profile.clone());
     }
     Some(base.clone())
 }
@@ -68,16 +58,12 @@ impl Controller {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::lighting::config::Rule;
 
     fn config() -> LightingConfig {
         LightingConfig {
             enabled: true,
             base_profile: Some("Jour".into()),
-            rules: vec![Rule {
-                trigger: Trigger::DisplayOff,
-                profile: "Nuit".into(),
-            }],
+            display_off_profile: Some("Nuit".into()),
             ..LightingConfig::default()
         }
     }
@@ -102,7 +88,7 @@ mod tests {
     #[test]
     fn display_off_without_rule_keeps_base() {
         let mut config = config();
-        config.rules.clear();
+        config.display_off_profile = None;
         assert_eq!(resolve(&config, &OFF).as_deref(), Some("Jour"));
     }
 

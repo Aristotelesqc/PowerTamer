@@ -58,7 +58,9 @@ pub(crate) fn unavailable(reason: &str) -> RpcError {
 
 pub(crate) fn scope(section: Section) -> Scope {
     match section {
-        Section::Status | Section::General | Section::KeepAwake => Scope::Session,
+        Section::Status | Section::General | Section::KeepAwake | Section::Lighting => {
+            Scope::Session
+        }
         _ => Scope::Machine,
     }
 }
@@ -89,6 +91,7 @@ pub(crate) fn actions(section: Section, reason: Option<&str>) -> Vec<Action> {
             "monitors.restore_now",
             "monitors.forget_record",
         ],
+        Section::Lighting => &["lighting.refresh", "lighting.capture"],
         _ => &[],
     };
     actions
@@ -102,6 +105,8 @@ pub(crate) fn actions(section: Section, reason: Option<&str>) -> Vec<Action> {
                     | "general.set_theme"
                     | "monitors.set_layout_scale"
                     | "monitors.set_layout_anchor"
+                    | "lighting.refresh"
+                    | "lighting.capture"
             );
             let unavailable = if action_id == "general.set_tray_enabled" {
                 Some(TRAY_VISIBILITY_UNAVAILABLE)
@@ -195,6 +200,9 @@ pub(crate) fn apply_patch(
     if section == Section::Tiers {
         validate_tier_values(&resolve(section, revision, candidate, None))?;
     }
+    if section == Section::Lighting {
+        validate_lighting_values(&resolve(section, revision, candidate, None))?;
+    }
     Ok(())
 }
 
@@ -255,6 +263,8 @@ enum Rule {
     /// Which edge of neighbouring monitors stays aligned in real size when Windows shows no exact
     /// alignment: start (top, or left when stacked vertically), center or end (bottom, or right).
     LayoutAnchor,
+    /// An OpenRGB profile name chosen by the user. Empty means not chosen (ADR 0032 section 2).
+    ProfileName,
     Integer {
         default: Option<u64>,
         min: u64,
@@ -320,6 +330,23 @@ fn fields(section: Section) -> &'static [Field] {
                 layer: PolicyLayer::HardwareBaseline,
             },
         ],
+        Section::Lighting => &[
+            Field {
+                key: "enabled",
+                rule: Rule::Boolean,
+                layer: PolicyLayer::HardwareBaseline,
+            },
+            Field {
+                key: "base_profile",
+                rule: Rule::ProfileName,
+                layer: PolicyLayer::HardwareBaseline,
+            },
+            Field {
+                key: "display_off_profile",
+                rule: Rule::ProfileName,
+                layer: PolicyLayer::HardwareBaseline,
+            },
+        ],
         Section::KeepAwake => &[Field {
             key: "enabled",
             rule: Rule::Boolean,
@@ -357,6 +384,7 @@ impl Field {
             Rule::Locale | Rule::Theme => json!("system"),
             Rule::LayoutScale => json!("physical"),
             Rule::LayoutAnchor => json!("start"),
+            Rule::ProfileName => json!(""),
             Rule::Integer { default, .. } => json!(default),
             Rule::Decimal { default, .. } => json!(default),
         }
@@ -392,6 +420,14 @@ impl Field {
                 return Ok(());
             }
             Rule::LayoutAnchor => json!({"allowed_values": ["start", "center", "end"]}),
+            Rule::ProfileName
+                if value.as_str().is_some_and(|name| {
+                    name.is_empty() || crate::lighting::client::valid_profile_name(name)
+                }) =>
+            {
+                return Ok(());
+            }
+            Rule::ProfileName => json!({"constraint": "profile_name", "max_bytes": 255}),
             Rule::Integer { default, min, max } => {
                 if (value.is_null() && default.is_none())
                     || value.as_u64().is_some_and(|n| (min..=max).contains(&n))
@@ -436,6 +472,19 @@ fn valid_locale(locale: &str) -> bool {
         (part.len() == 2 && alpha(part))
             || (part.len() == 3 && part.bytes().all(|b| b.is_ascii_digit()))
     }) && parts.next().is_none()
+}
+
+/// Lighting control needs a base profile to restore the lighting (ADR 0032 section 2).
+fn validate_lighting_values(settings: &DesiredSettings) -> RpcResult<()> {
+    let enabled = settings.values["enabled"].value == json!(true);
+    let base = settings.values["base_profile"].value.as_str().unwrap_or("");
+    if enabled && base.is_empty() {
+        return Err(RpcError::with_details(
+            ErrorCode::InvariantViolation,
+            json!({"field": "base_profile", "constraint": "base_profile_required"}),
+        ));
+    }
+    Ok(())
 }
 
 use crate::tiers::settings::{BUSY_CORE_GAP, valid_busy_core_hysteresis};

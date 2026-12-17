@@ -105,8 +105,52 @@ impl MockStore {
     }
 
     pub(crate) fn action(&mut self, params: ActionParams) -> RpcResult<SectionSnapshot> {
-        let section = &self.sections[&section_from_name(&params.section)?];
+        let key = section_from_name(&params.section)?;
+        let section = &self.sections[&key];
+        if key == Section::Lighting
+            && matches!(
+                params.action_id.as_str(),
+                "lighting.refresh" | "lighting.capture"
+            )
+        {
+            return self.lighting_action(params);
+        }
         self.patch(action_patch(&section.snapshot, params)?)
+    }
+
+    /// Simulated OpenRGB: refresh changes nothing, capture adds a profile to the list.
+    fn lighting_action(&mut self, params: ActionParams) -> RpcResult<SectionSnapshot> {
+        let section = self.sections.get_mut(&Section::Lighting).unwrap();
+        if let Some(reason) = section
+            .snapshot
+            .actions
+            .iter()
+            .find(|action| action.action_id == params.action_id)
+            .and_then(|action| action.unavailable_reason.clone())
+        {
+            return Err(unavailable(&reason));
+        }
+        check_revision(section.snapshot.revision, params.expected_revision)?;
+        if params.action_id == "lighting.capture" {
+            let name = params
+                .params
+                .as_object()
+                .filter(|args| args.len() == 1)
+                .and_then(|args| args.get("name"))
+                .and_then(Value::as_str)
+                .filter(|name| crate::lighting::client::valid_profile_name(name))
+                .ok_or_else(|| RpcError::new(ErrorCode::InvalidParams))?
+                .to_owned();
+            let context = &mut section.snapshot.observed_context;
+            if let Some(Value::Array(profiles)) = context.get_mut("profiles")
+                && !profiles.iter().any(|known| known == &json!(name))
+            {
+                profiles.push(json!(name));
+            }
+            context.insert("last_capture".into(), json!({"name": name, "error": null}));
+            section.snapshot.revision += 1;
+        }
+        Ok(section.snapshot.clone())
     }
 
     #[cfg(powertamer_mock)]
@@ -272,6 +316,7 @@ impl MockSection {
             Section::KeepAwake => json!({"competing_keep_awake": null}),
             Section::General => json!({"locale_scope": LOCALE_SCOPE}),
             Section::Monitors => Value::Object(mock_monitors(scenario)),
+            Section::Lighting => mock_lighting(scenario),
             _ => json!({}),
         };
         observed["simulated"] = json!(true);
@@ -383,6 +428,22 @@ impl Scenario {
 /// Simulated `monitors.observed_context`, in the resident core's shape. Normal shows two
 /// unambiguous monitors and one clone-mode display; Unknown has not discovered yet; Degraded
 /// reports a failed enumeration; the other scenarios found no monitor.
+/// Simulated OpenRGB: reachable with a few profiles in the normal scenario.
+fn mock_lighting(scenario: Scenario) -> Value {
+    if matches!(scenario, Scenario::Normal) {
+        json!({
+            "server": "reachable", "protocol_version": 6, "active_profile_supported": true,
+            "profiles": ["Rainbow", "Static white", "All off", "Gaming"],
+            "last_load": null, "restore_owed": false, "last_capture": null,
+        })
+    } else {
+        json!({
+            "server": "unreachable", "protocol_version": null, "active_profile_supported": false,
+            "profiles": null, "last_load": null, "restore_owed": false, "last_capture": null,
+        })
+    }
+}
+
 fn mock_monitors(scenario: Scenario) -> serde_json::Map<String, Value> {
     use crate::monitors::identity::{
         AmbiguousDisplay, DiscoveredMonitor, DiscoverySnapshot, DisplayMode, MonitorDetails,

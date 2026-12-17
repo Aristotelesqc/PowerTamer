@@ -32,6 +32,7 @@ fn main() {
         "section_list",
         "section_get",
         "section_patch",
+        "section_action",
     ];
     const MOCK_COMMANDS: &[&str] = &[
         "get_shell_state",
@@ -39,6 +40,7 @@ fn main() {
         "section_list",
         "section_get",
         "section_patch",
+        "section_action",
         "exploration_admission",
         "exploration_get",
         "exploration_set",

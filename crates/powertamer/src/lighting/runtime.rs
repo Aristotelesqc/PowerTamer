@@ -4,12 +4,14 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::{self, Sender};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use tokio::sync::watch;
 
-use super::client::{Client, ClientError, LoadOutcome, Timeouts};
-use super::config::{self, LightingConfig};
+use super::client::{Client, ClientError, LoadOutcome, Timeouts, valid_profile_name};
+use super::config::LightingConfig;
 use super::resolve::{Controller, Observed};
 use crate::events::DisplayState;
 use crate::journal::store::{temp_path_for, write_atomic_replace_file};
@@ -17,11 +19,52 @@ use crate::log::{FieldValue, Logger};
 
 /// How long the core waits for the final restore at shutdown.
 const SHUTDOWN_WAIT: Duration = Duration::from_millis(2500);
+/// A refresh asked less than this after the previous one is skipped.
+const REFRESH_MIN_INTERVAL: Duration = Duration::from_secs(3);
 const STATE_SCHEMA: u32 = 1;
 
 enum Event {
     Display(DisplayState),
+    Configure(LightingConfig),
+    Refresh,
+    Capture(String),
     Shutdown(Sender<()>),
+}
+
+/// What the Lighting page shows about the OpenRGB side (`lighting.observed_context`).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Status {
+    /// `unknown` until the first probe, then `reachable`, `unreachable`, `unsupported_version`
+    /// or `error`.
+    pub server: &'static str,
+    pub protocol_version: Option<u32>,
+    pub active_profile_supported: bool,
+    pub profiles: Option<Vec<String>>,
+    /// Outcome code of the last load: `verified`, `requested_unverified`,
+    /// `active_profile_differs` or an error code.
+    pub last_load: Option<&'static str>,
+    pub restore_owed: bool,
+    /// Name and error code of the last capture request.
+    pub last_capture: Option<(String, Option<&'static str>)>,
+}
+
+impl Status {
+    pub fn to_context(&self) -> serde_json::Map<String, Value> {
+        let Value::Object(map) = json!({
+            "server": if self.server.is_empty() { "unknown" } else { self.server },
+            "protocol_version": self.protocol_version,
+            "active_profile_supported": self.active_profile_supported,
+            "profiles": self.profiles,
+            "last_load": self.last_load,
+            "restore_owed": self.restore_owed,
+            "last_capture": self.last_capture.as_ref().map(|(name, error)| json!({
+                "name": name, "error": error,
+            })),
+        }) else {
+            unreachable!("static object literal")
+        };
+        map
+    }
 }
 
 /// Owed-restore record (ADR 0032 section 5). Written before any load that leaves the base
@@ -34,37 +77,51 @@ struct OwedState {
     port: Option<u16>,
 }
 
-pub struct LightingHandle {
+/// Cloneable access for the section pipe: configure, request actions and observe the status.
+#[derive(Clone)]
+pub struct LightingLink {
     tx: Sender<Event>,
+    pub status: watch::Receiver<Status>,
+}
+
+impl LightingLink {
+    pub fn configure(&self, config: LightingConfig) {
+        let _ = self.tx.send(Event::Configure(config));
+    }
+
+    /// Asks for a fresh probe of the OpenRGB server (throttled by the worker).
+    pub fn refresh(&self) {
+        let _ = self.tx.send(Event::Refresh);
+    }
+
+    /// Asks OpenRGB to save its current lighting under `name`. Explicit user action only.
+    pub fn capture(&self, name: &str) -> bool {
+        valid_profile_name(name) && self.tx.send(Event::Capture(name.to_owned())).is_ok()
+    }
+}
+
+pub struct LightingHandle {
+    link: LightingLink,
 }
 
 impl LightingHandle {
-    /// Starts the worker when the integration is enabled or a restore is owed.
-    pub fn start(config_dir: &Path, journal_dir: &Path, logger: Arc<Logger>) -> Option<Self> {
-        let config = match LightingConfig::load(&config::config_path(config_dir)) {
-            Ok(config) => config,
-            Err(err) => {
-                logger.warn(
-                    "lighting_config_rejected",
-                    &[("reason", FieldValue::Str(&format!("{err:?}")))],
-                );
-                LightingConfig::default()
-            }
-        };
+    /// Starts the worker. It stays idle until it is enabled or a restore is owed.
+    pub fn start(config: LightingConfig, journal_dir: &Path, logger: Arc<Logger>) -> Option<Self> {
         let state_path = journal_dir.join("lighting-state.json");
         let owed = read_state(&state_path);
-        if !config.enabled && owed.owed_base.is_none() {
-            return None;
-        }
         let (tx, rx) = mpsc::channel();
+        let (status_tx, status_rx) = watch::channel(Status::default());
         let spawned = std::thread::Builder::new()
             .name("powertamer-lighting".to_owned())
             .spawn(move || {
-                let mut engine = Engine::new(config, state_path, RealBackend, logger);
+                let mut engine = Engine::new(config, state_path, RealBackend, logger, status_tx);
                 engine.startup(owed);
                 while let Ok(event) = rx.recv() {
                     match event {
                         Event::Display(state) => engine.on_display(state),
+                        Event::Configure(config) => engine.configure(config),
+                        Event::Refresh => engine.refresh(),
+                        Event::Capture(name) => engine.capture(&name),
                         Event::Shutdown(ack) => {
                             engine.shutdown();
                             let _ = ack.send(());
@@ -73,26 +130,43 @@ impl LightingHandle {
                     }
                 }
             });
-        spawned.ok().map(|_| Self { tx })
+        spawned.ok().map(|_| Self {
+            link: LightingLink {
+                tx,
+                status: status_rx,
+            },
+        })
+    }
+
+    pub fn link(&self) -> LightingLink {
+        self.link.clone()
     }
 
     /// Non-blocking: forwards a console display state change.
     pub fn display_state(&self, state: DisplayState) {
-        let _ = self.tx.send(Event::Display(state));
+        let _ = self.link.tx.send(Event::Display(state));
     }
 }
 
 impl Drop for LightingHandle {
     fn drop(&mut self) {
         let (ack_tx, ack_rx) = mpsc::channel();
-        if self.tx.send(Event::Shutdown(ack_tx)).is_ok() {
+        if self.link.tx.send(Event::Shutdown(ack_tx)).is_ok() {
             let _ = ack_rx.recv_timeout(SHUTDOWN_WAIT);
         }
     }
 }
 
+struct Probe {
+    version: u32,
+    active_profile_supported: bool,
+    profiles: Vec<String>,
+}
+
 trait Backend {
     fn load(&mut self, port: u16, name: &str) -> Result<LoadOutcome, ClientError>;
+    fn probe(&mut self, port: u16) -> Result<Probe, ClientError>;
+    fn save(&mut self, port: u16, name: &str) -> Result<(), ClientError>;
 }
 
 struct RealBackend;
@@ -100,6 +174,19 @@ struct RealBackend;
 impl Backend for RealBackend {
     fn load(&mut self, port: u16, name: &str) -> Result<LoadOutcome, ClientError> {
         Client::connect(port, Timeouts::default())?.load_profile(name)
+    }
+
+    fn probe(&mut self, port: u16) -> Result<Probe, ClientError> {
+        let mut client = Client::connect(port, Timeouts::default())?;
+        Ok(Probe {
+            version: client.version(),
+            active_profile_supported: client.supports_active_profile(),
+            profiles: client.profile_list()?,
+        })
+    }
+
+    fn save(&mut self, port: u16, name: &str) -> Result<(), ClientError> {
+        Client::connect(port, Timeouts::default())?.save_profile(name)
     }
 }
 
@@ -110,6 +197,8 @@ struct Engine<B: Backend> {
     state_path: PathBuf,
     backend: B,
     logger: Arc<Logger>,
+    status: watch::Sender<Status>,
+    last_refresh: Option<Instant>,
 }
 
 fn read_state(path: &Path) -> OwedState {
@@ -120,8 +209,22 @@ fn read_state(path: &Path) -> OwedState {
         .unwrap_or_default()
 }
 
+fn server_state(error: &ClientError) -> &'static str {
+    match error {
+        ClientError::Connect(_) => "unreachable",
+        ClientError::Unsupported => "unsupported_version",
+        _ => "error",
+    }
+}
+
 impl<B: Backend> Engine<B> {
-    fn new(config: LightingConfig, state_path: PathBuf, backend: B, logger: Arc<Logger>) -> Self {
+    fn new(
+        config: LightingConfig,
+        state_path: PathBuf,
+        backend: B,
+        logger: Arc<Logger>,
+        status: watch::Sender<Status>,
+    ) -> Self {
         Self {
             config,
             controller: Controller::default(),
@@ -129,7 +232,17 @@ impl<B: Backend> Engine<B> {
             state_path,
             backend,
             logger,
+            status,
+            last_refresh: None,
         }
+    }
+
+    fn update(&self, change: impl FnOnce(&mut Status)) {
+        self.status.send_if_modified(|status| {
+            let before = status.clone();
+            change(status);
+            *status != before
+        });
     }
 
     fn write_state(&self, owed_base: Option<&str>) -> bool {
@@ -158,7 +271,13 @@ impl<B: Backend> Engine<B> {
                 self.write_state(None);
                 self.log("lighting_owed_restore", "ok");
             }
-            Err(err) => self.log("lighting_owed_restore", err.code()),
+            Err(err) => {
+                self.log("lighting_owed_restore", err.code());
+                self.update(|status| {
+                    status.server = server_state(&err);
+                    status.restore_owed = true;
+                });
+            }
         }
     }
 
@@ -168,9 +287,60 @@ impl<B: Backend> Engine<B> {
             DisplayState::On => self.observed.display_off = false,
             DisplayState::Dimmed => return,
         }
+        self.evaluate();
+    }
+
+    fn evaluate(&mut self) {
         if let Some(target) = self.controller.next(&self.config, &self.observed) {
             self.apply(&target);
         }
+    }
+
+    /// New settings from the section. Turning the integration off restores the base profile
+    /// once if PowerTamer still owns a change (ADR 0032 section 6).
+    fn configure(&mut self, config: LightingConfig) {
+        if self.config.enabled && !config.enabled && self.controller.restore_owed() {
+            self.shutdown();
+        }
+        self.config = config;
+        if self.config.enabled {
+            self.evaluate();
+        }
+    }
+
+    fn refresh(&mut self) {
+        if self
+            .last_refresh
+            .is_some_and(|at| at.elapsed() < REFRESH_MIN_INTERVAL)
+        {
+            return;
+        }
+        self.last_refresh = Some(Instant::now());
+        match self.backend.probe(self.config.port) {
+            Ok(probe) => self.update(|status| {
+                status.server = "reachable";
+                status.protocol_version = Some(probe.version);
+                status.active_profile_supported = probe.active_profile_supported;
+                status.profiles = Some(probe.profiles);
+            }),
+            Err(err) => {
+                self.log("lighting_probe", err.code());
+                self.update(|status| {
+                    status.server = server_state(&err);
+                    status.profiles = None;
+                });
+            }
+        }
+    }
+
+    fn capture(&mut self, name: &str) {
+        let error = self.backend.save(self.config.port, name).err().map(|err| {
+            self.log("lighting_capture", err.code());
+            err.code()
+        });
+        self.last_refresh = None;
+        self.refresh();
+        self.update(|status| status.last_capture = Some((name.to_owned(), error)));
     }
 
     fn apply(&mut self, target: &str) {
@@ -195,6 +365,12 @@ impl<B: Backend> Engine<B> {
                     LoadOutcome::Mismatch(_) => "active_profile_differs",
                 };
                 self.log("lighting_load", code);
+                let owed = self.controller.restore_owed();
+                self.update(|status| {
+                    status.server = "reachable";
+                    status.last_load = Some(code);
+                    status.restore_owed = owed;
+                });
             }
             Err(err) => {
                 self.log("lighting_load", err.code());
@@ -202,11 +378,17 @@ impl<B: Backend> Engine<B> {
                     "lighting_load_failed",
                     &[("detail", FieldValue::Str(&err.to_string()))],
                 );
+                let owed = self.controller.restore_owed() || !is_base;
+                self.update(|status| {
+                    status.server = server_state(&err);
+                    status.last_load = Some(err.code());
+                    status.restore_owed = owed;
+                });
             }
         }
     }
 
-    /// Final restore on quit, bounded by the client timeouts.
+    /// Final restore on quit or disable, bounded by the client timeouts.
     fn shutdown(&mut self) {
         if !self.controller.restore_owed() {
             return;
@@ -225,7 +407,6 @@ impl<B: Backend> Engine<B> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::lighting::config::{Rule, Trigger};
     use std::cell::RefCell;
     use std::rc::Rc;
 
@@ -242,11 +423,27 @@ mod tests {
             self.calls.borrow_mut().push(name.to_owned());
             Ok(LoadOutcome::RequestedUnverified)
         }
+
+        fn probe(&mut self, _port: u16) -> Result<Probe, ClientError> {
+            if *self.fail.borrow() {
+                return Err(ClientError::Unsupported);
+            }
+            Ok(Probe {
+                version: 6,
+                active_profile_supported: true,
+                profiles: vec!["Jour".into(), "Nuit".into()],
+            })
+        }
+
+        fn save(&mut self, _port: u16, name: &str) -> Result<(), ClientError> {
+            self.calls.borrow_mut().push(format!("save:{name}"));
+            Ok(())
+        }
     }
 
     type Shared = (Rc<RefCell<Vec<String>>>, Rc<RefCell<bool>>);
 
-    fn engine(dir: &str) -> (Engine<Fake>, Shared, PathBuf) {
+    fn engine(dir: &str) -> (Engine<Fake>, Shared, PathBuf, watch::Receiver<Status>) {
         let path = std::env::temp_dir().join(format!("pt-lighting-{dir}-{}", std::process::id()));
         std::fs::create_dir_all(&path).unwrap();
         let state = path.join("lighting-state.json");
@@ -254,10 +451,7 @@ mod tests {
         let config = LightingConfig {
             enabled: true,
             base_profile: Some("Jour".into()),
-            rules: vec![Rule {
-                trigger: Trigger::DisplayOff,
-                profile: "Nuit".into(),
-            }],
+            display_off_profile: Some("Nuit".into()),
             ..LightingConfig::default()
         };
         let calls = Rc::new(RefCell::new(Vec::new()));
@@ -266,35 +460,40 @@ mod tests {
             calls: Rc::clone(&calls),
             fail: Rc::clone(&fail),
         };
+        let (status_tx, status_rx) = watch::channel(Status::default());
         let engine = Engine::new(
             config,
             state.clone(),
             backend,
             Arc::new(Logger::open(&path).unwrap()),
+            status_tx,
         );
-        (engine, (calls, fail), state)
+        (engine, (calls, fail), state, status_rx)
     }
 
     #[test]
     fn off_then_on_loads_night_then_day_and_clears_state() {
-        let (mut engine, (calls, _), state) = engine("cycle");
+        let (mut engine, (calls, _), state, status) = engine("cycle");
         engine.on_display(DisplayState::Off);
         assert_eq!(read_state(&state).owed_base.as_deref(), Some("Jour"));
+        assert!(status.borrow().restore_owed);
         engine.on_display(DisplayState::Dimmed);
         engine.on_display(DisplayState::Off);
         engine.on_display(DisplayState::On);
         assert_eq!(*calls.borrow(), vec!["Nuit", "Jour"]);
         assert_eq!(read_state(&state).owed_base, None);
+        assert!(!status.borrow().restore_owed);
     }
 
     #[test]
     fn unreachable_openrgb_keeps_restore_owed_and_retries_on_next_event() {
-        let (mut engine, (calls, fail), state) = engine("fail");
+        let (mut engine, (calls, fail), state, status) = engine("fail");
         engine.on_display(DisplayState::Off);
         *fail.borrow_mut() = true;
         engine.on_display(DisplayState::On);
         assert_eq!(*calls.borrow(), vec!["Nuit"]);
         assert_eq!(read_state(&state).owed_base.as_deref(), Some("Jour"));
+        assert_eq!(status.borrow().server, "error");
         *fail.borrow_mut() = false;
         engine.on_display(DisplayState::On);
         assert_eq!(*calls.borrow(), vec!["Nuit", "Jour"]);
@@ -303,24 +502,27 @@ mod tests {
 
     #[test]
     fn restart_with_owed_restore_loads_base_once() {
-        let (mut engine, (calls, _), state) = engine("restart");
+        let (mut engine, (calls, _), state, _) = engine("restart");
         engine.on_display(DisplayState::Off);
         let owed = read_state(&state);
-        let (mut next, (next_calls, _), _) = engine_with_state("restart2", &state);
+        let (mut next, (next_calls, _), _, _) = engine_with_state("restart2", &state);
         next.startup(owed);
         assert_eq!(*next_calls.borrow(), vec!["Jour"]);
         assert_eq!(calls.borrow().len(), 1);
     }
 
-    fn engine_with_state(dir: &str, state: &Path) -> (Engine<Fake>, Shared, PathBuf) {
-        let (mut engine, shared, _) = engine(dir);
+    fn engine_with_state(
+        dir: &str,
+        state: &Path,
+    ) -> (Engine<Fake>, Shared, PathBuf, watch::Receiver<Status>) {
+        let (mut engine, shared, _, status) = engine(dir);
         engine.state_path = state.to_path_buf();
-        (engine, shared, state.to_path_buf())
+        (engine, shared, state.to_path_buf(), status)
     }
 
     #[test]
     fn shutdown_restores_only_when_owed() {
-        let (mut engine, (calls, _), _) = engine("shutdown");
+        let (mut engine, (calls, _), _, _) = engine("shutdown");
         engine.shutdown();
         assert!(calls.borrow().is_empty());
         engine.on_display(DisplayState::Off);
@@ -330,8 +532,55 @@ mod tests {
 
     #[test]
     fn startup_display_on_sends_nothing() {
-        let (mut engine, (calls, _), _) = engine("startup");
+        let (mut engine, (calls, _), _, _) = engine("startup");
         engine.on_display(DisplayState::On);
         assert!(calls.borrow().is_empty());
+    }
+
+    #[test]
+    fn disabling_restores_the_base_profile_once() {
+        let (mut engine, (calls, _), _, _) = engine("disable");
+        engine.on_display(DisplayState::Off);
+        engine.configure(LightingConfig::default());
+        assert_eq!(*calls.borrow(), vec!["Nuit", "Jour"]);
+        engine.on_display(DisplayState::On);
+        assert_eq!(calls.borrow().len(), 2);
+    }
+
+    #[test]
+    fn enabling_while_displays_are_off_applies_the_rule() {
+        let (mut engine, (calls, _), _, _) = engine("enable");
+        engine.configure(LightingConfig::default());
+        engine.on_display(DisplayState::Off);
+        assert!(calls.borrow().is_empty());
+        engine.configure(LightingConfig {
+            enabled: true,
+            base_profile: Some("Jour".into()),
+            display_off_profile: Some("Nuit".into()),
+            ..LightingConfig::default()
+        });
+        assert_eq!(*calls.borrow(), vec!["Nuit"]);
+    }
+
+    #[test]
+    fn refresh_reports_profiles_and_is_throttled() {
+        let (mut engine, (_, fail), _, status) = engine("refresh");
+        engine.refresh();
+        assert_eq!(status.borrow().server, "reachable");
+        assert_eq!(status.borrow().profiles.as_ref().map(Vec::len), Some(2));
+        *fail.borrow_mut() = true;
+        engine.refresh();
+        assert_eq!(status.borrow().server, "reachable");
+    }
+
+    #[test]
+    fn capture_saves_then_refreshes_and_records_the_outcome() {
+        let (mut engine, (calls, _), _, status) = engine("capture");
+        engine.capture("Capture 1");
+        assert_eq!(*calls.borrow(), vec!["save:Capture 1"]);
+        assert_eq!(
+            status.borrow().last_capture,
+            Some(("Capture 1".to_owned(), None))
+        );
     }
 }
