@@ -200,7 +200,7 @@
   /* AccentControlElevationBorderBrush: ControlStrokeColorOnAccentDefault on the top and sides,
      ControlStrokeColorOnAccentSecondary on the bottom edge (the brush is flipped, ScaleY -1). */
   --stroke-accent: #ffffff14;
-  --stroke-accent-elevation: light-dark(#00000066, #00000023);
+  --stroke-accent-elevation: light-dark(#0006, #00000023);
   /* ControlStrongStrokeColorDefault */
   --stroke-control-strong: light-dark(#00000072, #ffffff8b);
   /* ControlStrongStrokeColorDisabled */

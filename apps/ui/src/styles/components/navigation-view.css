@@ -11,6 +11,7 @@
   margin-block: var(--space-2) 0;
   padding-inline: var(--space-3);
   color: var(--text-secondary);
+
   /* NavigationView_themeresources.xaml: NavigationViewItemHeaderTextStyle, 14 px SemiBold */
   font: var(--weight-semibold) var(--text-size-body-strong)/var(--leading-body-strong) var(--font-text);
 }
@@ -27,6 +28,7 @@
   position: relative;
   display: flex;
   align-items: center;
+
   /* NavigationView_themeresources.xaml: the 16 px icon is centered in a 40 px column and the text
      starts 4 px after it (NavigationViewItemContentPresenterMargin), so text sits 44 px from the
      item edge: 12 px padding + 16 px icon + 16 px gap. */

@@ -9,6 +9,7 @@
   border: var(--stroke-width) solid var(--stroke-card);
   border-radius: var(--radius-control);
   background-color: var(--surface-card);
+
   /* SettingsCard.xaml: BackgroundSizing InnerBorderEdge. The fill stops at the border, so the
      translucent CardStrokeColorDefault reads against the page, not against the card. */
   background-clip: padding-box;
@@ -19,6 +20,7 @@
   display: flex;
   flex: 1 1 var(--settings-card-content-min-inline-size);
   align-items: center;
+
   /* SettingsCard.xaml: SettingsCardHeaderIconMargin 2,0,20,0 */
   gap: var(--space-5);
   min-inline-size: 0;

@@ -21,6 +21,7 @@
   border-block-end-color: var(--stroke-control-strong);
   border-radius: var(--radius-control);
   background-color: var(--control-fill-default);
+
   /* TextBox_themeresources.xaml: BackgroundSizing InnerBorderEdge */
   background-clip: padding-box;
 
@@ -62,6 +63,7 @@
 
   &:focus-visible {
     outline-offset: calc(-1 * var(--focus-width));
+
     /* Inset focus: the base inner ring would land outside the item. */
     box-shadow: none;
   }

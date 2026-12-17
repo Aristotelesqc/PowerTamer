@@ -6,6 +6,7 @@
   box-sizing: border-box;
   display: flex;
   align-items: start;
+
   /* InfoBar_themeresources.xaml: InfoBarIconMargin 0,16,14,16 and the 14 px title margin, so the
      16 px icon sits 16 px from the top: 14 px padding + (20 px line − 16 px icon) / 2. */
   gap: var(--infobar-icon-gap);

@@ -61,6 +61,7 @@
   border-block-end-color: light-dark(var(--stroke-control-elevation), var(--stroke-control));
   border-radius: var(--radius-control);
   background-color: var(--control-fill-default);
+
   /* As Button and the ComboBox drop-down border: BackgroundSizing InnerBorderEdge */
   background-clip: padding-box;
   color: var(--text-primary);
@@ -147,6 +148,7 @@
 
   &:focus-visible {
     outline-offset: calc(-1 * var(--focus-width));
+
     /* Inset focus: the base inner ring would land outside the item. */
     box-shadow: none;
   }
