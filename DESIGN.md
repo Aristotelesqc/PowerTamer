@@ -346,7 +346,7 @@ Values below are verified against our pinned local WinUI 3 XAML subset in `docs/
 |---|---|---|---|---|---|
 | `--surface-window` | `SolidBackgroundFillColorBase` | `transparent` (`#F3F3F3` when `[data-backdrop="solid"]`) | `transparent` (`#202020` when `[data-backdrop="solid"]`) | `Canvas` | Window backdrop and `:root[data-backdrop="solid"]` fallback |
 | `--surface-card` | `CardBackgroundFillColorDefault` | `rgb(255 255 255 / 0.702)` *(sRGB `#FBFBFB` over `#F3F3F3`)* | `rgb(255 255 255 / 0.051)` *(sRGB `#2B2B2B` over `#202020`)* | `Canvas` | `SettingsCard`, `SettingsExpander` header and nested `SettingsExpander` item rows (`DefaultSettingsExpanderItemStyle`) |
-| `--surface-card-secondary` | `CardBackgroundFillColorSecondary` | `rgb(246 246 246 / 0.502)` *(sRGB `#F5F5F5` over `#F3F3F3`)* | `rgb(255 255 255 / 0.0314)` *(sRGB `#272727` over `#202020`)* | `Canvas` | Raw `Expander` content areas, comparison table headers (`thead th`), inset log/detail blocks |
+| `--surface-card-secondary` | `CardBackgroundFillColorSecondary` | `rgb(246 246 246 / 0.502)` *(sRGB `#F5F5F5` over `#F3F3F3`)* | `rgb(255 255 255 / 0.0314)` *(sRGB `#272727` over `#202020`)* | `Canvas` | `SettingsExpander` and raw `Expander` content areas, comparison table headers (`thead th`), inset log/detail blocks |
 | `--surface-dialog` | `ContentDialogTopOverlay` (`LayerFillColorAlt`) over `ContentDialogBackground` | `#FFFFFF` | `#2B2B2B` (white at `13/255` over `#202020`) | `Canvas` | Opaque `ContentDialog` body |
 | `--surface-dialog-footer` | `ContentDialogBackground` (`SolidBackgroundFillColorBase`) | `#F3F3F3` | `#202020` | `Canvas` | `ContentDialog` command footer |
 | `--surface-picker` | `ComboBoxDropDownBackground` → `AcrylicInAppFillColorDefaultBrush` | `rgb(252 252 252 / 85%)` | `rgb(44 44 44 / 96.6%)` | `Canvas` | `::picker(select)` acrylic tint |
@@ -651,7 +651,7 @@ in a trailing control slot.
 ### Expander Card (`.pt-expander`)
 
 - **Anatomy:** A native disclosure button uses the `68 px` card minimum (`--settings-card-min-block-size`), with an optional `20 px` icon, `Body` title, `Caption` description, optional summary value, and a `0.75rem` (`12 px`) chevron driven by `aria-expanded`.
-- **Body:** Uses `--surface-card` (`CardBackgroundFillColorDefault`) with a single `1px solid var(--stroke-card)` seam on the block-start edge (`SettingsExpanderItemBorderThickness` in `SettingsExpander.xaml`). The header's block-end border returns when the collapse finishes.
+- **Body:** Uses `--surface-card-secondary` (`ExpanderContentBackground`, which `SettingsExpander.xaml` sets on its `Expander`) painted inside the border (`background-clip: padding-box`), with `ExpanderContentPadding` `16 px` and its own `1px solid var(--stroke-card)` border, whose block-start edge is the single seam under the header (the header drops its block-end border while open). The header's block-end border returns when the collapse finishes.
 - **State persistence:** The consumer owns the expanded state. On confirmation of collapse, focus returns to the header if it was inside the body. The body becomes inert immediately and finishes its exit before it stops rendering.
 
 ### Toggle Switch (`.pt-switch`)
