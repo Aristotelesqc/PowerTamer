@@ -124,8 +124,9 @@
   /* ComboBox_themeresources.xaml: ComboBoxItemPillWidth / Height. */
   --select-pill-inline-size: 0.1875rem;
   --select-pill-block-size: 1rem;
-  /* Monitors page: tallest drawing of the monitor layout, close to Windows Settings > Display. */
-  --monitors-diagram-block-size: 12rem;
+  /* Monitors page: height of the drawing stage. It follows the canvas width, never the chosen drawing,
+     so the canvas keeps room around the monitors as in Windows Settings > Display. */
+  --monitors-diagram-block-size: clamp(8rem, 34cqi, 15rem);
   /* Monitors page: bezel thickness and button dot size of a drawn monitor. */
   --monitors-bezel-size: 0.375rem;
   --monitors-button-size: 0.1875rem;

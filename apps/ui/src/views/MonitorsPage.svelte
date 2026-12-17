@@ -9,6 +9,7 @@
   import type { Attachment } from 'svelte/attachments';
   import Button from '../components/Button.svelte';
   import InfoBar from '../components/InfoBar.svelte';
+  import RadioGroup from '../components/RadioGroup.svelte';
   import Select from '../components/Select.svelte';
   import SettingsCard from '../components/SettingsCard.svelte';
   import SettingsExpander from '../components/SettingsExpander.svelte';
@@ -29,7 +30,8 @@
   const scale = $derived<LayoutScale>(scaleSetting?.value === 'windows' ? 'windows' : 'physical');
   const anchor = $derived<LayoutAnchor>(anchorSetting?.value === 'center' || anchorSetting?.value === 'end'
     ? anchorSetting.value : 'start');
-  const scaleLocked = $derived(busy || !scaleSetting ||
+  let customizing = $state(false);
+  const scaleLocked = $derived(!scaleSetting ||
     !!readOnlyReason(snapshot, scaleSetting, 'monitors.set_layout_scale'));
   const showPlacement = $derived(scale === 'physical' && canAdjustPlacement(monitors));
   const anchorLocked = $derived(busy || scale === 'windows' || !anchorSetting ||
@@ -38,8 +40,8 @@
   const showViews = $derived(layout.tiles.length > 1 && layout.tiles.some(({ monitor }) => monitor.physical_size_mm));
   const labels = $derived(monitorLabels(monitors, { scale, anchor }));
   const scaleOptions = $derived([
-    { value: 'physical', label: t('monitors-scale-physical') },
-    { value: 'windows', label: t('monitors-scale-windows') },
+    { value: 'physical', title: t('monitors-scale-physical'), description: t('monitors-size-hint') },
+    { value: 'windows', title: t('monitors-scale-windows'), description: t('monitors-pixels-hint') },
   ]);
   const anchorOptions = $derived([
     { value: 'start', label: t('monitors-anchor-start') },
@@ -109,7 +111,7 @@
 
   // The defaults are inherited, so resetting the section has nothing left to restore.
   const save = (field: 'layout_scale' | 'layout_anchor', value: string, initial: string) =>
-    void patch(snapshot, field, value === initial ? { op: 'inherit' } : { op: 'override', value });
+    patch(snapshot, field, value === initial ? { op: 'inherit' } : { op: 'override', value });
 
   async function identify(): Promise<void> {
     if (identifying) return;
@@ -156,54 +158,65 @@
   <section class="layout" aria-labelledby="{group}-title">
     <h2 id="{group}-title" class="u-sr-only">{t('monitors-layout')}</h2>
     <p class="hint">{t('monitors-layout-description')}</p>
-    <div class="layout-groups" role="radiogroup" aria-labelledby="{group}-title" {@attach pickOnClick}>
-      {#if layout.tiles.length > 0}
-        <div class="diagram" style:--diagram-ratio={layout.ratio}>
-          {#each layout.tiles as tile (tile.monitor.resource_id)}
-            <label class="tile" style:--tile-left={tile.left} style:--tile-top={tile.top}
-              style:--tile-width={tile.width} style:--tile-height={tile.height}>
-              {@render choice(tile.monitor, tile.rotation)}
-            </label>
-          {/each}
-        </div>
-      {/if}
-      {#if layout.unplaced.length > 0}
-        <div class="unplaced">
-          <span class="hint">{t('monitors-unplaced')}</span>
-          {#each layout.unplaced as item (item.resource_id)}
-            <label class="tile">{@render choice(item)}</label>
-          {/each}
-        </div>
-      {/if}
-    </div>
-    {#if showViews || (isTauri() && !simulated && layout.tiles.length > 0)}
-      <div class="commands">
-        {#if showViews}
-          <div class="views" role="group" aria-label={t('monitors-scale')} aria-describedby="{group}-explanation">
-            {#each scaleOptions as option (option.value)}
-              <Button variant={scale === option.value ? 'accent' : 'standard'}
-                aria-pressed={scale === option.value} aria-disabled={scaleLocked || undefined}
-                onclick={() => {
-                  if (!scaleLocked && scale !== option.value) save('layout_scale', option.value, 'physical');
-                }}>{option.label}</Button>
+    <!-- One canvas: the drawing on a stage of constant height, its commands along the bottom edge as
+         in Windows Settings > Display, and the diagram preferences unfolding below without moving it. -->
+    <div class="canvas">
+      <div class="layout-groups" role="radiogroup" aria-labelledby="{group}-title" {@attach pickOnClick}>
+        {#if layout.tiles.length > 0}
+          <div class="stage">
+            <div class="diagram" style:--diagram-ratio={layout.ratio}>
+              {#each layout.tiles as tile (tile.monitor.resource_id)}
+                <label class="tile" style:--tile-left={tile.left} style:--tile-top={tile.top}
+                  style:--tile-width={tile.width} style:--tile-height={tile.height}>
+                  {@render choice(tile.monitor, tile.rotation)}
+                </label>
+              {/each}
+            </div>
+          </div>
+        {/if}
+        {#if layout.unplaced.length > 0}
+          <div class="unplaced">
+            <span class="hint">{t('monitors-unplaced')}</span>
+            {#each layout.unplaced as item (item.resource_id)}
+              <label class="tile">{@render choice(item)}</label>
             {/each}
           </div>
         {/if}
-        {#if isTauri() && !simulated && layout.tiles.length > 0}
-          <Button aria-disabled={identifying || undefined} onclick={() => void identify()}>{t('monitors-identify')}</Button>
-        {/if}
       </div>
-    {/if}
-    {#if showViews}
-      <p class="hint" id="{group}-explanation">{t(scale === 'windows' ? 'monitors-pixels-hint' : 'monitors-size-hint')}</p>
-    {/if}
-    {#if showPlacement}
-      <div class="placement">
-        <Select label={t('monitors-anchor')} value={anchor} options={anchorOptions} disabled={anchorLocked}
-          describedBy="{group}-placement" onRequestChange={(value) => save('layout_anchor', value, 'start')} />
-        <p class="hint" id="{group}-placement">{t('monitors-anchor-hint')}</p>
-      </div>
-    {/if}
+      {#if showViews || (isTauri() && !simulated && layout.tiles.length > 0)}
+        <div class="commands">
+          {#if showViews}
+            <div class="customize-command">
+              <Button variant="subtle" aria-expanded={customizing} aria-controls="{group}-preferences"
+                onclick={() => { customizing = !customizing; }}>
+                <span class="customize">
+                  {t('monitors-customize')}
+                  <svg class:open={customizing} viewBox="0 0 12 12" aria-hidden="true" focusable="false">
+                    <path d="M1.65 4.15a.5.5 0 0 1 .7 0L6 7.79l3.65-3.64a.5.5 0 0 1 .7.7l-4 4a.5.5 0 0 1-.7 0l-4-4a.5.5 0 0 1 0-.7Z" />
+                  </svg>
+                </span>
+              </Button>
+            </div>
+          {/if}
+          {#if isTauri() && !simulated && layout.tiles.length > 0}
+            <Button aria-disabled={identifying || undefined} onclick={() => void identify()}>{t('monitors-identify')}</Button>
+          {/if}
+        </div>
+      {/if}
+      {#if showViews}
+        <div class="preferences" id="{group}-preferences" hidden={!customizing}>
+          <RadioGroup title={t('monitors-scale')} options={scaleOptions} value={scale} {busy}
+            disabled={scaleLocked} onRequestChange={async (value) => { await save('layout_scale', value, 'physical'); }} />
+          {#if showPlacement}
+            <div class="placement">
+              <Select label={t('monitors-anchor')} value={anchor} options={anchorOptions} disabled={anchorLocked}
+                describedBy="{group}-placement" onRequestChange={(value) => save('layout_anchor', value, 'start')} />
+              <p class="hint" id="{group}-placement">{t('monitors-anchor-hint')}</p>
+            </div>
+          {/if}
+        </div>
+      {/if}
+    </div>
   </section>
   {#if failure}
     <InfoBar tone="caution" title={t(failure)}
@@ -241,11 +254,7 @@
 <style>
   .layout {
     display: grid;
-    gap: var(--space-4);
-    padding: var(--space-4);
-    border: var(--stroke-width) solid var(--stroke-card);
-    border-radius: var(--radius-overlay);
-    background-color: var(--surface-card);
+    gap: var(--space-2);
   }
 
   .hint {
@@ -253,13 +262,28 @@
     color: var(--text-secondary);
   }
 
-  /* The sandbox the monitors sit in, recessed below the card. */
+  /* A single framed area, recessed like the Windows display arrangement. */
+  .canvas {
+    display: grid;
+    container-type: inline-size;
+    overflow: clip;
+    border: var(--stroke-width) solid var(--stroke-card);
+    border-radius: var(--radius-overlay);
+    background-color: var(--monitor-layout-area);
+  }
+
+  /* The monitors float in the middle of the canvas with room on every side. */
   .layout-groups {
     display: grid;
     gap: var(--space-4);
-    padding: var(--space-4);
-    border-radius: var(--radius-control);
-    background-color: var(--monitor-layout-area);
+    padding: var(--space-10) var(--space-4) var(--space-6);
+  }
+
+  /* Constant height in both drawings: switching only redraws inside it, nothing below moves. */
+  .stage {
+    display: grid;
+    place-items: center;
+    block-size: var(--monitors-diagram-block-size);
   }
 
   .tile {
@@ -268,6 +292,7 @@
     display: grid;
     box-sizing: border-box;
     padding: var(--space-1);
+    container-type: inline-size;
   }
 
   /* The page sets the ratio and each tile's box, in percent of the virtual desktop. */
@@ -277,7 +302,6 @@
     position: relative;
     inline-size: min(100%, calc(var(--monitors-diagram-block-size) * var(--diagram-ratio)));
     aspect-ratio: var(--diagram-ratio);
-    margin-inline: auto;
   }
 
   .diagram .tile {
@@ -329,6 +353,16 @@
     font-weight: var(--weight-semibold);
     text-align: center;
     overflow-wrap: anywhere;
+  }
+
+  /* A narrow panel, such as a 1440p portrait monitor drawn in pixels beside a 4K one, keeps its whole
+     model name on one line with caption text before a name is ever split. */
+  @container (inline-size < 6rem) {
+    .panel {
+      padding: 0;
+      font-size: var(--text-size-caption);
+      line-height: var(--leading-caption);
+    }
   }
 
   /* Two or three button dots sit on the bezel at the panel's native bottom-right corner. Turning the
@@ -383,19 +417,56 @@
   }
 
   .commands,
-  .views {
+  .customize {
     display: flex;
-    flex-wrap: wrap;
     align-items: center;
     gap: var(--space-2);
   }
 
+  /* Along the canvas's bottom edge: the drawing's own preferences first, Identify at the end. */
   .commands {
-    justify-content: space-between;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    padding: 0 var(--space-4) var(--space-4);
   }
 
-  .views {
-    min-inline-size: 0;
+  .customize-command {
+    margin-inline-end: auto;
+  }
+
+  .customize svg {
+    flex: none;
+    inline-size: var(--space-3);
+    fill: var(--icon-fill);
+  }
+
+  .customize .open {
+    rotate: 180deg;
+  }
+
+  /* Unfolds under the canvas's commands, on the card surface, so the drawing stays in view above. */
+  .preferences:not([hidden]) {
+    display: grid;
+    gap: var(--space-4);
+    padding: var(--space-4);
+    border-block-start: var(--stroke-width) solid var(--stroke-card);
+    background-color: var(--surface-card);
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .diagram,
+    .diagram .tile {
+      transition-duration: var(--motion-duration-slow);
+      transition-timing-function: var(--motion-ease-decelerate);
+    }
+
+    .diagram {
+      transition-property: inline-size, aspect-ratio;
+    }
+
+    .diagram .tile {
+      transition-property: inset-inline-start, inset-block-start, inline-size, block-size;
+    }
   }
 
   .placement {

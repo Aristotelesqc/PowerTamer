@@ -41,6 +41,41 @@ async (page, { geometry, revision, command, captures } = {}) => {
     return widths[0] / widths[1];
   }
 
+  // The canvas keeps its height whatever the drawing: the commands and everything below stay put.
+  async function canvasEdges() {
+    return main.evaluate((element) => {
+      const box = (selector) => element.querySelector(selector).getBoundingClientRect();
+      return { stage: box('.stage').height, commands: box('.commands').top, header: box('.monitor-header').top };
+    });
+  }
+
+  function expectSameEdges(before, after, moment) {
+    for (const key of Object.keys(before)) {
+      if (Math.abs(before[key] - after[key]) > 0.5) {
+        throw new Error(`The ${key} moved ${moment}: ${before[key]} then ${after[key]}`);
+      }
+    }
+  }
+
+  // A monitor's name may wrap between words, never inside one: a line per word at most.
+  async function expectWholeWords(moment) {
+    const split = await main.locator('.diagram .panel').evaluateAll((panels) => panels.filter((panel) => {
+      const range = document.createRange();
+      range.selectNodeContents(panel);
+      const lines = new Set([...range.getClientRects()].map(({ top }) => Math.round(top))).size;
+      return lines > panel.textContent.trim().split(/\s+/).length;
+    }).map((panel) => panel.textContent.trim()));
+    if (split.length) throw new Error(`Monitor names split inside a word ${moment}: ${split.join(', ')}`);
+  }
+
+  // RadioButtonsTopHeaderMargin: 8 px between the group's header and its first option.
+  async function expectLegendSpacing() {
+    const gap = await main.locator('.preferences .pt-radio-group').evaluate((group) =>
+      group.querySelector('.pt-radio-row').getBoundingClientRect().top -
+      group.querySelector('.pt-radio-legend').getBoundingClientRect().bottom);
+    if (gap < 7.5) throw new Error(`The first option is glued to the legend: ${gap}px`);
+  }
+
   async function expectWidth(width) {
     const box = await main.boundingBox();
     if (box.width !== width) throw new Error(`Main width changed from ${width} to ${box.width}`);
@@ -152,22 +187,41 @@ async (page, { geometry, revision, command, captures } = {}) => {
   await layout.locator('label', { hasText: 'Example 24' }).click();
   await monitorTitle('Example 24').waitFor();
   if (await selector.count()) throw new Error('The integrated Monitors page has no machine scenario');
-  const physical = main.getByRole('button', { name: 'Physical dimensions', exact: true });
-  const windows = main.getByRole('button', { name: 'Windows resolutions', exact: true });
-  await main.getByRole('button', { name: 'Physical dimensions', pressed: true }).waitFor();
+  const customize = main.getByRole('button', { name: 'Customize diagram' });
+  const physical = main.getByRole('radio', { name: 'Physical dimensions', exact: true });
+  const windows = main.getByRole('radio', { name: 'Resolution', exact: true });
+  if (await physical.isVisible()) throw new Error('Preferences start collapsed');
+  await customize.press('Enter');
+  await physical.and(page.locator(':checked')).waitFor();
+  await expectLegendSpacing();
+  const edges = await canvasEdges();
   if (await main.getByRole('combobox', { name: 'Reference for offset monitors' }).count()) {
     throw new Error('The example monitors already share a centre line');
   }
   const real = await proportion();
   await measureLayout('monitors-layout-real-en-light');
+  await expectWholeWords('in the physical drawing');
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
   await windows.click();
-  await main.getByRole('button', { name: 'Windows resolutions', pressed: true }).waitFor();
-  await main.getByText(/desktop in pixels/).waitFor();
+  await windows.and(page.locator(':checked')).waitFor();
+  await layout.evaluate(async group => {
+    const transitions = group.getAnimations({ subtree: true });
+    if (!transitions.some(animation => animation.effect.target.matches('.tile'))) throw new Error('Missing tile transition');
+  });
+  expectSameEdges(edges, await canvasEdges(), 'during the animation');
+  await layout.evaluate(async (group) => {
+    await Promise.all(group.getAnimations({ subtree: true }).map(animation => animation.finished));
+  });
+  expectSameEdges(edges, await canvasEdges(), 'after switching drawings');
   const pixels = await proportion();
   if (Math.abs(real - pixels) < 0.02) throw new Error(`Switching the scale must change the tile proportions: ${real} and ${pixels}`);
   await measureLayout('monitors-layout-windows-en-light');
+  await expectWholeWords('in the resolution drawing');
+  await page.emulateMedia({ reducedMotion: 'reduce' });
   await physical.click();
-  await main.getByRole('button', { name: 'Physical dimensions', pressed: true }).waitFor();
+  await physical.and(page.locator(':checked')).waitFor();
+  if (await layout.evaluate(group => group.getAnimations({ subtree: true }).length)) throw new Error('Reduced motion');
+  await customize.click();
   await measureLayout('monitors-layout-en-light');
   await measure('monitors-en-light', 'light', monitorBlocks);
 
@@ -192,8 +246,10 @@ async (page, { geometry, revision, command, captures } = {}) => {
   await main.getByRole('button', { name: 'Détails', exact: true }).click();
   await main.locator('.facts').getByText('Fréquence de rafraîchissement', { exact: true }).waitFor();
   await main.locator('.facts').getByText('Position sur le bureau', { exact: true }).waitFor();
-  await main.getByRole('button', { name: 'Dimensions physiques', pressed: true }).waitFor();
-  await main.getByRole('button', { name: 'Résolutions Windows', exact: true }).waitFor();
+  await main.getByRole('button', { name: 'Personnaliser le schéma' }).click();
+  await main.getByRole('radio', { name: 'Leurs dimensions physiques', checked: true }).waitFor();
+  await main.getByRole('radio', { name: 'Leur résolution', exact: true }).waitFor();
+  await main.getByRole('button', { name: 'Personnaliser le schéma' }).click();
   // Choosing another monitor keeps the page where it is, so two monitors' details can be compared.
   const portrait = main.getByRole('radiogroup', { name: 'Disposition des écrans' }).locator('label', { hasText: 'Example 24' });
   await portrait.evaluate((tile) => {
