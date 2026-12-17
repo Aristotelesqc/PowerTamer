@@ -1,0 +1,57 @@
+{
+  "revision": "0a42e35e9d941cb62c9cf84dab5ac2c7be919870",
+  "status": "pass",
+  "summary": [
+    "wide-settings-fr-dark-1600.png",
+    "physical-monitors-fr-dark-960.png",
+    "wide-monitors-fr-dark-1600.png",
+    "wide-monitors-fr-light-1920.png",
+    "pixels-monitors-fr-dark-960.png",
+    "details-monitors-fr-dark-960.png",
+    "narrow-monitors-fr-dark-520.png"
+  ],
+  "reports": [
+    {
+      "name": "wide-settings-fr-dark-1600.png",
+      "left": 382.3333435058594,
+      "width": 1172,
+      "overflow": false
+    },
+    {
+      "name": "physical-monitors-fr-dark-960.png",
+      "left": 280,
+      "width": 664.6666870117188,
+      "overflow": false
+    },
+    {
+      "name": "wide-monitors-fr-dark-1600.png",
+      "left": 382.3333435058594,
+      "width": 1172,
+      "overflow": false
+    },
+    {
+      "name": "wide-monitors-fr-light-1920.png",
+      "left": 542.3333740234375,
+      "width": 1172,
+      "overflow": false
+    },
+    {
+      "name": "pixels-monitors-fr-dark-960.png",
+      "left": 280,
+      "width": 664.6666870117188,
+      "overflow": false
+    },
+    {
+      "name": "details-monitors-fr-dark-960.png",
+      "left": 280,
+      "width": 664.6666870117188,
+      "overflow": false
+    },
+    {
+      "name": "narrow-monitors-fr-dark-520.png",
+      "left": 0,
+      "width": 504.66668701171875,
+      "overflow": false
+    }
+  ]
+}
