@@ -1,15 +1,28 @@
 #!/bin/sh
 # Refuse a push whose new commits carry machine-specific data (AGENTS.md).
-# Enable once per clone: git config core.hooksPath .githooks
+# Enable once per clone, with an absolute path so that worktrees of orphan branches use it too:
+#   git config core.hooksPath "$(git rev-parse --show-toplevel)/.githooks"
 # Bypass for one push, only after checking the finding: git push --no-verify
 script="$(git rev-parse --show-toplevel)/scripts/check-machine-data.py"
+src=""
+if [ ! -f "$script" ]; then
+  # Orphan branches such as ui-screenshots carry no scripts/: use the scanner from dev.
+  src="$(git show origin/dev:scripts/check-machine-data.py 2>/dev/null)" || src=""
+  if [ -z "$src" ]; then
+    echo "pre-push: scanner not found; machine-data scan skipped." >&2
+    exit 0
+  fi
+fi
+run() {
+  if [ -n "$src" ]; then exec "$@" -c "$src" pre-push; else exec "$@" "$script" pre-push; fi
+}
 for py in python3 python; do
   if command -v "$py" >/dev/null 2>&1 && "$py" -c 'import sys; sys.exit(sys.version_info < (3, 9))' 2>/dev/null; then
-    exec "$py" "$script" pre-push
+    run "$py"
   fi
 done
 if command -v py >/dev/null 2>&1; then
-  exec py -3 "$script" pre-push
+  run py -3
 fi
 echo "pre-push: Python 3 not found; machine-data scan skipped." >&2
 exit 0

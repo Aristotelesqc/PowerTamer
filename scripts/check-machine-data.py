@@ -5,10 +5,12 @@ AGENTS.md: "Keep machine-specific data out of the repository: no user names, loc
 serial numbers, monitor instance IDs or raw machine logs." Model hardware IDs (`AUS2700`)
 stay allowed. This scanner looks for the forms that data takes in practice:
 
-- a Windows profile path with a real user name (`C:\\Users\\<name>\\...`);
-- a monitor or device instance ID (`DISPLAY#<model>#<n>&<8 hex digits>&<n>&UID<n>`);
+- a Windows profile path with a real user name (`C:\\Users\\<name>\\...`, also `/c/Users/...` and
+  `/mnt/c/Users/...`);
+- a device instance ID (`DISPLAY#<model>#<n>&<8 hex digits>&<n>&UID<n>`, and the same
+  per-machine prefix in PCI, USB, HID and similar IDs), or a USB serial used as instance ID;
 - a default Windows computer name (`DESKTOP-` or `LAPTOP-` and 7 or 8 random characters);
-- a machine or user SID (`S-1-5-21-` and three 9-10 digit numbers);
+- a machine or user SID (`S-1-5-21-` and three random 32-bit numbers);
 - a serial number given as a value (`serial_number: "<value>"`).
 
 Obvious placeholders pass: user names such as `example`, `user` or `<name>`, environment
@@ -16,7 +18,8 @@ variables, instance IDs such as `5&00000001&0&UID0001`, and SIDs with short sub-
 A line that must keep a match can carry the marker `machine-data: allow` with a reason.
 
 Text chunks of PNG files (`tEXt`, `iTXt`, `zTXt`) are scanned too, because screenshot tools
-write paths and host names there.
+write paths and host names there, and so is UTF-16 text (PowerShell 5.1 output). In GitHub
+Actions a finding names the place and the kind, not the value, because the logs are public.
 
 Usage:
   check-machine-data.py range BASE HEAD   # every non-merge commit in BASE..HEAD, and the net diff
@@ -45,14 +48,21 @@ PLACEHOLDER_USERS = {
 }
 
 USER_PATH_RE = re.compile(
-    r"(?i)\b[A-Z]:(?:\\\\|\\|/)+(?:Users|Documents and Settings)(?:\\\\|\\|/)+"
+    r"(?i)(?:\b[A-Z]:|(?<![\w./])(?:/mnt)?/[a-z](?=/))(?:\\\\|\\|/)+"
+    r"(?:Users|Documents and Settings)(?:\\\\|\\|/)+"
     r"(?P<user>[^\\/\s\"'`<>|:*?%$]{1,64})(?=\\|/|[\s\"'`)\],;]|$)"
 )
+# PnP instance IDs carry a per-machine parent prefix (`<n>&<8 hex>&<n>`) after the hardware ID.
 INSTANCE_RE = re.compile(
-    r"(?i)\b(?:DISPLAY|MONITOR)(?:#|\\\\|\\)[A-Z]{3}[0-9A-F]{4}(?:#|\\\\|\\)"
-    r"(?P<uid>[0-9A-F]{1,2}&(?P<hex>[0-9A-F]{6,8})&[0-9A-F]{1,2}&UID(?P<n>\d+))"
+    r"(?i)\b(?:DISPLAY|MONITOR|PCI|USB|HID|SWD|HDAUDIO|BTHENUM|BTHLE)(?:#|\\\\|\\)[^#\\\s]+(?:#|\\\\|\\)"
+    r"(?P<uid>[0-9A-F]{1,2}&(?P<hex>[0-9A-F]{6,8})&[0-9A-F]{1,2}(?:&UID\d+|&[0-9A-F]{1,8})?)"
 )
-HOSTNAME_RE = re.compile(r"\b(?:DESKTOP|LAPTOP)-(?P<id>[A-Z0-9]{7,8})\b")
+# A USB device with a serial number uses the serial as its instance segment.
+USB_SERIAL_RE = re.compile(
+    r"(?i)\bUSB(?:#|\\\\|\\)VID_[0-9A-F]{4}&PID_[0-9A-F]{4}[^#\\\s]*(?:#|\\\\|\\)"
+    r"(?P<serial>[0-9A-Z]{8,})(?![&\w])"
+)
+HOSTNAME_RE = re.compile(r"(?i)\b(?:DESKTOP|LAPTOP)-(?P<id>[A-Z0-9]{7,8})\b")
 SID_RE = re.compile(r"\bS-1-5-21-(?P<a>\d+)-(?P<b>\d+)-(?P<c>\d+)(?:-\d+)?\b")
 SERIAL_RE = re.compile(
     r"(?i)\bserial(?:[ _-]?(?:number|no|num))?\b[\"']?\s*[:=]\s*[\"']?"
@@ -67,8 +77,8 @@ class Finding:
     kind: str
     text: str
 
-    def render(self) -> str:
-        return f"{self.where}: {self.kind}: {self.text}"
+    def render(self, show_text: bool = True) -> str:
+        return f"{self.where}: {self.kind}" + (f": {self.text}" if show_text else "")
 
 
 def _placeholder_user(user: str) -> bool:
@@ -86,13 +96,22 @@ def scan_text(text: str) -> list[tuple[str, str]]:
             found.append(("Windows profile path with a user name", m.group(0)))
     for m in INSTANCE_RE.finditer(text):
         if not PLACEHOLDER_HEX_RE.match(m.group("hex")):
-            found.append(("monitor instance ID", m.group(0)))
+            found.append(("device instance ID", m.group(0)))
+    for m in USB_SERIAL_RE.finditer(text):
+        if len(set(m.group("serial").upper())) > 2:
+            found.append(("USB device serial number", m.group(0)))
     for m in HOSTNAME_RE.finditer(text):
         ident = m.group("id")
-        if ident not in {"EXAMPLE", "XXXXXXX", "XXXXXXXX"} and len(set(ident)) > 1:
+        # Lower case counts only with a digit, so that words such as "desktop-friendly" pass.
+        if (
+            (ident.isupper() or any(c.isdigit() for c in ident))
+            and ident.upper() not in {"EXAMPLE", "XXXXXXX", "XXXXXXXX"}
+            and len(set(ident.upper())) > 1
+        ):
             found.append(("default Windows computer name", m.group(0)))
     for m in SID_RE.finditer(text):
-        if all(len(m.group(k)) >= 8 for k in ("a", "b", "c")):
+        # Each sub-authority is a random 32-bit number: real SIDs total about 30 digits.
+        if sum(len(m.group(k)) for k in ("a", "b", "c")) >= 20:
             found.append(("machine or user SID", m.group(0)))
     for m in SERIAL_RE.finditer(text):
         value = m.group("value")
@@ -143,48 +162,68 @@ def scan_blob(path: str, data: bytes, where: str) -> list[Finding]:
             for kind, text in scan_text(chunk):
                 findings.append(Finding(f"{where} (PNG text chunk)", kind, text))
         return findings
-    if b"\0" in data[:8000]:
+    if data.startswith((b"\xff\xfe", b"\xfe\xff")):
+        text = data.decode("utf-16", "replace")  # PowerShell 5.1 `>` and `Out-File`
+    elif b"\0" in data[:8000]:
         return findings
-    for number, line in enumerate(data.decode("utf-8", "replace").splitlines(), 1):
-        for kind, text in scan_text(line):
-            findings.append(Finding(f"{where}:{number}", kind, text))
+    else:
+        text = data.decode("utf-8", "replace")
+    for number, line in enumerate(text.splitlines(), 1):
+        for kind, text_found in scan_text(line):
+            findings.append(Finding(f"{where}:{number}", kind, text_found))
     return findings
 
 
 def git(*args: str) -> bytes:
-    return subprocess.run(["git", *args], check=True, capture_output=True).stdout
+    return subprocess.run(
+        ["git", "-c", "core.quotePath=false", *args], check=True, capture_output=True
+    ).stdout
+
+
+DIFF = ("diff", "--no-renames", "--no-color", "--no-ext-diff", "--no-textconv")
 
 
 def scan_patch(patch: str, label: str) -> list[Finding]:
     """Scan the added lines of a unified diff produced with -U0."""
     findings: list[Finding] = []
-    path, line_no = "?", 0
+    path, line_no, in_hunk = "?", 0, False
     for raw in patch.splitlines():
-        if raw.startswith("+++ "):
-            path = raw[6:] if raw.startswith("+++ b/") else raw[4:]
+        if raw.startswith("diff --git "):
+            in_hunk = False
+        elif not in_hunk and raw.startswith("+++ "):
+            name = raw[4:].rstrip("\t")  # git appends a tab to names with spaces
+            path = name[2:] if name.startswith("b/") else name
         elif raw.startswith("@@"):
+            in_hunk = True
             m = re.search(r"\+(\d+)", raw)
             line_no = int(m.group(1)) if m else 0
-        elif raw.startswith("+") and not raw.startswith("+++"):
+        elif in_hunk and raw.startswith("+"):
             for kind, text in scan_text(raw[1:]):
                 findings.append(Finding(f"{path}:{line_no} ({label})", kind, text))
             line_no += 1
     return findings
 
 
-def changed_pngs(*diff_args: str) -> list[str]:
-    out = git("diff", "--no-renames", "--name-only", "--diff-filter=AM", "-z", *diff_args)
-    return [p for p in out.decode("utf-8", "replace").split("\0") if p.lower().endswith(".png")]
+def changed_binaries(*diff_args: str) -> list[str]:
+    """Added or modified files that git diffs as binary: PNGs, UTF-16 text and the like."""
+    out = git(*DIFF, "--numstat", "-z", "--diff-filter=AM", *diff_args)
+    paths = []
+    for entry in out.decode("utf-8", "replace").split("\0"):
+        added, _, rest = entry.partition("\t")
+        deleted, _, path = rest.partition("\t")
+        if added == "-" and deleted == "-" and path:
+            paths.append(path)
+    return paths
 
 
 def scan_commit(commit: str) -> list[Finding]:
     short = commit[:10]
     parents = git("rev-list", "--parents", "-n", "1", commit).decode().split()[1:]
     base = parents[0] if parents else git("hash-object", "-t", "tree", "/dev/null").decode().strip()
-    patch = git("diff", "--no-renames", "--no-color", "--no-ext-diff", "-U0", base, commit)
+    patch = git(*DIFF, "-U0", base, commit)
     findings = scan_patch(patch.decode("utf-8", "replace"), short)
-    for png in changed_pngs(base, commit):
-        findings += scan_blob(png, git("cat-file", "blob", f"{commit}:{png}"), f"{png} ({short})")
+    for path in changed_binaries(base, commit):
+        findings += scan_blob(path, git("cat-file", "blob", f"{commit}:{path}"), f"{path} ({short})")
     return findings
 
 
@@ -194,10 +233,10 @@ def scan_range(base: str, head: str) -> list[Finding]:
     for commit in commits:
         findings += scan_commit(commit)
     # The net diff also covers conflict resolutions made in merge commits.
-    patch = git("diff", "--no-renames", "--no-color", "--no-ext-diff", "-U0", f"{base}...{head}")
+    patch = git(*DIFF, "-U0", f"{base}...{head}")
     findings += scan_patch(patch.decode("utf-8", "replace"), "net diff")
-    for png in changed_pngs(f"{base}...{head}"):
-        findings += scan_blob(png, git("cat-file", "blob", f"{head}:{png}"), f"{png} (net diff)")
+    for path in changed_binaries(f"{base}...{head}"):
+        findings += scan_blob(path, git("cat-file", "blob", f"{head}:{path}"), f"{path} (net diff)")
     return dedupe(findings)
 
 
@@ -237,23 +276,34 @@ def dedupe(findings: list[Finding]) -> list[Finding]:
     return unique
 
 
+def _escape(text: str) -> str:
+    """Escape workflow-command data: file names can hold % or line breaks."""
+    return text.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+
+
 def report(findings: list[Finding]) -> int:
     in_actions = os.environ.get("GITHUB_ACTIONS") == "true"
     for f in findings:
         if in_actions:
-            print(f"::error title=Machine-specific data::{f.render()}")
+            # Public logs outlive the history rewrite a fix needs: print where, not the value.
+            print(f"::error title=Machine-specific data::{_escape(f.render(show_text=False))}")
         else:
             print(f.render(), file=sys.stderr)
     summary = os.environ.get("GITHUB_STEP_SUMMARY")
     if summary:
         with open(summary, "a", encoding="utf-8") as fh:
             fh.write("### Machine-specific data scan\n\n")
-            fh.write("\n".join(f"- `{f.render()}`" for f in findings) or "Nothing found.")
+            fh.write(
+                "\n".join(f"- `{f.render(show_text=False)}`" for f in findings) or "Nothing found."
+            )
             fh.write("\n")
     if findings:
         print(
             "\nMachine-specific data found (AGENTS.md: keep it out of the repository). Replace it "
-            "with a placeholder, or mark a deliberate line with `machine-data: allow` and a reason.",
+            "with a placeholder, or mark a deliberate line with `machine-data: allow` and a reason. "
+            "Fix a finding tagged with a commit in that commit (git rebase -i), not in a new one, "
+            "because the history keeps it."
+            + (" Run the script locally to see the matched values." if in_actions else ""),
             file=sys.stderr,
         )
         return 1

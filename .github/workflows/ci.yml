@@ -39,7 +39,7 @@ jobs:
             exit 0
           }
 
-          if [ "$EVENT_NAME" = "pull_request" ]; then
+          if [ "$EVENT_NAME" = "pull_request" ] && git cat-file -e "${PR_BASE_SHA}^{commit}" 2>/dev/null; then
             if [ -z "$PR_BASE_SHA" ] || ! git cat-file -e "${PR_BASE_SHA}^{commit}" 2>/dev/null; then
               run_all
             fi
@@ -90,7 +90,7 @@ jobs:
           PUSH_SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
-          if [ "$EVENT_NAME" = "pull_request" ]; then
+          if [ "$EVENT_NAME" = "pull_request" ] && git cat-file -e "${PR_BASE_SHA}^{commit}" 2>/dev/null; then
             python3 scripts/check-machine-data.py range "$PR_BASE_SHA" "$PR_HEAD_SHA"
           elif [ "$EVENT_NAME" = "push" ] && [ -n "$PUSH_BEFORE_SHA" ] \
             && [ "$PUSH_BEFORE_SHA" != "0000000000000000000000000000000000000000" ] \
@@ -223,7 +223,7 @@ jobs:
         run: |
           set -euo pipefail
           # Pull requests only: HEAD is the merge commit GitHub checks out for the pull request.
-          if [ "$EVENT_NAME" = "pull_request" ]; then
+          if [ "$EVENT_NAME" = "pull_request" ] && git cat-file -e "${PR_BASE_SHA}^{commit}" 2>/dev/null; then
             bash scripts/check-adr-digest.sh "$PR_BASE_SHA" "$PR_HEAD_SHA" HEAD
             python3 scripts/check-adr-digest-facts.py docs/adr
           else
