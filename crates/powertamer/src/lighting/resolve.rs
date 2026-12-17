@@ -59,6 +59,11 @@ impl Controller {
         };
     }
 
+    /// Forgets what was loaded: the lighting is back on the base profile.
+    pub fn clear(&mut self) {
+        self.loaded = None;
+    }
+
     /// True while PowerTamer has put the lighting away from the base profile.
     pub const fn restore_owed(&self) -> bool {
         self.loaded.is_some()

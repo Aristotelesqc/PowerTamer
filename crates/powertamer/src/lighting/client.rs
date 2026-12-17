@@ -6,7 +6,7 @@
 
 use std::io::{self, Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4, TcpStream};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 pub const DEFAULT_PORT: u16 = 6742;
 const MAGIC: &[u8; 4] = b"ORGB";
@@ -95,6 +95,7 @@ pub enum LoadOutcome {
 pub struct Client {
     stream: TcpStream,
     version: u32,
+    io: Duration,
 }
 
 /// Returns whether `name` is a usable profile name: non-empty, bounded, no control characters.
@@ -113,7 +114,11 @@ impl Client {
             .and_then(|()| stream.set_write_timeout(Some(timeouts.io)))
             .and_then(|()| stream.set_nodelay(true))
             .map_err(ClientError::Io)?;
-        let mut client = Self { stream, version: 0 };
+        let mut client = Self {
+            stream,
+            version: 0,
+            io: timeouts.io,
+        };
         client.send(ID_SET_CLIENT_NAME, b"PowerTamer\0")?;
         client.send(ID_PROTOCOL_VERSION, &CLIENT_PROTOCOL_VERSION.to_le_bytes())?;
         let payload = client.expect(ID_PROTOCOL_VERSION)?;
@@ -149,7 +154,17 @@ impl Client {
 
     /// Reads packets until one has `id`, skipping a bounded number of unrelated notifications.
     fn expect(&mut self, id: u32) -> Result<Vec<u8>, ClientError> {
+        // One deadline for the whole reply: a server that trickles notifications cannot hold
+        // the worker for longer than one io timeout.
+        let deadline = Instant::now() + self.io;
         for _ in 0..=MAX_SKIPPED_PACKETS {
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return Err(ClientError::Protocol("reply_timeout"));
+            }
+            self.stream
+                .set_read_timeout(Some(left))
+                .map_err(ClientError::Io)?;
             let mut header = [0u8; HEADER_LEN];
             self.stream
                 .read_exact(&mut header)
@@ -207,12 +222,14 @@ impl Client {
         if !self.supports_active_profile() {
             return Ok(LoadOutcome::RequestedUnverified);
         }
-        // The profile queue is ordered, so this answer reflects the load above. A missing
-        // answer only means the result stays unverified.
+        // The profile queue is ordered, so this answer reflects the load above. A server that
+        // can answer and does not may have dropped the load: that is an error, so that a
+        // restore debt is never cleared on it.
         match self.active_profile() {
             Ok(Some(active)) if active == name => Ok(LoadOutcome::Verified),
             Ok(Some(active)) => Ok(LoadOutcome::Mismatch(active)),
-            Ok(None) | Err(_) => Ok(LoadOutcome::RequestedUnverified),
+            Ok(None) => Ok(LoadOutcome::RequestedUnverified),
+            Err(err) => Err(err),
         }
     }
 
