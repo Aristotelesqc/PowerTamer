@@ -50,6 +50,7 @@ class RealValuesAreFound(unittest.TestCase):
         self.assertTrue(kinds("/c/" + USERS + "/jdoe/project"))
         self.assertTrue(kinds("/mnt/c/" + USERS + "/jdoe/project"))
         self.assertEqual(kinds("/c/" + USERS + "/example/project"), [])
+        self.assertEqual(kinds("`/mnt/c/" + USERS + "/...`"), [])
 
     def test_lowercase_host_name_needs_a_digit(self):
         self.assertEqual(kinds("host " + REAL_HOST.lower()), ["default Windows computer name"])

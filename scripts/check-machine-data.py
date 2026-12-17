@@ -44,7 +44,7 @@ ALLOW_MARKER = "machine-data: allow"
 PLACEHOLDER_USERS = {
     "example", "user", "username", "user-name", "you", "yourname", "your-name", "me",
     "name", "someone", "alice", "bob", "public", "default", "default user", "all users",
-    "runneradmin", "runner", "xxx", "foo", "test", "owner", "admin",
+    "runneradmin", "runner", "xxx", "foo", "test", "owner", "admin", "...", "…",
 }
 
 USER_PATH_RE = re.compile(
