@@ -11,6 +11,10 @@ the checks that passed and failed.
 
 ## Runs
 
+- [pr-307/27e1db5](pr-307/27e1db5/) - Lighting page in the native mock: OpenRGB reachable, capture succeeded, unreachable. Restore owed and failed capture cannot be produced by the mock. [Details](pr-307/27e1db5/MANIFEST.md).
+
+- [pr-289/1303371](pr-289/1303371/) - Native check composed with #301 on the real core: disclosure opened by pointer, drawing switch, keyboard fold, reopen, Identify in dark and in app-light under dark Windows, five pages at a maximized 4K window. [Details](pr-289/1303371/MANIFEST.md).
+
 - [pr-303/09fb2a2](pr-303/09fb2a2/) - WinUI/Fluent alignment of cards, headings, expanders and controls: native WebView2 at 150 % (FR, light, dark, emulated forced colors), Tiers custom limits, focus rings at 400 %, card-edge before/after against `dev` 2d6ec36, baseline tray menu. 2924 geometry invariants passed. [Details](pr-303/09fb2a2/MANIFEST.md).
 
 - [pr-289/f50f226](pr-289/f50f226/) - Monitors canvas with Identify in view, on the real core (owner's reference PC, labelled as measured evidence), French dark. Physical and resolution drawings, keyboard focus. [Details](pr-289/f50f226/MANIFEST.md).
