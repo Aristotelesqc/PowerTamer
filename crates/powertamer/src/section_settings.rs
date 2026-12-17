@@ -181,6 +181,8 @@ pub(crate) fn apply_patch(
     if patches.is_empty() || profile_id.as_deref().is_some_and(|id| id != "baseline") {
         return Err(RpcError::new(ErrorCode::InvalidParams));
     }
+    let before =
+        (section == Section::Lighting).then(|| resolve(section, revision, candidate, None));
     for (key, patch) in patches {
         let field = fields(section)
             .iter()
@@ -201,8 +203,8 @@ pub(crate) fn apply_patch(
     if section == Section::Tiers {
         validate_tier_values(&resolve(section, revision, candidate, None))?;
     }
-    if section == Section::Lighting {
-        validate_lighting_values(&resolve(section, revision, candidate, None))?;
+    if let Some(before) = before {
+        validate_lighting_values(&before, &resolve(section, revision, candidate, None))?;
     }
     Ok(())
 }
@@ -475,14 +477,22 @@ fn valid_locale(locale: &str) -> bool {
     }) && parts.next().is_none()
 }
 
-/// Lighting control needs a base profile to restore the lighting (ADR 0032 section 2).
-fn validate_lighting_values(settings: &DesiredSettings) -> RpcResult<()> {
-    let enabled = settings.values["enabled"].value == json!(true);
-    let base = settings.values["base_profile"].value.as_str().unwrap_or("");
-    if enabled && base.is_empty() {
+/// Lighting control needs a base profile to restore the lighting (ADR 0032 section 2), and that
+/// profile stays fixed while the integration is on, as on the Lighting page: the owed restore
+/// is journaled against it.
+fn validate_lighting_values(before: &DesiredSettings, settings: &DesiredSettings) -> RpcResult<()> {
+    let enabled = |settings: &DesiredSettings| settings.values["enabled"].value == json!(true);
+    let base = |settings: &DesiredSettings| settings.values["base_profile"].value.clone();
+    if enabled(settings) && base(settings).as_str().unwrap_or("").is_empty() {
         return Err(RpcError::with_details(
             ErrorCode::InvariantViolation,
             json!({"field": "base_profile", "constraint": "base_profile_required"}),
+        ));
+    }
+    if enabled(before) && enabled(settings) && base(before) != base(settings) {
+        return Err(RpcError::with_details(
+            ErrorCode::InvariantViolation,
+            json!({"field": "base_profile", "constraint": "base_profile_locked_while_enabled"}),
         ));
     }
     Ok(())
@@ -511,4 +521,49 @@ fn validate_tier_values(settings: &DesiredSettings) -> RpcResult<()> {
         return Err(gap_error(enter, exit, BUSY_CORE_GAP));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn patch(pairs: &[(&str, Value)]) -> BTreeMap<String, Patch> {
+        pairs
+            .iter()
+            .map(|(key, value)| {
+                (
+                    (*key).to_owned(),
+                    Patch::Override {
+                        value: value.clone(),
+                    },
+                )
+            })
+            .collect()
+    }
+
+    fn constraint(result: RpcResult<()>) -> Option<Value> {
+        result
+            .err()
+            .and_then(|error| error.details)
+            .map(|details| details["constraint"].clone())
+    }
+
+    #[test]
+    fn lighting_base_profile_is_locked_while_enabled() {
+        let mut overrides = Overrides::new();
+        let on = patch(&[("enabled", json!(true)), ("base_profile", json!("Jour"))]);
+        apply_patch(Section::Lighting, on, None, 1, &mut overrides).unwrap();
+
+        let mut changed = overrides.clone();
+        let other = patch(&[("base_profile", json!("Autre"))]);
+        assert_eq!(
+            constraint(apply_patch(Section::Lighting, other, None, 2, &mut changed)),
+            Some(json!("base_profile_locked_while_enabled"))
+        );
+
+        let off_and_change = patch(&[("enabled", json!(false)), ("base_profile", json!("Autre"))]);
+        apply_patch(Section::Lighting, off_and_change, None, 2, &mut overrides).unwrap();
+        let same = patch(&[("enabled", json!(true))]);
+        apply_patch(Section::Lighting, same, None, 3, &mut overrides).unwrap();
+    }
 }
