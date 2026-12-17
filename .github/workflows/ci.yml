@@ -198,9 +198,21 @@ jobs:
             echo "Not a pull request; the digest check runs on pull requests."
           fi
 
+  backlog-index:
+    name: Backlog index
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Test the backlog index generator
+        run: python3 scripts/test_backlog_index.py
+
   gate:
     name: CI Gate
-    needs: [changes, rust, ui, icons, adr-digest]
+    needs: [changes, rust, ui, icons, adr-digest, backlog-index]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     env:
@@ -211,16 +223,18 @@ jobs:
       ICONS_TRIGGERED: ${{ needs.changes.outputs.icons }}
       ICONS_RESULT: ${{ needs.icons.result }}
       ADR_DIGEST_RESULT: ${{ needs.adr-digest.result }}
+      BACKLOG_INDEX_RESULT: ${{ needs.backlog-index.result }}
     steps:
       - name: Verify required job results
         run: |
           set -euo pipefail
 
-          echo "changes=${CHANGES_RESULT} rust=${RUST_RESULT} ui=${UI_RESULT}(triggered=${UI_TRIGGERED}) icons=${ICONS_RESULT}(triggered=${ICONS_TRIGGERED}) adr-digest=${ADR_DIGEST_RESULT}"
+          echo "changes=${CHANGES_RESULT} rust=${RUST_RESULT} ui=${UI_RESULT}(triggered=${UI_TRIGGERED}) icons=${ICONS_RESULT}(triggered=${ICONS_TRIGGERED}) adr-digest=${ADR_DIGEST_RESULT} backlog-index=${BACKLOG_INDEX_RESULT}"
 
           [ "$CHANGES_RESULT" = "success" ] || exit 1
           [ "$RUST_RESULT" = "success" ] || exit 1
           [ "$ADR_DIGEST_RESULT" = "success" ] || exit 1
+          [ "$BACKLOG_INDEX_RESULT" = "success" ] || exit 1
 
           if [ "$UI_TRIGGERED" = "true" ]; then
             [ "$UI_RESULT" = "success" ] || exit 1
