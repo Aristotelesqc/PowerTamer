@@ -152,6 +152,10 @@ local correctness, green checks and cross-model agreement do not establish produ
   monitor instance IDs or raw machine logs. Model hardware IDs are fine in the v0.1 quirks table
   and for discovery and redacted evidence. Diagnostic exports for a public issue follow the
   redaction in [ADR 0011](docs/adr/0011-monitor-capabilities.md#storage-and-privacy).
+  `scripts/check-machine-data.py` looks for profile paths, instance IDs, default computer
+  names, SIDs and serials: in each pull request's new commits (`CI Gate`), daily on
+  `ui-screenshots`, and before every push once a clone runs `git config core.hooksPath .githooks`.
+  A line that must keep a match carries `machine-data: allow` and a reason.
 - The owner's reference PC (its CPU, GPU, monitors and tools such as Process Lasso or Afterburner)
   appears only as an example or as measured evidence, labelled as such. It is never a default, a
   constant or an assumption in code, mockups or acceptance criteria: detect topology, devices,

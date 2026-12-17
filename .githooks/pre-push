@@ -1,0 +1,15 @@
+#!/bin/sh
+# Refuse a push whose new commits carry machine-specific data (AGENTS.md).
+# Enable once per clone: git config core.hooksPath .githooks
+# Bypass for one push, only after checking the finding: git push --no-verify
+script="$(git rev-parse --show-toplevel)/scripts/check-machine-data.py"
+for py in python3 python; do
+  if command -v "$py" >/dev/null 2>&1 && "$py" -c 'import sys; sys.exit(sys.version_info < (3, 9))' 2>/dev/null; then
+    exec "$py" "$script" pre-push
+  fi
+done
+if command -v py >/dev/null 2>&1; then
+  exec py -3 "$script" pre-push
+fi
+echo "pre-push: Python 3 not found; machine-data scan skipped." >&2
+exit 0
