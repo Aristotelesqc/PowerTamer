@@ -1,0 +1,132 @@
+{
+  "schema": "ui-geometry-run/1",
+  "browser": "159.0.8154.59",
+  "runs": [
+    {
+      "name": "settings-card-versions",
+      "status": "pass",
+      "invariants": 48,
+      "seconds": 4.2
+    },
+    {
+      "name": "profiles-monitors",
+      "status": "pass",
+      "invariants": 12,
+      "seconds": 3.6
+    },
+    {
+      "name": "exploratory-observation",
+      "status": "pass",
+      "invariants": 4,
+      "seconds": 5.9
+    },
+    {
+      "name": "settings-geometry",
+      "status": "pass",
+      "invariants": 4,
+      "seconds": 1.6
+    },
+    {
+      "name": "settings-layout",
+      "status": "pass",
+      "invariants": 606,
+      "seconds": 51.8
+    },
+    {
+      "name": "exploratory-dashboard",
+      "status": "pass",
+      "invariants": 21,
+      "seconds": 5.3
+    },
+    {
+      "name": "exploration-shell",
+      "status": "pass",
+      "invariants": 6,
+      "seconds": 2.6
+    },
+    {
+      "name": "exploratory-settings",
+      "status": "pass",
+      "invariants": 60,
+      "seconds": 41.3
+    },
+    {
+      "name": "exploration-scenarios",
+      "status": "pass",
+      "invariants": 10,
+      "seconds": 3
+    },
+    {
+      "name": "hardware-spaces",
+      "status": "pass",
+      "invariants": 12,
+      "seconds": 3.7
+    },
+    {
+      "name": "toggle-switch",
+      "status": "pass",
+      "invariants": 48,
+      "seconds": 49.6
+    },
+    {
+      "name": "select-card",
+      "status": "pass",
+      "invariants": 72,
+      "seconds": 49.3
+    },
+    {
+      "name": "select-card-fr",
+      "status": "pass",
+      "invariants": 48,
+      "seconds": 41.4
+    },
+    {
+      "name": "radio-expander",
+      "status": "pass",
+      "invariants": 88,
+      "seconds": 45.2
+    },
+    {
+      "name": "number-input",
+      "status": "pass",
+      "invariants": 64,
+      "seconds": 46.6
+    },
+    {
+      "name": "tab-order",
+      "status": "pass",
+      "invariants": 32,
+      "seconds": 34.7
+    },
+    {
+      "name": "dialog-nav",
+      "status": "pass",
+      "invariants": 64,
+      "seconds": 36.9
+    },
+    {
+      "name": "scenario-layout",
+      "status": "pass",
+      "invariants": 1656,
+      "seconds": 91.5
+    },
+    {
+      "name": "overlay",
+      "status": "pass",
+      "invariants": 66,
+      "seconds": 11.1
+    },
+    {
+      "name": "overlay-csp",
+      "status": "pass",
+      "invariants": 3,
+      "seconds": 1.1
+    },
+    {
+      "name": "geometry-fixture",
+      "status": "pass",
+      "invariants": 72,
+      "seconds": 14
+    }
+  ]
+}

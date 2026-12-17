@@ -11,6 +11,8 @@ the checks that passed and failed.
 
 ## Runs
 
+- [pr-303/09fb2a2](pr-303/09fb2a2/) - WinUI/Fluent alignment of cards, headings, expanders and controls: native WebView2 at 150 % (FR, light, dark, emulated forced colors), Tiers custom limits, focus rings at 400 %, card-edge before/after against `dev` 2d6ec36, baseline tray menu. 2924 geometry invariants passed. [Details](pr-303/09fb2a2/MANIFEST.md).
+
 - [pr-289/f50f226](pr-289/f50f226/) - Monitors canvas with Identify in view, on the real core (owner's reference PC, labelled as measured evidence), French dark. Physical and resolution drawings, keyboard focus. [Details](pr-289/f50f226/MANIFEST.md).
 
 - [pr-289/0a42e35](pr-289/0a42e35/) - Seven French WebView2 conformance mock captures of Monitors and Settings, 520 to 1920 px. [Layout checks](pr-289/0a42e35/layout-report.json).
