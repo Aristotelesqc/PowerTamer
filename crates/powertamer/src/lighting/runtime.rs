@@ -290,6 +290,11 @@ impl<B: Backend> Engine<B> {
             Ok(outcome) => {
                 self.write_state(None);
                 self.log(event, outcome_code(&outcome));
+                let owed = self.controller.restore_owed();
+                self.update(|status| {
+                    status.server = "reachable";
+                    status.restore_owed = owed;
+                });
                 true
             }
             Err(err) => {
@@ -303,13 +308,10 @@ impl<B: Backend> Engine<B> {
         }
     }
 
-    /// Core start: restore once if a previous run left the lighting away from the base.
+    /// Core start: an owed restore waits for the first display state (ADR 0033 item 5), so
+    /// nothing is sent before it is known. `on_display` pays the debt when the displays are on.
     fn startup(&mut self, owed: OwedState) {
-        let Some(base) = owed.owed_base else { return };
-        let port = owed.port.unwrap_or(self.config.port);
-        if !self.try_restore(port, &base, "lighting_owed_restore") {
-            self.pending_restore = Some(base);
-        }
+        self.pending_restore = owed.owed_base;
     }
 
     fn on_display(&mut self, state: DisplayState) {
@@ -390,6 +392,7 @@ impl<B: Backend> Engine<B> {
 
     fn apply(&mut self, target: &str) {
         let is_base = self.config.base_profile.as_deref() == Some(target);
+        let owed_before = read_state(&self.state_path).owed_base.is_some();
         if !is_base {
             let base = self.config.base_profile.clone().unwrap_or_default();
             // Write ahead: a crash after the load must still be able to restore.
@@ -429,6 +432,18 @@ impl<B: Backend> Engine<B> {
                 });
             }
             Err(err) => {
+                // These fail before the load packet is written: nothing changed in OpenRGB,
+                // so the write-ahead debt of this attempt is withdrawn.
+                let nothing_sent = matches!(
+                    err,
+                    ClientError::Connect(_)
+                        | ClientError::Unsupported
+                        | ClientError::UnknownProfile
+                        | ClientError::InvalidName
+                );
+                if !is_base && nothing_sent && !owed_before {
+                    self.write_state(None);
+                }
                 self.log("lighting_load", err.code());
                 self.logger.warn(
                     "lighting_load_failed",
@@ -444,14 +459,25 @@ impl<B: Backend> Engine<B> {
         }
     }
 
-    /// Final restore on quit or disable, bounded by the client timeouts.
+    /// Final restore on quit or disable, bounded by the client timeouts. It pays the debt that is
+    /// owed, whichever base profile that was, including one found in the journal at start.
     fn shutdown(&mut self) {
-        let journal_owed = read_state(&self.state_path).owed_base.is_some();
-        if !self.controller.restore_owed() && !journal_owed {
-            return;
-        }
-        if let Some(base) = self.config.base_profile.clone() {
-            self.apply(&base);
+        let journal = read_state(&self.state_path);
+        let base = self
+            .pending_restore
+            .clone()
+            .or(journal.owed_base)
+            .or_else(|| {
+                self.controller
+                    .restore_owed()
+                    .then(|| self.config.base_profile.clone())
+                    .flatten()
+            });
+        let Some(base) = base else { return };
+        let port = journal.port.unwrap_or(self.config.port);
+        if self.try_restore(port, &base, "lighting_shutdown_restore") {
+            self.pending_restore = None;
+            self.controller.clear();
         }
     }
 
@@ -473,10 +499,14 @@ mod tests {
         mismatch: Rc<RefCell<bool>>,
         listed: Rc<RefCell<Vec<String>>>,
         save_lists: Rc<RefCell<bool>>,
+        refuse: Rc<RefCell<bool>>,
     }
 
     impl Backend for Fake {
         fn load(&mut self, _port: u16, name: &str) -> Result<LoadOutcome, ClientError> {
+            if *self.refuse.borrow() {
+                return Err(ClientError::Unsupported);
+            }
             if *self.fail.borrow() {
                 return Err(ClientError::Protocol("down"));
             }
@@ -528,6 +558,7 @@ mod tests {
             mismatch: Rc::new(RefCell::new(false)),
             listed: Rc::new(RefCell::new(vec!["Jour".into(), "Nuit".into()])),
             save_lists: Rc::new(RefCell::new(true)),
+            refuse: Rc::new(RefCell::new(false)),
         };
         let (status_tx, status_rx) = watch::channel(Status::default());
         let engine = Engine::new(
@@ -570,13 +601,54 @@ mod tests {
     }
 
     #[test]
-    fn restart_with_owed_restore_loads_base_once() {
+    fn restart_with_owed_restore_waits_for_the_display_state_then_loads_base_once() {
         let (mut engine, (calls, _), state, _) = engine("restart");
         engine.on_display(DisplayState::Off);
         let owed = read_state(&state);
         let (mut next, (next_calls, _), _, _) = engine_with_state("restart2", &state);
         next.startup(owed);
+        assert!(next_calls.borrow().is_empty());
+        next.on_display(DisplayState::On);
         assert_eq!(*next_calls.borrow(), vec!["Jour"]);
+        assert_eq!(read_state(&state).owed_base, None);
+        assert_eq!(calls.borrow().len(), 1);
+    }
+
+    #[test]
+    fn restart_at_night_keeps_the_debt_and_applies_the_display_off_rule() {
+        let (mut engine, _, state, _) = engine("restart-night");
+        engine.on_display(DisplayState::Off);
+        let owed = read_state(&state);
+        let (mut next, (next_calls, _), _, _) = engine_with_state("restart-night2", &state);
+        next.startup(owed);
+        next.on_display(DisplayState::Off);
+        assert_eq!(*next_calls.borrow(), vec!["Nuit"]);
+        assert_eq!(read_state(&state).owed_base.as_deref(), Some("Jour"));
+    }
+
+    #[test]
+    fn a_load_that_never_left_withdraws_its_own_debt() {
+        let (mut engine, _, state, _) = engine("never-left");
+        *engine.backend.refuse.borrow_mut() = true;
+        engine.on_display(DisplayState::Off);
+        assert_eq!(read_state(&state).owed_base, None);
+        *engine.backend.refuse.borrow_mut() = false;
+        engine.on_display(DisplayState::On);
+        engine.on_display(DisplayState::Off);
+        assert_eq!(read_state(&state).owed_base.as_deref(), Some("Jour"));
+    }
+
+    #[test]
+    fn a_debt_from_the_journal_is_paid_at_quit_even_if_the_base_changed() {
+        let (mut engine, (calls, _), state, _) = engine("quit-journal");
+        engine.on_display(DisplayState::Off);
+        let owed = read_state(&state);
+        let (mut next, (next_calls, _), _, _) = engine_with_state("quit-journal2", &state);
+        next.config.base_profile = None;
+        next.startup(owed);
+        next.shutdown();
+        assert_eq!(*next_calls.borrow(), vec!["Jour"]);
+        assert_eq!(read_state(&state).owed_base, None);
         assert_eq!(calls.borrow().len(), 1);
     }
 
