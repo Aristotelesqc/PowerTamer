@@ -27,6 +27,7 @@ Facts checked in OpenRGB's `NetworkProtocol.h` (master, SDK protocol version 6):
   profile (153), get active profile (156). Profile support dates from SDK protocol 2. The active
   profile query and its notifications are newer; this ADR treats them as optional and checks the
   negotiated version.
+- A load packet gets no reply, whether or not the profile exists.
 - There is no "unload profile" or "turn lights off" packet. "Off" is an ordinary profile.
 - The server has no authentication.
 
@@ -70,7 +71,7 @@ The trigger set is closed and each trigger comes from an observation the core al
 | Trigger | Source | Slice |
 |---|---|---|
 | `display_off` | Windows console display state is `Off` (ADR 0004) | first |
-| `tier` (`Active`, `Away`, `Drowsy`) | effective tier (ADR 0004) | second |
+| `tier` (`Active`, `Away`, `Drowsy`) | effective tier (ADR 0004) | later, once tiers are testable in the interface |
 | `profile` | active PowerTamer profile (ADR 0014) | second |
 | `session_locked` | session lock (ADR 0004 §§2–3) | second |
 | `suspend`, `shutdown` | power events | not a rule: handled by §6 |
@@ -95,9 +96,11 @@ trigger boundary that ADR 0014 §2 reserves.
   changes". The journal records the integration enabled state, the base profile, the profile last
   requested, the time and the outcome. The **restore target is always the user's base profile**,
   never "the previous state", which OpenRGB cannot tell us.
-- A load acknowledgement is not proof of the real state. The state is **verified** only when
-  the server supports the active profile query and it names the requested profile. Otherwise the
-  interface says "requested, not verified".
+- OpenRGB sends no reply to a load packet and ignores an unknown profile name. A sent load is
+  therefore not proof of the real state. The state is **verified** only when the server supports
+  the active profile query and it names the requested profile. Otherwise the interface says
+  "requested, not verified". The client checks that the name is in the profile list before it
+  sends the load.
 - If the active profile query is available and names a profile other than the one PowerTamer
   last loaded, the user changed lighting in OpenRGB. PowerTamer yields: it sends nothing until
   the next change of its own target, and shows the observation.

@@ -25,7 +25,7 @@ the displays are off, and lock or suspend events can arrive in any order.
 3. **`Dimmed` is not `Off`.** It changes nothing.
 4. **Only the Windows console display signal counts.** A monitor that PowerTamer itself powers
    off over DDC/CI under ADR 0004 is not this signal. Whether Windows reports `Off` then is to
-   be measured. A user who wants lights off in that case uses a `tier` rule.
+   be measured. A `tier` rule could cover that case later, but tiers are not yet testable in the interface, so that case is not covered by the first slice.
 5. **Unknown state at start.** Until startup reconciliation (ADR 0004) gives a display state,
    nothing is sent. The first resolution uses that state.
 6. **Quit and disable still restore.** The final base-profile load of ADR 0032 §6 applies even if
@@ -39,5 +39,5 @@ the displays are off, and lock or suspend events can arrive in any order.
 
 - No flicker: the lights go off once when the displays go off and come back once when they wake.
 - The lock rule can never turn lights on over a sleeping display.
-- Item 4 may leave a gap: lights stay on if only DDC/CI powers the screens off. Measure it
+- Item 4 leaves a gap in the first slice: lights stay on if only DDC/CI powers the screens off. Measure it
   (issue #70) before relying on it.
