@@ -215,6 +215,8 @@ jobs:
           persist-credentials: false
       - name: Test the digest check
         run: bash scripts/test-check-adr-digest.sh
+      - name: Test the ADR rules check
+        run: python3 -m unittest scripts/test_check_adr_rules.py
       - name: Check the ADR digest
         env:
           EVENT_NAME: ${{ github.event_name }}
@@ -226,6 +228,8 @@ jobs:
           if [ "$EVENT_NAME" = "pull_request" ] && git cat-file -e "${PR_BASE_SHA}^{commit}" 2>/dev/null; then
             bash scripts/check-adr-digest.sh "$PR_BASE_SHA" "$PR_HEAD_SHA" HEAD
             python3 scripts/check-adr-digest-facts.py docs/adr
+            python3 scripts/check-adr-rules.py tree HEAD
+            python3 scripts/check-adr-rules.py pr "$PR_BASE_SHA" "$PR_HEAD_SHA"
           else
             echo "Not a pull request; the digest check runs on pull requests."
           fi

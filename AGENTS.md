@@ -17,6 +17,7 @@ contradicted normative text (such as `docs/spec.md` or `AGENTS.md`); (b) add dat
 `Partially superseded by` or `Amended by` notes in affected earlier ADRs naming the exact sections
 and surviving rules, without changing original dates or historical rationale; (c) update
 `docs/adr/README.md`; and (d) update the [consolidated decisions digest](docs/adr/DECISIONS.md).
+A proposed ADR adds no such note to an earlier ADR; the notes come with its acceptance.
 Dependent implementation must not proceed against contradictory normative text. `README.md`
 updates only to reflect actual product status (distinguishing implemented behavior, accepted
 decisions not yet implemented, and proposed features).
@@ -30,7 +31,9 @@ the digest is corrected.
 
 - **Keeping it current.** Any pull request that adds, changes or deletes an ADR updates the digest
   in the same pull request; the `ADR digest` job of the CI gate enforces it and fails if the
-  digest is missing, and checks its status table and links mechanically. A pull request whose ADR
+  digest is missing, and checks its status table and links mechanically. In the same job,
+  `scripts/check-adr-rules.py` checks titles, statuses, dates, the index, back-notes,
+  documentation-only ADR pull requests and new research reports. A pull request whose ADR
   edits are all strictly non-semantic (typo, link, formatting) may instead leave the digest
   untouched if every commit changing an ADR carries the trailer `ADR-Digest-Exempt: <reason>`;
   an ADR change made in a merge commit cannot be exempted. The exemption never covers a change to
