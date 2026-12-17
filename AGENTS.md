@@ -53,7 +53,8 @@ the digest is corrected.
 `docs/research/` holds research inputs. They inform decisions; they are not decisions. Cite the
 ADR, not the research report. A new report goes to `docs/research/YYYY-MM-DD-<topic>.md`, its
 prompt to `YYYY-MM-DD-<topic>-prompt.md`, and the report starts with a provenance block (model,
-date, revision examined) and the coordinator's verification notes. The report body stays as the
+date, revision examined) and the coordinator's verification notes. When the brief came in the
+session and has no prompt file, the provenance block says so. The report body stays as the
 model wrote it, except for links.
 
 ## UI-first product design

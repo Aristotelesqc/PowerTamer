@@ -42,7 +42,11 @@ FORWARD_FIELDS = re.compile(
 )
 REPORT_NAME_RE = re.compile(r"^\d{4}-\d{2}-\d{2}-[a-z0-9][a-z0-9.-]*\.md$")
 # Research files that are inputs or reviews rather than a model's report.
-NOT_A_REPORT = re.compile(r"-(?:prompt|context|review|verification|reconciliation)\b")
+NOT_A_REPORT = re.compile(
+    r"-(?:prompt|context|review|verification|reconciliation)(?:-rev[0-9.]+)?\.md$"
+)
+# Supersede and amend notes; a plain cross-reference is not a back-note.
+NOTE_WORDS = re.compile(r"(?i)supersed|amend")
 DOC_ONLY = re.compile(r"\.md$|^docs/")
 
 
@@ -151,7 +155,10 @@ def check_tree(ref: str) -> list[tuple[str, str]]:
                     if target == name or target_path not in adrs:
                         continue
                     back = adrs[target_path]
-                    if name not in back and not re.search(rf"\bADR {number}\b", back):
+                    named = [
+                        l for l in back.splitlines() if name in l or re.search(rf"\bADR {number}\b", l)
+                    ]
+                    if not any(NOTE_WORDS.search(l) for l in named):
                         field = block.split(":", 1)[0][2:]
                         errors.append(
                             (
@@ -188,8 +195,11 @@ def check_pr(base: str, head: str) -> list[tuple[str, str]]:
         if s != "M":
             continue
         old, new = show(merge_base, p) or "", show(head, p) or ""
-        if first(STATUS_RE, old) != first(STATUS_RE, new):
+        old_status = first(STATUS_RE, old) or ""
+        if old_status != (first(STATUS_RE, new) or ""):
             status_changed.append(p)
+        if old_status.lower().startswith("proposed"):
+            continue  # a proposed ADR is still a draft: its title and date may change
         old_date, new_date = first(DATE_RE, old), first(DATE_RE, new)
         if old_date != new_date:
             errors.append((p, f"`- Date:` changed from `{old_date}` to `{new_date}`; it stays the original date"))
@@ -215,8 +225,15 @@ def check_pr(base: str, head: str) -> list[tuple[str, str]]:
         p for p in added_adrs if (first(STATUS_RE, show(head, p) or "") or "").lower().startswith("proposed")
     ]
     if proposed_added:
-        others = [p for s, p in adr_changes if p not in proposed_added]
-        for p in others:
+        numbers = "|".join(ADR_RE.match(p).group(1) for p in proposed_added)
+        mention = re.compile(rf"\bADR (?:{numbers})\b|\b(?:{numbers})-[^)\s]+\.md")
+        for s, p in adr_changes:
+            if p in proposed_added or s != "M":
+                continue
+            diff = git("diff", "--no-color", "--no-ext-diff", merge_base, head, "--", p)
+            added = [l for l in diff.splitlines() if l.startswith("+") and not l.startswith("+++")]
+            if not any(mention.search(l) for l in added):
+                continue  # an unrelated edit, such as a link or typo fix
             errors.append(
                 (
                     p,
@@ -242,8 +259,15 @@ def check_pr(base: str, head: str) -> list[tuple[str, str]]:
         stem = name[: -len(".md")]
         twin = any(other.startswith(stem + "-prompt") for other in research)
         linked = re.search(r"\]\(([^)]*-prompt[^)]*\.md)\)", opening)
-        if not twin and not linked:
-            errors.append((p, f"no prompt beside it: add `{stem}-prompt.md` or link the prompt from the provenance block"))
+        stated = re.search(r"no (?:separate )?(?:research )?prompt", opening, re.IGNORECASE)
+        if not twin and not linked and not stated:
+            errors.append(
+                (
+                    p,
+                    f"no prompt beside it: add `{stem}-prompt.md`, link the prompt from the "
+                    "provenance block, or say there that the report has no separate prompt",
+                )
+            )
     return errors
 
 

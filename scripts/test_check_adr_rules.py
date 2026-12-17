@@ -132,6 +132,9 @@ class TreeChecks(unittest.TestCase):
             }
         )
         self.assertTrue(any("does not name ADR 0002 back" in e for e in errors))
+        mentioned = adr("0001", "First") + "\nSee also [ADR 0002](0002-second.md).\n"
+        errors = self.tree({"docs/adr/0001-first.md": mentioned})
+        self.assertTrue(any("does not name ADR 0002 back" in e for e in errors))
         noted = adr("0001", "First") + "\n*Partially superseded by [ADR 0002](0002-second.md).*\n"
         self.assertEqual(self.tree({"docs/adr/0001-first.md": noted}), [])
 
@@ -176,6 +179,19 @@ class PullRequestChecks(unittest.TestCase):
         self.assertTrue(any("`- Date:` changed" in e for e in errors))
         self.assertTrue(any("title changed" in e for e in errors))
 
+    def test_proposed_adr_may_be_revised(self):
+        self.base = self.repo.commit(
+            {
+                "docs/adr/0002-second.md": adr("0002", "Second", status="proposed"),
+                "docs/adr/README.md": readme(
+                    ("0001", "First", "0001-first.md", "accepted", "2026-12-01"),
+                    ("0002", "Second", "0002-second.md", "proposed", "2026-12-01"),
+                ),
+            }
+        )
+        revised = adr("0002", "Second, revised", status="proposed", date="2026-12-09")
+        self.assertEqual(self.pr({"docs/adr/0002-second.md": revised}), [])
+
     def test_code_pull_request_may_edit_an_adr_note(self):
         noted = adr("0001", "First") + "\nA clarified link.\n"
         self.assertEqual(self.pr({"docs/adr/0001-first.md": noted, "src/main.rs": "fn main() { }\n"}), [])
@@ -189,6 +205,15 @@ class PullRequestChecks(unittest.TestCase):
         )
         self.assertTrue(any("back-notes in earlier ADRs come with the acceptance" in e for e in errors))
 
+    def test_proposed_adr_beside_an_unrelated_adr_edit(self):
+        errors = self.pr(
+            {
+                "docs/adr/0002-second.md": adr("0002", "Second", status="proposed"),
+                "docs/adr/0001-first.md": adr("0001", "First") + "\nA fixed link.\n",
+            }
+        )
+        self.assertEqual(errors, [])
+
     def test_new_research_report(self):
         ok = "> **Provenance.** Model, 2026-12-17.\n\nBody.\n"
         self.assertEqual(
@@ -197,6 +222,11 @@ class PullRequestChecks(unittest.TestCase):
         )
         linked = "> **Provenance.** Model. Prompt: [here](2026-12-01-topic-prompt.md).\n"
         self.assertEqual(self.pr({"docs/research/2026-12-17-other.md": linked}), [])
+        stated = "> **Provenance.** Model. No separate research prompt file: the brief came in session.\n"
+        self.assertEqual(self.pr({"docs/research/2026-12-17-stated.md": stated}), [])
+        errors = self.pr({"docs/research/2026-12-17-tray-context-menu.md": "Body.\n"})
+        self.assertTrue(any("provenance block" in e for e in errors))
+        self.assertEqual(self.pr({"docs/research/2026-12-17-topic-review-rev1.md": "Body.\n"}), [])
         errors = self.pr({"docs/research/2026-12-17-bare.md": "Body.\n", "docs/research/Notes.md": "x\n"})
         self.assertTrue(any("provenance block" in e for e in errors))
         self.assertTrue(any("no prompt beside it" in e for e in errors))

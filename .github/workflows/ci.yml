@@ -228,11 +228,20 @@ jobs:
           if [ "$EVENT_NAME" = "pull_request" ] && git cat-file -e "${PR_BASE_SHA}^{commit}" 2>/dev/null; then
             bash scripts/check-adr-digest.sh "$PR_BASE_SHA" "$PR_HEAD_SHA" HEAD
             python3 scripts/check-adr-digest-facts.py docs/adr
-            python3 scripts/check-adr-rules.py tree HEAD
-            python3 scripts/check-adr-rules.py pr "$PR_BASE_SHA" "$PR_HEAD_SHA"
           else
             echo "Not a pull request; the digest check runs on pull requests."
           fi
+      - name: Check the ADR rules
+        if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+        env:
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          # HEAD is the merge commit GitHub checks out for the pull request.
+          status=0
+          python3 scripts/check-adr-rules.py tree HEAD || status=1
+          python3 scripts/check-adr-rules.py pr "$PR_BASE_SHA" "$PR_HEAD_SHA" || status=1
+          exit "$status"
 
   backlog-index:
     name: Backlog index
