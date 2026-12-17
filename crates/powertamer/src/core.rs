@@ -627,6 +627,8 @@ struct MonitorRuntime {
     restore_timer_armed: bool,
     lock_started_at_ms: Option<u64>,
     lock_timeout_reader: LockTimeoutReader,
+    /// Optional OpenRGB lighting rules (ADR 0032). Never blocks monitor handling.
+    lighting: Option<crate::lighting::runtime::LightingHandle>,
 }
 
 #[cfg(windows)]
@@ -659,6 +661,7 @@ impl MonitorRuntime {
             restore_timer_armed: false,
             lock_started_at_ms: None,
             lock_timeout_reader: Box::new(crate::platform::power_plan::read_lock_display_timeout),
+            lighting: None,
         }
     }
 
@@ -685,11 +688,16 @@ impl MonitorRuntime {
             restore_timer_armed: false,
             lock_started_at_ms: None,
             lock_timeout_reader,
+            lighting: None,
         }
     }
 
     fn send(&self, job: CoordinatorJob) {
         let _ = self.tx.send(job);
+    }
+
+    fn set_lighting(&mut self, lighting: Option<crate::lighting::runtime::LightingHandle>) {
+        self.lighting = lighting;
     }
 
     fn cancel_lock_timer(
@@ -1003,6 +1011,9 @@ impl crate::platform::window::WindowObserver for MonitorRuntime {
         match obs {
             Observation::DisplayState(ds) => {
                 self.cached_display_state = Some(ds);
+                if let Some(lighting) = &self.lighting {
+                    lighting.display_state(ds);
+                }
                 if !self.startup_reconciled {
                     self.startup_reconciled = true;
                     cmds.push(WindowCommand::CancelTimer {
@@ -1358,6 +1369,10 @@ pub fn run(
 
     let clock: Arc<dyn crate::clock::Clock> = Arc::new(SystemClock::new());
     let fs = Arc::new(RealJournalFs);
+    let lighting_dirs = (
+        paths::resolve_config_dir(config_dir_override.clone()),
+        paths::resolve_journal_dir(journal_dir_override.clone()),
+    );
     let journal_custom = journal_dir_override.is_some();
     let (journal_label, journal) = match paths::resolve_journal_dir(journal_dir_override) {
         Ok(journal_dir) => {
@@ -1574,6 +1589,13 @@ pub fn run(
         clock,
         Arc::clone(&logger),
     );
+    if let (Ok(config_dir), Ok(journal_dir)) = &lighting_dirs {
+        runtime.set_lighting(crate::lighting::runtime::LightingHandle::start(
+            config_dir,
+            journal_dir,
+            Arc::clone(&logger),
+        ));
+    }
     let exit_code = match platform::window::run_event_loop(
         &logger,
         &mut state,

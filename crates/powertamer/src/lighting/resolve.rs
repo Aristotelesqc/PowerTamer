@@ -1,0 +1,136 @@
+//! Pure target resolution and the "send only on change" controller (ADR 0032 section 4,
+//! ADR 0033).
+
+use super::config::{LightingConfig, Trigger};
+
+/// Observations that can activate a rule. Display-off is the only one wired so far.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Observed {
+    pub display_off: bool,
+}
+
+/// Highest priority first (ADR 0033 item 1).
+const PRIORITY: [Trigger; 1] = [Trigger::DisplayOff];
+
+fn active(trigger: Trigger, observed: &Observed) -> bool {
+    match trigger {
+        Trigger::DisplayOff => observed.display_off,
+    }
+}
+
+/// Returns the profile that should be loaded, or `None` when the integration is off.
+pub fn resolve(config: &LightingConfig, observed: &Observed) -> Option<String> {
+    if !config.enabled {
+        return None;
+    }
+    let base = config.base_profile.as_ref()?;
+    for trigger in PRIORITY {
+        if active(trigger, observed)
+            && let Some(rule) = config.rules.iter().find(|rule| rule.trigger == trigger)
+        {
+            return Some(rule.profile.clone());
+        }
+    }
+    Some(base.clone())
+}
+
+/// Tracks what PowerTamer last loaded so that a command is sent only when the target changes
+/// and a failed command is retried at the next event.
+#[derive(Debug, Default)]
+pub struct Controller {
+    /// `Some(name)` after a successful load. `None` means PowerTamer has loaded nothing and
+    /// the lighting is assumed to be the base profile.
+    loaded: Option<String>,
+}
+
+impl Controller {
+    /// Returns the profile to load for these observations, if a command is needed.
+    pub fn next(&self, config: &LightingConfig, observed: &Observed) -> Option<String> {
+        let target = resolve(config, observed)?;
+        let current = self.loaded.as_ref().or(config.base_profile.as_ref());
+        (current != Some(&target)).then_some(target)
+    }
+
+    pub fn record_loaded(&mut self, name: &str, config: &LightingConfig) {
+        self.loaded = if config.base_profile.as_deref() == Some(name) {
+            None
+        } else {
+            Some(name.to_owned())
+        };
+    }
+
+    /// True while PowerTamer has put the lighting away from the base profile.
+    pub const fn restore_owed(&self) -> bool {
+        self.loaded.is_some()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::lighting::config::Rule;
+
+    fn config() -> LightingConfig {
+        LightingConfig {
+            enabled: true,
+            base_profile: Some("Jour".into()),
+            rules: vec![Rule {
+                trigger: Trigger::DisplayOff,
+                profile: "Nuit".into(),
+            }],
+            ..LightingConfig::default()
+        }
+    }
+
+    const OFF: Observed = Observed { display_off: true };
+    const ON: Observed = Observed { display_off: false };
+
+    #[test]
+    fn disabled_resolves_nothing() {
+        let mut disabled = config();
+        disabled.enabled = false;
+        assert_eq!(resolve(&disabled, &OFF), None);
+    }
+
+    #[test]
+    fn display_off_picks_rule_and_on_returns_to_base() {
+        let config = config();
+        assert_eq!(resolve(&config, &OFF).as_deref(), Some("Nuit"));
+        assert_eq!(resolve(&config, &ON).as_deref(), Some("Jour"));
+    }
+
+    #[test]
+    fn display_off_without_rule_keeps_base() {
+        let mut config = config();
+        config.rules.clear();
+        assert_eq!(resolve(&config, &OFF).as_deref(), Some("Jour"));
+    }
+
+    #[test]
+    fn startup_with_display_on_sends_nothing() {
+        assert_eq!(Controller::default().next(&config(), &ON), None);
+    }
+
+    #[test]
+    fn one_command_per_change_and_no_duplicates() {
+        let config = config();
+        let mut controller = Controller::default();
+        assert_eq!(controller.next(&config, &OFF).as_deref(), Some("Nuit"));
+        controller.record_loaded("Nuit", &config);
+        assert!(controller.restore_owed());
+        assert_eq!(controller.next(&config, &OFF), None);
+        assert_eq!(controller.next(&config, &ON).as_deref(), Some("Jour"));
+        controller.record_loaded("Jour", &config);
+        assert!(!controller.restore_owed());
+        assert_eq!(controller.next(&config, &ON), None);
+    }
+
+    #[test]
+    fn failed_load_is_retried_at_next_event() {
+        let config = config();
+        let controller = Controller::default();
+        // The load for OFF failed, so nothing was recorded: the next event asks again.
+        assert_eq!(controller.next(&config, &OFF).as_deref(), Some("Nuit"));
+        assert_eq!(controller.next(&config, &OFF).as_deref(), Some("Nuit"));
+    }
+}
