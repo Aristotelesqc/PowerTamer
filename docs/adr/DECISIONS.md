@@ -508,7 +508,9 @@ Not in force until accepted.
 - [ADR 0032](0032-openrgb-lighting-rules.md): optional lighting rules that load user-chosen OpenRGB
   profiles through the loopback-only SDK server (no LED, colour or mode packets, no built-in
   profile names, a user-chosen base profile as the only restore target, load acknowledgement is
-  not verification, unreachable OpenRGB never affects monitors) (#70).
+  not verification, unreachable OpenRGB never affects monitors; OpenRGB's own startup and
+  suspend/resume profiles are detected and shown, importable read-only, and only cleared by an
+  explicit takeover with backup, not in the first slice) (#70).
 - [ADR 0033](0033-lighting-display-off-priority.md): the Windows console `display_off` trigger
   outranks every other lighting trigger; display `On` recomputes the target from remaining active
   rules (#70).

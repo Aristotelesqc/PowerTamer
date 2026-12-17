@@ -126,6 +126,32 @@ trigger boundary that ADR 0014 §2 reserves.
 - The Lighting page lives under Hardware in the main interface (ADR 0023). The exploratory mock
   carries it first and the real capability is promoted on the owner's order, as for every page.
 
+### 8. Coexistence with OpenRGB's own startup and profile settings
+
+PowerTamer and OpenRGB can both change the lighting. Read from OpenRGB's source (`ProfileManager.cpp`,
+`OpenRGBDialog.cpp`, `AutoStart-Windows.cpp`, master): OpenRGB keeps in its own settings file
+(`OpenRGB.json`) a `ProfileManager` group with `open_profile`, `exit_profile`, `suspend_profile`,
+`resume_profile`, `service_startup_profile` and `service_shutdown_profile`, and an `AutoStart` group
+(start at login through a shortcut in the Windows Startup folder, start minimized, custom command
+line arguments such as `--profile`). OpenRGB has no scheduler of its own: schedules come from
+plugins or from Windows tasks outside OpenRGB.
+
+- **Detect and show, never edit silently.** While the integration is on, the Lighting page lists
+  the OpenRGB settings above that are set and says which can fight a PowerTamer rule (for example a
+  suspend or resume profile around a display-off rule). PowerTamer states that its rules decide the
+  lighting while the integration is on.
+- **Import is read-only and explicit.** The page can propose rules from what it finds: the open
+  profile as the base profile, and suspend and resume profiles as later rules. What does not map
+  (exit profile, plugin schedules, Windows tasks, custom arguments) is listed as "not imported".
+  Nothing is created until the user accepts each proposal.
+- **Takeover is a separate user action with a backup.** It clears the conflicting OpenRGB settings
+  only through an OpenRGB mechanism that is safe while OpenRGB runs (its SDK settings packets, to
+  verify) or with OpenRGB closed. It records the previous values in the journal so that turning
+  the integration off can put them back, and it never touches an OpenRGB file that OpenRGB may
+  rewrite on exit. The takeover is not part of the first slice.
+- **Not decided here:** how to detect plugin schedulers and Windows tasks. They are reported as
+  "possible conflict, not checked" until a reviewed detector exists.
+
 ## Rejected
 
 - Launching `OpenRGB.exe` with a profile argument for each change: slow, spawns processes and
@@ -143,6 +169,10 @@ trigger boundary that ADR 0014 §2 reserves.
 - The `lighting` section and mock fixtures are new contract surface.
 
 ## Claims to verify
+
+- Whether OpenRGB's SDK settings packets (get and modify settings, protocol 6) can read and clear the
+  `ProfileManager` and `AutoStart` keys from a local client while OpenRGB runs, and whether OpenRGB
+  rewrites `OpenRGB.json` on exit.
 
 - The active profile query (156) and its protocol version on the owner's OpenRGB build.
 - That the SDK server stays reachable while Windows has displays off, and the time to load a
