@@ -930,7 +930,7 @@
   bind:this={editorDialog}
   closedby="any"
   aria-labelledby={editorHeadingId}
-  onclose={() => { editingCurveId = null; }}
+  onclose={() => { if (!wideLayout) editingCurveId = null; }}
 >
   {#if !wideLayout && activeGraphCurve}
     <CoolingCurveEditor

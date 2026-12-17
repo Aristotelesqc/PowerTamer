@@ -102,8 +102,10 @@
   function setKept(next: number): void {
     onUpdate({ selectTop: next >= inputCount ? null : Math.max(1, next) });
   }
+  // An aggregate keeps `keptCount` cores, so the strip highlights all of them.
+  const highlighted = $derived(sensor.kind === 'aggregate' ? keptCount : topCount);
   const hottestFloor = $derived(
-    cores ? [...cores].sort((a, b) => b - a)[Math.min(topCount, cores.length) - 1] ?? 0 : 0,
+    cores ? [...cores].sort((a, b) => b - a)[Math.min(highlighted, cores.length) - 1] ?? 0 : 0,
   );
 
   function handleMenuAction(id: string): void {
@@ -285,7 +287,7 @@
           <button
             class="member-remove"
             type="button"
-            disabled={!canWrite || sensor.sourceIds.length <= 1}
+            disabled={!canWrite || sensor.sourceIds.length <= (spatialMode === 'difference' ? 2 : 1)}
             aria-label={t('cooling-remove-member', { member: member.name })}
             onclick={() => onUpdate({ sourceIds: sensor.sourceIds.filter((id) => id !== member.id) })}
           >

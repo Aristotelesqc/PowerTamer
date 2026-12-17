@@ -186,7 +186,7 @@
             <button
               class="member-remove"
               type="button"
-              disabled={!canWrite || curve.curveIds.length <= 1}
+              disabled={!canWrite || curve.curveIds.length <= (curve.kind === 'mix' && curve.mode === 'difference' ? 2 : 1)}
               aria-label={t('cooling-remove-member', { member: member.name })}
               onclick={() => onUpdate({ curveIds: curve.curveIds.filter((id) => id !== member.id) })}
             >
