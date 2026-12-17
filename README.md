@@ -49,9 +49,7 @@ yet. The issue holds the details and current status.
   Active, Away and Drowsy from idle time, session lock, input, sustained load and remote
   connections.
 - **Processor:** CPU drowsy profile ([#20](https://github.com/Aristotelesqc/PowerTamer/issues/20)),
-  drowsy power plan derived from the user's plan
-  ([#21](https://github.com/Aristotelesqc/PowerTamer/issues/21)), Process Lasso power-plan detection and
-  coexistence ([#22](https://github.com/Aristotelesqc/PowerTamer/issues/22)), persistent per-app
+  Process Lasso power-plan detection and coexistence ([#22](https://github.com/Aristotelesqc/PowerTamer/issues/22)), persistent per-app
   process rules ([#40](https://github.com/Aristotelesqc/PowerTamer/issues/40)).
 - **Graphics (optional module):** GPU module ([#23](https://github.com/Aristotelesqc/PowerTamer/issues/23))
   with NVML telemetry ([#25](https://github.com/Aristotelesqc/PowerTamer/issues/25)), lower
