@@ -318,12 +318,12 @@ impl<B: Backend> Engine<B> {
             DisplayState::On => self.observed.display_off = false,
             DisplayState::Dimmed => return,
         }
-        if !self.observed.display_off {
-            if let Some(base) = self.pending_restore.clone() {
-                let port = self.config.port;
-                if self.try_restore(port, &base, "lighting_owed_restore") {
-                    self.pending_restore = None;
-                }
+        if !self.observed.display_off
+            && let Some(base) = self.pending_restore.clone()
+        {
+            let port = self.config.port;
+            if self.try_restore(port, &base, "lighting_owed_restore") {
+                self.pending_restore = None;
             }
         }
         self.evaluate();
