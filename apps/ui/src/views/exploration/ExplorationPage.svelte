@@ -5,6 +5,7 @@
   import SettingsCard from '../../components/SettingsCard.svelte';
   import { t } from '../../i18n.svelte';
   import type { RouteView } from '../../routes';
+  import LightingSpace from './LightingSpace.svelte';
   import ModuleSetting from './ModuleSetting.svelte';
   import SettingsModules from './SettingsModules.svelte';
   import UpdatesPage from './UpdatesPage.svelte';
@@ -33,6 +34,8 @@
   <AboutSection />
   <SettingsCard title={t('exploration-settings-about-license')} description={t('exploration-settings-about-license-description')} />
   <SettingsCard title={t('exploration-settings-about-security')} description={t('exploration-settings-about-security-description')} />
+{:else if route.id === 'lighting'}
+  <LightingSpace />
 {:else if isModule(route.id)}
   {@const moduleId = route.id}
   {#key moduleId}
