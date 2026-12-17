@@ -22,10 +22,14 @@ older or missing runtime gets a localized native dialog with update instructions
 The window stays hidden until the frontend mounts. If startup fails or takes more than 10 seconds,
 the process shows a localized native error and exits after the dialog is dismissed.
 
-Started against a mock core with the exploratory profile (`powertamer --mock
---mock-profile=exploratory`, [ADR 0022](../../docs/adr/0022-mock-profiles.md)), the window also shows the proposed navigation
+Started against a mock core with the exploratory profile
+([ADR 0022](../../docs/adr/0022-mock-profiles.md)), the window also shows the proposed navigation
 tree of [the information architecture brief](../../docs/design/information-architecture.md), with
-exploratory pages marked as such and simulated data. Stable builds leave that profile out.
+exploratory pages marked as such and simulated data. On `local`, `pr` and `dev` builds, start it
+with **Open exploratory mock** in the tray's developer mode, or run
+`powertamer --mock --mock-profile=exploratory`, then
+`powertamer-ui --mock-pipe=default --mock-profile=exploratory`. Stable builds leave that profile
+out.
 
 ### Planned
 
@@ -42,11 +46,11 @@ Open issues for the window, not built yet:
   ([#135](https://github.com/Aristotelesqc/PowerTamer/issues/135)).
 - UX review and reorganization of the settings pages
   ([#133](https://github.com/Aristotelesqc/PowerTamer/issues/133)), an accessible telemetry chart
-  ([#32](https://github.com/Aristotelesqc/PowerTamer/issues/32)) and primitive components, wave 2
-  ([#55](https://github.com/Aristotelesqc/PowerTamer/issues/55)).
-- Tiers page fixes: stop validation feedback from shifting the custom-limits editor
-  ([#213](https://github.com/Aristotelesqc/PowerTamer/issues/213)) and remove the duplicated
-  "Busy cores" explanation ([#219](https://github.com/Aristotelesqc/PowerTamer/issues/219)).
+  ([#32](https://github.com/Aristotelesqc/PowerTamer/issues/32)) and the acceptance checks of the
+  wave 2 primitive components ([#55](https://github.com/Aristotelesqc/PowerTamer/issues/55):
+  contrast themes, Narrator, comparison with the WinUI Gallery).
+- Tiers page fix: remove the duplicated "Busy cores" explanation
+  ([#219](https://github.com/Aristotelesqc/PowerTamer/issues/219)).
 - RenderRail: see [its README](harness/README.md).
 
 ## Develop and build

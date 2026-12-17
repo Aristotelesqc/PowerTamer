@@ -253,8 +253,12 @@ The core serves the main window's sections (General, Keep-awake, Status, Tiers, 
 per-session named pipe. [`docs/core-pipe-mock.md`](../../docs/core-pipe-mock.md) describes what
 each section reports and which settings the window can change. Builds on the `local`, `pr` and
 `dev` channels also accept `--mock` (with an optional `--mock-profile=exploratory`,
-[ADR 0022](../../docs/adr/0022-mock-profiles.md)), which serves simulated sections over the same
-pipe instead of starting the core; `--help` does not list them, and stable builds leave them out.
+[ADR 0022](../../docs/adr/0022-mock-profiles.md)), which serves simulated sections with the same
+protocol on its own mock pipe (`PowerTamer.Mock.v1.s<session>.<tag>`,
+[ADR 0018](../../docs/adr/0018-isolated-mock-instance.md)) instead of starting the core; `--help`
+does not list them, and stable builds leave them out. On those builds, the tray in developer mode
+also offers **Open conformance mock** and **Open exploratory mock**
+([ADR 0028](../../docs/adr/0028-in-app-mock-launcher.md)).
 
 ### Code that exists but is not active yet
 
@@ -274,7 +278,7 @@ Open issues for the core, not built yet:
 - Tier engine, event-driven ([#13](https://github.com/Aristotelesqc/PowerTamer/issues/13)), and
   the shared demand-driven collection layer ([#239](https://github.com/Aristotelesqc/PowerTamer/issues/239)).
 - Generalized persistent mutation ownership and recovery
-  ([#240](https://github.com/Aristotelesqc/PowerTamer/issues/240), ADR 0016), the base for CPU
+  ([#240](https://github.com/Aristotelesqc/PowerTamer/issues/240), [ADR 0016](../../docs/adr/0016-persistent-mutations.md)), the base for CPU
   and GPU changes ([#20](https://github.com/Aristotelesqc/PowerTamer/issues/20),
   [#23](https://github.com/Aristotelesqc/PowerTamer/issues/23)).
 - Remote-stream leases ([#75](https://github.com/Aristotelesqc/PowerTamer/issues/75)): an internal
@@ -284,7 +288,8 @@ Open issues for the core, not built yet:
   each monitor's Off behaviour ([#178](https://github.com/Aristotelesqc/PowerTamer/issues/178)) and
   per-code VCP probes ([#296](https://github.com/Aristotelesqc/PowerTamer/issues/296)).
 - Hiding the tray icon, which needs a reliable way to open the window while it is hidden; the
-  pipe refuses the setting today (`tray_visibility_unimplemented`).
+  pipe refuses the setting today (`tray_visibility_unimplemented`,
+  [#14](https://github.com/Aristotelesqc/PowerTamer/issues/14)).
 - Keep-awake schedules ([#76](https://github.com/Aristotelesqc/PowerTamer/issues/76)) and reducing
   repeated lines in `core.log` ([#185](https://github.com/Aristotelesqc/PowerTamer/issues/185)).
 

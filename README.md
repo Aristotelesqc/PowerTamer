@@ -25,7 +25,8 @@ These features are on `dev`. They have not shipped in an official release.
   quirks table (today, only the ASUS PA278QV), the core turns the monitor off over DDC/CI before
   Windows does at the lock screen, and turns it back on when you return. A recovery journal
   restores it after a crash. Opting in is a command-line step for now
-  (`powertamer --opt-in`, see the [core README](crates/powertamer/README.md#cli-options)).
+  (`powertamer --list-monitors`, then `powertamer --opt-in <resource_id>` with the core stopped;
+  see the [core README](crates/powertamer/README.md#cli-options)).
   Windows' own handling is enough for most monitors.
 - **Notification-area icon.** Shows PowerTamer's status, warns when a monitor needs attention, and
   has a menu to open PowerTamer, keep the PC awake, open the log folder, start with Windows and
@@ -49,7 +50,7 @@ yet. The issue holds the details and current status.
   connections.
 - **Processor:** CPU drowsy profile ([#20](https://github.com/Aristotelesqc/PowerTamer/issues/20)),
   drowsy power plan derived from the user's plan
-  ([#21](https://github.com/Aristotelesqc/PowerTamer/issues/21)), Process Lasso detection and
+  ([#21](https://github.com/Aristotelesqc/PowerTamer/issues/21)), Process Lasso power-plan detection and
   coexistence ([#22](https://github.com/Aristotelesqc/PowerTamer/issues/22)), persistent per-app
   process rules ([#40](https://github.com/Aristotelesqc/PowerTamer/issues/40)).
 - **Graphics (optional module):** GPU module ([#23](https://github.com/Aristotelesqc/PowerTamer/issues/23))
@@ -78,7 +79,8 @@ yet. The issue holds the details and current status.
   ([#68](https://github.com/Aristotelesqc/PowerTamer/issues/68)), a startup audit
   ([#65](https://github.com/Aristotelesqc/PowerTamer/issues/65)), optional alert rules
   ([#175](https://github.com/Aristotelesqc/PowerTamer/issues/175)).
-- **Tray:** a minimal flyout on single click ([#280](https://github.com/Aristotelesqc/PowerTamer/issues/280)),
+- **Tray:** composition rendering of the menu
+  ([#206](https://github.com/Aristotelesqc/PowerTamer/issues/206), [ADR 0024](docs/adr/0024-tray-menu-composition.md)), a minimal flyout on single click ([#280](https://github.com/Aristotelesqc/PowerTamer/issues/280)),
   optional sensor icons ([#173](https://github.com/Aristotelesqc/PowerTamer/issues/173)) and mini
   widgets ([#172](https://github.com/Aristotelesqc/PowerTamer/issues/172)).
 - **Installation:** installer packaging, code signing and updates
