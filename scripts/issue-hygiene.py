@@ -7,8 +7,9 @@ Subcommands:
                       comment with the list: a parent is not done while a slice is open. Otherwise
                       remove its `status:` labels, as AGENTS.md asks on closing.
   audit               Check every open issue: exactly one `status:` label, at least one `area:`
-                      label, a comment after `status:blocked` was set, and `Parent #N` in the body
-                      of a sub-issue. Prints GitHub annotations and a summary; exits 1 on findings.
+                      label, a comment around the time `status:blocked` was set, and the parent
+                      named in the body of a sub-issue; and every closed issue for open
+                      sub-issues. Prints GitHub annotations and a summary; exits 1 on findings.
 
 Needs GITHUB_TOKEN and GITHUB_REPOSITORY. Standard library only.
 """
@@ -20,9 +21,12 @@ import re
 import sys
 import urllib.error
 import urllib.request
+from datetime import datetime, timedelta
 
 API = os.environ.get("GITHUB_API_URL", "https://api.github.com")
 COMMENT_MARKER = "<!-- issue-hygiene:open-sub-issues -->"
+# A reason given just before the label (comment first, or in the body of a new issue) counts.
+BLOCKED_GRACE = timedelta(minutes=15)
 
 
 def label_names(issue: dict) -> list[str]:
@@ -79,6 +83,20 @@ def blocked_since(events: list[dict]) -> str | None:
     return since
 
 
+def parse_time(value: str) -> datetime:
+    return datetime.fromisoformat(value.replace("Z", "+00:00"))
+
+
+def blocked_without_reason(issue: dict, since: str, comments: list[dict]) -> bool:
+    """True when nothing explains a `status:blocked` label set at `since`."""
+    window = parse_time(since) - BLOCKED_GRACE
+    if any(parse_time(c["created_at"]) >= window for c in comments):
+        return False
+    created = issue.get("created_at")
+    opened_blocked = created and parse_time(created) >= window and (issue.get("body") or "").strip()
+    return not opened_blocked
+
+
 def open_sub_issue_comment(children: list[dict]) -> str:
     lines = "\n".join(f"- #{child['number']} {child['title']}" for child in children)
     return (
@@ -120,12 +138,24 @@ class GitHub:
             page += 1
 
 
+def open_children(gh: GitHub, number: int) -> list[dict]:
+    return [c for c in gh.paged(f"issues/{number}/sub_issues") if c["state"] == "open"]
+
+
 def on_closed(gh: GitHub, number: int) -> int:
     issue = gh.request("GET", f"issues/{number}")
-    children = [c for c in gh.paged(f"issues/{number}/sub_issues") if c["state"] == "open"]
+    if issue.get("state") != "closed":
+        print(f"#{number} is open again; nothing to do.")
+        return 0
+    children = open_children(gh, number)
     if children:
         gh.request("PATCH", f"issues/{number}", {"state": "open"})
-        gh.request("POST", f"issues/{number}/comments", {"body": open_sub_issue_comment(children)})
+        body = {"body": open_sub_issue_comment(children)}
+        earlier = [c for c in gh.paged(f"issues/{number}/comments") if COMMENT_MARKER in (c.get("body") or "")]
+        if earlier:
+            gh.request("PATCH", f"issues/comments/{earlier[-1]['id']}", body)
+        else:
+            gh.request("POST", f"issues/{number}/comments", body)
         listed = ", ".join(f"#{c['number']}" for c in children)
         print(f"::warning::Reopened #{number}: open sub-issues {listed}.")
         return 0
@@ -152,13 +182,16 @@ def audit(gh: GitHub) -> int:
         findings = label_findings(issue)
         if "status:blocked" in label_names(issue):
             since = blocked_since(gh.paged(f"issues/{issue['number']}/events"))
-            comments = gh.paged(f"issues/{issue['number']}/comments?since={since}") if since else []
-            if since and not any(c["created_at"] >= since for c in comments):
-                findings.append("is status:blocked without a comment saying why")
+            if since:
+                window = (parse_time(since) - BLOCKED_GRACE).strftime("%Y-%m-%dT%H:%M:%SZ")
+                comments = gh.paged(f"issues/{issue['number']}/comments?since={window}")
+                if blocked_without_reason(issue, since, comments):
+                    findings.append("is status:blocked without a comment saying why")
         report.extend(annotate(issue["number"], findings))
     for issue in gh.paged("issues?state=closed"):
         finding = None if "pull_request" in issue else closed_parent_finding(issue)
-        if finding:
+        # The summary may count a child closed as not planned as open; confirm with the children.
+        if finding and open_children(gh, issue["number"]):
             report.extend(annotate(issue["number"], [finding]))
     summary = os.environ.get("GITHUB_STEP_SUMMARY")
     text = "## Issue hygiene\n\n" + (
