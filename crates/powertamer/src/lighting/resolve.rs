@@ -1,5 +1,4 @@
-//! Pure target resolution and the "send only on change" controller (ADR 0032 section 4,
-//! ADR 0033).
+//! Pure target resolution and the "send only on change" controller (ADR 0032 section 4).
 
 use super::config::{LightingConfig, Trigger};
 
@@ -9,7 +8,7 @@ pub struct Observed {
     pub display_off: bool,
 }
 
-/// Highest priority first (ADR 0033 item 1).
+/// Highest priority first (ADR 0032 §4, priority rule 1).
 const PRIORITY: [Trigger; 1] = [Trigger::DisplayOff];
 
 fn active(trigger: Trigger, observed: &Observed) -> bool {
