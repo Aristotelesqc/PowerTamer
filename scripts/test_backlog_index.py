@@ -9,6 +9,7 @@ import importlib.util
 import io
 from pathlib import Path
 import random
+import re
 import sys
 import unittest
 from unittest.mock import patch
@@ -68,9 +69,12 @@ PULLS = [
 
 class EscapeTests(unittest.TestCase):
     def test_titles_cannot_break_the_table_or_inject_markup(self):
-        title = "a | b <script>x</script> [link](http://e) `code` *x* #9\n![img](u)"
+        title = "a | b <script>x</script> [link](http://e) `code` *x* #9 $x$\n![img](u)"
         out = INDEX.escape(title)
-        self.assertNotIn("|", out.replace("&#124;", ""))
+        self.assertIsNone(re.search(r"(?<!\\)\|", out))
+        self.assertIn("a \\| b", out)
+        self.assertNotIn("&\\#124;", out)
+        self.assertIn("\\$x\\$", out)
         self.assertNotIn("<", out)
         self.assertNotIn("\n", out)
         self.assertIn("\\[link\\]", out)
@@ -176,10 +180,36 @@ class RenderTests(unittest.TestCase):
             issue(15, "Review with PR", ["status:review", "area:ui"]),
         ]
         prs = [pull(30, "Refs #14"), pull(31, "Closes #15")]
+        items.append(issue(16, "Parent with PR", ["status:backlog", "area:ui"], sub=(0, 1)))
+        prs.append(pull(32, "Refs #16"))
         anomalies = self.render(items, prs).split("## Anomalies")[1]
         self.assertIn("issues/13): status:review but no open pull request names it.", anomalies)
         self.assertIn("issues/14): status:backlog but an open pull request names it.", anomalies)
         self.assertNotIn("issues/15)", anomalies)
+        self.assertNotIn("issues/16)", anomalies)
+
+    def test_anomaly_text_keeps_its_code_span(self):
+        items = [issue(10, "Linked", ["status:backlog", "area:ui"], parent=1, body="")]
+        self.assertIn("`Parent #1` line", self.render(items, []))
+
+    def test_prose_and_stacked_pull_requests_do_not_link_issues(self):
+        items = [issue(2, "Issue", ["status:in-progress", "area:ui"])]
+        prs = [
+            pull(40, "Stacked on #41. The owner may close #2 once this lands."),
+            pull(41, "## Issues\n\nRefs #40"),
+            pull(42, "Summary.\n\n- Refs #2"),
+        ]
+        out = self.render(items, prs)
+        row = next(line for line in out.splitlines() if "issues/2) Issue" in line and line.startswith("|"))
+        self.assertIn("pull/42", row)
+        self.assertNotIn("pull/40", row)
+        missing = out.split("## Pull requests")[1].split("say `No issue:`")[0]
+        self.assertIn("pull/40)", missing)
+        self.assertIn("pull/41)", missing)
+
+    def test_repeated_items_from_a_shifting_page_are_counted_once(self):
+        items = [issue(2, "Issue", ["status:backlog", "area:ui"])] * 2
+        self.assertIn("**1 open issues, 0 open pull requests.**", self.render(items, []))
 
     def test_unclassified_and_other_labels(self):
         out = self.render()
@@ -268,9 +298,17 @@ class PublishTests(unittest.TestCase):
             INDEX.publish(api, "x\n")
 
     def test_build_reads_all_pages(self):
-        api = FakeApi()
-        content = INDEX.build(api)
-        self.assertIn("**6 open issues, 5 open pull requests.**", content)
+        many = [issue(n, f"Issue {n}", ["status:backlog", "area:core"]) for n in range(1, 151)]
+        pages = {1: many[:100], 2: many[100:]}
+
+        def api(method, path, body=None):
+            page = int(re.search(r"[?&]page=(\d+)", path).group(1))
+            if "/issues?" in path:
+                self.assertIn("direction=asc", path)
+                return pages.get(page, [])
+            return []
+
+        self.assertIn("**150 open issues, 0 open pull requests.**", INDEX.build(api))
 
 
 class MainTests(unittest.TestCase):
@@ -289,6 +327,23 @@ class MainTests(unittest.TestCase):
         code, err = self.run_main(["--publish"], env)
         self.assertEqual(code, 1)
         self.assertIn("scoped to", err)
+
+    def test_publish_retries_once_on_a_conflict(self):
+        env = {"GITHUB_TOKEN": "t", "GITHUB_ACTIONS": "true", "GITHUB_REPOSITORY": INDEX.REPOSITORY}
+        outcomes = [INDEX.ApiError("PUT", "x", 409), "updated"]
+
+        def flaky(api, content):
+            outcome = outcomes.pop(0)
+            if isinstance(outcome, Exception):
+                raise outcome
+            return outcome
+
+        out = io.StringIO()
+        with patch.object(INDEX, "build", lambda api: "x\n"), patch.object(INDEX, "publish", flaky), \
+                contextlib.redirect_stdout(out):
+            code, _ = self.run_main(["--publish"], env)
+        self.assertEqual(code, 0)
+        self.assertIn("updated:", out.getvalue())
 
     def test_bad_arguments(self):
         code, err = self.run_main(["--nope"], {})
