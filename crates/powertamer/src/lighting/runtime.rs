@@ -373,12 +373,18 @@ impl<B: Backend> Engine<B> {
     }
 
     fn capture(&mut self, name: &str) {
-        let error = self.backend.save(self.config.port, name).err().map(|err| {
+        let sent = self.backend.save(self.config.port, name).err().map(|err| {
             self.log("lighting_capture", err.code());
             err.code()
         });
         self.last_refresh = None;
         self.refresh();
+        // A sent request is not a capture: the new name must show up in the refreshed list.
+        let error = sent.or_else(|| match self.status.borrow().profiles.as_ref() {
+            None => Some("not_confirmed"),
+            Some(listed) if !listed.iter().any(|listed| listed == name) => Some("not_listed"),
+            Some(_) => None,
+        });
         self.update(|status| status.last_capture = Some((name.to_owned(), error)));
     }
 
@@ -465,6 +471,8 @@ mod tests {
         calls: Rc<RefCell<Vec<String>>>,
         fail: Rc<RefCell<bool>>,
         mismatch: Rc<RefCell<bool>>,
+        listed: Rc<RefCell<Vec<String>>>,
+        save_lists: Rc<RefCell<bool>>,
     }
 
     impl Backend for Fake {
@@ -486,12 +494,15 @@ mod tests {
             Ok(Probe {
                 version: 6,
                 active_profile_supported: true,
-                profiles: vec!["Jour".into(), "Nuit".into()],
+                profiles: self.listed.borrow().clone(),
             })
         }
 
         fn save(&mut self, _port: u16, name: &str) -> Result<(), ClientError> {
             self.calls.borrow_mut().push(format!("save:{name}"));
+            if *self.save_lists.borrow() {
+                self.listed.borrow_mut().push(name.to_owned());
+            }
             Ok(())
         }
     }
@@ -515,6 +526,8 @@ mod tests {
             calls: Rc::clone(&calls),
             fail: Rc::clone(&fail),
             mismatch: Rc::new(RefCell::new(false)),
+            listed: Rc::new(RefCell::new(vec!["Jour".into(), "Nuit".into()])),
+            save_lists: Rc::new(RefCell::new(true)),
         };
         let (status_tx, status_rx) = watch::channel(Status::default());
         let engine = Engine::new(
@@ -677,6 +690,41 @@ mod tests {
         let (mut engine, (calls, _), _, status) = engine("capture");
         engine.capture("Capture 1");
         assert_eq!(*calls.borrow(), vec!["save:Capture 1"]);
+        assert_eq!(
+            status.borrow().last_capture,
+            Some(("Capture 1".to_owned(), None))
+        );
+    }
+
+    #[test]
+    fn capture_missing_from_the_refreshed_list_is_not_confirmed() {
+        let (mut engine, _, _, status) = engine("capture-missing");
+        *engine.backend.save_lists.borrow_mut() = false;
+        engine.capture("Capture 1");
+        assert_eq!(
+            status.borrow().last_capture,
+            Some(("Capture 1".to_owned(), Some("not_listed")))
+        );
+    }
+
+    #[test]
+    fn capture_with_unreachable_server_is_not_confirmed() {
+        let (mut engine, (_, fail), _, status) = engine("capture-down");
+        *fail.borrow_mut() = true;
+        engine.capture("Capture 1");
+        assert_eq!(
+            status.borrow().last_capture,
+            Some(("Capture 1".to_owned(), Some("not_confirmed")))
+        );
+    }
+
+    #[test]
+    fn a_later_list_containing_the_name_is_confirmed_by_the_next_capture() {
+        let (mut engine, _, _, status) = engine("capture-later");
+        *engine.backend.save_lists.borrow_mut() = false;
+        engine.capture("Capture 1");
+        engine.backend.listed.borrow_mut().push("Capture 1".into());
+        engine.capture("Capture 1");
         assert_eq!(
             status.borrow().last_capture,
             Some(("Capture 1".to_owned(), None))

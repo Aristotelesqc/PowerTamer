@@ -42,9 +42,13 @@
   const rule = $derived([{ value: none, label: t('lighting-do-nothing') },
     ...withCurrent(displayOff).map((name) => ({ value: name, label: name }))]);
 
-  const statusKey = $derived(owed ? 'lighting-status-restore-owed' : !enabled ? 'lighting-status-off' :
-    !reachable ? `lighting-status-${server}` : base === none ? 'lighting-status-needs-base' : 'lighting-status-ready');
-  const tone = $derived(enabled && (owed || !reachable) && server !== 'unknown' ? 'caution' : 'info');
+  // Connection problems show even before the integration is switched on, because the profile
+  // list and Capture depend on them.
+  const connectionProblem = $derived(!reachable && server !== 'unknown');
+  const statusKey = $derived(owed ? 'lighting-status-restore-owed' : !reachable ? `lighting-status-${server}` :
+    !enabled ? (base === none ? 'lighting-status-off-needs-base' : 'lighting-status-off') :
+    base === none ? 'lighting-status-needs-base' : 'lighting-status-ready');
+  const tone = $derived(owed || connectionProblem ? 'caution' : 'info');
   const loadKey = $derived(lastLoad === undefined ? 'lighting-state-none' :
     ['requested_unverified', 'verified', 'active_profile_differs', 'unreachable', 'unknown_profile'].includes(lastLoad)
       ? `lighting-state-${lastLoad}` : 'lighting-state-other');
@@ -63,15 +67,25 @@
   // Ask OpenRGB once when the page opens.
   onMount(() => { void action(snapshot, 'lighting.refresh'); });
 
-  // A fresh capture becomes the base profile when none is chosen yet.
-  let handledCapture = $state<string>();
+  // Only a capture started from this page visit may fill in the base profile. A result kept from
+  // an earlier visit is never reused, so reopening the page writes nothing.
+  let requested = $state<string>();
+  function startCapture(): void {
+    const name = captureName();
+    requested = name;
+    void action(snapshot, 'lighting.capture', { name });
+  }
   $effect(() => {
-    if (capture?.name && !capture.error && capture.name !== handledCapture && base === none &&
-        profiles.includes(capture.name) && !busy) {
-      handledCapture = capture.name;
-      set('base_profile', capture.name);
+    if (requested === undefined || capture?.name !== requested) return;
+    if (capture.error) { requested = undefined; return; }
+    if (profiles.includes(requested) && !busy) {
+      const name = requested;
+      requested = undefined;
+      if (base === none) set('base_profile', name);
     }
   });
+  const captureReason = $derived(capture?.error ? (['not_listed', 'not_confirmed'].includes(capture.error)
+    ? t(`lighting-capture-reason-${capture.error}`) : capture.error) : '');
 </script>
 
 <InfoBar {tone} title={t(statusKey)} message={t(owed ? 'lighting-status-restore-owed-detail' : `${statusKey}-detail`)} />
@@ -90,10 +104,10 @@
 </SettingsCard>
 
 <SettingsCard title={t('lighting-capture')}
-  description={capture?.name ? (capture.error ? t('lighting-capture-failed', { reason: capture.error })
+  description={capture?.name ? (capture.error ? t('lighting-capture-failed', { reason: captureReason })
     : t('lighting-capture-done', { name: capture.name })) : t('lighting-capture-description')}>
   <Button disabled={disabled || !reachable}
-    onclick={() => { void action(snapshot, 'lighting.capture', { name: captureName() }); }}>
+    onclick={startCapture}>
     {t('lighting-capture-action')}
   </Button>
 </SettingsCard>
