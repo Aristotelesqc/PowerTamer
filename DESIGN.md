@@ -699,6 +699,10 @@ in a trailing control slot.
 
 - A native auto popover anchors to its trigger and can flip to fit. It uses `--surface-picker-solid`, `--stroke-flyout`, and the overlay radius. Items use the narrow `MenuFlyoutItemThemePaddingNarrow` in `MenuFlyout_themeresources.xaml` (`11,4,11,5`), with wrapping labels, a checkmark slot for checkable groups and internal keyboard focus outlines.
 
+### Tray Menu
+
+- The owner chose that the tray menu matches the Windows 11 XAML menus (File Explorer, the taskbar): acrylic material, 8 epx corners, the XAML shadow and a crisp 1 epx translucent outline. The core draws it, outside the main window and its tokens, so these values live in [ADR 0024](docs/adr/0024-tray-menu-composition.md) and are not copied here.
+
 ### InfoBar (`.pt-infobar`)
 
 - **Anatomy:** `min-block-size: 3rem` (`48 px`), `padding-block: 0.75rem`, `padding-inline: 1rem`, `0.25rem` (`4 px`) radius, `1px solid var(--stroke-card)`, semantic background (`--status-*-bg` via `data-tone="info" | "success" | "caution" | "critical"`), `1rem` (`16 px`) semantic icon (`--status-*-fg`), `Body Strong` title, `Body` `--text-primary` message, optional inline-end action that can wrap below the message, and optional dismiss button on non-blocking notices (`--infobar-dismiss-size`, `2.375rem` / `38 px` from `InfoBarCloseButtonSize`).

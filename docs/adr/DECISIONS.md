@@ -19,7 +19,7 @@ across files.
 - "First official release" replaces the older `v0.1.0` point-in-time wording; "v0.1" still names
   a technical baseline ([ADR 0021 §4](0021-dev-before-first-release.md#4-release-anchored-wording-in-earlier-decisions)).
 
-Last aligned with ADR 0031 (accepted 2026-12-16).
+Last aligned with ADR 0024 (accepted 2026-12-17).
 
 ## ADR status and later changes
 
@@ -52,7 +52,7 @@ marks a change that is accepted but not yet in effect.
 | [0021](0021-dev-before-first-release.md) `dev` before the first release | accepted | Narrowly amended by 0029 (§2, explicit user-confirmed `local` -> signed channel transition once official channels are published under §3) |
 | [0022](0022-mock-profiles.md) Mock profiles | accepted | Extended by 0028 (§§1–3, explicit in-app conformance/exploratory launcher in developer mode); extended by 0029 (§§1–3, manifest-constrained profile selection for multi-source preview comparisons) |
 | [0023](0023-main-application-interface.md) Main application interface | accepted | — |
-| [0024](0024-tray-menu-composition.md) Tray menu composition | proposed, not in force | — (builds on 0003, 0006 §3 as partially superseded by 0019, and 0018; supersedes nothing) |
+| [0024](0024-tray-menu-composition.md) Tray menu composition | accepted | — |
 | [0025](0025-update-modes-pinning-downgrade.md) Update modes, pinning and downgrade | accepted | Amended by 0027 (§3 retained-list selection requires developer mode and the revert confirmation discloses a Stable target without the interface) |
 | [0026](0026-component-version-selection.md) Build-time selection of component versions | accepted | — |
 | [0027](0027-developer-mode-gates-channel-switching.md) Developer mode gates channel switching | accepted | Extended by 0028 (`developer_mode` on mock-capable real cores also gates the in-app mock launcher); extended by 0029 (`developer_mode` also gates the Preview Manager without granting silent approval, and gates `Dev` target selection in explicit `local` -> signed transitions) |
@@ -111,6 +111,45 @@ marks a change that is accepted but not yet in effect.
   others directly. Tests and contracts find components through `data-ui-component`,
   `data-ui-version` and `data-ui-slot`. Switching versions at runtime is not covered and needs
   its own ADR. [ADR 0026](0026-component-version-selection.md#decision)
+
+## Tray menu
+
+Accepted decision, not yet implemented (#206). It changes only how the menu is presented: items,
+order, labels, actions, keyboard, dismissal, UI Automation and at-most-once dispatch stay as #171
+built them.
+
+- The core renders the tray menu popup with Windows.UI.Composition in a
+  `WS_EX_NOREDIRECTIONBITMAP` window with a desktop window target, `DWMWCP_DONOTROUND` and the host
+  backdrop brush; it does not call `DwmExtendFrameIntoClientArea` or set a system backdrop type.
+  No XAML, WinUI, Windows App SDK or WebView, and no extra process or thread: the popup stays on
+  the core thread with #171's lifetime and modal loop. While the menu is closed, no compositor,
+  dispatcher queue controller, device, surface or window exists; keeping any of them needs
+  measurements on the implementing pull request and the owner's approval there.
+  [ADR 0024 §1](0024-tray-menu-composition.md#1-composition-renderer)
+- The look matches the Windows 11 XAML `MenuFlyout`: WinUI acrylic over the host backdrop (no
+  noise), clipped 1 epx inside the menu; a solid fallback when transparency effects are off, on
+  Battery Saver and in a remote session, re-read while open; the WinUI directional shadow drawn
+  without its caster, in transparent insets that do not count for position, hit testing,
+  dismissal or UI Automation bounds; a translucent 1 epx `SurfaceStrokeColorFlyout` stroke over the
+  shadow and the desktop, never an opaque color derived from the menu surface; system colors only
+  in high contrast; the 250 ms slide from behind the taskbar, none when Windows animations are
+  off. [ADR 0024 §2](0024-tray-menu-composition.md#2-look)
+- Rows are drawn with Direct2D on a Direct3D 11 device (WARP when no hardware device exists) and
+  DirectWrite, with #171's font, metrics, icon sources and WinUI brushes.
+  [ADR 0024 §3](0024-tray-menu-composition.md#3-content)
+- The core tries composition, then #171's GDI and DWM renderer, then the classic
+  `TrackPopupMenu` menu, with the same items. A renderer may fail only before an action is
+  committed, after retiring its popup cleanly, and the core logs the failure stage. A device loss
+  while open dismisses the menu; the next opening starts from composition again. The ADR 0018 mock
+  tray uses the same renderer. [ADR 0024 §4](0024-tray-menu-composition.md#4-fallback-chain)
+- It adds only `windows` and `windows-core` features (including `Graphics_Effects` and
+  `Win32_System_WinRT_Graphics_Direct2D`), no other crate, named on the implementing pull request.
+  [ADR 0024 §5](0024-tray-menu-composition.md#5-dependencies)
+- The implementation is accepted only after the measurements and checks the ADR lists: 100
+  consecutive openings without failure or growth, the four contrast themes at 100, 150 and 200 %
+  and mixed DPI, transparency off, Battery Saver, Remote Desktop, WARP only, device loss, an
+  Explorer restart and Narrator, plus latency, memory and binary size against #171.
+  [ADR 0024](0024-tray-menu-composition.md#claims-to-verify-at-implementation)
 
 ## Language and messages
 
@@ -500,6 +539,4 @@ marks a change that is accepted but not yet in effect.
 
 Not in force until accepted.
 
-- [ADR 0024](0024-tray-menu-composition.md): the core renders the tray menu with
-  Windows.UI.Composition (XAML menu acrylic, corners, shadow, stroke and motion), falling
-  back to the GDI renderer and then the classic menu (#206).
+None at present.
