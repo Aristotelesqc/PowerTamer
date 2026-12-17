@@ -121,6 +121,9 @@ mockIPC(async (command, { params, connectionEpoch, key, value } = {}) => {
     reads.push({ command, params });
     return command === 'section_list' ? { sections: [...sections.values()] } : sections.get(params.section);
   }
+  if (command === 'section_action') {
+    return sections.get(params.section);
+  }
   if (command === 'section_patch') {
     requests.push(params);
     const before = sections.get(params.section);
