@@ -13,38 +13,101 @@ Its engine follows explicit, deterministic rules, with traceable causes, reversi
 
 **Status:** early development, no official release yet. Day-to-day work lands on the `dev` integration branch ([ADR 0021](docs/adr/0021-dev-before-first-release.md)); `main` is the trusted dogfood line, updated by owner-approved promotions from `dev`. The owner chooses when the first official release happens and which version it carries. CI builds of `dev` are available only as workflow artifacts, not as published releases. You can build the source yourself.
 
-## What it will do
+## What works today
 
-- **Keep-awake, built in.** Replaces PowerToys Awake, with readable reasons (`powercfg /requests`).
-- **Tiers between awake and asleep.** Active → away → drowsy, driven by idle time, session lock,
-  input, sustained load and remote connections. Drowsy stays reachable but draws as little as
-  possible, and wakes fast when load or input returns.
-- **Per-monitor handling.** PowerTamer started when the owner's DisplayPort monitor entered a
-  hot-plug loop whenever the output went dark. Explorer, DWM and the GPU container leaked memory
-  until the PC crashed. Opt-in DDC/CI control helps prevent that kind of failure and offers finer
-  per-monitor power choices. [ADR 0011](docs/adr/0011-monitor-capabilities.md) (accepted, not yet
-  implemented) describes how PowerTamer will learn each monitor's behaviour on its connection.
-  Windows' own handling is enough for most users.
-- **CPU limits when idle.** A drowsy processor profile (boost off, EPP towards efficiency, E-core
-  preference) that still lets cores wake on demand.
-- **Optional GPU module.** NVIDIA idle limits and refresh-rate lowering, through an elevated helper
-  set up once, so there is no UAC prompt at every use.
-- **Plays well with Process Lasso.** Each setting has a single owner; see [the spec](docs/spec.md).
+These features are on `dev`. They have not shipped in an official release.
+
+- **Keep-awake, built in.** Holds a Windows power request so the PC does not go to sleep on its
+  own, with a readable reason in `powercfg /requests`. It is off by default and can be turned on
+  from the tray or the main window. PowerTamer also detects PowerToys Awake, Process Lasso and
+  Caffeine and reports what it finds, without changing their settings.
+- **Monitor protection over DDC/CI.** For an opted-in monitor whose model is in PowerTamer's
+  quirks table (today, only the ASUS PA278QV), the core turns the monitor off over DDC/CI before
+  Windows does at the lock screen, and turns it back on when you return. A recovery journal
+  restores it after a crash. Opting in is a command-line step for now
+  (`powertamer --opt-in`, see the [core README](crates/powertamer/README.md#cli-options)).
+  Windows' own handling is enough for most monitors.
+- **Notification-area icon.** Shows PowerTamer's status, warns when a monitor needs attention, and
+  has a menu to open PowerTamer, keep the PC awake, open the log folder, start with Windows and
+  quit.
+- **Main window (`powertamer-ui`).** Home shows what the core observes; Tiers and Keep-awake hold
+  their settings; Settings chooses the language and theme. Tier settings are saved, but no tier is
+  applied yet (see Planned).
+- **Start with Windows and clean uninstall.** A per-user scheduled task starts PowerTamer at
+  sign-in. `powertamer --uninstall` turns back on the monitors PowerTamer turned off, then removes
+  the task.
+- **English and French** everywhere: window, tray, command line and the keep-awake reason.
+
+## Planned
+
+Proposed in the [issue backlog](https://github.com/Aristotelesqc/PowerTamer/issues), not built
+yet. The issue holds the details and current status.
+
+- **Tiers between awake and asleep:** the event-driven tier engine
+  ([#13](https://github.com/Aristotelesqc/PowerTamer/issues/13)) that moves the PC between
+  Active, Away and Drowsy from idle time, session lock, input, sustained load and remote
+  connections.
+- **Processor:** CPU drowsy profile ([#20](https://github.com/Aristotelesqc/PowerTamer/issues/20)),
+  drowsy power plan derived from the user's plan
+  ([#21](https://github.com/Aristotelesqc/PowerTamer/issues/21)), Process Lasso detection and
+  coexistence ([#22](https://github.com/Aristotelesqc/PowerTamer/issues/22)), persistent per-app
+  process rules ([#40](https://github.com/Aristotelesqc/PowerTamer/issues/40)).
+- **Graphics (optional module):** GPU module ([#23](https://github.com/Aristotelesqc/PowerTamer/issues/23))
+  with NVML telemetry ([#25](https://github.com/Aristotelesqc/PowerTamer/issues/25)), lower
+  refresh rate in Away and Drowsy ([#26](https://github.com/Aristotelesqc/PowerTamer/issues/26)),
+  elevated helper through a scheduled task ([#24](https://github.com/Aristotelesqc/PowerTamer/issues/24)),
+  GPUs beyond NVIDIA ([#174](https://github.com/Aristotelesqc/PowerTamer/issues/174)).
+- **Monitors:** Monitors module phase 2 ([#295](https://github.com/Aristotelesqc/PowerTamer/issues/295)),
+  per-monitor timeouts ([#19](https://github.com/Aristotelesqc/PowerTamer/issues/19)), learning
+  each monitor's Off behaviour ([#178](https://github.com/Aristotelesqc/PowerTamer/issues/178),
+  [ADR 0011](docs/adr/0011-monitor-capabilities.md)), per-code VCP probes and general DDC/CI
+  controls ([#296](https://github.com/Aristotelesqc/PowerTamer/issues/296)), screens that stay on
+  while the session is locked ([#294](https://github.com/Aristotelesqc/PowerTamer/issues/294)),
+  USB devices on a monitor's hub ([#80](https://github.com/Aristotelesqc/PowerTamer/issues/80)),
+  remote streaming with the monitors off ([#75](https://github.com/Aristotelesqc/PowerTamer/issues/75)).
+- **Keep-awake schedules:** awake on a timetable, Windows sleep otherwise
+  ([#76](https://github.com/Aristotelesqc/PowerTamer/issues/76)).
+- **Fans, sensors and lighting (optional):** fans and sensors
+  ([#119](https://github.com/Aristotelesqc/PowerTamer/issues/119)), OpenRGB lighting profiles and
+  rules ([#70](https://github.com/Aristotelesqc/PowerTamer/issues/70),
+  [#308](https://github.com/Aristotelesqc/PowerTamer/issues/308)).
+- **Profiles and explanations:** composable profiles ([#59](https://github.com/Aristotelesqc/PowerTamer/issues/59)),
+  observation mode that records what PowerTamer would do
+  ([#135](https://github.com/Aristotelesqc/PowerTamer/issues/135)), a "Who controls what" view
+  ([#136](https://github.com/Aristotelesqc/PowerTamer/issues/136)), a process catalog
+  ([#68](https://github.com/Aristotelesqc/PowerTamer/issues/68)), a startup audit
+  ([#65](https://github.com/Aristotelesqc/PowerTamer/issues/65)), optional alert rules
+  ([#175](https://github.com/Aristotelesqc/PowerTamer/issues/175)).
+- **Tray:** a minimal flyout on single click ([#280](https://github.com/Aristotelesqc/PowerTamer/issues/280)),
+  optional sensor icons ([#173](https://github.com/Aristotelesqc/PowerTamer/issues/173)) and mini
+  widgets ([#172](https://github.com/Aristotelesqc/PowerTamer/issues/172)).
+- **Installation:** installer packaging, code signing and updates
+  ([#57](https://github.com/Aristotelesqc/PowerTamer/issues/57)).
+- **Android companion app** for push notifications ([#176](https://github.com/Aristotelesqc/PowerTamer/issues/176)).
+
+Each setting has a single owner, so PowerTamer can run next to Process Lasso and Windows' own
+power settings; see [the spec](docs/spec.md).
 
 ## Repository layout
 
 | Path | Content |
 |---|---|
 | [`AGENTS.md`](AGENTS.md) | Rules for contributors and agents: sources of truth, pull requests, issues |
-| [`crates/powertamer/`](crates/powertamer/) | Rust core executable: lifecycle skeleton, Win32 event loop, rotating JSONL logger |
-| [`apps/ui/`](apps/ui/) | Svelte/Tauri settings window, with mock profiles and a UI harness |
+| [`crates/powertamer/`](crates/powertamer/README.md) | Rust core (`powertamer.exe`): always-on background process with the tray icon, keep-awake, monitor protection, recovery journal, command line and the local pipe the window connects to |
+| [`crates/powertamer-contracts/`](crates/powertamer-contracts/) | Rust types for the section contracts and pipe protocol shared by the core and the window ([ADR 0006](docs/adr/0006-contracts-protocol-mock.md)) |
+| [`apps/ui/`](apps/ui/README.md) | Main window (`powertamer-ui.exe`, Tauri and Svelte), its exploratory mock profile and the RenderRail development harness |
+| [`locales/`](locales/) | English and French Fluent message catalogs used by the core and the window |
+| [`assets/`](assets/icons/README.md) | Icon and brand sources, the icon builder crate and the generated images |
+| [`docs/spec.md`](docs/spec.md) | Product design: tiers, modules, coexistence rules |
+| [`docs/adr/`](docs/adr/README.md) | Architecture decisions, with a [digest of the decisions in force](docs/adr/DECISIONS.md) |
+| [`docs/design/`](docs/design/) | UX design briefs: information architecture, fan pages, component notes |
+| [`docs/core-pipe-mock.md`](docs/core-pipe-mock.md) | What the core's pipe serves to the window, and the `--mock` development backend |
 | [`docs/releasing.md`](docs/releasing.md) | Release procedure, to be used once the owner schedules the first official release |
-| [`assets/icons/`](assets/icons/) | App and tray SVG sources, icon builder crate, and generated assets |
-| [`tools/icon-tuner/`](tools/icon-tuner/) | Browser-based geometry explorer for tuning icon sources |
-| [`docs/spec.md`](docs/spec.md) | Design notes: tiers, modules, coexistence rules |
-| [`docs/adr/`](docs/adr/README.md) | Architecture decision index |
-| [`docs/research/`](docs/research/) | Research inputs with their prompts: market, UI stack, CSS architecture (in French), Windows platform behaviour and displays in a locked session (in English) |
-| [`prototypes/pa278qv-guard/`](prototypes/pa278qv-guard/) | The frozen prototype that started the project |
+| [`docs/research/`](docs/research/) | Research inputs with their prompts; they inform decisions but are not decisions |
+| [`docs/references/winui3/`](docs/references/winui3/README.md) | Read-only copy of Microsoft WinUI 3 and Windows design references |
+| [`scripts/`](scripts/) | Repository checks (ADR digest, release README), the primary checkout sync and the update signing key generator |
+| [`tools/`](tools/) | Development tools: [icon tuner](tools/icon-tuner/README.md), WinUI reference sync |
+| [`prototypes/`](prototypes/) | Exploratory or frozen prototypes, not product code: [PA278QV guard](prototypes/pa278qv-guard/README.md) (the project's origin), [settings mockup](prototypes/settings-mockup/README.md), [UI stack check](prototypes/ui-stack-check/README.md), [tray menu composition](prototypes/tray-composition/README.md) |
 
 ## Origin
 
