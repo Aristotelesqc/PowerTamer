@@ -383,7 +383,7 @@
 
     /* Give the page room first. Bound the space beside the menu on ultrawide displays. */
     grid-template-columns:
-      clamp(var(--nav-width), 100% - var(--content-max), 2 * var(--nav-width))
+      clamp(var(--nav-width), 100% - var(--content-max), var(--nav-width) + 2 * var(--space-9))
       minmax(0, 1fr);
     align-items: start;
   }

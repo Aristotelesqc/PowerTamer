@@ -61,8 +61,9 @@
   --space-10: 2.5rem;
   /* DESIGN.md shell geometry: Settings-style pane, independent of the NavigationView default. */
   --nav-width: 17.5rem;
-  /* DESIGN.md shared page width, including both desktop insets. */
-  --content-max: 75rem;
+  /* DESIGN.md interprets the app-settings guide's upper target as 1100 usable px,
+     plus the two 36 px desktop insets. */
+  --content-max: 73.25rem;
   /* DESIGN.md flush edge and CSS pill. XAML uses geometry-specific radii,
      e.g. ToggleSwitch_themeresources.xaml OuterBorder RadiusX/RadiusY. */
   --radius-none: 0;

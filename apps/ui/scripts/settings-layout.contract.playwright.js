@@ -47,7 +47,7 @@ async (page, {
     initialLocale = await locale.inputValue();
     // Measure the available width after the native scrollbar gutter. Cover both
     // sides of the content limit and the point where the navigation track stops growing.
-    for (const width of [1280, 1440, 1600, 1920, 2560]) {
+    for (const width of [1280, 1440, 1500, 1600, 1920, 2560]) {
       for (const { route } of destinations) {
         await go(route, width);
         const { available, menu, left, pageWidth, unit, gutter } = await main.evaluate((element) => {
@@ -58,8 +58,9 @@ async (page, {
             left: bounds.left - shell.getBoundingClientRect().left, pageWidth: bounds.width,
             unit: parseFloat(root.fontSize), gutter: root.scrollbarGutter };
         });
-        const expectedMenu = Math.max(17.5 * unit, Math.min(35 * unit, available - 75 * unit));
-        const expectedWidth = Math.min(available - expectedMenu, 75 * unit);
+        const pageLimit = (1100 + 2 * 36) * unit / 16;
+        const expectedMenu = Math.max(17.5 * unit, Math.min(22 * unit, available - pageLimit));
+        const expectedWidth = Math.min(available - expectedMenu, pageLimit);
         const expectedLeft = expectedMenu + (available - expectedMenu - expectedWidth) / 2;
         if (gutter !== 'stable' || Math.abs(menu - expectedMenu) > 1 ||
             Math.abs(pageWidth - expectedWidth) > 1 || Math.abs(left - expectedLeft) > 1) {

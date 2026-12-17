@@ -71,7 +71,7 @@ spacing:
   space-9: 2.25rem
   space-10: 2.5rem
   nav-width: 17.5rem
-  content-max: 75rem
+  content-max: 73.25rem
 components:
   page-canvas:
     backgroundColor: "{colors.surface-base}"
@@ -449,7 +449,7 @@ Keep the diagram and the selected monitor's summary together. Let people compare
 
 - **Navigation pane (`>= 760 px`):** The menu stays at the leading edge in a track that starts at `17.5rem` (`280 px`). Navigation rows start `0.25rem` (`4 px`) below the native title bar. They have `min-block-size: 2.25rem` (`36 px`, `NavigationViewItemOnLeftMinHeight`), `padding-inline: 0.75rem`, `0.25rem` (`4 px`) radius, and a `0.75rem` (`12 px`) gap between the `1rem` (`16 px`) Fluent icon and label.
 - **Narrow navigation (`< 760 px`):** The persistent pane hides. The compact top bar contains a `2.5rem × 2.5rem` (`40 × 40 px`) subtle hamburger button. It opens a `17.5rem` (`280 px`) inline-start overlay drawer with a close-menu button at the top and the same vertical navigation rows and `3 × 16 px` accent pill below. Never replace the drawer with a horizontal tab strip.
-- **Content column:** Fill the remaining track up to `75rem` (`1200 px` including padding). This PowerTamer choice gives comparison views more room. Once the page reaches its limit, let the navigation track absorb extra space up to twice its initial width. Keep the menu items at their usual width. Center the page within the remaining track beyond that point. Reserve the document scrollbar across all routes so opening details or moving between pages keeps the content edges stable. Padding is `padding-inline: 2.25rem` (`36 px`) and `padding-block: 1.5rem 2.5rem` at `>= 760 px`, dropping to `padding-inline: 1rem` (`16 px`) below `760 px`.
+- **Content column:** Fill the remaining track up to `73.25rem` (`1172 px` including padding). PowerTamer uses the upper end of the [Windows app settings guidance](docs/references/winui3/windows-design-docs/app-settings/guidelines-for-app-settings.md) as the usable width (`1100 px`) and adds both desktop insets (`2 × 36 px`). The guide gives an approximate range and leaves the padding convention open. Once the page reaches its limit, let the navigation track absorb up to two extra insets (`72 px`) while keeping menu items at their usual width. Center the page within the remaining track beyond that point. Reserve the document scrollbar across all routes so opening details or moving between pages keeps the content edges stable. Padding is `padding-inline: 2.25rem` (`36 px`) and `padding-block: 1.5rem 2.5rem` at `>= 760 px`, dropping to `padding-inline: 1rem` (`16 px`) below `760 px`.
 - **Responsive component adaptation:** Card control slots and `.pt-infobar` actions wrap based on their content and available inline size. `.pt-expander` headers, `.pt-slider` rows, action button groups (`.u-cluster`), and comparison tables use `@container` inline-size queries for layout changes. Check layouts at `760 px` (where the sidebar leaves a `480 px` track), `501 px`, and narrower split panes.
 - **Page header:** The `<h1>` (`Title`) always comes first at the top of the content column (`tabindex="-1"` so drawer navigation can focus it). Do not place a descriptive subtitle paragraph under `<h1>`. Place essential page-level actions inline with or directly below `<h1>`, and essential warnings in an `InfoBar` below `<h1>`.
 
