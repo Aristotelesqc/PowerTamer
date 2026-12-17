@@ -199,6 +199,17 @@ struct Engine<B: Backend> {
     logger: Arc<Logger>,
     status: watch::Sender<Status>,
     last_refresh: Option<Instant>,
+    /// Base profile still owed after a failed or mismatching startup restore; retried once
+    /// per later display event while the displays are on.
+    pending_restore: Option<String>,
+}
+
+fn outcome_code(outcome: &LoadOutcome) -> &'static str {
+    match outcome {
+        LoadOutcome::Verified => "verified",
+        LoadOutcome::RequestedUnverified => "requested_unverified",
+        LoadOutcome::Mismatch(_) => "active_profile_differs",
+    }
 }
 
 fn read_state(path: &Path) -> OwedState {
@@ -234,6 +245,7 @@ impl<B: Backend> Engine<B> {
             logger,
             status,
             last_refresh: None,
+            pending_restore: None,
         }
     }
 
@@ -262,22 +274,41 @@ impl<B: Backend> Engine<B> {
         .is_ok()
     }
 
-    /// Core start: restore once if a previous run left the lighting away from the base.
-    fn startup(&mut self, owed: OwedState) {
-        let Some(base) = owed.owed_base else { return };
-        let port = owed.port.unwrap_or(self.config.port);
-        match self.backend.load(port, &base) {
-            Ok(_) => {
+    /// One restore attempt of the owed base profile. The debt is cleared only when OpenRGB
+    /// accepted the request and did not report another active profile (ADR 0032 section 5).
+    fn try_restore(&mut self, port: u16, base: &str, event: &str) -> bool {
+        match self.backend.load(port, base) {
+            Ok(LoadOutcome::Mismatch(_)) => {
+                self.log(event, "active_profile_differs");
+                self.update(|status| {
+                    status.server = "reachable";
+                    status.last_load = Some("active_profile_differs");
+                    status.restore_owed = true;
+                });
+                false
+            }
+            Ok(outcome) => {
                 self.write_state(None);
-                self.log("lighting_owed_restore", "ok");
+                self.log(event, outcome_code(&outcome));
+                true
             }
             Err(err) => {
-                self.log("lighting_owed_restore", err.code());
+                self.log(event, err.code());
                 self.update(|status| {
                     status.server = server_state(&err);
                     status.restore_owed = true;
                 });
+                false
             }
+        }
+    }
+
+    /// Core start: restore once if a previous run left the lighting away from the base.
+    fn startup(&mut self, owed: OwedState) {
+        let Some(base) = owed.owed_base else { return };
+        let port = owed.port.unwrap_or(self.config.port);
+        if !self.try_restore(port, &base, "lighting_owed_restore") {
+            self.pending_restore = Some(base);
         }
     }
 
@@ -286,6 +317,14 @@ impl<B: Backend> Engine<B> {
             DisplayState::Off => self.observed.display_off = true,
             DisplayState::On => self.observed.display_off = false,
             DisplayState::Dimmed => return,
+        }
+        if !self.observed.display_off {
+            if let Some(base) = self.pending_restore.clone() {
+                let port = self.config.port;
+                if self.try_restore(port, &base, "lighting_owed_restore") {
+                    self.pending_restore = None;
+                }
+            }
         }
         self.evaluate();
     }
@@ -354,16 +393,27 @@ impl<B: Backend> Engine<B> {
             }
         }
         match self.backend.load(self.config.port, target) {
+            // OpenRGB names another active profile: the target is not in place, so it is
+            // neither recorded as loaded nor is any restore debt cleared. The next eligible
+            // event tries again.
+            Ok(LoadOutcome::Mismatch(active)) => {
+                self.log("lighting_load", "active_profile_differs");
+                self.logger.warn(
+                    "lighting_profile_mismatch",
+                    &[("active", FieldValue::Str(&active))],
+                );
+                self.update(|status| {
+                    status.server = "reachable";
+                    status.last_load = Some("active_profile_differs");
+                    status.restore_owed = true;
+                });
+            }
             Ok(outcome) => {
                 self.controller.record_loaded(target, &self.config);
                 if is_base {
                     self.write_state(None);
                 }
-                let code = match outcome {
-                    LoadOutcome::Verified => "verified",
-                    LoadOutcome::RequestedUnverified => "requested_unverified",
-                    LoadOutcome::Mismatch(_) => "active_profile_differs",
-                };
+                let code = outcome_code(&outcome);
                 self.log("lighting_load", code);
                 let owed = self.controller.restore_owed();
                 self.update(|status| {
@@ -390,7 +440,8 @@ impl<B: Backend> Engine<B> {
 
     /// Final restore on quit or disable, bounded by the client timeouts.
     fn shutdown(&mut self) {
-        if !self.controller.restore_owed() {
+        let journal_owed = read_state(&self.state_path).owed_base.is_some();
+        if !self.controller.restore_owed() && !journal_owed {
             return;
         }
         if let Some(base) = self.config.base_profile.clone() {
@@ -413,6 +464,7 @@ mod tests {
     struct Fake {
         calls: Rc<RefCell<Vec<String>>>,
         fail: Rc<RefCell<bool>>,
+        mismatch: Rc<RefCell<bool>>,
     }
 
     impl Backend for Fake {
@@ -421,6 +473,9 @@ mod tests {
                 return Err(ClientError::Protocol("down"));
             }
             self.calls.borrow_mut().push(name.to_owned());
+            if *self.mismatch.borrow() {
+                return Ok(LoadOutcome::Mismatch("Nuit".into()));
+            }
             Ok(LoadOutcome::RequestedUnverified)
         }
 
@@ -459,6 +514,7 @@ mod tests {
         let backend = Fake {
             calls: Rc::clone(&calls),
             fail: Rc::clone(&fail),
+            mismatch: Rc::new(RefCell::new(false)),
         };
         let (status_tx, status_rx) = watch::channel(Status::default());
         let engine = Engine::new(
@@ -528,6 +584,49 @@ mod tests {
         engine.on_display(DisplayState::Off);
         engine.shutdown();
         assert_eq!(*calls.borrow(), vec!["Nuit", "Jour"]);
+    }
+
+    #[test]
+    fn wake_mismatch_keeps_restore_owed_until_a_load_is_not_contradicted() {
+        let (mut engine, _, state, _) = engine("mismatch");
+        let flag = Rc::clone(&engine.backend.mismatch);
+        engine.on_display(DisplayState::Off);
+        *flag.borrow_mut() = true;
+        engine.on_display(DisplayState::On);
+        assert_eq!(read_state(&state).owed_base.as_deref(), Some("Jour"));
+        // The mismatch did not count as loaded: the next event tries again.
+        *flag.borrow_mut() = false;
+        engine.on_display(DisplayState::On);
+        assert_eq!(read_state(&state).owed_base, None);
+    }
+
+    #[test]
+    fn startup_mismatch_keeps_journal_and_retries_on_display_event() {
+        let (mut engine, _, state, _) = engine("startup-mismatch");
+        write_owed(&engine, &state);
+        let flag = Rc::clone(&engine.backend.mismatch);
+        *flag.borrow_mut() = true;
+        engine.startup(read_state(&state));
+        assert_eq!(read_state(&state).owed_base.as_deref(), Some("Jour"));
+        engine.on_display(DisplayState::On);
+        assert_eq!(read_state(&state).owed_base.as_deref(), Some("Jour"));
+        *flag.borrow_mut() = false;
+        engine.on_display(DisplayState::On);
+        assert_eq!(read_state(&state).owed_base, None);
+    }
+
+    #[test]
+    fn shutdown_mismatch_keeps_journal() {
+        let (mut engine, _, state, _) = engine("shutdown-mismatch");
+        let flag = Rc::clone(&engine.backend.mismatch);
+        engine.on_display(DisplayState::Off);
+        *flag.borrow_mut() = true;
+        engine.shutdown();
+        assert_eq!(read_state(&state).owed_base.as_deref(), Some("Jour"));
+    }
+
+    fn write_owed(engine: &Engine<Fake>, _state: &Path) {
+        assert!(engine.write_state(Some("Jour")));
     }
 
     #[test]
