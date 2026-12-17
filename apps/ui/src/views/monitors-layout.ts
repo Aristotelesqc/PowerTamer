@@ -219,10 +219,20 @@ function realSize(placed: readonly Placeable[], anchor: LayoutAnchor): Box[] {
     }
   }
   const origin = primary.desktop_mode;
-  return placed.map((item) => boxes.get(item) ?? {
-    // Not connected to the primary: keep the pixel offset from it.
-    monitor: item, x: (item.desktop_mode.x - origin.x) * fallback, y: (item.desktop_mode.y - origin.y) * fallback,
-    ...size(item),
+  return placed.map((item) => {
+    const known = boxes.get(item);
+    if (known) return known;
+    // Not connected to the primary: keep the pixel offset from it, but never draw over another monitor.
+    const box: Box = {
+      monitor: item, x: (item.desktop_mode.x - origin.x) * fallback, y: (item.desktop_mode.y - origin.y) * fallback,
+      ...size(item),
+    };
+    for (let blocker = [...boxes.values()].find((other) => overlaps(box, other)); blocker;
+      blocker = [...boxes.values()].find((other) => overlaps(box, other))) {
+      box.x = blocker.x + blocker.width;
+    }
+    boxes.set(item, box);
+    return box;
   });
 }
 

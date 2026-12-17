@@ -97,10 +97,13 @@ fn show_label(
             position.y + margin,
         ))
         .map_err(|_| "UI_IDENTIFY_FAILED")?;
+    // Never larger than the output, minus the margin on both sides.
+    let screen = output.size();
+    let room = |side: u32| side.saturating_sub(2 * margin.max(0) as u32).max(1);
     window
         .set_size(PhysicalSize::new(
-            (LABEL_SIZE.0 * scale).round() as u32,
-            (LABEL_SIZE.1 * scale).round() as u32,
+            ((LABEL_SIZE.0 * scale).round() as u32).min(room(screen.width)),
+            ((LABEL_SIZE.1 * scale).round() as u32).min(room(screen.height)),
         ))
         .map_err(|_| "UI_IDENTIFY_FAILED")?;
     window.show().map_err(|_| "UI_IDENTIFY_FAILED")

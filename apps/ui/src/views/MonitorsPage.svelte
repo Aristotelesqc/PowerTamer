@@ -105,7 +105,9 @@
     identifying = true;
     try {
       await invoke('identify_monitors', {
-        monitors: layout.tiles.map(({ monitor }) => ({ display_name: monitor.display_name, label: label(monitor) })),
+        // Monitors under "Position unknown" get a label too; the host matches them by device name.
+        monitors: [...layout.tiles.map(({ monitor }) => monitor), ...layout.unplaced]
+          .map((monitor) => ({ display_name: monitor.display_name, label: label(monitor) })),
       });
       failure = undefined;
     } catch {
