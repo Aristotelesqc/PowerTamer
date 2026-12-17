@@ -11,6 +11,8 @@ the checks that passed and failed.
 
 ## Runs
 
+- [pr-289/f50f226](pr-289/f50f226/) - Monitors canvas with Identify in view, on the real core (owner's reference PC, labelled as measured evidence), French dark. Physical and resolution drawings, keyboard focus. [Details](pr-289/f50f226/MANIFEST.md).
+
 - [pr-289/0a42e35](pr-289/0a42e35/) - Seven French WebView2 conformance mock captures of Monitors and Settings, 520 to 1920 px. [Layout checks](pr-289/0a42e35/layout-report.json).
 
 - [review/eacef7e](review/eacef7e/) - Composed local assembly of #289 (`feat/monitors-page` + `origin/dev`) and #285 (`feat/cooling-v2` / #293 convergence). 6 dark-mode Cooling captures in WebView2 (`--mock`), 30/30 unit tests, 6 `cooling-v2` and 25 `profiles-monitors` geometry checks passed; live desktop #289 Monitors + `Identify` validation, Contrast Themes, and Narrator remain open. [Conflict resolutions](review/eacef7e/assembly-resolutions.patch).
