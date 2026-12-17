@@ -252,6 +252,16 @@ export function layOut(monitors: readonly Monitor[], { scale = 'windows', anchor
   return { ratio: width / height, tiles, unplaced };
 }
 
+// Exact Windows alignments take precedence. Offer a reference point only when
+// it changes the relative placement of the drawn panels.
+export function canAdjustPlacement(monitors: readonly Monitor[]): boolean {
+  const placed = monitors.filter((item): item is Placeable => item.desktop_mode !== null);
+  if (placed.length < 2) return false;
+  const start = realSize(placed, 'start');
+  return realSize(placed, 'end').some(({ x, y }, index) =>
+    Math.abs(x - start[index]!.x) > 1e-6 || Math.abs(y - start[index]!.y) > 1e-6);
+}
+
 /** The monitor's commercial name when Windows has one, otherwise its EDID model or output. */
 export function monitorTitle(item: Monitor): string {
   return item.monitor_name ?? item.edid_model_id ?? item.display_name;

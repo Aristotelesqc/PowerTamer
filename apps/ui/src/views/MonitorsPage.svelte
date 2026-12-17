@@ -15,7 +15,7 @@
   import { t } from '../i18n.svelte';
   import type { PatchSetting, SectionSnapshot } from '../section-client';
   import {
-    layOut, monitorLabels, readDiscovery, type LayoutAnchor, type LayoutScale, type Monitor, type Rotation,
+    canAdjustPlacement, layOut, monitorLabels, readDiscovery, type LayoutAnchor, type LayoutScale, type Monitor, type Rotation,
   } from './monitors-layout';
   import { readOnlyReason } from './section-presentation';
 
@@ -31,10 +31,11 @@
     ? anchorSetting.value : 'start');
   const scaleLocked = $derived(busy || !scaleSetting ||
     !!readOnlyReason(snapshot, scaleSetting, 'monitors.set_layout_scale'));
-  // The alignment only matters at real size.
+  const showPlacement = $derived(scale === 'physical' && canAdjustPlacement(monitors));
   const anchorLocked = $derived(busy || scale === 'windows' || !anchorSetting ||
     !!readOnlyReason(snapshot, anchorSetting, 'monitors.set_layout_anchor'));
   const layout = $derived(layOut(monitors, { scale, anchor }));
+  const showViews = $derived(layout.tiles.length > 1 && layout.tiles.some(({ monitor }) => monitor.physical_size_mm));
   const labels = $derived(monitorLabels(monitors, { scale, anchor }));
   const scaleOptions = $derived([
     { value: 'physical', label: t('monitors-scale-physical') },
@@ -175,20 +176,34 @@
         </div>
       {/if}
     </div>
-    <div class="options">
-      <Select label={t('monitors-scale')} value={scale} options={scaleOptions} disabled={scaleLocked}
-        onRequestChange={(value) => save('layout_scale', value, 'physical')} />
-      <Select label={t('monitors-anchor')} value={anchor} options={anchorOptions} disabled={anchorLocked}
-        onRequestChange={(value) => save('layout_anchor', value, 'start')} />
-    </div>
-    <div class="commands">
-      {#if isTauri() && !simulated && layout.tiles.length > 0}
-        <Button aria-disabled={identifying || undefined} onclick={() => void identify()}>{t('monitors-identify')}</Button>
-      {/if}
-      {#if isTauri() && !simulated}
-        <Button onclick={() => void openDisplaySettings()}>{t('monitors-windows-settings')}</Button>
-      {/if}
-    </div>
+    {#if showViews || (isTauri() && !simulated && layout.tiles.length > 0)}
+      <div class="commands">
+        {#if showViews}
+          <div class="views" role="group" aria-label={t('monitors-scale')} aria-describedby="{group}-explanation">
+            {#each scaleOptions as option (option.value)}
+              <Button variant={scale === option.value ? 'accent' : 'standard'}
+                aria-pressed={scale === option.value} aria-disabled={scaleLocked || undefined}
+                onclick={() => {
+                  if (!scaleLocked && scale !== option.value) save('layout_scale', option.value, 'physical');
+                }}>{option.label}</Button>
+            {/each}
+          </div>
+        {/if}
+        {#if isTauri() && !simulated && layout.tiles.length > 0}
+          <Button aria-disabled={identifying || undefined} onclick={() => void identify()}>{t('monitors-identify')}</Button>
+        {/if}
+      </div>
+    {/if}
+    {#if showViews}
+      <p class="hint" id="{group}-explanation">{t(scale === 'windows' ? 'monitors-pixels-hint' : 'monitors-size-hint')}</p>
+    {/if}
+    {#if showPlacement}
+      <div class="placement">
+        <Select label={t('monitors-anchor')} value={anchor} options={anchorOptions} disabled={anchorLocked}
+          describedBy="{group}-placement" onRequestChange={(value) => save('layout_anchor', value, 'start')} />
+        <p class="hint" id="{group}-placement">{t('monitors-anchor-hint')}</p>
+      </div>
+    {/if}
   </section>
   {#if failure}
     <InfoBar tone="caution" title={t(failure)}
@@ -207,6 +222,13 @@
         {/each}
       </dl>
     </SettingsExpander>
+  {/if}
+  {#if isTauri() && !simulated}
+    <div class="windows-settings">
+      <Button variant="subtle" onclick={() => void openDisplaySettings()}>
+        <span>{t('monitors-windows-settings')} <span aria-hidden="true">↗</span></span>
+      </Button>
+    </div>
   {/if}
 {/if}
 {#if discovery.state === 'observed' && discovery.ambiguous.length > 0}
@@ -360,17 +382,29 @@
     outline-offset: var(--focus-offset);
   }
 
-  .options {
+  .commands,
+  .views {
     display: flex;
     flex-wrap: wrap;
-    gap: var(--space-4);
+    align-items: center;
+    gap: var(--space-2);
   }
 
   .commands {
-    display: flex;
-    flex-wrap: wrap;
-    justify-content: flex-end;
-    gap: var(--space-2);
+    justify-content: space-between;
+  }
+
+  .views {
+    min-inline-size: 0;
+  }
+
+  .placement {
+    display: grid;
+    gap: var(--space-1);
+  }
+
+  .windows-settings {
+    margin-block-start: var(--space-3);
   }
 
   .monitor-header {
@@ -380,9 +414,9 @@
 
   .monitor-title {
     margin: 0;
-    font-size: var(--text-size-body-strong);
+    font-size: var(--text-size-subtitle);
     font-weight: var(--weight-semibold);
-    line-height: var(--leading-body-strong);
+    line-height: var(--leading-subtitle);
   }
 
   .monitor-summary {

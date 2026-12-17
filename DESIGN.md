@@ -71,7 +71,7 @@ spacing:
   space-9: 2.25rem
   space-10: 2.5rem
   nav-width: 17.5rem
-  content-max: 62.5rem
+  content-max: 75rem
 components:
   page-canvas:
     backgroundColor: "{colors.surface-base}"
@@ -441,11 +441,15 @@ Use **Segoe UI Variable** optical families. Never set `font-size` on `html` or `
 
 `@media (width < 760px)` is strictly the **shell breakpoint** switching between the two-column desktop layout (`>= 760 px`) and the single-column layout with an overlay navigation drawer (`< 760 px`). At exactly `760 px`, the `280 px` sidebar remains open alongside a `480 px` content track (before padding). Use logical CSS properties (`inline-start`, `inline-end`, `block-start`, `block-end`, `min-block-size`, `max-inline-size`) everywhere.
 
+### Comparing monitors
+
+Keep the diagram and the selected monitor's summary together. Let people compare physical dimensions and Windows pixel resolutions side by side as view choices, explain the active view, and keep Identify beside them. Offer a placement reference only when it affects the drawing. The Windows display settings shortcut sits outside the diagram. Preserve focus, scroll position during pointer selection and the selected monitor and expanded details across navigation within the window.
+
 ### Shell Geometry and Container Adaptation
 
-- **Navigation pane (`>= 760 px`):** Fixed width `17.5rem` (`280 px`). Navigation rows start `0.25rem` (`4 px`) below the native title bar. They have `min-block-size: 2.25rem` (`36 px`, `NavigationViewItemOnLeftMinHeight`), `padding-inline: 0.75rem`, `0.25rem` (`4 px`) radius, and a `0.75rem` (`12 px`) gap between the `1rem` (`16 px`) Fluent icon and label.
+- **Navigation pane (`>= 760 px`):** The menu stays at the leading edge in a track that starts at `17.5rem` (`280 px`). Navigation rows start `0.25rem` (`4 px`) below the native title bar. They have `min-block-size: 2.25rem` (`36 px`, `NavigationViewItemOnLeftMinHeight`), `padding-inline: 0.75rem`, `0.25rem` (`4 px`) radius, and a `0.75rem` (`12 px`) gap between the `1rem` (`16 px`) Fluent icon and label.
 - **Narrow navigation (`< 760 px`):** The persistent pane hides. The compact top bar contains a `2.5rem × 2.5rem` (`40 × 40 px`) subtle hamburger button. It opens a `17.5rem` (`280 px`) inline-start overlay drawer with a close-menu button at the top and the same vertical navigation rows and `3 × 16 px` accent pill below. Never replace the drawer with a horizontal tab strip.
-- **Content column:** Left-aligned inside the remaining track with `max-inline-size: 62.5rem` (`1000 px`). Padding is `padding-inline: 2.25rem` (`36 px`) and `padding-block: 1.5rem 2.5rem` at `>= 760 px`, dropping to `padding-inline: 1rem` (`16 px`) below `760 px`.
+- **Content column:** Fill the remaining track up to `75rem` (`1200 px` including padding). This PowerTamer choice gives comparison views more room. Once the page reaches its limit, let the navigation track absorb extra space up to twice its initial width. Keep the menu items at their usual width. Center the page within the remaining track beyond that point. Reserve the document scrollbar across all routes so opening details or moving between pages keeps the content edges stable. Padding is `padding-inline: 2.25rem` (`36 px`) and `padding-block: 1.5rem 2.5rem` at `>= 760 px`, dropping to `padding-inline: 1rem` (`16 px`) below `760 px`.
 - **Responsive component adaptation:** Card control slots and `.pt-infobar` actions wrap based on their content and available inline size. `.pt-expander` headers, `.pt-slider` rows, action button groups (`.u-cluster`), and comparison tables use `@container` inline-size queries for layout changes. Check layouts at `760 px` (where the sidebar leaves a `480 px` track), `501 px`, and narrower split panes.
 - **Page header:** The `<h1>` (`Title`) always comes first at the top of the content column (`tabindex="-1"` so drawer navigation can focus it). Do not place a descriptive subtitle paragraph under `<h1>`. Place essential page-level actions inline with or directly below `<h1>`, and essential warnings in an `InfoBar` below `<h1>`.
 
@@ -712,7 +716,7 @@ in a trailing control slot.
 
 ### Navigation Pane and Narrow Drawer (`.pt-nav`)
 
-- **Desktop (`>= 760 px`):** Persistent `17.5rem` (`280 px`) pane. Selected item uses `[aria-current="page"]`, `--control-subtle-hover`, Regular (`400`) weight, `--text-primary` icon, and a `0.1875rem × 1rem` (`3 × 16 px`) centered inline-start `--accent-fill-default` pill. Its entrance starts at `--nav-indicator-start-scale` (`0.4`) on the block axis when motion is enabled.
+- **Desktop (`>= 760 px`):** Persistent menu in the [adaptive navigation track](#shell-geometry-and-container-adaptation). Selected item uses `[aria-current="page"]`, `--control-subtle-hover`, Regular (`400`) weight, `--text-primary` icon, and a `0.1875rem × 1rem` (`3 × 16 px`) centered inline-start `--accent-fill-default` pill. Its entrance starts at `--nav-indicator-start-scale` (`0.4`) on the block axis when motion is enabled.
 - **Narrow (`< 760 px`):** `2.5rem × 2.5rem` (`40 × 40 px`) subtle hamburger button (`aria-expanded`, `aria-controls`) opens a `17.5rem` (`280 px`) inline-start overlay drawer over a translucent scrim. The modal drawer makes the background inert while open. Pressing `Escape`, clicking the scrim or close button, or reselecting the current page closes the drawer and returns focus to the hamburger button. Selecting a different page closes the drawer, updates `[aria-current="page"]`, and moves focus to the destination page's `<h1>` (`tabindex="-1"`).
 
 ### Telemetry Chart (`.pt-telemetry-chart`)

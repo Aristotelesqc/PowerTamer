@@ -254,7 +254,7 @@
   {/if}
 {/snippet}
 
-<div class="shell">
+<div class="shell" data-settings-shell>
   <div class="navigation">
     <NavigationView label={t('ui-navigation')} {items} current={navPage} onSelect={selectPage} />
   </div>
@@ -380,7 +380,11 @@
 <style>
   .shell {
     display: grid;
-    grid-template-columns: var(--nav-width) minmax(0, 1fr);
+
+    /* Give the page room first. Bound the space beside the menu on ultrawide displays. */
+    grid-template-columns:
+      clamp(var(--nav-width), 100% - var(--content-max), 2 * var(--nav-width))
+      minmax(0, 1fr);
     align-items: start;
   }
 
@@ -402,6 +406,7 @@
     box-sizing: border-box;
     inline-size: 100%;
     max-inline-size: var(--content-max);
+    justify-self: center;
     padding-inline: var(--space-9);
     padding-block: var(--space-6) var(--space-10);
   }

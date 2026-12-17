@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { layOut, monitorLabels, readDiscovery } from '../src/views/monitors-layout.ts';
+import { canAdjustPlacement, layOut, monitorLabels, readDiscovery } from '../src/views/monitors-layout.ts';
 import { realSettingsSnapshots } from './fixtures/settings-snapshots.js';
 
 const monitor = (index, name, desktop_mode) => ({
@@ -93,6 +93,16 @@ test('two equal panels at different resolutions are the same size at real size a
   const windows = rectangles(layOut(pair, { scale: 'windows' }));
   assert.ok(windows.get('UHD').width > windows.get('QHD').width * 1.4);
   assert.deepEqual(layOut(pair, { scale: 'windows' }), layOut(pair));
+});
+
+test('only offer a reference point when the drawing changes', () => {
+  const main = sized(1, 'Main', mode(0, 0, 1920, 1080), 527, 296);
+  const side = (y) => sized(2, 'Side', mode(1920, y, 1280, 720), 480, 270);
+  assert.equal(canAdjustPlacement([]), false);
+  assert.equal(canAdjustPlacement([main]), false);
+  for (const y of [0, 180, 360]) assert.equal(canAdjustPlacement([main, side(y)]), false);
+  assert.equal(canAdjustPlacement([main, side(90)]), true);
+  assert.equal(canAdjustPlacement([main, sized(3, 'Stacked', mode(100, 1080, 1280, 720), 480, 270)]), true);
 });
 
 test('exact alignments in Windows are kept at real size, whatever the anchor', () => {

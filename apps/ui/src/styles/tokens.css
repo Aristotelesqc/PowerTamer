@@ -61,8 +61,8 @@
   --space-10: 2.5rem;
   /* DESIGN.md shell geometry: Settings-style pane, independent of the NavigationView default. */
   --nav-width: 17.5rem;
-  /* Windows guidelines-for-app-settings.md recommends a 1000–1100 epx content column. */
-  --content-max: 62.5rem;
+  /* DESIGN.md shared page width, including both desktop insets. */
+  --content-max: 75rem;
   /* DESIGN.md flush edge and CSS pill. XAML uses geometry-specific radii,
      e.g. ToggleSwitch_themeresources.xaml OuterBorder RadiusX/RadiusY. */
   --radius-none: 0;

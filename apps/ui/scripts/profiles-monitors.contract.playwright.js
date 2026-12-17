@@ -41,10 +41,12 @@ async (page, { geometry, revision, command, captures } = {}) => {
     return widths[0] / widths[1];
   }
 
-  async function setChoice(select, value) {
-    await select.selectOption(value);
-    await page.waitForFunction(({ id, value }) => document.getElementById(id)?.value === value,
-      { id: await select.getAttribute('id'), value });
+  async function expectWidth(width) {
+    const box = await main.boundingBox();
+    if (box.width !== width) throw new Error(`Main width changed from ${width} to ${box.width}`);
+    if (await page.evaluate(() => getComputedStyle(document.documentElement).scrollbarGutter !== 'stable')) {
+      throw new Error('The document must reserve its scrollbar across settings routes');
+    }
   }
 
   // The Monitors page has no cards: its blocks are the layout, the chosen monitor's header and its details.
@@ -108,12 +110,15 @@ async (page, { geometry, revision, command, captures } = {}) => {
   await visit(/^Profiles/);
   await main.getByText(/Skipped.*Module disabled in Settings/).waitFor();
 
+  await visit(/^Home$/);
+  const homeWidth = (await main.boundingBox()).width;
   // The integrated Monitors page draws the core's monitors; the scenario selector does not apply to it.
   await visit(/^Monitors/);
   const layout = main.getByRole('radiogroup', { name: 'Monitor layout' });
   const monitorTitle = (name) => main.getByRole('heading', { level: 2, name, exact: true });
   // Keyboard order follows the drawing: the portrait monitor on the left comes first and starts selected.
   await monitorTitle('Example 24').waitFor();
+  await expectWidth(homeWidth);
   // Fluent isolates placeables with invisible marks, so values match by pattern.
   const monitorBlocks = main.locator('.layout, .monitor-header, .pt-expander');
   const summary = main.locator('.monitor-summary');
@@ -127,6 +132,7 @@ async (page, { geometry, revision, command, captures } = {}) => {
   await details.focus();
   await page.keyboard.press('Enter');
   await facts.waitFor();
+  await expectWidth(homeWidth);
   if (await details.getAttribute('aria-expanded') !== 'true') throw new Error('Enter opens the details');
   await facts.getByText('Physical size', { exact: true }).waitFor();
   await facts.getByText(/^\W*531\W+×\W+299\W+mm\W*$/).waitFor();
@@ -146,24 +152,22 @@ async (page, { geometry, revision, command, captures } = {}) => {
   await layout.locator('label', { hasText: 'Example 24' }).click();
   await monitorTitle('Example 24').waitFor();
   if (await selector.count()) throw new Error('The integrated Monitors page has no machine scenario');
-  const scale = main.getByRole('combobox', { name: 'Scale', exact: true });
-  const alignment = main.getByRole('combobox', { name: 'Alignment', exact: true });
-  await scale.waitFor();
-  await alignment.waitFor();
-  if (await scale.inputValue() !== 'physical' || await alignment.inputValue() !== 'start') {
-    throw new Error('Real size and the top edge are the defaults');
+  const physical = main.getByRole('button', { name: 'Physical dimensions', exact: true });
+  const windows = main.getByRole('button', { name: 'Windows resolutions', exact: true });
+  await main.getByRole('button', { name: 'Physical dimensions', pressed: true }).waitFor();
+  if (await main.getByRole('combobox', { name: 'Reference for offset monitors' }).count()) {
+    throw new Error('The example monitors already share a centre line');
   }
   const real = await proportion();
   await measureLayout('monitors-layout-real-en-light');
-  await setChoice(scale, 'windows');
-  if (!await alignment.isDisabled()) throw new Error('The alignment applies to real size only');
+  await windows.click();
+  await main.getByRole('button', { name: 'Windows resolutions', pressed: true }).waitFor();
+  await main.getByText(/desktop in pixels/).waitFor();
   const pixels = await proportion();
   if (Math.abs(real - pixels) < 0.02) throw new Error(`Switching the scale must change the tile proportions: ${real} and ${pixels}`);
   await measureLayout('monitors-layout-windows-en-light');
-  await setChoice(scale, 'physical');
-  await setChoice(alignment, 'end');
-  await measureLayout('monitors-layout-real-end-en-light');
-  await setChoice(alignment, 'start');
+  await physical.click();
+  await main.getByRole('button', { name: 'Physical dimensions', pressed: true }).waitFor();
   await measureLayout('monitors-layout-en-light');
   await measure('monitors-en-light', 'light', monitorBlocks);
 
@@ -188,8 +192,8 @@ async (page, { geometry, revision, command, captures } = {}) => {
   await main.getByRole('button', { name: 'Détails', exact: true }).click();
   await main.locator('.facts').getByText('Fréquence de rafraîchissement', { exact: true }).waitFor();
   await main.locator('.facts').getByText('Position sur le bureau', { exact: true }).waitFor();
-  await main.getByRole('combobox', { name: 'Échelle', exact: true }).waitFor();
-  await main.getByRole('combobox', { name: 'Alignement', exact: true }).waitFor();
+  await main.getByRole('button', { name: 'Dimensions physiques', pressed: true }).waitFor();
+  await main.getByRole('button', { name: 'Résolutions Windows', exact: true }).waitFor();
   // Choosing another monitor keeps the page where it is, so two monitors' details can be compared.
   const portrait = main.getByRole('radiogroup', { name: 'Disposition des écrans' }).locator('label', { hasText: 'Example 24' });
   await portrait.evaluate((tile) => {
