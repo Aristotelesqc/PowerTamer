@@ -189,7 +189,7 @@ local correctness, green checks and cross-model agreement do not establish produ
   owner's approval. Before the first official release, a promotion carries no tag and no version
   bump, and no merge publishes a release or update manifest.
 - Every commit is pushed to its branch. Branch names: `<type>/<short-topic>` with `type` one of
-  `feat`, `fix`, `docs`, `adr`, `chore`, `proto`, `ci`.
+  `feat`, `fix`, `docs`, `adr`, `chore`, `proto`, `ci`, or Claude Code's `claude/<topic>`.
 - Keep the primary checkout clean on `dev` or `main`. Worktree placement, syncing the primary
   checkout and post-merge or close cleanup are in
   [docs/agents/pr-workflow.md](docs/agents/pr-workflow.md). Read it at session start, before
@@ -197,7 +197,7 @@ local correctness, green checks and cross-model agreement do not establish produ
   complete until that cleanup is done.
 - Pull requests follow `.github/pull_request_template.md` and name the issues they advance
   (`Refs #N`) or close (`Closes #N`, only when every acceptance criterion is met), or say
-  `No issue:` with a one-line reason.
+  `No issue:` with a one-line reason; `scripts/check-pr-metadata.py` checks this in CI.
 - A pull request may be stacked on another when it extends it: say so in its summary and never
   merge it before its base. Merge with a merge commit (no squash, no rebase-merge) so the stack
   stays valid. Merge the base without deleting its branch (no `gh pr merge --delete-branch`; the
