@@ -91,7 +91,7 @@ pub(crate) fn actions(section: Section, reason: Option<&str>) -> Vec<Action> {
             "monitors.restore_now",
             "monitors.forget_record",
         ],
-        Section::Lighting => &["lighting.refresh", "lighting.capture"],
+        Section::Lighting => &["lighting.refresh", "lighting.retry", "lighting.capture"],
         _ => &[],
     };
     actions
@@ -106,6 +106,7 @@ pub(crate) fn actions(section: Section, reason: Option<&str>) -> Vec<Action> {
                     | "monitors.set_layout_scale"
                     | "monitors.set_layout_anchor"
                     | "lighting.refresh"
+                    | "lighting.retry"
                     | "lighting.capture"
             );
             let unavailable = if action_id == "general.set_tray_enabled" {

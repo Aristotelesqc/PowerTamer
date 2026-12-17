@@ -49,6 +49,11 @@
     !enabled ? (base === none ? 'lighting-status-off-needs-base' : 'lighting-status-off') :
     base === none ? 'lighting-status-needs-base' : 'lighting-status-ready');
   const tone = $derived(owed || connectionProblem ? 'caution' : 'info');
+  // Every code the core can send has a plain sentence (ADR 0003): no raw code reaches the user.
+  const reasons = ['not_listed', 'not_confirmed', 'unreachable', 'io_error', 'protocol_error',
+    'unsupported_version', 'invalid_name', 'name_exists'];
+  const reasonText = (code: string): string =>
+    t(reasons.includes(code) ? `lighting-reason-${code}` : 'lighting-reason-unknown');
   const loadKey = $derived(lastLoad === undefined ? 'lighting-state-none' :
     ['requested_unverified', 'verified', 'active_profile_differs', 'unreachable', 'unknown_profile'].includes(lastLoad)
       ? `lighting-state-${lastLoad}` : 'lighting-state-other');
@@ -73,7 +78,9 @@
   function startCapture(): void {
     const name = captureName();
     requested = name;
-    void action(snapshot, 'lighting.capture', { name });
+    void action(snapshot, 'lighting.capture', { name }).then((result) => {
+      if (result !== 'applied') requested = undefined;
+    });
   }
   $effect(() => {
     if (requested === undefined || capture?.name !== requested) return;
@@ -84,11 +91,17 @@
       if (base === none) set('base_profile', name);
     }
   });
-  const captureReason = $derived(capture?.error ? (['not_listed', 'not_confirmed'].includes(capture.error)
-    ? t(`lighting-capture-reason-${capture.error}`) : capture.error) : '');
+  const captureReason = $derived(capture?.error ? reasonText(capture.error) : '');
 </script>
 
-<InfoBar {tone} title={t(statusKey)} message={t(owed ? 'lighting-status-restore-owed-detail' : `${statusKey}-detail`)} />
+{#snippet retryButton()}
+  <Button disabled={disabled} onclick={() => { void action(snapshot, 'lighting.retry'); }}>
+    {t('lighting-retry')}
+  </Button>
+{/snippet}
+
+<InfoBar {tone} title={t(statusKey)} message={t(owed ? 'lighting-status-restore-owed-detail' : `${statusKey}-detail`)}
+  action={owed ? retryButton : undefined} />
 
 <SettingsCard title={t('lighting-enable')} description={t('lighting-enable-description')}>
   {#snippet icon()}<span class="pt-card-glyph">&#xE82F;</span>{/snippet}
@@ -106,7 +119,7 @@
 <SettingsCard title={t('lighting-capture')}
   description={capture?.name ? (capture.error ? t('lighting-capture-failed', { reason: captureReason })
     : t('lighting-capture-done', { name: capture.name })) : t('lighting-capture-description')}>
-  <Button disabled={disabled || !reachable}
+  <Button disabled={disabled || !reachable || requested !== undefined}
     onclick={startCapture}>
     {t('lighting-capture-action')}
   </Button>
@@ -118,10 +131,8 @@
     onRequestChange={(value) => set('display_off_profile', value)} />
 </SettingsCard>
 
-<SettingsCard title={t('lighting-more-rules')} description={t('lighting-more-rules-description')} />
-
 <SettingsCard title={t('lighting-state')}
-  description={t(loadKey, { reason: lastLoad ?? '' })} />
+  description={t(loadKey, { reason: reasonText(lastLoad ?? '') })} />
 
 <SettingsCard title={t('lighting-refresh')} description={t('lighting-refresh-description')}>
   <Button disabled={disabled} onclick={() => { void action(snapshot, 'lighting.refresh'); }}>

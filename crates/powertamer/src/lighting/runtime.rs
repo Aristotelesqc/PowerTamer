@@ -27,6 +27,7 @@ enum Event {
     Display(DisplayState),
     Configure(LightingConfig),
     Refresh,
+    Retry,
     Capture(String),
     Shutdown(Sender<()>),
 }
@@ -94,6 +95,11 @@ impl LightingLink {
         let _ = self.tx.send(Event::Refresh);
     }
 
+    /// Asks for one more attempt at an owed restore (the page's Retry action).
+    pub fn retry(&self) {
+        let _ = self.tx.send(Event::Retry);
+    }
+
     /// Asks OpenRGB to save its current lighting under `name`. Explicit user action only.
     pub fn capture(&self, name: &str) -> bool {
         valid_profile_name(name) && self.tx.send(Event::Capture(name.to_owned())).is_ok()
@@ -121,6 +127,7 @@ impl LightingHandle {
                         Event::Display(state) => engine.on_display(state),
                         Event::Configure(config) => engine.configure(config),
                         Event::Refresh => engine.refresh(),
+                        Event::Retry => engine.retry(),
                         Event::Capture(name) => engine.capture(&name),
                         Event::Shutdown(ack) => {
                             engine.shutdown();
@@ -337,11 +344,34 @@ impl<B: Backend> Engine<B> {
         }
     }
 
+    /// One more attempt at an owed restore, on request. Never while the displays are off:
+    /// the display-off rule still holds then (ADR 0033).
+    fn retry(&mut self) {
+        let owed = self
+            .pending_restore
+            .clone()
+            .or(read_state(&self.state_path).owed_base);
+        if let Some(base) = owed
+            && !self.observed.display_off
+        {
+            let port = self.config.port;
+            if self.try_restore(port, &base, "lighting_retry") {
+                self.pending_restore = None;
+                self.controller.clear();
+            }
+        }
+    }
+
     /// New settings from the section. Turning the integration off restores the base profile
-    /// once if PowerTamer still owns a change (ADR 0032 section 6).
+    /// once if PowerTamer still owns a change, including a debt found in the journal at start
+    /// (ADR 0032 section 6).
     fn configure(&mut self, config: LightingConfig) {
-        if self.config.enabled && !config.enabled && self.controller.restore_owed() {
+        let owes = self.controller.restore_owed()
+            || self.pending_restore.is_some()
+            || read_state(&self.state_path).owed_base.is_some();
+        if self.config.enabled && !config.enabled && owes {
             self.shutdown();
+            self.pending_restore = None;
         }
         self.config = config;
         if self.config.enabled {
@@ -449,7 +479,8 @@ impl<B: Backend> Engine<B> {
                     "lighting_load_failed",
                     &[("detail", FieldValue::Str(&err.to_string()))],
                 );
-                let owed = self.controller.restore_owed() || !is_base;
+                let owed = self.controller.restore_owed()
+                    || read_state(&self.state_path).owed_base.is_some();
                 self.update(|status| {
                     status.server = server_state(&err);
                     status.last_load = Some(err.code());
@@ -801,5 +832,41 @@ mod tests {
             status.borrow().last_capture,
             Some(("Capture 1".to_owned(), None))
         );
+    }
+
+    #[test]
+    fn retry_pays_an_owed_restore_when_the_displays_are_on() {
+        let (mut engine, (calls, fail), state, _) = engine("retry");
+        engine.on_display(DisplayState::Off);
+        *fail.borrow_mut() = true;
+        engine.on_display(DisplayState::On);
+        assert_eq!(read_state(&state).owed_base.as_deref(), Some("Jour"));
+        *fail.borrow_mut() = false;
+        engine.retry();
+        assert_eq!(*calls.borrow(), vec!["Nuit", "Jour"]);
+        assert_eq!(read_state(&state).owed_base, None);
+    }
+
+    #[test]
+    fn disabling_pays_a_debt_found_in_the_journal_at_start() {
+        let (mut engine, (calls, _), state, _) = engine("disable-journal");
+        engine.on_display(DisplayState::Off);
+        let owed = read_state(&state);
+        let (mut next, (next_calls, _), _, _) = engine_with_state("disable-journal2", &state);
+        next.startup(owed);
+        next.configure(LightingConfig::default());
+        assert_eq!(*next_calls.borrow(), vec!["Jour"]);
+        assert_eq!(read_state(&state).owed_base, None);
+        next.on_display(DisplayState::On);
+        assert_eq!(next_calls.borrow().len(), 1);
+        assert_eq!(calls.borrow().len(), 1);
+    }
+
+    #[test]
+    fn a_load_that_never_left_does_not_show_a_restore_pending() {
+        let (mut engine, _, _, status) = engine("never-left-status");
+        *engine.backend.refuse.borrow_mut() = true;
+        engine.on_display(DisplayState::Off);
+        assert!(!status.borrow().restore_owed);
     }
 }

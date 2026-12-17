@@ -110,7 +110,7 @@ impl MockStore {
         if key == Section::Lighting
             && matches!(
                 params.action_id.as_str(),
-                "lighting.refresh" | "lighting.capture"
+                "lighting.refresh" | "lighting.retry" | "lighting.capture"
             )
         {
             return self.lighting_action(params);

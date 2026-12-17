@@ -709,6 +709,7 @@ impl RealStore {
             .ok_or_else(|| unavailable("lighting_unavailable"))?;
         match params.action_id.as_str() {
             "lighting.refresh" => link.refresh(),
+            "lighting.retry" => link.retry(),
             _ => {
                 let name = params
                     .params
@@ -744,7 +745,10 @@ impl Sections for RealStore {
             sections: list_sections(params)?
                 .into_iter()
                 .map(|section| {
-                    self.demand(section);
+                    // Lighting probes OpenRGB; only the page itself asks for that (on mount).
+                    if section != Section::Lighting {
+                        self.demand(section);
+                    }
                     self.snapshot(section)
                 })
                 .collect(),
@@ -889,7 +893,7 @@ impl Sections for RealStore {
         if section == Section::Lighting
             && matches!(
                 params.action_id.as_str(),
-                "lighting.refresh" | "lighting.capture"
+                "lighting.refresh" | "lighting.retry" | "lighting.capture"
             )
         {
             return self.lighting_action(&snapshot, params);
