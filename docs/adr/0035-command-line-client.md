@@ -23,10 +23,12 @@
   §1 (`pwrtmr --version` joins the build-identity surfaces) and §3 (`pwrtmr.exe` itself takes no
   `update.lock`, the `powertamer.exe` it launches does; install step 3 runs the shared quit routine
   in process instead of signalling `WM_CLOSE`, and keeps its keep-awake hand-off)
-- By the owner's decisions of 2026-12-18 (1A, 2C, 3D): amends [ADR 0004](0004-tier-state-machine.md)
-  startup resolution (the internal "start paused" input, decision 2C) and
-  [ADR 0034](0034-update-in-installer-folder.md) §2 (`files[]` may name `cli\pwrtmr.exe`,
-  decision 3D); supersedes in part the command names `powertamer --restore-owned` and
+- By the owner's decisions of 2026-12-18 (1A, 2C, 3D, 5C): amends [ADR 0004](0004-tier-state-machine.md)
+  startup resolution (the internal "start paused" input, decision 2C),
+  [ADR 0034](0034-update-in-installer-folder.md) §1 (the installer hook stops the core through
+  an ordered fallback that ends in terminating it, and exits with code 2 only when even that
+  fails, decision 5C) and §2 (`files[]` may name `cli\pwrtmr.exe`, decision 3D); supersedes in
+  part the command names `powertamer --restore-owned` and
   `powertamer --forget` in [ADR 0005](0005-mutation-journal.md) §3 and §6 (decision 1A), which
   become `pwrtmr restore-owned` and `pwrtmr forget` with unchanged behavior
 - Issues: #341 (this ADR), #340 (parent); slices #342 (quit), #343 (generic verbs and reference),
@@ -284,14 +286,36 @@ pwrtmr quit [--require-clean] [--timeout <seconds>] [--no-wait]
   can never lead to a `WM_CLOSE` posted to the real core of the same session.
 - **Who uses it:** the updater runs inside the core and calls the routine directly with
   `require_clean`, keeping ADR 0009 §3's order (exclusive `update.lock` first, then the stop).
-  The NSIS installer hook (a manual install, ADR 0034 §1) calls the installed `pwrtmr quit`
-  **before** it takes the exclusive `update.lock` (a running core holds that lock shared,
-  ADR 0009 §3), then takes the lock and aborts if it cannot, so a core or `powertamer.exe
-  --request` started in between makes the install fail closed. Whether it passes
-  `--require-clean` is owner decision 5. When the installed build has no `pwrtmr.exe` (older
-  builds), or `pwrtmr` exits 13, the hook keeps its `WM_CLOSE` path. Every abort, whatever its
-  cause, exits the installer with ADR 0034's code 2 and leaves the running application as it
-  was.
+  The NSIS installer hook (a manual install, ADR 0034 §1) stops the core **before** it takes
+  the exclusive `update.lock` (a running core holds that lock shared, ADR 0009 §3), then takes
+  the lock and aborts if it cannot, so a core or `powertamer.exe --request` started in between
+  makes the install fail closed. A manual install is also the way out when the clean stop itself
+  is broken and its fix ships only in the new build, so the hook never stays blocked on a running
+  core; it stops it in this order (owner decision 5C), going to the next step only when the one
+  before did not end the core:
+  1. `pwrtmr quit --require-clean` (30 s). Exit 0 goes straight to the lock.
+  2. A plain `pwrtmr quit` (30 s), after a refusal (exit 5), an outcome that is not clean
+     (exit 3 or 4 with the core still running), or a timeout at `stage=restoring` or `exiting`.
+     The core exits even when restoration is not clean; the journal keeps every unresolved
+     record (ADR 0005 §4).
+  3. `WM_CLOSE` to `PowerTamerCoreWindow` and a 30 s wait, when the installed build has no
+     `pwrtmr.exe` (older builds), `pwrtmr` exits 13, or it timed out at `stage=connecting`.
+  4. **Termination**: `TerminateProcess` on every `powertamer.exe` and `powertamer-ui.exe`
+     whose image is in the install folder and that runs in the installer's own Windows session,
+     then a 5 s wait for each to exit. This skips the core's restore and flush, which is safe
+     because the journal is only ever replaced atomically (`MoveFileExW` with write-through,
+     ADR 0005 §2), so a killed core leaves the last flushed file, and Windows releases the
+     core's locks and pipe when the process ends. Any monitor the core left off is restored at
+     the next core start (the updater's restart, ADR 0025 §4, the logon task, or the user),
+     under ADR 0005's startup rules.
+
+  The hook logs which step ended the core; after step 4 the installer tells the user PowerTamer
+  had to be forced to stop and that a monitor it turned off is turned back on when PowerTamer
+  next starts. It aborts with ADR 0034's code 2, leaving the running application as it was,
+  only when a process survives step 4, a core of the install folder runs in another Windows
+  session (the hook never terminates another session's processes), or the lock cannot be taken.
+  The updater inside the core never uses steps 2 to 4: an automatic update that cannot stop
+  cleanly waits for a later attempt or for a manual install.
 
 ### 6. `start`
 
@@ -482,7 +506,7 @@ This rule lands in `apps/ui/AGENTS.md` and in `docs/cli.md` with the `open` slic
   `do`, which exit when the core closes their pipe; stopping the core therefore releases them.
   - The updater's swap treats an in-use `pwrtmr.exe` like any other file it cannot replace (fail
     closed, ADR 0009 §3).
-  - The NSIS installer hook, after it has stopped the core, waits up to 5 s for every running
+  - The NSIS installer hook, after it has stopped the core (§5), waits up to 5 s for every running
     `pwrtmr.exe` of the install folder to exit, and otherwise aborts with ADR 0034's code 2
     before it copies anything.
 
@@ -567,11 +591,14 @@ This rule lands in `apps/ui/AGENTS.md` and in `docs/cli.md` with the `open` slic
 9. The NSIS installer installs and removes `pwrtmr.exe` (in its subfolder under decision 3D), and
    the ADR 0034 §2 CI check sees it in both `files[]` and the installer list, once ADR 0034 §2
    allows the `cli\` entry under decision 3D.
+10. A core terminated at any point of a journal write (step 4 of the installer hook, §5) leaves
+    either the previous or the new `session-<id>.json`, never a torn file, and the next core
+    start restores a monitor it left off under ADR 0005's startup rules.
 
 ## Owner decision needed
 
-The owner chose 1A, 2C, 3D and 4A on 2026-12-18, the options this ADR recommends; the sections
-above follow them. Decision 5 is still open. The other options stay listed for the record.
+The owner chose 1A, 2C, 3D and 4A on 2026-12-18, the options this ADR recommends, and proposed
+5C the same day; the sections above follow them. The other options stay listed for the record.
 
 1. **The old offline flags of `powertamer.exe`** (`--list-monitors`, `--opt-in`, `--opt-out`,
    `--keep-awake`, `--restore-owned`, `--autostart`, `--uninstall`, `--forget`).
@@ -615,9 +642,14 @@ above follow them. Decision 5 is still open. The other options stay listed for t
    - **B. Translated sentences by default, `key=value` with `--porcelain`.** Friendlier to read,
      but every result line needs catalog keys in English and French, and scripts must remember the
      flag.
-5. **Whether a manual install requires a clean quit** (§5; the updater always does). Asked
-   separately; this ADR follows the answer. Either way an abort keeps ADR 0034's code 2.
+5. **Whether a manual install requires a clean quit** (§5; the updater always does). An abort
+   keeps ADR 0034's code 2.
    - **A. `pwrtmr quit --require-clean`.** The installer refuses to run while a monitor PowerTamer
      turned off has not been restored, and the user keeps a running core; they retry later.
    - **B. A plain `pwrtmr quit`.** The core always quits, as `WM_CLOSE` does today; the outcome is
      only reported, and a monitor left off is recovered by the next core start (ADR 0005).
+   - **C. An ordered fallback, chosen (owner's proposal).** Clean quit first, then a plain quit,
+     then `WM_CLOSE`, then termination of the core's processes in the installer's session (§5).
+     A broken clean stop can never block the install that fixes it, and the clean path still
+     runs whenever it works. Cost: up to about a minute and a half in the worst case, and a
+     terminated core reports no outcome; the next core start restores what it left off.
