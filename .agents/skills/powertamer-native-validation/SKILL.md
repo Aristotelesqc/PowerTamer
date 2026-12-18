@@ -19,8 +19,9 @@ Where this skill and those rules disagree, the rules win. This skill is the prac
   or per capture.
 - Set `CARGO_TARGET_DIR` to a short absolute path outside the worktree (for example
   `C:\pt-target\<topic>`) and copy the two executables into their own folder (for example
-  `C:\pt-build\<topic>`). Never build into, copy into or launch from the installed folder
-  `%LOCALAPPDATA%\PowerTamer\bin\` ([releasing guide](../../../docs/releasing.md)).
+  `C:\pt-build\<topic>`). Never build into, copy into or launch from the installed folder (the
+  per-user installer's `InstallLocation`, `%LOCALAPPDATA%\PowerTamer\` by default, ADR 0034) or
+  any folder under it ([releasing guide](../../../docs/releasing.md)).
 - Record, in the capture folder's `README.md` or `MANIFEST.md`: the assembly commit and tree, each
   constituent pull request head, the `dev` base, the rebuild commands, and the size and SHA-256 of
   `powertamer.exe` and `powertamer-ui.exe`. `review/eacef7e` on `ui-screenshots` is a worked example.

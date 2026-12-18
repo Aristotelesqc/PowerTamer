@@ -19,7 +19,7 @@ across files.
 - "First official release" replaces the older `v0.1.0` point-in-time wording; "v0.1" still names
   a technical baseline ([ADR 0021 §4](0021-dev-before-first-release.md#4-release-anchored-wording-in-earlier-decisions)).
 
-Last aligned with ADR 0031 (accepted 2026-12-16).
+Last aligned with ADR 0034 (accepted 2026-12-18).
 
 ## ADR status and later changes
 
@@ -37,7 +37,7 @@ marks a change that is accepted but not yet in effect.
 | [0006](0006-contracts-protocol-mock.md) Contracts, protocol, mock | accepted | Partially superseded by 0007 (Context, separate elevated executable; also scopes the §4 sole-journal statement to v0.1 monitors); amended by 0008, 0013, 0014, 0015 (alignment notes); partially superseded by 0016 (§4, sole-journal statement scoped to v0.1 monitors); partially superseded and extended by 0018 (§2 mock pipe naming and session-ID fallback; extends §§2, 3, 5); partially superseded by 0019 (§3 badge precedence and tray menu); partially superseded and extended by 0020 (§§1, 3 closed value sets; extends §1 keep-awake observations, §2 write outcomes); partially superseded and extended by 0022 (§5 UI-side mock prohibition, for unpromoted exploratory content only; extends §2 mock handshake); extended by 0030 (`monitors` layout write action, typed outcomes, conformance mock support, and monitor-gate fencing); conditionally amended by 0011 (§1 monitor off command, §5 fixtures, once 0011's replacement ships) |
 | [0007](0007-elevated-helper.md) Elevated helper | accepted | — |
 | [0008](0008-process-rules.md) Process rules | accepted | Amended by 0014 and 0015 (§6) |
-| [0009](0009-releases-channels-updater.md) Releases and updater | accepted | Partially superseded by 0007 (Context, §3 helper packaging and trust boundary); partially superseded by 0016 (§3 drain and schema ceilings cover every journal); partially superseded by 0019 (§3 hard safety gate 4); partially superseded and extended by 0021 (§2 activation staging and the tied §1 bump rules, until the first official release; extends §1 build identity and §2 promotions); amended by 0025 (§2 `dev-channel` keeps the latest 10 builds; §3 update modes and user-confirmed downgrade); amended by 0027 (§3 channel switching and signed manifest capabilities); narrowly amended by 0029 (§3 explicit `local` -> signed channel transition waives only `non_release_build` / running-version comparison) |
+| [0009](0009-releases-channels-updater.md) Releases and updater | accepted | Partially superseded by 0007 (Context, §3 helper packaging and trust boundary); partially superseded by 0016 (§3 drain and schema ceilings cover every journal); partially superseded by 0019 (§3 hard safety gate 4); partially superseded and extended by 0021 (§2 activation staging and the tied §1 bump rules, until the first official release; extends §1 build identity and §2 promotions); amended by 0025 (§2 `dev-channel` keeps the latest 10 builds; §3 update modes and user-confirmed downgrade); amended by 0027 (§3 channel switching and signed manifest capabilities); narrowly amended by 0029 (§3 explicit `local` -> signed channel transition waives only `non_release_build` / running-version comparison); amended by 0034 (§3 install directory is the installer's recorded folder, swap limited to `files[]`, package stays the ZIP) |
 | [0010](0010-message-catalogs.md) Message catalogs | accepted | — |
 | [0011](0011-monitor-capabilities.md) Monitor capabilities | accepted; its replacement and the amendments it makes take effect only once that replacement ships | Extended by 0030 (interactive position-only Windows layout writes via `SetDisplayConfig` under strict recovery admission/dispatch priority and coexistence qualification); partially superseded immediately by 0031 (§1 last bullet second paragraph and §2 storage sentence: Windows facts, read-only per-code VCP probes under separate `probe_consent` and §§3, 5 guards, and local storage; §1 capabilities-string ban widened to high-level calls and user requests; `0xD6`/`0x10` writes, §2 learning, §§3–5, and storage/privacy stand) |
 | [0012](0012-connector-scoped-monitor-recovery.md) Connector-scoped recovery | accepted | Amended by 0019 (Consequences and §2, hardware result and exact-identity follow-up timing) |
@@ -57,9 +57,10 @@ marks a change that is accepted but not yet in effect.
 | [0026](0026-component-version-selection.md) Build-time selection of component versions | accepted | — |
 | [0027](0027-developer-mode-gates-channel-switching.md) Developer mode gates channel switching | accepted | Extended by 0028 (`developer_mode` on mock-capable real cores also gates the in-app mock launcher); extended by 0029 (`developer_mode` also gates the Preview Manager without granting silent approval, and gates `Dev` target selection in explicit `local` -> signed transitions) |
 | [0028](0028-in-app-mock-launcher.md) In-app isolated mock launcher | accepted | Extended by 0029 (§§1–5, Preview Manager multi-source `pt-build` orchestration, two-stage approval, identity-derived comparison tags, and `update.lock` independence) |
-| [0029](0029-pr-mock-preview-launcher.md) Build manager, multi-source mock preview launcher, and dual-mode installation | accepted | — |
+| [0029](0029-pr-mock-preview-launcher.md) Build manager, multi-source mock preview launcher, and dual-mode installation | accepted | Amended by 0034 (§5 install directory, and how §§3–4 read `bin\`) |
 | [0030](0030-monitor-layout-write.md) Monitor layout write | accepted | — |
 | [0031](0031-monitor-facts-and-vcp-probes.md) Monitor facts and VCP support probes | accepted | — |
+| [0034](0034-update-in-installer-folder.md) Updates in the installer's folder | accepted | — |
 
 ## Process and repository
 
@@ -385,7 +386,7 @@ marks a change that is accepted but not yet in effect.
   digest; `compile` runs only after explicit owner approval and revalidates the sealed digest under
   serialized locks (honest same-user boundary: per-user `%LOCALAPPDATA%\PowerTamer\` cannot block
   same-user malware without an OS sandbox/VM). Bounded cache under
-  `%LOCALAPPDATA%\PowerTamer\build-cache\` (outside `bin\`) keys runnable packages on a canonical
+  `%LOCALAPPDATA%\PowerTamer\build-cache\` (outside the installed program's files: ADR 0034 lets it sit inside the default install folder, but the swap never touches it and the installed program never loads code from it) keys runnable packages on a canonical
   core+UI build-input descriptor (never `SHA-40` or `sha7` alone; `manifest.json` records integrity
   hashes and all resolved inputs without claiming publisher authentication or bit-for-bit
   reproducibility), keeps lazy `repo.git` + Cargo/pnpm caches and serialized short
@@ -414,7 +415,7 @@ marks a change that is accepted but not yet in effect.
   prefix is routing/display only), explicit manifest-constrained profile, and serialized
   per-`(session, tag)` `Hello`/`Welcome` verification confirming full package/build digest +
   profile (failing closed without aliasing distinct digests on prefix collisions or falling back to
-  real pipe/`dev-*`/`bin\`). Previews never hold `update.lock`, fence on `updating_draining`/shutdown,
+  real pipe/`dev-*`/the installed program). Previews never hold `update.lock`, fence on `updating_draining`/shutdown,
   and follow ADR 0028 §5 breakaway rules.
   [ADR 0029 §§1, 3–4](0029-pr-mock-preview-launcher.md#3-preview-manager-cfgpowertamer_mock--developer_mode-298-299)
 
@@ -425,6 +426,22 @@ marks a change that is accepted but not yet in effect.
   Only the core makes HTTPS requests, through WinHTTP; manifests are verified with Minisign and the
   swap is safe with `.prev` rollback. It is off on `local`, `pr` and non-installed builds.
   [ADR 0009 §3](0009-releases-channels-updater.md#3-signed-native-auto-updater)
+- The install folder is the one the per-user installer records as `InstallLocation` under
+  `HKCU\…\Uninstall\PowerTamer` (`%LOCALAPPDATA%\PowerTamer\` by default), not `bin\`; a core
+  running elsewhere, such as a hand-extracted ZIP, reports `not_installed`; the user-writable
+  value grants nothing and an elevated role never uses it. Every ADR 0009, 0025, 0027 and 0029 §5
+  rule for `bin\` as the program folder applies to it; what those ADRs keep outside `bin\`
+  (config, journals, `updates\`, the supervisor copy, `build-cache\`, previews) stays outside the
+  installed program files and may sit in its subfolders, never swapped and never loaded as code
+  (except the supervisor copy run from `updates\`). The swap, `.prev` backup and rollback cover only
+  the signed `files[]` set, which names only files the installer installs (today `powertamer.exe`
+  and `powertamer-ui.exe`); any other entry, including a subfolder or a path leaving the folder,
+  makes the package `update_archive_invalid`, and the uninstaller and data folders are never
+  touched. `update.lock`, staging, `.prev` and the supervisor copy stay in
+  `%LOCALAPPDATA%\PowerTamer\updates\`, which must share the install folder's volume (otherwise
+  `install_location_unsupported`). The package stays the ZIP; the updater never runs the installer.
+  After `committed` it writes the new `DisplayVersion` to the uninstall entry (a pre-commit `.prev`
+  rollback leaves it unchanged; a failed write never undoes the update). [ADR 0034 §§1–4](0034-update-in-installer-folder.md#decision)
 - Automatic apply happens only when every ADR 0009 §3 hard safety gate passes (no live lease, no
   queued or in-flight DDC/CI job, not yielded, no degraded journal or unresolved record, no other
   same-account session on the shared binaries) and every active claim is verifiably released.
@@ -477,7 +494,7 @@ marks a change that is accepted but not yet in effect.
 - The updater and `dev-channel` publication stay inactive until the owner enables them.
   [ADR 0021 §3](0021-dev-before-first-release.md#3-no-publication-until-the-owner-activates-it)
 - **Dual-mode `install.ps1` and `local` -> signed transition (`#300`, `#57`):**
-  `%LOCALAPPDATA%\PowerTamer\bin\` continues updating strictly via signed `Stable`/`Dev` manifests,
+  the install folder (ADR 0034) continues updating strictly via signed `Stable`/`Dev` manifests,
   keeping automatic background updates off on `local` and `pr`, with automatic source-compiled
   updates of the real resident core explicitly deferred/non-priority. `install.ps1` permanently
   supports both: (1) default signed-release install once `#57` publishes releases (Minisign +
@@ -494,6 +511,9 @@ marks a change that is accepted but not yet in effect.
   against `[active_key, next_key]`, channel/`arch`, `size_bytes`/`SHA-256`/`files[]`,
   `schema_ceilings`, `update.lock`, `updating_draining`, peer-session checks, hard safety gates, or
   `.prev` backup and rollback.
+  `install.ps1` installs into the ADR 0034 install folder with the same uninstall entry (and a
+  working uninstaller), or its builds are not installed builds and cannot make the transition.
+  [ADR 0034 §1](0034-update-in-installer-folder.md#1-the-install-folder-is-the-one-the-installer-recorded)
   [ADR 0029 §5](0029-pr-mock-preview-launcher.md#5-installation-manager--dual-mode-installps1-and-local---signed-transition-300-57)
 
 ## Proposed
