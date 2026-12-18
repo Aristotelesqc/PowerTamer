@@ -11,6 +11,7 @@ import {
   createDefaultCoolingState,
   curveUsers,
   evaluateCooling,
+  parseCoolingState,
   sensorUsers,
   stepCoolingSimulation,
 } from '../src/views/exploration/hardware/cooling-model.ts';
@@ -105,4 +106,45 @@ test('calibration rollback data is scoped by scenario and control', () => {
   undo = clearScenarioUndo(undo, 'simple');
   assert.equal(calibrationUndoKey('simple', 'fan-1') in undo, false);
   assert.equal(calibrationUndoKey('rich', 'fan-1') in undo, true);
+});
+
+test('a stored session with a malformed entry is not restored', () => {
+  const good = build({
+    sensors: [{ id: 's1', kind: 'mix', mode: 'max', topN: 1, sourceIds: ['cpu', 'gpu'] }],
+    curves: [{ id: 'c1', kind: 'graph', sourceId: 's1', interpolation: 'linear', points: [{ temp: 30, speed: 20 }, { temp: 80, speed: 100 }] }],
+    controls: [{ id: 'f1', curveId: 'c1' }],
+  });
+  assert.ok(parseCoolingState(JSON.stringify(good), 'simple'), 'a well-formed session is restored');
+  const broken = [
+    (state) => { state.sensors[0].kind = 'mystery'; },
+    (state) => { delete state.sensors[0].id; },
+    (state) => { state.sensors[0].sourceIds = 'cpu'; },
+    (state) => { state.curves[0].points = [{ temp: 30, speed: 'fast' }]; },
+    (state) => { state.curves[0].points = null; },
+    (state) => { state.controls[0].enabled = 'yes'; },
+    (state) => { state.controls[0].maxRpm = null; },
+    (state) => { state.controls.push(42); },
+  ];
+  for (const breakIt of broken) {
+    const state = JSON.parse(JSON.stringify(good));
+    breakIt(state);
+    assert.equal(parseCoolingState(JSON.stringify(state), 'simple'), null, breakIt.toString());
+  }
+});
+
+test('a stored graph curve with one point is still restored', () => {
+  const state = build({
+    curves: [{ id: 'c1', kind: 'graph', sourceId: 'cpu', interpolation: 'linear', points: [{ temp: 50, speed: 60 }] }],
+  });
+  assert.equal(parseCoolingState(JSON.stringify(state), 'simple')?.curves[0].points.length, 1);
+});
+
+test('a stored legacy hottest-N aggregate is migrated', () => {
+  const state = build({
+    sensors: [{ id: 'a1', kind: 'aggregate', group: 'cores', sourceIds: [], spatial: 'top-n', topN: 2,
+      temporal: 'max', windowSec: 5, timeFirst: false, history: [] }],
+  });
+  const restored = parseCoolingState(JSON.stringify(state), 'simple');
+  assert.equal(restored?.sensors[0].spatial, 'average');
+  assert.equal(restored?.sensors[0].selectTop, 2);
 });

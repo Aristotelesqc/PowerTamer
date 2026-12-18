@@ -278,14 +278,59 @@ export function cloneCoolingState(state: CoolingState): CoolingState {
   return JSON.parse(JSON.stringify(state)) as CoolingState;
 }
 
+// A stored session is restored only when its shape is one this model can evaluate. These checks are
+// deliberately shallow: they reject entries that would throw or produce NaN, not every odd value.
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function isFiniteNumber(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value);
+}
+
+function isStringArray(value: unknown): boolean {
+  return Array.isArray(value) && value.every((item) => typeof item === 'string');
+}
+
+function isNumberArray(value: unknown): boolean {
+  return Array.isArray(value) && value.every(isFiniteNumber);
+}
+
+function isStoredSensor(value: unknown): boolean {
+  if (!isRecord(value) || typeof value.id !== 'string') return false;
+  if (value.kind === 'mix') return isStringArray(value.sourceIds);
+  if (value.kind === 'time-avg') return typeof value.sourceId === 'string' && isNumberArray(value.history);
+  if (value.kind === 'aggregate') {
+    return isStringArray(value.sourceIds) && Array.isArray(value.history) && value.history.every(isNumberArray);
+  }
+  return false;
+}
+
+function isStoredCurve(value: unknown): boolean {
+  if (!isRecord(value) || typeof value.id !== 'string') return false;
+  if (value.kind === 'graph') {
+    return Array.isArray(value.points)
+      && value.points.every((point) => isRecord(point) && isFiniteNumber(point.temp) && isFiniteNumber(point.speed));
+  }
+  if (value.kind === 'mix') return isStringArray(value.curveIds);
+  return false;
+}
+
+function isStoredControl(value: unknown): boolean {
+  return isRecord(value) && typeof value.id === 'string' && typeof value.enabled === 'boolean'
+    && isFiniteNumber(value.maxRpm);
+}
+
 export function parseCoolingState(raw: string | null, scenarioId: ScenarioId): CoolingState | null {
   if (!raw) return null;
   try {
     const parsed = JSON.parse(raw) as Partial<CoolingState>;
     if (
       !parsed || typeof parsed !== 'object'
-      || !parsed.temps || !Array.isArray(parsed.sensors)
+      || !parsed.temps || typeof parsed.temps !== 'object' || !Array.isArray(parsed.sensors)
       || !Array.isArray(parsed.curves) || !Array.isArray(parsed.controls)
+      || !parsed.sensors.every(isStoredSensor) || !parsed.curves.every(isStoredCurve)
+      || !parsed.controls.every(isStoredControl)
     ) {
       return null;
     }
