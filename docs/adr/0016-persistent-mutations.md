@@ -38,7 +38,8 @@ scheduled, profile-, or tier-driven change; all other mutation and recovery rule
 captured prior value (§1); a load OpenRGB cannot confirm is "requested, not verified" and a base
 load it does not contradict clears the debt (§§2, 4); a Windows session end, an update and any
 stop other than a user quit or disable release nothing and hand the debt to the next start
-(§4). All other rules stand.*
+(§4); the console-only rule of ADR 0032 §6 replaces the machine-wide exclusion, durable claim
+and cross-account gate of §4 for this resource. All other rules stand.*
 
 ## Decision
 
