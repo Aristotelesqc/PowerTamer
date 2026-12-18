@@ -36,7 +36,8 @@ Whatever the event, an issue that another open pull request names stays `status:
 `status:in-progress` if all of those are drafts). Closed issues, issues labelled
 `status:blocked` or `status:verified`, priorities and every other label are never changed: those
 are owner or reviewer decisions. Pull requests from `main` or `dev` (promotion, merge-back) are
-ignored, and so are open pull requests whose author has no write access (forks of outsiders).
+ignored, and so are open pull requests whose author has no write access. The workflow skips
+pull requests from forks entirely (their token is read-only), merged ones included.
 
 When this script closes an issue it first checks for open sub-issues: a parent with an open
 sub-issue stays open with a comment saying why. Changes made with the workflow token do not
@@ -74,7 +75,11 @@ REF_MOVABLE = frozenset({"status:ready", "status:in-progress", "status:review"})
 PERMANENT_HEADS = frozenset({"main", "dev", "ui-screenshots"})
 HOTFIX_BASE = "main"
 TRUSTED_ASSOCIATIONS = frozenset({"OWNER", "MEMBER", "COLLABORATOR"})
-OPEN_ACTIONS = frozenset({"opened", "reopened", "edited", "ready_for_review", "converted_to_draft"})
+# `synchronize` too: GitHub runs no `pull_request` workflow while a pull request has a merge conflict,
+# so the push that resolves it is the first event the workflow sees. Setting a status is idempotent.
+OPEN_ACTIONS = frozenset(
+    {"opened", "reopened", "synchronize", "edited", "ready_for_review", "converted_to_draft"}
+)
 MAX_STACK_DEPTH = 10
 CLOSE_MARKER = "<!-- issue-status:close -->"
 

@@ -164,6 +164,15 @@ class Opened(unittest.TestCase):
         status.sync(gh, "opened", pr, "dev")
         self.assertEqual(gh.labels(1), ["area:ui", "priority:p1", "status:review"])
 
+    def test_push_after_a_conflict_sets_review(self):
+        # GitHub runs no pull_request workflow while a pull request has a merge conflict, so the
+        # push that resolves it is the first event the workflow sees.
+        gh = FakeGitHub()
+        gh.add_issue(1, ["status:ready"])
+        pr = gh.add_pr(10, "Closes #1")
+        status.sync(gh, "synchronize", pr, "dev")
+        self.assertEqual(gh.labels(1), ["status:review"])
+
     def test_draft_sets_in_progress_unless_another_pr_awaits_review(self):
         gh = FakeGitHub()
         gh.add_issue(1, ["status:ready"])
