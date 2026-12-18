@@ -31,9 +31,8 @@ the digest is corrected.
 
 - **Keeping it current.** Any pull request that adds, changes or deletes an ADR updates the digest
   in the same pull request; the `ADR digest` job of the CI gate enforces it and fails if the
-  digest is missing, and checks its status table and links mechanically. In the same job,
-  `scripts/check-adr-rules.py` checks titles, statuses, dates, the index, back-notes,
-  documentation-only ADR pull requests and new research reports. A pull request whose ADR
+  digest is missing, and checks its status table and links mechanically, with
+  `scripts/check-adr-rules.py` for the rules of this section. A pull request whose ADR
   edits are all strictly non-semantic (typo, link, formatting) may instead leave the digest
   untouched if every commit changing an ADR carries the trailer `ADR-Digest-Exempt: <reason>`;
   an ADR change made in a merge commit cannot be exempted. The exemption never covers a change to
@@ -53,8 +52,8 @@ the digest is corrected.
 `docs/research/` holds research inputs. They inform decisions; they are not decisions. Cite the
 ADR, not the research report. A new report goes to `docs/research/YYYY-MM-DD-<topic>.md`, its
 prompt to `YYYY-MM-DD-<topic>-prompt.md`, and the report starts with a provenance block (model,
-date, revision examined) and the coordinator's verification notes. When the brief came in the
-session and has no prompt file, the provenance block says so. The report body stays as the
+date, revision examined; it says so when there is no prompt file) and the coordinator's
+verification notes. The report body stays as the
 model wrote it, except for links.
 
 ## UI-first product design
