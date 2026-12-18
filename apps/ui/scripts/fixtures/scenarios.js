@@ -32,6 +32,14 @@ const crowded = [
   },
 ];
 
+// An installed Dev release that the updater can act on, and the next build on its channel.
+const devRelease = {
+  unavailable_reason: null,
+  installed: { version: '0.2.0-dev.41', label: 'v0.2.0-dev.41', channel: 'dev' },
+  last_checked_at_utc: '2026-12-18T09:30:00Z',
+};
+const nextDev = { version: '0.2.0-dev.42', label: 'v0.2.0-dev.42', channel: 'dev' };
+
 export const scenarioOperations = {
   baseline: async () => {},
   'keep-awake-crowded': (hooks) => hooks.setKeepAwake({ competing_keep_awake: structuredClone(crowded) }),
@@ -56,6 +64,18 @@ export const scenarioOperations = {
     effective_tier: 'active', control_mode: 'automatic', cause_code: 'future_cause',
   }),
   disconnected: (hooks) => hooks.reconnect(),
+  'updates-unimplemented': (hooks) => hooks.setUpdates({
+    unavailable_reason: 'module_unimplemented', installed: devRelease.installed,
+  }),
+  'updates-up-to-date': (hooks) => hooks.setUpdates({ ...devRelease, phase: 'up_to_date' }),
+  'updates-available': (hooks) => hooks.setUpdates({ ...devRelease, phase: 'available', target: nextDev }),
+  'updates-downloading': (hooks) => hooks.setUpdates({
+    ...devRelease, phase: 'downloading', target: nextDev, progress: { received_bytes: 7_340_032, total_bytes: 17_301_504 },
+  }),
+  'updates-staged': (hooks) => hooks.setUpdates({ ...devRelease, phase: 'staged', target: nextDev, blocked_by: ['lease'] }),
+  'updates-error': (hooks) => hooks.setUpdates({
+    ...devRelease, phase: 'error', target: nextDev, error_code: 'update_signature_invalid',
+  }),
 };
 
 export const SCENARIO_IDS = Object.keys(browserScenarios);
