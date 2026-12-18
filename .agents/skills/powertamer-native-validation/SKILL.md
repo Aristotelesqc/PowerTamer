@@ -27,7 +27,8 @@ Where this skill and those rules disagree, the rules win. This skill is the prac
 - Before removing the temporary worktree, save the exact conflict resolutions as a patch
   (`git show --cc <assembly>` plus `git diff <parent> <assembly> -- <file>` for each resolved file)
   next to the captures. Never reconstruct a resolution from memory afterwards.
-- Remove the temporary worktree when the captures are published, as `AGENTS.md` requires.
+- Remove the temporary worktree when the captures are published, as the
+  [worktree rules](../../../docs/agents/pr-workflow.md) require.
 
 ## The owner's resident PowerTamer
 

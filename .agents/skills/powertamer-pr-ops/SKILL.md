@@ -5,8 +5,9 @@ description: Windows, PowerShell, git worktree and stacked-branch pitfalls met w
 
 # PowerTamer pull request operations
 
-The pull request, worktree and cleanup rules are in [AGENTS.md](../../../AGENTS.md#pull-requests);
-where this skill and `AGENTS.md` disagree, `AGENTS.md` wins. This skill only lists traps that
+The pull request rules are in [AGENTS.md](../../../AGENTS.md#pull-requests), and the worktree,
+sync and cleanup rules in [docs/agents/pr-workflow.md](../../../docs/agents/pr-workflow.md);
+where this skill and those files disagree, those files win. This skill only lists traps that
 broke those steps in practice on the owner's Windows machine. Items marked *reported* come from
 an agent session's own account and have not been reproduced from the repository history.
 
