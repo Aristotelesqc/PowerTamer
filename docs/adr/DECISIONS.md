@@ -529,6 +529,6 @@ Not in force until accepted.
   through an internal one-request channel; background by default; one quit routine shared by the
   tray, `WM_CLOSE`, `core.quit` and the updater, reporting its restoration outcome, with a
   `require_clean` mode that keeps the core running; a manual install stops the core through an
-  ordered fallback (clean quit, plain quit, `WM_CLOSE`, termination); five user settings whose
-  defaults are these decisions; `start`, `open`, `logs` read by the core, one exit-code table, an
+  ordered fallback (clean quit, plain quit, `WM_CLOSE`, termination); six user settings whose
+  defaults are these decisions, four of them advanced; `start`, `open`, `logs` read by the core, one exit-code table, an
   agent-use rule, generated `docs/cli.md` (#341).

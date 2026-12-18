@@ -33,7 +33,7 @@
   become `pwrtmr restore-owned` and `pwrtmr forget` with unchanged behavior
 - Issues: #341 (this ADR), #340 (parent); slices #342 (quit), #343 (generic verbs and reference),
   #344 (shortcuts), #345 (watch), #346 (`do`/`undo` lease hooks, with #75), #357 (start), #358
-  (offline commands), #359 (`open`); settings #367 to #371 (§13), #378 (`logs`); related #347 (second launch opens the settings window), #57
+  (offline commands), #359 (`open`); settings #367 to #371 and #381 (§13), advanced settings #380, #378 (`logs`); related #347 (second launch opens the settings window), #57
   (updater)
 
 ## Context
@@ -546,15 +546,19 @@ This rule lands in `apps/ui/AGENTS.md` and in `docs/cli.md` with the `open` slic
 ### 13. Settings: the decisions above are defaults
 
 The owner wants every behavior this ADR decides to be a user setting, with the decision as its
-default. Each setting below is saved in the `general` section (ADR 0006), shown in the Settings
-page, and settable with `pwrtmr set general <field>=<value>`; the core validates it like any
-other field. Each has its issue.
+default. Each setting below is saved in the `general` section (ADR 0006), settable with
+`pwrtmr set general <field>=<value>`, and validated by the core like any other field. Everyday
+settings also have a control in the Settings page. **Advanced** settings have none, by the
+owner's choice of 2026-12-18: they are changed with `pwrtmr set` or in the configuration file
+while PowerTamer is stopped, under the rules of the advanced-settings ADR (#380). Each setting
+has its issue.
 
 | Setting | Default (decision) | Other values | Where | Issue |
 |---|---|---|---|---|
-| `install_stop`: how a manual install stops a running core | `escalate`: the four steps of §5 (5C) | `no_terminate` (stops after `WM_CLOSE`, else code 2); `clean_only` (code 2 unless the clean quit succeeds, 5A) | Settings, Updates; read by the installer hook with the installed `pwrtmr get general install_stop`, and `escalate` when that fails | #367 |
-| `update_stop`: whether an automatic update may quit without a clean restore | `clean_only` (§5) | `quit_anyway` (the routine without `require_clean`; never termination) | Settings, Updates | #368 |
-| `cli_output`: default output of `pwrtmr` | `key_value` (4A) | `text` (translated sentences, 4B) | Settings, Command line; `--json` and `--kv` always override it | #369 |
+| `install_stop`: how a manual install stops a running core | `escalate`: the four steps of §5 (5C) | `no_terminate` (stops after `WM_CLOSE`, else code 2); `clean_only` (code 2 unless the clean quit succeeds, 5A) | advanced; read by the installer hook with the installed `pwrtmr get general install_stop`, and `escalate` when that fails | #367 |
+| `update_stop`: whether an automatic update may quit without a clean restore | `clean_only` (§5) | `quit_anyway` (the routine without `require_clean`; never termination) | advanced | #368 |
+| `cli_output`: default output of `pwrtmr` | `key_value` (4A) | `text` (translated sentences, 4B) | advanced; `--json` and `--kv` always override it | #369 |
+| `cli_timeout`: default wait of every command | empty: each command's own default (§5, §2) | a number of seconds within the core's bounds | advanced; `--timeout` always overrides it | #381 |
 | `PATH` entry for the `cli\` folder | on (3D) | off | installer checkbox, Settings (Command line), `pwrtmr path on\|off\|status` | #370 |
 | `second_launch`: a launch without arguments while a core runs | `open_window` (#347) | `nothing` | Settings, General | #371 |
 
@@ -614,7 +618,8 @@ other field. Each has its issue.
   first, and that `quit`'s default timeout stays above the core's quit bounds.
 - A standalone command costs one short `powertamer.exe` launch; online commands cost one pipe
   round trip.
-- Five settings (§13, #367 to #371) join the `general` section and the Settings page; each
+- Six settings (§13, #367 to #371, #381) join the `general` section, two of them in the
+  Settings page and four advanced (#380); each
   slice that implements a behavior implements its setting or leaves its issue open.
 
 ## Claims to verify
@@ -649,9 +654,10 @@ other field. Each has its issue.
 
 The owner chose 1A, 2C, 3D and 4A on 2026-12-18, the options this ADR recommends, and proposed
 5C the same day; the sections above follow them. The other options stay listed for the record.
-The same day the owner asked that every behavior decided here be a user setting with the
+Later that day the owner asked that every behavior decided here be a user setting with the
 decision as its default: 3D, 4A and 5C are the defaults of the settings in §13. The owner then
-kept fixed the behaviors decision 6 lists.
+kept fixed the behaviors decision 6 lists, and chose to make the most technical settings advanced
+(no control in the interface, #380).
 
 1. **The old offline flags of `powertamer.exe`** (`--list-monitors`, `--opt-in`, `--opt-out`,
    `--keep-awake`, `--restore-owned`, `--autostart`, `--uninstall`, `--forget`).
@@ -715,9 +721,9 @@ kept fixed the behaviors decision 6 lists.
    - **Exit codes, output keys and the grammar:** they are the contract scripts and agents
      parse; a setting would break them silently. The output's language and form are a setting
      (`cli_output`), the keys are not.
-   - **Timeouts:** each command takes `--timeout`, because the right wait depends on the script,
-     not on the machine. A setting for the default timeout is possible but would make the same
-     script time out differently.
+   - **Timeouts** were first kept fixed; the owner then made the default an advanced setting
+     (`cli_timeout`, §13), which `--timeout` still overrides, so a script that passes it waits the
+     same everywhere.
    - **Safety limits:** the installer never terminates another Windows session's processes;
      `pwrtmr` inherits no handles into the core and takes no `update.lock`; `--mock-pipe` never
      runs standalone and never posts `WM_CLOSE`; the updater never terminates the core. Each
