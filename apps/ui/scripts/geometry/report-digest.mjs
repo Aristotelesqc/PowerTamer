@@ -75,7 +75,24 @@ export function formatDigest(value) {
   return lines.join('\n');
 }
 
+// Scenario and invariant name a measurement; two reports that share both cannot be
+// told apart, so a comparison would silently keep one of them.
+export function duplicateKeys(input) {
+  const seen = new Set();
+  const duplicates = new Set();
+  for (const report of reportsOf(input)) {
+    for (const result of report.results) {
+      const key = `${report.scenario} / ${result.invariant}`;
+      if (seen.has(key)) duplicates.add(key);
+      seen.add(key);
+    }
+  }
+  return [...duplicates];
+}
+
 function indexOf(input) {
+  const duplicates = duplicateKeys(input);
+  if (duplicates.length) throw new TypeError(`duplicate scenario / invariant: ${duplicates.join(', ')}`);
   const map = new Map();
   for (const report of reportsOf(input)) {
     for (const result of report.results) map.set(`${report.scenario}\u0000${result.invariant}`, { report, result });

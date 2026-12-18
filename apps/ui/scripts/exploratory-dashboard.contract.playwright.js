@@ -39,9 +39,10 @@ async (page, { geometry, command, revision, captures, fixtureHooks } = {}) => {
     await page.evaluate(() => { document.documentElement.style.fontSize = ''; });
   }
 
-  async function visit(name) {
+  async function visit(route) {
     await desktop();
-    await nav.getByRole('button', { name, exact: true }).click();
+    await nav.locator(`[data-route-id="${route}"]`).click();
+    await nav.locator(`[data-route-id="${route}"][aria-current="page"]`).waitFor();
   }
 
   async function screenshot(tag) {
@@ -73,13 +74,13 @@ async (page, { geometry, command, revision, captures, fixtureHooks } = {}) => {
   await desktop();
   await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
   locale = (await page.locator('html').getAttribute('lang')) === 'fr' ? 'fr' : 'en';
-  await visit(locale === 'fr' ? 'Paramètres' : 'Settings');
+  await visit('general');
   const language = main.locator('[data-setting="locale"]').getByRole('combobox');
   if (await language.inputValue() !== 'en') await language.selectOption('en');
   await page.waitForFunction(() => document.documentElement.lang === 'en');
   locale = 'en';
   await selectScenario('hybrid');
-  await visit('Home');
+  await visit('status');
   const fixed = main.getByRole('region', { name: 'Effective power tier' });
   await fixed.waitFor();
   const tier = await fixed.innerText();
@@ -163,22 +164,22 @@ async (page, { geometry, command, revision, captures, fixtureHooks } = {}) => {
   await button('Customize widgets').waitFor();
   if (await fixed.innerText() !== tier) throw new Error('Widget changes modified the fixed tier');
 
-  await visit('Settings');
+  await visit('general');
   await selectScenario('multi-gpu');
-  await visit('Home');
+  await visit('status');
   await layout(customized);
   await tiles.getByText('Primary monitor', { exact: true }).waitFor();
   await tiles.locator('dt').filter({ hasText: 'Discrete graphics' }).first().waitFor();
   await screenshot('customized-en-light-1200');
-  await visit('Settings');
+  await visit('general');
   await saveExploration('module.cooling', 'off');
-  await visit('Home');
+  await visit('status');
   await layout(customized);
   await tiles.filter({ has: page.getByRole('heading', { name: 'Cooling', exact: true }) })
     .getByText('Module disabled in Settings.', { exact: true }).waitFor();
-  await visit('Settings');
+  await visit('general');
   await saveExploration('module.cooling', 'on');
-  await visit('Home');
+  await visit('status');
   await layout(customized);
   await button('Customize widgets').click();
   await button(/Remove.*Memory/).click();
@@ -191,13 +192,13 @@ async (page, { geometry, command, revision, captures, fixtureHooks } = {}) => {
   await button('Cancel').click();
   await layout(customized);
 
-  await visit('Settings');
+  await visit('general');
   await language.selectOption('fr');
   await page.waitForFunction(() => document.documentElement.lang === 'fr');
   locale = 'fr';
   theme = 'dark';
   await selectScenario('monitor-loss');
-  await visit('Accueil');
+  await visit('status');
   await layout(customized);
   await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
   await main.getByRole('article', { name: 'M\u00e9moire' }).getByText(/ sur .* Gio$/).waitFor();

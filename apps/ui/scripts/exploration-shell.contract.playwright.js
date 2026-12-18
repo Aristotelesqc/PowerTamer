@@ -41,7 +41,8 @@ async (page, { geometry, revision, command } = {}) => {
   await main.getByRole('region', { name: 'Effective power tier' }).waitFor();
 
   // An exploratory destination is labelled in its header and shows no real data.
-  await nav.getByRole('button', { name: 'Cooling' }).click();
+  await nav.locator('[data-route-id="cooling"]').click();
+  await nav.locator('[data-route-id="cooling"][aria-current="page"]').waitFor();
   await heading.filter({ hasText: 'Cooling' }).waitFor();
   await main.getByText('This page is an illustrative proposal').waitFor();
   equal(await main.getByRole('heading', { level: 1 }).count(), 1, 'One page heading');
@@ -62,7 +63,8 @@ async (page, { geometry, revision, command } = {}) => {
   await nav.getByRole('button', { name: 'Settings' }).and(page.locator(':focus')).waitFor();
 
   // Returning to an integrated page restores its content.
-  await nav.getByRole('button', { name: 'Keep-awake' }).click();
+  await nav.locator('[data-route-id="keepAwake"]').click();
+  await nav.locator('[data-route-id="keepAwake"][aria-current="page"]').waitFor();
   await heading.filter({ hasText: 'Keep-awake' }).waitFor();
 
   // Narrow window: the drawer carries the same groups and reaches every destination.
@@ -75,7 +77,7 @@ async (page, { geometry, revision, command } = {}) => {
     subjects: { root, viewport: adapter.viewport(page), items: adapter.all(drawer.locator('.pt-nav-item')) },
     states: [{ name: 'open' }], invariants: itemInvariants('drawer'), revision, command,
   }));
-  await drawer.getByRole('button', { name: 'Alerts' }).click();
+  await drawer.locator('[data-route-id="alerts"]').click();
   await heading.filter({ hasText: 'Alerts' }).waitFor();
   await drawer.waitFor({ state: 'hidden' });
 

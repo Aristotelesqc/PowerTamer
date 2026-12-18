@@ -15,7 +15,9 @@ async (page, { geometry, command, revision, captures } = {}) => {
   async function open(route, width = 960, scale = 100) {
     await page.evaluate(() => { document.documentElement.style.fontSize = ''; });
     await page.setViewportSize({ width: 960, height: 850 });
-    await nav.getByRole('button', { name: new RegExp('^' + names[locale][route]) }).click();
+    const id = { home: 'status', settings: 'general' }[route] ?? route;
+    await nav.locator(`[data-route-id="${id}"]`).click();
+    await nav.locator(`[data-route-id="${id}"][aria-current="page"]`).waitFor();
     await page.setViewportSize({ width, height: 850 });
     await page.evaluate((scale) => { document.documentElement.style.fontSize = scale === 200 ? '200%' : ''; }, scale);
   }

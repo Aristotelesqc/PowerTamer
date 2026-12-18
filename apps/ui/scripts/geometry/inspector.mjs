@@ -144,6 +144,10 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
     if (!cdp) {
       await page.goto(url);
       await page.waitForLoadState('networkidle');
+      // The settings fixture applies ?scenario= after `load`; it marks the page once done.
+      if (new URL(url).pathname.endsWith('/scripts/fixtures/settings-pages.html')) {
+        await page.waitForFunction(() => document.documentElement.dataset.scenarioApplied !== undefined, null, { timeout: 10_000 });
+      }
       await page.evaluate(({ theme: scheme, textScale: percent, x, y }) => {
         if (scheme) document.documentElement.style.colorScheme = scheme;
         if (percent !== 100) document.documentElement.style.setProperty('font-size', `${percent}%`);
