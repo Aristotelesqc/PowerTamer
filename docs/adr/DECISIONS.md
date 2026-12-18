@@ -61,6 +61,7 @@ marks a change that is accepted but not yet in effect.
 | [0030](0030-monitor-layout-write.md) Monitor layout write | accepted | — |
 | [0031](0031-monitor-facts-and-vcp-probes.md) Monitor facts and VCP support probes | accepted | — |
 | [0034](0034-update-in-installer-folder.md) Updates in the installer's folder | accepted | — |
+| [0036](0036-updater-staged-build-and-capability-names.md) Staged builds and capability names | accepted | — |
 
 ## Process and repository
 
