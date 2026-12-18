@@ -1,13 +1,14 @@
 # Resident and mock section pipe
 
 Launch `powertamer.exe` normally for real settings and observations. The resident core listens on
-the v1 session pipe `\\.\pipe\PowerTamer.Core.v1.s<session>`. `powertamer.exe --mock` uses the
-same peer checks, framing and RPCs on its own pipe, `\\.\pipe\PowerTamer.Mock.v1.s<session>.<tag>`
-([ADR 0018 §1](adr/0018-isolated-mock-instance.md#1-isolated-mock-named-pipe-namespace)), so a mock
-can run beside the resident core. `--mock-pipe=<tag>` picks the tag (1 to 32 letters, digits, `_`
-or `-`; default `default`), and `powertamer-ui --mock-pipe=<tag>` connects to that mock. The first
-listener owns each name. If the resident core cannot claim its pipe, it logs `section_pipe_failed`
-and continues its existing background duties. `welcome.mode` identifies the connected backend.
+the v1 session pipe `\\.\pipe\PowerTamer.Core.v1.s<session>`. `powertamer.exe --mock` uses the same
+peer checks, framing and RPCs on its own pipe, `\\.\pipe\PowerTamer.Mock.v1.s<session>.<tag>` ([ADR
+0018 §1](adr/0018-isolated-mock-instance.md#1-isolated-mock-named-pipe-namespace)), so a mock can
+run beside the resident core. `--mock-pipe=<tag>` picks the tag (1 to 32 ASCII letters, digits, `_`
+or `-`, case-insensitive; default `default`), and `powertamer-ui --mock-pipe=<tag>` connects to that
+mock. The first listener owns each name. If the resident core cannot claim its pipe, it logs
+`section_pipe_failed` and continues its existing background duties. `welcome.mode` identifies the
+connected backend.
 
 ## Resident data and settings
 
@@ -78,10 +79,13 @@ uses its existing uncertain-write and resync flow after a connection timeout.
 
 The Windows core's `--mock` mode serves the first-page section contracts from memory on its mock
 pipe. It starts before the normal core initializes its power, monitor, configuration or journal
-code. Stop the mock from its launching terminal. A second mock with the same tag fails to start
-while the name is held. The mode is compiled only into `local`, `pr` and `dev` builds; `stable`
-builds leave it out ([ADR 0018 §5](adr/0018-isolated-mock-instance.md#5-build-channel-gate)).
-`--help` does not list it, and it cannot be combined with any other action or directory option.
+code. Stop a terminal-launched mock from its terminal; a `--tray` mock also quits from its tray
+menu, and a mock opened from the real tray ([ADR 0028](adr/0028-in-app-mock-launcher.md)) ends with
+the core that launched it. A second mock with the same tag fails to start while the name is held.
+The mode, and the window's `--mock-pipe`, are compiled only into `local`, `pr` and `dev` builds;
+`stable` builds leave it out ([ADR 0018
+§5](adr/0018-isolated-mock-instance.md#5-build-channel-gate)). `--help` does not list it, and it
+cannot be combined with any other action or directory option.
 
 ```powershell
 cargo run --offline --locked -p powertamer -- --mock

@@ -87,8 +87,10 @@ helper exists yet ([ADR 0007](../../docs/adr/0007-elevated-helper.md),
 
 ## First settings pages
 
-Start the [mock core](../../docs/core-pipe-mock.md) in a separate terminal, then open the Tauri
-development window. Each of the four pages uses its own section snapshot. To exercise
+Start the [mock core](../../docs/core-pipe-mock.md) in a separate terminal (`powertamer --mock`),
+then open the Tauri development window with the same pipe tag:
+`pnpm --dir apps/ui exec tauri dev -- -- --mock-pipe=default`. Without `--mock-pipe`, the window
+connects to the resident core instead. Each of the four pages uses its own section snapshot. To exercise
 read-only states, restart the mock with `--mock-state=<section>=<state>`; use `keepAwake` on the
 command line for the Keep-awake page. The window displays simulated provenance and keeps the
 selected page when reconnecting. Reconnect reads fresh values before accepting another edit.
