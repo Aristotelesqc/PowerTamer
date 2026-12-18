@@ -269,8 +269,14 @@ also offers **Open conformance mock** and **Open exploratory mock**
   (`tier_engine_unimplemented`).
 - **Collection layer** (`src/collection.rs`): the shared acquisition policy of
   [ADR 0013](../../docs/adr/0013-collection-layer.md), not yet wired to the event loop.
-- **Updater** (`src/updater/`): signed update manifest verification
-  ([ADR 0009](../../docs/adr/0009-releases-channels-updater.md)); no update service uses it yet.
+- **Updater** (`src/updater/`): signed update manifest verification, the update state machine,
+  its hard safety gates and mode policy, the persisted anti-replay state
+  (`%LOCALAPPDATA%\PowerTamer\updates\state.json`) and `updates\update.lock`
+  ([ADR 0009](../../docs/adr/0009-releases-channels-updater.md),
+  [ADR 0025](../../docs/adr/0025-update-modes-pinning-downgrade.md),
+  [ADR 0034](../../docs/adr/0034-update-in-installer-folder.md)). The General section renders its
+  idle state; nothing checks, downloads or installs yet
+  ([#57](https://github.com/Aristotelesqc/PowerTamer/issues/57)).
 
 ### Planned
 

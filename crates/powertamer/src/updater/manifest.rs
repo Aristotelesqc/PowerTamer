@@ -142,7 +142,9 @@ impl Manifest {
 
     /// Whether the signed manifest declares `capability`.
     pub(crate) fn has_capability(&self, capability: &str) -> bool {
-        self.capabilities.iter().any(|declared| declared == capability)
+        self.capabilities
+            .iter()
+            .any(|declared| declared == capability)
     }
 
     fn validate(&self, channel: Channel) -> Result<(), UpdateError> {
@@ -182,9 +184,9 @@ impl Manifest {
         let mut seen = HashSet::new();
         self.capabilities.iter().all(|capability| {
             !capability.is_empty()
-                && capability
-                    .split('-')
-                    .all(|word| !word.is_empty() && word.bytes().all(|b| matches!(b, b'a'..=b'z' | b'0'..=b'9')))
+                && capability.split('-').all(|word| {
+                    !word.is_empty() && word.bytes().all(|b| matches!(b, b'a'..=b'z' | b'0'..=b'9'))
+                })
                 && seen.insert(capability.as_str())
         })
     }
@@ -203,7 +205,11 @@ fn valid_file_name(text: &str) -> bool {
 /// on top of [`valid_relative_path`].
 fn valid_install_file_name(text: &str) -> bool {
     const DEVICES: [&str; 4] = ["con", "prn", "aux", "nul"];
-    let stem = text.split('.').next().unwrap_or_default().to_ascii_lowercase();
+    let stem = text
+        .split('.')
+        .next()
+        .unwrap_or_default()
+        .to_ascii_lowercase();
     let numbered_device = (stem.starts_with("com") || stem.starts_with("lpt"))
         && stem.len() == 4
         && matches!(stem.as_bytes()[3], b'1'..=b'9');
@@ -223,7 +229,7 @@ fn valid_relative_path(text: &str) -> bool {
 }
 
 /// Strict `YYYY-MM-DDTHH:MM:SSZ`, so string order equals time order.
-fn valid_timestamp(text: &str) -> bool {
+pub(super) fn valid_timestamp(text: &str) -> bool {
     let bytes = text.as_bytes();
     bytes.len() == 20
         && bytes.iter().enumerate().all(|(i, &b)| match i {
@@ -245,6 +251,33 @@ fn valid_timestamp(text: &str) -> bool {
 pub(crate) struct State {
     pub(crate) highest_accepted_version: Option<String>,
     pub(crate) highest_published_at_utc: Option<String>,
+}
+
+impl State {
+    /// Raises the high-water marks to a verified manifest's version and publication time. Marks
+    /// never move down, so a replayed older manifest stays refused.
+    pub(crate) fn accept(&mut self, manifest: &Manifest) {
+        let raise_version = match (
+            manifest.semver(),
+            self.highest_accepted_version
+                .as_deref()
+                .and_then(SemVer::parse),
+        ) {
+            (Some(candidate), Some(high)) => candidate > high,
+            (Some(_), None) => true,
+            (None, _) => false,
+        };
+        if raise_version {
+            self.highest_accepted_version = Some(manifest.version.clone());
+        }
+        if self
+            .highest_published_at_utc
+            .as_deref()
+            .is_none_or(|high| manifest.published_at_utc.as_str() > high)
+        {
+            self.highest_published_at_utc = Some(manifest.published_at_utc.clone());
+        }
+    }
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -474,8 +507,11 @@ wLMDjy9FLAuxZ3q4NlEvkgtyhrr0gtTu6KC4KBJdITbbOeAi1zBIYo0v4iTgt8jJpIidRJnp94ABQkJA
         let empty = parse(&capabilities(&good, "[]"), Channel::Dev).unwrap();
         assert!(empty.capabilities.is_empty());
 
-        let declared =
-            parse(&capabilities(&good, r#"["developer-mode","x64-only2"]"#), Channel::Dev).unwrap();
+        let declared = parse(
+            &capabilities(&good, r#"["developer-mode","x64-only2"]"#),
+            Channel::Dev,
+        )
+        .unwrap();
         assert!(declared.has_capability("developer-mode"));
         assert!(declared.has_capability("x64-only2"));
         assert!(!declared.has_capability("developer"));
@@ -484,7 +520,13 @@ wLMDjy9FLAuxZ3q4NlEvkgtyhrr0gtTu6KC4KBJdITbbOeAi1zBIYo0v4iTgt8jJpIidRJnp94ABQkJA
     #[test]
     fn device_lookalikes_stay_valid_file_names() {
         let good = json("dev", "0.1.0-dev.5+abc1234");
-        for name in ["console.dll", "com10.dll", "lpt0.dll", "nul2.txt", "auxiliary.exe"] {
+        for name in [
+            "console.dll",
+            "com10.dll",
+            "lpt0.dll",
+            "nul2.txt",
+            "auxiliary.exe",
+        ] {
             let text = good.replace("powertamer-ui.exe", name);
             assert!(parse(&text, Channel::Dev).is_ok(), "{name}");
         }
@@ -667,6 +709,42 @@ wLMDjy9FLAuxZ3q4NlEvkgtyhrr0gtTu6KC4KBJdITbbOeAi1zBIYo0v4iTgt8jJpIidRJnp94ABQkJA
         );
         assert!(revert_target(Some("0.1.0-dev.4+0000000"), &retained).is_none());
         assert!(revert_target(None, &retained).is_none());
+    }
+
+    #[test]
+    fn accepting_raises_the_marks_and_never_lowers_them() {
+        let mut state = State::default();
+        state.accept(&manifest("dev", "0.1.0-dev.5+abc1234"));
+        assert_eq!(
+            state.highest_accepted_version.as_deref(),
+            Some("0.1.0-dev.5+abc1234")
+        );
+        assert_eq!(
+            state.highest_published_at_utc.as_deref(),
+            Some("2026-12-12T00:00:00Z")
+        );
+
+        let newer = json("dev", "0.1.0-dev.6+def5678")
+            .replace("2026-12-12T00:00:00Z", "2026-12-13T00:00:00Z");
+        state.accept(&parse(&newer, Channel::Dev).unwrap());
+        assert_eq!(
+            state.highest_accepted_version.as_deref(),
+            Some("0.1.0-dev.6+def5678")
+        );
+        assert_eq!(
+            state.highest_published_at_utc.as_deref(),
+            Some("2026-12-13T00:00:00Z")
+        );
+
+        state.accept(&manifest("dev", "0.1.0-dev.5+abc1234"));
+        assert_eq!(
+            state.highest_accepted_version.as_deref(),
+            Some("0.1.0-dev.6+def5678")
+        );
+        assert_eq!(
+            state.highest_published_at_utc.as_deref(),
+            Some("2026-12-13T00:00:00Z")
+        );
     }
 
     #[test]

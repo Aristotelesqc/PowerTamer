@@ -5,6 +5,8 @@ use std::collections::BTreeMap;
 use powertamer_contracts::*;
 use serde_json::{Value, json};
 
+use crate::updater::machine::{BuildRef, UpdaterState};
+
 pub(crate) type RpcResult<T> = Result<T, RpcError>;
 pub(crate) type Overrides = BTreeMap<String, (Value, u64)>;
 pub(crate) const TRAY_VISIBILITY_UNAVAILABLE: &str = "tray_visibility_unimplemented";
@@ -30,21 +32,20 @@ pub(crate) fn updates_unavailable_reason(channel: &str) -> &'static str {
 }
 
 /// The updater's state in `general.observed_context.updates`, documented in
-/// `docs/core-pipe-mock.md`. Until the service exists it reports the installed build only.
+/// `docs/core-pipe-mock.md`. Until the service runs it reports the installed build in an idle
+/// phase, through the same renderer the service will use.
 pub(crate) fn updates_context(semver: &str, label: &str, channel: &str) -> Value {
-    json!({
-        "unavailable_reason": updates_unavailable_reason(channel),
-        "installed": {"version": semver, "label": label, "channel": channel},
-        "previous": null,
-        "phase": "idle",
-        "target": null,
-        "progress": null,
-        "error_code": null,
-        "last_checked_at_utc": null,
-        "blocked_by": [],
-        "can_leave_dev": null,
-        "leave_dev_reason": null,
-    })
+    let installed = BuildRef {
+        version: semver.to_owned(),
+        label: label.to_owned(),
+        channel: channel.to_owned(),
+    };
+    UpdaterState::default().context(
+        Some(updates_unavailable_reason(channel)),
+        &installed,
+        None,
+        &[],
+    )
 }
 
 /// The updater context of the running build.
