@@ -112,7 +112,7 @@ Parent issues and their open sub-issues (one level deep). The counts come from G
   - [#185](https://github.com/Aristotelesqc/PowerTamer/issues/185) Reduce repeated lines in core.log · backlog · p2
   - [#347](https://github.com/Aristotelesqc/PowerTamer/issues/347) Launching powertamer again must open the running core's settings window · backlog · no priority
 
-- [#57](https://github.com/Aristotelesqc/PowerTamer/issues/57) Installer packaging, code signing and updates · review · p0 · 0/6 sub-issues closed
+- [#57](https://github.com/Aristotelesqc/PowerTamer/issues/57) Installer packaging, code signing and updates · review · p0 · 0/8 sub-issues closed
   - [#348](https://github.com/Aristotelesqc/PowerTamer/issues/348) ADR 0034: install updates in the installer's folder · review · no priority
   - [#349](https://github.com/Aristotelesqc/PowerTamer/issues/349) Updater contract in the General section · review · no priority
   - [#350](https://github.com/Aristotelesqc/PowerTamer/issues/350) Updates section in Settings · review · no priority
