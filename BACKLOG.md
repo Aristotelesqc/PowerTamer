@@ -168,7 +168,7 @@ Parent issues and their open sub-issues (one level deep). The counts come from G
   - [#19](https://github.com/Aristotelesqc/PowerTamer/issues/19) Per-monitor timeouts · backlog · p1
   - [#80](https://github.com/Aristotelesqc/PowerTamer/issues/80) USB devices on a monitor's hub: per-monitor off mode (Windows Hello webcam, keyboards, mice) · backlog · p1
 
-- [#340](https://github.com/Aristotelesqc/PowerTamer/issues/340) Scriptable command-line interface for the running core · backlog · no priority · 0/12 sub-issues closed
+- [#340](https://github.com/Aristotelesqc/PowerTamer/issues/340) Scriptable command-line interface for the running core · backlog · no priority · 0/14 sub-issues closed
   - [#341](https://github.com/Aristotelesqc/PowerTamer/issues/341) ADR: command-line client of the running core (extends ADR 0006) · backlog · no priority
   - [#342](https://github.com/Aristotelesqc/PowerTamer/issues/342) CLI slice 1: core.quit in the real core and a quit command · backlog · no priority
   - [#343](https://github.com/Aristotelesqc/PowerTamer/issues/343) CLI slice 2: generic get, set, reset and do commands with a generated reference · backlog · no priority
@@ -182,6 +182,7 @@ Parent issues and their open sub-issues (one level deep). The counts come from G
   - [#368](https://github.com/Aristotelesqc/PowerTamer/issues/368) Setting: whether an automatic update may quit without a clean restore · backlog · no priority
   - [#369](https://github.com/Aristotelesqc/PowerTamer/issues/369) Setting: default output of pwrtmr for people · backlog · no priority
   - [#370](https://github.com/Aristotelesqc/PowerTamer/issues/370) Setting: make pwrtmr reachable from every terminal (PATH) · backlog · no priority
+  - [#371](https://github.com/Aristotelesqc/PowerTamer/issues/371) Setting: what a second launch of PowerTamer does · backlog · no priority
 
 ## Area: core
 
@@ -258,7 +259,7 @@ Label [area:core](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissu
 | [#367](https://github.com/Aristotelesqc/PowerTamer/issues/367) Setting: how a manual install stops a running core | backlog | — | [#340](https://github.com/Aristotelesqc/PowerTamer/issues/340) | — | enhancement |
 | [#368](https://github.com/Aristotelesqc/PowerTamer/issues/368) Setting: whether an automatic update may quit without a clean restore | backlog | — | [#340](https://github.com/Aristotelesqc/PowerTamer/issues/340) | — | enhancement |
 | [#369](https://github.com/Aristotelesqc/PowerTamer/issues/369) Setting: default output of pwrtmr for people | backlog | — | [#340](https://github.com/Aristotelesqc/PowerTamer/issues/340) | — | enhancement |
-| [#371](https://github.com/Aristotelesqc/PowerTamer/issues/371) Setting: what a second launch of PowerTamer does | backlog | — | — | — | enhancement |
+| [#371](https://github.com/Aristotelesqc/PowerTamer/issues/371) Setting: what a second launch of PowerTamer does | backlog | — | [#340](https://github.com/Aristotelesqc/PowerTamer/issues/340) | — | enhancement |
 
 ## Area: monitors
 
@@ -380,7 +381,7 @@ Label [area:ui](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissue+
 | [#368](https://github.com/Aristotelesqc/PowerTamer/issues/368) Setting: whether an automatic update may quit without a clean restore | backlog | — | [#340](https://github.com/Aristotelesqc/PowerTamer/issues/340) | — | enhancement |
 | [#369](https://github.com/Aristotelesqc/PowerTamer/issues/369) Setting: default output of pwrtmr for people | backlog | — | [#340](https://github.com/Aristotelesqc/PowerTamer/issues/340) | — | enhancement |
 | [#370](https://github.com/Aristotelesqc/PowerTamer/issues/370) Setting: make pwrtmr reachable from every terminal (PATH) | backlog | — | [#340](https://github.com/Aristotelesqc/PowerTamer/issues/340) | — | enhancement |
-| [#371](https://github.com/Aristotelesqc/PowerTamer/issues/371) Setting: what a second launch of PowerTamer does | backlog | — | — | — | enhancement |
+| [#371](https://github.com/Aristotelesqc/PowerTamer/issues/371) Setting: what a second launch of PowerTamer does | backlog | — | [#340](https://github.com/Aristotelesqc/PowerTamer/issues/340) | — | enhancement |
 
 ## Area: platform
 
@@ -507,4 +508,3 @@ Label and link problems against the issue rules (docs/agents/issues-and-labels.m
 - [#355](https://github.com/Aristotelesqc/PowerTamer/issues/355): status:backlog but an open pull request names it.
 - [#364](https://github.com/Aristotelesqc/PowerTamer/issues/364): sub-issue of \#70 but its body has no `Parent #70` line; status:backlog but an open pull request names it.
 - [#366](https://github.com/Aristotelesqc/PowerTamer/issues/366): status:backlog but an open pull request names it.
-- [#371](https://github.com/Aristotelesqc/PowerTamer/issues/371): body names a parent (\#340) but GitHub has no sub-issue link.
