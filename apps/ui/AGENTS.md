@@ -59,47 +59,6 @@ using the existing shared UI and RenderRail as appropriate. No prescribed number
 alternatives, new review gate or prerequisite tooling project. The library should grow
 from successful designs, not dictate them.
 
-## Human-first workflows and product-wide integration
-
-**Why this rule exists (2026-12-14, #279).** Even after UI and tray integration, opening
-PowerTamer required PowerShell. Terminal-based tests bypassed the missing graphical entry point;
-reviews by multiple vendors' model families missed it. Narrow coding slices were appropriate,
-but coordinators failed to verify the whole journey. Preserve this rationale when condensing:
-local correctness, green checks and cross-model agreement do not establish product usability.
-
-- **Think as a desktop user.** Consider how a human discovers, enters, uses, leaves and returns
-  to a feature through the normal product surfaces, without a shell, development scripts,
-  source checkout or knowledge of internal commands. A feature that works only when launched
-  or invoked through development tooling is not fully integrated into the graphical product.
-  Intentional developer-only tools and explicitly documented CLI features are different.
-- **Keep the whole product in view.** Coding delegates should stay within their assigned
-  slices and flag missing prerequisites or user-facing entry points rather than silently
-  expand scope. Coordinators own the cross-slice journeys and their sequencing: consider
-  what a human can actually accomplish with the combined installed product, not merely which
-  issues, contracts or pull requests are complete. At meaningful integration points, check
-  the affected end-to-end workflows and identify missing links even when no existing ticket
-  or test covers them. Track consequential gaps in the existing backlog and address them
-  proportionately; do not turn every local review into a whole-product audit.
-- **Exercise the actual interaction path.** User-facing workflows must be tested at the
-  appropriate integration level, including the normal entry point, relevant controls,
-  resulting visible state and return path. Prefer reproducible programmatic interactions:
-  Playwright through the shared window's actual controls, Windows UI Automation, or native
-  input simulation for the tray and other desktop surfaces. Check observable outcomes,
-  not just successful API calls. Directly launching an executable or injecting a state
-  may be valid test setup, but cannot establish that the bypassed user interaction works.
-  Use graphical computer-use tools or direct visual inspection when they add necessary
-  evidence; screenshot-driven interaction at every step is not required. Reuse and extend
-  existing test tooling rather than introduce a parallel harness. Respect mock/conformance
-  boundaries and all real-operation safety requirements.
-- **Keep dogfooding seamless.** The owner should normally use the installed application and
-  its ordinary update and interaction paths to discover and exercise changes. Automate the
-  relevant repeatable journeys where practical; combine manual checks at meaningful
-  integration milestones and when changed behavior warrants them. Do not require a full
-  UX acceptance checklist, reinstall, manual capture campaign or owner intervention for
-  every build or routine PR. Record missing evidence and material deferred validation
-  under the existing review and promotion rules. A development shortcut must not become
-  a prerequisite for ordinary human use.
-
 ## Visual review evidence
 
 For each UI slice or pull request with a user-visible visual or interaction change, obtain and

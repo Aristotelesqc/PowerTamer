@@ -55,14 +55,13 @@ model wrote it, except for links.
 
 ## UI-first product design
 
-The design sources, promotion cycle, creative design mandate, human-first workflow rules,
-visual review evidence, settings-window and CSS rules and UI checks are in
-[apps/ui/AGENTS.md](apps/ui/AGENTS.md). Read it before any UI, tray or other visual change,
-before work that adds, changes or should expose a capability a user reaches, and before
-reviewing either, wherever the files live. Coordinators apply its
-[human-first rules](apps/ui/AGENTS.md#human-first-workflows-and-product-wide-integration) to
-every cross-slice journey. Native builds and captures follow the
-[native validation skill](.agents/skills/powertamer-native-validation/SKILL.md).
+The design sources, promotion cycle, creative design mandate, visual review evidence,
+settings-window and CSS rules and UI checks are in [apps/ui/AGENTS.md](apps/ui/AGENTS.md).
+Read it before any UI, tray or other visual change, before work that adds, changes or should
+expose a capability a user reaches, and before reviewing either, wherever the files live. The
+[human-first rules](#human-first-workflows-and-product-wide-integration) below stay here
+because they bind every slice, core and coordination included. Native builds and captures
+follow the [native validation skill](.agents/skills/powertamer-native-validation/SKILL.md).
 
 Start with the owner's needs and representative scenarios. Explore them in the shared Svelte
 interface, review the workflow with the owner, then refine feasibility and contracts, implement
@@ -86,6 +85,47 @@ Distinguish four kinds of acceptance in tickets and reviews:
   applicable authorization, system effects, recovery, accessibility and hardware checks.
 - **Release acceptance** requires the applicable distribution and release gates in
   [ADR 0009](docs/adr/0009-releases-channels-updater.md) and the owner's approval.
+
+### Human-first workflows and product-wide integration
+
+**Why this rule exists (2026-12-14, #279).** Even after UI and tray integration, opening
+PowerTamer required PowerShell. Terminal-based tests bypassed the missing graphical entry point;
+reviews by multiple vendors' model families missed it. Narrow coding slices were appropriate,
+but coordinators failed to verify the whole journey. Preserve this rationale when condensing:
+local correctness, green checks and cross-model agreement do not establish product usability.
+
+- **Think as a desktop user.** Consider how a human discovers, enters, uses, leaves and returns
+  to a feature through the normal product surfaces, without a shell, development scripts,
+  source checkout or knowledge of internal commands. A feature that works only when launched
+  or invoked through development tooling is not fully integrated into the graphical product.
+  Intentional developer-only tools and explicitly documented CLI features are different.
+- **Keep the whole product in view.** Coding delegates should stay within their assigned
+  slices and flag missing prerequisites or user-facing entry points rather than silently
+  expand scope. Coordinators own the cross-slice journeys and their sequencing: consider
+  what a human can actually accomplish with the combined installed product, not merely which
+  issues, contracts or pull requests are complete. At meaningful integration points, check
+  the affected end-to-end workflows and identify missing links even when no existing ticket
+  or test covers them. Track consequential gaps in the existing backlog and address them
+  proportionately; do not turn every local review into a whole-product audit.
+- **Exercise the actual interaction path.** User-facing workflows must be tested at the
+  appropriate integration level, including the normal entry point, relevant controls,
+  resulting visible state and return path. Prefer reproducible programmatic interactions:
+  Playwright through the shared window's actual controls, Windows UI Automation, or native
+  input simulation for the tray and other desktop surfaces. Check observable outcomes,
+  not just successful API calls. Directly launching an executable or injecting a state
+  may be valid test setup, but cannot establish that the bypassed user interaction works.
+  Use graphical computer-use tools or direct visual inspection when they add necessary
+  evidence; screenshot-driven interaction at every step is not required. Reuse and extend
+  existing test tooling rather than introduce a parallel harness. Respect mock/conformance
+  boundaries and all real-operation safety requirements.
+- **Keep dogfooding seamless.** The owner should normally use the installed application and
+  its ordinary update and interaction paths to discover and exercise changes. Automate the
+  relevant repeatable journeys where practical; combine manual checks at meaningful
+  integration milestones and when changed behavior warrants them. Do not require a full
+  UX acceptance checklist, reinstall, manual capture campaign or owner intervention for
+  every build or routine PR. Record missing evidence and material deferred validation
+  under the existing review and promotion rules. A development shortcut must not become
+  a prerequisite for ordinary human use.
 
 ## Rules
 
@@ -222,41 +262,10 @@ Distinguish four kinds of acceptance in tickets and reviews:
 
 ## Issues and labels
 
-GitHub issues are the only tracking system.
-
-- Status, exactly one per open issue:
-  - `status:backlog`: accepted, not planned;
-  - `status:ready`: acceptance and evidence are clear, work can start (see "Ready" below);
-  - `status:in-progress`: someone works on it;
-  - `status:review`: its pull request awaits review;
-  - `status:blocked`: say why in a comment;
-  - `status:verified`: acceptance shown in a comment, waiting for the owner to close it.
-
-  Closing an issue removes its status label.
-- Area, at least one per issue: `area:core`, `area:monitors`, `area:cpu`, `area:gpu`, `area:ui`,
-  `area:platform` (build, CI, dependencies, packaging), `area:docs`, `area:governance`.
-- `priority:p0` to `priority:p3`: set by the owner only; an agent may propose one in a comment.
-  - `priority:p0`: safety, recovery or reliability work the trusted dogfood baseline needs;
-  - `priority:p1`: needed before public distribution, or unblocks several other workstreams;
-  - `priority:p2`: later;
-  - `priority:p3`: someday.
-- **Milestones:** Set by the owner as a delivery dimension alongside priorities. No milestone
-  holds a release scope until the owner opens one for a planned release
-  ([ADR 0021](docs/adr/0021-dev-before-first-release.md)); the owner re-triages the existing
-  `v0.1.0` milestone. Milestones are never assigned for arbitrary dates or promised features. When
-  an issue spans releases, split its acceptance rather than widening a release milestone. Parent
-  and child priorities or milestones may differ when stated explicitly.
-- Ready: before an issue moves to `status:ready`, align its acceptance criteria with the accepted
-  ADRs that cover it (name them), list its dependencies, and state the evidence each criterion
-  needs (test, real-hardware measurement, screenshots, owner check). Thin or outdated issues are
-  completed when they are picked up, not in bulk.
-- Workstreams are parent issues; a slice that one pull request can deliver is a GitHub sub-issue
-  of its parent, one level deep. A sub-issue's body names its parent (`Parent #N`). A parent is
-  done when its own acceptance is shown, not because its sub-issues are closed.
-- Starting work sets `status:in-progress`; opening its pull request sets `status:review`. When a
-  slice needs more than one pull request, the issue goes back to `status:in-progress` after each
-  partial merge and only the last pull request says `Closes`. A merged pull request does not close
-  an issue unless its acceptance is fully met.
+GitHub issues are the only tracking system. Status, area and priority labels, milestones, the
+"Ready" checklist, workstreams and sub-issues, and how an issue moves while its pull requests
+merge are in [docs/agents/issues-and-labels.md](docs/agents/issues-and-labels.md). Read it
+before you open, label, move or close an issue.
 
 ## Delegation to other agents
 

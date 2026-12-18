@@ -1,0 +1,40 @@
+# Issues and labels
+
+These rules belong to the [repository AGENTS.md](../../AGENTS.md#issues-and-labels), which still
+applies in full and links here. They were moved out of it unchanged to keep it short.
+
+GitHub issues are the only tracking system.
+
+- Status, exactly one per open issue:
+  - `status:backlog`: accepted, not planned;
+  - `status:ready`: acceptance and evidence are clear, work can start (see "Ready" below);
+  - `status:in-progress`: someone works on it;
+  - `status:review`: its pull request awaits review;
+  - `status:blocked`: say why in a comment;
+  - `status:verified`: acceptance shown in a comment, waiting for the owner to close it.
+
+  Closing an issue removes its status label.
+- Area, at least one per issue: `area:core`, `area:monitors`, `area:cpu`, `area:gpu`, `area:ui`,
+  `area:platform` (build, CI, dependencies, packaging), `area:docs`, `area:governance`.
+- `priority:p0` to `priority:p3`: set by the owner only; an agent may propose one in a comment.
+  - `priority:p0`: safety, recovery or reliability work the trusted dogfood baseline needs;
+  - `priority:p1`: needed before public distribution, or unblocks several other workstreams;
+  - `priority:p2`: later;
+  - `priority:p3`: someday.
+- **Milestones:** Set by the owner as a delivery dimension alongside priorities. No milestone
+  holds a release scope until the owner opens one for a planned release
+  ([ADR 0021](../adr/0021-dev-before-first-release.md)); the owner re-triages the existing
+  `v0.1.0` milestone. Milestones are never assigned for arbitrary dates or promised features. When
+  an issue spans releases, split its acceptance rather than widening a release milestone. Parent
+  and child priorities or milestones may differ when stated explicitly.
+- Ready: before an issue moves to `status:ready`, align its acceptance criteria with the accepted
+  ADRs that cover it (name them), list its dependencies, and state the evidence each criterion
+  needs (test, real-hardware measurement, screenshots, owner check). Thin or outdated issues are
+  completed when they are picked up, not in bulk.
+- Workstreams are parent issues; a slice that one pull request can deliver is a GitHub sub-issue
+  of its parent, one level deep. A sub-issue's body names its parent (`Parent #N`). A parent is
+  done when its own acceptance is shown, not because its sub-issues are closed.
+- Starting work sets `status:in-progress`; opening its pull request sets `status:review`. When a
+  slice needs more than one pull request, the issue goes back to `status:in-progress` after each
+  partial merge and only the last pull request says `Closes`. A merged pull request does not close
+  an issue unless its acceptance is fully met.
