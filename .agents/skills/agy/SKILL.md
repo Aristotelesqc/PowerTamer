@@ -188,7 +188,7 @@ waiver ends the campaign at once, recovery turns included.
 - For a patch, check the allowed paths, run `git apply --check`, then review the actual diff.
   Reject invented file names, placeholder code and unrelated edits. Never auto-apply a fenced
   diff from a report.
-- Run the checks in `AGENTS.md` ("Build and test" and the CSS rules) yourself before pushing.
+- Run the checks in `AGENTS.md` and `apps/ui/AGENTS.md` ("Build and test" and the CSS rules) yourself before pushing.
   Native behaviour (power, monitors, GPU, elevation) needs native evidence on Windows; a model's
   reading of the code is not that evidence.
 - State the model, revision or corpus, direct-access versus snapshot mode, completed or blocked

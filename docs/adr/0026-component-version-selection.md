@@ -106,7 +106,7 @@ separate ADR when that is needed.
 ## Consequences
 
 - Wording is aligned with this acceptance: a dated amendment note in ADR 0002, the index, the
-  decisions digest, the CSS rule in [AGENTS.md](../../AGENTS.md#css-adr-0002) and the Components
+  decisions digest, the CSS rule in [AGENTS.md](../../apps/ui/AGENTS.md#css-adr-0002) and the Components
   introduction in [DESIGN.md](../../DESIGN.md#components).
 - #253 implements this decision for the settings card. Its PR text refers to this ADR instead of
   "no decision change".

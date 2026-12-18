@@ -4,7 +4,7 @@
 
 ## Scope
 
-This document concerns RenderRail's own chrome, inspector, controls, diagnostics, history, annotation affordances and overlays. The host's [DESIGN.md](../../../DESIGN.md) governs its actual application components, including those displayed inside the gallery, Lab or inspected viewport. The host design contracts remain the rules that RenderRail evaluates. Shared engineering, accessibility, localization, CSS architecture, CSP, Trusted Types, mock isolation, security and review rules in [AGENTS.md](../../../AGENTS.md) and accepted ADRs are unchanged. No exception to an accepted architecture rule is granted here.
+This document concerns RenderRail's own chrome, inspector, controls, diagnostics, history, annotation affordances and overlays. The host's [DESIGN.md](../../../DESIGN.md) governs its actual application components, including those displayed inside the gallery, Lab or inspected viewport. The host design contracts remain the rules that RenderRail evaluates. Shared engineering, accessibility, localization, CSS architecture, CSP, Trusted Types, mock isolation, security and review rules in [AGENTS.md](../../../AGENTS.md), [apps/ui/AGENTS.md](../AGENTS.md) and accepted ADRs are unchanged. No exception to an accepted architecture rule is granted here.
 
 ## Visual identity
 

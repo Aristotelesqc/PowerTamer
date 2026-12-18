@@ -1,0 +1,64 @@
+name: Issue hygiene
+
+# Deterministic upkeep of the issue rules in AGENTS.md ("Issues and labels"). No model calls.
+on:
+  issues:
+    types: [closed]
+  schedule:
+    - cron: '17 11 * * *'
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - scripts/issue-hygiene.py
+      - scripts/test_issue_hygiene.py
+      - .github/workflows/issue-hygiene.yml
+
+permissions: {}
+
+jobs:
+  test:
+    if: ${{ github.event_name == 'pull_request' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Test the issue hygiene script
+        run: python3 -m unittest scripts/test_issue_hygiene.py
+
+  on-closed:
+    # A closed parent with open sub-issues is reopened; otherwise its status: labels are removed.
+    if: ${{ github.event_name == 'issues' }}
+    runs-on: ubuntu-latest
+    concurrency:
+      group: issue-hygiene-${{ github.event.issue.number }}
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Reopen or clear status labels
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
+        run: python3 scripts/issue-hygiene.py on-closed "$ISSUE_NUMBER"
+
+  audit:
+    # A red scheduled run is the notification; the summary lists each finding.
+    if: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Audit open issues
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 scripts/issue-hygiene.py audit

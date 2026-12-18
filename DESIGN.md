@@ -529,7 +529,7 @@ redesigns, include before and after views with a representative mix of English a
 light and dark, and widths and text scaling relevant to the work. Capture meaningful expanded,
 disabled, error, or interaction states. Choose cases that exercise the change. Small changes
 usually need only the affected states. Link the captures and checks report according to the
-[repository visual review rule](AGENTS.md#visual-review-evidence).
+[repository visual review rule](apps/ui/AGENTS.md#visual-review-evidence).
 
 Label the solid WinUI background when it stands in for transparent Mica. Record native
 Contrast Themes, keyboard, animation, or Narrator evidence when relevant, with any remaining
