@@ -69,6 +69,16 @@ verification (`[active_key, next_key]`), channel/`arch`, `size_bytes` + `SHA-256
 `schema_ceilings`, exclusive `update.lock`, `updating_draining`, peer-session checks, hard safety
 gates, and `.prev` backup and rollback are never waived.*
 
+*Amended by [ADR 0034](0034-update-in-installer-folder.md) (2026-12-18): §3's per-user install
+directory is the folder the per-user installer records as `InstallLocation`
+(`%LOCALAPPDATA%\PowerTamer\` by default) instead of `%LOCALAPPDATA%\PowerTamer\bin\`, and a
+build outside it reports `not_installed`. The swap, `.prev` backup and rollback cover only the
+signed `files[]` set, which names only files the installer installs, and never touch the
+uninstaller or the data folders. `update.lock`, `update-tx.json`, staging, `.prev` and the
+supervisor copy stay in `%LOCALAPPDATA%\PowerTamer\updates\`, on the install folder's volume
+(otherwise `install_location_unsupported`). The update package stays the ZIP; every other §3 rule
+stands.*
+
 ## Decision
 
 ### 1. Versioning and build identity
