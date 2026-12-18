@@ -61,7 +61,7 @@ marks a change that is accepted but not yet in effect.
 | [0030](0030-monitor-layout-write.md) Monitor layout write | accepted | — |
 | [0031](0031-monitor-facts-and-vcp-probes.md) Monitor facts and VCP support probes | accepted | — |
 | [0034](0034-update-in-installer-folder.md) Updates in the installer's folder | accepted | — |
-| [0035](0035-command-line-client.md) Command-line interpreter `pwrtmr.exe` | proposed, not in force | — (extends 0006 §§1–2 and 0005 §4; amends 0006 §3 and 0009 §§1, 3; with owner decisions 1A, 2C, 3D, 5C: amends 0004 startup and 0034 §§1–2, supersedes in part the command names in 0005 §§3, 6) |
+| [0035](0035-command-line-client.md) Command-line interpreter `pwrtmr.exe` | proposed, not in force | — (extends 0006 §§1–2 and 0005 §4; amends 0006 §3 and 0009 §§1, 3; with owner decisions 1A, 2C, 3D, 5C: amends 0004 startup and 0034 §§1–2, supersedes in part the command names in 0005 §§3, 6; decision 6 open) |
 
 ## Process and repository
 
@@ -529,5 +529,6 @@ Not in force until accepted.
   through an internal one-request channel; background by default; one quit routine shared by the
   tray, `WM_CLOSE`, `core.quit` and the updater, reporting its restoration outcome, with a
   `require_clean` mode that keeps the core running; a manual install stops the core through an
-  ordered fallback (clean quit, plain quit, `WM_CLOSE`, termination); `start`, `open`, one exit-code table, an
+  ordered fallback (clean quit, plain quit, `WM_CLOSE`, termination); five user settings whose
+  defaults are these decisions; `start`, `open`, one exit-code table, an
   agent-use rule, generated `docs/cli.md` (#341).

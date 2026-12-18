@@ -33,7 +33,7 @@
   become `pwrtmr restore-owned` and `pwrtmr forget` with unchanged behavior
 - Issues: #341 (this ADR), #340 (parent); slices #342 (quit), #343 (generic verbs and reference),
   #344 (shortcuts), #345 (watch), #346 (`do`/`undo` lease hooks, with #75), #357 (start), #358
-  (offline commands), #359 (`open`); related #347 (second launch opens the settings window), #57
+  (offline commands), #359 (`open`); settings #367 to #371 (§13); related #347 (second launch opens the settings window), #57
   (updater)
 
 ## Context
@@ -187,7 +187,8 @@ both bounds are part of #358.
     other action answers `requires_core`;
   - offline methods for today's offline flags: `offline.list_monitors`, `offline.restore_owned`,
     `offline.forget` (`record_id` or `all`), `offline.uninstall`, `offline.autostart`
-    (`on`/`off`/`status`), and `core.status` (whether a core holds the singleton in this session);
+    (`on`/`off`/`status`), `offline.path` (`on`/`off`/`status`, §13), and `core.status` (whether
+    a core holds the singleton in this session);
   - `core.close_window`: post `WM_CLOSE` to this session's core window and wait for it to go,
     exactly as the installer hook does, for a core whose pipe never answers (§5).
 - The channel is internal: `docs/cli.md` documents it under "Internal interface" as a contract
@@ -315,7 +316,8 @@ pwrtmr quit [--require-clean] [--timeout <seconds>] [--no-wait]
   only when a process survives step 4, a core of the install folder runs in another Windows
   session (the hook never terminates another session's processes), or the lock cannot be taken.
   The updater inside the core never uses steps 2 to 4: an automatic update that cannot stop
-  cleanly waits for a later attempt or for a manual install.
+  cleanly waits for a later attempt or for a manual install. Both orders are the defaults of
+  user settings (§13).
 
 ### 6. `start`
 
@@ -376,7 +378,8 @@ pwrtmr open [<page>]
 pwrtmr [global options] <command> [arguments]
 ```
 
-Global options: `--json`, `--timeout <seconds>`, `--help`, `--version`, and the location options
+Global options: `--json`, `--kv` (forces `key=value` lines whatever the output setting, §13),
+`--timeout <seconds>`, `--help`, `--version`, and the location options
 `--config-dir`, `--journal-dir`, `--log-dir`, passed to `powertamer.exe` in standalone mode and to
 `start`. With a core running, a location option answers `status=refused reason=core_running`,
 exit 5, because the running core's locations are fixed. On non-stable builds,
@@ -401,6 +404,7 @@ never runs standalone, so it never touches real settings or the journal; no answ
 | shortcuts: `pause`, `resume`, `keep-awake on\|off`, `locale`, `theme`, `monitors list`, `monitors opt-in\|opt-out <resource_id> [--wake-at-lock true\|false]` | matching action or patch | matching offline method | #344, #358 |
 | `restore-owned`, `uninstall`, `forget <record_id\|all>` | refuse `core_running`, exit 5 (as today) | `offline.*` methods | #358 |
 | `autostart on\|off\|status` | runs standalone (no core state) | `offline.autostart` | #358 |
+| `path on\|off\|status` | `general` action (§13) | `offline.path` | #370 |
 | `watch [<section>...]` | `events.subscribe`; one line or JSON object per event; exits with `status=stopped`, exit 0, when the core closes the pipe, and never reconnects | `requires_core`, exit 10 | #345 |
 | `do` / `undo` | ADR 0006 `lease.*` hooks, unbound leases | `requires_core`, exit 10 | #346 |
 
@@ -521,6 +525,32 @@ This rule lands in `apps/ui/AGENTS.md` and in `docs/cli.md` with the `open` slic
 - The README's command examples, `crates/powertamer/README.md` and `docs/releasing.md` point to
   `pwrtmr`.
 
+### 13. Settings: the decisions above are defaults
+
+The owner wants every behavior this ADR decides to be a user setting, with the decision as its
+default. Each setting below is saved in the `general` section (ADR 0006), shown in the Settings
+page, and settable with `pwrtmr set general <field>=<value>`; the core validates it like any
+other field. Each has its issue.
+
+| Setting | Default (decision) | Other values | Where | Issue |
+|---|---|---|---|---|
+| `install_stop`: how a manual install stops a running core | `escalate`: the four steps of §5 (5C) | `no_terminate` (stops after `WM_CLOSE`, else code 2); `clean_only` (code 2 unless the clean quit succeeds, 5A) | Settings, Updates; read by the installer hook with the installed `pwrtmr get general install_stop`, and `escalate` when that fails | #367 |
+| `update_stop`: whether an automatic update may quit without a clean restore | `clean_only` (§5) | `quit_anyway` (the routine without `require_clean`; never termination) | Settings, Updates | #368 |
+| `cli_output`: default output of `pwrtmr` | `key_value` (4A) | `text` (translated sentences, 4B) | Settings, Command line; `--json` and `--kv` always override it | #369 |
+| `PATH` entry for the `cli\` folder | on (3D) | off | installer checkbox, Settings (Command line), `pwrtmr path on\|off\|status` | #370 |
+| `second_launch`: a launch without arguments while a core runs | `open_window` (#347) | `nothing` | Settings, General | #371 |
+
+- `cli_output` reaches `pwrtmr` in the answers it already gets (the handshake online, the
+  `--request` answer standalone), so it costs no extra round trip. Because a script without a
+  flag would print differently from one machine to the next, `docs/cli.md` tells script writers
+  to pass `--json` or `--kv`.
+- The `PATH` setting is a write to `HKCU\Environment` by the core (or the installer), followed by
+  `WM_SETTINGCHANGE`; the caveats of decision 3 apply to every write, and a `PATH` that would
+  exceed its limit is left unchanged and reported. Uninstall removes the entry whatever the
+  setting.
+- Some behaviors stay fixed because scripts, agents or safety depend on them; owner decision 6
+  lists them with their reasons.
+
 ## Rejected alternatives
 
 - **Keep every command in `powertamer.exe`.** The release build is a GUI-subsystem program, so
@@ -566,6 +596,8 @@ This rule lands in `apps/ui/AGENTS.md` and in `docs/cli.md` with the `open` slic
   first, and that `quit`'s default timeout stays above the core's quit bounds.
 - A standalone command costs one short `powertamer.exe` launch; online commands cost one pipe
   round trip.
+- Five settings (§13, #367 to #371) join the `general` section and the Settings page; each
+  slice that implements a behavior implements its setting or leaves its issue open.
 
 ## Claims to verify
 
@@ -599,6 +631,9 @@ This rule lands in `apps/ui/AGENTS.md` and in `docs/cli.md` with the `open` slic
 
 The owner chose 1A, 2C, 3D and 4A on 2026-12-18, the options this ADR recommends, and proposed
 5C the same day; the sections above follow them. The other options stay listed for the record.
+The same day the owner asked that every behavior decided here be a user setting with the
+decision as its default: 3D, 4A and 5C are the defaults of the settings in §13. Decision 6 is
+open.
 
 1. **The old offline flags of `powertamer.exe`** (`--list-monitors`, `--opt-in`, `--opt-out`,
    `--keep-awake`, `--restore-owned`, `--autostart`, `--uninstall`, `--forget`).
@@ -648,8 +683,28 @@ The owner chose 1A, 2C, 3D and 4A on 2026-12-18, the options this ADR recommends
      turned off has not been restored, and the user keeps a running core; they retry later.
    - **B. A plain `pwrtmr quit`.** The core always quits, as `WM_CLOSE` does today; the outcome is
      only reported, and a monitor left off is recovered by the next core start (ADR 0005).
-   - **C. An ordered fallback, chosen (owner's proposal).** Clean quit first, then a plain quit,
+   - **C. An ordered fallback, chosen (owner's proposal), as the default of the `install_stop`
+     setting (§13, #367), where A and a middle value stay available.** Clean quit first, then a plain quit,
      then `WM_CLOSE`, then termination of the core's processes in the installer's session (§5).
      A broken clean stop can never block the install that fixes it, and the clean path still
      runs whenever it works. Cost: up to about a minute and a half in the worst case, and a
      terminated core reports no outcome; the next core start restores what it left off.
+6. **Behaviors this ADR keeps fixed** rather than making them settings (§13). Each can become
+   a setting if the owner prefers; the reason it is fixed is given.
+   - **Background by default** (commands other than `open` never show or focus the window): a
+     setting would make the same script steal the foreground on one machine and not another;
+     anyone who wants the window passes `--open` or runs `open`.
+   - **Exit codes, output keys and the grammar:** they are the contract scripts and agents
+     parse; a setting would break them silently. The output's language and form are a setting
+     (`cli_output`), the keys are not.
+   - **Timeouts:** each command takes `--timeout`, because the right wait depends on the script,
+     not on the machine. A setting for the default timeout is possible but would make the same
+     script time out differently.
+   - **Safety limits:** the installer never terminates another Windows session's processes;
+     `pwrtmr` inherits no handles into the core and takes no `update.lock`; `--mock-pipe` never
+     runs standalone and never posts `WM_CLOSE`; the updater never terminates the core. Each
+     protects against data loss or acting on the wrong core, which no user choice should undo.
+   - **Internal mechanisms** (decisions 1A and 2C, the internal request channel): they change no
+     behavior a user sees.
+   - **The agent-use rule (§10):** a rule for agents working on the repository, not a behavior
+     of the application.
