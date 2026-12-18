@@ -510,25 +510,10 @@ Open pull requests that say `No issue:`:
 Label and link problems against the issue rules (docs/agents/issues-and-labels.md). They are mechanical checks, not verdicts: fix the issue, or ignore a false positive.
 
 - [#52](https://github.com/Aristotelesqc/PowerTamer/issues/52): status:review but no open pull request names it.
-- [#206](https://github.com/Aristotelesqc/PowerTamer/issues/206): sub-issue of \#170 but its body has no `Parent #170` line.
-- [#262](https://github.com/Aristotelesqc/PowerTamer/issues/262): sub-issue of \#16 but its body has no `Parent #16` line.
-- [#294](https://github.com/Aristotelesqc/PowerTamer/issues/294): sub-issue of \#16 but its body has no `Parent #16` line.
-- [#297](https://github.com/Aristotelesqc/PowerTamer/issues/297): sub-issue of \#180 but its body has no `Parent #180` line.
-- [#298](https://github.com/Aristotelesqc/PowerTamer/issues/298): sub-issue of \#180 but its body has no `Parent #180` line.
-- [#299](https://github.com/Aristotelesqc/PowerTamer/issues/299): sub-issue of \#180 but its body has no `Parent #180` line.
-- [#300](https://github.com/Aristotelesqc/PowerTamer/issues/300): sub-issue of \#39 but its body has no `Parent #39` line.
-- [#308](https://github.com/Aristotelesqc/PowerTamer/issues/308): sub-issue of \#70 but its body has no `Parent #70` line.
-- [#309](https://github.com/Aristotelesqc/PowerTamer/issues/309): sub-issue of \#70 but its body has no `Parent #70` line.
-- [#310](https://github.com/Aristotelesqc/PowerTamer/issues/310): sub-issue of \#70 but its body has no `Parent #70` line.
-- [#311](https://github.com/Aristotelesqc/PowerTamer/issues/311): sub-issue of \#70 but its body has no `Parent #70` line.
-- [#312](https://github.com/Aristotelesqc/PowerTamer/issues/312): sub-issue of \#70 but its body has no `Parent #70` line.
 - [#341](https://github.com/Aristotelesqc/PowerTamer/issues/341): status:backlog but an open pull request names it.
 - [#352](https://github.com/Aristotelesqc/PowerTamer/issues/352): status:backlog but an open pull request names it.
 - [#353](https://github.com/Aristotelesqc/PowerTamer/issues/353): status:backlog but an open pull request names it.
 - [#355](https://github.com/Aristotelesqc/PowerTamer/issues/355): status:backlog but an open pull request names it.
-- [#364](https://github.com/Aristotelesqc/PowerTamer/issues/364): sub-issue of \#70 but its body has no `Parent #70` line; status:backlog but an open pull request names it.
+- [#364](https://github.com/Aristotelesqc/PowerTamer/issues/364): status:backlog but an open pull request names it.
 - [#366](https://github.com/Aristotelesqc/PowerTamer/issues/366): status:backlog but an open pull request names it.
-- [#382](https://github.com/Aristotelesqc/PowerTamer/issues/382): sub-issue of \#70 but its body has no `Parent #70` line.
-- [#383](https://github.com/Aristotelesqc/PowerTamer/issues/383): sub-issue of \#70 but its body has no `Parent #70` line.
-- [#384](https://github.com/Aristotelesqc/PowerTamer/issues/384): sub-issue of \#70 but its body has no `Parent #70` line.
 - [#385](https://github.com/Aristotelesqc/PowerTamer/issues/385): sub-issue of \#70 but its body has no `Parent #70` line.
