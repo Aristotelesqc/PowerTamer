@@ -32,17 +32,30 @@ pub struct Controller {
     /// `Some(name)` after a successful load. `None` means PowerTamer has loaded nothing and
     /// the lighting is assumed to be the base profile.
     loaded: Option<String>,
+    /// A load may have reached OpenRGB without being confirmed (failure after the packet was
+    /// written, or another active profile reported): the real lighting is unknown, so the next
+    /// resolution sends its target whatever it is (ADR 0032 §4, rule 4).
+    unknown: bool,
+    /// Back on the console: another session may have changed the lighting, so the next
+    /// resolution sends its target. Unlike `unknown`, this alone owes no restore, because
+    /// PowerTamer did not change the lighting.
+    resync: bool,
 }
 
 impl Controller {
     /// Returns the profile to load for these observations, if a command is needed.
     pub fn next(&self, config: &LightingConfig, observed: &Observed) -> Option<String> {
         let target = resolve(config, observed)?;
+        if self.unknown || self.resync {
+            return Some(target);
+        }
         let current = self.loaded.as_ref().or(config.base_profile.as_ref());
         (current != Some(&target)).then_some(target)
     }
 
     pub fn record_loaded(&mut self, name: &str, config: &LightingConfig) {
+        self.unknown = false;
+        self.resync = false;
         self.loaded = if config.base_profile.as_deref() == Some(name) {
             None
         } else {
@@ -53,11 +66,23 @@ impl Controller {
     /// Forgets what was loaded: the lighting is back on the base profile.
     pub fn clear(&mut self) {
         self.loaded = None;
+        self.unknown = false;
+        self.resync = false;
     }
 
-    /// True while PowerTamer has put the lighting away from the base profile.
+    /// The lighting is no longer known: the next event sends its target, whatever it is.
+    pub fn forget(&mut self) {
+        self.unknown = true;
+    }
+
+    /// Back on the console: send the next target even if it matches what was last loaded.
+    pub fn resync(&mut self) {
+        self.resync = true;
+    }
+
+    /// True while the lighting may be away from the base profile because of PowerTamer.
     pub const fn restore_owed(&self) -> bool {
-        self.loaded.is_some()
+        self.loaded.is_some() || self.unknown
     }
 }
 
@@ -137,5 +162,28 @@ mod tests {
         // The load for OFF failed, so nothing was recorded: the next event asks again.
         assert_eq!(controller.next(&config, &OFF).as_deref(), Some("Nuit"));
         assert_eq!(controller.next(&config, &OFF).as_deref(), Some("Nuit"));
+    }
+
+    #[test]
+    fn a_forgotten_state_sends_the_target_even_if_it_was_last_recorded() {
+        let config = config();
+        let mut controller = Controller::default();
+        controller.record_loaded("Nuit", &config);
+        controller.forget();
+        assert!(controller.restore_owed());
+        assert_eq!(controller.next(&config, &OFF).as_deref(), Some("Nuit"));
+        controller.record_loaded("Nuit", &config);
+        assert_eq!(controller.next(&config, &OFF), None);
+    }
+
+    #[test]
+    fn a_resync_sends_the_target_once_and_owes_nothing() {
+        let config = config();
+        let mut controller = Controller::default();
+        controller.resync();
+        assert!(!controller.restore_owed());
+        assert_eq!(controller.next(&config, &ON).as_deref(), Some("Jour"));
+        controller.record_loaded("Jour", &config);
+        assert_eq!(controller.next(&config, &ON), None);
     }
 }

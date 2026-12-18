@@ -1141,12 +1141,18 @@ impl crate::platform::window::WindowObserver for MonitorRuntime {
             | Observation::ConsoleDisconnect { .. }
             | Observation::RemoteConnect { .. }
             | Observation::RemoteDisconnect { .. } => {
+                if let Some(lighting) = &self.lighting {
+                    lighting.console(!state.is_remote_or_disconnected());
+                }
                 self.send(CoordinatorJob::RefreshAuth {
                     remote_or_disconnected: state.is_remote_or_disconnected(),
                 });
             }
             Observation::Suspend => {
                 self.cached_display_state = None;
+                if let Some(lighting) = &self.lighting {
+                    lighting.suspend();
+                }
                 if let Some(cmd) = self.cancel_lock_timer(logger, "suspend", false) {
                     cmds.push(cmd);
                 }
@@ -1226,6 +1232,14 @@ impl crate::platform::window::WindowObserver for MonitorRuntime {
 
     fn on_explicit_quit(&mut self, _logger: &Logger) {
         self.pool.quit_restore();
+    }
+
+    fn on_user_quit(&mut self) {
+        // Only a user quit loads the base profile at exit (ADR 0032 §6): the installer's
+        // WM_CLOSE, an update or a crash at night keep the lights as they are.
+        if let Some(lighting) = &mut self.lighting {
+            lighting.restore_on_user_quit();
+        }
     }
 
     fn tray_monitor_status(&self) -> crate::tray::MonitorStatus {
@@ -1551,12 +1565,24 @@ pub fn run(
         });
     }));
     // Optional OpenRGB lighting rules (ADR 0032). The worker stays idle until enabled.
+    // ADR 0032 §6: only the session attached to the physical console drives the lights.
+    // Unknown counts as not on the console; a later ConsoleConnect turns it on.
+    let on_console = !state.is_remote_or_disconnected()
+        && auth
+            .own_session_id
+            .zip(auth.active_console_session_id)
+            .is_some_and(|(own, console)| own == console);
     let lighting = lighting_journal_dir.as_ref().ok().and_then(|journal_dir| {
         let config = section_config
             .as_deref()
             .map(crate::pipe::real::Config::startup_lighting)
             .unwrap_or_default();
-        crate::lighting::runtime::LightingHandle::start(config, journal_dir, Arc::clone(&logger))
+        crate::lighting::runtime::LightingHandle::start(
+            config,
+            journal_dir,
+            on_console,
+            Arc::clone(&logger),
+        )
     });
     let lighting_link = lighting.as_ref().map(|handle| handle.link());
     let keep_awake_apply = Arc::new(platform::window::KeepAwakeApply::new(logger.clone()));

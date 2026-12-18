@@ -13,6 +13,8 @@ use super::client::{DEFAULT_PORT, valid_profile_name};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LightingConfig {
     pub enabled: bool,
+    /// SDK port. An advanced setting with this default (ADR 0032 §11, #382); it stays the
+    /// default until the advanced settings registry can set it.
     pub port: u16,
     pub base_profile: Option<String>,
     /// Profile to load while the console display state is off (ADR 0032 §4).

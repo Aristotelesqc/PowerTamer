@@ -17,7 +17,9 @@ use crate::events::DisplayState;
 use crate::journal::store::{temp_path_for, write_atomic_replace_file};
 use crate::log::{FieldValue, Logger};
 
-/// How long the core waits for the final restore at shutdown.
+/// How long the core waits for the final restore at a user quit. Best effort: one load can take
+/// about 7 s at worst (1 s connect, then 2 s per reply); a restore that does not finish in time
+/// stays in the journal and is paid at the next start (ADR 0032 §6).
 const SHUTDOWN_WAIT: Duration = Duration::from_millis(2500);
 /// A refresh asked less than this after the previous one is skipped.
 const REFRESH_MIN_INTERVAL: Duration = Duration::from_secs(3);
@@ -25,6 +27,10 @@ const STATE_SCHEMA: u32 = 1;
 
 enum Event {
     Display(DisplayState),
+    /// Whether this session is the one shown on the physical console (ADR 0032 §6).
+    Console(bool),
+    /// The machine is suspending: the display state is unknown until a fresh one arrives.
+    Suspend,
     Configure(LightingConfig),
     Refresh,
     Retry,
@@ -84,6 +90,9 @@ impl Status {
 struct OwedState {
     schema_version: u32,
     owed_base: Option<String>,
+    /// Read for compatibility with journals written by earlier builds and never written: a
+    /// debt is always paid on the configured port, where OpenRGB listens now.
+    #[serde(default, skip_serializing)]
     port: Option<u16>,
 }
 
@@ -117,25 +126,46 @@ impl LightingLink {
 
 pub struct LightingHandle {
     link: LightingLink,
-    /// Cleared when Windows ends the session: the owed restore then stays in the journal.
+    /// Set only by a user quit. Any other exit (installer, update, Windows ending the session,
+    /// a panic or a message-loop failure) keeps the owed restore in the journal for the next
+    /// start, so the lights never come on at night by themselves (ADR 0032 §6).
     restore_at_exit: bool,
 }
 
 impl LightingHandle {
     /// Starts the worker. It stays idle until it is enabled or a restore is owed.
-    pub fn start(config: LightingConfig, journal_dir: &Path, logger: Arc<Logger>) -> Option<Self> {
+    /// `console` says whether this session is the one shown on the physical console; only that
+    /// session sends loads to OpenRGB.
+    pub fn start(
+        config: LightingConfig,
+        journal_dir: &Path,
+        console: bool,
+        logger: Arc<Logger>,
+    ) -> Option<Self> {
         let state_path = journal_dir.join("lighting-state.json");
-        let owed = read_state(&state_path);
+        let owed = load_state(&state_path).unwrap_or_else(|()| {
+            // Fail safe: a journal that exists but cannot be read may hold a night debt, so the
+            // configured base profile is owed (ADR 0032 §5).
+            logger.warn("lighting_state_unreadable", &[]);
+            OwedState {
+                schema_version: STATE_SCHEMA,
+                owed_base: config.base_profile.clone(),
+                port: None,
+            }
+        });
         let (tx, rx) = mpsc::channel();
         let (status_tx, status_rx) = watch::channel(Status::default());
         let spawned = std::thread::Builder::new()
             .name("powertamer-lighting".to_owned())
             .spawn(move || {
                 let mut engine = Engine::new(config, state_path, RealBackend, logger, status_tx);
+                engine.console = console;
                 engine.startup(owed);
                 while let Ok(event) = rx.recv() {
                     match event {
                         Event::Display(state) => engine.on_display(state),
+                        Event::Console(console) => engine.on_console(console),
+                        Event::Suspend => engine.on_suspend(),
                         Event::Configure(config) => engine.configure(config),
                         Event::Refresh => engine.refresh(),
                         Event::Retry => engine.retry(),
@@ -153,7 +183,7 @@ impl LightingHandle {
                 tx,
                 status: status_rx,
             },
-            restore_at_exit: true,
+            restore_at_exit: false,
         })
     }
 
@@ -164,6 +194,22 @@ impl LightingHandle {
     /// Non-blocking: forwards a console display state change.
     pub fn display_state(&self, state: DisplayState) {
         let _ = self.link.tx.send(Event::Display(state));
+    }
+
+    /// Non-blocking: this session became, or stopped being, the one shown on the console.
+    pub fn console(&self, console: bool) {
+        let _ = self.link.tx.send(Event::Console(console));
+    }
+
+    /// Non-blocking: the machine is suspending. Nothing is sent until a fresh display state
+    /// arrives after resume (ADR 0032 §4: night first).
+    pub fn suspend(&self) {
+        let _ = self.link.tx.send(Event::Suspend);
+    }
+
+    /// The user chose Quit: the owed restore is paid at exit, within `SHUTDOWN_WAIT`.
+    pub fn restore_on_user_quit(&mut self) {
+        self.restore_at_exit = true;
     }
 
     /// Windows is shutting down, restarting or logging off: nothing is sent to OpenRGB at exit
@@ -228,10 +274,12 @@ struct Engine<B: Backend> {
     logger: Arc<Logger>,
     status: watch::Sender<Status>,
     last_refresh: Option<Instant>,
-    /// Base profile and port still owed: found in the journal at start, or left by a non-base
-    /// load that may have reached OpenRGB but is not known to be in place (post-send failure or
-    /// mismatch). Paid at the next display `On` (ADR 0032 section 5).
-    pending_restore: Option<(String, u16)>,
+    /// Base profile still owed: found in the journal at start, or left by a non-base load that
+    /// may have reached OpenRGB but is not known to be in place (post-send failure or mismatch).
+    /// Paid at the next display `On`, on the configured port (ADR 0032 section 5).
+    pending_restore: Option<String>,
+    /// Only the session shown on the console drives the lighting (ADR 0032 §6).
+    console: bool,
 }
 
 fn outcome_code(outcome: &LoadOutcome) -> &'static str {
@@ -242,12 +290,30 @@ fn outcome_code(outcome: &LoadOutcome) -> &'static str {
     }
 }
 
-fn read_state(path: &Path) -> OwedState {
-    std::fs::read_to_string(path)
+/// False only for errors known to happen before the load packet is written (OpenRGB did not
+/// change); anything else is treated as possibly sent.
+fn may_have_sent(err: &ClientError) -> bool {
+    !matches!(
+        err,
+        ClientError::Connect(_)
+            | ClientError::Unsupported
+            | ClientError::UnknownProfile
+            | ClientError::InvalidName
+    )
+}
+
+/// A missing journal owes nothing. One that exists but cannot be read or parsed, or that has
+/// another schema, is an error: the caller treats it as a debt (fail safe).
+fn load_state(path: &Path) -> Result<OwedState, ()> {
+    let text = match std::fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(OwedState::default()),
+        Err(_) => return Err(()),
+    };
+    serde_json::from_str::<OwedState>(&text)
         .ok()
-        .and_then(|text| serde_json::from_str::<OwedState>(&text).ok())
         .filter(|state| state.schema_version == STATE_SCHEMA)
-        .unwrap_or_default()
+        .ok_or(())
 }
 
 fn server_state(error: &ClientError) -> &'static str {
@@ -276,7 +342,21 @@ impl<B: Backend> Engine<B> {
             status,
             last_refresh: None,
             pending_restore: None,
+            console: true,
         }
+    }
+
+    /// The base profile the journal says is owed. An unreadable journal owes the configured base
+    /// profile (ADR 0032 §5).
+    fn journal_debt(&self) -> Option<String> {
+        load_state(&self.state_path).map_or_else(
+            |()| self.config.base_profile.clone(),
+            |state| state.owed_base,
+        )
+    }
+
+    fn journal_owes(&self) -> bool {
+        load_state(&self.state_path).map_or(true, |state| state.owed_base.is_some())
     }
 
     fn update(&self, change: impl FnOnce(&mut Status)) {
@@ -291,7 +371,7 @@ impl<B: Backend> Engine<B> {
         let state = OwedState {
             schema_version: STATE_SCHEMA,
             owed_base: owed_base.map(str::to_owned),
-            port: Some(self.config.port),
+            port: None,
         };
         let Ok(json) = serde_json::to_string(&state) else {
             return false;
@@ -307,9 +387,11 @@ impl<B: Backend> Engine<B> {
     /// One restore attempt of the owed base profile. The debt is cleared only when OpenRGB
     /// accepted the request and did not report another active profile (ADR 0032 section 5).
     /// The page sees the outcome once the controller and the journal have moved.
-    fn try_restore(&mut self, port: u16, base: &str, event: &str) -> bool {
-        match self.backend.load(port, base) {
+    fn try_restore(&mut self, base: &str, event: &str) -> bool {
+        match self.backend.load(self.config.port, base) {
             Ok(LoadOutcome::Mismatch(_)) => {
+                // The real lighting is unknown: the next target is sent whatever it is.
+                self.controller.forget();
                 self.log(event, "active_profile_differs");
                 self.update(|status| {
                     status.server = "reachable";
@@ -337,6 +419,9 @@ impl<B: Backend> Engine<B> {
                 true
             }
             Err(err) => {
+                if may_have_sent(&err) {
+                    self.controller.forget();
+                }
                 self.log(event, err.code());
                 self.update(|status| {
                     status.server = server_state(&err);
@@ -350,9 +435,15 @@ impl<B: Backend> Engine<B> {
 
     /// Core start: an owed restore waits for the first display state (ADR 0032 §4, priority rule 5), so
     /// nothing is sent before it is known. `on_display` pays the debt when the displays are on.
+    /// The restore target is the user's current base profile when the integration is on, so a
+    /// base chosen since the debt was written is the one paid (ADR 0032 section 5).
     fn startup(&mut self, owed: OwedState) {
-        let port = owed.port.unwrap_or(self.config.port);
-        self.pending_restore = owed.owed_base.map(|base| (base, port));
+        let current = self
+            .config
+            .enabled
+            .then(|| self.config.base_profile.clone())
+            .flatten();
+        self.pending_restore = owed.owed_base.map(|journaled| current.unwrap_or(journaled));
         if self.pending_restore.is_some() {
             self.update(|status| status.restore_owed = true);
         }
@@ -361,27 +452,54 @@ impl<B: Backend> Engine<B> {
     /// The base profile owed after a non-base load whose outcome is not known to be in place.
     fn owe_base(&mut self) {
         if let Some(base) = self.config.base_profile.clone() {
-            self.pending_restore = Some((base, self.config.port));
+            self.pending_restore = Some(base);
         }
     }
 
     fn on_display(&mut self, state: DisplayState) {
-        let off = match state {
-            DisplayState::Off => true,
-            DisplayState::On => false,
+        match state {
+            DisplayState::Off => self.observed.display_off = Some(true),
+            DisplayState::On => self.observed.display_off = Some(false),
             DisplayState::Dimmed => return,
-        };
-        self.observed.display_off = Some(off);
-        if !off && let Some((base, port)) = self.pending_restore.clone() {
-            // One base load per event: a failed restore is retried at the next event, not
-            // sent again here through the controller.
-            self.try_restore(port, &base, "lighting_owed_restore");
-            return;
         }
         self.evaluate();
     }
 
+    /// A session that is not on the console sends nothing. Another session may change the
+    /// lighting meanwhile, so coming back to the console sends the current target once a
+    /// display state is known. Leaving the console forgets the display state: a state kept
+    /// from before could be stale, and the lights must not come on while the displays are off.
+    /// A display state received while in the background still counts.
+    fn on_console(&mut self, console: bool) {
+        if console == self.console {
+            return;
+        }
+        self.console = console;
+        if console {
+            self.controller.resync();
+            self.evaluate();
+        } else {
+            self.observed.display_off = None;
+        }
+    }
+
+    /// Suspend: the display state is unknown until a fresh one arrives after resume.
+    fn on_suspend(&mut self) {
+        self.observed.display_off = None;
+    }
+
     fn evaluate(&mut self) {
+        if !self.console {
+            return;
+        }
+        if self.observed.display_off == Some(false)
+            && let Some(base) = self.pending_restore.clone()
+        {
+            // One base load per event: a failed restore is retried at the next event, not
+            // sent again here through the controller.
+            self.try_restore(&base, "lighting_owed_restore");
+            return;
+        }
         if let Some(target) = self.controller.next(&self.config, &self.observed) {
             self.apply(&target);
         }
@@ -391,16 +509,12 @@ impl<B: Backend> Engine<B> {
     /// on: the display-off rule still holds while they are off, and nothing is sent before
     /// the display state is known (ADR 0032 §4).
     fn retry(&mut self) {
-        if self.observed.display_off != Some(false) {
+        if !self.console || self.observed.display_off != Some(false) {
             return;
         }
-        let owed = self.pending_restore.clone().or_else(|| {
-            let journal = read_state(&self.state_path);
-            let port = journal.port.unwrap_or(self.config.port);
-            journal.owed_base.map(|base| (base, port))
-        });
-        if let Some((base, port)) = owed {
-            self.try_restore(port, &base, "lighting_retry");
+        let owed = self.pending_restore.clone().or_else(|| self.journal_debt());
+        if let Some(base) = owed {
+            self.try_restore(&base, "lighting_retry");
         }
     }
 
@@ -408,9 +522,8 @@ impl<B: Backend> Engine<B> {
     /// once if PowerTamer still owns a change, including a debt found in the journal at start
     /// (ADR 0032 section 6).
     fn configure(&mut self, config: LightingConfig) {
-        let owes = self.controller.restore_owed()
-            || self.pending_restore.is_some()
-            || read_state(&self.state_path).owed_base.is_some();
+        let owes =
+            self.controller.restore_owed() || self.pending_restore.is_some() || self.journal_owes();
         if self.config.enabled && !config.enabled && owes {
             // At most one final load, then the integration stops: a failed one leaves the
             // debt in the journal (ADR 0032 section 6).
@@ -418,10 +531,11 @@ impl<B: Backend> Engine<B> {
             self.pending_restore = None;
         }
         if !self.config.enabled && config.enabled && self.pending_restore.is_none() {
-            // Turning the integration back on takes up a debt that a failed final load left.
-            let journal = read_state(&self.state_path);
-            let port = journal.port.unwrap_or(config.port);
-            self.pending_restore = journal.owed_base.map(|base| (base, port));
+            // Turning the integration back on takes up a debt that a failed final load left,
+            // paid with the base profile chosen now (ADR 0032 section 5).
+            if self.journal_owes() {
+                self.pending_restore = config.base_profile.clone();
+            }
         }
         self.config = config;
         if self.config.enabled {
@@ -479,7 +593,7 @@ impl<B: Backend> Engine<B> {
 
     fn apply(&mut self, target: &str) {
         let is_base = self.config.base_profile.as_deref() == Some(target);
-        let owed_before = read_state(&self.state_path).owed_base.is_some();
+        let owed_before = self.journal_owes();
         if !is_base {
             let base = self.config.base_profile.clone().unwrap_or_default();
             // Write ahead: a crash after the load must still be able to restore.
@@ -496,6 +610,8 @@ impl<B: Backend> Engine<B> {
                 if !is_base {
                     self.owe_base();
                 }
+                // The real lighting is unknown: the next target is sent whatever it is.
+                self.controller.forget();
                 self.log("lighting_load", "active_profile_differs");
                 self.logger.warn(
                     "lighting_profile_mismatch",
@@ -524,13 +640,11 @@ impl<B: Backend> Engine<B> {
             Err(err) => {
                 // These fail before the load packet is written: nothing changed in OpenRGB,
                 // so the write-ahead debt of this attempt is withdrawn.
-                let nothing_sent = matches!(
-                    err,
-                    ClientError::Connect(_)
-                        | ClientError::Unsupported
-                        | ClientError::UnknownProfile
-                        | ClientError::InvalidName
-                );
+                let nothing_sent = !may_have_sent(&err);
+                if !nothing_sent {
+                    // The real lighting is unknown: the next target is sent whatever it is.
+                    self.controller.forget();
+                }
                 if !is_base {
                     if nothing_sent && !owed_before {
                         self.write_state(None);
@@ -544,8 +658,7 @@ impl<B: Backend> Engine<B> {
                     "lighting_load_failed",
                     &[("detail", FieldValue::Str(&err.to_string()))],
                 );
-                let owed = self.controller.restore_owed()
-                    || read_state(&self.state_path).owed_base.is_some();
+                let owed = self.controller.restore_owed() || self.journal_owes();
                 self.update(|status| {
                     status.server = server_state(&err);
                     status.last_load = Some(err.code());
@@ -557,13 +670,17 @@ impl<B: Backend> Engine<B> {
 
     /// Final restore on quit or disable, bounded by the client timeouts. It pays the debt that is
     /// owed, whichever base profile that was, including one found in the journal at start.
+    /// A background or remote session sends nothing, even at a user quit: the debt stays in
+    /// the journal for the next start on the console (ADR 0032 §6).
     fn shutdown(&mut self) {
-        let journal = read_state(&self.state_path);
+        if !self.console {
+            self.log("lighting_shutdown_restore", "not_console");
+            return;
+        }
         let base = self
             .pending_restore
             .clone()
-            .map(|(base, _)| base)
-            .or(journal.owed_base)
+            .or_else(|| self.journal_debt())
             .or_else(|| {
                 self.controller
                     .restore_owed()
@@ -571,13 +688,7 @@ impl<B: Backend> Engine<B> {
                     .flatten()
             });
         let Some(base) = base else { return };
-        let port = self
-            .pending_restore
-            .as_ref()
-            .map(|(_, port)| *port)
-            .or(journal.port)
-            .unwrap_or(self.config.port);
-        self.try_restore(port, &base, "lighting_shutdown_restore");
+        self.try_restore(&base, "lighting_shutdown_restore");
     }
 
     fn log(&self, event: &str, outcome: &str) {
@@ -589,6 +700,7 @@ impl<B: Backend> Engine<B> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::lighting::client::DEFAULT_PORT;
     use std::cell::RefCell;
     use std::rc::Rc;
 
@@ -987,18 +1099,219 @@ mod tests {
     }
 
     #[test]
-    fn startup_debt_is_paid_on_the_journaled_port() {
+    fn a_journaled_debt_is_paid_on_the_configured_port() {
         let (mut engine, _, state, _) = engine("startup-port");
         let ports = Rc::clone(&engine.backend.ports);
-        let owed = OwedState {
-            schema_version: STATE_SCHEMA,
-            owed_base: Some("Jour".into()),
-            port: Some(7000),
-        };
-        engine.startup(owed);
+        // A journal from an earlier build still names a port; it is ignored.
+        std::fs::write(
+            &state,
+            r#"{"schema_version":1,"owed_base":"Jour","port":7000}"#,
+        )
+        .unwrap();
+        engine.startup(read_state(&state));
         engine.on_display(DisplayState::On);
-        assert_eq!(*ports.borrow(), vec![7000]);
+        assert_eq!(*ports.borrow(), vec![DEFAULT_PORT]);
         assert_eq!(read_state(&state).owed_base, None);
+        let written = std::fs::read_to_string(&state).unwrap();
+        assert!(!written.contains("port"));
+    }
+
+    #[test]
+    fn a_debt_is_paid_with_the_current_base_profile() {
+        let (mut engine, (calls, _), state, _) = engine("current-base");
+        engine.startup(OwedState {
+            schema_version: STATE_SCHEMA,
+            owed_base: Some("Ancien".into()),
+            port: None,
+        });
+        engine.on_display(DisplayState::On);
+        assert_eq!(*calls.borrow(), vec!["Jour"]);
+        assert_eq!(read_state(&state).owed_base, None);
+    }
+
+    #[test]
+    fn an_unreadable_journal_counts_as_a_debt_and_a_missing_one_does_not() {
+        let (mut engine, (calls, _), state, _) = engine("unreadable");
+        assert_eq!(load_state(&state), Ok(OwedState::default()));
+        engine.shutdown();
+        assert!(calls.borrow().is_empty());
+        std::fs::write(&state, "not json").unwrap();
+        assert_eq!(load_state(&state), Err(()));
+        std::fs::write(&state, r#"{"schema_version":99,"owed_base":null}"#).unwrap();
+        assert_eq!(load_state(&state), Err(()));
+        engine.shutdown();
+        assert_eq!(*calls.borrow(), vec!["Jour"]);
+        assert_eq!(read_state(&state).owed_base, None);
+    }
+
+    #[test]
+    fn wake_failure_after_send_does_not_skip_the_next_night_load() {
+        let (mut engine, (calls, fail), _, _) = engine("wake-failure");
+        engine.on_display(DisplayState::Off);
+        *fail.borrow_mut() = true;
+        engine.on_display(DisplayState::On);
+        *fail.borrow_mut() = false;
+        engine.on_display(DisplayState::Off);
+        assert_eq!(*calls.borrow(), vec!["Nuit", "Nuit"]);
+    }
+
+    #[test]
+    fn wake_mismatch_does_not_skip_the_next_night_load() {
+        let (mut engine, (calls, _), _, _) = engine("wake-mismatch-night");
+        let mismatch = Rc::clone(&engine.backend.mismatch);
+        engine.on_display(DisplayState::Off);
+        *mismatch.borrow_mut() = true;
+        engine.on_display(DisplayState::On);
+        *mismatch.borrow_mut() = false;
+        engine.on_display(DisplayState::Off);
+        assert_eq!(*calls.borrow(), vec!["Nuit", "Jour", "Nuit"]);
+    }
+
+    #[test]
+    fn failed_owed_restore_does_not_skip_the_next_night_load() {
+        let (mut engine, (calls, fail), state, _) = engine("owed-failure");
+        write_owed(&engine, &state);
+        engine.startup(read_state(&state));
+        *fail.borrow_mut() = true;
+        engine.on_display(DisplayState::On);
+        *fail.borrow_mut() = false;
+        engine.on_display(DisplayState::Off);
+        assert_eq!(*calls.borrow(), vec!["Nuit"]);
+    }
+
+    #[test]
+    fn a_background_session_sends_nothing() {
+        let (mut engine, (calls, _), state, _) = engine("background");
+        engine.console = false;
+        engine.on_display(DisplayState::Off);
+        engine.on_display(DisplayState::On);
+        engine.retry();
+        assert!(calls.borrow().is_empty());
+        assert_eq!(read_state(&state).owed_base, None);
+    }
+
+    #[test]
+    fn coming_back_to_the_console_applies_the_current_target_once() {
+        let (mut engine, (calls, _), _, _) = engine("console-back");
+        engine.on_display(DisplayState::Off);
+        engine.on_console(false);
+        engine.on_display(DisplayState::On);
+        engine.on_display(DisplayState::Off);
+        engine.on_console(true);
+        engine.on_console(true);
+        assert_eq!(*calls.borrow(), vec!["Nuit", "Nuit"]);
+    }
+
+    #[test]
+    fn coming_back_to_the_console_before_the_display_state_sends_nothing() {
+        let (mut engine, (calls, _), _, _) = engine("console-unknown");
+        engine.console = false;
+        engine.on_console(true);
+        assert!(calls.borrow().is_empty());
+    }
+
+    #[test]
+    fn a_debt_waits_while_the_session_is_in_the_background() {
+        let (mut engine, (calls, _), state, _) = engine("console-debt");
+        write_owed(&engine, &state);
+        engine.startup(read_state(&state));
+        engine.console = false;
+        engine.on_display(DisplayState::On);
+        assert!(calls.borrow().is_empty());
+        engine.on_console(true);
+        assert_eq!(*calls.borrow(), vec!["Jour"]);
+        assert_eq!(read_state(&state).owed_base, None);
+    }
+
+    #[test]
+    fn a_quit_from_a_background_or_remote_session_sends_nothing() {
+        let (mut engine, (calls, _), state, _) = engine("remote-quit");
+        engine.on_display(DisplayState::Off);
+        engine.on_console(false);
+        engine.shutdown();
+        assert_eq!(*calls.borrow(), vec!["Nuit"]);
+        assert_eq!(read_state(&state).owed_base.as_deref(), Some("Jour"));
+    }
+
+    #[test]
+    fn disabling_from_a_background_session_sends_nothing_and_keeps_the_debt() {
+        let (mut engine, (calls, _), state, _) = engine("remote-disable");
+        engine.on_display(DisplayState::Off);
+        engine.on_console(false);
+        let mut off = engine.config.clone();
+        off.enabled = false;
+        engine.configure(off);
+        assert_eq!(*calls.borrow(), vec!["Nuit"]);
+        assert_eq!(read_state(&state).owed_base.as_deref(), Some("Jour"));
+    }
+
+    #[test]
+    fn only_a_user_quit_waits_for_the_final_restore() {
+        let (status_tx, status_rx) = watch::channel(Status::default());
+        drop(status_tx);
+        let (tx, rx) = mpsc::channel();
+        let handle = |tx: Sender<Event>| LightingHandle {
+            link: LightingLink {
+                tx,
+                status: status_rx.clone(),
+            },
+            restore_at_exit: false,
+        };
+        // Installer WM_CLOSE, update, panic: nothing is asked of the worker.
+        drop(handle(tx.clone()));
+        assert!(rx.try_recv().is_err());
+        // A user quit followed by WM_ENDSESSION keeps the debt.
+        let mut quit_then_end = handle(tx.clone());
+        quit_then_end.restore_on_user_quit();
+        quit_then_end.keep_debt_for_next_start();
+        drop(quit_then_end);
+        assert!(rx.try_recv().is_err());
+        // A user quit asks for the final restore.
+        let acker = std::thread::spawn(move || match rx.recv() {
+            Ok(Event::Shutdown(ack)) => ack.send(()).is_ok(),
+            _ => false,
+        });
+        let mut quit = handle(tx);
+        quit.restore_on_user_quit();
+        drop(quit);
+        assert!(acker.join().unwrap());
+    }
+
+    #[test]
+    fn a_display_state_kept_from_before_the_background_is_not_trusted() {
+        let (mut engine, (calls, _), _, _) = engine("stale-display");
+        engine.on_display(DisplayState::On);
+        engine.on_console(false);
+        // Displays went off while this session was away, and it heard nothing.
+        engine.on_console(true);
+        assert!(calls.borrow().is_empty());
+        engine.on_display(DisplayState::Off);
+        assert_eq!(*calls.borrow(), vec!["Nuit"]);
+    }
+
+    #[test]
+    fn suspend_forgets_the_display_state() {
+        let (mut engine, (calls, _), _, _) = engine("suspend");
+        engine.on_display(DisplayState::On);
+        engine.on_suspend();
+        engine.on_console(false);
+        engine.on_console(true);
+        engine.retry();
+        assert!(calls.borrow().is_empty());
+    }
+
+    #[test]
+    fn coming_back_to_the_console_owes_no_restore_by_itself() {
+        let (mut engine, (calls, _), state, _) = engine("resync-owes-nothing");
+        engine.console = false;
+        engine.on_console(true);
+        engine.shutdown();
+        assert!(calls.borrow().is_empty());
+        assert_eq!(read_state(&state).owed_base, None);
+    }
+
+    fn read_state(path: &Path) -> OwedState {
+        load_state(path).unwrap()
     }
 
     fn capture_of(status: &watch::Receiver<Status>) -> Option<(String, Option<&'static str>)> {
