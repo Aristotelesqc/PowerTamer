@@ -21,7 +21,8 @@ applies in full and links here. They were moved out of it unchanged to keep it s
      retarget those pull requests to the merged pull request's base (usually `dev`) before
      deleting the remote branch.
   2. **Remote branch:** delete the merged or abandoned head branch on `origin` once no open pull
-     request targets it. Never delete permanent branches (`main`, `dev`, `ui-screenshots`).
+     request targets it. Never delete permanent branches (`main`, `dev`, `ui-screenshots`,
+     `backlog`).
   3. **Local worktree and branch:** check `git status` in the associated local worktree first —
      never force-delete untracked user or research files blindly; move or confirm them with the
      owner first. Then remove the worktree (`git worktree remove <path>`), prune stale metadata

@@ -249,6 +249,8 @@ GitHub issues are the only tracking system. Status, area and priority labels, mi
 merge are in [docs/agents/issues-and-labels.md](docs/agents/issues-and-labels.md). Read it
 before you open, label, move or close an issue, and before you open or merge a pull request
 that names one.
+The whole open backlog is on one generated page, described in
+[docs/backlog-index.md](docs/backlog-index.md).
 
 ## Delegation to other agents
 
