@@ -487,16 +487,24 @@ marks a change that is accepted but not yet in effect.
   update mode. The revert action remains independent of this exit capability.
   [ADR 0027 §4](0027-developer-mode-gates-channel-switching.md#4-turning-it-off),
   [ADR 0009 §3](0009-releases-channels-updater.md#3-signed-native-auto-updater)
-- A check may start while a build is `available` or `staged` (refused only while a check,
-  download or verification runs). A newer build replaces the staged one only once it is verified
-  under the usual mode; a failed check, download or verification leaves the staged build staged
-  and installable, and finding nothing newer keeps it. All ADR 0009 §3 verification and replay
-  rules apply to the newer build.
+- A check may start while a build is `available` or `staged`: manually in every mode, in the
+  background only in modes that run background checks (not Manual). It is refused
+  (`update_in_progress`) while another check, a download or a verification runs, and while an
+  install holds the exclusive `update.lock`. A newer build replaces the staged one under the usual
+  mode (in Manual, only once the user starts its download); while it downloads and verifies the
+  section shows it and the staged build cannot be installed. The older staged files are deleted
+  only once the newer build is verified and staged. A failed download or verification is
+  reported, and once cleared the older staged build is offered again, still installable; finding
+  nothing newer keeps it. The per-channel high-water marks rise only when a build is verified and
+  staged. A build staged from another channel is discarded when the channel changes. All ADR 0009
+  §3 verification, replay and fail-closed rules apply to the newer build.
   [ADR 0036 §1](0036-updater-staged-build-and-capability-names.md#1-a-check-may-run-while-a-build-is-staged)
-- An install of a staged build refused by a hard safety gate, automatic or user-started, keeps it
-  `staged` (nothing discarded or downloaded again); the holding gates are reported beside it and
-  the refused action says why (`update_other_session_active` for the other-session gate).
-  Automatic mode installs it once no gate holds.
+- An install of a staged build refused by a hard safety gate, automatic or user-started, or
+  stopped before the swap with the running build intact, keeps it `staged` (nothing discarded or
+  downloaded again); the holding gates are reported beside it and the refused action says why
+  (`update_other_session_active` for the other-session gate). Automatic mode may install it once
+  no gate holds and every other ADR 0009 §3 condition for an automatic install is met; this adds
+  no new permission.
   [ADR 0036 §2](0036-updater-staged-build-and-capability-names.md#2-a-refused-install-keeps-the-build-staged)
 - Each signed manifest `capabilities` identifier is lowercase ASCII letters and digits in words
   joined by single hyphens, listed at most once; absent or empty declares none. Any other name

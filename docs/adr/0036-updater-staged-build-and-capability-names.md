@@ -25,35 +25,50 @@ answer. The owner settled them on 2026-12-18 (choices 1B, 2A and 3A in the #57 w
    the staged build then. Turning the refusal into an `error` state discards the staged build,
    which must then be downloaded again.
 3. [ADR 0027 §4](0027-developer-mode-gates-channel-switching.md#4-turning-it-off) added the
-   signed `capabilities` array without a format for its identifiers. A typo in a published name
-   would then pass verification and silently turn a capability off.
+   signed `capabilities` array without a format for its identifiers. A name in the wrong form
+   (another case, an underscore, a space) would then pass verification and silently turn a
+   capability off.
 
 ## Decision
 
 ### 1. A check may run while a build is staged
 
-A check (background or `updates.check_now`) may start while a build is `available` or
-`staged`. It is refused only while another check, download or verification is running
-(`update_in_progress`).
+A check may start while a build is `available` or `staged`: a manual check
+(`updates.check_now`) in every mode, and a background check only in the modes that run them
+(ADR 0025 §1; Manual runs none). A check is refused with `update_in_progress` while another
+check, a download or a verification runs, and while an install holds the exclusive
+`update.lock` (draining, swap or rollback).
 
-- When the check finds a build newer than the staged one, the newer build replaces it, under
-  the usual update mode (ADR 0025 §1): it is downloaded and verified like any other build.
+- When the check finds a build newer than the staged one, the newer build replaces it under the
+  usual update mode (ADR 0025 §1): in Manual, only once the user starts its download. While the
+  newer build downloads and verifies, the section shows that build, and the staged one cannot be
+  installed.
 - The older staged files are deleted only once the newer build is verified and staged. If the
-  newer build cannot be checked, downloaded or verified, the error is reported and the older
-  staged build stays staged and installable.
+  newer build cannot be downloaded or verified, the error is reported, and once it is cleared
+  the older staged build is offered again, still staged and installable. A failed check changes
+  nothing.
+- The per-channel high-water marks (`highest_accepted_version`, `highest_published_at_utc`)
+  rise only when a build is verified and staged, not when its manifest is read. An older staged
+  build therefore never sits below the marks, and installing it is never a downgrade in the
+  sense of ADR 0025 §3.
 - When the check finds nothing newer than the staged build, the staged build stays as it is.
 - Every ADR 0009 §3 verification, replay protection and fail-closed rule applies to the newer
   build unchanged.
+- A staged build belongs to its channel. When the selected channel changes, a build staged from
+  the other channel is discarded, as ADR 0027 §4 already does for pending `Dev` updates.
 
 ### 2. A refused install keeps the build staged
 
 When a hard safety gate of ADR 0009 §3 refuses the install of a staged build, whether the
 install is automatic (Automatic mode) or started by the user, the build stays `staged`. Nothing
-is discarded or downloaded again.
+is discarded or downloaded again. The same holds when the install stops before the swap for
+another reason that leaves the running build intact, such as a clean shutdown that cannot
+complete in time.
 
 - The `general` section reports the gates that hold, in ADR 0009's order, beside the staged
   build (`blocked_by`), and a refused user action reports why it was refused.
-- Automatic mode installs the staged build once no gate holds, as ADR 0009 §3 already requires.
+- Automatic mode may install the staged build once no gate holds and every other ADR 0009 §3
+  condition for an automatic install is met; this ADR adds no new permission.
 - The other-session gate keeps its ADR 0009 code, `update_other_session_active`, for the
   refused action; the state stays `staged` rather than `error`.
 
@@ -74,8 +89,10 @@ in the array. An absent field or an empty array declares no capabilities, as ADR
   builds until the user acts and leads to two restarts in a row.
 - **A refused install becomes an `error`.** It is more visible, but throws away a verified build
   that must then be downloaded again, while the reason is already shown in `blocked_by`.
-- **Any unique non-empty name.** It is more permissive, but a typo in a published capability
-  passes every check and silently disables the capability on installed builds.
+- **Any unique non-empty name.** It is more permissive, but a name in the wrong form (another
+  case, an underscore, a space) passes every check and silently disables the capability on
+  installed builds. Neither option catches a misspelling in the right form, such as
+  `developer-mdoe`; only the publication check against the known names can.
 
 ## Consequences
 
@@ -83,5 +100,8 @@ in the array. An absent field or an empty array declares no capabilities, as ADR
   the staged build only after the newer one is verified.
 - #353 keeps a refused install `staged` and reports the gates and the refusal (§2).
 - #355 adds the capability-name check to the publication workflow (§3). The offline base already
-  rejects such manifests.
+  rejects badly formed names.
+- `docs/core-pipe-mock.md` changes with #352: during a replacement, `available`, `downloading`
+  and `verifying` describe the newer build while an older staged build is kept on disk, and a
+  failed replacement returns to `staged` once its error is cleared.
 - The digest and ADR 0009 §3 carry this amendment.

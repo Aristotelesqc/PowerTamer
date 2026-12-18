@@ -82,10 +82,12 @@ install folder. `update.lock`, `update-tx.json`, staging, the supervisor copy an
 stands.*
 
 *Amended by [ADR 0036](0036-updater-staged-build-and-capability-names.md) (2026-12-18): in §3, a
-check may run while a build is `available` or `staged`; a newer build replaces the staged one
-only once it is verified, and a failed check, download or verification leaves the staged build
-installable. An install of a staged build refused by a hard safety gate keeps it `staged`, with
-the holding gates reported, instead of discarding it. Signed manifest `capabilities` identifiers
+check may run while a build is `available` or `staged` (never during an install); a newer build
+replaces the staged one only once it is verified and staged, the per-channel high-water marks
+rise only then, and a failed download or verification leaves the staged build installable. A
+build staged from another channel is discarded when the channel changes. An install of a staged
+build refused by a hard safety gate, or stopped before the swap with the running build intact,
+keeps it `staged`, with the holding gates reported, instead of discarding it. Signed manifest `capabilities` identifiers
 are lowercase ASCII words joined by single hyphens, each listed once; any other name makes the
 manifest `update_archive_invalid`, and the publication workflow refuses to sign it. Every other
 §3 rule stands.*
