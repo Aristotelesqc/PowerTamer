@@ -215,6 +215,8 @@ jobs:
           persist-credentials: false
       - name: Test the digest check
         run: bash scripts/test-check-adr-digest.sh
+      - name: Test the ADR rules check
+        run: python3 -m unittest scripts/test_check_adr_rules.py
       - name: Check the ADR digest
         env:
           EVENT_NAME: ${{ github.event_name }}
@@ -229,6 +231,17 @@ jobs:
           else
             echo "Not a pull request; the digest check runs on pull requests."
           fi
+      - name: Check the ADR rules
+        if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+        env:
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          # HEAD is the merge commit GitHub checks out for the pull request.
+          status=0
+          python3 scripts/check-adr-rules.py tree HEAD || status=1
+          python3 scripts/check-adr-rules.py pr "$PR_BASE_SHA" "$PR_HEAD_SHA" || status=1
+          exit "$status"
 
   backlog-index:
     name: Backlog index
