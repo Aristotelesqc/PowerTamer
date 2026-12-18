@@ -3,22 +3,49 @@ use minisign_verify::{PublicKey, Signature};
 use serde::Deserialize;
 use std::collections::HashSet;
 
-/// Language-neutral failure codes. Every failure leaves installed binaries and configuration
-/// untouched (ADR 0009 §3).
+/// The ADR 0009 §3 updater error codes, reported in `observed_context.updates.error_code`.
+/// Every failure leaves installed binaries and configuration untouched (ADR 0009 §3).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum UpdateError {
+    /// The manifest or archive could not be fetched.
+    NetworkError,
     SignatureInvalid,
+    /// The downloaded archive's size or SHA-256 differs from the signed manifest.
+    ChecksumMismatch,
     RollbackBlocked,
+    /// The new build failed its startup check and the previous build was restored.
+    RollbackTriggered,
     /// Malformed manifest, or a channel, architecture, schema, floor or ceiling mismatch.
     ArchiveInvalid,
+    /// Another Windows session of this user runs PowerTamer from the same install.
+    OtherSessionActive,
+    /// An update step already runs, or holds `update.lock` exclusively.
+    InProgress,
 }
 
 impl UpdateError {
+    /// Every code, in the order ADR 0009 §3 and `docs/core-pipe-mock.md` list them.
+    pub(crate) const ALL: [Self; 8] = [
+        Self::NetworkError,
+        Self::SignatureInvalid,
+        Self::ChecksumMismatch,
+        Self::ArchiveInvalid,
+        Self::RollbackBlocked,
+        Self::RollbackTriggered,
+        Self::OtherSessionActive,
+        Self::InProgress,
+    ];
+
     pub(crate) fn code(self) -> &'static str {
         match self {
+            Self::NetworkError => "update_network_error",
             Self::SignatureInvalid => "update_signature_invalid",
+            Self::ChecksumMismatch => "update_checksum_mismatch",
             Self::RollbackBlocked => "update_rollback_blocked",
+            Self::RollbackTriggered => "update_rollback_triggered",
             Self::ArchiveInvalid => "update_archive_invalid",
+            Self::OtherSessionActive => "update_other_session_active",
+            Self::InProgress => "update_in_progress",
         }
     }
 }
@@ -44,6 +71,10 @@ pub(crate) struct Manifest {
     pub(crate) min_supported_upgrade_from: String,
     pub(crate) elevated_helper_protocol_version: u32,
     pub(crate) schema_ceilings: SchemaCeilings,
+    /// Signed capability identifiers, such as `developer-mode` (ADR 0009 §3, ADR 0027 §4). An
+    /// absent field declares none.
+    #[serde(default)]
+    pub(crate) capabilities: Vec<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -109,6 +140,11 @@ impl Manifest {
         SemVer::parse(&self.version)
     }
 
+    /// Whether the signed manifest declares `capability`.
+    pub(crate) fn has_capability(&self, capability: &str) -> bool {
+        self.capabilities.iter().any(|declared| declared == capability)
+    }
+
     fn validate(&self, channel: Channel) -> Result<(), UpdateError> {
         let ok = self.schema_version == 1
             && self.channel == channel
@@ -122,7 +158,8 @@ impl Manifest {
             && self.archive.size_bytes > 0
             && valid_sha256(&self.archive.sha256)
             && !self.files.is_empty()
-            && self.files_are_safe();
+            && self.files_are_safe()
+            && self.capabilities_are_valid();
         if ok {
             Ok(())
         } else {
@@ -130,12 +167,25 @@ impl Manifest {
         }
     }
 
+    /// ADR 0034 §2: every `files[]` entry is a plain file name directly in the install folder.
     fn files_are_safe(&self) -> bool {
         let mut seen = HashSet::new();
         self.files.iter().all(|file| {
-            valid_relative_path(&file.path)
+            valid_install_file_name(&file.path)
                 && valid_sha256(&file.sha256)
                 && seen.insert(file.path.to_ascii_lowercase())
+        })
+    }
+
+    /// Identifiers are lowercase ASCII words joined by hyphens, each declared once.
+    fn capabilities_are_valid(&self) -> bool {
+        let mut seen = HashSet::new();
+        self.capabilities.iter().all(|capability| {
+            !capability.is_empty()
+                && capability
+                    .split('-')
+                    .all(|word| !word.is_empty() && word.bytes().all(|b| matches!(b, b'a'..=b'z' | b'0'..=b'9')))
+                && seen.insert(capability.as_str())
         })
     }
 }
@@ -146,6 +196,21 @@ fn valid_sha256(text: &str) -> bool {
 
 fn valid_file_name(text: &str) -> bool {
     !text.is_empty() && valid_relative_path(text) && !text.contains('/')
+}
+
+/// A plain file name for the install folder (ADR 0034 §2): no folder, no trailing dot or space,
+/// no Windows device name (`CON`, `NUL`, `COM1` and the like, with or without an extension),
+/// on top of [`valid_relative_path`].
+fn valid_install_file_name(text: &str) -> bool {
+    const DEVICES: [&str; 4] = ["con", "prn", "aux", "nul"];
+    let stem = text.split('.').next().unwrap_or_default().to_ascii_lowercase();
+    let numbered_device = (stem.starts_with("com") || stem.starts_with("lpt"))
+        && stem.len() == 4
+        && matches!(stem.as_bytes()[3], b'1'..=b'9');
+    valid_file_name(text)
+        && !text.ends_with(' ')
+        && !DEVICES.contains(&stem.as_str())
+        && !numbered_device
 }
 
 /// Rejects rooted paths, drive or stream colons, backslashes, empty, `.` and `..` segments.
@@ -371,6 +436,21 @@ wLMDjy9FLAuxZ3q4NlEvkgtyhrr0gtTu6KC4KBJdITbbOeAi1zBIYo0v4iTgt8jJpIidRJnp94ABQkJA
             good.replace(&"a".repeat(64), &"A".repeat(64)),
             good.replace("\"label\"", "\"extra\":1,\"label\""),
             good.replace("0.1.0-dev.5+abc1234", "not-a-version"),
+            // ADR 0034 §2: plain file names directly in the install folder.
+            good.replace("powertamer-ui.exe", "bin/powertamer-ui.exe"),
+            good.replace("powertamer-ui.exe", "cli/pwrtmr.exe"),
+            good.replace("powertamer-ui.exe", "powertamer-ui.exe."),
+            good.replace("powertamer-ui.exe", "powertamer-ui.exe "),
+            good.replace("powertamer-ui.exe", "NUL"),
+            good.replace("powertamer-ui.exe", "con.txt"),
+            good.replace("powertamer-ui.exe", "Com7.dll"),
+            good.replace("powertamer-ui.exe", "lpt1"),
+            // Capabilities: lowercase hyphenated words, each declared once.
+            capabilities(&good, r#"["developer-mode","developer-mode"]"#),
+            capabilities(&good, r#"["Developer-Mode"]"#),
+            capabilities(&good, r#"["developer--mode"]"#),
+            capabilities(&good, r#"[""]"#),
+            capabilities(&good, r#""developer-mode""#),
         ] {
             assert_eq!(
                 parse(&bad, Channel::Dev).err(),
@@ -378,6 +458,54 @@ wLMDjy9FLAuxZ3q4NlEvkgtyhrr0gtTu6KC4KBJdITbbOeAi1zBIYo0v4iTgt8jJpIidRJnp94ABQkJA
                 "{bad}"
             );
         }
+    }
+
+    fn capabilities(manifest: &str, value: &str) -> String {
+        manifest.replace("\"label\"", &format!("\"capabilities\":{value},\"label\""))
+    }
+
+    #[test]
+    fn capabilities_are_optional_and_readable() {
+        let good = json("dev", "0.1.0-dev.5+abc1234");
+        let none = parse(&good, Channel::Dev).unwrap();
+        assert!(none.capabilities.is_empty());
+        assert!(!none.has_capability("developer-mode"));
+
+        let empty = parse(&capabilities(&good, "[]"), Channel::Dev).unwrap();
+        assert!(empty.capabilities.is_empty());
+
+        let declared =
+            parse(&capabilities(&good, r#"["developer-mode","x64-only2"]"#), Channel::Dev).unwrap();
+        assert!(declared.has_capability("developer-mode"));
+        assert!(declared.has_capability("x64-only2"));
+        assert!(!declared.has_capability("developer"));
+    }
+
+    #[test]
+    fn device_lookalikes_stay_valid_file_names() {
+        let good = json("dev", "0.1.0-dev.5+abc1234");
+        for name in ["console.dll", "com10.dll", "lpt0.dll", "nul2.txt", "auxiliary.exe"] {
+            let text = good.replace("powertamer-ui.exe", name);
+            assert!(parse(&text, Channel::Dev).is_ok(), "{name}");
+        }
+    }
+
+    #[test]
+    fn error_codes_match_adr_0009() {
+        let codes: Vec<&str> = UpdateError::ALL.iter().map(|error| error.code()).collect();
+        assert_eq!(
+            codes,
+            [
+                "update_network_error",
+                "update_signature_invalid",
+                "update_checksum_mismatch",
+                "update_archive_invalid",
+                "update_rollback_blocked",
+                "update_rollback_triggered",
+                "update_other_session_active",
+                "update_in_progress",
+            ]
+        );
     }
 
     fn manifest(channel: &str, version: &str) -> Manifest {
