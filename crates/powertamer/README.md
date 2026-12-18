@@ -1,11 +1,16 @@
 # `powertamer`
 
-Always-on core process for PowerTamer.
+`powertamer.exe` is PowerTamer's core: the always-on background process that runs in each
+Windows user session. It owns PowerTamer's settings, authorization and system actions. It shows the
+notification-area icon, holds the keep-awake request, protects opted-in monitors over DDC/CI,
+keeps a recovery journal, serves the main window (`powertamer-ui.exe`, in
+[`apps/ui/`](../../apps/ui/README.md)) over a local named pipe, and provides the command line
+described below. It replaces the [PA278QV guard prototype](../../prototypes/pa278qv-guard/README.md).
 
 ## Core features
 
-This slice builds on the core lifecycle window and adds headless v0.1 DDC/CI monitor management
-and write-ahead crash recovery (ADR 0005), replacing `prototypes/pa278qv-guard/`:
+Its base is the hidden lifecycle window, the headless v0.1 DDC/CI monitor management and
+write-ahead crash recovery ([ADR 0005](../../docs/adr/0005-mutation-journal.md)):
 
 - **Singleton & hidden window:** Per-session `Local\PowerTamer.Core` mutex and hidden top-level
   window (`WS_EX_TOOLWINDOW`, never `HWND_MESSAGE`) listening for lock/unlock, console/remote
@@ -57,7 +62,7 @@ and write-ahead crash recovery (ADR 0005), replacing `prototypes/pa278qv-guard/`
 
 | Section | Saved settings and live behavior |
 | --- | --- |
-| General | `general.json` stores `General.locale`. The core reports `locale_scope: "all_surfaces"`. At startup and immediately after a patch, the locale applies to the settings window, tray menu and tooltip, and the Keep-awake reason shown by `powercfg /requests`. The `system` setting follows the Windows display language. An explicit locale stays in effect when Windows changes its display language. |
+| General | `general.json` stores `General.locale` and the main window's theme (`General.theme`). The core reports `locale_scope: "all_surfaces"`. At startup and immediately after a patch, the locale applies to the main window, tray menu and tooltip, and the Keep-awake reason shown by `powercfg /requests`. The `system` setting follows the Windows display language. An explicit locale stays in effect when Windows changes its display language. |
 | Keep-awake | `keep-awake.json` stores the startup default for the Windows user account. Each running session controls its own `PowerRequestSystemRequired` request. Windows combines active requests across concurrent sessions with a logical OR, so a session with Keep-awake disabled leaves other sessions' active requests in effect. |
 
 ### Keep-awake
@@ -143,6 +148,8 @@ the terminator.
 Right-click, press Enter or Space on the focused icon, or use the context-menu key to open the
 native menu. The first line shows the current status.
 
+- **Open PowerTamer** brings an open main window to the front, or starts `powertamer-ui.exe`
+  from the same folder as `powertamer.exe`.
 - **Keep the PC awake** checks the current session's intent. The core loads the account-wide
   preference on startup and saves a tray change in the CLI's `keep-awake.json` before applying it
   in this session. The tray and resident pipe use the same live apply
@@ -240,14 +247,51 @@ up PowerTamer settings or logs. Keep the executable and recovery journal after a
 
 If task removal failed, retry `powertamer --autostart off`, then rerun uninstall.
 
-### Not included yet
+### Main window connection
 
-- Tier engine (`Active` / `Away` / `Drowsy`) and adaptive CPU load sampling (#13).
-- Remote-stream leases (`stream_lease`, #75): an internal `display_yield` hook is wired into the
-  worker pool (`set_display_yield`) so leases can plug in cleanly later without changing the
-  mutation engine.
-- Settings UI (#8) and its hide-tray relaunch fallback.
-- Per-monitor configurable idle timeouts (#19) and CPU/GPU mutations (#78).
+The core serves the main window's sections (General, Keep-awake, Status, Tiers, Monitors) over a
+per-session named pipe. [`docs/core-pipe-mock.md`](../../docs/core-pipe-mock.md) describes what
+each section reports and which settings the window can change. Builds on the `local`, `pr` and
+`dev` channels also accept `--mock` (with an optional `--mock-profile=exploratory`,
+[ADR 0022](../../docs/adr/0022-mock-profiles.md)), which serves simulated sections with the same
+protocol on its own mock pipe (`PowerTamer.Mock.v1.s<session>.<tag>`,
+[ADR 0018](../../docs/adr/0018-isolated-mock-instance.md)) instead of starting the core; `--help`
+does not list them, and stable builds leave them out. On those builds, the tray in developer mode
+also offers **Open conformance mock** and **Open exploratory mock**
+([ADR 0028](../../docs/adr/0028-in-app-mock-launcher.md)).
+
+### Code that exists but is not active yet
+
+- **Tier engine** (`src/tiers/`): the pure tier selection logic of
+  [ADR 0004](../../docs/adr/0004-tier-state-machine.md). The core saves the tier settings from the
+  window, but does not run the engine: the effective tier is reported as unavailable
+  (`tier_engine_unimplemented`).
+- **Collection layer** (`src/collection.rs`): the shared acquisition policy of
+  [ADR 0013](../../docs/adr/0013-collection-layer.md), not yet wired to the event loop.
+- **Updater** (`src/updater/`): signed update manifest verification
+  ([ADR 0009](../../docs/adr/0009-releases-channels-updater.md)); no update service uses it yet.
+
+### Planned
+
+Open issues for the core, not built yet:
+
+- Tier engine, event-driven ([#13](https://github.com/Aristotelesqc/PowerTamer/issues/13)), and
+  the shared demand-driven collection layer ([#239](https://github.com/Aristotelesqc/PowerTamer/issues/239)).
+- Generalized persistent mutation ownership and recovery
+  ([#240](https://github.com/Aristotelesqc/PowerTamer/issues/240), [ADR 0016](../../docs/adr/0016-persistent-mutations.md)), the base for CPU
+  and GPU changes ([#20](https://github.com/Aristotelesqc/PowerTamer/issues/20),
+  [#23](https://github.com/Aristotelesqc/PowerTamer/issues/23)).
+- Remote-stream leases ([#75](https://github.com/Aristotelesqc/PowerTamer/issues/75)): an internal
+  `display_yield` hook is already wired into the worker pool (`set_display_yield`) so leases can
+  plug in later without changing the mutation engine.
+- Per-monitor timeouts ([#19](https://github.com/Aristotelesqc/PowerTamer/issues/19)), learning
+  each monitor's Off behaviour ([#178](https://github.com/Aristotelesqc/PowerTamer/issues/178)) and
+  per-code VCP probes ([#296](https://github.com/Aristotelesqc/PowerTamer/issues/296)).
+- Hiding the tray icon, which needs a reliable way to open the window while it is hidden; the
+  pipe refuses the setting today (`tray_visibility_unimplemented`,
+  [#14](https://github.com/Aristotelesqc/PowerTamer/issues/14)).
+- Keep-awake schedules ([#76](https://github.com/Aristotelesqc/PowerTamer/issues/76)) and reducing
+  repeated lines in `core.log` ([#185](https://github.com/Aristotelesqc/PowerTamer/issues/185)).
 
 ## CLI options
 
