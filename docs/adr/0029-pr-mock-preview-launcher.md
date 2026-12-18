@@ -22,8 +22,9 @@
 *Amended by [ADR 0034](0034-update-in-installer-folder.md) (2026-12-18): wherever this ADR names
 `%LOCALAPPDATA%\PowerTamer\bin\` as the installed real core's folder (§5, and §§3–4 where they
 keep previews and `build-cache\` outside it), it means the folder the per-user installer records as
-`InstallLocation` (`%LOCALAPPDATA%\PowerTamer\` by default). `install.ps1` installs there and
-writes the same uninstall entry, or its builds are not installed builds for the updater.
+`InstallLocation` (`%LOCALAPPDATA%\PowerTamer\` by default). `install.ps1` installs there with the
+same uninstall entry and a working uninstaller, or its builds are not installed builds for the
+updater.
 `build-cache\` and preview packages may be subfolders of that folder; the swap never touches them
 and the installed program never loads code from them. Every other rule stands.*
 

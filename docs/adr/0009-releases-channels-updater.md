@@ -74,8 +74,10 @@ directory is the folder the per-user installer records as `InstallLocation`
 (`%LOCALAPPDATA%\PowerTamer\` by default) instead of `%LOCALAPPDATA%\PowerTamer\bin\`, and a
 build outside it reports `not_installed`. The swap, `.prev` backup and rollback cover only the
 signed `files[]` set, which names only files the installer installs, and never touch the
-uninstaller or the data folders. `update.lock`, `update-tx.json`, staging, `.prev` and the
-supervisor copy stay in `%LOCALAPPDATA%\PowerTamer\updates\`, on the install folder's volume
+uninstaller or the data folders. What §3 keeps outside `bin\` (configuration, journals, `updates\`
+and the supervisor copy) now stays outside those program files and may sit in subfolders of the
+install folder. `update.lock`, `update-tx.json`, staging, the supervisor copy and (new) the
+`.prev` backups are in `%LOCALAPPDATA%\PowerTamer\updates\`, on the install folder's volume
 (otherwise `install_location_unsupported`). The update package stays the ZIP; every other §3 rule
 stands.*
 

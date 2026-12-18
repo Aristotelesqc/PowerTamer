@@ -216,8 +216,9 @@ errors return exit code `6`, including when another autostart operation holds th
 ### Install or upgrade from the portable ZIP
 
 Verify the Windows x64 ZIP using the [release instructions](../../docs/releasing.md#verify-a-downloaded-zip).
-Extract `powertamer.exe`, `LICENSE` and `README.txt` into a user-writable folder, such as
-`%LOCALAPPDATA%\PowerTamer\bin\`, and launch `powertamer.exe` without arguments. The executable
+Extract `powertamer.exe`, `LICENSE` and `README.txt` into a user-writable folder outside
+`%LOCALAPPDATA%\PowerTamer\`, and launch `powertamer.exe` without arguments. A copy extracted by
+hand never updates itself ([ADR 0034](../../docs/adr/0034-update-in-installer-folder.md)). The executable
 contains its Fluent catalogs and tray graphics. To upgrade in place, choose **Quit** from the
 tray, replace the three files with the verified versions, and start PowerTamer again.
 

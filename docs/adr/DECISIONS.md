@@ -386,7 +386,7 @@ marks a change that is accepted but not yet in effect.
   digest; `compile` runs only after explicit owner approval and revalidates the sealed digest under
   serialized locks (honest same-user boundary: per-user `%LOCALAPPDATA%\PowerTamer\` cannot block
   same-user malware without an OS sandbox/VM). Bounded cache under
-  `%LOCALAPPDATA%\PowerTamer\build-cache\` (outside the installed program's files; ADR 0034 lets it sit inside the default install folder) keys runnable packages on a canonical
+  `%LOCALAPPDATA%\PowerTamer\build-cache\` (outside the installed program's files: ADR 0034 lets it sit inside the default install folder, but the swap never touches it and the installed program never loads code from it) keys runnable packages on a canonical
   core+UI build-input descriptor (never `SHA-40` or `sha7` alone; `manifest.json` records integrity
   hashes and all resolved inputs without claiming publisher authentication or bit-for-bit
   reproducibility), keeps lazy `repo.git` + Cargo/pnpm caches and serialized short
@@ -428,16 +428,20 @@ marks a change that is accepted but not yet in effect.
   [ADR 0009 §3](0009-releases-channels-updater.md#3-signed-native-auto-updater)
 - The install folder is the one the per-user installer records as `InstallLocation` under
   `HKCU\…\Uninstall\PowerTamer` (`%LOCALAPPDATA%\PowerTamer\` by default), not `bin\`; a core
-  running elsewhere, such as a hand-extracted ZIP, reports `not_installed`. Every ADR 0009, 0025,
-  0027 and 0029 §5 rule for `bin\` applies to it. The swap, `.prev` backup and rollback cover only
+  running elsewhere, such as a hand-extracted ZIP, reports `not_installed`; the user-writable
+  value grants nothing and an elevated role never uses it. Every ADR 0009, 0025, 0027 and 0029 §5
+  rule for `bin\` as the program folder applies to it; what those ADRs keep outside `bin\`
+  (config, journals, `updates\`, the supervisor copy, `build-cache\`, previews) stays outside the
+  installed program files and may sit in its subfolders, never swapped and never loaded as code
+  (except the supervisor copy run from `updates\`). The swap, `.prev` backup and rollback cover only
   the signed `files[]` set, which names only files the installer installs (today `powertamer.exe`
   and `powertamer-ui.exe`); any other entry, including a subfolder or a path leaving the folder,
   makes the package `update_archive_invalid`, and the uninstaller and data folders are never
   touched. `update.lock`, staging, `.prev` and the supervisor copy stay in
   `%LOCALAPPDATA%\PowerTamer\updates\`, which must share the install folder's volume (otherwise
   `install_location_unsupported`). The package stays the ZIP; the updater never runs the installer.
-  After `committed` it writes the new `DisplayVersion` to the uninstall entry, and a rollback
-  restores it. [ADR 0034 §§1–4](0034-update-in-installer-folder.md#decision)
+  After `committed` it writes the new `DisplayVersion` to the uninstall entry (a pre-commit `.prev`
+  rollback leaves it unchanged; a failed write never undoes the update). [ADR 0034 §§1–4](0034-update-in-installer-folder.md#decision)
 - Automatic apply happens only when every ADR 0009 §3 hard safety gate passes (no live lease, no
   queued or in-flight DDC/CI job, not yielded, no degraded journal or unresolved record, no other
   same-account session on the shared binaries) and every active claim is verifiably released.
@@ -507,6 +511,9 @@ marks a change that is accepted but not yet in effect.
   against `[active_key, next_key]`, channel/`arch`, `size_bytes`/`SHA-256`/`files[]`,
   `schema_ceilings`, `update.lock`, `updating_draining`, peer-session checks, hard safety gates, or
   `.prev` backup and rollback.
+  `install.ps1` installs into the ADR 0034 install folder with the same uninstall entry (and a
+  working uninstaller), or its builds are not installed builds and cannot make the transition.
+  [ADR 0034 §1](0034-update-in-installer-folder.md#1-the-install-folder-is-the-one-the-installer-recorded)
   [ADR 0029 §5](0029-pr-mock-preview-launcher.md#5-installation-manager--dual-mode-installps1-and-local---signed-transition-300-57)
 
 ## Proposed
