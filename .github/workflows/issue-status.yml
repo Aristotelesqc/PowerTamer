@@ -1,0 +1,58 @@
+name: Issue status
+
+# Moves the status: label of the issues a pull request names, as AGENTS.md ("Issues and labels")
+# asks: review while it is open, in-progress after a partial merge, the status from before when it
+# is closed unmerged. Deterministic, no model calls. See scripts/issue-status.py for every rule.
+on:
+  # pull_request_target gives a token that can label issues for every pull request, forks
+  # included. The job never checks out or runs the pull request's code: it reads the pull request
+  # through the API and runs the script from the default branch.
+  pull_request_target:
+    types: [opened, reopened, edited, ready_for_review, converted_to_draft, closed]
+  pull_request:
+    paths:
+      - scripts/issue-status.py
+      - scripts/test_issue_status.py
+      - .github/workflows/issue-status.yml
+
+permissions: {}
+
+jobs:
+  test:
+    if: ${{ github.event_name == 'pull_request' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts
+      - name: Test the issue status script
+        run: python3 -m unittest scripts/test_issue_status.py
+
+  sync:
+    if: ${{ github.event_name == 'pull_request_target' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    # One run at a time per pull request; the script reads the pull request again, so the last
+    # run acts on its current state. A newer pending run cancels an older pending one in the same
+    # group, so `closed` has its own group: an edit cannot cancel a merge.
+    concurrency:
+      group: issue-status-${{ github.event.pull_request.number }}-${{ github.event.action == 'closed' && 'closed' || 'open' }}
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+          sparse-checkout: scripts
+      - name: Move issue status labels
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 scripts/issue-status.py sync
