@@ -48,13 +48,17 @@ pub struct Controller {
     /// written, or another active profile reported): the real lighting is unknown, so the next
     /// resolution sends its target whatever it is (ADR 0032 §4, rule 4).
     unknown: bool,
+    /// Back on the console: another session may have changed the lighting, so the next
+    /// resolution sends its target. Unlike `unknown`, this alone owes no restore, because
+    /// PowerTamer did not change the lighting.
+    resync: bool,
 }
 
 impl Controller {
     /// Returns the profile to load for these observations, if a command is needed.
     pub fn next(&self, config: &LightingConfig, observed: &Observed) -> Option<String> {
         let target = resolve(config, observed)?;
-        if self.unknown {
+        if self.unknown || self.resync {
             return Some(target);
         }
         let current = self.loaded.as_ref().or(config.base_profile.as_ref());
@@ -63,6 +67,7 @@ impl Controller {
 
     pub fn record_loaded(&mut self, name: &str, config: &LightingConfig) {
         self.unknown = false;
+        self.resync = false;
         self.loaded = if config.base_profile.as_deref() == Some(name) {
             None
         } else {
@@ -74,11 +79,17 @@ impl Controller {
     pub fn clear(&mut self) {
         self.loaded = None;
         self.unknown = false;
+        self.resync = false;
     }
 
     /// The lighting is no longer known: the next event sends its target, whatever it is.
     pub fn forget(&mut self) {
         self.unknown = true;
+    }
+
+    /// Back on the console: send the next target even if it matches what was last loaded.
+    pub fn resync(&mut self) {
+        self.resync = true;
     }
 
     /// True while the lighting may be away from the base profile because of PowerTamer.

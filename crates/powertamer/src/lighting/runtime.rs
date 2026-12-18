@@ -25,6 +25,8 @@ enum Event {
     Display(DisplayState),
     /// Whether this session is the one shown on the physical console (ADR 0032 §6).
     Console(bool),
+    /// The machine is suspending: the display state is unknown until a fresh one arrives.
+    Suspend,
     Shutdown(Sender<()>),
 }
 
@@ -94,6 +96,7 @@ impl LightingHandle {
                     match event {
                         Event::Display(state) => engine.on_display(state),
                         Event::Console(console) => engine.on_console(console),
+                        Event::Suspend => engine.on_suspend(),
                         Event::Shutdown(ack) => {
                             engine.shutdown();
                             let _ = ack.send(());
@@ -116,6 +119,12 @@ impl LightingHandle {
     /// Non-blocking: this session became, or stopped being, the one shown on the console.
     pub fn console(&self, console: bool) {
         let _ = self.tx.send(Event::Console(console));
+    }
+
+    /// Non-blocking: the machine is suspending. Nothing is sent until a fresh display state
+    /// arrives after resume (ADR 0032 §4: night first).
+    pub fn suspend(&self) {
+        let _ = self.tx.send(Event::Suspend);
     }
 
     /// The user chose Quit: the owed restore is paid at exit, within `SHUTDOWN_WAIT`.
@@ -178,7 +187,8 @@ fn outcome_code(outcome: &LoadOutcome) -> &'static str {
     }
 }
 
-/// False for the errors raised before the load packet is written: OpenRGB did not change.
+/// False only for errors known to happen before the load packet is written (OpenRGB did not
+/// change); anything else is treated as possibly sent.
 fn may_have_sent(err: &ClientError) -> bool {
     !matches!(
         err,
@@ -288,17 +298,26 @@ impl<B: Backend> Engine<B> {
     }
 
     /// A session that is not on the console sends nothing. Another session may change the
-    /// lighting meanwhile, so coming back to the console forgets what was last loaded and
-    /// applies the current target once the display state is known.
+    /// lighting meanwhile, so coming back to the console sends the current target once a
+    /// display state is known. Leaving the console forgets the display state: a state kept
+    /// from before could be stale, and the lights must not come on while the displays are off.
+    /// A display state received while in the background still counts.
     fn on_console(&mut self, console: bool) {
         if console == self.console {
             return;
         }
         self.console = console;
         if console {
-            self.controller.forget();
+            self.controller.resync();
             self.evaluate();
+        } else {
+            self.observed.display_off = None;
         }
+    }
+
+    /// Suspend: the display state is unknown until a fresh one arrives after resume.
+    fn on_suspend(&mut self) {
+        self.observed.display_off = None;
     }
 
     fn evaluate(&mut self) {
@@ -381,7 +400,13 @@ impl<B: Backend> Engine<B> {
 
     /// Final restore on quit, bounded by the client timeouts. It pays the debt that is owed,
     /// whichever base profile that was, including one found in the journal at start.
+    /// A background or remote session sends nothing, even at a user quit: the debt stays in
+    /// the journal for the next start on the console (ADR 0032 §6).
     fn shutdown(&mut self) {
+        if !self.console {
+            self.log("lighting_shutdown_restore", "not_console");
+            return;
+        }
         // An unreadable journal may hold a debt: the configured base profile is owed.
         let journaled = load_state(&self.state_path).map_or_else(
             |()| self.config.base_profile.clone(),
@@ -781,6 +806,80 @@ mod tests {
         assert!(calls.borrow().is_empty());
         engine.on_console(true);
         assert_eq!(*calls.borrow(), vec!["Jour"]);
+        assert_eq!(read_state(&state).owed_base, None);
+    }
+
+    #[test]
+    fn a_quit_from_a_background_or_remote_session_sends_nothing() {
+        let (mut engine, (calls, _), state) = engine("remote-quit");
+        engine.on_display(DisplayState::Off);
+        engine.on_console(false);
+        engine.shutdown();
+        assert_eq!(*calls.borrow(), vec!["Nuit"]);
+        assert_eq!(read_state(&state).owed_base.as_deref(), Some("Jour"));
+    }
+
+    #[test]
+    fn only_a_user_quit_waits_for_the_final_restore() {
+        let (tx, rx) = mpsc::channel();
+        // Installer WM_CLOSE, update, panic: nothing is asked of the worker.
+        drop(LightingHandle {
+            tx: tx.clone(),
+            restore_at_exit: false,
+        });
+        assert!(rx.try_recv().is_err());
+        // A user quit followed by WM_ENDSESSION keeps the debt.
+        let mut handle = LightingHandle {
+            tx: tx.clone(),
+            restore_at_exit: false,
+        };
+        handle.restore_on_user_quit();
+        handle.keep_debt_for_next_start();
+        drop(handle);
+        assert!(rx.try_recv().is_err());
+        // A user quit asks for the final restore.
+        let acker = std::thread::spawn(move || match rx.recv() {
+            Ok(Event::Shutdown(ack)) => ack.send(()).is_ok(),
+            _ => false,
+        });
+        let mut handle = LightingHandle {
+            tx,
+            restore_at_exit: false,
+        };
+        handle.restore_on_user_quit();
+        drop(handle);
+        assert!(acker.join().unwrap());
+    }
+
+    #[test]
+    fn a_display_state_kept_from_before_the_background_is_not_trusted() {
+        let (mut engine, (calls, _), _) = engine("stale-display");
+        engine.on_display(DisplayState::On);
+        engine.on_console(false);
+        // Displays went off while this session was away, and it heard nothing.
+        engine.on_console(true);
+        assert!(calls.borrow().is_empty());
+        engine.on_display(DisplayState::Off);
+        assert_eq!(*calls.borrow(), vec!["Nuit"]);
+    }
+
+    #[test]
+    fn suspend_forgets_the_display_state() {
+        let (mut engine, (calls, _), _) = engine("suspend");
+        engine.on_display(DisplayState::On);
+        engine.on_suspend();
+        engine.on_console(false);
+        engine.on_console(true);
+        assert!(calls.borrow().is_empty());
+    }
+
+    #[test]
+    fn coming_back_to_the_console_owes_no_restore_by_itself() {
+        let (mut engine, (calls, _), state) = engine("resync-owes-nothing");
+        engine.console = false;
+        engine.on_console(true);
+        engine.shutdown();
+        assert!(calls.borrow().is_empty());
         assert_eq!(read_state(&state).owed_base, None);
     }
 

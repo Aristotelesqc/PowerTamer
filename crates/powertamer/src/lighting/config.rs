@@ -30,9 +30,15 @@ pub struct Rule {
 pub struct LightingConfig {
     pub schema_version: u32,
     pub enabled: bool,
+    /// Advanced setting (ADR 0032 §11, #382): absent means the default port.
+    #[serde(default = "default_port")]
     pub port: u16,
     pub base_profile: Option<String>,
     pub rules: Vec<Rule>,
+}
+
+const fn default_port() -> u16 {
+    DEFAULT_PORT
 }
 
 impl Default for LightingConfig {
@@ -120,6 +126,12 @@ mod tests {
         let config = LightingConfig::default();
         assert!(!config.enabled && config.base_profile.is_none() && config.rules.is_empty());
         assert!(config.validate().is_ok());
+    }
+
+    #[test]
+    fn a_missing_port_means_the_default_port() {
+        let text = r#"{"schema_version":1,"enabled":false,"base_profile":null,"rules":[]}"#;
+        assert_eq!(LightingConfig::parse(text).unwrap().port, DEFAULT_PORT);
     }
 
     #[test]

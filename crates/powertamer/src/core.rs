@@ -1150,6 +1150,9 @@ impl crate::platform::window::WindowObserver for MonitorRuntime {
             }
             Observation::Suspend => {
                 self.cached_display_state = None;
+                if let Some(lighting) = &self.lighting {
+                    lighting.suspend();
+                }
                 if let Some(cmd) = self.cancel_lock_timer(logger, "suspend", false) {
                     cmds.push(cmd);
                 }
@@ -1609,10 +1612,17 @@ pub fn run(
         Arc::clone(&logger),
     );
     if let (Ok(config_dir), Ok(journal_dir)) = &lighting_dirs {
+        // ADR 0032 §6: only the session attached to the physical console drives the lights.
+        // Unknown counts as not on the console; a later ConsoleConnect turns it on.
+        let on_console = !state.is_remote_or_disconnected()
+            && auth
+                .own_session_id
+                .zip(auth.active_console_session_id)
+                .is_some_and(|(own, console)| own == console);
         runtime.set_lighting(crate::lighting::runtime::LightingHandle::start(
             config_dir,
             journal_dir,
-            !state.is_remote_or_disconnected(),
+            on_console,
             Arc::clone(&logger),
         ));
     }
