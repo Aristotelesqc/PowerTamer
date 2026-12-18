@@ -45,7 +45,9 @@ export function updatesContext(snapshot: SectionSnapshot): UpdatesContext | unde
   if (!isObject(value) || typeof value.phase !== 'string') return;
   const progress = value.progress;
   return {
-    unavailable_reason: typeof value.unavailable_reason === 'string' ? value.unavailable_reason : null,
+    // Only an explicit null means the updater can act; anything else stays unavailable (fail closed).
+    unavailable_reason: value.unavailable_reason === null ? null
+      : typeof value.unavailable_reason === 'string' ? value.unavailable_reason : 'unknown',
     installed: build(value.installed),
     phase: value.phase,
     target: build(value.target),
@@ -66,7 +68,7 @@ function percent({ received_bytes, total_bytes }: NonNullable<UpdatesContext['pr
  * What the status card says: a headline that names the state and an optional detail. The core decides
  * eligibility (ADR 0006); this only words the state it reports.
  */
-export function updatesStatus(context: UpdatesContext): { title: Message; detail?: Message } {
+export function updatesStatus(context: UpdatesContext, mode?: string): { title: Message; detail?: Message } {
   const reason = context.unavailable_reason;
   if (reason !== null) {
     if (unavailableReasons.includes(reason)) {
@@ -101,7 +103,12 @@ export function updatesStatus(context: UpdatesContext): { title: Message; detail
       if (!label) return { title };
       return {
         title,
-        detail: { key: context.blocked_by.length ? 'general-updates-staged-waiting' : 'general-updates-staged-detail', args: { label } },
+        // Only Automatic installs by itself once the safety checks pass; the other modes wait for the user.
+        detail: {
+          key: !context.blocked_by.length ? 'general-updates-staged-detail'
+            : mode === 'automatic' ? 'general-updates-staged-waiting' : 'general-updates-staged-blocked',
+          args: { label },
+        },
       };
     case 'error': {
       const code = context.error_code;
@@ -129,4 +136,5 @@ export const updatesMessageSignatures: Readonly<Record<string, readonly string[]
   'general-updates-verifying-detail': ['label'],
   'general-updates-staged-detail': ['label'],
   'general-updates-staged-waiting': ['label'],
+  'general-updates-staged-blocked': ['label'],
 };

@@ -12,8 +12,8 @@
     busy: boolean;
     patch: PatchSetting;
   } = $props();
-  const status = $derived(updatesStatus(context));
   const modeSetting = $derived(snapshot.desired_settings.values.update_mode);
+  const status = $derived(updatesStatus(context, typeof modeSetting?.value === 'string' ? modeSetting.value : undefined));
   // The mode only changes something once the updater can act on this build.
   const showMode = $derived(context.unavailable_reason === null && !!modeSetting);
   const modeReason = $derived(modeSetting ? readOnlyReason(snapshot, modeSetting, 'updates.set_mode') : undefined);
@@ -34,18 +34,21 @@
   }
 </script>
 
-<div class="status" role="status" data-update-phase={context.unavailable_reason === null ? context.phase : 'unavailable'}>
+<div class="status" data-update-phase={context.unavailable_reason === null ? context.phase : 'unavailable'}>
   <SettingsCard title={format(status.title)} description={status.detail && format(status.detail)}>
     {#snippet icon()}<span class="pt-card-glyph">&#xE895;</span>{/snippet}
   </SettingsCard>
 </div>
+<!-- Announce only the headline, so a download in progress does not re-read the whole card. -->
+<div class="u-sr-only" role="status" aria-live="polite" aria-atomic="true">{format(status.title)}</div>
 {#if showMode}
   <div class="mode" data-setting="update_mode" tabindex="-1">
     <RadioGroup title={t('general-updates-mode')} description={modeReason && t(modeReason)}
       value={mode} options={modeOptions} disabled={!!modeReason} {busy}
       onRequestChange={async (value) => {
         if (modeReason) return;
-        await patch(snapshot, 'update_mode', { op: 'override', value });
+        // Ask me is the default: inherit it so Restore defaults has nothing left to restore.
+        await patch(snapshot, 'update_mode', value === 'ask' ? { op: 'inherit' } : { op: 'override', value });
       }} />
   </div>
 {/if}

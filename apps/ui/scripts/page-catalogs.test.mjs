@@ -244,12 +244,23 @@ test('the updates status words every reported state and has both catalogs', () =
   assert.deepEqual(updatesStatus({ ...ready, phase: 'downloading', target, progress: { received_bytes: 1, total_bytes: 0 } }).detail,
     { key: 'general-updates-build', args: { label: 'v0.2.0-dev.42' } });
   assert.equal(updatesStatus({ ...ready, phase: 'staged', target }).detail.key, 'general-updates-staged-detail');
-  assert.equal(updatesStatus({ ...ready, phase: 'staged', target, blocked_by: ['lease'] }).detail.key, 'general-updates-staged-waiting');
+  // Held by a safety check: only Automatic installs by itself afterwards.
+  assert.equal(updatesStatus({ ...ready, phase: 'staged', target, blocked_by: ['lease'] }, 'automatic').detail.key,
+    'general-updates-staged-waiting');
+  assert.equal(updatesStatus({ ...ready, phase: 'staged', target, blocked_by: ['lease'] }, 'ask').detail.key,
+    'general-updates-staged-blocked');
   assert.equal(updatesStatus({ ...ready, phase: 'error', error_code: 'update_network_error' }).detail.key,
     'general-updates-update-network-error');
   assert.equal(updatesStatus({ ...ready, phase: 'error', error_code: 'update_future' }).detail.key, 'general-updates-error-other');
   assert.deepEqual(updatesStatus({ ...ready, phase: 'future_phase' }), { title: { key: 'general-updates-phase-unknown' } });
   assert.equal(updatesContext({ ...general, observed_context: { locale_scope: 'all_surfaces' } }), undefined);
+  // A missing or malformed reason fails closed instead of reading as "the updater can act".
+  const malformed = (unavailable_reason) => ({
+    ...general, observed_context: { ...general.observed_context, updates: { ...general.observed_context.updates, unavailable_reason } },
+  });
+  assert.equal(updatesContext(malformed(undefined)).unavailable_reason, 'unknown');
+  assert.equal(updatesContext(malformed(42)).unavailable_reason, 'unknown');
+  assert.equal(updatesContext(malformed(null)).unavailable_reason, null);
 
   for (const locale of ['en', 'fr']) {
     const keys = signatures(locale);
