@@ -60,6 +60,7 @@ marks a change that is accepted but not yet in effect.
 | [0029](0029-pr-mock-preview-launcher.md) Build manager, multi-source mock preview launcher, and dual-mode installation | accepted | — |
 | [0030](0030-monitor-layout-write.md) Monitor layout write | accepted | — |
 | [0031](0031-monitor-facts-and-vcp-probes.md) Monitor facts and VCP support probes | accepted | — |
+| [0035](0035-command-line-client.md) Command-line interpreter `pwrtmr.exe` | proposed, not in force | — (extends 0006 §§1–2; would supersede in part the command names in 0005 §§3, 6 if accepted with decision 1A or 1B) |
 
 ## Process and repository
 
@@ -503,3 +504,7 @@ Not in force until accepted.
 - [ADR 0024](0024-tray-menu-composition.md): the core renders the tray menu with
   Windows.UI.Composition (XAML menu acrylic, corners, shadow, stroke and motion), falling
   back to the GDI renderer and then the classic menu (#206).
+- [ADR 0035](0035-command-line-client.md): `pwrtmr.exe`, a console command-line interpreter
+  with no engine logic, talks to the running core over the pipe or launches `powertamer.exe`
+  through an internal one-request channel; shared quit routine with a restoration outcome, `start`,
+  `open`, one exit-code table, generated `docs/cli.md` (#341).

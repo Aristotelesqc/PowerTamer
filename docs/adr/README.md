@@ -44,6 +44,7 @@ a rule, read its source sections here.
 ## Under review
 
 - [ADR 0024: Tray menu rendered with Windows.UI.Composition](0024-tray-menu-composition.md) (proposed, 2026-12-11, #206)
+- [ADR 0035: `pwrtmr.exe`, the command-line interpreter for PowerTamer](0035-command-line-client.md) (proposed, 2026-12-18, #341)
 
 ## Writing a new ADR
 
