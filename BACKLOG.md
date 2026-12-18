@@ -404,7 +404,7 @@ None.
 
 Open pull requests that say `No issue:`:
 
-- [#303](https://github.com/Aristotelesqc/PowerTamer/pull/303) fix(ui): align cards, headings, expanders and controls with WinUI (draft)
+- [#303](https://github.com/Aristotelesqc/PowerTamer/pull/303) fix(ui): align cards, headings, expanders and controls with WinUI
 
 ## Anomalies
 
