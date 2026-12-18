@@ -84,11 +84,11 @@ impl Config {
         self.lane.clone().try_acquire_owned().ok()
     }
 
-    /// Lighting settings at core start. Unreadable or missing settings mean "off".
-    pub(crate) fn startup_lighting(&self) -> crate::lighting::config::LightingConfig {
+    /// Lighting settings at core start. Missing settings mean "off"; the caller logs an
+    /// unreadable file and starts off.
+    pub(crate) fn startup_lighting(&self) -> io::Result<crate::lighting::config::LightingConfig> {
         self.load(Section::Lighting)
             .map(|values| crate::lighting::config::LightingConfig::from_values(&values))
-            .unwrap_or_default()
     }
 
     pub(crate) fn startup_keep_awake(&self) -> Result<Option<bool>, &io::Error> {

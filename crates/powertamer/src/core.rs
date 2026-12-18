@@ -1573,10 +1573,21 @@ pub fn run(
             .zip(auth.active_console_session_id)
             .is_some_and(|(own, console)| own == console);
     let lighting = lighting_journal_dir.as_ref().ok().and_then(|journal_dir| {
-        let config = section_config
+        // Unreadable settings start the integration off; the page shows them as unreadable.
+        let config = match section_config
             .as_deref()
             .map(crate::pipe::real::Config::startup_lighting)
-            .unwrap_or_default();
+        {
+            Some(Ok(config)) => config,
+            Some(Err(err)) => {
+                logger.warn(
+                    "lighting_config_rejected",
+                    &[("reason", FieldValue::Str(&format!("{:?}", err.kind())))],
+                );
+                crate::lighting::config::LightingConfig::default()
+            }
+            None => crate::lighting::config::LightingConfig::default(),
+        };
         crate::lighting::runtime::LightingHandle::start(
             config,
             journal_dir,

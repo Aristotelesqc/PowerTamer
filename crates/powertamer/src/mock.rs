@@ -130,22 +130,27 @@ impl MockStore {
         {
             return Err(unavailable(&reason));
         }
-        check_revision(section.snapshot.revision, params.expected_revision)?;
+        // Refresh and Retry don't depend on the snapshot the page holds (as in the real core).
         if params.action_id == "lighting.capture" {
+            check_revision(section.snapshot.revision, params.expected_revision)?;
             let name = params
                 .params
                 .as_object()
                 .filter(|args| args.len() == 1)
                 .and_then(|args| args.get("name"))
                 .and_then(Value::as_str)
-                .filter(|name| crate::lighting::client::valid_profile_name(name))
+                .filter(|name| crate::lighting::client::valid_capture_name(name))
                 .ok_or_else(|| RpcError::new(ErrorCode::InvalidParams))?
                 .to_owned();
             let context = &mut section.snapshot.observed_context;
-            if let Some(Value::Array(profiles)) = context.get_mut("profiles")
-                && !profiles.iter().any(|known| known == &json!(name))
-            {
-                profiles.push(json!(name));
+            // As the real client does, an existing name is refused and the list is unchanged.
+            let mut error = None;
+            if let Some(Value::Array(profiles)) = context.get_mut("profiles") {
+                if profiles.iter().any(|known| known == &json!(name)) {
+                    error = Some("name_exists");
+                } else {
+                    profiles.push(json!(name));
+                }
             }
             let seq = context
                 .get("last_capture")
@@ -155,7 +160,7 @@ impl MockStore {
                 + 1;
             context.insert(
                 "last_capture".into(),
-                json!({"seq": seq, "name": name, "error": null}),
+                json!({"seq": seq, "name": name, "error": error}),
             );
             section.snapshot.revision += 1;
         }
@@ -436,25 +441,27 @@ impl Scenario {
     }
 }
 
-/// Simulated `monitors.observed_context`, in the resident core's shape. Normal shows two
-/// unambiguous monitors and one clone-mode display; Unknown has not discovered yet; Degraded
-/// reports a failed enumeration; the other scenarios found no monitor.
 /// Simulated OpenRGB: reachable with a few profiles in the normal scenario.
 fn mock_lighting(scenario: Scenario) -> Value {
     if matches!(scenario, Scenario::Normal) {
         json!({
             "server": "reachable", "protocol_version": 6, "active_profile_supported": true,
             "profiles": ["Rainbow", "Static white", "All off", "Gaming"],
-            "last_load": null, "restore_owed": false, "last_capture": null,
+            "last_load": null, "active_profile": null, "restore_owed": false, "last_capture": null,
+            "console": true, "displays": "on",
         })
     } else {
         json!({
             "server": "unreachable", "protocol_version": null, "active_profile_supported": false,
-            "profiles": null, "last_load": null, "restore_owed": false, "last_capture": null,
+            "profiles": null, "last_load": null, "active_profile": null, "restore_owed": false,
+            "last_capture": null, "console": true, "displays": "on",
         })
     }
 }
 
+/// Simulated `monitors.observed_context`, in the resident core's shape. Normal shows two
+/// unambiguous monitors and one clone-mode display; Unknown has not discovered yet; Degraded
+/// reports a failed enumeration; the other scenarios found no monitor.
 fn mock_monitors(scenario: Scenario) -> serde_json::Map<String, Value> {
     use crate::monitors::identity::{
         AmbiguousDisplay, DiscoveredMonitor, DiscoverySnapshot, DisplayMode, MonitorDetails,

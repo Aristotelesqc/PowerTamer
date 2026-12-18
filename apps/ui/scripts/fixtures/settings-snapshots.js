@@ -97,7 +97,8 @@ export function realSettingsSnapshots(connection_epoch = '1') {
       display_off_profile: setting('', 0, 'hardware_baseline'),
     }, {
       server: 'reachable', protocol_version: 6, active_profile_supported: true,
-      profiles: ['Day', 'Night'], last_load: null, restore_owed: false, last_capture: null,
+      profiles: ['Day', 'Night'], last_load: null, active_profile: null, restore_owed: false, last_capture: null,
+      console: true, displays: 'on',
     }, [action('lighting.refresh'), action('lighting.retry'), action('lighting.capture')]),
     tiers: snapshot('tiers', Object.fromEntries(Object.entries({
       enabled: false, drowsy_dwell_sec: 120, drowsy_enter_core_pct: 25, drowsy_exit_core_pct: 50,

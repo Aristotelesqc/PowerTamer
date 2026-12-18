@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::sync::watch;
 
-use super::client::{Client, ClientError, LoadOutcome, Timeouts, valid_profile_name};
+use super::client::{Client, ClientError, LoadOutcome, Timeouts, valid_capture_name};
 use super::config::LightingConfig;
 use super::resolve::{Controller, Observed};
 use crate::events::DisplayState;
@@ -50,10 +50,19 @@ pub struct Status {
     /// Outcome code of the last load: `verified`, `requested_unverified`,
     /// `active_profile_differs` or an error code.
     pub last_load: Option<&'static str>,
+    /// The profile OpenRGB reported as active after the last load, when it reported one
+    /// (ADR 0032 §5, §7). Cleared when the last load could not be verified.
+    pub active_profile: Option<String>,
     pub restore_owed: bool,
     /// The last capture request: its number, its name and its error code. The number grows
     /// with every request, so a repeated name and outcome still reads as a new result.
     pub last_capture: Option<Capture>,
+    /// Whether this session is the one shown on the PC's screen: only that session changes the
+    /// lighting, so the page can say why Retry does nothing elsewhere (ADR 0032 §6).
+    pub console: bool,
+    /// The displays as last observed: `on`, `off`, or empty while unknown (after start, resume
+    /// or a console change). Retry waits for `on`.
+    pub displays: &'static str,
 }
 
 /// Outcome of one capture request (`lighting.capture`).
@@ -72,10 +81,13 @@ impl Status {
             "active_profile_supported": self.active_profile_supported,
             "profiles": self.profiles,
             "last_load": self.last_load,
+            "active_profile": self.active_profile,
             "restore_owed": self.restore_owed,
             "last_capture": self.last_capture.as_ref().map(|capture| json!({
                 "seq": capture.seq, "name": capture.name, "error": capture.error,
             })),
+            "console": self.console,
+            "displays": if self.displays.is_empty() { "unknown" } else { self.displays },
         }) else {
             unreachable!("static object literal")
         };
@@ -120,7 +132,7 @@ impl LightingLink {
 
     /// Asks OpenRGB to save its current lighting under `name`. Explicit user action only.
     pub fn capture(&self, name: &str) -> bool {
-        valid_profile_name(name) && self.tx.send(Event::Capture(name.to_owned())).is_ok()
+        valid_capture_name(name) && self.tx.send(Event::Capture(name.to_owned())).is_ok()
     }
 }
 
@@ -160,6 +172,7 @@ impl LightingHandle {
             .spawn(move || {
                 let mut engine = Engine::new(config, state_path, RealBackend, logger, status_tx);
                 engine.console = console;
+                engine.publish_session();
                 engine.startup(owed);
                 while let Ok(event) = rx.recv() {
                     match event {
@@ -290,6 +303,15 @@ fn outcome_code(outcome: &LoadOutcome) -> &'static str {
     }
 }
 
+/// The profile OpenRGB reported as active after loading `target`, when it reported one.
+fn active_after(outcome: &LoadOutcome, target: &str) -> Option<String> {
+    match outcome {
+        LoadOutcome::Verified => Some(target.to_owned()),
+        LoadOutcome::RequestedUnverified => None,
+        LoadOutcome::Mismatch(active) => Some(active.clone()),
+    }
+}
+
 /// False only for errors known to happen before the load packet is written (OpenRGB did not
 /// change); anything else is treated as possibly sent.
 fn may_have_sent(err: &ClientError) -> bool {
@@ -346,13 +368,33 @@ impl<B: Backend> Engine<B> {
         }
     }
 
-    /// The base profile the journal says is owed. An unreadable journal owes the configured base
-    /// profile (ADR 0032 §5).
+    /// The base profile owed according to the journal, paid with the user's current base
+    /// profile whenever one is set (ADR 0032 §5). An unreadable journal owes the configured base
+    /// profile.
     fn journal_debt(&self) -> Option<String> {
         load_state(&self.state_path).map_or_else(
             |()| self.config.base_profile.clone(),
-            |state| state.owed_base,
+            |state| {
+                state
+                    .owed_base
+                    .map(|journaled| self.config.base_profile.clone().unwrap_or(journaled))
+            },
         )
+    }
+
+    /// Publishes which session this is and what is known of the displays, so the page can say
+    /// why Retry waits.
+    fn publish_session(&self) {
+        let console = self.console;
+        let displays = match self.observed.display_off {
+            Some(true) => "off",
+            Some(false) => "on",
+            None => "",
+        };
+        self.update(|status| {
+            status.console = console;
+            status.displays = displays;
+        });
     }
 
     fn journal_owes(&self) -> bool {
@@ -389,13 +431,14 @@ impl<B: Backend> Engine<B> {
     /// The page sees the outcome once the controller and the journal have moved.
     fn try_restore(&mut self, base: &str, event: &str) -> bool {
         match self.backend.load(self.config.port, base) {
-            Ok(LoadOutcome::Mismatch(_)) => {
+            Ok(LoadOutcome::Mismatch(active)) => {
                 // The real lighting is unknown: the next target is sent whatever it is.
                 self.controller.forget();
                 self.log(event, "active_profile_differs");
                 self.update(|status| {
                     status.server = "reachable";
                     status.last_load = Some("active_profile_differs");
+                    status.active_profile = Some(active);
                     status.restore_owed = true;
                 });
                 false
@@ -410,10 +453,12 @@ impl<B: Backend> Engine<B> {
                     self.log(event, "journal_clear_failed");
                 }
                 let code = outcome_code(&outcome);
+                let active = active_after(&outcome, base);
                 self.log(event, code);
                 self.update(|status| {
                     status.server = "reachable";
                     status.last_load = Some(code);
+                    status.active_profile = active;
                     status.restore_owed = !cleared;
                 });
                 true
@@ -426,6 +471,7 @@ impl<B: Backend> Engine<B> {
                 self.update(|status| {
                     status.server = server_state(&err);
                     status.last_load = Some(err.code());
+                    status.active_profile = None;
                     status.restore_owed = true;
                 });
                 false
@@ -435,14 +481,11 @@ impl<B: Backend> Engine<B> {
 
     /// Core start: an owed restore waits for the first display state (ADR 0032 §4, priority rule 5), so
     /// nothing is sent before it is known. `on_display` pays the debt when the displays are on.
-    /// The restore target is the user's current base profile when the integration is on, so a
-    /// base chosen since the debt was written is the one paid (ADR 0032 section 5).
+    /// The restore target is the user's current base profile whenever one is set, with the
+    /// integration on or off, so a base chosen since the debt was written is the one paid
+    /// (ADR 0032 section 5). The journaled one is used only when no base is set now.
     fn startup(&mut self, owed: OwedState) {
-        let current = self
-            .config
-            .enabled
-            .then(|| self.config.base_profile.clone())
-            .flatten();
+        let current = self.config.base_profile.clone();
         self.pending_restore = owed.owed_base.map(|journaled| current.unwrap_or(journaled));
         if self.pending_restore.is_some() {
             self.update(|status| status.restore_owed = true);
@@ -462,6 +505,7 @@ impl<B: Backend> Engine<B> {
             DisplayState::On => self.observed.display_off = Some(false),
             DisplayState::Dimmed => return,
         }
+        self.publish_session();
         self.evaluate();
     }
 
@@ -475,17 +519,20 @@ impl<B: Backend> Engine<B> {
             return;
         }
         self.console = console;
+        if !console {
+            self.observed.display_off = None;
+        }
+        self.publish_session();
         if console {
             self.controller.resync();
             self.evaluate();
-        } else {
-            self.observed.display_off = None;
         }
     }
 
     /// Suspend: the display state is unknown until a fresh one arrives after resume.
     fn on_suspend(&mut self) {
         self.observed.display_off = None;
+        self.publish_session();
     }
 
     fn evaluate(&mut self) {
@@ -620,6 +667,7 @@ impl<B: Backend> Engine<B> {
                 self.update(|status| {
                     status.server = "reachable";
                     status.last_load = Some("active_profile_differs");
+                    status.active_profile = Some(active);
                     status.restore_owed = true;
                 });
             }
@@ -629,11 +677,14 @@ impl<B: Backend> Engine<B> {
                     self.pending_restore = None;
                 }
                 let code = outcome_code(&outcome);
+                let active = active_after(&outcome, target);
                 self.log("lighting_load", code);
-                let owed = self.controller.restore_owed();
+                // A base load whose journal could not be cleared still owes the base.
+                let owed = self.controller.restore_owed() || self.pending_restore.is_some();
                 self.update(|status| {
                     status.server = "reachable";
                     status.last_load = Some(code);
+                    status.active_profile = active;
                     status.restore_owed = owed;
                 });
             }
@@ -662,6 +713,7 @@ impl<B: Backend> Engine<B> {
                 self.update(|status| {
                     status.server = server_state(&err);
                     status.last_load = Some(err.code());
+                    status.active_profile = None;
                     status.restore_owed = owed;
                 });
             }
@@ -1172,11 +1224,12 @@ mod tests {
         let (mut engine, (calls, fail), state, _) = engine("owed-failure");
         write_owed(&engine, &state);
         engine.startup(read_state(&state));
+        engine.on_display(DisplayState::Off);
         *fail.borrow_mut() = true;
         engine.on_display(DisplayState::On);
         *fail.borrow_mut() = false;
         engine.on_display(DisplayState::Off);
-        assert_eq!(*calls.borrow(), vec!["Nuit"]);
+        assert_eq!(*calls.borrow(), vec!["Nuit", "Nuit"]);
     }
 
     #[test]
@@ -1339,6 +1392,64 @@ mod tests {
         );
         // The repeated failure is still published, so the page can end the second attempt.
         assert!(seen.has_changed().unwrap());
+    }
+
+    #[test]
+    fn a_debt_is_paid_with_the_current_base_even_with_lighting_control_off() {
+        let (mut engine, (calls, _), state, _) = engine("debt-current-base");
+        assert!(engine.write_state(Some("Ancien")));
+        engine.config = LightingConfig {
+            base_profile: Some("Nouveau".into()),
+            ..LightingConfig::default()
+        };
+        engine.startup(read_state(&state));
+        engine.on_display(DisplayState::On);
+        assert_eq!(*calls.borrow(), vec!["Nouveau"]);
+        assert_eq!(read_state(&state).owed_base, None);
+    }
+
+    #[test]
+    fn retry_pays_a_journaled_debt_with_the_current_base() {
+        let (mut engine, (calls, _), state, _) = engine("retry-current-base");
+        engine.config = LightingConfig {
+            base_profile: Some("Nouveau".into()),
+            ..LightingConfig::default()
+        };
+        engine.on_display(DisplayState::On);
+        assert!(engine.write_state(Some("Ancien")));
+        engine.retry();
+        assert_eq!(*calls.borrow(), vec!["Nouveau"]);
+        assert_eq!(read_state(&state).owed_base, None);
+    }
+
+    #[test]
+    fn the_status_names_the_active_profile_only_when_openrgb_reported_one() {
+        let (mut engine, (_, fail), _, status) = engine("active-profile");
+        engine.on_display(DisplayState::Off);
+        assert_eq!(status.borrow().active_profile, None);
+        *engine.backend.mismatch.borrow_mut() = true;
+        engine.on_display(DisplayState::On);
+        assert_eq!(status.borrow().last_load, Some("active_profile_differs"));
+        assert_eq!(status.borrow().active_profile.as_deref(), Some("Nuit"));
+        *engine.backend.mismatch.borrow_mut() = false;
+        *fail.borrow_mut() = true;
+        engine.on_display(DisplayState::Off);
+        assert_eq!(status.borrow().active_profile, None);
+    }
+
+    #[test]
+    fn the_status_says_which_session_this_is_and_what_is_known_of_the_displays() {
+        let (mut engine, _, _, status) = engine("session-status");
+        engine.on_display(DisplayState::Off);
+        assert!(status.borrow().console);
+        assert_eq!(status.borrow().displays, "off");
+        engine.on_suspend();
+        assert_eq!(status.borrow().to_context()["displays"], "unknown");
+        engine.on_display(DisplayState::On);
+        assert_eq!(status.borrow().displays, "on");
+        engine.on_console(false);
+        assert!(!status.borrow().console);
+        assert_eq!(status.borrow().displays, "");
     }
 
     #[test]

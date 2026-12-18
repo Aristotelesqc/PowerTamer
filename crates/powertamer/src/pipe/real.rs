@@ -705,7 +705,11 @@ impl RealStore {
                     .unwrap_or("action_unavailable"),
             ));
         }
-        check_revision(snapshot.revision, params.expected_revision)?;
+        // Refresh and Retry don't depend on the snapshot the page holds, and every status
+        // publish bumps the revision: only Capture, which may fill in the base profile, checks it.
+        if params.action_id == "lighting.capture" {
+            check_revision(snapshot.revision, params.expected_revision)?;
+        }
         let link = self
             .lighting
             .clone()
