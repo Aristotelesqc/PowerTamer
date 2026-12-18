@@ -39,7 +39,7 @@ jobs:
             exit 0
           }
 
-          if [ "$EVENT_NAME" = "pull_request" ]; then
+          if [ "$EVENT_NAME" = "pull_request" ] && git cat-file -e "${PR_BASE_SHA}^{commit}" 2>/dev/null; then
             if [ -z "$PR_BASE_SHA" ] || ! git cat-file -e "${PR_BASE_SHA}^{commit}" 2>/dev/null; then
               run_all
             fi
@@ -66,6 +66,38 @@ jobs:
             echo "icons=true" >> "$GITHUB_OUTPUT"
           else
             echo "icons=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  machine-data:
+    name: Machine-specific data
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Unit tests
+        run: python3 -m unittest scripts/test_check_machine_data.py
+      - name: Scan new commits
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PUSH_BEFORE_SHA: ${{ github.event.before }}
+          PUSH_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" = "pull_request" ] && git cat-file -e "${PR_BASE_SHA}^{commit}" 2>/dev/null; then
+            python3 scripts/check-machine-data.py range "$PR_BASE_SHA" "$PR_HEAD_SHA"
+          elif [ "$EVENT_NAME" = "push" ] && [ -n "$PUSH_BEFORE_SHA" ] \
+            && [ "$PUSH_BEFORE_SHA" != "0000000000000000000000000000000000000000" ] \
+            && git cat-file -e "${PUSH_BEFORE_SHA}^{commit}" 2>/dev/null; then
+            python3 scripts/check-machine-data.py range "$PUSH_BEFORE_SHA" "$PUSH_SHA"
+          else
+            python3 scripts/check-machine-data.py tree HEAD
           fi
 
   rust:
@@ -191,7 +223,7 @@ jobs:
         run: |
           set -euo pipefail
           # Pull requests only: HEAD is the merge commit GitHub checks out for the pull request.
-          if [ "$EVENT_NAME" = "pull_request" ]; then
+          if [ "$EVENT_NAME" = "pull_request" ] && git cat-file -e "${PR_BASE_SHA}^{commit}" 2>/dev/null; then
             bash scripts/check-adr-digest.sh "$PR_BASE_SHA" "$PR_HEAD_SHA" HEAD
             python3 scripts/check-adr-digest-facts.py docs/adr
           else
@@ -212,11 +244,12 @@ jobs:
 
   gate:
     name: CI Gate
-    needs: [changes, rust, ui, icons, adr-digest, backlog-index]
+    needs: [changes, machine-data, rust, ui, icons, adr-digest, backlog-index]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     env:
       CHANGES_RESULT: ${{ needs.changes.result }}
+      MACHINE_DATA_RESULT: ${{ needs.machine-data.result }}
       RUST_RESULT: ${{ needs.rust.result }}
       UI_TRIGGERED: ${{ needs.changes.outputs.ui }}
       UI_RESULT: ${{ needs.ui.result }}
@@ -229,9 +262,10 @@ jobs:
         run: |
           set -euo pipefail
 
-          echo "changes=${CHANGES_RESULT} rust=${RUST_RESULT} ui=${UI_RESULT}(triggered=${UI_TRIGGERED}) icons=${ICONS_RESULT}(triggered=${ICONS_TRIGGERED}) adr-digest=${ADR_DIGEST_RESULT} backlog-index=${BACKLOG_INDEX_RESULT}"
+          echo "changes=${CHANGES_RESULT} machine-data=${MACHINE_DATA_RESULT} rust=${RUST_RESULT} ui=${UI_RESULT}(triggered=${UI_TRIGGERED}) icons=${ICONS_RESULT}(triggered=${ICONS_TRIGGERED}) adr-digest=${ADR_DIGEST_RESULT} backlog-index=${BACKLOG_INDEX_RESULT}"
 
           [ "$CHANGES_RESULT" = "success" ] || exit 1
+          [ "$MACHINE_DATA_RESULT" = "success" ] || exit 1
           [ "$RUST_RESULT" = "success" ] || exit 1
           [ "$ADR_DIGEST_RESULT" = "success" ] || exit 1
           [ "$BACKLOG_INDEX_RESULT" = "success" ] || exit 1
