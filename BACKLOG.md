@@ -510,17 +510,6 @@ Open pull requests that say `No issue:`:
 Label and link problems against the issue rules (docs/agents/issues-and-labels.md). They are mechanical checks, not verdicts: fix the issue, or ignore a false positive.
 
 - [#52](https://github.com/Aristotelesqc/PowerTamer/issues/52): status:review but no open pull request names it.
-- [#121](https://github.com/Aristotelesqc/PowerTamer/issues/121): sub-issue of \#119 but its body has no `Parent #119` line.
-- [#122](https://github.com/Aristotelesqc/PowerTamer/issues/122): sub-issue of \#119 but its body has no `Parent #119` line.
-- [#123](https://github.com/Aristotelesqc/PowerTamer/issues/123): sub-issue of \#119 but its body has no `Parent #119` line.
-- [#124](https://github.com/Aristotelesqc/PowerTamer/issues/124): sub-issue of \#119 but its body has no `Parent #119` line.
-- [#125](https://github.com/Aristotelesqc/PowerTamer/issues/125): sub-issue of \#119 but its body has no `Parent #119` line.
-- [#126](https://github.com/Aristotelesqc/PowerTamer/issues/126): sub-issue of \#119 but its body has no `Parent #119` line.
-- [#127](https://github.com/Aristotelesqc/PowerTamer/issues/127): sub-issue of \#119 but its body has no `Parent #119` line.
-- [#133](https://github.com/Aristotelesqc/PowerTamer/issues/133): sub-issue of \#27 but its body has no `Parent #27` line.
-- [#172](https://github.com/Aristotelesqc/PowerTamer/issues/172): sub-issue of \#170 but its body has no `Parent #170` line.
-- [#174](https://github.com/Aristotelesqc/PowerTamer/issues/174): sub-issue of \#23 but its body has no `Parent #23` line.
-- [#198](https://github.com/Aristotelesqc/PowerTamer/issues/198): sub-issue of \#27 but its body has no `Parent #27` line.
 - [#206](https://github.com/Aristotelesqc/PowerTamer/issues/206): sub-issue of \#170 but its body has no `Parent #170` line.
 - [#262](https://github.com/Aristotelesqc/PowerTamer/issues/262): sub-issue of \#16 but its body has no `Parent #16` line.
 - [#294](https://github.com/Aristotelesqc/PowerTamer/issues/294): sub-issue of \#16 but its body has no `Parent #16` line.
