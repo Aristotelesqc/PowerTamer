@@ -39,7 +39,7 @@ general-language-inherited = Langue héritée ({ $language })
 
 general-updates = Mises à jour
 general-updates-unavailable = Les mises à jour ne sont pas disponibles
-general-updates-unavailable-non_release_build = Ce build ne se met pas à jour lui-même
+general-updates-unavailable-non_release_build = Cette version ne se met pas à jour elle-même
 general-updates-unavailable-non_release_build-detail = Les builds locaux et ceux des pull requests ne sont pas publiés comme versions. Installez une version publiée pour recevoir les mises à jour.
 general-updates-unavailable-module_unimplemented = Les mises à jour ne sont pas encore disponibles
 general-updates-unavailable-module_unimplemented-detail = Cette version de PowerTamer ne peut pas rechercher ni installer de mises à jour.
