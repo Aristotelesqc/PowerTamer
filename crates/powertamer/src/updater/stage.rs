@@ -1,11 +1,14 @@
 //! Download, verify and stage an update archive (ADR 0009 §3, ADR 0036 §1).
 //!
-//! The archive streams into `updates\download\<filename>.partial` while its size and SHA-256 are
-//! checked against the signed manifest. Its entries are then extracted into
+//! The archive streams into `updates\download\<version>.zip.partial` while its size and SHA-256
+//! are checked against the signed manifest. Its entries are then extracted into
 //! `updates\staged\<version>.partial\`, each one checked against `files[]` (name, size, SHA-256)
-//! with nothing missing or extra. The channel's high-water marks are raised and saved, and only
-//! then does the folder become `updates\staged\<version>\`. Any failure deletes what this attempt
-//! wrote and leaves installed binaries, configuration and the marks as they were.
+//! with nothing missing or extra. The channel's high-water marks are raised and saved, every other
+//! staged build is deleted, and only then does the folder become `updates\staged\<version>\`.
+//! Any failure deletes what this attempt wrote and never touches installed binaries or
+//! configuration. A failure before the marks are saved leaves them as they were; a failure after
+//! that point leaves no staged build at all, so none sits below the marks, and a retry stages the
+//! same version again.
 
 use std::collections::HashMap;
 use std::fs;
@@ -133,6 +136,8 @@ fn download_inner(
 /// Extracts `archive` into `dest`, which must not exist, checking every entry against
 /// `files[]`. On failure `dest` is deleted.
 pub(crate) fn extract(archive: &Path, manifest: &Manifest, dest: &Path) -> Result<(), StageError> {
+    // Created before anything can fail, so the cleanup below only deletes what this call made.
+    fs::create_dir(dest)?;
     let result = extract_inner(archive, manifest, dest);
     if result.is_err() {
         let _ = fs::remove_dir_all(dest);
@@ -143,6 +148,10 @@ pub(crate) fn extract(archive: &Path, manifest: &Manifest, dest: &Path) -> Resul
 fn extract_inner(archive: &Path, manifest: &Manifest, dest: &Path) -> Result<(), StageError> {
     let invalid = || StageError::Update(UpdateError::ArchiveInvalid);
     let mut zip = ZipArchive::new(fs::File::open(archive)?).map_err(|_| invalid())?;
+    // `ZipArchive` keeps only the last of two records with one name, so refuse duplicates here,
+    // with any local header that disagrees with its central record, overlaps another entry or is
+    // missing from the central directory.
+    zip.validate_header_consistency().map_err(|_| invalid())?;
     // Every `files[]` entry exactly once and nothing else: the names are unique plain file
     // names (`Manifest::validate`), so an entry that matches one cannot leave `dest`.
     let mut expected: HashMap<&str, (u64, &str)> = manifest
@@ -153,7 +162,6 @@ fn extract_inner(archive: &Path, manifest: &Manifest, dest: &Path) -> Result<(),
     if zip.len() != expected.len() {
         return Err(invalid());
     }
-    fs::create_dir(dest)?;
     for index in 0..zip.len() {
         let mut entry = zip.by_index(index).map_err(|_| invalid())?;
         let name = entry.name().map_err(|_| invalid())?.into_owned();
@@ -212,7 +220,9 @@ pub(crate) fn stage(
     progress: &mut dyn FnMut(u64),
     verifying: &mut dyn FnMut(),
 ) -> Result<PathBuf, StageError> {
-    let archive = download_dir(data_dir).join(format!("{}.partial", manifest.archive.filename));
+    // Named from the SemVer-checked version, not the manifest's file name, which may still hold
+    // characters or device names that Windows treats specially.
+    let archive = download_dir(data_dir).join(format!("{}.zip.partial", manifest.version));
     download(transport, policy, manifest, &archive, progress)?;
     verifying();
     let staged = staged_dir(data_dir);
@@ -236,15 +246,42 @@ pub(crate) fn stage(
     }
     *persisted = raised;
 
+    // The marks now cover this build, so an older staged build would sit below them (ADR 0036
+    // §1). Delete every other entry before the rename, which can still fail, and on any failure
+    // delete the extracted folder too; a retry stages the same version again.
     let target = staged_build_dir(data_dir, &manifest.version);
-    remove_if_present(&target)?;
-    fs::rename(&partial, &target)?;
-    for entry in fs::read_dir(&staged)?.flatten() {
-        if entry.path() != target {
-            let _ = remove_if_present(&entry.path());
+    let promoted = (|| -> io::Result<()> {
+        for entry in fs::read_dir(&staged)? {
+            let path = entry?.path();
+            if path != partial {
+                remove_if_present(&path)?;
+            }
         }
+        rename_with_retry(&partial, &target)
+    })();
+    if let Err(error) = promoted {
+        let _ = fs::remove_dir_all(&partial);
+        return Err(error.into());
     }
     Ok(target)
+}
+
+/// Windows refuses to rename a folder while another process holds a file in it open, which an
+/// antivirus scan of the executables just written does for a moment (`ERROR_ACCESS_DENIED` or
+/// `ERROR_SHARING_VIOLATION`).
+fn rename_with_retry(from: &Path, to: &Path) -> io::Result<()> {
+    let mut attempt: u64 = 0;
+    loop {
+        match fs::rename(from, to) {
+            Err(error)
+                if cfg!(windows) && attempt < 5 && matches!(error.raw_os_error(), Some(5 | 32)) =>
+            {
+                attempt += 1;
+                std::thread::sleep(std::time::Duration::from_millis(200 * attempt));
+            }
+            result => return result,
+        }
+    }
 }
 
 fn remove_if_present(path: &Path) -> io::Result<()> {
@@ -268,12 +305,15 @@ pub(crate) fn run_stage(
     manifest: &Manifest,
     data_dir: &Path,
     persisted: &mut PersistedState,
+    publish: &mut dyn FnMut(&UpdaterState),
 ) -> Result<PathBuf, UpdateError> {
     updater
         .begin_download(manifest.archive.size_bytes)
         .map_err(|refused| refused.update_error().unwrap_or(UpdateError::InProgress))?;
+    publish(updater);
     let result = {
-        let updater_cell = std::cell::RefCell::new(&mut *updater);
+        // The two callbacks never nest, so the cell is never borrowed twice.
+        let cell = std::cell::RefCell::new((&mut *updater, &mut *publish));
         stage(
             transport,
             policy,
@@ -281,10 +321,14 @@ pub(crate) fn run_stage(
             data_dir,
             persisted,
             &mut |received| {
-                let _ = updater_cell.borrow_mut().record_progress(received);
+                let (state, publish) = &mut *cell.borrow_mut();
+                let _ = state.record_progress(received);
+                publish(state);
             },
             &mut || {
-                let _ = updater_cell.borrow_mut().finish_download();
+                let (state, publish) = &mut *cell.borrow_mut();
+                let _ = state.finish_download();
+                publish(state);
             },
         )
     };
@@ -582,15 +626,41 @@ mod tests {
         }
         let dir = TempDir::new("duplicate");
         let mut manifest = manifest_for(&archive);
+        // One expected file, so the entry count alone cannot catch the second record.
         manifest.files.truncate(1);
-        manifest.files.push(File {
-            path: "powertamer-ui.exe".into(),
-            size_bytes: CORE.len() as u64,
-            sha256: hex(CORE),
-        });
         let mut persisted = PersistedState::default();
         assert_eq!(
             code(stage_with(&dir, &archive, &manifest, &mut persisted)),
+            UpdateError::ArchiveInvalid
+        );
+        assert_untouched(&dir, &persisted);
+    }
+
+    #[test]
+    fn a_link_entry_is_refused() {
+        // The link's target text is the expected file's bytes, so only the link check refuses it.
+        let mut writer = zip::ZipWriter::new(io::Cursor::new(Vec::new()));
+        writer
+            .add_symlink(
+                "powertamer.exe",
+                std::str::from_utf8(CORE).unwrap(),
+                SimpleFileOptions::default(),
+            )
+            .unwrap();
+        writer
+            .start_file("powertamer-ui.exe", SimpleFileOptions::default())
+            .unwrap();
+        writer.write_all(UI).unwrap();
+        let archive = writer.finish().unwrap().into_inner();
+        let dir = TempDir::new("link");
+        let mut persisted = PersistedState::default();
+        assert_eq!(
+            code(stage_with(
+                &dir,
+                &archive,
+                &manifest_for(&archive),
+                &mut persisted
+            )),
             UpdateError::ArchiveInvalid
         );
         assert_untouched(&dir, &persisted);
@@ -644,6 +714,7 @@ mod tests {
             .unwrap();
         let mut transport = Scripted::default().body(URL, &archive);
         let mut persisted = PersistedState::default();
+        let mut seen = Vec::new();
         run_stage(
             &mut updater,
             &mut transport,
@@ -651,9 +722,13 @@ mod tests {
             &manifest,
             &dir.0,
             &mut persisted,
+            &mut |state| seen.push(state.phase()),
         )
         .unwrap();
         assert_eq!(updater.phase(), Phase::Staged);
+        // The caller sees `downloading` while the archive arrives, then `verifying`.
+        assert_eq!(seen.first(), Some(&Phase::Downloading));
+        assert_eq!(seen.last(), Some(&Phase::Verifying));
     }
 
     #[test]
@@ -681,6 +756,7 @@ mod tests {
                 &manifest,
                 &dir.0,
                 &mut persisted,
+                &mut |_| {},
             ),
             Err(UpdateError::ChecksumMismatch)
         );
