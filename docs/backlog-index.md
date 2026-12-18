@@ -1,6 +1,6 @@
 # Backlog index
 
-GitHub issues are the only tracking system (AGENTS.md, "Issues and labels"). The backlog index is
+GitHub issues are the only tracking system ([issue rules](agents/issues-and-labels.md)). The backlog index is
 a generated, read-only projection of them, so that an agent or a person can see the whole open
 backlog on one page instead of paging through GitHub.
 
@@ -17,7 +17,7 @@ body it reads only the `Parent #N` line; of a pull request body, only the issue 
 `Closes`, `Refs` and the like. It reads no comments and makes no judgement:
 
 - counts by status and by priority, each linked to the matching GitHub search;
-- workstreams: each parent issue with its open sub-issues (one level deep, as in AGENTS.md);
+- workstreams: each parent issue with its open sub-issues (one level deep, as in the issue rules);
 - one section per area, `## Area: <area>`, with the stable anchor `#area-<area>` (for example
   [`#area-monitors`](https://github.com/Aristotelesqc/PowerTamer/blob/backlog/BACKLOG.md#area-monitors)),
   plus `#area-none` for issues without an area. An issue with two areas is listed in both. Rows
@@ -27,7 +27,7 @@ body it reads only the `Parent #N` line; of a pull request body, only the issue 
   open pull request, as in a stack, does not count);
 - open pull requests that name no issue, split by whether they give a `No issue:` reason, and
   references to issues that are no longer open;
-- anomalies, as mechanical checks against AGENTS.md: no or several status labels, no area,
+- anomalies, as mechanical checks against the issue rules: no or several status labels, no area,
   several priorities, unknown `status:`, `area:` or `priority:` values; a GitHub sub-issue link
   without the matching `Parent #N` line, or the reverse; `status:review` with no open pull request
   naming the issue, or `status:backlog` with one (leaf issues only: a parent is named beside its

@@ -53,7 +53,7 @@ LINK_PATTERN = re.compile(
     re.IGNORECASE | re.MULTILINE,
 )
 
-# AGENTS.md: "A sub-issue's body names its parent (`Parent #N`)." Only this line of a body is read.
+# docs/agents/issues-and-labels.md: "A sub-issue's body names its parent (`Parent #N`)." Only this line of a body is read.
 PARENT_LINE_PATTERN = re.compile(r"^[\s>*_-]*Parent\b[\s:*_]*#(\d+)", re.IGNORECASE | re.MULTILINE)
 
 NO_ISSUE_PATTERN = re.compile(r"^\s*No issue:", re.MULTILINE)
@@ -341,7 +341,7 @@ def render(raw_issues: list[dict], raw_pulls: list[dict]) -> str:
         for n in stale:
             lines.append(f"- #{n}, named by {_pulls_cell(pulls_by_issue[n])}")
 
-    lines += ["", "## Anomalies", "", "Label and link problems against the rules in AGENTS.md (Issues and labels). They are "
+    lines += ["", "## Anomalies", "", "Label and link problems against the issue rules (docs/agents/issues-and-labels.md). They are "
               "mechanical checks, not verdicts: fix the issue, or ignore a false positive.", ""]
     anomalies = [i for i in issues if i["problems"]]
     if not anomalies:
