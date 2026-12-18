@@ -27,6 +27,7 @@ export function createOverlayController() {
       grid: 4,
       showGrid: true,
       showBounds: true,
+      measure: true, // Alt-hover selection; the workbench can switch it off as its own layer
       containers: ['nav', 'main', 'section', 'article'], // generic defaults; hosts pass their own selectors
       select: null,
     };
@@ -173,7 +174,7 @@ export function createOverlayController() {
     }
 
     function onPointer(event) {
-      if (!event.altKey) return;
+      if (!settings.measure || !event.altKey) return;
       const target = document.elementFromPoint(event.clientX, event.clientY);
       if (target && target !== selected) {
         selected = target;
@@ -191,9 +192,10 @@ export function createOverlayController() {
 
     const api = {
       configure(next = {}) {
-        for (const field of ['grid', 'showGrid', 'showBounds', 'containers']) {
+        for (const field of ['grid', 'showGrid', 'showBounds', 'measure', 'containers']) {
           if (next[field] !== undefined) settings[field] = next[field];
         }
+        if (!settings.measure && next.select === undefined) selected = null;
         if (next.select !== undefined) api.select(next.select);
         refresh();
         return api.describe();
@@ -207,6 +209,7 @@ export function createOverlayController() {
         return {
           grid: settings.showGrid ? settings.grid : null,
           containers: settings.showBounds ? boxes.filter((node) => node.style.display !== 'none').length : 0,
+          measure: settings.measure,
           selected: selected?.isConnected ? describeElement(selected) : null,
         };
       },

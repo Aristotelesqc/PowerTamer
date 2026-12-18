@@ -68,7 +68,9 @@ export async function runContracts({ only = [], url, outDir }) {
         await page.goto(new URL(contract.url, base).href);
         await page.waitForLoadState('networkidle');
         const source = readFileSync(join(uiRoot, 'scripts', contract.host), 'utf8');
-        const code = composeRunCode(source, { revision: 'local', command: `pnpm --dir apps/ui test:geometry -- --only ${contract.name}`, ...contract.options });
+        const code = composeRunCode(source, {
+          revision: 'local', command: `pnpm --dir apps/ui test:geometry -- --only ${contract.name}`, artifactDir: outDir, ...contract.options,
+        });
         const result = await (0, eval)(`(${code})`)(page);
         run.status = result?.status ?? result?.selfTest ?? 'fail';
         run.invariants = result?.summary?.length ?? 0;
