@@ -46,7 +46,8 @@ the `backlog` branch says when it was generated.
 `.github/workflows/backlog-index.yml` runs it on issue changes (opened, edited, closed, reopened,
 labeled, unlabeled, deleted, transferred), on pull request changes that can change a link
 (opened, edited, closed, reopened, draft state), every three hours, and on demand. The schedule
-catches what raises no event: sub-issue changes, and changes made with another workflow's token.
+catches what raises no event: sub-issue changes, changes made with another workflow's token, and
+pull requests from forks, which get a read-only token and are skipped.
 Runs are serialized. A run commits only when the content changed. The first run after this
 workflow reaches `dev` creates the `backlog` branch as an orphan branch holding only `BACKLOG.md`,
 like `ui-screenshots`.
