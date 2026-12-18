@@ -149,6 +149,14 @@ pub fn monitors_config_path(config_dir: &Path) -> PathBuf {
     config_dir.join("monitors.json")
 }
 
+/// Returns the path to the Monitors page view preferences (layout scale and alignment) inside
+/// `config_dir`. They stay out of `monitors.json`, which holds only the opt-in intent (ADR 0011),
+/// and their write lock (`monitors-view.lock`) stays clear of the core's shared `monitors.lock`.
+#[cfg(any(windows, test))]
+pub fn monitors_view_config_path(config_dir: &Path) -> PathBuf {
+    config_dir.join("monitors-view.json")
+}
+
 #[cfg(any(windows, test))]
 pub fn keep_awake_config_path(config_dir: &Path) -> PathBuf {
     config_dir.join("keep-awake.json")
@@ -217,6 +225,14 @@ mod tests {
         assert_eq!(
             monitors_config_lock_path(Path::new("config")),
             Path::new("config").join("monitors.lock")
+        );
+        // The page's view preferences and their lock never share a name with the opt-in store.
+        let view = monitors_view_config_path(Path::new("config"));
+        assert_eq!(view, Path::new("config").join("monitors-view.json"));
+        assert_ne!(view, monitors_config_path(Path::new("config")));
+        assert_ne!(
+            view.with_extension("lock"),
+            monitors_config_lock_path(Path::new("config"))
         );
     }
 }

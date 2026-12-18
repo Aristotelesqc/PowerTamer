@@ -5,7 +5,7 @@
   font-family: var(--font-text);
 }
 
-:root:has(.settings-title) {
+:root:has([data-settings-shell]) {
   scrollbar-gutter: stable;
 }
 

@@ -1,10 +1,14 @@
 # Resident and mock section pipe
 
-Launch `powertamer.exe` normally for real settings and observations. The resident core and
-`powertamer.exe --mock` use the same v1 session pipe, peer checks, framing and RPCs. Run one
-backend per session. The first listener owns the name. If the resident core cannot claim it,
-it logs `section_pipe_failed` and continues its existing background duties. Shut down the
-current backend before switching. `welcome.mode` identifies the connected backend.
+Launch `powertamer.exe` normally for real settings and observations. The resident core listens on
+the v1 session pipe `\\.\pipe\PowerTamer.Core.v1.s<session>`. `powertamer.exe --mock` uses the same
+peer checks, framing and RPCs on its own pipe, `\\.\pipe\PowerTamer.Mock.v1.s<session>.<tag>` ([ADR
+0018 §1](adr/0018-isolated-mock-instance.md#1-isolated-mock-named-pipe-namespace)), so a mock can
+run beside the resident core. `--mock-pipe=<tag>` picks the tag (1 to 32 ASCII letters, digits, `_`
+or `-`, case-insensitive; default `default`), and `powertamer-ui --mock-pipe=<tag>` connects to that
+mock. The first listener owns each name. If the resident core cannot claim its pipe, it logs
+`section_pipe_failed` and continues its existing background duties. `welcome.mode` identifies the
+connected backend.
 
 ## Resident data and settings
 
@@ -15,7 +19,7 @@ current backend before switching. `welcome.mode` identifies the connected backen
 | Keep-awake detections | `competing_keep_awake` is `null` before the sampler publishes. Each entry carries a tool ID, observed detection source, process presence and any readable saved settings, with source, confidence, freshness and observation time. An entry's `active` is `null` because process presence and saved settings cannot attribute a live Windows request. Reads that include this section request a one-shot refresh on the existing sampler. |
 | Status and Tiers observations | `presence`, `display_state` and `power_source` come from the core's Windows notifications and are `unknown` before evidence arrives. Session lock, console connection, remote connection, logon and suspend are nullable observations. `input_origin` is `unknown_origin`. `energy_saver`, `active_scheme`, `away_inhibitors`, `external_owners` and `cpu_metrics` are `null`. `pdh_sampler_state` is `unavailable` and `sampling_suspended` is `true`. |
 | Tiers settings and control | `tiers.json` holds the enable preference and the user settings validated by the mock. Every resident snapshot projects the saved preference as `tiers_enabled`. When the projected value changes, Status and the other sections advance their revisions and emit `section.changed` alongside Tiers. The effective tier and control mode are both `unavailable`, with cause `tier_engine_unimplemented`. The slice has no tier overrides, stream leases or verified applied settings. |
-| Monitors | Two settings in `monitors.json`. `layout_scale`: `physical` (default) draws the layout at the monitors' real size, `windows` in desktop pixels as Windows Settings does. `layout_anchor`: `start` (default), `center` or `end`, the edge of neighbouring monitors kept aligned when the layout is converted to real size and Windows shows no exact alignment (start is the top, or the left for monitors stacked vertically; end is the bottom, or the right). Both are set by the `monitors.set_layout_scale` and `monitors.set_layout_anchor` actions (argument `layout_scale` or `layout_anchor`). The monitor actions report `module_unimplemented`. `observed_context` publishes the monitor worker's latest discovery: `discovery` is `pending` before the first enumeration, `observed` after a successful one and `failed` with the Win32 code in `discovery_error` otherwise. `monitors` lists the unambiguous monitors (`resource_id`, `display_name`, `edid_model_id`, `physical_monitor_count`, and the display-only `monitor_name` from the EDID, `adapter_name` and `desktop_mode` with the virtual-desktop position `x` and `y`, `width`, `height`, `refresh_hz` and `rotation`, the degrees the monitor is turned clockwise from its native orientation (0, 90, 180 or 270; Windows turns the image counter-clockwise by the same angle), and `physical_size_mm` (`width`, `height`, from the EDID, in the panel's native orientation), each `null` when Windows does not report it, and also until a separate presentation worker has read them: the basic observation is published first and the details follow in a later Monitors revision, so they never delay recovery) and `ambiguous_displays` the outputs whose physical mapping cannot be proven (`display_name`, `physical_monitor_count`, `reason`). Both lists are `null` until a discovery succeeds. Discovery runs at startup and on display changes in the core that holds the monitor gate. The monitor actions report `module_unimplemented`, and the monitor and recovery paths continue to run independently of this pipe. |
+| Monitors | Two settings in `monitors-view.json` (kept apart from `monitors.json`, the opt-in file, and locked by its own `monitors-view.lock`). `layout_scale`: `physical` (default) draws the layout at the monitors' real size, `windows` in desktop pixels as Windows Settings does. `layout_anchor`: `start` (default), `center` or `end`, the edge of neighbouring monitors kept aligned when the layout is converted to real size and Windows shows no exact alignment (start is the top, or the left for monitors stacked vertically; end is the bottom, or the right). Both are set by the `monitors.set_layout_scale` and `monitors.set_layout_anchor` actions (argument `layout_scale` or `layout_anchor`). The monitor actions report `module_unimplemented`. `observed_context` publishes the monitor worker's latest discovery: `discovery` is `pending` before the first enumeration, `observed` after a successful one and `failed` with the Win32 code in `discovery_error` otherwise. `monitors` lists the unambiguous monitors (`resource_id`, `display_name`, `edid_model_id`, `physical_monitor_count`, and the display-only `monitor_name` from the EDID, `adapter_name` and `desktop_mode` with the virtual-desktop position `x` and `y`, `width`, `height`, `refresh_hz` and `rotation`, the degrees the monitor is turned clockwise from its native orientation (0, 90, 180 or 270; Windows turns the image counter-clockwise by the same angle), and `physical_size_mm` (`width`, `height`, from the EDID, in the panel's native orientation), each `null` when Windows does not report it, and also until a separate presentation worker has read them: the basic observation is published first and the details follow in a later Monitors revision, so they never delay recovery) and `ambiguous_displays` the outputs whose physical mapping cannot be proven (`display_name`, `physical_monitor_count`, `reason`). Both lists are `null` until a discovery succeeds. Discovery runs at startup and on display changes in the core that holds the monitor gate. The monitor actions report `module_unimplemented`, and the monitor and recovery paths continue to run independently of this pipe. |
 | CPU, GPU and Profiles | The reserved sections return `module_unimplemented`. |
 
 The resident backend accepts baseline patches and the setter actions for locale, keep-awake and
@@ -73,13 +77,15 @@ uses its existing uncertain-write and resync flow after a connection timeout.
 
 ## Mock backend
 
-The Windows core's `--mock` mode serves the first-page section contracts from memory on the
-session pipe specified in [ADR 0006](adr/0006-contracts-protocol-mock.md). It starts before the
-normal core initializes its power, monitor, configuration or journal code. Stop the mock from its
-launching terminal. A second pipe server in the session fails to start while the name is held.
-The mode is compiled into every Windows build, release included, so a packaged settings window
-can be exercised against it. `--help` does not list it, and it cannot be combined with any other
-action or directory option.
+The Windows core's `--mock` mode serves the first-page section contracts from memory on its mock
+pipe. It starts before the normal core initializes its power, monitor, configuration or journal
+code. Stop a terminal-launched mock from its terminal; a `--tray` mock also quits from its tray
+menu, and a mock opened from the real tray ([ADR 0028](adr/0028-in-app-mock-launcher.md)) ends with
+the core that launched it. A second mock with the same tag fails to start while the name is held.
+The mode, and the window's `--mock-pipe`, are compiled only into `local`, `pr` and `dev` builds;
+`stable` builds leave it out ([ADR 0018
+§5](adr/0018-isolated-mock-instance.md#5-build-channel-gate)). `--help` does not list it, and it
+cannot be combined with any other action or directory option.
 
 ```powershell
 cargo run --offline --locked -p powertamer -- --mock

@@ -1,6 +1,6 @@
 async (page, {
   geometry, revision, command,
-  destinations = [{ id: 'status', index: 0 }, { id: 'tiers', index: 1 }, { id: 'keep-awake', index: 2 }, { id: 'general', index: 3 }],
+  destinations = [{ id: 'status', route: 'status' }, { id: 'tiers', route: 'tiers' }, { id: 'keep-awake', route: 'keepAwake' }, { id: 'general', route: 'general' }],
   locales = ['en', 'fr'], widths = [960, 600], textScales = [1, 2],
 } = {}) => {
   // Page layout contract for the settings destinations (#202 invariant catalogue).
@@ -21,15 +21,15 @@ async (page, {
   const reports = [];
   let initialLocale;
 
-  async function go(index, width) {
+  async function go(route, width) {
     await page.setViewportSize({ width: Math.max(width, 960), height });
-    await nav.getByRole('button').nth(index).click();
+    await nav.locator(`[data-route-id="${route}"]`).click();
     await heading.waitFor();
     if (width < 960) await page.setViewportSize({ width, height });
   }
 
   async function setLocale(value) {
-    await go(3, 960);
+    await go('general', 960);
     if (await locale.inputValue() !== value) await locale.selectOption(value);
     await page.waitForFunction((value) => document.documentElement.lang === value, value);
   }
@@ -43,15 +43,38 @@ async (page, {
   }
 
   try {
-    await go(3, 960);
+    await go('general', 960);
     initialLocale = await locale.inputValue();
+    // Measure the available width after the native scrollbar gutter. Cover both
+    // sides of the content limit and the point where the navigation track stops growing.
+    for (const width of [1280, 1440, 1500, 1600, 1920, 2560]) {
+      for (const { route } of destinations) {
+        await go(route, width);
+        const { available, menu, left, pageWidth, unit, gutter } = await main.evaluate((element) => {
+          const shell = element.closest('[data-settings-shell]');
+          const bounds = element.getBoundingClientRect();
+          const root = getComputedStyle(document.documentElement);
+          return { available: shell.clientWidth, menu: shell.querySelector('.navigation').getBoundingClientRect().width,
+            left: bounds.left - shell.getBoundingClientRect().left, pageWidth: bounds.width,
+            unit: parseFloat(root.fontSize), gutter: root.scrollbarGutter };
+        });
+        const pageLimit = (1100 + 2 * 36) * unit / 16;
+        const expectedMenu = Math.max(17.5 * unit, Math.min(22 * unit, available - pageLimit));
+        const expectedWidth = Math.min(available - expectedMenu, pageLimit);
+        const expectedLeft = expectedMenu + (available - expectedMenu - expectedWidth) / 2;
+        if (gutter !== 'stable' || Math.abs(menu - expectedMenu) > 1 ||
+            Math.abs(pageWidth - expectedWidth) > 1 || Math.abs(left - expectedLeft) > 1) {
+          throw new Error(`${route} at ${width}: menu ${menu}, page ${pageWidth} at ${left}, gutter ${gutter}`);
+        }
+      }
+    }
     for (const lang of locales) {
       await setLocale(lang);
       for (const width of widths) {
         for (const scale of textScales) {
           for (const destination of destinations) {
             await setTextScale(1);
-            await go(destination.index, width);
+            await go(destination.route, width);
             await setTextScale(scale);
             const cards = main.locator('[data-ui-component="settings-card"]:visible');
             const subjects = { cards: adapter.all(cards) };

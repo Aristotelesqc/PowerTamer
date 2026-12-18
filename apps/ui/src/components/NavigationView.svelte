@@ -75,6 +75,7 @@
           disabled={item.disabled}
           tabindex={item.id === tabStop ? 0 : -1}
           aria-current={item.id === current ? 'page' : undefined}
+          data-route-id={item.id}
           onfocus={() => (focused = item.id)}
           onblur={leaveList}
           onkeydown={moveFocus}

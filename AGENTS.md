@@ -129,6 +129,27 @@ using the existing shared UI and RenderRail as appropriate. No prescribed number
 alternatives, new review gate or prerequisite tooling project. The library should grow
 from successful designs, not dictate them.
 
+### Justify the controls, then review the task
+
+**Designers and implementers** must describe a representative situation and the outcome
+the person wants in everyday language before mapping it to the engine. For each proposed
+control, identify who would use it, when, what change they can predict before acting and
+how they will recognize success. Consider removing the choice, deriving a safe default
+or showing it only where it changes the result. A contract field, enum, diagnostic or
+available command alone never justifies a visible control. Preserve required consent,
+safety explanations, recovery and access to meaningful choices. Follow the
+[design guidance](DESIGN.md#decide-what-the-user-should-control).
+
+**Independent reviewers** must challenge the need for the controls themselves. Walk the
+affected task from the normal entry point with the implementation vocabulary set aside.
+Can a person find the next action, predict its scope, recognize its effect and resume
+after leaving? Try the common case and a relevant case where a choice might do nothing.
+Call out unnecessary decisions, unexplained terms, ambiguity about system effects and
+missing feedback even when the implementation, accessibility, WinUI fidelity and tests
+are exemplary. Explain the user consequence and distinguish merge blockers from optional
+refinements. Record material tradeoffs and evidence limits in the existing PR discussion.
+No separate checklist, artifact or approval stage is required.
+
 ### Human-first workflows and product-wide integration
 
 **Why this rule exists (2026-12-14, #279).** Even after UI and tray integration, opening

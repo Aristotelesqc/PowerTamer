@@ -1,5 +1,5 @@
 async (page, {
-  geometry, revision, command, destinations = [0, 1, 2, 3], widths = [960, 600], csp = false,
+  geometry, revision, command, destinations = ['status', 'tiers', 'keepAwake', 'general'], widths = [960, 600], csp = false,
 } = {}) => {
   // Geometry overlay contract (#205). Installing, selecting and removing the
   // CDP-injected overlay must not move any measured element, must leave it out of
@@ -86,9 +86,9 @@ async (page, {
       const main = page.getByRole('main');
       await hostStyle();
       for (const width of widths) {
-        for (const index of destinations) {
+        for (const route of destinations) {
           await page.setViewportSize({ width: 960, height });
-          await nav.getByRole('button').nth(index).click();
+          await nav.locator(`[data-route-id="${route}"]`).click();
           await main.getByRole('heading', { level: 1 }).waitFor();
           await page.setViewportSize({ width, height });
           const cards = main.locator(cardSelector);
@@ -96,7 +96,7 @@ async (page, {
           const subjects = { main };
           if (width >= 760) subjects.nav = nav;
           for (let card = 0; card < Math.min(count, 6); card += 1) subjects[`card-${card + 1}`] = cards.nth(card);
-          await exercise(`overlay-destination-${index + 1}-${width}`, subjects, `main ${controlSelector}`);
+          await exercise(`overlay-destination-${route}-${width}`, subjects, `main ${controlSelector}`);
         }
       }
     }

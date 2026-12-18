@@ -71,7 +71,7 @@ spacing:
   space-9: 2.25rem
   space-10: 2.5rem
   nav-width: 17.5rem
-  content-max: 62.5rem
+  content-max: 73.25rem
 components:
   page-canvas:
     backgroundColor: "{colors.surface-base}"
@@ -292,6 +292,35 @@ Preserve this rationale when condensing the guidance.
   genuinely reusable parts using the existing component conventions. No arbitrary
   novelty requirement, mandatory alternative count or additional approval gate.
 
+### Decide what the user should control
+
+Start with what someone is trying to accomplish. Sketch the shortest understandable
+path, including what they need to see together and what must stay in place while they
+compare items. Then map that path to the available data and actions. A useful page may
+show a relationship, an answer or a single action where the engine exposes many fields.
+
+- **Choose what to leave out.** If removing a setting leaves the task intact, omit it
+  from the main flow. Use a safe automatic result when the user has no meaningful
+  decision. Keep uncommon, consequential choices discoverable where they matter.
+  Never infer consent or conceal required warnings, unavailable capabilities or recovery.
+- **Write for the moment of choice.** Use words people would use to describe the result.
+  Make clear whether an action changes a drawing, a saved preference, Windows or a
+  device. Let users compare alternatives before committing when the difference is
+  hard to predict. Keep specialist terms when the audience needs them for the task.
+- **Review from the screen.** Before consulting the implementation, say what each
+  prominent choice appears to do. Exercise it and compare the result with that prediction.
+  Check whether the same goal would be clearer with fewer controls, different grouping
+  or direct interaction. Explain mismatches in terms of the task and the cost to the user.
+  When rendering is unavailable, mark predictions as inferred and follow the visual
+  evidence rules.
+
+**Example — comparing monitors.** Someone comparing two displays of equal diagonal but
+different resolutions needs to understand why they look different in Windows. Offer a
+choice between physical dimensions and desktop pixels with an explanation of the drawing.
+A placement calculation that produces the same picture for every option gives that
+person nothing to decide. Keep the selected monitor and open details stable while
+they compare. Make actual changes to Windows unmistakable and subject to their own guards.
+
 ## Colors
 
 The palette is mostly neutral. Color is reserved for the active Windows accent on primary actions, checked toggles, and the navigation selection pill, plus compact semantic icons and tinted surfaces in `InfoBar` notices. Coloured badges are avoided.
@@ -441,11 +470,15 @@ Use **Segoe UI Variable** optical families. Never set `font-size` on `html` or `
 
 `@media (width < 760px)` is strictly the **shell breakpoint** switching between the two-column desktop layout (`>= 760 px`) and the single-column layout with an overlay navigation drawer (`< 760 px`). At exactly `760 px`, the `280 px` sidebar remains open alongside a `480 px` content track (before padding). Use logical CSS properties (`inline-start`, `inline-end`, `block-start`, `block-end`, `min-block-size`, `max-inline-size`) everywhere.
 
+### Comparing monitors
+
+Keep the diagram and the selected monitor's summary together. Draw the monitors with the [monitor layout](#monitor-layout-pt-monitor-layout) in a single recessed canvas, as in Windows Settings > Display: generous room on every side, a stage whose height (`--monitors-diagram-block-size`, `clamp(8rem, 34cqi, 15rem)` of the canvas width) depends on the window, never on the chosen drawing, so that switching drawings never moves what follows. Panels narrower than `6rem` show their name in caption text so that model names stay whole, and the commands along the canvas's bottom edge. Identify stays visible there at the end. A collapsed "Customize diagram" disclosure at the start unfolds below the commands, inside the same frame, with the expander's motion, and offers physical dimensions or pixel resolution as two radio choices, each explained with a concrete example. Animate the change of drawing with the shared slow motion token unless reduced motion is requested. Offer a placement reference only when it affects the drawing. The Windows display settings shortcut sits outside the diagram. Preserve focus, scroll position during pointer selection and the selected monitor and expanded details across navigation within the window.
+
 ### Shell Geometry and Container Adaptation
 
-- **Navigation pane (`>= 760 px`):** Fixed width `17.5rem` (`280 px`). Navigation rows start `0.25rem` (`4 px`) below the native title bar. They have `min-block-size: 2.25rem` (`36 px`, `NavigationViewItemOnLeftMinHeight`), `padding-inline: 0.75rem`, `0.25rem` (`4 px`) radius, and a `1rem` (`16 px`) gap between the `1rem` (`16 px`) Fluent icon and label, so labels start `44 px` from the row edge as in `NavigationView`. Group headings in the pane use `Body Strong` (`NavigationViewItemHeaderTextStyle`, `14 px` SemiBold) in `--text-secondary`.
+- **Navigation pane (`>= 760 px`):** The menu stays at the leading edge in a track that starts at `17.5rem` (`280 px`). Navigation rows start `0.25rem` (`4 px`) below the native title bar. They have `min-block-size: 2.25rem` (`36 px`, `NavigationViewItemOnLeftMinHeight`), `padding-inline: 0.75rem`, `0.25rem` (`4 px`) radius, and a `1rem` (`16 px`) gap between the `1rem` (`16 px`) Fluent icon and label, so labels start `44 px` from the row edge as in `NavigationView`. Group headings in the pane use `Body Strong` (`NavigationViewItemHeaderTextStyle`, `14 px` SemiBold) in `--text-secondary`.
 - **Narrow navigation (`< 760 px`):** The persistent pane hides. The compact top bar contains a `2.5rem × 2.5rem` (`40 × 40 px`) subtle hamburger button. It opens a `17.5rem` (`280 px`) inline-start overlay drawer with a close-menu button at the top and the same vertical navigation rows and `3 × 16 px` accent pill below. Never replace the drawer with a horizontal tab strip.
-- **Content column:** Left-aligned inside the remaining track with `max-inline-size: 62.5rem` (`1000 px`). Padding is `padding-inline: 2.25rem` (`36 px`) and `padding-block: 1.5rem 2.5rem` at `>= 760 px`, dropping to `padding-inline: 1rem` (`16 px`) below `760 px`.
+- **Content column:** Fill the remaining track up to `73.25rem` (`1172 px` including padding). PowerTamer uses the upper end of the [Windows app settings guidance](docs/references/winui3/windows-design-docs/app-settings/guidelines-for-app-settings.md) as the usable width (`1100 px`) and adds both desktop insets (`2 × 36 px`). The guide gives an approximate range and leaves the padding convention open. Once the page reaches its limit, let the navigation track absorb up to two extra insets (`72 px`) while keeping menu items at their usual width. Center the page within the remaining track beyond that point. Reserve the document scrollbar across all routes so opening details or moving between pages keeps the content edges stable. Padding is `padding-inline: 2.25rem` (`36 px`) and `padding-block: 1.5rem 2.5rem` at `>= 760 px`, dropping to `padding-inline: 1rem` (`16 px`) below `760 px`.
 - **Responsive component adaptation:** Card control slots and `.pt-infobar` actions wrap based on their content and available inline size. `.pt-expander` headers, `.pt-slider` rows, action button groups (`.u-cluster`), and comparison tables use `@container` inline-size queries for layout changes. Check layouts at `760 px` (where the sidebar leaves a `480 px` track), `501 px`, and narrower split panes.
 - **Page header:** The `<h1>` (`Title`) always comes first at the top of the content column (`tabindex="-1"` so drawer navigation can focus it). Do not place a descriptive subtitle paragraph under `<h1>`. Place essential page-level actions inline with or directly below `<h1>`, and essential warnings in an `InfoBar` below `<h1>`.
 
@@ -563,6 +596,8 @@ Keep motion fast, subtle, and purely functional, aligned with `docs/references/w
 | Color micro-states (`.pt-button`, `.pt-nav-item`, `.pt-select`, `.pt-hamburger`, `.pt-expander-summary`, `.pt-radio`, `.pt-checkbox`) | `background-color`, `border-color`, `color` | `83ms` (`--motion-ease-standard`) | Remains active (non-spatial) |
 | `ToggleSwitch` (`.pt-switch`) | Thumb `inline-size`, `block-size` (`12 px` rest -> `14 px` hover -> `17 × 14 px` active) in `83ms` decelerate; thumb `inset-inline-start` & track `background-color`, `border-color` in `167ms` standard | Thumb resize `83ms` decelerate; travel/track `167ms` standard | Spatial thumb travel/resize disabled; color transition remains |
 | `SettingsExpander` (`.pt-expander`) | The clipped body animates between zero and its intrinsic block size with a fade. The header rounds again on collapse and the chevron rotates `180deg`. | Expand `333ms` decelerate, collapse `167ms` accelerate, chevron `167ms` standard | The disclosure and chevron update instantly |
+| Disclosure (`.pt-disclosure-panel`, `.pt-disclosure-chevron`) | The same clipped unfolding with a fade as `SettingsExpander`'s body; the button's chevron rotates `180deg`. | Expand `333ms` decelerate, collapse `167ms` accelerate, chevron `167ms` standard | The panel and chevron update instantly |
+| Monitor layout (`.pt-monitor-layout-diagram`, its tiles) | The drawing's inline size and aspect ratio and each tile's box move to the new drawing. | `250ms` decelerate | The drawing changes instantly |
 | `ComboBox` (`.pt-select`, `::picker(select)`, `::picker-icon`) | From `@starting-style`, the picker travels `--select-picker-enter-offset` (`0.375rem`, from the settings mockup), unfolds from `--select-picker-enter-scale` (`0.9` on the block axis), and fades in while its shadow settles. The chevron rotates `180deg`. | Open `167ms` decelerate, shadow `250ms` decelerate, exit `83ms` accelerate, chevron `167ms` standard | Chevron and shadow update instantly and the `83ms` picker fade remains |
 | `ContentDialog` (`.pt-dialog`) | Dialog fades through `@starting-style` with discrete `display` and `overlay` transitions. It enters at `--dialog-enter-scale` (`1.05`, from the XAML showing keyframes). | Open scale `250ms` decelerate and opacity `83ms` standard in both directions | Fade only |
 | `NavigationView` & pages (`.pt-nav-item[aria-current="page"]::before`, page container, narrow `< 760px` drawer & scrim) | Selection pill `scaleY(0.4) -> 1`; page entrance on section switch only (`translateY(0.75rem) -> 0` + `opacity`); narrow drawer `translateX(-100%) -> 0` + scrim fade via `@starting-style` + `transition-behavior: allow-discrete` | Pill `167ms` standard; page switch `250ms` decelerate; drawer `250ms` decelerate open / `167ms` accelerate close | Spatial pill, page slide, and drawer slide disabled; drawer/scrim keeps `83ms` opacity fade |
@@ -654,6 +689,17 @@ in a trailing control slot.
 - **Body:** Uses `--surface-card-secondary` (`ExpanderContentBackground`, which `SettingsExpander.xaml` sets on its `Expander`) painted inside the border (`background-clip: padding-box`), with `ExpanderContentPadding` `16 px` and its own `1px solid var(--stroke-card)` border, whose block-start edge is the single seam under the header (the header drops its block-end border while open). The header's block-end border returns when the collapse finishes.
 - **State persistence:** The consumer owns the expanded state. On confirmation of collapse, focus returns to the header if it was inside the body. The body becomes inert immediately and finishes its exit before it stops rendering.
 
+### Disclosure (`.pt-disclosure-*`)
+
+- **Anatomy:** `DisclosureButton` is a subtle `.pt-button` whose label ends with the `0.75rem` (`12 px`) chevron driven by `aria-expanded`. It controls a `DisclosurePanel` placed elsewhere through `aria-controls`, for optional settings that belong to something already on screen, such as a diagram's commands. Use `SettingsExpander` when the disclosure is itself a settings row.
+- **Panel:** Uses `--surface-card` with a single `1px solid var(--stroke-card)` seam on the block-start edge, `1rem` padding and gap, and the expander's motion. Collapsed, it is `hidden` and inert; folding it returns focus to its button when focus was inside.
+
+### Monitor Layout (`.pt-monitor-layout`)
+
+- **Anatomy:** An original component for the monitors' arrangement: a recessed canvas (`--monitor-layout-area`, `--stroke-card` border, overlay radius) holding a radio group of monitor tiles on a stage of constant height, optional commands along its bottom edge (the first keeps to the start, the others to the end) and an optional footer such as a `DisclosurePanel`. Each tile is a bezel with button dots on the panel's native bottom-right corner, carried round as the monitor is rotated, around a screen showing the monitor's name. See [Comparing monitors](#comparing-monitors) for its use.
+- **States:** Hover lightens the screen (`--monitor-screen-hover`); the selected monitor's screen uses `--accent-fill-default` with `--text-on-accent-primary`; keyboard focus draws the standard focus outline around the bezel. Forced colors outline each screen in `ButtonText` and fill the selected one with `Highlight`.
+- **Interaction:** Arrow keys move between monitors as in any radio group. A pointer click selects without scrolling the page.
+
 ### Toggle Switch (`.pt-switch`)
 
 - **Anatomy:** `<input type="checkbox" role="switch">` (`2.5rem × 1.25rem` / `40 × 20 px`, pill radius) with its `"On"` / `"Off"` state text to its **inline-start (left)** separated by `0.75rem` (`12 px`).
@@ -712,7 +758,7 @@ in a trailing control slot.
 
 ### Navigation Pane and Narrow Drawer (`.pt-nav`)
 
-- **Desktop (`>= 760 px`):** Persistent `17.5rem` (`280 px`) pane. Selected item uses `[aria-current="page"]`, `--control-subtle-hover`, Regular (`400`) weight, `--text-primary` icon, and a `0.1875rem × 1rem` (`3 × 16 px`) centered inline-start `--accent-fill-default` pill. Its entrance starts at `--nav-indicator-start-scale` (`0.4`) on the block axis when motion is enabled.
+- **Desktop (`>= 760 px`):** Persistent menu in the [adaptive navigation track](#shell-geometry-and-container-adaptation). Selected item uses `[aria-current="page"]`, `--control-subtle-hover`, Regular (`400`) weight, `--text-primary` icon, and a `0.1875rem × 1rem` (`3 × 16 px`) centered inline-start `--accent-fill-default` pill. Its entrance starts at `--nav-indicator-start-scale` (`0.4`) on the block axis when motion is enabled.
 - **Narrow (`< 760 px`):** `2.5rem × 2.5rem` (`40 × 40 px`) subtle hamburger button (`aria-expanded`, `aria-controls`) opens a `17.5rem` (`280 px`) inline-start overlay drawer over a translucent scrim. The modal drawer makes the background inert while open. Pressing `Escape`, clicking the scrim or close button, or reselecting the current page closes the drawer and returns focus to the hamburger button. Selecting a different page closes the drawer, updates `[aria-current="page"]`, and moves focus to the destination page's `<h1>` (`tabindex="-1"`).
 
 ### Telemetry Chart (`.pt-telemetry-chart`)

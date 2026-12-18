@@ -158,3 +158,15 @@ preview-scenario-source-recovery-description = La charge du processeur et la vit
 
 preview-card-v1 = v1 · Contrôle en ligne
 preview-card-v2 = v2 · Zone d’action distincte
+
+preview-disclosures = Contenus dépliables
+preview-disclosure-title = Plus d’options
+preview-disclosure-body = Ces options ne changent que le dessin du schéma.
+preview-monitor-layouts = Dispositions d’écrans
+preview-monitor-layout = Disposition des écrans
+preview-monitor-first = Exemple 27
+preview-monitor-second = Exemple 24
+preview-monitor-third = Exemple 32
+preview-monitor-detached = Exemple 22
+preview-monitor-unplaced = Hors du bureau :
+preview-monitor-identify = Identifier

@@ -8,7 +8,7 @@ async (page, { geometry, revision, command, fixtureHooks = false, captures } = {
   const chooser = main.getByRole('combobox', { name: /^(Machine scenario|Scénario de la machine)$/ });
   const names = {
     en: { settings: 'Settings', status: 'Home', activity: 'Activity', processor: 'Processor', graphics: 'Graphics', cooling: 'Cooling', monitors: 'Monitors', control: 'Who controls what', profiles: 'Profiles' },
-    fr: { settings: 'Paramètres', processor: 'Processeur', graphics: 'Graphique', cooling: 'Refroidissement', monitors: 'Moniteurs', control: 'Qui contrôle quoi', profiles: 'Profils' },
+    fr: { settings: 'Paramètres', processor: 'Processeur', graphics: 'Graphique', cooling: 'Refroidissement', monitors: 'Écrans', control: 'Qui contrôle quoi', profiles: 'Profils' },
   };
   let lang = 'en';
   const viewport = (width) => page.setViewportSize({ width, height: 850 });
@@ -88,7 +88,7 @@ async (page, { geometry, revision, command, fixtureHooks = false, captures } = {
   await setLanguage('en');
   await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' });
   if (fixtureHooks) {
-    for (const route of ['status', 'activity']) {
+    for (const route of ['status', 'activity', 'monitors']) {
       await open(route);
       if (await chooser.count()) throw new Error(`${route} must keep its current view pending its scenario implementation`);
     }
@@ -159,11 +159,6 @@ async (page, { geometry, revision, command, fixtureHooks = false, captures } = {
   await main.getByText('Another process management tool', { exact: true }).waitFor();
   await main.getByText('Controlled by another tool', { exact: true }).waitFor();
 
-  await choose('monitor-loss');
-  await open('monitors');
-  await selection('monitor-loss');
-  await main.getByRole('combobox', { name: 'Monitor to inspect' }).selectOption('secondary');
-  await main.getByText('Missing', { exact: true }).waitFor();
   await choose('stale');
   await open('processor');
   await main.getByText(/\(stale\)/).waitFor();
@@ -197,12 +192,8 @@ async (page, { geometry, revision, command, fixtureHooks = false, captures } = {
   await checkGeometry('processor', 960, 100, 'light');
   await checkGeometry('graphics', 480, 200, 'light');
   await setLanguage('fr');
-  await checkGeometry('monitors', 960, 100, 'dark');
+  await checkGeometry('control', 960, 100, 'dark');
   if (fixtureHooks) await checkScenarioOptions();
-  await choose('monitor-loss');
-  await main.getByRole('combobox', { name: 'Moniteur à examiner' }).selectOption('secondary');
-  await main.getByText('Écran introuvable', { exact: true }).waitFor();
-  await screenshot('monitor-loss-monitors-fr-dark-960', 'dark');
   await checkGeometry('cooling', 480, 200, 'dark');
   await choose('stale');
   await screenshot('stale-cooling-fr-dark-480-200', 'dark');
