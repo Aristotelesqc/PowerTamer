@@ -13,11 +13,11 @@ Areas: [core](#area-core) · [monitors](#area-monitors) · [cpu](#area-cpu) · [
 | Status | Open issues |
 | --- | ---: |
 | [blocked](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissue+is%3Aopen+label%3Astatus%3Ablocked) | 2 |
-| [review](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissue+is%3Aopen+label%3Astatus%3Areview) | 5 |
+| [review](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissue+is%3Aopen+label%3Astatus%3Areview) | 6 |
 | [in-progress](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissue+is%3Aopen+label%3Astatus%3Ain-progress) | 29 |
 | [ready](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissue+is%3Aopen+label%3Astatus%3Aready) | 1 |
 | [verified](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissue+is%3Aopen+label%3Astatus%3Averified) | 0 |
-| [backlog](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissue+is%3Aopen+label%3Astatus%3Abacklog) | 96 |
+| [backlog](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissue+is%3Aopen+label%3Astatus%3Abacklog) | 95 |
 | unclassified | 0 |
 
 ## Priority
@@ -149,10 +149,10 @@ Parent issues and their open sub-issues (one level deep). The counts come from G
 
 - [#202](https://github.com/Aristotelesqc/PowerTamer/issues/202) RenderRail: consolidate the UI component library and build an extractable, project-agnostic graphical development harness · backlog · p1 · 11/25 sub-issues closed
   - [#213](https://github.com/Aristotelesqc/PowerTamer/issues/213) Stop validation feedback from shifting the Tiers custom-limits editor · blocked · p1
+  - [#324](https://github.com/Aristotelesqc/PowerTamer/issues/324) RenderRail: select a component in the application view and copy its context · review · no priority
   - [#323](https://github.com/Aristotelesqc/PowerTamer/issues/323) RenderRail: workbench chrome with independent overlays and a stable viewport · in-progress · no priority
   - [#210](https://github.com/Aristotelesqc/PowerTamer/issues/210) UI harness: report digest and browser vs native comparison · backlog · p1
   - [#258](https://github.com/Aristotelesqc/PowerTamer/issues/258) RenderRail: evaluate Vision-as-a-Tool and hybrid perceptual inspection · backlog · no priority
-  - [#324](https://github.com/Aristotelesqc/PowerTamer/issues/324) RenderRail: select a component in the application view and copy its context · backlog · no priority
   - [#325](https://github.com/Aristotelesqc/PowerTamer/issues/325) RenderRail: focus order, layout, contract and provenance overlay layers · backlog · no priority
   - [#326](https://github.com/Aristotelesqc/PowerTamer/issues/326) RenderRail: compare component versions in the application view · backlog · no priority
   - [#327](https://github.com/Aristotelesqc/PowerTamer/issues/327) RenderRail: reversible layout sandbox with bounded overrides · backlog · no priority
@@ -314,6 +314,7 @@ Label [area:ui](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissue+
 | [#52](https://github.com/Aristotelesqc/PowerTamer/issues/52) Pages, wave 2: Monitors | review | p1 | [#27](https://github.com/Aristotelesqc/PowerTamer/issues/27) | — | — |
 | [#127](https://github.com/Aristotelesqc/PowerTamer/issues/127) Fan pages: sensors, controls, curve editor and fan profiles | review | p2 | [#119](https://github.com/Aristotelesqc/PowerTamer/issues/119) | [#276](https://github.com/Aristotelesqc/PowerTamer/pull/276) (draft), [#285](https://github.com/Aristotelesqc/PowerTamer/pull/285) | — |
 | [#70](https://github.com/Aristotelesqc/PowerTamer/issues/70) Optional OpenRGB integration: load lighting profiles with PowerTamer profiles and tiers | review | p3 | — | [#304](https://github.com/Aristotelesqc/PowerTamer/pull/304), [#305](https://github.com/Aristotelesqc/PowerTamer/pull/305), [#306](https://github.com/Aristotelesqc/PowerTamer/pull/306), [#307](https://github.com/Aristotelesqc/PowerTamer/pull/307) | — |
+| [#324](https://github.com/Aristotelesqc/PowerTamer/issues/324) RenderRail: select a component in the application view and copy its context | review | — | [#202](https://github.com/Aristotelesqc/PowerTamer/issues/202) | [#363](https://github.com/Aristotelesqc/PowerTamer/pull/363) | enhancement |
 | [#33](https://github.com/Aristotelesqc/PowerTamer/issues/33) Localization: English source, French translation | in-progress | p0 | [#27](https://github.com/Aristotelesqc/PowerTamer/issues/27) | — | — |
 | [#27](https://github.com/Aristotelesqc/PowerTamer/issues/27) Settings window | in-progress | p1 | — | — | — |
 | [#29](https://github.com/Aristotelesqc/PowerTamer/issues/29) Prototype to verify the stack | in-progress | p1 | [#27](https://github.com/Aristotelesqc/PowerTamer/issues/27) | — | — |
@@ -352,7 +353,6 @@ Label [area:ui](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissue+
 | [#309](https://github.com/Aristotelesqc/PowerTamer/issues/309) Lighting: coexist with Windows Dynamic Lighting (LampArray) | backlog | — | [#70](https://github.com/Aristotelesqc/PowerTamer/issues/70) | — | — |
 | [#311](https://github.com/Aristotelesqc/PowerTamer/issues/311) OpenRGB: offer install and update through winget | backlog | — | [#70](https://github.com/Aristotelesqc/PowerTamer/issues/70) | — | — |
 | [#312](https://github.com/Aristotelesqc/PowerTamer/issues/312) Lighting: import and take over OpenRGB's own startup and suspend settings | backlog | — | [#70](https://github.com/Aristotelesqc/PowerTamer/issues/70) | — | — |
-| [#324](https://github.com/Aristotelesqc/PowerTamer/issues/324) RenderRail: select a component in the application view and copy its context | backlog | — | [#202](https://github.com/Aristotelesqc/PowerTamer/issues/202) | [#363](https://github.com/Aristotelesqc/PowerTamer/pull/363) | enhancement |
 | [#325](https://github.com/Aristotelesqc/PowerTamer/issues/325) RenderRail: focus order, layout, contract and provenance overlay layers | backlog | — | [#202](https://github.com/Aristotelesqc/PowerTamer/issues/202) | — | enhancement |
 | [#326](https://github.com/Aristotelesqc/PowerTamer/issues/326) RenderRail: compare component versions in the application view | backlog | — | [#202](https://github.com/Aristotelesqc/PowerTamer/issues/202) | — | enhancement |
 | [#327](https://github.com/Aristotelesqc/PowerTamer/issues/327) RenderRail: reversible layout sandbox with bounded overrides | backlog | — | [#202](https://github.com/Aristotelesqc/PowerTamer/issues/202) | — | enhancement |
@@ -483,5 +483,4 @@ Label and link problems against the issue rules (docs/agents/issues-and-labels.m
 - [#310](https://github.com/Aristotelesqc/PowerTamer/issues/310): sub-issue of \#70 but its body has no `Parent #70` line.
 - [#311](https://github.com/Aristotelesqc/PowerTamer/issues/311): sub-issue of \#70 but its body has no `Parent #70` line.
 - [#312](https://github.com/Aristotelesqc/PowerTamer/issues/312): sub-issue of \#70 but its body has no `Parent #70` line.
-- [#324](https://github.com/Aristotelesqc/PowerTamer/issues/324): status:backlog but an open pull request names it.
 - [#341](https://github.com/Aristotelesqc/PowerTamer/issues/341): status:backlog but an open pull request names it.
