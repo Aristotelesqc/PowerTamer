@@ -57,8 +57,9 @@ class FakeGitHub(status.GitHub):
     def open_pulls(self):
         return [p for p in self.prs if p["state"] == "open"]
 
-    def merged_into(self, branch):
-        return [p for p in self.prs if p["base"]["ref"] == branch and p.get("merged_at")]
+    def merged_into(self, branch, head=None):
+        return [p for p in self.prs if p["base"]["ref"] == branch and p.get("merged_at")
+                and (head is None or p["head"]["ref"] == head)]
 
     def issue_events(self, number):
         return self.events.get(number, [])
@@ -105,13 +106,15 @@ class IssueRefs(unittest.TestCase):
         self.assertEqual(status.issue_refs("Closes #12", REPO), {12: "closes"})
         self.assertEqual(status.issue_refs("Fixes #1\nResolved #2.\nfix: #3", REPO),
                          {1: "closes", 2: "closes", 3: "closes"})
-        self.assertEqual(status.issue_refs("Refs #4\nPart of #5\nreferences #6", REPO),
-                         {4: "refs", 5: "refs", 6: "refs"})
+        self.assertEqual(status.issue_refs("Refs #4\nPart of #5", REPO), {4: "refs", 5: "refs"})
+        # Same keywords as check-pr-metadata.py, which rejects `Ref` and `References`.
+        self.assertEqual(status.issue_refs("Ref #6\nreferences #7", REPO), {})
 
     def test_lists(self):
         self.assertEqual(status.issue_refs("Refs #3, #4 and #5", REPO), {3: "refs", 4: "refs", 5: "refs"})
         # Like GitHub, a closing keyword covers only the issue right after it.
         self.assertEqual(status.issue_refs("Closes #1, #2", REPO), {1: "closes"})
+        self.assertEqual(status.issue_refs("Refs #4 (parent), #5", REPO), {4: "refs"})
 
     def test_closing_wins_over_refs(self):
         self.assertEqual(status.issue_refs("Refs #3\n\nCloses #3", REPO), {3: "closes"})
@@ -317,7 +320,77 @@ class MergedIntoDev(unittest.TestCase):
         self.assertEqual(gh.issues[1]["state"], "closed")
 
 
+    def test_kept_open_parent_keeps_a_human_status(self):
+        gh = FakeGitHub()
+        gh.add_issue(1, ["status:blocked"])
+        gh.children[1] = [{"number": 4, "title": "Slice", "state": "open"}]
+        gh.add_pr(12, "Closes #1", base="feat/bottom", head="feat/top", state="closed",
+                  merged_at="2026-12-10T00:00:00Z")
+        pr = gh.add_pr(10, "No issue: stack base", base="dev", head="feat/bottom", state="closed",
+                       merged_at="2026-12-12T00:00:00Z")
+        status.sync(gh, "closed", pr, "dev")
+        self.assertEqual(gh.labels(1), ["status:blocked"])
+        self.assertEqual(gh.issues[1]["state"], "open")
+
+    def test_parent_closed_by_github_with_open_sub_issues_leaves_review(self):
+        gh = FakeGitHub()
+        parent = gh.add_issue(1, ["status:review"])
+        parent["sub_issues_summary"] = {"total": 2, "completed": 1}
+        gh.children[1] = [{"number": 4, "title": "Slice", "state": "open"}]
+        pr = gh.add_pr(10, "Closes #1", state="closed", merged_at="2026-12-12T00:00:00Z")
+        status.sync(gh, "closed", pr, "dev")
+        self.assertEqual(gh.labels(1), ["status:in-progress"])
+        self.assertNotIn("closed", [w[2].get("state") for w in gh.writes if w[2]])
+
+    def test_a_head_that_reaches_dev_twice_handles_only_the_new_merges(self):
+        gh = FakeGitHub()
+        gh.add_issue(1, ["status:ready"])  # reopened by the owner after the first merge
+        gh.add_issue(2, ["status:review"])
+        gh.add_pr(12, "Closes #1", base="feat/bottom", head="feat/old", state="closed",
+                  merged_at="2026-12-01T00:00:00Z")
+        gh.add_pr(9, "Refs #50", base="dev", head="feat/bottom", state="closed",
+                  merged_at="2026-12-02T00:00:00Z")
+        gh.add_pr(13, "Refs #2", base="feat/bottom", head="feat/new", state="closed",
+                  merged_at="2026-12-05T00:00:00Z")
+        # Bringing the branch up to date from dev names nothing.
+        gh.add_pr(14, "Closes #1", base="feat/bottom", head="dev", state="closed",
+                  merged_at="2026-12-06T00:00:00Z")
+        pr = gh.add_pr(10, "Refs #50", base="dev", head="feat/bottom", state="closed",
+                       merged_at="2026-12-12T00:00:00Z")
+        status.sync(gh, "closed", pr, "dev")
+        self.assertEqual(gh.issues[1]["state"], "open")
+        self.assertEqual(gh.labels(1), ["status:ready"])
+        self.assertEqual(gh.labels(2), ["status:in-progress"])
+
+    def test_stack_reads_only_trusted_authors(self):
+        gh = FakeGitHub()
+        gh.add_issue(1, ["status:review"])
+        gh.add_pr(12, "Closes #1", base="feat/bottom", head="feat/top", state="closed",
+                  merged_at="2026-12-10T00:00:00Z", association="CONTRIBUTOR")
+        pr = gh.add_pr(10, "Refs #50", base="dev", head="feat/bottom", state="closed",
+                       merged_at="2026-12-12T00:00:00Z")
+        status.sync(gh, "closed", pr, "dev")
+        self.assertEqual(gh.issues[1]["state"], "open")
+
+    def test_refs_in_a_hotfix(self):
+        gh = FakeGitHub()
+        gh.add_issue(1, ["status:review"])
+        pr = gh.add_pr(10, "Refs #1", base="main", head="fix/crash", state="closed",
+                       merged_at="2026-12-12T00:00:00Z")
+        status.sync(gh, "closed", pr, "dev")
+        self.assertEqual(gh.labels(1), ["status:in-progress"])
+
+
 class MergedIntoStack(unittest.TestCase):
+    def test_in_progress_while_the_base_pull_request_is_a_draft(self):
+        gh = FakeGitHub()
+        gh.add_issue(1, ["status:review"])
+        gh.add_pr(20, "Refs #50", base="dev", head="feat/bottom", draft=True)
+        pr = gh.add_pr(21, "Refs #1", base="feat/bottom", head="feat/top", state="closed",
+                       merged_at="2026-12-12T00:00:00Z")
+        status.sync(gh, "closed", pr, "dev")
+        self.assertEqual(gh.labels(1), ["status:in-progress"])
+
     def test_review_while_the_base_pull_request_is_open(self):
         gh = FakeGitHub()
         gh.add_issue(1, ["status:review"])
@@ -338,6 +411,23 @@ class MergedIntoStack(unittest.TestCase):
         status.sync(gh, "closed", pr, "dev")
         self.assertEqual(gh.labels(1), ["status:in-progress"])
         self.assertEqual(gh.issues[1]["state"], "open")
+
+
+class OtherActions(unittest.TestCase):
+    def test_reopened_and_ready_for_review_set_review(self):
+        for action in ("reopened", "ready_for_review"):
+            gh = FakeGitHub()
+            gh.add_issue(1, ["status:in-progress"])
+            pr = gh.add_pr(10, "Refs #1")
+            status.sync(gh, action, pr, "dev")
+            self.assertEqual(gh.labels(1), ["status:review"], action)
+
+    def test_edited_on_a_closed_pull_request_does_nothing(self):
+        gh = FakeGitHub()
+        gh.add_issue(1, ["status:ready"])
+        pr = gh.add_pr(10, "Closes #1", state="closed", merged_at="2026-12-12T00:00:00Z")
+        status.sync(gh, "edited", pr, "dev")
+        self.assertEqual(gh.writes, [])
 
 
 class ClosedUnmerged(unittest.TestCase):
@@ -400,6 +490,26 @@ class ClosedUnmerged(unittest.TestCase):
         pr = gh.add_pr(10, "Refs #1", state="closed", association="NONE")
         status.sync(gh, "closed", pr, "dev")
         self.assertEqual(gh.writes, [])
+
+
+class Main(unittest.TestCase):
+    def test_reads_the_event_file_and_the_pull_request_again(self):
+        import json, os, tempfile
+        from unittest import mock
+        gh = FakeGitHub()
+        gh.add_issue(1, ["status:ready"])
+        gh.add_pr(10, "Closes #1")  # current body; the event still has the old one
+        event = {"action": "edited", "pull_request": {"number": 10, "body": "nothing"},
+                 "repository": {"default_branch": "dev"}}
+        with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as handle:
+            json.dump(event, handle)
+        env = {"GITHUB_EVENT_PATH": handle.name, "GITHUB_TOKEN": "t", "GITHUB_REPOSITORY": REPO}
+        try:
+            with mock.patch.dict(os.environ, env), mock.patch.object(status, "GitHub", lambda *a, **k: gh):
+                self.assertEqual(status.main(["sync"]), 0)
+        finally:
+            os.unlink(handle.name)
+        self.assertEqual(gh.labels(1), ["status:review"])
 
 
 class DryRun(unittest.TestCase):

@@ -8,17 +8,21 @@ pass. Deterministic, standard library only, no model calls.
 
 A pull request names an issue with `Closes #N`, `Fixes #N`, `Resolves #N` (closing) or `Refs #N`,
 `Part of #N` (advancing) in its body, outside HTML comments and code. Like GitHub, a closing
-keyword covers the one issue after it (`Closes #1, closes #2`); `Refs #1, #2` covers both.
+keyword covers the one issue after it (`Closes #1, closes #2`); `Refs #1, #2 and #3` covers all
+three, but a list stops at anything else (`Refs #4 (parent), #5` covers only #4). The keywords are
+the ones `check-pr-metadata.py` accepts.
 
 Moves, for each open issue a pull request names:
 
 - opened, reopened, ready for review, or body edited while open: `status:review`; a draft pull
   request gives `status:in-progress` instead.
-- merged into `dev` (the default branch) with a closing keyword: GitHub closes the issue itself;
-  nothing to do here. The `Issue hygiene` workflow clears its status label.
+- merged into `dev` (the default branch) with a closing keyword: GitHub closes the issue itself
+  and the `Issue hygiene` workflow clears its status label. A parent with open sub-issues is
+  reopened by that workflow; it gets `status:in-progress` here.
 - merged into `dev` with `Refs`: `status:in-progress`.
-- merged into `dev` after other pull requests were merged into its head branch (a stack): their
-  issues move as if they had been merged into `dev` now. A closing keyword there closes the issue
+- merged into `dev` after other pull requests were merged into its head branch (a stack), since
+  that branch last reached `dev` or `main`: their issues move as if they had been merged into
+  `dev` now. A closing keyword there closes the issue
   here, because GitHub only closes issues for pull requests that target the default branch.
 - merged into another branch (a stacked pull request): `status:review` while a pull request from
   that branch is open (`status:in-progress` if it is a draft), else `status:in-progress`.
@@ -89,7 +93,7 @@ def _ref_pattern(named: bool) -> str:
 
 _REF_RE = re.compile(_ref_pattern(named=True))
 KEYWORD_RE = re.compile(
-    r"(?<![\w-])(?P<kw>close[sd]?|fix(?:e[sd])?|resolve[sd]?|refs?|references|part of)"
+    r"(?<![\w-])(?P<kw>close[sd]?|fix(?:e[sd])?|resolve[sd]?|refs|part of)"
     r"[ \t]*:?[ \t]+" + _ref_pattern(named=True)
     + r"(?P<more>(?:[ \t]*(?:,|\band\b)[ \t]*" + _ref_pattern(named=False) + r")*)",
     re.IGNORECASE,
@@ -123,7 +127,7 @@ def issue_refs(body: str | None, repo: str) -> dict[int, str]:
 
     for match in KEYWORD_RE.finditer(strip_non_prose(body)):
         keyword = match.group("kw").lower()
-        closing = not keyword.startswith("ref") and keyword != "part of"
+        closing = keyword not in ("refs", "part of")
         add(_ref_number(match, repo), CLOSING if closing else ADVANCING)
         if not closing:
             for extra in _REF_RE.finditer(match.group("more") or ""):
@@ -243,9 +247,13 @@ class GitHub:
             self._open_prs = self.paged("pulls?state=open")
         return self._open_prs
 
-    def merged_into(self, branch: str) -> list[dict]:
-        quoted = urllib.parse.quote(branch, safe="")
-        return [p for p in self.paged(f"pulls?state=closed&base={quoted}") if p.get("merged_at")]
+    def merged_into(self, branch: str, head: str | None = None) -> list[dict]:
+        query = f"pulls?state=closed&base={urllib.parse.quote(branch, safe='')}"
+        if head:
+            owner = self.repo.split("/")[0]
+            query += f"&head={urllib.parse.quote(f'{owner}:{head}', safe='')}"
+        pulls = [p for p in self.paged(query) if p.get("merged_at")]
+        return [p for p in pulls if head is None or p["head"]["ref"] == head]
 
     def issue_events(self, number: int) -> list[dict]:
         return self.paged(f"issues/{number}/events")
@@ -307,20 +315,24 @@ def kept_open_comment(pr: dict, children: list[dict]) -> str:
     )
 
 
-def stacked_refs(gh: GitHub, head: str, before: str, seen: set[str] | None = None, depth: int = 0):
-    """Issues named by pull requests merged (before `before`) into `head`, recursively.
+def stacked_refs(gh: GitHub, head: str, before: str, after: str = "",
+                 seen: set[str] | None = None, depth: int = 0):
+    """Issues named by pull requests merged into `head` between `after` and `before`, recursively.
 
-    Yields (number, kind, pr) for each named issue."""
+    Yields (number, kind, pr) for each named issue. Only trusted authors' pull requests are read:
+    the body of a merged pull request can still be edited by its author."""
     seen = seen if seen is not None else set()
     if depth >= MAX_STACK_DEPTH or head in seen or head in PERMANENT_HEADS:
         return
     seen.add(head)
     for pr in gh.merged_into(head):
-        if pr["merged_at"] > before:
+        if not (after < pr["merged_at"] <= before) or pr["head"]["ref"] in PERMANENT_HEADS:
+            continue
+        if pr.get("author_association") not in TRUSTED_ASSOCIATIONS:
             continue
         for number, kind in issue_refs(pr.get("body"), gh.repo).items():
             yield number, kind, pr
-        yield from stacked_refs(gh, pr["head"]["ref"], pr["merged_at"], seen, depth + 1)
+        yield from stacked_refs(gh, pr["head"]["ref"], pr["merged_at"], "", seen, depth + 1)
 
 
 def is_parent(issue: dict) -> bool:
@@ -369,7 +381,8 @@ def close_here(gh: GitHub, issue: dict, pr: dict, via: dict | None, base: str) -
     children = gh.open_sub_issues(number)
     if children:
         gh.upsert_comment(number, CLOSE_MARKER, kept_open_comment(pr, children))
-        gh.set_status(issue, after_merge_status(gh, issue, via or pr))
+        if not HUMAN_ONLY.intersection(status_labels(issue)):
+            gh.set_status(issue, after_merge_status(gh, issue, via or pr))
         gh.log.append(f"#{number}: kept open, {len(children)} open sub-issue(s)")
         return
     for name in status_labels(issue):
@@ -386,13 +399,24 @@ def on_merged(gh: GitHub, pr: dict, default_branch: str) -> None:
         named: dict[int, tuple[str, dict]] = {}
         for number, kind in issue_refs(pr.get("body"), gh.repo).items():
             named[number] = (kind, pr)
-        for number, kind, source in stacked_refs(gh, pr["head"]["ref"], pr["merged_at"]):
+        # A head branch can reach `dev` more than once (merged branches are kept): what was merged
+        # into it before its previous merge was handled then.
+        head = pr["head"]["ref"]
+        earlier = [p["merged_at"] for b in (default_branch, HOTFIX_BASE) for p in gh.merged_into(b, head)
+                   if p["merged_at"] < pr["merged_at"]]
+        for number, kind, source in stacked_refs(gh, head, pr["merged_at"], max(earlier, default="")):
             if number not in named or (kind == CLOSING and named[number][0] != CLOSING):
                 named[number] = (kind, source)
         for number, (kind, source) in sorted(named.items()):
-            if kind == CLOSING and source is pr and base == default_branch:
-                continue  # GitHub closes it.
             issue = gh.issue(number)
+            if kind == CLOSING and source is pr and base == default_branch:
+                # GitHub closes it. Issue hygiene then reopens a parent with open sub-issues and
+                # keeps its labels, so that parent gets its after-merge status here.
+                if (issue and "pull_request" not in issue
+                        and not HUMAN_ONLY.intersection(status_labels(issue))
+                        and is_parent(issue) and gh.open_sub_issues(number)):
+                    gh.set_status(issue, after_merge_status(gh, issue, pr))
+                continue
             if issue is None or "pull_request" in issue or issue.get("state") != "open":
                 continue
             if kind == CLOSING:
