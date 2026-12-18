@@ -244,13 +244,17 @@ pwrtmr quit [--require-clean] [--timeout <seconds>] [--no-wait]
      no joined request asked for a plain quit, leave `quitting`, re-arm keep-awake as the saved
      setting says, resume normal tier decisions and keep running. The updater uses this mode to
      abort with the application intact. The settings window stays closed; the user reopens it.
-  5. Otherwise answer every request with the outcome, remove the tray icon, close the pipe
-     listeners and exit.
+  5. Otherwise write the outcome to every joined pipe request and flush each client pipe
+     (bounded, 500 ms per client) before closing the pipe listeners, so that no answer is lost in
+     the teardown; then remove the tray icon and exit.
 - Every quit request that arrives while the routine runs, from `pwrtmr`, the tray or `WM_CLOSE`,
   joins it. A joined request without `require_clean` keeps ADR 0005 §4's rule that an explicit
   quit exits: if any request asked for a plain quit, the routine goes on to step 5 even when it
   refuses the `require_clean` requests. A `require_clean` request that joins a plain quit gets the
   same check: it is refused if the outcome is not clean, and the core still exits for the others.
+- `pwrtmr` sends `core.quit` and `core.open_ui` without `expected_revision` (optional in ADR 0006
+  §1), so a concurrent change of the `status` section never rejects them with
+  `revision_conflict`.
 - `pwrtmr` waits for the process handle and prints, for example,
   `status=stopped restoration=complete`. `--no-wait` returns once the answer arrives, without
   waiting for the process to end.
@@ -276,7 +280,8 @@ pwrtmr quit [--require-clean] [--timeout <seconds>] [--no-wait]
   returns no outcome. With `--require-clean` it never falls back: it reports
   `status=timeout stage=connecting`, exit 12, and leaves the core alone. A core that completed the
   handshake but did not answer `core.quit` in time gets no fallback either (`stage=restoring` or
-  `exiting`, exit 12).
+  `exiting`, exit 12). With `--mock-pipe` (§8) it never falls back either, so a hung mock core
+  can never lead to a `WM_CLOSE` posted to the real core of the same session.
 - **Who uses it:** the updater runs inside the core and calls the routine directly with
   `require_clean`, keeping ADR 0009 §3's order (exclusive `update.lock` first, then the stop).
   The NSIS installer hook (a manual install, ADR 0034 §1) calls the installed `pwrtmr quit`
@@ -300,7 +305,9 @@ pwrtmr start [--no-wait] [--timeout <seconds>] [launch options]
 - Otherwise it launches `powertamer.exe --background` (§4), plus the location options and any
   startup input decision 2 adds. `--background` means: start the core if none runs; if one
   already runs (a race with another launch), exit at once with `already_running`, never opening
-  or focusing the settings window.
+  or focusing the settings window. When the launch loses that race, `pwrtmr start` connects to
+  the winning core and applies its options over the pipe as in the already-running case above,
+  since that core may have read its settings before the standalone write.
 - By default it waits until the core answers the handshake (default timeout 15 s), then prints
   `status=started core_version=<semver>`; on timeout, `status=timeout stage=starting`, exit 12.
   `--no-wait` returns once the process exists.
@@ -465,7 +472,8 @@ This rule lands in `apps/ui/AGENTS.md` and in `docs/cli.md` with the `open` slic
 
 - `pwrtmr.exe` is a new binary target in the same workspace, with the same release profile. It
   ships in the portable ZIP, the NSIS installer's file list, and the signed manifest's `files[]`
-  (ADR 0034 §2). Its build identity follows ADR 0009 §1.
+  (ADR 0034 §2), at the same relative path in all three, so that portable and installed copies
+  have one layout. Its build identity follows ADR 0009 §1.
 - `pwrtmr.exe` lives in the ADR 0034 install folder, or in its `cli\` subfolder under owner
   decision 3D. It uses the `powertamer.exe` of the install folder: its own folder, or its parent
   under 3D; never one found through `PATH`.
