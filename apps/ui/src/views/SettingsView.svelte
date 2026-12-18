@@ -40,7 +40,7 @@
   })));
 
   // Only an integrated page can open first: an exploratory one needs an admitted session.
-  let page = $state(untrack(() => initialPage && isSettingsPage(initialPage) ? initialPage : 'status'));
+  let page = $state<string>(untrack(() => initialPage && isSettingsPage(initialPage) ? initialPage : 'status'));
   $effect(() => {
     const current = isSettingsPage(page) ? page : undefined;
     untrack(() => onPageChange?.(current));
