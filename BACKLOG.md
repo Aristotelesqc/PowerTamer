@@ -250,7 +250,7 @@ Label [area:core](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissu
 | [#357](https://github.com/Aristotelesqc/PowerTamer/issues/357) CLI: pwrtmr start launches the core, with launch options | backlog | — | [#340](https://github.com/Aristotelesqc/PowerTamer/issues/340) | — | enhancement |
 | [#358](https://github.com/Aristotelesqc/PowerTamer/issues/358) CLI: move the offline commands of powertamer.exe behind pwrtmr | backlog | — | [#340](https://github.com/Aristotelesqc/PowerTamer/issues/340) | — | enhancement |
 | [#359](https://github.com/Aristotelesqc/PowerTamer/issues/359) CLI: pwrtmr open opens the settings window, optionally on a page | backlog | — | [#340](https://github.com/Aristotelesqc/PowerTamer/issues/340) | — | enhancement |
-| [#364](https://github.com/Aristotelesqc/PowerTamer/issues/364) Lighting: offline uninstall pays the owed OpenRGB restore and removes lighting-state.json | backlog | — | [#70](https://github.com/Aristotelesqc/PowerTamer/issues/70) | — | — |
+| [#364](https://github.com/Aristotelesqc/PowerTamer/issues/364) Lighting: offline uninstall pays the owed OpenRGB restore and removes lighting-state.json | backlog | — | [#70](https://github.com/Aristotelesqc/PowerTamer/issues/70) | [#304](https://github.com/Aristotelesqc/PowerTamer/pull/304) | — |
 
 ## Area: monitors
 
@@ -486,4 +486,4 @@ Label and link problems against the issue rules (docs/agents/issues-and-labels.m
 - [#311](https://github.com/Aristotelesqc/PowerTamer/issues/311): sub-issue of \#70 but its body has no `Parent #70` line.
 - [#312](https://github.com/Aristotelesqc/PowerTamer/issues/312): sub-issue of \#70 but its body has no `Parent #70` line.
 - [#341](https://github.com/Aristotelesqc/PowerTamer/issues/341): status:backlog but an open pull request names it.
-- [#364](https://github.com/Aristotelesqc/PowerTamer/issues/364): sub-issue of \#70 but its body has no `Parent #70` line.
+- [#364](https://github.com/Aristotelesqc/PowerTamer/issues/364): sub-issue of \#70 but its body has no `Parent #70` line; status:backlog but an open pull request names it.
