@@ -158,3 +158,15 @@ preview-scenario-source-recovery-description = Processor load and fan speed are 
 
 preview-card-v1 = v1 · Inline control
 preview-card-v2 = v2 · Separate action area
+
+preview-disclosures = Disclosures
+preview-disclosure-title = More options
+preview-disclosure-body = These options change only how the diagram is drawn.
+preview-monitor-layouts = Monitor layouts
+preview-monitor-layout = Monitor layout
+preview-monitor-first = Example 27
+preview-monitor-second = Example 24
+preview-monitor-third = Example 32
+preview-monitor-detached = Example 22
+preview-monitor-unplaced = Not on the desktop:
+preview-monitor-identify = Identify

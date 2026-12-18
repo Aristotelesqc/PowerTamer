@@ -61,8 +61,9 @@
   --space-10: 2.5rem;
   /* DESIGN.md shell geometry: Settings-style pane, independent of the NavigationView default. */
   --nav-width: 17.5rem;
-  /* Windows guidelines-for-app-settings.md recommends a 1000–1100 epx content column. */
-  --content-max: 62.5rem;
+  /* DESIGN.md interprets the app-settings guide's upper target as 1100 usable px,
+     plus the two 36 px desktop insets. */
+  --content-max: 73.25rem;
   /* DESIGN.md flush edge and CSS pill. XAML uses geometry-specific radii,
      e.g. ToggleSwitch_themeresources.xaml OuterBorder RadiusX/RadiusY. */
   --radius-none: 0;
@@ -123,6 +124,12 @@
   /* ComboBox_themeresources.xaml: ComboBoxItemPillWidth / Height. */
   --select-pill-inline-size: 0.1875rem;
   --select-pill-block-size: 1rem;
+  /* Monitors page: height of the drawing stage. It follows the canvas width, never the chosen drawing,
+     so the canvas keeps room around the monitors as in Windows Settings > Display. */
+  --monitors-diagram-block-size: clamp(8rem, 34cqi, 15rem);
+  /* Monitors page: bezel thickness and button dot size of a drawn monitor. */
+  --monitors-bezel-size: 0.375rem;
+  --monitors-button-size: 0.1875rem;
   /* Settings mockup slide offset and DESIGN.md picker entrance scale. */
   --select-picker-enter-offset: 0.375rem;
   --select-picker-enter-scale: 0.9;
@@ -210,6 +217,15 @@
   /* SubtleFillColorTertiary */
   --control-subtle-active: light-dark(#00000006, #ffffff0a);
 
+  /* Monitors page, after Windows Settings > System > Display: the layout area is recessed below the
+     card, a monitor is a dark neutral screen in a bezel with a subtle stroke, its buttons a quiet dot row. */
+  --monitor-layout-area: light-dark(#e9e9e9, #181818);
+  --monitor-bezel: light-dark(#c4c4c4, #0c0c0c);
+  --monitor-screen: light-dark(#fafafa, #2b2b2b);
+  --monitor-screen-hover: light-dark(#fff, #343434);
+  --monitor-stroke: light-dark(#0003, #fff3);
+  --monitor-button: light-dark(#00000070, #ffffff70);
+
   /* TextFillColorPrimary */
   --text-primary: light-dark(#000000e4, #fff);
   /* TextFillColorSecondary */
@@ -288,6 +304,12 @@
     /* Selected components pair Highlight with HighlightText in their own rules. */
     --control-subtle-hover: ButtonFace;
     --control-subtle-active: ButtonFace;
+    --monitor-layout-area: Canvas;
+    --monitor-bezel: ButtonFace;
+    --monitor-screen: ButtonFace;
+    --monitor-screen-hover: ButtonFace;
+    --monitor-stroke: ButtonText;
+    --monitor-button: ButtonText;
     --text-primary: CanvasText;
     --text-secondary: CanvasText;
     --text-tertiary: CanvasText;

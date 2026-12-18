@@ -5,7 +5,6 @@
   import { t } from '../../i18n.svelte';
   import type { RouteView } from '../../routes';
   import { admitted, explorationSession } from '../../exploration/admission';
-  import MonitorSpace from './MonitorSpace.svelte';
   import ProfilesSpace from './ProfilesSpace.svelte';
   import ModulePreferenceGate from './ModulePreferenceGate.svelte';
   import HardwareSpace from './hardware/HardwareSpace.svelte';
@@ -86,8 +85,6 @@
   {#snippet details()}
     {#if route.id === 'profiles'}
       <ProfilesSpace {epoch} scenario={scenarios[selected]} />
-    {:else if route.id === 'monitors'}
-      {#key selected}<MonitorSpace scenario={scenarios[selected]} scenarioId={selected} />{/key}
     {:else if route.id === 'processor' || route.id === 'graphics' || route.id === 'cooling'}
       <HardwareSpace route={route.id} {epoch} scenario={scenarios[selected]} scenarioId={selected} />
     {:else if children}

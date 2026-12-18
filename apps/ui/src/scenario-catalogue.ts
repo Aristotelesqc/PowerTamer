@@ -1,9 +1,9 @@
 import type { ExplorationRouteId } from './exploration';
 import type { SettingsPage } from './section-client';
 
-const integratedPages = ['status', 'tiers', 'keepAwake', 'general'] as const;
+const integratedPages = ['status', 'tiers', 'keepAwake', 'monitors', 'general'] as const;
 const exploratoryPages = [
-  'status', 'processor', 'graphics', 'cooling', 'monitors', 'profiles', 'activity', 'control',
+  'status', 'processor', 'graphics', 'cooling', 'profiles', 'activity', 'control',
 ] as const satisfies readonly ExplorationRouteId[];
 
 type ScenarioAdapter = 'browser' | 'exploratory';
