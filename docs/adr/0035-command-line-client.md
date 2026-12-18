@@ -279,12 +279,14 @@ pwrtmr quit [--require-clean] [--timeout <seconds>] [--no-wait]
   `exiting`, exit 12).
 - **Who uses it:** the updater runs inside the core and calls the routine directly with
   `require_clean`, keeping ADR 0009 §3's order (exclusive `update.lock` first, then the stop).
-  The NSIS installer hook calls the installed `pwrtmr quit --require-clean` **before** it takes
-  the exclusive `update.lock` (a running core holds that lock shared, ADR 0009 §3), then takes the
-  lock and aborts if it cannot, so a core or `powertamer.exe --request` started in between makes
-  the install fail closed. When the installed build has no `pwrtmr.exe` (older builds), or
-  `pwrtmr` exits 13, the hook keeps its `WM_CLOSE` path; any other nonzero exit aborts the install
-  with the core still running.
+  The NSIS installer hook (a manual install, ADR 0034 §1) calls the installed `pwrtmr quit`
+  **before** it takes the exclusive `update.lock` (a running core holds that lock shared,
+  ADR 0009 §3), then takes the lock and aborts if it cannot, so a core or `powertamer.exe
+  --request` started in between makes the install fail closed. Whether it passes
+  `--require-clean` is owner decision 5. When the installed build has no `pwrtmr.exe` (older
+  builds), or `pwrtmr` exits 13, the hook keeps its `WM_CLOSE` path. Every abort, whatever its
+  cause, exits the installer with ADR 0034's code 2 and leaves the running application as it
+  was.
 
 ### 6. `start`
 
@@ -467,10 +469,14 @@ This rule lands in `apps/ui/AGENTS.md` and in `docs/cli.md` with the `open` slic
 - `pwrtmr.exe` lives in the ADR 0034 install folder, or in its `cli\` subfolder under owner
   decision 3D. It uses the `powertamer.exe` of the install folder: its own folder, or its parent
   under 3D; never one found through `PATH`.
-- While a `pwrtmr` process runs, its file is in use; the updater's swap treats an in-use
-  `pwrtmr.exe` like any other file it cannot replace (fail closed, ADR 0009 §3). `pwrtmr` commands
-  are short, except `watch` and `do`, which exit when the core closes their pipe; stopping the
-  core for the swap therefore releases them.
+- While a `pwrtmr` process runs, its file is in use, and `pwrtmr` takes no `update.lock`, so
+  nothing else keeps it out of the way of a copy. `pwrtmr` commands are short, except `watch` and
+  `do`, which exit when the core closes their pipe; stopping the core therefore releases them.
+  - The updater's swap treats an in-use `pwrtmr.exe` like any other file it cannot replace (fail
+    closed, ADR 0009 §3).
+  - The NSIS installer hook, after it has stopped the core, waits up to 5 s for every running
+    `pwrtmr.exe` of the install folder to exit, and otherwise aborts with ADR 0034's code 2
+    before it copies anything.
 
 ### 12. Reference documentation
 
@@ -598,3 +604,9 @@ This rule lands in `apps/ui/AGENTS.md` and in `docs/cli.md` with the `open` slic
    - **B. Translated sentences by default, `key=value` with `--porcelain`.** Friendlier to read,
      but every result line needs catalog keys in English and French, and scripts must remember the
      flag.
+5. **Whether a manual install requires a clean quit** (§5; the updater always does). Asked
+   separately; this ADR follows the answer. Either way an abort keeps ADR 0034's code 2.
+   - **A. `pwrtmr quit --require-clean`.** The installer refuses to run while a monitor PowerTamer
+     turned off has not been restored, and the user keeps a running core; they retry later.
+   - **B. A plain `pwrtmr quit`.** The core always quits, as `WM_CLOSE` does today; the outcome is
+     only reported, and a monitor left off is recovered by the next core start (ADR 0005).
