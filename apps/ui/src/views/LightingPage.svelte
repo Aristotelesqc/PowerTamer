@@ -7,6 +7,7 @@
   import ToggleSwitch from '../components/ToggleSwitch.svelte';
   import { t } from '../i18n.svelte';
   import type { PatchSetting, RunAction, SectionSnapshot } from '../section-client';
+  import { lightingLoadKey, lightingReasonKey } from './lighting-presentation';
   import { readOnlyReason } from './section-presentation';
 
   let { snapshot, busy, patch, action }: {
@@ -29,7 +30,8 @@
   const lastLoad = $derived(typeof context.last_load === 'string' ? context.last_load : undefined);
   const owed = $derived(context.restore_owed === true);
   const capture = $derived(context.last_capture && typeof context.last_capture === 'object'
-    ? context.last_capture as { name?: string; error?: string | null } : undefined);
+    ? context.last_capture as { seq?: number; name?: string; error?: string | null } : undefined);
+  const captureSeq = $derived(typeof capture?.seq === 'number' ? capture.seq : 0);
   const first = $derived(snapshot.desired_settings.values.enabled);
   const locked = $derived(first ? readOnlyReason(snapshot, first) : 'ui-section-missing');
   const disabled = $derived(busy || locked !== undefined);
@@ -50,13 +52,8 @@
     base === none ? 'lighting-status-needs-base' : 'lighting-status-ready');
   const tone = $derived(owed || connectionProblem ? 'caution' : 'info');
   // Every code the core can send has a plain sentence (ADR 0003): no raw code reaches the user.
-  const reasons = ['not_listed', 'not_confirmed', 'unreachable', 'io_error', 'protocol_error',
-    'unsupported_version', 'invalid_name', 'name_exists'];
-  const reasonText = (code: string): string =>
-    t(reasons.includes(code) ? `lighting-reason-${code}` : 'lighting-reason-unknown');
-  const loadKey = $derived(lastLoad === undefined ? 'lighting-state-none' :
-    ['requested_unverified', 'verified', 'active_profile_differs', 'unreachable', 'unknown_profile'].includes(lastLoad)
-      ? `lighting-state-${lastLoad}` : 'lighting-state-other');
+  const reasonText = (code: string): string => t(lightingReasonKey(code));
+  const loadKey = $derived(lightingLoadKey(lastLoad));
 
   function set(field: string, value: string): void {
     void patch(snapshot, field, { op: 'override', value });
@@ -73,20 +70,22 @@
   onMount(() => { void action(snapshot, 'lighting.refresh'); });
 
   // Only a capture started from this page visit may fill in the base profile. A result kept from
-  // an earlier visit is never reused, so reopening the page writes nothing.
-  let requested = $state<string>();
+  // an earlier visit is never reused, so reopening the page writes nothing. The core numbers each
+  // capture, so only a result numbered after the click answers it, even when an earlier attempt
+  // had the same name and the same error.
+  let requested = $state<{ name: string; after: number }>();
   function startCapture(): void {
     const name = captureName();
-    requested = name;
+    requested = { name, after: captureSeq };
     void action(snapshot, 'lighting.capture', { name }).then((result) => {
       if (result !== 'applied') requested = undefined;
     });
   }
   $effect(() => {
-    if (requested === undefined || capture?.name !== requested) return;
+    if (requested === undefined || captureSeq <= requested.after || capture?.name !== requested.name) return;
     if (capture.error) { requested = undefined; return; }
-    if (profiles.includes(requested) && !busy) {
-      const name = requested;
+    if (profiles.includes(requested.name) && !busy) {
+      const name = requested.name;
       requested = undefined;
       if (base === none) set('base_profile', name);
     }

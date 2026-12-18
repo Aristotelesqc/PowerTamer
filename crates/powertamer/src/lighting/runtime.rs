@@ -45,8 +45,17 @@ pub struct Status {
     /// `active_profile_differs` or an error code.
     pub last_load: Option<&'static str>,
     pub restore_owed: bool,
-    /// Name and error code of the last capture request.
-    pub last_capture: Option<(String, Option<&'static str>)>,
+    /// The last capture request: its number, its name and its error code. The number grows
+    /// with every request, so a repeated name and outcome still reads as a new result.
+    pub last_capture: Option<Capture>,
+}
+
+/// Outcome of one capture request (`lighting.capture`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Capture {
+    pub seq: u64,
+    pub name: String,
+    pub error: Option<&'static str>,
 }
 
 impl Status {
@@ -58,8 +67,8 @@ impl Status {
             "profiles": self.profiles,
             "last_load": self.last_load,
             "restore_owed": self.restore_owed,
-            "last_capture": self.last_capture.as_ref().map(|(name, error)| json!({
-                "name": name, "error": error,
+            "last_capture": self.last_capture.as_ref().map(|capture| json!({
+                "seq": capture.seq, "name": capture.name, "error": capture.error,
             })),
         }) else {
             unreachable!("static object literal")
@@ -297,6 +306,7 @@ impl<B: Backend> Engine<B> {
 
     /// One restore attempt of the owed base profile. The debt is cleared only when OpenRGB
     /// accepted the request and did not report another active profile (ADR 0032 section 5).
+    /// The page sees the outcome once the controller and the journal have moved.
     fn try_restore(&mut self, port: u16, base: &str, event: &str) -> bool {
         match self.backend.load(port, base) {
             Ok(LoadOutcome::Mismatch(_)) => {
@@ -309,12 +319,20 @@ impl<B: Backend> Engine<B> {
                 false
             }
             Ok(outcome) => {
-                self.write_state(None);
-                self.log(event, outcome_code(&outcome));
-                let owed = self.controller.restore_owed();
+                self.pending_restore = None;
+                self.controller.clear();
+                // A journal that cannot be cleared still names the debt: a later start or
+                // retry pays it again, and the page keeps showing it.
+                let cleared = self.write_state(None);
+                if !cleared {
+                    self.log(event, "journal_clear_failed");
+                }
+                let code = outcome_code(&outcome);
+                self.log(event, code);
                 self.update(|status| {
                     status.server = "reachable";
-                    status.restore_owed = owed;
+                    status.last_load = Some(code);
+                    status.restore_owed = !cleared;
                 });
                 true
             }
@@ -322,6 +340,7 @@ impl<B: Backend> Engine<B> {
                 self.log(event, err.code());
                 self.update(|status| {
                     status.server = server_state(&err);
+                    status.last_load = Some(err.code());
                     status.restore_owed = true;
                 });
                 false
@@ -334,6 +353,9 @@ impl<B: Backend> Engine<B> {
     fn startup(&mut self, owed: OwedState) {
         let port = owed.port.unwrap_or(self.config.port);
         self.pending_restore = owed.owed_base.map(|base| (base, port));
+        if self.pending_restore.is_some() {
+            self.update(|status| status.restore_owed = true);
+        }
     }
 
     /// The base profile owed after a non-base load whose outcome is not known to be in place.
@@ -344,20 +366,16 @@ impl<B: Backend> Engine<B> {
     }
 
     fn on_display(&mut self, state: DisplayState) {
-        match state {
-            DisplayState::Off => self.observed.display_off = true,
-            DisplayState::On => self.observed.display_off = false,
+        let off = match state {
+            DisplayState::Off => true,
+            DisplayState::On => false,
             DisplayState::Dimmed => return,
-        }
-        if !self.observed.display_off
-            && let Some((base, port)) = self.pending_restore.clone()
-        {
-            if self.try_restore(port, &base, "lighting_owed_restore") {
-                self.pending_restore = None;
-                self.controller.clear();
-            }
+        };
+        self.observed.display_off = Some(off);
+        if !off && let Some((base, port)) = self.pending_restore.clone() {
             // One base load per event: a failed restore is retried at the next event, not
             // sent again here through the controller.
+            self.try_restore(port, &base, "lighting_owed_restore");
             return;
         }
         self.evaluate();
@@ -369,21 +387,20 @@ impl<B: Backend> Engine<B> {
         }
     }
 
-    /// One more attempt at an owed restore, on request. Never while the displays are off:
-    /// the display-off rule still holds then (ADR 0032 §4).
+    /// One more attempt at an owed restore, on request. Only once the displays are known to be
+    /// on: the display-off rule still holds while they are off, and nothing is sent before
+    /// the display state is known (ADR 0032 §4).
     fn retry(&mut self) {
+        if self.observed.display_off != Some(false) {
+            return;
+        }
         let owed = self.pending_restore.clone().or_else(|| {
-            read_state(&self.state_path)
-                .owed_base
-                .map(|base| (base, self.config.port))
+            let journal = read_state(&self.state_path);
+            let port = journal.port.unwrap_or(self.config.port);
+            journal.owed_base.map(|base| (base, port))
         });
-        if let Some((base, port)) = owed
-            && !self.observed.display_off
-        {
-            if self.try_restore(port, &base, "lighting_retry") {
-                self.pending_restore = None;
-                self.controller.clear();
-            }
+        if let Some((base, port)) = owed {
+            self.try_restore(port, &base, "lighting_retry");
         }
     }
 
@@ -395,8 +412,16 @@ impl<B: Backend> Engine<B> {
             || self.pending_restore.is_some()
             || read_state(&self.state_path).owed_base.is_some();
         if self.config.enabled && !config.enabled && owes {
+            // At most one final load, then the integration stops: a failed one leaves the
+            // debt in the journal (ADR 0032 section 6).
             self.shutdown();
             self.pending_restore = None;
+        }
+        if !self.config.enabled && config.enabled && self.pending_restore.is_none() {
+            // Turning the integration back on takes up a debt that a failed final load left.
+            let journal = read_state(&self.state_path);
+            let port = journal.port.unwrap_or(config.port);
+            self.pending_restore = journal.owed_base.map(|base| (base, port));
         }
         self.config = config;
         if self.config.enabled {
@@ -442,7 +467,14 @@ impl<B: Backend> Engine<B> {
             Some(listed) if !listed.iter().any(|listed| listed == name) => Some("not_listed"),
             Some(_) => None,
         });
-        self.update(|status| status.last_capture = Some((name.to_owned(), error)));
+        self.update(|status| {
+            let seq = status.last_capture.as_ref().map_or(0, |last| last.seq) + 1;
+            status.last_capture = Some(Capture {
+                seq,
+                name: name.to_owned(),
+                error,
+            });
+        });
     }
 
     fn apply(&mut self, target: &str) {
@@ -539,11 +571,13 @@ impl<B: Backend> Engine<B> {
                     .flatten()
             });
         let Some(base) = base else { return };
-        let port = journal.port.unwrap_or(self.config.port);
-        if self.try_restore(port, &base, "lighting_shutdown_restore") {
-            self.pending_restore = None;
-            self.controller.clear();
-        }
+        let port = self
+            .pending_restore
+            .as_ref()
+            .map(|(_, port)| *port)
+            .or(journal.port)
+            .unwrap_or(self.config.port);
+        self.try_restore(port, &base, "lighting_shutdown_restore");
     }
 
     fn log(&self, event: &str, outcome: &str) {
@@ -830,10 +864,7 @@ mod tests {
         let (mut engine, (calls, _), _, status) = engine("capture");
         engine.capture("Capture 1");
         assert_eq!(*calls.borrow(), vec!["save:Capture 1"]);
-        assert_eq!(
-            status.borrow().last_capture,
-            Some(("Capture 1".to_owned(), None))
-        );
+        assert_eq!(capture_of(&status), Some(("Capture 1".to_owned(), None)));
     }
 
     #[test]
@@ -842,7 +873,7 @@ mod tests {
         *engine.backend.save_lists.borrow_mut() = false;
         engine.capture("Capture 1");
         assert_eq!(
-            status.borrow().last_capture,
+            capture_of(&status),
             Some(("Capture 1".to_owned(), Some("not_listed")))
         );
     }
@@ -853,7 +884,7 @@ mod tests {
         *fail.borrow_mut() = true;
         engine.capture("Capture 1");
         assert_eq!(
-            status.borrow().last_capture,
+            capture_of(&status),
             Some(("Capture 1".to_owned(), Some("not_confirmed")))
         );
     }
@@ -865,10 +896,7 @@ mod tests {
         engine.capture("Capture 1");
         engine.backend.listed.borrow_mut().push("Capture 1".into());
         engine.capture("Capture 1");
-        assert_eq!(
-            status.borrow().last_capture,
-            Some(("Capture 1".to_owned(), None))
-        );
+        assert_eq!(capture_of(&status), Some(("Capture 1".to_owned(), None)));
     }
 
     #[test]
@@ -970,6 +998,107 @@ mod tests {
         engine.startup(owed);
         engine.on_display(DisplayState::On);
         assert_eq!(*ports.borrow(), vec![7000]);
+        assert_eq!(read_state(&state).owed_base, None);
+    }
+
+    fn capture_of(status: &watch::Receiver<Status>) -> Option<(String, Option<&'static str>)> {
+        status
+            .borrow()
+            .last_capture
+            .as_ref()
+            .map(|capture| (capture.name.clone(), capture.error))
+    }
+
+    #[test]
+    fn each_capture_gets_a_new_number_even_with_the_same_outcome() {
+        let (mut engine, (_, fail), _, status) = engine("capture-seq");
+        *fail.borrow_mut() = true;
+        engine.capture("Capture 1");
+        let first = status.borrow().last_capture.clone().unwrap();
+        let mut seen = status.clone();
+        seen.mark_unchanged();
+        engine.capture("Capture 1");
+        let second = status.borrow().last_capture.clone().unwrap();
+        assert_eq!((first.seq, second.seq), (1, 2));
+        assert_eq!(
+            (second.name.as_str(), second.error),
+            ("Capture 1", Some("not_confirmed"))
+        );
+        // The repeated failure is still published, so the page can end the second attempt.
+        assert!(seen.has_changed().unwrap());
+    }
+
+    #[test]
+    fn retry_publishes_the_restored_state() {
+        let (mut engine, (calls, fail), state, status) = engine("retry-status");
+        engine.on_display(DisplayState::Off);
+        *fail.borrow_mut() = true;
+        engine.on_display(DisplayState::On);
+        assert!(status.borrow().restore_owed);
+        assert_eq!(status.borrow().last_load, Some("protocol_error"));
+        *fail.borrow_mut() = false;
+        engine.retry();
+        assert_eq!(*calls.borrow(), vec!["Nuit", "Jour"]);
+        assert_eq!(read_state(&state).owed_base, None);
+        assert!(!status.borrow().restore_owed);
+        assert_eq!(status.borrow().last_load, Some("requested_unverified"));
+        // Nothing is left to pay at the next event.
+        engine.on_display(DisplayState::On);
+        assert_eq!(calls.borrow().len(), 2);
+    }
+
+    #[test]
+    fn a_debt_found_at_start_shows_as_owed_before_the_first_display_state() {
+        let (mut engine, (calls, _), state, status) = engine("startup-status");
+        write_owed(&engine, &state);
+        engine.startup(read_state(&state));
+        assert!(status.borrow().restore_owed);
+        assert!(calls.borrow().is_empty());
+        engine.on_display(DisplayState::On);
+        assert!(!status.borrow().restore_owed);
+        assert_eq!(status.borrow().last_load, Some("requested_unverified"));
+    }
+
+    #[test]
+    fn retry_sends_nothing_before_the_display_state_is_known() {
+        let (mut engine, (calls, _), state, _) = engine("retry-unknown");
+        write_owed(&engine, &state);
+        engine.startup(read_state(&state));
+        engine.retry();
+        assert!(calls.borrow().is_empty());
+        assert_eq!(read_state(&state).owed_base.as_deref(), Some("Jour"));
+    }
+
+    #[test]
+    fn enabling_before_the_display_state_is_known_sends_nothing() {
+        let (mut engine, (calls, _), _, _) = engine("enable-unknown");
+        engine.configure(LightingConfig::default());
+        engine.configure(LightingConfig {
+            enabled: true,
+            base_profile: Some("Jour".into()),
+            display_off_profile: Some("Nuit".into()),
+            ..LightingConfig::default()
+        });
+        assert!(calls.borrow().is_empty());
+        engine.on_display(DisplayState::Off);
+        assert_eq!(*calls.borrow(), vec!["Nuit"]);
+    }
+
+    #[test]
+    fn a_failed_final_load_at_disable_is_paid_after_turning_back_on() {
+        let (mut engine, (calls, fail), state, _) = engine("disable-fail");
+        let config = engine.config.clone();
+        engine.on_display(DisplayState::Off);
+        *fail.borrow_mut() = true;
+        engine.configure(LightingConfig::default());
+        assert_eq!(read_state(&state).owed_base.as_deref(), Some("Jour"));
+        *fail.borrow_mut() = false;
+        // Disabled: the one final load was spent, nothing more is sent.
+        engine.on_display(DisplayState::On);
+        assert_eq!(*calls.borrow(), vec!["Nuit"]);
+        engine.configure(config);
+        engine.on_display(DisplayState::On);
+        assert_eq!(*calls.borrow(), vec!["Nuit", "Jour"]);
         assert_eq!(read_state(&state).owed_base, None);
     }
 }

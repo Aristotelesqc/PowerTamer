@@ -10,8 +10,11 @@ import {
 import {
   updatesContext, updatesMessageKeys, updatesMessageSignatures, updatesStatus,
 } from '../src/views/updates-presentation.ts';
+import {
+  lightingLoadKey, lightingLoadStates, lightingReasonKey, lightingReasons,
+} from '../src/views/lighting-presentation.ts';
 
-const files = ['ui', 'ui-mock', 'status', 'general', 'keep-awake-settings', 'tiers', 'monitors'];
+const files = ['ui', 'ui-mock', 'status', 'general', 'keep-awake-settings', 'tiers', 'monitors', 'lighting'];
 
 const tiersSignatures = {
   'tiers-title': [],
@@ -274,5 +277,17 @@ test('the updates status words every reported state and has both catalogs', () =
     for (const [key, variables] of Object.entries(updatesMessageSignatures)) {
       assert.deepEqual(keys.get(key), [...variables].sort(), `${locale}/${key}`);
     }
+  }
+});
+
+test('every Lighting reason and load state the core reports has a sentence in both catalogs', () => {
+  const keys = [
+    ...lightingReasons.map(lightingReasonKey), lightingReasonKey('future_code'),
+    ...lightingLoadStates.map(lightingLoadKey), lightingLoadKey(undefined), lightingLoadKey('future_code'),
+  ];
+  assert.ok(keys.includes('lighting-reason-not_listed') && keys.includes('lighting-reason-not_confirmed'));
+  for (const locale of ['en', 'fr']) {
+    const known = signatures(locale);
+    for (const key of keys) assert.ok(known.has(key), `${locale}/${key}`);
   }
 });

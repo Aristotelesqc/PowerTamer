@@ -5,19 +5,21 @@ use super::config::LightingConfig;
 /// Observations that can activate a rule. Display-off is the only one wired so far.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Observed {
-    pub display_off: bool,
+    /// `None` until Windows has reported a display state: nothing is sent before it is known
+    /// (ADR 0032 §4, priority rule 5).
+    pub display_off: Option<bool>,
 }
 
-/// Returns the profile that should be loaded, or `None` when the integration is off.
+/// Returns the profile that should be loaded, or `None` when the integration is off or the
+/// display state is not known yet.
 pub fn resolve(config: &LightingConfig, observed: &Observed) -> Option<String> {
     if !config.enabled {
         return None;
     }
     let base = config.base_profile.as_ref()?;
+    let display_off = observed.display_off?;
     // Highest priority first (ADR 0032 §4, priority rule 1). Display-off is the only trigger so far.
-    if observed.display_off
-        && let Some(profile) = &config.display_off_profile
-    {
+    if display_off && let Some(profile) = &config.display_off_profile {
         return Some(profile.clone());
     }
     Some(base.clone())
@@ -72,8 +74,12 @@ mod tests {
         }
     }
 
-    const OFF: Observed = Observed { display_off: true };
-    const ON: Observed = Observed { display_off: false };
+    const OFF: Observed = Observed {
+        display_off: Some(true),
+    };
+    const ON: Observed = Observed {
+        display_off: Some(false),
+    };
 
     #[test]
     fn disabled_resolves_nothing() {
@@ -94,6 +100,15 @@ mod tests {
         let mut config = config();
         config.display_off_profile = None;
         assert_eq!(resolve(&config, &OFF).as_deref(), Some("Jour"));
+    }
+
+    #[test]
+    fn unknown_display_state_resolves_nothing() {
+        assert_eq!(resolve(&config(), &Observed::default()), None);
+        assert_eq!(
+            Controller::default().next(&config(), &Observed::default()),
+            None
+        );
     }
 
     #[test]

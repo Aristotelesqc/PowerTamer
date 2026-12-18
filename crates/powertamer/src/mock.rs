@@ -147,7 +147,16 @@ impl MockStore {
             {
                 profiles.push(json!(name));
             }
-            context.insert("last_capture".into(), json!({"name": name, "error": null}));
+            let seq = context
+                .get("last_capture")
+                .and_then(|last| last.get("seq"))
+                .and_then(Value::as_u64)
+                .unwrap_or(0)
+                + 1;
+            context.insert(
+                "last_capture".into(),
+                json!({"seq": seq, "name": name, "error": null}),
+            );
             section.snapshot.revision += 1;
         }
         Ok(section.snapshot.clone())
@@ -553,5 +562,30 @@ mod monitor_tests {
             degraded.capability.unavailable_reason.as_deref(),
             Some("subsystem_degraded")
         );
+    }
+}
+
+#[cfg(test)]
+mod lighting_tests {
+    use super::*;
+
+    #[test]
+    fn simulated_captures_are_numbered() {
+        let mut store = MockStore::new(Scenarios::new());
+        let capture = |store: &mut MockStore| {
+            let revision = store.sections[&Section::Lighting].snapshot.revision;
+            let snapshot = store
+                .action(ActionParams {
+                    section: "lighting".into(),
+                    action_id: "lighting.capture".into(),
+                    expected_revision: Some(revision),
+                    params: json!({"name": "Capture 1"}),
+                })
+                .unwrap();
+            snapshot.observed_context["last_capture"].clone()
+        };
+        assert_eq!(capture(&mut store)["seq"], 1);
+        let again = capture(&mut store);
+        assert_eq!(again, json!({"seq": 2, "name": "Capture 1", "error": null}));
     }
 }
