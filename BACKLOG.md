@@ -108,9 +108,16 @@ Parent issues and their open sub-issues (one level deep). The counts come from G
   - [#41](https://github.com/Aristotelesqc/PowerTamer/issues/41) Research optional CPU hardware tuning backend · backlog · p3
   - [#42](https://github.com/Aristotelesqc/PowerTamer/issues/42) Research optional GPU voltage/frequency tuning backend · backlog · p3
 
-- [#49](https://github.com/Aristotelesqc/PowerTamer/issues/49) Core process lifecycle, session resilience and diagnostic logging · in-progress · p0 · 0/2 sub-issues closed
+- [#49](https://github.com/Aristotelesqc/PowerTamer/issues/49) Core process lifecycle, session resilience and diagnostic logging · in-progress · p0 · 0/9 sub-issues closed
   - [#185](https://github.com/Aristotelesqc/PowerTamer/issues/185) Reduce repeated lines in core.log · backlog · p2
   - [#347](https://github.com/Aristotelesqc/PowerTamer/issues/347) Launching powertamer again must open the running core's settings window · backlog · no priority
+  - [#372](https://github.com/Aristotelesqc/PowerTamer/issues/372) Log offline CLI recovery commands (--restore-owned, --uninstall, --forget) to a file · backlog · no priority
+  - [#373](https://github.com/Aristotelesqc/PowerTamer/issues/373) Add the ADR 0009 build fields to the core's start log event · backlog · no priority
+  - [#374](https://github.com/Aristotelesqc/PowerTamer/issues/374) Log named-pipe connections, rejections, request errors and settings writes · backlog · no priority
+  - [#375](https://github.com/Aristotelesqc/PowerTamer/issues/375) Give powertamer-ui a bounded log file in the session folder · backlog · no priority
+  - [#376](https://github.com/Aristotelesqc/PowerTamer/issues/376) Prune old log folders after a configurable retention period · backlog · no priority
+  - [#377](https://github.com/Aristotelesqc/PowerTamer/issues/377) Test that emitted log lines contain no machine-specific identifiers · backlog · no priority
+  - [#379](https://github.com/Aristotelesqc/PowerTamer/issues/379) Diagnostics section in Settings &gt; General (log location, report, recent errors) · backlog · no priority
 
 - [#57](https://github.com/Aristotelesqc/PowerTamer/issues/57) Installer packaging, code signing and updates · review · p0 · 4/9 sub-issues closed
   - [#352](https://github.com/Aristotelesqc/PowerTamer/issues/352) Updater: check and download over WinHTTP with verification · backlog · no priority
@@ -168,7 +175,7 @@ Parent issues and their open sub-issues (one level deep). The counts come from G
   - [#19](https://github.com/Aristotelesqc/PowerTamer/issues/19) Per-monitor timeouts · backlog · p1
   - [#80](https://github.com/Aristotelesqc/PowerTamer/issues/80) USB devices on a monitor's hub: per-monitor off mode (Windows Hello webcam, keyboards, mice) · backlog · p1
 
-- [#340](https://github.com/Aristotelesqc/PowerTamer/issues/340) Scriptable command-line interface for the running core · backlog · no priority · 0/14 sub-issues closed
+- [#340](https://github.com/Aristotelesqc/PowerTamer/issues/340) Scriptable command-line interface for the running core · backlog · no priority · 0/15 sub-issues closed
   - [#341](https://github.com/Aristotelesqc/PowerTamer/issues/341) ADR: command-line client of the running core (extends ADR 0006) · backlog · no priority
   - [#342](https://github.com/Aristotelesqc/PowerTamer/issues/342) CLI slice 1: core.quit in the real core and a quit command · backlog · no priority
   - [#343](https://github.com/Aristotelesqc/PowerTamer/issues/343) CLI slice 2: generic get, set, reset and do commands with a generated reference · backlog · no priority
@@ -183,6 +190,7 @@ Parent issues and their open sub-issues (one level deep). The counts come from G
   - [#369](https://github.com/Aristotelesqc/PowerTamer/issues/369) Setting: default output of pwrtmr for people · backlog · no priority
   - [#370](https://github.com/Aristotelesqc/PowerTamer/issues/370) Setting: make pwrtmr reachable from every terminal (PATH) · backlog · no priority
   - [#371](https://github.com/Aristotelesqc/PowerTamer/issues/371) Setting: what a second launch of PowerTamer does · backlog · no priority
+  - [#378](https://github.com/Aristotelesqc/PowerTamer/issues/378) pwrtmr logs: read, filter, follow and export logs through powertamer.exe · backlog · no priority
 
 ## Area: core
 
@@ -260,14 +268,14 @@ Label [area:core](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissu
 | [#368](https://github.com/Aristotelesqc/PowerTamer/issues/368) Setting: whether an automatic update may quit without a clean restore | backlog | — | [#340](https://github.com/Aristotelesqc/PowerTamer/issues/340) | — | enhancement |
 | [#369](https://github.com/Aristotelesqc/PowerTamer/issues/369) Setting: default output of pwrtmr for people | backlog | — | [#340](https://github.com/Aristotelesqc/PowerTamer/issues/340) | — | enhancement |
 | [#371](https://github.com/Aristotelesqc/PowerTamer/issues/371) Setting: what a second launch of PowerTamer does | backlog | — | [#340](https://github.com/Aristotelesqc/PowerTamer/issues/340) | — | enhancement |
-| [#372](https://github.com/Aristotelesqc/PowerTamer/issues/372) Log offline CLI recovery commands (--restore-owned, --uninstall, --forget) to a file | backlog | — | — | — | enhancement |
-| [#373](https://github.com/Aristotelesqc/PowerTamer/issues/373) Add the ADR 0009 build fields to the core's start log event | backlog | — | — | — | enhancement |
-| [#374](https://github.com/Aristotelesqc/PowerTamer/issues/374) Log named-pipe connections, rejections, request errors and settings writes | backlog | — | — | — | enhancement |
-| [#375](https://github.com/Aristotelesqc/PowerTamer/issues/375) Give powertamer-ui a bounded log file in the session folder | backlog | — | — | — | enhancement |
-| [#376](https://github.com/Aristotelesqc/PowerTamer/issues/376) Prune old log folders after a configurable retention period | backlog | — | — | — | enhancement |
-| [#377](https://github.com/Aristotelesqc/PowerTamer/issues/377) Test that emitted log lines contain no machine-specific identifiers | backlog | — | — | — | enhancement |
-| [#378](https://github.com/Aristotelesqc/PowerTamer/issues/378) pwrtmr logs: read, filter, follow and export logs through powertamer.exe | backlog | — | — | — | enhancement |
-| [#379](https://github.com/Aristotelesqc/PowerTamer/issues/379) Diagnostics section in Settings &gt; General (log location, report, recent errors) | backlog | — | — | — | enhancement |
+| [#372](https://github.com/Aristotelesqc/PowerTamer/issues/372) Log offline CLI recovery commands (--restore-owned, --uninstall, --forget) to a file | backlog | — | [#49](https://github.com/Aristotelesqc/PowerTamer/issues/49) | — | enhancement |
+| [#373](https://github.com/Aristotelesqc/PowerTamer/issues/373) Add the ADR 0009 build fields to the core's start log event | backlog | — | [#49](https://github.com/Aristotelesqc/PowerTamer/issues/49) | — | enhancement |
+| [#374](https://github.com/Aristotelesqc/PowerTamer/issues/374) Log named-pipe connections, rejections, request errors and settings writes | backlog | — | [#49](https://github.com/Aristotelesqc/PowerTamer/issues/49) | — | enhancement |
+| [#375](https://github.com/Aristotelesqc/PowerTamer/issues/375) Give powertamer-ui a bounded log file in the session folder | backlog | — | [#49](https://github.com/Aristotelesqc/PowerTamer/issues/49) | — | enhancement |
+| [#376](https://github.com/Aristotelesqc/PowerTamer/issues/376) Prune old log folders after a configurable retention period | backlog | — | [#49](https://github.com/Aristotelesqc/PowerTamer/issues/49) | — | enhancement |
+| [#377](https://github.com/Aristotelesqc/PowerTamer/issues/377) Test that emitted log lines contain no machine-specific identifiers | backlog | — | [#49](https://github.com/Aristotelesqc/PowerTamer/issues/49) | — | enhancement |
+| [#378](https://github.com/Aristotelesqc/PowerTamer/issues/378) pwrtmr logs: read, filter, follow and export logs through powertamer.exe | backlog | — | [#340](https://github.com/Aristotelesqc/PowerTamer/issues/340) | — | enhancement |
+| [#379](https://github.com/Aristotelesqc/PowerTamer/issues/379) Diagnostics section in Settings &gt; General (log location, report, recent errors) | backlog | — | [#49](https://github.com/Aristotelesqc/PowerTamer/issues/49) | — | enhancement |
 
 ## Area: monitors
 
@@ -390,8 +398,8 @@ Label [area:ui](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissue+
 | [#369](https://github.com/Aristotelesqc/PowerTamer/issues/369) Setting: default output of pwrtmr for people | backlog | — | [#340](https://github.com/Aristotelesqc/PowerTamer/issues/340) | — | enhancement |
 | [#370](https://github.com/Aristotelesqc/PowerTamer/issues/370) Setting: make pwrtmr reachable from every terminal (PATH) | backlog | — | [#340](https://github.com/Aristotelesqc/PowerTamer/issues/340) | — | enhancement |
 | [#371](https://github.com/Aristotelesqc/PowerTamer/issues/371) Setting: what a second launch of PowerTamer does | backlog | — | [#340](https://github.com/Aristotelesqc/PowerTamer/issues/340) | — | enhancement |
-| [#375](https://github.com/Aristotelesqc/PowerTamer/issues/375) Give powertamer-ui a bounded log file in the session folder | backlog | — | — | — | enhancement |
-| [#379](https://github.com/Aristotelesqc/PowerTamer/issues/379) Diagnostics section in Settings &gt; General (log location, report, recent errors) | backlog | — | — | — | enhancement |
+| [#375](https://github.com/Aristotelesqc/PowerTamer/issues/375) Give powertamer-ui a bounded log file in the session folder | backlog | — | [#49](https://github.com/Aristotelesqc/PowerTamer/issues/49) | — | enhancement |
+| [#379](https://github.com/Aristotelesqc/PowerTamer/issues/379) Diagnostics section in Settings &gt; General (log location, report, recent errors) | backlog | — | [#49](https://github.com/Aristotelesqc/PowerTamer/issues/49) | — | enhancement |
 
 ## Area: platform
 
@@ -518,11 +526,3 @@ Label and link problems against the issue rules (docs/agents/issues-and-labels.m
 - [#355](https://github.com/Aristotelesqc/PowerTamer/issues/355): status:backlog but an open pull request names it.
 - [#364](https://github.com/Aristotelesqc/PowerTamer/issues/364): sub-issue of \#70 but its body has no `Parent #70` line; status:backlog but an open pull request names it.
 - [#366](https://github.com/Aristotelesqc/PowerTamer/issues/366): status:backlog but an open pull request names it.
-- [#372](https://github.com/Aristotelesqc/PowerTamer/issues/372): body names a parent (\#49) but GitHub has no sub-issue link.
-- [#373](https://github.com/Aristotelesqc/PowerTamer/issues/373): body names a parent (\#49) but GitHub has no sub-issue link.
-- [#374](https://github.com/Aristotelesqc/PowerTamer/issues/374): body names a parent (\#49) but GitHub has no sub-issue link.
-- [#375](https://github.com/Aristotelesqc/PowerTamer/issues/375): body names a parent (\#49) but GitHub has no sub-issue link.
-- [#376](https://github.com/Aristotelesqc/PowerTamer/issues/376): body names a parent (\#49) but GitHub has no sub-issue link.
-- [#377](https://github.com/Aristotelesqc/PowerTamer/issues/377): body names a parent (\#49) but GitHub has no sub-issue link.
-- [#378](https://github.com/Aristotelesqc/PowerTamer/issues/378): body names a parent (\#340) but GitHub has no sub-issue link.
-- [#379](https://github.com/Aristotelesqc/PowerTamer/issues/379): body names a parent (\#49) but GitHub has no sub-issue link.
