@@ -211,6 +211,12 @@ Open points:
 - Measured on the reference PC: with all displays off, an RTX 3080 Ti already idles at P8, about
   9.4 W. The module matters mostly for "idle with the screens on", less at night.
 
+### Lighting (OpenRGB, optional)
+Loads whole user-chosen OpenRGB profiles through the local SDK server, for example a night
+profile while Windows has the displays off, and the user's base profile when they wake. Off by
+default; only the console session drives it, and a night restart, update or crash never turns
+the lights on. Rules, defaults and settings: [ADR 0032](adr/0032-openrgb-lighting-rules.md).
+
 ## Coexistence with Process Lasso
 
 Process Lasso can switch the active power plan through IdleSaver, Performance Mode, per-app and
