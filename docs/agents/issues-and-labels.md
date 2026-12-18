@@ -1,7 +1,8 @@
 # Issues and labels
 
 These rules belong to the [repository AGENTS.md](../../AGENTS.md#issues-and-labels), which still
-applies in full and links here. They were moved out of it unchanged to keep it short.
+applies in full and links here. They were moved out of it unchanged, apart from relative links,
+to keep it short.
 
 GitHub issues are the only tracking system.
 

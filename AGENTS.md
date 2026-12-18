@@ -265,7 +265,8 @@ local correctness, green checks and cross-model agreement do not establish produ
 GitHub issues are the only tracking system. Status, area and priority labels, milestones, the
 "Ready" checklist, workstreams and sub-issues, and how an issue moves while its pull requests
 merge are in [docs/agents/issues-and-labels.md](docs/agents/issues-and-labels.md). Read it
-before you open, label, move or close an issue.
+before you open, label, move or close an issue, and before you open or merge a pull request
+that names one.
 
 ## Delegation to other agents
 
