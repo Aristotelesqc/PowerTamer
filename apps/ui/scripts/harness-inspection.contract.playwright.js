@@ -178,8 +178,8 @@ async (page, { geometry, revision, command, artifactDir } = {}) => {
     // The application view keeps the open page in its address, so the copied route and
     // command reopen the page that was inspected rather than Home.
     await inspecting(false);
-    await preview.locator('[data-route-id="monitors"]').click();
-    await preview.locator('[data-route-id="monitors"][aria-current="page"]').waitFor();
+    await preview.locator('[data-route-id="monitors"]:visible').click();
+    await preview.locator('[data-route-id="monitors"][aria-current="page"]:visible').waitFor();
     const monitorsHeading = (await main.getByRole('heading', { level: 1 }).textContent()).trim();
     await inspecting(true);
     await main.getByRole('heading', { level: 1 }).click();
@@ -195,14 +195,14 @@ async (page, { geometry, revision, command, artifactDir } = {}) => {
       const heading = reopened.getByRole('main').getByRole('heading', { level: 1 });
       await heading.waitFor();
       const reopenedHeading = (await heading.textContent()).trim();
-      expect(reopenedHeading === monitorsHeading && await reopened.locator('[data-route-id="monitors"][aria-current="page"]').count() === 1,
+      expect(reopenedHeading === monitorsHeading && await reopened.locator('[data-route-id="monitors"][aria-current="page"]:visible').count() === 1,
         `the copied route reopens the inspected page (${reopenedHeading})`);
     } finally {
       await reopened.close();
     }
     await inspecting(false);
-    await preview.locator('[data-route-id="status"]').click();
-    await preview.locator('[data-route-id="status"][aria-current="page"]').waitFor();
+    await preview.locator('[data-route-id="status"]:visible').click();
+    await preview.locator('[data-route-id="status"][aria-current="page"]:visible').waitFor();
     expect(!(await viewport.evaluate((frame) => frame.contentWindow.location.search)).includes('page='),
       'Home leaves the page out of the address');
     await inspecting(true);
