@@ -36,9 +36,13 @@ small {
   line-height: var(--leading-caption);
 }
 
+/* WinUI two-tone focus visual: 2 px FocusStrokeColorOuter outside 1 px FocusStrokeColorInner,
+   both outside the control (FocusVisualMargin -3). Components that draw their own box-shadow
+   keep only the outer ring. */
 :focus-visible {
   outline: var(--focus-width) solid var(--focus-outer);
   outline-offset: var(--focus-offset);
+  box-shadow: var(--shadow-focus-inner);
 }
 
 /* The Theme setting forces one scheme; every light-dark() token follows it. */

@@ -71,8 +71,11 @@
 {/if}
 
 <style>
+  /* Margin 1,30,0,6 of SettingsSectionHeaderTextBlockStyle, less the 4 px gap of the .rows grid. */
   h2 {
-    margin-block: var(--space-5) var(--space-2);
+    margin-block: calc(var(--section-heading-space-before) - var(--space-1))
+      calc(var(--section-heading-space-after) - var(--space-1));
+    margin-inline-start: var(--section-heading-inset);
     font-size: var(--text-size-body);
     font-weight: var(--weight-semibold);
   }

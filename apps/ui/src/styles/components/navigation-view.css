@@ -11,7 +11,9 @@
   margin-block: var(--space-2) 0;
   padding-inline: var(--space-3);
   color: var(--text-secondary);
-  font: var(--weight-semibold) var(--text-size-caption)/var(--leading-caption) var(--font-text);
+
+  /* NavigationView_themeresources.xaml: NavigationViewItemHeaderTextStyle, 14 px SemiBold */
+  font: var(--weight-semibold) var(--text-size-body-strong)/var(--leading-body-strong) var(--font-text);
 }
 
 .pt-nav-list {
@@ -26,7 +28,11 @@
   position: relative;
   display: flex;
   align-items: center;
-  gap: var(--space-3);
+
+  /* NavigationView_themeresources.xaml: the 16 px icon is centered in a 40 px column and the text
+     starts 4 px after it (NavigationViewItemContentPresenterMargin), so text sits 44 px from the
+     item edge: 12 px padding + 16 px icon + 16 px gap. */
+  gap: var(--space-4);
   inline-size: 100%;
   min-block-size: var(--nav-item-min-block-size);
   padding-block: var(--space-1);
