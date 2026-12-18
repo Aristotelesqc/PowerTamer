@@ -108,7 +108,7 @@ Parent issues and their open sub-issues (one level deep). The counts come from G
   - [#41](https://github.com/Aristotelesqc/PowerTamer/issues/41) Research optional CPU hardware tuning backend · backlog · p3
   - [#42](https://github.com/Aristotelesqc/PowerTamer/issues/42) Research optional GPU voltage/frequency tuning backend · backlog · p3
 
-- [#49](https://github.com/Aristotelesqc/PowerTamer/issues/49) Core process lifecycle, session resilience and diagnostic logging · in-progress · p0 · 0/1 sub-issues closed
+- [#49](https://github.com/Aristotelesqc/PowerTamer/issues/49) Core process lifecycle, session resilience and diagnostic logging · in-progress · p0 · 0/2 sub-issues closed
   - [#185](https://github.com/Aristotelesqc/PowerTamer/issues/185) Reduce repeated lines in core.log · backlog · p2
   - [#347](https://github.com/Aristotelesqc/PowerTamer/issues/347) Launching powertamer again must open the running core's settings window · backlog · no priority
 
