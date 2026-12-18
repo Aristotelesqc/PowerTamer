@@ -21,13 +21,31 @@ const MAX_SKIPPED_PACKETS: usize = 16;
 const MAX_PROFILES: usize = 1024;
 pub const MAX_NAME_BYTES: usize = 255;
 
-const ID_PROTOCOL_VERSION: u32 = 40;
-const ID_SET_CLIENT_NAME: u32 = 50;
-const ID_GET_PROFILE_LIST: u32 = 150;
-#[allow(dead_code)] // used by the Lighting section action (next slice)
-const ID_SAVE_PROFILE: u32 = 151;
-const ID_LOAD_PROFILE: u32 = 152;
-const ID_GET_ACTIVE_PROFILE: u32 = 156;
+/// The closed allowlist of SDK packets (ADR 0032 §1). `send` takes only these, so widening the
+/// list is a visible change to this enum.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Packet {
+    ProtocolVersion,
+    SetClientName,
+    GetProfileList,
+    #[allow(dead_code)] // used by the Lighting section action (next slice)
+    SaveProfile,
+    LoadProfile,
+    GetActiveProfile,
+}
+
+impl Packet {
+    const fn id(self) -> u32 {
+        match self {
+            Self::ProtocolVersion => 40,
+            Self::SetClientName => 50,
+            Self::GetProfileList => 150,
+            Self::SaveProfile => 151,
+            Self::LoadProfile => 152,
+            Self::GetActiveProfile => 156,
+        }
+    }
+}
 
 #[derive(Debug, Clone, Copy)]
 pub struct Timeouts {
@@ -119,9 +137,12 @@ impl Client {
             version: 0,
             io: timeouts.io,
         };
-        client.send(ID_SET_CLIENT_NAME, b"PowerTamer\0")?;
-        client.send(ID_PROTOCOL_VERSION, &CLIENT_PROTOCOL_VERSION.to_le_bytes())?;
-        let payload = client.expect(ID_PROTOCOL_VERSION)?;
+        client.send(Packet::SetClientName, b"PowerTamer\0")?;
+        client.send(
+            Packet::ProtocolVersion,
+            &CLIENT_PROTOCOL_VERSION.to_le_bytes(),
+        )?;
+        let payload = client.expect(Packet::ProtocolVersion)?;
         let server: [u8; 4] = payload
             .as_slice()
             .try_into()
@@ -142,22 +163,21 @@ impl Client {
         self.version >= ACTIVE_PROFILE_MIN_VERSION
     }
 
-    fn send(&mut self, id: u32, payload: &[u8]) -> Result<(), ClientError> {
+    fn send(&mut self, packet_kind: Packet, payload: &[u8]) -> Result<(), ClientError> {
         let mut packet = Vec::with_capacity(HEADER_LEN + payload.len());
         packet.extend_from_slice(MAGIC);
         packet.extend_from_slice(&0u32.to_le_bytes());
-        packet.extend_from_slice(&id.to_le_bytes());
+        packet.extend_from_slice(&packet_kind.id().to_le_bytes());
         packet.extend_from_slice(&(payload.len() as u32).to_le_bytes());
         packet.extend_from_slice(payload);
         self.stream.write_all(&packet).map_err(ClientError::Io)
     }
 
-    /// Reads packets until one has `id`, skipping a bounded number of unrelated notifications.
-    fn expect(&mut self, id: u32) -> Result<Vec<u8>, ClientError> {
-        // One deadline for the whole reply: a server that trickles notifications cannot hold
-        // the worker for longer than one io timeout.
-        let deadline = Instant::now() + self.io;
-        for _ in 0..=MAX_SKIPPED_PACKETS {
+    /// Fills `buf` before `deadline`, resetting the socket timeout to the time left before each
+    /// read, so a server that trickles bytes cannot hold the worker past the deadline.
+    fn read_exact_by(&mut self, buf: &mut [u8], deadline: Instant) -> Result<(), ClientError> {
+        let mut filled = 0;
+        while filled < buf.len() {
             let left = deadline.saturating_duration_since(Instant::now());
             if left.is_zero() {
                 return Err(ClientError::Protocol("reply_timeout"));
@@ -165,10 +185,33 @@ impl Client {
             self.stream
                 .set_read_timeout(Some(left))
                 .map_err(ClientError::Io)?;
+            match self.stream.read(&mut buf[filled..]) {
+                Ok(0) => return Err(ClientError::Io(io::ErrorKind::UnexpectedEof.into())),
+                Ok(read) => filled += read,
+                Err(err) if err.kind() == io::ErrorKind::Interrupted => {}
+                Err(err)
+                    if matches!(
+                        err.kind(),
+                        io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+                    ) =>
+                {
+                    return Err(ClientError::Protocol("reply_timeout"));
+                }
+                Err(err) => return Err(ClientError::Io(err)),
+            }
+        }
+        Ok(())
+    }
+
+    /// Reads packets until one has `id`, skipping a bounded number of unrelated notifications.
+    fn expect(&mut self, packet_kind: Packet) -> Result<Vec<u8>, ClientError> {
+        let id = packet_kind.id();
+        // One deadline for the whole reply: a server that trickles notifications cannot hold
+        // the worker for longer than one io timeout.
+        let deadline = Instant::now() + self.io;
+        for _ in 0..=MAX_SKIPPED_PACKETS {
             let mut header = [0u8; HEADER_LEN];
-            self.stream
-                .read_exact(&mut header)
-                .map_err(ClientError::Io)?;
+            self.read_exact_by(&mut header, deadline)?;
             if &header[0..4] != MAGIC {
                 return Err(ClientError::Protocol("bad_magic"));
             }
@@ -178,9 +221,7 @@ impl Client {
                 return Err(ClientError::Protocol("payload_too_large"));
             }
             let mut payload = vec![0u8; size as usize];
-            self.stream
-                .read_exact(&mut payload)
-                .map_err(ClientError::Io)?;
+            self.read_exact_by(&mut payload, deadline)?;
             if packet_id == id {
                 return Ok(payload);
             }
@@ -190,8 +231,8 @@ impl Client {
 
     /// Returns the profile names the server offers.
     pub fn profile_list(&mut self) -> Result<Vec<String>, ClientError> {
-        self.send(ID_GET_PROFILE_LIST, &[])?;
-        parse_profile_list(&self.expect(ID_GET_PROFILE_LIST)?)
+        self.send(Packet::GetProfileList, &[])?;
+        parse_profile_list(&self.expect(Packet::GetProfileList)?)
     }
 
     /// Returns the active profile name when the server can say.
@@ -199,8 +240,8 @@ impl Client {
         if !self.supports_active_profile() {
             return Ok(None);
         }
-        self.send(ID_GET_ACTIVE_PROFILE, &[])?;
-        let payload = self.expect(ID_GET_ACTIVE_PROFILE)?;
+        self.send(Packet::GetActiveProfile, &[])?;
+        let payload = self.expect(Packet::GetActiveProfile)?;
         let text = payload.split(|byte| *byte == 0).next().unwrap_or_default();
         Ok(std::str::from_utf8(text)
             .ok()
@@ -218,7 +259,7 @@ impl Client {
         }
         let mut payload = name.as_bytes().to_vec();
         payload.push(0);
-        self.send(ID_LOAD_PROFILE, &payload)?;
+        self.send(Packet::LoadProfile, &payload)?;
         if !self.supports_active_profile() {
             return Ok(LoadOutcome::RequestedUnverified);
         }
@@ -245,7 +286,7 @@ impl Client {
         }
         let mut payload = name.as_bytes().to_vec();
         payload.push(0);
-        self.send(ID_SAVE_PROFILE, &payload)
+        self.send(Packet::SaveProfile, &payload)
     }
 }
 
@@ -321,8 +362,8 @@ pub(crate) mod fake {
                     }
                     rx.lock().unwrap().push((id, payload.clone()));
                     let reply = match id {
-                        ID_PROTOCOL_VERSION => Some(version.to_le_bytes().to_vec()),
-                        ID_GET_PROFILE_LIST => {
+                        40 => Some(version.to_le_bytes().to_vec()),
+                        150 => {
                             let mut body = vec![0u8; 4];
                             body.extend((profiles.len() as u16).to_le_bytes());
                             for name in &profiles {
@@ -334,12 +375,12 @@ pub(crate) mod fake {
                             body[0..4].copy_from_slice(&total.to_le_bytes());
                             Some(body)
                         }
-                        ID_LOAD_PROFILE => {
+                        152 => {
                             let text = payload.split(|b| *b == 0).next().unwrap().to_vec();
                             *ac.lock().unwrap() = String::from_utf8(text).unwrap();
                             None
                         }
-                        ID_GET_ACTIVE_PROFILE => {
+                        156 => {
                             let mut body = ac.lock().unwrap().clone().into_bytes();
                             body.push(0);
                             Some(body)
@@ -371,6 +412,8 @@ pub(crate) mod fake {
 mod tests {
     use super::fake::spawn;
     use super::*;
+    use std::net::TcpListener;
+    use std::thread;
 
     #[test]
     fn loads_listed_profile_and_verifies_on_v6() {
@@ -405,7 +448,7 @@ mod tests {
                 .lock()
                 .unwrap()
                 .iter()
-                .all(|(id, _)| *id != ID_LOAD_PROFILE)
+                .all(|(id, _)| *id != 152)
         );
     }
 
@@ -423,17 +466,44 @@ mod tests {
             .collect();
         for id in ids {
             assert!(
-                [
-                    ID_SET_CLIENT_NAME,
-                    ID_PROTOCOL_VERSION,
-                    ID_GET_PROFILE_LIST,
-                    ID_LOAD_PROFILE,
-                    ID_GET_ACTIVE_PROFILE
-                ]
-                .contains(&id),
+                // Wire IDs written out so the test does not trust the enum it checks.
+                [50, 40, 150, 152, 156].contains(&id),
                 "unexpected packet {id}"
             );
         }
+    }
+
+    #[test]
+    fn a_server_that_trickles_its_reply_cannot_outlast_the_deadline() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        thread::spawn(move || {
+            if let Ok((mut stream, _)) = listener.accept() {
+                let mut reply = MAGIC.to_vec();
+                reply.extend(0u32.to_le_bytes());
+                reply.extend(40u32.to_le_bytes());
+                reply.extend(4u32.to_le_bytes());
+                reply.extend(6u32.to_le_bytes());
+                // One byte every 150 ms: each read succeeds before a per-read timeout would fire.
+                for byte in reply {
+                    thread::sleep(Duration::from_millis(150));
+                    if stream.write_all(&[byte]).is_err() {
+                        return;
+                    }
+                }
+            }
+        });
+        let timeouts = Timeouts {
+            connect: Duration::from_secs(1),
+            io: Duration::from_millis(600),
+        };
+        let started = Instant::now();
+        let result = Client::connect(port, timeouts);
+        assert!(matches!(
+            result,
+            Err(ClientError::Protocol("reply_timeout"))
+        ));
+        assert!(started.elapsed() < Duration::from_millis(1500));
     }
 
     #[test]

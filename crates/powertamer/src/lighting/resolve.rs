@@ -5,26 +5,30 @@ use super::config::{LightingConfig, Trigger};
 /// Observations that can activate a rule. Display-off is the only one wired so far.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Observed {
-    pub display_off: bool,
+    /// `None` until the first console display state arrives: nothing is resolved before it
+    /// is known (ADR 0032 §4, priority rule 5).
+    pub display_off: Option<bool>,
 }
 
 /// Highest priority first (ADR 0032 §4, priority rule 1).
 const PRIORITY: [Trigger; 1] = [Trigger::DisplayOff];
 
-fn active(trigger: Trigger, observed: &Observed) -> bool {
+fn active(trigger: Trigger, display_off: bool) -> bool {
     match trigger {
-        Trigger::DisplayOff => observed.display_off,
+        Trigger::DisplayOff => display_off,
     }
 }
 
-/// Returns the profile that should be loaded, or `None` when the integration is off.
+/// Returns the profile that should be loaded, or `None` when the integration is off or the
+/// display state is not known yet.
 pub fn resolve(config: &LightingConfig, observed: &Observed) -> Option<String> {
     if !config.enabled {
         return None;
     }
+    let display_off = observed.display_off?;
     let base = config.base_profile.as_ref()?;
     for trigger in PRIORITY {
-        if active(trigger, observed)
+        if active(trigger, display_off)
             && let Some(rule) = config.rules.iter().find(|rule| rule.trigger == trigger)
         {
             return Some(rule.profile.clone());
@@ -40,17 +44,25 @@ pub struct Controller {
     /// `Some(name)` after a successful load. `None` means PowerTamer has loaded nothing and
     /// the lighting is assumed to be the base profile.
     loaded: Option<String>,
+    /// A load may have reached OpenRGB without being confirmed (failure after the packet was
+    /// written, or another active profile reported): the real lighting is unknown, so the next
+    /// resolution sends its target whatever it is (ADR 0032 §4, rule 4).
+    unknown: bool,
 }
 
 impl Controller {
     /// Returns the profile to load for these observations, if a command is needed.
     pub fn next(&self, config: &LightingConfig, observed: &Observed) -> Option<String> {
         let target = resolve(config, observed)?;
+        if self.unknown {
+            return Some(target);
+        }
         let current = self.loaded.as_ref().or(config.base_profile.as_ref());
         (current != Some(&target)).then_some(target)
     }
 
     pub fn record_loaded(&mut self, name: &str, config: &LightingConfig) {
+        self.unknown = false;
         self.loaded = if config.base_profile.as_deref() == Some(name) {
             None
         } else {
@@ -61,11 +73,17 @@ impl Controller {
     /// Forgets what was loaded: the lighting is back on the base profile.
     pub fn clear(&mut self) {
         self.loaded = None;
+        self.unknown = false;
     }
 
-    /// True while PowerTamer has put the lighting away from the base profile.
+    /// The lighting is no longer known: the next event sends its target, whatever it is.
+    pub fn forget(&mut self) {
+        self.unknown = true;
+    }
+
+    /// True while the lighting may be away from the base profile because of PowerTamer.
     pub const fn restore_owed(&self) -> bool {
-        self.loaded.is_some()
+        self.loaded.is_some() || self.unknown
     }
 }
 
@@ -86,8 +104,12 @@ mod tests {
         }
     }
 
-    const OFF: Observed = Observed { display_off: true };
-    const ON: Observed = Observed { display_off: false };
+    const OFF: Observed = Observed {
+        display_off: Some(true),
+    };
+    const ON: Observed = Observed {
+        display_off: Some(false),
+    };
 
     #[test]
     fn disabled_resolves_nothing() {
@@ -136,5 +158,22 @@ mod tests {
         // The load for OFF failed, so nothing was recorded: the next event asks again.
         assert_eq!(controller.next(&config, &OFF).as_deref(), Some("Nuit"));
         assert_eq!(controller.next(&config, &OFF).as_deref(), Some("Nuit"));
+    }
+
+    #[test]
+    fn unknown_display_state_resolves_nothing() {
+        assert_eq!(resolve(&config(), &Observed::default()), None);
+    }
+
+    #[test]
+    fn a_forgotten_state_sends_the_target_even_if_it_was_last_recorded() {
+        let config = config();
+        let mut controller = Controller::default();
+        controller.record_loaded("Nuit", &config);
+        controller.forget();
+        assert!(controller.restore_owed());
+        assert_eq!(controller.next(&config, &OFF).as_deref(), Some("Nuit"));
+        controller.record_loaded("Nuit", &config);
+        assert_eq!(controller.next(&config, &OFF), None);
     }
 }

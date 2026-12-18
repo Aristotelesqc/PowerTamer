@@ -1141,6 +1141,9 @@ impl crate::platform::window::WindowObserver for MonitorRuntime {
             | Observation::ConsoleDisconnect { .. }
             | Observation::RemoteConnect { .. }
             | Observation::RemoteDisconnect { .. } => {
+                if let Some(lighting) = &self.lighting {
+                    lighting.console(!state.is_remote_or_disconnected());
+                }
                 self.send(CoordinatorJob::RefreshAuth {
                     remote_or_disconnected: state.is_remote_or_disconnected(),
                 });
@@ -1226,6 +1229,14 @@ impl crate::platform::window::WindowObserver for MonitorRuntime {
 
     fn on_explicit_quit(&mut self, _logger: &Logger) {
         self.pool.quit_restore();
+    }
+
+    fn on_user_quit(&mut self) {
+        // Only a user quit loads the base profile at exit (ADR 0032 §6): the installer's
+        // WM_CLOSE, an update or a crash at night keep the lights as they are.
+        if let Some(lighting) = &mut self.lighting {
+            lighting.restore_on_user_quit();
+        }
     }
 
     fn tray_monitor_status(&self) -> crate::tray::MonitorStatus {
@@ -1601,6 +1612,7 @@ pub fn run(
         runtime.set_lighting(crate::lighting::runtime::LightingHandle::start(
             config_dir,
             journal_dir,
+            !state.is_remote_or_disconnected(),
             Arc::clone(&logger),
         ));
     }
