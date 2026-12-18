@@ -1,13 +1,14 @@
 # ADR 0032: OpenRGB lighting rules through the local SDK server
 
-- Status: proposed
+- Status: accepted
 - Date: 2026-12-17
+- Accepted: 2026-12-18
 - Builds on: [ADR 0004](0004-tier-state-machine.md) (tiers and display state),
   [ADR 0005](0005-mutation-journal.md) and [ADR 0016](0016-persistent-mutations.md) (what is owned
   and how it is recovered), [ADR 0006](0006-contracts-protocol-mock.md) (section contracts),
   [ADR 0013](0013-collection-layer.md) (event delivery), [ADR 0014](0014-profiles.md) (profile
   and trigger precedence), [ADR 0023](0023-main-application-interface.md) (main interface)
-- Issues: #70 (OpenRGB integration), #59, #13, #36
+- Issues: #70 (OpenRGB integration), #59, #13, #36, #364
 
 ## Context
 
@@ -86,7 +87,8 @@ trigger boundary that ADR 0014 §2 reserves.
   with the highest priority, or the base profile when none is active.
 - **Priority.** The rules of priority between triggers below decide which active rule wins.
 - The core sends a load command only when the resolved target changes. A repeat of the same
-  target sends nothing. A generation counter fences results of stale commands.
+  target sends nothing. One worker thread runs the commands one at a time and a command's result
+  is handled before the next starts, so no stale result can arrive in this slice.
 - Rules never flicker: leaving one rule and entering another sends one command for the new
   target, not an exit followed by an enter.
 
@@ -158,9 +160,9 @@ leaves a gap in the first slice: lights stay on if only DDC/CI powers the screen
   reconciliation (§4, priority rule 5). If the displays are on, load the base profile once; if they
   are off, the display-off rule decides and the debt stays journaled. Otherwise send nothing; the
   first target is resolved from current observations at startup reconciliation.
-- Disabling the integration, quitting PowerTamer from its menu and uninstall each send at most one
-  final load of the base profile when a restore is owed, then stop. A failed final load leaves the
-  debt in the journal.
+- Disabling the integration, an explicit user quit (the tray menu or `core.quit`) and uninstall each
+  send at most one final load of the base profile when a restore is owed, then stop. A failed final
+  load leaves the debt in the journal. The offline uninstall path does not do this yet (#364).
 - A Windows shutdown, restart or logoff (`WM_ENDSESSION`) sends nothing to OpenRGB and does not
   wait for it: the owed restore stays in the journal and is paid at the next start, once the
   display state is known. A night-time restart therefore never turns the lights on. Suspend sends

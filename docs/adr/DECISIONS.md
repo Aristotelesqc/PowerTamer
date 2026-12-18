@@ -19,7 +19,7 @@ across files.
 - "First official release" replaces the older `v0.1.0` point-in-time wording; "v0.1" still names
   a technical baseline ([ADR 0021 §4](0021-dev-before-first-release.md#4-release-anchored-wording-in-earlier-decisions)).
 
-Last aligned with ADR 0034 (accepted 2026-12-18).
+Last aligned with ADR 0032 (accepted 2026-12-18).
 
 ## ADR status and later changes
 
@@ -60,7 +60,7 @@ marks a change that is accepted but not yet in effect.
 | [0029](0029-pr-mock-preview-launcher.md) Build manager, multi-source mock preview launcher, and dual-mode installation | accepted | Amended by 0034 (§5 install directory, and how §§3–4 read `bin\`) |
 | [0030](0030-monitor-layout-write.md) Monitor layout write | accepted | — |
 | [0031](0031-monitor-facts-and-vcp-probes.md) Monitor facts and VCP support probes | accepted | — |
-| [0032](0032-openrgb-lighting-rules.md) OpenRGB lighting rules | proposed, not in force | — |
+| [0032](0032-openrgb-lighting-rules.md) OpenRGB lighting rules | accepted | — |
 | [0034](0034-update-in-installer-folder.md) Updates in the installer's folder | accepted | — |
 
 ## Process and repository
@@ -331,6 +331,28 @@ marks a change that is accepted but not yet in effect.
   before claiming it, and qualified handback when the writer stops or stalls.
   [ADR 0015](0015-fans.md#decision)
 
+## Lighting (OpenRGB)
+
+- The optional OpenRGB integration only loads and saves whole user-chosen OpenRGB profiles through
+  the SDK server on loopback port 6742 (no LED, colour or mode packets, no built-in profile names,
+  no port setting in this slice). Unreachable or too old OpenRGB never affects anything else.
+  [ADR 0032 §1](0032-openrgb-lighting-rules.md#1-a-bounded-client-of-the-local-sdk-server),
+  [§2](0032-openrgb-lighting-rules.md#2-configuration-with-no-built-in-profile-names)
+- The core resolves one target profile and sends a load only when it changes. `display_off`
+  outranks every other trigger, `Dimmed` changes nothing, display `On` recomputes the target, and
+  nothing is sent until the first display state is known.
+  [ADR 0032 §4](0032-openrgb-lighting-rules.md#4-resolution)
+- The only restore target is the user's base profile. A load is verified only when OpenRGB names
+  the requested profile; a mismatch or a failure keeps the restore owed in the journal, retried at
+  the next event, at core start and on Retry, never on a timer.
+  [ADR 0032 §5](0032-openrgb-lighting-rules.md#5-ownership-and-recovery)
+- Disable, an explicit user quit and uninstall send at most one final base-profile load when a
+  restore is owed; a Windows shutdown, restart or logoff sends nothing and keeps the debt for the
+  next start. OpenRGB's own startup and suspend/resume settings are detected, shown and imported
+  read-only, and cleared only by an explicit takeover with backup (not in the first slice).
+  [ADR 0032 §6](0032-openrgb-lighting-rules.md#6-lifecycle),
+  [§8](0032-openrgb-lighting-rules.md#8-coexistence-with-openrgbs-own-startup-and-profile-settings)
+
 ## Contracts, protocol and mock
 
 - The core exposes named sections (`status`, `monitors`, `tiers`, `keepAwake`, `general`; reserved
@@ -524,14 +546,3 @@ Not in force until accepted.
 - [ADR 0024](0024-tray-menu-composition.md): the core renders the tray menu with
   Windows.UI.Composition (XAML menu acrylic, corners, shadow, stroke and motion), falling
   back to the GDI renderer and then the classic menu (#206).
-- [ADR 0032](0032-openrgb-lighting-rules.md): optional lighting rules that load user-chosen OpenRGB
-  profiles through the loopback-only SDK server (no LED, colour or mode packets, no built-in profile
-  names, a user-chosen base profile as the only restore target, loopback port 6742 only,
-  `display_off` outranks every other trigger and display `On` recomputes the target, load
-  acknowledgement is not verification, a mismatching active profile keeps the restore owed and is
-  retried at the next event, an owed restore waits for the first display state at core start and a
-  Windows shutdown or logoff keeps it for the next start, unreachable OpenRGB never affects
-  monitors; OpenRGB's own startup and suspend/resume profiles are detected and shown, importable
-  read-only, and only cleared by an explicit takeover with backup, not in the first slice; the rule
-  engine, lighting meta-profiles, Windows Dynamic Lighting coexistence and winget install/update of
-  OpenRGB are direction only) (#70).
