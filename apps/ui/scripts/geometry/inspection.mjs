@@ -18,7 +18,33 @@ export const LAYOUT_PROPERTIES = [
 export function describeInPage({ selector, index, properties }) {
   const element = document.querySelectorAll(selector)[index];
   if (!element) return null;
-  const component = element.closest('[data-ui-component][data-ui-version]');
+  // The nearest component anchor, which instance of that component it is (document
+  // order, with its accessible name) and the anchors around it. Missing facts stay null.
+  const anchor = element.closest('[data-ui-component]');
+  const nameOf = (node) => {
+    const label = node.getAttribute('aria-label')?.trim();
+    if (label) return label;
+    const ids = node.getAttribute('aria-labelledby')?.split(/\s+/).filter(Boolean) ?? [];
+    const labelled = ids.map((id) => document.getElementById(id)?.textContent?.trim() ?? '').filter(Boolean).join(' ');
+    if (labelled) return labelled;
+    const heading = node.querySelector('h1, h2, h3, h4, h5, h6, [role="heading"], legend');
+    return heading?.textContent?.trim().replace(/\s+/g, ' ').slice(0, 120) || null;
+  };
+  let component = null;
+  if (anchor) {
+    const id = anchor.dataset.uiComponent;
+    const peers = [...document.querySelectorAll('[data-ui-component]')].filter((node) => node.dataset.uiComponent === id);
+    const enclosing = [];
+    for (let node = anchor.parentElement?.closest('[data-ui-component]'); node; node = node.parentElement?.closest('[data-ui-component]')) {
+      enclosing.push(node.dataset.uiComponent);
+    }
+    component = {
+      id,
+      version: anchor.dataset.uiVersion ?? null,
+      instance: { index: peers.indexOf(anchor) + 1, count: peers.length, name: nameOf(anchor) },
+      enclosing,
+    };
+  }
   const style = getComputedStyle(element);
   const rect = element.getBoundingClientRect();
   const metaOf = (node) => (node.__svelte_meta?.loc
@@ -32,7 +58,7 @@ export function describeInPage({ selector, index, properties }) {
   const px = (name) => Math.round(parseFloat(style.getPropertyValue(name)) * 100) / 100;
   return {
     tag: element.localName,
-    component: component ? { id: component.dataset.uiComponent, version: component.dataset.uiVersion } : null,
+    component,
     id: element.id || null,
     className: String(element.className?.baseVal ?? element.className ?? ''),
     matches: document.querySelectorAll(selector).length,
@@ -73,6 +99,18 @@ export function selectorFor(element) {
 const sides = (values) => (values.every((value) => value === values[0]) ? `${values[0]}`
   : values[0] === values[2] && values[1] === values[3] ? `${values[0]} ${values[1]}` : values.join(' '));
 
+// One line naming the component instance: id, version, which one of how many, its name.
+export function componentLine(component) {
+  if (!component) return 'none (no data-ui-component anchor around this element)';
+  const { id, version, instance, enclosing } = component;
+  return [
+    id,
+    version ?? 'unversioned',
+    instance ? `${instance.index} of ${instance.count}${instance.name ? ` "${instance.name}"` : ''}` : null,
+    enclosing?.length ? `inside ${enclosing.join(' < ')}` : null,
+  ].filter(Boolean).join(' · ');
+}
+
 export function formatInspection(inspection) {
   if (!inspection.found) return `No element matches ${inspection.selector} (index ${inspection.index}).`;
   const { rect, box, source, ancestors, rules } = inspection;
@@ -81,7 +119,7 @@ export function formatInspection(inspection) {
     `Rendered by: ${source ? `${source.file}:${source.line}` : 'unknown'}${ancestors?.length ? ` (inside ${ancestors.map(({ file, line }) => `${file}:${line}`).join(' < ')})` : ''}`,
     `Box: ${rect.width} x ${rect.height} px at (${rect.x}, ${rect.y}); padding ${sides(box.padding)}; margin ${sides(box.margin)}; border ${sides(box.border)}; gap ${box.gap[0]} / ${box.gap[1]}`,
   ];
-  if (inspection.component) lines.splice(2, 0, `Component: ${inspection.component.id} · ${inspection.component.version}`);
+  lines.splice(2, 0, `Component: ${componentLine(inspection.component)}`);
   const computed = Object.entries(inspection.computed).filter(([, value]) => value && value !== 'auto' && value !== 'normal' && value !== 'none' && value !== '0px');
   lines.push(`Computed: ${computed.map(([name, value]) => `${name}: ${value}`).join('; ')}`);
   if (rules) lines.push('Layout rules, in cascade order (the last declaration of a property wins):');

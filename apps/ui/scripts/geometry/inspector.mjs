@@ -13,7 +13,12 @@
 // position instead of a file. Nothing is inferred: missing facts are null.
 //
 //   node apps/ui/scripts/geometry/inspector.mjs <url> <selector> [--index <n>] [--json]
+//     [--viewport <width>x<height>] [--theme light|dark] [--text-scale <percent>]
 //   node apps/ui/scripts/geometry/inspector.mjs --cdp http://127.0.0.1:9222 <selector>
+//
+// A <url> that starts with "/" is resolved against $PT_DEV_URL (default
+// http://localhost:1420, the dev server): RenderRail's "Copy context" gives such a
+// command. --theme and --text-scale set the page root as the workbench's preview does.
 
 import { relative, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -111,19 +116,31 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
   const args = process.argv.slice(2);
   const json = args.includes('--json');
   const cdp = args.includes('--cdp') ? args[args.indexOf('--cdp') + 1] : null;
-  const positional = args.filter((arg, position) => !arg.startsWith('--') && args[position - 1] !== '--cdp' && args[position - 1] !== '--index');
-  const [url, selector] = cdp ? [null, positional[0]] : positional;
-  const index = args.includes('--index') ? Number(args[args.indexOf('--index') + 1]) : 0;
-  if (!selector) throw new Error('usage: inspector.mjs <url> <selector> [--index n] [--json] | --cdp <endpoint> <selector>');
+  const valued = ['--cdp', '--index', '--viewport', '--theme', '--text-scale'];
+  const option = (name) => (args.includes(name) ? args[args.indexOf(name) + 1] : undefined);
+  const positional = args.filter((arg, position) => !arg.startsWith('--') && !valued.includes(args[position - 1]));
+  const [target, selector] = cdp ? [null, positional[0]] : positional;
+  const url = target?.startsWith('/') ? new URL(target, process.env.PT_DEV_URL ?? 'http://localhost:1420').href : target;
+  const index = option('--index') ? Number(option('--index')) : 0;
+  const [width, height] = (option('--viewport') ?? '960x800').split('x').map(Number);
+  const theme = option('--theme');
+  const textScale = option('--text-scale') ? Number(option('--text-scale')) : 100;
+  if (!selector || !width || !height || (theme && !['light', 'dark'].includes(theme)) || !textScale) {
+    throw new Error('usage: inspector.mjs <url> <selector> [--index n] [--json] [--viewport WxH] [--theme light|dark] [--text-scale percent] | --cdp <endpoint> <selector>');
+  }
   const { chromium } = await import('playwright-core');
   const browser = cdp
     ? await chromium.connectOverCDP(cdp)
     : await chromium.launch(process.env.PT_CHROME ? { executablePath: process.env.PT_CHROME } : { channel: 'chrome' });
   try {
-    const page = cdp ? browser.contexts()[0].pages()[0] : await browser.newPage({ viewport: { width: 960, height: 800 } });
+    const page = cdp ? browser.contexts()[0].pages()[0] : await browser.newPage({ viewport: { width, height } });
     if (!cdp) {
       await page.goto(url);
       await page.waitForLoadState('networkidle');
+      await page.evaluate(({ theme: scheme, textScale: percent }) => {
+        if (scheme) document.documentElement.style.colorScheme = scheme;
+        if (percent !== 100) document.documentElement.style.setProperty('font-size', `${percent}%`);
+      }, { theme, textScale });
     }
     const result = await inspect(page, selector, { index });
     process.stdout.write(`${json ? JSON.stringify(result, null, 2) : formatInspection(result)}\n`);

@@ -82,3 +82,18 @@ test('browser scenario discovery maps each catalogue entry to its operation and 
     assert.equal(typeof scenarioOperations[id], 'function');
   }
 });
+
+test('a contract is tagged with exactly the component anchors its host locates', async () => {
+  const { readdirSync } = await import('node:fs');
+  const sources = (dir) => readdirSync(dir, { withFileTypes: true }).flatMap((entry) => (entry.isDirectory()
+    ? sources(new URL(`${entry.name}/`, dir))
+    : entry.name.endsWith('.svelte') ? [readFileSync(new URL(entry.name, dir), 'utf8')] : []));
+  const anchors = new Set(sources(new URL('../../src/', import.meta.url))
+    .flatMap((source) => [...source.matchAll(/data-ui-component="([a-z-]+)"/g)].map(([, id]) => id)));
+  assert.ok(anchors.has('settings-card'), 'the settings card anchor is found');
+  for (const { name, host, tags } of CONTRACTS) {
+    const source = readFileSync(new URL(host, scripts), 'utf8');
+    const located = [...anchors].filter((id) => new RegExp(`data-ui-component=\\\\?["']${id}\\\\?["']`).test(source)).sort();
+    assert.deepEqual(tags.filter((tag) => anchors.has(tag)).sort(), located, `${name} tags match the anchors its host locates`);
+  }
+});
