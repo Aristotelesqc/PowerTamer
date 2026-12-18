@@ -55,13 +55,15 @@ model wrote it, except for links.
 
 ## UI-first product design
 
-The design sources, promotion cycle, creative design mandate, visual review evidence,
-settings-window and CSS rules and UI checks are in [apps/ui/AGENTS.md](apps/ui/AGENTS.md).
-Read it before any UI, tray or other visual change, before work that adds, changes or should
-expose a capability a user reaches, and before reviewing either, wherever the files live. The
-[human-first rules](#human-first-workflows-and-product-wide-integration) below stay here
-because they bind every slice, core and coordination included. Native builds and captures
-follow the [native validation skill](.agents/skills/powertamer-native-validation/SKILL.md).
+The design sources, promotion cycle, creative design mandate,
+[rules for justifying controls and reviewing the task](apps/ui/AGENTS.md#justify-the-controls-then-review-the-task),
+visual review evidence, settings-window and CSS rules and UI checks are in
+[apps/ui/AGENTS.md](apps/ui/AGENTS.md). Read it before any UI, tray or other visual change,
+before work that adds, changes or should expose a capability a user reaches, and before
+reviewing either, wherever the files live. The core owns authorization, persistence and system
+actions. The [human-first rules](#human-first-workflows-and-product-wide-integration) below
+stay here because they bind every slice, core and coordination included. Native builds and
+captures follow the [native validation skill](.agents/skills/powertamer-native-validation/SKILL.md).
 
 Start with the owner's needs and representative scenarios. Explore them in the shared Svelte
 interface, review the workflow with the owner, then refine feasibility and contracts, implement
@@ -205,8 +207,10 @@ local correctness, green checks and cross-model agreement do not establish produ
   an explicit merge decision after independent critical review by an agent other than the author,
   considering the intended outcome, findings, available evidence, dependencies and the combined
   product. For visual or interaction changes, apply the
-  [visual review rule](apps/ui/AGENTS.md#visual-review-evidence). Do not merge automatically
-  because checks pass, and do not treat an author's self-review as independent.
+  [visual review rule](apps/ui/AGENTS.md#visual-review-evidence) and the
+  [control and task review rule](apps/ui/AGENTS.md#justify-the-controls-then-review-the-task).
+  Do not merge automatically because checks pass, and do not treat an author's self-review as
+  independent.
   The coordinator may also be the independent reviewer if not the author; no extra approval layer
   is required. Record the decision and any material deferred validation in the PR discussion.
 - Integrate sufficiently sound, coherent changes into `dev` without waiting for the owner's
