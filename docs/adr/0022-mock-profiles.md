@@ -169,7 +169,7 @@ require explicit profile gating and exclusion from conformance, real and `stable
   experimental paths and assets the same `stable` exclusion covers.
 - Align the UI architecture in [the specification](../spec.md#architecture) with the local-only
   adapter and shared integrated paths. Add the approved boundary to the Settings window
-  instructions in [AGENTS.md](../../AGENTS.md#settings-window-powertamer-ui). Update the index from
+  instructions in [AGENTS.md](../../apps/ui/AGENTS.md#settings-window-powertamer-ui). Update the index from
   under review to accepted. Keep the original dates and historical rationale. Land this
   alignment with acceptance, or in an explicitly scheduled, bounded documentation follow-up
   before any implementation that depends on it.

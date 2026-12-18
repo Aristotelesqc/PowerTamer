@@ -1,0 +1,32 @@
+name: Machine-specific data in screenshots
+
+# `ui-screenshots` has no workflow of its own, so pushes to it never run CI. This job scans the
+# branch tip daily (text files and PNG text chunks) with the same scanner as CI Gate.
+on:
+  schedule:
+    - cron: '43 10 * * *'
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/machine-data-screenshots.yml
+      - scripts/check-machine-data.py
+
+permissions: {}
+
+jobs:
+  scan:
+    name: Scan ui-screenshots
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Fetch ui-screenshots
+        env:
+          REPO_URL: ${{ github.server_url }}/${{ github.repository }}
+        run: git fetch --no-tags --depth=1 "$REPO_URL" ui-screenshots
+      - name: Scan the branch tip
+        run: python3 scripts/check-machine-data.py tree FETCH_HEAD

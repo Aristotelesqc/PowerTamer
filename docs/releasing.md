@@ -82,8 +82,9 @@ SmartScreen may warn on the first download or launch. The ZIP is not bit-reprodu
 uses locked dependencies and a pinned toolchain, and the archive records file timestamps that can
 vary between runs.
 
-After both checks succeed, extract the ZIP contents into `%LOCALAPPDATA%\PowerTamer\bin\`
-and follow `README.txt`.
+After both checks succeed, extract the ZIP contents into a user-writable folder of your choice,
+outside `%LOCALAPPDATA%\PowerTamer\`, and follow `README.txt`. A copy extracted by hand never
+updates itself ([ADR 0034](adr/0034-update-in-installer-folder.md)).
 
 ## Build identity in local checkouts
 

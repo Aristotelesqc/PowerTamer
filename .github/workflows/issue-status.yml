@@ -1,0 +1,59 @@
+name: Issue status
+
+# Moves the status: label of the issues a pull request names, as AGENTS.md ("Issues and labels")
+# asks: review while it is open, in-progress after a partial merge, the status from before when it
+# is closed unmerged. Deterministic, no model calls. See scripts/issue-status.py for every rule.
+on:
+  # pull_request, not pull_request_target, which GitHub blocks on public repositories by default.
+  # Only a pull request from this repository gets a token that can label issues, so the sync job
+  # skips forks. The job checks out and runs the default branch's script, never the pull
+  # request's; the workflow file itself comes from the pull request's merge commit.
+  pull_request:
+    types: [opened, reopened, synchronize, edited, ready_for_review, converted_to_draft, closed]
+
+permissions: {}
+
+jobs:
+  test:
+    name: Issue status tests
+    # Fast (standard library, well under a second); runs whenever the pull request's code changes.
+    if: ${{ contains(fromJSON('["opened", "reopened", "synchronize"]'), github.event.action) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts
+      - name: Test the issue status script
+        run: python3 -m unittest scripts/test_issue_status.py
+
+  sync:
+    name: Move issue status labels
+    # Pushes included: GitHub runs nothing while a pull request has a merge conflict, so the push
+    # that resolves one is the first event seen. A run where nothing changes writes nothing.
+    if: ${{ github.event.pull_request.head.repo.full_name == github.repository }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    # One run at a time per pull request; the script reads the pull request again, so the last
+    # run acts on its current state. A newer pending run cancels an older pending one in the same
+    # group, so `closed` has its own group: an edit cannot cancel a merge.
+    concurrency:
+      group: issue-status-${{ github.event.pull_request.number }}-${{ github.event.action == 'closed' && 'closed' || 'open' }}
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+          sparse-checkout: scripts
+      - name: Move issue status labels
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 scripts/issue-status.py sync

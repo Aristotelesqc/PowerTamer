@@ -84,12 +84,26 @@ test('a production build contains no harness, gallery or overlay code', () => {
     assert.ok(emitted.length > 0);
     for (const entry of emitted) {
       const code = readFileSync(join(entry.parentPath, entry.name), 'utf8');
-      assert.doesNotMatch(code, /__ptGeometryOverlay|data-pt-geometry-overlay|ui-geometry-report|preview-harness-|harness\/Gallery/,
+      assert.doesNotMatch(code, /__ptGeometryOverlay|data-pt-geometry-overlay|ui-geometry-report|preview-harness-|harness\/Gallery|rr-workbench|--rr-|data-rr-/,
         `${entry.name} contains harness code`);
     }
     assert.ok(!emitted.some((entry) => /^harness/.test(entry.name)), 'no harness page is emitted');
   } finally {
     rmSync(out, { recursive: true, force: true });
+  }
+});
+
+test('every workbench message exists in both preview catalogs', () => {
+  // The workbench falls back to the key itself when a message is missing, which a
+  // reviewer would only notice on screen; check the literal keys it uses instead.
+  const gallery = source('../../harness/Gallery.svelte');
+  const used = new Set(gallery.match(/preview-harness-[a-z-]*[a-z]/g));
+  for (const theme of ['system', 'light', 'dark']) used.add(`preview-harness-theme-${theme}`);
+  assert.ok(used.size > 20);
+  for (const locale of ['en', 'fr']) {
+    const catalog = readFileSync(new URL(`../../../../locales/${locale}/ui-preview.ftl`, import.meta.url), 'utf8');
+    const defined = new Set([...catalog.matchAll(/^(preview-harness-[a-z-]+) = \S/gm)].map(([, key]) => key));
+    for (const key of used) assert.ok(defined.has(key), `${locale}: ${key}`);
   }
 });
 

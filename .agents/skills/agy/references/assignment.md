@@ -97,7 +97,7 @@ These prompt conventions are not permission settings.
   `edit_file` and `write_file` on the exact paths listed (plus configured search tools if using
   `--agent`); do not run terminal commands or call MCP tools — the caller runs the checks."_ The
   PowerTamer checks need `pnpm`, the network or an external `CARGO_TARGET_DIR`, which the sandbox
-  blocks. The caller runs the checks in `AGENTS.md` ("Build and test"), then sends exact failures
+  blocks. The caller runs the checks in `AGENTS.md` and `apps/ui/AGENTS.md` ("Build and test"), then sends exact failures
   back through `--conversation` with the recorded ID. Budget two or three such rounds.
 - **Verify the write.** A run can report success without changing the requested file. Check
   `events.ndjson` / `toolsUsed` for actual write events and inspect the diff, touched paths and

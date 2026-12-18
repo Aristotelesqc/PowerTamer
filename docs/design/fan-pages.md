@@ -470,7 +470,7 @@ Calibrate (Dialog)
 
 Use Segoe UI Variable, system accent, existing card surfaces, system focus and quiet status
 text from [DESIGN.md](../../DESIGN.md). Use Windows 11 Settings and WinUI Gallery at the pin in
-[AGENTS.md](../../AGENTS.md) as the visual and behavioral references. Use the Toolkit's
+[apps/ui/AGENTS.md](../../apps/ui/AGENTS.md) as the visual and behavioral references. Use the Toolkit's
 SettingsCard for individual settings and navigation, and SettingsExpander for one level of
 related details. Use a ToggleSwitch for an immediate binary setting, Select for enumerated
 choices, NumberInput for exact editing and Slider for a bounded draft adjustment. Use
