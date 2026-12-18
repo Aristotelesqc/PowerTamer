@@ -149,7 +149,9 @@ The script detects the mock profile from the window title. On the exploratory pr
 exploratory`, or `?profile=exploratory` in the browser fixture) it inspects only the four integrated
 pages, which the navigation tree calls Home and Settings (Accueil and Paramètres), and checks that they keep
 their relative order inside the larger tree; the placeholder pages are not inspected. The report records the
-profile in `profile`. The `?scenario=` URL switch belongs to the browser fixture.
+profile in `profile`. The `?scenario=` URL switch belongs to the browser fixture, and so does `?page=<id>`,
+which opens an integrated settings page first (`tiers`, `keepAwake`, `monitors`, `general`; Home when it is
+missing or unknown). The fixture keeps that switch in its address as you navigate, without reloading.
 
 Set the environment variable before starting `powertamer-ui.exe`. Published runs live on the
 `ui-screenshots` branch, which is never merged.
@@ -382,7 +384,7 @@ in its own frame, and a tools panel. It adds:
 
 - a component list that jumps to each section of the primitive preview (`?preview=primitives`);
 - a lab ("Lab" view): pick a real component (ToggleSwitch, Button, InfoBar, Select, Slider, SettingsCard), toggle its properties and states, and use it. Add a component in `harness/lab-components.ts` and `harness/Lab.svelte`;
-- an "Application" view: the real settings pages on the simulated core (`scripts/fixtures/settings-pages.html`) in a named scenario you pick from a list;
+- an "Application" view: the real settings pages on the simulated core (`scripts/fixtures/settings-pages.html`) in a named scenario you pick from a list. The fixture's address follows the open page (`?page=`), so an inspection records and reproduces that page; exploratory pages stay out of the address because they open only in an admitted session;
 - preview settings: language, preview theme (system, light, dark), viewport width (fill by default, or 320 to 1280 px)
   and height (600 to 1000 px, or fill) and text size (100, 150, 200 %), applied to the real components. The
   viewport always has an explicit size: the fill size is computed as if both panels were open, so showing
@@ -409,7 +411,7 @@ the machine: no absolute path, host, port or user name (`inspector.test.mjs` che
 | `schema` | `"renderrail.inspection-context/1"`; a change to a key's meaning gets a new number |
 | `revision` | `{ commit, dirty }` from the dev server's `git` at copy time (`dirty`: tracked files changed), or `null` |
 | `view` | `"app"`, `"lab"` or `"preview"` |
-| `route` | the preview's path and query, relative to the dev server |
+| `route` | the preview's path and query, relative to the dev server, as the preview holds them when you click (in the application view, with the open page) |
 | `scenario` | the application scenario (`"app"` view only) |
 | `lab` | `{ component, props }`, the lab component and its settings (`"lab"` view only) |
 | `locale`, `previewTheme` | the preview's language and theme setting (`system`, `light`, `dark`) |

@@ -175,6 +175,38 @@ async (page, { geometry, revision, command, artifactDir } = {}) => {
     const outsideCopy = await copiedContext();
     expect(outsideCopy.context?.component === null, 'the context of an element outside every component has no component');
 
+    // The application view keeps the open page in its address, so the copied route and
+    // command reopen the page that was inspected rather than Home.
+    await inspecting(false);
+    await preview.locator('[data-route-id="monitors"]').click();
+    await preview.locator('[data-route-id="monitors"][aria-current="page"]').waitFor();
+    const monitorsHeading = (await main.getByRole('heading', { level: 1 }).textContent()).trim();
+    await inspecting(true);
+    await main.getByRole('heading', { level: 1 }).click();
+    await page.waitForFunction(() => !document.querySelector('[data-rr-fact="version"]'));
+    const onMonitors = await copiedContext();
+    const pageRoute = onMonitors.context?.route ?? '';
+    expect(new URL(pageRoute, 'http://renderrail.invalid').searchParams.get('page') === 'monitors'
+      && (onMonitors.context?.command ?? '').includes(pageRoute),
+      `the route and the command name the open page (${pageRoute})`);
+    const reopened = await page.context().newPage();
+    try {
+      await reopened.goto(new URL(pageRoute, page.url()).href);
+      const heading = reopened.getByRole('main').getByRole('heading', { level: 1 });
+      await heading.waitFor();
+      const reopenedHeading = (await heading.textContent()).trim();
+      expect(reopenedHeading === monitorsHeading && await reopened.locator('[data-route-id="monitors"][aria-current="page"]').count() === 1,
+        `the copied route reopens the inspected page (${reopenedHeading})`);
+    } finally {
+      await reopened.close();
+    }
+    await inspecting(false);
+    await preview.locator('[data-route-id="status"]').click();
+    await preview.locator('[data-route-id="status"][aria-current="page"]').waitFor();
+    expect(!(await viewport.evaluate((frame) => frame.contentWindow.location.search)).includes('page='),
+      'Home leaves the page out of the address');
+    await inspecting(true);
+
     // Open in lab shows the same component and version.
     await title.click();
     await fact('version').waitFor();

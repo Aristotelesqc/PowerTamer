@@ -222,8 +222,10 @@
     const { chain, tokens: _tokens, ...rest } = description as { chain: { file: string; line: number }[]; tokens: unknown };
     const fromRoot = (entry: { file: string; line: number }) => ({ ...entry, file: `apps/ui/${entry.file}` });
     const viewport = { width: viewportInline, height: viewportBlock };
+    // The frame's own address, not the toolbar's: the fixture keeps the open page in it.
+    const route = `${win.location.pathname}${win.location.search}`;
     inspected = {
-      selector, description: description as unknown as Description, view: mode, route: src, scenario,
+      selector, description: description as unknown as Description, view: mode, route, scenario,
       lab: { component: labComponent, props: $state.snapshot(labValues[labComponent]) },
       locale, previewTheme: theme, textScale: scale, viewport,
     };
@@ -233,7 +235,7 @@
       command: mode === 'lab'
         ? 'none (lab view: the lab renders what the workbench posts to it)'
         : reproduceCommand({
-          route: src, selector, viewport, textScale: scale,
+          route, selector, viewport, textScale: scale,
           colorScheme: (description as unknown as Description).colorScheme, scroll: (description as unknown as Description).scroll,
         }),
       note: null,
