@@ -1,7 +1,10 @@
 <script lang="ts">
   import Button from '../components/Button.svelte';
   import Dialog from '../components/Dialog.svelte';
+  import DisclosureButton from '../components/DisclosureButton.svelte';
+  import DisclosurePanel from '../components/DisclosurePanel.svelte';
   import InfoBar from '../components/InfoBar.svelte';
+  import MonitorLayout from '../components/MonitorLayout.svelte';
   import NavigationView from '../components/NavigationView.svelte';
   import NumberInput from '../components/NumberInput.svelte';
   import PopupMenu from '../components/PopupMenu.svelte';
@@ -47,6 +50,13 @@
   let collapsedSampleOpen = $state(false);
   let expandedSampleOpen = $state(true);
   let radio = $state('balanced');
+  let disclosed = $state(false);
+  let chosenMonitor = $state('first');
+  // A portrait monitor beside a landscape one, the narrow panel turned clockwise.
+  const monitorTiles = $derived([
+    { id: 'second', label: text('preview-monitor-second'), left: 0, top: 0, width: 29.67, height: 100, rotation: 90 as const },
+    { id: 'first', label: text('preview-monitor-first'), left: 29.67, top: 12.5, width: 70.33, height: 75, rotation: 0 as const },
+  ]);
   let selection = $state('');
   let sliderValue = $state(45);
   let numberValue = $state(30);
@@ -233,6 +243,29 @@
     <SettingsExpander title={text('preview-expander-disabled')} disabled onRequestExpanded={() => {}}>
       <p>{text('preview-expander-body')}</p>
     </SettingsExpander>
+  </section>
+
+  <section>
+    <h2>{text('preview-disclosures')}</h2>
+    <div>
+      <DisclosureButton controls="{id}-disclosure" expanded={disclosed}
+        onRequestExpanded={(value) => (disclosed = value)}>{text('preview-disclosure-title')}</DisclosureButton>
+      <DisclosurePanel id="{id}-disclosure" expanded={disclosed}>
+        <p>{text('preview-disclosure-body')}</p>
+      </DisclosurePanel>
+    </div>
+  </section>
+
+  <section>
+    <h2 id="{id}-monitors">{text('preview-monitor-layouts')}</h2>
+    <MonitorLayout labelledBy="{id}-monitors" ratio={3640 / 1920} tiles={monitorTiles}
+      unplaced={[{ id: 'detached', label: text('preview-monitor-detached') }]}
+      unplacedLabel={text('preview-monitor-unplaced')} selected={chosenMonitor}
+      onSelect={(id) => (chosenMonitor = id)}>
+      {#snippet commands()}
+        <Button>{text('preview-monitor-identify')}</Button>
+      {/snippet}
+    </MonitorLayout>
   </section>
 
   <section>

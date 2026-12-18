@@ -6,6 +6,9 @@
   border: var(--stroke-width) solid var(--stroke-card);
   border-radius: var(--radius-overlay);
   background-color: var(--surface-dialog);
+
+  /* ContentDialog_themeresources.xaml: BackgroundElement BackgroundSizing InnerBorderEdge */
+  background-clip: padding-box;
   color: var(--text-primary);
   overflow: auto;
   overflow-wrap: anywhere;

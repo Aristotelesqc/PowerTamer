@@ -18,8 +18,9 @@ C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe /nologo /target:winexe /
 
 Run `pa278qv-guard.exe [hardware-id]` (default `AUS2700`). Log: `%USERPROFILE%\Diag\pa278qv-guard.log`.
 
-This is a single-purpose prototype, frozen and kept for reference; PowerTamer will generalize it
-into the monitors module with a per-model quirks table (#16 to #19).
+This is a single-purpose prototype, frozen and kept for reference. The core
+([`crates/powertamer`](../../crates/powertamer/README.md)) replaces it: its monitors module
+(`src/monitors/`) keeps a per-model quirks table, so far with the PA278QV only.
 
 **Do not port its shortcuts.** It was written for one machine. The monitors module must not carry
 over:

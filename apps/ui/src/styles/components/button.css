@@ -11,6 +11,9 @@
   border-block-end-color: light-dark(var(--stroke-control-elevation), var(--stroke-control));
   border-radius: var(--radius-control);
   background-color: var(--control-fill-default);
+
+  /* Button_themeresources.xaml: BackgroundSizing InnerBorderEdge */
+  background-clip: padding-box;
   color: var(--text-primary);
   font: inherit;
   overflow-wrap: anywhere;
@@ -37,7 +40,10 @@
 
 .pt-button[data-variant="accent"] {
   background-color: var(--accent-fill-default);
-  border-color: transparent;
+
+  /* Button_themeresources.xaml: AccentButtonBorderBrush → AccentControlElevationBorderBrush */
+  border-color: var(--stroke-accent);
+  border-block-end-color: var(--stroke-accent-elevation);
   color: var(--text-on-accent-primary);
 
   &:is(:disabled, [aria-disabled="true"]) {

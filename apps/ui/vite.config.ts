@@ -62,5 +62,7 @@ export default defineConfig({
     // Source maps can retain mock identifiers from branches erased in the bundle.
     // For local debugging, set POWERTAMER_BUILD_CHANNEL=local and TAURI_ENV_DEBUG=true.
     sourcemap: exploration && !!process.env.TAURI_ENV_DEBUG,
+    // The Monitors page's Identify command opens identify.html on each monitor.
+    rolldownOptions: { input: { main: uiPath('./index.html'), identify: uiPath('./identify.html') } },
   },
 });

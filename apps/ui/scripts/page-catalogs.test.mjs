@@ -5,10 +5,13 @@ import { FluentBundle, FluentResource } from '@fluent/bundle';
 import { realSettingsSnapshots } from './fixtures/settings-snapshots.js';
 import {
   codedKey, controlKeys, themeOf, themes, detectionSourceKeys, freshnessKeys, keepAwakeActiveKey, powerSourceKeys,
-  readOnlyReason, reasonKey, sectionNoticeKey, statusCauseKey, tierKeys,
+  readOnlyReason, reasonKey, sectionNoticeKey, sectionNoticeMessageKey, statusCauseKey, tierKeys,
 } from '../src/views/section-presentation.ts';
+import {
+  updatesContext, updatesMessageKeys, updatesMessageSignatures, updatesStatus,
+} from '../src/views/updates-presentation.ts';
 
-const files = ['ui', 'ui-mock', 'status', 'general', 'keep-awake-settings', 'tiers'];
+const files = ['ui', 'ui-mock', 'status', 'general', 'keep-awake-settings', 'tiers', 'monitors'];
 
 const tiersSignatures = {
   'tiers-title': [],
@@ -164,6 +167,19 @@ test('real Status and General snapshots select the expected messages', () => {
   }
 });
 
+test('an unreadable Monitors preference file says what still works', () => {
+  const { monitors, general } = realSettingsSnapshots();
+  const unreadable = (snapshot) => ({
+    ...snapshot, capability: { ...snapshot.capability, write_role: 'read_only_yielding', unavailable_reason: 'config_unreadable' },
+  });
+  assert.equal(sectionNoticeKey(unreadable(monitors)), 'monitors-view-unreadable');
+  assert.equal(sectionNoticeMessageKey(unreadable(monitors)), 'monitors-view-unreadable-message');
+  // Other sections keep the general notice and its reason.
+  assert.equal(sectionNoticeKey(unreadable(general)), 'ui-section-degraded');
+  assert.equal(sectionNoticeMessageKey(unreadable(general)), 'ui-reason-config-unreadable');
+  assert.equal(sectionNoticeMessageKey(monitors), undefined);
+});
+
 test('real Keep-awake values and evidence retain unknown request state in both catalogs', () => {
   const { keepAwake } = realSettingsSnapshots();
   const context = keepAwake.observed_context;
@@ -203,5 +219,60 @@ test('theme setting is read-only when yielded, falls back to system and has both
     const keys = signatures(locale);
     for (const key of ['general-theme', 'general-theme-description', 'general-theme-system-description',
       ...themes.map((theme) => `general-theme-${theme}`)]) assert.deepEqual(keys.get(key), [], `${locale}/${key}`);
+  }
+});
+
+test('the updates status words every reported state and has both catalogs', () => {
+  const { general } = realSettingsSnapshots();
+  const local = updatesContext(general);
+  assert.equal(local.installed.label, 'v0.1.0-local');
+  assert.deepEqual(updatesStatus(local), {
+    title: { key: 'general-updates-unavailable-non_release_build' },
+    detail: { key: 'general-updates-unavailable-non_release_build-detail' },
+  });
+  const unknownReason = updatesStatus({ ...local, unavailable_reason: 'future_reason' });
+  assert.deepEqual(unknownReason, { title: { key: 'general-updates-unavailable' } });
+
+  const ready = { ...local, unavailable_reason: null };
+  const target = { version: '0.2.0-dev.42', label: 'v0.2.0-dev.42', channel: 'dev' };
+  assert.deepEqual(updatesStatus(ready), { title: { key: 'general-updates-phase-idle' }, detail: undefined });
+  assert.deepEqual(updatesStatus({ ...ready, phase: 'up_to_date', last_checked_at_utc: '2026-12-18T09:30:00Z' }).detail,
+    { key: 'general-updates-last-checked', args: { checked: '2026-12-18T09:30:00Z' } });
+  assert.deepEqual(updatesStatus({ ...ready, phase: 'downloading', target, progress: { received_bytes: 1, total_bytes: 3 } }).detail,
+    { key: 'general-updates-downloading-progress', args: { label: 'v0.2.0-dev.42', percent: 33 } });
+  // A missing or unusable total still names the build.
+  assert.deepEqual(updatesStatus({ ...ready, phase: 'downloading', target, progress: { received_bytes: 1, total_bytes: 0 } }).detail,
+    { key: 'general-updates-build', args: { label: 'v0.2.0-dev.42' } });
+  assert.equal(updatesStatus({ ...ready, phase: 'staged', target }).detail.key, 'general-updates-staged-detail');
+  // Held by a safety check: only Automatic installs by itself afterwards.
+  assert.equal(updatesStatus({ ...ready, phase: 'staged', target, blocked_by: ['lease'] }, 'automatic').detail.key,
+    'general-updates-staged-waiting');
+  assert.equal(updatesStatus({ ...ready, phase: 'staged', target, blocked_by: ['lease'] }, 'ask').detail.key,
+    'general-updates-staged-blocked');
+  assert.equal(updatesStatus({ ...ready, phase: 'error', error_code: 'update_network_error' }).detail.key,
+    'general-updates-update-network-error');
+  assert.equal(updatesStatus({ ...ready, phase: 'error', error_code: 'update_future' }).detail.key, 'general-updates-error-other');
+  assert.deepEqual(updatesStatus({ ...ready, phase: 'future_phase' }), { title: { key: 'general-updates-phase-unknown' } });
+  assert.equal(updatesContext({ ...general, observed_context: { locale_scope: 'all_surfaces' } }), undefined);
+  // A missing or malformed reason fails closed instead of reading as "the updater can act".
+  const malformed = (unavailable_reason) => ({
+    ...general, observed_context: { ...general.observed_context, updates: { ...general.observed_context.updates, unavailable_reason } },
+  });
+  assert.equal(updatesContext(malformed(undefined)).unavailable_reason, 'unknown');
+  assert.equal(updatesContext(malformed(42)).unavailable_reason, 'unknown');
+  assert.equal(updatesContext(malformed(null)).unavailable_reason, null);
+  // A malformed timestamp would make Intl.DateTimeFormat throw; it degrades to no date instead.
+  const checkedAt = (last_checked_at_utc) => updatesContext({
+    ...general, observed_context: { ...general.observed_context, updates: { ...general.observed_context.updates, last_checked_at_utc } },
+  }).last_checked_at_utc;
+  assert.equal(checkedAt('not a date'), null);
+  assert.equal(checkedAt('2026-12-18T09:30:00Z'), '2026-12-18T09:30:00Z');
+
+  for (const locale of ['en', 'fr']) {
+    const keys = signatures(locale);
+    for (const key of updatesMessageKeys) assert.deepEqual(keys.get(key), [], `${locale}/${key}`);
+    for (const [key, variables] of Object.entries(updatesMessageSignatures)) {
+      assert.deepEqual(keys.get(key), [...variables].sort(), `${locale}/${key}`);
+    }
   }
 });

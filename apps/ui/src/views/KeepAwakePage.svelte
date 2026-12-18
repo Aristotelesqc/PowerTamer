@@ -57,33 +57,31 @@
   <SettingsExpander title={t('keep-awake-other-tools')} description={t('keep-awake-other-tools-description')}
     {expanded} onRequestExpanded={(value) => { expanded = value; }}>
     {#snippet icon()}<span class="pt-card-glyph">&#xE713;</span>{/snippet}
-    <div class="detections">
-      <ul>
-        {#each competing as detection (detection.tool_id)}
-          <li>
-            {t('keep-awake-tool-status', {
-              tool: t(tools.get(detection.tool_id) ?? 'keep-awake-tool-other'),
-              state: t(keepAwakeActiveKey(detection.active)),
-            })}
-            {#if 'detection_source' in detection}
-              <ul>
-                <li>{t('keep-awake-tool-source', { source: t(codedKey(detection.detection_source, detectionSourceKeys)) })}</li>
-                {#if detection.process}
-                  <li>{t('keep-awake-tool-process-freshness', {
-                    freshness: t(codedKey(detection.process.freshness, freshnessKeys)),
-                  })}</li>
-                {/if}
-                {#if detection.setting}
-                  <li>{t('keep-awake-tool-config-freshness', {
-                    freshness: t(codedKey(detection.setting.freshness, freshnessKeys)),
-                  })}</li>
-                {/if}
-              </ul>
-            {/if}
-          </li>
-        {/each}
-      </ul>
-    </div>
+    <ul>
+      {#each competing as detection (detection.tool_id)}
+        <li>
+          {t('keep-awake-tool-status', {
+            tool: t(tools.get(detection.tool_id) ?? 'keep-awake-tool-other'),
+            state: t(keepAwakeActiveKey(detection.active)),
+          })}
+          {#if 'detection_source' in detection}
+            <ul>
+              <li>{t('keep-awake-tool-source', { source: t(codedKey(detection.detection_source, detectionSourceKeys)) })}</li>
+              {#if detection.process}
+                <li>{t('keep-awake-tool-process-freshness', {
+                  freshness: t(codedKey(detection.process.freshness, freshnessKeys)),
+                })}</li>
+              {/if}
+              {#if detection.setting}
+                <li>{t('keep-awake-tool-config-freshness', {
+                  freshness: t(codedKey(detection.setting.freshness, freshnessKeys)),
+                })}</li>
+              {/if}
+            </ul>
+          {/if}
+        </li>
+      {/each}
+    </ul>
   </SettingsExpander>
 {:else}
   <SettingsCard title={t('keep-awake-other-tools')}
@@ -96,9 +94,5 @@
   ul {
     margin-block: 0;
     padding-inline-start: var(--space-5);
-  }
-
-  .detections {
-    padding: var(--space-4);
   }
 </style>

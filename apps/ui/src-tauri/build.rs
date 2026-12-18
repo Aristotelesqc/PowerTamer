@@ -32,6 +32,8 @@ fn main() {
         "section_list",
         "section_get",
         "section_patch",
+        "identify_monitors",
+        "open_display_settings",
     ];
     const MOCK_COMMANDS: &[&str] = &[
         "get_shell_state",
@@ -39,6 +41,8 @@ fn main() {
         "section_list",
         "section_get",
         "section_patch",
+        "identify_monitors",
+        "open_display_settings",
         "exploration_admission",
         "exploration_get",
         "exploration_set",
