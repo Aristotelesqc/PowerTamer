@@ -23,12 +23,12 @@
   §1 (`pwrtmr --version` joins the build-identity surfaces) and §3 (`pwrtmr.exe` itself takes no
   `update.lock`, the `powertamer.exe` it launches does; install step 3 runs the shared quit routine
   in process instead of signalling `WM_CLOSE`, and keeps its keep-awake hand-off)
-- Would amend, depending on owner decisions: [ADR 0004](0004-tier-state-machine.md) startup
-  resolution (a "start paused" input, decision 2B or 2C); [ADR 0034](0034-update-in-installer-folder.md)
-  §2 (`files[]` may name `cli\pwrtmr.exe`, decision 3D); and supersede in part the command
-  names `powertamer --restore-owned` and `powertamer --forget` in
-  [ADR 0005](0005-mutation-journal.md) §3 and §6 (decision 1A or 1B), which become
-  `pwrtmr restore-owned` and `pwrtmr forget` with unchanged behavior
+- By the owner's decisions of 2026-12-18 (1A, 2C, 3D): amends [ADR 0004](0004-tier-state-machine.md)
+  startup resolution (the internal "start paused" input, decision 2C) and
+  [ADR 0034](0034-update-in-installer-folder.md) §2 (`files[]` may name `cli\pwrtmr.exe`,
+  decision 3D); supersedes in part the command names `powertamer --restore-owned` and
+  `powertamer --forget` in [ADR 0005](0005-mutation-journal.md) §3 and §6 (decision 1A), which
+  become `pwrtmr restore-owned` and `pwrtmr forget` with unchanged behavior
 - Issues: #341 (this ADR), #340 (parent); slices #342 (quit), #343 (generic verbs and reference),
   #344 (shortcuts), #345 (watch), #346 (`do`/`undo` lease hooks, with #75), #357 (start), #358
   (offline commands), #359 (`open`); related #347 (second launch opens the settings window), #57
@@ -569,6 +569,9 @@ This rule lands in `apps/ui/AGENTS.md` and in `docs/cli.md` with the `open` slic
    allows the `cli\` entry under decision 3D.
 
 ## Owner decision needed
+
+The owner chose 1A, 2C, 3D and 4A on 2026-12-18, the options this ADR recommends; the sections
+above follow them. Decision 5 is still open. The other options stay listed for the record.
 
 1. **The old offline flags of `powertamer.exe`** (`--list-monitors`, `--opt-in`, `--opt-out`,
    `--keep-awake`, `--restore-owned`, `--autostart`, `--uninstall`, `--forget`).

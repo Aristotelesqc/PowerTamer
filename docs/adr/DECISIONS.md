@@ -61,7 +61,7 @@ marks a change that is accepted but not yet in effect.
 | [0030](0030-monitor-layout-write.md) Monitor layout write | accepted | — |
 | [0031](0031-monitor-facts-and-vcp-probes.md) Monitor facts and VCP support probes | accepted | — |
 | [0034](0034-update-in-installer-folder.md) Updates in the installer's folder | accepted | — |
-| [0035](0035-command-line-client.md) Command-line interpreter `pwrtmr.exe` | proposed, not in force | — (extends 0006 §§1–2 and 0005 §4; amends 0006 §3 and 0009 §§1, 3; would amend 0004 startup with decision 2B or 2C and 0034 §2 with decision 3D, and supersede in part the command names in 0005 §§3, 6 with decision 1A or 1B) |
+| [0035](0035-command-line-client.md) Command-line interpreter `pwrtmr.exe` | proposed, not in force | — (extends 0006 §§1–2 and 0005 §4; amends 0006 §3 and 0009 §§1, 3; with owner decisions 1A, 2C, 3D: amends 0004 startup and 0034 §2, supersedes in part the command names in 0005 §§3, 6; decision 5 open) |
 
 ## Process and repository
 
