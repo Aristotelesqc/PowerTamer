@@ -7,8 +7,8 @@ description: Build, run and capture PowerTamer natively on Windows for review ev
 
 The governing rules are the [visual review evidence rule](../../../apps/ui/AGENTS.md#visual-review-evidence),
 [DESIGN.md's visual evidence section](../../../DESIGN.md#visual-evidence), the machine-data rule
-in [AGENTS.md](../../../AGENTS.md#rules) and the
-[ui-screenshots README](https://github.com/Aristotelesqc/PowerTamer/blob/ui-screenshots/README.md).
+in [AGENTS.md](../../../AGENTS.md#rules), the [worktree rules](../../../docs/agents/pr-workflow.md)
+and the [ui-screenshots README](https://github.com/Aristotelesqc/PowerTamer/blob/ui-screenshots/README.md).
 Where this skill and those rules disagree, the rules win. This skill is the practical procedure.
 
 ## One composed build
@@ -27,8 +27,8 @@ Where this skill and those rules disagree, the rules win. This skill is the prac
 - Before removing the temporary worktree, save the exact conflict resolutions as a patch
   (`git show --cc <assembly>` plus `git diff <parent> <assembly> -- <file>` for each resolved file)
   next to the captures. Never reconstruct a resolution from memory afterwards.
-- Remove the temporary worktree when the captures are published, as the
-  [worktree rules](../../../docs/agents/pr-workflow.md) require.
+- Remove the temporary worktree when the captures are published, as the worktree rules
+  require.
 
 ## The owner's resident PowerTamer
 

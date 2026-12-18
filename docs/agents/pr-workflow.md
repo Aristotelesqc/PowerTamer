@@ -1,4 +1,4 @@
-# Worktrees, sync and post-merge cleanup
+# Worktrees, sync and post-merge or close cleanup
 
 These rules belong to the [repository AGENTS.md](../../AGENTS.md#pull-requests), which still
 applies in full and links here. They were moved out of it unchanged to keep it short.

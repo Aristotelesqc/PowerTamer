@@ -183,7 +183,8 @@ local correctness, green checks and cross-model agreement do not establish produ
   bump, and no merge publishes a release or update manifest.
 - Every commit is pushed to its branch. Branch names: `<type>/<short-topic>` with `type` one of
   `feat`, `fix`, `docs`, `adr`, `chore`, `proto`, `ci`.
-- Worktree placement, syncing the primary checkout and post-merge or close cleanup are in
+- Keep the primary checkout clean on `dev` or `main`. Worktree placement, syncing the primary
+  checkout and post-merge or close cleanup are in
   [docs/agents/pr-workflow.md](docs/agents/pr-workflow.md). Read it at session start, before
   creating a worktree, and before merging or closing a pull request: a merge or close is not
   complete until that cleanup is done.
