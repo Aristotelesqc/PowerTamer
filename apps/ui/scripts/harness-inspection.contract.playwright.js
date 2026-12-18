@@ -19,8 +19,11 @@ async (page, { geometry, revision, command, artifactDir } = {}) => {
   const viewport = page.locator('.rr-viewport iframe');
   const fact = (name) => page.locator(`[data-rr-inspection] [data-rr-fact="${name}"]`);
   const cardSelector = '[data-ui-component="settings-card"]';
-  // Anything a context could leak about the machine that produced it.
-  const machineData = [/[A-Za-z]:[\\/]/, /\/(home|Users|tmp|var|private)\//, /\\/, /https?:/, /localhost|127\.0\.0\.1/, /:\d{2,5}\//];
+  // Anything a context could leak about the machine that produced it, tested on the
+  // parsed string values (the serialized JSON escapes quotes with backslashes).
+  const machineData = [/[A-Za-z]:[\\/]/, /\/(home|Users|tmp|var|private)\//, /https?:/, /localhost|127\.0\.0\.1/, /:\d{2,5}\//];
+  const strings = (value) => (typeof value === 'string' ? [value]
+    : value && typeof value === 'object' ? Object.values(value).flatMap(strings) : []);
 
   function expect(condition, message) {
     if (condition) passes.push(message);
@@ -53,12 +56,15 @@ async (page, { geometry, revision, command, artifactDir } = {}) => {
       document.querySelector('.rr-viewport iframe').contentDocument.documentElement).cursor === (armed ? 'crosshair' : 'auto'), on);
   }
 
+  // The button is marked copied once the clipboard holds the context; showing "Copied"
+  // must not resize it.
   async function copiedContext() {
-    // The button reads "Copied" once the clipboard holds the context.
-    const label = (await control('copy-context').textContent()).trim();
+    const before = await control('copy-context').boundingBox();
     await control('copy-context').click();
-    await page.waitForFunction((before) =>
-      document.querySelector('[data-rr-control="copy-context"]')?.textContent.trim() !== before, label);
+    await page.locator('[data-rr-control="copy-context"][data-rr-copied]').waitFor();
+    const after = await control('copy-context').boundingBox();
+    expect(before?.width === after?.width && before?.x === after?.x,
+      `"Copied" keeps the copy button's box (${before?.width} -> ${after?.width})`);
     const text = await page.evaluate(() => navigator.clipboard.readText());
     try {
       return { text, context: JSON.parse(text) };
@@ -79,7 +85,7 @@ async (page, { geometry, revision, command, artifactDir } = {}) => {
     await main.getByRole('heading', { level: 1 }).waitFor();
 
     // The card to inspect: the second of a list of identical cards when there is one.
-    const cards = main.locator(cardSelector);
+    const cards = main.locator(`${cardSelector}:visible`);
     const count = await cards.count();
     expect(count >= 2, `the inspected page lists several settings cards (${count})`);
     const index = Math.min(2, count);
@@ -113,7 +119,8 @@ async (page, { geometry, revision, command, artifactDir } = {}) => {
               component: (await fact('component').textContent()).trim(),
               version: (await fact('version').textContent()).trim(),
               instance: (await fact('instance').textContent()).replace(/\s+/g, ' ').trim(),
-              contracts: (await fact('contracts').textContent()).trim(),
+              componentBounds: await fact('component-bounds').count(),
+              contracts: await fact('contracts').locator('li').allTextContents(),
             };
           },
         },
@@ -132,22 +139,29 @@ async (page, { geometry, revision, command, artifactDir } = {}) => {
     const total = count;
     expect(clickedFacts?.component === 'settings-card', `the facts name the component (${clickedFacts?.component})`);
     expect(/^v\d+$/.test(clickedFacts?.version ?? ''), `the facts give the card's version (${clickedFacts?.version})`);
-    expect(clickedFacts?.instance === `${index} / ${total} ${name}`,
+    expect(clickedFacts?.instance === `${index} of ${total} ${name}`,
       `the facts name the clicked card, ${index} of ${total} "${name}" (${clickedFacts?.instance})`);
-    expect(clickedFacts?.contracts.split(', ').includes('harness-inspection'),
-      `the facts list the contracts that locate the card (${clickedFacts?.contracts})`);
+    expect(clickedFacts?.contracts.includes('harness-inspection'),
+      `the facts list the contracts that locate the card (${clickedFacts?.contracts?.join(', ')})`);
+    expect(clickedFacts?.componentBounds === 1, 'the facts give the card\'s own bounds');
     await shot('card-facts');
 
     // The copied context is the documented shape, for the card that was clicked.
     const context = copied?.context;
     expect(context?.schema === 'renderrail.inspection-context/1', `the context declares its schema (${context?.schema})`);
-    expect(context?.view === 'app' && context?.command?.startsWith('node apps/ui/scripts/geometry/inspector.mjs "/'),
+    expect(context?.view === 'app' && context?.command?.startsWith("node apps/ui/scripts/geometry/inspector.mjs '/")
+      && /--theme (light|dark)/.test(context?.command ?? ''),
       `the application context reproduces with a relative route (${context?.command})`);
     expect(context?.component?.id === 'settings-card' && context?.component?.instance?.index === index &&
       context?.component?.instance?.count === total && context?.component?.instance?.name === name,
       `the context names the same card (${JSON.stringify(context?.component?.instance)})`);
     expect(context?.viewport?.width === 960, `the context records the preview size (${JSON.stringify(context?.viewport)})`);
-    const leaks = machineData.filter((pattern) => pattern.test(copied?.text ?? ''));
+    const cardBox = await target.boundingBox();
+    const frameBox = await viewport.boundingBox();
+    const own = context?.component?.bounds;
+    expect(own && cardBox && frameBox && Math.abs(own.width - cardBox.width) < 1 && Math.abs(own.y - (cardBox.y - frameBox.y)) < 1.5,
+      `the context gives the card's own bounds (${JSON.stringify(own)})`);
+    const leaks = machineData.filter((pattern) => strings(context).some((value) => pattern.test(value)));
     expect(copied?.context && leaks.length === 0, `the context holds nothing specific to the machine (${leaks.join(', ') || 'none'})`);
 
     // An element outside every component anchor is reported as such.
@@ -168,6 +182,8 @@ async (page, { geometry, revision, command, artifactDir } = {}) => {
     await control('open-in-lab').click();
     await waitForPreview('lab.html');
     expect(await control('mode-lab').getAttribute('aria-pressed') === 'true', 'Open in lab switches to the lab');
+    expect(await page.evaluate(() => (document.activeElement?.closest('.rr-panel-start .rr-list') ? document.activeElement.textContent.trim() : null)) === 'SettingsCard',
+      'Open in lab moves focus to the selected lab component');
     expect((await page.locator('.rr-panel-start .rr-list button[aria-current="true"]').textContent()).trim() === 'SettingsCard',
       'Open in lab selects the inspected component');
     const versionSelect = page.locator('.rr-panel-end .rr-controls select').first();

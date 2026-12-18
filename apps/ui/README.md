@@ -231,7 +231,7 @@ through `-GeometryTest`, against the native mock window:
 | `settings-layout.contract.playwright.js` | Page-level layout on all four destinations: card alignment and non-overlap, row controls aligned, headings on the 4 px grid, Select height; EN, FR, 960 and 600 px, 100 % and 200 % text | `settings-pages.html?simulated=true` |
 | `overlay.contract.playwright.js` | Installing, selecting and removing the overlay moves no card, navigation or page column and leaves it fixed, passive and outside `<body>` | `settings-pages.html?simulated=true`, and `overlay-csp.html` with `{"csp":true}` for the window's CSP and Trusted Types |
 | `harness-workbench.contract.playwright.js` (#323) | RenderRail workbench: hiding either panel, switching the tools theme and each overlay layer (grid, bounds, measure, all) leave the viewport size, the toolbar and the inspected application's navigation, page, heading and first card in place, at a fixed width and at the fill size. Layers are independent, all-off removes the overlay, the tools theme never reaches the preview, toolbar controls are named, and Escape leaves inspect mode from the chrome and from the preview. Saves review screenshots next to the report | `harness/index.html?lang=en` |
-| `harness-inspection.contract.playwright.js` (#324) | RenderRail inspection: turning inspect on, clicking a card in a list of settings cards, copying the context and turning inspect off leave the viewport and the application's navigation, page, heading and cards in place. The facts name the clicked card (component, version, its place among the cards, its title, the contracts that locate it); an element outside every anchor reports none; the copied context has the documented shape and no machine data; Open in lab shows the same component and version, where the context has no command. Saves review screenshots | `harness/index.html?lang=en` |
+| `harness-inspection.contract.playwright.js` (#324) | RenderRail inspection: turning inspect on, clicking a card in a list of settings cards, copying the context and turning inspect off leave the viewport and the application's navigation, page, heading and cards in place. The facts name the clicked card (component, version, its place among the visible cards, its title, its bounds, the contracts that locate it); an element outside every anchor reports none; "Copied" does not resize its button; the copied context has the documented shape and no machine data; Open in lab shows the same component and version, takes focus there, and the lab context has no command. Saves review screenshots | `harness/index.html?lang=en` |
 
 ### Invariant catalogue
 
@@ -303,11 +303,13 @@ and uploads the folder as the `geometry-report` artifact.
 
 ```powershell
 pnpm --dir apps/ui run test:geometry -- --only tiers            # a page or component tag
+pnpm --dir apps/ui run test:geometry -- --only settings-card    # every contract that locates a component anchor
 pnpm --dir apps/ui run test:geometry -- --only number-input --only dialog-nav
-pnpm --dir apps/ui run test:geometry -- --list                  # names and tags
+pnpm --dir apps/ui run test:geometry -- --list                  # names, tags and anchors
 ```
 
-A new `*.contract.playwright.js` must be added to `contracts.mjs` (a test fails otherwise). This is the
+A new `*.contract.playwright.js` must be added to `contracts.mjs` (a test fails otherwise), with an
+`anchors` list of the `data-ui-component` anchors its host locates (a test compares it with the host). This is the
 browser run: geometry only, never visual evidence. The native window still runs through
 `Capture-MockWindow.ps1 -GeometryTest`.
 
@@ -355,12 +357,14 @@ route IDs and provide its fixture operation. The gallery and contract use the sa
 ```powershell
 node apps/ui/scripts/geometry/inspector.mjs "http://localhost:1420/scripts/fixtures/settings-pages.html?simulated=true" ".pt-card" [--index n] [--json]
 node apps/ui/scripts/geometry/inspector.mjs --cdp http://127.0.0.1:9222 ".pt-card"   # an attached window
-node apps/ui/scripts/geometry/inspector.mjs "/scripts/fixtures/settings-pages.html?simulated=true" ".pt-card" --viewport 600x800 --theme dark --text-scale 200
+node apps/ui/scripts/geometry/inspector.mjs '/scripts/fixtures/settings-pages.html?simulated=true' '.pt-card' --viewport 600x800 --theme dark --text-scale 200 --scroll 0,320
 ```
 
 A URL that starts with `/` is resolved against `$env:PT_DEV_URL` (default `http://localhost:1420`), so a
 command copied from the workbench works on any machine. `--viewport WxH` sets the page size (default
-`960x800`), `--theme light|dark` the page's color scheme and `--text-scale` the root text size in percent.
+`960x800`), `--theme light|dark` the color scheme the page sees (default light), `--text-scale` the root text
+size in percent and `--scroll x,y` the document scroll offset. They need a page the script opens: with `--cdp`
+the attached window keeps its own, and the script stops with a usage error.
 
 For one element it prints the Svelte component and line that render it, its box (size, padding, margin,
 border, gap), its computed layout and the CSS rules that set it, in cascade order, each with source file and
@@ -387,9 +391,9 @@ in its own frame, and a tools panel. It adds:
   element). With every layer off the overlay leaves the inspected document;
 - a tools theme (system, light, dark) for the workbench only: it never changes the preview's theme;
 - an inspector (#324): switch on "Inspect element" and click an element in the preview. The tools panel
-  shows its component (the nearest `data-ui-component` anchor, or none), version, which instance it is
-  among the components of the same kind on the page with its name, the components around it, its bounds
-  and the contracts that locate it. "Copy context" copies the inspection context below; "Copy diagnostic"
+  shows where it was captured, its component (the nearest `data-ui-component` anchor, or none), version,
+  which instance it is among the rendered components of the same kind with its name, the components
+  around it, the component's and the element's bounds and the contracts that locate the component. "Copy context" copies the inspection context below; "Copy diagnostic"
   copies the box and layout with the CLI command that adds rule files and lines; "Open in lab" shows the
   component, in the same version, in the lab when the lab has it. Esc leaves inspect mode;
 - a contracts panel: open the `geometry-report.json` of a contract run to read its digest.
@@ -408,13 +412,16 @@ the machine: no absolute path, host, port or user name (`inspector.test.mjs` che
 | `route` | the preview's path and query, relative to the dev server |
 | `scenario` | the application scenario (`"app"` view only) |
 | `lab` | `{ component, props }`, the lab component and its settings (`"lab"` view only) |
-| `locale`, `previewTheme`, `textScale` | the preview's language, theme (`system`, `light`, `dark`) and text size in percent |
+| `locale`, `previewTheme` | the preview's language and theme setting (`system`, `light`, `dark`) |
+| `colorScheme` | the scheme the preview rendered with (`light` or `dark`), which is what `system` resolved to |
+| `textScale` | the preview's text size in percent |
 | `viewport` | `{ width, height }` of the preview in CSS pixels |
-| `component` | `{ id, version, instance: { index, count, name }, enclosing, contracts }`, or `null` outside every anchor. `index` counts from 1 in document order among anchors with the same id; `name` is the anchor's accessible name or first heading; `enclosing` lists the anchors around it, nearest first; `contracts` names the contracts tagged with the id |
+| `scroll` | `{ x, y }`, the preview document's scroll offset: every bounds value is in viewport coordinates at this offset |
+| `component` | `{ id, version, instance: { index, count, name }, enclosing, bounds, contracts }`, or `null` outside every anchor. `index` counts from 1 in document order among the rendered anchors with the same id (a hidden instance is not counted); `name` is the anchor's `aria-label`, its `aria-labelledby` text, the text of a button or link, or its first heading or legend; `enclosing` lists the anchors around it, nearest first; `bounds` is the anchor's own border box; `contracts` names the contracts whose `anchors` list the id (`contracts.mjs`) |
 | `element` | `{ tag, selector }` of the clicked element |
-| `bounds`, `box` | its border box (`x`, `y`, `width`, `height`) and its padding, border, margin and gap |
+| `bounds`, `box` | the clicked element's border box (`x`, `y`, `width`, `height`) and its padding, border, margin and gap |
 | `source` | `{ file, line }` of the Svelte markup that renders it, from the repository root, or `null` |
-| `command` | the CLI inspector command that reproduces the inspection, or `null` for the lab view, which renders what the workbench posts to it |
+| `command` | the CLI inspector command that reproduces the inspection (route, selector, size, `colorScheme`, text size, scroll), with PowerShell single quotes, or `null` for the lab view, which renders what the workbench posts to it |
 
 `harness-inspection.contract.playwright.js` checks the context the workbench copies against this shape.
 

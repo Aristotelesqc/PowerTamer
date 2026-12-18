@@ -18,22 +18,33 @@ export const LAYOUT_PROPERTIES = [
 export function describeInPage({ selector, index, properties }) {
   const element = document.querySelectorAll(selector)[index];
   if (!element) return null;
-  // The nearest component anchor, which instance of that component it is (document
-  // order, with its accessible name) and the anchors around it. Missing facts stay null.
+  // The nearest component anchor, which rendered instance of that component it is
+  // (document order, with its name) and the anchors around it, nearest first. A hidden
+  // instance is not one a person can click, so it is not counted. Missing facts stay null.
+  const round = (value) => Math.round(value * 100) / 100;
+  const boundsOf = (node) => {
+    const own = node.getBoundingClientRect();
+    return { x: round(own.x), y: round(own.y), width: round(own.width), height: round(own.height) };
+  };
   const anchor = element.closest('[data-ui-component]');
+  const clean = (value) => value?.trim().replace(/\s+/g, ' ').slice(0, 120) || null;
+  // aria-label, then aria-labelledby, then the content of a control named by its
+  // content, then the first heading or legend.
   const nameOf = (node) => {
-    const label = node.getAttribute('aria-label')?.trim();
+    const label = clean(node.getAttribute('aria-label'));
     if (label) return label;
     const ids = node.getAttribute('aria-labelledby')?.split(/\s+/).filter(Boolean) ?? [];
-    const labelled = ids.map((id) => document.getElementById(id)?.textContent?.trim() ?? '').filter(Boolean).join(' ');
+    const labelled = clean(ids.map((id) => document.getElementById(id)?.textContent ?? '').join(' '));
     if (labelled) return labelled;
-    const heading = node.querySelector('h1, h2, h3, h4, h5, h6, [role="heading"], legend');
-    return heading?.textContent?.trim().replace(/\s+/g, ' ').slice(0, 120) || null;
+    if (node.matches('button, a[href], summary, [role="button"], [role="link"], [role="tab"]')) return clean(node.textContent);
+    return clean(node.querySelector('h1, h2, h3, h4, h5, h6, [role="heading"], legend')?.textContent);
   };
   let component = null;
   if (anchor) {
     const id = anchor.dataset.uiComponent;
-    const peers = [...document.querySelectorAll('[data-ui-component]')].filter((node) => node.dataset.uiComponent === id);
+    const rendered = (node) => node === anchor || node.getClientRects().length > 0;
+    const peers = [...document.querySelectorAll('[data-ui-component]')]
+      .filter((node) => node.dataset.uiComponent === id && rendered(node));
     const enclosing = [];
     for (let node = anchor.parentElement?.closest('[data-ui-component]'); node; node = node.parentElement?.closest('[data-ui-component]')) {
       enclosing.push(node.dataset.uiComponent);
@@ -43,10 +54,10 @@ export function describeInPage({ selector, index, properties }) {
       version: anchor.dataset.uiVersion ?? null,
       instance: { index: peers.indexOf(anchor) + 1, count: peers.length, name: nameOf(anchor) },
       enclosing,
+      bounds: boundsOf(anchor),
     };
   }
   const style = getComputedStyle(element);
-  const rect = element.getBoundingClientRect();
   const metaOf = (node) => (node.__svelte_meta?.loc
     ? { file: node.__svelte_meta.loc.file, line: node.__svelte_meta.loc.line, column: node.__svelte_meta.loc.column }
     : null);
@@ -62,7 +73,11 @@ export function describeInPage({ selector, index, properties }) {
     id: element.id || null,
     className: String(element.className?.baseVal ?? element.className ?? ''),
     matches: document.querySelectorAll(selector).length,
-    rect: { x: Math.round(rect.x * 100) / 100, y: Math.round(rect.y * 100) / 100, width: Math.round(rect.width * 100) / 100, height: Math.round(rect.height * 100) / 100 },
+    // Viewport coordinates: the document's scroll offset and color scheme say what they
+    // were measured against.
+    rect: boundsOf(element),
+    scroll: { x: round(scrollX), y: round(scrollY) },
+    colorScheme: matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light',
     box: {
       padding: ['top', 'right', 'bottom', 'left'].map((side) => px(`padding-${side}`)),
       margin: ['top', 'right', 'bottom', 'left'].map((side) => px(`margin-${side}`)),

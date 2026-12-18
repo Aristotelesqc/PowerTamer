@@ -5,11 +5,11 @@
 
 export const INSPECTION_CONTEXT_SCHEMA = 'renderrail.inspection-context/1';
 
-// Contracts that measure a component: the manifest tags each contract with the
-// component anchors its host uses (contracts.test.mjs keeps the tags honest).
+// Contracts that measure a component: the manifest lists, for each contract, the
+// component anchors its host locates (contracts.test.mjs keeps the lists honest).
 export function contractsFor(componentId, contracts) {
   if (!componentId) return [];
-  return contracts.filter(({ tags }) => tags?.includes(componentId)).map(({ name }) => name);
+  return contracts.filter(({ anchors }) => anchors?.includes(componentId)).map(({ name }) => name);
 }
 
 // A repo-relative source position, or null: an absolute path would name this machine.
@@ -26,16 +26,21 @@ export function relativeRoute(route) {
   return `${url.pathname}${url.search}`;
 }
 
-// The inspector command that reproduces the inspection against any dev server.
-export function reproduceCommand({ route, selector, viewport, previewTheme, textScale }) {
-  const quote = (value) => `"${String(value).replaceAll('"', '\\"')}"`;
+// PowerShell (the project's shell) takes single-quoted strings literally; a quote
+// inside is doubled. No `$`, backtick or backslash is expanded.
+export const quoteArgument = (value) => `'${String(value).replaceAll("'", "''")}'`;
+
+// The inspector command that reproduces the inspection against any dev server: the
+// same route, element, size, resolved color scheme, text size and scroll offset.
+export function reproduceCommand({ route, selector, viewport, colorScheme, textScale, scroll }) {
   return [
     'node apps/ui/scripts/geometry/inspector.mjs',
-    quote(relativeRoute(route)),
-    quote(selector),
+    quoteArgument(relativeRoute(route)),
+    quoteArgument(selector),
     `--viewport ${viewport.width}x${viewport.height}`,
-    previewTheme !== 'system' ? `--theme ${previewTheme}` : null,
+    colorScheme ? `--theme ${colorScheme}` : null,
     textScale !== 100 ? `--text-scale ${textScale}` : null,
+    scroll && (scroll.x || scroll.y) ? `--scroll ${scroll.x},${scroll.y}` : null,
   ].filter(Boolean).join(' ');
 }
 
@@ -43,7 +48,7 @@ export function buildInspectionContext({
   view, route, scenario = null, lab = null, locale, previewTheme, textScale,
   viewport, selector, description, contracts, revision = null,
 }) {
-  const { component, rect, box, tag, chain = [] } = description;
+  const { component, rect, box, tag, chain = [], scroll = null, colorScheme = null } = description;
   return {
     schema: INSPECTION_CONTEXT_SCHEMA,
     revision: revision ? { commit: revision.commit ?? null, dirty: revision.dirty ?? null } : null,
@@ -55,14 +60,19 @@ export function buildInspectionContext({
     lab: view === 'lab' && lab ? { component: lab.component, props: { ...lab.props } } : null,
     locale,
     previewTheme,
+    // What "system" resolved to in the preview, which the command reproduces.
+    colorScheme,
     textScale,
     viewport: { width: viewport.width, height: viewport.height },
+    // Bounds are viewport coordinates at this document scroll offset.
+    scroll: scroll ? { x: scroll.x, y: scroll.y } : null,
     component: component
       ? {
         id: component.id,
         version: component.version ?? null,
         instance: component.instance ?? null,
         enclosing: component.enclosing ?? [],
+        bounds: component.bounds ? { ...component.bounds } : null,
         contracts: contractsFor(component.id, contracts),
       }
       : null,
@@ -71,6 +81,6 @@ export function buildInspectionContext({
     box: { ...box },
     // Svelte reports files relative to the Vite root (apps/ui); anything else is dropped.
     source: chain[0] && repoSource(chain[0]) ? { file: `apps/ui/${repoSource(chain[0]).file}`, line: chain[0].line ?? null } : null,
-    command: view === 'lab' ? null : reproduceCommand({ route, selector, viewport, previewTheme, textScale }),
+    command: view === 'lab' ? null : reproduceCommand({ route, selector, viewport, colorScheme, textScale, scroll }),
   };
 }

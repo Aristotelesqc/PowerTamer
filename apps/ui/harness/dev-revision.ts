@@ -18,7 +18,7 @@ export function devRevision(): Plugin {
           }
         };
         const commit = git('rev-parse', 'HEAD');
-        const changes = commit === null ? null : git('status', '--porcelain', '--untracked-files=no');
+        const changes = commit === null ? null : git('--no-optional-locks', 'status', '--porcelain', '--untracked-files=no');
         response.setHeader('Content-Type', 'application/json');
         response.setHeader('Cache-Control', 'no-store');
         response.end(JSON.stringify({ commit, dirty: changes === null ? null : changes.length > 0 }));
