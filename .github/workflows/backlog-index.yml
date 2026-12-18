@@ -7,10 +7,9 @@ name: Backlog index
 on:
   issues:
     types: [opened, edited, deleted, transferred, closed, reopened, labeled, unlabeled]
-  # pull_request_target, not pull_request: the token must be able to write the `backlog` branch for
-  # pull requests from forks too. Safe here because the job checks out the default branch only and
-  # never runs, builds or interpolates anything from the pull request.
-  pull_request_target:
+  # pull_request, not pull_request_target, which GitHub blocks on public repositories by default.
+  # A fork's pull request gets a read-only token, so the job skips it and the schedule catches up.
+  pull_request:
     types: [opened, edited, closed, reopened, ready_for_review, converted_to_draft]
   # Sub-issue changes and changes made with another workflow's token raise no event; this catches up.
   schedule:
@@ -26,7 +25,10 @@ concurrency:
 jobs:
   publish:
     name: Publish the backlog index
-    if: github.repository == 'Aristotelesqc/PowerTamer'
+    if: >-
+      github.repository == 'Aristotelesqc/PowerTamer' &&
+      (github.event_name != 'pull_request' ||
+       github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
