@@ -33,7 +33,7 @@
   become `pwrtmr restore-owned` and `pwrtmr forget` with unchanged behavior
 - Issues: #341 (this ADR), #340 (parent); slices #342 (quit), #343 (generic verbs and reference),
   #344 (shortcuts), #345 (watch), #346 (`do`/`undo` lease hooks, with #75), #357 (start), #358
-  (offline commands), #359 (`open`); settings #367 to #371 (§13); related #347 (second launch opens the settings window), #57
+  (offline commands), #359 (`open`); settings #367 to #371 (§13), #378 (`logs`); related #347 (second launch opens the settings window), #57
   (updater)
 
 ## Context
@@ -187,7 +187,8 @@ both bounds are part of #358.
     other action answers `requires_core`;
   - offline methods for today's offline flags: `offline.list_monitors`, `offline.restore_owned`,
     `offline.forget` (`record_id` or `all`), `offline.uninstall`, `offline.autostart`
-    (`on`/`off`/`status`), `offline.path` (`on`/`off`/`status`, §13), and `core.status` (whether
+    (`on`/`off`/`status`), `offline.path` (`on`/`off`/`status`, §13), `offline.logs` (`path`, `show`, `export`; §8),
+    and `core.status` (whether
     a core holds the singleton in this session);
   - `core.close_window`: post `WM_CLOSE` to this session's core window and wait for it to go,
     exactly as the installer hook does, for a core whose pipe never answers (§5).
@@ -405,6 +406,7 @@ never runs standalone, so it never touches real settings or the journal; no answ
 | `restore-owned`, `uninstall`, `forget <record_id\|all>` | refuse `core_running`, exit 5 (as today) | `offline.*` methods | #358 |
 | `autostart on\|off\|status` | runs standalone (no core state) | `offline.autostart` | #358 |
 | `path on\|off\|status` | `general` action (§13) | `offline.path` | #370 |
+| `logs path\|show\|follow\|export <file.zip>` | the core reads its log files and answers (`follow` through `events.subscribe`) | `offline.logs` (`path`, `show`, `export`); `follow` answers `requires_core`, exit 10 | #378 |
 | `watch [<section>...]` | `events.subscribe`; one line or JSON object per event; exits with `status=stopped`, exit 0, when the core closes the pipe, and never reconnects | `requires_core`, exit 10 | #345 |
 | `do` / `undo` | ADR 0006 `lease.*` hooks, unbound leases | `requires_core`, exit 10 | #346 |
 
@@ -419,6 +421,22 @@ never runs standalone, so it never touches real settings or the journal; no answ
   The action verb is `action`, not `do`, because ADR 0006 §2 gives `do` and `undo` to the lease
   hooks. `forget <record_id|all>` is the journal command of ADR 0005 and stays standalone; the
   online `monitors.forget_record` (by resource) is reached with `action`.
+- **`logs`** (owner's choice 1A of the logging audit, 2026-12-18): `pwrtmr` never opens a log
+  file itself. With a core running, the core reads its files and answers over the pipe; without
+  one, `powertamer.exe --request` reads them under its own rules.
+  - `logs path` prints this session's log folder and the other log folders.
+  - `logs show [--level warn|error] [--run current|<id>] [--since <duration>] [--event <pattern>]
+    [--source core|ui|cli] [-n <count>]` prints matching lines oldest first, across the active
+    file and its archives.
+  - `logs follow` takes the same filters, needs a running core, rides on the event subscription
+    of `watch` (#345), and reports lines it dropped when it falls behind.
+  - `logs export <file.zip>` writes the redacted report of the Diagnostics section (#379): it
+    prints the report's preview on standard output first, then the core (or `powertamer.exe
+    --request`) writes the archive at the absolute path `pwrtmr` resolves from its working
+    directory, refusing a path that exists. `pwrtmr` itself still writes no file.
+  - Output follows this section (`key=value` by default, `--json`, language-neutral codes). The
+    recovery commands that #358 moves behind `pwrtmr` keep their own log on the
+    `powertamer.exe` side (#372).
 - `monitors list` prints the same keys in both modes where they exist, plus `source=live` or
   `source=saved`; `docs/cli.md` lists both shapes.
 - Unknown commands and malformed arguments answer the existing usage codes (`missing_arg`,
