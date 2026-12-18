@@ -50,7 +50,8 @@ impl HttpsUrl {
         &self.path_and_query
     }
 
-    fn path(&self) -> &str {
+    /// The path without its query.
+    pub(crate) fn path(&self) -> &str {
         self.path_and_query
             .split_once('?')
             .map_or(&self.path_and_query, |(path, _)| path)
@@ -141,17 +142,21 @@ pub(crate) trait Transport {
 }
 
 /// Fetches `url` under `policy`, passing at most `limit` body bytes to `sink`.
+///
+/// Returns the last address on the origin, such as the tagged release a
+/// `releases/latest/download` address led to.
 pub(crate) fn fetch_into(
     transport: &mut dyn Transport,
     policy: &Policy,
     url: &str,
     limit: u64,
     sink: &mut Sink<'_>,
-) -> Result<(), NetError> {
+) -> Result<HttpsUrl, NetError> {
     let mut current = HttpsUrl::parse(url).ok_or(NetError::Url)?;
     if !policy.is_origin(&current) {
         return Err(NetError::Url);
     }
+    let mut last_origin = current.clone();
     let mut redirects = 0;
     loop {
         let mut received: u64 = 0;
@@ -163,7 +168,7 @@ pub(crate) fn fetch_into(
             sink(chunk)
         };
         match transport.get(&current, limit, &mut counted)? {
-            Reply::Body => return Ok(()),
+            Reply::Body => return Ok(last_origin),
             Reply::Redirect { status, location } => {
                 redirects += 1;
                 let next = location
@@ -172,25 +177,29 @@ pub(crate) fn fetch_into(
                     .filter(|_| status == 302 && redirects <= policy.max_redirects)
                     .filter(|next| policy.allows_redirect(&current, next))
                     .ok_or(NetError::Redirect)?;
+                if policy.is_origin(&next) {
+                    last_origin = next.clone();
+                }
                 current = next;
             }
         }
     }
 }
 
-/// Fetches `url` under `policy` into memory, refusing a body larger than `limit` bytes.
+/// Fetches `url` under `policy` into memory, refusing a body larger than `limit` bytes. Returns
+/// the body and the last address on the origin (see [`fetch_into`]).
 pub(crate) fn fetch(
     transport: &mut dyn Transport,
     policy: &Policy,
     url: &str,
     limit: u64,
-) -> Result<Vec<u8>, NetError> {
+) -> Result<(Vec<u8>, HttpsUrl), NetError> {
     let mut body = Vec::new();
-    fetch_into(transport, policy, url, limit, &mut |chunk| {
+    let resolved = fetch_into(transport, policy, url, limit, &mut |chunk| {
         body.extend_from_slice(chunk);
         Ok(())
     })?;
-    Ok(body)
+    Ok((body, resolved))
 }
 
 #[cfg(test)]
@@ -262,6 +271,10 @@ pub(crate) mod tests {
         "https://github.com/Aristotelesqc/PowerTamer/releases/latest/download/stable.json";
     const TAGGED: &str =
         "https://github.com/Aristotelesqc/PowerTamer/releases/download/v0.3.0/stable.json";
+    fn body(transport: &mut Scripted, url: &str, limit: u64) -> Result<Vec<u8>, NetError> {
+        fetch(transport, &RELEASES, url, limit).map(|(body, _)| body)
+    }
+
     const ASSET: &str = "https://release-assets.githubusercontent.com/github-production-release-asset/1/2?sp=r&sig=x";
 
     #[test]
@@ -308,11 +321,22 @@ pub(crate) mod tests {
             .redirect(LATEST, 302, Some(TAGGED))
             .redirect(TAGGED, 302, Some(ASSET))
             .body(ASSET, b"manifest");
+        assert_eq!(body(&mut transport, LATEST, 100), Ok(b"manifest".to_vec()));
+        assert_eq!(transport.requested, [LATEST, TAGGED, ASSET]);
+    }
+
+    #[test]
+    fn follows_exactly_the_maximum_number_of_redirects() {
+        const TAGGED_AGAIN: &str = "https://github.com/Aristotelesqc/PowerTamer/releases/download/v0.3.0/stable.json?again";
+        let mut transport = Scripted::default()
+            .redirect(LATEST, 302, Some(TAGGED))
+            .redirect(TAGGED, 302, Some(TAGGED_AGAIN))
+            .redirect(TAGGED_AGAIN, 302, Some(ASSET))
+            .body(ASSET, b"manifest");
         assert_eq!(
             fetch(&mut transport, &RELEASES, LATEST, 100),
-            Ok(b"manifest".to_vec())
+            Ok((b"manifest".to_vec(), HttpsUrl::parse(TAGGED_AGAIN).unwrap()))
         );
-        assert_eq!(transport.requested, [LATEST, TAGGED, ASSET]);
     }
 
     #[test]
@@ -323,10 +347,7 @@ pub(crate) mod tests {
             "http://github.com/Aristotelesqc/PowerTamer/releases/x",
             ASSET,
         ] {
-            assert_eq!(
-                fetch(&mut transport, &RELEASES, url, 100),
-                Err(NetError::Url)
-            );
+            assert_eq!(body(&mut transport, url, 100), Err(NetError::Url));
         }
         assert!(transport.requested.is_empty());
     }
@@ -345,7 +366,7 @@ pub(crate) mod tests {
         for (status, location) in cases {
             let mut transport = Scripted::default().redirect(LATEST, status, location);
             assert_eq!(
-                fetch(&mut transport, &RELEASES, LATEST, 100),
+                body(&mut transport, LATEST, 100),
                 Err(NetError::Redirect),
                 "{status} {location:?}"
             );
@@ -357,42 +378,27 @@ pub(crate) mod tests {
         let mut transport = Scripted::default()
             .redirect(TAGGED, 302, Some(ASSET))
             .redirect(ASSET, 302, Some(TAGGED));
-        assert_eq!(
-            fetch(&mut transport, &RELEASES, TAGGED, 100),
-            Err(NetError::Redirect)
-        );
+        assert_eq!(body(&mut transport, TAGGED, 100), Err(NetError::Redirect));
     }
 
     #[test]
     fn refuses_too_many_redirects() {
         let mut transport = Scripted::default().redirect(TAGGED, 302, Some(TAGGED));
-        assert_eq!(
-            fetch(&mut transport, &RELEASES, TAGGED, 100),
-            Err(NetError::Redirect)
-        );
+        assert_eq!(body(&mut transport, TAGGED, 100), Err(NetError::Redirect));
         assert_eq!(transport.requested.len(), RELEASES.max_redirects + 1);
     }
 
     #[test]
     fn caps_the_body_and_passes_statuses_and_transport_errors_through() {
         let mut transport = Scripted::default().body(TAGGED, b"0123456789");
-        assert_eq!(
-            fetch(&mut transport, &RELEASES, TAGGED, 10),
-            Ok(b"0123456789".to_vec())
-        );
-        assert_eq!(
-            fetch(&mut transport, &RELEASES, TAGGED, 9),
-            Err(NetError::TooLarge)
-        );
+        assert_eq!(body(&mut transport, TAGGED, 10), Ok(b"0123456789".to_vec()));
+        assert_eq!(body(&mut transport, TAGGED, 9), Err(NetError::TooLarge));
         let mut transport = Scripted::default().error(TAGGED, NetError::Transport(12029));
         assert_eq!(
-            fetch(&mut transport, &RELEASES, TAGGED, 10),
+            body(&mut transport, TAGGED, 10),
             Err(NetError::Transport(12029))
         );
         let mut transport = Scripted::default();
-        assert_eq!(
-            fetch(&mut transport, &RELEASES, TAGGED, 10),
-            Err(NetError::Status(404))
-        );
+        assert_eq!(body(&mut transport, TAGGED, 10), Err(NetError::Status(404)));
     }
 }

@@ -19,7 +19,9 @@ pub(crate) const SIGNATURE_MAX_BYTES: u64 = 4 * 1024;
 /// every check fails closed with `update_signature_invalid`.
 pub(crate) const TRUSTED_KEYS: &[&str] = &[];
 
-/// The manifest and signature addresses of a channel: the latest Stable release, or the rolling
+/// The manifest and signature addresses of a channel. The check reads the signature from the
+/// release the manifest address resolved to, which for Stable is the tagged release `latest`
+/// led to: the latest Stable release, or the rolling
 /// `dev-channel` pre-release (ADR 0009 §3).
 pub(crate) fn manifest_urls(channel: Channel) -> (&'static str, &'static str) {
     match channel {
@@ -70,11 +72,19 @@ pub(crate) fn check(
     policy: &Policy,
     inputs: CheckInputs<'_>,
 ) -> Result<Found, UpdateError> {
-    let (manifest_url, signature_url) = manifest_urls(inputs.channel);
-    let manifest_bytes = net::fetch(transport, policy, manifest_url, MANIFEST_MAX_BYTES)
-        .map_err(|error| fetch_error(error, UpdateError::ArchiveInvalid))?;
-    let signature_bytes = net::fetch(transport, policy, signature_url, SIGNATURE_MAX_BYTES)
-        .map_err(|error| fetch_error(error, UpdateError::SignatureInvalid))?;
+    // No compiled-in key yet (#355): nothing can verify, so do not touch the network.
+    if inputs.trusted_keys.is_empty() {
+        return Err(UpdateError::SignatureInvalid);
+    }
+    let (manifest_url, _) = manifest_urls(inputs.channel);
+    let (manifest_bytes, resolved) =
+        net::fetch(transport, policy, manifest_url, MANIFEST_MAX_BYTES)
+            .map_err(|error| fetch_error(error, UpdateError::ArchiveInvalid))?;
+    // The signature of the same release, even if `latest` moved between the two requests.
+    let signature_url = format!("https://{}{}.minisig", resolved.host(), resolved.path());
+    let (signature_bytes, _) =
+        net::fetch(transport, policy, &signature_url, SIGNATURE_MAX_BYTES)
+            .map_err(|error| fetch_error(error, UpdateError::SignatureInvalid))?;
     let signature =
         std::str::from_utf8(&signature_bytes).map_err(|_| UpdateError::SignatureInvalid)?;
     let manifest = manifest::parse_verified(
@@ -284,6 +294,34 @@ nnXtY6khJeoV03phT49IIYD3ne5JDMb/oOtkWX5muVHQPlQZrIS76bG+1CcdG4yL/zspaUNbsU+sU5gL
             )
             .unwrap_err(),
             UpdateError::SignatureInvalid
+        );
+        assert!(transport.requested.is_empty());
+    }
+
+    #[test]
+    fn the_signature_comes_from_the_release_the_manifest_resolved_to() {
+        let (latest, latest_sig) = manifest_urls(Channel::Stable);
+        let tagged =
+            "https://github.com/Aristotelesqc/PowerTamer/releases/download/v0.3.0/stable.json";
+        let mut transport = Scripted::default()
+            .redirect(latest, 302, Some(tagged))
+            .body(tagged, STABLE.as_bytes())
+            .body(&format!("{tagged}.minisig"), STABLE_SIG.as_bytes())
+            // A newer release published between the two requests.
+            .body(latest_sig, DEV_SIG.as_bytes());
+        assert!(matches!(
+            run(
+                &mut transport,
+                Channel::Stable,
+                "0.2.0",
+                &State::default(),
+                &[KEY]
+            ),
+            Ok(Found::Available(_))
+        ));
+        assert_eq!(
+            transport.requested,
+            [latest, tagged, &format!("{tagged}.minisig")]
         );
     }
 

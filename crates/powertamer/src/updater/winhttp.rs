@@ -1,7 +1,9 @@
 //! The Windows transport for updater fetches: one WinHTTP `GET` per call (ADR 0009 §3).
 //!
-//! TLS 1.2 or later only, certificate checks left to Windows, the system proxy, no cookies, no
-//! credentials and no automatic redirects: [`super::net::fetch_into`] decides each redirect.
+//! TLS 1.2 or later only, certificate chain, name and expiry checks left to Windows (WinHTTP
+//! checks no revocation by default; the signed manifest is the trust anchor), the system proxy,
+//! no cookies, no credentials and no automatic redirects: [`super::net::fetch_into`] decides each
+//! redirect.
 
 use std::ffi::c_void;
 use std::ptr::{null, null_mut};
@@ -281,14 +283,14 @@ mod tests {
             return;
         }
         let mut transport = WinHttpTransport::new().unwrap();
-        let body = fetch(&mut transport, &RAW, RAW_LICENSE, 64 * 1024).unwrap();
+        let (body, _) = fetch(&mut transport, &RAW, RAW_LICENSE, 64 * 1024).unwrap();
         assert!(
             String::from_utf8(body)
                 .unwrap()
                 .contains("GNU AFFERO GENERAL PUBLIC LICENSE")
         );
         assert_eq!(
-            fetch(&mut transport, &RAW, RAW_LICENSE, 16),
+            fetch(&mut transport, &RAW, RAW_LICENSE, 16).map(|(body, _)| body),
             Err(NetError::TooLarge)
         );
     }
@@ -306,8 +308,30 @@ mod tests {
             ..RELEASES
         };
         assert_eq!(
-            fetch(&mut transport, &policy, RAW_LICENSE, 64 * 1024),
+            fetch(&mut transport, &policy, RAW_LICENSE, 64 * 1024).map(|(body, _)| body),
             Err(NetError::Redirect)
+        );
+    }
+
+    /// A real release asset of another public repository: one `302` from `github.com` to
+    /// `release-assets.githubusercontent.com` with its long signed query, under the release
+    /// asset hosts. Stands in for our own release until one exists (#355).
+    #[test]
+    fn fetches_a_real_release_asset() {
+        if !network_tests_enabled() {
+            return;
+        }
+        const ASSET: &str = "https://github.com/BurntSushi/ripgrep/releases/download/14.1.1/ripgrep-14.1.1-x86_64-pc-windows-msvc.zip.sha256";
+        let policy = Policy {
+            origin_path_prefix: "/BurntSushi/ripgrep/releases/",
+            ..RELEASES
+        };
+        let mut transport = WinHttpTransport::new().unwrap();
+        let (body, _) = fetch(&mut transport, &policy, ASSET, 4 * 1024).unwrap();
+        assert!(
+            String::from_utf8(body)
+                .unwrap()
+                .contains("d0f534024c42afd6cb4d38907c25cd2b249b79bbe6cc1dbee8e3e37c2b6e25a1")
         );
     }
 }
