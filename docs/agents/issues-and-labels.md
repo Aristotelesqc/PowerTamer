@@ -50,3 +50,9 @@ GitHub issues are the only tracking system.
   slice needs more than one pull request, the issue goes back to `status:in-progress` after each
   partial merge and only the last pull request says `Closes`. A merged pull request does not close
   an issue unless its acceptance is fully met.
+- The `Issue status` workflow makes these moves when a pull request opens, merges or closes (rules
+  in `scripts/issue-status.py`). `Refs` moves only an issue that is already ready, in progress or
+  in review, never a parent; a pull request closed unmerged gives back the status the issue had
+  before it. GitHub closes issues only for pull requests into `dev`, so the workflow closes those
+  named by `Closes` itself when a stack reaches `dev` or a hotfix is merged into `main`.
+  `status:blocked`, `status:verified` and priorities stay manual.
