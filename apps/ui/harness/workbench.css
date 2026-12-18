@@ -3,15 +3,16 @@
  * uses the `--rr-` tokens from tokens.css; the inspected application runs in its own
  * document (the iframe), so nothing here reaches it.
  *
- * Layout: a toolbar that never wraps or collapses, then three columns whose start and
- * end sizes come from custom properties. A closed panel is `hidden` and its column
+ * Layout: a toolbar of two fixed-height rows (session and view, then preview settings,
+ * layers and inspection), then three columns whose start and end sizes come from custom
+ * properties. A closed panel is `hidden` and its column
  * drops to zero; the stage grows, but the viewport keeps its explicit size.
  */
 .rr-workbench {
   position: fixed;
   inset: 0;
   display: grid;
-  grid-template-rows: var(--rr-toolbar-block) minmax(0, 1fr);
+  grid-template-rows: calc(2 * var(--rr-toolbar-row) + 1px) minmax(0, 1fr);
   font: var(--rr-text-body);
   color: var(--rr-on-surface);
   background: var(--rr-surface);
@@ -20,25 +21,34 @@
 
 .rr-workbench :where(h1, h2, h3, p, ul, pre) { margin: 0; }
 .rr-workbench :where(button, select, input) { font: inherit; color: inherit; }
-.rr-workbench svg { inline-size: 16px; block-size: 16px; flex: none; }
+.rr-workbench svg { inline-size: var(--rr-icon); block-size: var(--rr-icon); flex: none; }
 
 .rr-workbench :focus-visible {
-  outline: 2px solid var(--rr-primary);
+  outline: var(--rr-focus-ring) solid var(--rr-primary);
   outline-offset: 1px;
 }
 
-/* Toolbar */
+/* Toolbar: two fixed rows, so nothing in it can change the stage's height. */
 .rr-workbench .rr-toolbar {
-  display: flex;
-  align-items: center;
-  gap: var(--rr-space-3);
-  padding-inline: var(--rr-space-2);
+  display: grid;
+  grid-template-rows: repeat(2, var(--rr-toolbar-row));
   min-inline-size: 0;
-  overflow-x: auto;
-  white-space: nowrap;
   background: var(--rr-surface-container);
   border-block-end: 1px solid var(--rr-outline-variant);
 }
+
+.rr-workbench .rr-toolbar-row {
+  display: flex;
+  align-items: center;
+  gap: var(--rr-space-3);
+  min-inline-size: 0;
+  padding-inline: var(--rr-space-2);
+  overflow-x: auto; /* last resort only: the contract checks it never scrolls from 1366 px */
+  overflow-y: hidden;
+  white-space: nowrap;
+}
+
+.rr-workbench .rr-toolbar-row + .rr-toolbar-row { border-block-start: 1px solid var(--rr-outline-variant); }
 
 .rr-workbench .rr-title { font: var(--rr-text-title); }
 
@@ -84,8 +94,8 @@
 .rr-workbench .rr-icon-button {
   display: inline-grid;
   place-items: center;
-  inline-size: 32px;
-  block-size: 32px;
+  inline-size: var(--rr-control-block);
+  block-size: var(--rr-control-block);
   padding: 0;
   border: 0;
   border-radius: var(--rr-radius-m);
@@ -108,14 +118,18 @@
 }
 
 .rr-workbench .rr-segmented button {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--rr-space-1);
   block-size: var(--rr-control-block);
-  padding-inline: var(--rr-space-3);
+  padding-inline: var(--rr-space-2) var(--rr-space-3);
   border: 0;
   background: transparent;
   font: var(--rr-text-label);
   cursor: pointer;
 }
 
+.rr-workbench .rr-segmented button:focus-visible { outline-offset: calc(-1 * var(--rr-focus-ring)); }
 .rr-workbench .rr-segmented button + button { border-inline-start: 1px solid var(--rr-outline); }
 
 .rr-workbench .rr-segmented button[aria-pressed="true"] {
@@ -145,7 +159,13 @@
   color: var(--rr-on-secondary-container);
 }
 
-.rr-workbench .rr-chip[aria-pressed="true"] .rr-chip-check { opacity: 1; }
+.rr-workbench [aria-pressed="true"] > .rr-chip-check { opacity: 1; }
+
+/* Inspect is a mode: its own icon, and the primary colour while it takes over clicks. */
+.rr-workbench .rr-mode-chip[aria-pressed="true"] {
+  background: var(--rr-primary);
+  color: var(--rr-on-primary);
+}
 
 .rr-workbench :is(.rr-icon-button, .rr-segmented button, .rr-chip, .rr-list button, .rr-button) {
   transition: background-color var(--rr-motion), color var(--rr-motion);
@@ -184,13 +204,11 @@
 .rr-workbench .rr-panel :is(h2, h3) {
   font: var(--rr-text-label);
   color: var(--rr-on-surface-variant);
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
 }
 
 .rr-workbench :is(.rr-list, .rr-controls, .rr-commands) {
   display: grid;
-  gap: 2px;
+  gap: var(--rr-list-gap);
   padding: 0;
   list-style: none;
 }
@@ -251,7 +269,7 @@
   inline-size: var(--rr-viewport-inline);
   block-size: var(--rr-viewport-block);
   flex: none;
-  box-shadow: 0 0 0 1px var(--rr-outline-variant), 0 1px 3px rgb(0 0 0 / 0.16);
+  box-shadow: 0 0 0 1px var(--rr-outline-variant), var(--rr-elevation-1);
 }
 
 .rr-workbench .rr-viewport iframe {
@@ -268,4 +286,14 @@
   font: var(--rr-text-label);
   font-variant-numeric: tabular-nums;
   color: var(--rr-on-surface-variant);
+}
+
+/* Forced colours: selection, pressed and expanded states keep a system highlight. */
+@media (forced-colors: active) {
+  .rr-workbench :is(.rr-segmented button[aria-pressed="true"], .rr-chip[aria-pressed="true"],
+    .rr-list button[aria-current="true"], .rr-icon-button[aria-expanded="true"]) {
+    forced-color-adjust: none;
+    background: SelectedItem;
+    color: SelectedItemText;
+  }
 }

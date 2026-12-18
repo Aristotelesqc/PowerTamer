@@ -367,13 +367,13 @@ maps: the inspection then gives the box, computed layout and selectors with `sou
 ## Harness gallery (development only)
 
 `pnpm --dir apps/ui dev`, then open `http://localhost:1420/harness/` (`?lang=en` for English). The gallery is
-the RenderRail workbench (#323): a full-width toolbar, a navigation panel, the stage with the inspected render
+the RenderRail workbench (#323): a full-width toolbar of two fixed rows, a navigation panel, the stage with the inspected render
 in its own frame, and a tools panel. It adds:
 
 - a component list that jumps to each section of the primitive preview (`?preview=primitives`);
 - a lab ("Lab" view): pick a real component (ToggleSwitch, Button, InfoBar, Select, Slider, SettingsCard), toggle its properties and states, and use it. Add a component in `harness/lab-components.ts` and `harness/Lab.svelte`;
 - an "Application" view: the real settings pages on the simulated core (`scripts/fixtures/settings-pages.html`) in a named scenario you pick from a list;
-- preview settings: language, preview theme (system, light, dark), viewport width (320 to 1280 px, or fill)
+- preview settings: language, preview theme (system, light, dark), viewport width (fill by default, or 320 to 1280 px)
   and height (600 to 1000 px, or fill) and text size (100, 150, 200 %), applied to the real components. The
   viewport always has an explicit size: the fill size is computed as if both panels were open, so showing
   or hiding a panel never resizes the render;
