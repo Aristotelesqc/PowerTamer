@@ -1,5 +1,5 @@
-tiers-title = Paliers
-tiers-enabled = Paliers automatiques
+tiers-title = Paliers d’alimentation
+tiers-enabled = Paliers d’alimentation automatiques
 tiers-enabled-description = Enregistrez votre préférence pour le passage automatique en Absence et en Somnolence.
 tiers-runtime-unavailable = Le passage automatique d’un palier à l’autre est actuellement indisponible.
 tiers-setting-unavailable = Indisponible

@@ -4,7 +4,7 @@
 
 ## Scope
 
-This document concerns RenderRail's own chrome, inspector, controls, diagnostics, history, annotation affordances and overlays. The host's [DESIGN.md](../../../DESIGN.md) governs its actual application components, including those displayed inside the gallery, Lab or inspected viewport. The host design contracts remain the rules that RenderRail evaluates. Shared engineering, accessibility, localization, CSS architecture, CSP, Trusted Types, mock isolation, security and review rules in [AGENTS.md](../../../AGENTS.md) and accepted ADRs are unchanged. No exception to an accepted architecture rule is granted here.
+This document concerns RenderRail's own chrome, inspector, controls, diagnostics, history, annotation affordances and overlays. The host's [DESIGN.md](../../../DESIGN.md) governs its actual application components, including those displayed inside the gallery, Lab or inspected viewport. The host design contracts remain the rules that RenderRail evaluates. Shared engineering, accessibility, localization, CSS architecture, CSP, Trusted Types, mock isolation, security and review rules in [AGENTS.md](../../../AGENTS.md), [apps/ui/AGENTS.md](../AGENTS.md) and accepted ADRs are unchanged. No exception to an accepted architecture rule is granted here.
 
 ## Visual identity
 
@@ -17,6 +17,10 @@ This document concerns RenderRail's own chrome, inspector, controls, diagnostics
 - Support keyboard/focus, accessible names/states, contrast and reduced motion; verify representative tooling states. Use RenderRail's own geometry and inspection engine on tooling fixtures without recursive embedding. Avoid accidental layout shifts from feedback, toggling overlays or selection.
 - Make the application viewport independent from opening or resizing the chrome; any deliberate viewport, theme, locale or scale change is explicit. Keep clean render evidence separate from annotated/sandbox captures. Do not replace the permanent mock/profile identity required by ADR 0022 with an optional tooling overlay.
 - Reuse the host-compatible Svelte/TypeScript/CSS stack and dependencies; isolate tooling styles, tokens, font choices, resets, focus/event handling and theme state in both directions. The generic core remains host- and framework-independent. Do not add a second runtime, a Material component package or a blanket CSS exception for visual identity. The eventual isolation topology is unchosen and must be proven in the real host; use the normal ADR process if it changes an accepted architectural invariant.
+
+## First tokens and chrome (#323)
+
+The first slice ([#323](https://github.com/Aristotelesqc/PowerTamer/issues/323)) proposes a lean token set in [`tokens.css`](tokens.css), open to review and change in later slices: tonal neutral surfaces and one restrained accent derived from a Material 3 tonal palette (blue seed), written with `light-dark()` so the tools theme is the workbench root's `color-scheme`; the system UI font at a compact 12–14 px scale; a 4 px spacing grid, 4 and 8 px radii, 28 px controls and icon buttons, and a toolbar of two fixed 40 px rows (session and view; preview settings, layers and the inspect mode) so it fits 1366 px in English and French and nothing in it changes the stage's height; one 150 ms standard easing, removed under reduced motion. Every token is `--rr-` namespaced and declared on `.rr-workbench`, never on `:root`, and every rule in [`workbench.css`](workbench.css) is scoped under that root. The inspected render stays in its own frame, so neither side's styles reach the other. Toggles reserve the space of their state marks so switching a layer causes no layout shift, and the selected view carries a mark, not colour alone (forced colours use the system highlight). Inspect is shown as a mode, apart from the passive layers; the frame's own `color-scheme` follows the preview theme, not the tools theme.
 
 ## Incremental design work
 

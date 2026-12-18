@@ -9,6 +9,7 @@ use crate::events::{DisplayState, Observation, PowerSource, UnknownSource, UserP
 use crate::i18n::LocalePreference;
 use crate::keep_awake::{Evidence, Freshness, ObservedContext, PowerFailure, SavedSetting};
 use crate::log::{FieldValue, Logger};
+use crate::monitors::identity::{DiscoverySnapshot, MonitorDetails};
 use crate::platform::keep_awake::SectionRefresh;
 use crate::section_settings::*;
 use config::{SaveError, Values, WRITABLE};
@@ -59,6 +60,80 @@ pub(crate) struct Observations {
     pub user_presence: Option<UserPresence>,
     pub suspended: Option<bool>,
     pub keep_awake: KeepAwakeObservation,
+    /// Latest monitor discovery result. `None` until the first discovery runs.
+    pub monitors: Option<MonitorsObservation>,
+}
+
+/// Monitor topology as last discovered by the monitor worker pool.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum MonitorsObservation {
+    /// The snapshot and the display-only details of each of its monitors, in the same order.
+    Observed(DiscoverySnapshot, Vec<MonitorDetails>),
+    /// Win32 error code of the failed enumeration.
+    Failed(u32),
+}
+
+impl MonitorsObservation {
+    /// When this observation has no details and `previous` observed the same topology, takes
+    /// over the details of `previous`.
+    pub(crate) fn keep_details_of(&mut self, previous: Option<&Self>) {
+        if let (Self::Observed(snapshot, details), Some(Self::Observed(old, old_details))) =
+            (&mut *self, previous)
+            && details.is_empty()
+            && snapshot == old
+        {
+            details.clone_from(old_details);
+        }
+    }
+
+    pub(crate) fn from_result(
+        result: Result<(&DiscoverySnapshot, &[MonitorDetails]), u32>,
+    ) -> Self {
+        match result {
+            Ok((snapshot, details)) => Self::Observed(snapshot.clone(), details.to_vec()),
+            Err(code) => Self::Failed(code),
+        }
+    }
+}
+
+/// Read-only `monitors.observed_context`: the discovered monitors and the displays whose physical
+/// mapping is ambiguous. Lists are `null` until a discovery succeeds.
+pub(crate) fn monitors_context(
+    observation: Option<&MonitorsObservation>,
+) -> serde_json::Map<String, Value> {
+    object(match observation {
+        None => json!({"discovery": "pending", "discovery_error": null,
+            "monitors": null, "ambiguous_displays": null}),
+        Some(MonitorsObservation::Failed(code)) => json!({"discovery": "failed",
+            "discovery_error": code, "monitors": null, "ambiguous_displays": null}),
+        Some(MonitorsObservation::Observed(snapshot, details)) => json!({
+            "discovery": "observed",
+            "discovery_error": null,
+            "monitors": snapshot.monitors.iter().enumerate().map(|(index, monitor)| {
+                let detail = details.get(index).cloned().unwrap_or_default();
+                json!({
+                    "resource_id": monitor.resource_id,
+                    "display_name": monitor.display_name,
+                    "edid_model_id": monitor.edid_model_id,
+                    "physical_monitor_count": monitor.physical_monitor_count,
+                    "monitor_name": detail.monitor_name,
+                    "adapter_name": detail.adapter_name,
+                    "desktop_mode": detail.desktop_mode.map(|mode| json!({
+                        "x": mode.x, "y": mode.y, "width": mode.width, "height": mode.height,
+                        "refresh_hz": mode.refresh_hz, "rotation": mode.rotation,
+                    })),
+                    "physical_size_mm": detail.physical_size_mm.map(|size| json!({
+                        "width": size.width, "height": size.height,
+                    })),
+                })
+            }).collect::<Vec<_>>(),
+            "ambiguous_displays": snapshot.ambiguous.iter().map(|display| json!({
+                "display_name": display.display_name,
+                "physical_monitor_count": display.physical_monitor_count,
+                "reason": display.reason,
+            })).collect::<Vec<_>>(),
+        }),
+    })
 }
 
 impl Observations {
@@ -433,7 +508,11 @@ impl RealStore {
                 "apply_pending": self.pending_keep_awake_generation.is_some(),
                 "competing_keep_awake": self.competitors,
             })),
-            Section::General => object(json!({"locale_scope": LOCALE_SCOPE})),
+            Section::General => object(json!({
+                "locale_scope": LOCALE_SCOPE,
+                "updates": running_updates_context(),
+            })),
+            Section::Monitors => monitors_context(self.observations.monitors.as_ref()),
             _ => Default::default(),
         };
         SectionSnapshot {
@@ -515,11 +594,16 @@ impl RealStore {
             keep_awake = current.keep_awake;
             changed.push(Section::KeepAwake);
         }
+        if current.monitors != self.observations.monitors {
+            changed.push(Section::Monitors);
+        }
         current.keep_awake = self.observations.keep_awake;
+        let monitors = std::mem::replace(&mut current.monitors, self.observations.monitors.clone());
         if current != self.observations {
             changed.extend([Section::Status, Section::Tiers]);
         }
         current.keep_awake = keep_awake;
+        current.monitors = monitors;
         self.observations = current;
         changed
     }

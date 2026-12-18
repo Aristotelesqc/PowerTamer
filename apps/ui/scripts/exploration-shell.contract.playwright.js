@@ -5,7 +5,7 @@ async (page, { geometry, revision, command } = {}) => {
   const { adapter } = geometry;
   const reports = [];
   const root = page.locator('html');
-  const nav = page.getByRole('navigation', { name: 'Settings navigation' });
+  const nav = page.getByRole('navigation', { name: 'Navigation' });
   const itemInvariants = (prefix) => [
     { id: `${prefix}-items-min-height`, kind: 'min-size', group: 'items', height: 36 },
     { id: `${prefix}-items-left-aligned`, kind: 'aligned', group: 'items', edge: 'left' },
@@ -16,7 +16,7 @@ async (page, { geometry, revision, command } = {}) => {
   const buttons = nav.getByRole('button');
   const groups = ['Automation', 'Hardware', 'Insight'];
   const names = [
-    'Home', 'Tiers', 'Profiles', 'Keep-awake', 'Processes', 'Monitors', 'Processor', 'Graphics', 'Cooling',
+    'Home', 'Power tiers', 'Profiles', 'Keep-awake', 'Processes', 'Monitors', 'Processor', 'Graphics', 'Cooling',
     'Lighting', 'Activity', 'Who controls what', 'Alerts', 'Settings',
   ];
 
@@ -33,12 +33,12 @@ async (page, { geometry, revision, command } = {}) => {
   for (const group of groups) await nav.getByRole('list', { name: group }).waitFor();
   const labels = (await buttons.allInnerTexts()).map((text) => text.replace(/[\uE000-\uF8FF]/gu, '').replace(/\s*Exploration$/u, '').trim());
   equal(labels, names, 'Destinations follow the proposed tree');
-  equal(await nav.locator('.pt-nav-badge').count(), 10, 'Every exploratory destination is marked');
+  equal(await nav.locator('.pt-nav-badge').count(), 9, 'Every exploratory destination is marked');
   equal(await nav.getByRole('list', { name: 'Hardware' }).getByRole('button').count(), 5, 'Hardware group size');
 
   // The integrated pages still render their real content, with the Home title for Status.
   equal(await heading.innerText(), 'Home', 'Status opens as Home');
-  await main.getByRole('region', { name: 'Effective tier' }).waitFor();
+  await main.getByRole('region', { name: 'Effective power tier' }).waitFor();
 
   // An exploratory destination is labelled in its header and shows no real data.
   await nav.getByRole('button', { name: 'Cooling' }).click();
@@ -68,7 +68,7 @@ async (page, { geometry, revision, command } = {}) => {
   // Narrow window: the drawer carries the same groups and reaches every destination.
   await page.setViewportSize({ width: 600, height: 900 });
   await page.getByRole('button', { name: 'Menu', exact: true }).click();
-  const drawer = page.getByRole('dialog', { name: 'Settings navigation' });
+  const drawer = page.getByRole('dialog', { name: 'Navigation' });
   await drawer.getByRole('list', { name: 'Insight' }).waitFor();
   reports.push(await adapter.run({
     page, scenario: 'exploration-drawer-600', component: 'NavigationView drawer (grouped)',

@@ -22,10 +22,73 @@ async (page, { geometry, revision, command, captures } = {}) => {
       .some((item) => item.value === id && !item.disabled), id);
   }
 
-  async function measure(scenario, theme) {
+  async function measureLayout(scenario) {
     reports.push(await adapter.run({
-      page, scenario, component: 'Exploratory profiles and monitors', revision, command,
-      subjects: { root: page.locator('html'), main, cards: adapter.all(main.locator('[data-ui-component="settings-card"]')) },
+      page, scenario, component: 'Monitor layout', revision, command,
+      subjects: { root: page.locator('html'), screens: adapter.all(main.locator('[data-ui-slot="tile"] [data-ui-slot="screen"]')) },
+      states: [{ name: 'visible' }],
+      invariants: [
+        { id: 'no-window-overflow', kind: 'no-overflow', subject: 'root', axis: 'inline' },
+        { id: 'screens-do-not-overlap', kind: 'no-overlap', group: 'screens' },
+      ],
+    }));
+  }
+
+  // The width of the portrait monitor relative to the landscape one: real size and Windows pixels differ.
+  async function proportion() {
+    const widths = await Promise.all(['Example 24', 'Example 27'].map(async (name) =>
+      (await layout.locator('label', { hasText: name }).boundingBox()).width));
+    return widths[0] / widths[1];
+  }
+
+  // The canvas keeps its height whatever the drawing: the commands and everything below stay put.
+  async function canvasEdges() {
+    return main.evaluate((element) => {
+      const box = (selector) => element.querySelector(selector).getBoundingClientRect();
+      return { stage: box('[data-ui-slot="stage"]').height, commands: box('[data-ui-slot="commands"]').top, header: box('.monitor-header').top };
+    });
+  }
+
+  function expectSameEdges(before, after, moment) {
+    for (const key of Object.keys(before)) {
+      if (Math.abs(before[key] - after[key]) > 0.5) {
+        throw new Error(`The ${key} moved ${moment}: ${before[key]} then ${after[key]}`);
+      }
+    }
+  }
+
+  // A monitor's name may wrap between words, never inside one: a line per word at most.
+  async function expectWholeWords(moment) {
+    const split = await main.locator('[data-ui-slot="diagram"] [data-ui-slot="panel"]').evaluateAll((panels) => panels.filter((panel) => {
+      const range = document.createRange();
+      range.selectNodeContents(panel);
+      const lines = new Set([...range.getClientRects()].map(({ top }) => Math.round(top))).size;
+      return lines > panel.textContent.trim().split(/\s+/).length;
+    }).map((panel) => panel.textContent.trim()));
+    if (split.length) throw new Error(`Monitor names split inside a word ${moment}: ${split.join(', ')}`);
+  }
+
+  // RadioButtonsTopHeaderMargin: 8 px between the group's header and its first option.
+  async function expectLegendSpacing() {
+    const gap = await main.locator('[data-ui-component="disclosure-panel"] .pt-radio-group').evaluate((group) =>
+      group.querySelector('.pt-radio-row').getBoundingClientRect().top -
+      group.querySelector('.pt-radio-legend').getBoundingClientRect().bottom);
+    if (gap < 7.5) throw new Error(`The first option is glued to the legend: ${gap}px`);
+  }
+
+  async function expectWidth(width) {
+    const box = await main.boundingBox();
+    if (box.width !== width) throw new Error(`Main width changed from ${width} to ${box.width}`);
+    if (await page.evaluate(() => getComputedStyle(document.documentElement).scrollbarGutter !== 'stable')) {
+      throw new Error('The document must reserve its scrollbar across settings routes');
+    }
+  }
+
+  // The Monitors page has no cards: its blocks are the layout, the chosen monitor's header and its details.
+  async function measure(scenario, theme, blocks = main.locator('[data-ui-component="settings-card"]')) {
+    reports.push(await adapter.run({
+      page, scenario, component: 'Exploratory profiles and the Monitors page', revision, command,
+      subjects: { root: page.locator('html'), main, cards: adapter.all(blocks) },
       states: [{ name: 'visible' }],
       invariants: [
         { id: 'no-window-overflow', kind: 'no-overflow', subject: 'root', axis: 'inline' },
@@ -82,23 +145,95 @@ async (page, { geometry, revision, command, captures } = {}) => {
   await visit(/^Profiles/);
   await main.getByText(/Skipped.*Module disabled in Settings/).waitFor();
 
+  await visit(/^Home$/);
+  const homeWidth = (await main.boundingBox()).width;
+  // The integrated Monitors page draws the core's monitors; the scenario selector does not apply to it.
   await visit(/^Monitors/);
-  const monitor = main.getByRole('combobox', { name: 'Monitor to inspect' });
-  await monitor.selectOption('secondary');
-  const check = main.getByRole('button', { name: 'Run simulated check' });
-  await check.press('Enter');
-  await main.getByText('The display replied to the sample query. Software wake is still unverified.', { exact: true }).waitFor();
-  await main.getByRole('button', { name: /Before managing this monitor/ }).click();
-  await main.getByText(/which input and sign-in devices/).waitFor();
-  await measure('monitors-connected-en-light', 'light');
-  await monitor.selectOption('primary');
-  await monitor.selectOption('secondary');
-  await main.getByText('Ready to check this display.', { exact: true }).waitFor();
-  await main.getByRole('button', { name: 'Run simulated check' }).click();
-  await choose('simple');
-  await choose('multi-gpu');
-  await monitor.selectOption('secondary');
-  await main.getByText('Ready to check this display.', { exact: true }).waitFor();
+  const layout = main.getByRole('radiogroup', { name: 'Monitor layout' });
+  const monitorTitle = (name) => main.getByRole('heading', { level: 2, name, exact: true });
+  // Keyboard order follows the drawing: the portrait monitor on the left comes first and starts selected.
+  await monitorTitle('Example 24').waitFor();
+  await expectWidth(homeWidth);
+  // Fluent isolates placeables with invisible marks, so values match by pattern.
+  const monitorBlocks = main.locator('.layout, .monitor-header, .pt-expander');
+  const summary = main.locator('.monitor-summary');
+  const details = main.getByRole('button', { name: /^(Details|Détails)$/ });
+  const facts = main.locator('.facts');
+  await summary.filter({ hasText: /^\W*24\W+in\W+·\W+1080\W+×\W+1920\W+·\W+60\W+Hz\W+·\W+Portrait\W*$/ }).waitFor();
+  // The details are folded by default, open from the keyboard and list only known facts.
+  if (await details.getAttribute('aria-expanded') !== 'false' || await facts.isVisible()) {
+    throw new Error('The details are collapsed by default');
+  }
+  await details.focus();
+  await page.keyboard.press('Enter');
+  await facts.waitFor();
+  await expectWidth(homeWidth);
+  if (await details.getAttribute('aria-expanded') !== 'true') throw new Error('Enter opens the details');
+  await facts.getByText('Physical size', { exact: true }).waitFor();
+  await facts.getByText(/^\W*531\W+×\W+299\W+mm\W*$/).waitFor();
+  await facts.getByText(/^\W*-1080\W*,\W+-240\W*$/).waitFor();
+  await facts.getByText('Windows output', { exact: true }).waitFor();
+  await measure('monitors-details-en-light', 'light', monitorBlocks);
+  await page.keyboard.press('Space');
+  await facts.waitFor({ state: 'hidden' });
+  if (await main.locator('[data-ui-component="settings-card"]', { hasText: 'Graphics adapter' }).count()) {
+    throw new Error('Facts are not cards');
+  }
+  await layout.getByRole('radio', { name: 'Example 24' }).focus();
+  await page.keyboard.press('ArrowRight');
+  await monitorTitle('Example 27').waitFor();
+  await summary.filter({ hasText: /^\W*27\W+in\W+·\W+2560\W+×\W+1440\W+·\W+144\W+Hz\W*$/ }).waitFor();
+  if (/Portrait|Landscape/.test(await summary.innerText())) throw new Error('A native orientation is not worth a word');
+  await layout.locator('label', { hasText: 'Example 24' }).click();
+  await monitorTitle('Example 24').waitFor();
+  if (await selector.count()) throw new Error('The integrated Monitors page has no machine scenario');
+  const customize = main.getByRole('button', { name: 'Customize diagram' });
+  const physical = main.getByRole('radio', { name: 'Physical dimensions', exact: true });
+  const windows = main.getByRole('radio', { name: 'Resolution', exact: true });
+  if (await physical.isVisible()) throw new Error('Preferences start collapsed');
+  const disclosure = main.locator('[data-ui-component="disclosure-panel"]');
+  // The preferences unfold like the shared expander, and the canvas is measured once they have.
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await customize.press('Enter');
+  await physical.and(page.locator(':checked')).waitFor();
+  await disclosure.evaluate(async (panel) => {
+    const unfolding = panel.getAnimations().filter(({ transitionProperty }) => ['block-size', 'height'].includes(transitionProperty));
+    if (!unfolding.length) throw new Error('The preferences must unfold');
+    await Promise.all(panel.getAnimations().map(animation => animation.finished));
+  });
+  await expectLegendSpacing();
+  const edges = await canvasEdges();
+  if (await main.getByRole('combobox', { name: 'Reference for offset monitors' }).count()) {
+    throw new Error('The example monitors already share a centre line');
+  }
+  const real = await proportion();
+  await measureLayout('monitors-layout-real-en-light');
+  await expectWholeWords('in the physical drawing');
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await windows.click();
+  await windows.and(page.locator(':checked')).waitFor();
+  await layout.evaluate(async group => {
+    const transitions = group.getAnimations({ subtree: true });
+    if (!transitions.some(animation => animation.effect.target.matches('[data-ui-slot="tile"]'))) throw new Error('Missing tile transition');
+  });
+  expectSameEdges(edges, await canvasEdges(), 'during the animation');
+  await layout.evaluate(async (group) => {
+    await Promise.all(group.getAnimations({ subtree: true }).map(animation => animation.finished));
+  });
+  expectSameEdges(edges, await canvasEdges(), 'after switching drawings');
+  const pixels = await proportion();
+  if (Math.abs(real - pixels) < 0.02) throw new Error(`Switching the scale must change the tile proportions: ${real} and ${pixels}`);
+  await measureLayout('monitors-layout-windows-en-light');
+  await expectWholeWords('in the resolution drawing');
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await physical.click();
+  await physical.and(page.locator(':checked')).waitFor();
+  if (await layout.evaluate(group => group.getAnimations({ subtree: true }).length)) throw new Error('Reduced motion');
+  await customize.click();
+  await physical.waitFor({ state: 'hidden' });
+  if (await disclosure.evaluate(panel => panel.getAnimations().length)) throw new Error('Reduced motion folds at once');
+  await measureLayout('monitors-layout-en-light');
+  await measure('monitors-en-light', 'light', monitorBlocks);
 
   await visit(/^Settings$/);
   await language.selectOption('fr');
@@ -114,15 +249,44 @@ async (page, { geometry, revision, command, captures } = {}) => {
   }
   await measure('profiles-blocked-fr-dark-480-200', 'dark');
 
-  await visit(/^Moniteurs/, 480, 200);
-  await choose('monitor-loss');
-  await main.getByRole('combobox', { name: 'Moniteur à examiner' }).selectOption('secondary');
-  await main.getByText('Écran introuvable', { exact: true }).waitFor();
-  await main.getByText('Dernière résolution connue', { exact: true }).waitFor();
-  if (!await main.getByRole('button', { name: 'Lancer la vérification simulée' }).isDisabled()) {
-    throw new Error('A missing monitor must not expose an active check');
+  await visit(/^Écrans/, 480, 200);
+  await main.getByRole('radiogroup', { name: 'Disposition des écrans' }).locator('label', { hasText: 'Example 27' }).click();
+  await main.getByRole('heading', { level: 2, name: 'Example 27', exact: true }).waitFor();
+  await main.locator('.monitor-summary').filter({ hasText: /^\W*27\W+po\W+·\W+2560\W+×\W+1440\W+·\W+144\W+Hz\W*$/ }).waitFor();
+  await main.getByRole('button', { name: 'Détails', exact: true }).click();
+  await main.locator('.facts').getByText('Fréquence de rafraîchissement', { exact: true }).waitFor();
+  await main.locator('.facts').getByText('Position sur le bureau', { exact: true }).waitFor();
+  await main.getByRole('button', { name: 'Personnaliser le schéma' }).click();
+  await main.getByRole('radio', { name: 'Leurs dimensions physiques', checked: true }).waitFor();
+  await main.getByRole('radio', { name: 'Leur résolution', exact: true }).waitFor();
+  await main.getByRole('button', { name: 'Personnaliser le schéma' }).click();
+  // Choosing another monitor keeps the page where it is, so two monitors' details can be compared.
+  const portrait = main.getByRole('radiogroup', { name: 'Disposition des écrans' }).locator('label', { hasText: 'Example 24' });
+  await portrait.evaluate((tile) => {
+    tile.scrollIntoView({ block: 'start' });
+    window.scrollBy(0, tile.getBoundingClientRect().height / 2);
+  });
+  const scrolled = () => page.evaluate(() => [window.scrollY, document.querySelector('main').scrollTop]);
+  const before = await scrolled();
+  const tile = await portrait.boundingBox();
+  await portrait.click({ position: { x: tile.width / 2, y: tile.height - 8 } });
+  await main.getByRole('heading', { level: 2, name: 'Example 24', exact: true }).waitFor();
+  const after = await scrolled();
+  if (after.some((value, index) => value !== before[index])) {
+    throw new Error(`Choosing a monitor must not scroll the page: ${before} then ${after}`);
   }
-  await measure('monitors-missing-fr-dark-480-200', 'dark');
+  if (!await page.evaluate(() => document.activeElement?.matches('main input[type="radio"]:checked'))) {
+    throw new Error('The chosen monitor keeps keyboard focus');
+  }
+  // The choice and the open details survive a visit to another page.
+  await visit(/^Accueil$/, 480, 200);
+  await visit(/^Écrans/, 480, 200);
+  await main.getByRole('heading', { level: 2, name: 'Example 24', exact: true }).waitFor();
+  if (await main.getByRole('button', { name: 'Détails', exact: true }).getAttribute('aria-expanded') !== 'true') {
+    throw new Error('The details stay open when the page is visited again');
+  }
+  await measureLayout('monitors-layout-fr-dark-480-200');
+  await measure('monitors-fr-dark-480-200', 'dark', monitorBlocks);
 
   return { status: reports.every(({ status }) => status === 'pass') ? 'pass' : 'fail',
     summary: reports.flatMap(({ summary }) => summary), reports, screenshots };

@@ -5,10 +5,57 @@ use std::collections::BTreeMap;
 use powertamer_contracts::*;
 use serde_json::{Value, json};
 
+use crate::updater::machine::{BuildRef, UpdaterState};
+
 pub(crate) type RpcResult<T> = Result<T, RpcError>;
 pub(crate) type Overrides = BTreeMap<String, (Value, u64)>;
 pub(crate) const TRAY_VISIBILITY_UNAVAILABLE: &str = "tray_visibility_unimplemented";
 pub(crate) const LOCALE_SCOPE: &str = "all_surfaces";
+/// Updater actions of the `general` section (ADR 0009 §3, ADR 0025 §5, ADR 0027 §5).
+pub(crate) const UPDATE_ACTIONS: [&str; 7] = [
+    "updates.check_now",
+    "updates.install_and_restart",
+    "updates.set_mode",
+    "updates.set_channel",
+    "updates.revert_previous",
+    "updates.list_builds",
+    "updates.install_build",
+];
+
+/// Why the updater cannot act on a build of `channel` yet. `local` and `pr` builds never update
+/// themselves (ADR 0009 §3); release builds wait for the updater service (#57).
+pub(crate) fn updates_unavailable_reason(channel: &str) -> &'static str {
+    match channel {
+        "local" | "pr" => "non_release_build",
+        _ => "module_unimplemented",
+    }
+}
+
+/// The updater's state in `general.observed_context.updates`, documented in
+/// `docs/core-pipe-mock.md`. Until the service runs it reports the installed build in an idle
+/// phase, through the same renderer the service will use.
+pub(crate) fn updates_context(semver: &str, label: &str, channel: &str) -> Value {
+    let installed = BuildRef {
+        version: semver.to_owned(),
+        label: label.to_owned(),
+        channel: channel.to_owned(),
+    };
+    UpdaterState::default().context(
+        Some(updates_unavailable_reason(channel)),
+        &installed,
+        None,
+        &[],
+    )
+}
+
+/// The updater context of the running build.
+pub(crate) fn running_updates_context() -> Value {
+    updates_context(
+        crate::build_info::semver(),
+        crate::build_info::label(),
+        crate::build_info::channel(),
+    )
+}
 
 pub(crate) fn authorize_patch(
     section: Section,
@@ -16,6 +63,12 @@ pub(crate) fn authorize_patch(
 ) -> RpcResult<()> {
     if section == Section::General && patches.contains_key("tray_icon_enabled") {
         return Err(unavailable(TRAY_VISIBILITY_UNAVAILABLE));
+    }
+    // The update mode is refused until the updater ships (#57); see docs/core-pipe-mock.md.
+    if section == Section::General && patches.contains_key("update_mode") {
+        return Err(unavailable(updates_unavailable_reason(
+            crate::build_info::channel(),
+        )));
     }
     Ok(())
 }
@@ -81,8 +134,17 @@ pub(crate) fn actions(section: Section, reason: Option<&str>) -> Vec<Action> {
             "general.set_locale",
             "general.set_tray_enabled",
             "general.set_theme",
+            UPDATE_ACTIONS[0],
+            UPDATE_ACTIONS[1],
+            UPDATE_ACTIONS[2],
+            UPDATE_ACTIONS[3],
+            UPDATE_ACTIONS[4],
+            UPDATE_ACTIONS[5],
+            UPDATE_ACTIONS[6],
         ],
         Section::Monitors => &[
+            "monitors.set_layout_scale",
+            "monitors.set_layout_anchor",
             "monitors.set_opt_in",
             "monitors.restore_now",
             "monitors.forget_record",
@@ -98,9 +160,15 @@ pub(crate) fn actions(section: Section, reason: Option<&str>) -> Vec<Action> {
                     | "keepAwake.set_enabled"
                     | "general.set_locale"
                     | "general.set_theme"
+                    | "monitors.set_layout_scale"
+                    | "monitors.set_layout_anchor"
             );
             let unavailable = if action_id == "general.set_tray_enabled" {
                 Some(TRAY_VISIBILITY_UNAVAILABLE)
+            } else if UPDATE_ACTIONS.contains(&action_id) {
+                reason.or(Some(updates_unavailable_reason(
+                    crate::build_info::channel(),
+                )))
             } else {
                 reason.or((!implemented).then_some("module_unimplemented"))
             };
@@ -139,6 +207,8 @@ pub(crate) fn action_patch(
         "tiers.set_enabled" | "keepAwake.set_enabled" => "enabled",
         "general.set_locale" => "locale",
         "general.set_theme" => "theme",
+        "monitors.set_layout_scale" => "layout_scale",
+        "monitors.set_layout_anchor" => "layout_anchor",
         _ => return Err(unavailable("module_unimplemented")),
     };
     // Each supported action takes one named argument, with the same type and bounds as a patch.
@@ -224,10 +294,14 @@ pub(crate) fn resolve(
                     source_profile_id: source_profile_id.into(),
                     source_revision,
                     policy_layer: field.layer,
-                    conflict_or_skip_reason: if field.key == "tray_icon_enabled" {
-                        Some(TRAY_VISIBILITY_UNAVAILABLE.into())
-                    } else {
-                        unavailable_reason.map(str::to_owned)
+                    conflict_or_skip_reason: match field.key {
+                        "tray_icon_enabled" => Some(TRAY_VISIBILITY_UNAVAILABLE.into()),
+                        "update_mode" => unavailable_reason
+                            .or(Some(updates_unavailable_reason(
+                                crate::build_info::channel(),
+                            )))
+                            .map(str::to_owned),
+                        _ => unavailable_reason.map(str::to_owned),
                     },
                 },
             )
@@ -244,6 +318,13 @@ enum Rule {
     Boolean,
     Locale,
     Theme,
+    /// Update mode (ADR 0025 §1): `automatic`, `ask` (default) or `manual`.
+    UpdateMode,
+    /// How the Monitors page draws the layout: real size, or pixels as Windows Settings does.
+    LayoutScale,
+    /// Which edge of neighbouring monitors stays aligned in real size when Windows shows no exact
+    /// alignment: start (top, or left when stacked vertically), center or end (bottom, or right).
+    LayoutAnchor,
     Integer {
         default: Option<u64>,
         min: u64,
@@ -296,6 +377,23 @@ fn fields(section: Section) -> &'static [Field] {
                 rule: Rule::Theme,
                 layer: PolicyLayer::HardwareBaseline,
             },
+            Field {
+                key: "update_mode",
+                rule: Rule::UpdateMode,
+                layer: PolicyLayer::HardwareBaseline,
+            },
+        ],
+        Section::Monitors => &[
+            Field {
+                key: "layout_scale",
+                rule: Rule::LayoutScale,
+                layer: PolicyLayer::HardwareBaseline,
+            },
+            Field {
+                key: "layout_anchor",
+                rule: Rule::LayoutAnchor,
+                layer: PolicyLayer::HardwareBaseline,
+            },
         ],
         Section::KeepAwake => &[Field {
             key: "enabled",
@@ -332,6 +430,9 @@ impl Field {
         match self.rule {
             Rule::Boolean => json!(self.key == "tray_icon_enabled"),
             Rule::Locale | Rule::Theme => json!("system"),
+            Rule::UpdateMode => json!("ask"),
+            Rule::LayoutScale => json!("physical"),
+            Rule::LayoutAnchor => json!("start"),
             Rule::Integer { default, .. } => json!(default),
             Rule::Decimal { default, .. } => json!(default),
         }
@@ -351,6 +452,30 @@ impl Field {
                 return Ok(());
             }
             Rule::Theme => json!({"allowed_values": ["system", "light", "dark"]}),
+            Rule::UpdateMode
+                if value
+                    .as_str()
+                    .is_some_and(|v| matches!(v, "automatic" | "ask" | "manual")) =>
+            {
+                return Ok(());
+            }
+            Rule::UpdateMode => json!({"allowed_values": ["automatic", "ask", "manual"]}),
+            Rule::LayoutScale
+                if value
+                    .as_str()
+                    .is_some_and(|v| matches!(v, "physical" | "windows")) =>
+            {
+                return Ok(());
+            }
+            Rule::LayoutScale => json!({"allowed_values": ["physical", "windows"]}),
+            Rule::LayoutAnchor
+                if value
+                    .as_str()
+                    .is_some_and(|v| matches!(v, "start" | "center" | "end")) =>
+            {
+                return Ok(());
+            }
+            Rule::LayoutAnchor => json!({"allowed_values": ["start", "center", "end"]}),
             Rule::Integer { default, min, max } => {
                 if (value.is_null() && default.is_none())
                     || value.as_u64().is_some_and(|n| (min..=max).contains(&n))
@@ -420,4 +545,114 @@ fn validate_tier_values(settings: &DesiredSettings) -> RpcResult<()> {
         return Err(gap_error(enter, exit, BUSY_CORE_GAP));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_release_channels_wait_for_the_updater_service() {
+        assert_eq!(updates_unavailable_reason("local"), "non_release_build");
+        assert_eq!(updates_unavailable_reason("pr"), "non_release_build");
+        assert_eq!(updates_unavailable_reason("dev"), "module_unimplemented");
+        assert_eq!(updates_unavailable_reason("stable"), "module_unimplemented");
+    }
+
+    #[test]
+    fn the_updates_context_reports_the_installed_build_and_an_idle_phase() {
+        let context = updates_context("0.1.0-dev.42+0123456", "v0.1.0-dev.42", "dev");
+        assert_eq!(context["unavailable_reason"], "module_unimplemented");
+        assert_eq!(
+            context["installed"],
+            json!({"version": "0.1.0-dev.42+0123456", "label": "v0.1.0-dev.42", "channel": "dev"})
+        );
+        assert_eq!(context["phase"], "idle");
+        assert_eq!(context["blocked_by"], json!([]));
+        for key in [
+            "previous",
+            "target",
+            "progress",
+            "error_code",
+            "last_checked_at_utc",
+            "can_leave_dev",
+            "leave_dev_reason",
+        ] {
+            assert!(context[key].is_null(), "{key} should be null");
+        }
+        let running = running_updates_context();
+        assert_eq!(
+            running["installed"]["channel"],
+            crate::build_info::channel()
+        );
+        assert_eq!(
+            running["unavailable_reason"],
+            updates_unavailable_reason(crate::build_info::channel())
+        );
+    }
+
+    #[test]
+    fn general_lists_every_update_action_as_unavailable() {
+        let expected = updates_unavailable_reason(crate::build_info::channel());
+        let general = actions(Section::General, None);
+        for id in UPDATE_ACTIONS {
+            let action = general
+                .iter()
+                .find(|action| action.action_id == id)
+                .unwrap_or_else(|| panic!("{id} is missing"));
+            assert!(!action.allowed, "{id} should be unavailable");
+            assert_eq!(action.unavailable_reason.as_deref(), Some(expected));
+        }
+        // A section-wide reason, such as a lost lease, takes precedence.
+        let blocked = actions(Section::General, Some("core_starting"));
+        assert!(blocked.iter().all(|action| {
+            !UPDATE_ACTIONS.contains(&action.action_id.as_str())
+                || action.unavailable_reason.as_deref() == Some("core_starting")
+        }));
+        assert!(
+            actions(Section::Tiers, None)
+                .iter()
+                .all(|action| !action.action_id.starts_with("updates."))
+        );
+    }
+
+    #[test]
+    fn update_mode_defaults_to_ask_and_patches_are_refused() {
+        let settings = resolve(Section::General, 0, &Overrides::new(), None);
+        let mode = &settings.values["update_mode"];
+        assert_eq!(mode.value, json!("ask"));
+        assert_eq!(mode.source_profile_id, "defaults");
+        assert_eq!(
+            mode.conflict_or_skip_reason.as_deref(),
+            Some(updates_unavailable_reason(crate::build_info::channel()))
+        );
+        let patches = BTreeMap::from([(
+            "update_mode".to_owned(),
+            Patch::Override {
+                value: json!("manual"),
+            },
+        )]);
+        let error = authorize_patch(Section::General, &patches).unwrap_err();
+        assert_eq!(error.error_code, ErrorCode::ActionUnavailable);
+        assert_eq!(
+            error.details,
+            Some(json!({
+                "unavailable_reason": updates_unavailable_reason(crate::build_info::channel())
+            }))
+        );
+    }
+
+    #[test]
+    fn update_mode_accepts_only_the_three_modes() {
+        let field = fields(Section::General)
+            .iter()
+            .find(|field| field.key == "update_mode")
+            .unwrap();
+        for mode in ["automatic", "ask", "manual"] {
+            assert!(field.validate(&json!(mode)).is_ok(), "{mode}");
+        }
+        for value in [json!("Ask"), json!("auto"), json!(true), json!(null)] {
+            assert!(field.validate(&value).is_err(), "{value}");
+        }
+    }
 }

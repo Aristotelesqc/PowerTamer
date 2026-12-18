@@ -28,9 +28,12 @@ function build(channel, debug = false) {
 }
 
 test('real and conformance windows list only integrated routes', () => {
-  assert.deepEqual(integratedRoutes.map(({ id }) => id), ['status', 'tiers', 'keepAwake', 'general']);
+  assert.deepEqual(integratedRoutes.map(({ id }) => id), ['status', 'tiers', 'keepAwake', 'monitors', 'general']);
   assert.equal(resolveRoutes().every(({ kind }) => kind === 'integrated'), true);
-  assert.equal(resolveRoutes().every(({ group }) => group === undefined), true);
+  assert.deepEqual(resolveRoutes().map(({ title, group }) => `${title}:${group ?? ''}`), [
+    'ui-nav-home:', 'tiers-title:ui-nav-group-automation', 'keep-awake-title:ui-nav-group-automation',
+    'ui-nav-monitors:ui-nav-group-hardware', 'ui-nav-settings:',
+  ]);
 });
 
 test('exploratory tree keeps every integrated page once and marks the rest', () => {
@@ -45,7 +48,7 @@ test('exploratory tree keeps every integrated page once and marks the rest', () 
     'status:integrated', 'cooling:exploratory', 'general:integrated',
   ]);
   assert.equal(routes[0].title, 'home');
-  assert.equal(routes[2].title, 'general-title');
+  assert.equal(routes[2].title, 'ui-nav-settings');
 });
 
 test('exploration catalogs define the same messages in both languages', () => {
@@ -94,13 +97,16 @@ test('the gallery and machine selector can resolve all scenario messages in both
   }
 });
 
-test('monitor resolution dimensions are ungrouped in both languages', () => {
+test('monitor resolution dimensions are ungrouped in both languages, as in Windows', async () => {
+  const { readFileSync } = await import('node:fs');
   for (const locale of ['en', 'fr']) {
     const bundle = new FluentBundle(locale, { useIsolating: false });
-    assert.deepEqual(bundle.addResource(new FluentResource(locales(locale))), []);
-    const message = bundle.getMessage('monitor-inspect-dimensions');
+    const source = readFileSync(join(root, `../../locales/${locale}/monitors.ftl`), 'utf8');
+    assert.deepEqual(bundle.addResource(new FluentResource(source)), []);
+    const message = bundle.getMessage('monitors-dimensions');
     const errors = [];
-    assert.equal(bundle.formatPattern(message.value, { width: 2560, height: 1440 }, errors),
+    // The page passes the numbers as text, so Fluent applies no grouping.
+    assert.equal(bundle.formatPattern(message.value, { width: '2560', height: '1440' }, errors),
       `2560 × 1440`, locale);
     assert.deepEqual(errors, []);
   }
@@ -121,7 +127,7 @@ test('every exploratory destination has its title and summary messages', async (
   const { readFileSync } = await import('node:fs');
   const source = readFileSync(join(root, 'src/exploration/index.ts'), 'utf8');
   const ids = [...source.matchAll(/kind: 'exploratory', id: '([a-z]+)'/g)].map((match) => match[1]);
-  assert.equal(ids.length, 10);
+  assert.equal(ids.length, 9);
   for (const code of ['en', 'fr']) {
     for (const id of ids) {
       assert.match(locales(code), new RegExp(`^exploration-nav-${id} =`, 'm'), `${code} nav ${id}`);
@@ -134,7 +140,7 @@ test('stable bundles contain no exploratory content; mock-capable bundles do', {
   const mockIdentity = ['ui-window-title-simulated', 'ui-mock-disconnected-message', 'ui-simulated-message',
     'PowerTamer (Simulated)', 'Données simulées'];
   const markers = ['exploration-nav-cooling', 'exploration-summary-cooling', 'Who controls what', 'exploration-scenario-title',
-    'scenario.selected', 'profile-preview-select', 'monitor-inspect-diagnostic', 'hardware-curve-save', 'pt-load-meter-track',
+    'scenario.selected', 'profile-preview-select', 'hardware-curve-save', 'pt-load-meter-track',
     'hardware.curve.', 'observation-title', 'activity.observation', 'dashboard-title', 'dashboard.layout',
     ...exploratoryScenarios.ids.flatMap((id) => [`exploration-scenario-${id}`, scenarioCatalogue[id].description]), 'exploration-updates-retained', 'settings.updates', ...mockIdentity];
   for (const debug of [false, true]) {

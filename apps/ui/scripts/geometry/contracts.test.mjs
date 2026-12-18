@@ -2,7 +2,6 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import test from 'node:test';
 import { CONTRACTS, selectContracts } from './contracts.mjs';
-import { integratedRoutes } from '../../src/routes.ts';
 import { browserScenarios } from '../../src/scenario-catalogue.ts';
 
 const scripts = new URL('../', import.meta.url);
@@ -79,7 +78,7 @@ test('browser scenario discovery maps each catalogue entry to its operation and 
     assert.ok(description.length > 10, `${id} has a description`);
     assert.ok(pages.length > 0, `${id} has destinations`);
     assert.equal(SCENARIO_INFO[id].description, description);
-    assert.deepEqual(SCENARIO_INFO[id].pages.map((index) => integratedRoutes[index]?.id), pages, `${id} pages`);
+    assert.deepEqual(SCENARIO_INFO[id].pages, pages, `${id} pages`);
     assert.equal(typeof scenarioOperations[id], 'function');
   }
 });

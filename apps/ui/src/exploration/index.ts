@@ -13,19 +13,19 @@ import Dashboard from '../views/exploration/dashboard/Dashboard.svelte';
 
 // Navigation tree of docs/design/information-architecture.md. Entries marked integrated keep their
 // real page; the others show an illustrative placeholder until their slice lands (#226).
-const automation = 'exploration-group-automation';
-const hardware = 'exploration-group-hardware';
+const automation = 'ui-nav-group-automation';
+const hardware = 'ui-nav-group-hardware';
 const insight = 'exploration-group-insight';
 
 registerCatalogs({ en: enExploration, fr: frExploration });
 
 const tree = [
-  { kind: 'integrated', id: 'status', title: 'exploration-nav-home' },
+  { kind: 'integrated', id: 'status' },
   { kind: 'integrated', id: 'tiers', group: automation },
   { kind: 'exploratory', id: 'profiles', title: 'exploration-nav-profiles', icon: '', group: automation },
   { kind: 'integrated', id: 'keepAwake', group: automation },
   { kind: 'exploratory', id: 'processes', title: 'exploration-nav-processes', icon: '', group: automation },
-  { kind: 'exploratory', id: 'monitors', title: 'exploration-nav-monitors', icon: '', group: hardware },
+  { kind: 'integrated', id: 'monitors' },
   { kind: 'exploratory', id: 'processor', title: 'exploration-nav-processor', icon: '', group: hardware },
   { kind: 'exploratory', id: 'graphics', title: 'exploration-nav-graphics', icon: '', group: hardware },
   { kind: 'exploratory', id: 'cooling', title: 'exploration-nav-cooling', icon: '', group: hardware },
@@ -33,7 +33,7 @@ const tree = [
   { kind: 'exploratory', id: 'activity', title: 'exploration-nav-activity', icon: '', group: insight },
   { kind: 'exploratory', id: 'control', title: 'exploration-nav-control', icon: '', group: insight },
   { kind: 'exploratory', id: 'alerts', title: 'exploration-nav-alerts', icon: '', group: insight },
-  { kind: 'integrated', id: 'general', title: 'exploration-nav-settings' },
+  { kind: 'integrated', id: 'general' },
   ...settingsPages,
 ] as const satisfies readonly TreeEntry[];
 

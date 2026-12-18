@@ -406,7 +406,13 @@ impl MonitorWorkerPool {
 
     /// Enumerates monitors without writing hardware (also useful on `WM_DISPLAYCHANGE`).
     pub fn refresh_discovery_only(&self) -> Result<DiscoverySnapshot, u32> {
-        let snapshot = self.shared.discovery.enumerate()?;
+        let snapshot = match self.shared.discovery.enumerate() {
+            Ok(snapshot) => snapshot,
+            Err(code) => {
+                self.shared.publish_discovery(Err(code));
+                return Err(code);
+            }
+        };
         for amb in &snapshot.ambiguous {
             self.shared.logger.warn(
                 "monitor_identity_ambiguous",
@@ -419,8 +425,7 @@ impl MonitorWorkerPool {
                 ],
             );
         }
-        let mut state = self.shared.state.lock().unwrap_or_else(|p| p.into_inner());
-        state.latest_snapshot = snapshot.clone();
+        self.shared.publish_discovery(Ok(&snapshot));
         Ok(snapshot)
     }
 

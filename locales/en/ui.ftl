@@ -1,7 +1,12 @@
-ui-window-title = PowerTamer Settings
+ui-window-title = PowerTamer
 ui-webview-unsupported = To open PowerTamer, install or update Microsoft Edge WebView2 Runtime to version { $minimum } or later.
 ui-startup-failed = The PowerTamer settings window could not open. Try opening it again. Error code: { $code }.
-ui-navigation = Settings navigation
+ui-navigation = Navigation
+ui-nav-home = Home
+ui-nav-group-automation = Automation
+ui-nav-group-hardware = Hardware
+ui-nav-monitors = Monitors
+ui-nav-settings = Settings
 ui-menu = Menu
 ui-close-menu = Close menu
 ui-loading = Reading settings…

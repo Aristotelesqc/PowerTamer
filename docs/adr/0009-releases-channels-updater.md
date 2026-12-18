@@ -60,6 +60,27 @@ section 3's drain before a swap and `schema_ceilings.journal` cover every journa
 PowerTamer keeps, not only the v0.1 monitor journal. The swap, `.prev` and fail-closed
 readiness rules stand.*
 
+*Amended by [ADR 0029](0029-pr-mock-preview-launcher.md#5-installation-manager--dual-mode-installps1-and-local---signed-transition-300-57)
+(2026-12-16, narrow): §3's `non_release_build` / running-version comparison may be waived solely
+for a single, explicit, user-confirmed transition of an installed `local` build onto an official
+signed `Stable` or `Dev` channel (with `Dev` gated on `developer_mode == true`). Automatic updates
+remain off on `local` and `pr`, there is no blanket migration authorization, and Minisign signature
+verification (`[active_key, next_key]`), channel/`arch`, `size_bytes` + `SHA-256` + `files[]`,
+`schema_ceilings`, exclusive `update.lock`, `updating_draining`, peer-session checks, hard safety
+gates, and `.prev` backup and rollback are never waived.*
+
+*Amended by [ADR 0034](0034-update-in-installer-folder.md) (2026-12-18): §3's per-user install
+directory is the folder the per-user installer records as `InstallLocation`
+(`%LOCALAPPDATA%\PowerTamer\` by default) instead of `%LOCALAPPDATA%\PowerTamer\bin\`, and a
+build outside it reports `not_installed`. The swap, `.prev` backup and rollback cover only the
+signed `files[]` set, which names only files the installer installs, and never touch the
+uninstaller or the data folders. What §3 keeps outside `bin\` (configuration, journals, `updates\`
+and the supervisor copy) now stays outside those program files and may sit in subfolders of the
+install folder. `update.lock`, `update-tx.json`, staging, the supervisor copy and (new) the
+`.prev` backups are in `%LOCALAPPDATA%\PowerTamer\updates\`, on the install folder's volume
+(otherwise `install_location_unsupported`). The update package stays the ZIP; every other §3 rule
+stands.*
+
 ## Decision
 
 ### 1. Versioning and build identity

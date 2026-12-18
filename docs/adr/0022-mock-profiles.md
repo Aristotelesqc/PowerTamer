@@ -19,6 +19,12 @@ per-profile launchers for `conformance` (`dev-conformance`) and `exploratory` (`
 in the real tray and main UI without weakening profile gating, handshake validation or `stable`
 exclusion.*
 
+*Extended by [ADR 0029](0029-pr-mock-preview-launcher.md#decision) (2026-12-16), §§1–3: the
+Preview Manager lets the owner select `conformance` or `exploratory` (constrained to profiles
+declared in the staged package's manifest, with no silent fallback) for multi-source preview builds
+and side-by-side comparisons while preserving profile handshake verification and `stable`
+compile-time exclusion.*
+
 ## Context
 
 Owner review of the future settings window needs realistic workflows before the team commits to
@@ -163,7 +169,7 @@ require explicit profile gating and exclusion from conformance, real and `stable
   experimental paths and assets the same `stable` exclusion covers.
 - Align the UI architecture in [the specification](../spec.md#architecture) with the local-only
   adapter and shared integrated paths. Add the approved boundary to the Settings window
-  instructions in [AGENTS.md](../../AGENTS.md#settings-window-powertamer-ui). Update the index from
+  instructions in [AGENTS.md](../../apps/ui/AGENTS.md#settings-window-powertamer-ui). Update the index from
   under review to accepted. Keep the original dates and historical rationale. Land this
   alignment with acceptance, or in an explicitly scheduled, bounded documentation follow-up
   before any implementation that depends on it.

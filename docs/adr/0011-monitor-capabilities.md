@@ -24,6 +24,34 @@ cannot distinguish a defective unit from a model trait. In one reference-PC test
 failed and the owner had to press the monitor's power button. This contradicted the embedded
 entry's `ddc_wake_works = Yes`. Other cycles on the same instance did wake in software. [#16], [#80].
 
+*Extended by [ADR 0030](0030-monitor-layout-write.md#decision) (2026-12-16): adds user-confirmed,
+position-only Windows desktop layout writes via `SetDisplayConfig` (`SDC_VALIDATE` then
+`SDC_APPLY | SDC_USE_SUPPLIED_DISPLAY_CONFIG | SDC_SAVE_TO_DATABASE` without `SDC_ALLOW_CHANGES`)
+serialized on the monitor gate, under strict recovery admission/dispatch priority (refusing new
+edits when recovery is pending/in flight, rechecking before Apply, preserving non-cancellable
+in-flight native-call ownership, and gating enablement on hardware coexistence qualification).*
+
+*Partially superseded by [ADR 0031](0031-monitor-facts-and-vcp-probes.md#6-exactly-what-this-adr-replaces-in-adr-0011)
+(2026-12-16, takes effect immediately on acceptance; does not wait for ADR 0011's replacement to
+ship):*
+- *Replaced: §1 (last bullet, second paragraph, first sentence — sources of advertised support now
+  also include Windows facts from ADR 0031 §2, not as DDC/CI support, and per-code VCP probe
+  results from ADR 0031 §3 as probed support); §1 (same paragraph, second sentence, reads only —
+  reads of the Control-area codes named in ADR 0031 §3 are allowed as read-only `GetVCPFeatureAndVCPFeatureReply`
+  support probes under separate `probe_consent`, explicit user discovery requests, and the bounds
+  of ADR 0031 §§3 and 5); and §2 (storage paragraph sentence on learned observations and advertised
+  support — probed support and `probe_consent` are stored in that versioned local file, keeping
+  consent separate from evidence and management opt-in).*
+- *Survives: §1 ban on the capabilities string (widened by ADR 0031 §1 to cover high-level calls
+  such as `GetMonitorCapabilities` and user requests); `"Unknown without either source"` becomes
+  `unknown` without any source; separation of advertised support, observed behaviour, consent
+  (`probe_consent` and management opt-in), and write authorization; all identity, fingerprint,
+  serial-supported, unit-probable, and intermediary rules; writes of `0xD6` and `0x10` exactly as
+  in §4 (including the dim-only limit on `0x10` writes) and ADR 0011's conditional activation
+  (`#296` tracks any new VCP writes); §2 learning rules including `0xD6` read-back (a probe is not
+  a learning observation); §§3–5, storage and privacy (including exported-diagnostic redaction),
+  and the Rejected section.*
+
 ## Decision
 
 ### 1. Discover and identify each monitor

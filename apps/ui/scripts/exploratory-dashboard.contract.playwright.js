@@ -80,7 +80,7 @@ async (page, { geometry, command, revision, captures, fixtureHooks } = {}) => {
   locale = 'en';
   await selectScenario('hybrid');
   await visit('Home');
-  const fixed = main.getByRole('region', { name: 'Effective tier' });
+  const fixed = main.getByRole('region', { name: 'Effective power tier' });
   await fixed.waitFor();
   const tier = await fixed.innerText();
   await layout(defaults);
