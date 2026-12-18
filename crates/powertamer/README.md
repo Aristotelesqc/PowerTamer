@@ -62,7 +62,7 @@ write-ahead crash recovery ([ADR 0005](../../docs/adr/0005-mutation-journal.md))
 
 | Section | Saved settings and live behavior |
 | --- | --- |
-| General | `general.json` stores `General.locale` and the main window's theme (`General.theme`). The core reports `locale_scope: "all_surfaces"`. At startup and immediately after a patch, the locale applies to the main window, tray menu and tooltip, and the Keep-awake reason shown by `powercfg /requests`. The `system` setting follows the Windows display language. An explicit locale stays in effect when Windows changes its display language. |
+| General | `general.json` stores `General.locale` and the main window's theme (`General.theme`). The core reports `locale_scope: "all_surfaces"`. At startup and immediately after a patch, the locale applies to the main window, tray menu and tooltip, and the Keep-awake reason shown by `powercfg /requests`. The `system` setting follows the Windows display language. An explicit locale stays in effect when Windows changes its display language. The section also reports the updater's mode, state and actions, all unavailable until the updater ships (#57); see [the updater contract](../../docs/core-pipe-mock.md#updater-contract). |
 | Keep-awake | `keep-awake.json` stores the startup default for the Windows user account. Each running session controls its own `PowerRequestSystemRequired` request. Windows combines active requests across concurrent sessions with a logical OR, so a session with Keep-awake disabled leaves other sessions' active requests in effect. |
 
 ### Keep-awake

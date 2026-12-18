@@ -508,7 +508,10 @@ impl RealStore {
                 "apply_pending": self.pending_keep_awake_generation.is_some(),
                 "competing_keep_awake": self.competitors,
             })),
-            Section::General => object(json!({"locale_scope": LOCALE_SCOPE})),
+            Section::General => object(json!({
+                "locale_scope": LOCALE_SCOPE,
+                "updates": running_updates_context(),
+            })),
             Section::Monitors => monitors_context(self.observations.monitors.as_ref()),
             _ => Default::default(),
         };
