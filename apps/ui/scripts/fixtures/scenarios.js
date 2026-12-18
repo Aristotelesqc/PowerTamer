@@ -5,7 +5,6 @@
 // Nothing here touches a real machine, and a scenario never changes the transport or
 // write authority. Select one with `?scenario=<id>` or `settingsFixture.applyScenario(id)`.
 //
-import { integratedRoutes } from '../../src/routes.ts';
 import { browserScenarios } from '../../src/scenario-catalogue.ts';
 
 const evidence = (value, source, freshness, confidence) => ({
@@ -63,7 +62,7 @@ export const SCENARIO_IDS = Object.keys(browserScenarios);
 export const SCENARIO_INFO = Object.fromEntries(
   Object.entries(browserScenarios).map(([id, { description, pages }]) => [id, {
     description,
-    // The layout contract consumes navigation positions.
-    pages: pages.map((page) => integratedRoutes.findIndex((route) => route.id === page)),
+    // The layout contract opens pages by route id.
+    pages,
   }]),
 );

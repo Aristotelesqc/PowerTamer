@@ -33,7 +33,7 @@ async (page, { geometry, revision, command } = {}) => {
   for (const group of groups) await nav.getByRole('list', { name: group }).waitFor();
   const labels = (await buttons.allInnerTexts()).map((text) => text.replace(/[\uE000-\uF8FF]/gu, '').replace(/\s*Exploration$/u, '').trim());
   equal(labels, names, 'Destinations follow the proposed tree');
-  equal(await nav.locator('.pt-nav-badge').count(), 10, 'Every exploratory destination is marked');
+  equal(await nav.locator('.pt-nav-badge').count(), 9, 'Every exploratory destination is marked');
   equal(await nav.getByRole('list', { name: 'Hardware' }).getByRole('button').count(), 5, 'Hardware group size');
 
   // The integrated pages still render their real content, with the Home title for Status.

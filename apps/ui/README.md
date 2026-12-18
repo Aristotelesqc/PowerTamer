@@ -1,12 +1,57 @@
-# PowerTamer settings window
+# PowerTamer main window (`powertamer-ui`)
 
-The Windows 11 settings window opens on Status, with Tiers, Keep-awake and General in the
-navigation pane. It reads the Windows display language on launch and applies the language
-reported by the core when General becomes available. Tauri checks for WebView2 `135.0.0.0` or
-newer before creating the window. An older or missing runtime gets a localized native dialog
-with update instructions.
+`powertamer-ui.exe` is PowerTamer's main window ([ADR 0023](../../docs/adr/0023-main-application-interface.md)),
+built with Tauri 2 and Svelte 5 ([ADR 0001](../../docs/adr/0001-ui-stack.md)). It started as the
+settings window, and some files and messages still use that name. The tray's **Open PowerTamer**
+item starts it from the folder that holds `powertamer.exe`. It holds no settings of its own: it
+reads and changes them through the core's per-session named pipe
+([`docs/core-pipe-mock.md`](../../docs/core-pipe-mock.md)), using the types in
+[`crates/powertamer-contracts`](../../crates/powertamer-contracts/).
+
+This README is mostly for developers. It covers the pages on `dev`, how to build and check the
+window, the exploratory mock profile, and RenderRail, the development harness used to measure and
+inspect the interface.
+
+## What the window shows
+
+The window opens on **Home** (the Status page). The navigation pane groups **Tiers** and
+**Keep-awake** under **Automation** and ends with **Settings** (the General page). It reads the
+Windows display language on launch and applies the language reported by the core when General
+becomes available. Tauri checks for WebView2 `135.0.0.0` or newer before creating the window. An
+older or missing runtime gets a localized native dialog with update instructions.
 The window stays hidden until the frontend mounts. If startup fails or takes more than 10 seconds,
 the process shows a localized native error and exits after the dialog is dismissed.
+
+Started against a mock core with the exploratory profile
+([ADR 0022](../../docs/adr/0022-mock-profiles.md)), the window also shows the proposed navigation
+tree of [the information architecture brief](../../docs/design/information-architecture.md), with
+exploratory pages marked as such and simulated data. On `local`, `pr` and `dev` builds, start it
+with **Open exploratory mock** in the tray's developer mode, or run
+`powertamer --mock --mock-profile=exploratory`, then
+`powertamer-ui --mock-pipe=default --mock-profile=exploratory`. Stable builds leave that profile
+out.
+
+### Planned
+
+Open issues for the window, not built yet:
+
+- The information architecture for the whole app
+  ([#198](https://github.com/Aristotelesqc/PowerTamer/issues/198)).
+- Page waves: Monitors ([#52](https://github.com/Aristotelesqc/PowerTamer/issues/52)), CPU and
+  Process Lasso ([#53](https://github.com/Aristotelesqc/PowerTamer/issues/53)), GPU
+  ([#54](https://github.com/Aristotelesqc/PowerTamer/issues/54)); fan pages
+  ([#127](https://github.com/Aristotelesqc/PowerTamer/issues/127)).
+- "Who controls what": the ownership view and the Why? explanation pattern
+  ([#136](https://github.com/Aristotelesqc/PowerTamer/issues/136)); observation mode
+  ([#135](https://github.com/Aristotelesqc/PowerTamer/issues/135)).
+- UX review and reorganization of the settings pages
+  ([#133](https://github.com/Aristotelesqc/PowerTamer/issues/133)), an accessible telemetry chart
+  ([#32](https://github.com/Aristotelesqc/PowerTamer/issues/32)) and the acceptance checks of the
+  wave 2 primitive components ([#55](https://github.com/Aristotelesqc/PowerTamer/issues/55):
+  contrast themes, Narrator, comparison with the WinUI Gallery).
+- Tiers page fix: remove the duplicated "Busy cores" explanation
+  ([#219](https://github.com/Aristotelesqc/PowerTamer/issues/219)).
+- RenderRail: see [its README](harness/README.md).
 
 ## Develop and build
 
@@ -34,21 +79,27 @@ the CSS layers and the view preprocessor, Vite's built-in minifier, Stylelint re
 the native title bar with Mica. Main-window permissions cover startup, section access, events
 and title updates. The frontend and startup dialogs use [the root Fluent catalogs](../../locales/).
 
-The design token set and runtime accent integration belong to #30. Mock core support belongs to
-#50, the real core connection to #15, and the `powertamer-elevated` crate to the work after ADR 0007.
+The design tokens are in [`src/styles/tokens.css`](src/styles/tokens.css), kept in step with
+`DESIGN.md` by `pnpm --dir apps/ui run check:tokens`, and the window follows the Windows accent
+color at runtime ([`src/accent-refresh.ts`](src/accent-refresh.ts)). No `powertamer-elevated`
+helper exists yet ([ADR 0007](../../docs/adr/0007-elevated-helper.md),
+[#24](https://github.com/Aristotelesqc/PowerTamer/issues/24)).
 
 ## First settings pages
 
-Start the [mock core](../../docs/core-pipe-mock.md) in a separate terminal, then open the Tauri
-development window. Each of the four pages uses its own section snapshot. To exercise
+Start the [mock core](../../docs/core-pipe-mock.md) in a separate terminal (`powertamer --mock`),
+then open the Tauri development window with the same pipe tag:
+`pnpm --dir apps/ui exec tauri dev -- -- --mock-pipe=default`. Without `--mock-pipe`, the window
+connects to the resident core instead. Each of the four pages uses its own section snapshot. To exercise
 read-only states, restart the mock with `--mock-state=<section>=<state>`; use `keepAwake` on the
 command line for the Keep-awake page. The window displays simulated provenance and keeps the
 selected page when reconnecting. Reconnect reads fresh values before accepting another edit.
 
-- **Status** shows the reported observations and effective tier/control as text, with a separate
+- **Status** (Home in the navigation pane) shows the reported observations and effective tier/control as text, with a separate
   line for applied-setting evidence. Unknown observations stay unknown.
-- **General** offers the Windows language or the two shipped catalog languages, and preserves any
-  other language tag reported by the core. Tray icon visibility follows the reported value and
+- **General** (Settings in the navigation pane) offers the Windows language or the two shipped
+  catalog languages, and preserves any other language tag reported by the core. It also sets the
+  window theme (follow Windows, light or dark). Tray icon visibility follows the reported value and
   write capability. An unavailable row explains that the contract has no startup setting.
 - **Keep-awake** shows the preference and the separately reported detections of competing tools.
   The preference does not establish that a Windows power request is active.
