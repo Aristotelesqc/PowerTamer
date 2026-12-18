@@ -16,6 +16,9 @@ stay allowed. This scanner looks for the forms that data takes in practice:
 Obvious placeholders pass: user names such as `example`, `user` or `<name>`, environment
 variables, instance IDs such as `5&00000001&0&UID0001`, and SIDs with short sub-authorities.
 A line that must keep a match can carry the marker `machine-data: allow` with a reason.
+A finding in an earlier commit is fixed in that commit (git rebase -i), because the history
+keeps it. The pre-push hook runs this scan once a clone sets
+`git config core.hooksPath "$(git rev-parse --show-toplevel)/.githooks"`.
 
 Text chunks of PNG files (`tEXt`, `iTXt`, `zTXt`) are scanned too, because screenshot tools
 write paths and host names there, and so is UTF-16 text (PowerShell 5.1 output). In GitHub
