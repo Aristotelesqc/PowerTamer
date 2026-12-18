@@ -4,22 +4,31 @@
 - Date: 2026-12-18
 - Builds on: [ADR 0003](0003-interface-language.md) (language-neutral codes, catalogs),
   [ADR 0004](0004-tier-state-machine.md) (startup tier resolution, pause),
-  [ADR 0005](0005-mutation-journal.md) (explicit quit, offline recovery commands),
-  [ADR 0006](0006-contracts-protocol-mock.md) (sections, pipe protocol, local tools, hide-tray
-  fallback), [ADR 0009](0009-releases-channels-updater.md) (build identity, `update.lock`, install
-  step 3), [ADR 0010](0010-message-catalogs.md) (catalog format),
-  [ADR 0020](0020-real-core-contract-extensions.md) (write outcomes), and ADR 0034 (installer
-  folder and `files[]`, proposed in #329)
-- Extends: [ADR 0006](0006-contracts-protocol-mock.md) §2 (a second same-session local client
-  besides `powertamer-ui`, and a one-shot internal request channel on `powertamer.exe`) and §1
-  (the `core.quit` result)
-- Supersedes in part (only if the owner picks option 1A or 1B below): the command names
-  `powertamer --restore-owned` and `powertamer --forget` in
-  [ADR 0005](0005-mutation-journal.md) §3 and §6, which become `pwrtmr restore-owned` and
-  `pwrtmr forget`. Their behavior is unchanged.
+  [ADR 0005](0005-mutation-journal.md) (explicit quit, offline recovery commands, uninstall
+  outcomes), [ADR 0010](0010-message-catalogs.md) (catalog format),
+  [ADR 0018](0018-isolated-mock-instance.md) (mock pipes),
+  [ADR 0020](0020-real-core-contract-extensions.md) (write outcomes),
+  [ADR 0034](0034-update-in-installer-folder.md) (install folder, `files[]`)
+- Extends: [ADR 0006](0006-contracts-protocol-mock.md) §1 (the `core.quit` result and
+  `require_clean` parameter, a new `core.open_ui` action in the `status` section, a
+  `source: "saved"` marker on snapshots answered without a core) and §2 (`pwrtmr` as a second
+  same-session local client, the `quit_in_progress` reason, a "show page" signal from the core to
+  `powertamer-ui`, and a one-request internal channel on `powertamer.exe`);
+  [ADR 0005](0005-mutation-journal.md) §4 (explicit quit reports its restoration outcome and may
+  refuse to exit when restoration is not clean)
+- Amends: [ADR 0006](0006-contracts-protocol-mock.md) §3 (the second-launch rule applies only
+  to a launch of `powertamer.exe` without arguments); [ADR 0009](0009-releases-channels-updater.md)
+  §1 (`pwrtmr --version` joins the build-identity surfaces) and §3 (`pwrtmr.exe` itself takes no
+  `update.lock`; the `powertamer.exe` it launches does)
+- Would amend, depending on owner decisions: [ADR 0004](0004-tier-state-machine.md) startup
+  resolution (a "start paused" input, decision 2B or 2C); and supersede in part the command
+  names `powertamer --restore-owned` and `powertamer --forget` in
+  [ADR 0005](0005-mutation-journal.md) §3 and §6 (decision 1A or 1B), which become
+  `pwrtmr restore-owned` and `pwrtmr forget` with unchanged behavior
 - Issues: #341 (this ADR), #340 (parent); slices #342 (quit), #343 (generic verbs and reference),
   #344 (shortcuts), #345 (watch), #346 (`do`/`undo` lease hooks, with #75), #357 (start), #358
-  (offline commands), #359 (`open`); related #347 (second launch opens the settings window), #57 (updater)
+  (offline commands), #359 (`open`); related #347 (second launch opens the settings window), #57
+  (updater)
 
 ## Context
 
@@ -29,27 +38,37 @@ what the interface offers. The first command needed is a clean quit: today the o
 the core are the tray menu's Quit and a `WM_CLOSE` posted to its hidden window, which the NSIS
 installer hook does with `FindWindowW("PowerTamerCoreWindow")` and a 30 s wait.
 
-What exists on `dev` (36365fa):
+What exists on `dev` (1cff955):
 
-- `powertamer.exe` carries a set of offline actions as flags: `--list-monitors`, `--opt-in`,
-  `--opt-out`, `--keep-awake`, `--restore-owned`, `--autostart`, `--uninstall`, `--forget`, plus
-  `--help`, `--version` and the location options `--config-dir`, `--journal-dir`, `--log-dir`.
-  They print language-neutral `key=value` lines and use exit codes 0 to 6. Configuration edits
-  refuse while a core runs (`status=refused reason=core_running`).
+- `powertamer.exe` carries offline actions as flags: `--list-monitors`, `--opt-in`, `--opt-out`
+  (with `--wake-at-lock`), `--keep-awake`, `--restore-owned`, `--autostart`, `--uninstall`,
+  `--forget`, plus `--help`, `--version` and the location options `--config-dir`, `--journal-dir`,
+  `--log-dir`. They print language-neutral `key=value` lines. Their exit codes are per command:
+  `--restore-owned` uses 0, 3, 4, 5; `--uninstall` uses 0 and 3 to 9 (combined recovery and
+  task-removal outcomes, published in `crates/powertamer/README.md`); `--autostart` failures use
+  6; `--keep-awake`, `--opt-in`/`--opt-out` and `--forget` use 4 for a failed write and 5 for a
+  refusal. Configuration edits refuse while a core runs (`status=refused reason=core_running`).
 - The release `powertamer.exe` is a Windows GUI-subsystem program that calls
-  `AttachConsole(ATTACH_PARENT_PROCESS)` to print. PowerShell and `cmd` do not wait for a
-  GUI-subsystem program, so `$LASTEXITCODE` and the output order are lost. That makes it a poor
-  target for scripts.
+  `AttachConsole(ATTACH_PARENT_PROCESS)` to print. PowerShell does not wait for a GUI-subsystem
+  program unless its output is piped (the README documents `| Out-Host` before reading
+  `$LASTEXITCODE`), and an interactive `cmd` prompt does not wait either. Scripts must work around
+  it.
 - The real core answers `section.get`, `section.list`, `section.patch`, `section.action`,
   `events.subscribe` and `events.unsubscribe`. Of the actions, it implements
   `tiers.set_enabled`, `keepAwake.set_enabled`, `general.set_locale`, `general.set_theme`,
   `monitors.set_layout_scale` and `monitors.set_layout_anchor`. `core.quit` and the others answer
   `module_unimplemented`.
+- The explicit quit path (`WM_CLOSE`, tray Quit) stops keep-awake, then calls the worker pool's
+  `quit_restore`, which returns at once when the core does not hold the monitor gate, and
+  otherwise waits up to 10 s for workers. It reports nothing.
 - ADR 0006 §2 already names short-lived CLI `do`/`undo` lease hooks as local pipe clients, and §3
   requires that launching `powertamer` again while a core runs opens or focuses the settings
   window. The code does not do that yet (#347).
 - ADR 0009 §3 install step 3 aborts an update when restoration fails or times out, or when a DDC
-  worker is still in flight, so whatever stops the core must report the restoration outcome.
+  worker is still in flight, and waits for `powertamer-ui.exe` to exit; whatever stops the core
+  must therefore report the restoration outcome, and the updater must be able to abort with the
+  application still running.
+- No release is published yet: nothing outside this repository calls these flags.
 
 The owner chose a separate console program named `pwrtmr.exe` (2026-12-18) and set these
 requirements (2026-12-18, in French; translated):
@@ -59,33 +78,37 @@ requirements (2026-12-18, in French; translated):
   seat of the engine and the only connection point of the UI.";
 - `powertamer.exe` has no window unless it is launched for one, so `pwrtmr` can call it without a
   window flashing;
-- by default a command is transparent and runs in the background: it must not bring an open
-  settings window to the front or take focus, unless that is the command's purpose; and the
-  command line may also open the window, which is handy for agents.
+- by default a command is transparent and runs in the background: it must not bring an already
+  open settings window to the front or take focus, unless that is the command's purpose; the
+  command line may also open the window, which is handy for agents;
+- clear boundaries for agents: using the command line does not replace testing the interface as a
+  person would; the rule depends on the goal (a screenshot of a page may use the command line to
+  reach it; testing a button means clicking it).
 
 ## Decision
 
 ### 1. Roles: `pwrtmr.exe` interprets, `powertamer.exe` decides
 
-- `pwrtmr.exe` is a **console-subsystem** program installed beside `powertamer.exe`. It parses
-  the command line, builds protocol requests, sends them, and formats the answers. It holds **no
-  engine logic**: no settings validation, no bounds, no journal, monitor, lock or tier code, and
-  no direct read or write of PowerTamer's configuration, journal or log files.
+- `pwrtmr.exe` is a **console-subsystem** program installed with `powertamer.exe`. It parses the
+  command line, builds protocol requests, sends them, and formats the answers. It holds **no
+  engine logic**: no settings validation or bounds, no journal, monitor, tier or lock code
+  (`update.lock` included), and no direct read or write of PowerTamer's configuration, journal or
+  log files.
 - `powertamer.exe` stays the seat of the engine and the only process the settings window
   (`powertamer-ui`) connects to. Every rule about what may be read, written or done, online or
   offline, is enforced there.
-- Every command typed in a terminal goes through `pwrtmr`. `pwrtmr` reaches the engine in exactly
-  one of two ways, chosen per command as §2 describes:
+- Every command typed in a terminal goes through `pwrtmr`. `pwrtmr` reaches the engine in one of
+  two ways, chosen per command as §2 describes:
   - **Online:** over the core's session pipe (ADR 0006 §2), as one more same-user local client.
   - **Standalone:** by launching `powertamer.exe` once through its internal request channel
     (§3), waiting for it, and relaying its answer and exit code.
+- **Background by default.** No `pwrtmr` command opens a window, shows the settings window,
+  brings an already open settings window to the front, or takes keyboard focus, unless showing
+  the window is the command's stated purpose (`open`, `start --open`). An open settings window may
+  still refresh its content when a command changes a setting, as it does for any change.
 - The command-line grammar, help text, output formats, exit codes and reference documentation
   belong to `pwrtmr`. The user-facing command line of `powertamer.exe` shrinks to what Windows,
-  the installer, the logon task and developers must pass at startup (§8).
-- **Background by default.** No `pwrtmr` command opens a window, shows the settings window,
-  brings an already open settings window to the front, or takes keyboard focus, unless opening the
-  window is the command's stated purpose (`open`, `start --open`). An open settings window may
-  still refresh its content when a command changes a setting, as it does for any change.
+  the installer, the logon task and developers pass at startup (§9).
 - Code sharing: `pwrtmr` may depend on `powertamer-contracts` for the wire types, section and
   action identifiers, and the pipe client. It never depends on the engine crate.
 
@@ -94,152 +117,148 @@ requirements (2026-12-18, in French; translated):
 For each command, `pwrtmr`:
 
 1. Opens the session pipe `\\.\pipe\PowerTamer.Core.v1.s<session_id>`. If it opens, `pwrtmr`
-   verifies the server peer as ADR 0006 §2 requires, with the expected image being
-   `powertamer.exe` in `pwrtmr`'s own folder, then sends `hello` with client name `pwrtmr` and its
-   build version. A mismatched protocol or build answers exit 9 (§7). On success the command runs
-   **online**.
+   verifies the server peer as ADR 0006 §2 requires, with the expected image being the
+   `powertamer.exe` of its install folder (§11), then sends `hello` with client name `pwrtmr` and
+   its build version. A protocol or build mismatch answers exit 13 (§8). On success the command
+   runs **online**. A core in `updating_draining` still answers on its pipe and refuses what it
+   must with `update_in_progress`.
 2. If no pipe answers, the command runs **standalone**: `pwrtmr` sends the same request through
-   the internal channel (§3). `powertamer.exe` then decides, under its own locks, whether the
-   request can run without a core:
-   - if no core runs, it answers the request from saved state;
-   - if a core holds the singleton but its pipe is not answering yet (starting, stopping or
-     `updating_draining`), it answers `status=unavailable reason=core_not_answering`;
-   - if a core starts while it works, its existing recheck applies and it answers
-     `status=refused reason=core_running`.
+   the internal channel (§3). `powertamer.exe` then decides:
+   - if no core of this user runs, in this session or another, it answers the request from saved
+     state under its own locks (§3);
+   - if this session's core holds the singleton but its pipe does not answer yet (starting, or
+     stopping), it answers `core_not_answering`. `pwrtmr` retries the pipe, then the internal
+     channel, every 250 ms until the command's timeout, then exits 10;
+   - if a core of this user runs in another session, writes and offline actions answer
+     `core_running` (exit 5), as today's offline commands do through the exclusive configuration
+     lock; reads of saved settings still answer.
 3. A command that needs a running core (live state, transient actions, `watch`, lease hooks)
-   answers `status=not_running`, exit 6, when no core runs. `quit` and `status` are the exceptions
-   (§5, §6).
+   answers `not_running`, exit 10, when no core runs. `status`, `quit` and `start` handle "no
+   core" themselves (§5, §6).
 
-`pwrtmr` never writes a file to decide anything, and never falls back from online to standalone
-for a write: when a core runs, every write goes through the pipe, so it cannot race the core's own
-writes. This keeps the race rule in one place, the engine: offline writes happen only in
-`powertamer.exe`, only under the exclusive configuration lock, and only after it has checked that
-no core holds the singleton (the existing `edit_config_offline` rule, generalized to every
-section that standalone mode writes).
+`pwrtmr` never writes a file, and never falls back from online to standalone for a write once a
+pipe has answered: while a core runs, every write goes through the pipe, so it cannot race the
+core's own writes. A write made standalone goes to the same files the core reads at startup,
+with the same schema and revision handling, so the next core start picks it up; no live core
+existed to merge it into.
 
-A write made standalone is saved to the same files the core reads at startup, with the same
-schema and revision handling, so the next core start picks it up. Nothing has to merge it into a
-live core, because no core was running when it was written.
+Where "the exclusive configuration lock" is named in this ADR, it means the lock today's offline
+edits take: the configuration lease lock (`monitors.lock` beside the configuration files) that a
+running core holds shared for its whole run, plus any per-section lock the write needs (for
+example `keep-awake.lock`), in the ADR 0009 §3 lock order. A core that starts while a standalone
+write holds that lock waits for it, bounded by the standalone write's own bound (§3), instead of
+today's 200 ms; changing that wait is part of #358.
 
 ### 3. The internal request channel of `powertamer.exe`
 
-- `powertamer.exe --request` reads **one** request from standard input and writes **one**
-  response to standard output, then exits. The request and response are the ADR 0006 §2 JSON
-  envelopes (`type`, `id`, `method`, `params` / `ok`, `result`, `error_code`, `details`) without
-  the length prefix and without the handshake. Its exit code mirrors the response so that a
-  broken pipe still tells `pwrtmr` what happened (0 for `ok`, otherwise the §7 code).
+- `powertamer.exe --request` reads **one** request from standard input (at most 256 KiB, the
+  pipe's frame limit) and writes **one** response to standard output, then exits. The request and
+  response are the ADR 0006 §2 envelopes as `powertamer-contracts` defines them (`envelope`,
+  `id`, `correlation_id`, `method`, `params`; response `ok`, `result`, nested `error` with its
+  code and details), without the length prefix and without the handshake. The request also
+  carries `pwrtmr`'s build identity; a different build answers `version_mismatch`. Its exit code
+  mirrors the response (§8), so that a lost standard output still tells `pwrtmr` what happened.
+- In this mode `powertamer.exe` skips `AttachConsole`, opens no window and no tray icon, takes the
+  shared `update.lock` before anything else (answering `update_in_progress` if an exclusive holder
+  has it), never takes the singleton longer than today's offline commands do, and never starts a
+  core.
 - Methods it answers standalone:
-  - `section.get` and `section.list` on saved settings, marking every snapshot with
+  - `section.get` and `section.list` on saved settings, marking each snapshot with
     `"source": "saved"` and leaving live observations out;
-  - `section.patch` on the sections whose saved settings the core reads at startup, with the same
-    validation the core applies over the pipe (same code path), under the exclusive configuration
-    lock; a field whose validation needs live state answers `requires_core`;
-  - `section.action` for the actions that make sense without a core: `monitors.set_opt_in`,
-    `monitors.forget_record`, `keepAwake.set_enabled`, and the other `set_*` actions that only
-    write saved settings; any other action answers `requires_core`;
-  - offline-only methods for today's offline flags: `offline.list_monitors`,
-    `offline.restore_owned`, `offline.forget`, `offline.uninstall`, `offline.autostart`
-    (`on`/`off`/`status`), and `core.status` (whether a core holds the singleton in this session).
-- The channel is internal: it is documented in `docs/cli.md` under "Internal interface" as a
-  contract between the two programs of one build, not as a user command, and it may change with
-  any build. `pwrtmr` only calls the `powertamer.exe` of its own folder.
-- An internal launch **never opens a window** and never opens the settings window. It takes no
-  part in ADR 0006 §3's second-launch rule (#347), which applies only to a launch without
-  arguments. It never starts a core, never takes the singleton for longer than the existing
-  offline commands do, and never runs while it would make a second core: when a core runs, the
-  request either does not need the singleton or answers `core_running`.
-- Before launching `powertamer.exe`, `pwrtmr` takes the shared `update.lock` as every launch must
-  (ADR 0009 §3). If an exclusive holder has it, `pwrtmr` answers
-  `status=refused reason=update_in_progress`, exit 5. A process that holds the exclusive
-  `update.lock` (the updater, the installer) never calls `pwrtmr`.
+  - `section.patch` on the sections whose saved settings the core reads at startup, through the
+    same validation code the core applies over the pipe, under the exclusive configuration lock,
+    with a bound of 2 s on the lock wait; a field whose validation needs live state answers
+    `action_unavailable` with `requires_core`;
+  - `section.action` for actions that only write saved settings (`monitors.set_opt_in` with its
+    `wake_at_lock` flag, `keepAwake.set_enabled`, `general.set_locale`, `general.set_theme`); any
+    other action answers `requires_core`;
+  - offline methods for today's offline flags: `offline.list_monitors`, `offline.restore_owned`,
+    `offline.forget` (`record_id` or `all`), `offline.uninstall`, `offline.autostart`
+    (`on`/`off`/`status`), and `core.status` (whether a core holds the singleton in this session);
+  - `core.close_window`: post `WM_CLOSE` to this session's core window and wait for it to go,
+    exactly as the installer hook does, for a core whose pipe never answers (§5).
+- The channel is internal: `docs/cli.md` documents it under "Internal interface" as a contract
+  between the two programs of one build, not a user command, and it may change with any build.
+  Any same-user process can run it; like the pipe, it is not a security boundary (ADR 0006 §2),
+  and it validates every request as the pipe does.
 
-### 4. Command grammar
+### 4. Launching `powertamer.exe` from `pwrtmr`
 
-```text
-pwrtmr [global options] <command> [arguments]
-```
-
-Global options: `--json`, `--timeout <seconds>`, `--help`, `--version`, and the location options
-`--config-dir`, `--journal-dir`, `--log-dir`, which are passed to `powertamer.exe` in standalone
-mode and to `start`. With a core running, a location option answers
-`status=refused reason=core_running`, exit 5, because the running core's locations are fixed.
-
-Commands, by slice:
-
-| Command | Online (pipe) | Standalone (`--request`) | Slice |
-|---|---|---|---|
-| `status` | `section.get status` summary | `core.status`: `running=false` | #342 |
-| `quit [--no-wait]` | `section.action core.quit` (§5) | `status=not_running`, exit 0 | #342 |
-| `start [options]` | `status=already_running`, exit 0 | launches the core (§6) | #357 |
-| `sections` | `section.list` | `section.list`, saved settings | #343 |
-| `get <section> [<field>...]` | `section.get` | `section.get`, saved settings | #343 |
-| `set <section> <field>=<value>...` | `section.patch` `override` | `section.patch`, offline | #343 |
-| `reset <section> <field>...` | `section.patch` `inherit` | `section.patch`, offline | #343 |
-| `release <section> <field>...` | `section.patch` `release` | `requires_core` | #343 |
-| `actions [<section>]` | descriptors with `allowed` / `unavailable_reason` | `requires_core` | #343 |
-| `action <action_id> [<key>=<value>...]` | `section.action` | `section.action`, offline subset | #343 |
-| shortcuts (`pause`, `resume`, `keep-awake on\|off`, `monitors list\|opt-in\|opt-out\|forget`, `locale`, `theme`) | the matching action or patch | the matching offline method | #344, #358 |
-| `restore-owned`, `uninstall`, `forget`, `autostart on\|off\|status` | `restore-owned` and `uninstall` answer `core_running`, exit 5; `forget` uses `monitors.forget_record`; `autostart` runs standalone | the `offline.*` methods | #358 |
-| `open [<page>]` | launch or bring forward the settings window on a page (§6) | `status=not_running`, exit 6 | #359 |
-| `watch [<section>...]` | `events.subscribe`, one line or JSON object per event | `requires_core`, exit 6 | #345 |
-| `do` / `undo` | ADR 0006 `lease.*` hooks, unbound leases | `requires_core`, exit 6 | #346 |
-
-- `set`, `reset`, `release` and `action` accept `--expect-revision <n>` (`expected_revision`) and
-  `--profile <id>` (`profile_id`). Keyed resource entries, such as a monitor, take
-  `--resource <resource_id>`.
-- A value that parses as a JSON literal (number, `true`, `false`, `null`, quoted string, array,
-  object) is sent as that JSON value; anything else is sent as a string.
-- The generic verbs are the contract; shortcuts are thin aliases that expand to a generic verb and
-  print the same result. The `action` verb is named `action`, not `do`, because ADR 0006 §2
-  already gives `do` and `undo` to the lease hooks.
-- Unknown commands and malformed arguments answer the existing usage codes
-  (`missing_arg`, `invalid_arg`, `unknown_arg`, `conflicting_args`) with exit 2.
+- `pwrtmr` only launches the `powertamer.exe` of its install folder (§11), never through `PATH`,
+  with the working directory set to that folder.
+- It launches it with `CREATE_NO_WINDOW`, `STARTF_FORCEOFFFEEDBACK` (no busy cursor), an explicit
+  inherited-handle list holding only the standard handles it redirects, and, for `start`,
+  `DETACHED_PROCESS` and `CREATE_BREAKAWAY_FROM_JOB`, so that a core started from an agent's job
+  object does not die with that job without restoring monitors. If the job forbids breakaway,
+  `start` refuses with `job_no_breakaway`, exit 5, rather than start a core that may be killed.
+- Every internal launch carries an argument (`--request`, or `--background` for `start`), so none
+  of them triggers the second-launch rule (§9).
 
 ### 5. `quit`
 
 ```text
-pwrtmr quit [--timeout <seconds>] [--no-wait]
+pwrtmr quit [--require-clean] [--timeout <seconds>] [--no-wait]
 ```
 
 - **No core:** prints `status=not_running` and exits 0, so that scripts can call it
   unconditionally.
 - **Core running:** `pwrtmr` records the core's process ID from the pipe
-  (`GetNamedPipeServerProcessId`) and opens it with `SYNCHRONIZE`, then sends `section.action`
-  `core.quit` with `params: {}`.
-- The core runs **one quit routine** shared by the tray's Quit, `WM_CLOSE`, `core.quit` and
-  ADR 0009 install step 3: stop keep-awake, then the bounded restoration of eligible owned
-  monitors of ADR 0005 §4. It answers the request **after** restoration and **before** closing
-  its listeners, with:
+  (`GetNamedPipeServerProcessId`), opens it with `SYNCHRONIZE`, then sends `section.action`
+  `core.quit` with `params: {}` or `{ "require_clean": true }`.
+- The core runs **one quit routine**, shared by the tray's Quit, `WM_CLOSE`, `core.quit` and the
+  updater's install step 3 (ADR 0009 §3):
+  1. Enter `quitting`: refuse new writes, actions and lease acquisitions with
+     `action_unavailable` / `quit_in_progress`.
+  2. Stop keep-awake and run the bounded restoration of eligible owned monitors (ADR 0005 §4;
+     today 10 s for workers).
+  3. Compute the outcome:
 
-  ```json
-  {
-    "restoration": "complete" | "none_owned" | "incomplete",
-    "unresolved_records": 0,
-    "workers_in_flight": 0
-  }
-  ```
+     ```json
+     {
+       "restoration": "complete" | "none_owned" | "restored_unverified" | "incomplete" | "unavailable",
+       "unresolved_records": 0,
+       "workers_in_flight": 0
+     }
+     ```
 
-  then removes its tray icon, closes its pipe listeners and the settings window, and exits.
-- `pwrtmr` then waits for the process handle (unless `--no-wait`) and prints, for example,
-  `status=stopped restoration=complete`:
+     `none_owned` means the core held the monitor gate and owned nothing; `unavailable` means it
+     did not hold the gate, so it could not restore or check (never reported as `none_owned`).
+  4. If `require_clean` is set and the outcome is not `complete` or `none_owned`, leave
+     `quitting`, keep running, and answer `action_unavailable` / `restoration_not_clean` with the
+     outcome in `details`. The updater uses this mode to abort with the application intact.
+  5. Otherwise close `powertamer-ui` and wait for its process to exit (bounded, 5 s), answer the
+     request with the outcome, remove the tray icon, close the pipe listeners and exit.
+- Every quit request that arrives while the routine runs, from `pwrtmr`, the tray or `WM_CLOSE`,
+  joins it and gets the same answer. Only the first request's `require_clean` counts; a later
+  request that asks for a stricter mode than the running one gets `quit_in_progress` with the
+  running mode in `details`.
+- `pwrtmr` waits for the process handle and prints, for example,
+  `status=stopped restoration=complete`. `--no-wait` returns once the answer arrives, without
+  waiting for the process to end.
 
   | Outcome | Output | Exit |
   |---|---|---|
+  | No core | `status=not_running` | 0 |
   | Stopped; `complete` or `none_owned` | `status=stopped restoration=<value>` | 0 |
-  | Stopped; `incomplete`, unresolved records or workers in flight | `status=stopped restoration=incomplete unresolved=<n> workers_in_flight=<n>` | 4 |
-  | Answer lost but the process ended (pipe closed early, second concurrent `quit`) | `status=stopped restoration=unknown` | 3 |
-  | Core refused (`action_unavailable`, e.g. `update_in_progress`) | `status=refused reason=<reason>` | 5 |
-  | No answer or no exit within the timeout | `status=timeout stage=restoring\|exiting` | 8 |
-  | Core answers `module_unimplemented` or `unknown_method` (older build) | `status=unsupported reason=<code>` | 9 |
+  | Stopped; `restored_unverified` | `status=stopped restoration=restored_unverified` | 3 |
+  | Stopped; `incomplete` or `unavailable`, or workers in flight | `status=stopped restoration=<value> unresolved=<n> workers_in_flight=<n>` | 4 |
+  | Answer lost but the process ended | `status=stopped restoration=unknown` | 3 |
+  | Not stopped: `require_clean` and not clean | `status=refused reason=restoration_not_clean restoration=<value>` | 5 |
+  | Not stopped: other refusal (`update_in_progress`, stricter mode already running) | `status=refused reason=<reason>` | 5 |
+  | No answer or no exit within the timeout | `status=timeout stage=restoring\|exiting` | 12 |
+  | Core answers `unknown_method` or `module_unimplemented` | `status=unsupported reason=<code>` | 13 |
 
-- The default timeout is **45 s**: the installer hook's 30 s for restoration plus 10 s for the
-  process to exit, plus a margin.
-- A second `quit` while one is running gets `action_unavailable` with `quit_in_progress`; it
-  waits for the same process to end and reports `restoration=unknown`, exit 3.
-- The installer hook and the updater keep their `WM_CLOSE` path. They may call `pwrtmr quit`
-  (before taking the exclusive `update.lock`) once the installed `pwrtmr.exe` supports it, falling
-  back to `WM_CLOSE` on exit 9 for older builds. The updater's abort rule reads the same outcome:
-  anything but `complete` or `none_owned` aborts the update.
+- The default timeout is 30 s, the installer hook's window: the core's 10 s worker budget, the
+  settings window's 5 s, and margin for the process to exit.
+- **A core that never answers on its pipe** (starting, hung, or its pipe name taken): after the
+  timeout, `pwrtmr quit` falls back to the internal `core.close_window`, which posts `WM_CLOSE` as
+  the installer does; it reports `restoration=unknown`, exit 3, because `WM_CLOSE` returns no
+  outcome.
+- **Who uses it:** the updater runs inside the core and calls the routine directly with
+  `require_clean`, keeping ADR 0009 §3's order (exclusive `update.lock` first, then the stop).
+  The NSIS installer hook may call the installed `pwrtmr quit --require-clean` while it holds the
+  exclusive `update.lock`, because `pwrtmr` takes no lock; when the installed build has no
+  `pwrtmr.exe` (older builds), or `pwrtmr` exits 13, the hook keeps its `WM_CLOSE` path.
 
 ### 6. `start`
 
@@ -247,197 +266,289 @@ pwrtmr quit [--timeout <seconds>] [--no-wait]
 pwrtmr start [--no-wait] [--timeout <seconds>] [launch options]
 ```
 
-- `start` launches the `powertamer.exe` of its own folder, detached, with no console and no
-  window, and with only the startup arguments this ADR keeps (§8). It never searches `PATH`.
-- With a core already running it launches nothing and prints `status=already_running`, exit 0.
-  It does not trigger the second-launch rule.
-- By default it waits until the new core answers the handshake (default timeout 15 s), then
-  prints `status=started core_version=<semver>`; on timeout, `status=timeout stage=starting`,
-  exit 8. `--no-wait` returns once the process is created.
+- With a core already answering, `start` launches nothing and prints `status=already_running`,
+  exit 0.
+- Otherwise it launches `powertamer.exe --background` (§4), plus the location options and any
+  startup input decision 2 adds. `--background` means: start the core if none runs; if one
+  already runs (a race with another launch), exit at once with `already_running`, never opening
+  or focusing the settings window.
+- By default it waits until the core answers the handshake (default timeout 15 s), then prints
+  `status=started core_version=<semver>`; on timeout, `status=timeout stage=starting`, exit 12.
+  `--no-wait` returns once the process exists.
 - Launch options fall into three kinds:
   - **Saved settings** (`--set <section>.<field>=<value>`, and shortcuts such as
-    `--keep-awake on`): written through the standalone channel **before** the launch, so the core
-    starts with them and no window exists where it runs without them. They are persistent; the
-    help says so.
+    `--keep-awake on`): written through the internal channel **before** the launch, so the core
+    starts with them. They persist; the help says so.
   - **Transient state that must hold from the core's first decision** (today only `--paused`):
     ADR 0004 starts a core in `Away` at once when the session is locked or remote, so a pause sent
-    after the handshake can arrive too late. How this reaches the core is owner decision 2.
-  - **After start** (`--open [<page>]`): the `open` request of §6a, sent over the pipe once the
-    core answers.
+    after the handshake can arrive too late. How it reaches the core is owner decision 2.
+  - **After start** (`--open [<page>]`): the `open` request of §7, sent once the core answers.
 - One-off debug tier overrides (`tiers.override_*`) are not launch options; they stay `action`
   commands on a running core.
 
-### 6a. `open`
+### 7. `open`
 
 ```text
 pwrtmr open [<page>]
 ```
 
 - `<page>` is one of the settings window's pages, which are section identifiers (`status`,
-  `general`, `keepAwake`, `tiers`, `monitors`); without it the window opens where it would
-  from the tray.
-- `pwrtmr` sends a new core request, `section.action` `core.open_ui` with
+  `general`, `keepAwake`, `tiers`, `monitors`); without it the window opens where it would from
+  the tray.
+- `pwrtmr` sends `section.action` `core.open_ui` (in the `status` section) with
   `params: { "page"?: string }`. The core launches `powertamer-ui` on that page, or, if it is
-  already open, tells it to show that page and come to the front. ADR 0006 §3's second-launch
-  rule (#347) uses the same request without a page.
-- Because `open`'s purpose is to show the window, it is the one command allowed to take focus.
-  `pwrtmr` calls `AllowSetForegroundWindow` for the settings window's process before it asks, since
-  Windows lets a background process come forward only with that permission.
-- With no core running, `open` answers `status=not_running`, exit 6; `pwrtmr start --open` starts
-  the core first. An unknown page answers `unknown_section`, exit 7.
+  already open, sends it a "show page" signal so it shows that page and comes forward. The
+  second-launch rule (#347) uses the same action without a page. During an update the action
+  answers `update_in_progress`.
+- `open` and `start --open` are the only commands allowed to bring the window forward. `pwrtmr`
+  calls `AllowSetForegroundWindow` for the **core's** process (known from the pipe) before it
+  asks, and the core passes the right on to `powertamer-ui` when it launches or signals it.
+  Windows grants that right only while `pwrtmr` itself may set the foreground; when it may not (an
+  agent running in the background), the window opens or switches page without taking focus, and
+  `open` reports `focused=false`, exit 0.
+- With no core running, `open` answers `not_running`, exit 10; `pwrtmr start --open` starts the
+  core first. An unknown page answers `unknown_section`, exit 11.
 
-### 7. Output and exit codes
+### 8. Command grammar, output and exit codes
 
-- **Default output:** one record per line, space-separated `key=value` pairs with
-  language-neutral codes, as today's offline commands print. A value that contains a space, `=`,
-  `"` or a control character is written as a JSON string literal.
-- **`--json`:** standard output carries exactly one JSON object
+```text
+pwrtmr [global options] <command> [arguments]
+```
+
+Global options: `--json`, `--timeout <seconds>`, `--help`, `--version`, and the location options
+`--config-dir`, `--journal-dir`, `--log-dir`, passed to `powertamer.exe` in standalone mode and to
+`start`. With a core running, a location option answers `status=refused reason=core_running`,
+exit 5, because the running core's locations are fixed. On non-stable builds, `--mock-pipe <tag>`
+targets an isolated mock core (ADR 0018) instead of the real one, for tests.
+
+| Command | Online (pipe) | Standalone (`--request`) | Slice |
+|---|---|---|---|
+| `status` | `section.get status` summary, `running=true` | `core.status`: `running=false` | #342 |
+| `quit` | `core.quit` (§5) | `status=not_running`, exit 0 | #342 |
+| `start` | `status=already_running`, exit 0 | launches the core (§6) | #357 |
+| `open [<page>]` | `core.open_ui` (§7) | `not_running`, exit 10 | #359 |
+| `sections` | `section.list` | `section.list`, saved | #343 |
+| `get <section> [<field>...]` | `section.get` | `section.get`, saved | #343 |
+| `set <section> <field>=<text> \| <field>:=<json>...` | `section.patch` `override` | `section.patch`, saved | #343 |
+| `reset <section> <field>...` | `section.patch` `inherit` | `section.patch`, saved | #343 |
+| `release <section> <field>...` | `section.patch` `release` | `requires_core`, exit 10 | #343 |
+| `actions [<section>]` | descriptors with `allowed` / `unavailable_reason` | `requires_core`, exit 10 | #343 |
+| `action <action_id> [<key>=<text> \| <key>:=<json>...]` | `section.action` | offline subset (§3) | #343 |
+| shortcuts: `pause`, `resume`, `keep-awake on\|off`, `locale`, `theme`, `monitors list`, `monitors opt-in\|opt-out <resource_id> [--wake-at-lock true\|false]` | matching action or patch | matching offline method | #344, #358 |
+| `restore-owned`, `uninstall`, `forget <record_id\|all>` | refuse `core_running`, exit 5 (as today) | `offline.*` methods | #358 |
+| `autostart on\|off\|status` | runs standalone (no core state) | `offline.autostart` | #358 |
+| `watch [<section>...]` | `events.subscribe`; one line or JSON object per event | `requires_core`, exit 10 | #345 |
+| `do` / `undo` | ADR 0006 `lease.*` hooks, unbound leases | `requires_core`, exit 10 | #346 |
+
+- **Values:** `field=value` always sends a string; `field:=<json>` sends a JSON value (number,
+  `true`, `false`, `null`, array, object, or a quoted string). PowerShell 5.1 strips embedded
+  quotes from native arguments, so the string form never depends on quoting.
+- `set`, `reset`, `release` and `action` accept `--expect-revision <n>` (`expected_revision`) and
+  `--profile <id>` (`profile_id`). A keyed resource entry, such as a monitor, takes
+  `--resource <resource_id>`, and `pwrtmr` builds the patch key the section's contract in
+  `powertamer-contracts` defines for that entry; `docs/cli.md` shows each shape.
+- The generic verbs are the contract; shortcuts are thin aliases that expand to a generic verb.
+  The action verb is `action`, not `do`, because ADR 0006 §2 gives `do` and `undo` to the lease
+  hooks. `forget <record_id|all>` is the journal command of ADR 0005 and stays standalone; the
+  online `monitors.forget_record` (by resource) is reached with `action`.
+- `monitors list` prints the same keys in both modes where they exist, plus `source=live` or
+  `source=saved`; `docs/cli.md` lists both shapes.
+- Unknown commands and malformed arguments answer the existing usage codes (`missing_arg`,
+  `invalid_arg`, `unknown_arg`, `conflicting_args`) with exit 2.
+
+**Output.**
+
+- Default: one record per line, space-separated `key=value` pairs with language-neutral codes, as
+  today's offline commands print. A value that contains a space, `=`, `"`, `\` or a control
+  character is written as a JSON string literal.
+- `--json`: standard output carries exactly one JSON object
   (`{"status": ..., "reason"?: ..., "result"?: ..., "details"?: ...}`), or one object per line for
   `watch`. Core `details` pass through unchanged.
 - Diagnostics go to standard error; scripts read standard output only.
 - Help (`--help`, `<command> --help`) is localized through the en and fr catalogs (ADR 0003,
   ADR 0010). Machine output is never localized.
-- Exit codes, shared by every command:
 
-  | Code | Meaning |
-  |---|---|
-  | 0 | Done |
-  | 1 | Failed: an operating-system call or unexpected error |
-  | 2 | Usage: unknown command, missing or invalid argument |
-  | 3 | Done but unverified (restoration not verified, quit answer lost) |
-  | 4 | Incomplete: done in part, something left unresolved |
-  | 5 | Refused: the current state forbids it (`core_running`, `action_unavailable`, `revision_conflict`, lock busy, `update_in_progress`, `unauthorized_writer`) |
-  | 6 | Needs a running core, or the core does not answer (`not_running`, `core_not_answering`, `requires_core`) |
-  | 7 | Rejected value (`invalid_params`, `out_of_bounds`, `invariant_violation`, `unknown_section`, unknown action) |
-  | 8 | Timed out |
-  | 9 | Incompatible or unsupported (`version_mismatch`, peer check failed, `unknown_method`, `module_unimplemented`) |
+**Exit codes.** Codes 0 to 5 are shared by every command and keep today's meanings; 6 to 9 are
+left to command-specific outcomes (today only `uninstall`'s combined outcomes, unchanged); new
+shared outcomes start at 10.
 
-  Today's offline commands keep their meanings for 0 to 5. The `--autostart` failure that exits 6
-  today becomes 1 under `pwrtmr`, since 6 now means "needs a running core".
+| Code | Meaning |
+|---|---|
+| 0 | Done |
+| 1 | Failed: an operating-system call, a failed write, or an unexpected error (`internal_error`) |
+| 2 | Usage: unknown command, missing or invalid argument |
+| 3 | Done but unverified (restoration not verified, quit answer lost) |
+| 4 | Incomplete: done in part, something left unresolved (`degraded` with partial write outcomes) |
+| 5 | Refused: the current state forbids it (`core_running`, `action_unavailable` for a state reason, `revision_conflict`, `unauthorized_writer`, `lease_conflict`, `queue_full`, lock busy, `update_in_progress`, `quit_in_progress`) |
+| 6–9 | Command-specific (documented per command; `uninstall` keeps 6 to 9) |
+| 10 | Needs a running core, or the core does not answer (`not_running`, `core_not_answering`, `requires_core`) |
+| 11 | Rejected value (`invalid_params`, `out_of_bounds`, `invariant_violation`, `unknown_section`, `action_unavailable` / `unknown_action`) |
+| 12 | Timed out (`timeout`, `cancelled`, or a wait that ran out) |
+| 13 | Incompatible or unsupported (`version_mismatch`, peer check failed, `unknown_method`, `action_unavailable` / `module_unimplemented`) |
 
-### 8. What `powertamer.exe` keeps on its own command line
+Mapping: `pwrtmr` maps by `error.code`; for `action_unavailable` it maps by `unavailable_reason`
+as the table shows, and any reason it does not know maps to 5. Two changes against today's flags:
+the `--autostart` failure that exits 6 becomes 1, and a failed write of `--keep-awake`,
+`--opt-in`/`--opt-out` or `--forget` that exits 4 becomes 1, since 4 now means "done in part".
 
-- No arguments: start the core (logon task, installer, `pwrtmr start`). With a core already
-  running, the ADR 0006 §3 second-launch rule applies (#347).
-- `--version`: ADR 0009 §1 build identity, used by release checks. `pwrtmr --version` prints its
-  own identity line in the same format and, online, the core's.
-- `--config-dir`, `--journal-dir`, `--log-dir`: startup locations for development and tests.
+### 9. What `powertamer.exe` keeps on its own command line
+
+- No arguments: start the core (logon task, installer, Start menu). The ADR 0006 §3
+  second-launch rule applies **only to this form**: launched without arguments while a core runs,
+  it asks that core to open or focus the settings window (#347).
+- `--background`: start the core for `pwrtmr start`; never opens or focuses a window (§6).
 - `--request`: the internal channel (§3).
+- `--version`: ADR 0009 §1 build identity, used by release checks. `pwrtmr --version` prints its
+  own line in the same format and, online, the core's.
+- `--config-dir`, `--journal-dir`, `--log-dir`: startup locations for development and tests.
 - The mock options (`--mock`, `--mock-pipe`, `--mock-profile`, `--mock-state`, `--tray`), which
   the settings window's mock launcher and the development scripts pass (ADR 0018, 0028, 0029).
 - `--help`: a short text that names `pwrtmr` for commands.
-- Any startup argument owner decision 2 adds.
+- Any startup input owner decision 2 adds.
 
 The old offline action flags leave the user-facing surface of `powertamer.exe`; owner decision 1
 says when. The logon task keeps launching `powertamer.exe` with no arguments; the autostart code
 already rejects a task that carries `<Arguments>`.
 
-### 9. Reference documentation
+### 10. Agent use
+
+The command line serves setup, state and automation; it is not evidence that the interface works.
+Which to use depends on the goal:
+
+- **Reaching a state or a page** (start the core, set a setting, open the Monitors page to take a
+  screenshot of it): an agent may use `pwrtmr`, including `open <page>`.
+- **Testing what the interface does** (a button, a toggle, a dialog, keyboard navigation, what a
+  person sees after an action): the agent drives the real settings window as a person would, by
+  clicking and typing, and takes its screenshots there. Setting the same value with `pwrtmr` does
+  not test the control.
+
+This rule lands in `apps/ui/AGENTS.md` and in `docs/cli.md` with the `open` slice (#359).
+
+### 11. Packaging and reaching `pwrtmr`
+
+- `pwrtmr.exe` is a new binary target in the same workspace, with the same release profile. It
+  ships in the portable ZIP, the NSIS installer's file list, and the signed manifest's `files[]`
+  (ADR 0034 §2). Its build identity follows ADR 0009 §1.
+- Its install folder is the ADR 0034 install folder, or the subfolder owner decision 3D names;
+  `pwrtmr` finds `powertamer.exe` relative to its own path, never through `PATH`.
+- While a `pwrtmr` process runs, its file is in use; the updater's swap treats an in-use
+  `pwrtmr.exe` like any other file it cannot replace (fail closed, ADR 0009 §3). `pwrtmr` commands
+  are short, except `watch` and `do`, which a swap must wait for or end through the core.
+
+### 12. Reference documentation
 
 - `docs/cli.md` is the user reference: synopsis, every command and option, output keys, and the
   exit-code table. Its command part is generated from `pwrtmr`'s command table, and its section,
   field and action part from `powertamer-contracts`. A CI step regenerates it and fails on any
   difference, without network or LLM.
-- `docs/cli.md` has a separate "Internal interface" part for §3, marked as not a user command.
-- The README's command examples and `docs/releasing.md` point to `pwrtmr`.
-
-### 10. Packaging
-
-- `pwrtmr.exe` is a new binary target built in the same workspace, release-profile identical to
-  the other binaries. It ships in the portable ZIP, in the NSIS installer's file list, and in the
-  signed manifest's `files[]` (ADR 0034 §2: a file joins `files[]` only after the installer installs
-  and removes it). Its build identity follows ADR 0009 §1.
-- How `pwrtmr` is reached from a terminal is owner decision 3.
+- `docs/cli.md` has a separate "Internal interface" part for §3 and the internal arguments of
+  §9, marked as not user commands, and the agent rule of §10.
+- The README's command examples, `crates/powertamer/README.md` and `docs/releasing.md` point to
+  `pwrtmr`.
 
 ## Rejected alternatives
 
 - **Keep every command in `powertamer.exe`.** The release build is a GUI-subsystem program, so
-  terminals don't wait for it and exit codes are lost; switching it to the console subsystem would
+  terminals don't wait for it without workarounds; switching it to the console subsystem would
   flash a console window at every logon start.
 - **A `powertamer.com` twin beside `powertamer.exe`.** `cmd` prefers `.com` when the extension is
   omitted, but PowerShell resolution, the logon task and the installer handle the pair
   inconsistently, and two programs with one name confuse support.
 - **`pwrtmr` with its own copy of the engine's offline code** (validation, locks, journal).
-  Rejected by the owner's principle: two implementations of one rule drift, and the UI and the CLI
-  could disagree on what is valid.
+  Rejected by the owner's principle: two implementations of one rule drift, and the settings
+  window and the command line could disagree on what is valid.
 - **`pwrtmr` writing configuration files directly while a core runs.** It would race the core's
-  writes and bypass its validation; writes go through the pipe instead.
-- **Parsing today's `key=value` output of the offline flags inside `pwrtmr`.** It works for a
-  first slice, but every new offline method would need its own parser; one JSON request channel
-  reuses the protocol's own envelopes and error codes.
+  writes and bypass its validation.
+- **Parsing today's `key=value` output of the offline flags inside `pwrtmr`.** Every new offline
+  method would need its own parser; one request channel reuses the protocol's envelopes and error
+  codes.
+- **`pwrtmr` taking `update.lock`.** It would put lock code in the interpreter, and an installer
+  holding the exclusive lock could not call `pwrtmr quit`; the `powertamer.exe` it launches takes
+  the lock instead.
+- **Sniffing JSON in `field=value`.** A string field could never be set to `123`, `true` or
+  `null` from PowerShell 5.1.
 
 ## Consequences
 
 - One grammar, one output contract and one exit-code table for every terminal command, whatever
   mode it runs in.
-- The engine keeps sole ownership of validation and files; `pwrtmr` can be tested against the mock
-  core and a fake `--request` runner without Windows hardware.
-- `powertamer.exe` gains one internal method family (`--request`) and loses its user-facing
-  offline flags. Every mention of those flags must move: README, `docs/releasing.md`, the release
-  notes template in `.github/workflows/release.yml`, the tray message
-  `tray-status-autostart-uninstall-retry` (en and fr), the settings mockup, and tests.
-- The real core must implement `core.quit` and the shared quit routine with an outcome (#342), and
-  `core.open_ui`, which the second-launch rule (#347), `open` and `start --open` share (#359).
-- Every slice tests the background rule: with the settings window open, its commands leave the
-  window where it is and the foreground window unchanged. The quit slice (#342) also tests that
-  `quit` closes the window without bringing it forward first.
+- The engine keeps sole ownership of validation, locks and files; `pwrtmr` can be tested against
+  the mock core (`--mock-pipe`) and a fake `--request` runner without Windows hardware.
+- `powertamer.exe` gains the internal channel and the `--background` form, and loses its
+  user-facing offline flags. Every mention of those flags moves: README,
+  `crates/powertamer/README.md`, `docs/releasing.md`, the release notes template in
+  `.github/workflows/release.yml`, the tray message `tray-status-autostart-uninstall-retry` (en
+  and fr), the settings mockup, and tests.
+- The real core must implement `core.quit` and the shared quit routine with its outcome and
+  `require_clean` mode (#342), and `core.open_ui` with the "show page" signal, shared by #347,
+  `open` and `start --open` (#359). The core's startup wait on the configuration lock grows from
+  200 ms to the standalone write bound (#358).
+- Every slice tests the background rule: with the settings window open and another program in
+  front, its commands leave the foreground window unchanged and do not move the settings window.
+  The quit slice (#342) also tests that `quit` closes the window without bringing it forward
+  first.
 - A standalone command costs one short `powertamer.exe` launch; online commands cost one pipe
   round trip.
-- ADR 0009 §1's list of programs that print `--version` gains `pwrtmr`; its `update.lock` rule
-  covers `pwrtmr` through §3.
 
 ## Claims to verify
 
 1. A GUI-subsystem `powertamer.exe` launched by `pwrtmr` with redirected standard handles
-   (`STARTF_USESTDHANDLES`, no console, `CREATE_NO_WINDOW`) writes to those handles, and its
-   `AttachConsole(ATTACH_PARENT_PROCESS)` call neither fails the write nor replaces the handles.
+   (`STARTF_USESTDHANDLES`, `CREATE_NO_WINDOW`) writes to those handles when `--request` skips
+   `AttachConsole`.
 2. `pwrtmr` launched from PowerShell 5.1 and 7, `cmd` and Windows Terminal waits and sets
-   `$LASTEXITCODE` / `%ERRORLEVEL%`.
+   `$LASTEXITCODE` / `%ERRORLEVEL%`, and shows no busy cursor during standalone commands.
 3. `GetNamedPipeServerProcessId` plus `OpenProcess(SYNCHRONIZE)` gives `pwrtmr` a handle it can
    wait on for a core of the same user and session.
-4. The core can answer `core.quit` after restoration and before closing its listeners without
-   blocking its message loop, within ADR 0005 §4's bounds.
-5. The core's startup takes its shared lease on the configuration lock before it reads the saved
-   settings that standalone mode writes, so a write in progress finishes before the core reads.
-6. A `pwrtmr start` from a locked or remote session with `--paused` reaches the core before its
-   first tier decision under the mechanism the owner picks.
+4. The core can run the quit routine, answer, and only then close its listeners without blocking
+   its message loop beyond ADR 0005 §4's bounds; concurrent quits from the tray and the pipe get
+   one answer.
+5. With the core's startup wait extended (§2), a core started during a standalone write starts
+   with the written settings and never runs with its configuration unavailable.
+6. `CREATE_BREAKAWAY_FROM_JOB` lets a core started from a terminal or agent job survive the job's
+   end; when the job forbids it, `start` refuses as §4 says.
 7. With the settings window open and another program in the foreground, commands other than
-   `open` leave the foreground window unchanged, and `open` brings the settings window forward
-   (`AllowSetForegroundWindow` granted by `pwrtmr`).
-8. The NSIS installer installs and removes `pwrtmr.exe`, and the CI check of ADR 0034 §2 sees it
-   in both `files[]` and the installer list.
+   `open` leave the foreground unchanged; `open` brings the window forward when `pwrtmr` holds
+   the foreground right, and reports `focused=false` otherwise.
+8. A `pwrtmr start --paused` from a locked or remote session holds the pause from the core's
+   first tier decision under the mechanism the owner picks.
+9. The NSIS installer installs and removes `pwrtmr.exe` (in its subfolder under decision 3D), and
+   the ADR 0034 §2 CI check sees it in both `files[]` and the installer list.
 
 ## Owner decision needed
 
 1. **The old offline flags of `powertamer.exe`** (`--list-monitors`, `--opt-in`, `--opt-out`,
    `--keep-awake`, `--restore-owned`, `--autostart`, `--uninstall`, `--forget`).
    - **A. Remove them in the slice that adds their `pwrtmr` commands (#358). Recommended.** No
-     release is published yet (the repository has none), so nothing outside this repository can
-     depend on them; every caller inside it moves in the same PR. One way to do each thing from
-     the first release on.
+     release is published, so nothing outside this repository depends on them; every caller
+     inside it moves in the same PR. One way to do each thing from the first release on.
    - **B. Keep them one release as hidden aliases** that print a deprecation line on standard
      error, then remove them. Costs a second parser and help text for a release, for users who
      don't exist yet.
    - **C. Keep both surfaces permanently.** Two documented ways to do the same thing, which the
      owner's principle rules out.
 2. **How `start --paused` reaches the core.**
-   - **A. Over the pipe after the core answers.** No new startup argument, but a core started in a
+   - **A. Over the pipe after the core answers.** No new startup input, but a core started in a
      locked or remote session may already be in `Away` when the pause arrives.
-   - **B. A new startup argument for every launch option.** No gap, but `powertamer.exe` grows a
-     second option surface that duplicates `pwrtmr`'s.
-   - **C. Hybrid. Recommended.** Saved settings are written before launch (§6), `--open` goes over
-     the pipe, and only transient state that must hold from the first decision gets an internal
-     startup argument; today that is `powertamer.exe --start-paused`, documented under "Internal
-     interface", not for users.
-3. **How a terminal finds `pwrtmr`.**
+   - **B. A startup input for every launch option.** No gap, but `powertamer.exe` grows a second
+     option surface that duplicates `pwrtmr`'s.
+   - **C. Hybrid. Recommended.** Saved settings are written before launch (§6), `--open` goes
+     over the pipe, and only transient state that must hold from the first decision gets an
+     internal startup input; today that is `powertamer.exe --background --start-paused`,
+     documented under "Internal interface". It amends ADR 0004's startup resolution: a core started
+     paused resolves its first tier as paused.
+3. **How a terminal finds `pwrtmr`.** Any folder added to the user's `PATH` is user-writable, so
+   every process of that user, elevated ones included, then searches a folder that same-user code
+   can write to; and NSIS can truncate a long `PATH`.
    - **A. The installer adds the install folder to the user's `PATH`** and removes it on uninstall.
-     **Recommended:** `pwrtmr quit` works in any terminal, which is what agents and scripts expect.
-     `powertamer.exe` and `powertamer-ui.exe` also become reachable by name, which is harmless.
-   - **B. Nothing on `PATH`.** Scripts call
-     `& "$env:LOCALAPPDATA\PowerTamer\pwrtmr.exe"` (or the chosen install folder); no change to
-     the user's environment.
-   - **C. A checkbox in the installer**, on by default. Most flexible, one more installer page
-     and test case.
+     `pwrtmr quit` works in any terminal, but `powertamer.exe`, `powertamer-ui.exe` and
+     `uninstall.exe` also become reachable by name.
+   - **B. Nothing on `PATH`.** Scripts call the full path, for example
+     `& "$env:LOCALAPPDATA\PowerTamer\pwrtmr.exe"`. No change to the user's environment.
+   - **C. A checkbox in the installer** for A, on by default. One more installer page and test.
+   - **D. A `cli\` subfolder holding only `pwrtmr.exe`, added to the user's `PATH`.
+     Recommended.** `pwrtmr` works in any terminal and is the only PowerTamer program reachable
+     by name; the `PATH` risk above remains but is limited to one folder PowerTamer installs and
+     removes.
 4. **Default output for people.**
    - **A. Language-neutral `key=value` lines, plus `--json`. Recommended:** the same text for
      scripts and people, nothing to translate but the help, and it matches today's offline
