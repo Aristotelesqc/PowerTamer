@@ -126,15 +126,33 @@ pub fn valid_profile_name(name: &str) -> bool {
 /// isolation marks a translation can insert. Names OpenRGB lists are checked with
 /// [`valid_profile_name`] only.
 pub fn valid_capture_name(name: &str) -> bool {
-    const RESERVED: [&str; 4] = ["CON", "PRN", "AUX", "NUL"];
-    let stem = name.split('.').next().unwrap_or_default().trim_end();
-    let device = RESERVED
-        .iter()
-        .any(|reserved| stem.eq_ignore_ascii_case(reserved))
+    // Compared as whole strings, never sliced by bytes: a name may hold multibyte characters.
+    // Device names per Microsoft's file naming rules, with an extension too ("nul.txt").
+    let stem = name
+        .split('.')
+        .next()
+        .unwrap_or_default()
+        .trim_end()
+        .to_ascii_uppercase();
+    let device = matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
         || ["COM", "LPT"].iter().any(|prefix| {
-            stem.len() == 4
-                && stem[..3].eq_ignore_ascii_case(prefix)
-                && stem[3..].chars().all(|c| c.is_ascii_digit() && c != '0')
+            stem.strip_prefix(prefix).is_some_and(|rest| {
+                matches!(
+                    rest,
+                    "0" | "1"
+                        | "2"
+                        | "3"
+                        | "4"
+                        | "5"
+                        | "6"
+                        | "7"
+                        | "8"
+                        | "9"
+                        | "\u{B9}"
+                        | "\u{B2}"
+                        | "\u{B3}"
+                )
+            })
         });
     valid_profile_name(name)
         && name.trim() == name
@@ -145,8 +163,10 @@ pub fn valid_capture_name(name: &str) -> bool {
                 || matches!(
                     c,
                     '\u{00AD}'
+                        | '\u{061C}'
+                        | '\u{180E}'
                         | '\u{200B}'..='\u{200F}'
-                        | '\u{202A}'..='\u{202E}'
+                        | '\u{2028}'..='\u{202E}'
                         | '\u{2060}'..='\u{2064}'
                         | '\u{2066}'..='\u{2069}'
                         | '\u{FEFF}'
@@ -583,8 +603,11 @@ mod tests {
             "PowerTamer capture 1",
             "Nuit éteint",
             "a.b",
-            "COM0",
+            "COM10",
             "CONSOLE",
+            "a€",
+            "a€.txt",
+            "€abc",
         ] {
             assert!(valid_capture_name(name), "{name}");
         }
@@ -597,6 +620,11 @@ mod tests {
             "nul.txt",
             "Com1",
             "lpt9",
+            "COM0",
+            "lpt0",
+            "COM\u{B9}",
+            "x\u{061C}y",
+            "x\u{2028}y",
             "name.",
             " name",
             "name ",

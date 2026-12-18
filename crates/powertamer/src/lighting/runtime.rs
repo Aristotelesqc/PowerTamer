@@ -584,6 +584,12 @@ impl<B: Backend> Engine<B> {
                 self.pending_restore = config.base_profile.clone();
             }
         }
+        if self.pending_restore.is_some()
+            && let Some(base) = &config.base_profile
+        {
+            // A debt is always paid with the base profile chosen now (ADR 0032 §5).
+            self.pending_restore = Some(base.clone());
+        }
         self.config = config;
         if self.config.enabled {
             self.evaluate();
@@ -1406,6 +1412,20 @@ mod tests {
         engine.on_display(DisplayState::On);
         assert_eq!(*calls.borrow(), vec!["Nouveau"]);
         assert_eq!(read_state(&state).owed_base, None);
+    }
+
+    #[test]
+    fn a_base_chosen_after_start_with_control_off_is_the_one_paid() {
+        let (mut engine, (calls, _), state, _) = engine("debt-base-after-start");
+        assert!(engine.write_state(Some("Ancien")));
+        engine.config = LightingConfig::default();
+        engine.startup(read_state(&state));
+        engine.configure(LightingConfig {
+            base_profile: Some("Nouveau".into()),
+            ..LightingConfig::default()
+        });
+        engine.on_display(DisplayState::On);
+        assert_eq!(*calls.borrow(), vec!["Nouveau"]);
     }
 
     #[test]

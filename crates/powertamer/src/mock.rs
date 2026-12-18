@@ -130,9 +130,8 @@ impl MockStore {
         {
             return Err(unavailable(&reason));
         }
-        // Refresh and Retry don't depend on the snapshot the page holds (as in the real core).
+        // No lighting action depends on the snapshot the page holds (as in the real core).
         if params.action_id == "lighting.capture" {
-            check_revision(section.snapshot.revision, params.expected_revision)?;
             let name = params
                 .params
                 .as_object()
@@ -593,6 +592,11 @@ mod lighting_tests {
         };
         assert_eq!(capture(&mut store)["seq"], 1);
         let again = capture(&mut store);
-        assert_eq!(again, json!({"seq": 2, "name": "Capture 1", "error": null}));
+        // As the real client does, a name already listed is refused, and the result still gets
+        // a new number.
+        assert_eq!(
+            again,
+            json!({"seq": 2, "name": "Capture 1", "error": "name_exists"})
+        );
     }
 }

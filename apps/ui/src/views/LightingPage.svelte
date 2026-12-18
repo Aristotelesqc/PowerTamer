@@ -40,6 +40,7 @@
     ? context.last_capture as { seq?: number; name?: string; error?: string | null } : undefined);
   const captureSeq = $derived(typeof capture?.seq === 'number' ? capture.seq : 0);
   const first = $derived(snapshot.desired_settings.values.enabled);
+  const statusId = $props.id();
   const locked = $derived(first ? readOnlyReason(snapshot, first) : 'ui-section-missing');
   // Native `disabled` only for real unavailability: a control that becomes disabled while it has
   // focus drops keyboard focus to the page, so a pending change only blocks the next request.
@@ -108,6 +109,7 @@
     requested = { name, after: captureSeq };
     captureMessage = '';
     void action(snapshot, 'lighting.capture', { name }).then((result) => {
+      // A refused request shows the section notice; nothing was sent.
       if (result !== 'applied') requested = undefined;
     });
   }
@@ -127,18 +129,20 @@
   });
   const captureDescription = $derived(capture?.name ? (capture.error
     ? t('lighting-capture-failed', { reason: reasonText(capture.error) })
-    : t('lighting-capture-done', { name: capture.name })) : t('lighting-capture-description'));
+    : t('lighting-capture-done', { name: capture.name }))
+    : server === 'unknown' ? t('lighting-capture-needs-server') : t('lighting-capture-description'));
 </script>
 
 {#snippet retryButton()}
-  <Button aria-disabled={blocked || !canRetry || undefined}
+  <Button aria-disabled={blocked || !canRetry || undefined} aria-describedby={`${statusId}-message`}
     onclick={() => { if (canRetry) run('lighting.retry'); }}>
     {t('lighting-retry')}
   </Button>
 {/snippet}
 
 {#if statusKey}
-  <InfoBar {tone} title={t(statusKey)} message={t(statusDetail)} action={owed ? retryButton : undefined} />
+  <InfoBar {tone} title={t(statusKey)} message={t(statusDetail)} messageId={`${statusId}-message`}
+    action={owed ? retryButton : undefined} />
 {/if}
 
 <h2>{t('lighting-group-rules')}</h2>
