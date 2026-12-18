@@ -58,7 +58,7 @@ Open issues for the window, not built yet:
 Use Node from [`.node-version`](../../.node-version) and Rust from
 [`rust-toolchain.toml`](../../rust-toolchain.toml). Node 26 does not bundle Corepack. Run
 `npm install --global pnpm@10.28.0` to install the version in `package.json`. Run the
-[UI checks](../../AGENTS.md#build-and-test) from the repository root. `pnpm --dir apps/ui exec tauri dev`
+[UI checks](AGENTS.md#build-and-test) from the repository root. `pnpm --dir apps/ui exec tauri dev`
 opens the development window. Vite reports development errors in the terminal and browser console.
 
 In deep worktrees, the MSVC linker can hit `MAX_PATH`. Set `CARGO_TARGET_DIR` to a short writable
