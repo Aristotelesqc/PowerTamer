@@ -35,12 +35,12 @@ fixing only its default.
 
 ### 1. A check may run while a build is staged
 
-This section is the default behaviour. A setting in the Updates section (#366), on by default,
-lets the person turn the replacement off: the staged build is then never replaced, a check
-while a build is staged only reports that a newer build exists, and that build is downloaded
-once the staged one is installed or discarded. A discard action lets the person drop the staged
-build. The rules on locks, high-water marks, channels and verification below hold in both
-cases.
+This section is the default behaviour. An advanced setting (#366), on by default and changed
+outside the settings window, lets the person turn the replacement off: the staged build is then
+never replaced, a check while a build is staged only reports that a newer build exists, and that
+build is downloaded once the staged one is installed or discarded. A discard action in the
+Updates section lets the person drop the staged build. The rules on locks, high-water marks,
+channels and verification below hold in both cases.
 
 A check may start while a build is `available` or `staged`: a manual check
 (`updates.check_now`) in every mode, and a background check only in the modes that run them
