@@ -292,6 +292,35 @@ Preserve this rationale when condensing the guidance.
   genuinely reusable parts using the existing component conventions. No arbitrary
   novelty requirement, mandatory alternative count or additional approval gate.
 
+### Decide what the user should control
+
+Start with what someone is trying to accomplish. Sketch the shortest understandable
+path, including what they need to see together and what must stay in place while they
+compare items. Then map that path to the available data and actions. A useful page may
+show a relationship, an answer or a single action where the engine exposes many fields.
+
+- **Choose what to leave out.** If removing a setting leaves the task intact, omit it
+  from the main flow. Use a safe automatic result when the user has no meaningful
+  decision. Keep uncommon, consequential choices discoverable where they matter.
+  Never infer consent or conceal required warnings, unavailable capabilities or recovery.
+- **Write for the moment of choice.** Use words people would use to describe the result.
+  Make clear whether an action changes a drawing, a saved preference, Windows or a
+  device. Let users compare alternatives before committing when the difference is
+  hard to predict. Keep specialist terms when the audience needs them for the task.
+- **Review from the screen.** Before consulting the implementation, say what each
+  prominent choice appears to do. Exercise it and compare the result with that prediction.
+  Check whether the same goal would be clearer with fewer controls, different grouping
+  or direct interaction. Explain mismatches in terms of the task and the cost to the user.
+  When rendering is unavailable, mark predictions as inferred and follow the visual
+  evidence rules.
+
+**Example — comparing monitors.** Someone comparing two displays of equal diagonal but
+different resolutions needs to understand why they look different in Windows. Offer a
+choice between physical dimensions and desktop pixels with an explanation of the drawing.
+A placement calculation that produces the same picture for every option gives that
+person nothing to decide. Keep the selected monitor and open details stable while
+they compare. Make actual changes to Windows unmistakable and subject to their own guards.
+
 ## Colors
 
 The palette is mostly neutral. Color is reserved for the active Windows accent on primary actions, checked toggles, and the navigation selection pill, plus compact semantic icons and tinted surfaces in `InfoBar` notices. Coloured badges are avoided.
