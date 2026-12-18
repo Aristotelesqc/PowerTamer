@@ -14,7 +14,7 @@ import Dashboard from '../views/exploration/dashboard/Dashboard.svelte';
 // Navigation tree of docs/design/information-architecture.md. Entries marked integrated keep their
 // real page; the others show an illustrative placeholder until their slice lands (#226).
 const automation = 'ui-nav-group-automation';
-const hardware = 'exploration-group-hardware';
+const hardware = 'ui-nav-group-hardware';
 const insight = 'exploration-group-insight';
 
 registerCatalogs({ en: enExploration, fr: frExploration });
@@ -25,7 +25,7 @@ const tree = [
   { kind: 'exploratory', id: 'profiles', title: 'exploration-nav-profiles', icon: '', group: automation },
   { kind: 'integrated', id: 'keepAwake', group: automation },
   { kind: 'exploratory', id: 'processes', title: 'exploration-nav-processes', icon: '', group: automation },
-  { kind: 'exploratory', id: 'monitors', title: 'exploration-nav-monitors', icon: '', group: hardware },
+  { kind: 'integrated', id: 'monitors' },
   { kind: 'exploratory', id: 'processor', title: 'exploration-nav-processor', icon: '', group: hardware },
   { kind: 'exploratory', id: 'graphics', title: 'exploration-nav-graphics', icon: '', group: hardware },
   { kind: 'exploratory', id: 'cooling', title: 'exploration-nav-cooling', icon: '', group: hardware },

@@ -314,7 +314,9 @@ impl MockSection {
                 "pdh_sampler_state": "suspended", "sampling_suspended": true,
             }),
             Section::KeepAwake => json!({"competing_keep_awake": null}),
-            Section::General => json!({"locale_scope": LOCALE_SCOPE}),
+            Section::General => {
+                json!({"locale_scope": LOCALE_SCOPE, "updates": running_updates_context()})
+            }
             Section::Monitors => Value::Object(mock_monitors(scenario)),
             Section::Lighting => mock_lighting(scenario),
             _ => json!({}),

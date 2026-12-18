@@ -22,15 +22,15 @@ async (page, {
   const reports = [];
   let initialLocale;
 
-  async function go(index, width) {
+  async function go(route, width) {
     await page.setViewportSize({ width: Math.max(width, 960), height });
-    await nav.getByRole('button').nth(index).click();
+    await nav.locator(`[data-route-id="${route}"]`).click();
     await heading.waitFor();
     if (width < 960) await page.setViewportSize({ width, height });
   }
 
   async function setLocale(value) {
-    await go(4, 960);
+    await go('general', 960);
     if (await locale.inputValue() !== value) await locale.selectOption(value);
     await page.waitForFunction((value) => document.documentElement.lang === value, value);
   }
@@ -44,7 +44,7 @@ async (page, {
   }
 
   try {
-    await go(4, 960);
+    await go('general', 960);
     initialLocale = await locale.inputValue();
     for (const lang of locales) {
       await setLocale(lang);
@@ -98,7 +98,7 @@ async (page, {
         // Restore defaults dialog, every width.
         for (const width of widths) {
           await setTextScale(1);
-          await go(2, width);
+          await go('keepAwake', width);
           await setTextScale(scale);
           const toggle = main.getByRole('switch');
           const card = main.locator('[data-ui-component="settings-card"]:visible').last();

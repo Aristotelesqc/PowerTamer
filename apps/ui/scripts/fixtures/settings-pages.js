@@ -220,6 +220,21 @@ window.settingsFixture = {
     snapshot.actions[0] = defaults.general.actions[0];
     snapshot.desired_settings.values.locale = setting(value, snapshot.revision, 'hardware_baseline');
   }),
+  // Replaces part of the updater state (docs/core-pipe-mock.md#updater-contract). The updater's reason
+  // also gates the actions this page uses and the update mode, as the core does.
+  setUpdates: (fields) => change('general', (snapshot) => {
+    const updates = Object.assign(snapshot.observed_context.updates, structuredClone(fields));
+    const reason = updates.unavailable_reason;
+    for (const action of snapshot.actions) {
+      if (['updates.check_now', 'updates.install_and_restart', 'updates.set_mode'].includes(action.action_id)) {
+        Object.assign(action, { allowed: reason === null, unavailable_reason: reason });
+      } else if (action.action_id.startsWith('updates.') && reason === null) {
+        Object.assign(action, { allowed: false, unavailable_reason: 'module_unimplemented' });
+      }
+    }
+    const mode = snapshot.desired_settings.values.update_mode;
+    snapshot.desired_settings.values.update_mode = { ...mode, conflict_or_skip_reason: reason };
+  }),
   scenarios: SCENARIO_IDS,
   scenarioInfo: SCENARIO_INFO,
   // Puts the simulated core in a named scenario (scenarios.js); resolves once it is applied.

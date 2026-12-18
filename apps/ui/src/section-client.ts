@@ -1,8 +1,8 @@
 import { writable } from 'svelte/store';
 
-export const settingsPages = ['status', 'general', 'keepAwake', 'tiers', 'lighting'] as const;
+export const settingsPages = ['status', 'general', 'keepAwake', 'tiers', 'monitors', 'lighting'] as const;
 export type SettingsPage = typeof settingsPages[number];
-type Section = SettingsPage | 'monitors' | 'cpu' | 'gpu' | 'profiles';
+type Section = SettingsPage | 'cpu' | 'gpu' | 'profiles';
 
 export interface ResolvedSetting {
   value: unknown;

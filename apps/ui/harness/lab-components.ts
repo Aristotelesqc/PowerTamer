@@ -60,4 +60,20 @@ export const LAB_COMPONENTS: readonly LabComponent[] = [
       { name: 'stacked', type: 'boolean', value: false },
     ],
   },
+  {
+    id: 'Disclosure',
+    controls: [
+      { name: 'expanded', type: 'boolean', value: true },
+      { name: 'disabled', type: 'boolean', value: false },
+    ],
+  },
+  {
+    id: 'MonitorLayout',
+    controls: [
+      { name: 'arrangement', type: 'enum', options: ['side-by-side', 'portrait-left', 'three'], value: 'portrait-left' },
+      { name: 'selected', type: 'enum', options: ['first', 'second', 'none'], value: 'first' },
+      { name: 'unplaced', type: 'boolean', value: false },
+      { name: 'commands', type: 'boolean', value: true },
+    ],
+  },
 ];

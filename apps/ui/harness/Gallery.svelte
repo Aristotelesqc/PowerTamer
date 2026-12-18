@@ -1,5 +1,10 @@
 <script lang="ts">
-  import './gallery.css';
+  // RenderRail workbench (#202, #323): the development chrome around the real
+  // application render. The inspected page runs in its own document (the iframe), so the
+  // chrome's tokens, theme and styles cannot reach it, and the viewport always has an
+  // explicit size: showing or hiding the tools never resizes what is being inspected.
+  import './tokens.css';
+  import './workbench.css';
   import { createBundle, resolve } from '../src/i18n.svelte';
   import enSource from '../../../locales/en/ui-preview.ftl?raw';
   import frSource from '../../../locales/fr/ui-preview.ftl?raw';
@@ -20,19 +25,43 @@
     return (locale === 'fr' ? resolve(french, key) : undefined) ?? resolve(english, key) ?? key;
   }
 
-  const widths = [320, 480, 600, 960, 0] as const;
+  // Panel sizes are fixed so the "fill" viewport is computed as if both panels were
+  // open: opening or closing a panel then leaves the viewport size unchanged.
+  const PANEL_START = 240;
+  const PANEL_END = 320;
+  const STAGE_PADDING = 16;
+  const SIZE_LABEL = 32; // the size readout under the viewport, its margin included
+
+  const widths = [320, 480, 600, 960, 1280, 0] as const; // 0: fill the stage
+  const heights = [600, 800, 1000, 0] as const; // 0: fill the stage
   const scales = [100, 150, 200] as const;
   const themes = ['system', 'light', 'dark'] as const;
   const contracts = CONTRACTS.map(({ host }) => host);
+  const layerList = [
+    { id: 'grid', key: 'preview-harness-layer-grid' },
+    { id: 'bounds', key: 'preview-harness-layer-bounds' },
+    { id: 'measure', key: 'preview-harness-layer-measure' },
+  ] as const;
 
-  let width = $state<(typeof widths)[number]>(960);
+  let width = $state<(typeof widths)[number]>(0);
+  let height = $state<(typeof heights)[number]>(0);
   let scale = $state<(typeof scales)[number]>(100);
   let theme = $state<(typeof themes)[number]>('system');
-  let overlayOn = $state(false);
+  let toolsTheme = $state<(typeof themes)[number]>('system');
+  let startOpen = $state(true);
+  let endOpen = $state(true);
+  let layers = $state({ grid: false, bounds: false, measure: false });
+  const layersOn = $derived(layers.grid || layers.bounds || layers.measure);
   let sections = $state<{ index: number; title: string }[]>([]);
   let report = $state<string>();
   let reportError = $state(false);
   let frame = $state<HTMLIFrameElement>();
+  let root = $state<HTMLElement>();
+  let stage = $state<HTMLElement>();
+  let rootInline = $state(0);
+  let stageBlock = $state(0);
+  let gutter = $state(0); // the stage's reserved scrollbar gutter, measured, never assumed
+  let frameDocument = $state<Document>();
   let mode = $state<'preview' | 'lab' | 'app'>('preview');
   let scenario = $state(Object.keys(browserScenarios)[0]);
   let labComponent = $state(LAB_COMPONENTS[0].id);
@@ -43,6 +72,30 @@
   let inspectOn = $state(false);
   let diagnostic = $state<string>();
   let copied = $state(false);
+
+  const fillInline = $derived(Math.max(320, Math.floor(rootInline - PANEL_START - PANEL_END - 2 * STAGE_PADDING - gutter)));
+  const fillBlock = $derived(Math.max(240, Math.floor(stageBlock - 2 * STAGE_PADDING - SIZE_LABEL - gutter)));
+  const viewportInline = $derived(width === 0 ? fillInline : width);
+  const viewportBlock = $derived(height === 0 ? fillBlock : height);
+  const previewScheme = $derived(theme === 'system' ? 'light dark' : theme);
+
+  // The root's inline size does not depend on the panels, and the stage's block size
+  // depends only on the toolbar, so neither changes when a panel opens or closes.
+  $effect(() => {
+    if (!root || !stage) return;
+    const measure = (): void => {
+      if (root) rootInline = root.getBoundingClientRect().width;
+      if (stage) {
+        stageBlock = stage.getBoundingClientRect().height;
+        gutter = stage.offsetWidth - stage.clientWidth;
+      }
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(root);
+    observer.observe(stage);
+    return () => observer.disconnect();
+  });
 
   const src = $derived(mode === 'lab' ? `/harness/lab.html?lang=${locale}`
     : mode === 'app' ? `/scripts/fixtures/settings-pages.html?simulated=true&system=${locale}&scenario=${scenario}`
@@ -58,12 +111,22 @@
     },
   }));
 
+  const frameTitle = $derived(text(mode === 'app' ? 'preview-harness-frame-app' : mode === 'lab' ? 'preview-harness-frame-lab' : 'preview-harness-preview-label'));
+
+  // One overlay per frame; each layer is one of its settings. With every layer off the
+  // overlay is removed, so nothing of it stays in the inspected document.
+  function syncOverlay(): void {
+    if (!frame?.contentDocument?.body) return;
+    if (layersOn) void overlay.install(page, { showGrid: layers.grid, showBounds: layers.bounds, measure: layers.measure });
+    else void overlay.remove(page);
+  }
+
   function applyFrameSettings(): void {
-    const root = frame?.contentDocument?.documentElement;
-    if (!root) return;
-    root.style.colorScheme = theme === 'system' ? '' : theme;
-    if (scale === 100) root.style.removeProperty('font-size');
-    else root.style.setProperty('font-size', `${scale}%`);
+    const frameRoot = frame?.contentDocument?.documentElement;
+    if (!frameRoot) return;
+    frameRoot.style.colorScheme = theme === 'system' ? '' : theme;
+    if (scale === 100) frameRoot.style.removeProperty('font-size');
+    else frameRoot.style.setProperty('font-size', `${scale}%`);
   }
 
   // The preview mounts after the frame's load event (it imports lazily), so wait for it.
@@ -78,7 +141,7 @@
       if (event.source !== frame?.contentWindow || event.data?.type !== 'pt-lab-ready') return;
       applyFrameSettings();
       postLab();
-      if (overlayOn) void overlay.install(page, {});
+      syncOverlay();
     };
     window.addEventListener('message', listen);
     return () => window.removeEventListener('message', listen);
@@ -90,11 +153,12 @@
   });
 
   function onLoad(): void {
+    frameDocument = frame?.contentDocument ?? undefined;
     if (mode === 'lab' || mode === 'app') {
       sections = [];
       if (mode === 'app') {
         applyFrameSettings();
-        if (overlayOn) void overlay.install(page, {});
+        syncOverlay();
       }
       return;
     }
@@ -108,7 +172,7 @@
       }
       sections = headings.map((heading, index) => ({ index, title: heading.textContent ?? '' }));
       applyFrameSettings();
-      if (overlayOn) void overlay.install(page, {});
+      syncOverlay();
     };
     attempt();
   }
@@ -119,9 +183,8 @@
   });
 
   $effect(() => {
-    if (!frame?.contentDocument?.body) return;
-    if (overlayOn) void overlay.install(page, {});
-    else void overlay.remove(page);
+    void layers.grid; void layers.bounds; void layers.measure;
+    syncOverlay();
   });
 
   type FrameWindow = Window & { eval(code: string): unknown; __ptInspectTarget?: Element };
@@ -149,13 +212,23 @@
     copied = false;
   }
 
+  // Escape always leaves inspect mode, whether focus is in the chrome or in the preview.
+  function leaveInspect(event: KeyboardEvent): void {
+    if (event.key !== 'Escape' || !inspectOn) return;
+    event.preventDefault();
+    inspectOn = false;
+  }
+
+  // Keyed on the loaded document, so a scenario, view or language change re-arms it.
   $effect(() => {
-    const doc = frame?.contentDocument;
+    const doc = frameDocument;
     if (!inspectOn || !doc) return;
     doc.addEventListener('click', inspectClick, true);
+    doc.addEventListener('keydown', leaveInspect, true);
     doc.documentElement.style.cursor = 'crosshair';
     return () => {
       doc.removeEventListener('click', inspectClick, true);
+      doc.removeEventListener('keydown', leaveInspect, true);
       doc.documentElement.style.cursor = '';
     };
   });
@@ -186,49 +259,132 @@
   }
 </script>
 
-<div class="gallery" lang={locale}>
-  <header>
-    <h1>{text('preview-harness-title')}</h1>
-    <label>{text('preview-harness-language')}
-      <select bind:value={locale}>
-        <option value="en">English</option>
-        <option value="fr">Français</option>
-      </select>
-    </label>
-    <label>{text('preview-harness-theme')}
-      <select bind:value={theme}>
-        {#each themes as option (option)}
-          <option value={option}>{text(`preview-harness-theme-${option}`)}</option>
+<svelte:window onkeydown={leaveInspect} />
+
+{#snippet check()}
+  <svg class="rr-chip-check" viewBox="0 0 16 16" aria-hidden="true" focusable="false">
+    <path d="M3.5 8.5l3 3 6-7" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
+  </svg>
+{/snippet}
+
+{#snippet crosshair()}
+  <svg class="rr-mode-icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false">
+    <circle cx="8" cy="8" r="4.5" fill="none" stroke="currentColor" stroke-width="1.2" />
+    <path d="M8 1v3.5M8 11.5V15M1 8h3.5M11.5 8H15" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" />
+  </svg>
+{/snippet}
+
+{#snippet panelIcon(side: 'start' | 'end')}
+  <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
+    <rect x="1.5" y="2.5" width="13" height="11" rx="2" fill="none" stroke="currentColor" stroke-width="1.2" />
+    <rect x={side === 'start' ? 3 : 10} y="4" width="3" height="8" rx="0.5" fill="currentColor" />
+  </svg>
+{/snippet}
+
+<div
+  class="rr-workbench"
+  data-rr-theme={toolsTheme}
+  lang={locale}
+  bind:this={root}
+  style:--rr-panel-start={startOpen ? `${PANEL_START}px` : '0px'}
+  style:--rr-panel-end={endOpen ? `${PANEL_END}px` : '0px'}
+  style:--rr-stage-padding={`${STAGE_PADDING}px`}
+>
+  <header class="rr-toolbar">
+    <div class="rr-toolbar-row">
+      <button
+        type="button" class="rr-icon-button" data-rr-control="panel-start"
+        aria-expanded={startOpen} aria-controls="rr-panel-start" aria-label={text('preview-harness-panel-start')}
+        title={text('preview-harness-panel-start')} onclick={() => (startOpen = !startOpen)}
+      >{@render panelIcon('start')}</button>
+      <h1 class="rr-title">{text('preview-harness-title')}</h1>
+
+      <div class="rr-segmented" role="group" aria-label={text('preview-harness-modes')}>
+        <button type="button" aria-pressed={mode === 'preview'} data-rr-control="mode-preview" onclick={() => (mode = 'preview')}>{@render check()}{text('preview-harness-mode-preview')}</button>
+        <button type="button" aria-pressed={mode === 'lab'} data-rr-control="mode-lab" onclick={() => (mode = 'lab')}>{@render check()}{text('preview-harness-mode-lab')}</button>
+        <button type="button" aria-pressed={mode === 'app'} data-rr-control="mode-app" onclick={() => (mode = 'app')}>{@render check()}{text('preview-harness-mode-app')}</button>
+      </div>
+
+      <div class="rr-toolbar-end">
+        <label class="rr-field">{text('preview-harness-tools-theme')}
+          <select bind:value={toolsTheme} data-rr-control="tools-theme">
+            {#each themes as option (option)}
+              <option value={option}>{text(`preview-harness-theme-${option}`)}</option>
+            {/each}
+          </select>
+        </label>
+        <button
+          type="button" class="rr-icon-button" data-rr-control="panel-end"
+          aria-expanded={endOpen} aria-controls="rr-panel-end" aria-label={text('preview-harness-panel-end')}
+          title={text('preview-harness-panel-end')} onclick={() => (endOpen = !endOpen)}
+        >{@render panelIcon('end')}</button>
+      </div>
+    </div>
+
+    <div class="rr-toolbar-row">
+      <div class="rr-group" role="group" aria-label={text('preview-harness-preview-settings')}>
+        <label class="rr-field">{text('preview-harness-language')}
+          <select bind:value={locale} data-rr-control="language">
+            <option value="en">English</option>
+            <option value="fr">Français</option>
+          </select>
+        </label>
+        <label class="rr-field">{text('preview-harness-theme')}
+          <select bind:value={theme} data-rr-control="preview-theme">
+            {#each themes as option (option)}
+              <option value={option}>{text(`preview-harness-theme-${option}`)}</option>
+            {/each}
+          </select>
+        </label>
+        <label class="rr-field">{text('preview-harness-width')}
+          <select bind:value={width} data-rr-control="width">
+            {#each widths as option (option)}
+              <option value={option}>{option === 0 ? text('preview-harness-size-fill') : `${option} px`}</option>
+            {/each}
+          </select>
+        </label>
+        <label class="rr-field">{text('preview-harness-height')}
+          <select bind:value={height} data-rr-control="height">
+            {#each heights as option (option)}
+              <option value={option}>{option === 0 ? text('preview-harness-size-fill') : `${option} px`}</option>
+            {/each}
+          </select>
+        </label>
+        <label class="rr-field">{text('preview-harness-scale')}
+          <select bind:value={scale} data-rr-control="scale">
+            {#each scales as option (option)}
+              <option value={option}>{option} %</option>
+            {/each}
+          </select>
+        </label>
+      </div>
+
+      <div class="rr-group" role="group" aria-label={text('preview-harness-layers')}>
+        {#each layerList as layer (layer.id)}
+          <button
+            type="button" class="rr-chip" data-rr-control={`layer-${layer.id}`} aria-pressed={layers[layer.id]}
+            onclick={() => (layers[layer.id] = !layers[layer.id])}
+          >{@render check()}{text(layer.key)}</button>
         {/each}
-      </select>
-    </label>
-    <label>{text('preview-harness-width')}
-      <select bind:value={width}>
-        {#each widths as option (option)}
-          <option value={option}>{option === 0 ? text('preview-harness-width-fluid') : `${option} px`}</option>
-        {/each}
-      </select>
-    </label>
-    <label>{text('preview-harness-scale')}
-      <select bind:value={scale}>
-        {#each scales as option (option)}
-          <option value={option}>{option} %</option>
-        {/each}
-      </select>
-    </label>
-    <label class="check"><input type="checkbox" bind:checked={overlayOn} />{text('preview-harness-overlay')}</label>
-    <label class="check"><input type="checkbox" bind:checked={inspectOn} />{text('preview-harness-inspect')}</label>
+      </div>
+
+      <!-- Inspect is a mode that takes over clicks in the preview, not a passive layer. -->
+      <div class="rr-group">
+        <button
+          type="button" class="rr-chip rr-mode-chip" data-rr-control="inspect" aria-pressed={inspectOn}
+          onclick={() => (inspectOn = !inspectOn)}
+        >{@render crosshair()}{text('preview-harness-inspect')}</button>
+      </div>
+    </div>
   </header>
 
-  <div class="body">
-    <nav aria-label={text('preview-harness-sections')}>
-      <div class="modes" role="group" aria-label={text('preview-harness-title')}>
-        <button type="button" aria-pressed={mode === 'preview'} onclick={() => (mode = 'preview')}>{text('preview-harness-mode-preview')}</button>
-        <button type="button" aria-pressed={mode === 'lab'} onclick={() => (mode = 'lab')}>{text('preview-harness-mode-lab')}</button>
-        <button type="button" aria-pressed={mode === 'app'} onclick={() => (mode = 'app')}>{text('preview-harness-mode-app')}</button>
-      </div>
+  <div class="rr-body">
+    <nav
+      id="rr-panel-start" class="rr-panel rr-panel-start" hidden={!startOpen}
+      aria-label={mode === 'app' ? text('preview-harness-scenarios') : text('preview-harness-sections')}
+    >
       <h2>{mode === 'app' ? text('preview-harness-scenarios') : text('preview-harness-sections')}</h2>
-      <ul>
+      <ul class="rr-list">
         {#if mode === 'app'}
           {#each Object.entries(browserScenarios) as [id, info] (id)}
             <li><button type="button" title={text(info.description)} aria-current={id === scenario} onclick={() => (scenario = id)}>{id}</button></li>
@@ -245,70 +401,84 @@
       </ul>
       {#if mode === 'app'}
         <h3 id="exploratory-scenarios">{text('preview-harness-scenarios-exploratory-only')}</h3>
-        <ul aria-labelledby="exploratory-scenarios">
+        <ul class="rr-list rr-list-static" aria-labelledby="exploratory-scenarios">
           {#each exploratoryScenarios.ids as id (id)}
             <li title={text(scenarioCatalogue[id].description)}>{text(`exploration-scenario-${id}`)}</li>
           {/each}
         </ul>
       {/if}
-      {#if overlayOn}<p class="hint">{text('preview-harness-overlay-hint')}</p>{/if}
     </nav>
 
-    <iframe
-      bind:this={frame}
-      {src}
-      title={text('preview-harness-preview-label')}
-      onload={onLoad}
-      style:inline-size={width === 0 ? '100%' : `${width}px`}
-    ></iframe>
+    <main class="rr-stage" bind:this={stage} aria-label={text('preview-harness-stage')}>
+      <div class="rr-viewport" style:--rr-viewport-inline={`${viewportInline}px`} style:--rr-viewport-block={`${viewportBlock}px`}>
+        <iframe
+          bind:this={frame}
+          {src}
+          title={frameTitle}
+          onload={onLoad}
+          style:color-scheme={previewScheme}
+        ></iframe>
+      </div>
+      <p class="rr-size" data-rr-control="viewport-size">
+        <span>{viewportInline} × {viewportBlock} px</span>
+        {#if inspectOn}<span class="rr-hint">{text('preview-harness-inspect-escape')}</span>
+        {:else if layers.measure}<span class="rr-hint">{text('preview-harness-overlay-hint')}</span>{/if}
+      </p>
+    </main>
 
-    <aside aria-label={text('preview-harness-contracts')}>
-      <h2>{text('preview-harness-contracts')}</h2>
-      <label class="file">{text('preview-harness-contracts-load')}
-        <input type="file" accept="application/json,.json" onchange={load} />
-      </label>
-      {#if reportError}
-        <p role="alert">{text('preview-harness-contracts-invalid')}</p>
-      {:else if report}
-        <pre>{report}</pre>
-      {:else}
-        <p class="hint">{text('preview-harness-contracts-empty')}</p>
-      {/if}
+    <aside id="rr-panel-end" class="rr-panel rr-panel-end" hidden={!endOpen} aria-label={text('preview-harness-tools')}>
       {#if mode === 'lab'}
-        <h3>{text('preview-harness-lab-controls')}</h3>
-        <ul class="controls">
-          {#each labControls as control (control.name)}
-            <li>
-              {#if control.type === 'boolean'}
-                <label><input type="checkbox" bind:checked={labValues[labComponent][control.name] as boolean} />{control.name}</label>
-              {:else if control.type === 'enum'}
-                <label>{control.name}
-                  <select bind:value={labValues[labComponent][control.name] as string}>
-                    {#each control.options as option (option)}<option value={option}>{option}</option>{/each}
-                  </select>
-                </label>
-              {:else}
-                <label>{control.name}
-                  <input type="range" min={control.min} max={control.max} bind:value={labValues[labComponent][control.name] as number} />
-                </label>
-              {/if}
-            </li>
+        <section>
+          <h2>{text('preview-harness-lab-controls')}</h2>
+          <ul class="rr-controls">
+            {#each labControls as control (control.name)}
+              <li>
+                {#if control.type === 'boolean'}
+                  <label class="rr-check"><input type="checkbox" bind:checked={labValues[labComponent][control.name] as boolean} />{control.name}</label>
+                {:else if control.type === 'enum'}
+                  <label class="rr-field rr-field-stacked">{control.name}
+                    <select bind:value={labValues[labComponent][control.name] as string}>
+                      {#each control.options as option (option)}<option value={option}>{option}</option>{/each}
+                    </select>
+                  </label>
+                {:else}
+                  <label class="rr-field rr-field-stacked">{control.name}
+                    <input type="range" min={control.min} max={control.max} bind:value={labValues[labComponent][control.name] as number} />
+                  </label>
+                {/if}
+              </li>
+            {/each}
+          </ul>
+        </section>
+      {/if}
+      <section>
+        <h2>{text('preview-harness-inspector')}</h2>
+        {#if diagnostic}
+          <pre class="rr-code">{diagnostic}</pre>
+          <button type="button" class="rr-button" onclick={copy}>{copied ? text('preview-harness-copied') : text('preview-harness-copy')}</button>
+        {:else}
+          <p class="rr-hint">{text('preview-harness-inspect-hint')}</p>
+        {/if}
+      </section>
+      <section>
+        <h2>{text('preview-harness-contracts')}</h2>
+        <label class="rr-file">{text('preview-harness-contracts-load')}
+          <input type="file" accept="application/json,.json" onchange={load} />
+        </label>
+        {#if reportError}
+          <p class="rr-error" role="alert">{text('preview-harness-contracts-invalid')}</p>
+        {:else if report}
+          <pre class="rr-code">{report}</pre>
+        {:else}
+          <p class="rr-hint">{text('preview-harness-contracts-empty')}</p>
+        {/if}
+        <h3>{text('preview-harness-contracts-run')}</h3>
+        <ul class="rr-commands">
+          {#each [...new Set(contracts)] as name (name)}
+            <li><code>apps/ui/scripts/{name}</code></li>
           {/each}
         </ul>
-      {/if}
-      <h3>{text('preview-harness-inspector')}</h3>
-      {#if diagnostic}
-        <pre>{diagnostic}</pre>
-        <button type="button" onclick={copy}>{copied ? text('preview-harness-copied') : text('preview-harness-copy')}</button>
-      {:else}
-        <p class="hint">{text('preview-harness-inspect-hint')}</p>
-      {/if}
-      <h3>{text('preview-harness-contracts-run')}</h3>
-      <ul class="commands">
-        {#each [...new Set(contracts)] as name (name)}
-          <li><code>apps/ui/scripts/{name}</code></li>
-        {/each}
-      </ul>
+      </section>
     </aside>
   </div>
 </div>

@@ -5,6 +5,7 @@ ui-navigation = Navigation
 ui-nav-home = Home
 ui-nav-group-automation = Automation
 ui-nav-group-hardware = Hardware
+ui-nav-monitors = Monitors
 ui-nav-settings = Settings
 ui-menu = Menu
 ui-close-menu = Close menu

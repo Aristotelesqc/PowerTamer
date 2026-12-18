@@ -12,12 +12,13 @@
   import { isSettingsPage, resolveRoutes, type ExplorationModule } from '../routes';
   import GeneralPage from './GeneralPage.svelte';
   import KeepAwakePage from './KeepAwakePage.svelte';
+  import MonitorsPage from './MonitorsPage.svelte';
   import LightingPage from './LightingPage.svelte';
   import SectionReset from './SectionReset.svelte';
   import { DROWSY_FIELDS } from './tiers-presets';
   import StatusPage from './StatusPage.svelte';
   import TiersPage from './TiersPage.svelte';
-  import { reasonKey, sectionNoticeKey, themeOf } from './section-presentation';
+  import { reasonKey, sectionNoticeKey, sectionNoticeMessageKey, themeOf } from './section-presentation';
 
   let { systemLanguage, mockLaunch = false, exploration }: {
     systemLanguage: string; mockLaunch?: boolean; exploration?: ExplorationModule;
@@ -97,11 +98,8 @@
     }
     if (!snapshot) return { title: t('ui-section-missing') };
     if (sectionNotice) {
-      const reason = reasonKey(snapshot.capability.unavailable_reason ?? snapshot.capability.owner_hint);
-      return {
-        title: t(sectionNotice), message: reason === 'ui-reason-read-only' ? undefined : t(reason),
-        tone: 'caution' as const,
-      };
+      const message = sectionNoticeMessageKey(snapshot);
+      return { title: t(sectionNotice), message: message && t(message), tone: 'caution' as const };
     }
   });
   const themeSetting = $derived($sections.snapshots.general?.desired_settings.values.theme?.value);
@@ -257,7 +255,7 @@
   {/if}
 {/snippet}
 
-<div class="shell">
+<div class="shell" data-settings-shell>
   <div class="navigation">
     <NavigationView label={t('ui-navigation')} {items} current={navPage} onSelect={selectPage} />
   </div>
@@ -341,7 +339,7 @@
             {/key}
           {/if}
         {:else if page === 'general'}
-          <GeneralPage {snapshot} {busy} patch={client.patch} showAbout={!admitted} />
+          <GeneralPage {snapshot} {busy} patch={client.patch} showAbout={!admitted} showUpdates={!admitted} />
           <SectionReset {snapshot} {busy} patchMany={client.patchMany} items={[
             { title: t('general-language'), fields: ['locale'], action: 'general.set_locale' },
             { title: t('general-theme'), fields: ['theme'], action: 'general.set_theme' },
@@ -349,7 +347,10 @@
                 'tray_visibility_unimplemented' ? [] : [
               { title: t('general-tray-icon'), fields: ['tray_icon_enabled'], action: 'general.set_tray_enabled' },
             ]),
+            ...(admitted ? [] : [{ title: t('general-updates-mode'), fields: ['update_mode'], action: 'updates.set_mode' }]),
           ]} />
+        {:else if page === 'monitors'}
+          <MonitorsPage {snapshot} {busy} patch={client.patch} />
         {:else if page === 'lighting'}
           <LightingPage {snapshot} {busy} patch={client.patch} action={client.action} />
         {:else if page === 'keepAwake'}
@@ -383,7 +384,11 @@
 <style>
   .shell {
     display: grid;
-    grid-template-columns: var(--nav-width) minmax(0, 1fr);
+
+    /* Give the page room first. Bound the space beside the menu on ultrawide displays. */
+    grid-template-columns:
+      clamp(var(--nav-width), 100% - var(--content-max), var(--nav-width) + 2 * var(--space-9))
+      minmax(0, 1fr);
     align-items: start;
   }
 
@@ -405,6 +410,7 @@
     box-sizing: border-box;
     inline-size: 100%;
     max-inline-size: var(--content-max);
+    justify-self: center;
     padding-inline: var(--space-9);
     padding-block: var(--space-6) var(--space-10);
   }

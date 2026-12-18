@@ -1,19 +1,64 @@
-# PowerTamer settings window
+# PowerTamer main window (`powertamer-ui`)
 
-The Windows 11 settings window opens on Status, with Tiers, Keep-awake and General in the
-navigation pane. It reads the Windows display language on launch and applies the language
-reported by the core when General becomes available. Tauri checks for WebView2 `135.0.0.0` or
-newer before creating the window. An older or missing runtime gets a localized native dialog
-with update instructions.
+`powertamer-ui.exe` is PowerTamer's main window ([ADR 0023](../../docs/adr/0023-main-application-interface.md)),
+built with Tauri 2 and Svelte 5 ([ADR 0001](../../docs/adr/0001-ui-stack.md)). It started as the
+settings window, and some files and messages still use that name. The tray's **Open PowerTamer**
+item starts it from the folder that holds `powertamer.exe`. It holds no settings of its own: it
+reads and changes them through the core's per-session named pipe
+([`docs/core-pipe-mock.md`](../../docs/core-pipe-mock.md)), using the types in
+[`crates/powertamer-contracts`](../../crates/powertamer-contracts/).
+
+This README is mostly for developers. It covers the pages on `dev`, how to build and check the
+window, the exploratory mock profile, and RenderRail, the development harness used to measure and
+inspect the interface.
+
+## What the window shows
+
+The window opens on **Home** (the Status page). The navigation pane groups **Tiers** and
+**Keep-awake** under **Automation** and ends with **Settings** (the General page). It reads the
+Windows display language on launch and applies the language reported by the core when General
+becomes available. Tauri checks for WebView2 `135.0.0.0` or newer before creating the window. An
+older or missing runtime gets a localized native dialog with update instructions.
 The window stays hidden until the frontend mounts. If startup fails or takes more than 10 seconds,
 the process shows a localized native error and exits after the dialog is dismissed.
+
+Started against a mock core with the exploratory profile
+([ADR 0022](../../docs/adr/0022-mock-profiles.md)), the window also shows the proposed navigation
+tree of [the information architecture brief](../../docs/design/information-architecture.md), with
+exploratory pages marked as such and simulated data. On `local`, `pr` and `dev` builds, start it
+with **Open exploratory mock** in the tray's developer mode, or run
+`powertamer --mock --mock-profile=exploratory`, then
+`powertamer-ui --mock-pipe=default --mock-profile=exploratory`. Stable builds leave that profile
+out.
+
+### Planned
+
+Open issues for the window, not built yet:
+
+- The information architecture for the whole app
+  ([#198](https://github.com/Aristotelesqc/PowerTamer/issues/198)).
+- Page waves: Monitors ([#52](https://github.com/Aristotelesqc/PowerTamer/issues/52)), CPU and
+  Process Lasso ([#53](https://github.com/Aristotelesqc/PowerTamer/issues/53)), GPU
+  ([#54](https://github.com/Aristotelesqc/PowerTamer/issues/54)); fan pages
+  ([#127](https://github.com/Aristotelesqc/PowerTamer/issues/127)).
+- "Who controls what": the ownership view and the Why? explanation pattern
+  ([#136](https://github.com/Aristotelesqc/PowerTamer/issues/136)); observation mode
+  ([#135](https://github.com/Aristotelesqc/PowerTamer/issues/135)).
+- UX review and reorganization of the settings pages
+  ([#133](https://github.com/Aristotelesqc/PowerTamer/issues/133)), an accessible telemetry chart
+  ([#32](https://github.com/Aristotelesqc/PowerTamer/issues/32)) and the acceptance checks of the
+  wave 2 primitive components ([#55](https://github.com/Aristotelesqc/PowerTamer/issues/55):
+  contrast themes, Narrator, comparison with the WinUI Gallery).
+- Tiers page fix: remove the duplicated "Busy cores" explanation
+  ([#219](https://github.com/Aristotelesqc/PowerTamer/issues/219)).
+- RenderRail: see [its README](harness/README.md).
 
 ## Develop and build
 
 Use Node from [`.node-version`](../../.node-version) and Rust from
 [`rust-toolchain.toml`](../../rust-toolchain.toml). Node 26 does not bundle Corepack. Run
 `npm install --global pnpm@10.28.0` to install the version in `package.json`. Run the
-[UI checks](../../AGENTS.md#build-and-test) from the repository root. `pnpm --dir apps/ui exec tauri dev`
+[UI checks](AGENTS.md#build-and-test) from the repository root. `pnpm --dir apps/ui exec tauri dev`
 opens the development window. Vite reports development errors in the terminal and browser console.
 
 In deep worktrees, the MSVC linker can hit `MAX_PATH`. Set `CARGO_TARGET_DIR` to a short writable
@@ -34,21 +79,27 @@ the CSS layers and the view preprocessor, Vite's built-in minifier, Stylelint re
 the native title bar with Mica. Main-window permissions cover startup, section access, events
 and title updates. The frontend and startup dialogs use [the root Fluent catalogs](../../locales/).
 
-The design token set and runtime accent integration belong to #30. Mock core support belongs to
-#50, the real core connection to #15, and the `powertamer-elevated` crate to the work after ADR 0007.
+The design tokens are in [`src/styles/tokens.css`](src/styles/tokens.css), kept in step with
+`DESIGN.md` by `pnpm --dir apps/ui run check:tokens`, and the window follows the Windows accent
+color at runtime ([`src/accent-refresh.ts`](src/accent-refresh.ts)). No `powertamer-elevated`
+helper exists yet ([ADR 0007](../../docs/adr/0007-elevated-helper.md),
+[#24](https://github.com/Aristotelesqc/PowerTamer/issues/24)).
 
 ## First settings pages
 
-Start the [mock core](../../docs/core-pipe-mock.md) in a separate terminal, then open the Tauri
-development window. Each of the four pages uses its own section snapshot. To exercise
+Start the [mock core](../../docs/core-pipe-mock.md) in a separate terminal (`powertamer --mock`),
+then open the Tauri development window with the same pipe tag:
+`pnpm --dir apps/ui exec tauri dev -- -- --mock-pipe=default`. Without `--mock-pipe`, the window
+connects to the resident core instead. Each of the four pages uses its own section snapshot. To exercise
 read-only states, restart the mock with `--mock-state=<section>=<state>`; use `keepAwake` on the
 command line for the Keep-awake page. The window displays simulated provenance and keeps the
 selected page when reconnecting. Reconnect reads fresh values before accepting another edit.
 
-- **Status** shows the reported observations and effective tier/control as text, with a separate
+- **Status** (Home in the navigation pane) shows the reported observations and effective tier/control as text, with a separate
   line for applied-setting evidence. Unknown observations stay unknown.
-- **General** offers the Windows language or the two shipped catalog languages, and preserves any
-  other language tag reported by the core. Tray icon visibility follows the reported value and
+- **General** (Settings in the navigation pane) offers the Windows language or the two shipped
+  catalog languages, and preserves any other language tag reported by the core. It also sets the
+  window theme (follow Windows, light or dark). Tray icon visibility follows the reported value and
   write capability. An unavailable row explains that the contract has no startup setting.
 - **Keep-awake** shows the preference and the separately reported detections of competing tools.
   The preference does not establish that a Windows power request is active.
@@ -179,6 +230,7 @@ through `-GeometryTest`, against the native mock window:
 | `tab-order.contract.playwright.js` | Keyboard: on every destination, Tab goes through the page in reading order (from the heading to the end of the main region); same matrix | `settings-pages.html?simulated=true` |
 | `settings-layout.contract.playwright.js` | Page-level layout on all four destinations: card alignment and non-overlap, row controls aligned, headings on the 4 px grid, Select height; EN, FR, 960 and 600 px, 100 % and 200 % text | `settings-pages.html?simulated=true` |
 | `overlay.contract.playwright.js` | Installing, selecting and removing the overlay moves no card, navigation or page column and leaves it fixed, passive and outside `<body>` | `settings-pages.html?simulated=true`, and `overlay-csp.html` with `{"csp":true}` for the window's CSP and Trusted Types |
+| `harness-workbench.contract.playwright.js` (#323) | RenderRail workbench: hiding either panel, switching the tools theme and each overlay layer (grid, bounds, measure, all) leave the viewport size, the toolbar and the inspected application's navigation, page, heading and first card in place, at a fixed width and at the fill size. Layers are independent, all-off removes the overlay, the tools theme never reaches the preview, toolbar controls are named, and Escape leaves inspect mode from the chrome and from the preview. Saves review screenshots next to the report | `harness/index.html?lang=en` |
 
 ### Invariant catalogue
 
@@ -314,18 +366,27 @@ maps: the inspection then gives the box, computed layout and selectors with `sou
 
 ## Harness gallery (development only)
 
-`pnpm --dir apps/ui dev`, then open `http://localhost:1420/harness/` (`?lang=en` for English). The gallery
-wraps the real primitive preview (`?preview=primitives`) in a frame and adds:
+`pnpm --dir apps/ui dev`, then open `http://localhost:1420/harness/` (`?lang=en` for English). The gallery is
+the RenderRail workbench (#323): a full-width toolbar of two fixed rows, a navigation panel, the stage with the inspected render
+in its own frame, and a tools panel. It adds:
 
-- a component list that jumps to each section of the preview;
-- a lab ("Lab" button): pick a real component (ToggleSwitch, Button, InfoBar, Select, Slider, SettingsCard), toggle its properties and states, and use it; the same settings bar, overlay and inspector apply. Add a component in `harness/lab-components.ts` and `harness/Lab.svelte`;
-- an "Application" mode: the real settings pages on the simulated core (`scripts/fixtures/settings-pages.html`) in a named scenario you pick from a list; same settings bar, overlay and inspector;
-- a settings bar: language, theme (system, light, dark), frame width (320 px to fluid) and text size
-  (100, 150, 200 %), applied to the real components;
-- a switch for the geometry overlay (hold Alt over the preview to measure an element);
+- a component list that jumps to each section of the primitive preview (`?preview=primitives`);
+- a lab ("Lab" view): pick a real component (ToggleSwitch, Button, InfoBar, Select, Slider, SettingsCard), toggle its properties and states, and use it. Add a component in `harness/lab-components.ts` and `harness/Lab.svelte`;
+- an "Application" view: the real settings pages on the simulated core (`scripts/fixtures/settings-pages.html`) in a named scenario you pick from a list;
+- preview settings: language, preview theme (system, light, dark), viewport width (fill by default, or 320 to 1280 px)
+  and height (600 to 1000 px, or fill) and text size (100, 150, 200 %), applied to the real components. The
+  viewport always has an explicit size: the fill size is computed as if both panels were open, so showing
+  or hiding a panel never resizes the render;
+- independent overlay layers: grid, container bounds and measure (hold Alt over the preview to measure an
+  element). With every layer off the overlay leaves the inspected document;
+- a tools theme (system, light, dark) for the workbench only: it never changes the preview's theme;
 - an inspector: switch on "Inspect element", click an element in the preview, read its component, box and
-  layout, and copy the diagnostic (rule files and lines need the CLI inspector above; the panel prints the command);
+  layout, and copy the diagnostic (rule files and lines need the CLI inspector above; the panel prints the
+  command). Esc leaves inspect mode;
 - a contracts panel: open the `geometry-report.json` of a contract run to read its digest.
+
+The workbench's own tokens (`harness/tokens.css`, `--rr-*`) are scoped to its root and never declared on
+`:root`; `harness-workbench.contract.playwright.js` checks that the chrome never moves the render.
 
 It lives in `apps/ui/harness/`, outside `src/`, and is not an input of `vite build`.
 `geometry.test.mjs` runs a real production build and fails if any harness, gallery or overlay code reaches

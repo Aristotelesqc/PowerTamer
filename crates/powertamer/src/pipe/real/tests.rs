@@ -1468,6 +1468,10 @@ fn general_locale_patches_publish_the_saved_choice_and_notify_the_window() {
                 assert_eq!(snapshot["revision"], revision);
                 assert_eq!(snapshot["observed_context"]["locale_scope"], "all_surfaces");
                 assert_eq!(
+                    snapshot["observed_context"]["updates"],
+                    crate::section_settings::running_updates_context()
+                );
+                assert_eq!(
                     snapshot["desired_settings"]["values"]["locale"]["value"],
                     saved
                 );
@@ -1770,6 +1774,85 @@ fn monitors_publish_discovery_and_save_the_layout_scale() {
     assert_eq!(failed["discovery"], "failed");
     assert_eq!(failed["discovery_error"], 31);
     assert_eq!(failed["monitors"], Value::Null);
+}
+
+#[test]
+fn monitors_view_settings_coexist_with_the_monitor_opt_ins() {
+    use crate::monitors::config::MonitorsConfig;
+    use crate::monitors::policy::MonitorInstanceSettings;
+    let dir = TempConfig::new();
+    // Opt-ins saved by `--opt-in`, in the file the core reads under its shared `monitors.lock`.
+    let opt_ins = crate::paths::monitors_config_path(&dir.0);
+    let mut hardware = MonitorsConfig::default();
+    hardware.set(
+        "ID1",
+        MonitorInstanceSettings {
+            opted_in: true,
+            wake_at_lock_screen: true,
+        },
+    );
+    hardware.save(&opt_ins).unwrap();
+    let saved_opt_ins = std::fs::read(&opt_ins).unwrap();
+    let server = test_server(LiveRequest::new().store(Arc::new(dir.config())));
+    let view = dir.config();
+    with_pipe(
+        |name, session| async move { serve_shared(&name, session, server).await },
+        |name| async move {
+            let mut client = connect(&name).await;
+            let before = call(
+                &mut client,
+                "get",
+                "section.get",
+                json!({"section":"monitors"}),
+            )
+            .await;
+            // The opt-in document is not the page's settings file, so the section stays readable.
+            assert_eq!(
+                before.pointer("/result/capability/unavailable_reason"),
+                Some(&Value::Null)
+            );
+            let saved = call(
+                &mut client,
+                "patch",
+                "section.patch",
+                json!({"section":"monitors", "expected_revision":before["result"]["revision"],
+                "patches":{"layout_scale":{"op":"override", "value":"windows"}}}),
+            )
+            .await;
+            // The write lock is the page's own, so the core's shared lease does not refuse it.
+            assert_eq!(
+                saved.pointer("/result/desired_settings/values/layout_scale/value"),
+                Some(&json!("windows")),
+                "{saved}"
+            );
+            assert_eq!(
+                view.load(Section::Monitors).unwrap(),
+                Values::from([("layout_scale".into(), json!("windows"))])
+            );
+            assert_eq!(std::fs::read(&opt_ins).unwrap(), saved_opt_ins);
+            assert_eq!(
+                MonitorsConfig::load_strict(&opt_ins)
+                    .unwrap()
+                    .get("ID1")
+                    .map(|settings| settings.opted_in),
+                Some(true)
+            );
+            // A later opt-in edit leaves the page's settings alone.
+            hardware.set(
+                "ID2",
+                MonitorInstanceSettings {
+                    opted_in: true,
+                    wake_at_lock_screen: false,
+                },
+            );
+            hardware.save(&opt_ins).unwrap();
+            assert_eq!(
+                view.load(Section::Monitors).unwrap()["layout_scale"],
+                "windows"
+            );
+            assert_eq!(MonitorsConfig::load_strict(&opt_ins).unwrap().len(), 2);
+        },
+    );
 }
 
 #[test]

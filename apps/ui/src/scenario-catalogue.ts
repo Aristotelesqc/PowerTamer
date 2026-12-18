@@ -1,9 +1,9 @@
 import type { ExplorationRouteId } from './exploration';
 import type { SettingsPage } from './section-client';
 
-const integratedPages = ['status', 'tiers', 'keepAwake', 'lighting', 'general'] as const;
+const integratedPages = ['status', 'tiers', 'keepAwake', 'monitors', 'lighting', 'general'] as const;
 const exploratoryPages = [
-  'status', 'processor', 'graphics', 'cooling', 'monitors', 'profiles', 'activity', 'control',
+  'status', 'processor', 'graphics', 'cooling', 'profiles', 'activity', 'control',
 ] as const satisfies readonly ExplorationRouteId[];
 
 type ScenarioAdapter = 'browser' | 'exploratory';
@@ -41,6 +41,12 @@ export const scenarioCatalogue = {
     adapter: 'browser', description: 'preview-scenario-status-unrecognized-cause-description', pages: ['status'],
   },
   disconnected: { adapter: 'browser', description: 'preview-scenario-disconnected-description', pages: integratedPages },
+  'updates-unimplemented': { adapter: 'browser', description: 'preview-scenario-updates-unimplemented-description', pages: ['general'] },
+  'updates-up-to-date': { adapter: 'browser', description: 'preview-scenario-updates-up-to-date-description', pages: ['general'] },
+  'updates-available': { adapter: 'browser', description: 'preview-scenario-updates-available-description', pages: ['general'] },
+  'updates-downloading': { adapter: 'browser', description: 'preview-scenario-updates-downloading-description', pages: ['general'] },
+  'updates-staged': { adapter: 'browser', description: 'preview-scenario-updates-staged-description', pages: ['general'] },
+  'updates-error': { adapter: 'browser', description: 'preview-scenario-updates-error-description', pages: ['general'] },
   hybrid: { adapter: 'exploratory', description: 'preview-scenario-hybrid-description', pages: exploratoryPages },
   simple: { adapter: 'exploratory', description: 'preview-scenario-simple-description', pages: exploratoryPages },
   'multi-gpu': { adapter: 'exploratory', description: 'preview-scenario-multi-gpu-description', pages: exploratoryPages },

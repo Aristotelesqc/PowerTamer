@@ -7,6 +7,7 @@ mod exploration;
 mod i18n;
 #[cfg(powertamer_mock)]
 mod mock_icon;
+mod monitors;
 mod single_instance;
 mod startup;
 mod webview;
@@ -345,6 +346,8 @@ fn main() -> ExitCode {
         core_pipe::section_list,
         core_pipe::section_get,
         core_pipe::section_patch,
+        monitors::identify_monitors,
+        monitors::open_display_settings,
         core_pipe::section_action,
         exploration::exploration_admission,
         exploration::exploration_get,
@@ -357,6 +360,8 @@ fn main() -> ExitCode {
         core_pipe::section_list,
         core_pipe::section_get,
         core_pipe::section_patch,
+        monitors::identify_monitors,
+        monitors::open_display_settings,
         core_pipe::section_action
     ]);
     let app = builder.build(tauri::generate_context!());
