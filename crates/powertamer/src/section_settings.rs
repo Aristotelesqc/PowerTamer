@@ -63,7 +63,7 @@ pub(crate) fn authorize_patch(
     if section == Section::General && patches.contains_key("tray_icon_enabled") {
         return Err(unavailable(TRAY_VISIBILITY_UNAVAILABLE));
     }
-    // The update mode changes only through `updates.set_mode`, which the core authorizes.
+    // The update mode is refused until the updater ships (#57); see docs/core-pipe-mock.md.
     if section == Section::General && patches.contains_key("update_mode") {
         return Err(unavailable(updates_unavailable_reason(
             crate::build_info::channel(),

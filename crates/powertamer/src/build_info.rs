@@ -60,7 +60,7 @@ pub(crate) fn semver() -> &'static str {
     POWERTAMER_BUILD_INFO.semver
 }
 
-/// The build's code name label (ADR 0009 §1).
+/// The build's display label, such as `v0.1.0-dev.42` (ADR 0009 §1).
 pub(crate) fn label() -> &'static str {
     POWERTAMER_BUILD_INFO.label
 }
