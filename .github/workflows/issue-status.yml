@@ -4,22 +4,20 @@ name: Issue status
 # asks: review while it is open, in-progress after a partial merge, the status from before when it
 # is closed unmerged. Deterministic, no model calls. See scripts/issue-status.py for every rule.
 on:
-  # pull_request_target gives a token that can label issues for every pull request, forks
-  # included. The job never checks out or runs the pull request's code: it reads the pull request
-  # through the API and runs the script from the default branch.
-  pull_request_target:
-    types: [opened, reopened, edited, ready_for_review, converted_to_draft, closed]
+  # pull_request, not pull_request_target, which GitHub blocks on public repositories by default.
+  # Only a pull request from this repository gets a token that can label issues, so the sync job
+  # skips forks. The job never checks out or runs the pull request's code: it reads the pull
+  # request through the API and runs the script from the default branch.
   pull_request:
-    paths:
-      - scripts/issue-status.py
-      - scripts/test_issue_status.py
-      - .github/workflows/issue-status.yml
+    types: [opened, reopened, synchronize, edited, ready_for_review, converted_to_draft, closed]
 
 permissions: {}
 
 jobs:
   test:
-    if: ${{ github.event_name == 'pull_request' }}
+    name: Issue status tests
+    # Fast (standard library, well under a second); runs whenever the pull request's code changes.
+    if: ${{ contains(fromJSON('["opened", "reopened", "synchronize"]'), github.event.action) }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -33,7 +31,10 @@ jobs:
         run: python3 -m unittest scripts/test_issue_status.py
 
   sync:
-    if: ${{ github.event_name == 'pull_request_target' }}
+    name: Move issue status labels
+    if: >-
+      github.event.action != 'synchronize' &&
+      github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 5
     # One run at a time per pull request; the script reads the pull request again, so the last
