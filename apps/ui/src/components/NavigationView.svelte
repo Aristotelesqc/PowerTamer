@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
   import { prefersReducedMotion } from 'svelte/motion';
+  import { cssTimeMs } from '../css-time';
 
   interface Item {
     id: string;
@@ -73,9 +74,9 @@
 
     const token = getComputedStyle(nav);
     const read = (name: string) => token.getPropertyValue(name).trim();
-    const duration = Number.parseFloat(read('--motion-duration-indicator'));
-    const stretch = Number.parseFloat(read('--motion-duration-indicator-stretch')) / duration;
-    if (!duration || !stretch) return undefined;
+    const duration = cssTimeMs(read('--motion-duration-indicator'));
+    const stretch = cssTimeMs(read('--motion-duration-indicator-stretch')) / duration;
+    if (!(duration > 0) || !(stretch > 0 && stretch < 1)) return undefined;
     const start = `0 ${distance}px`;
     const stretched = `1 ${(Math.abs(distance) + height) / height}`;
     return target.animate([

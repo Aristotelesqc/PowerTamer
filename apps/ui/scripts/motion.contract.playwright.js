@@ -4,7 +4,9 @@ async (page, { routes = ['general', 'keepAwake', 'status'] } = {}) => {
   // on the new item's ::before) and slides the page header and rows in; a quick A -> B -> A
   // leaves only the animations of the item selected now. With reduced motion turned on
   // mid-move, every scripted animation settles at once and the pill rests on the selected
-  // item; with reduced motion on, a selection plays nothing. The geometry adapter forces
+  // item; with reduced motion on, a selection plays nothing. Effective durations follow the
+  // tokens, also when they are written in seconds as the release minifier writes them
+  // (`.6s`), which the dev server never serves. The geometry adapter forces
   // reduced motion, so this contract drives the media feature itself and returns its own
   // checks instead of geometry reports. Browser timing only: never visual evidence of the
   // Windows app.
@@ -25,6 +27,18 @@ async (page, { routes = ['general', 'keepAwake', 'status'] } = {}) => {
         : animation.effect?.target?.classList?.contains('page-header') ? 'page-header' : null,
       pseudo: animation.effect?.pseudoElement ?? null,
     })));
+  // Effective durations of the running scripted animations, in ms.
+  const durations = () => page.evaluate(() => {
+    const scripted = document.getAnimations()
+      .filter((animation) => !(animation instanceof CSSTransition) && !(animation instanceof CSSAnimation))
+      .filter((animation) => animation.playState === 'running');
+    const timing = (list) => list.map((animation) => animation.effect.getComputedTiming().duration);
+    return {
+      pill: timing(scripted.filter((animation) => animation.effect?.pseudoElement === '::before')),
+      page: timing(scripted.filter((animation) => !animation.effect?.pseudoElement)),
+    };
+  });
+  const all = (list, ms) => list.length > 0 && list.every((value) => Math.abs(value - ms) < 0.5);
   const pills = (list) => list.filter(({ pseudo }) => pseudo === '::before');
   const pageParts = (list) => list.filter(({ part }) => part !== null);
   const settled = (timeout) => page.waitForFunction(() => !document.getAnimations()
@@ -48,10 +62,31 @@ async (page, { routes = ['general', 'keepAwake', 'status'] } = {}) => {
     await select(second);
     const moved = await started();
     const ordinary = await running();
+    const asWritten = await durations();
     check(moved && pills(ordinary).length === 1 && pills(ordinary)[0].route === second,
       `selecting ${second} moves the pill once, on ${second}`);
     check(pageParts(ordinary).length === 2, `selecting ${second} slides the page header and rows in`);
+    check(all(asWritten.pill, 600) && all(asWritten.page, 250),
+      `the pill runs 600 ms and the page 250 ms (got ${JSON.stringify(asWritten)})`);
     check(await settled(2000), 'the ordinary selection settles');
+
+    // The release bundle's minified CSS writes the tokens in seconds.
+    const tokens = { '--motion-duration-indicator': '.6s', '--motion-duration-indicator-stretch': '.2s',
+      '--motion-duration-slow': '.25s' };
+    await page.evaluate((values) => {
+      for (const [name, value] of Object.entries(values)) document.documentElement.style.setProperty(name, value);
+    }, tokens);
+    await select(first);
+    await started();
+    const minified = await durations();
+    await page.evaluate((names) => {
+      for (const name of names) document.documentElement.style.removeProperty(name);
+    }, Object.keys(tokens));
+    check(all(minified.pill, 600) && all(minified.page, 250),
+      `with the tokens in seconds (.6s, .25s) the durations stay 600 ms and 250 ms (got ${JSON.stringify(minified)})`);
+    check(await settled(2000), 'the selection with tokens in seconds settles');
+    await select(second);
+    check(await settled(2000), 'the return selection settles');
 
     await select(third);
     await select(second);

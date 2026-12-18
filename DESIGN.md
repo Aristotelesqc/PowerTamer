@@ -611,7 +611,7 @@ Keep motion fast, subtle, and purely functional, aligned with `docs/references/w
 
 - Wrap all spatial motion (`transform`, `block-size`, switch thumb travel/stretch, chevron rotation, drawer slide) inside `@media (prefers-reduced-motion: no-preference)`.
 - Keep non-spatial color transitions (`83ms`) and brief overlay opacity fades (`83ms`) active under `@media (prefers-reduced-motion: reduce)` so overlays never snap out invisibly or get stuck at `opacity: 0`.
-- Motion driven from script (`Element.animate`) reads its durations, curves and distances from `tokens.css` and starts only when Svelte's `prefersReducedMotion.current` is false, the script equivalent of the media query. With reduced motion, the end state applies at once.
+- Motion driven from script (`Element.animate`) reads its durations, curves and distances from `tokens.css`, parses times with `cssTimeMs` (`apps/ui/src/css-time.ts`) because the release build's minifier writes `600ms` as `.6s`, and starts only when Svelte's `prefersReducedMotion.current` is false, the script equivalent of the media query. With reduced motion, the end state applies at once.
 - Never use `transition: all`, never place `allow-discrete` inside a `transition` shorthand (always declare `transition-behavior: allow-discrete` separately), and never set `overflow: hidden` on `::picker(select)`.
 
 ## Shapes

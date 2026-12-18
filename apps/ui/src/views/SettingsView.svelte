@@ -4,6 +4,7 @@
   import { getCurrentWindow } from '@tauri-apps/api/window';
   import { onMount, tick } from 'svelte';
   import { prefersReducedMotion } from 'svelte/motion';
+  import { cssTimeMs } from '../css-time';
   import Button from '../components/Button.svelte';
   import InfoBar from '../components/InfoBar.svelte';
   import NavigationView from '../components/NavigationView.svelte';
@@ -207,7 +208,9 @@
       { opacity: 0, translate: `0 ${read('--page-enter-offset')}` },
       { opacity: 1, translate: '0 0' },
     ];
-    const options = { duration: Number.parseFloat(read('--motion-duration-slow')), easing: read('--motion-ease-decelerate') };
+    const duration = cssTimeMs(read('--motion-duration-slow'));
+    if (!(duration > 0)) return;
+    const options = { duration, easing: read('--motion-ease-decelerate') };
     entering = [...parts].map((part) => part.animate(keyframes, options));
   });
 
