@@ -9,7 +9,8 @@
   [ADR 0013](0013-collection-layer.md) (event delivery), [ADR 0014](0014-profiles.md) (profile
   and trigger precedence), [ADR 0023](0023-main-application-interface.md) (main interface)
 - Supersedes, in part: [ADR 0016](0016-persistent-mutations.md) §1 (restore target), §2
-  (verification after the call) and §4 (read-back before release; quit, logoff, shutdown and
+  (verification after the call) and §4 (machine-wide exclusion, durable claim and cross-account
+  gate, replaced by the console-only rule; read-back before release; quit, logoff, shutdown and
   update), for OpenRGB profile loads only (§§5–6). All other ADR 0016 rules stand.
 - Issues: #70 (OpenRGB integration), #59, #13, #36, #364, #382, #383, #384, #385
 
@@ -151,17 +152,22 @@ leaves a gap in the first slice: lights stay on if only DDC/CI powers the screen
   requested, not verified, and a base load the server does not contradict clears the debt
   (ADR 0016 §§2 and 4, read-back); a Windows session end, an update and any stop other than a
   user quit or disable release nothing and hand the debt to the next start (ADR 0016 §4, §6
-  below). The lighting is a machine resource on a loopback server shared by every session; only
-  the session shown on the console drives it (§6).
+  below). The lighting is a machine resource on a loopback server shared by every session. In
+  place of ADR 0016 §4's machine-wide exclusion, durable claim and cross-account gate, only the
+  session shown on the console drives it (§6). Each account's debt lives in that account's own
+  record, and a session never pays or clears another account's debt. During a console switch,
+  a load already running in the session that left may still finish.
 - Loading a profile is an owned change under ADR 0016 §1, "Other device or configuration
   changes", with the exception above. Before any load that leaves the base profile, the core
   durably records the owed base profile in its own versioned lighting record
   (`lighting-state.json`); if that write fails, the load is not sent. The record is cleared only
-  after a base-profile load that the server does not contradict. A record that exists but
-  cannot be read, or has another schema, counts as owing the configured base profile and is
-  logged. Outcomes are logged and reported in the `lighting` section, not journaled. The
+  after a base-profile load that the server does not contradict, or when the load that wrote it
+  failed before its packet was sent and nothing was owed before. A record that exists but cannot
+  be read, or has another schema, counts as owing the configured base profile, when one is
+  configured, and is logged. Outcomes are logged and reported in the `lighting` section, not journaled. The
   **restore target is always the user's current base profile**, never "the previous state",
-  which OpenRGB cannot tell us. A debt is paid on the port configured now.
+  which OpenRGB cannot tell us. A debt is paid on the port configured now (6742 when the
+  lighting settings cannot be read).
 - OpenRGB sends no reply to a load packet and ignores an unknown profile name. A sent load is
   therefore not proof of the real state. The state is **verified** only when the server supports
   the active profile query and it names the requested profile. Otherwise the interface says
@@ -171,8 +177,8 @@ leaves a gap in the first slice: lights stay on if only DDC/CI powers the screen
   PowerTamer records the mismatch, keeps any restore owed and tries again at the next eligible
   event. The same holds after a failure that may have happened once the load packet was written:
   PowerTamer no longer assumes what is shown, so the next event sends its target even if it is
-  the profile last recorded. It does not poll, so it cannot tell a change made in OpenRGB from a load that did not
-  take, and it shows the observation on the page.
+  the profile last recorded. It does not poll, so it cannot tell a change made in OpenRGB from a
+  load that did not take, and it shows the observation on the page.
 - If a command fails while lights are owed back to the base profile, the journal keeps the
   restore as owed. It is retried at the next event, at core start and on the page's **Retry**
   action, never on a timer.
@@ -185,21 +191,28 @@ leaves a gap in the first slice: lights stay on if only DDC/CI powers the screen
   first target is resolved from current observations at startup reconciliation.
 - **Only the console session drives the lighting.** The core whose session is shown on the
   physical console sends loads and the final restore. A background session (fast user switching)
-  or a remote session sends nothing and keeps any debt; when it comes back to the console, it
-  applies the current target once the display state is known (owner decision 2026-12-18, 1A).
+  or a remote session sends nothing, not even at a user quit, and keeps any debt. Leaving the
+  console forgets the display state the session had seen, since it may be stale; a state
+  received while in the background still counts. Back on the console, the session sends the
+  current target once a display state is known, and that resend alone owes no restore (owner
+  decision 2026-12-18, 1A). A core that cannot tell whether its session is on the console counts
+  as not on it until a console connect says so.
 - **A user's stop restores (defaults, setting #383).** Disabling the integration and the tray
   menu's Quit (and `core.quit` once ADR 0035 provides it) each send at most one final load of the
   base profile when a restore is owed, then stop. The wait at quit is best effort (2.5 s, while
   one load can take about 7 s); a load that does not finish, or fails, leaves the debt in the
   journal for the next start.
-- **Every other stop keeps the debt (default, setting #384).** A Windows shutdown, restart or
+- **Every other stop keeps the debt (default; setting #384 for the update, the installer stop
+  and the Windows session end; a crash cannot restore).** A Windows shutdown, restart or
   logoff (`WM_ENDSESSION`), the installer stopping a running core before install, repair, update
   or uninstall, an automatic update drain, a panic and a message-loop failure send nothing to
-  OpenRGB and do not wait for it. The owed restore stays in the journal as a quiescent record the
-  successor reads (ADR 0016 §4), and is paid at the next start once the display state is known.
+  OpenRGB and do not wait for it. The owed restore stays in `lighting-state.json` and the
+  successor reads it. For an automatic update this is the exception of §5 (ADR 0016 §4 hands off
+  quiescent records only at an explicit restart), and an owed lighting restore never defers
+  automatic apply. It is paid at the next start once the display state is known.
   A night-time restart, update or crash therefore never turns the lights on (owner decision
-  2026-12-18, "night first", 2A). Suspend sends nothing either; the display state after resume
-  decides.
+  2026-12-18, "night first", 2A). Suspend sends nothing either and forgets the display state;
+  the state after resume decides.
 - Uninstall pays an owed restore through the uninstall cleanup, not through the installer's stop.
   That path does not do it yet (#364).
 - OpenRGB not running, server stopped or protocol too old: the page shows "OpenRGB not
@@ -294,9 +307,9 @@ interface). The kind is a proposal until those settings are built.
 |---|---|---|---|---|
 | Integration | off | on/off | common | #70 |
 | Base profile and rules | none chosen | profile picker per rule | common | #70 |
-| SDK port (§1) | 6742 | any port, loopback only | advanced | #382 |
+| SDK port (§1) | 6742 (also when absent) | any non-zero port, loopback only | advanced | #382 |
 | Restore on user quit or disable (§6) | on | off keeps the debt for the next start | common | #383 |
-| Restore before an update or a Windows session end (§6) | off ("night first") | on: one final load, best effort within ADR 0016 §4's budget | advanced | #384 |
+| Restore before an update, an installer stop or a Windows session end (§6) | off ("night first") | on: one final load; at a session end best effort within ADR 0016 §4's budget | advanced | #384 |
 | `Dimmed` counts as `Off` (§4 rule 3) | no | yes | advanced | #385 |
 
 Kept fixed, with the reason:
@@ -333,7 +346,6 @@ Kept fixed, with the reason:
 - Whether OpenRGB's SDK settings packets (get and modify settings, protocol 6) can read and clear the
   `ProfileManager` and `AutoStart` keys from a local client while OpenRGB runs, and whether OpenRGB
   rewrites `OpenRGB.json` on exit.
-
 - The active profile query (156) and its protocol version on the owner's OpenRGB build.
 - Whether a core in a background (fast user switching) session receives the console display
   state, and that the console-only rule of §6 keeps it from loading profiles.

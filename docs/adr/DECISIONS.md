@@ -44,7 +44,7 @@ marks a change that is accepted but not yet in effect.
 | [0013](0013-collection-layer.md) Collection layer | accepted | Amended by 0008, 0014, 0015 (alignment notes in Context) |
 | [0014](0014-profiles.md) Profiles | accepted | Extended by 0015 (registers the `fans` profile type under §§1–5) |
 | [0015](0015-fans.md) Fans and sensors | accepted | — |
-| [0016](0016-persistent-mutations.md) Persistent mutations | accepted | Partially superseded by 0030 (§§1–4, scoped interactive exception for user-confirmed, position-only Windows layout edits only); partially superseded by 0032 (§§1, 2, 4, OpenRGB profile loads only: base-profile restore target, unconfirmable loads, debt kept across session end and update) |
+| [0016](0016-persistent-mutations.md) Persistent mutations | accepted | Partially superseded by 0030 (§§1–4, scoped interactive exception for user-confirmed, position-only Windows layout edits only); partially superseded by 0032 (§§1, 2, 4, OpenRGB profile loads only: base-profile restore target, unconfirmable loads, debt kept across session end and update; machine-scope gate replaced by console-only) |
 | [0017](0017-icon-sources.md) Icon sources | accepted | — |
 | [0018](0018-isolated-mock-instance.md) Isolated mock instance | accepted | Amended by 0022 (§§1–5, mock profile, identity and exclusion); extended by 0028 (§§2–3, core-owned in-app mock launcher in developer mode); extended by 0029 (§§1–6, Preview Manager, identity-derived comparison tags, full-digest handshake verification, and `bin\` / `update.lock` separation) |
 | [0019](0019-monitor-loss-at-return.md) Monitor loss at return | accepted | — |
@@ -284,8 +284,8 @@ marks a change that is accepted but not yet in effect.
   required and optional groups, and machine-wide exclusion for machine resources. Restore only
   while still owned and unchanged since PowerTamer's last verified write; unreadable or
   conflicting state stays unresolved and fenced. A machine-wide scope stays read-only until its
-  cross-account gate passes its tests. OpenRGB profile loads are a scoped exception
-  ([ADR 0032 §5](0032-openrgb-lighting-rules.md#5-ownership-and-recovery)).
+  cross-account gate passes its tests. OpenRGB profile loads are a scoped exception,
+  console-only in place of that gate ([ADR 0032 §5](0032-openrgb-lighting-rules.md#5-ownership-and-recovery)).
   [ADR 0016 §§1–6](0016-persistent-mutations.md#decision)
 - Windows power policy goes through one PowerTamer scheme, a copy of the user's active scheme
   where modules write only the settings they own. The module is active exactly when that scheme
@@ -336,7 +336,7 @@ marks a change that is accepted but not yet in effect.
 ## Lighting (OpenRGB)
 
 - Every lighting behaviour is a user setting and the ADR sets only its default; the console-only
-  rule and the client's safety bounds stay fixed.
+  rule (fixed, to confirm with the owner) and the client's safety bounds stay fixed.
   [ADR 0032 §11](0032-openrgb-lighting-rules.md#11-defaults-and-settings)
 - The optional OpenRGB integration only loads and saves whole user-chosen OpenRGB profiles through
   the SDK server on loopback, on the configured port (6742 by default). No LED, colour or mode
@@ -360,7 +360,8 @@ marks a change that is accepted but not yet in effect.
   owed base is written ahead in `lighting-state.json`; an unreadable record counts as a debt.
   Retries happen at the next event, at core start and on Retry, never on a timer.
   [ADR 0032 §5](0032-openrgb-lighting-rules.md#5-ownership-and-recovery)
-- Only the session shown on the console drives the lighting. By default, disabling and a user
+- Only the session shown on the console drives the lighting; a background or remote session
+  sends nothing, even at quit, and a stale display state is forgotten. By default, disabling and a user
   quit send at most one final base-profile load when a restore is owed; every other stop (Windows
   session end, installer, update, crash) sends nothing and keeps the debt for the next start, so
   the lights never come on at night by themselves. The uninstall cleanup does not pay a debt
@@ -494,7 +495,8 @@ marks a change that is accepted but not yet in effect.
   [ADR 0009 §3](0009-releases-channels-updater.md#safe-windows-binary-swap-and-startup-rollback-adr-0004-adr-0005),
   [ADR 0019 §3](0019-monitor-loss-at-return.md#3-apply-the-updater-gate)
 - Before any swap, both writers are fenced and every PowerTamer journal drains, under ADR 0009's
-  locks and schema ceilings. An explicit restart is a separate path: it may hand off quiescent
+  locks and schema ceilings; an owed OpenRGB restore is handed to the successor instead
+  ([ADR 0032 §6](0032-openrgb-lighting-rules.md#6-lifecycle)). An explicit restart is a separate path: it may hand off quiescent
   recovery records only if the successor and rollback build can read them through a compatible
   authorized recovery path, and it defers on live or uncertain calls, journal faults or
   unverified manual fan handback. The per-user swap never touches the protected deployment, which
