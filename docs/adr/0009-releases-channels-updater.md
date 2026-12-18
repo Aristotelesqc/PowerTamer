@@ -81,6 +81,15 @@ install folder. `update.lock`, `update-tx.json`, staging, the supervisor copy an
 (otherwise `install_location_unsupported`). The update package stays the ZIP; every other §3 rule
 stands.*
 
+*Amended by [ADR 0036](0036-updater-staged-build-and-capability-names.md) (2026-12-18): in §3, a
+check may run while a build is `available` or `staged`; a newer build replaces the staged one
+only once it is verified, and a failed check, download or verification leaves the staged build
+installable. An install of a staged build refused by a hard safety gate keeps it `staged`, with
+the holding gates reported, instead of discarding it. Signed manifest `capabilities` identifiers
+are lowercase ASCII words joined by single hyphens, each listed once; any other name makes the
+manifest `update_archive_invalid`, and the publication workflow refuses to sign it. Every other
+§3 rule stands.*
+
 ## Decision
 
 ### 1. Versioning and build identity
@@ -340,6 +349,9 @@ permanent `canary` branch is explicitly deferred (see Rejected below).
      declares no capabilities. [ADR 0027 §4](0027-developer-mode-gates-channel-switching.md#4-turning-it-off)
      added this field on 2026-12-13 for the developer-mode return to Stable. All verification and
      install guards below continue to apply.
+     *Amended by [ADR 0036 §3](0036-updater-staged-build-and-capability-names.md#3-capability-identifiers-are-strict)
+     (2026-12-18): each identifier is lowercase ASCII words joined by single hyphens, listed
+     once; any other name makes the manifest `update_archive_invalid`.*
    - `archive` (`filename`, `url`, `size_bytes`, `sha256`),
    - `files[]` (complete executable/package file set, each entry binding relative `path`,
      `size_bytes`, and `sha256` — rejecting any missing, extra, or mixed-version core/UI/sidecar
