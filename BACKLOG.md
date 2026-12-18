@@ -185,7 +185,7 @@ Label [area:core](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissu
 | Issue | Status | Priority | Parent | Pull requests | Other labels |
 | --- | --- | --- | --- | --- | --- |
 | [#70](https://github.com/Aristotelesqc/PowerTamer/issues/70) Optional OpenRGB integration: load lighting profiles with PowerTamer profiles and tiers | review | p3 | — | [#304](https://github.com/Aristotelesqc/PowerTamer/pull/304), [#305](https://github.com/Aristotelesqc/PowerTamer/pull/305), [#306](https://github.com/Aristotelesqc/PowerTamer/pull/306), [#307](https://github.com/Aristotelesqc/PowerTamer/pull/307) | — |
-| [#349](https://github.com/Aristotelesqc/PowerTamer/issues/349) Updater contract in the General section | review | — | [#57](https://github.com/Aristotelesqc/PowerTamer/issues/57) | — | enhancement |
+| [#349](https://github.com/Aristotelesqc/PowerTamer/issues/349) Updater contract in the General section | review | — | [#57](https://github.com/Aristotelesqc/PowerTamer/issues/57) | [#336](https://github.com/Aristotelesqc/PowerTamer/pull/336) | enhancement |
 | [#11](https://github.com/Aristotelesqc/PowerTamer/issues/11) Core process | in-progress | p0 | — | — | — |
 | [#14](https://github.com/Aristotelesqc/PowerTamer/issues/14) Tray icon and native menu | in-progress | p0 | [#11](https://github.com/Aristotelesqc/PowerTamer/issues/11) | — | — |
 | [#33](https://github.com/Aristotelesqc/PowerTamer/issues/33) Localization: English source, French translation | in-progress | p0 | [#27](https://github.com/Aristotelesqc/PowerTamer/issues/27) | — | — |
@@ -313,8 +313,8 @@ Label [area:ui](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissue+
 | [#127](https://github.com/Aristotelesqc/PowerTamer/issues/127) Fan pages: sensors, controls, curve editor and fan profiles | review | p2 | [#119](https://github.com/Aristotelesqc/PowerTamer/issues/119) | [#276](https://github.com/Aristotelesqc/PowerTamer/pull/276) (draft), [#285](https://github.com/Aristotelesqc/PowerTamer/pull/285) | — |
 | [#70](https://github.com/Aristotelesqc/PowerTamer/issues/70) Optional OpenRGB integration: load lighting profiles with PowerTamer profiles and tiers | review | p3 | — | [#304](https://github.com/Aristotelesqc/PowerTamer/pull/304), [#305](https://github.com/Aristotelesqc/PowerTamer/pull/305), [#306](https://github.com/Aristotelesqc/PowerTamer/pull/306), [#307](https://github.com/Aristotelesqc/PowerTamer/pull/307) | — |
 | [#323](https://github.com/Aristotelesqc/PowerTamer/issues/323) RenderRail: workbench chrome with independent overlays and a stable viewport | review | — | [#202](https://github.com/Aristotelesqc/PowerTamer/issues/202) | [#335](https://github.com/Aristotelesqc/PowerTamer/pull/335) | enhancement |
-| [#349](https://github.com/Aristotelesqc/PowerTamer/issues/349) Updater contract in the General section | review | — | [#57](https://github.com/Aristotelesqc/PowerTamer/issues/57) | — | enhancement |
-| [#350](https://github.com/Aristotelesqc/PowerTamer/issues/350) Updates section in Settings | review | — | [#57](https://github.com/Aristotelesqc/PowerTamer/issues/57) | — | enhancement |
+| [#349](https://github.com/Aristotelesqc/PowerTamer/issues/349) Updater contract in the General section | review | — | [#57](https://github.com/Aristotelesqc/PowerTamer/issues/57) | [#336](https://github.com/Aristotelesqc/PowerTamer/pull/336) | enhancement |
+| [#350](https://github.com/Aristotelesqc/PowerTamer/issues/350) Updates section in Settings | review | — | [#57](https://github.com/Aristotelesqc/PowerTamer/issues/57) | [#337](https://github.com/Aristotelesqc/PowerTamer/pull/337) | enhancement |
 | [#33](https://github.com/Aristotelesqc/PowerTamer/issues/33) Localization: English source, French translation | in-progress | p0 | [#27](https://github.com/Aristotelesqc/PowerTamer/issues/27) | — | — |
 | [#27](https://github.com/Aristotelesqc/PowerTamer/issues/27) Settings window | in-progress | p1 | — | — | — |
 | [#29](https://github.com/Aristotelesqc/PowerTamer/issues/29) Prototype to verify the stack | in-progress | p1 | [#27](https://github.com/Aristotelesqc/PowerTamer/issues/27) | — | — |
@@ -372,7 +372,7 @@ Label [area:platform](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3A
 | --- | --- | --- | --- | --- | --- |
 | [#10](https://github.com/Aristotelesqc/PowerTamer/issues/10) Dependabot and security updates | blocked | p1 | [#5](https://github.com/Aristotelesqc/PowerTamer/issues/5) | — | — |
 | [#57](https://github.com/Aristotelesqc/PowerTamer/issues/57) Installer packaging, code signing and updates | review | p0 | [#39](https://github.com/Aristotelesqc/PowerTamer/issues/39) | [#329](https://github.com/Aristotelesqc/PowerTamer/pull/329), [#336](https://github.com/Aristotelesqc/PowerTamer/pull/336), [#337](https://github.com/Aristotelesqc/PowerTamer/pull/337) | — |
-| [#348](https://github.com/Aristotelesqc/PowerTamer/issues/348) ADR 0034: install updates in the installer's folder | review | — | [#57](https://github.com/Aristotelesqc/PowerTamer/issues/57) | — | documentation |
+| [#348](https://github.com/Aristotelesqc/PowerTamer/issues/348) ADR 0034: install updates in the installer's folder | review | — | [#57](https://github.com/Aristotelesqc/PowerTamer/issues/57) | [#329](https://github.com/Aristotelesqc/PowerTamer/pull/329) | documentation |
 | [#5](https://github.com/Aristotelesqc/PowerTamer/issues/5) Repository and delivery foundation | in-progress | p0 | — | — | — |
 | [#39](https://github.com/Aristotelesqc/PowerTamer/issues/39) Installation, autostart, uninstall and release lifecycle | in-progress | p0 | — | — | — |
 | [#56](https://github.com/Aristotelesqc/PowerTamer/issues/56) User-session autostart and clean uninstall with restoration | in-progress | p0 | [#39](https://github.com/Aristotelesqc/PowerTamer/issues/39) | — | — |
@@ -408,7 +408,7 @@ Label [area:docs](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissu
 
 | Issue | Status | Priority | Parent | Pull requests | Other labels |
 | --- | --- | --- | --- | --- | --- |
-| [#348](https://github.com/Aristotelesqc/PowerTamer/issues/348) ADR 0034: install updates in the installer's folder | review | — | [#57](https://github.com/Aristotelesqc/PowerTamer/issues/57) | — | documentation |
+| [#348](https://github.com/Aristotelesqc/PowerTamer/issues/348) ADR 0034: install updates in the installer's folder | review | — | [#57](https://github.com/Aristotelesqc/PowerTamer/issues/57) | [#329](https://github.com/Aristotelesqc/PowerTamer/pull/329) | documentation |
 | [#180](https://github.com/Aristotelesqc/PowerTamer/issues/180) Isolated mock core and tray instance for parallel UI debugging | in-progress | p1 | — | — | enhancement |
 | [#189](https://github.com/Aristotelesqc/PowerTamer/issues/189) Restore UI-first product design and preserve validated UX through implementation | in-progress | p1 | [#5](https://github.com/Aristotelesqc/PowerTamer/issues/5) | — | enhancement |
 | [#190](https://github.com/Aristotelesqc/PowerTamer/issues/190) Use the isolated Svelte mock as the product UX development platform | in-progress | p1 | [#27](https://github.com/Aristotelesqc/PowerTamer/issues/27) | — | enhancement |
@@ -480,6 +480,3 @@ Label and link problems against the issue rules (docs/agents/issues-and-labels.m
 - [#310](https://github.com/Aristotelesqc/PowerTamer/issues/310): sub-issue of \#70 but its body has no `Parent #70` line.
 - [#311](https://github.com/Aristotelesqc/PowerTamer/issues/311): sub-issue of \#70 but its body has no `Parent #70` line.
 - [#312](https://github.com/Aristotelesqc/PowerTamer/issues/312): sub-issue of \#70 but its body has no `Parent #70` line.
-- [#348](https://github.com/Aristotelesqc/PowerTamer/issues/348): status:review but no open pull request names it.
-- [#349](https://github.com/Aristotelesqc/PowerTamer/issues/349): status:review but no open pull request names it.
-- [#350](https://github.com/Aristotelesqc/PowerTamer/issues/350): status:review but no open pull request names it.
