@@ -82,14 +82,41 @@ impl Gate {
 }
 
 /// What the core knows about each hard gate. Each field is `true` when that gate holds; an
-/// unknown state is reported as holding, so every gate fails closed.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+/// unknown state is reported as holding, so every gate fails closed. `Default` is that unknown
+/// state: every gate holds until the core has read it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct GateInputs {
     pub(crate) lease_active: bool,
     pub(crate) ddc_job_active: bool,
     pub(crate) passive_yielded: bool,
     pub(crate) journal_blocks: bool,
     pub(crate) other_session_active: bool,
+}
+
+impl GateInputs {
+    /// Every gate known to be clear.
+    pub(crate) const CLEAR: Self = Self {
+        lease_active: false,
+        ddc_job_active: false,
+        passive_yielded: false,
+        journal_blocks: false,
+        other_session_active: false,
+    };
+
+    /// Every gate holding, the state before the core has read any of them.
+    pub(crate) const UNKNOWN: Self = Self {
+        lease_active: true,
+        ddc_job_active: true,
+        passive_yielded: true,
+        journal_blocks: true,
+        other_session_active: true,
+    };
+}
+
+impl Default for GateInputs {
+    fn default() -> Self {
+        Self::UNKNOWN
+    }
 }
 
 /// The gates that currently hold, in ADR 0009 §3 order.
@@ -151,6 +178,25 @@ pub(crate) enum CheckOutcome {
     Available(BuildRef),
 }
 
+/// Why a check or a download could not start.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum StartRefused {
+    /// A check, download or verification runs, or a build waits staged: `update_in_progress`.
+    InProgress,
+    /// Nothing to start from this phase: a service bug, never shown to the user.
+    Invalid(InvalidTransition),
+}
+
+impl StartRefused {
+    /// The contract code for a refusal the user can see, if any.
+    pub(crate) fn update_error(self) -> Option<UpdateError> {
+        match self {
+            Self::InProgress => Some(UpdateError::InProgress),
+            Self::Invalid(_) => None,
+        }
+    }
+}
+
 /// An event that does not apply to the current phase. It is a service bug, never a user error,
 /// and leaves the state unchanged.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -192,9 +238,9 @@ impl UpdaterState {
 
     /// A check, from the user or the background timer. Refused with `update_in_progress` while a
     /// check, download or verification runs, or while a build waits staged.
-    pub(crate) fn begin_check(&mut self) -> Result<(), UpdateError> {
+    pub(crate) fn begin_check(&mut self) -> Result<(), StartRefused> {
         if self.phase.is_busy() {
-            return Err(UpdateError::InProgress);
+            return Err(StartRefused::InProgress);
         }
         self.enter(Phase::Checking);
         Ok(())
@@ -220,12 +266,12 @@ impl UpdaterState {
 
     /// Starts downloading the offered build. Refused with `update_in_progress` while another step
     /// runs; any other phase has nothing to download and is a service bug.
-    pub(crate) fn begin_download(&mut self, total_bytes: u64) -> Result<(), UpdateError> {
+    pub(crate) fn begin_download(&mut self, total_bytes: u64) -> Result<(), StartRefused> {
         if self.phase.is_busy() {
-            return Err(UpdateError::InProgress);
+            return Err(StartRefused::InProgress);
         }
         if self.phase != Phase::Available {
-            return Err(UpdateError::ArchiveInvalid);
+            return Err(StartRefused::Invalid(self.invalid("begin_download")));
         }
         let target = self.target.take();
         self.enter(Phase::Downloading);
@@ -296,6 +342,28 @@ impl UpdaterState {
         }
         self.enter(Phase::Idle);
         Ok(())
+    }
+
+    /// Drops the offered, downloading, verifying or staged build and returns to `idle`: the user
+    /// dismissed it, or a channel change discards pending builds (ADR 0027 §4). The service
+    /// deletes the staged files; installed binaries are untouched.
+    pub(crate) fn discard(&mut self) -> Result<(), InvalidTransition> {
+        if !matches!(
+            self.phase,
+            Phase::Available | Phase::Downloading | Phase::Verifying | Phase::Staged
+        ) {
+            return Err(self.invalid("discard"));
+        }
+        self.enter(Phase::Idle);
+        Ok(())
+    }
+
+    /// The state after startup found that the previous launch's new build failed its readiness
+    /// check and the previous build was restored (ADR 0009 §3 startup rollback).
+    pub(crate) fn after_rollback(last_checked_at_utc: Option<String>) -> Self {
+        let mut state = Self::new(last_checked_at_utc);
+        state.enter_error(UpdateError::RollbackTriggered);
+        state
     }
 
     /// `observed_context.updates` for this state (`docs/core-pipe-mock.md`). `can_leave_dev` and
@@ -424,19 +492,13 @@ mod tests {
 
     #[test]
     fn blocked_by_lists_holding_gates_in_adr_order() {
-        assert!(blocked_by(GateInputs::default()).is_empty());
-        let all = GateInputs {
-            lease_active: true,
-            ddc_job_active: true,
-            passive_yielded: true,
-            journal_blocks: true,
-            other_session_active: true,
-        };
-        assert_eq!(blocked_by(all), Gate::ALL);
+        assert!(blocked_by(GateInputs::CLEAR).is_empty());
+        assert_eq!(blocked_by(GateInputs::UNKNOWN), Gate::ALL);
+        assert_eq!(GateInputs::default(), GateInputs::UNKNOWN);
         let some = GateInputs {
             other_session_active: true,
             ddc_job_active: true,
-            ..GateInputs::default()
+            ..GateInputs::CLEAR
         };
         assert_eq!(blocked_by(some), [Gate::DdcJob, Gate::OtherSessionActive]);
     }
@@ -476,8 +538,8 @@ mod tests {
     fn checks_and_downloads_are_refused_while_a_step_runs() {
         let mut state = UpdaterState::default();
         state.begin_check().unwrap();
-        assert_eq!(state.begin_check(), Err(UpdateError::InProgress));
-        assert_eq!(state.begin_download(10), Err(UpdateError::InProgress));
+        assert_eq!(state.begin_check(), Err(StartRefused::InProgress));
+        assert_eq!(state.begin_download(10), Err(StartRefused::InProgress));
         state
             .finish_check(
                 CheckOutcome::Available(build("0.1.0-dev.6")),
@@ -485,11 +547,11 @@ mod tests {
             )
             .unwrap();
         state.begin_download(10).unwrap();
-        assert_eq!(state.begin_check(), Err(UpdateError::InProgress));
-        assert_eq!(state.begin_download(10), Err(UpdateError::InProgress));
+        assert_eq!(state.begin_check(), Err(StartRefused::InProgress));
+        assert_eq!(state.begin_download(10), Err(StartRefused::InProgress));
 
         let mut staged = staged();
-        assert_eq!(staged.begin_check(), Err(UpdateError::InProgress));
+        assert_eq!(staged.begin_check(), Err(StartRefused::InProgress));
         assert_eq!(staged.phase(), Phase::Staged);
     }
 
@@ -567,13 +629,75 @@ mod tests {
         assert!(state.finish_verification().is_err());
         assert!(state.fail(UpdateError::NetworkError).is_err());
         assert!(state.clear().is_err());
-        assert_eq!(state.begin_download(10), Err(UpdateError::ArchiveInvalid));
+        assert_eq!(
+            state.begin_download(10),
+            Err(StartRefused::Invalid(InvalidTransition {
+                from: Phase::Idle,
+                event: "begin_download"
+            }))
+        );
+        assert!(state.discard().is_err());
         assert_eq!(state, before);
 
         let mut staged = staged();
         assert!(staged.clear().is_err());
         assert!(staged.fail(UpdateError::NetworkError).is_err());
         assert_eq!(staged.phase(), Phase::Staged);
+    }
+
+    #[test]
+    fn refusals_map_to_user_codes_only_when_the_user_can_see_them() {
+        assert_eq!(
+            StartRefused::InProgress.update_error(),
+            Some(UpdateError::InProgress)
+        );
+        let bug = StartRefused::Invalid(InvalidTransition {
+            from: Phase::Idle,
+            event: "begin_download",
+        });
+        assert_eq!(bug.update_error(), None);
+    }
+
+    #[test]
+    fn a_pending_build_can_be_discarded_at_any_step() {
+        let mut available = UpdaterState::default();
+        available.begin_check().unwrap();
+        available
+            .finish_check(
+                CheckOutcome::Available(build("0.1.0-dev.6")),
+                NOW.to_owned(),
+            )
+            .unwrap();
+        let mut downloading = available.clone();
+        downloading.begin_download(10).unwrap();
+        let mut verifying = downloading.clone();
+        verifying.record_progress(10).unwrap();
+        verifying.finish_download().unwrap();
+        for mut state in [available, downloading, verifying, staged()] {
+            state.discard().unwrap();
+            assert_eq!(state.phase(), Phase::Idle);
+            assert!(state.target().is_none());
+            assert_eq!(state.last_checked_at_utc(), Some(NOW));
+            state.begin_check().unwrap();
+        }
+    }
+
+    #[test]
+    fn every_error_code_reaches_the_context() {
+        let installed = build("0.1.0-dev.5");
+        for error in UpdateError::ALL {
+            let mut state = UpdaterState::default();
+            state.begin_check().unwrap();
+            state.fail(error).unwrap();
+            let context = state.context(None, &installed, None, &[]);
+            assert_eq!(context["phase"], "error");
+            assert_eq!(context["error_code"], error.code());
+        }
+        let rolled_back = UpdaterState::after_rollback(Some(NOW.to_owned()));
+        let context = rolled_back.context(None, &installed, None, &[]);
+        assert_eq!(context["phase"], "error");
+        assert_eq!(context["error_code"], "update_rollback_triggered");
+        assert_eq!(context["last_checked_at_utc"], NOW);
     }
 
     #[test]

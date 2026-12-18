@@ -200,9 +200,10 @@ fn valid_file_name(text: &str) -> bool {
     !text.is_empty() && valid_relative_path(text) && !text.contains('/')
 }
 
-/// A plain file name for the install folder (ADR 0034 §2): no folder, no trailing dot or space,
-/// no Windows device name (`CON`, `NUL`, `COM1` and the like, with or without an extension),
-/// on top of [`valid_relative_path`].
+/// A plain file name for the install folder (ADR 0034 §2): only ASCII letters, digits, `.`, `-`
+/// and `_`, so no folder, space, stream, wildcard or reserved character; no trailing dot; and no
+/// Windows device name (`CON`, `CONIN$`, `NUL`, `COM1` and the like, with or without an
+/// extension), on top of [`valid_relative_path`].
 fn valid_install_file_name(text: &str) -> bool {
     const DEVICES: [&str; 4] = ["con", "prn", "aux", "nul"];
     let stem = text
@@ -214,7 +215,9 @@ fn valid_install_file_name(text: &str) -> bool {
         && stem.len() == 4
         && matches!(stem.as_bytes()[3], b'1'..=b'9');
     valid_file_name(text)
-        && !text.ends_with(' ')
+        && text
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_'))
         && !DEVICES.contains(&stem.as_str())
         && !numbered_device
 }
@@ -255,8 +258,9 @@ pub(crate) struct State {
 
 impl State {
     /// Raises the high-water marks to a verified manifest's version and publication time. Marks
-    /// never move down, so a replayed older manifest stays refused.
-    pub(crate) fn accept(&mut self, manifest: &Manifest) {
+    /// never move down, so a replayed older manifest stays refused. The store calls it on the
+    /// manifest's own channel.
+    pub(super) fn accept(&mut self, manifest: &Manifest) {
         let raise_version = match (
             manifest.semver(),
             self.highest_accepted_version
@@ -478,6 +482,16 @@ wLMDjy9FLAuxZ3q4NlEvkgtyhrr0gtTu6KC4KBJdITbbOeAi1zBIYo0v4iTgt8jJpIidRJnp94ABQkJA
             good.replace("powertamer-ui.exe", "con.txt"),
             good.replace("powertamer-ui.exe", "Com7.dll"),
             good.replace("powertamer-ui.exe", "lpt1"),
+            good.replace("powertamer-ui.exe", "con .dll"),
+            good.replace("powertamer-ui.exe", "CONIN$"),
+            good.replace("powertamer-ui.exe", "conout$.txt"),
+            good.replace("powertamer-ui.exe", "com\u{b9}.dll"),
+            good.replace("powertamer-ui.exe", "a b.exe"),
+            good.replace("powertamer-ui.exe", "a*.exe"),
+            good.replace("powertamer-ui.exe", "a?.exe"),
+            good.replace("powertamer-ui.exe", "a<b.exe"),
+            good.replace("powertamer-ui.exe", "a|b.exe"),
+            good.replace("powertamer-ui.exe", "a\\\"b.exe"),
             // Capabilities: lowercase hyphenated words, each declared once.
             capabilities(&good, r#"["developer-mode","developer-mode"]"#),
             capabilities(&good, r#"["Developer-Mode"]"#),
