@@ -338,7 +338,7 @@
             {/key}
           {/if}
         {:else if page === 'general'}
-          <GeneralPage {snapshot} {busy} patch={client.patch} showAbout={!admitted} />
+          <GeneralPage {snapshot} {busy} patch={client.patch} showAbout={!admitted} showUpdates={!admitted} />
           <SectionReset {snapshot} {busy} patchMany={client.patchMany} items={[
             { title: t('general-language'), fields: ['locale'], action: 'general.set_locale' },
             { title: t('general-theme'), fields: ['theme'], action: 'general.set_theme' },
@@ -346,6 +346,7 @@
                 'tray_visibility_unimplemented' ? [] : [
               { title: t('general-tray-icon'), fields: ['tray_icon_enabled'], action: 'general.set_tray_enabled' },
             ]),
+            ...(admitted ? [] : [{ title: t('general-updates-mode'), fields: ['update_mode'], action: 'updates.set_mode' }]),
           ]} />
         {:else if page === 'monitors'}
           <MonitorsPage {snapshot} {busy} patch={client.patch} />

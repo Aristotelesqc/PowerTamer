@@ -6,13 +6,18 @@
   import type { PatchSetting, SectionSnapshot } from '../section-client';
   import { readOnlyReason, themeOf, themes } from './section-presentation';
   import SettingRow from './SettingRow.svelte';
+  import UpdatesSection from './UpdatesSection.svelte';
+  import { updatesContext } from './updates-presentation';
 
-  let { snapshot, busy, patch, showAbout = true }: {
+  let { snapshot, busy, patch, showAbout = true, showUpdates = true }: {
     snapshot: SectionSnapshot;
     busy: boolean;
     patch: PatchSetting;
     showAbout?: boolean;
+    /** The exploratory profile shows its own Updates page instead. */
+    showUpdates?: boolean;
   } = $props();
+  const updates = $derived(updatesContext(snapshot));
   const trayAction = $derived(snapshot.actions.find(({ action_id }) => action_id === 'general.set_tray_enabled'));
   const themeSetting = $derived(snapshot.desired_settings.values.theme);
   const themeReason = $derived(themeSetting
@@ -62,6 +67,11 @@
     description={t('general-tray-description')} field={{ kind: 'switch', action: 'general.set_tray_enabled' }}>
     {#snippet icon()}<span class="pt-card-glyph">&#xE7E7;</span>{/snippet}
   </SettingRow>
+{/if}
+
+{#if showUpdates && updates}
+<h2>{t('general-updates')}</h2>
+<UpdatesSection {snapshot} context={updates} {busy} {patch} />
 {/if}
 
 {#if showAbout}
