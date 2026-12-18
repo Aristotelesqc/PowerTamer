@@ -567,7 +567,7 @@ other field. Each has its issue.
   exceed its limit is left unchanged and reported. Uninstall removes the entry whatever the
   setting.
 - Some behaviors stay fixed because scripts, agents or safety depend on them; owner decision 6
-  lists them with their reasons.
+  lists them with their reasons, and the owner kept them fixed.
 
 ## Rejected alternatives
 
@@ -650,8 +650,8 @@ other field. Each has its issue.
 The owner chose 1A, 2C, 3D and 4A on 2026-12-18, the options this ADR recommends, and proposed
 5C the same day; the sections above follow them. The other options stay listed for the record.
 The same day the owner asked that every behavior decided here be a user setting with the
-decision as its default: 3D, 4A and 5C are the defaults of the settings in §13. Decision 6 is
-open.
+decision as its default: 3D, 4A and 5C are the defaults of the settings in §13. The owner then
+kept fixed the behaviors decision 6 lists.
 
 1. **The old offline flags of `powertamer.exe`** (`--list-monitors`, `--opt-in`, `--opt-out`,
    `--keep-awake`, `--restore-owned`, `--autostart`, `--uninstall`, `--forget`).
@@ -707,8 +707,8 @@ open.
      A broken clean stop can never block the install that fixes it, and the clean path still
      runs whenever it works. Cost: up to about a minute and a half in the worst case, and a
      terminated core reports no outcome; the next core start restores what it left off.
-6. **Behaviors this ADR keeps fixed** rather than making them settings (§13). Each can become
-   a setting if the owner prefers; the reason it is fixed is given.
+6. **Behaviors this ADR keeps fixed** rather than making them settings (§13). The owner kept
+   them fixed on 2026-12-18 for the reasons given.
    - **Background by default** (commands other than `open` never show or focus the window): a
      setting would make the same script steal the foreground on one machine and not another;
      anyone who wants the window passes `--open` or runs `open`.
