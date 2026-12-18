@@ -165,8 +165,9 @@
   --motion-duration-expand: 333ms;
   /* DESIGN.md page-switch entrance distance; the Windows page refresh documents no offset. */
   --page-enter-offset: 0.75rem;
-  /* NavigationView.cpp PlayIndicatorAnimations: the selection pill moves in 0.6 s and
-     stretches toward the new item during the first third. */
+  /* microsoft-ui-xaml@1ebb3b1 controls/dev/NavigationView/NavigationView.cpp (not vendored):
+     PlayIndicatorAnimations moves the selection pill in 0.6 s and stretches it toward the
+     new item during the first third (keyframe 0.333, centerAnim 200 ms). */
   --motion-duration-indicator: 600ms;
   --motion-duration-indicator-stretch: 200ms;
   /* NavigationView.cpp c_frame1point1/c_frame1point2 (stretch) and c_frame2point1/c_frame2point2 (settle). */

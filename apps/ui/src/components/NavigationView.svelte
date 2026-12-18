@@ -52,7 +52,7 @@
   // NavigationView.cpp AnimateSelectionChanged: between items in the same column, the pill
   // stretches toward the new item, then shrinks onto it. The far edge stays fixed in both phases.
   function moveIndicator(from: string, to: string): void {
-    const item = (id: string) => nav.querySelector<HTMLElement>(`[data-nav-id="${CSS.escape(id)}"]`);
+    const item = (id: string) => nav.querySelector<HTMLElement>(`[data-route-id="${CSS.escape(id)}"]`);
     const source = item(from);
     const target = item(to);
     if (!source || !target || !target.checkVisibility()) return;
@@ -60,7 +60,7 @@
     const after = target.getBoundingClientRect();
     const height = Number.parseFloat(getComputedStyle(target, '::before').blockSize);
     const distance = before.top + before.height / 2 - (after.top + after.height / 2);
-    // Items at another inline position or depth would cross fade in WinUI, which has no such items here.
+    // Items at another depth scale out and in (PlayIndicatorNonSameLevelAnimations); there are none here.
     if (before.left !== after.left || !height || Math.abs(distance) < 1) return;
 
     const token = getComputedStyle(nav);
@@ -114,7 +114,6 @@
         <button
           class="pt-nav-item"
           type="button"
-          data-nav-id={item.id}
           disabled={item.disabled}
           tabindex={item.id === tabStop ? 0 : -1}
           aria-current={item.id === current ? 'page' : undefined}

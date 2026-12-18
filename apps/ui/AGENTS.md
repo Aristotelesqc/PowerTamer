@@ -185,7 +185,9 @@ interface, not a settings-only window ([ADR 0023](../../docs/adr/0023-main-appli
   never set `font-size` on `html` or `:root`.
 - Every interactive control styles hover, active, disabled, `:focus-visible` (outline, 3:1
   contrast) and `forced-colors`, and puts spatial motion under
-  `@media (prefers-reduced-motion: no-preference)`.
+  `@media (prefers-reduced-motion: no-preference)`. Motion driven from script (`Element.animate`)
+  reads its values from `tokens.css` and starts only when Svelte's
+  `prefersReducedMotion.current` is false.
 - Before pushing UI work, run the CSS lint, `svelte-check`, the architecture and token-sync checks
   and `design.md lint`.
 

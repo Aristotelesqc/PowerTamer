@@ -185,23 +185,25 @@
     }
   });
 
-  // Windows Settings refreshes the page on a navigation pane selection: the new content
-  // slides up into place as it fades in. The first page and moves between a page and its
-  // subpages appear without it.
+  // Windows Settings refreshes the page on a navigation pane selection: the whole page, title
+  // included, slides up into place as it fades in (motion.md: "Top-level pages slide up from
+  // the bottom"). The first page and moves between a page and its subpages appear without it.
   const shownPage: { id?: string } = {};
   $effect(() => {
     const next = navPage;
     const previous = shownPage.id;
     shownPage.id = next;
     if (previous === undefined || previous === next || prefersReducedMotion.current) return;
-    const content = main.querySelector<HTMLElement>(':scope > .rows');
-    if (!content) return;
-    const token = getComputedStyle(content);
+    const parts = main.querySelectorAll<HTMLElement>(':scope > .page-header, :scope > .rows');
+    if (!parts.length) return;
+    const token = getComputedStyle(main);
     const read = (name: string) => token.getPropertyValue(name).trim();
-    content.animate([
+    const keyframes = [
       { opacity: 0, translate: `0 ${read('--page-enter-offset')}` },
       { opacity: 1, translate: '0 0' },
-    ], { duration: Number.parseFloat(read('--motion-duration-slow')), easing: read('--motion-ease-decelerate') });
+    ];
+    const options = { duration: Number.parseFloat(read('--motion-duration-slow')), easing: read('--motion-ease-decelerate') };
+    for (const part of parts) part.animate(keyframes, options);
   });
 
   async function selectPage(id: string): Promise<void> {
