@@ -487,7 +487,9 @@ marks a change that is accepted but not yet in effect.
   update mode. The revert action remains independent of this exit capability.
   [ADR 0027 §4](0027-developer-mode-gates-channel-switching.md#4-turning-it-off),
   [ADR 0009 §3](0009-releases-channels-updater.md#3-signed-native-auto-updater)
-- A check may start while a build is `available` or `staged`: manually in every mode, in the
+- By default (a setting, on by default, can turn the replacement off: a newer build then waits
+  until the staged one is installed or discarded), a check may start while a build is `available`
+  or `staged`: manually in every mode, in the
   background only in modes that run background checks (not Manual). It is refused
   (`update_in_progress`) while another check, a download or a verification runs, and while an
   install holds the exclusive `update.lock`. A newer build replaces the staged one under the usual

@@ -8,14 +8,16 @@
 - Builds on: [ADR 0009](0009-releases-channels-updater.md),
   [ADR 0025](0025-update-modes-pinning-downgrade.md),
   [ADR 0027](0027-developer-mode-gates-channel-switching.md)
-- Issues: #57, #352, #353, #355
+- Issues: #57, #352, #353, #355, #366
 
 ## Context
 
 The offline base of the updater (#351, PR #362) implements the
 [ADR 0009 §3](0009-releases-channels-updater.md#3-signed-native-auto-updater) update states,
 hard safety gates and signed manifest. Its review left three questions that ADR 0009 does not
-answer. The owner settled them on 2026-12-18 (choices 1B, 2A and 3A in the #57 work).
+answer. The owner settled them on 2026-12-18 (choices 1B, 2A and 3A in the #57 work), and asked
+the same day that each behaviour a person may want otherwise be a setting, with the decision
+fixing only its default.
 
 1. ADR 0009 lists the `staged` state but does not say whether a check may run while a build is
    staged. If it may not, a newer build stays hidden until the staged one is installed or
@@ -32,6 +34,13 @@ answer. The owner settled them on 2026-12-18 (choices 1B, 2A and 3A in the #57 w
 ## Decision
 
 ### 1. A check may run while a build is staged
+
+This section is the default behaviour. A setting in the Updates section (#366), on by default,
+lets the person turn the replacement off: the staged build is then never replaced, a check
+while a build is staged only reports that a newer build exists, and that build is downloaded
+once the staged one is installed or discarded. A discard action lets the person drop the staged
+build. The rules on locks, high-water marks, channels and verification below hold in both
+cases.
 
 A check may start while a build is `available` or `staged`: a manual check
 (`updates.check_now`) in every mode, and a background check only in the modes that run them
@@ -59,6 +68,9 @@ check, a download or a verification runs, and while an install holds the exclusi
 
 ### 2. A refused install keeps the build staged
 
+This is not a setting: discarding a verified build on a refusal gives the person nothing but a
+second download. A person who wants the staged build gone uses the discard action of #366.
+
 When a hard safety gate of ADR 0009 §3 refuses the install of a staged build, whether the
 install is automatic (Automatic mode) or started by the user, the build stays `staged`. Nothing
 is discarded or downloaded again. The same holds when the install stops before the swap for
@@ -73,6 +85,9 @@ complete in time.
   refused action; the state stays `staged` rather than `error`.
 
 ### 3. Capability identifiers are strict
+
+This is not a setting: it is a rule of the signed manifest format, checked before signing and on
+every installed build, not a behaviour a person chooses.
 
 Each identifier in a signed manifest's `capabilities` array is one or more words of lowercase
 ASCII letters and digits joined by single hyphens (`developer-mode`), and appears at most once
@@ -96,6 +111,7 @@ in the array. An absent field or an empty array declares no capabilities, as ADR
 
 ## Consequences
 
+- #366 adds the §1 setting, its default and the discard action.
 - #352 adds the transitions of §1: a check from `available` and `staged`, and the replacement of
   the staged build only after the newer one is verified.
 - #353 keeps a refused install `staged` and reports the gates and the refusal (§2).
