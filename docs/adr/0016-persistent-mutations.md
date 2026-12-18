@@ -33,6 +33,13 @@ configuration action, not an owned policy mutation, and creates no restore owner
 refresh rate, rotation, scaling, HDR/colour, input source, display disable/detach, or any automatic,
 scheduled, profile-, or tier-driven change; all other mutation and recovery rules stand.*
 
+*Partially superseded by [ADR 0032](0032-openrgb-lighting-rules.md#5-ownership-and-recovery)
+(2026-12-18, OpenRGB profile loads only): the restore target is the user's base profile, not a
+captured prior value (§1); a load OpenRGB cannot confirm is "requested, not verified" and a base
+load it does not contradict clears the debt (§§2, 4); a Windows session end, an update and any
+stop other than a user quit or disable release nothing and hand the debt to the next start
+(§4). All other rules stand.*
+
 ## Decision
 
 ### 1. Resource kinds and restore targets
