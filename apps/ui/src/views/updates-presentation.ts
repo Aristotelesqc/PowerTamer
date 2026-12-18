@@ -54,7 +54,9 @@ export function updatesContext(snapshot: SectionSnapshot): UpdatesContext | unde
     progress: isObject(progress) && Number.isFinite(progress.received_bytes) && Number.isFinite(progress.total_bytes)
       ? { received_bytes: progress.received_bytes as number, total_bytes: progress.total_bytes as number } : null,
     error_code: typeof value.error_code === 'string' ? value.error_code : null,
-    last_checked_at_utc: typeof value.last_checked_at_utc === 'string' ? value.last_checked_at_utc : null,
+    // A timestamp the date formatter cannot read is dropped, so the card falls back to no date.
+    last_checked_at_utc: typeof value.last_checked_at_utc === 'string' && Number.isFinite(Date.parse(value.last_checked_at_utc))
+      ? value.last_checked_at_utc : null,
     blocked_by: Array.isArray(value.blocked_by) ? value.blocked_by.filter((gate) => typeof gate === 'string') : [],
   };
 }

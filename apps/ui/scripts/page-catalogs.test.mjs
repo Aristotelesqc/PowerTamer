@@ -261,6 +261,12 @@ test('the updates status words every reported state and has both catalogs', () =
   assert.equal(updatesContext(malformed(undefined)).unavailable_reason, 'unknown');
   assert.equal(updatesContext(malformed(42)).unavailable_reason, 'unknown');
   assert.equal(updatesContext(malformed(null)).unavailable_reason, null);
+  // A malformed timestamp would make Intl.DateTimeFormat throw; it degrades to no date instead.
+  const checkedAt = (last_checked_at_utc) => updatesContext({
+    ...general, observed_context: { ...general.observed_context, updates: { ...general.observed_context.updates, last_checked_at_utc } },
+  }).last_checked_at_utc;
+  assert.equal(checkedAt('not a date'), null);
+  assert.equal(checkedAt('2026-12-18T09:30:00Z'), '2026-12-18T09:30:00Z');
 
   for (const locale of ['en', 'fr']) {
     const keys = signatures(locale);
