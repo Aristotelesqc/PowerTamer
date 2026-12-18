@@ -14,6 +14,18 @@ const monitor = (index, edid_model_id, monitor_name, desktop_mode, physical_size
   physical_monitor_count: 1, monitor_name, adapter_name: 'Example Graphics Adapter', desktop_mode, physical_size_mm,
 });
 
+// The updater contract of a `local` build (docs/core-pipe-mock.md#updater-contract).
+const updateActions = [
+  'updates.check_now', 'updates.install_and_restart', 'updates.set_mode', 'updates.set_channel',
+  'updates.revert_previous', 'updates.list_builds', 'updates.install_build',
+];
+const localUpdates = {
+  unavailable_reason: 'non_release_build',
+  installed: { version: '0.1.0-local', label: 'v0.1.0-local', channel: 'local' },
+  previous: null, phase: 'idle', target: null, progress: null, error_code: null,
+  last_checked_at_utc: null, blocked_by: [], can_leave_dev: null, leave_dev_reason: null,
+};
+
 export function realSettingsSnapshots(connection_epoch = '1') {
   const windows = {
     presence: 'present', input_origin: 'unknown_origin', display_state: 'on', power_source: 'short_term',
@@ -44,9 +56,10 @@ export function realSettingsSnapshots(connection_epoch = '1') {
       locale: setting('system', 0, 'hardware_baseline'),
       tray_icon_enabled: setting(true, 0, 'hardware_baseline', 'tray_visibility_unimplemented'),
       theme: setting('system', 0, 'hardware_baseline'),
-    }, { locale_scope: 'all_surfaces' }, [
+      update_mode: setting('ask', 0, 'hardware_baseline', 'non_release_build'),
+    }, { locale_scope: 'all_surfaces', updates: localUpdates }, [
       action('general.set_locale'), action('general.set_tray_enabled', 'tray_visibility_unimplemented'),
-      action('general.set_theme'),
+      action('general.set_theme'), ...updateActions.map((id) => action(id, 'non_release_build')),
     ]),
     keepAwake: snapshot('keepAwake', { enabled: setting(false, 0, 'hardware_baseline') }, {
       active: null, session_enabled: true, apply_pending: false, apply_error: null,

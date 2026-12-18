@@ -51,9 +51,18 @@ fn format_tray_identity(semver: &str, commit_sha7: Option<&str>) -> String {
     format!("{base} ({commit})")
 }
 
-#[cfg(powertamer_mock)]
 pub(crate) fn channel() -> &'static str {
     POWERTAMER_BUILD_INFO.channel
+}
+
+/// The SemVer string of this build, such as `0.1.0-dev.134+9465784`.
+pub(crate) fn semver() -> &'static str {
+    POWERTAMER_BUILD_INFO.semver
+}
+
+/// The build's code name label (ADR 0009 §1).
+pub(crate) fn label() -> &'static str {
+    POWERTAMER_BUILD_INFO.label
 }
 
 fn format_version(semver: &str, label: &str, channel: &str) -> String {
