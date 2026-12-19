@@ -56,11 +56,15 @@ impl StageError {
     }
 }
 
-/// `ERROR_HANDLE_DISK_FULL` (39) and `ERROR_DISK_FULL` (112) on Windows, which the standard
-/// library also reports as [`io::ErrorKind::StorageFull`], like `ENOSPC` elsewhere.
+/// No room left: the standard library reports `ERROR_HANDLE_DISK_FULL` (39) and
+/// `ERROR_DISK_FULL` (112) as [`io::ErrorKind::StorageFull`], like `ENOSPC` elsewhere, and a used-up
+/// disk quota (`ERROR_DISK_QUOTA_EXCEEDED`, 1295) as [`io::ErrorKind::QuotaExceeded`]. Both ask
+/// the person to free space.
 fn is_disk_full(error: &io::Error) -> bool {
-    error.kind() == io::ErrorKind::StorageFull
-        || (cfg!(windows) && matches!(error.raw_os_error(), Some(39 | 112)))
+    matches!(
+        error.kind(),
+        io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded
+    )
 }
 
 /// `updates\download\`, where archives are downloaded.
@@ -480,12 +484,14 @@ mod tests {
     fn local_file_errors_name_their_cause() {
         let full = StageError::Io(io::Error::from(io::ErrorKind::StorageFull));
         assert_eq!(full.update_error(), UpdateError::DiskFull);
+        let quota = StageError::Io(io::Error::from(io::ErrorKind::QuotaExceeded));
+        assert_eq!(quota.update_error(), UpdateError::DiskFull);
         let denied = StageError::Io(io::Error::from(io::ErrorKind::PermissionDenied));
         assert_eq!(denied.update_error(), UpdateError::FileError);
         let held = StageError::Io(io::Error::other("a file another process holds open"));
         assert_eq!(held.update_error(), UpdateError::FileError);
         if cfg!(windows) {
-            for raw in [39, 112] {
+            for raw in [39, 112, 1295] {
                 let error = StageError::Io(io::Error::from_raw_os_error(raw));
                 assert_eq!(error.update_error(), UpdateError::DiskFull, "{raw}");
             }

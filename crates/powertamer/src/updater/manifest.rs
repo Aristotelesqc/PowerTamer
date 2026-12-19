@@ -21,7 +21,7 @@ pub(crate) enum UpdateError {
     OtherSessionActive,
     /// An update step already runs, or holds `update.lock` exclusively.
     InProgress,
-    /// The disk holding `updates\` has no room left (ADR 0036 §4).
+    /// The disk holding `updates\` has no room left, or the disk quota is used up (ADR 0036 §4).
     DiskFull,
     /// Any other local file failure while downloading, extracting or staging: access denied, a
     /// file another process holds open, a refused rename (ADR 0036 §4).
