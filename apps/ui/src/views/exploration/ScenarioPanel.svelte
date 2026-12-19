@@ -86,7 +86,7 @@
     {#if route.id === 'profiles'}
       <ProfilesSpace {epoch} scenario={scenarios[selected]} />
     {:else if route.id === 'processor' || route.id === 'graphics'}
-      <HardwareSpace route={route.id} scenario={scenarios[selected]} />
+      <HardwareSpace route={route.id} scenario={scenarios[selected]} scenarioId={selected} />
     {:else if children}
       {@render children(scenarios[selected], selected)}
     {:else}

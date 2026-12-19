@@ -166,7 +166,7 @@ exploration-reading-unavailable = Unavailable
 exploration-reading-loading = Loading
 exploration-reading-error = Source error
 exploration-unit-watts = { $value } W
-exploration-unit-celsius = { $value } °C
+exploration-unit-celsius = { $value }{"\u00A0"}°C
 exploration-unit-rpm = { $value } rpm
 # Exploratory hardware spaces
 hardware-module-disabled = Module disabled

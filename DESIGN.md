@@ -571,7 +571,7 @@ Hierarchy comes from **Mica backdrop translucency**, **tonal surface layering**,
 2. **Primary card layer:** `--surface-card` framed by `1px solid var(--stroke-card)`. Every bordered surface paints its fill inside the border (`background-clip: padding-box`), as `BackgroundSizing="InnerBorderEdge"` does in WinUI, so a translucent stroke reads against the page and not against the fill.
 3. **Expander and inset layers:** Nested `SettingsExpander` item rows use `--surface-card` separated by a single `1px solid var(--stroke-card)` top border (`SettingsExpander.xaml`), with no doubled `2px` seam beneath `<summary>`. Raw `Expander` content areas, table headers, and inset log/detail surfaces use `--surface-card-secondary`; internal list dividers use `1px solid var(--stroke-divider)`.
 4. **Interactive controls:** `--control-fill-default` framed by `1px solid var(--stroke-control)` plus a `1px` directional `--stroke-control-elevation` edge (`border-block-end-color` in light mode, `border-block-start-color` in dark mode) to match WinUI 3's subtle bevel. Accent buttons use `--stroke-accent` with a darker `--stroke-accent-elevation` bottom edge (`AccentControlElevationBorderBrush`).
-5. **Floating overlays:** `ContentDialog` (`<dialog>`) uses the opaque `--surface-dialog`, a translucent `::backdrop` scrim and a `--stroke-card` perimeter. The select picker and popup menu use the WinUI acrylic fallback `--surface-picker-solid` for predictable contrast over the window and `--stroke-flyout` for their contour. The select picker also casts `--shadow-flyout`.
+5. **Floating overlays:** `ContentDialog` (`<dialog>`) uses the opaque `--surface-dialog`, a translucent `::backdrop` scrim and a `--stroke-card` perimeter. The select picker and popup menu use the WinUI acrylic fallback `--surface-picker-solid` for predictable contrast over the window, `--stroke-flyout` for their contour and `--shadow-flyout` for elevation.
 
 ### Motion
 
@@ -743,7 +743,7 @@ in a trailing control slot.
 
 ### MenuFlyout (`.pt-menu`)
 
-- A native auto popover anchors to its trigger and can flip to fit. It uses `--surface-picker-solid`, `--stroke-flyout`, and the overlay radius. Items use the narrow `MenuFlyoutItemThemePaddingNarrow` in `MenuFlyout_themeresources.xaml` (`11,4,11,5`), with wrapping labels, a checkmark slot for checkable groups and internal keyboard focus outlines.
+- A native auto popover anchors to its trigger, `0.25rem` (`--space-1`) away on the block axis, and can flip to fit. It uses `--surface-picker-solid`, `--stroke-flyout`, `--shadow-flyout` and the overlay radius, as WinUI's MenuFlyout casts a ThemeShadow. Items use the narrow `MenuFlyoutItemThemePaddingNarrow` in `MenuFlyout_themeresources.xaml` (`11,4,11,5`), with wrapping labels, a checkmark slot for checkable groups and internal keyboard focus outlines.
 
 ### InfoBar (`.pt-infobar`)
 

@@ -448,8 +448,8 @@
   .member-remove {
     display: grid;
     place-items: center;
-    inline-size: var(--space-5);
-    block-size: var(--space-5);
+    inline-size: var(--space-6);
+    block-size: var(--space-6);
     padding: 0;
     border: 0;
     border-radius: var(--radius-control);

@@ -124,6 +124,16 @@ test('a stored session with a malformed entry is not restored', () => {
     (state) => { state.controls[0].enabled = 'yes'; },
     (state) => { state.controls[0].maxRpm = null; },
     (state) => { state.controls.push(42); },
+    (state) => { delete state.controls[0].currentPct; },
+    (state) => { state.controls[0].minPct = 'x'; },
+    (state) => { state.controls[0].manualMode = 1; },
+    (state) => { state.temps.cpu = 'hot'; },
+    (state) => { state.sensors[0].mode = 'bogus'; },
+    (state) => { state.sensors[0].topN = null; },
+    (state) => { state.sensors.push({ id: 's2', kind: 'time-avg', sourceId: 'cpu', windowSec: '5', history: [] }); },
+    (state) => { state.sensors.push({ id: 's3', kind: 'aggregate', group: 'cores', sourceIds: [], spatial: 'average',
+      selectTop: null, temporal: 'median', windowSec: 5, timeFirst: false, history: [] }); },
+    (state) => { state.curves.push({ id: 'c2', kind: 'mix', mode: 'bogus', curveIds: ['c1'] }); },
   ];
   for (const breakIt of broken) {
     const state = JSON.parse(JSON.stringify(good));
@@ -147,4 +157,11 @@ test('a stored legacy hottest-N aggregate is migrated', () => {
   const restored = parseCoolingState(JSON.stringify(state), 'simple');
   assert.equal(restored?.sensors[0].spatial, 'average');
   assert.equal(restored?.sensors[0].selectTop, 2);
+});
+
+test('the default session survives a save and restore', () => {
+  for (const id of ['simple', 'desktop', 'laptop']) {
+    const state = createDefaultCoolingState(id);
+    assert.ok(parseCoolingState(JSON.stringify(state), id), id);
+  }
 });

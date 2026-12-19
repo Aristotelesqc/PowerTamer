@@ -4,7 +4,7 @@ export type PhysicalSensorId = 'cpu' | 'gpu' | 'board' | 'psu';
 
 export type MixSensorMode = 'max' | 'min' | 'average' | 'sum' | 'difference' | 'top-n';
 export type MixCurveMode = 'max' | 'min' | 'average' | 'sum' | 'difference';
-/** Reduction across the inputs of one frame (space). `difference` needs exactly two inputs; `sum` and `difference` apply to sensors only. */
+/** Reduction across the inputs of one frame (space). `difference` needs exactly two inputs. */
 export type SpatialMode = MixSensorMode;
 /** Operation applied to the inputs an aggregate sensor keeps. Which inputs it keeps is `selectTop`, a separate choice. */
 export type AggregateOperation = Exclude<SpatialMode, 'top-n'>;
@@ -296,12 +296,30 @@ function isNumberArray(value: unknown): boolean {
   return Array.isArray(value) && value.every(isFiniteNumber);
 }
 
+const SPATIAL_MODES: readonly string[] = ['max', 'min', 'average', 'sum', 'difference', 'top-n'];
+const CURVE_MODES: readonly string[] = ['max', 'min', 'average', 'sum', 'difference'];
+const TEMPORAL_MODES: readonly string[] = ['max', 'min', 'average'];
+const CONTROL_NUMBERS = [
+  'manualPercent', 'stepUpPctPerSec', 'stepDownPctPerSec', 'startPct', 'stopPct',
+  'offsetPct', 'minPct', 'maxPct', 'maxRpm', 'currentPct',
+] as const;
+
 function isStoredSensor(value: unknown): boolean {
   if (!isRecord(value) || typeof value.id !== 'string') return false;
-  if (value.kind === 'mix') return isStringArray(value.sourceIds);
-  if (value.kind === 'time-avg') return typeof value.sourceId === 'string' && isNumberArray(value.history);
+  if (value.kind === 'mix') {
+    return isStringArray(value.sourceIds) && SPATIAL_MODES.includes(value.mode as string)
+      && isFiniteNumber(value.topN);
+  }
+  if (value.kind === 'time-avg') {
+    return typeof value.sourceId === 'string' && isFiniteNumber(value.windowSec) && isNumberArray(value.history);
+  }
   if (value.kind === 'aggregate') {
-    return isStringArray(value.sourceIds) && Array.isArray(value.history) && value.history.every(isNumberArray);
+    // `spatial: 'top-n'` and a missing `selectTop` are the legacy shape, migrated below.
+    return isStringArray(value.sourceIds) && (value.group === 'sources' || value.group === 'cores')
+      && SPATIAL_MODES.includes(value.spatial as string) && TEMPORAL_MODES.includes(value.temporal as string)
+      && (value.selectTop === null || value.selectTop === undefined || isFiniteNumber(value.selectTop))
+      && isFiniteNumber(value.windowSec) && typeof value.timeFirst === 'boolean'
+      && Array.isArray(value.history) && value.history.every(isNumberArray);
   }
   return false;
 }
@@ -312,13 +330,14 @@ function isStoredCurve(value: unknown): boolean {
     return Array.isArray(value.points)
       && value.points.every((point) => isRecord(point) && isFiniteNumber(point.temp) && isFiniteNumber(point.speed));
   }
-  if (value.kind === 'mix') return isStringArray(value.curveIds);
+  if (value.kind === 'mix') return isStringArray(value.curveIds) && CURVE_MODES.includes(value.mode as string);
   return false;
 }
 
 function isStoredControl(value: unknown): boolean {
   return isRecord(value) && typeof value.id === 'string' && typeof value.enabled === 'boolean'
-    && isFiniteNumber(value.maxRpm);
+    && typeof value.manualMode === 'boolean' && (value.curveId === null || typeof value.curveId === 'string')
+    && CONTROL_NUMBERS.every((key) => isFiniteNumber(value[key]));
 }
 
 export function parseCoolingState(raw: string | null, scenarioId: ScenarioId): CoolingState | null {
@@ -327,7 +346,7 @@ export function parseCoolingState(raw: string | null, scenarioId: ScenarioId): C
     const parsed = JSON.parse(raw) as Partial<CoolingState>;
     if (
       !parsed || typeof parsed !== 'object'
-      || !parsed.temps || typeof parsed.temps !== 'object' || !Array.isArray(parsed.sensors)
+      || !isRecord(parsed.temps) || !Object.values(parsed.temps).every(isFiniteNumber) || !Array.isArray(parsed.sensors)
       || !Array.isArray(parsed.curves) || !Array.isArray(parsed.controls)
       || !parsed.sensors.every(isStoredSensor) || !parsed.curves.every(isStoredCurve)
       || !parsed.controls.every(isStoredControl)
