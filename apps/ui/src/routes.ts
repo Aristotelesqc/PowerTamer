@@ -23,6 +23,7 @@ const integrated: Record<SettingsPage, { title: string; icon: string; group?: st
   tiers: { title: 'tiers-title', icon: '', group: automation }, // PowerButton
   keepAwake: { title: 'keep-awake-title', icon: '\uEC32', group: automation }, // Cafe
   monitors: { title: 'ui-nav-monitors', icon: '\uE7F4', group: hardware }, // TVMonitor
+  lighting: { title: 'lighting-title', icon: '\uE82F', group: hardware }, // Lightbulb
   general: { title: 'ui-nav-settings', icon: '' }, // Settings
 };
 

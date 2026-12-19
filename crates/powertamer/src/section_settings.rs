@@ -111,7 +111,9 @@ pub(crate) fn unavailable(reason: &str) -> RpcError {
 
 pub(crate) fn scope(section: Section) -> Scope {
     match section {
-        Section::Status | Section::General | Section::KeepAwake => Scope::Session,
+        Section::Status | Section::General | Section::KeepAwake | Section::Lighting => {
+            Scope::Session
+        }
         _ => Scope::Machine,
     }
 }
@@ -149,6 +151,7 @@ pub(crate) fn actions(section: Section, reason: Option<&str>) -> Vec<Action> {
             "monitors.restore_now",
             "monitors.forget_record",
         ],
+        Section::Lighting => &["lighting.refresh", "lighting.retry", "lighting.capture"],
         _ => &[],
     };
     actions
@@ -162,6 +165,9 @@ pub(crate) fn actions(section: Section, reason: Option<&str>) -> Vec<Action> {
                     | "general.set_theme"
                     | "monitors.set_layout_scale"
                     | "monitors.set_layout_anchor"
+                    | "lighting.refresh"
+                    | "lighting.retry"
+                    | "lighting.capture"
             );
             let unavailable = if action_id == "general.set_tray_enabled" {
                 Some(TRAY_VISIBILITY_UNAVAILABLE)
@@ -239,6 +245,8 @@ pub(crate) fn apply_patch(
     if patches.is_empty() || profile_id.as_deref().is_some_and(|id| id != "baseline") {
         return Err(RpcError::new(ErrorCode::InvalidParams));
     }
+    let before =
+        (section == Section::Lighting).then(|| resolve(section, revision, candidate, None));
     for (key, patch) in patches {
         let field = fields(section)
             .iter()
@@ -258,6 +266,9 @@ pub(crate) fn apply_patch(
     }
     if section == Section::Tiers {
         validate_tier_values(&resolve(section, revision, candidate, None))?;
+    }
+    if let Some(before) = before {
+        validate_lighting_values(&before, &resolve(section, revision, candidate, None))?;
     }
     Ok(())
 }
@@ -325,6 +336,8 @@ enum Rule {
     /// Which edge of neighbouring monitors stays aligned in real size when Windows shows no exact
     /// alignment: start (top, or left when stacked vertically), center or end (bottom, or right).
     LayoutAnchor,
+    /// An OpenRGB profile name chosen by the user. Empty means not chosen (ADR 0032 section 2).
+    ProfileName,
     Integer {
         default: Option<u64>,
         min: u64,
@@ -395,6 +408,23 @@ fn fields(section: Section) -> &'static [Field] {
                 layer: PolicyLayer::HardwareBaseline,
             },
         ],
+        Section::Lighting => &[
+            Field {
+                key: "enabled",
+                rule: Rule::Boolean,
+                layer: PolicyLayer::HardwareBaseline,
+            },
+            Field {
+                key: "base_profile",
+                rule: Rule::ProfileName,
+                layer: PolicyLayer::HardwareBaseline,
+            },
+            Field {
+                key: "display_off_profile",
+                rule: Rule::ProfileName,
+                layer: PolicyLayer::HardwareBaseline,
+            },
+        ],
         Section::KeepAwake => &[Field {
             key: "enabled",
             rule: Rule::Boolean,
@@ -433,6 +463,7 @@ impl Field {
             Rule::UpdateMode => json!("ask"),
             Rule::LayoutScale => json!("physical"),
             Rule::LayoutAnchor => json!("start"),
+            Rule::ProfileName => json!(""),
             Rule::Integer { default, .. } => json!(default),
             Rule::Decimal { default, .. } => json!(default),
         }
@@ -476,6 +507,14 @@ impl Field {
                 return Ok(());
             }
             Rule::LayoutAnchor => json!({"allowed_values": ["start", "center", "end"]}),
+            Rule::ProfileName
+                if value.as_str().is_some_and(|name| {
+                    name.is_empty() || crate::lighting::client::valid_profile_name(name)
+                }) =>
+            {
+                return Ok(());
+            }
+            Rule::ProfileName => json!({"constraint": "profile_name", "max_bytes": 255}),
             Rule::Integer { default, min, max } => {
                 if (value.is_null() && default.is_none())
                     || value.as_u64().is_some_and(|n| (min..=max).contains(&n))
@@ -522,6 +561,27 @@ fn valid_locale(locale: &str) -> bool {
     }) && parts.next().is_none()
 }
 
+/// Lighting control needs a base profile to restore the lighting (ADR 0032 section 2), and that
+/// profile stays fixed while the integration is on, as on the Lighting page: the owed restore
+/// is journaled against it.
+fn validate_lighting_values(before: &DesiredSettings, settings: &DesiredSettings) -> RpcResult<()> {
+    let enabled = |settings: &DesiredSettings| settings.values["enabled"].value == json!(true);
+    let base = |settings: &DesiredSettings| settings.values["base_profile"].value.clone();
+    if enabled(settings) && base(settings).as_str().unwrap_or("").is_empty() {
+        return Err(RpcError::with_details(
+            ErrorCode::InvariantViolation,
+            json!({"field": "base_profile", "constraint": "base_profile_required"}),
+        ));
+    }
+    if enabled(before) && enabled(settings) && base(before) != base(settings) {
+        return Err(RpcError::with_details(
+            ErrorCode::InvariantViolation,
+            json!({"field": "base_profile", "constraint": "base_profile_locked_while_enabled"}),
+        ));
+    }
+    Ok(())
+}
+
 use crate::tiers::settings::{BUSY_CORE_GAP, valid_busy_core_hysteresis};
 
 fn validate_tier_values(settings: &DesiredSettings) -> RpcResult<()> {
@@ -550,6 +610,46 @@ fn validate_tier_values(settings: &DesiredSettings) -> RpcResult<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn patch(pairs: &[(&str, Value)]) -> BTreeMap<String, Patch> {
+        pairs
+            .iter()
+            .map(|(key, value)| {
+                (
+                    (*key).to_owned(),
+                    Patch::Override {
+                        value: value.clone(),
+                    },
+                )
+            })
+            .collect()
+    }
+
+    fn constraint(result: RpcResult<()>) -> Option<Value> {
+        result
+            .err()
+            .and_then(|error| error.details)
+            .map(|details| details["constraint"].clone())
+    }
+
+    #[test]
+    fn lighting_base_profile_is_locked_while_enabled() {
+        let mut overrides = Overrides::new();
+        let on = patch(&[("enabled", json!(true)), ("base_profile", json!("Jour"))]);
+        apply_patch(Section::Lighting, on, None, 1, &mut overrides).unwrap();
+
+        let mut changed = overrides.clone();
+        let other = patch(&[("base_profile", json!("Autre"))]);
+        assert_eq!(
+            constraint(apply_patch(Section::Lighting, other, None, 2, &mut changed)),
+            Some(json!("base_profile_locked_while_enabled"))
+        );
+
+        let off_and_change = patch(&[("enabled", json!(false)), ("base_profile", json!("Autre"))]);
+        apply_patch(Section::Lighting, off_and_change, None, 2, &mut overrides).unwrap();
+        let same = patch(&[("enabled", json!(true))]);
+        apply_patch(Section::Lighting, same, None, 3, &mut overrides).unwrap();
+    }
 
     #[test]
     fn only_release_channels_wait_for_the_updater_service() {

@@ -6,17 +6,19 @@
     tone?: 'info' | 'success' | 'caution' | 'critical';
     title: string;
     message?: string;
+    /** Id of the message, so a control elsewhere can name it as its description. */
+    messageId?: string;
     open?: boolean;
     action?: Snippet;
     dismiss?: { label: string; onclick: () => void };
   }
 
-  let { tone = 'info', title, message, open = true, action, dismiss }: Props = $props();
+  let { tone = 'info', title, message, messageId, open = true, action, dismiss }: Props = $props();
 </script>
 
 {#snippet notice()}
   <strong class="pt-infobar-title">{title}</strong>
-  {#if message}{' '}<span>{message}</span>{/if}
+  {#if message}{' '}<span id={messageId}>{message}</span>{/if}
 {/snippet}
 
 <aside class="pt-infobar" data-tone={tone}>

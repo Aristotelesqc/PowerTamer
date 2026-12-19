@@ -15,6 +15,7 @@
   import GeneralPage from './GeneralPage.svelte';
   import KeepAwakePage from './KeepAwakePage.svelte';
   import MonitorsPage from './MonitorsPage.svelte';
+  import LightingPage from './LightingPage.svelte';
   import SectionReset from './SectionReset.svelte';
   import { DROWSY_FIELDS } from './tiers-presets';
   import StatusPage from './StatusPage.svelte';
@@ -394,6 +395,8 @@
           ]} />
         {:else if page === 'monitors'}
           <MonitorsPage {snapshot} {busy} patch={client.patch} />
+        {:else if page === 'lighting'}
+          <LightingPage {snapshot} {busy} patch={client.patch} action={client.action} />
         {:else if page === 'keepAwake'}
           <KeepAwakePage {snapshot} {busy} patch={client.patch} />
           <SectionReset {snapshot} {busy} patchMany={client.patchMany} items={[

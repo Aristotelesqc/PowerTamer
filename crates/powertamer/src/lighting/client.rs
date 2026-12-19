@@ -28,7 +28,6 @@ enum Packet {
     ProtocolVersion,
     SetClientName,
     GetProfileList,
-    #[allow(dead_code)] // used by the Lighting section action (next slice)
     SaveProfile,
     LoadProfile,
     GetActiveProfile,
@@ -71,7 +70,6 @@ pub enum ClientError {
     Unsupported,
     UnknownProfile,
     InvalidName,
-    #[allow(dead_code)] // returned by `save_profile` (next slice)
     NameExists,
 }
 
@@ -121,6 +119,61 @@ pub fn valid_profile_name(name: &str) -> bool {
     !name.is_empty() && name.len() <= MAX_NAME_BYTES && !name.chars().any(char::is_control)
 }
 
+/// Returns whether PowerTamer may ask OpenRGB to save a profile under `name`. OpenRGB writes the
+/// profile to a file named after it in its profile folder, so the name must be a plain Windows
+/// file name: no path separators or reserved characters, no reserved device name, no leading or
+/// trailing space, no trailing dot, and no invisible formatting characters such as the bidi
+/// isolation marks a translation can insert. Names OpenRGB lists are checked with
+/// [`valid_profile_name`] only.
+pub fn valid_capture_name(name: &str) -> bool {
+    // Compared as whole strings, never sliced by bytes: a name may hold multibyte characters.
+    // Device names per Microsoft's file naming rules, with an extension too ("nul.txt").
+    let stem = name
+        .split('.')
+        .next()
+        .unwrap_or_default()
+        .trim_end()
+        .to_ascii_uppercase();
+    let device = matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        || ["COM", "LPT"].iter().any(|prefix| {
+            stem.strip_prefix(prefix).is_some_and(|rest| {
+                matches!(
+                    rest,
+                    "0" | "1"
+                        | "2"
+                        | "3"
+                        | "4"
+                        | "5"
+                        | "6"
+                        | "7"
+                        | "8"
+                        | "9"
+                        | "\u{B9}"
+                        | "\u{B2}"
+                        | "\u{B3}"
+                )
+            })
+        });
+    valid_profile_name(name)
+        && name.trim() == name
+        && !name.ends_with('.')
+        && !device
+        && !name.chars().any(|c| {
+            matches!(c, '\\' | '/' | ':' | '*' | '?' | '"' | '<' | '>' | '|')
+                || matches!(
+                    c,
+                    '\u{00AD}'
+                        | '\u{061C}'
+                        | '\u{180E}'
+                        | '\u{200B}'..='\u{200F}'
+                        | '\u{2028}'..='\u{202E}'
+                        | '\u{2060}'..='\u{2064}'
+                        | '\u{2066}'..='\u{2069}'
+                        | '\u{FEFF}'
+                )
+        })
+}
+
 impl Client {
     /// Connects to `127.0.0.1:port`, names the client and negotiates the protocol version.
     pub fn connect(port: u16, timeouts: Timeouts) -> Result<Self, ClientError> {
@@ -154,7 +207,6 @@ impl Client {
         Ok(client)
     }
 
-    #[allow(dead_code)] // shown on the Lighting page (next slice)
     pub const fn version(&self) -> u32 {
         self.version
     }
@@ -274,11 +326,10 @@ impl Client {
         }
     }
 
-    #[allow(dead_code)] // exposed by the Lighting section action (next slice)
     /// Saves the current lighting as a new profile. Explicit user action only; refuses a name
-    /// that already exists.
+    /// that already exists or that is not a plain file name ([`valid_capture_name`]).
     pub fn save_profile(&mut self, name: &str) -> Result<(), ClientError> {
-        if !valid_profile_name(name) {
+        if !valid_capture_name(name) {
             return Err(ClientError::InvalidName);
         }
         if self.profile_list()?.iter().any(|known| known == name) {
@@ -544,5 +595,43 @@ mod tests {
         assert!(!valid_profile_name("a\0b"));
         assert!(!valid_profile_name(&"x".repeat(300)));
         assert!(valid_profile_name("Nuit éteint"));
+    }
+
+    #[test]
+    fn capture_names_are_plain_file_names() {
+        for name in [
+            "PowerTamer capture 1",
+            "Nuit éteint",
+            "a.b",
+            "COM10",
+            "CONSOLE",
+            "a€",
+            "a€.txt",
+            "€abc",
+        ] {
+            assert!(valid_capture_name(name), "{name}");
+        }
+        for name in [
+            "PowerTamer capture \u{2068}1\u{2069}",
+            "..\\x",
+            "a/b",
+            "c:d",
+            "CON",
+            "nul.txt",
+            "Com1",
+            "lpt9",
+            "COM0",
+            "lpt0",
+            "COM\u{B9}",
+            "x\u{061C}y",
+            "x\u{2028}y",
+            "name.",
+            " name",
+            "name ",
+            "a\u{200B}b",
+            "",
+        ] {
+            assert!(!valid_capture_name(name), "{name:?}");
+        }
     }
 }

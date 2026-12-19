@@ -10,8 +10,11 @@ import {
 import {
   updatesContext, updatesMessageKeys, updatesMessageSignatures, updatesStatus,
 } from '../src/views/updates-presentation.ts';
+import {
+  lightingLoadKey, lightingLoadStates, lightingReasonKey, lightingReasons, plainText,
+} from '../src/views/lighting-presentation.ts';
 
-const files = ['ui', 'ui-mock', 'status', 'general', 'keep-awake-settings', 'tiers', 'monitors'];
+const files = ['ui', 'ui-mock', 'status', 'general', 'keep-awake-settings', 'tiers', 'monitors', 'lighting'];
 
 const tiersSignatures = {
   'tiers-title': [],
@@ -278,5 +281,26 @@ test('the updates status words every reported state and has both catalogs', () =
     for (const [key, variables] of Object.entries(updatesMessageSignatures)) {
       assert.deepEqual(keys.get(key), [...variables].sort(), `${locale}/${key}`);
     }
+  }
+});
+
+test('every Lighting reason and load state the core reports has a sentence in both catalogs', () => {
+  const keys = [
+    ...lightingReasons.map(lightingReasonKey), lightingReasonKey('future_code'),
+    ...lightingLoadStates.map((state) => lightingLoadKey(state)), lightingLoadKey(undefined),
+    lightingLoadKey('future_code'), lightingLoadKey('io_error'), lightingLoadKey('protocol_error'),
+    lightingLoadKey('active_profile_differs', false),
+    // Literal keys of LightingPage.svelte.
+    'lighting-profile-missing', 'lighting-group-rules', 'lighting-group-openrgb', 'lighting-base-description-locked',
+    'lighting-status-background', 'lighting-status-background-detail',
+    'lighting-status-no-rule', 'lighting-status-no-rule-detail', 'lighting-capture-needs-server', 'lighting-status-restore-owed-detail',
+    'lighting-status-restore-owed-background-detail', 'lighting-status-restore-owed-waiting-detail',
+  ];
+  assert.equal(lightingLoadKey('io_error'), 'lighting-state-uncertain');
+  assert.equal(plainText('PowerTamer capture \u20681\u2069'), 'PowerTamer capture 1');
+  assert.ok(keys.includes('lighting-reason-not_listed') && keys.includes('lighting-reason-not_confirmed'));
+  for (const locale of ['en', 'fr']) {
+    const known = signatures(locale);
+    for (const key of keys) assert.ok(known.has(key), `${locale}/${key}`);
   }
 });
