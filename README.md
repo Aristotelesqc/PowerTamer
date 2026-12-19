@@ -14,6 +14,7 @@ the checks that passed and failed.
 - [pr-338/80aa948](pr-338/80aa948/) - Navigation motion in native WebView2: as built the pill and page entrance do not play (duration tokens minified to seconds, parsed as milliseconds); frame strips and real-time traces with the tokens overridden show the intended motion, fast repeated navigation and reduced motion. [Details](pr-338/80aa948/MANIFEST.md).
 
 - [pr-337/e201551](pr-337/e201551/) - Updates card on the Settings page, EN/FR, light/dark, with card alignment measured against the other cards after #303. Only the non-release-build state is producible natively. [Details](pr-337/e201551/MANIFEST.md).
+- [Cooling #285](pr-285/03c6ce1/) and [Lighting #307](pr-307/86aabeb/) in a composed native mock. Add menu, split and modal curve editors, keyboard capture and return after clearing the base profile.
 
 - [pr-307/27e1db5](pr-307/27e1db5/) - Lighting page in the native mock: OpenRGB reachable, capture succeeded, unreachable. Restore owed and failed capture cannot be produced by the mock. [Details](pr-307/27e1db5/MANIFEST.md).
 
