@@ -8,10 +8,11 @@ async (page, { geometry, revision, command, captures } = {}) => {
   const selector = main.getByRole('combobox', { name: /^(Machine scenario|Scénario de la machine)$/ });
   let locale = 'en';
 
-  async function visit(name, width = 960, scale = 100) {
+  async function visit(route, width = 960, scale = 100) {
     await page.evaluate(() => { document.documentElement.style.fontSize = ''; });
     await page.setViewportSize({ width: 960, height: 850 });
-    await nav.getByRole('button', { name }).click();
+    await nav.locator(`[data-route-id="${route}"]`).click();
+    await nav.locator(`[data-route-id="${route}"][aria-current="page"]`).waitFor();
     await page.setViewportSize({ width, height: 850 });
     await page.evaluate((scale) => { document.documentElement.style.fontSize = scale === 200 ? '200%' : ''; }, scale);
   }
@@ -110,12 +111,12 @@ async (page, { geometry, revision, command, captures } = {}) => {
   }
 
   locale = (await page.locator('html').getAttribute('lang')) === 'fr' ? 'fr' : 'en';
-  await visit(locale === 'fr' ? /^Paramètres$/ : /^Settings$/);
+  await visit('general');
   if (await language.inputValue() !== 'en') await language.selectOption('en');
   await page.waitForFunction(() => document.documentElement.lang === 'en');
   await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' });
 
-  await visit(/^Profiles/);
+  await visit('profiles');
   const installed = main.getByRole('region', { name: 'Profile in this scenario' });
   const profile = main.getByRole('combobox', { name: 'Profile to preview' });
   await choose('hybrid');
@@ -141,14 +142,14 @@ async (page, { geometry, revision, command, captures } = {}) => {
     }
     await invoke('exploration_set', { connectionEpoch: admission.connection_epoch, key: 'module.graphics', value: 'off' });
   });
-  await visit(/^Home$/);
-  await visit(/^Profiles/);
+  await visit('status');
+  await visit('profiles');
   await main.getByText(/Skipped.*Module disabled in Settings/).waitFor();
 
-  await visit(/^Home$/);
+  await visit('status');
   const homeWidth = (await main.boundingBox()).width;
   // The integrated Monitors page draws the core's monitors; the scenario selector does not apply to it.
-  await visit(/^Monitors/);
+  await visit('monitors');
   const layout = main.getByRole('radiogroup', { name: 'Monitor layout' });
   const monitorTitle = (name) => main.getByRole('heading', { level: 2, name, exact: true });
   // Keyboard order follows the drawing: the portrait monitor on the left comes first and starts selected.
@@ -235,12 +236,12 @@ async (page, { geometry, revision, command, captures } = {}) => {
   await measureLayout('monitors-layout-en-light');
   await measure('monitors-en-light', 'light', monitorBlocks);
 
-  await visit(/^Settings$/);
+  await visit('general');
   await language.selectOption('fr');
   await page.waitForFunction(() => document.documentElement.lang === 'fr');
   await page.emulateMedia({ colorScheme: 'dark', forcedColors: captures ? 'none' : 'active', reducedMotion: 'reduce' });
 
-  await visit(/^Profils/, 480, 200);
+  await visit('profiles', 480, 200);
   await choose('external-control');
   await main.getByText('Plan d’exemple bloqué', { exact: true }).waitFor();
   await main.getByText(/Bloquée.*Un autre outil contrôle cette ressource/).waitFor();
@@ -249,7 +250,7 @@ async (page, { geometry, revision, command, captures } = {}) => {
   }
   await measure('profiles-blocked-fr-dark-480-200', 'dark');
 
-  await visit(/^Écrans/, 480, 200);
+  await visit('monitors', 480, 200);
   await main.getByRole('radiogroup', { name: 'Disposition des écrans' }).locator('label', { hasText: 'Example 27' }).click();
   await main.getByRole('heading', { level: 2, name: 'Example 27', exact: true }).waitFor();
   await main.locator('.monitor-summary').filter({ hasText: /^\W*27\W+po\W+·\W+2560\W+×\W+1440\W+·\W+144\W+Hz\W*$/ }).waitFor();
@@ -279,8 +280,8 @@ async (page, { geometry, revision, command, captures } = {}) => {
     throw new Error('The chosen monitor keeps keyboard focus');
   }
   // The choice and the open details survive a visit to another page.
-  await visit(/^Accueil$/, 480, 200);
-  await visit(/^Écrans/, 480, 200);
+  await visit('status', 480, 200);
+  await visit('monitors', 480, 200);
   await main.getByRole('heading', { level: 2, name: 'Example 24', exact: true }).waitFor();
   if (await main.getByRole('button', { name: 'Détails', exact: true }).getAttribute('aria-expanded') !== 'true') {
     throw new Error('The details stay open when the page is visited again');

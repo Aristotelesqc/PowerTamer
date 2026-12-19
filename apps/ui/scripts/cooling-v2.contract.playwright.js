@@ -15,19 +15,21 @@ async (page, { geometry, command, revision, captures } = {}) => {
     const current = (await root.getAttribute('lang')) === 'fr' ? 'fr' : 'en';
     if (current === locale) return;
     await page.setViewportSize({ width: 960, height: 850 });
-    await nav.getByRole('button', { name: current === 'fr' ? 'Paramètres' : 'Settings', exact: true }).click();
+    await nav.locator('[data-route-id="general"]').click();
+    await nav.locator('[data-route-id="general"][aria-current="page"]').waitFor();
     await language.selectOption(locale);
     await page.waitForFunction((expected) => document.documentElement.lang === expected, locale);
   }
 
   async function openCooling(width = 1440, height = 900) {
     await page.setViewportSize({ width, height });
-    const navBtn = nav.getByRole('button', { name: /^(Cooling|Refroidissement)/ });
-    if (await navBtn.isVisible()) {
-      await navBtn.click();
+    if (await nav.locator('[data-route-id="cooling"]').isVisible()) {
+      await nav.locator('[data-route-id="cooling"]').click();
+      await nav.locator('[data-route-id="cooling"][aria-current="page"]').waitFor();
     } else {
       await page.getByRole('button', { name: /^(Menu|Fermer le menu)$/ }).click();
-      await page.getByRole('dialog').getByRole('button', { name: /^(Cooling|Refroidissement)/ }).click();
+      const drawer = page.getByRole('dialog');
+      await drawer.locator('[data-route-id="cooling"]').click();
     }
     await main.locator('.cooling-workspace').waitFor();
   }

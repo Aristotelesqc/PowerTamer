@@ -29,13 +29,14 @@ async (page, {
     url.searchParams.set('scenario', id);
     await page.setViewportSize({ width: 960, height });
     await page.goto(url.href);
-    await page.waitForLoadState('networkidle');
+    await page.waitForFunction((id) => document.documentElement.dataset.scenarioApplied === id, id, { timeout: 10_000 });
     await nav.waitFor();
   }
 
   async function go(route, width) {
     await page.setViewportSize({ width: Math.max(width, 960), height });
     await nav.locator(`[data-route-id="${route}"]`).click();
+    await nav.locator(`[data-route-id="${route}"][aria-current="page"]`).waitFor();
     await heading.waitFor();
     if (width < 960) await page.setViewportSize({ width, height });
   }

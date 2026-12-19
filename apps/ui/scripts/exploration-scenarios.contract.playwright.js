@@ -14,13 +14,15 @@ async (page, { geometry, revision, command, fixtureHooks = false, captures } = {
   const viewport = (width) => page.setViewportSize({ width, height: 850 });
   async function open(route) {
     await viewport(960);
-    await nav.getByRole('button', { name: new RegExp('^' + names[lang][route]) }).click();
+    await nav.locator(`[data-route-id="${route}"]`).click();
+    await nav.locator(`[data-route-id="${route}"][aria-current="page"]`).waitFor();
     await main.getByRole('heading', { level: 1 }).filter({ hasText: names[lang][route] }).waitFor();
   }
   async function setLanguage(locale) {
     lang = (await page.locator('html').getAttribute('lang')) === 'fr' ? 'fr' : 'en';
     await viewport(960);
-    await nav.getByRole('button', { name: names[lang].settings, exact: true }).click();
+    await nav.locator('[data-route-id="general"]').click();
+    await nav.locator('[data-route-id="general"][aria-current="page"]').waitFor();
     await language.waitFor();
     if (await language.inputValue() !== locale) await language.selectOption(locale);
     await page.waitForFunction((locale) => document.documentElement.lang === locale, locale);
