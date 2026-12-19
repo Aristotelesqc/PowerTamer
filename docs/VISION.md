@@ -1,6 +1,6 @@
 # PowerTamer: Product Vision
 
-**Role and authority:** This document describes the unified product vision, guiding philosophy, and target scope of PowerTamer as a complete system. It explains *why* the project exists, how its domains fit together, and where its boundaries lie. It is **not** a normative specification, a release schedule, or an authorization to write hardware settings. Accepted architectural decisions live in `docs/adr/`, current design lives in [spec.md](spec.md), and delivery sequencing lives in [roadmap.md](roadmap.md).
+**Role and authority:** This document describes the unified product vision, guiding philosophy, and target scope of PowerTamer as a complete system. It explains *why* the project exists, how its domains fit together, and where its boundaries lie. It brings together both **established directions** grounded in accepted ADRs and **exploratory directions** that remain under research or evaluation (marked explicitly below). It is **not** a normative specification, a release schedule, or an authorization to write hardware settings. Accepted decisions live in `docs/adr/`, current design lives in [spec.md](spec.md), and delivery sequencing lives in [roadmap.md](roadmap.md).
 
 ## Product thesis: bottom-up modularity, top-down integration
 
@@ -18,7 +18,7 @@ flowchart LR
     subgraph Surfaces["Surfaces (parity over one core)"]
         Tray["Native System Tray"]
         UI["Desktop App<br/>(Home, Spaces, Settings)"]
-        CLI["Scriptable CLI (pwrtmr)<br/>& optional local MCP"]
+        CLI["Scriptable CLI (pwrtmr)<br/>& exploratory local MCP"]
     end
 
     subgraph Foundation["Top-Down Shared Foundation"]
@@ -35,7 +35,7 @@ flowchart LR
         GPU["Graphics<br/>(Telemetry, Limits)"]
         Cool["Cooling & Sensors<br/>(Native Engine / Fan Control)"]
         Light["Lighting<br/>(OpenRGB, Dynamic Lighting)"]
-        Tune["Hardware Qualification<br/>(Benchmarks, Stability, Pareto)"]
+        Tune["Hardware Qualification<br/>(Exploratory: Benchmarks, Stability, Pareto)"]
     end
 
     Surfaces <--> Foundation
@@ -47,9 +47,9 @@ flowchart LR
 Every domain module inherits the same system-wide guarantees:
 
 - **Single ownership and coexistence:** PowerTamer tracks who controls each managed resource—Windows, PowerTamer, Process Lasso, Fan Control, Afterburner, iCUE, OpenRGB, or vendor tools. Coexistence is the default: PowerTamer yields rather than fights, surfaces external ownership honestly (including *unknown* owners), and supports gradual or reversible domain-by-domain migration.
-- **Journaled, reversible mutations and fail-safe bias:** Persistent and hardware-facing writes follow a strict *read current state -> durably journal intent and prior value -> apply -> verify -> restore only if still owned* lifecycle. Recovery covers crashes between any two steps, external edits, graceful shutdown, restart, and clean uninstall. When signals are stale, missing, or contradictory, PowerTamer resolves toward normal performance, display availability, and safe cooling.
-- **Zero tax for unused capabilities:** Disabled modules sample nothing, hold no handles, require no elevation, and introduce no third-party dependencies. Active automation is event-driven (using Windows notifications and one-shot deadlines rather than polling loops), and live telemetry is strictly demand-driven—running only while an active consumer (such as a visible page, alert rule, or fan curve) requests it.
-- **Minimal privilege boundary:** The core runs unelevated in the user session with no permanent Windows service. Operations that genuinely require administrator rights execute through a dedicated, opt-in elevated helper enrolled explicitly, with no recurring UAC prompts after setup.
+- **Journaled, reversible mutations and fail-safe bias:** Automated and persistent policy mutations managed by PowerTamer are durably journaled, verified after application, and restored only while still owned—covering crashes, external edits, graceful shutdown, restart, and clean uninstall. Scoped interactive exceptions (such as user-confirmed display layout edits) are explicitly bounded by their governing ADRs. Whenever signals are stale, missing, or contradictory, PowerTamer fails safely toward normal performance, display availability, and safe cooling.
+- **Minimal idle cost and zero forced tax:** Disabled modules run no continuous sampling, trigger no new policy writes, require no permanent elevation, and impose no third-party dependencies. Only lightweight one-shot capability discovery (so the UI can report availability honestly), shared demand-driven sensors requested by another active view, and already-authorized journaled recovery or cleanup may run while a module is off. Active automation is event-driven rather than polling-based, and live telemetry runs only while an active consumer requests it.
+- **Minimal privilege boundary:** The core runs unelevated in the user session with no permanent Windows service. Operations that genuinely require administrator rights execute through a dedicated, opt-in elevated helper enrolled explicitly, with no recurring UAC prompts after setup and clean teardown once pending recovery completes.
 - **One composable profile engine:** A single shared resolver composes named, typed, versioned partial module profiles and acyclic meta-profiles. Omitted fields inherit rather than reset or enable. Precedence is deterministic per setting (never accidental list order), conflicts and skipped values are surfaced explicitly, dry-run previews precede writes, and unsupported or disabled capabilities are gated rather than silently ignored.
 - **Deterministic authority, optional assistance:** PowerTamer aims to be as deterministic as practical in its plans, constraints, precedence, consent, reporting, and recovery. External scripts, statistical optimizers, or user-chosen AI agents may propose experiments, analyze tradeoffs, or invoke typed commands, while a deterministic core retains sole authority over admissibility, safety gates, user consent, and hardware writes. PowerTamer does not embed an LLM in its runtime.
 - **Explainability, causal trust, and observation mode:** A sophisticated automation engine must be legible without exposing raw internal contracts. For any managed policy, the user should be able to answer six questions:
@@ -64,7 +64,7 @@ Every domain module inherits the same system-wide guarantees:
 - **Consistent surfaces over one core:**
   - *System tray:* Native, lightweight, always at hand for glanceable state, quick toggles, optional sensor indicators or mini widgets, and deep links from notices directly into the relevant view.
   - *Desktop application:* Fluent 2 / WinUI-aligned Windows 11 interface organized into **Home** (supervision, alerts, quick actions), **functional spaces** (Automation, Hardware, Insight—using task-appropriate dashboards, lists, and editors rather than forcing every screen into a flat settings list), and **App Settings**. The window launches on demand, holds no business logic of its own, exits cleanly on close, and treats English/French localization, keyboard navigation, screen-reader support, and light/dark/high-contrast themes as first-class. Shipped real mode shows only verified capabilities; exploratory designs live strictly in isolated mock profiles.
-  - *Scriptable CLI (`pwrtmr`) and automation:* A documented, CI-verified command-line surface at parity with the interface (machine-readable `key=value` and `--json` output, event watching, interactive/batch modes, and host hooks), creating a clean foundation for scripts and an optional thin local stdio MCP adapter so users can let their own external AI tools inspect or drive PowerTamer through the exact same typed operations and security boundary.
+  - *Scriptable CLI (`pwrtmr`) and automation:* A documented, CI-verified command-line surface kept at parity with the interface (supporting human- and machine-readable output, event watching, and host hooks), giving scripts and streaming integrations first-class access to the running core. An **exploratory** thin local stdio MCP mode is also under evaluation so users can let their own external AI tools inspect or drive PowerTamer through the exact same typed operations and local security boundary.
 
 ```mermaid
 flowchart LR
@@ -74,7 +74,7 @@ flowchart LR
     ObsLog["Record 'would-apply'<br/>with cause & provenance<br/>(block new policy writes;<br/>keep recovery available)"]
     OwnGate{"PowerTamer<br/>owns resource?"}
     Yield["Yield to external owner<br/>& surface in 'Who controls what'"]
-    Apply["Journal intent & prior state<br/>Apply -> Verify"]
+    Apply["Journal & apply owned policy<br/>-> verify outcome"]
     Recover["Crash, exit, or uncertain signal:<br/>Restore owned state & fail safe"]
 
     Inputs --> Resolver --> ObsGate
@@ -97,59 +97,59 @@ PowerTamer treats at least five objectives as distinct, selectable concerns that
 4. **Latency and responsiveness:** minimizing delay for interactive or time-sensitive work.
 5. **Maximum validated performance:** unlocking peak throughput temporarily on explicit demand, accepting disproportionate watts, heat, and noise within validated safety bounds.
 
-High utilization alone does not reveal user intent—a background encode and an urgent interactive build can both saturate every core. Policies and profiles should therefore stay user-configurable rather than hard-coded. Exploratory preference models—such as expressing a maximum *acceptable measured performance loss* rather than only a fixed wattage ceiling, or distinguishing workload classes where evidence supports it—belong to future research, always grounded in measured tradeoffs rather than assumed formulas.
+High utilization alone does not reveal user intent—a background encode and an urgent interactive build can both saturate every core. Policies and profiles therefore stay user-configurable rather than hard-coded. **Exploratory preference models**—such as letting users specify a maximum *acceptable measured performance loss* instead of only a wattage ceiling, or distinguishing workload classes where evidence supports it—remain open research directions grounded in measured tradeoffs rather than assumed formulas.
 
 ## Modular domains
 
-Each domain delivers standalone utility while participating cleanly in the shared profile, ownership, and explainability model.
+Each domain delivers standalone utility while participating cleanly in the shared profile, ownership, and explainability model. Established architectural directions are backed by accepted ADRs; candidate or exploratory directions remain subject to research and dedicated ADR approval.
 
 ### Automation, availability, and contextual orchestration
 - **Three contextual tiers:** `Active` (local interactive presence), `Away` (unattended with full compute preserved for compilations, services, remote sessions, or AI workloads), and `Drowsy` (unattended and genuinely low-load, enabling reversible restrictions with prompt restoration when work appears or observations turn uncertain). A tier expresses policy intent, never proof of applied hardware state.
-- **Keep-awake and schedules:** Readable Windows power requests (`powercfg /requests`) with honest reporting of OS and Modern Standby (AC vs. DC) limits, plus optional timetables that hold keep-awake during active windows and release it outside them so Windows enters real system sleep normally.
+- **Keep-awake and schedules:** Readable Windows power requests with honest reporting of OS and Modern Standby (AC vs. DC) limits, plus an optional timetable direction that holds keep-awake during active windows and releases it outside them so Windows enters real system sleep normally.
 - **Remote-stream leases:** Because desktop-duplication hosts require an active Windows output to capture frames, PowerTamer separates compute availability from physical display wake. Injected remote input is never treated as local presence; host hooks or virtual-only display topologies can hold a renewable lease that keeps full compute, inhibits `Drowsy`, yields display mutations, and never powers on physical monitors.
-- **Explicit overrides:** Temporary maximum-performance requests and transparent, restart-cleared manual tier overrides for debugging, always subordinate to safety gates and documented precedence.
+- **Explicit overrides:** Transparent, restart-cleared manual tier overrides for debugging, alongside a candidate temporary maximum-performance intent—always subordinate to safety gates and documented precedence.
 
 ### Monitors and display control
-- **Observed hardware behavior over assumptions:** Per-monitor DDC/CI power, brightness, and capability control backed by per-code probes, write qualification, and learned per-model quirks—never guessing firmware behavior from connector type or brand, and leaving non-DDC/CI monitors untouched.
+- **Observed hardware behavior over assumptions:** Per-monitor DDC/CI power, brightness, and capability control backed by targeted probing, write qualification, and learned per-model quirks—never guessing firmware behavior from connector type or brand, and leaving non-DDC/CI monitors untouched.
 - **Resilient multi-monitor lifecycle:** Independent per-monitor timeouts, connector-scoped recovery when DisplayPort deep sleep drops hot-plug detection, optional refresh-rate lowering in unattended states, and explicit handling of monitor-integrated USB hubs (such as Windows Hello webcams or peripherals) so power actions do not break expected hardware.
-- **Lock-screen display accountability:** Readable observation of active display/system power requests, quiet unlock-time reporting when an application kept monitors awake while locked (instead of useless lock-time popups), short lock history, and optional non-persistent display-off enforcement when enabled.
+- **Lock-screen display accountability:** Readable observation of active display/system power requests and quiet unlock-time reporting when an application kept monitors awake while locked (instead of useless lock-time popups), with **candidate** non-persistent display-off enforcement and request overrides subject to research and ADR approval.
 
 ### Processor and persistent process policy
-- **Transient low-load CPU policy:** A derived `Drowsy` power plan built from the user's current plan—modifying only owned CPU parameters (boost, EPP, core parking, hybrid preference where detected) while preserving unrelated USB, PCIe, display, and storage policies, and yielding immediately if another actor changes plans.
-- **Persistent per-application rules:** Make Windows' own per-process controls persistent across restarts without replacing the Windows scheduler: priority class, documented I/O and memory priorities, EcoQoS efficiency mode, and topology-aware placement using **CPU Sets** (preferred on hybrid CPUs) or hard affinity, automatically remapped or flagged if CPU topology changes. Rules apply from process-start events with bounded reconciliation rather than polling, and report elevated or protected processes honestly instead of failing silently.
-- **Coexistence, catalog, and startup hygiene:** Detect and coexist with Process Lasso by default, with optional dry-run JSON import and reversible takeover/handback; provide plain-language process categorization and a reversible startup-item cost audit.
+- **Transient low-load CPU policy:** A derived `Drowsy` power plan built from the user's active plan—modifying only owned CPU efficiency parameters while preserving unrelated system, display, USB, PCIe, and storage policies, and yielding immediately if another actor changes plans.
+- **Persistent per-application rules:** Make Windows' own per-process controls (priority classes, EcoQoS efficiency mode, and topology-aware placement) persistent across restarts without replacing the Windows scheduler. On hybrid CPUs, PowerTamer favors soft **CPU Sets** over hard affinity where appropriate and remaps or flags saved rules if CPU topology changes. Rules apply from process-start events rather than polling, and report elevated or protected processes honestly instead of failing silently.
+- **Coexistence, catalog, and startup hygiene:** Detect and coexist with Process Lasso by default, with optional dry-run import and reversible takeover/handback; provide plain-language process categorization and a reversible startup-item cost audit.
 
 ### Graphics
-- **Multi-vendor live observation:** Vendor-neutral adapter, engine-load, memory, and supported temperature observation alongside vendor-specific telemetry (such as NVML), scaling beyond a single GPU vendor over time while reporting unsupported vendors explicitly rather than silently hiding them.
+- **Multi-vendor live observation:** Vendor-neutral and vendor-specific live observation (load, memory, engines, and supported temperatures), designed to scale beyond a single GPU vendor over time while reporting unsupported hardware explicitly rather than silently hiding it.
 - **Optional limits and coordination:** Opt-in power and clock limits through the elevated helper where supported, coordinated with display power state, refresh-rate policy, and remote streaming.
 
 ### Cooling and sensors
-- **One cooling model, two backends:** Full curve and sensor expressiveness (derived/mix/time-average sensors; graph, linear, mix, trigger, flat, and sync curves; hysteresis, response times, start/stop thresholds, calibration, and manual overrides) authored once in PowerTamer's own profile format—never driving the same fan from two backends simultaneously:
+- **One cooling model, two backends:** Rich custom sensors, curves, filtering, calibration, and manual overrides authored once in PowerTamer's own profile format—never driving the same fan from two backends simultaneously:
   - *Fan Control interoperability:* generate and load PowerTamer-owned configurations alongside the user's own files, detect out-of-band edits without silently overwriting them, and stay read-only on unrecognized formats.
   - *Native Rust engine:* pure-Rust, virtual-clock-testable curve evaluation backed by native GPU telemetry/control, user-mode USB HID power-supply sensors/fans, and opt-in motherboard sensor paths behind explicit consent and dedicated ADRs.
 - **Shared sensors and thermal safety:** Sensor readings flow through the shared demand-driven collection layer so Home tiles, Processor/Graphics views, alerts, and tray icons can use them even with fan control disabled. Sensor loss, stale samples, crashes, exit, or suspend always fail safe toward automatic or minimum-safe cooling.
 
 ### Lighting
-- **Lightweight profile orchestration:** Synchronize lighting profiles with PowerTamer tiers, profiles, or display state via local loopback integration with tools the user already runs (such as OpenRGB's SDK server), while coexisting cleanly with Windows Dynamic Lighting. PowerTamer loads named user profiles and restores the chosen base profile through the ownership journal; it never polls continuously or attempts to become a full LED effects editor.
+- **Lightweight profile orchestration:** Synchronize lighting profiles with PowerTamer tiers, profiles, or display state via local loopback integration with tools the user already runs (such as OpenRGB), while coexisting cleanly with Windows Dynamic Lighting. PowerTamer loads named user profiles and restores the chosen base profile through the ownership journal; it never polls continuously or attempts to become a full LED effects editor.
 
-### Hardware qualification and empirical tuning
-Hardware tuning is **conceptually separated from runtime orchestration**. Ordinary tiers and profiles switch already-qualified OS and peripheral policies; qualification explores and validates candidate CPU/GPU power, frequency, and voltage operating points in explicit, user-bounded sessions without assuming automatic V/F curve swapping on every tier transition.
+### Hardware qualification and empirical tuning *(exploratory direction)*
+This research direction extends PowerTamer's optional hardware-tuning scope while keeping **qualification conceptually separated from runtime orchestration**. Ordinary tiers and profiles switch already-qualified OS and peripheral policies; qualification explores and validates candidate CPU/GPU power, frequency, and voltage operating points in explicit, user-bounded sessions without assuming automatic V/F curve swapping on every tier transition.
 
-The target optional characterization workflow supports five modes under user choice:
+The candidate optional characterization workflow supports five user-selectable modes:
 
 1. **Benchmark only:** characterize an existing configuration without searching for new settings.
-2. **Stability only:** test a chosen configuration against user-selected error-detecting and real-world workloads, reporting exactly what was and was not exercised.
+2. **Stability only:** test a chosen configuration against user-selected error-detecting and real-world workloads, reporting what was and was not exercised.
 3. **Combined characterization:** explore eligible voltage, frequency, and power configurations under bounded time/trial budgets, gathering paired performance, efficiency, thermal/acoustic, and stability evidence.
 4. **Assisted experiment selection:** optionally let statistical or AI methods propose promising candidates, prioritize tests, flag anomalies, or explain results while a deterministic controller retains strict authority over admissibility, limits, consent, and execution.
 5. **Pareto comparison:** display non-dominated configurations across the user's chosen objectives (a Pareto frontier) so the user selects an acceptable compromise rather than being handed a mythical single optimum.
 
-**Evidence and stability discipline:** Every trial records exact settings, hardware and topology context, BIOS/microcode/firmware, driver and cooling conditions, test identity/version, workload characteristics, duration and repetitions, throughput/latency, directly measured power/energy or explicitly labeled estimates, temperatures, fan/acoustic evidence or proxies, throttling, detected errors, interruptions, and unexpected restarts, together with measurement method and uncertainty.
+**Evidence and stability discipline:** Every trial captures rich provenance—exact settings, hardware and platform context (BIOS/microcode, drivers, cooling), test identity and repetitions, throughput/latency, directly measured power/energy or explicitly labeled estimates, temperatures and acoustic proxies, throttling, errors, interruptions, and measurement uncertainty.
 
-A passed test suite is **bounded evidence for the tested conditions**, never proof of universal stability. Light-load, bursty, mixed, and actual user applications often expose instability that sustained synthetic stress tests miss. Reporting distinguishes at least: **failed**, **passed specified suite**, **not tested**, **interrupted**, **unavailable**, and **insufficiently characterized**. Prior qualification tracks invalidation whenever BIOS, microcode, drivers, cooling, or hardware change. Because an unstable undervolt can freeze or reboot a machine before in-process recovery can run, crash/reboot recovery and persistent-apply rules require dedicated feasibility research and ADR approval before any tuning write is authorized.
+A passed test suite is **bounded evidence for the tested conditions**, never proof of universal stability. Light-load, bursty, mixed, and actual user applications often expose instability that sustained synthetic stress tests miss. Reporting honestly distinguishes failures, passed suites, untested scopes, interruptions, and insufficient evidence, and tracks invalidation whenever BIOS, microcode, drivers, cooling, or hardware change. Because an unstable undervolt can freeze or reboot a machine before in-process recovery can run, crash/reboot recovery and persistent-apply rules require dedicated feasibility research and ADR approval before any tuning write is authorized.
 
 ```mermaid
 flowchart LR
-    subgraph Qual["Hardware Qualification (Explicit & Bounded)"]
+    subgraph Qual["Hardware Qualification (Exploratory & Bounded)"]
         Assist["Optional Statistical / AI<br/>Candidate Suggestions"]
         DetGate["Deterministic Gate<br/>(eligibility, consent, safety)"]
         Trials["Benchmark, Stability, or<br/>Combined Characterization"]
@@ -173,14 +173,14 @@ flowchart LR
 
 ## Representative user journeys
 
-PowerTamer succeeds when focused single-module adopters and full-stack orchestrators are served with equal clarity.
+PowerTamer succeeds when focused single-module adopters and full-stack orchestrators are served with equal clarity. These journeys span both established domains and exploratory directions.
 
 ### Standalone (single-module) journeys
 
 - **Persistent process manager:** Keep preferred applications bound to efficiency cores, performance cores, EcoQoS, or priority classes across restarts without running dynamic scheduler overrides or background polling.
 - **Display guardian:** Put multi-monitor setups to sleep cleanly over DDC/CI on per-screen timers, survive DisplayPort deep-sleep hot-plug issues, and see—or optionally override—which application kept screens awake while the session was locked.
-- **Native cooling studio:** Run granular fan curves, mixed/time-averaged sensors, and quiet/performance cooling profiles in a native, low-footprint Windows application without a .NET runtime or conflicting background services.
-- **Transparent tuning workbench:** Benchmark and stability-test CPU or GPU configurations with repeatable methodology, inspect measured tradeoffs on a Pareto frontier, and retain an honest record of tested coverage.
+- **Native cooling studio:** Run granular fan curves, derived sensors, and quiet/performance cooling profiles in a native, low-footprint Windows application without a .NET runtime or conflicting background services.
+- **Transparent tuning workbench *(exploratory)*:** Benchmark and stability-test CPU or GPU configurations with repeatable methodology, inspect measured tradeoffs on a Pareto frontier, and retain an honest record of tested coverage.
 
 ### Holistic (cross-domain) journeys
 
