@@ -4,6 +4,7 @@ import { defineConfig } from 'vite';
 import { explorationAllowed } from './channel';
 import { exploratoryScenarios } from './src/scenario-catalogue';
 import { componentManifest, exploratoryStyles } from './components.manifest.ts';
+import { devRevision } from './harness/dev-revision.ts';
 
 const uiPath = (path: string) => fileURLToPath(new URL(path, import.meta.url));
 const componentStyle = (name: string, version: string) =>
@@ -27,7 +28,7 @@ export default defineConfig({
     // Project only the machine selector metadata into mock-capable app builds.
     __PT_EXPLORATORY_SCENARIOS__: JSON.stringify(exploration ? exploratoryScenarios : null),
   },
-  plugins: [svelte()],
+  plugins: [svelte(), devRevision()],
   resolve: {
     alias: {
       ...selectedAliases,

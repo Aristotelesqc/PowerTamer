@@ -251,6 +251,27 @@
 .rr-workbench .rr-error { color: var(--rr-error); }
 .rr-workbench .rr-button { justify-self: start; cursor: pointer; }
 
+/* Inspector: the inspected instance as label/value pairs, then its actions (#324). */
+.rr-workbench .rr-facts {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: var(--rr-space-1) var(--rr-space-3);
+  margin: 0;
+}
+.rr-workbench .rr-facts dt { color: var(--rr-on-surface-variant); font: var(--rr-text-label); }
+.rr-workbench .rr-facts dd { margin: 0; overflow-wrap: anywhere; }
+.rr-workbench .rr-fact-note { display: block; color: var(--rr-on-surface-variant); }
+.rr-workbench .rr-actions { display: flex; flex-wrap: wrap; gap: var(--rr-space-2); }
+.rr-workbench .rr-button-primary { border-color: transparent; background-color: var(--rr-primary); color: var(--rr-on-primary); }
+/* Copy buttons hold both labels in one grid cell, so "Copied" never resizes the row. */
+.rr-workbench .rr-swap { display: inline-grid; align-items: center; }
+.rr-workbench .rr-swap > span { grid-area: 1 / 1; }
+.rr-workbench .rr-swap > span[aria-hidden="true"] { visibility: hidden; }
+.rr-workbench .rr-fact-list { margin: var(--rr-space-1) 0 0; padding-inline-start: var(--rr-space-4); }
+.rr-workbench .rr-facts summary,
+.rr-workbench .rr-diagnostic > summary { cursor: pointer; }
+.rr-workbench .rr-diagnostic { margin-block-start: var(--rr-space-3); }
+
 /* Stage and viewport: the viewport always has an explicit size from the toolbar. */
 .rr-workbench .rr-stage {
   grid-column: 2;
