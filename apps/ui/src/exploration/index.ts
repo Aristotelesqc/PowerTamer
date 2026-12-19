@@ -49,6 +49,7 @@ const exploration: ExplorationModule = {
   Page: ExplorationPage,
   Dashboard,
   Observation,
+  widePages: ['cooling'],
   tree,
 };
 
