@@ -3,24 +3,24 @@ import { svelte } from '@sveltejs/vite-plugin-svelte';
 import { defineConfig } from 'vite';
 import { explorationAllowed } from './channel';
 import { exploratoryScenarios } from './src/scenario-catalogue';
-import { componentManifest } from './components.manifest.ts';
+import { componentManifest, exploratoryStyles } from './components.manifest.ts';
 import { devRevision } from './harness/dev-revision.ts';
 
 const uiPath = (path: string) => fileURLToPath(new URL(path, import.meta.url));
 const componentStyle = (name: string, version: string) =>
   uiPath(`./src/styles/components/${name}${version === 'v1' ? '' : `-${version}`}.css`);
 
+const exploration = explorationAllowed(process.env);
 const selectedAliases = Object.fromEntries(
   Object.entries(componentManifest).flatMap(([name, version]) => [
     [`pt-selected-${name}`, uiPath(`./src/components/${name}/${version}.svelte`)],
-    [`pt-selected-${name}-style`, componentStyle(name, version)],
+    [`pt-selected-${name}-style`, exploration || !exploratoryStyles.has(name)
+      ? componentStyle(name, version) : uiPath('./src/styles/components/exploratory-disabled.css')],
   ]),
 );
 
 // The lab compares these two SettingsCard versions and imports the unselected stylesheet.
 const labCardVersion = componentManifest['settings-card'] === 'v1' ? 'v2' : 'v1';
-
-const exploration = explorationAllowed(process.env);
 
 export default defineConfig({
   define: {

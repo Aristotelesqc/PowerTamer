@@ -54,6 +54,11 @@ provenance fields and retain their simulated origin.*
 *The versioned named-pipe framing, ACLs, language-neutral error/state model, core-computed action
 eligibility, and mock provenance boundary stand.*
 
+*Amended on 2026-12-18 by [ADR 0032](0032-openrgb-lighting-rules.md#7-contract-and-interface)
+(Alignment): adds the active `lighting` section (integration state, reachability, protocol
+version, profile list, active profile when known, rules, base profile, last outcomes; Retry and
+Capture current lighting actions).*
+
 *Partially superseded by [ADR 0007](0007-elevated-helper.md) (2026-12-05): the separate
 `powertamer-elevated` executable in Context becomes elevated roles of the same `powertamer.exe`,
 a protected copy started by fixed Task Scheduler roles over its own private pipe, never through

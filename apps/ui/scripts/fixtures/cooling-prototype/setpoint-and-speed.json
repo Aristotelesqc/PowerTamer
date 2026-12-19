@@ -1,0 +1,73 @@
+{
+  "suite": "setpoint-and-speed",
+  "description": "The target (setpoint) is demand after curve, offset, thresholds and limits. The speed follows it through step limits.",
+  "cases": [
+    {
+      "id": "speed-follows-target-at-the-step-limit",
+      "setup": {
+        "temps": { "cpu": 80 },
+        "curves": [{ "id": "c", "kind": "graph", "sourceId": "cpu", "interpolation": "linear",
+          "points": [{ "temp": 30, "speed": 20 }, { "temp": 90, "speed": 80 }] }],
+        "controls": [{ "id": "f", "curveId": "c", "currentPct": 40 }]
+      },
+      "checkpoints": [
+        { "label": "before any step", "expect": { "curve.c": 70, "control.f.target": 70, "control.f.percent": 40 } },
+        { "label": "one step", "steps": [{ "op": "step" }], "expect": { "control.f.target": 70, "control.f.percent": 48 } },
+        { "label": "target moves, speed does not", "steps": [{ "op": "temps", "temps": { "cpu": 60 } }],
+          "expect": { "control.f.target": 50, "control.f.percent": 48 } },
+        { "label": "down at the slower step", "steps": [{ "op": "step" }], "expect": { "control.f.percent": 50 } }
+      ]
+    },
+    {
+      "id": "start-bypasses-the-step-limit",
+      "setup": {
+        "temps": { "cpu": 80 },
+        "curves": [{ "id": "c", "kind": "graph", "sourceId": "cpu", "interpolation": "linear",
+          "points": [{ "temp": 30, "speed": 20 }, { "temp": 90, "speed": 80 }] }],
+        "controls": [{ "id": "f", "curveId": "c", "currentPct": 0, "startPct": 30 }]
+      },
+      "checkpoints": [
+        { "label": "stopped fan starts at once", "steps": [{ "op": "step" }], "expect": { "control.f.percent": 30 } },
+        { "label": "then ramps", "steps": [{ "op": "step" }], "expect": { "control.f.percent": 38 } }
+      ]
+    },
+    {
+      "id": "stop-bypasses-the-step-limit",
+      "setup": {
+        "temps": { "cpu": 31 },
+        "curves": [{ "id": "c", "kind": "graph", "sourceId": "cpu", "interpolation": "linear",
+          "points": [{ "temp": 30, "speed": 10 }, { "temp": 90, "speed": 80 }] }],
+        "controls": [{ "id": "f", "curveId": "c", "currentPct": 60 }]
+      },
+      "checkpoints": [
+        { "expect": { "control.f.target": 0, "control.f.percent": 60 } },
+        { "steps": [{ "op": "step" }], "expect": { "control.f.percent": 0 } }
+      ]
+    },
+    {
+      "id": "between-thresholds-keeps-the-running-state",
+      "setup": {
+        "temps": { "cpu": 36 },
+        "curves": [{ "id": "c", "kind": "graph", "sourceId": "cpu", "interpolation": "linear",
+          "points": [{ "temp": 30, "speed": 10 }, { "temp": 90, "speed": 70 }] }],
+        "controls": [
+          { "id": "running", "curveId": "c", "currentPct": 50 },
+          { "id": "stopped", "curveId": "c", "currentPct": 0 }
+        ]
+      },
+      "checkpoints": [
+        { "label": "demand 16 is between stop 15 and start 25", "expect": { "control.running.target": 20, "control.stopped.target": 0 } }
+      ]
+    },
+    {
+      "id": "manual-demand-skips-curve-and-offset",
+      "setup": {
+        "temps": { "cpu": 80 },
+        "curves": [{ "id": "c", "kind": "graph", "sourceId": "cpu", "interpolation": "linear",
+          "points": [{ "temp": 30, "speed": 20 }, { "temp": 90, "speed": 80 }] }],
+        "controls": [{ "id": "f", "curveId": "c", "manualMode": true, "manualPercent": 40, "offsetPct": 10, "currentPct": 40 }]
+      },
+      "checkpoints": [{ "expect": { "control.f.target": 40 } }]
+    }
+  ]
+}

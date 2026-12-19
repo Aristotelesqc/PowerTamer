@@ -98,38 +98,29 @@ async (page, { geometry, command, revision, captures } = {}) => {
   await screenshot('multi-gpu-graphics-en-light-960');
 
   await scenario('hybrid', 'cooling');
-  const curve = main.getByRole('button', { name: /Fan curve/ });
-  await curve.click();
-  const first = main.getByRole('slider').first();
-  await first.and(page.locator(':enabled')).waitFor();
-  await first.focus();
-  await first.press('End');
-  await first.press('ArrowRight');
-  const second = main.getByRole('slider').nth(1);
-  await second.press('Home');
-  for (const slider of [first, second]) {
-    if (!await slider.evaluate((input) => {
-      const bounds = document.getElementById(input.getAttribute('aria-describedby'));
-      return bounds?.parentElement.contains(input) && bounds.parentElement.querySelectorAll('input').length === 1;
-    })) throw new Error('Each point must group its own demand and allowed range');
-    if (await slider.inputValue() !== '50' || await slider.getAttribute('min') !== '0' ||
-        await slider.getAttribute('max') !== '100') throw new Error('Equal demands require the same scale and position');
-  }
+  await main.getByRole('heading', { level: 2, name: 'Controls' }).waitFor();
+  await main.getByRole('heading', { level: 2, name: 'Curves' }).waitFor();
+  await main.getByRole('heading', { level: 2, name: 'Custom Sensors' }).waitFor();
+  await main.getByRole('button', { name: 'Edit' }).first().click();
+  const dialog = page.locator('dialog.curve-dialog');
+  await dialog.waitFor({ state: 'visible' });
+  const pointTemp = dialog.getByRole('spinbutton', { name: /Temperature/ });
+  await pointTemp.fill('32');
+  await pointTemp.press('Enter');
+  await dialog.getByRole('button', { name: 'Close curve editor' }).click();
+  await dialog.waitFor({ state: 'hidden' });
+  await main.locator('.simulation-summary').click();
   await main.getByRole('button', { name: 'Save simulation' }).click();
-  await main.locator('.feedback').getByText(/Example saved/).waitFor();
-  await open('home');
-  await open('cooling');
-  await curve.click();
-  await page.waitForFunction(() => document.querySelector('main input[type="range"]')?.value === '50');
+  await main.locator('.sim-feedback').getByText(/Example saved/).waitFor();
   await bounds('cooling', 960, 100);
   await screenshot('hybrid-cooling-en-light-960');
   await scenario('sensor-gaps', 'cooling');
   await main.getByText('Fan control requires permission in this scenario.', { exact: true }).waitFor();
-  if (await main.getByRole('slider').count()) throw new Error('A denied scenario must have no curve controls');
+  if (await main.locator('dialog.curve-dialog[open]').count()) throw new Error('A denied scenario must close curve editors');
   await setPreview('module.cooling', 'off');
   await scenario('hybrid', 'cooling');
   await main.getByText('Module disabled in Settings.', { exact: true }).waitFor();
-  if (await main.getByRole('button', { name: /Fan curve/ }).count()) throw new Error('An off module must not offer fan commands');
+  if (await main.getByRole('heading', { level: 2, name: 'Curves' }).count()) throw new Error('An off module must not offer curve editing');
   await setPreview('module.cooling', 'on');
   await scenario('modules-off', 'cooling');
   await main.getByText('Module disabled', { exact: true }).waitFor();
@@ -141,7 +132,11 @@ async (page, { geometry, command, revision, captures } = {}) => {
     await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce', forcedColors: captures ? 'none' : 'active' });
     await page.setViewportSize({ width: 480, height: 850 });
     await page.evaluate(() => { document.documentElement.style.fontSize = '200%'; });
-    await main.getByRole('region').filter({ has: page.locator('dl, .summary') }).first().waitFor();
+    if (route === 'cooling') {
+      await main.locator('.cooling-workspace').waitFor();
+    } else {
+      await main.getByRole('region').filter({ has: page.locator('dl, .summary') }).first().waitFor();
+    }
     await bounds(route, 480, 200);
     await screenshot([state, route, 'fr-dark-480-200'].join('-'));
   }
