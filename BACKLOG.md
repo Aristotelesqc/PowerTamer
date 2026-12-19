@@ -183,7 +183,7 @@ Parent issues and their open sub-issues (one level deep). The counts come from G
   - [#333](https://github.com/Aristotelesqc/PowerTamer/issues/333) RenderRail: run the workbench against the isolated WebView2 mock window · backlog · no priority
 
 - [#239](https://github.com/Aristotelesqc/PowerTamer/issues/239) Implement the shared demand-driven collection layer (ADR 0013) · in-progress · p1 · 0/5 sub-issues closed
-  - [#396](https://github.com/Aristotelesqc/PowerTamer/issues/396) ADR 0013 amendment: Processor and Graphics observation sources and signal selection · in-progress · no priority
+  - [#396](https://github.com/Aristotelesqc/PowerTamer/issues/396) ADR 0037: Processor and Graphics observation sources and live contract (extends ADR 0013) · in-progress · no priority
   - [#398](https://github.com/Aristotelesqc/PowerTamer/issues/398) Collection source: per-logical-processor CPU load, frequency and parking, reusable by the tier engine · in-progress · no priority
   - [#399](https://github.com/Aristotelesqc/PowerTamer/issues/399) Collection source: processor topology and memory · in-progress · no priority
   - [#397](https://github.com/Aristotelesqc/PowerTamer/issues/397) Collection: per-connection telemetry subscriptions with signal selection, rate and hardware description · backlog · no priority
@@ -236,7 +236,7 @@ Label [area:core](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissu
 | [#180](https://github.com/Aristotelesqc/PowerTamer/issues/180) Isolated mock core and tray instance for parallel UI debugging | in-progress | p1 | — | — | enhancement |
 | [#190](https://github.com/Aristotelesqc/PowerTamer/issues/190) Use the isolated Svelte mock as the product UX development platform | in-progress | p1 | [#27](https://github.com/Aristotelesqc/PowerTamer/issues/27) | — | enhancement |
 | [#239](https://github.com/Aristotelesqc/PowerTamer/issues/239) Implement the shared demand-driven collection layer (ADR 0013) | in-progress | p1 | [#11](https://github.com/Aristotelesqc/PowerTamer/issues/11) | — | — |
-| [#396](https://github.com/Aristotelesqc/PowerTamer/issues/396) ADR 0013 amendment: Processor and Graphics observation sources and signal selection | in-progress | — | [#239](https://github.com/Aristotelesqc/PowerTamer/issues/239) | — | — |
+| [#396](https://github.com/Aristotelesqc/PowerTamer/issues/396) ADR 0037: Processor and Graphics observation sources and live contract (extends ADR 0013) | in-progress | — | [#239](https://github.com/Aristotelesqc/PowerTamer/issues/239) | — | — |
 | [#398](https://github.com/Aristotelesqc/PowerTamer/issues/398) Collection source: per-logical-processor CPU load, frequency and parking, reusable by the tier engine | in-progress | — | [#239](https://github.com/Aristotelesqc/PowerTamer/issues/239) | — | — |
 | [#399](https://github.com/Aristotelesqc/PowerTamer/issues/399) Collection source: processor topology and memory | in-progress | — | [#239](https://github.com/Aristotelesqc/PowerTamer/issues/239) | — | — |
 | [#12](https://github.com/Aristotelesqc/PowerTamer/issues/12) Keep-awake with readable reasons | backlog | p0 | [#11](https://github.com/Aristotelesqc/PowerTamer/issues/11) | — | — |
@@ -511,7 +511,7 @@ Label [area:docs](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissu
 | [#190](https://github.com/Aristotelesqc/PowerTamer/issues/190) Use the isolated Svelte mock as the product UX development platform | in-progress | p1 | [#27](https://github.com/Aristotelesqc/PowerTamer/issues/27) | — | enhancement |
 | [#191](https://github.com/Aristotelesqc/PowerTamer/issues/191) Activate dev before the first public release and decouple development from release numbering | in-progress | p1 | [#5](https://github.com/Aristotelesqc/PowerTamer/issues/5) | — | enhancement |
 | [#198](https://github.com/Aristotelesqc/PowerTamer/issues/198) Information architecture for the whole app: home, functional spaces and app settings | in-progress | p1 | [#27](https://github.com/Aristotelesqc/PowerTamer/issues/27) | — | — |
-| [#396](https://github.com/Aristotelesqc/PowerTamer/issues/396) ADR 0013 amendment: Processor and Graphics observation sources and signal selection | in-progress | — | [#239](https://github.com/Aristotelesqc/PowerTamer/issues/239) | — | — |
+| [#396](https://github.com/Aristotelesqc/PowerTamer/issues/396) ADR 0037: Processor and Graphics observation sources and live contract (extends ADR 0013) | in-progress | — | [#239](https://github.com/Aristotelesqc/PowerTamer/issues/239) | — | — |
 | [#37](https://github.com/Aristotelesqc/PowerTamer/issues/37) Reference-PC energy and responsiveness validation protocol | backlog | p0 | [#5](https://github.com/Aristotelesqc/PowerTamer/issues/5) | — | — |
 | [#149](https://github.com/Aristotelesqc/PowerTamer/issues/149) SECURITY.md and derived cross-ADR threat-model guide | backlog | p1 | [#5](https://github.com/Aristotelesqc/PowerTamer/issues/5) | — | — |
 | [#150](https://github.com/Aristotelesqc/PowerTamer/issues/150) Derived precedence and ownership guide with fixture references | backlog | p1 | [#59](https://github.com/Aristotelesqc/PowerTamer/issues/59) | — | — |
