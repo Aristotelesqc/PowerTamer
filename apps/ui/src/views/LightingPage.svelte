@@ -32,8 +32,8 @@
   const active = $derived(typeof context.active_profile === 'string' ? context.active_profile : undefined);
   const owed = $derived(context.restore_owed === true);
   // Only the session shown on this PC's screen sends, and only once the displays are known to be
-  // on (ADR 0032 §4, §6). A core that does not report these is taken as able to retry.
-  const onConsole = $derived(context.console !== false);
+  // on (ADR 0032 §4, §6). An unknown session cannot send requests.
+  const onConsole = $derived(context.console === true);
   const displays = $derived(typeof context.displays === 'string' ? context.displays : 'on');
   const canRetry = $derived(onConsole && displays === 'on');
   const capture = $derived(context.last_capture && typeof context.last_capture === 'object'
@@ -65,6 +65,7 @@
   // list and Capture depend on it.
   const connectionProblem = $derived(!reachable && server !== 'unknown');
   const statusKey = $derived(owed ? 'lighting-status-restore-owed'
+    : !onConsole ? 'lighting-status-background'
     : connectionProblem ? `lighting-status-${server}`
     : base === none ? (enabled ? 'lighting-status-needs-base' : 'lighting-status-off-needs-base')
     : enabled && displayOff === none ? 'lighting-status-no-rule' : undefined);
@@ -82,7 +83,7 @@
   }
 
   function run(id: string): void {
-    if (!blocked) void action(snapshot, id);
+    if (onConsole && !blocked) void action(snapshot, id);
   }
 
   function captureName(): string {
@@ -93,7 +94,7 @@
   }
 
   // Ask OpenRGB once when the page opens.
-  onMount(() => { void action(snapshot, 'lighting.refresh'); });
+  onMount(() => { if (onConsole) void action(snapshot, 'lighting.refresh'); });
 
   // Only a capture started from this page visit may fill in the base profile. A result kept from
   // an earlier visit is never reused, so reopening the page writes nothing. The core numbers each
@@ -102,7 +103,7 @@
   let requested = $state<{ name: string; after: number }>();
   // Announced once, for the capture started from this visit: a card description is not live.
   let captureMessage = $state('');
-  const canCapture = $derived(!blocked && reachable && requested === undefined);
+  const canCapture = $derived(onConsole && !blocked && reachable && requested === undefined);
   function startCapture(): void {
     if (!canCapture) return;
     const name = captureName();
@@ -176,7 +177,7 @@
 <SettingsCard title={t('lighting-capture')} description={captureDescription}>
   {#snippet children(_titleId, descriptionId)}
     <Button aria-describedby={descriptionId} aria-disabled={!canCapture || undefined}
-      disabled={unavailable} onclick={startCapture}>
+      disabled={unavailable || !onConsole} onclick={startCapture}>
       {t('lighting-capture-action')}
     </Button>
   {/snippet}
@@ -189,7 +190,7 @@
 
 <SettingsCard title={t('lighting-refresh')} description={t('lighting-refresh-description')}>
   {#snippet children(_titleId, descriptionId)}
-    <Button aria-describedby={descriptionId} aria-disabled={busy || undefined} disabled={unavailable}
+    <Button aria-describedby={descriptionId} aria-disabled={busy || undefined} disabled={unavailable || !onConsole}
       onclick={() => run('lighting.refresh')}>
       {t('lighting-refresh-action')}
     </Button>

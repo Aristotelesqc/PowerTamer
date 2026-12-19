@@ -520,6 +520,7 @@ impl<B: Backend> Engine<B> {
         }
         self.console = console;
         if !console {
+            self.last_refresh = None;
             self.observed.display_off = None;
         }
         self.publish_session();
@@ -597,6 +598,9 @@ impl<B: Backend> Engine<B> {
     }
 
     fn refresh(&mut self) {
+        if !self.console {
+            return;
+        }
         if self
             .last_refresh
             .is_some_and(|at| at.elapsed() < REFRESH_MIN_INTERVAL)
@@ -622,6 +626,11 @@ impl<B: Backend> Engine<B> {
     }
 
     fn capture(&mut self, name: &str) {
+        // A queued request can outlive console ownership. Complete it without contacting OpenRGB.
+        if !self.console {
+            self.record_capture(name, Some("not_console"));
+            return;
+        }
         let sent = self.backend.save(self.config.port, name).err().map(|err| {
             self.log("lighting_capture", err.code());
             err.code()
@@ -634,6 +643,10 @@ impl<B: Backend> Engine<B> {
             Some(listed) if !listed.iter().any(|listed| listed == name) => Some("not_listed"),
             Some(_) => None,
         });
+        self.record_capture(name, error);
+    }
+
+    fn record_capture(&mut self, name: &str, error: Option<&'static str>) {
         self.update(|status| {
             let seq = status.last_capture.as_ref().map_or(0, |last| last.seq) + 1;
             status.last_capture = Some(Capture {
@@ -1027,6 +1040,24 @@ mod tests {
         *fail.borrow_mut() = true;
         engine.refresh();
         assert_eq!(status.borrow().server, "reachable");
+    }
+
+    #[test]
+    fn background_session_refuses_capture_and_refresh_without_replaying_on_return() {
+        let (mut engine, (calls, _), _, status) = engine("capture-away");
+        engine.on_console(false);
+        engine.refresh();
+        engine.capture("Capture 1");
+        assert!(calls.borrow().is_empty());
+        assert!(engine.last_refresh.is_none());
+        assert_eq!(
+            capture_of(&status),
+            Some(("Capture 1".to_owned(), Some("not_console")))
+        );
+        engine.on_console(true);
+        assert!(calls.borrow().is_empty());
+        engine.refresh();
+        assert!(engine.last_refresh.is_some());
     }
 
     #[test]

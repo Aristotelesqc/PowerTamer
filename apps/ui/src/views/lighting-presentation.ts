@@ -3,7 +3,7 @@
 
 /** Error codes of a capture or of a load the page explains with a sentence. */
 export const lightingReasons = ['not_listed', 'not_confirmed', 'unreachable', 'io_error', 'protocol_error',
-  'unsupported_version', 'invalid_name', 'name_exists'] as const;
+  'unsupported_version', 'invalid_name', 'name_exists', 'not_console'] as const;
 
 /** Load outcomes that have a sentence of their own under "Last request". */
 export const lightingLoadStates = ['requested_unverified', 'verified', 'active_profile_differs', 'unreachable',

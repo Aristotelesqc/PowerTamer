@@ -288,6 +288,7 @@ test('every Lighting reason and load state the core reports has a sentence in bo
     lightingLoadKey('active_profile_differs', false),
     // Literal keys of LightingPage.svelte.
     'lighting-profile-missing', 'lighting-group-rules', 'lighting-group-openrgb', 'lighting-base-description-locked',
+    'lighting-status-background', 'lighting-status-background-detail',
     'lighting-status-no-rule', 'lighting-status-no-rule-detail', 'lighting-capture-needs-server', 'lighting-status-restore-owed-detail',
     'lighting-status-restore-owed-background-detail', 'lighting-status-restore-owed-waiting-detail',
   ];
