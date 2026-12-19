@@ -49,6 +49,12 @@ management module is enabled, tiers write their owned values into the PowerTamer
 copy of the user's active scheme; every other setting stays the user's. The tier contract,
 inputs, transitions and safety rules stand.*
 
+
+*Amended by [ADR 0035](0035-command-line-client.md) (2026-12-19), decision 2C: a core started by `pwrtmr start --paused` receives the
+internal startup input `powertamer.exe --background --start-paused` and resolves its first tier as
+paused, so a locked or remote session never puts it in `Away` before the pause holds. Every other
+startup rule stands.*
+
 ## Decision
 
 ### 1. Tier contract and separation of concerns

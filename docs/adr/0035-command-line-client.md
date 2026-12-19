@@ -1,7 +1,8 @@
 # ADR 0035: `pwrtmr.exe`, the command-line interpreter for PowerTamer
 
-- Status: proposed
+- Status: accepted
 - Date: 2026-12-18
+- Accepted: 2026-12-19
 - Builds on: [ADR 0003](0003-interface-language.md) (language-neutral codes, catalogs),
   [ADR 0004](0004-tier-state-machine.md) (startup tier resolution, pause),
   [ADR 0005](0005-mutation-journal.md) (explicit quit, offline recovery commands, uninstall
@@ -847,7 +848,7 @@ arguments fails at once instead of waiting for input.
     installer's job and without its console, as a core started by the logon task does, both for
     an interactive and a silent install.
 
-## Owner decision needed
+## Owner decisions
 
 The owner chose 1A, 2C, 3D and 4A on 2026-12-18, the options this ADR recommends, and chose 5C,
 their own proposal, the same day; the sections above follow them. The other options stay listed for the record.

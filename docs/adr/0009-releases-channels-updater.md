@@ -81,6 +81,15 @@ install folder. `update.lock`, `update-tx.json`, staging, the supervisor copy an
 (otherwise `install_location_unsupported`). The update package stays the ZIP; every other §3 rule
 stands.*
 
+
+*Amended by [ADR 0035](0035-command-line-client.md) (2026-12-19): §1's build-identity surfaces include `pwrtmr --version`. In §3,
+`pwrtmr.exe` takes no `update.lock` (the `powertamer.exe` it launches does), install step 3 runs
+the shared quit routine in process instead of signalling `WM_CLOSE` and keeps its keep-awake
+hand-off, and under the user setting `update_stop=quit_anyway` step 3 accepts a restoration that is
+not clean while still aborting on a DDC worker in flight or a settings window that did not exit
+(the `require_swap_safe` level). `pwrtmr.exe` is one more file the swap replaces. Every other §3
+rule, including the exclusive lock and the hard safety gates, stands.*
+
 ## Decision
 
 ### 1. Versioning and build identity
