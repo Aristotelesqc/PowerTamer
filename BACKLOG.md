@@ -13,11 +13,11 @@ Areas: [core](#area-core) · [monitors](#area-monitors) · [cpu](#area-cpu) · [
 | Status | Open issues |
 | --- | ---: |
 | [blocked](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissue+is%3Aopen+label%3Astatus%3Ablocked) | 2 |
-| [review](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissue+is%3Aopen+label%3Astatus%3Areview) | 7 |
+| [review](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissue+is%3Aopen+label%3Astatus%3Areview) | 8 |
 | [in-progress](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissue+is%3Aopen+label%3Astatus%3Ain-progress) | 29 |
 | [ready](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissue+is%3Aopen+label%3Astatus%3Aready) | 1 |
 | [verified](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissue+is%3Aopen+label%3Astatus%3Averified) | 0 |
-| [backlog](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissue+is%3Aopen+label%3Astatus%3Abacklog) | 117 |
+| [backlog](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissue+is%3Aopen+label%3Astatus%3Abacklog) | 116 |
 | unclassified | 0 |
 
 ## Priority
@@ -163,6 +163,7 @@ Parent issues and their open sub-issues (one level deep). The counts come from G
 - [#202](https://github.com/Aristotelesqc/PowerTamer/issues/202) RenderRail: consolidate the UI component library and build an extractable, project-agnostic graphical development harness · backlog · p1 · 11/25 sub-issues closed
   - [#213](https://github.com/Aristotelesqc/PowerTamer/issues/213) Stop validation feedback from shifting the Tiers custom-limits editor · blocked · p1
   - [#324](https://github.com/Aristotelesqc/PowerTamer/issues/324) RenderRail: select a component in the application view and copy its context · review · no priority
+  - [#334](https://github.com/Aristotelesqc/PowerTamer/issues/334) RenderRail: make the contract runner fail on page errors and unapplied scenarios · review · no priority
   - [#323](https://github.com/Aristotelesqc/PowerTamer/issues/323) RenderRail: workbench chrome with independent overlays and a stable viewport · in-progress · no priority
   - [#210](https://github.com/Aristotelesqc/PowerTamer/issues/210) UI harness: report digest and browser vs native comparison · backlog · p1
   - [#258](https://github.com/Aristotelesqc/PowerTamer/issues/258) RenderRail: evaluate Vision-as-a-Tool and hybrid perceptual inspection · backlog · no priority
@@ -174,7 +175,6 @@ Parent issues and their open sub-issues (one level deep). The counts come from G
   - [#331](https://github.com/Aristotelesqc/PowerTamer/issues/331) RenderRail: shared typed operations for the workbench and a local CLI · backlog · no priority
   - [#332](https://github.com/Aristotelesqc/PowerTamer/issues/332) RenderRail: export and import a design-intent folder for handoff · backlog · no priority
   - [#333](https://github.com/Aristotelesqc/PowerTamer/issues/333) RenderRail: run the workbench against the isolated WebView2 mock window · backlog · no priority
-  - [#334](https://github.com/Aristotelesqc/PowerTamer/issues/334) RenderRail: make the contract runner fail on page errors and unapplied scenarios · backlog · no priority
 
 - [#295](https://github.com/Aristotelesqc/PowerTamer/issues/295) Monitors module, phase 2 · backlog · p1 · 0/2 sub-issues closed
   - [#19](https://github.com/Aristotelesqc/PowerTamer/issues/19) Per-monitor timeouts · backlog · p1
@@ -356,6 +356,7 @@ Label [area:ui](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissue+
 | [#127](https://github.com/Aristotelesqc/PowerTamer/issues/127) Fan pages: sensors, controls, curve editor and fan profiles | review | p2 | [#119](https://github.com/Aristotelesqc/PowerTamer/issues/119) | [#276](https://github.com/Aristotelesqc/PowerTamer/pull/276) (draft), [#285](https://github.com/Aristotelesqc/PowerTamer/pull/285) | — |
 | [#70](https://github.com/Aristotelesqc/PowerTamer/issues/70) Optional OpenRGB integration: load lighting profiles with PowerTamer profiles and tiers | review | p3 | — | [#306](https://github.com/Aristotelesqc/PowerTamer/pull/306), [#307](https://github.com/Aristotelesqc/PowerTamer/pull/307) | — |
 | [#324](https://github.com/Aristotelesqc/PowerTamer/issues/324) RenderRail: select a component in the application view and copy its context | review | — | [#202](https://github.com/Aristotelesqc/PowerTamer/issues/202) | [#363](https://github.com/Aristotelesqc/PowerTamer/pull/363) | enhancement |
+| [#334](https://github.com/Aristotelesqc/PowerTamer/issues/334) RenderRail: make the contract runner fail on page errors and unapplied scenarios | review | — | [#202](https://github.com/Aristotelesqc/PowerTamer/issues/202) | [#392](https://github.com/Aristotelesqc/PowerTamer/pull/392) | bug |
 | [#33](https://github.com/Aristotelesqc/PowerTamer/issues/33) Localization: English source, French translation | in-progress | p0 | [#27](https://github.com/Aristotelesqc/PowerTamer/issues/27) | — | — |
 | [#27](https://github.com/Aristotelesqc/PowerTamer/issues/27) Settings window | in-progress | p1 | — | — | — |
 | [#29](https://github.com/Aristotelesqc/PowerTamer/issues/29) Prototype to verify the stack | in-progress | p1 | [#27](https://github.com/Aristotelesqc/PowerTamer/issues/27) | — | — |
@@ -402,7 +403,6 @@ Label [area:ui](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissue+
 | [#331](https://github.com/Aristotelesqc/PowerTamer/issues/331) RenderRail: shared typed operations for the workbench and a local CLI | backlog | — | [#202](https://github.com/Aristotelesqc/PowerTamer/issues/202) | — | enhancement |
 | [#332](https://github.com/Aristotelesqc/PowerTamer/issues/332) RenderRail: export and import a design-intent folder for handoff | backlog | — | [#202](https://github.com/Aristotelesqc/PowerTamer/issues/202) | — | enhancement |
 | [#333](https://github.com/Aristotelesqc/PowerTamer/issues/333) RenderRail: run the workbench against the isolated WebView2 mock window | backlog | — | [#202](https://github.com/Aristotelesqc/PowerTamer/issues/202) | — | enhancement |
-| [#334](https://github.com/Aristotelesqc/PowerTamer/issues/334) RenderRail: make the contract runner fail on page errors and unapplied scenarios | backlog | — | [#202](https://github.com/Aristotelesqc/PowerTamer/issues/202) | [#392](https://github.com/Aristotelesqc/PowerTamer/pull/392) | bug |
 | [#354](https://github.com/Aristotelesqc/PowerTamer/issues/354) Updater actions in the settings window | backlog | — | [#57](https://github.com/Aristotelesqc/PowerTamer/issues/57) | — | enhancement |
 | [#359](https://github.com/Aristotelesqc/PowerTamer/issues/359) CLI: pwrtmr open opens the settings window, optionally on a page | backlog | — | [#340](https://github.com/Aristotelesqc/PowerTamer/issues/340) | — | enhancement |
 | [#361](https://github.com/Aristotelesqc/PowerTamer/issues/361) Exploration dashboard: reorder motion is lost in the release build (durations minified to seconds) | backlog | — | — | — | bug |
@@ -514,7 +514,6 @@ Open pull requests that say `No issue:`:
 
 Label and link problems against the issue rules (docs/agents/issues-and-labels.md). They are mechanical checks, not verdicts: fix the issue, or ignore a false positive.
 
-- [#334](https://github.com/Aristotelesqc/PowerTamer/issues/334): status:backlog but an open pull request names it.
 - [#353](https://github.com/Aristotelesqc/PowerTamer/issues/353): status:backlog but an open pull request names it.
 - [#355](https://github.com/Aristotelesqc/PowerTamer/issues/355): status:backlog but an open pull request names it.
 - [#366](https://github.com/Aristotelesqc/PowerTamer/issues/366): status:backlog but an open pull request names it.
