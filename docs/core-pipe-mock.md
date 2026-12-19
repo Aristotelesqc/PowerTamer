@@ -14,7 +14,7 @@ connected backend.
 
 | Section | Configuration and observations |
 | --- | --- |
-| General | `locale` is the saved language preference in `general.json` and defaults to `system`. The contract reports `observed_context.locale_scope: "all_surfaces"`. At startup and immediately after a patch, the persisted preference applies across the settings window, tray menu/tooltip, and Keep-awake request reason (`system` follows the supported Windows UI language). `theme` (`system`, `light` or `dark`, default `system`) forces the settings window theme, native title bar and Mica included; `system` follows the Windows app mode. The tray menu does not follow it yet. The tray visibility value defaults to `true`, and legacy visibility overrides are ignored. |
+| General | `locale` is the saved language preference in `general.json` and defaults to `system`. The contract reports `observed_context.locale_scope: "all_surfaces"`. At startup and immediately after a patch, the persisted preference applies across the settings window, tray menu/tooltip, and Keep-awake request reason (`system` follows the supported Windows UI language). `theme` (`system`, `light` or `dark`, default `system`) forces the settings window theme, native title bar and Mica included; `system` follows the Windows app mode. The tray menu does not follow it yet. The tray visibility value defaults to `true`, and legacy visibility overrides are ignored. `update_mode` and `observed_context.updates` are described in [Updater contract](#updater-contract). |
 | Keep-awake | `enabled` is the saved preference in the existing `keep-awake.json`. A pipe patch, setter action or tray toggle saves the preference and applies it live on the resident window thread. `observed_context.active` reflects whether the resident runtime holds its system-required request, including a request that may still be held after failed cleanup. `apply_error` reports a power-request operation failure and `reason_error` reports a reason refresh failure. Each is `null` when clear. |
 | Keep-awake detections | `competing_keep_awake` is `null` before the sampler publishes. Each entry carries a tool ID, observed detection source, process presence and any readable saved settings, with source, confidence, freshness and observation time. An entry's `active` is `null` because process presence and saved settings cannot attribute a live Windows request. Reads that include this section request a one-shot refresh on the existing sampler. |
 | Status and Tiers observations | `presence`, `display_state` and `power_source` come from the core's Windows notifications and are `unknown` before evidence arrives. Session lock, console connection, remote connection, logon and suspend are nullable observations. `input_origin` is `unknown_origin`. `energy_saver`, `active_scheme`, `away_inhibitors`, `external_owners` and `cpu_metrics` are `null`. `pdh_sampler_state` is `unavailable` and `sampling_suspended` is `true`. |
@@ -74,6 +74,59 @@ worker retains its config lease until it returns. Ordinary quit allows up to 1,5
 pipe worker to drain in parallel with window teardown. Windows end-session skips that wait.
 An interrupted staging file is ignored on read and overwritten by the next save. The bridge
 uses its existing uncertain-write and resync flow after a connection timeout.
+
+### Updater contract
+
+The General section carries the updater's settings, state and actions ([ADR 0009
+§3](adr/0009-releases-channels-updater.md), [ADR 0025](adr/0025-update-modes-pinning-downgrade.md)
+and [ADR 0027](adr/0027-developer-mode-gates-channel-switching.md)). The updater service is not
+built yet (#57), so both backends report the same honest state: nothing can be checked,
+downloaded or installed.
+
+- `update_mode` is a desired setting: `automatic`, `ask` (default) or `manual` (ADR 0025 §1).
+  Until the updater ships, a `section.patch` that contains `update_mode` is refused in full with
+  `action_unavailable`, `updates.set_mode` is unavailable, and the resolved value carries the
+  updater's reason in `conflict_or_skip_reason`.
+- `observed_context.updates.unavailable_reason` explains why the updater cannot act on this build:
+  `non_release_build` for `local` and `pr` builds, which never update themselves, and
+  `module_unimplemented` for `dev` and `stable` builds until the service ships. The service adds
+  `not_installed` for a copy that runs outside its installed folder (ADR 0009 §3, ADR 0034). It
+  is `null` once the updater can act.
+- `observed_context.updates.installed` is the running build: `version` (SemVer), `label` and
+  `channel`. `previous` has the same shape for the build kept for a revert, and is `null` when
+  there is none.
+- `phase` is one of the ADR 0009 §3 update states:
+  - `idle`: no check has run since the core started, or the last result was cleared.
+  - `checking`: a manifest check is running.
+  - `up_to_date`: the last check found no newer build on the channel.
+  - `available`: a newer build exists and nothing is downloaded yet (Manual mode, or a pending
+    download in the other modes).
+  - `downloading` and `verifying`: the archive is being fetched, then its signature and hashes
+    are checked.
+  - `staged`: the build is verified and staged, and waits for the user (Ask me), or for the hard
+    gates in `blocked_by` (Automatic). Installing it restarts the core.
+  - `error`: the last step failed, with the reason in `error_code`.
+
+  `target` describes the build being offered or staged (same shape as `installed`), `progress`
+  is `{received_bytes, total_bytes}` while downloading, and `error_code` is one of the ADR 0009
+  §3 updater errors in the `error` phase. Each is `null` when it does not apply.
+- `last_checked_at_utc` is the time of the last completed check (RFC 3339). `blocked_by` lists
+  the ADR 0009 §3 hard safety gates that currently hold, in that ADR's order: `lease`, `ddc_job`,
+  `passive_yielded`, `journal` and `other_session_active`.
+
+  The names of `target`, `progress` and `blocked_by` and its values are not fixed by an ADR. They
+  are provisional until the service slice of #57 emits them.
+- `can_leave_dev` and `leave_dev_reason` are the ADR 0027 §5 return check and its reason
+  (`checking`, `offline`, `no_stable` or `stable_lacks_developer_mode`). They stay `null` until
+  the Dev channel and developer mode reach the contract.
+
+The section lists the seven updater actions: `updates.check_now`, `updates.install_and_restart`,
+`updates.set_mode`, `updates.set_channel`, `updates.revert_previous`, `updates.list_builds` and
+`updates.install_build`. Each one is unavailable with the reason in
+`observed_context.updates.unavailable_reason`, unless a section-wide reason, such as a missing
+config lease, takes precedence. The UI never decides eligibility itself (ADR 0006): it shows
+these actions and their reasons as the core reports them. The `update_channel` and
+`developer_mode` settings arrive with the ADR 0027 slice.
 
 ## Mock backend
 

@@ -1465,6 +1465,10 @@ fn general_locale_patches_publish_the_saved_choice_and_notify_the_window() {
                 assert_eq!(snapshot["revision"], revision);
                 assert_eq!(snapshot["observed_context"]["locale_scope"], "all_surfaces");
                 assert_eq!(
+                    snapshot["observed_context"]["updates"],
+                    crate::section_settings::running_updates_context()
+                );
+                assert_eq!(
                     snapshot["desired_settings"]["values"]["locale"]["value"],
                     saved
                 );
