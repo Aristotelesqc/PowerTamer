@@ -85,9 +85,10 @@ stands.*
 *Amended by [ADR 0035](0035-command-line-client.md) (2026-12-19): §1's build-identity surfaces include `pwrtmr --version`. In §3,
 `pwrtmr.exe` takes no `update.lock` (the `powertamer.exe` it launches does), install step 3 runs
 the shared quit routine in process instead of signalling `WM_CLOSE` and keeps its keep-awake
-hand-off, and under the user setting `update_stop=quit_anyway` step 3 accepts a restoration that is
-not clean while still aborting on a DDC worker in flight or a settings window that did not exit
-(the `require_swap_safe` level). `pwrtmr.exe` is one more file the swap replaces. Every other §3
+hand-off, and, for an automatic update under the user setting `update_stop=quit_anyway`, step 3
+runs the routine at the in-process `require_swap_safe` level (not a pipe parameter), which accepts
+a restoration that is not clean but still aborts on a DDC worker in flight or a settings window
+that did not exit; the updater never uses `WM_CLOSE` or termination. `pwrtmr.exe` is one more file the swap replaces. Every other §3
 rule, including the exclusive lock and the hard safety gates, stands.*
 
 ## Decision

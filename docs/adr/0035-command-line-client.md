@@ -32,9 +32,10 @@
   startup resolution (the internal "start paused" input, decision 2C),
   [ADR 0034](0034-update-in-installer-folder.md) (Context: the installer hook stops the core
   through an ordered fallback that ends in terminating it, restarts a core it ended, and exits
-  with code 2 only when its pre-checks fail or even termination fails, decision 5C) and §2
+  with code 2 in the cases §§5 and 11 list, having stopped nothing when a pre-check fails, decision
+  5C) and §2
   (`files[]` may name `cli\pwrtmr.exe`, decision 3D); [ADR 0025](0025-update-modes-pinning-downgrade.md)
-  §4 (installer code 2 now means the hook's pre-checks or even termination failed, and the hook,
+  §4 (installer code 2 now covers the cases §§5 and 11 list, and the hook,
   not the updater, starts again a core it ended, decision 5C); supersedes in
   part the command names `powertamer --restore-owned` and
   `powertamer --forget` in [ADR 0005](0005-mutation-journal.md) §3 and §6 (decision 1A), which
@@ -408,7 +409,7 @@ pwrtmr start [--no-wait] [--timeout <seconds>] [launch options]
     starts with them. They persist; the help says so.
   - **Transient state that must hold from the core's first decision** (today only `--paused`):
     ADR 0004 starts a core in `Away` at once when the session is locked or remote, so a pause sent
-    after the handshake can arrive too late. How it reaches the core is owner decision 2.
+    after the handshake can arrive too late. It reaches the core through the internal startup input of decision 2C.
   - **After start** (`--open [<page>]`): the `open` request of §7, sent once the core answers.
 - One-off debug tier overrides (`tiers.override_*`) are not launch options; they stay `action`
   commands on a running core.
@@ -569,10 +570,10 @@ exits 6 becomes 1; a failed write of `--keep-awake`, `--opt-in`/`--opt-out` or `
 - The mock options (`--mock`, `--mock-pipe`, `--mock-profile`, `--mock-state`, `--tray`), which
   the settings window's mock launcher and the development scripts pass (ADR 0018, 0028, 0029).
 - `--help`: a short text that names `pwrtmr` for commands.
-- Any startup input owner decision 2 adds.
+- `--start-paused`, the internal startup input of decision 2C.
 
-The old offline action flags leave the user-facing surface of `powertamer.exe`; owner decision 1
-says when. The logon task keeps launching `powertamer.exe` with no arguments; the autostart code
+The old offline action flags leave the user-facing surface of `powertamer.exe`; decision 1A
+removes them in #358. The logon task keeps launching `powertamer.exe` with no arguments; the autostart code
 already rejects a task that carries `<Arguments>`.
 
 ### 10. Agent use
@@ -595,8 +596,7 @@ This rule lands in `apps/ui/AGENTS.md` and in `docs/cli.md` with the `open` slic
   ships in the portable ZIP, the NSIS installer's file list, and the signed manifest's `files[]`
   (ADR 0034 §2), at the same relative path in all three, so that portable and installed copies
   have one layout. Its build identity follows ADR 0009 §1.
-- `pwrtmr.exe` lives in the ADR 0034 install folder, or in its `cli\` subfolder under owner
-  decision 3D. It uses the `powertamer.exe` of the install folder: its own folder, or its parent
+- `pwrtmr.exe` lives in the ADR 0034 install folder, in its `cli\` subfolder (decision 3D). It uses the `powertamer.exe` of the install folder: its own folder, or its parent
   under 3D; never one found through `PATH`.
 - While a `pwrtmr` process runs, its file is in use, and `pwrtmr` takes no `update.lock`, so
   nothing else keeps it out of the way of a copy. `pwrtmr` commands are short, except `watch` and
@@ -834,7 +834,7 @@ arguments fails at once instead of waiting for input.
    `open` leave the foreground unchanged; `open` brings the window forward when `pwrtmr` holds
    the foreground right, and reports `focused=false` otherwise.
 8. A `pwrtmr start --paused` from a locked or remote session holds the pause from the core's
-   first tier decision under the mechanism the owner picks.
+   first tier decision through the internal startup input of decision 2C.
 9. The NSIS installer installs and removes `pwrtmr.exe` (in its subfolder under decision 3D), and
    the ADR 0034 §2 CI check sees it in both `files[]` and the installer list, once ADR 0034 §2
    allows the `cli\` entry under decision 3D.

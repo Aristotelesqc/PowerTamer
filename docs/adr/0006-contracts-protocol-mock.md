@@ -112,7 +112,9 @@ marker on snapshots answered without a core, and an optional `wake_at_lock` on
 `powertamer-ui`, the one-request internal channel `powertamer.exe --request`, `cli_output` and
 `cli_timeout` in the `welcome` capabilities, and a droppable `log.line` event topic. §3's
 second-launch rule applies only to a launch of `powertamer.exe` without arguments, and the user
-setting `second_launch=nothing` lets that launch do nothing. Every other rule stands.*
+setting `second_launch=nothing` lets that launch do nothing. With the tray icon hidden, that would
+remove §3's Principle 9 hide-tray fallback; the conflict with docs/spec.md Principle 9 is open
+(owner decision pending). Every other rule stands.*
 
 ## Decision
 
