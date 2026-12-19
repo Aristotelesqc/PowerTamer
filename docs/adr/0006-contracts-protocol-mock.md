@@ -59,6 +59,11 @@ eligibility, and mock provenance boundary stand.*
 version, profile list, active profile when known, rules, base profile, last outcomes; Retry and
 Capture current lighting actions).*
 
+*Extended on 2026-12-19 by [ADR 0037](0037-processor-graphics-observation.md#3-live-contract)
+(§2): optional `signals` on `events.subscribe`, `accepted_interval_ms` and per-signal states in
+its result, a `telemetry_signals` capability, a read-only `hardware.describe` method and the
+`telemetry.sample` payload.*
+
 *Partially superseded by [ADR 0007](0007-elevated-helper.md) (2026-12-05): the separate
 `powertamer-elevated` executable in Context becomes elevated roles of the same `powertamer.exe`,
 a protected copy started by fixed Task Scheduler roles over its own private pipe, never through
