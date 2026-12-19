@@ -2,7 +2,7 @@
   import { invoke, isTauri } from '@tauri-apps/api/core';
   import { listen } from '@tauri-apps/api/event';
   import { getCurrentWindow } from '@tauri-apps/api/window';
-  import { onMount, tick } from 'svelte';
+  import { onMount, tick, untrack } from 'svelte';
   import Button from '../components/Button.svelte';
   import InfoBar from '../components/InfoBar.svelte';
   import NavigationView from '../components/NavigationView.svelte';
@@ -19,8 +19,11 @@
   import TiersPage from './TiersPage.svelte';
   import { reasonKey, sectionNoticeKey, sectionNoticeMessageKey, themeOf } from './section-presentation';
 
-  let { systemLanguage, mockLaunch = false, exploration }: {
+  // initialPage and onPageChange exist for development hosts (the settings fixture
+  // keeps the open page in its URL so RenderRail can reopen it); the app passes neither.
+  let { systemLanguage, mockLaunch = false, exploration, initialPage, onPageChange }: {
     systemLanguage: string; mockLaunch?: boolean; exploration?: ExplorationModule;
+    initialPage?: string; onPageChange?: (page: string | undefined) => void;
   } = $props();
   const client = createSectionClient({ invoke, listen });
   const sections = client.state;
@@ -36,7 +39,12 @@
     badge: kind === 'exploratory' && exploration ? t(exploration.label) : undefined,
   })));
 
-  let page = $state('status');
+  // Only an integrated page can open first: an exploratory one needs an admitted session.
+  let page = $state<string>(untrack(() => initialPage && isSettingsPage(initialPage) ? initialPage : 'status'));
+  $effect(() => {
+    const current = isSettingsPage(page) ? page : undefined;
+    untrack(() => onPageChange?.(current));
+  });
   const route = $derived(routes.find(({ id }) => id === page) ?? routes[0]!);
   const section = $derived(isSettingsPage(route.id) ? route.id : undefined);
   const navPage = $derived(route.parent ?? route.id);
@@ -272,7 +280,8 @@
     <NavigationView label={t('ui-navigation')} {items} current={navPage} onSelect={selectPage} />
   </dialog>
 
-  <main aria-labelledby={headingId} bind:this={main}>
+  <main aria-labelledby={headingId} bind:this={main}
+    data-workspace={admitted?.widePages?.includes(route.id) ? 'wide' : undefined}>
     <div class="page-header">
       <h1 id={headingId} tabindex="-1" bind:this={heading} class:settings-title={!!SettingsNavigation}>
         {#if SettingsNavigation}
@@ -412,12 +421,20 @@
     padding-block: var(--space-6) var(--space-10);
   }
 
+  main[data-workspace="wide"] {
+    max-inline-size: none;
+  }
+
   .page-header {
     display: flex;
     flex-wrap: wrap;
     align-items: baseline;
     gap: var(--space-2);
     margin-block-end: var(--space-4);
+  }
+
+  main[data-workspace="wide"] .page-header {
+    margin-block-end: var(--space-2);
   }
 
   h1 {

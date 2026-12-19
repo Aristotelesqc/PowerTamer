@@ -5,16 +5,18 @@
   // explicit size: showing or hiding the tools never resizes what is being inspected.
   import './tokens.css';
   import './workbench.css';
+  import { tick } from 'svelte';
   import { createBundle, resolve } from '../src/i18n.svelte';
   import enSource from '../../../locales/en/ui-preview.ftl?raw';
   import frSource from '../../../locales/fr/ui-preview.ftl?raw';
   import enExploration from '../../../locales/en/exploration.ftl?raw';
   import frExploration from '../../../locales/fr/exploration.ftl?raw';
-  import { LAB_COMPONENTS, type Control } from './lab-components';
+  import { LAB_COMPONENTS, labFor, type Control } from './lab-components';
   import { CONTRACTS } from '../scripts/geometry/contracts.mjs';
   import { browserScenarios, exploratoryScenarios, scenarioCatalogue } from '../src/scenario-catalogue';
   import { createOverlayController } from '../scripts/geometry/overlay.mjs';
   import { describeInPage, formatInspection, LAYOUT_PROPERTIES, selectorFor } from '../scripts/geometry/inspection.mjs';
+  import { buildInspectionContext, contractsFor, reproduceCommand } from '../scripts/geometry/inspection-context.mjs';
   import { digest, formatDigest, reportsOf } from '../scripts/geometry/report-digest.mjs';
 
   let { initialLocale }: { initialLocale: 'en' | 'fr' } = $props();
@@ -71,7 +73,23 @@
   const labControls = $derived<readonly Control[]>(LAB_COMPONENTS.find(({ id }) => id === labComponent)?.controls ?? []);
   let inspectOn = $state(false);
   let diagnostic = $state<string>();
-  let copied = $state(false);
+  let copied = $state<'diagnostic' | 'context'>();
+  let copyFailed = $state(false);
+  type Rect = { x: number; y: number; width: number; height: number };
+  type Instance = { index: number; count: number; name: string | null };
+  type ComponentFacts = { id: string; version: string | null; instance: Instance; enclosing: string[]; bounds: Rect };
+  type Description = {
+    tag: string; component: ComponentFacts | null; rect: Rect; scroll: { x: number; y: number }; colorScheme: 'light' | 'dark';
+    box: Record<string, number[]>; chain: { file: string; line: number }[];
+  };
+  // The last inspection and the preview settings it was made with: "Copy context"
+  // describes what was clicked, not whatever the toolbar shows later.
+  let inspected = $state<{
+    selector: string; description: Description; view: typeof mode; route: string; scenario: string;
+    lab: { component: string; props: Record<string, string | number | boolean> };
+    locale: 'en' | 'fr'; previewTheme: string; textScale: number; viewport: { width: number; height: number };
+  }>();
+  const inspectedLab = $derived(inspected?.view === 'lab' ? undefined : labFor(inspected?.description.component?.id));
 
   const fillInline = $derived(Math.max(320, Math.floor(rootInline - PANEL_START - PANEL_END - 2 * STAGE_PADDING - gutter)));
   const fillBlock = $derived(Math.max(240, Math.floor(stageBlock - 2 * STAGE_PADDING - SIZE_LABEL - gutter)));
@@ -203,13 +221,27 @@
     if (!description) return;
     const { chain, tokens: _tokens, ...rest } = description as { chain: { file: string; line: number }[]; tokens: unknown };
     const fromRoot = (entry: { file: string; line: number }) => ({ ...entry, file: `apps/ui/${entry.file}` });
+    const viewport = { width: viewportInline, height: viewportBlock };
+    // The frame's own address, not the toolbar's: the fixture keeps the open page in it.
+    const route = `${win.location.pathname}${win.location.search}`;
+    inspected = {
+      selector, description: description as unknown as Description, view: mode, route, scenario,
+      lab: { component: labComponent, props: $state.snapshot(labValues[labComponent]) },
+      locale, previewTheme: theme, textScale: scale, viewport,
+    };
     diagnostic = formatInspection({
       schema: 'ui-inspection/1', selector, index: 0, found: true, ...rest,
       source: chain[0] ? fromRoot(chain[0]) : null, ancestors: chain.slice(1).map(fromRoot), rules: null,
-      command: `node apps/ui/scripts/geometry/inspector.mjs "${location.origin}${src}" "${selector}"`,
+      command: mode === 'lab'
+        ? 'none (lab view: the lab renders what the workbench posts to it)'
+        : reproduceCommand({
+          route, selector, viewport, textScale: scale,
+          colorScheme: (description as unknown as Description).colorScheme, scroll: (description as unknown as Description).scroll,
+        }),
       note: null,
     });
-    copied = false;
+    copied = undefined;
+    copyFailed = false;
   }
 
   // Escape always leaves inspect mode, whether focus is in the chrome or in the preview.
@@ -233,10 +265,55 @@
     };
   });
 
-  async function copy(): Promise<void> {
-    if (!diagnostic) return;
-    await navigator.clipboard.writeText(diagnostic);
-    copied = true;
+  // A refused clipboard write (permission, document not focused) is reported, not lost.
+  async function write(kind: 'diagnostic' | 'context', content: () => Promise<string>): Promise<void> {
+    copyFailed = false;
+    try {
+      await navigator.clipboard.writeText(await content());
+      copied = kind;
+    } catch {
+      copied = undefined;
+      copyFailed = true;
+    }
+  }
+
+  function copy(): Promise<void> {
+    return write('diagnostic', async () => diagnostic ?? '');
+  }
+
+  // The commit comes from the dev server at copy time; without it, revision is null.
+  async function revision(): Promise<{ commit: string | null; dirty: boolean | null } | null> {
+    try {
+      const response = await fetch('/__renderrail/revision', { cache: 'no-store' });
+      return response.ok ? await response.json() : null;
+    } catch {
+      return null;
+    }
+  }
+
+  function copyContext(): Promise<void> {
+    const snapshot = inspected && $state.snapshot(inspected);
+    if (!snapshot) return Promise.resolve();
+    return write('context', async () => `${JSON.stringify(buildInspectionContext({
+      ...snapshot, contracts: CONTRACTS, revision: await revision(),
+    }), null, 2)}\n`);
+  }
+
+  // Shows the inspected component in the lab, in its version when the lab offers it and
+  // otherwise in the lab's default, then moves focus to it: the button that was pressed
+  // leaves with the application view.
+  async function openInLab(): Promise<void> {
+    const entry = inspectedLab;
+    if (!entry) return;
+    const version = inspected?.description.component?.version;
+    const control = entry.controls.find(({ name }) => name === 'version');
+    if (control?.type === 'enum') {
+      labValues[entry.id].version = version && control.options.includes(version) ? version : control.value;
+    }
+    labComponent = entry.id;
+    mode = 'lab';
+    await tick();
+    document.querySelector<HTMLButtonElement>('.rr-panel-start .rr-list button[aria-current="true"]')?.focus();
   }
 
   function jump(index: number): void {
@@ -453,9 +530,63 @@
       {/if}
       <section>
         <h2>{text('preview-harness-inspector')}</h2>
-        {#if diagnostic}
-          <pre class="rr-code">{diagnostic}</pre>
-          <button type="button" class="rr-button" onclick={copy}>{copied ? text('preview-harness-copied') : text('preview-harness-copy')}</button>
+        {#if diagnostic && inspected}
+          {@const component = inspected.description.component}
+          {@const rect = inspected.description.rect}
+          {@const covering = contractsFor(component?.id ?? null, CONTRACTS)}
+          {@const where = inspected.view === 'app' ? inspected.scenario : inspected.view === 'lab' ? inspected.lab.component : null}
+          <p class="rr-hint" data-rr-fact="captured">{text('preview-harness-captured')} {text(inspected.view === 'app' ? 'preview-harness-mode-app' : inspected.view === 'lab' ? 'preview-harness-mode-lab' : 'preview-harness-mode-preview')}{where ? ` · ${where}` : ''} · {inspected.locale}</p>
+          <dl class="rr-facts" data-rr-inspection>
+            <dt>{text('preview-harness-component')}</dt>
+            <dd data-rr-fact="component">{component?.id ?? text('preview-harness-component-none')}</dd>
+            {#if component}
+              <dt>{text('preview-harness-version')}</dt>
+              <dd data-rr-fact="version">{component.version ?? text('preview-harness-version-none')}</dd>
+              <dt>{text('preview-harness-instance')}</dt>
+              <dd data-rr-fact="instance">{component.instance.index} {text('preview-harness-instance-of')} {component.instance.count}{#if component.instance.name}{' '}<span class="rr-fact-note">{component.instance.name}</span>{/if}</dd>
+              {#if component.enclosing.length}
+                <dt>{text('preview-harness-enclosing')}</dt>
+                <dd data-rr-fact="enclosing">{component.enclosing.join(', ')}</dd>
+              {/if}
+              <dt>{text('preview-harness-component-bounds')}</dt>
+              <dd data-rr-fact="component-bounds">{component.bounds.width} × {component.bounds.height} @ {component.bounds.x}, {component.bounds.y}</dd>
+            {/if}
+            <dt>{text('preview-harness-bounds')}</dt>
+            <dd data-rr-fact="bounds">{rect.width} × {rect.height} @ {rect.x}, {rect.y}</dd>
+            {#if component}
+              <dt>{text('preview-harness-component-contracts')}</dt>
+              <dd data-rr-fact="contracts">
+                {#if covering.length}
+                  <details>
+                    <summary>{covering.length}</summary>
+                    <ul class="rr-fact-list">{#each covering as name (name)}<li>{name}</li>{/each}</ul>
+                  </details>
+                {:else}
+                  {text('preview-harness-component-contracts-none')}
+                {/if}
+              </dd>
+            {/if}
+          </dl>
+          <div class="rr-actions">
+            <button type="button" class="rr-button rr-button-primary rr-swap" data-rr-control="copy-context"
+              data-rr-copied={copied === 'context' || undefined} onclick={copyContext}>
+              <span aria-hidden={copied === 'context'}>{text('preview-harness-copy-context')}</span>
+              <span aria-hidden={copied !== 'context'}>{text('preview-harness-copied')}</span>
+            </button>
+            <button type="button" class="rr-button rr-swap" data-rr-control="copy-diagnostic"
+              data-rr-copied={copied === 'diagnostic' || undefined} onclick={copy}>
+              <span aria-hidden={copied === 'diagnostic'}>{text('preview-harness-copy')}</span>
+              <span aria-hidden={copied !== 'diagnostic'}>{text('preview-harness-copied')}</span>
+            </button>
+            {#if inspectedLab && mode !== 'lab'}
+              <button type="button" class="rr-button" data-rr-control="open-in-lab" onclick={openInLab}>{text('preview-harness-open-in-lab')}</button>
+            {/if}
+          </div>
+          {#if copyFailed}<p class="rr-error" role="alert">{text('preview-harness-copy-failed')}</p>{/if}
+          <details class="rr-diagnostic">
+            <summary>{text('preview-harness-diagnostic')}</summary>
+            <pre class="rr-code">{diagnostic}</pre>
+          </details>
         {:else}
           <p class="rr-hint">{text('preview-harness-inspect-hint')}</p>
         {/if}

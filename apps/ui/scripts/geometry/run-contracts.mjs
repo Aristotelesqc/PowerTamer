@@ -98,7 +98,9 @@ export async function runContracts({ only = [], url, outDir }) {
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
   const args = parse(process.argv.slice(2));
   if (args.list) {
-    for (const { name, tags } of CONTRACTS) process.stdout.write(`${name}\t${tags.join(',')}\n`);
+    for (const { name, tags, anchors = [] } of CONTRACTS) {
+      process.stdout.write(`${name}\t${tags.join(',')}${anchors.length ? `\tanchors: ${anchors.join(',')}` : ''}\n`);
+    }
   } else {
     const { runs, reports, browser } = await runContracts(args);
     process.stdout.write(`Browser: Chrome ${browser}\n`);

@@ -37,7 +37,7 @@ marks a change that is accepted but not yet in effect.
 | [0006](0006-contracts-protocol-mock.md) Contracts, protocol, mock | accepted | Partially superseded by 0007 (Context, separate elevated executable; also scopes the §4 sole-journal statement to v0.1 monitors); amended by 0008, 0013, 0014, 0015 (alignment notes); partially superseded by 0016 (§4, sole-journal statement scoped to v0.1 monitors); partially superseded and extended by 0018 (§2 mock pipe naming and session-ID fallback; extends §§2, 3, 5); partially superseded by 0019 (§3 badge precedence and tray menu); partially superseded and extended by 0020 (§§1, 3 closed value sets; extends §1 keep-awake observations, §2 write outcomes); partially superseded and extended by 0022 (§5 UI-side mock prohibition, for unpromoted exploratory content only; extends §2 mock handshake); extended by 0030 (`monitors` layout write action, typed outcomes, conformance mock support, and monitor-gate fencing); amended by 0032 (alignment note: active `lighting` section); extended by 0037 (§2 `signals` on `events.subscribe`, `hardware.describe`, `telemetry.sample` payload, `telemetry_signals` capability); conditionally amended by 0011 (§1 monitor off command, §5 fixtures, once 0011's replacement ships) |
 | [0007](0007-elevated-helper.md) Elevated helper | accepted | — |
 | [0008](0008-process-rules.md) Process rules | accepted | Amended by 0014 and 0015 (§6) |
-| [0009](0009-releases-channels-updater.md) Releases and updater | accepted | Partially superseded by 0007 (Context, §3 helper packaging and trust boundary); partially superseded by 0016 (§3 drain and schema ceilings cover every journal); partially superseded by 0019 (§3 hard safety gate 4); partially superseded and extended by 0021 (§2 activation staging and the tied §1 bump rules, until the first official release; extends §1 build identity and §2 promotions); amended by 0025 (§2 `dev-channel` keeps the latest 10 builds; §3 update modes and user-confirmed downgrade); amended by 0027 (§3 channel switching and signed manifest capabilities); narrowly amended by 0029 (§3 explicit `local` -> signed channel transition waives only `non_release_build` / running-version comparison); amended by 0034 (§3 install directory is the installer's recorded folder, swap limited to `files[]`, package stays the ZIP) |
+| [0009](0009-releases-channels-updater.md) Releases and updater | accepted | Partially superseded by 0007 (Context, §3 helper packaging and trust boundary); partially superseded by 0016 (§3 drain and schema ceilings cover every journal); partially superseded by 0019 (§3 hard safety gate 4); partially superseded and extended by 0021 (§2 activation staging and the tied §1 bump rules, until the first official release; extends §1 build identity and §2 promotions); amended by 0025 (§2 `dev-channel` keeps the latest 10 builds; §3 update modes and user-confirmed downgrade); amended by 0027 (§3 channel switching and signed manifest capabilities); narrowly amended by 0029 (§3 explicit `local` -> signed channel transition waives only `non_release_build` / running-version comparison); amended by 0034 (§3 install directory is the installer's recorded folder, swap limited to `files[]`, package stays the ZIP); amended by 0036 (§3 checks while a build is staged, a refused install keeps it staged, strict `capabilities` identifiers, `update_disk_full` and `update_file_error` for local file failures, `SHA256SUMS.txt` not read by the updater) |
 | [0010](0010-message-catalogs.md) Message catalogs | accepted | — |
 | [0011](0011-monitor-capabilities.md) Monitor capabilities | accepted; its replacement and the amendments it makes take effect only once that replacement ships | Extended by 0030 (interactive position-only Windows layout writes via `SetDisplayConfig` under strict recovery admission/dispatch priority and coexistence qualification); partially superseded immediately by 0031 (§1 last bullet second paragraph and §2 storage sentence: Windows facts, read-only per-code VCP probes under separate `probe_consent` and §§3, 5 guards, and local storage; §1 capabilities-string ban widened to high-level calls and user requests; `0xD6`/`0x10` writes, §2 learning, §§3–5, and storage/privacy stand) |
 | [0012](0012-connector-scoped-monitor-recovery.md) Connector-scoped recovery | accepted | Amended by 0019 (Consequences and §2, hardware result and exact-identity follow-up timing) |
@@ -62,6 +62,7 @@ marks a change that is accepted but not yet in effect.
 | [0031](0031-monitor-facts-and-vcp-probes.md) Monitor facts and VCP support probes | accepted | — |
 | [0032](0032-openrgb-lighting-rules.md) OpenRGB lighting rules | accepted | — |
 | [0034](0034-update-in-installer-folder.md) Updates in the installer's folder | accepted | — |
+| [0036](0036-updater-staged-build-and-capability-names.md) Staged builds and capability names | accepted | — |
 | [0037](0037-processor-graphics-observation.md) Processor and Graphics observation | accepted | — |
 
 ## Process and repository
@@ -542,6 +543,40 @@ marks a change that is accepted but not yet in effect.
   update mode. The revert action remains independent of this exit capability.
   [ADR 0027 §4](0027-developer-mode-gates-channel-switching.md#4-turning-it-off),
   [ADR 0009 §3](0009-releases-channels-updater.md#3-signed-native-auto-updater)
+- By default (an advanced setting, on by default, can turn the replacement off: a newer build then waits
+  until the staged one is installed or discarded), a check may start while a build is `available`
+  or `staged`: manually in every mode, in the
+  background only in modes that run background checks (not Manual). It is refused
+  (`update_in_progress`) while another check, a download or a verification runs, and while an
+  install holds the exclusive `update.lock`. A newer build replaces the staged one under the usual
+  mode (in Manual, only once the user starts its download); while it downloads and verifies the
+  section shows it and the staged build cannot be installed. The older staged files are deleted
+  only once the newer build is verified and staged. A failed download or verification is
+  reported, and once cleared the older staged build is offered again, still installable; finding
+  nothing newer keeps it. The per-channel high-water marks rise only when a build is verified and
+  staged. A build staged from another channel is discarded when the channel changes. All ADR 0009
+  §3 verification, replay and fail-closed rules apply to the newer build.
+  [ADR 0036 §1](0036-updater-staged-build-and-capability-names.md#1-a-check-may-run-while-a-build-is-staged)
+- An install of a staged build refused by a hard safety gate, automatic or user-started, or
+  stopped before the swap with the running build intact, keeps it `staged` (nothing discarded or
+  downloaded again); the holding gates are reported beside it and the refused action says why
+  (`update_other_session_active` for the other-session gate). Automatic mode may install it once
+  no gate holds and every other ADR 0009 §3 condition for an automatic install is met; this adds
+  no new permission.
+  [ADR 0036 §2](0036-updater-staged-build-and-capability-names.md#2-a-refused-install-keeps-the-build-staged)
+- Each signed manifest `capabilities` identifier is lowercase ASCII letters and digits in words
+  joined by single hyphens, listed at most once; absent or empty declares none. Any other name
+  makes the manifest `update_archive_invalid`, and the publication workflow refuses to sign it.
+  [ADR 0036 §3](0036-updater-staged-build-and-capability-names.md#3-capability-identifiers-are-strict)
+- A local file failure while downloading, extracting or staging a build is `update_disk_full`
+  when the disk has no room left or the disk quota is used up, and `update_file_error` otherwise (access denied, a file held
+  open, a refused rename); neither is used for a network failure. A failure after the marks are
+  saved deletes every staged build. The marks are saved after verification and before the final
+  folder rename. If that rename fails, the next check offers the same version under the usual
+  update mode. The updater does not read the
+  unsigned `SHA256SUMS.txt`, which is published for manual downloads; the signed manifest is the
+  only source of hashes.
+  [ADR 0036 §4](0036-updater-staged-build-and-capability-names.md#4-local-file-errors-name-their-cause-and-the-published-checksum-file)
 - On installed `Dev`, the switch is disabled until the core reports `can_leave_dev`. The core
   supplies `checking`, `offline`, `no_stable` or `stable_lacks_developer_mode` when unavailable.
   The UI displays the result and an English or French explanation in an always-present area of

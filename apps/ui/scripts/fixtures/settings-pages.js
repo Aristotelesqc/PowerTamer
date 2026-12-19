@@ -260,7 +260,20 @@ const systemLanguage = new URLSearchParams(location.search).get('system') ?? 'en
 // ?profile=exploratory mounts the exploratory shell exactly as a mock-capable host would.
 const exploration = new URLSearchParams(location.search).get('profile') === 'exploratory'
   ? (await import('../../src/exploration/index.ts')).default : undefined;
-mount(SettingsView, { target: document.body, props: { systemLanguage, exploration, mockLaunch: !!exploration } });
+// ?page=<id> opens that settings page first, and the URL follows navigation (without a
+// reload), so RenderRail's copied command reopens the page that was inspected. Exploratory
+// pages are left out of the URL: they only open inside an admitted session.
+const initialPage = new URLSearchParams(location.search).get('page') ?? undefined;
+const onPageChange = (page) => {
+  const url = new URL(location.href);
+  if (page && page !== 'status') url.searchParams.set('page', page);
+  else url.searchParams.delete('page');
+  if (url.href !== location.href) history.replaceState(history.state, '', url);
+};
+mount(SettingsView, {
+  target: document.body,
+  props: { systemLanguage, exploration, mockLaunch: !!exploration, initialPage, onPageChange },
+});
 // ?scenario=<id> starts the fixture in a named scenario (scenarios.js).
 const requestedScenario = new URLSearchParams(location.search).get('scenario');
 if (requestedScenario) {
