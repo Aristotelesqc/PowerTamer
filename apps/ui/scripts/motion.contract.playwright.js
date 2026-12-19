@@ -46,6 +46,7 @@ async (page, { routes = ['general', 'keepAwake', 'status'] } = {}) => {
       && animation.playState === 'running'), null, { timeout }).then(() => true, () => false);
   const select = async (route) => {
     await nav.locator(`[data-route-id="${route}"]`).click();
+    await nav.locator(`[data-route-id="${route}"][aria-current="page"]`).waitFor();
     await heading.waitFor();
   };
   const started = () => page.waitForFunction(() => document.getAnimations()
