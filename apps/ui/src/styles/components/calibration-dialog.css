@@ -1,0 +1,4 @@
+.pt-calibration-dialog {
+  display: grid;
+  gap: var(--space-3);
+}

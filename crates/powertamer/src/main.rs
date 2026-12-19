@@ -13,6 +13,7 @@ mod i18n;
 mod journal;
 #[cfg(any(windows, test))]
 mod keep_awake;
+mod lighting;
 mod log;
 #[cfg(all(windows, any(powertamer_mock, test)))]
 mod mock;

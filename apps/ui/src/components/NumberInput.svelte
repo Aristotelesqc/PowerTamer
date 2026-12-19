@@ -17,6 +17,7 @@
     step?: number | 'any';
     allowAnyStep?: boolean;
     pageSteps?: number;
+    compact?: boolean;
     disabled?: boolean;
     errorMessage: (issue: Issue) => string;
     rejectionMessage: (issue: Issue) => string;
@@ -27,7 +28,7 @@
 
   let {
     label, hideLabel = false, inlineErrors = true, invalid, externalErrorId, element = $bindable(),
-    describedBy, value, min, max, step = 1, allowAnyStep = false, pageSteps = 10,
+    describedBy, value, min, max, step = 1, allowAnyStep = false, pageSteps = 10, compact = false,
     disabled = false, errorMessage, rejectionMessage, onRequestChange, onEditingChange,
     onIssueChange,
   }: Props = $props();
@@ -144,7 +145,7 @@
 
 <div class="pt-number-field">
   {#if !hideLabel}<label for={id}>{label}</label>{/if}
-  <div class="pt-number-frame">
+  <div class="pt-number-frame" data-compact={compact ? 'true' : undefined}>
     <input
       class="pt-number"
       type="number"
