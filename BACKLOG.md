@@ -107,8 +107,9 @@ Parent issues and their open sub-issues (one level deep). The counts come from G
   - [#56](https://github.com/Aristotelesqc/PowerTamer/issues/56) User-session autostart and clean uninstall with restoration · in-progress · p0
   - [#300](https://github.com/Aristotelesqc/PowerTamer/issues/300) Installation Manager: permanent dual-mode install.ps1 and explicit local-to-official transition · backlog · no priority
 
-- [#40](https://github.com/Aristotelesqc/PowerTamer/issues/40) Persistent per-app process rules and optional Process Lasso migration · backlog · p1 · 1/2 sub-issues closed
+- [#40](https://github.com/Aristotelesqc/PowerTamer/issues/40) Persistent per-app process rules and optional Process Lasso migration · backlog · p1 · 1/3 sub-issues closed
   - [#68](https://github.com/Aristotelesqc/PowerTamer/issues/68) Process catalog: automatic categories and plain descriptions · backlog · p1
+  - [#425](https://github.com/Aristotelesqc/PowerTamer/issues/425) Process rules: reverse containment for anti-cheat games · backlog · no priority
 
 - [#43](https://github.com/Aristotelesqc/PowerTamer/issues/43) Optional hardware tuning (CPU and GPU) · backlog · p3 · 0/2 sub-issues closed
   - [#41](https://github.com/Aristotelesqc/PowerTamer/issues/41) Research optional CPU hardware tuning backend · backlog · p3
@@ -211,9 +212,10 @@ Parent issues and their open sub-issues (one level deep). The counts come from G
   - [#394](https://github.com/Aristotelesqc/PowerTamer/issues/394) CLI: pwrtmr shell, interactive and batch modes · backlog · no priority
   - [#395](https://github.com/Aristotelesqc/PowerTamer/issues/395) CLI: evaluate a local MCP mode (pwrtmr mcp) over the same commands · backlog · no priority
 
-- [#413](https://github.com/Aristotelesqc/PowerTamer/issues/413) Always-on continuity across unattended reboots · backlog · no priority · 0/1 sub-issues closed
+- [#413](https://github.com/Aristotelesqc/PowerTamer/issues/413) Always-on continuity across unattended reboots · backlog · no priority · 0/3 sub-issues closed
   - [#415](https://github.com/Aristotelesqc/PowerTamer/issues/415) Research: one-shot At Startup boot guard through the elevated helper · backlog · no priority
   - [#416](https://github.com/Aristotelesqc/PowerTamer/issues/416) Research: opt-in pre-login guard in session 0 · backlog · no priority
+  - [#417](https://github.com/Aristotelesqc/PowerTamer/issues/417) Relaunch allowlisted apps once after an unattended reboot · backlog · no priority
 
 ## Area: core
 
@@ -320,7 +322,7 @@ Label [area:core](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissu
 | [#414](https://github.com/Aristotelesqc/PowerTamer/issues/414) Power source context: AC, battery and USB UPS on battery (survival state) | backlog | — | — | — | — |
 | [#415](https://github.com/Aristotelesqc/PowerTamer/issues/415) Research: one-shot At Startup boot guard through the elevated helper | backlog | — | [#413](https://github.com/Aristotelesqc/PowerTamer/issues/413) | — | — |
 | [#416](https://github.com/Aristotelesqc/PowerTamer/issues/416) Research: opt-in pre-login guard in session 0 | backlog | — | [#413](https://github.com/Aristotelesqc/PowerTamer/issues/413) | — | — |
-| [#417](https://github.com/Aristotelesqc/PowerTamer/issues/417) Relaunch allowlisted apps once after an unattended reboot | backlog | — | — | — | — |
+| [#417](https://github.com/Aristotelesqc/PowerTamer/issues/417) Relaunch allowlisted apps once after an unattended reboot | backlog | — | [#413](https://github.com/Aristotelesqc/PowerTamer/issues/413) | — | — |
 | [#418](https://github.com/Aristotelesqc/PowerTamer/issues/418) First-run discovery scan: read-only inventory with observation previews | backlog | — | — | — | — |
 | [#419](https://github.com/Aristotelesqc/PowerTamer/issues/419) Decision and wake timeline | backlog | — | — | — | — |
 | [#420](https://github.com/Aristotelesqc/PowerTamer/issues/420) Detect repeated external overwrites across domains and stop fighting | backlog | — | — | — | — |
@@ -372,7 +374,7 @@ Label [area:cpu](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissue
 | [#401](https://github.com/Aristotelesqc/PowerTamer/issues/401) Processor page: live observation (read-only) | backlog | — | [#27](https://github.com/Aristotelesqc/PowerTamer/issues/27) | — | — |
 | [#403](https://github.com/Aristotelesqc/PowerTamer/issues/403) Temperatures on the Processor and Graphics pages | backlog | — | [#27](https://github.com/Aristotelesqc/PowerTamer/issues/27) | — | — |
 | [#405](https://github.com/Aristotelesqc/PowerTamer/issues/405) Setting: per-core view (logical processors or physical cores) | backlog | — | [#27](https://github.com/Aristotelesqc/PowerTamer/issues/27) | — | — |
-| [#425](https://github.com/Aristotelesqc/PowerTamer/issues/425) Process rules: reverse containment for anti-cheat games | backlog | — | — | — | — |
+| [#425](https://github.com/Aristotelesqc/PowerTamer/issues/425) Process rules: reverse containment for anti-cheat games | backlog | — | [#40](https://github.com/Aristotelesqc/PowerTamer/issues/40) | — | — |
 | [#426](https://github.com/Aristotelesqc/PowerTamer/issues/426) Research: AMD dual-CCD 3D V-Cache topology awareness | backlog | — | — | — | — |
 
 ## Area: gpu
@@ -579,5 +581,3 @@ Label and link problems against the issue rules (docs/agents/issues-and-labels.m
 - [#353](https://github.com/Aristotelesqc/PowerTamer/issues/353): status:backlog but an open pull request names it.
 - [#354](https://github.com/Aristotelesqc/PowerTamer/issues/354): status:backlog but an open pull request names it.
 - [#408](https://github.com/Aristotelesqc/PowerTamer/issues/408): body names a parent (\#43) but GitHub has no sub-issue link.
-- [#417](https://github.com/Aristotelesqc/PowerTamer/issues/417): body names a parent (\#413) but GitHub has no sub-issue link.
-- [#425](https://github.com/Aristotelesqc/PowerTamer/issues/425): body names a parent (\#40) but GitHub has no sub-issue link.
