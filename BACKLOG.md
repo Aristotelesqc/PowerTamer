@@ -548,7 +548,7 @@ None.
 Open pull requests that say `No issue:`:
 
 - [#338](https://github.com/Aristotelesqc/PowerTamer/pull/338) fix(ui): move the navigation pill and refresh pages like WinUI
-- [#390](https://github.com/Aristotelesqc/PowerTamer/pull/390) docs: preserve exploratory product vision (draft)
+- [#390](https://github.com/Aristotelesqc/PowerTamer/pull/390) docs: add unified product vision (docs/VISION.md) (draft)
 
 Issue references that match no open issue or pull request (closed, or a typo):
 
