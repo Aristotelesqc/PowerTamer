@@ -3,6 +3,17 @@
   justify-self: start;
   min-inline-size: 0;
   max-inline-size: 100%;
+
+  &[data-compact="true"] .pt-button {
+    min-inline-size: var(--control-min-block-size);
+    padding-inline: var(--space-2);
+  }
+}
+
+.pt-menu-glyph {
+  font-family: var(--font-symbol);
+  font-size: var(--text-size-body);
+  line-height: var(--leading-body);
 }
 
 .pt-menu-trigger-content {
@@ -34,11 +45,13 @@
   inline-size: max-content;
   max-inline-size: 100%;
   max-block-size: 100%;
-  margin: 0;
+  margin-block: var(--space-1);
+  margin-inline: 0;
   padding: var(--space-1);
   border: var(--stroke-width) solid var(--stroke-flyout);
   border-radius: var(--radius-overlay);
   background-color: var(--surface-picker-solid);
+  box-shadow: var(--shadow-flyout);
   color: var(--text-primary);
   overflow: auto;
 }

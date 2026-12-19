@@ -11,6 +11,8 @@ export interface LabComponent {
   controls: readonly Control[];
 }
 
+const sample: Control = { name: 'value', type: 'number', min: 0, max: 100, value: 50 };
+
 export const LAB_COMPONENTS: readonly LabComponent[] = [
   {
     id: 'ToggleSwitch',
@@ -60,6 +62,8 @@ export const LAB_COMPONENTS: readonly LabComponent[] = [
       { name: 'stacked', type: 'boolean', value: false },
     ],
   },
+  { id: 'MetricBar', controls: [sample] },
+  { id: 'CurvePreview', controls: [sample] },
   {
     id: 'Disclosure',
     controls: [

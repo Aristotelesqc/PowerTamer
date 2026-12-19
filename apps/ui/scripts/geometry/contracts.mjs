@@ -47,6 +47,10 @@ export const CONTRACTS = [
     url: `${SETTINGS}&profile=exploratory`, tags: ['exploration', 'layout', 'hardware'],
   },
   {
+    name: 'cooling-v2', host: 'cooling-v2.contract.playwright.js',
+    url: `${SETTINGS}&profile=exploratory`, tags: ['exploration', 'layout', 'hardware', 'cooling'],
+  },
+  {
     name: 'toggle-switch', host: 'toggle-switch.contract.playwright.js', url: SETTINGS,
     options: { fixtureHooks: true }, tags: ['toggle-switch', 'keep-awake', 'status'],
   },
@@ -68,6 +72,10 @@ export const CONTRACTS = [
     tags: ['scenarios', 'layout', 'status', 'tiers', 'keep-awake', 'general'],
   },
   { name: 'overlay', host: 'overlay.contract.playwright.js', url: SETTINGS, tags: ['overlay', 'harness'] },
+  {
+    name: 'harness-workbench', host: 'harness-workbench.contract.playwright.js', url: 'harness/index.html?lang=en',
+    tags: ['harness', 'overlay', 'layout'],
+  },
   {
     name: 'overlay-csp', host: 'overlay.contract.playwright.js', url: 'scripts/fixtures/overlay-csp.html',
     options: { csp: true }, tags: ['overlay', 'harness'],

@@ -231,6 +231,7 @@ through `-GeometryTest`, against the native mock window:
 | `tab-order.contract.playwright.js` | Keyboard: on every destination, Tab goes through the page in reading order (from the heading to the end of the main region); same matrix | `settings-pages.html?simulated=true` |
 | `settings-layout.contract.playwright.js` | Page-level layout on all four destinations: card alignment and non-overlap, row controls aligned, headings on the 4 px grid, Select height; EN, FR, 960 and 600 px, 100 % and 200 % text | `settings-pages.html?simulated=true` |
 | `overlay.contract.playwright.js` | Installing, selecting and removing the overlay moves no card, navigation or page column and leaves it fixed, passive and outside `<body>` | `settings-pages.html?simulated=true`, and `overlay-csp.html` with `{"csp":true}` for the window's CSP and Trusted Types |
+| `harness-workbench.contract.playwright.js` (#323) | RenderRail workbench: hiding either panel, switching the tools theme and each overlay layer (grid, bounds, measure, all) leave the viewport size, the toolbar and the inspected application's navigation, page, heading and first card in place, at a fixed width and at the fill size. Layers are independent, all-off removes the overlay, the tools theme never reaches the preview, toolbar controls are named, and Escape leaves inspect mode from the chrome and from the preview. Saves review screenshots next to the report | `harness/index.html?lang=en` |
 
 ### Invariant catalogue
 
@@ -366,18 +367,27 @@ maps: the inspection then gives the box, computed layout and selectors with `sou
 
 ## Harness gallery (development only)
 
-`pnpm --dir apps/ui dev`, then open `http://localhost:1420/harness/` (`?lang=en` for English). The gallery
-wraps the real primitive preview (`?preview=primitives`) in a frame and adds:
+`pnpm --dir apps/ui dev`, then open `http://localhost:1420/harness/` (`?lang=en` for English). The gallery is
+the RenderRail workbench (#323): a full-width toolbar of two fixed rows, a navigation panel, the stage with the inspected render
+in its own frame, and a tools panel. It adds:
 
-- a component list that jumps to each section of the preview;
-- a lab ("Lab" button): pick a real component (ToggleSwitch, Button, InfoBar, Select, Slider, SettingsCard), toggle its properties and states, and use it; the same settings bar, overlay and inspector apply. Add a component in `harness/lab-components.ts` and `harness/Lab.svelte`;
-- an "Application" mode: the real settings pages on the simulated core (`scripts/fixtures/settings-pages.html`) in a named scenario you pick from a list; same settings bar, overlay and inspector;
-- a settings bar: language, theme (system, light, dark), frame width (320 px to fluid) and text size
-  (100, 150, 200 %), applied to the real components;
-- a switch for the geometry overlay (hold Alt over the preview to measure an element);
+- a component list that jumps to each section of the primitive preview (`?preview=primitives`);
+- a lab ("Lab" view): pick a real component (ToggleSwitch, Button, InfoBar, Select, Slider, SettingsCard), toggle its properties and states, and use it. Add a component in `harness/lab-components.ts` and `harness/Lab.svelte`;
+- an "Application" view: the real settings pages on the simulated core (`scripts/fixtures/settings-pages.html`) in a named scenario you pick from a list;
+- preview settings: language, preview theme (system, light, dark), viewport width (fill by default, or 320 to 1280 px)
+  and height (600 to 1000 px, or fill) and text size (100, 150, 200 %), applied to the real components. The
+  viewport always has an explicit size: the fill size is computed as if both panels were open, so showing
+  or hiding a panel never resizes the render;
+- independent overlay layers: grid, container bounds and measure (hold Alt over the preview to measure an
+  element). With every layer off the overlay leaves the inspected document;
+- a tools theme (system, light, dark) for the workbench only: it never changes the preview's theme;
 - an inspector: switch on "Inspect element", click an element in the preview, read its component, box and
-  layout, and copy the diagnostic (rule files and lines need the CLI inspector above; the panel prints the command);
+  layout, and copy the diagnostic (rule files and lines need the CLI inspector above; the panel prints the
+  command). Esc leaves inspect mode;
 - a contracts panel: open the `geometry-report.json` of a contract run to read its digest.
+
+The workbench's own tokens (`harness/tokens.css`, `--rr-*`) are scoped to its root and never declared on
+`:root`; `harness-workbench.contract.playwright.js` checks that the chrome never moves the render.
 
 It lives in `apps/ui/harness/`, outside `src/`, and is not an input of `vite build`.
 `geometry.test.mjs` runs a real production build and fails if any harness, gallery or overlay code reaches

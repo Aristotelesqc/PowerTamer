@@ -1,0 +1,155 @@
+{
+  "suite": "mix-curves",
+  "description": "Mix curves combine child demands; every child must resolve and the result is clamped to 0-100.",
+  "cases": [
+    {
+      "id": "sum-difference-and-clamp",
+      "setup": {
+        "temps": {
+          "cpu": 80,
+          "gpu": 60
+        },
+        "curves": [
+          {
+            "id": "a",
+            "kind": "graph",
+            "sourceId": "cpu",
+            "interpolation": "linear",
+            "points": [
+              {
+                "temp": 30,
+                "speed": 20
+              },
+              {
+                "temp": 90,
+                "speed": 80
+              }
+            ]
+          },
+          {
+            "id": "b",
+            "kind": "graph",
+            "sourceId": "gpu",
+            "interpolation": "linear",
+            "points": [
+              {
+                "temp": 30,
+                "speed": 20
+              },
+              {
+                "temp": 90,
+                "speed": 80
+              }
+            ]
+          },
+          {
+            "id": "sum",
+            "kind": "mix",
+            "mode": "sum",
+            "curveIds": [
+              "a",
+              "b"
+            ]
+          },
+          {
+            "id": "diff",
+            "kind": "mix",
+            "mode": "difference",
+            "curveIds": [
+              "a",
+              "b"
+            ]
+          },
+          {
+            "id": "min",
+            "kind": "mix",
+            "mode": "min",
+            "curveIds": [
+              "a",
+              "b"
+            ]
+          }
+        ]
+      },
+      "checkpoints": [
+        {
+          "label": "a is 70, b is 50",
+          "expect": {
+            "curve.a": 70,
+            "curve.b": 50,
+            "curve.sum": 100,
+            "curve.diff": 20,
+            "curve.min": 50
+          }
+        }
+      ]
+    },
+    {
+      "id": "an-unresolved-child-leaves-the-mix-unresolved",
+      "setup": {
+        "temps": {
+          "cpu": 80
+        },
+        "curves": [
+          {
+            "id": "a",
+            "kind": "graph",
+            "sourceId": "cpu",
+            "interpolation": "linear",
+            "points": [
+              {
+                "temp": 30,
+                "speed": 20
+              },
+              {
+                "temp": 90,
+                "speed": 80
+              }
+            ]
+          },
+          {
+            "id": "b",
+            "kind": "graph",
+            "sourceId": "missing-sensor",
+            "interpolation": "linear",
+            "points": [
+              {
+                "temp": 30,
+                "speed": 20
+              },
+              {
+                "temp": 90,
+                "speed": 80
+              }
+            ]
+          },
+          {
+            "id": "max",
+            "kind": "mix",
+            "mode": "max",
+            "curveIds": [
+              "a",
+              "b"
+            ]
+          }
+        ],
+        "controls": [
+          {
+            "id": "f",
+            "curveId": "max",
+            "currentPct": 30
+          }
+        ]
+      },
+      "checkpoints": [
+        {
+          "expect": {
+            "curve.a": 70,
+            "curve.max": null,
+            "control.f.target": null
+          }
+        }
+      ]
+    }
+  ]
+}

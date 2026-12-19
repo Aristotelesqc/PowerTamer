@@ -127,6 +127,14 @@
   --dialog-body-max-block-size: min(65dvh, 36rem);
   /* ContentDialog_themeresources.xaml: showing scale keyframe. */
   --dialog-enter-scale: 1.05;
+  /* Cooling workspace layout and visualization geometry. */
+  --cooling-card-min-inline-size: 16.25rem;
+  --cooling-inspector-inline-size: 23.5rem;
+  --cooling-sparkline-block-size: 3.5rem;
+  --cooling-list-max-block-size: 8.5rem;
+  --cooling-plot-max-block-size: 15.5rem;
+  --cooling-control-number-inline-size: 6rem;
+  --cooling-tooltip-max-inline-size: 20rem;
   /* ComboBox_themeresources.xaml: ComboBoxPadding, block-end */
   --select-padding-block-end: 0.4375rem;
   /* DESIGN.md: stable trigger width with room for translated labels. */
@@ -293,6 +301,10 @@
   /* SystemFillColorCritical / SystemFillColorCriticalBackground */
   --status-critical-fg: light-dark(#c42b1c, #ff99a4);
   --status-critical-bg: light-dark(#fde7e9, #442726);
+
+  /* Cooling curve accent fills derived from active Fluent accent. */
+  --cooling-accent-tint: color-mix(in srgb, var(--accent-fill-default) 14%, transparent);
+  --cooling-accent-glow: color-mix(in srgb, var(--accent-fill-default) 28%, transparent);
 }
 
 :root:where([data-backdrop="solid"]) {
@@ -363,5 +375,7 @@
     --status-caution-bg: Canvas;
     --status-critical-fg: CanvasText;
     --status-critical-bg: Canvas;
+    --cooling-accent-tint: transparent;
+    --cooling-accent-glow: Highlight;
   }
 }

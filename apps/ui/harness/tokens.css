@@ -1,0 +1,62 @@
+/*
+ * RenderRail tooling tokens (harness/DESIGN.md). Material 3 direction adapted to dense
+ * desktop tooling: tonal neutral surfaces, one restrained accent, compact type.
+ *
+ * Every token is namespaced `--rr-` and declared on `.rr-workbench`, never on :root, so
+ * nothing here can reach the host: the inspected application runs in its own document
+ * (an iframe) and keeps its own tokens. The tooling theme is the `color-scheme` of the
+ * workbench root (`data-rr-theme`), independent of the preview theme.
+ */
+.rr-workbench {
+  color-scheme: light dark;
+
+  /* Colour roles. light-dark() follows the workbench's own color-scheme. */
+  --rr-surface: light-dark(#fbf8fd, #131316);
+  --rr-surface-container-low: light-dark(#f5f2f7, #1b1b1f);
+  --rr-surface-container: light-dark(#efedf1, #1f1f23);
+  --rr-surface-container-high: light-dark(#e9e7ec, #2a292d);
+  --rr-on-surface: light-dark(#1b1b1f, #e4e1e6);
+  --rr-on-surface-variant: light-dark(#46464f, #c7c5d0);
+  --rr-outline: light-dark(#777680, #918f9a);
+  --rr-outline-variant: light-dark(#c7c5d0, #46464f);
+  --rr-primary: light-dark(#3d5ba9, #b2c5ff);
+  --rr-on-primary: light-dark(#ffffff, #0c2c75);
+  --rr-secondary-container: light-dark(#dce2f9, #3e4659);
+  --rr-on-secondary-container: light-dark(#141b2c, #dce2f9);
+  --rr-error: light-dark(#ba1a1a, #ffb4ab);
+  --rr-stage: light-dark(#e2e0e6, #0e0e11);
+  --rr-state-hover: color-mix(in srgb, var(--rr-on-surface) 8%, transparent);
+  --rr-state-pressed: color-mix(in srgb, var(--rr-on-surface) 12%, transparent);
+
+  /* Type: the system UI face (no web font), compact desktop scale. */
+  --rr-font: system-ui, "Segoe UI Variable Text", "Segoe UI", sans-serif;
+  --rr-font-mono: ui-monospace, "Cascadia Mono", Consolas, monospace;
+  --rr-text-body: 400 13px / 20px var(--rr-font);
+  --rr-text-label: 500 12px / 16px var(--rr-font);
+  --rr-text-title: 600 14px / 20px var(--rr-font);
+  --rr-text-mono: 400 12px / 16px var(--rr-font-mono);
+
+  /* Space, shape and size on a 4 px grid. */
+  --rr-space-1: 4px;
+  --rr-space-2: 8px;
+  --rr-space-3: 12px;
+  --rr-space-4: 16px;
+  --rr-radius-s: 4px;
+  --rr-radius-m: 8px;
+  --rr-control-block: 28px;
+  --rr-icon: 16px;
+  --rr-toolbar-row: 40px; /* the toolbar has two rows of this fixed height */
+  --rr-list-gap: 2px;
+  --rr-focus-ring: 2px;
+  --rr-elevation-1: 0 1px 3px rgb(0 0 0 / 0.16);
+
+  /* Motion: Material standard easing, short. Removed under reduced motion. */
+  --rr-motion: 150ms cubic-bezier(0.2, 0, 0, 1);
+}
+
+.rr-workbench[data-rr-theme="light"] { color-scheme: light; }
+.rr-workbench[data-rr-theme="dark"] { color-scheme: dark; }
+
+@media (prefers-reduced-motion: reduce) {
+  .rr-workbench { --rr-motion: 0s; }
+}

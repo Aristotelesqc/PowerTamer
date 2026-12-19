@@ -62,7 +62,7 @@ write-ahead crash recovery ([ADR 0005](../../docs/adr/0005-mutation-journal.md))
 
 | Section | Saved settings and live behavior |
 | --- | --- |
-| General | `general.json` stores `General.locale` and the main window's theme (`General.theme`). The core reports `locale_scope: "all_surfaces"`. At startup and immediately after a patch, the locale applies to the main window, tray menu and tooltip, and the Keep-awake reason shown by `powercfg /requests`. The `system` setting follows the Windows display language. An explicit locale stays in effect when Windows changes its display language. |
+| General | `general.json` stores `General.locale` and the main window's theme (`General.theme`). The core reports `locale_scope: "all_surfaces"`. At startup and immediately after a patch, the locale applies to the main window, tray menu and tooltip, and the Keep-awake reason shown by `powercfg /requests`. The `system` setting follows the Windows display language. An explicit locale stays in effect when Windows changes its display language. The section also reports the updater's mode, state and actions, all unavailable until the updater ships (#57); see [the updater contract](../../docs/core-pipe-mock.md#updater-contract). |
 | Keep-awake | `keep-awake.json` stores the startup default for the Windows user account. Each running session controls its own `PowerRequestSystemRequired` request. Windows combines active requests across concurrent sessions with a logical OR, so a session with Keep-awake disabled leaves other sessions' active requests in effect. |
 
 ### Keep-awake
@@ -216,8 +216,9 @@ errors return exit code `6`, including when another autostart operation holds th
 ### Install or upgrade from the portable ZIP
 
 Verify the Windows x64 ZIP using the [release instructions](../../docs/releasing.md#verify-a-downloaded-zip).
-Extract `powertamer.exe`, `LICENSE` and `README.txt` into a user-writable folder, such as
-`%LOCALAPPDATA%\PowerTamer\bin\`, and launch `powertamer.exe` without arguments. The executable
+Extract `powertamer.exe`, `LICENSE` and `README.txt` into a user-writable folder outside
+`%LOCALAPPDATA%\PowerTamer\`, and launch `powertamer.exe` without arguments. A copy extracted by
+hand never updates itself ([ADR 0034](../../docs/adr/0034-update-in-installer-folder.md)). The executable
 contains its Fluent catalogs and tray graphics. To upgrade in place, choose **Quit** from the
 tray, replace the three files with the verified versions, and start PowerTamer again.
 
@@ -268,8 +269,14 @@ also offers **Open conformance mock** and **Open exploratory mock**
   (`tier_engine_unimplemented`).
 - **Collection layer** (`src/collection.rs`): the shared acquisition policy of
   [ADR 0013](../../docs/adr/0013-collection-layer.md), not yet wired to the event loop.
-- **Updater** (`src/updater/`): signed update manifest verification
-  ([ADR 0009](../../docs/adr/0009-releases-channels-updater.md)); no update service uses it yet.
+- **Updater** (`src/updater/`): signed update manifest verification, the update state machine,
+  its hard safety gates and mode policy, the persisted anti-replay state
+  (`%LOCALAPPDATA%\PowerTamer\updates\state.json`) and `updates\update.lock`
+  ([ADR 0009](../../docs/adr/0009-releases-channels-updater.md),
+  [ADR 0025](../../docs/adr/0025-update-modes-pinning-downgrade.md),
+  [ADR 0034](../../docs/adr/0034-update-in-installer-folder.md)). The General section renders its
+  idle state; nothing checks, downloads or installs yet
+  ([#57](https://github.com/Aristotelesqc/PowerTamer/issues/57)).
 
 ### Planned
 

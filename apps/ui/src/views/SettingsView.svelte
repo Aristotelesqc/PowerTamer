@@ -307,7 +307,8 @@
     <NavigationView label={t('ui-navigation')} {items} current={navPage} onSelect={selectPage} />
   </dialog>
 
-  <main aria-labelledby={headingId} bind:this={main}>
+  <main aria-labelledby={headingId} bind:this={main}
+    data-workspace={admitted?.widePages?.includes(route.id) ? 'wide' : undefined}>
     <div class="page-header">
       <h1 id={headingId} tabindex="-1" bind:this={heading} class:settings-title={!!SettingsNavigation}>
         {#if SettingsNavigation}
@@ -373,7 +374,7 @@
             {/key}
           {/if}
         {:else if page === 'general'}
-          <GeneralPage {snapshot} {busy} patch={client.patch} showAbout={!admitted} />
+          <GeneralPage {snapshot} {busy} patch={client.patch} showAbout={!admitted} showUpdates={!admitted} />
           <SectionReset {snapshot} {busy} patchMany={client.patchMany} items={[
             { title: t('general-language'), fields: ['locale'], action: 'general.set_locale' },
             { title: t('general-theme'), fields: ['theme'], action: 'general.set_theme' },
@@ -381,6 +382,7 @@
                 'tray_visibility_unimplemented' ? [] : [
               { title: t('general-tray-icon'), fields: ['tray_icon_enabled'], action: 'general.set_tray_enabled' },
             ]),
+            ...(admitted ? [] : [{ title: t('general-updates-mode'), fields: ['update_mode'], action: 'updates.set_mode' }]),
           ]} />
         {:else if page === 'monitors'}
           <MonitorsPage {snapshot} {busy} patch={client.patch} />
@@ -446,12 +448,20 @@
     padding-block: var(--space-6) var(--space-10);
   }
 
+  main[data-workspace="wide"] {
+    max-inline-size: none;
+  }
+
   .page-header {
     display: flex;
     flex-wrap: wrap;
     align-items: baseline;
     gap: var(--space-2);
     margin-block-end: var(--space-4);
+  }
+
+  main[data-workspace="wide"] .page-header {
+    margin-block-end: var(--space-2);
   }
 
   h1 {
