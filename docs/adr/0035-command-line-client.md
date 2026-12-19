@@ -455,6 +455,7 @@ never runs standalone, so it never touches real settings or the journal; no answ
 | `logs path\|show\|follow\|export <file.zip>` | the core reads its log files and answers (`follow` through `events.subscribe`) | `offline.logs` (`path`, `show`, `export`); `follow` answers `requires_core`, exit 10 | #378 |
 | `watch [<section>...]` | `events.subscribe`; one line or JSON object per event; exits with `status=stopped`, exit 0, when the core closes the pipe, and never reconnects | `requires_core`, exit 10 | #345 |
 | `do` / `undo` | ADR 0006 `lease.*` hooks, unbound leases | `requires_core`, exit 10 | #346 |
+| `shell [--batch] [--stop-on-error]` | one connection for the session (§15) | each line runs standalone (§15) | #394 |
 
 - **Values:** `field=value` always sends a string; `field:=<json>` sends a JSON value (number,
   `true`, `false`, `null`, array, object, or a quoted string). PowerShell 5.1 strips embedded
