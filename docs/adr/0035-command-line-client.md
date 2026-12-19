@@ -40,7 +40,8 @@
 - Issues: #341 (this ADR), #340 (parent); slices #342 (quit), #343 (generic verbs and reference),
   #344 (shortcuts), #345 (watch), #346 (`do`/`undo` lease hooks, with #75), #357 (start), #358
   (offline commands), #359 (`open`); settings #367 to #371 and #381 (§13), advanced settings #380, #378 (`logs`), #379
-  (Diagnostics report), #372 (logging audit); related #347 (second launch opens the settings window), #57
+  (Diagnostics report), #372 (logging audit), #393 (parity rule and check, §14), #394 (`shell`,
+  §15), #395 (MCP mode, evaluation); related #347 (second launch opens the settings window), #57
   (updater)
 
 ## Context
@@ -97,6 +98,13 @@ requirements (2026-12-18, in French; translated):
 - clear boundaries for agents: using the command line does not replace testing the interface as a
   person would; the rule depends on the goal (a screenshot of a page may use the command line to
   reach it; testing a button means clicking it).
+
+Later the same day the owner added (2026-12-18, in French; translated): the commands are meant to
+be extended, so that in the end every function, button and option of the interface can be driven
+from the command line, letting an AI agent control the application headless, for development and
+for advanced users who want an LLM to help with configuration, without embedding an LLM in the
+application; and quick one-shot commands should be distinguished from a console in which commands
+are typed without relaunching `pwrtmr`.
 
 ## Decision
 
@@ -632,6 +640,70 @@ advanced-settings ADR (#380). Each setting has its issue.
 - Some behaviors stay fixed because scripts, agents or safety depend on them; owner decision 6
   lists them with their reasons, and the owner kept them fixed.
 
+### 14. Parity with the interface: the command line grows with every feature
+
+The owner wants every function, button and option of the settings window to be drivable from
+the command line in the end, so that an AI agent can control PowerTamer headless (for
+development dogfooding, and for advanced users who want an LLM to help with configuration)
+without an LLM inside the application (2026-12-18). The commands of §8 are therefore a floor,
+not a closed list.
+
+- **The rule.** Everything the interface does that changes PowerTamer's state, starts an
+  operation or reads data goes through a field or an action of the core's contract
+  (`powertamer-contracts`, ADR 0006), so `pwrtmr`'s generic verbs (`get`, `set`, `reset`,
+  `action`) reach it with no code in `pwrtmr`, and `docs/cli.md`, generated from the same
+  contracts (§12), documents it. The only exceptions are pure view state: scrolling, the window's
+  size and position, focus, and which page is shown (reached with `open <page>`, §7).
+- **New features.** The issue or ADR of every new feature names the contract fields and actions it
+  adds. A shortcut verb (§8) is optional and comes later if it helps.
+- **The check.** A deterministic CI script (`scripts/check-cli-parity.py`, no network, no LLM)
+  lists every `#[tauri::command]` in `apps/ui/src-tauri/src`, and every `invoke(...)` target and
+  Tauri plugin import in `apps/ui/src`. It fails on any entry that an allowlist in the script does
+  not class as "forwards a contract request", "view only" or "development only (mock,
+  exploration)", each class with its reason. On `dev` today, two commands do work in the settings
+  window's own process: `identify_monitors` (draws the monitor numbers on screen) and
+  `open_display_settings` (opens Windows display settings); #393 either moves each behind a core
+  action or classes it with a reason.
+- **Agents.** Driving PowerTamer headless is reaching a state (§10), so the agent-use rule is
+  unchanged: testing what the interface does still means clicking it.
+- **Later surfaces.** A local MCP mode of `pwrtmr` that exposes the same commands as tools to
+  the user's own LLM client is evaluated in #395. It would be a thin adapter over the same
+  commands and contracts, with no engine logic, as #202 asks of RenderRail's surfaces; this ADR
+  decides nothing about it.
+
+### 15. `shell`: a console without relaunching `pwrtmr`
+
+```text
+pwrtmr shell [--batch] [--stop-on-error]
+```
+
+By owner decision 7 (option A), only `pwrtmr shell` opens the console; `pwrtmr` without a
+command prints the help, so a script that forgets its arguments fails at once instead of
+waiting for input.
+
+- **Interactive mode** (standard input is a console, no `--batch`):
+  - each line is a command of §8 without the `pwrtmr` prefix, with the same grammar, options,
+    output keys and exit codes; global options typed at the prompt apply to that line only;
+  - `pwrtmr` keeps one pipe connection for the session. When the core stops, the next command
+    runs standalone (§2); when a core starts, the next command connects to it;
+  - completion of commands, sections, fields and actions comes from the core's descriptors
+    (`section.list`, action descriptors) when a core answers, and from `pwrtmr`'s own command
+    table otherwise;
+  - history is kept in memory for the session only, because `pwrtmr` writes no file;
+  - `help` and `<command> --help` print the localized help (§8);
+  - `exit`, or end of input (Ctrl+Z then Enter), leaves the shell. `quit` keeps its meaning and
+    stops the core, and the shell's opening line says so;
+  - `watch` and `logs follow` run until Ctrl+C, which returns to the prompt;
+  - an error prints its result and never ends the shell; the background rule (§1) holds.
+- **Batch mode** (`--batch`, or standard input that is not a console), for agents and scripts:
+  - one command per line on standard input, one JSON object per line on standard output:
+    `{"line": <n>, "exit": <code>, ...}` followed by the fields of that command's `--json`
+    object (§8); `watch` and `logs follow` answer `invalid_arg` here, exit 2;
+  - `--stop-on-error` stops at the first non-zero exit;
+  - the process exits 0 when every command exited 0, otherwise with the first non-zero code.
+- The shell adds no command and no behavior of its own: each line goes through the same code
+  path as the one-shot command. Slice: #394.
+
 ## Rejected alternatives
 
 - **Keep every command in `powertamer.exe`.** The release build is a GUI-subsystem program, so
@@ -680,6 +752,9 @@ advanced-settings ADR (#380). Each setting has its issue.
 - The installer hook (`installer-hooks.nsh`, ADR 0034) grows its pre-checks, the ordered stop,
   the restart of a core it ended and, at uninstall, the call to `pwrtmr restore-owned` (#342,
   #367).
+- Every new feature names its contract fields and actions, and a CI check keeps the interface
+  from gaining a function the command line cannot reach (§14, #393); `pwrtmr shell` adds an
+  interactive console and a batch mode for agents on the same code path (§15, #394).
 - Six settings (§13, #367 to #371, #381) join the `general` section, two of them in the
   Settings page and four advanced (#380); each
   slice that implements a behavior implements its setting or leaves its issue open.
@@ -725,7 +800,8 @@ their own proposal, the same day; the sections above follow them. The other opti
 Later that day the owner asked that every behavior decided here be a user setting with the
 decision as its default: 3D, 4A and 5C are the defaults of the settings in §13. The owner then
 kept fixed the behaviors decision 6 lists, and chose to make the most technical settings advanced
-(no control in the interface, #380).
+(no control in the interface, #380). That evening the owner asked that the command line be
+extensible to every function of the interface (§14) and chose 7A for the console (§15).
 
 1. **The old offline flags of `powertamer.exe`** (`--list-monitors`, `--opt-in`, `--opt-out`,
    `--keep-awake`, `--restore-owned`, `--autostart`, `--uninstall`, `--forget`).
@@ -802,7 +878,14 @@ kept fixed the behaviors decision 6 lists, and chose to make the most technical 
      behavior a user sees.
    - **The agent-use rule (§10):** a rule for agents working on the repository, not a behavior
      of the application.
+   - **The shell's grammar and batch format (§15):** the same contract as one-shot commands, which
+     agents parse; and the parity rule (§14), which keeps every function reachable.
 
    Timeouts, first kept fixed, became the advanced `cli_timeout` (§13); `--timeout` still
    overrides it, so a script that passes it waits the same everywhere. The output's keys stay
    fixed whatever `cli_output` says, because a redirected output always uses them.
+7. **How the console opens** (§15). Chosen by the owner on 2026-12-18: A.
+   - **A. Only `pwrtmr shell` opens it; `pwrtmr` without a command prints the help.** The most
+     predictable for scripts: a script that forgets its arguments fails at once.
+   - **B. `pwrtmr` without a command also opens it when run in a terminal**, as `python` does.
+     Quicker to type, but a script that forgets its arguments waits for input instead of failing.
