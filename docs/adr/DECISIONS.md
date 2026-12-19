@@ -34,7 +34,7 @@ marks a change that is accepted but not yet in effect.
 | [0003](0003-interface-language.md) Interface language | accepted | Open library and format question settled by 0010 |
 | [0004](0004-tier-state-machine.md) Tier state machine | accepted | Amended by 0008, 0013, 0014, 0015 (alignment notes in Context); partially superseded by 0016 (§1 default `Active` baseline, through 0016 §7); conditionally amended by 0011 (§1 Away display policy and HPD, once 0011's replacement ships) |
 | [0005](0005-mutation-journal.md) Mutation journal | accepted | Extended by 0016 (persistent mutations beyond monitors, including the Deferred section); amended by 0012 (§2, optional `connection` evidence); partially superseded by 0012 (§3, restore-only exception for a missing exact identity); partially superseded by 0016 (§6, uninstall deletion default); partially superseded by 0019 (§§3–4, recovery evidence); partially superseded by 0030 (scoped interactive exception: user-confirmed, position-only layout edits create no restore ownership while existing records, fences, and recovery priority remain in force); conditionally amended by 0011 (Context, §1 model exceptions, §3 quirk trigger, §7 model fields, once 0011's replacement ships) |
-| [0006](0006-contracts-protocol-mock.md) Contracts, protocol, mock | accepted | Partially superseded by 0007 (Context, separate elevated executable; also scopes the §4 sole-journal statement to v0.1 monitors); amended by 0008, 0013, 0014, 0015 (alignment notes); partially superseded by 0016 (§4, sole-journal statement scoped to v0.1 monitors); partially superseded and extended by 0018 (§2 mock pipe naming and session-ID fallback; extends §§2, 3, 5); partially superseded by 0019 (§3 badge precedence and tray menu); partially superseded and extended by 0020 (§§1, 3 closed value sets; extends §1 keep-awake observations, §2 write outcomes); partially superseded and extended by 0022 (§5 UI-side mock prohibition, for unpromoted exploratory content only; extends §2 mock handshake); extended by 0030 (`monitors` layout write action, typed outcomes, conformance mock support, and monitor-gate fencing); conditionally amended by 0011 (§1 monitor off command, §5 fixtures, once 0011's replacement ships) |
+| [0006](0006-contracts-protocol-mock.md) Contracts, protocol, mock | accepted | Partially superseded by 0007 (Context, separate elevated executable; also scopes the §4 sole-journal statement to v0.1 monitors); amended by 0008, 0013, 0014, 0015 (alignment notes); partially superseded by 0016 (§4, sole-journal statement scoped to v0.1 monitors); partially superseded and extended by 0018 (§2 mock pipe naming and session-ID fallback; extends §§2, 3, 5); partially superseded by 0019 (§3 badge precedence and tray menu); partially superseded and extended by 0020 (§§1, 3 closed value sets; extends §1 keep-awake observations, §2 write outcomes); partially superseded and extended by 0022 (§5 UI-side mock prohibition, for unpromoted exploratory content only; extends §2 mock handshake); extended by 0030 (`monitors` layout write action, typed outcomes, conformance mock support, and monitor-gate fencing); amended by 0032 (alignment note: active `lighting` section); conditionally amended by 0011 (§1 monitor off command, §5 fixtures, once 0011's replacement ships) |
 | [0007](0007-elevated-helper.md) Elevated helper | accepted | — |
 | [0008](0008-process-rules.md) Process rules | accepted | Amended by 0014 and 0015 (§6) |
 | [0009](0009-releases-channels-updater.md) Releases and updater | accepted | Partially superseded by 0007 (Context, §3 helper packaging and trust boundary); partially superseded by 0016 (§3 drain and schema ceilings cover every journal); partially superseded by 0019 (§3 hard safety gate 4); partially superseded and extended by 0021 (§2 activation staging and the tied §1 bump rules, until the first official release; extends §1 build identity and §2 promotions); amended by 0025 (§2 `dev-channel` keeps the latest 10 builds; §3 update modes and user-confirmed downgrade); amended by 0027 (§3 channel switching and signed manifest capabilities); narrowly amended by 0029 (§3 explicit `local` -> signed channel transition waives only `non_release_build` / running-version comparison); amended by 0034 (§3 install directory is the installer's recorded folder, swap limited to `files[]`, package stays the ZIP); amended by 0036 (§3 checks while a build is staged, a refused install keeps it staged, strict `capabilities` identifiers, `update_disk_full` and `update_file_error` for local file failures, `SHA256SUMS.txt` not read by the updater) |
@@ -44,7 +44,7 @@ marks a change that is accepted but not yet in effect.
 | [0013](0013-collection-layer.md) Collection layer | accepted | Amended by 0008, 0014, 0015 (alignment notes in Context) |
 | [0014](0014-profiles.md) Profiles | accepted | Extended by 0015 (registers the `fans` profile type under §§1–5) |
 | [0015](0015-fans.md) Fans and sensors | accepted | — |
-| [0016](0016-persistent-mutations.md) Persistent mutations | accepted | Partially superseded by 0030 (§§1–4, scoped interactive exception for user-confirmed, position-only Windows layout edits only) |
+| [0016](0016-persistent-mutations.md) Persistent mutations | accepted | Partially superseded by 0030 (§§1–4, scoped interactive exception for user-confirmed, position-only Windows layout edits only); partially superseded by 0032 (§§1, 2, 4, OpenRGB profile loads only: base-profile restore target, unconfirmable loads, debt kept across session end and update; machine-scope gate replaced by console-only) |
 | [0017](0017-icon-sources.md) Icon sources | accepted | — |
 | [0018](0018-isolated-mock-instance.md) Isolated mock instance | accepted | Amended by 0022 (§§1–5, mock profile, identity and exclusion); extended by 0028 (§§2–3, core-owned in-app mock launcher in developer mode); extended by 0029 (§§1–6, Preview Manager, identity-derived comparison tags, full-digest handshake verification, and `bin\` / `update.lock` separation) |
 | [0019](0019-monitor-loss-at-return.md) Monitor loss at return | accepted | — |
@@ -60,6 +60,7 @@ marks a change that is accepted but not yet in effect.
 | [0029](0029-pr-mock-preview-launcher.md) Build manager, multi-source mock preview launcher, and dual-mode installation | accepted | Amended by 0034 (§5 install directory, and how §§3–4 read `bin\`) |
 | [0030](0030-monitor-layout-write.md) Monitor layout write | accepted | — |
 | [0031](0031-monitor-facts-and-vcp-probes.md) Monitor facts and VCP support probes | accepted | — |
+| [0032](0032-openrgb-lighting-rules.md) OpenRGB lighting rules | accepted | — |
 | [0034](0034-update-in-installer-folder.md) Updates in the installer's folder | accepted | — |
 | [0036](0036-updater-staged-build-and-capability-names.md) Staged builds and capability names | accepted | — |
 
@@ -284,7 +285,9 @@ marks a change that is accepted but not yet in effect.
   required and optional groups, and machine-wide exclusion for machine resources. Restore only
   while still owned and unchanged since PowerTamer's last verified write; unreadable or
   conflicting state stays unresolved and fenced. A machine-wide scope stays read-only until its
-  cross-account gate passes its tests. [ADR 0016 §§1–6](0016-persistent-mutations.md#decision)
+  cross-account gate passes its tests. OpenRGB profile loads are a scoped exception,
+  console-only in place of that gate ([ADR 0032 §5](0032-openrgb-lighting-rules.md#5-ownership-and-recovery)).
+  [ADR 0016 §§1–6](0016-persistent-mutations.md#decision)
 - Windows power policy goes through one PowerTamer scheme, a copy of the user's active scheme
   where modules write only the settings they own. The module is active exactly when that scheme
   is active; a switch away by another actor disables it with a notification.
@@ -331,12 +334,54 @@ marks a change that is accepted but not yet in effect.
   before claiming it, and qualified handback when the writer stops or stalls.
   [ADR 0015](0015-fans.md#decision)
 
+## Lighting (OpenRGB)
+
+- Every lighting behaviour is a user setting and the ADR sets only its default; the console-only
+  rule (fixed, to confirm with the owner) and the client's safety bounds stay fixed.
+  [ADR 0032 §11](0032-openrgb-lighting-rules.md#11-defaults-and-settings)
+- The optional OpenRGB integration only loads and saves whole user-chosen OpenRGB profiles through
+  the SDK server on loopback, on the configured port (6742 by default). No LED, colour or mode
+  packets, no built-in profile names, no host name or remote address. Unreachable or too old
+  OpenRGB never affects anything else.
+  [ADR 0032 §1](0032-openrgb-lighting-rules.md#1-a-bounded-client-of-the-local-sdk-server),
+  [§2](0032-openrgb-lighting-rules.md#2-configuration-with-no-built-in-profile-names)
+- The client runs on its own worker (1 s connect, 2 s per reply, one attempt per event, no
+  polling), never on the message loop, and never delays monitor off or restore. Its packet
+  allowlist and the trigger set are closed; widening either needs an amendment.
+  [ADR 0032 §§1, 3](0032-openrgb-lighting-rules.md#1-a-bounded-client-of-the-local-sdk-server)
+- The core resolves one target profile and sends a load only when it changes. `display_off`
+  outranks every other trigger, `Dimmed` changes nothing by default, display `On` recomputes the
+  target, and nothing is sent until the first display state is known. Only the Windows console
+  display signal triggers `display_off`; a DDC/CI-only power-off by PowerTamer leaves the lights
+  on in the first slice (to measure, #70).
+  [ADR 0032 §4](0032-openrgb-lighting-rules.md#4-resolution)
+- Scoped exception to ADR 0016: the only restore target is the user's current base profile. A
+  load is verified only when OpenRGB names the requested profile; a mismatch or a failure after
+  the packet may have been sent keeps the restore owed and forces the next event to send. The
+  owed base is written ahead in `lighting-state.json`; an unreadable record counts as a debt.
+  Retries happen at the next event, at core start and on Retry, never on a timer.
+  [ADR 0032 §5](0032-openrgb-lighting-rules.md#5-ownership-and-recovery)
+- Only the session shown on the console drives the lighting; a background or remote session
+  sends nothing, even at quit, and a stale display state is forgotten. By default, disabling and a user
+  quit send at most one final base-profile load when a restore is owed; every other stop (Windows
+  session end, installer, update, crash) sends nothing and keeps the debt for the next start, so
+  the lights never come on at night by themselves. The uninstall cleanup does not pay a debt
+  yet (#364). OpenRGB's own startup and suspend/resume settings are detected, shown and imported
+  read-only, and cleared only by an explicit takeover with backup (not in the first slice).
+  [ADR 0032 §6](0032-openrgb-lighting-rules.md#6-lifecycle),
+  [§8](0032-openrgb-lighting-rules.md#8-coexistence-with-openrgbs-own-startup-and-profile-settings)
+- PowerTamer never starts, stops or updates an OpenRGB process on its own (install and upgrade
+  only on a user action) and does not drive Windows Dynamic Lighting devices.
+  [ADR 0032 §§9–10](0032-openrgb-lighting-rules.md#10-finding-installing-and-updating-openrgb)
+
 ## Contracts, protocol and mock
 
-- The core exposes named sections (`status`, `monitors`, `tiers`, `keepAwake`, `general`; reserved
-  `cpu`, `gpu`, `profiles`, plus `fans`) with a uniform envelope and the four observable layers.
+- The core exposes named sections (`status`, `monitors`, `tiers`, `keepAwake`, `general`,
+  `lighting`; reserved `cpu`, `gpu`, `profiles`, plus `fans`) with a uniform envelope and the four
+  observable layers.
   Action eligibility is computed only by the core. Unsupported sections still return a snapshot
-  with an `unavailable_reason`. [ADR 0006 §1](0006-contracts-protocol-mock.md#1-section-contracts)
+  with an `unavailable_reason`. [ADR 0006 §1](0006-contracts-protocol-mock.md#1-section-contracts),
+  [ADR 0032 §7](0032-openrgb-lighting-rules.md#7-contract-and-interface)
 - `effective_tier` and `control_mode` include `"unavailable"` with a cause code when the tier
   engine is unavailable. Failed writes report a typed `write_outcome`; clients never replay a
   write automatically. [ADR 0020 §§1–2](0020-real-core-contract-extensions.md#1-report-unavailable-tier-state-in-v1)
@@ -451,7 +496,8 @@ marks a change that is accepted but not yet in effect.
   [ADR 0009 §3](0009-releases-channels-updater.md#safe-windows-binary-swap-and-startup-rollback-adr-0004-adr-0005),
   [ADR 0019 §3](0019-monitor-loss-at-return.md#3-apply-the-updater-gate)
 - Before any swap, both writers are fenced and every PowerTamer journal drains, under ADR 0009's
-  locks and schema ceilings. An explicit restart is a separate path: it may hand off quiescent
+  locks and schema ceilings; an owed OpenRGB restore is handed to the successor instead
+  ([ADR 0032 §6](0032-openrgb-lighting-rules.md#6-lifecycle)). An explicit restart is a separate path: it may hand off quiescent
   recovery records only if the successor and rollback build can read them through a compatible
   authorized recovery path, and it defers on live or uncertain calls, journal faults or
   unverified manual fan handback. The per-user swap never touches the protected deployment, which
@@ -515,7 +561,9 @@ marks a change that is accepted but not yet in effect.
 - A local file failure while downloading, extracting or staging a build is `update_disk_full`
   when the disk has no room left or the disk quota is used up, and `update_file_error` otherwise (access denied, a file held
   open, a refused rename); neither is used for a network failure. A failure after the marks are
-  saved deletes every staged build. The updater does not read the
+  saved deletes every staged build. The marks are saved after verification and before the final
+  folder rename. If that rename fails, the next check offers the same version under the usual
+  update mode. The updater does not read the
   unsigned `SHA256SUMS.txt`, which is published for manual downloads; the signed manifest is the
   only source of hashes.
   [ADR 0036 §4](0036-updater-staged-build-and-capability-names.md#4-local-file-errors-name-their-cause-and-the-published-checksum-file)

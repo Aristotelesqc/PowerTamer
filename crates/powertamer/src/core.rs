@@ -627,6 +627,8 @@ struct MonitorRuntime {
     restore_timer_armed: bool,
     lock_started_at_ms: Option<u64>,
     lock_timeout_reader: LockTimeoutReader,
+    /// Optional OpenRGB lighting rules (ADR 0032). Never blocks monitor handling.
+    lighting: Option<crate::lighting::runtime::LightingHandle>,
 }
 
 #[cfg(windows)]
@@ -659,6 +661,7 @@ impl MonitorRuntime {
             restore_timer_armed: false,
             lock_started_at_ms: None,
             lock_timeout_reader: Box::new(crate::platform::power_plan::read_lock_display_timeout),
+            lighting: None,
         }
     }
 
@@ -685,11 +688,24 @@ impl MonitorRuntime {
             restore_timer_armed: false,
             lock_started_at_ms: None,
             lock_timeout_reader,
+            lighting: None,
         }
     }
 
     fn send(&self, job: CoordinatorJob) {
         let _ = self.tx.send(job);
+    }
+
+    fn set_lighting(&mut self, lighting: Option<crate::lighting::runtime::LightingHandle>) {
+        self.lighting = lighting;
+    }
+
+    /// Windows is ending the session: the lighting worker keeps any owed restore for the next
+    /// start instead of loading the base profile at exit (ADR 0032 §6).
+    fn keep_lighting_debt_for_next_start(&mut self) {
+        if let Some(lighting) = &mut self.lighting {
+            lighting.keep_debt_for_next_start();
+        }
     }
 
     fn cancel_lock_timer(
@@ -1003,6 +1019,9 @@ impl crate::platform::window::WindowObserver for MonitorRuntime {
         match obs {
             Observation::DisplayState(ds) => {
                 self.cached_display_state = Some(ds);
+                if let Some(lighting) = &self.lighting {
+                    lighting.display_state(ds);
+                }
                 if !self.startup_reconciled {
                     self.startup_reconciled = true;
                     cmds.push(WindowCommand::CancelTimer {
@@ -1122,12 +1141,18 @@ impl crate::platform::window::WindowObserver for MonitorRuntime {
             | Observation::ConsoleDisconnect { .. }
             | Observation::RemoteConnect { .. }
             | Observation::RemoteDisconnect { .. } => {
+                if let Some(lighting) = &self.lighting {
+                    lighting.console(!state.is_remote_or_disconnected());
+                }
                 self.send(CoordinatorJob::RefreshAuth {
                     remote_or_disconnected: state.is_remote_or_disconnected(),
                 });
             }
             Observation::Suspend => {
                 self.cached_display_state = None;
+                if let Some(lighting) = &self.lighting {
+                    lighting.suspend();
+                }
                 if let Some(cmd) = self.cancel_lock_timer(logger, "suspend", false) {
                     cmds.push(cmd);
                 }
@@ -1207,6 +1232,14 @@ impl crate::platform::window::WindowObserver for MonitorRuntime {
 
     fn on_explicit_quit(&mut self, _logger: &Logger) {
         self.pool.quit_restore();
+    }
+
+    fn on_user_quit(&mut self) {
+        // Only a user quit loads the base profile at exit (ADR 0032 §6): the installer's
+        // WM_CLOSE, an update or a crash at night keep the lights as they are.
+        if let Some(lighting) = &mut self.lighting {
+            lighting.restore_on_user_quit();
+        }
     }
 
     fn tray_monitor_status(&self) -> crate::tray::MonitorStatus {
@@ -1358,6 +1391,10 @@ pub fn run(
 
     let clock: Arc<dyn crate::clock::Clock> = Arc::new(SystemClock::new());
     let fs = Arc::new(RealJournalFs);
+    let lighting_dirs = (
+        paths::resolve_config_dir(config_dir_override.clone()),
+        paths::resolve_journal_dir(journal_dir_override.clone()),
+    );
     let journal_custom = journal_dir_override.is_some();
     let (journal_label, journal) = match paths::resolve_journal_dir(journal_dir_override) {
         Ok(journal_dir) => {
@@ -1574,6 +1611,21 @@ pub fn run(
         clock,
         Arc::clone(&logger),
     );
+    if let (Ok(config_dir), Ok(journal_dir)) = &lighting_dirs {
+        // ADR 0032 §6: only the session attached to the physical console drives the lights.
+        // Unknown counts as not on the console; a later ConsoleConnect turns it on.
+        let on_console = !state.is_remote_or_disconnected()
+            && auth
+                .own_session_id
+                .zip(auth.active_console_session_id)
+                .is_some_and(|(own, console)| own == console);
+        runtime.set_lighting(crate::lighting::runtime::LightingHandle::start(
+            config_dir,
+            journal_dir,
+            on_console,
+            Arc::clone(&logger),
+        ));
+    }
     let exit_code = match platform::window::run_event_loop(
         &logger,
         &mut state,
@@ -1597,6 +1649,10 @@ pub fn run(
     if !ending_session && let Some(keep_awake) = &mut state.keep_awake {
         // Also cover a bare WM_QUIT or message-loop failure.
         keep_awake.stop(false);
+    }
+    if ending_session {
+        // A night-time restart must not turn the lights on: the debt is paid at the next start.
+        runtime.keep_lighting_debt_for_next_start();
     }
     drop(runtime);
     drop(pool);

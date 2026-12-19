@@ -346,8 +346,12 @@ pub trait WindowObserver {
     /// Called on `WM_ENDSESSION(TRUE)` for bounded synchronous cleanup (`<= 1500 ms`).
     fn on_end_session_true(&mut self, logger: &Logger);
 
-    /// Called on explicit quit (`WM_CLOSE`).
+    /// Called on explicit quit (`WM_CLOSE`), whoever posted it (the tray Quit item or the
+    /// installer).
     fn on_explicit_quit(&mut self, logger: &Logger);
+
+    /// Called only when the user chose Quit in the tray menu, before the `WM_CLOSE` it raises.
+    fn on_user_quit(&mut self) {}
 
     fn tray_monitor_status(&self) -> MonitorStatus {
         MonitorStatus::default()
@@ -928,6 +932,9 @@ impl WindowContext<'_> {
         }
         item.log(self.logger);
         if let Some(observation) = item.observation() {
+            if matches!(item, MenuAction::Quit) {
+                self.observer.borrow_mut().on_user_quit();
+            }
             return dispatch_window_observation(self, hwnd, WM_CLOSE, observation);
         }
         match item {
