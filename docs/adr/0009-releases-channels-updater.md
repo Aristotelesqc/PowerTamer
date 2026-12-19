@@ -89,7 +89,9 @@ build staged from another channel is discarded when the channel changes. An inst
 build refused by a hard safety gate, or stopped before the swap with the running build intact,
 keeps it `staged`, with the holding gates reported, instead of discarding it. Signed manifest `capabilities` identifiers
 are lowercase ASCII words joined by single hyphens, each listed once; any other name makes the
-manifest `update_archive_invalid`, and the publication workflow refuses to sign it. Every other
+manifest `update_archive_invalid`, and the publication workflow refuses to sign it. A local file
+failure while downloading or staging is `update_disk_full` or `update_file_error`, and the
+updater does not read `SHA256SUMS.txt`, which is published for manual downloads (ADR 0036 §4). Every other
 §3 rule stands.*
 
 ## Decision
@@ -391,7 +393,7 @@ permanent `canary` branch is explicitly deferred (see Rejected below).
        explicitly not promised by high-water marks alone.
    - Download the archive into a controlled staging path under `%LOCALAPPDATA%\PowerTamer\updates\`,
      enforce `size_bytes`, verify the streaming `SHA-256` digest matches the signed manifest (and
-     `SHA256SUMS.txt` when present), reject path-traversal entries (`..`, rooted paths, ADS) during
+     `SHA256SUMS.txt` when present; *amended by [ADR 0036 §4](0036-updater-staged-build-and-capability-names.md#4-local-file-errors-name-their-cause-and-the-published-checksum-file): the updater relies on the signed manifest alone and does not read `SHA256SUMS.txt`*), reject path-traversal entries (`..`, rooted paths, ADS) during
      zip extraction, and verify the extracted payload matches `files[]` (`path`, `size_bytes`,
      `sha256`) with zero missing, extra, or mixed-version files;
    - Any signature failure, network/TLS error, unexpected redirect, architecture/channel/floor
@@ -399,6 +401,10 @@ permanent `canary` branch is explicitly deferred (see Rejected below).
      fails closed with a language-neutral error code (`update_signature_invalid`,
      `update_checksum_mismatch`, `update_rollback_blocked`, `update_network_error`,
      `update_archive_invalid`) and leaves installed binaries and configuration untouched.
+     *Amended by [ADR 0036 §4](0036-updater-staged-build-and-capability-names.md#4-local-file-errors-name-their-cause-and-the-published-checksum-file)
+     (2026-12-19): a local file failure while downloading, extracting or staging is
+     `update_disk_full` (no room left) or `update_file_error` (any other file failure), never
+     `update_network_error`.*
 
 #### Safe Windows binary swap and startup rollback ([ADR 0004](0004-tier-state-machine.md), [ADR 0005](0005-mutation-journal.md))
 

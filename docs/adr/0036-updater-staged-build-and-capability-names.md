@@ -4,11 +4,12 @@
 - Date: 2026-12-18
 - Accepted: 2026-12-18
 - Amends: [ADR 0009](0009-releases-channels-updater.md) §3 (update states while a build is
-  staged, a refused install of a staged build, and the format of signed manifest `capabilities`)
+  staged, a refused install of a staged build, the format of signed manifest `capabilities`, two
+  error codes for local file failures, and the role of `SHA256SUMS.txt`)
 - Builds on: [ADR 0009](0009-releases-channels-updater.md),
   [ADR 0025](0025-update-modes-pinning-downgrade.md),
   [ADR 0027](0027-developer-mode-gates-channel-switching.md)
-- Issues: #57, #352, #353, #355, #366
+- Issues: #57, #352, #353, #355, #366, #388
 
 ## Context
 
@@ -98,6 +99,29 @@ in the array. An absent field or an empty array declares no capabilities, as ADR
 - The publication workflow (#355) checks the capability names of every manifest it builds and
   refuses to sign one that breaks the rule, so the refusal never reaches an installed build.
 
+### 4. Local file errors name their cause, and the published checksum file
+
+Neither is a setting: the first is part of the error contract the window and `pwrtmr` read, the
+second is how the updater establishes trust. The owner settled both on 2026-12-19 in the review
+of #388, asking that error messages say which error happened.
+
+- Two error codes join the ADR 0009 §3 list, for local file failures while downloading,
+  extracting or staging a build:
+  - `update_disk_full`: the disk holding `%LOCALAPPDATA%\PowerTamer\updates\` has no room left
+    (Windows `ERROR_DISK_FULL` or `ERROR_HANDLE_DISK_FULL`). The message tells the person to free
+    space and check again.
+  - `update_file_error`: any other local file failure, such as access denied, a file another
+    process holds open, or a folder rename Windows refuses. The message names those causes.
+  Neither is ever used for a network failure, which stays `update_network_error`, and both leave
+  installed binaries and configuration untouched, like every other §3 error.
+- A failure after the marks of §1 are saved, such as a folder rename that Windows refuses,
+  deletes every staged build, so none sits below the marks; the next check stages the same
+  version again.
+- The updater does not read `SHA256SUMS.txt`. The signed manifest already binds the archive's
+  size and SHA-256 and every file in it, while `SHA256SUMS.txt` is unsigned and adds no trust. It
+  is published for people who download a release by hand. ADR 0009 §3's "and `SHA256SUMS.txt`
+  when present" is read accordingly.
+
 ## Rejected alternatives
 
 - **No check while a build is staged.** It keeps the state machine smaller, but hides newer
@@ -108,6 +132,14 @@ in the array. An absent field or an empty array declares no capabilities, as ADR
   case, an underscore, a space) passes every check and silently disables the capability on
   installed builds. Neither option catches a misspelling in the right form, such as
   `developer-mdoe`; only the publication check against the known names can.
+
+- **Local file failures reported as `update_network_error`.** It keeps the contract at eight
+  codes, but that code's message says the update server could not be reached, which sends a
+  person with a full disk to check their connection.
+- **One code for every local file failure.** It is smaller, but a full disk, the common case the
+  person can fix, would get the same message as a file held open by another program.
+- **Cross-checking the archive against `SHA256SUMS.txt`.** It costs one more request and can only
+  fail closed on a file nobody signed, so it adds failures without adding trust.
 
 ## Consequences
 
@@ -120,4 +152,7 @@ in the array. An absent field or an empty array declares no capabilities, as ADR
 - `docs/core-pipe-mock.md` changes with #352: during a replacement, `available`, `downloading`
   and `verifying` describe the newer build while an older staged build is kept on disk, and a
   failed replacement returns to `staged` once its error is cleared.
+- #352 (PR #388) reports local file failures as `update_disk_full` or `update_file_error`, the
+  Updates section shows their messages in English and French, and the updater does not fetch
+  `SHA256SUMS.txt` (§4).
 - The digest and ADR 0009 §3 carry this amendment.
