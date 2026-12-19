@@ -11,7 +11,7 @@
   [ADR 0020](0020-real-core-contract-extensions.md) (write outcomes),
   [ADR 0034](0034-update-in-installer-folder.md) (install folder, `files[]`)
 - Extends: [ADR 0006](0006-contracts-protocol-mock.md) §1 (the `core.quit` result and
-  `require_clean` parameter, a new `core.open_ui` action in the `status` section, a
+  optional `require_clean` and `installer_stop` parameters, a new `core.open_ui` action in the `status` section, a
   `source: "saved"` marker on snapshots answered without a core, an optional `wake_at_lock` on
   `monitors.set_opt_in`) and §2 (`pwrtmr` as a second
   same-session local client, the reasons `quit_in_progress`, `restoration_not_clean`,
@@ -821,6 +821,9 @@ arguments fails at once instead of waiting for input.
   front, its commands leave the foreground window unchanged and do not move the settings window.
   The quit slice (#342) also tests that `quit` closes the window without bringing it forward
   first, and that `quit`'s default timeout stays above the core's quit bounds.
+  Test both installer attempts, user and updater stops, joined requests and refused exits
+  with a pending lighting restore. For #347 and #371 cover both icon states, both saved
+  choices, a logon race, and migration of disabled and enabled owned tasks.
 - A standalone command costs one short `powertamer.exe` launch; online commands cost one pipe
   round trip.
 - The installer hook (`installer-hooks.nsh`, ADR 0034) grows its pre-checks, the ordered stop,

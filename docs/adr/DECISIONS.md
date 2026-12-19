@@ -529,8 +529,10 @@ marks a change that is accepted but not yet in effect.
   `cli_output` never changes redirected output. `cli_timeout` takes 5 to 300 s, never below 30 s
   for `quit`, and never changes the wait for a first answer. Decision 6 also keeps fixed the shell's
   grammar and batch format and the parity rule. A hidden tray icon always preserves the manual
-  second-launch path to Settings. Logon and maintenance starts use `--background` and never
-  open a window. Recognize existing owned no-argument logon tasks during migration.
+  second-launch path to Settings. Current logon and maintenance starts use `--background`
+  and never open a window. A legacy installer restart without `pwrtmr.exe` or an owned
+  logon task awaiting migration still launches without arguments and can open Settings.
+  Preserve disabled state and reject foreign tasks and unexpected arguments.
   [ADR 0035 §13](0035-command-line-client.md#13-settings-the-decisions-above-are-defaults)
 - Parity: everything the settings window or the tray does that changes PowerTamer's state, starts
   an operation or reads its data goes through a contract field or action (or an offline method),
