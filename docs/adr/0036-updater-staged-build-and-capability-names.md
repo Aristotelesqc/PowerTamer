@@ -9,7 +9,7 @@
 - Builds on: [ADR 0009](0009-releases-channels-updater.md),
   [ADR 0025](0025-update-modes-pinning-downgrade.md),
   [ADR 0027](0027-developer-mode-gates-channel-switching.md)
-- Issues: #57, #352, #353, #355, #366, #388
+- Issues: #57, #352, #353, #355, #366
 
 ## Context
 
@@ -108,15 +108,18 @@ of #388, asking that error messages say which error happened.
 - Two error codes join the ADR 0009 §3 list, for local file failures while downloading,
   extracting or staging a build:
   - `update_disk_full`: the disk holding `%LOCALAPPDATA%\PowerTamer\updates\` has no room left
-    (Windows `ERROR_DISK_FULL` or `ERROR_HANDLE_DISK_FULL`). The message tells the person to free
-    space and check again.
+    (Windows `ERROR_DISK_FULL` or `ERROR_HANDLE_DISK_FULL`), or the person's disk quota is used up
+    (`ERROR_DISK_QUOTA_EXCEEDED`). The message tells the person to free space and check again.
   - `update_file_error`: any other local file failure, such as access denied, a file another
     process holds open, or a folder rename Windows refuses. The message names those causes.
   Neither is ever used for a network failure, which stays `update_network_error`, and both leave
   installed binaries and configuration untouched, like every other §3 error.
 - A failure after the marks of §1 are saved, such as a folder rename that Windows refuses,
-  deletes every staged build, so none sits below the marks; the next check stages the same
-  version again.
+  deletes every staged build, so none sits below the marks. The marks are saved once the build
+  is verified and before its folder is renamed into place. This narrows §1: in that case the
+  older staged build is not offered again, and the next check offers the same version again
+  under the usual update mode (ADR 0025 §1). It is not a setting either, since keeping the older
+  build would break the §1 rule that a staged build never sits below the marks.
 - The updater does not read `SHA256SUMS.txt`. The signed manifest already binds the archive's
   size and SHA-256 and every file in it, while `SHA256SUMS.txt` is unsigned and adds no trust. It
   is published for people who download a release by hand. ADR 0009 §3's "and `SHA256SUMS.txt`

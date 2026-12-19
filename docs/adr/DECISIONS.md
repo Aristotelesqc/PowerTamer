@@ -513,7 +513,7 @@ marks a change that is accepted but not yet in effect.
   makes the manifest `update_archive_invalid`, and the publication workflow refuses to sign it.
   [ADR 0036 §3](0036-updater-staged-build-and-capability-names.md#3-capability-identifiers-are-strict)
 - A local file failure while downloading, extracting or staging a build is `update_disk_full`
-  when the disk has no room left, and `update_file_error` otherwise (access denied, a file held
+  when the disk has no room left or the disk quota is used up, and `update_file_error` otherwise (access denied, a file held
   open, a refused rename); neither is used for a network failure. A failure after the marks are
   saved deletes every staged build. The updater does not read the
   unsigned `SHA256SUMS.txt`, which is published for manual downloads; the signed manifest is the
