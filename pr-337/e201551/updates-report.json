@@ -1,0 +1,868 @@
+{
+ "controls": {
+  "locale": "<div class=\"setting svelte-1ud38ts\" role=\"group\" tabindex=\"-1\" aria-labelledby=\"c30-title\" data-setting=\"locale\"><div class=\"pt-select-field\"><!----> <div class=\"pt-select-box\"><span class=\"pt-select-sizer\" aria-hidden=\"true\"><span>Utiliser la langue héritée</span><span>Utiliser la langue de Windows</span><span>Anglais</span><span>Français</span><span>Langue héritée (⁨Utiliser la langue de Windows⁩)</span><span>Langue héritée (⁨Anglais⁩)</span><span>Langue héritée (⁨Français⁩)</span></span> <select class=\"pt-select\" id=\"c31\" aria-label=\"Langue\" aria-describedby=\"c30-description\"><!----><option",
+  "themeInputs": [
+   "system",
+   "light",
+   "dark"
+  ]
+ },
+ "results": [
+  {
+   "lang": "en",
+   "scheme": "light",
+   "file": "updates-unavailable-settings-en-light-1186.png",
+   "dark": false,
+   "theme": "light",
+   "headings": [
+    {
+     "text": "Preferences",
+     "x": 317,
+     "y": 115.3,
+     "w": 817.7,
+     "h": 20
+    },
+    {
+     "text": "Windows integration",
+     "x": 317,
+     "y": 412.6,
+     "w": 817.7,
+     "h": 20
+    },
+    {
+     "text": "Updates",
+     "x": 317,
+     "y": 611.3,
+     "w": 817.7,
+     "h": 20
+    },
+    {
+     "text": "About",
+     "x": 317,
+     "y": 736.6,
+     "w": 817.7,
+     "h": 20
+    },
+    {
+     "text": "Restore the defaults on this page?",
+     "x": 0,
+     "y": 0,
+     "w": 0,
+     "h": 0
+    },
+    {
+     "text": "Away",
+     "x": 0,
+     "y": 0,
+     "w": 0,
+     "h": 0
+    },
+    {
+     "text": "Drowsy",
+     "x": 0,
+     "y": 0,
+     "w": 0,
+     "h": 0
+    },
+    {
+     "text": "Manual control",
+     "x": 0,
+     "y": 0,
+     "w": 0,
+     "h": 0
+    },
+    {
+     "text": "Restore the defaults on this page?",
+     "x": 0,
+     "y": 0,
+     "w": 0,
+     "h": 0
+    }
+   ],
+   "cards": [
+    {
+     "text": " Display language Applies to the settings window, tray menu, and other PowerTamer screens and messages. Use inherited language Follow Windows English French",
+     "box": {
+      "x": 316,
+      "y": 141.3,
+      "w": 818.7,
+      "h": 69.3
+     },
+     "glyph": {
+      "x": 334.7,
+      "y": 166,
+      "w": 20,
+      "h": 28.6
+     },
+     "title": null,
+     "updates": false
+    },
+    {
+     "text": " Start with Windows Manage registered startup apps in Windows Settings.",
+     "box": {
+      "x": 316,
+      "y": 438.6,
+      "w": 818.7,
+      "h": 69.3
+     },
+     "glyph": {
+      "x": 334.7,
+      "y": 463.3,
+      "w": 20,
+      "h": 28.6
+     },
+     "title": null,
+     "updates": false
+    },
+    {
+     "text": " Show the PowerTamer tray icon Changing tray icon visibility is unavailable.",
+     "box": {
+      "x": 316,
+      "y": 512,
+      "w": 818.7,
+      "h": 69.3
+     },
+     "glyph": {
+      "x": 334.7,
+      "y": 536.6,
+      "w": 20,
+      "h": 28.6
+     },
+     "title": null,
+     "updates": false
+    },
+    {
+     "text": " This build does not update itself Local and pull request builds are not published as releases. Install a release to receive updates.",
+     "box": {
+      "x": 316,
+      "y": 637.3,
+      "w": 818.7,
+      "h": 69.3
+     },
+     "glyph": {
+      "x": 334.7,
+      "y": 661.9,
+      "w": 20,
+      "h": 28.6
+     },
+     "title": null,
+     "updates": true
+    },
+    {
+     "text": " Version 0.1.0-local",
+     "box": {
+      "x": 316,
+      "y": 762.6,
+      "w": 818.7,
+      "h": 69.3
+     },
+     "glyph": {
+      "x": 334.7,
+      "y": 787.3,
+      "w": 20,
+      "h": 28.6
+     },
+     "title": null,
+     "updates": false
+    },
+    {
+     "text": " Commit e201551",
+     "box": {
+      "x": 316,
+      "y": 835.9,
+      "w": 818.7,
+      "h": 69.3
+     },
+     "glyph": {
+      "x": 334.7,
+      "y": 860.6,
+      "w": 20,
+      "h": 28.6
+     },
+     "title": null,
+     "updates": false
+    },
+    {
+     "text": " Channel Local build",
+     "box": {
+      "x": 316,
+      "y": 909.3,
+      "w": 818.7,
+      "h": 69.3
+     },
+     "glyph": {
+      "x": 334.7,
+      "y": 933.9,
+      "w": 20,
+      "h": 28.6
+     },
+     "title": null,
+     "updates": false
+    },
+    {
+     "text": " Restore defaults Return every setting on this page to its default value. Restore",
+     "box": {
+      "x": 316,
+      "y": 1046.6,
+      "w": 818.7,
+      "h": 69.3
+     },
+     "glyph": {
+      "x": 334.7,
+      "y": 1071.2,
+      "w": 20,
+      "h": 28.6
+     },
+     "title": null,
+     "updates": false
+    }
+   ],
+   "updatesPhase": "unavailable",
+   "updatesText": " This build does not update itself Local and pull request builds are not published as releases. Install a release to receive updates.",
+   "modeShown": false,
+   "live": "This build does not update itself"
+  },
+  {
+   "lang": "en",
+   "scheme": "dark",
+   "file": "updates-unavailable-settings-en-dark-1186.png",
+   "dark": false,
+   "theme": "dark",
+   "headings": [
+    {
+     "text": "Preferences",
+     "x": 317,
+     "y": 115.3,
+     "w": 817.7,
+     "h": 20
+    },
+    {
+     "text": "Windows integration",
+     "x": 317,
+     "y": 412.6,
+     "w": 817.7,
+     "h": 20
+    },
+    {
+     "text": "Updates",
+     "x": 317,
+     "y": 611.3,
+     "w": 817.7,
+     "h": 20
+    },
+    {
+     "text": "About",
+     "x": 317,
+     "y": 736.6,
+     "w": 817.7,
+     "h": 20
+    },
+    {
+     "text": "Restore the defaults on this page?",
+     "x": 0,
+     "y": 0,
+     "w": 0,
+     "h": 0
+    },
+    {
+     "text": "Away",
+     "x": 0,
+     "y": 0,
+     "w": 0,
+     "h": 0
+    },
+    {
+     "text": "Drowsy",
+     "x": 0,
+     "y": 0,
+     "w": 0,
+     "h": 0
+    },
+    {
+     "text": "Manual control",
+     "x": 0,
+     "y": 0,
+     "w": 0,
+     "h": 0
+    },
+    {
+     "text": "Restore the defaults on this page?",
+     "x": 0,
+     "y": 0,
+     "w": 0,
+     "h": 0
+    }
+   ],
+   "cards": [
+    {
+     "text": " Display language Applies to the settings window, tray menu, and other PowerTamer screens and messages. Use inherited language Follow Windows English French",
+     "box": {
+      "x": 316,
+      "y": 141.3,
+      "w": 818.7,
+      "h": 69.3
+     },
+     "glyph": {
+      "x": 334.7,
+      "y": 166,
+      "w": 20,
+      "h": 28.6
+     },
+     "title": null,
+     "updates": false
+    },
+    {
+     "text": " Start with Windows Manage registered startup apps in Windows Settings.",
+     "box": {
+      "x": 316,
+      "y": 438.6,
+      "w": 818.7,
+      "h": 69.3
+     },
+     "glyph": {
+      "x": 334.7,
+      "y": 463.3,
+      "w": 20,
+      "h": 28.6
+     },
+     "title": null,
+     "updates": false
+    },
+    {
+     "text": " Show the PowerTamer tray icon Changing tray icon visibility is unavailable.",
+     "box": {
+      "x": 316,
+      "y": 512,
+      "w": 818.7,
+      "h": 69.3
+     },
+     "glyph": {
+      "x": 334.7,
+      "y": 536.6,
+      "w": 20,
+      "h": 28.6
+     },
+     "title": null,
+     "updates": false
+    },
+    {
+     "text": " This build does not update itself Local and pull request builds are not published as releases. Install a release to receive updates.",
+     "box": {
+      "x": 316,
+      "y": 637.3,
+      "w": 818.7,
+      "h": 69.3
+     },
+     "glyph": {
+      "x": 334.7,
+      "y": 661.9,
+      "w": 20,
+      "h": 28.6
+     },
+     "title": null,
+     "updates": true
+    },
+    {
+     "text": " Version 0.1.0-local",
+     "box": {
+      "x": 316,
+      "y": 762.6,
+      "w": 818.7,
+      "h": 69.3
+     },
+     "glyph": {
+      "x": 334.7,
+      "y": 787.3,
+      "w": 20,
+      "h": 28.6
+     },
+     "title": null,
+     "updates": false
+    },
+    {
+     "text": " Commit e201551",
+     "box": {
+      "x": 316,
+      "y": 835.9,
+      "w": 818.7,
+      "h": 69.3
+     },
+     "glyph": {
+      "x": 334.7,
+      "y": 860.6,
+      "w": 20,
+      "h": 28.6
+     },
+     "title": null,
+     "updates": false
+    },
+    {
+     "text": " Channel Local build",
+     "box": {
+      "x": 316,
+      "y": 909.3,
+      "w": 818.7,
+      "h": 69.3
+     },
+     "glyph": {
+      "x": 334.7,
+      "y": 933.9,
+      "w": 20,
+      "h": 28.6
+     },
+     "title": null,
+     "updates": false
+    },
+    {
+     "text": " Restore defaults Return every setting on this page to its default value. Restore",
+     "box": {
+      "x": 316,
+      "y": 1046.6,
+      "w": 818.7,
+      "h": 69.3
+     },
+     "glyph": {
+      "x": 334.7,
+      "y": 1071.2,
+      "w": 20,
+      "h": 28.6
+     },
+     "title": null,
+     "updates": false
+    }
+   ],
+   "updatesPhase": "unavailable",
+   "updatesText": " This build does not update itself Local and pull request builds are not published as releases. Install a release to receive updates.",
+   "modeShown": false,
+   "live": "This build does not update itself"
+  },
+  {
+   "lang": "fr",
+   "scheme": "light",
+   "file": "updates-unavailable-settings-fr-light-1186.png",
+   "dark": false,
+   "theme": "light",
+   "headings": [
+    {
+     "text": "Préférences",
+     "x": 317,
+     "y": 160.7,
+     "w": 817.7,
+     "h": 20
+    },
+    {
+     "text": "Intégration à Windows",
+     "x": 317,
+     "y": 474,
+     "w": 817.7,
+     "h": 20
+    },
+    {
+     "text": "Mises à jour",
+     "x": 317,
+     "y": 672.6,
+     "w": 817.7,
+     "h": 20
+    },
+    {
+     "text": "À propos",
+     "x": 317,
+     "y": 797.9,
+     "w": 817.7,
+     "h": 20
+    },
+    {
+     "text": "Rétablir les valeurs par défaut de cette page ?",
+     "x": 0,
+     "y": 0,
+     "w": 0,
+     "h": 0
+    },
+    {
+     "text": "Absence",
+     "x": 0,
+     "y": 0,
+     "w": 0,
+     "h": 0
+    },
+    {
+     "text": "Somnolence",
+     "x": 0,
+     "y": 0,
+     "w": 0,
+     "h": 0
+    },
+    {
+     "text": "Contrôle manuel",
+     "x": 0,
+     "y": 0,
+     "w": 0,
+     "h": 0
+    },
+    {
+     "text": "Rétablir les valeurs par défaut de cette page ?",
+     "x": 0,
+     "y": 0,
+     "w": 0,
+     "h": 0
+    }
+   ],
+   "cards": [
+    {
+     "text": " Langue d’affichage S’applique à la fenêtre des paramètres, au menu de notification et aux autres écrans et messages de PowerTamer. Utiliser la langue héritée ",
+     "box": {
+      "x": 316,
+      "y": 186.7,
+      "w": 818.7,
+      "h": 85.3
+     },
+     "glyph": {
+      "x": 334.7,
+      "y": 219.3,
+      "w": 20,
+      "h": 28.6
+     },
+     "title": null,
+     "updates": false
+    },
+    {
+     "text": " Démarrer avec Windows Gérez les applications au démarrage dans les Paramètres de Windows.",
+     "box": {
+      "x": 316,
+      "y": 500,
+      "w": 818.7,
+      "h": 69.3
+     },
+     "glyph": {
+      "x": 334.7,
+      "y": 524.6,
+      "w": 20,
+      "h": 28.6
+     },
+     "title": null,
+     "updates": false
+    },
+    {
+     "text": " Afficher l’icône PowerTamer dans la zone de notification La visibilité de l’icône de notification ne peut pas être modifiée.",
+     "box": {
+      "x": 316,
+      "y": 573.3,
+      "w": 818.7,
+      "h": 69.3
+     },
+     "glyph": {
+      "x": 334.7,
+      "y": 597.9,
+      "w": 20,
+      "h": 28.6
+     },
+     "title": null,
+     "updates": false
+    },
+    {
+     "text": " Ce build ne se met pas à jour lui-même Les builds locaux et ceux des pull requests ne sont pas publiés comme versions. Installez une version publiée pour rece",
+     "box": {
+      "x": 316,
+      "y": 698.6,
+      "w": 818.7,
+      "h": 69.3
+     },
+     "glyph": {
+      "x": 334.7,
+      "y": 723.3,
+      "w": 20,
+      "h": 28.6
+     },
+     "title": null,
+     "updates": true
+    },
+    {
+     "text": " Version 0.1.0-local",
+     "box": {
+      "x": 316,
+      "y": 823.9,
+      "w": 818.7,
+      "h": 69.3
+     },
+     "glyph": {
+      "x": 334.7,
+      "y": 848.6,
+      "w": 20,
+      "h": 28.6
+     },
+     "title": null,
+     "updates": false
+    },
+    {
+     "text": " Commit e201551",
+     "box": {
+      "x": 316,
+      "y": 897.3,
+      "w": 818.7,
+      "h": 69.3
+     },
+     "glyph": {
+      "x": 334.7,
+      "y": 921.9,
+      "w": 20,
+      "h": 28.6
+     },
+     "title": null,
+     "updates": false
+    },
+    {
+     "text": " Canal Build local",
+     "box": {
+      "x": 316,
+      "y": 970.6,
+      "w": 818.7,
+      "h": 69.3
+     },
+     "glyph": {
+      "x": 334.7,
+      "y": 995.2,
+      "w": 20,
+      "h": 28.6
+     },
+     "title": null,
+     "updates": false
+    },
+    {
+     "text": " Rétablir les valeurs par défaut Remet chaque paramètre de cette page à sa valeur par défaut. Rétablir",
+     "box": {
+      "x": 316,
+      "y": 1107.9,
+      "w": 818.7,
+      "h": 69.3
+     },
+     "glyph": {
+      "x": 334.7,
+      "y": 1132.6,
+      "w": 20,
+      "h": 28.6
+     },
+     "title": null,
+     "updates": false
+    }
+   ],
+   "updatesPhase": "unavailable",
+   "updatesText": " Ce build ne se met pas à jour lui-même Les builds locaux et ceux des pull requests ne sont pas publiés comme versions. Installez une version publiée pour recevoir les mises à jour.",
+   "modeShown": false,
+   "live": "Ce build ne se met pas à jour lui-même"
+  },
+  {
+   "lang": "fr",
+   "scheme": "dark",
+   "file": "updates-unavailable-settings-fr-dark-1186.png",
+   "dark": false,
+   "theme": "dark",
+   "headings": [
+    {
+     "text": "Préférences",
+     "x": 317,
+     "y": 124.7,
+     "w": 817.7,
+     "h": 20
+    },
+    {
+     "text": "Intégration à Windows",
+     "x": 317,
+     "y": 438,
+     "w": 817.7,
+     "h": 20
+    },
+    {
+     "text": "Mises à jour",
+     "x": 317,
+     "y": 636.6,
+     "w": 817.7,
+     "h": 20
+    },
+    {
+     "text": "À propos",
+     "x": 317,
+     "y": 761.9,
+     "w": 817.7,
+     "h": 20
+    },
+    {
+     "text": "Rétablir les valeurs par défaut de cette page ?",
+     "x": 0,
+     "y": 0,
+     "w": 0,
+     "h": 0
+    },
+    {
+     "text": "Absence",
+     "x": 0,
+     "y": 0,
+     "w": 0,
+     "h": 0
+    },
+    {
+     "text": "Somnolence",
+     "x": 0,
+     "y": 0,
+     "w": 0,
+     "h": 0
+    },
+    {
+     "text": "Contrôle manuel",
+     "x": 0,
+     "y": 0,
+     "w": 0,
+     "h": 0
+    },
+    {
+     "text": "Rétablir les valeurs par défaut de cette page ?",
+     "x": 0,
+     "y": 0,
+     "w": 0,
+     "h": 0
+    }
+   ],
+   "cards": [
+    {
+     "text": " Langue d’affichage S’applique à la fenêtre des paramètres, au menu de notification et aux autres écrans et messages de PowerTamer. Utiliser la langue héritée ",
+     "box": {
+      "x": 316,
+      "y": 150.7,
+      "w": 818.7,
+      "h": 85.3
+     },
+     "glyph": {
+      "x": 334.7,
+      "y": 183.3,
+      "w": 20,
+      "h": 28.6
+     },
+     "title": null,
+     "updates": false
+    },
+    {
+     "text": " Démarrer avec Windows Gérez les applications au démarrage dans les Paramètres de Windows.",
+     "box": {
+      "x": 316,
+      "y": 464,
+      "w": 818.7,
+      "h": 69.3
+     },
+     "glyph": {
+      "x": 334.7,
+      "y": 488.6,
+      "w": 20,
+      "h": 28.6
+     },
+     "title": null,
+     "updates": false
+    },
+    {
+     "text": " Afficher l’icône PowerTamer dans la zone de notification La visibilité de l’icône de notification ne peut pas être modifiée.",
+     "box": {
+      "x": 316,
+      "y": 537.3,
+      "w": 818.7,
+      "h": 69.3
+     },
+     "glyph": {
+      "x": 334.7,
+      "y": 561.9,
+      "w": 20,
+      "h": 28.6
+     },
+     "title": null,
+     "updates": false
+    },
+    {
+     "text": " Ce build ne se met pas à jour lui-même Les builds locaux et ceux des pull requests ne sont pas publiés comme versions. Installez une version publiée pour rece",
+     "box": {
+      "x": 316,
+      "y": 662.6,
+      "w": 818.7,
+      "h": 69.3
+     },
+     "glyph": {
+      "x": 334.7,
+      "y": 687.3,
+      "w": 20,
+      "h": 28.6
+     },
+     "title": null,
+     "updates": true
+    },
+    {
+     "text": " Version 0.1.0-local",
+     "box": {
+      "x": 316,
+      "y": 787.9,
+      "w": 818.7,
+      "h": 69.3
+     },
+     "glyph": {
+      "x": 334.7,
+      "y": 812.6,
+      "w": 20,
+      "h": 28.6
+     },
+     "title": null,
+     "updates": false
+    },
+    {
+     "text": " Commit e201551",
+     "box": {
+      "x": 316,
+      "y": 861.3,
+      "w": 818.7,
+      "h": 69.3
+     },
+     "glyph": {
+      "x": 334.7,
+      "y": 885.9,
+      "w": 20,
+      "h": 28.6
+     },
+     "title": null,
+     "updates": false
+    },
+    {
+     "text": " Canal Build local",
+     "box": {
+      "x": 316,
+      "y": 934.6,
+      "w": 818.7,
+      "h": 69.3
+     },
+     "glyph": {
+      "x": 334.7,
+      "y": 959.2,
+      "w": 20,
+      "h": 28.6
+     },
+     "title": null,
+     "updates": false
+    },
+    {
+     "text": " Rétablir les valeurs par défaut Remet chaque paramètre de cette page à sa valeur par défaut. Rétablir",
+     "box": {
+      "x": 316,
+      "y": 1071.9,
+      "w": 818.7,
+      "h": 69.3
+     },
+     "glyph": {
+      "x": 334.7,
+      "y": 1096.6,
+      "w": 20,
+      "h": 28.6
+     },
+     "title": null,
+     "updates": false
+    }
+   ],
+   "updatesPhase": "unavailable",
+   "updatesText": " Ce build ne se met pas à jour lui-même Les builds locaux et ceux des pull requests ne sont pas publiés comme versions. Installez une version publiée pour recevoir les mises à jour.",
+   "modeShown": false,
+   "live": "Ce build ne se met pas à jour lui-même"
+  }
+ ]
+}
