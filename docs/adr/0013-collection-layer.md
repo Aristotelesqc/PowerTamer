@@ -25,6 +25,11 @@ process policy. The settings window and any widget render observations from the 
   continuous active-curve demand, freshness, suspend teardown, bounded history, provider budgets,
   and sensor redaction.*
 
+*Extended on 2026-12-19 by [ADR 0037](0037-processor-graphics-observation.md) (§§1–2): new
+sources for CPU frequency, parked state and topology, memory and system counts, and a
+vendor-neutral GPU baseline; signal selection, accepted rate and a hardware description read. All
+rules of this ADR stand.*
+
 ## Decision
 
 ### 1. Sources
