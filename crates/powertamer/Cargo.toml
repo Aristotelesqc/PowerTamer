@@ -16,7 +16,7 @@ powertamer-contracts = { path = "../powertamer-contracts" }
 unic-langid = "=0.9.6"
 minisign-verify = "=0.3.2"
 serde = { version = "=1.0.230", features = ["derive"] }
-serde_json = "=1.0.157"
+serde_json = { version = "=1.0.157", features = ["raw_value"] }
 tokio = { version = "=1.54.1", features = ["rt", "sync", "time"] }
 # Reads the update archive (ADR 0009 §3): stored and deflate entries only, pure-Rust inflate.
 zip = { version = "=9.10.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }
