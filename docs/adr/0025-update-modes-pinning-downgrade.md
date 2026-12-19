@@ -22,6 +22,16 @@ The owner will run `dev` builds as the installed application. They want to stay 
 `dev` becomes broken. With one build on the channel and a strict no-rollback rule, a broken `dev`
 build leaves no safe, supported way back except a manual reinstall.
 
+
+*Amended by [ADR 0035](0035-command-line-client.md) (2026-12-19), decision 5C: §4's installer exit code 2 now means that the manual
+installer hook aborted for one of the reasons ADR 0035 §§5 and 11 list: failed pre-checks (an
+automatic update holds `update.lock`, or a `powertamer.exe` or `powertamer-ui.exe` of the install
+folder runs in another Windows session), a refusal other than `restoration_not_clean`, an
+`install_stop` value that stops before the core has ended, an exclusive lock still refused, or a
+core that survives termination; and a manual install's hook,
+not the updater, starts again a core it ended, except when an automatic update took the lock, which
+restarts it itself. The rule that a core asked to close is never left stopped stands.*
+
 ## Decision
 
 ### 1. Three user-facing update modes

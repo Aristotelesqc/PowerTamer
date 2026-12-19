@@ -32,12 +32,12 @@ marks a change that is accepted but not yet in effect.
 | [0001](0001-ui-stack.md) Settings window stack | accepted | Partially superseded by 0017 (Decision, Icons row); partially superseded by 0023 (Context, settings-window wording) |
 | [0002](0002-css-architecture.md) CSS architecture | accepted | Partially superseded by 0017 (Decision, icon paragraph, for symbol glyphs only); amended by 0026 (Decision, versioned primitives only: one stylesheet per version, `index.css` imports the selected one) |
 | [0003](0003-interface-language.md) Interface language | accepted | Open library and format question settled by 0010 |
-| [0004](0004-tier-state-machine.md) Tier state machine | accepted | Amended by 0008, 0013, 0014, 0015 (alignment notes in Context); partially superseded by 0016 (§1 default `Active` baseline, through 0016 §7); conditionally amended by 0011 (§1 Away display policy and HPD, once 0011's replacement ships) |
-| [0005](0005-mutation-journal.md) Mutation journal | accepted | Extended by 0016 (persistent mutations beyond monitors, including the Deferred section); amended by 0012 (§2, optional `connection` evidence); partially superseded by 0012 (§3, restore-only exception for a missing exact identity); partially superseded by 0016 (§6, uninstall deletion default); partially superseded by 0019 (§§3–4, recovery evidence); partially superseded by 0030 (scoped interactive exception: user-confirmed, position-only layout edits create no restore ownership while existing records, fences, and recovery priority remain in force); conditionally amended by 0011 (Context, §1 model exceptions, §3 quirk trigger, §7 model fields, once 0011's replacement ships) |
-| [0006](0006-contracts-protocol-mock.md) Contracts, protocol, mock | accepted | Partially superseded by 0007 (Context, separate elevated executable; also scopes the §4 sole-journal statement to v0.1 monitors); amended by 0008, 0013, 0014, 0015 (alignment notes); partially superseded by 0016 (§4, sole-journal statement scoped to v0.1 monitors); partially superseded and extended by 0018 (§2 mock pipe naming and session-ID fallback; extends §§2, 3, 5); partially superseded by 0019 (§3 badge precedence and tray menu); partially superseded and extended by 0020 (§§1, 3 closed value sets; extends §1 keep-awake observations, §2 write outcomes); partially superseded and extended by 0022 (§5 UI-side mock prohibition, for unpromoted exploratory content only; extends §2 mock handshake); extended by 0030 (`monitors` layout write action, typed outcomes, conformance mock support, and monitor-gate fencing); amended by 0032 (alignment note: active `lighting` section); conditionally amended by 0011 (§1 monitor off command, §5 fixtures, once 0011's replacement ships) |
+| [0004](0004-tier-state-machine.md) Tier state machine | accepted | Amended by 0008, 0013, 0014, 0015 (alignment notes in Context); partially superseded by 0016 (§1 default `Active` baseline, through 0016 §7); conditionally amended by 0011 (§1 Away display policy and HPD, once 0011's replacement ships); amended by 0035 (startup resolution: `--start-paused` resolves the first tier as paused) |
+| [0005](0005-mutation-journal.md) Mutation journal | accepted | Extended by 0016 (persistent mutations beyond monitors, including the Deferred section); amended by 0012 (§2, optional `connection` evidence); partially superseded by 0012 (§3, restore-only exception for a missing exact identity); partially superseded by 0016 (§6, uninstall deletion default); partially superseded by 0019 (§§3–4, recovery evidence); partially superseded by 0030 (scoped interactive exception: user-confirmed, position-only layout edits create no restore ownership while existing records, fences, and recovery priority remain in force); conditionally amended by 0011 (Context, §1 model exceptions, §3 quirk trigger, §7 model fields, once 0011's replacement ships); extended by 0035 (§4 shared quit routine with outcome and `require_clean`); partially superseded by 0035 (§§2, 3, 6 command names become `pwrtmr restore-owned` and `pwrtmr forget`) |
+| [0006](0006-contracts-protocol-mock.md) Contracts, protocol, mock | accepted | Partially superseded by 0007 (Context, separate elevated executable; also scopes the §4 sole-journal statement to v0.1 monitors); amended by 0008, 0013, 0014, 0015 (alignment notes); partially superseded by 0016 (§4, sole-journal statement scoped to v0.1 monitors); partially superseded and extended by 0018 (§2 mock pipe naming and session-ID fallback; extends §§2, 3, 5); partially superseded by 0019 (§3 badge precedence and tray menu); partially superseded and extended by 0020 (§§1, 3 closed value sets; extends §1 keep-awake observations, §2 write outcomes); partially superseded and extended by 0022 (§5 UI-side mock prohibition, for unpromoted exploratory content only; extends §2 mock handshake); extended by 0030 (`monitors` layout write action, typed outcomes, conformance mock support, and monitor-gate fencing); amended by 0032 (alignment note: active `lighting` section); conditionally amended by 0011 (§1 monitor off command, §5 fixtures, once 0011's replacement ships); amended and extended by 0035 (§§1–2 `core.quit`, `core.open_ui`, saved snapshots, `pwrtmr` client, internal channel, new reasons, `log.line`; §3 second-launch rule only for a launch without arguments, `second_launch` setting) |
 | [0007](0007-elevated-helper.md) Elevated helper | accepted | — |
 | [0008](0008-process-rules.md) Process rules | accepted | Amended by 0014 and 0015 (§6) |
-| [0009](0009-releases-channels-updater.md) Releases and updater | accepted | Partially superseded by 0007 (Context, §3 helper packaging and trust boundary); partially superseded by 0016 (§3 drain and schema ceilings cover every journal); partially superseded by 0019 (§3 hard safety gate 4); partially superseded and extended by 0021 (§2 activation staging and the tied §1 bump rules, until the first official release; extends §1 build identity and §2 promotions); amended by 0025 (§2 `dev-channel` keeps the latest 10 builds; §3 update modes and user-confirmed downgrade); amended by 0027 (§3 channel switching and signed manifest capabilities); narrowly amended by 0029 (§3 explicit `local` -> signed channel transition waives only `non_release_build` / running-version comparison); amended by 0034 (§3 install directory is the installer's recorded folder, swap limited to `files[]`, package stays the ZIP); amended by 0036 (§3 checks while a build is staged, a refused install keeps it staged, strict `capabilities` identifiers, `update_disk_full` and `update_file_error` for local file failures, `SHA256SUMS.txt` not read by the updater) |
+| [0009](0009-releases-channels-updater.md) Releases and updater | accepted | Partially superseded by 0007 (Context, §3 helper packaging and trust boundary); partially superseded by 0016 (§3 drain and schema ceilings cover every journal); partially superseded by 0019 (§3 hard safety gate 4); partially superseded and extended by 0021 (§2 activation staging and the tied §1 bump rules, until the first official release; extends §1 build identity and §2 promotions); amended by 0025 (§2 `dev-channel` keeps the latest 10 builds; §3 update modes and user-confirmed downgrade); amended by 0027 (§3 channel switching and signed manifest capabilities); narrowly amended by 0029 (§3 explicit `local` -> signed channel transition waives only `non_release_build` / running-version comparison); amended by 0034 (§3 install directory is the installer's recorded folder, swap limited to `files[]`, package stays the ZIP); amended by 0036 (§3 checks while a build is staged, a refused install keeps it staged, strict `capabilities` identifiers, `update_disk_full` and `update_file_error` for local file failures, `SHA256SUMS.txt` not read by the updater); amended by 0035 (§1 `pwrtmr --version`; §3 `pwrtmr` takes no `update.lock`, step 3 runs the shared quit routine in process, `update_stop=quit_anyway` level) |
 | [0010](0010-message-catalogs.md) Message catalogs | accepted | — |
 | [0011](0011-monitor-capabilities.md) Monitor capabilities | accepted; its replacement and the amendments it makes take effect only once that replacement ships | Extended by 0030 (interactive position-only Windows layout writes via `SetDisplayConfig` under strict recovery admission/dispatch priority and coexistence qualification); partially superseded immediately by 0031 (§1 last bullet second paragraph and §2 storage sentence: Windows facts, read-only per-code VCP probes under separate `probe_consent` and §§3, 5 guards, and local storage; §1 capabilities-string ban widened to high-level calls and user requests; `0xD6`/`0x10` writes, §2 learning, §§3–5, and storage/privacy stand) |
 | [0012](0012-connector-scoped-monitor-recovery.md) Connector-scoped recovery | accepted | Amended by 0019 (Consequences and §2, hardware result and exact-identity follow-up timing) |
@@ -53,15 +53,16 @@ marks a change that is accepted but not yet in effect.
 | [0022](0022-mock-profiles.md) Mock profiles | accepted | Extended by 0028 (§§1–3, explicit in-app conformance/exploratory launcher in developer mode); extended by 0029 (§§1–3, manifest-constrained profile selection for multi-source preview comparisons) |
 | [0023](0023-main-application-interface.md) Main application interface | accepted | — |
 | [0024](0024-tray-menu-composition.md) Tray menu composition | proposed, not in force | — (builds on 0003, 0006 §3 as partially superseded by 0019, and 0018; supersedes nothing) |
-| [0025](0025-update-modes-pinning-downgrade.md) Update modes, pinning and downgrade | accepted | Amended by 0027 (§3 retained-list selection requires developer mode and the revert confirmation discloses a Stable target without the interface) |
+| [0025](0025-update-modes-pinning-downgrade.md) Update modes, pinning and downgrade | accepted | Amended by 0027 (§3 retained-list selection requires developer mode and the revert confirmation discloses a Stable target without the interface); amended by 0035 (§4 installer code 2 meaning; a manual install's hook restarts a core it ended) |
 | [0026](0026-component-version-selection.md) Build-time selection of component versions | accepted | — |
 | [0027](0027-developer-mode-gates-channel-switching.md) Developer mode gates channel switching | accepted | Extended by 0028 (`developer_mode` on mock-capable real cores also gates the in-app mock launcher); extended by 0029 (`developer_mode` also gates the Preview Manager without granting silent approval, and gates `Dev` target selection in explicit `local` -> signed transitions) |
 | [0028](0028-in-app-mock-launcher.md) In-app isolated mock launcher | accepted | Extended by 0029 (§§1–5, Preview Manager multi-source `pt-build` orchestration, two-stage approval, identity-derived comparison tags, and `update.lock` independence) |
 | [0029](0029-pr-mock-preview-launcher.md) Build manager, multi-source mock preview launcher, and dual-mode installation | accepted | Amended by 0034 (§5 install directory, and how §§3–4 read `bin\`) |
 | [0030](0030-monitor-layout-write.md) Monitor layout write | accepted | — |
 | [0031](0031-monitor-facts-and-vcp-probes.md) Monitor facts and VCP support probes | accepted | — |
-| [0032](0032-openrgb-lighting-rules.md) OpenRGB lighting rules | accepted | — |
-| [0034](0034-update-in-installer-folder.md) Updates in the installer's folder | accepted | — |
+| [0032](0032-openrgb-lighting-rules.md) OpenRGB lighting rules | accepted | Amended by 0035 (§6 stop intent in the shared routine) |
+| [0034](0034-update-in-installer-folder.md) Updates in the installer's folder | accepted | Amended by 0035 (Context installer hook ordered stop, restart and uninstall restore; §2 `files[]` may name `cli\pwrtmr.exe`) |
+| [0035](0035-command-line-client.md) Command-line interpreter `pwrtmr.exe` | accepted | — |
 | [0036](0036-updater-staged-build-and-capability-names.md) Staged builds and capability names | accepted | — |
 
 ## Process and repository
@@ -183,7 +184,8 @@ marks a change that is accepted but not yet in effect.
   non-contradicting connection and EDID evidence, and no other known instance of the same model in
   configuration or the journal (opted-out ones included). A non-On pre-read and an On read-back on
   the same handle are necessary, not sufficient. A record without connection evidence recovers by
-  exact identity only, and offline `--restore-owned` always requires exact identity.
+  exact identity only, and offline restore (`pwrtmr restore-owned` under ADR 0035, today
+  `--restore-owned`) always requires exact identity.
   [ADR 0012 §2](0012-connector-scoped-monitor-recovery.md#2-restore-when-the-exact-instance-is-missing)
 - After a recorded disappearance of the exact instance in the same unresolved Off lineage, its
   fresh return on an active display path may resolve recovery as `resolved_by_active_path`
@@ -464,6 +466,82 @@ marks a change that is accepted but not yet in effect.
   real pipe/`dev-*`/the installed program). Previews never hold `update.lock`, fence on `updating_draining`/shutdown,
   and follow ADR 0028 §5 breakaway rules.
   [ADR 0029 §§1, 3–4](0029-pr-mock-preview-launcher.md#3-preview-manager-cfgpowertamer_mock--developer_mode-298-299)
+- **Command line (`pwrtmr.exe`, #341).** Accepted, not implemented yet; claims 1–11 of ADR 0035
+  are unverified. `pwrtmr.exe` is a console command-line interpreter with no engine logic: no
+  validation, journal, monitor, tier or lock code, and no direct read or write of PowerTamer's
+  configuration, journal or log files; it writes no file, takes no `update.lock` and inherits no
+  handle into a core. `powertamer.exe` stays the only engine and the only process the settings
+  window connects to; `pwrtmr` launches and peer-checks only the install folder's
+  `powertamer.exe`, never one found through `PATH`. A command runs online over the session pipe as
+  a same-session local client or, when no pipe answers, through `powertamer.exe --request`, a
+  one-request internal channel that takes the shared `update.lock` first and never starts a core.
+  That channel writes saved state only when no core of this user runs in any session: while this
+  session's core holds the singleton it answers `core_not_answering` (writes retry, then exit 10),
+  and while another session's core runs, writes answer `config_locked`. A write never falls back to
+  standalone once a pipe has answered. Only `section.get`/`section.list` on saved settings,
+  `logs path`/`show` and `core.status` answer from the files while a core does not answer, marked
+  `source: "saved"`. `--mock-pipe` (non-stable builds only) never runs standalone and never posts
+  `WM_CLOSE`. [ADR 0035 §§1–4, 8](0035-command-line-client.md#1-roles-pwrtmrexe-interprets-powertamerexe-decides)
+- No `pwrtmr` command shows or focuses a window unless that is its stated purpose (`open`,
+  `start --open`); an action whose purpose is a visible effect (`monitors.identify`) never takes
+  focus. Machine output is language-neutral `key=value` (or `--json`) with one exit-code table for
+  every command; codes, keys and grammar are a fixed contract.
+  [ADR 0035 §§1, 8](0035-command-line-client.md#8-command-grammar-output-and-exit-codes)
+- One quit routine serves the tray, `WM_CLOSE`, `core.quit` and the updater and reports its
+  restoration outcome; with `require_clean` it refuses and keeps running when restoration is not
+  clean, unless a joined request asked for a plain quit, which still exits and keeps unresolved
+  records. The updater uses `require_clean`, or, for an automatic update under
+  `update_stop=quit_anyway`, an in-process `require_swap_safe` level (never a pipe parameter) that
+  still refuses on a DDC worker in flight or a settings window that did not exit; it never uses
+  `WM_CLOSE` or termination. Under ADR 0032 §6, the initiating stop fixes lighting intent through joins.
+  A committed user quit attempts one owed base load by default. Installer requests
+  (`--installer-stop` on both attempts, `installer_stop: true` on the pipe), automatic update
+  drains and unclassified `WM_CLOSE` keep the debt by default. A refused exit sends nothing.
+  Console ownership, #383/#384, the quit budget and separate uninstall cleanup (#364) still apply.
+  [ADR 0035 §5](0035-command-line-client.md#5-quit)
+- The manual installer and uninstaller hook first aborts with code 2, having stopped nothing, if
+  an automatic update holds `update.lock` or a `powertamer.exe` or `powertamer-ui.exe` of the
+  install folder runs in another Windows session. It then stops this session's core before taking
+  the exclusive `update.lock`, deciding by whether the process ended: clean quit; a plain quit only
+  after `restoration_not_clean` (any other refusal, such as `update_in_progress` or
+  `quit_in_progress`, aborts with code 2); `WM_CLOSE`; termination of the install folder's
+  `powertamer.exe` and `powertamer-ui.exe` in its own session only. `install_stop` (default
+  `escalate`, also when it cannot be read) stops after `WM_CLOSE` (`no_terminate`) or after the clean
+  quit (`clean_only`), with code 2 if the core still runs. It waits 5 s for the install folder's
+  `pwrtmr.exe` processes and terminates those left in its session only under `escalate` (otherwise
+  code 2), then takes the exclusive lock and aborts with code 2 if it cannot. It starts again a core
+  it ended (`pwrtmr start --no-wait`, after releasing the lock, after a completed install or any
+  code-2 abort), except when an automatic update took the lock, which restarts it. At uninstall it
+  runs `pwrtmr restore-owned` (ADR 0005 §6 outcomes) before taking the exclusive lock. Termination
+  relies on atomic writes (claim 10) and the restarted core's token and job on claim 11, both
+  unverified. [ADR 0035 §§5, 11](0035-command-line-client.md#5-quit)
+- `pwrtmr` replaces the offline flags of `powertamer.exe` (`restore-owned`, `forget`, `uninstall`,
+  `autostart`, monitor opt-in, keep-awake), which leave its user-facing surface in #358;
+  `powertamer.exe` keeps no arguments (second launch opens the window, or does nothing only with a visible tray icon
+  and `second_launch=nothing`), `--background`, `--request`, `--version`, the location and mock options,
+  and the internal `--start-paused`. `pwrtmr.exe` ships in a `cli\` subfolder added to the user's
+  `PATH` (`cli_on_path`, source of truth `HKCU\Environment`).
+  [ADR 0035 §§6, 9, 11, 13](0035-command-line-client.md#9-what-powertamerexe-keeps-on-its-own-command-line)
+- Every behavior the ADR decides is a user setting with the decision as default (`install_stop`,
+  `update_stop`, `cli_output`, `cli_timeout` advanced without interface control; `cli_on_path`,
+  `second_launch` in Settings), except those decision 6 keeps fixed: background by default, exit
+  codes, keys and grammar, the safety limits, internal mechanisms and the agent-use rule.
+  `cli_output` never changes redirected output. `cli_timeout` takes 5 to 300 s, never below 30 s
+  for `quit`, and never changes the wait for a first answer. Decision 6 also keeps fixed the shell's
+  grammar and batch format and the parity rule. A hidden tray icon always preserves the manual
+  second-launch path to Settings. Current logon and maintenance starts use `--background`
+  and never open a window. A legacy installer restart without `pwrtmr.exe` or an owned
+  logon task awaiting migration still launches without arguments and can open Settings.
+  Preserve disabled state and reject foreign tasks and unexpected arguments.
+  [ADR 0035 §13](0035-command-line-client.md#13-settings-the-decisions-above-are-defaults)
+- Parity: everything the settings window or the tray does that changes PowerTamer's state, starts
+  an operation or reads its data goes through a contract field or action (or an offline method),
+  so `pwrtmr` reaches it; exceptions are window presentation, development-only paths and listed
+  desktop helpers. A deterministic CI check (#393, not yet written) is to enforce it; until #393
+  lands, `identify_monitors` still runs in the settings window's process. Every new feature names its
+  contract fields and actions. `pwrtmr shell` runs the same commands interactively or in batch
+  (#394). Using the command line never replaces testing the interface by clicking it.
+  [ADR 0035 §§10, 14–15](0035-command-line-client.md#14-parity-with-the-interface-the-command-line-grows-with-every-feature)
 
 ## Updates
 
@@ -481,7 +559,8 @@ marks a change that is accepted but not yet in effect.
   installed program files and may sit in its subfolders, never swapped and never loaded as code
   (except the supervisor copy run from `updates\`). The swap, `.prev` backup and rollback cover only
   the signed `files[]` set, which names only files the installer installs (today `powertamer.exe`
-  and `powertamer-ui.exe`); any other entry, including a subfolder or a path leaving the folder,
+  and `powertamer-ui.exe`); the only subfolder entry allowed is `cli\pwrtmr.exe` ([ADR 0035](0035-command-line-client.md)
+  decision 3D); any other subfolder or a path leaving the folder
   makes the package `update_archive_invalid`, and the uninstaller and data folders are never
   touched. `update.lock`, staging, `.prev` and the supervisor copy stay in
   `%LOCALAPPDATA%\PowerTamer\updates\`, which must share the install folder's volume (otherwise

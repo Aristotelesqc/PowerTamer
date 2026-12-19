@@ -81,6 +81,15 @@ install folder. `update.lock`, `update-tx.json`, staging, the supervisor copy an
 (otherwise `install_location_unsupported`). The update package stays the ZIP; every other §3 rule
 stands.*
 
+
+*Amended by [ADR 0035](0035-command-line-client.md) (2026-12-19): §1's build-identity surfaces include `pwrtmr --version`. In §3,
+`pwrtmr.exe` takes no `update.lock` (the `powertamer.exe` it launches does), install step 3 runs
+the shared quit routine in process instead of signalling `WM_CLOSE` and keeps its keep-awake
+hand-off, and, for an automatic update under the user setting `update_stop=quit_anyway`, step 3
+runs the routine at the in-process `require_swap_safe` level (not a pipe parameter), which accepts
+a restoration that is not clean but still aborts on a DDC worker in flight or a settings window
+that did not exit; the updater never uses `WM_CLOSE` or termination. `pwrtmr.exe` is one more file the swap replaces. Every other §3
+rule, including the exclusive lock and the hard safety gates, stands.*
 *Amended by [ADR 0036](0036-updater-staged-build-and-capability-names.md) (2026-12-18): in §3, a
 check may run while a build is `available` or `staged` (never during an install); a newer build
 replaces the staged one only once it is verified and staged, the per-channel high-water marks

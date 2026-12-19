@@ -14,6 +14,12 @@
   update), for OpenRGB profile loads only (§§5–6). All other ADR 0016 rules stand.
 - Issues: #70 (OpenRGB integration), #59, #13, #36, #364, #382, #383, #384, #385
 
+*Amended by [ADR 0035 §5](0035-command-line-client.md#5-quit) (2026-12-19) for §6 only.
+The user quit rule for `core.quit` applies to a user request. The installer hook's marked
+requests and the updater's in-process drain follow the maintenance rule even though they
+share the routine. Unclassified `WM_CLOSE` also follows that rule. The console guard,
+settings, bounded wait, journal and separate uninstall cleanup remain in force.*
+
 ## Context
 
 The owner runs OpenRGB and the PC lights stay on all night while the displays are off. He wants
