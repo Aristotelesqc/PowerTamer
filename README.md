@@ -11,6 +11,8 @@ the checks that passed and failed.
 
 ## Runs
 
+- [Lighting #307 at f497d26](pr-307/f497d26/MANIFEST.md) with a pending restore outside the console session, French dark and English light.
+
 - [pr-338/e448492](pr-338/e448492/) - Navigation motion in the release build after the duration-parsing fix: pill 600 ms and page entrance 250 ms in light and dark, fast repeated navigation, frame strips, per-frame traces and window captures. [Details](pr-338/e448492/MANIFEST.md).
 
 - [pr-338/80aa948](pr-338/80aa948/) - Navigation motion in native WebView2: as built the pill and page entrance do not play (duration tokens minified to seconds, parsed as milliseconds); frame strips and real-time traces with the tokens overridden show the intended motion, fast repeated navigation and reduced motion. [Details](pr-338/80aa948/MANIFEST.md).

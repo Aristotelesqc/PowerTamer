@@ -1,0 +1,15 @@
+diff --git a/crates/powertamer/src/mock.rs b/crates/powertamer/src/mock.rs
+index 1c3d95f..7f35186 100644
+--- a/crates/powertamer/src/mock.rs
++++ b/crates/powertamer/src/mock.rs
+@@ -446,8 +446,8 @@ fn mock_lighting(scenario: Scenario) -> Value {
+         json!({
+             "server": "reachable", "protocol_version": 6, "active_profile_supported": true,
+             "profiles": ["Rainbow", "Static white", "All off", "Gaming"],
+-            "last_load": null, "active_profile": null, "restore_owed": false, "last_capture": null,
+-            "console": true, "displays": "on",
++            "last_load": null, "active_profile": null, "restore_owed": true, "last_capture": null,
++            "console": false, "displays": "unknown",
+         })
+     } else {
+         json!({
