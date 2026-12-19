@@ -11,6 +11,8 @@ the checks that passed and failed.
 
 ## Runs
 
+- [Cooling #285](pr-285/03c6ce1/) and [Lighting #307](pr-307/86aabeb/) in a composed native mock. Add menu, split and modal curve editors, keyboard capture and return after clearing the base profile.
+
 - [pr-307/27e1db5](pr-307/27e1db5/) - Lighting page in the native mock: OpenRGB reachable, capture succeeded, unreachable. Restore owed and failed capture cannot be produced by the mock. [Details](pr-307/27e1db5/MANIFEST.md).
 
 - [pr-289/1303371](pr-289/1303371/) - Native check composed with #301 on the real core: disclosure opened by pointer, drawing switch, keyboard fold, reopen, Identify in dark and in app-light under dark Windows, five pages at a maximized 4K window. [Details](pr-289/1303371/MANIFEST.md).
