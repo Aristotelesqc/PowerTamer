@@ -90,9 +90,9 @@ export function duplicateKeys(input) {
   return [...duplicates];
 }
 
-function indexOf(input) {
+function indexOf(input, side) {
   const duplicates = duplicateKeys(input);
-  if (duplicates.length) throw new TypeError(`duplicate scenario / invariant: ${duplicates.join(', ')}`);
+  if (duplicates.length) throw new TypeError(`duplicate scenario / invariant: ${duplicates.join(', ')} (in the ${side} run)`);
   const map = new Map();
   for (const report of reportsOf(input)) {
     for (const result of report.results) map.set(`${report.scenario}\u0000${result.invariant}`, { report, result });
@@ -104,8 +104,8 @@ function indexOf(input) {
 // worst measured shifts of two runs may differ before they are called different;
 // it defaults to the larger of the two tolerances.
 export function compare(left, right, { slack } = {}) {
-  const a = indexOf(left);
-  const b = indexOf(right);
+  const a = indexOf(left, 'left');
+  const b = indexOf(right, 'right');
   const matched = [];
   const differences = [];
   for (const [key, one] of a) {

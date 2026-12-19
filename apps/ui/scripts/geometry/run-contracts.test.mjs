@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
-import { readFileSync, readdirSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
+import { CONTRACTS } from './contracts.mjs';
 import { createGeometryCore } from './core.mjs';
 import { duplicateRun, settleRun } from './run-contracts.mjs';
 
@@ -48,7 +49,8 @@ test('two reports of one run that share a scenario and invariant fail the run', 
 });
 
 const scripts = new URL('../', import.meta.url);
-const hosts = readdirSync(scripts).filter((name) => name.endsWith('.contract.playwright.js'))
+// Every host the runner composes, not only the *.contract.playwright.js files.
+const hosts = [...new Set(CONTRACTS.map(({ host }) => host))]
   .map((name) => ({ name, code: readFileSync(new URL(name, scripts), 'utf8') }));
 
 test('the settings fixture marks a scenario applied only once it has been applied', () => {
@@ -65,7 +67,9 @@ test('contracts open destinations by route id and wait until that route is curre
   for (const { name, code } of hosts) {
     assert.doesNotMatch(code, /(nav|drawer)\.getByRole\('button', \{ name[^}]*\}\)\.click\(\)/, `${name} clicks a destination by its label`);
     assert.doesNotMatch(code, /getByRole\('button'\)\.nth\([^)]*\)\.click\(\)/, `${name} clicks a destination by its position`);
-    const clicks = [...code.matchAll(/(\w+)\.locator\(([`'])\[data-route-id="([^"]+)"\](?::visible)?\2\)\.click\(\);\n(.*)\n/g)];
+    const clicks = [...code.matchAll(/(\w+)\.locator\(([`'])\[data-route-id="([^"]+)"\](?::visible)?\2\)\.click\([^)]*\);\r?\n(.*)\r?\n/g)];
+    const routeClicks = code.match(/\[data-route-id="[^"]+"\](?::visible)?[`']\)\.click\(/g) ?? [];
+    assert.equal(clicks.length, routeClicks.length, `${name}: a route click is written in a form this check cannot read`);
     for (const [, scope, , route, next] of clicks) {
       if (scope === 'drawer') continue; // the drawer closes on selection; the heading proves the page
       assert.ok(next.includes(`[data-route-id="${route}"][aria-current="page"]`), `${name}: a click on ${route} waits until it is current`);

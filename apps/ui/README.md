@@ -306,7 +306,9 @@ raises an uncaught error, even if every invariant passed. A contract that throws
 reports it had measured. Two reports of one run that share a scenario and an invariant fail the run
 (`unique-report-ids`); a second run of a host gives its reports their own ids (`select-card-fr` passes
 `variant: 'system-fr'`). Contracts open a destination by its route id (`data-route-id`) and wait until it is
-the current page (`aria-current="page"`) before measuring. CI runs it on the Windows runner and uploads the
+the current page (`aria-current="page"`) before measuring; the rail marks a settings sub-page's parent as current, so a
+click on that parent from one of its sub-pages also waits on the page's own content, and a drawer click waits on the new
+heading since the drawer closes on selection. CI runs it on the Windows runner and uploads the
 folder as the `geometry-report` artifact.
 
 ```powershell

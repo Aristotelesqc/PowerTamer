@@ -89,7 +89,7 @@ async (page, { geometry, revision, command, artifactDir } = {}) => {
       const frame = document.querySelector('.rr-viewport iframe');
       const href = frame?.contentWindow?.location.href ?? '';
       return href.includes('settings-pages.html') && href.includes(`scenario=${id}`)
-        && frame.contentDocument?.documentElement.dataset.scenarioApplied === id;
+        && frame.contentDocument?.documentElement?.dataset.scenarioApplied === id;
     }, scenario);
     await preview.getByRole('main').getByRole('heading', { level: 1 }).waitFor();
   }
