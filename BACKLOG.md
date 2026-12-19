@@ -13,11 +13,11 @@ Areas: [core](#area-core) · [monitors](#area-monitors) · [cpu](#area-cpu) · [
 | Status | Open issues |
 | --- | ---: |
 | [blocked](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissue+is%3Aopen+label%3Astatus%3Ablocked) | 2 |
-| [review](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissue+is%3Aopen+label%3Astatus%3Areview) | 8 |
-| [in-progress](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissue+is%3Aopen+label%3Astatus%3Ain-progress) | 32 |
+| [review](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissue+is%3Aopen+label%3Astatus%3Areview) | 9 |
+| [in-progress](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissue+is%3Aopen+label%3Astatus%3Ain-progress) | 29 |
 | [ready](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissue+is%3Aopen+label%3Astatus%3Aready) | 1 |
 | [verified](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissue+is%3Aopen+label%3Astatus%3Averified) | 0 |
-| [backlog](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissue+is%3Aopen+label%3Astatus%3Abacklog) | 127 |
+| [backlog](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissue+is%3Aopen+label%3Astatus%3Abacklog) | 129 |
 | unclassified | 0 |
 
 ## Priority
@@ -183,10 +183,10 @@ Parent issues and their open sub-issues (one level deep). The counts come from G
   - [#333](https://github.com/Aristotelesqc/PowerTamer/issues/333) RenderRail: run the workbench against the isolated WebView2 mock window · backlog · no priority
 
 - [#239](https://github.com/Aristotelesqc/PowerTamer/issues/239) Implement the shared demand-driven collection layer (ADR 0013) · in-progress · p1 · 0/5 sub-issues closed
-  - [#396](https://github.com/Aristotelesqc/PowerTamer/issues/396) ADR 0037: Processor and Graphics observation sources and live contract (extends ADR 0013) · in-progress · no priority
-  - [#398](https://github.com/Aristotelesqc/PowerTamer/issues/398) Collection source: per-logical-processor CPU load, frequency and parking, reusable by the tier engine · in-progress · no priority
-  - [#399](https://github.com/Aristotelesqc/PowerTamer/issues/399) Collection source: processor topology and memory · in-progress · no priority
+  - [#396](https://github.com/Aristotelesqc/PowerTamer/issues/396) ADR 0037: Processor and Graphics observation sources and live contract (extends ADR 0013) · review · no priority
   - [#397](https://github.com/Aristotelesqc/PowerTamer/issues/397) Collection: per-connection telemetry subscriptions with signal selection, rate and hardware description · backlog · no priority
+  - [#398](https://github.com/Aristotelesqc/PowerTamer/issues/398) Collection source: per-logical-processor CPU load, frequency and parking, reusable by the tier engine · backlog · no priority
+  - [#399](https://github.com/Aristotelesqc/PowerTamer/issues/399) Collection source: processor topology and memory · backlog · no priority
   - [#400](https://github.com/Aristotelesqc/PowerTamer/issues/400) Collection source: vendor-neutral GPU load and memory (DXGI and PDH) · backlog · no priority
 
 - [#295](https://github.com/Aristotelesqc/PowerTamer/issues/295) Monitors module, phase 2 · backlog · p1 · 0/2 sub-issues closed
@@ -224,6 +224,7 @@ Label [area:core](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissu
 | [#70](https://github.com/Aristotelesqc/PowerTamer/issues/70) Optional OpenRGB integration: load lighting profiles with PowerTamer profiles and tiers | review | p3 | — | [#306](https://github.com/Aristotelesqc/PowerTamer/pull/306), [#307](https://github.com/Aristotelesqc/PowerTamer/pull/307) | — |
 | [#341](https://github.com/Aristotelesqc/PowerTamer/issues/341) ADR: command-line client of the running core (extends ADR 0006) | review | — | [#340](https://github.com/Aristotelesqc/PowerTamer/issues/340) | [#360](https://github.com/Aristotelesqc/PowerTamer/pull/360) | — |
 | [#352](https://github.com/Aristotelesqc/PowerTamer/issues/352) Updater: check and download over WinHTTP with verification | review | — | [#57](https://github.com/Aristotelesqc/PowerTamer/issues/57) | [#365](https://github.com/Aristotelesqc/PowerTamer/pull/365), [#386](https://github.com/Aristotelesqc/PowerTamer/pull/386), [#388](https://github.com/Aristotelesqc/PowerTamer/pull/388) | enhancement |
+| [#396](https://github.com/Aristotelesqc/PowerTamer/issues/396) ADR 0037: Processor and Graphics observation sources and live contract (extends ADR 0013) | review | — | [#239](https://github.com/Aristotelesqc/PowerTamer/issues/239) | [#407](https://github.com/Aristotelesqc/PowerTamer/pull/407) | — |
 | [#11](https://github.com/Aristotelesqc/PowerTamer/issues/11) Core process | in-progress | p0 | — | — | — |
 | [#14](https://github.com/Aristotelesqc/PowerTamer/issues/14) Tray icon and native menu | in-progress | p0 | [#11](https://github.com/Aristotelesqc/PowerTamer/issues/11) | — | — |
 | [#33](https://github.com/Aristotelesqc/PowerTamer/issues/33) Localization: English source, French translation | in-progress | p0 | [#27](https://github.com/Aristotelesqc/PowerTamer/issues/27) | — | — |
@@ -236,9 +237,6 @@ Label [area:core](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissu
 | [#180](https://github.com/Aristotelesqc/PowerTamer/issues/180) Isolated mock core and tray instance for parallel UI debugging | in-progress | p1 | — | — | enhancement |
 | [#190](https://github.com/Aristotelesqc/PowerTamer/issues/190) Use the isolated Svelte mock as the product UX development platform | in-progress | p1 | [#27](https://github.com/Aristotelesqc/PowerTamer/issues/27) | — | enhancement |
 | [#239](https://github.com/Aristotelesqc/PowerTamer/issues/239) Implement the shared demand-driven collection layer (ADR 0013) | in-progress | p1 | [#11](https://github.com/Aristotelesqc/PowerTamer/issues/11) | [#407](https://github.com/Aristotelesqc/PowerTamer/pull/407) | — |
-| [#396](https://github.com/Aristotelesqc/PowerTamer/issues/396) ADR 0037: Processor and Graphics observation sources and live contract (extends ADR 0013) | in-progress | — | [#239](https://github.com/Aristotelesqc/PowerTamer/issues/239) | [#407](https://github.com/Aristotelesqc/PowerTamer/pull/407) | — |
-| [#398](https://github.com/Aristotelesqc/PowerTamer/issues/398) Collection source: per-logical-processor CPU load, frequency and parking, reusable by the tier engine | in-progress | — | [#239](https://github.com/Aristotelesqc/PowerTamer/issues/239) | — | — |
-| [#399](https://github.com/Aristotelesqc/PowerTamer/issues/399) Collection source: processor topology and memory | in-progress | — | [#239](https://github.com/Aristotelesqc/PowerTamer/issues/239) | — | — |
 | [#12](https://github.com/Aristotelesqc/PowerTamer/issues/12) Keep-awake with readable reasons | backlog | p0 | [#11](https://github.com/Aristotelesqc/PowerTamer/issues/11) | — | — |
 | [#13](https://github.com/Aristotelesqc/PowerTamer/issues/13) Tier engine (event-driven) | backlog | p1 | [#11](https://github.com/Aristotelesqc/PowerTamer/issues/11) | — | — |
 | [#24](https://github.com/Aristotelesqc/PowerTamer/issues/24) Elevated helper through a scheduled task | backlog | p1 | [#11](https://github.com/Aristotelesqc/PowerTamer/issues/11) | — | — |
@@ -313,6 +311,8 @@ Label [area:core](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissu
 | [#394](https://github.com/Aristotelesqc/PowerTamer/issues/394) CLI: pwrtmr shell, interactive and batch modes | backlog | — | [#340](https://github.com/Aristotelesqc/PowerTamer/issues/340) | — | enhancement |
 | [#395](https://github.com/Aristotelesqc/PowerTamer/issues/395) CLI: evaluate a local MCP mode (pwrtmr mcp) over the same commands | backlog | — | [#340](https://github.com/Aristotelesqc/PowerTamer/issues/340) | — | enhancement |
 | [#397](https://github.com/Aristotelesqc/PowerTamer/issues/397) Collection: per-connection telemetry subscriptions with signal selection, rate and hardware description | backlog | — | [#239](https://github.com/Aristotelesqc/PowerTamer/issues/239) | — | — |
+| [#398](https://github.com/Aristotelesqc/PowerTamer/issues/398) Collection source: per-logical-processor CPU load, frequency and parking, reusable by the tier engine | backlog | — | [#239](https://github.com/Aristotelesqc/PowerTamer/issues/239) | — | — |
+| [#399](https://github.com/Aristotelesqc/PowerTamer/issues/399) Collection source: processor topology and memory | backlog | — | [#239](https://github.com/Aristotelesqc/PowerTamer/issues/239) | — | — |
 | [#400](https://github.com/Aristotelesqc/PowerTamer/issues/400) Collection source: vendor-neutral GPU load and memory (DXGI and PDH) | backlog | — | [#239](https://github.com/Aristotelesqc/PowerTamer/issues/239) | — | — |
 | [#404](https://github.com/Aristotelesqc/PowerTamer/issues/404) Setting: live observation rate | backlog | — | [#27](https://github.com/Aristotelesqc/PowerTamer/issues/27) | — | — |
 | [#406](https://github.com/Aristotelesqc/PowerTamer/issues/406) Setting: temperature unit | backlog | — | [#27](https://github.com/Aristotelesqc/PowerTamer/issues/27) | — | — |
@@ -346,8 +346,6 @@ Label [area:cpu](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissue
 | Issue | Status | Priority | Parent | Pull requests | Other labels |
 | --- | --- | --- | --- | --- | --- |
 | [#36](https://github.com/Aristotelesqc/PowerTamer/issues/36) System mutation ownership, rollback and crash recovery | in-progress | p0 | [#11](https://github.com/Aristotelesqc/PowerTamer/issues/11) | — | — |
-| [#398](https://github.com/Aristotelesqc/PowerTamer/issues/398) Collection source: per-logical-processor CPU load, frequency and parking, reusable by the tier engine | in-progress | — | [#239](https://github.com/Aristotelesqc/PowerTamer/issues/239) | — | — |
-| [#399](https://github.com/Aristotelesqc/PowerTamer/issues/399) Collection source: processor topology and memory | in-progress | — | [#239](https://github.com/Aristotelesqc/PowerTamer/issues/239) | — | — |
 | [#20](https://github.com/Aristotelesqc/PowerTamer/issues/20) CPU drowsy profile | backlog | p1 | — | — | — |
 | [#21](https://github.com/Aristotelesqc/PowerTamer/issues/21) Drowsy power plan derived from the user's plan | backlog | p1 | [#20](https://github.com/Aristotelesqc/PowerTamer/issues/20) | — | — |
 | [#22](https://github.com/Aristotelesqc/PowerTamer/issues/22) Process Lasso detection and coexistence | backlog | p1 | [#20](https://github.com/Aristotelesqc/PowerTamer/issues/20) | — | — |
@@ -356,6 +354,8 @@ Label [area:cpu](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissue
 | [#240](https://github.com/Aristotelesqc/PowerTamer/issues/240) Implement generalized persistent mutation ownership and recovery (ADR 0016) | backlog | p1 | [#36](https://github.com/Aristotelesqc/PowerTamer/issues/36) | — | — |
 | [#41](https://github.com/Aristotelesqc/PowerTamer/issues/41) Research optional CPU hardware tuning backend | backlog | p3 | [#43](https://github.com/Aristotelesqc/PowerTamer/issues/43) | — | — |
 | [#43](https://github.com/Aristotelesqc/PowerTamer/issues/43) Optional hardware tuning (CPU and GPU) | backlog | p3 | — | — | — |
+| [#398](https://github.com/Aristotelesqc/PowerTamer/issues/398) Collection source: per-logical-processor CPU load, frequency and parking, reusable by the tier engine | backlog | — | [#239](https://github.com/Aristotelesqc/PowerTamer/issues/239) | — | — |
+| [#399](https://github.com/Aristotelesqc/PowerTamer/issues/399) Collection source: processor topology and memory | backlog | — | [#239](https://github.com/Aristotelesqc/PowerTamer/issues/239) | — | — |
 | [#401](https://github.com/Aristotelesqc/PowerTamer/issues/401) Processor page: live observation (read-only) | backlog | — | [#27](https://github.com/Aristotelesqc/PowerTamer/issues/27) | — | — |
 | [#403](https://github.com/Aristotelesqc/PowerTamer/issues/403) Temperatures on the Processor and Graphics pages | backlog | — | [#27](https://github.com/Aristotelesqc/PowerTamer/issues/27) | — | — |
 | [#405](https://github.com/Aristotelesqc/PowerTamer/issues/405) Setting: per-core view (logical processors or physical cores) | backlog | — | [#27](https://github.com/Aristotelesqc/PowerTamer/issues/27) | — | — |
@@ -506,12 +506,12 @@ Label [area:docs](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissu
 | Issue | Status | Priority | Parent | Pull requests | Other labels |
 | --- | --- | --- | --- | --- | --- |
 | [#341](https://github.com/Aristotelesqc/PowerTamer/issues/341) ADR: command-line client of the running core (extends ADR 0006) | review | — | [#340](https://github.com/Aristotelesqc/PowerTamer/issues/340) | [#360](https://github.com/Aristotelesqc/PowerTamer/pull/360) | — |
+| [#396](https://github.com/Aristotelesqc/PowerTamer/issues/396) ADR 0037: Processor and Graphics observation sources and live contract (extends ADR 0013) | review | — | [#239](https://github.com/Aristotelesqc/PowerTamer/issues/239) | [#407](https://github.com/Aristotelesqc/PowerTamer/pull/407) | — |
 | [#180](https://github.com/Aristotelesqc/PowerTamer/issues/180) Isolated mock core and tray instance for parallel UI debugging | in-progress | p1 | — | — | enhancement |
 | [#189](https://github.com/Aristotelesqc/PowerTamer/issues/189) Restore UI-first product design and preserve validated UX through implementation | in-progress | p1 | [#5](https://github.com/Aristotelesqc/PowerTamer/issues/5) | — | enhancement |
 | [#190](https://github.com/Aristotelesqc/PowerTamer/issues/190) Use the isolated Svelte mock as the product UX development platform | in-progress | p1 | [#27](https://github.com/Aristotelesqc/PowerTamer/issues/27) | — | enhancement |
 | [#191](https://github.com/Aristotelesqc/PowerTamer/issues/191) Activate dev before the first public release and decouple development from release numbering | in-progress | p1 | [#5](https://github.com/Aristotelesqc/PowerTamer/issues/5) | — | enhancement |
 | [#198](https://github.com/Aristotelesqc/PowerTamer/issues/198) Information architecture for the whole app: home, functional spaces and app settings | in-progress | p1 | [#27](https://github.com/Aristotelesqc/PowerTamer/issues/27) | — | — |
-| [#396](https://github.com/Aristotelesqc/PowerTamer/issues/396) ADR 0037: Processor and Graphics observation sources and live contract (extends ADR 0013) | in-progress | — | [#239](https://github.com/Aristotelesqc/PowerTamer/issues/239) | [#407](https://github.com/Aristotelesqc/PowerTamer/pull/407) | — |
 | [#37](https://github.com/Aristotelesqc/PowerTamer/issues/37) Reference-PC energy and responsiveness validation protocol | backlog | p0 | [#5](https://github.com/Aristotelesqc/PowerTamer/issues/5) | — | — |
 | [#149](https://github.com/Aristotelesqc/PowerTamer/issues/149) SECURITY.md and derived cross-ADR threat-model guide | backlog | p1 | [#5](https://github.com/Aristotelesqc/PowerTamer/issues/5) | — | — |
 | [#150](https://github.com/Aristotelesqc/PowerTamer/issues/150) Derived precedence and ownership guide with fixture references | backlog | p1 | [#59](https://github.com/Aristotelesqc/PowerTamer/issues/59) | — | — |
