@@ -45,14 +45,22 @@ impl From<io::Error> for StageError {
 }
 
 impl StageError {
-    /// The code the updater reports. ADR 0009 §3 has no code for a local file error, so it is
-    /// reported like a failed download, which the person retries the same way.
+    /// The code the updater reports. A local file error names its cause (ADR 0036 §4): a full
+    /// disk, which the person can fix by freeing space, or any other file failure.
     pub(crate) fn update_error(&self) -> UpdateError {
         match self {
             Self::Update(error) => *error,
-            Self::Io(_) => UpdateError::NetworkError,
+            Self::Io(error) if is_disk_full(error) => UpdateError::DiskFull,
+            Self::Io(_) => UpdateError::FileError,
         }
     }
+}
+
+/// `ERROR_HANDLE_DISK_FULL` (39) and `ERROR_DISK_FULL` (112) on Windows, which the standard
+/// library also reports as [`io::ErrorKind::StorageFull`], like `ENOSPC` elsewhere.
+fn is_disk_full(error: &io::Error) -> bool {
+    error.kind() == io::ErrorKind::StorageFull
+        || (cfg!(windows) && matches!(error.raw_os_error(), Some(39 | 112)))
 }
 
 /// `updates\download\`, where archives are downloaded.
@@ -466,6 +474,41 @@ mod tests {
 
     fn code(result: Result<PathBuf, StageError>) -> UpdateError {
         result.unwrap_err().update_error()
+    }
+
+    #[test]
+    fn local_file_errors_name_their_cause() {
+        let full = StageError::Io(io::Error::from(io::ErrorKind::StorageFull));
+        assert_eq!(full.update_error(), UpdateError::DiskFull);
+        let denied = StageError::Io(io::Error::from(io::ErrorKind::PermissionDenied));
+        assert_eq!(denied.update_error(), UpdateError::FileError);
+        let held = StageError::Io(io::Error::other("a file another process holds open"));
+        assert_eq!(held.update_error(), UpdateError::FileError);
+        if cfg!(windows) {
+            for raw in [39, 112] {
+                let error = StageError::Io(io::Error::from_raw_os_error(raw));
+                assert_eq!(error.update_error(), UpdateError::DiskFull, "{raw}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_folder_that_cannot_be_written_is_a_file_error() {
+        let dir = TempDir::new("unwritable");
+        // A file where `updates\` should be: no folder can be created under it.
+        fs::write(store::updates_dir(&dir.0), b"not a folder").unwrap();
+        let archive = good_zip();
+        let mut persisted = PersistedState::default();
+        assert_eq!(
+            code(stage_with(
+                &dir,
+                &archive,
+                &manifest_for(&archive),
+                &mut persisted
+            )),
+            UpdateError::FileError
+        );
+        assert_eq!(persisted, PersistedState::default());
     }
 
     #[test]

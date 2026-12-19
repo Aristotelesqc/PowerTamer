@@ -251,6 +251,10 @@ test('the updates status words every reported state and has both catalogs', () =
     'general-updates-staged-blocked');
   assert.equal(updatesStatus({ ...ready, phase: 'error', error_code: 'update_network_error' }).detail.key,
     'general-updates-update-network-error');
+  assert.equal(updatesStatus({ ...ready, phase: 'error', error_code: 'update_disk_full' }).detail.key,
+    'general-updates-update-disk-full');
+  assert.equal(updatesStatus({ ...ready, phase: 'error', error_code: 'update_file_error' }).detail.key,
+    'general-updates-update-file-error');
   assert.equal(updatesStatus({ ...ready, phase: 'error', error_code: 'update_future' }).detail.key, 'general-updates-error-other');
   assert.deepEqual(updatesStatus({ ...ready, phase: 'future_phase' }), { title: { key: 'general-updates-phase-unknown' } });
   assert.equal(updatesContext({ ...general, observed_context: { locale_scope: 'all_surfaces' } }), undefined);
