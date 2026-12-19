@@ -348,6 +348,7 @@ fn main() -> ExitCode {
         core_pipe::section_patch,
         monitors::identify_monitors,
         monitors::open_display_settings,
+        core_pipe::section_action,
         exploration::exploration_admission,
         exploration::exploration_get,
         exploration::exploration_set
@@ -360,7 +361,8 @@ fn main() -> ExitCode {
         core_pipe::section_get,
         core_pipe::section_patch,
         monitors::identify_monitors,
-        monitors::open_display_settings
+        monitors::open_display_settings,
+        core_pipe::section_action
     ]);
     let app = builder.build(tauri::generate_context!());
     let app = match app {

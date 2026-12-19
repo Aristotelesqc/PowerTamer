@@ -91,6 +91,15 @@ export function realSettingsSnapshots(connection_epoch = '1') {
       action('monitors.set_layout_scale'), action('monitors.set_layout_anchor'),
       ...['monitors.set_opt_in', 'monitors.restore_now', 'monitors.forget_record'].map((id) => action(id, 'module_unimplemented')),
     ]),
+    lighting: snapshot('lighting', {
+      enabled: setting(false, 0, 'hardware_baseline'),
+      base_profile: setting('', 0, 'hardware_baseline'),
+      display_off_profile: setting('', 0, 'hardware_baseline'),
+    }, {
+      server: 'reachable', protocol_version: 6, active_profile_supported: true,
+      profiles: ['Day', 'Night'], last_load: null, active_profile: null, restore_owed: false, last_capture: null,
+      console: true, displays: 'on',
+    }, [action('lighting.refresh'), action('lighting.retry'), action('lighting.capture')]),
     tiers: snapshot('tiers', Object.fromEntries(Object.entries({
       enabled: false, drowsy_dwell_sec: 120, drowsy_enter_core_pct: 25, drowsy_exit_core_pct: 50,
       drowsy_enter_total_pct: 10, drowsy_exit_total_pct: 20, drowsy_enter_busy_cores: 0.5,

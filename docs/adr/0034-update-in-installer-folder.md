@@ -41,6 +41,16 @@ leaving the copy to NSIS and giving up the `.prev` rollback and readiness check.
 (A) on 2026-12-18 (#57). What is left is to say which folder the swap targets, now that the
 installer, not the ZIP, decides it.
 
+
+*Amended by [ADR 0035](0035-command-line-client.md) (2026-12-19): the installer hook described in the Context stops a running core
+through an ordered fallback (clean quit, plain quit, `WM_CLOSE`, then termination of the install
+folder's processes in its own Windows session), after pre-checks that abort with code 2 having
+stopped nothing; code 2 also covers the other cases ADR 0035 §§5 and 11 list. It starts again a
+core it ended, except when an automatic update took the lock, and at uninstall runs
+`pwrtmr restore-owned` before taking the exclusive lock (ADR 0035 §5, decision 5C, user setting
+`install_stop`). §2's `files[]` may name exactly one subfolder entry, `cli\pwrtmr.exe`, with the
+same archive checks, and §3's ZIP carries it at that relative path (decision 3D). Every other rule stands.*
+
 ## Decision
 
 ### 1. The install folder is the one the installer recorded

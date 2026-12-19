@@ -3,6 +3,8 @@
   import { listen } from '@tauri-apps/api/event';
   import { getCurrentWindow } from '@tauri-apps/api/window';
   import { onMount, tick, untrack } from 'svelte';
+  import { prefersReducedMotion } from 'svelte/motion';
+  import { cssTimeMs } from '../css-time';
   import Button from '../components/Button.svelte';
   import InfoBar from '../components/InfoBar.svelte';
   import NavigationView from '../components/NavigationView.svelte';
@@ -13,6 +15,7 @@
   import GeneralPage from './GeneralPage.svelte';
   import KeepAwakePage from './KeepAwakePage.svelte';
   import MonitorsPage from './MonitorsPage.svelte';
+  import LightingPage from './LightingPage.svelte';
   import SectionReset from './SectionReset.svelte';
   import { DROWSY_FIELDS } from './tiers-presets';
   import StatusPage from './StatusPage.svelte';
@@ -192,6 +195,39 @@
     }
   });
 
+  // Windows Settings refreshes the page on a navigation pane selection: the whole page, title
+  // included, slides up into place as it fades in (motion.md: "Top-level pages slide up from
+  // the bottom"). The first page and moves between a page and its subpages appear without it.
+  const shownPage: { id?: string } = {};
+  // The page entrance in flight. A newer selection restarts it from the page shown now.
+  let entering: Animation[] = [];
+  $effect(() => {
+    const next = navPage;
+    const previous = shownPage.id;
+    shownPage.id = next;
+    if (previous === undefined || previous === next) return;
+    for (const animation of entering) animation.cancel();
+    entering = [];
+    if (prefersReducedMotion.current) return;
+    const parts = main.querySelectorAll<HTMLElement>(':scope > .page-header, :scope > .rows');
+    if (!parts.length) return;
+    const token = getComputedStyle(main);
+    const read = (name: string) => token.getPropertyValue(name).trim();
+    const keyframes = [
+      { opacity: 0, translate: `0 ${read('--page-enter-offset')}` },
+      { opacity: 1, translate: '0 0' },
+    ];
+    const duration = cssTimeMs(read('--motion-duration-slow'));
+    if (!(duration > 0)) return;
+    const options = { duration, easing: read('--motion-ease-decelerate') };
+    entering = [...parts].map((part) => part.animate(keyframes, options));
+  });
+
+  // Turning on reduced motion during a page entrance shows the page in place at once.
+  $effect(() => {
+    if (prefersReducedMotion.current) for (const animation of entering) animation.finish();
+  });
+
   async function selectPage(id: string): Promise<void> {
     const selected = routes.find((entry) => entry.id === id)?.id;
     if (!selected) return;
@@ -359,6 +395,8 @@
           ]} />
         {:else if page === 'monitors'}
           <MonitorsPage {snapshot} {busy} patch={client.patch} />
+        {:else if page === 'lighting'}
+          <LightingPage {snapshot} {busy} patch={client.patch} action={client.action} />
         {:else if page === 'keepAwake'}
           <KeepAwakePage {snapshot} {busy} patch={client.patch} />
           <SectionReset {snapshot} {busy} patchMany={client.patchMany} items={[

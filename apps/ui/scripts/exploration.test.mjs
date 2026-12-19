@@ -28,11 +28,11 @@ function build(channel, debug = false) {
 }
 
 test('real and conformance windows list only integrated routes', () => {
-  assert.deepEqual(integratedRoutes.map(({ id }) => id), ['status', 'tiers', 'keepAwake', 'monitors', 'general']);
+  assert.deepEqual(integratedRoutes.map(({ id }) => id), ['status', 'tiers', 'keepAwake', 'monitors', 'lighting', 'general']);
   assert.equal(resolveRoutes().every(({ kind }) => kind === 'integrated'), true);
   assert.deepEqual(resolveRoutes().map(({ title, group }) => `${title}:${group ?? ''}`), [
     'ui-nav-home:', 'tiers-title:ui-nav-group-automation', 'keep-awake-title:ui-nav-group-automation',
-    'ui-nav-monitors:ui-nav-group-hardware', 'ui-nav-settings:',
+    'ui-nav-monitors:ui-nav-group-hardware', 'lighting-title:ui-nav-group-hardware', 'ui-nav-settings:',
   ]);
 });
 

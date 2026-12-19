@@ -227,6 +227,7 @@ through `-GeometryTest`, against the native mock window:
 | `radio-expander.contract.playwright.js` | Tiers: selecting any preset leaves the RadioGroup, each option row and each radio input in place; the Custom-limits expander keeps its header and chevron in place across preset changes and across collapse/expand (the header losing one stroke of height when expanded is a declared exception); same matrix | `settings-pages.html?simulated=true` |
 | `number-input.contract.playwright.js` | Tiers custom limits: an invalid draft (out of range, not a number) moves and resizes nothing: not the header, any input or its cell; frames stay at least 32 px tall. The error line, header note and summary reserve their space (DESIGN.md rule 13) | `settings-pages.html?simulated=true` |
 | `dialog-nav.contract.playwright.js` | Navigation drawer (600 px): menu button at least 40 x 40, drawer inside the viewport, items 36 px tall, left-aligned, not overlapping. "Restore defaults" dialog at every width and text scale: inside the viewport, no overflow, buttons at least 32 px tall, not overlapping, same top edge | `settings-pages.html?simulated=true` |
+| `motion.contract.playwright.js` | Navigation motion with reduced motion off, then on: no entrance on first render; one selection pill animation on the new item and a header and rows entrance per pane selection, lasting 600 ms and 250 ms also with the tokens written in seconds as the release minifier writes them; a quick A -> B -> A leaves only the selected item's pill; turning on reduced motion mid-move settles every scripted animation at once with the pill at rest; with reduced motion on, nothing plays. Returns its own checks, no geometry report | `settings-pages.html?simulated=true` |
 | `exploration-shell.contract.playwright.js` | Exploratory mock profile (ADR 0022, #226): proposed navigation tree in three labelled groups, every exploratory destination marked, integrated pages unchanged, arrow keys across groups, narrow drawer; items 36 px tall, left-aligned, not overlapping. Browser fixture only | `settings-pages.html?simulated=true&profile=exploratory` |
 | `exploratory-dashboard.contract.playwright.js` | Home grid and catalogue: add, resize, drag, keyboard reorder, remove, cancel, save and preserve layout across language, viewport and scenario changes; two themes and 480/600 px at 200% text | `settings-pages.html?simulated=true&profile=exploratory`; native with `-MockProfile exploratory` |
 | `tab-order.contract.playwright.js` | Keyboard: on every destination, Tab goes through the page in reading order (from the heading to the end of the main region); same matrix | `settings-pages.html?simulated=true` |
@@ -274,7 +275,8 @@ node apps/ui/scripts/geometry/digest.mjs --compare browser.json native.json     
 
 The comparison reports status differences (passes in one runtime, fails in the other), measurements
 whose worst shifts differ by more than the larger tolerance (override with `--slack <px>`) and scenarios
-present in only one run. Exit code 1 means failures or differences. It states measured facts only.
+present in only one run. Two reports that share a scenario and an invariant are an error, since they
+could not be told apart. Exit code 1 means failures or differences. It states measured facts only.
 
 ### Diagnostic overlay
 
@@ -300,8 +302,15 @@ and `.remove()` adjust or remove it. Close the window to finish. In a browser fi
 (`PT_CHROME=<path>` picks an executable, otherwise the installed Chrome is used), runs every contract of
 `scripts/geometry/contracts.mjs` on its fixture page and prints one line per contract plus the digest.
 It writes `target/geometry/geometry-report.json` (all reports, readable with `digest.mjs`) and
-`run-summary.json`, and exits 1 if any contract fails or is unavailable. CI runs it on the Windows runner
-and uploads the folder as the `geometry-report` artifact.
+`run-summary.json`, and exits 1 if any contract fails or is unavailable. A contract also fails when its page
+raises an uncaught error, even if every invariant passed. A contract that throws midway still contributes the
+reports it had measured. Two reports of one run that share a scenario and an invariant fail the run
+(`unique-report-ids`); a second run of a host gives its reports their own ids (`select-card-fr` passes
+`variant: 'system-fr'`). Contracts open a destination by its route id (`data-route-id`) and wait until it is
+the current page (`aria-current="page"`) before measuring; the rail marks a settings sub-page's parent as current, so a
+click on that parent from one of its sub-pages also waits on the page's own content, and a drawer click waits on the new
+heading since the drawer closes on selection. CI runs it on the Windows runner and uploads the
+folder as the `geometry-report` artifact.
 
 ```powershell
 pnpm --dir apps/ui run test:geometry -- --only tiers            # a page or component tag
@@ -347,7 +356,9 @@ operations on the browser fixture's simulated core. They exercise integrated pag
 of the section contracts. Live conformance uses the shared pipe and its own fixtures. Open a browser
 scenario with
 `settings-pages.html?simulated=true&system=fr&scenario=<id>`, with `settingsFixture.applyScenario(id)`, or in
-the gallery's Application mode.
+the gallery's Application mode. The page sets `data-scenario-applied` on `<html>` only once the scenario has been
+applied (to an empty value when none was asked for); `load` comes earlier, so contracts and the inspector wait
+on that attribute. A scenario that fails to apply never sets it and raises a page error.
 
 `scenario-layout.contract.playwright.js` runs the layout invariants (cards aligned, apart, no sideways
 overflow, headings on the grid) on every destination that shows each scenario, with expanders open, EN and FR,

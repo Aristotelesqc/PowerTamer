@@ -121,6 +121,9 @@ mockIPC(async (command, { params, connectionEpoch, key, value } = {}) => {
     reads.push({ command, params });
     return command === 'section_list' ? { sections: [...sections.values()] } : sections.get(params.section);
   }
+  if (command === 'section_action') {
+    return sections.get(params.section);
+  }
   if (command === 'section_patch') {
     requests.push(params);
     const before = sections.get(params.section);
@@ -274,9 +277,14 @@ mount(SettingsView, {
   target: document.body,
   props: { systemLanguage, exploration, mockLaunch: !!exploration, initialPage, onPageChange },
 });
-// ?scenario=<id> starts the fixture in a named scenario (scenarios.js).
-const requestedScenario = new URLSearchParams(location.search).get('scenario');
+// ?scenario=<id> starts the fixture in a named scenario (scenarios.js). data-scenario
+// names the scenario asked for; data-scenario-applied is set only once it has been
+// applied (to "" when none was asked for), so a contract waits on it rather than on
+// `load`, which does not wait for this module's top-level await (#334). A scenario
+// that fails to apply never sets it, and its rejection is an uncaught page error.
+const requestedScenario = new URLSearchParams(location.search).get('scenario') ?? '';
 if (requestedScenario) {
   document.documentElement.dataset.scenario = requestedScenario;
   await window.settingsFixture.applyScenario(requestedScenario);
 }
+document.documentElement.dataset.scenarioApplied = requestedScenario;

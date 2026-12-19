@@ -1,6 +1,6 @@
 async (page, {
   geometry, revision, command,
-  destinations = [{ id: 'status', route: 'status' }, { id: 'tiers', route: 'tiers' }, { id: 'keep-awake', route: 'keepAwake' }, { id: 'general', route: 'general' }],
+  destinations = [{ id: 'status', route: 'status' }, { id: 'tiers', route: 'tiers' }, { id: 'keep-awake', route: 'keepAwake' }, { id: 'lighting', route: 'lighting' }, { id: 'general', route: 'general' }],
   locales = ['en', 'fr'], widths = [960, 600], textScales = [1, 2],
 } = {}) => {
   // Page layout contract for the settings destinations (#202 invariant catalogue).
@@ -24,6 +24,7 @@ async (page, {
   async function go(route, width) {
     await page.setViewportSize({ width: Math.max(width, 960), height });
     await nav.locator(`[data-route-id="${route}"]`).click();
+    await nav.locator(`[data-route-id="${route}"][aria-current="page"]`).waitFor();
     await heading.waitFor();
     if (width < 960) await page.setViewportSize({ width, height });
   }

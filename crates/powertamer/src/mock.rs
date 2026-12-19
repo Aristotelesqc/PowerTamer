@@ -105,8 +105,65 @@ impl MockStore {
     }
 
     pub(crate) fn action(&mut self, params: ActionParams) -> RpcResult<SectionSnapshot> {
-        let section = &self.sections[&section_from_name(&params.section)?];
+        let key = section_from_name(&params.section)?;
+        let section = &self.sections[&key];
+        if key == Section::Lighting
+            && matches!(
+                params.action_id.as_str(),
+                "lighting.refresh" | "lighting.retry" | "lighting.capture"
+            )
+        {
+            return self.lighting_action(params);
+        }
         self.patch(action_patch(&section.snapshot, params)?)
+    }
+
+    /// Simulated OpenRGB: refresh changes nothing, capture adds a profile to the list.
+    fn lighting_action(&mut self, params: ActionParams) -> RpcResult<SectionSnapshot> {
+        let section = self.sections.get_mut(&Section::Lighting).unwrap();
+        if let Some(reason) = section
+            .snapshot
+            .actions
+            .iter()
+            .find(|action| action.action_id == params.action_id)
+            .and_then(|action| action.unavailable_reason.clone())
+        {
+            return Err(unavailable(&reason));
+        }
+        // No lighting action depends on the snapshot the page holds (as in the real core).
+        if params.action_id == "lighting.capture" {
+            let name = params
+                .params
+                .as_object()
+                .filter(|args| args.len() == 1)
+                .and_then(|args| args.get("name"))
+                .and_then(Value::as_str)
+                .filter(|name| crate::lighting::client::valid_capture_name(name))
+                .ok_or_else(|| RpcError::new(ErrorCode::InvalidParams))?
+                .to_owned();
+            let context = &mut section.snapshot.observed_context;
+            // As the real client does, an existing name is refused and the list is unchanged.
+            let mut error = None;
+            if let Some(Value::Array(profiles)) = context.get_mut("profiles") {
+                if profiles.iter().any(|known| known == &json!(name)) {
+                    error = Some("name_exists");
+                } else {
+                    profiles.push(json!(name));
+                }
+            }
+            let seq = context
+                .get("last_capture")
+                .and_then(|last| last.get("seq"))
+                .and_then(Value::as_u64)
+                .unwrap_or(0)
+                + 1;
+            context.insert(
+                "last_capture".into(),
+                json!({"seq": seq, "name": name, "error": error}),
+            );
+            section.snapshot.revision += 1;
+        }
+        Ok(section.snapshot.clone())
     }
 
     #[cfg(powertamer_mock)]
@@ -274,6 +331,7 @@ impl MockSection {
                 json!({"locale_scope": LOCALE_SCOPE, "updates": running_updates_context()})
             }
             Section::Monitors => Value::Object(mock_monitors(scenario)),
+            Section::Lighting => mock_lighting(scenario),
             _ => json!({}),
         };
         observed["simulated"] = json!(true);
@@ -379,6 +437,24 @@ impl Scenario {
             Self::Conflict => "conflict",
             Self::Unknown => "unknown",
         }
+    }
+}
+
+/// Simulated OpenRGB: reachable with a few profiles in the normal scenario.
+fn mock_lighting(scenario: Scenario) -> Value {
+    if matches!(scenario, Scenario::Normal) {
+        json!({
+            "server": "reachable", "protocol_version": 6, "active_profile_supported": true,
+            "profiles": ["Rainbow", "Static white", "All off", "Gaming"],
+            "last_load": null, "active_profile": null, "restore_owed": false, "last_capture": null,
+            "console": true, "displays": "on",
+        })
+    } else {
+        json!({
+            "server": "unreachable", "protocol_version": null, "active_profile_supported": false,
+            "profiles": null, "last_load": null, "active_profile": null, "restore_owed": false,
+            "last_capture": null, "console": true, "displays": "on",
+        })
     }
 }
 
@@ -491,6 +567,36 @@ mod monitor_tests {
         assert_eq!(
             degraded.capability.unavailable_reason.as_deref(),
             Some("subsystem_degraded")
+        );
+    }
+}
+
+#[cfg(test)]
+mod lighting_tests {
+    use super::*;
+
+    #[test]
+    fn simulated_captures_are_numbered() {
+        let mut store = MockStore::new(Scenarios::new());
+        let capture = |store: &mut MockStore| {
+            let revision = store.sections[&Section::Lighting].snapshot.revision;
+            let snapshot = store
+                .action(ActionParams {
+                    section: "lighting".into(),
+                    action_id: "lighting.capture".into(),
+                    expected_revision: Some(revision),
+                    params: json!({"name": "Capture 1"}),
+                })
+                .unwrap();
+            snapshot.observed_context["last_capture"].clone()
+        };
+        assert_eq!(capture(&mut store)["seq"], 1);
+        let again = capture(&mut store);
+        // As the real client does, a name already listed is refused, and the result still gets
+        // a new number.
+        assert_eq!(
+            again,
+            json!({"seq": 2, "name": "Capture 1", "error": "name_exists"})
         );
     }
 }

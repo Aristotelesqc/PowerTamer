@@ -1,5 +1,5 @@
 async (page, {
-  geometry, revision, command, destinations = ['status', 'tiers', 'keepAwake', 'general'], widths = [960, 600], csp = false,
+  geometry, revision, command, destinations = ['status', 'tiers', 'keepAwake', 'lighting', 'general'], widths = [960, 600], csp = false,
 } = {}) => {
   // Geometry overlay contract (#205). Installing, selecting and removing the
   // CDP-injected overlay must not move any measured element, must leave it out of
@@ -89,6 +89,7 @@ async (page, {
         for (const route of destinations) {
           await page.setViewportSize({ width: 960, height });
           await nav.locator(`[data-route-id="${route}"]`).click();
+          await nav.locator(`[data-route-id="${route}"][aria-current="page"]`).waitFor();
           await main.getByRole('heading', { level: 1 }).waitFor();
           await page.setViewportSize({ width, height });
           const cards = main.locator(cardSelector);

@@ -40,12 +40,15 @@ async (page, { geometry, revision, command, artifactDir } = {}) => {
     await page.screenshot({ path: `${artifactDir}/harness-inspection-${name}.png` });
   }
 
-  // Waits until the preview shows the given document and has fired `load`.
+  // Waits until the preview shows the given document and has fired `load`; the
+  // application view also waits until its scenario has been applied.
   async function waitForPreview(part) {
     await page.waitForFunction((needle) => {
       const frame = document.querySelector('.rr-viewport iframe');
       const href = frame?.contentWindow?.location.href ?? '';
-      return href.includes(needle) && frame.contentDocument?.readyState === 'complete';
+      const root = frame?.contentDocument?.documentElement;
+      return href.includes(needle) && frame.contentDocument?.readyState === 'complete'
+        && (!needle.includes('settings-pages') || root?.dataset.scenarioApplied !== undefined);
     }, part);
   }
 
@@ -192,6 +195,7 @@ async (page, { geometry, revision, command, artifactDir } = {}) => {
     const reopened = await page.context().newPage();
     try {
       await reopened.goto(new URL(pageRoute, page.url()).href);
+      await reopened.waitForFunction(() => document.documentElement.dataset.scenarioApplied !== undefined);
       const heading = reopened.getByRole('main').getByRole('heading', { level: 1 });
       await heading.waitFor();
       const reopenedHeading = (await heading.textContent()).trim();

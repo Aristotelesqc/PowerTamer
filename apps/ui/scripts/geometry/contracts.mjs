@@ -63,12 +63,13 @@ export const CONTRACTS = [
   },
   {
     name: 'select-card-fr', host: 'select-card.contract.playwright.js', url: `${SETTINGS}&system=fr`,
-    options: { locales: ['fr'] }, tags: ['select', 'general', 'tiers'], anchors: ['settings-card'],
+    options: { locales: ['fr'], variant: 'system-fr' }, tags: ['select', 'general', 'tiers'], anchors: ['settings-card'],
   },
   { name: 'radio-expander', host: 'radio-expander.contract.playwright.js', url: SETTINGS, tags: ['radio', 'expander', 'tiers'] },
   { name: 'number-input', host: 'number-input.contract.playwright.js', url: SETTINGS, tags: ['number-input', 'expander', 'tiers'] },
   { name: 'tab-order', host: 'tab-order.contract.playwright.js', url: SETTINGS, tags: ['focus', 'general', 'keep-awake', 'tiers', 'status'] },
   { name: 'dialog-nav', host: 'dialog-nav.contract.playwright.js', url: SETTINGS, tags: ['dialog', 'navigation'], anchors: ['settings-card'] },
+  { name: 'motion', host: 'motion.contract.playwright.js', url: SETTINGS, tags: ['navigation', 'motion'] },
   {
     name: 'scenario-layout', host: 'scenario-layout.contract.playwright.js', url: SETTINGS,
     tags: ['scenarios', 'layout', 'status', 'tiers', 'keep-awake', 'general'], anchors: ['monitor-layout', 'settings-card'],

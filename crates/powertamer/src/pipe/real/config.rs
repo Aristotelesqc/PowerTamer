@@ -17,11 +17,12 @@ use crate::journal::store::{AtomicReplaceError, temp_path_for, write_atomic_repl
 use crate::section_settings::{Overrides, apply_patch};
 
 pub(super) type Values = BTreeMap<String, Value>;
-pub(super) const WRITABLE: [Section; 4] = [
+pub(super) const WRITABLE: [Section; 5] = [
     Section::General,
     Section::KeepAwake,
     Section::Tiers,
     Section::Monitors,
+    Section::Lighting,
 ];
 
 pub(crate) struct Config {
@@ -81,6 +82,13 @@ impl Config {
 
     pub(crate) fn try_write(&self) -> Option<OwnedSemaphorePermit> {
         self.lane.clone().try_acquire_owned().ok()
+    }
+
+    /// Lighting settings at core start. Missing settings mean "off"; the caller logs an
+    /// unreadable file and starts off.
+    pub(crate) fn startup_lighting(&self) -> io::Result<crate::lighting::config::LightingConfig> {
+        self.load(Section::Lighting)
+            .map(|values| crate::lighting::config::LightingConfig::from_values(&values))
     }
 
     pub(crate) fn startup_keep_awake(&self) -> Result<Option<bool>, &io::Error> {
@@ -255,6 +263,7 @@ impl Config {
             Section::Tiers => self.dir.join("tiers.json"),
             // Not `monitors.json`: that file holds the hardware opt-ins under the core's lease.
             Section::Monitors => crate::paths::monitors_view_config_path(&self.dir),
+            Section::Lighting => self.dir.join("lighting.json"),
             _ => unreachable!("only writable sections have a config file"),
         }
     }

@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { compare, digest, formatComparison, formatDigest, reportsOf } from './digest.mjs';
+import { duplicateKeys } from './report-digest.mjs';
 import { createGeometryCore } from './core.mjs';
 
 const core = createGeometryCore();
@@ -75,6 +76,14 @@ test('compare pairs runs and flags status and measurement differences between ru
   assert.equal(compare(browser.slice(0, 1), native.slice(0, 1)).status, 'comparable');
   assert.equal(compare(browser.slice(2, 3), native.slice(2, 3), { slack: 6 }).status, 'comparable');
   assert.equal(compare([], []).status, 'unavailable');
+});
+
+test('two reports with the same scenario and invariant are an error, not a silent overwrite (#334)', () => {
+  const first = run('same-id', 'browser', 0);
+  const second = run('same-id', 'browser', 4);
+  assert.deepEqual(duplicateKeys([first, second]), ['same-id / bounds', 'same-id / inset']);
+  assert.deepEqual(duplicateKeys([first, run('other-id', 'browser', 0)]), []);
+  assert.throws(() => compare([first, second], [first]), /duplicate scenario \/ invariant: same-id \/ bounds/);
 });
 
 test('the command line exits non-zero on failure and prints JSON on request', () => {

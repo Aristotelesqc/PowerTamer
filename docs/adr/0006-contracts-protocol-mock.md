@@ -107,6 +107,20 @@ stable live `adapter_luid + source_id` identities) with typed outcomes (`verifie
 `unavailable`, `failed`), matching conformance mock validation/state updates (never touching real
 displays), and strict recovery-priority fencing on the monitor gate.*
 
+
+*Amended and extended by [ADR 0035](0035-command-line-client.md) (2026-12-19): §1 gains the `core.quit` result and its
+optional `require_clean` and `installer_stop` parameters, the `core.open_ui` action in the `status` section, a `source: "saved"`
+marker on snapshots answered without a core, and an optional `wake_at_lock` on
+`monitors.set_opt_in`; §2 gains `pwrtmr` as a second same-session local client, the reasons
+`quit_in_progress`, `restoration_not_clean`, `requires_core`, `core_not_answering`, `not_running`,
+`job_no_breakaway`, `file_exists`, `path_limit` and `not_installed`, a "show page" signal to
+`powertamer-ui`, the one-request internal channel `powertamer.exe --request`, `cli_output` and
+`cli_timeout` in the `welcome` capabilities, and a droppable `log.line` event topic. §3's
+second-launch rule applies only to a launch of `powertamer.exe` without arguments, and the user
+setting `second_launch=nothing` applies only while the tray icon is visible. With it hidden,
+a second launch without arguments always opens or focuses Settings (spec Principle 9).
+Logon and maintenance starts use `--background`. Every other rule stands.*
+
 ## Decision
 
 ### 1. Section contracts
