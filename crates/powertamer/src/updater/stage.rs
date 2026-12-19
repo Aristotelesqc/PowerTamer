@@ -30,6 +30,8 @@ pub(crate) enum StageError {
     Update(UpdateError),
     /// Writing, renaming or reading a local file failed (disk full, access denied, ...).
     Io(io::Error),
+    /// Marks are durable. Even if old files survive cleanup, never offer them again.
+    Promotion(io::Error),
 }
 
 impl From<UpdateError> for StageError {
@@ -50,8 +52,10 @@ impl StageError {
     pub(crate) fn update_error(&self) -> UpdateError {
         match self {
             Self::Update(error) => *error,
-            Self::Io(error) if is_disk_full(error) => UpdateError::DiskFull,
-            Self::Io(_) => UpdateError::FileError,
+            Self::Io(error) | Self::Promotion(error) if is_disk_full(error) => {
+                UpdateError::DiskFull
+            }
+            Self::Io(_) | Self::Promotion(_) => UpdateError::FileError,
         }
     }
 }
@@ -273,7 +277,7 @@ pub(crate) fn stage(
     })();
     if let Err(error) = promoted {
         let _ = fs::remove_dir_all(&partial);
-        return Err(error.into());
+        return Err(StageError::Promotion(error));
     }
     Ok(target)
 }
@@ -352,6 +356,9 @@ pub(crate) fn run_stage(
             Ok(path)
         }
         Err(error) => {
+            if matches!(error, StageError::Promotion(_)) {
+                updater.forget_retained();
+            }
             let code = error.update_error();
             // `record_progress` or `finish_download` may already have moved to `error`.
             let _ = updater.fail(code);

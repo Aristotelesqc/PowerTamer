@@ -157,7 +157,8 @@ pub(crate) fn run_check(
             updater
                 .finish_check(outcome, now_utc())
                 .expect("the updater is checking");
-            Ok(manifest)
+            // A manifest newer than the running build may match the already staged one.
+            Ok(manifest.filter(|_| updater.phase() == super::machine::Phase::Available))
         }
         Err(error) => {
             updater.fail(error).expect("the updater is checking");
