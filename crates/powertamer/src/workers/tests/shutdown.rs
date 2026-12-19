@@ -611,7 +611,9 @@ fn pr92_quit_restore_with_budget_when_io_lock_stalled_returns_promptly_and_prese
     fs.wait_entered();
 
     let t0 = Instant::now();
-    pool.quit_restore_with_budget(100);
+    let outcome = pool.quit_restore_with_budget(100);
+    assert_eq!(outcome.restoration, crate::quit::Restoration::Incomplete);
+    assert!(outcome.workers_in_flight > 0);
     let elapsed = t0.elapsed();
     assert!(elapsed < Duration::from_millis(500), "elapsed: {elapsed:?}");
 
@@ -688,4 +690,57 @@ fn pr92_wait_all_workers_until_ignores_held_state_and_shutdown_does_zero_blockin
         assert!(t0.elapsed() < Duration::from_millis(100));
     }
     assert_eq!(h2.logger.dropped_lines(), 0);
+}
+
+#[test]
+fn explicit_quit_reports_owned_restore_and_respects_unverified_evidence() {
+    use crate::quit::{Requirement, Restoration};
+    for unverified in [false, true] {
+        let h = make_harness(
+            if unverified {
+                "quit_unverified"
+            } else {
+                "quit_verified"
+            },
+            &[(r"\\.\DISPLAY1", MON_A)],
+            QUIRKS_TABLE,
+        );
+        opt_in(&h.pool, MON_A);
+        h.pool.request_off_managed(OffTrigger::DisplayOff);
+        h.pool.wait_idle_for_test();
+        assert_eq!(h.journal.entries().len(), 1);
+        if unverified {
+            h.ddc.set_monitor(
+                MON_A,
+                FakeMonitorBehavior {
+                    post_write_readback_override: Some(Err(DdcError::ApiError {
+                        op: "GetVCPFeatureAndVCPFeatureReply",
+                        code: 31,
+                    })),
+                    ..FakeMonitorBehavior::default()
+                },
+            );
+        }
+        let outcome = h.pool.quit_restore().with_ui(true);
+        assert_eq!(outcome.workers_in_flight, 0);
+        assert_eq!(outcome.permits(Requirement::Clean), !unverified);
+        assert_eq!(outcome.unresolved_records, usize::from(unverified));
+        assert_eq!(
+            outcome.restoration,
+            if unverified {
+                Restoration::RestoredUnverified
+            } else {
+                Restoration::Complete
+            }
+        );
+    }
+}
+
+#[test]
+fn explicit_quit_never_reports_an_unreadable_journal_as_empty() {
+    use crate::quit::Restoration;
+    let h = make_harness("quit_empty", &[], QUIRKS_TABLE);
+    assert_eq!(h.pool.quit_restore().restoration, Restoration::NoneOwned);
+    h.journal.mark_degraded();
+    assert_eq!(h.pool.quit_restore().restoration, Restoration::Incomplete);
 }

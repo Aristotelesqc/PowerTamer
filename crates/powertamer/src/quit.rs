@@ -36,6 +36,24 @@ pub(crate) enum Restoration {
     Unavailable,
 }
 
+#[derive(Debug)]
+pub(crate) struct MonitorOutcome {
+    pub restoration: Restoration,
+    pub unresolved_records: usize,
+    pub workers_in_flight: usize,
+}
+
+impl MonitorOutcome {
+    pub fn with_ui(self, ui_exited: bool) -> Outcome {
+        Outcome {
+            restoration: self.restoration,
+            unresolved_records: self.unresolved_records,
+            workers_in_flight: self.workers_in_flight,
+            ui_exited,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, Serialize)]
 pub(crate) struct Outcome {
     pub restoration: Restoration,

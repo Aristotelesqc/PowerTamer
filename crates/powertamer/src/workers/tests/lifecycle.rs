@@ -1021,7 +1021,10 @@ fn issue36_loser_failing_gate_performs_zero_mutations_across_reconcile_yield_qui
     loser_pool.request_restore_owned(false);
     loser_pool.yield_ownership_all(YieldCause::OtherSessionActive);
     loser_pool.yield_ownership_resource(MON_A, YieldCause::ExternalOwner, false);
-    loser_pool.quit_restore();
+    assert_eq!(
+        loser_pool.quit_restore().restoration,
+        crate::quit::Restoration::Unavailable
+    );
     loser_pool.wait_idle_for_test();
 
     assert!(fs.ops().is_empty());
@@ -1092,7 +1095,10 @@ fn issue36_loser_failing_gate_leaves_corrupt_journal_and_tmp_untouched() {
         true,
         Some(&live),
     );
-    loser_pool.quit_restore();
+    assert_eq!(
+        loser_pool.quit_restore().restoration,
+        crate::quit::Restoration::Unavailable
+    );
 
     assert!(fs.ops().is_empty());
     assert!(ddc.calls().is_empty());

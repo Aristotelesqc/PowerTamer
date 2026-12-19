@@ -557,8 +557,8 @@ impl MonitorWorkerPool {
     /// The 10-second timeout bounds software waiting on worker completion (it is not an OS
     /// real-time scheduling guarantee and excludes brief peripheral work before or after the wait).
     #[cfg(any(windows, test))]
-    pub fn quit_restore(&self) {
-        self.quit_restore_with_budget(10_000);
+    pub fn quit_restore(&self) -> crate::quit::MonitorOutcome {
+        self.quit_restore_with_budget(10_000)
     }
 
     /// Bounded explicit quit (`WM_CLOSE`): restores eligible owned monitors, waits up to `wait_ms`
@@ -569,10 +569,20 @@ impl MonitorWorkerPool {
     /// scheduling guarantees and peripheral work before or after the wait, such as
     /// `request_restore_owned`, logging on timeout, or `close_clean`).
     #[cfg(any(windows, test))]
-    pub fn quit_restore_with_budget(&self, wait_ms: u64) {
-        if !self.shared.journal.holds_gate() {
-            return;
+    pub fn quit_restore_with_budget(&self, wait_ms: u64) -> crate::quit::MonitorOutcome {
+        use crate::quit::{MonitorOutcome, Restoration};
+        let journal = &self.shared.journal;
+        if !journal.holds_gate() {
+            return MonitorOutcome {
+                restoration: Restoration::Unavailable,
+                unresolved_records: 0,
+                workers_in_flight: self.shared.active_workers.load(Ordering::SeqCst),
+            };
         }
+        let had_owned = journal
+            .entries()
+            .iter()
+            .any(|entry| entry.phase.has_unresolved_restore());
         {
             let mut state = self.shared.state.lock().unwrap_or_else(|p| p.into_inner());
             state.followups_enabled = false;
@@ -580,18 +590,44 @@ impl MonitorWorkerPool {
         }
         self.request_restore_owned(false);
         let quiesced = self.wait_all_workers_until(Instant::now() + Duration::from_millis(wait_ms));
+        // A worker may finish just after the deadline. Keep the missed deadline
+        // visible even if the journal has already been cleared by that worker.
+        let workers_in_flight = self.shared.active_workers.load(Ordering::SeqCst);
         if !quiesced {
-            let remaining = self.shared.active_workers.load(Ordering::SeqCst);
             self.shared.logger.warn(
                 "quit_restore_timeout",
                 &[
                     ("wait_ms", FieldValue::U64(wait_ms)),
-                    ("pending_workers", FieldValue::U64(remaining as u64)),
+                    ("pending_workers", FieldValue::U64(workers_in_flight as u64)),
                 ],
             );
-            return;
+        } else {
+            journal.close_clean(&self.shared.logger);
         }
-        self.shared.journal.close_clean(&self.shared.logger);
+
+        // The journal snapshot takes the state lock only, never the I/O lock
+        // that can be held by a worker past the deadline.
+        let entries = journal.entries();
+        let mut unresolved = entries.iter().filter(|e| e.phase.has_unresolved_restore());
+        let unresolved_records = unresolved.clone().count();
+        let restoration = if !quiesced
+            || workers_in_flight != 0
+            || journal.is_degraded()
+            || unresolved.any(|e| e.phase != EntryPhase::RestoreUnverified)
+        {
+            Restoration::Incomplete
+        } else if unresolved_records != 0 {
+            Restoration::RestoredUnverified
+        } else if had_owned {
+            Restoration::Complete
+        } else {
+            Restoration::NoneOwned
+        };
+        MonitorOutcome {
+            restoration,
+            unresolved_records,
+            workers_in_flight,
+        }
     }
 
     /// Waits on the lock-independent `done` completion primitive until
