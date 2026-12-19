@@ -273,7 +273,8 @@
     <NavigationView label={t('ui-navigation')} {items} current={navPage} onSelect={selectPage} />
   </dialog>
 
-  <main aria-labelledby={headingId} bind:this={main}>
+  <main aria-labelledby={headingId} bind:this={main}
+    data-workspace={admitted?.widePages?.includes(route.id) ? 'wide' : undefined}>
     <div class="page-header">
       <h1 id={headingId} tabindex="-1" bind:this={heading} class:settings-title={!!SettingsNavigation}>
         {#if SettingsNavigation}
@@ -415,12 +416,20 @@
     padding-block: var(--space-6) var(--space-10);
   }
 
+  main[data-workspace="wide"] {
+    max-inline-size: none;
+  }
+
   .page-header {
     display: flex;
     flex-wrap: wrap;
     align-items: baseline;
     gap: var(--space-2);
     margin-block-end: var(--space-4);
+  }
+
+  main[data-workspace="wide"] .page-header {
+    margin-block-end: var(--space-2);
   }
 
   h1 {

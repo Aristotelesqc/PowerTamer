@@ -15,6 +15,9 @@
 @import "./components/monitor-layout.css" layer(components);
 @import "./components/select.css" layer(components);
 @import "./components/slider.css" layer(components);
+@import "pt-selected-metric-bar-style" layer(components);
+@import "pt-selected-curve-preview-style" layer(components);
+@import "pt-selected-calibration-dialog-style" layer(components);
 @import "pt-exploratory-load-meter-style" layer(components);
 @import "./components/number-input.css" layer(components);
 @import "./components/dialog.css" layer(components);

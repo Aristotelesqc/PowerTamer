@@ -45,6 +45,7 @@ export interface ExplorationModule {
   Page: Component<{ route: RouteView; epoch?: string; open: (id: string) => void }>;
   Dashboard: Component<{ epoch: string; keepAwake?: SectionSnapshot; navigate: (id: string) => void }>;
   Observation: Component<{ epoch: string; view?: 'activity' | 'notice'; openActivity?: () => void }>;
+  widePages?: readonly string[];
   windowTitle: string;
   applicationTitle: string;
   /** Message ids. */

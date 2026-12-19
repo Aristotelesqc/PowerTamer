@@ -47,6 +47,10 @@ export const CONTRACTS = [
     url: `${SETTINGS}&profile=exploratory`, tags: ['exploration', 'layout', 'hardware'],
   },
   {
+    name: 'cooling-v2', host: 'cooling-v2.contract.playwright.js',
+    url: `${SETTINGS}&profile=exploratory`, tags: ['exploration', 'layout', 'hardware', 'cooling'],
+  },
+  {
     name: 'toggle-switch', host: 'toggle-switch.contract.playwright.js', url: SETTINGS,
     options: { fixtureHooks: true }, tags: ['toggle-switch', 'keep-awake', 'status'],
   },
