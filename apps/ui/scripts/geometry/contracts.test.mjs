@@ -82,3 +82,24 @@ test('browser scenario discovery maps each catalogue entry to its operation and 
     assert.equal(typeof scenarioOperations[id], 'function');
   }
 });
+
+test('a contract lists exactly the component anchors its host locates', async () => {
+  const { readdirSync } = await import('node:fs');
+  const sources = (dir) => readdirSync(dir, { withFileTypes: true }).flatMap((entry) => (entry.isDirectory()
+    ? sources(new URL(`${entry.name}/`, dir))
+    : entry.name.endsWith('.svelte') ? [readFileSync(new URL(entry.name, dir), 'utf8')] : []));
+  const anchors = new Set(sources(new URL('../../src/', import.meta.url))
+    .flatMap((source) => [...source.matchAll(/data-ui-component="([a-z0-9-]+)"/g)].map(([, id]) => id)));
+  assert.ok(anchors.has('settings-card'), 'the settings card anchor is found');
+  for (const { name, host, anchors: listed = [] } of CONTRACTS) {
+    // A mention in a comment does not locate anything.
+    const source = readFileSync(new URL(host, scripts), 'utf8').replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, '');
+    const located = [...anchors].filter((id) => new RegExp(`data-ui-component=\\\\?["']${id}\\\\?["']`).test(source)).sort();
+    assert.deepEqual([...listed].sort(), located, `${name} lists the anchors its host locates`);
+  }
+});
+
+test('selectContracts also selects by component anchor', () => {
+  const byAnchor = selectContracts(CONTRACTS, ['monitor-layout']).map(({ name }) => name);
+  assert.ok(byAnchor.includes('scenario-layout'), byAnchor.join(', '));
+});

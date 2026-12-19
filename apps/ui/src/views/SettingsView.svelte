@@ -2,7 +2,7 @@
   import { invoke, isTauri } from '@tauri-apps/api/core';
   import { listen } from '@tauri-apps/api/event';
   import { getCurrentWindow } from '@tauri-apps/api/window';
-  import { onMount, tick } from 'svelte';
+  import { onMount, tick, untrack } from 'svelte';
   import { prefersReducedMotion } from 'svelte/motion';
   import { cssTimeMs } from '../css-time';
   import Button from '../components/Button.svelte';
@@ -21,8 +21,11 @@
   import TiersPage from './TiersPage.svelte';
   import { reasonKey, sectionNoticeKey, sectionNoticeMessageKey, themeOf } from './section-presentation';
 
-  let { systemLanguage, mockLaunch = false, exploration }: {
+  // initialPage and onPageChange exist for development hosts (the settings fixture
+  // keeps the open page in its URL so RenderRail can reopen it); the app passes neither.
+  let { systemLanguage, mockLaunch = false, exploration, initialPage, onPageChange }: {
     systemLanguage: string; mockLaunch?: boolean; exploration?: ExplorationModule;
+    initialPage?: string; onPageChange?: (page: string | undefined) => void;
   } = $props();
   const client = createSectionClient({ invoke, listen });
   const sections = client.state;
@@ -38,7 +41,12 @@
     badge: kind === 'exploratory' && exploration ? t(exploration.label) : undefined,
   })));
 
-  let page = $state('status');
+  // Only an integrated page can open first: an exploratory one needs an admitted session.
+  let page = $state<string>(untrack(() => initialPage && isSettingsPage(initialPage) ? initialPage : 'status'));
+  $effect(() => {
+    const current = isSettingsPage(page) ? page : undefined;
+    untrack(() => onPageChange?.(current));
+  });
   const route = $derived(routes.find(({ id }) => id === page) ?? routes[0]!);
   const section = $derived(isSettingsPage(route.id) ? route.id : undefined);
   const navPage = $derived(route.parent ?? route.id);

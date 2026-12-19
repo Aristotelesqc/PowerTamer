@@ -9,6 +9,13 @@ export type Control =
 export interface LabComponent {
   id: string;
   controls: readonly Control[];
+  // The data-ui-component anchors this lab entry renders, for "Open in lab" (#324).
+  anchors?: readonly string[];
+}
+
+// The lab entry that renders a component anchor, if any.
+export function labFor(anchor: string | null | undefined): LabComponent | undefined {
+  return anchor ? LAB_COMPONENTS.find(({ anchors }) => anchors?.includes(anchor)) : undefined;
 }
 
 const sample: Control = { name: 'value', type: 'number', min: 0, max: 100, value: 50 };
@@ -55,6 +62,7 @@ export const LAB_COMPONENTS: readonly LabComponent[] = [
   },
   {
     id: 'SettingsCard',
+    anchors: ['settings-card'],
     controls: [
       { name: 'version', type: 'enum', options: ['compare', 'v1', 'v2'], value: 'compare' },
       { name: 'description', type: 'boolean', value: true },
@@ -66,6 +74,7 @@ export const LAB_COMPONENTS: readonly LabComponent[] = [
   { id: 'CurvePreview', controls: [sample] },
   {
     id: 'Disclosure',
+    anchors: ['disclosure-button', 'disclosure-panel'],
     controls: [
       { name: 'expanded', type: 'boolean', value: true },
       { name: 'disabled', type: 'boolean', value: false },
@@ -73,6 +82,7 @@ export const LAB_COMPONENTS: readonly LabComponent[] = [
   },
   {
     id: 'MonitorLayout',
+    anchors: ['monitor-layout'],
     controls: [
       { name: 'arrangement', type: 'enum', options: ['side-by-side', 'portrait-left', 'three'], value: 'portrait-left' },
       { name: 'selected', type: 'enum', options: ['first', 'second', 'none'], value: 'first' },

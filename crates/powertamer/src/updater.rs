@@ -3,7 +3,8 @@
 //! `manifest`, `semver`, `machine` and `net` are pure: they perform no network, file or registry
 //! access. `store` reads and writes `updates\state.json`, and `lock` takes `updates\update.lock`.
 //! `check` fetches and verifies a channel's manifest through a `net::Transport`, which `winhttp`
-//! implements on Windows.
+//! implements on Windows. `stage` downloads, verifies and extracts the archive into
+//! `updates\staged\`, hashing with `sha256` (BCrypt on Windows).
 //! The service that fetches manifests, stages archives and swaps binaries calls them and acts
 //! only on `Ok` results.
 
@@ -13,6 +14,8 @@ pub(crate) mod machine;
 pub(crate) mod manifest;
 pub(crate) mod net;
 pub(crate) mod semver;
+pub(crate) mod sha256;
+pub(crate) mod stage;
 pub(crate) mod store;
 #[cfg(windows)]
 pub(crate) mod winhttp;

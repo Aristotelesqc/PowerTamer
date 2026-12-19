@@ -21,11 +21,16 @@ pub(crate) enum UpdateError {
     OtherSessionActive,
     /// An update step already runs, or holds `update.lock` exclusively.
     InProgress,
+    /// The disk holding `updates\` has no room left, or the disk quota is used up (ADR 0036 §4).
+    DiskFull,
+    /// Any other local file failure while downloading, extracting or staging: access denied, a
+    /// file another process holds open, a refused rename (ADR 0036 §4).
+    FileError,
 }
 
 impl UpdateError {
-    /// Every code, in the order ADR 0009 §3 and `docs/core-pipe-mock.md` list them.
-    pub(crate) const ALL: [Self; 8] = [
+    /// Every code: the ADR 0009 §3 list, then the two of ADR 0036 §4.
+    pub(crate) const ALL: [Self; 10] = [
         Self::NetworkError,
         Self::SignatureInvalid,
         Self::ChecksumMismatch,
@@ -34,6 +39,8 @@ impl UpdateError {
         Self::RollbackTriggered,
         Self::OtherSessionActive,
         Self::InProgress,
+        Self::DiskFull,
+        Self::FileError,
     ];
 
     pub(crate) fn code(self) -> &'static str {
@@ -46,6 +53,8 @@ impl UpdateError {
             Self::ArchiveInvalid => "update_archive_invalid",
             Self::OtherSessionActive => "update_other_session_active",
             Self::InProgress => "update_in_progress",
+            Self::DiskFull => "update_disk_full",
+            Self::FileError => "update_file_error",
         }
     }
 }
@@ -560,6 +569,8 @@ wLMDjy9FLAuxZ3q4NlEvkgtyhrr0gtTu6KC4KBJdITbbOeAi1zBIYo0v4iTgt8jJpIidRJnp94ABQkJA
                 "update_rollback_triggered",
                 "update_other_session_active",
                 "update_in_progress",
+                "update_disk_full",
+                "update_file_error",
             ]
         );
     }

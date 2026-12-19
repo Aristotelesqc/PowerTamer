@@ -25,6 +25,8 @@ const unavailableReasons = ['non_release_build', 'module_unimplemented', 'not_in
 const errorCodes = [
   'update_network_error', 'update_signature_invalid', 'update_checksum_mismatch', 'update_archive_invalid',
   'update_rollback_blocked', 'update_rollback_triggered', 'update_other_session_active', 'update_in_progress',
+  // ADR 0036 §4: local file failures name their cause.
+  'update_disk_full', 'update_file_error',
 ];
 
 export interface Message {
