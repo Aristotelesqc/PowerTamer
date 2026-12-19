@@ -14,13 +14,15 @@ async (page, { geometry, revision, command, fixtureHooks = false, captures } = {
   const viewport = (width) => page.setViewportSize({ width, height: 850 });
   async function open(route) {
     await viewport(960);
-    await nav.getByRole('button', { name: new RegExp('^' + names[lang][route]) }).click();
+    await nav.locator(`[data-route-id="${route}"]`).click();
+    await nav.locator(`[data-route-id="${route}"][aria-current="page"]`).waitFor();
     await main.getByRole('heading', { level: 1 }).filter({ hasText: names[lang][route] }).waitFor();
   }
   async function setLanguage(locale) {
     lang = (await page.locator('html').getAttribute('lang')) === 'fr' ? 'fr' : 'en';
     await viewport(960);
-    await nav.getByRole('button', { name: names[lang].settings, exact: true }).click();
+    await nav.locator('[data-route-id="general"]').click();
+    await nav.locator('[data-route-id="general"][aria-current="page"]').waitFor();
     await language.waitFor();
     if (await language.inputValue() !== locale) await language.selectOption(locale);
     await page.waitForFunction((locale) => document.documentElement.lang === locale, locale);
@@ -31,6 +33,10 @@ async (page, { geometry, revision, command, fixtureHooks = false, captures } = {
       .some((element) => element.value === id && !element.disabled), id);
   }
   async function choose(id) {
+    const simSummary = main.locator('.simulation-summary');
+    if (await simSummary.count() && !(await main.locator('.simulation-drawer').getAttribute('open') !== null)) {
+      await simSummary.click();
+    }
     await chooser.selectOption(id);
     await selection(id);
   }
@@ -71,6 +77,12 @@ async (page, { geometry, revision, command, fixtureHooks = false, captures } = {
   }
   async function checkGeometry(route, width, scale, theme) {
     await open(route);
+    if (route === 'cooling') {
+      const simDetails = main.locator('.simulation-drawer');
+      if (await simDetails.count() && !(await simDetails.getAttribute('open'))) {
+        await main.locator('.simulation-summary').click();
+      }
+    }
     await viewport(width);
     await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce', forcedColors: width === 480 && !captures ? 'active' : 'none' });
     await page.evaluate((scale) => { document.documentElement.style.fontSize = scale === 200 ? '200%' : ''; }, scale);

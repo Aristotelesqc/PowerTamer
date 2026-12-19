@@ -89,6 +89,7 @@ async (page, {
         for (const route of destinations) {
           await page.setViewportSize({ width: 960, height });
           await nav.locator(`[data-route-id="${route}"]`).click();
+          await nav.locator(`[data-route-id="${route}"][aria-current="page"]`).waitFor();
           await main.getByRole('heading', { level: 1 }).waitFor();
           await page.setViewportSize({ width, height });
           const cards = main.locator(cardSelector);

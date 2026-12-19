@@ -25,6 +25,7 @@ async (page, {
     // The sidebar exists from 760 px; navigate wide, then narrow to the target width.
     await page.setViewportSize({ width: Math.max(width, 960), height });
     await nav.locator(`[data-route-id="${route}"]`).click();
+    await nav.locator(`[data-route-id="${route}"][aria-current="page"]`).waitFor();
     await heading.waitFor();
     if (width < 960) await page.setViewportSize({ width, height });
   }

@@ -89,8 +89,6 @@
   /* NavigationView_themeresources.xaml: NavigationViewSelectionIndicatorWidth / Height */
   --nav-indicator-inline-size: 0.1875rem;
   --nav-indicator-block-size: 1rem;
-  /* DESIGN.md selection indicator entrance. */
-  --nav-indicator-start-scale: 0.4;
   /* ToggleSwitch_themeresources.xaml: OuterBorder Width / Height */
   --switch-inline-size: 2.5rem;
   --switch-block-size: 1.25rem;
@@ -129,6 +127,14 @@
   --dialog-body-max-block-size: min(65dvh, 36rem);
   /* ContentDialog_themeresources.xaml: showing scale keyframe. */
   --dialog-enter-scale: 1.05;
+  /* Cooling workspace layout and visualization geometry. */
+  --cooling-card-min-inline-size: 16.25rem;
+  --cooling-inspector-inline-size: 23.5rem;
+  --cooling-sparkline-block-size: 3.5rem;
+  --cooling-list-max-block-size: 8.5rem;
+  --cooling-plot-max-block-size: 15.5rem;
+  --cooling-control-number-inline-size: 6rem;
+  --cooling-tooltip-max-inline-size: 20rem;
   /* ComboBox_themeresources.xaml: ComboBoxPadding, block-end */
   --select-padding-block-end: 0.4375rem;
   /* DESIGN.md: stable trigger width with room for translated labels. */
@@ -165,6 +171,16 @@
   --motion-duration-slow: 250ms;
   /* SettingsExpander.xaml: ContentPresenter expansion SplineDoubleKeyFrame KeyTime */
   --motion-duration-expand: 333ms;
+  /* DESIGN.md page-switch entrance distance; the Windows page refresh documents no offset. */
+  --page-enter-offset: 0.75rem;
+  /* microsoft-ui-xaml@1ebb3b1 controls/dev/NavigationView/NavigationView.cpp (not vendored):
+     PlayIndicatorAnimations moves the selection pill in 0.6 s and stretches it toward the
+     new item during the first third (keyframe 0.333, centerAnim 200 ms). */
+  --motion-duration-indicator: 600ms;
+  --motion-duration-indicator-stretch: 200ms;
+  /* NavigationView.cpp c_frame1point1/c_frame1point2 (stretch) and c_frame2point1/c_frame2point2 (settle). */
+  --motion-ease-indicator-stretch: cubic-bezier(0.9, 0.1, 1, 0.2);
+  --motion-ease-indicator-settle: cubic-bezier(0.1, 0.9, 0.2, 1);
   /* Common_themeresources_any.xaml: ControlFastOutSlowInKeySpline */
   --motion-ease-decelerate: cubic-bezier(0, 0, 0, 1);
   /* Windows timing-and-easing.md: Accelerate easing */
@@ -285,6 +301,10 @@
   /* SystemFillColorCritical / SystemFillColorCriticalBackground */
   --status-critical-fg: light-dark(#c42b1c, #ff99a4);
   --status-critical-bg: light-dark(#fde7e9, #442726);
+
+  /* Cooling curve accent fills derived from active Fluent accent. */
+  --cooling-accent-tint: color-mix(in srgb, var(--accent-fill-default) 14%, transparent);
+  --cooling-accent-glow: color-mix(in srgb, var(--accent-fill-default) 28%, transparent);
 }
 
 :root:where([data-backdrop="solid"]) {
@@ -355,5 +375,7 @@
     --status-caution-bg: Canvas;
     --status-critical-fg: CanvasText;
     --status-critical-bg: Canvas;
+    --cooling-accent-tint: transparent;
+    --cooling-accent-glow: Highlight;
   }
 }

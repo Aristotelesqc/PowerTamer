@@ -149,7 +149,9 @@ The script detects the mock profile from the window title. On the exploratory pr
 exploratory`, or `?profile=exploratory` in the browser fixture) it inspects only the four integrated
 pages, which the navigation tree calls Home and Settings (Accueil and Paramètres), and checks that they keep
 their relative order inside the larger tree; the placeholder pages are not inspected. The report records the
-profile in `profile`. The `?scenario=` URL switch belongs to the browser fixture.
+profile in `profile`. The `?scenario=` URL switch belongs to the browser fixture, and so does `?page=<id>`,
+which opens an integrated settings page first (`tiers`, `keepAwake`, `monitors`, `general`; Home when it is
+missing or unknown). The fixture keeps that switch in its address as you navigate, without reloading.
 
 Set the environment variable before starting `powertamer-ui.exe`. Published runs live on the
 `ui-screenshots` branch, which is never merged.
@@ -225,12 +227,14 @@ through `-GeometryTest`, against the native mock window:
 | `radio-expander.contract.playwright.js` | Tiers: selecting any preset leaves the RadioGroup, each option row and each radio input in place; the Custom-limits expander keeps its header and chevron in place across preset changes and across collapse/expand (the header losing one stroke of height when expanded is a declared exception); same matrix | `settings-pages.html?simulated=true` |
 | `number-input.contract.playwright.js` | Tiers custom limits: an invalid draft (out of range, not a number) moves and resizes nothing: not the header, any input or its cell; frames stay at least 32 px tall. The error line, header note and summary reserve their space (DESIGN.md rule 13) | `settings-pages.html?simulated=true` |
 | `dialog-nav.contract.playwright.js` | Navigation drawer (600 px): menu button at least 40 x 40, drawer inside the viewport, items 36 px tall, left-aligned, not overlapping. "Restore defaults" dialog at every width and text scale: inside the viewport, no overflow, buttons at least 32 px tall, not overlapping, same top edge | `settings-pages.html?simulated=true` |
+| `motion.contract.playwright.js` | Navigation motion with reduced motion off, then on: no entrance on first render; one selection pill animation on the new item and a header and rows entrance per pane selection, lasting 600 ms and 250 ms also with the tokens written in seconds as the release minifier writes them; a quick A -> B -> A leaves only the selected item's pill; turning on reduced motion mid-move settles every scripted animation at once with the pill at rest; with reduced motion on, nothing plays. Returns its own checks, no geometry report | `settings-pages.html?simulated=true` |
 | `exploration-shell.contract.playwright.js` | Exploratory mock profile (ADR 0022, #226): proposed navigation tree in three labelled groups, every exploratory destination marked, integrated pages unchanged, arrow keys across groups, narrow drawer; items 36 px tall, left-aligned, not overlapping. Browser fixture only | `settings-pages.html?simulated=true&profile=exploratory` |
 | `exploratory-dashboard.contract.playwright.js` | Home grid and catalogue: add, resize, drag, keyboard reorder, remove, cancel, save and preserve layout across language, viewport and scenario changes; two themes and 480/600 px at 200% text | `settings-pages.html?simulated=true&profile=exploratory`; native with `-MockProfile exploratory` |
 | `tab-order.contract.playwright.js` | Keyboard: on every destination, Tab goes through the page in reading order (from the heading to the end of the main region); same matrix | `settings-pages.html?simulated=true` |
 | `settings-layout.contract.playwright.js` | Page-level layout on all four destinations: card alignment and non-overlap, row controls aligned, headings on the 4 px grid, Select height; EN, FR, 960 and 600 px, 100 % and 200 % text | `settings-pages.html?simulated=true` |
 | `overlay.contract.playwright.js` | Installing, selecting and removing the overlay moves no card, navigation or page column and leaves it fixed, passive and outside `<body>` | `settings-pages.html?simulated=true`, and `overlay-csp.html` with `{"csp":true}` for the window's CSP and Trusted Types |
 | `harness-workbench.contract.playwright.js` (#323) | RenderRail workbench: hiding either panel, switching the tools theme and each overlay layer (grid, bounds, measure, all) leave the viewport size, the toolbar and the inspected application's navigation, page, heading and first card in place, at a fixed width and at the fill size. Layers are independent, all-off removes the overlay, the tools theme never reaches the preview, toolbar controls are named, and Escape leaves inspect mode from the chrome and from the preview. Saves review screenshots next to the report | `harness/index.html?lang=en` |
+| `harness-inspection.contract.playwright.js` (#324) | RenderRail inspection: turning inspect on, clicking a card in a list of settings cards, copying the context and turning inspect off leave the viewport and the application's navigation, page, heading and cards in place. The facts name the clicked card (component, version, its place among the visible cards, its title, its bounds, the contracts that locate it); an element outside every anchor reports none; "Copied" does not resize its button; the copied context has the documented shape and no machine data; Open in lab shows the same component and version, takes focus there, and the lab context has no command. Saves review screenshots | `harness/index.html?lang=en` |
 
 ### Invariant catalogue
 
@@ -271,7 +275,8 @@ node apps/ui/scripts/geometry/digest.mjs --compare browser.json native.json     
 
 The comparison reports status differences (passes in one runtime, fails in the other), measurements
 whose worst shifts differ by more than the larger tolerance (override with `--slack <px>`) and scenarios
-present in only one run. Exit code 1 means failures or differences. It states measured facts only.
+present in only one run. Two reports that share a scenario and an invariant are an error, since they
+could not be told apart. Exit code 1 means failures or differences. It states measured facts only.
 
 ### Diagnostic overlay
 
@@ -297,16 +302,25 @@ and `.remove()` adjust or remove it. Close the window to finish. In a browser fi
 (`PT_CHROME=<path>` picks an executable, otherwise the installed Chrome is used), runs every contract of
 `scripts/geometry/contracts.mjs` on its fixture page and prints one line per contract plus the digest.
 It writes `target/geometry/geometry-report.json` (all reports, readable with `digest.mjs`) and
-`run-summary.json`, and exits 1 if any contract fails or is unavailable. CI runs it on the Windows runner
-and uploads the folder as the `geometry-report` artifact.
+`run-summary.json`, and exits 1 if any contract fails or is unavailable. A contract also fails when its page
+raises an uncaught error, even if every invariant passed. A contract that throws midway still contributes the
+reports it had measured. Two reports of one run that share a scenario and an invariant fail the run
+(`unique-report-ids`); a second run of a host gives its reports their own ids (`select-card-fr` passes
+`variant: 'system-fr'`). Contracts open a destination by its route id (`data-route-id`) and wait until it is
+the current page (`aria-current="page"`) before measuring; the rail marks a settings sub-page's parent as current, so a
+click on that parent from one of its sub-pages also waits on the page's own content, and a drawer click waits on the new
+heading since the drawer closes on selection. CI runs it on the Windows runner and uploads the
+folder as the `geometry-report` artifact.
 
 ```powershell
 pnpm --dir apps/ui run test:geometry -- --only tiers            # a page or component tag
+pnpm --dir apps/ui run test:geometry -- --only settings-card    # every contract that locates a component anchor
 pnpm --dir apps/ui run test:geometry -- --only number-input --only dialog-nav
-pnpm --dir apps/ui run test:geometry -- --list                  # names and tags
+pnpm --dir apps/ui run test:geometry -- --list                  # names, tags and anchors
 ```
 
-A new `*.contract.playwright.js` must be added to `contracts.mjs` (a test fails otherwise). This is the
+A new `*.contract.playwright.js` must be added to `contracts.mjs` (a test fails otherwise), with an
+`anchors` list of the `data-ui-component` anchors its host locates (a test compares it with the host). This is the
 browser run: geometry only, never visual evidence. The native window still runs through
 `Capture-MockWindow.ps1 -GeometryTest`.
 
@@ -342,7 +356,9 @@ operations on the browser fixture's simulated core. They exercise integrated pag
 of the section contracts. Live conformance uses the shared pipe and its own fixtures. Open a browser
 scenario with
 `settings-pages.html?simulated=true&system=fr&scenario=<id>`, with `settingsFixture.applyScenario(id)`, or in
-the gallery's Application mode.
+the gallery's Application mode. The page sets `data-scenario-applied` on `<html>` only once the scenario has been
+applied (to an empty value when none was asked for); `load` comes earlier, so contracts and the inspector wait
+on that attribute. A scenario that fails to apply never sets it and raises a page error.
 
 `scenario-layout.contract.playwright.js` runs the layout invariants (cards aligned, apart, no sideways
 overflow, headings on the grid) on every destination that shows each scenario, with expanders open, EN and FR,
@@ -354,7 +370,14 @@ route IDs and provide its fixture operation. The gallery and contract use the sa
 ```powershell
 node apps/ui/scripts/geometry/inspector.mjs "http://localhost:1420/scripts/fixtures/settings-pages.html?simulated=true" ".pt-card" [--index n] [--json]
 node apps/ui/scripts/geometry/inspector.mjs --cdp http://127.0.0.1:9222 ".pt-card"   # an attached window
+node apps/ui/scripts/geometry/inspector.mjs '/scripts/fixtures/settings-pages.html?simulated=true' '.pt-card' --viewport 600x800 --theme dark --text-scale 200 --scroll 0,320
 ```
+
+A URL that starts with `/` is resolved against `$env:PT_DEV_URL` (default `http://localhost:1420`), so a
+command copied from the workbench works on any machine. `--viewport WxH` sets the page size (default
+`960x800`), `--theme light|dark` the color scheme the page sees (default light), `--text-scale` the root text
+size in percent and `--scroll x,y` the document scroll offset. They need a page the script opens: with `--cdp`
+the attached window keeps its own, and the script stops with a usage error.
 
 For one element it prints the Svelte component and line that render it, its box (size, padding, margin,
 border, gap), its computed layout and the CSS rules that set it, in cascade order, each with source file and
@@ -372,7 +395,7 @@ in its own frame, and a tools panel. It adds:
 
 - a component list that jumps to each section of the primitive preview (`?preview=primitives`);
 - a lab ("Lab" view): pick a real component (ToggleSwitch, Button, InfoBar, Select, Slider, SettingsCard), toggle its properties and states, and use it. Add a component in `harness/lab-components.ts` and `harness/Lab.svelte`;
-- an "Application" view: the real settings pages on the simulated core (`scripts/fixtures/settings-pages.html`) in a named scenario you pick from a list;
+- an "Application" view: the real settings pages on the simulated core (`scripts/fixtures/settings-pages.html`) in a named scenario you pick from a list. The fixture's address follows the open page (`?page=`), so an inspection records and reproduces that page; exploratory pages stay out of the address because they open only in an admitted session;
 - preview settings: language, preview theme (system, light, dark), viewport width (fill by default, or 320 to 1280 px)
   and height (600 to 1000 px, or fill) and text size (100, 150, 200 %), applied to the real components. The
   viewport always has an explicit size: the fill size is computed as if both panels were open, so showing
@@ -380,10 +403,40 @@ in its own frame, and a tools panel. It adds:
 - independent overlay layers: grid, container bounds and measure (hold Alt over the preview to measure an
   element). With every layer off the overlay leaves the inspected document;
 - a tools theme (system, light, dark) for the workbench only: it never changes the preview's theme;
-- an inspector: switch on "Inspect element", click an element in the preview, read its component, box and
-  layout, and copy the diagnostic (rule files and lines need the CLI inspector above; the panel prints the
-  command). Esc leaves inspect mode;
+- an inspector (#324): switch on "Inspect element" and click an element in the preview. The tools panel
+  shows where it was captured, its component (the nearest `data-ui-component` anchor, or none), version,
+  which instance it is among the rendered components of the same kind with its name, the components
+  around it, the component's and the element's bounds and the contracts that locate the component. "Copy context" copies the inspection context below; "Copy diagnostic"
+  copies the box and layout with the CLI command that adds rule files and lines; "Open in lab" shows the
+  component, in the same version, in the lab when the lab has it. Esc leaves inspect mode;
 - a contracts panel: open the `geometry-report.json` of a contract run to read its digest.
+
+### Inspection context (`renderrail.inspection-context/1`)
+
+"Copy context" puts one JSON object on the clipboard, to paste in an issue, a review or an agent's prompt.
+It describes what was clicked with the preview settings it was clicked with, and holds nothing specific to
+the machine: no absolute path, host, port or user name (`inspector.test.mjs` checks it). Keys, in order:
+
+| Key | Value |
+|---|---|
+| `schema` | `"renderrail.inspection-context/1"`; a change to a key's meaning gets a new number |
+| `revision` | `{ commit, dirty }` from the dev server's `git` at copy time (`dirty`: tracked files changed), or `null` |
+| `view` | `"app"`, `"lab"` or `"preview"` |
+| `route` | the preview's path and query, relative to the dev server, as the preview holds them when you click (in the application view, with the open page) |
+| `scenario` | the application scenario (`"app"` view only) |
+| `lab` | `{ component, props }`, the lab component and its settings (`"lab"` view only) |
+| `locale`, `previewTheme` | the preview's language and theme setting (`system`, `light`, `dark`) |
+| `colorScheme` | the scheme the preview rendered with (`light` or `dark`), which is what `system` resolved to |
+| `textScale` | the preview's text size in percent |
+| `viewport` | `{ width, height }` of the preview in CSS pixels |
+| `scroll` | `{ x, y }`, the preview document's scroll offset: every bounds value is in viewport coordinates at this offset |
+| `component` | `{ id, version, instance: { index, count, name }, enclosing, bounds, contracts }`, or `null` outside every anchor. `index` counts from 1 in document order among the rendered anchors with the same id (a hidden instance is not counted); `name` is the anchor's `aria-label`, its `aria-labelledby` text, the text of a button or link, or its first heading or legend; `enclosing` lists the anchors around it, nearest first; `bounds` is the anchor's own border box; `contracts` names the contracts whose `anchors` list the id (`contracts.mjs`) |
+| `element` | `{ tag, selector }` of the clicked element |
+| `bounds`, `box` | the clicked element's border box (`x`, `y`, `width`, `height`) and its padding, border, margin and gap |
+| `source` | `{ file, line }` of the Svelte markup that renders it, from the repository root, or `null` |
+| `command` | the CLI inspector command that reproduces the inspection (route, selector, size, `colorScheme`, text size, scroll), with PowerShell single quotes, or `null` for the lab view, which renders what the workbench posts to it |
+
+`harness-inspection.contract.playwright.js` checks the context the workbench copies against this shape.
 
 The workbench's own tokens (`harness/tokens.css`, `--rr-*`) are scoped to its root and never declared on
 `:root`; `harness-workbench.contract.playwright.js` checks that the chrome never moves the render.

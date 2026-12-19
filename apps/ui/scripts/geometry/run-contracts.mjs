@@ -7,7 +7,8 @@
 // overlay, runs it on its fixture page, and writes a consolidated
 // `geometry-report.json` (all `ui-geometry-report/1` reports, readable with
 // digest.mjs) plus `run-summary.json`. Exit code 1 if any contract fails or is
-// unavailable. Browser results measure geometry only: they are never visual
+// unavailable, raises an uncaught page error, or if two reports share a scenario and
+// invariant. Browser results measure geometry only: they are never visual
 // evidence of the Windows app (see apps/ui/README.md).
 //
 // Chrome: `PT_CHROME=<path>` selects an executable; otherwise the installed Chrome
@@ -18,7 +19,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { composeRunCode } from './compose.mjs';
 import { CONTRACTS, selectContracts } from './contracts.mjs';
-import { digest, formatDigest } from './report-digest.mjs';
+import { digest, duplicateKeys, formatDigest } from './report-digest.mjs';
 
 const uiRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 
@@ -33,6 +34,42 @@ function parse(argv) {
     else if (arg !== '--') throw new Error(`Unknown argument: ${arg}`);
   }
   return args;
+}
+
+// The outcome of one contract run (#334). A contract passes only when its host says
+// so, nothing threw and the page raised no uncaught error; the reports it measured are
+// kept even when it threw midway (compose.mjs attaches them to the error).
+export function settleRun(contract, { result, error, pageErrors = [] }) {
+  const run = { name: contract.name, status: 'fail', invariants: 0 };
+  let reports = [];
+  if (error) {
+    run.error = String(error?.message ?? error).slice(0, 800);
+    reports = error?.reports ?? [];
+  } else {
+    run.status = result?.status ?? result?.selfTest ?? 'fail';
+    run.invariants = result?.summary?.length ?? 0;
+    if (run.status !== 'pass') run.summary = (result?.summary ?? []).filter((line) => !line.startsWith('PASS')).slice(0, 20);
+    reports = result?.reports ?? [];
+  }
+  if (pageErrors.length) {
+    run.pageErrors = pageErrors.slice(0, 5);
+    if (run.status === 'pass') {
+      run.status = 'fail';
+      run.summary = [`FAIL ${contract.name}: ${pageErrors.length} uncaught page error(s)`];
+    }
+  }
+  return { run, reports: contract.selfTest ? [] : reports };
+}
+
+// One failing entry when two reports of the run share a scenario and invariant, since
+// a comparison could not tell them apart.
+export function duplicateRun(reports) {
+  const duplicates = duplicateKeys(reports);
+  if (!duplicates.length) return null;
+  return {
+    name: 'unique-report-ids', status: 'fail', invariants: duplicates.length, seconds: 0,
+    summary: duplicates.slice(0, 20).map((key) => `FAIL two reports measure ${key}`),
+  };
 }
 
 async function startServer() {
@@ -63,7 +100,7 @@ export async function runContracts({ only = [], url, outDir }) {
       const page = await context.newPage();
       const pageErrors = [];
       page.on('pageerror', (error) => pageErrors.push(error.message));
-      const run = { name: contract.name, status: 'fail', invariants: 0 };
+      const outcome = {};
       try {
         await page.goto(new URL(contract.url, base).href);
         await page.waitForLoadState('networkidle');
@@ -71,17 +108,14 @@ export async function runContracts({ only = [], url, outDir }) {
         const code = composeRunCode(source, {
           revision: 'local', command: `pnpm --dir apps/ui test:geometry -- --only ${contract.name}`, artifactDir: outDir, ...contract.options,
         });
-        const result = await (0, eval)(`(${code})`)(page);
-        run.status = result?.status ?? result?.selfTest ?? 'fail';
-        run.invariants = result?.summary?.length ?? 0;
-        if (run.status !== 'pass') run.summary = (result?.summary ?? []).filter((line) => !line.startsWith('PASS')).slice(0, 20);
-        if (!contract.selfTest) reports.push(...(result?.reports ?? []));
+        outcome.result = await (0, eval)(`(${code})`)(page);
       } catch (error) {
-        run.error = String(error?.message ?? error).slice(0, 800);
+        outcome.error = error;
       } finally {
-        if (pageErrors.length) run.pageErrors = pageErrors.slice(0, 5);
+        const { run, reports: measured } = settleRun(contract, { ...outcome, pageErrors });
         run.seconds = Math.round((Date.now() - started) / 100) / 10;
         runs.push(run);
+        reports.push(...measured);
         await context.close();
       }
     }
@@ -89,6 +123,8 @@ export async function runContracts({ only = [], url, outDir }) {
     await browser.close();
     await server.close();
   }
+  const duplicates = duplicateRun(reports);
+  if (duplicates) runs.push(duplicates);
   mkdirSync(outDir, { recursive: true });
   writeFileSync(join(outDir, 'geometry-report.json'), JSON.stringify({ reports }, null, 2));
   writeFileSync(join(outDir, 'run-summary.json'), JSON.stringify({ schema: 'ui-geometry-run/1', browser: browserVersion, runs }, null, 2));
@@ -98,7 +134,9 @@ export async function runContracts({ only = [], url, outDir }) {
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
   const args = parse(process.argv.slice(2));
   if (args.list) {
-    for (const { name, tags } of CONTRACTS) process.stdout.write(`${name}\t${tags.join(',')}\n`);
+    for (const { name, tags, anchors = [] } of CONTRACTS) {
+      process.stdout.write(`${name}\t${tags.join(',')}${anchors.length ? `\tanchors: ${anchors.join(',')}` : ''}\n`);
+    }
   } else {
     const { runs, reports, browser } = await runContracts(args);
     process.stdout.write(`Browser: Chrome ${browser}\n`);

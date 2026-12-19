@@ -115,6 +115,9 @@ jobs:
       - name: Lint with Clippy
         run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - name: Run tests
+        # Also runs the updater's WinHTTP tests, which fetch one file from github.com.
+        env:
+          POWERTAMER_NETWORK_TESTS: "1"
         run: cargo test --locked --workspace
       - name: Build release
         run: cargo build --locked --release

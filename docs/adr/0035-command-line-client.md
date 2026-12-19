@@ -40,6 +40,8 @@
   part the command names `powertamer --restore-owned` and
   `powertamer --forget` in [ADR 0005](0005-mutation-journal.md) §3 and §6 (decision 1A), which
   become `pwrtmr restore-owned` and `pwrtmr forget` with unchanged behavior
+- Amends [ADR 0032](0032-openrgb-lighting-rules.md) §6 for stop intent in the shared routine.
+  Owner clarification 2026-12-19 covers §§5, 9 and 13.
 - Issues: #341 (this ADR), #340 (parent); slices #342 (quit), #343 (generic verbs and reference),
   #344 (shortcuts), #345 (watch), #346 (`do`/`undo` lease hooks, with #75), #357 (start), #358
   (offline commands), #359 (`open`); settings #367 to #371 and #381 (§13), advanced settings #380, #378 (`logs`), #379
@@ -250,6 +252,20 @@ pwrtmr quit [--require-clean] [--timeout <seconds>] [--no-wait]
 - **Core running:** `pwrtmr` records the core's process ID from the pipe
   (`GetNamedPipeServerProcessId`), opens it with `SYNCHRONIZE`, then sends `section.action`
   `core.quit` with `params: {}` or `{ "require_clean": true }`.
+- **Lighting follows the reason for stopping** (ADR 0032 §6). The installer hook adds
+  `--installer-stop` to both quit attempts below. This internal switch adds the optional
+  boolean `installer_stop: true` to `core.quit` alongside any `require_clean`. Absent or false
+  means user quit. This is an intent hint only. It grants no authority and changes no monitor,
+  locking, refusal or exit checks. The updater supplies maintenance intent in process.
+  An unclassified `WM_CLOSE` follows the maintenance rule because the installer uses it too.
+  The initiating request fixes lighting intent. Joining requests cannot change it.
+- Only once the routine commits to exit, before worker shutdown, apply ADR 0032 §6 once.
+  By default tray Quit and user `core.quit` attempt at most one owed base load within the
+  2.5 s best-effort wait. Maintenance sends nothing, waits for no lighting operation and
+  preserves the debt for the successor. A refused exit sends nothing. Keep the console-only
+  guard, settings #383 and #384 and journal on failure. Lighting debt does not change the
+  monitor outcome or block the swap. Uninstall handles an owed restore separately during
+  cleanup (#364), after the stop and before removing files.
 - The core runs **one quit routine**, shared by the tray's Quit, `WM_CLOSE`, `core.quit` and the
   updater's install step 3 (ADR 0009 §3):
   1. Enter `quitting`: refuse new writes, actions and lease acquisitions with
@@ -340,8 +356,8 @@ pwrtmr quit [--require-clean] [--timeout <seconds>] [--no-wait]
   ended, not by the exit code alone, and going to the lock as soon as it has. It always passes
   `--kv` and `--timeout`, so `cli_output` and `cli_timeout` never change what it parses or how long
   it waits.
-  1. `pwrtmr --kv quit --require-clean --timeout 30`.
-  2. `pwrtmr --kv quit --timeout 30`, only after `status=refused reason=restoration_not_clean`
+  1. `pwrtmr --kv quit --installer-stop --require-clean --timeout 30`.
+  2. `pwrtmr --kv quit --installer-stop --timeout 30`, only after `status=refused reason=restoration_not_clean`
      (exit 5). The core exits even when restoration is not clean; the journal keeps every
      unresolved record (ADR 0005 §4). Any other refusal (`update_in_progress`, `quit_in_progress`)
      aborts with code 2 and goes no further: a plain quit joining that routine would make the core
@@ -557,12 +573,12 @@ exits 6 becomes 1; a failed write of `--keep-awake`, `--opt-in`/`--opt-out` or `
 
 ### 9. What `powertamer.exe` keeps on its own command line
 
-- No arguments: start the core (logon task, installer, Start menu). The ADR 0006 §3
-  second-launch rule applies **only to this form**: launched without arguments while a core runs,
-  it asks that core to open or focus the settings window (#347). If a `pwrtmr start` wins the
-  singleton just before the logon task's launch, that launch therefore opens the settings window
-  once; this is accepted, since the user can close it and nothing else changes.
-- `--background`: start the core for `pwrtmr start`; never opens or focuses a window (§6).
+- No arguments: start the core from the Start menu or another manual launch. When it is
+  already running, open or focus Settings (#347), unless the tray icon is visible and the
+  user chose `second_launch=nothing`. When the icon is hidden always open or focus Settings
+  so the user can return to the app (spec Principle 9). Keep the saved preference.
+- `--background`: start the core for `pwrtmr start`, logon and maintenance starts. Never
+  open or focus a window, even if a manual launch wins the singleton race (§6).
 - `--request`: the internal channel (§3).
 - `--version`: ADR 0009 §1 build identity, used by release checks. `pwrtmr --version` prints its
   own line in the same format and, online, the core's.
@@ -573,8 +589,11 @@ exits 6 becomes 1; a failed write of `--keep-awake`, `--opt-in`/`--opt-out` or `
 - `--start-paused`, the internal startup input of decision 2C.
 
 The old offline action flags leave the user-facing surface of `powertamer.exe`; decision 1A
-removes them in #358. The logon task keeps launching `powertamer.exe` with no arguments; the autostart code
-already rejects a task that carries `<Arguments>`.
+removes them in #358. Register the logon task with exactly `--background`. Update task validation
+in the same slice. Recognize legacy no-argument tasks only under the existing ownership
+checks and migrate them when updating registration. Preserve disabled state and reject
+other arguments or foreign tasks. An old unmarked launch remains indistinguishable from
+a manual one until migration.
 
 ### 10. Agent use
 
@@ -639,7 +658,7 @@ advanced-settings ADR (#380). Each setting has its issue.
 | `cli_output`: output of `pwrtmr` on a console | `key_value` (4A) | `text` (translated sentences, 4B) | advanced; `--json` and `--kv` always override it | #369 |
 | `cli_timeout`: default wait of a command once the core has answered | unset (`inherit`): each command's own default (§5, §2) | seconds, from 5 to 300; for `quit` never below 30 s, the quit routine's bound | advanced; `--timeout` always overrides it | #381 |
 | `cli_on_path`: the `cli\` folder in the user's `PATH` | `true` (3D) | `false` | installer checkbox, Settings (General page, Command line group), `pwrtmr path on\|off\|status` (action `general.set_cli_path`) | #370 |
-| `second_launch`: a launch without arguments while a core runs | `open_window` (#347) | `nothing` | Settings (General page) | #371 |
+| `second_launch`: a launch without arguments while a core runs | `open_window` (#347) | `nothing` (visible tray icon only) | Settings (General page) | #371 |
 
 - `cli_output` applies only when standard output is a console (`GetConsoleMode` succeeds on it).
   When standard output is redirected or piped, `pwrtmr` prints `key=value` whatever the setting,
@@ -659,8 +678,8 @@ advanced-settings ADR (#380). Each setting has its issue.
   installed build, such as one extracted from the ZIP. On an upgrade the installer's checkbox
   starts from whether the entry is there, and a silent install keeps it as it is. Uninstall
   removes the entry whatever its state.
-- `second_launch=nothing` amends ADR 0006 §3, which has a launch without arguments open or focus
-  the window.
+- `second_launch=nothing` amends ADR 0006 §3, only while the tray icon is visible. Explain the
+  exception in General and retain the choice when the icon is hidden (§9).
 - Some behaviors stay fixed because scripts, agents or safety depend on them; owner decision 6
   lists them with their reasons, and the owner kept them fixed.
 

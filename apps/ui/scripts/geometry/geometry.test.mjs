@@ -84,7 +84,7 @@ test('a production build contains no harness, gallery or overlay code', () => {
     assert.ok(emitted.length > 0);
     for (const entry of emitted) {
       const code = readFileSync(join(entry.parentPath, entry.name), 'utf8');
-      assert.doesNotMatch(code, /__ptGeometryOverlay|data-pt-geometry-overlay|ui-geometry-report|preview-harness-|harness\/Gallery|rr-workbench|--rr-|data-rr-/,
+      assert.doesNotMatch(code, /__ptGeometryOverlay|data-pt-geometry-overlay|ui-geometry-report|preview-harness-|harness\/Gallery|rr-workbench|--rr-|data-rr-|__renderrail|renderrail\.inspection-context/,
         `${entry.name} contains harness code`);
     }
     assert.ok(!emitted.some((entry) => /^harness/.test(entry.name)), 'no harness page is emitted');
@@ -114,6 +114,19 @@ test('composed run-code is one function expression that injects geometry and opt
   assert.deepEqual(JSON.parse(JSON.stringify(await run('page'))),
     { scenario: 'demo', tolerance: 0.5, overlay: 'function', page: 'page' });
   assert.throws(() => composeRunCode('const x = 1;'), /single async function/);
+});
+
+test('a composed host that throws midway hands over the reports it already built (#334)', async () => {
+  const input = JSON.stringify({
+    scenario: 'measured-before-throw', component: 'unit', command: 'node --test', environment: {},
+    snapshots: [{ state: 'off', subjects: { s: { rect: { x: 0, y: 0, width: 10, height: 10 } } } }, { state: 'on', subjects: { s: { rect: { x: 0, y: 0, width: 10, height: 10 } } } }],
+    invariants: [{ id: 'stable', kind: 'stable-bounds', subject: 's' }],
+  });
+  const code = composeRunCode(`async (page, { geometry }) => { geometry.core.buildReport(${input}); throw new Error('step timed out'); }`);
+  const run = vm.runInNewContext(`(${code})`, {});
+  const error = await run('page').then(() => null, (thrown) => thrown);
+  assert.equal(error?.message, 'step timed out');
+  assert.deepEqual(Array.from(error.reports, ({ scenario }) => scenario), ['measured-before-throw']);
 });
 
 test('stable bounds pass within 0.5 px and fail at a structural shift', () => {

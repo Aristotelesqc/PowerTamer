@@ -2,7 +2,9 @@
   import { invoke, isTauri } from '@tauri-apps/api/core';
   import { listen } from '@tauri-apps/api/event';
   import { getCurrentWindow } from '@tauri-apps/api/window';
-  import { onMount, tick } from 'svelte';
+  import { onMount, tick, untrack } from 'svelte';
+  import { prefersReducedMotion } from 'svelte/motion';
+  import { cssTimeMs } from '../css-time';
   import Button from '../components/Button.svelte';
   import InfoBar from '../components/InfoBar.svelte';
   import NavigationView from '../components/NavigationView.svelte';
@@ -19,8 +21,11 @@
   import TiersPage from './TiersPage.svelte';
   import { reasonKey, sectionNoticeKey, sectionNoticeMessageKey, themeOf } from './section-presentation';
 
-  let { systemLanguage, mockLaunch = false, exploration }: {
+  // initialPage and onPageChange exist for development hosts (the settings fixture
+  // keeps the open page in its URL so RenderRail can reopen it); the app passes neither.
+  let { systemLanguage, mockLaunch = false, exploration, initialPage, onPageChange }: {
     systemLanguage: string; mockLaunch?: boolean; exploration?: ExplorationModule;
+    initialPage?: string; onPageChange?: (page: string | undefined) => void;
   } = $props();
   const client = createSectionClient({ invoke, listen });
   const sections = client.state;
@@ -36,7 +41,12 @@
     badge: kind === 'exploratory' && exploration ? t(exploration.label) : undefined,
   })));
 
-  let page = $state('status');
+  // Only an integrated page can open first: an exploratory one needs an admitted session.
+  let page = $state<string>(untrack(() => initialPage && isSettingsPage(initialPage) ? initialPage : 'status'));
+  $effect(() => {
+    const current = isSettingsPage(page) ? page : undefined;
+    untrack(() => onPageChange?.(current));
+  });
   const route = $derived(routes.find(({ id }) => id === page) ?? routes[0]!);
   const section = $derived(isSettingsPage(route.id) ? route.id : undefined);
   const navPage = $derived(route.parent ?? route.id);
@@ -184,6 +194,39 @@
     }
   });
 
+  // Windows Settings refreshes the page on a navigation pane selection: the whole page, title
+  // included, slides up into place as it fades in (motion.md: "Top-level pages slide up from
+  // the bottom"). The first page and moves between a page and its subpages appear without it.
+  const shownPage: { id?: string } = {};
+  // The page entrance in flight. A newer selection restarts it from the page shown now.
+  let entering: Animation[] = [];
+  $effect(() => {
+    const next = navPage;
+    const previous = shownPage.id;
+    shownPage.id = next;
+    if (previous === undefined || previous === next) return;
+    for (const animation of entering) animation.cancel();
+    entering = [];
+    if (prefersReducedMotion.current) return;
+    const parts = main.querySelectorAll<HTMLElement>(':scope > .page-header, :scope > .rows');
+    if (!parts.length) return;
+    const token = getComputedStyle(main);
+    const read = (name: string) => token.getPropertyValue(name).trim();
+    const keyframes = [
+      { opacity: 0, translate: `0 ${read('--page-enter-offset')}` },
+      { opacity: 1, translate: '0 0' },
+    ];
+    const duration = cssTimeMs(read('--motion-duration-slow'));
+    if (!(duration > 0)) return;
+    const options = { duration, easing: read('--motion-ease-decelerate') };
+    entering = [...parts].map((part) => part.animate(keyframes, options));
+  });
+
+  // Turning on reduced motion during a page entrance shows the page in place at once.
+  $effect(() => {
+    if (prefersReducedMotion.current) for (const animation of entering) animation.finish();
+  });
+
   async function selectPage(id: string): Promise<void> {
     const selected = routes.find((entry) => entry.id === id)?.id;
     if (!selected) return;
@@ -272,7 +315,8 @@
     <NavigationView label={t('ui-navigation')} {items} current={navPage} onSelect={selectPage} />
   </dialog>
 
-  <main aria-labelledby={headingId} bind:this={main}>
+  <main aria-labelledby={headingId} bind:this={main}
+    data-workspace={admitted?.widePages?.includes(route.id) ? 'wide' : undefined}>
     <div class="page-header">
       <h1 id={headingId} tabindex="-1" bind:this={heading} class:settings-title={!!SettingsNavigation}>
         {#if SettingsNavigation}
@@ -412,12 +456,20 @@
     padding-block: var(--space-6) var(--space-10);
   }
 
+  main[data-workspace="wide"] {
+    max-inline-size: none;
+  }
+
   .page-header {
     display: flex;
     flex-wrap: wrap;
     align-items: baseline;
     gap: var(--space-2);
     margin-block-end: var(--space-4);
+  }
+
+  main[data-workspace="wide"] .page-header {
+    margin-block-end: var(--space-2);
   }
 
   h1 {

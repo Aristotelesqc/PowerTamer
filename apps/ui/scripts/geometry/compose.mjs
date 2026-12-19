@@ -4,6 +4,7 @@
 // require or process, so the geometry core and the adapter are inlined from their
 // factories. The host test is a function expression `async (page, options) => …`;
 // it receives `options.geometry = { core, adapter, overlay }` plus the JSON options given here.
+// If it throws, the error carries the reports it had built as `error.reports`.
 //
 //   node apps/ui/scripts/geometry/compose.mjs <host.playwright.js> [--options <json> | --options-file <file>] [--out <file>]
 
@@ -24,7 +25,17 @@ export function composeRunCode(hostSource, options = {}) {
     `  const adapter = (${createPlaywrightAdapter.toString()})(core);`,
     `  const overlay = (${createOverlayController.toString()})();`,
     `  const options = ${JSON.stringify(options)};`,
-    `  return (${host})(page, { ...options, geometry: { core, adapter, overlay } });`,
+    // Every report the host builds is kept, so a host that throws midway still hands
+    // the runner what it measured (the error carries them as error.reports).
+    '  const measured = [];',
+    '  const buildReport = core.buildReport;',
+    '  core.buildReport = (input) => { const report = buildReport(input); measured.push(report); return report; };',
+    '  try {',
+    `    return await (${host})(page, { ...options, geometry: { core, adapter, overlay } });`,
+    '  } catch (error) {',
+    "    if (error && typeof error === 'object' && !error.reports) error.reports = measured;",
+    '    throw error;',
+    '  }',
     '}',
     '',
   ].join('\n');

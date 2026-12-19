@@ -5,6 +5,9 @@ async (page, {
     { id: 'tiers-away', route: 'tiers', select: 'select' },
   ],
   locales = ['en', 'fr'], widths = [960, 600], textScales = [1, 2],
+  // Names a second run of this host (another system language, say) in its scenario
+  // ids, so its reports never share an id with the first run's (#334).
+  variant = '',
 } = {}) => {
   // Select in a settings card layout contract (#200, #205). Whatever option is
   // selected, the card, its heading, the control slot and the select keep their
@@ -28,6 +31,7 @@ async (page, {
   async function go(route, width) {
     await page.setViewportSize({ width: Math.max(width, 960), height });
     await nav.locator(`[data-route-id="${route}"]`).click();
+    await nav.locator(`[data-route-id="${route}"][aria-current="page"]`).waitFor();
     await heading.waitFor();
     if (width < 960) await page.setViewportSize({ width, height });
   }
@@ -94,7 +98,7 @@ async (page, {
             }));
             reports.push(await adapter.run({
               page,
-              scenario: `select-card-${target.id}-${lang}-${width}${scale === 1 ? '' : `-text-${scale * 100}`}`,
+              scenario: ['select-card', variant, target.id, lang, width, scale === 1 ? '' : `text-${scale * 100}`].filter(Boolean).join('-'),
               component: 'Select in SettingsCard',
               subjects: {
                 card, select,

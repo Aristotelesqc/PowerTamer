@@ -571,11 +571,11 @@ Hierarchy comes from **Mica backdrop translucency**, **tonal surface layering**,
 2. **Primary card layer:** `--surface-card` framed by `1px solid var(--stroke-card)`. Every bordered surface paints its fill inside the border (`background-clip: padding-box`), as `BackgroundSizing="InnerBorderEdge"` does in WinUI, so a translucent stroke reads against the page and not against the fill.
 3. **Expander and inset layers:** Nested `SettingsExpander` item rows use `--surface-card` separated by a single `1px solid var(--stroke-card)` top border (`SettingsExpander.xaml`), with no doubled `2px` seam beneath `<summary>`. Raw `Expander` content areas, table headers, and inset log/detail surfaces use `--surface-card-secondary`; internal list dividers use `1px solid var(--stroke-divider)`.
 4. **Interactive controls:** `--control-fill-default` framed by `1px solid var(--stroke-control)` plus a `1px` directional `--stroke-control-elevation` edge (`border-block-end-color` in light mode, `border-block-start-color` in dark mode) to match WinUI 3's subtle bevel. Accent buttons use `--stroke-accent` with a darker `--stroke-accent-elevation` bottom edge (`AccentControlElevationBorderBrush`).
-5. **Floating overlays:** `ContentDialog` (`<dialog>`) uses the opaque `--surface-dialog`, a translucent `::backdrop` scrim and a `--stroke-card` perimeter. The select picker and popup menu use the WinUI acrylic fallback `--surface-picker-solid` for predictable contrast over the window and `--stroke-flyout` for their contour. The select picker also casts `--shadow-flyout`.
+5. **Floating overlays:** `ContentDialog` (`<dialog>`) uses the opaque `--surface-dialog`, a translucent `::backdrop` scrim and a `--stroke-card` perimeter. The select picker and popup menu use the WinUI acrylic fallback `--surface-picker-solid` for predictable contrast over the window, `--stroke-flyout` for their contour and `--shadow-flyout` for elevation.
 
 ### Motion
 
-Keep motion fast, subtle, and purely functional, aligned with `docs/references/winui3/` (`Common_themeresources_any.xaml`, `ToggleSwitch_themeresources.xaml`, `ContentDialog_themeresources.xaml`, `SettingsExpander.xaml`, `ComboBox_themeresources.xaml`, and `windows-design-docs/motion/timing-and-easing.md`).
+Keep motion fast, subtle, and purely functional, aligned with `docs/references/winui3/` (`Common_themeresources_any.xaml`, `ToggleSwitch_themeresources.xaml`, `ContentDialog_themeresources.xaml`, `SettingsExpander.xaml`, `ComboBox_themeresources.xaml`, and `windows-design-docs/motion/timing-and-easing.md`), and, for the navigation selection pill, `controls/dev/NavigationView/NavigationView.cpp` at the pinned `microsoft-ui-xaml` commit `1ebb3b1` (outside the vendored subset).
 
 #### Motion Tokens
 
@@ -587,7 +587,11 @@ Keep motion fast, subtle, and purely functional, aligned with `docs/references/w
 | `--motion-duration-expand` | `333ms` | `SettingsExpander` (`0:0:0.333`) | `SettingsExpander` and inline `<details>` expansion |
 | `--motion-ease-decelerate` | `cubic-bezier(0, 0, 0, 1)` | `ControlFastOutSlowInKeySpline` (`0,0,0,1`) | Entrances, openings, and expansions |
 | `--motion-ease-accelerate` | `cubic-bezier(1, 0, 1, 1)` | `windows-design-docs/motion/timing-and-easing.md` | Exits, closings, and collapses |
-| `--motion-ease-standard` | `cubic-bezier(0.55, 0.55, 0, 1)` | Fluent Point-to-Point | Point-to-point motion of visible elements (`ToggleSwitch` track/travel, chevron, nav indicator, color micro-states) |
+| `--motion-ease-standard` | `cubic-bezier(0.55, 0.55, 0, 1)` | Fluent Point-to-Point | Point-to-point motion of visible elements (`ToggleSwitch` track/travel, chevron, color micro-states) |
+| `--motion-duration-indicator` | `600ms` | `NavigationView.cpp` `PlayIndicatorAnimations` (`0.6 s`) | Whole move of the navigation selection pill between two items |
+| `--motion-duration-indicator-stretch` | `200ms` | `NavigationView.cpp` (first third of the move) | Stretch phase of the selection pill; the settle phase takes the remaining `400ms` |
+| `--motion-ease-indicator-stretch` | `cubic-bezier(0.9, 0.1, 1, 0.2)` | `NavigationView.cpp` `c_frame1point1`, `c_frame1point2` | Selection pill stretching toward the new item |
+| `--motion-ease-indicator-settle` | `cubic-bezier(0.1, 0.9, 0.2, 1)` | `NavigationView.cpp` `c_frame2point1`, `c_frame2point2` | Selection pill shrinking onto the new item |
 
 #### Per-Control Motion Rules
 
@@ -600,13 +604,14 @@ Keep motion fast, subtle, and purely functional, aligned with `docs/references/w
 | Monitor layout (`.pt-monitor-layout-diagram`, its tiles) | The drawing's inline size and aspect ratio and each tile's box move to the new drawing. | `250ms` decelerate | The drawing changes instantly |
 | `ComboBox` (`.pt-select`, `::picker(select)`, `::picker-icon`) | From `@starting-style`, the picker travels `--select-picker-enter-offset` (`0.375rem`, from the settings mockup), unfolds from `--select-picker-enter-scale` (`0.9` on the block axis), and fades in while its shadow settles. The chevron rotates `180deg`. | Open `167ms` decelerate, shadow `250ms` decelerate, exit `83ms` accelerate, chevron `167ms` standard | Chevron and shadow update instantly and the `83ms` picker fade remains |
 | `ContentDialog` (`.pt-dialog`) | Dialog fades through `@starting-style` with discrete `display` and `overlay` transitions. It enters at `--dialog-enter-scale` (`1.05`, from the XAML showing keyframes). | Open scale `250ms` decelerate and opacity `83ms` standard in both directions | Fade only |
-| `NavigationView` & pages (`.pt-nav-item[aria-current="page"]::before`, page container, narrow `< 760px` drawer & scrim) | Selection pill `scaleY(0.4) -> 1`; page entrance on section switch only (`translateY(0.75rem) -> 0` + `opacity`); narrow drawer `translateX(-100%) -> 0` + scrim fade via `@starting-style` + `transition-behavior: allow-discrete` | Pill `167ms` standard; page switch `250ms` decelerate; drawer `250ms` decelerate open / `167ms` accelerate close | Spatial pill, page slide, and drawer slide disabled; drawer/scrim keeps `83ms` opacity fade |
+| `NavigationView` & pages (`.pt-nav-item[aria-current="page"]::before`, page header and content `main > .page-header`, `main > .rows`, narrow `< 760px` drawer & scrim) | When the selection moves, the pill first keeps the old item's far edge and stretches on the block axis until it covers the new item, then keeps the new item's far edge and shrinks onto it (`NavigationView.cpp` `AnimateSelectionChanged` for items in one column, animated with the Web Animations API). The first selection shows the pill without motion. When the navigation pane selection changes, and not between a page and its subpages, the page, title included, rises `--page-enter-offset` (`0.75rem`) and fades in, like the Windows page refresh (`motion.md`: "Top-level pages slide up from the bottom"). Narrow drawer `translateX(-100%) -> 0` + scrim fade via `@starting-style` + `transition-behavior: allow-discrete` | Pill `600ms` (stretch `200ms`, settle `400ms`); page switch `250ms` decelerate; drawer `250ms` decelerate open / `167ms` accelerate close | Pill moves instantly and page content appears in place, like WinUI with animations turned off; drawer slide disabled; drawer/scrim keeps `83ms` opacity fade |
 | `RadioButton`, `CheckBox`, `Slider` (`.pt-radio`, `.pt-checkbox`, `.pt-slider`) | Radio dot `12 px` rest (`14 px` hover, `10 px` pressed) + `scale(0) -> 1`; checkbox SVG checkmark stroke-dashoffset draw (component-private `--_mark-delay: 40ms`, `pathLength="1"`); slider inner thumb changes diameter on hover and press | Radio `250ms` decelerate; checkbox stroke `167ms` decelerate after `40ms` delay; slider diameter changes instantly | Slider keeps its resting thumb diameter. Spatial scales and stroke animation are disabled. |
 
 #### Reduced-Motion and CSS Guardrails
 
 - Wrap all spatial motion (`transform`, `block-size`, switch thumb travel/stretch, chevron rotation, drawer slide) inside `@media (prefers-reduced-motion: no-preference)`.
 - Keep non-spatial color transitions (`83ms`) and brief overlay opacity fades (`83ms`) active under `@media (prefers-reduced-motion: reduce)` so overlays never snap out invisibly or get stuck at `opacity: 0`.
+- Motion driven from script (`Element.animate`) reads its durations, curves and distances from `tokens.css`, parses times with `cssTimeMs` (`apps/ui/src/css-time.ts`) because the release build's minifier writes `600ms` as `.6s`, and starts only when Svelte's `prefersReducedMotion.current` is false, the script equivalent of the media query. With reduced motion, the end state applies at once.
 - Never use `transition: all`, never place `allow-discrete` inside a `transition` shorthand (always declare `transition-behavior: allow-discrete` separately), and never set `overflow: hidden` on `::picker(select)`.
 
 ## Shapes
@@ -743,7 +748,7 @@ in a trailing control slot.
 
 ### MenuFlyout (`.pt-menu`)
 
-- A native auto popover anchors to its trigger and can flip to fit. It uses `--surface-picker-solid`, `--stroke-flyout`, and the overlay radius. Items use the narrow `MenuFlyoutItemThemePaddingNarrow` in `MenuFlyout_themeresources.xaml` (`11,4,11,5`), with wrapping labels, a checkmark slot for checkable groups and internal keyboard focus outlines.
+- A native auto popover anchors to its trigger, `0.25rem` (`--space-1`) away on the block axis, and can flip to fit. It uses `--surface-picker-solid`, `--stroke-flyout`, `--shadow-flyout` and the overlay radius, as WinUI's MenuFlyout casts a ThemeShadow. Items use the narrow `MenuFlyoutItemThemePaddingNarrow` in `MenuFlyout_themeresources.xaml` (`11,4,11,5`), with wrapping labels, a checkmark slot for checkable groups and internal keyboard focus outlines.
 
 ### InfoBar (`.pt-infobar`)
 
@@ -758,7 +763,7 @@ in a trailing control slot.
 
 ### Navigation Pane and Narrow Drawer (`.pt-nav`)
 
-- **Desktop (`>= 760 px`):** Persistent menu in the [adaptive navigation track](#shell-geometry-and-container-adaptation). Selected item uses `[aria-current="page"]`, `--control-subtle-hover`, Regular (`400`) weight, `--text-primary` icon, and a `0.1875rem × 1rem` (`3 × 16 px`) centered inline-start `--accent-fill-default` pill. Its entrance starts at `--nav-indicator-start-scale` (`0.4`) on the block axis when motion is enabled.
+- **Desktop (`>= 760 px`):** Persistent menu in the [adaptive navigation track](#shell-geometry-and-container-adaptation). Selected item uses `[aria-current="page"]`, `--control-subtle-hover`, Regular (`400`) weight, `--text-primary` icon, and a `0.1875rem × 1rem` (`3 × 16 px`) centered inline-start `--accent-fill-default` pill. When the selection changes and motion is enabled, the pill travels to the new item as the Motion section describes.
 - **Narrow (`< 760 px`):** `2.5rem × 2.5rem` (`40 × 40 px`) subtle hamburger button (`aria-expanded`, `aria-controls`) opens a `17.5rem` (`280 px`) inline-start overlay drawer over a translucent scrim. The modal drawer makes the background inert while open. Pressing `Escape`, clicking the scrim or close button, or reselecting the current page closes the drawer and returns focus to the hamburger button. Selecting a different page closes the drawer, updates `[aria-current="page"]`, and moves focus to the destination page's `<h1>` (`tabindex="-1"`).
 
 ### Telemetry Chart (`.pt-telemetry-chart`)
@@ -838,3 +843,11 @@ All static XAML colors, opacities, corner radii, thumb sizes, and animation timi
 - Confirm in `#30` and `#51` that runtime Windows accent ramps and card-composited surfaces (`#FBFBFB` / `#2B2B2B`) pass WCAG AA contrast in WebView2.
 - Confirm floating overlay shadow blur/spread/opacity and side-by-side layout parity in a live Windows 11 Settings / WinUI 3 Gallery `6da9e3a` check.
 - Confirm `forced-colors` rendering of `ToggleSwitch` and accent buttons across all four Windows 11 contrast themes.
+
+## Exploratory cooling components
+
+The Cooling workspace uses three manifest-selected v1 components in exploratory builds only. MetricBar wraps LoadMeter for a
+percentage and its formatted reading; a fan card uses it for the target, next to the simulated speed. CurvePreview plots one curve
+with its current operating point and dashed guides to both axes; the caller supplies the sampling function so the plot and the
+simulation share one interpolation. See the guides in docs/design/components.
+CalibrationDialog is the standard dialog with a stacked result region: illustrative speeds, the proposed start and stop thresholds, and an explicit accept or cancel.

@@ -14,13 +14,14 @@
     placeholder?: string;
     /** Labels an option may take in other states; the control reserves their width too. */
     reserveLabels?: readonly string[];
+    size?: 'standard' | 'compact';
     disabled?: boolean;
     onRequestChange: (value: string) => void;
   }
 
   let {
-    label, hideLabel = false, describedBy, value, options, placeholder, reserveLabels = [], disabled = false,
-    onRequestChange,
+    label, hideLabel = false, describedBy, value, options, placeholder, reserveLabels = [],
+    size = 'standard', disabled = false, onRequestChange,
   }: Props = $props();
   const sizing = $derived([...new Set([
     ...(placeholder ? [placeholder] : []), ...options.map((option) => option.label), ...reserveLabels,
@@ -40,7 +41,7 @@
   <!-- Like a WinUI ComboBox, the control is as wide as its widest option, and as tall as
        its tallest wrapped option, whatever is selected (#200). The hidden sizer stacks
        every label in the select's grid cell. -->
-  <div class="pt-select-box">
+  <div class="pt-select-box" data-size={size}>
     <span class="pt-select-sizer" aria-hidden="true">
       {#each sizing as text (text)}<span>{text}</span>{/each}
     </span>

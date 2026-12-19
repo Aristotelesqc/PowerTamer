@@ -260,10 +260,28 @@ const systemLanguage = new URLSearchParams(location.search).get('system') ?? 'en
 // ?profile=exploratory mounts the exploratory shell exactly as a mock-capable host would.
 const exploration = new URLSearchParams(location.search).get('profile') === 'exploratory'
   ? (await import('../../src/exploration/index.ts')).default : undefined;
-mount(SettingsView, { target: document.body, props: { systemLanguage, exploration, mockLaunch: !!exploration } });
-// ?scenario=<id> starts the fixture in a named scenario (scenarios.js).
-const requestedScenario = new URLSearchParams(location.search).get('scenario');
+// ?page=<id> opens that settings page first, and the URL follows navigation (without a
+// reload), so RenderRail's copied command reopens the page that was inspected. Exploratory
+// pages are left out of the URL: they only open inside an admitted session.
+const initialPage = new URLSearchParams(location.search).get('page') ?? undefined;
+const onPageChange = (page) => {
+  const url = new URL(location.href);
+  if (page && page !== 'status') url.searchParams.set('page', page);
+  else url.searchParams.delete('page');
+  if (url.href !== location.href) history.replaceState(history.state, '', url);
+};
+mount(SettingsView, {
+  target: document.body,
+  props: { systemLanguage, exploration, mockLaunch: !!exploration, initialPage, onPageChange },
+});
+// ?scenario=<id> starts the fixture in a named scenario (scenarios.js). data-scenario
+// names the scenario asked for; data-scenario-applied is set only once it has been
+// applied (to "" when none was asked for), so a contract waits on it rather than on
+// `load`, which does not wait for this module's top-level await (#334). A scenario
+// that fails to apply never sets it, and its rejection is an uncaught page error.
+const requestedScenario = new URLSearchParams(location.search).get('scenario') ?? '';
 if (requestedScenario) {
   document.documentElement.dataset.scenario = requestedScenario;
   await window.settingsFixture.applyScenario(requestedScenario);
 }
+document.documentElement.dataset.scenarioApplied = requestedScenario;
