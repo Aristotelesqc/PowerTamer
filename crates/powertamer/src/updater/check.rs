@@ -58,12 +58,21 @@ pub(crate) struct CheckInputs<'a> {
     pub(crate) trusted_keys: &'a [&'a str],
 }
 
+/// A manifest paired with the exact signed JSON bytes and detached Minisign signature that
+/// verified it, so staging and pre-install re-verification keep the authentic proof on disk.
+#[derive(Debug)]
+pub(crate) struct VerifiedManifest {
+    pub(crate) manifest: Manifest,
+    pub(crate) raw_json: Vec<u8>,
+    pub(crate) signature: String,
+}
+
 /// The result of a successful check.
 #[derive(Debug)]
 pub(crate) enum Found {
     UpToDate,
     /// A verified manifest for a newer build. The archive is not fetched yet.
-    Available(Box<Manifest>),
+    Available(Box<VerifiedManifest>),
 }
 
 /// Fetches and verifies the channel's manifest, then decides whether it offers an upgrade.
@@ -108,7 +117,11 @@ pub(crate) fn check(
     )?;
     Ok(match decision {
         manifest::Decision::UpToDate => Found::UpToDate,
-        manifest::Decision::Available => Found::Available(Box::new(manifest)),
+        manifest::Decision::Available => Found::Available(Box::new(VerifiedManifest {
+            manifest,
+            raw_json: manifest_bytes,
+            signature: signature.to_owned(),
+        })),
     })
 }
 
@@ -142,7 +155,7 @@ pub(crate) fn run_check(
     policy: &Policy,
     inputs: CheckInputs<'_>,
     now_utc: impl FnOnce() -> String,
-) -> Result<Option<Box<Manifest>>, UpdateError> {
+) -> Result<Option<Box<VerifiedManifest>>, UpdateError> {
     // Serialize against the exclusive installer even for a user-initiated check.
     let _lease = lock.acquire_shared().map_err(|err| err.update_error())?;
     if updater
@@ -159,9 +172,9 @@ pub(crate) fn run_check(
         Ok(found) => {
             let (outcome, manifest) = match found {
                 Found::UpToDate => (CheckOutcome::UpToDate, None),
-                Found::Available(manifest) => (
-                    CheckOutcome::Available(build_ref(&manifest)),
-                    Some(manifest),
+                Found::Available(verified) => (
+                    CheckOutcome::Available(build_ref(&verified.manifest)),
+                    Some(verified),
                 ),
             };
             updater
@@ -265,10 +278,12 @@ nnXtY6khJeoV03phT49IIYD3ne5JDMb/oOtkWX5muVHQPlQZrIS76bG+1CcdG4yL/zspaUNbsU+sU5gL
             &State::default(),
             &[KEY],
         );
-        let Ok(Found::Available(manifest)) = found else {
+        let Ok(Found::Available(verified)) = found else {
             panic!("expected an available build, got {found:?}");
         };
-        assert_eq!(manifest.version, "0.3.0");
+        assert_eq!(verified.manifest.version, "0.3.0");
+        assert_eq!(verified.raw_json, STABLE.as_bytes());
+        assert_eq!(verified.signature, STABLE_SIG);
         let mut transport = serve(Channel::Dev, DEV, DEV_SIG);
         assert!(matches!(
             run(
@@ -478,7 +493,7 @@ nnXtY6khJeoV03phT49IIYD3ne5JDMb/oOtkWX5muVHQPlQZrIS76bG+1CcdG4yL/zspaUNbsU+sU5gL
         let state = State::default();
         let mut updater = UpdaterState::new(None);
         let mut transport = serve(Channel::Stable, STABLE, STABLE_SIG);
-        let manifest = run_check(
+        let verified = run_check(
             &lock(),
             &mut updater,
             &mut transport,
@@ -488,7 +503,7 @@ nnXtY6khJeoV03phT49IIYD3ne5JDMb/oOtkWX5muVHQPlQZrIS76bG+1CcdG4yL/zspaUNbsU+sU5gL
         )
         .unwrap()
         .unwrap();
-        assert_eq!(manifest.version, "0.3.0");
+        assert_eq!(verified.manifest.version, "0.3.0");
         assert_eq!(updater.phase(), Phase::Available);
         assert_eq!(
             updater.target(),
@@ -532,8 +547,12 @@ nnXtY6khJeoV03phT49IIYD3ne5JDMb/oOtkWX5muVHQPlQZrIS76bG+1CcdG4yL/zspaUNbsU+sU5gL
         )
         .unwrap()
         .unwrap();
-        state.begin_download(offer.archive.size_bytes).unwrap();
-        state.record_progress(offer.archive.size_bytes).unwrap();
+        state
+            .begin_download(offer.manifest.archive.size_bytes)
+            .unwrap();
+        state
+            .record_progress(offer.manifest.archive.size_bytes)
+            .unwrap();
         state.finish_download().unwrap();
         state.finish_verification().unwrap();
         let mut transport = serve(Channel::Stable, STABLE, STABLE_SIG);
@@ -591,8 +610,12 @@ nnXtY6khJeoV03phT49IIYD3ne5JDMb/oOtkWX5muVHQPlQZrIS76bG+1CcdG4yL/zspaUNbsU+sU5gL
         )
         .unwrap()
         .unwrap();
-        updater.begin_download(offer.archive.size_bytes).unwrap();
-        updater.record_progress(offer.archive.size_bytes).unwrap();
+        updater
+            .begin_download(offer.manifest.archive.size_bytes)
+            .unwrap();
+        updater
+            .record_progress(offer.manifest.archive.size_bytes)
+            .unwrap();
         updater.finish_download().unwrap();
         updater.finish_verification().unwrap();
         let staged_target = updater.target().unwrap().clone();

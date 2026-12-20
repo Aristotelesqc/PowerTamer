@@ -9,6 +9,7 @@
 //! only on `Ok` results.
 
 pub(crate) mod check;
+pub(crate) mod install_env;
 pub(crate) mod lock;
 pub(crate) mod machine;
 pub(crate) mod manifest;
@@ -17,5 +18,6 @@ pub(crate) mod semver;
 pub(crate) mod sha256;
 pub(crate) mod stage;
 pub(crate) mod store;
+pub(crate) mod tx;
 #[cfg(windows)]
 pub(crate) mod winhttp;

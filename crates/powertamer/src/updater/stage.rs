@@ -18,9 +18,11 @@ use std::path::{Path, PathBuf};
 use zip::CompressionMethod;
 use zip::ZipArchive;
 
+use super::check::{MANIFEST_MAX_BYTES, SIGNATURE_MAX_BYTES, VerifiedManifest};
 use super::machine::UpdaterState;
-use super::manifest::{CLI_PATH, Manifest, UpdateError};
+use super::manifest::{self, CLI_PATH, Channel, Manifest, State, UpdateError};
 use super::net::{self, NetError, Policy, Transport};
+use super::semver::SemVer;
 use super::sha256::{self, Sha256};
 use super::store::{self, PersistedState};
 
@@ -84,6 +86,216 @@ pub(crate) fn staged_dir(data_dir: &Path) -> PathBuf {
 /// `updates\staged\<version>\`.
 pub(crate) fn staged_build_dir(data_dir: &Path, version: &str) -> PathBuf {
     staged_dir(data_dir).join(version)
+}
+
+/// `updates\staged\<version>\files\`, holding the verified archive payload (`files[]`).
+pub(crate) fn staged_payload_dir(build_dir: &Path) -> PathBuf {
+    build_dir.join("files")
+}
+
+/// `updates\staged\<version>\manifest.json`, holding the exact signed manifest bytes.
+pub(crate) fn staged_manifest_path(build_dir: &Path) -> PathBuf {
+    build_dir.join("manifest.json")
+}
+
+/// `updates\staged\<version>\manifest.json.minisig`, holding the detached Minisign signature.
+pub(crate) fn staged_signature_path(build_dir: &Path) -> PathBuf {
+    build_dir.join("manifest.json.minisig")
+}
+
+/// Reads a regular file (never following symlinks) up to `max_bytes`.
+fn read_bounded_regular_file(path: &Path, max_bytes: u64) -> Result<Vec<u8>, UpdateError> {
+    let meta = fs::symlink_metadata(path).map_err(|error| {
+        if error.kind() == io::ErrorKind::NotFound {
+            UpdateError::ArchiveInvalid
+        } else {
+            UpdateError::FileError
+        }
+    })?;
+    if !meta.file_type().is_file() || meta.len() > max_bytes {
+        return Err(UpdateError::ArchiveInvalid);
+    }
+    let mut bytes = Vec::new();
+    let file = fs::File::open(path).map_err(|_| UpdateError::FileError)?;
+    file.take(max_bytes + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| UpdateError::FileError)?;
+    if bytes.len() as u64 > max_bytes {
+        return Err(UpdateError::ArchiveInvalid);
+    }
+    Ok(bytes)
+}
+
+/// Inputs for re-verifying a staged build immediately before swapping it into place.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct VerifyStagedInputs<'a> {
+    pub(crate) channel: Channel,
+    pub(crate) running: &'a SemVer,
+    /// The channel's persisted high-water marks.
+    pub(crate) state: &'a State,
+    pub(crate) stable_base_floor: &'a SemVer,
+    /// The config and journal schema versions supported by the target / on-disk data.
+    pub(crate) supported_ceilings: (u32, u32),
+    /// Explicit, user-confirmed `Dev -> Stable` channel switch (ADR 0009 §3, ADR 0025 §3).
+    pub(crate) confirmed_channel_switch: bool,
+    /// Explicit, user-confirmed downgrade to an older build (ADR 0025 §3).
+    pub(crate) confirmed_downgrade: bool,
+    pub(crate) trusted_keys: &'a [&'a str],
+}
+
+/// Re-verifies a staged build from disk before installing it (ADR 0009 §3, ADR 0036 §1).
+///
+/// Folder presence alone never authorizes installation: this re-checks the Minisign signature,
+/// manifest structure, version/replay/floor/schema rules, and every file (rejecting symlinks,
+/// unexpected files/directories, missing files, wrong sizes, and SHA-256 mismatches).
+pub(crate) fn verify_staged(
+    data_dir: &Path,
+    version: &str,
+    inputs: VerifyStagedInputs<'_>,
+) -> Result<VerifiedManifest, UpdateError> {
+    if inputs.trusted_keys.is_empty() {
+        return Err(UpdateError::SignatureInvalid);
+    }
+    if SemVer::parse(version).is_none() {
+        return Err(UpdateError::ArchiveInvalid);
+    }
+    let build_dir = staged_build_dir(data_dir, version);
+    let raw_json =
+        read_bounded_regular_file(&staged_manifest_path(&build_dir), MANIFEST_MAX_BYTES)?;
+    let sig_bytes =
+        read_bounded_regular_file(&staged_signature_path(&build_dir), SIGNATURE_MAX_BYTES)?;
+    let signature = std::str::from_utf8(&sig_bytes).map_err(|_| UpdateError::SignatureInvalid)?;
+    let manifest =
+        manifest::parse_verified(&raw_json, signature, inputs.trusted_keys, inputs.channel)?;
+    if manifest.version != version || !manifest.files_are_safe() {
+        return Err(UpdateError::ArchiveInvalid);
+    }
+    if inputs.confirmed_downgrade {
+        manifest::decide_downgrade(
+            &manifest,
+            inputs.running,
+            inputs.stable_base_floor,
+            inputs.supported_ceilings,
+            true,
+        )?;
+    } else {
+        manifest::decide(
+            &manifest,
+            inputs.running,
+            inputs.state,
+            inputs.stable_base_floor,
+            inputs.supported_ceilings,
+            inputs.confirmed_channel_switch,
+        )?;
+    }
+
+    let payload_dir = staged_payload_dir(&build_dir);
+    verify_payload_tree(&payload_dir, &manifest)?;
+    Ok(VerifiedManifest {
+        manifest,
+        raw_json,
+        signature: signature.to_owned(),
+    })
+}
+
+fn verify_payload_tree(payload_dir: &Path, manifest: &Manifest) -> Result<(), UpdateError> {
+    let dir_meta = fs::symlink_metadata(payload_dir).map_err(|_| UpdateError::ArchiveInvalid)?;
+    if !dir_meta.file_type().is_dir() {
+        return Err(UpdateError::ArchiveInvalid);
+    }
+    let allow_cli_dir = manifest.files.iter().any(|file| file.path == CLI_PATH);
+    let mut expected: HashMap<&str, (u64, &str)> = manifest
+        .files
+        .iter()
+        .map(|file| (file.path.as_str(), (file.size_bytes, file.sha256.as_str())))
+        .collect();
+    let mut seen_cli_dir = false;
+
+    for entry in fs::read_dir(payload_dir).map_err(|_| UpdateError::FileError)? {
+        let entry = entry.map_err(|_| UpdateError::FileError)?;
+        let file_type = entry.file_type().map_err(|_| UpdateError::FileError)?;
+        if file_type.is_symlink() {
+            return Err(UpdateError::ArchiveInvalid);
+        }
+        let name = entry
+            .file_name()
+            .into_string()
+            .map_err(|_| UpdateError::ArchiveInvalid)?;
+        if file_type.is_dir() {
+            if !allow_cli_dir || name != "cli" || seen_cli_dir {
+                return Err(UpdateError::ArchiveInvalid);
+            }
+            seen_cli_dir = true;
+            verify_cli_subdir(&entry.path(), &mut expected)?;
+            continue;
+        }
+        if !file_type.is_file() {
+            return Err(UpdateError::ArchiveInvalid);
+        }
+        let Some((size_bytes, sha256)) = expected.remove(name.as_str()) else {
+            return Err(UpdateError::ArchiveInvalid);
+        };
+        verify_single_file(&entry.path(), size_bytes, sha256)?;
+    }
+
+    if !expected.is_empty() {
+        return Err(UpdateError::ArchiveInvalid);
+    }
+    Ok(())
+}
+
+fn verify_cli_subdir(
+    cli_dir: &Path,
+    expected: &mut HashMap<&str, (u64, &str)>,
+) -> Result<(), UpdateError> {
+    let mut found_cli = false;
+    for entry in fs::read_dir(cli_dir).map_err(|_| UpdateError::FileError)? {
+        let entry = entry.map_err(|_| UpdateError::FileError)?;
+        let file_type = entry.file_type().map_err(|_| UpdateError::FileError)?;
+        if file_type.is_symlink() || !file_type.is_file() {
+            return Err(UpdateError::ArchiveInvalid);
+        }
+        let name = entry
+            .file_name()
+            .into_string()
+            .map_err(|_| UpdateError::ArchiveInvalid)?;
+        if name != "pwrtmr.exe" || found_cli {
+            return Err(UpdateError::ArchiveInvalid);
+        }
+        let Some((size_bytes, sha256)) = expected.remove(CLI_PATH) else {
+            return Err(UpdateError::ArchiveInvalid);
+        };
+        verify_single_file(&entry.path(), size_bytes, sha256)?;
+        found_cli = true;
+    }
+    if found_cli {
+        Ok(())
+    } else {
+        Err(UpdateError::ArchiveInvalid)
+    }
+}
+
+fn verify_single_file(
+    path: &Path,
+    expected_size: u64,
+    expected_sha: &str,
+) -> Result<(), UpdateError> {
+    let meta = fs::symlink_metadata(path).map_err(|_| UpdateError::ArchiveInvalid)?;
+    if !meta.file_type().is_file() {
+        return Err(UpdateError::ArchiveInvalid);
+    }
+    let (actual_size, actual_sha) =
+        sha256::file_size_and_sha256(path).map_err(|_| UpdateError::FileError)?;
+    if actual_size != expected_size || actual_sha != expected_sha {
+        return Err(UpdateError::ChecksumMismatch);
+    }
+    Ok(())
+}
+
+fn write_synced_new(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let mut file = fs::File::create_new(path)?;
+    file.write_all(bytes)?;
+    file.sync_all()
 }
 
 /// Downloads the manifest's archive to `path`, checking its size and SHA-256 as it streams.
@@ -228,20 +440,22 @@ fn extract_inner(archive: &Path, manifest: &Manifest, dest: &Path) -> Result<(),
     Ok(())
 }
 
-/// Downloads, verifies and stages the build `manifest` offers, raising the channel's marks in
-/// `persisted` and saving them to `updates\state.json` once the build is verified.
+/// Downloads, verifies and stages the build `verified` offers, persisting the exact signed
+/// manifest and signature beside `files\`, raising the channel's marks in `persisted` and saving
+/// them to `updates\state.json` once the build is verified.
 ///
 /// Returns `updates\staged\<version>\`. Any other staged build is deleted on success, so at most
 /// one waits.
 pub(crate) fn stage(
     transport: &mut dyn Transport,
     policy: &Policy,
-    manifest: &Manifest,
+    verified: &VerifiedManifest,
     data_dir: &Path,
     persisted: &mut PersistedState,
     progress: &mut dyn FnMut(u64),
     verifying: &mut dyn FnMut(),
 ) -> Result<PathBuf, StageError> {
+    let manifest = &verified.manifest;
     // Named from the SemVer-checked version, not the manifest's file name, which may still hold
     // characters or device names that Windows treats specially.
     let archive = download_dir(data_dir).join(format!("{}.zip.partial", manifest.version));
@@ -251,9 +465,21 @@ pub(crate) fn stage(
     fs::create_dir_all(&staged)?;
     let partial = staged.join(format!("{}.partial", manifest.version));
     remove_if_present(&partial)?;
-    let extracted = extract(&archive, manifest, &partial);
+    let extracted = (|| -> Result<(), StageError> {
+        fs::create_dir(&partial)?;
+        extract(&archive, manifest, &staged_payload_dir(&partial))?;
+        write_synced_new(&staged_manifest_path(&partial), &verified.raw_json)?;
+        write_synced_new(
+            &staged_signature_path(&partial),
+            verified.signature.as_bytes(),
+        )?;
+        Ok(())
+    })();
     let _ = fs::remove_file(&archive);
-    extracted?;
+    if let Err(error) = extracted {
+        let _ = fs::remove_dir_all(&partial);
+        return Err(error);
+    }
 
     // ADR 0036 §1: the marks rise only once the build is verified, and before it counts as
     // staged, so a staged build is never older than the marks.
@@ -356,11 +582,12 @@ pub(crate) fn run_stage(
     updater: &mut UpdaterState,
     transport: &mut dyn Transport,
     policy: &Policy,
-    manifest: &Manifest,
+    verified: &VerifiedManifest,
     data_dir: &Path,
     persisted: &mut PersistedState,
     publish: &mut dyn FnMut(&UpdaterState),
 ) -> Result<PathBuf, UpdateError> {
+    let manifest = &verified.manifest;
     let _lease = lock.acquire_shared().map_err(|err| err.update_error())?;
     if updater.target() != Some(&super::check::build_ref(manifest)) {
         return Err(UpdateError::InProgress);
@@ -375,7 +602,7 @@ pub(crate) fn run_stage(
         stage(
             transport,
             policy,
-            manifest,
+            verified,
             data_dir,
             persisted,
             &mut |received| {
@@ -507,22 +734,94 @@ mod tests {
         }
     }
 
+    fn verified_for(manifest: Manifest) -> VerifiedManifest {
+        let raw_json = serde_json::to_vec(&serde_json::json!({
+            "schema_version": manifest.schema_version,
+            "channel": match manifest.channel {
+                Channel::Stable => "stable",
+                Channel::Dev => "dev",
+            },
+            "arch": manifest.arch,
+            "version": manifest.version,
+            "label": manifest.label,
+            "published_at_utc": manifest.published_at_utc,
+            "archive": {
+                "filename": manifest.archive.filename,
+                "url": manifest.archive.url,
+                "size_bytes": manifest.archive.size_bytes,
+                "sha256": manifest.archive.sha256,
+            },
+            "files": manifest.files.iter().map(|file| serde_json::json!({
+                "path": file.path,
+                "size_bytes": file.size_bytes,
+                "sha256": file.sha256,
+            })).collect::<Vec<_>>(),
+            "min_supported_upgrade_from": manifest.min_supported_upgrade_from,
+            "elevated_helper_protocol_version": manifest.elevated_helper_protocol_version,
+            "schema_ceilings": {
+                "config": manifest.schema_ceilings.config,
+                "journal": manifest.schema_ceilings.journal,
+            },
+            "capabilities": manifest.capabilities,
+        }))
+        .unwrap();
+        VerifiedManifest {
+            manifest,
+            raw_json,
+            signature: "test-signature".into(),
+        }
+    }
+
     fn stage_with(
         dir: &TempDir,
         served: &[u8],
         manifest: &Manifest,
         persisted: &mut PersistedState,
     ) -> Result<PathBuf, StageError> {
+        let verified = verified_for_ref(manifest);
         let mut transport = Scripted::default().body(URL, served);
         stage(
             &mut transport,
             &RELEASES,
-            manifest,
+            &verified,
             &dir.0,
             persisted,
             &mut |_| {},
             &mut || {},
         )
+    }
+
+    fn verified_for_ref(manifest: &Manifest) -> VerifiedManifest {
+        verified_for(Manifest {
+            schema_version: manifest.schema_version,
+            channel: manifest.channel,
+            arch: manifest.arch.clone(),
+            version: manifest.version.clone(),
+            label: manifest.label.clone(),
+            published_at_utc: manifest.published_at_utc.clone(),
+            archive: Archive {
+                filename: manifest.archive.filename.clone(),
+                url: manifest.archive.url.clone(),
+                size_bytes: manifest.archive.size_bytes,
+                sha256: manifest.archive.sha256.clone(),
+            },
+            files: manifest
+                .files
+                .iter()
+                .map(|file| File {
+                    path: file.path.clone(),
+                    size_bytes: file.size_bytes,
+                    sha256: file.sha256.clone(),
+                })
+                .collect(),
+            min_supported_upgrade_from: manifest.min_supported_upgrade_from.clone(),
+            elevated_helper_protocol_version: manifest.elevated_helper_protocol_version,
+            schema_ceilings: SchemaCeilings {
+                config: manifest.schema_ceilings.config,
+                journal: manifest.schema_ceilings.journal,
+            },
+            capabilities: manifest.capabilities.clone(),
+        })
     }
 
     fn code(result: Result<PathBuf, StageError>) -> UpdateError {
@@ -592,7 +891,13 @@ mod tests {
             assert_eq!(manifest.files_are_safe(), path == CLI_PATH);
             let result = stage_with(&dir, &archive, &manifest, &mut persisted);
             if valid {
-                assert_eq!(fs::read(result.unwrap().join(CLI_PATH)).unwrap(), cli);
+                let staged = result.unwrap();
+                assert_eq!(
+                    fs::read(staged_payload_dir(&staged).join(CLI_PATH)).unwrap(),
+                    cli
+                );
+                assert!(staged_manifest_path(&staged).is_file());
+                assert!(staged_signature_path(&staged).is_file());
             } else {
                 assert!(result.is_err(), "{path}");
                 assert_untouched(&dir, &persisted);
@@ -608,8 +913,16 @@ mod tests {
         let mut persisted = PersistedState::default();
         let target = stage_with(&dir, &archive, &manifest, &mut persisted).unwrap();
         assert_eq!(target, staged_build_dir(&dir.0, "0.3.0"));
-        assert_eq!(fs::read(target.join("powertamer.exe")).unwrap(), CORE);
-        assert_eq!(fs::read(target.join("powertamer-ui.exe")).unwrap(), UI);
+        assert_eq!(
+            fs::read(staged_payload_dir(&target).join("powertamer.exe")).unwrap(),
+            CORE
+        );
+        assert_eq!(
+            fs::read(staged_payload_dir(&target).join("powertamer-ui.exe")).unwrap(),
+            UI
+        );
+        assert!(staged_manifest_path(&target).is_file());
+        assert!(staged_signature_path(&target).is_file());
         let marks = persisted.channel(Channel::Stable);
         assert_eq!(marks.highest_accepted_version.as_deref(), Some("0.3.0"));
         assert_eq!(
@@ -682,10 +995,11 @@ mod tests {
         let archive = good_zip();
         let mut transport = Scripted::default().error(URL, NetError::Transport(12002));
         let mut persisted = PersistedState::default();
+        let verified = verified_for_ref(&manifest_for(&archive));
         let result = stage(
             &mut transport,
             &RELEASES,
-            &manifest_for(&archive),
+            &verified,
             &dir.0,
             &mut persisted,
             &mut |_| {},
@@ -855,12 +1169,13 @@ mod tests {
         bytes: &[u8],
     ) -> Result<PathBuf, UpdateError> {
         offer(updater, manifest);
+        let verified = verified_for_ref(manifest);
         run_stage(
             &lock(),
             updater,
             &mut Scripted::default().body(URL, bytes),
             &RELEASES,
-            manifest,
+            &verified,
             &dir.0,
             persisted,
             &mut |_| {},
@@ -899,12 +1214,18 @@ mod tests {
             state.clear().unwrap();
             assert_eq!(state.phase(), Phase::Staged);
             assert_eq!(state.target().unwrap().version, "0.3.0");
-            assert_eq!(fs::read(old.join("powertamer.exe")).unwrap(), CORE);
+            assert_eq!(
+                fs::read(staged_payload_dir(&old).join("powertamer.exe")).unwrap(),
+                CORE
+            );
             assert_eq!(store::load(&path).unwrap(), marks);
         }
         let new = replace(&dir, &mut state, &mut persisted, &manifest, &archive).unwrap();
         assert!(!old.exists());
-        assert_eq!(fs::read(new.join("powertamer.exe")).unwrap(), CORE);
+        assert_eq!(
+            fs::read(staged_payload_dir(&new).join("powertamer.exe")).unwrap(),
+            CORE
+        );
         assert_eq!(state.target().unwrap().version, "0.4.0");
         assert_ne!(persisted, marks);
         assert_eq!(store::load(&path).unwrap(), persisted);
@@ -923,7 +1244,7 @@ mod tests {
         let held = fs::OpenOptions::new()
             .read(true)
             .share_mode(0)
-            .open(old.join("powertamer.exe"))
+            .open(staged_payload_dir(&old).join("powertamer.exe"))
             .unwrap();
         manifest.version = "0.4.0".into();
         manifest.label = "v0.4.0".into();
@@ -1052,13 +1373,14 @@ mod tests {
         let before = state.clone();
         let marks = persisted.clone();
         let mut transport = Scripted::default().body(URL, &bytes);
+        let verified = verified_for_ref(&manifest);
         assert_eq!(
             run_stage(
                 &lock,
                 &mut state,
                 &mut transport,
                 &RELEASES,
-                &manifest,
+                &verified,
                 &dir.0,
                 &mut persisted,
                 &mut |_| {},
@@ -1116,12 +1438,13 @@ mod tests {
         let mut transport = Scripted::default().body(URL, &archive);
         let mut persisted = PersistedState::default();
         let mut seen = Vec::new();
+        let verified = verified_for_ref(&manifest);
         run_stage(
             &lock(),
             &mut updater,
             &mut transport,
             &RELEASES,
-            &manifest,
+            &verified,
             &dir.0,
             &mut persisted,
             &mut |state| seen.push(state.phase()),
@@ -1150,13 +1473,14 @@ mod tests {
             .unwrap();
         let mut transport = Scripted::default().body(URL, &archive[1..]);
         let mut persisted = PersistedState::default();
+        let verified = verified_for_ref(&manifest);
         assert_eq!(
             run_stage(
                 &lock(),
                 &mut updater,
                 &mut transport,
                 &RELEASES,
-                &manifest,
+                &verified,
                 &dir.0,
                 &mut persisted,
                 &mut |_| {},
@@ -1164,5 +1488,134 @@ mod tests {
             Err(UpdateError::ChecksumMismatch)
         );
         assert_eq!(updater.phase(), Phase::Error);
+    }
+
+    #[test]
+    fn verify_staged_rejects_missing_tampered_wrong_channel_and_replayed_builds() {
+        const KEY: &str = "RWR1mbkJ1i/DfC+g8lQ2Z6C9IjKrmr4pTj6g2NvZ7xmCF8sT006tJWHs";
+        const STABLE: &str = r#"{"schema_version":1,"channel":"stable","arch":"x64","version":"0.3.0","label":"v0.3.0","published_at_utc":"2026-12-18T00:00:00Z","archive":{"filename":"powertamer-0.3.0-windows-x64.zip","url":"https://github.com/Aristotelesqc/PowerTamer/releases/download/v0.3.0/powertamer-0.3.0-windows-x64.zip","size_bytes":10,"sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},"files":[{"path":"powertamer.exe","size_bytes":5,"sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}],"min_supported_upgrade_from":"0.1.0","elevated_helper_protocol_version":1,"schema_ceilings":{"config":1,"journal":1}}"#;
+        const STABLE_SIG: &str = "untrusted comment: test signature
+RUR1mbkJ1i/DfGOX6q15T1vsNv6PrO6zVjtuRZLQmCiVce5dbwj+lo6N32tfwuxjp82/wg3MXavgrjaWYqoZVC2O6ezhhoq7RQ0=
+trusted comment: timestamp:1766016000\tfile:stable.json\tprehashed
+6s9bOUQSjGiMczVXmu3QR8cuXJmF+K+JxwF7NLujiy/1zWuLusaPpBCziJ36MzlkkBSOWC9AYJYz+2ize06QAw==";
+
+        let dir = TempDir::new("verify-staged-sig");
+        let build_dir = staged_build_dir(&dir.0, "0.3.0");
+        let running = SemVer::parse("0.2.0").unwrap();
+        let floor = SemVer::parse("0.1.0").unwrap();
+        let empty = State::default();
+        let inputs = |channel, state, keys| VerifyStagedInputs {
+            channel,
+            running: &running,
+            state,
+            stable_base_floor: &floor,
+            supported_ceilings: (1, 1),
+            confirmed_channel_switch: false,
+            confirmed_downgrade: false,
+            trusted_keys: keys,
+        };
+
+        // Missing folder/manifest fails closed.
+        assert_eq!(
+            verify_staged(&dir.0, "0.3.0", inputs(Channel::Stable, &empty, &[KEY])).unwrap_err(),
+            UpdateError::ArchiveInvalid
+        );
+
+        fs::create_dir_all(staged_payload_dir(&build_dir)).unwrap();
+        fs::write(staged_manifest_path(&build_dir), STABLE.as_bytes()).unwrap();
+        // Missing signature fails closed.
+        assert_eq!(
+            verify_staged(&dir.0, "0.3.0", inputs(Channel::Stable, &empty, &[KEY])).unwrap_err(),
+            UpdateError::ArchiveInvalid
+        );
+
+        fs::write(staged_signature_path(&build_dir), b"bad sig").unwrap();
+        assert_eq!(
+            verify_staged(&dir.0, "0.3.0", inputs(Channel::Stable, &empty, &[KEY])).unwrap_err(),
+            UpdateError::SignatureInvalid
+        );
+
+        fs::write(staged_signature_path(&build_dir), STABLE_SIG.as_bytes()).unwrap();
+        // Empty trusted keys fails closed.
+        assert_eq!(
+            verify_staged(&dir.0, "0.3.0", inputs(Channel::Stable, &empty, &[])).unwrap_err(),
+            UpdateError::SignatureInvalid
+        );
+        // Wrong channel fails closed.
+        assert_eq!(
+            verify_staged(&dir.0, "0.3.0", inputs(Channel::Dev, &empty, &[KEY])).unwrap_err(),
+            UpdateError::ArchiveInvalid
+        );
+        // Replay below high-water mark fails closed.
+        let higher = State {
+            highest_accepted_version: Some("0.4.0".into()),
+            highest_published_at_utc: None,
+        };
+        assert_eq!(
+            verify_staged(&dir.0, "0.3.0", inputs(Channel::Stable, &higher, &[KEY])).unwrap_err(),
+            UpdateError::RollbackBlocked
+        );
+        // Valid signature & marks, but payload hash disagrees -> ChecksumMismatch.
+        fs::write(
+            staged_payload_dir(&build_dir).join("powertamer.exe"),
+            b"wrong",
+        )
+        .unwrap();
+        assert_eq!(
+            verify_staged(&dir.0, "0.3.0", inputs(Channel::Stable, &empty, &[KEY])).unwrap_err(),
+            UpdateError::ChecksumMismatch
+        );
+    }
+
+    #[test]
+    fn verify_payload_tree_checks_cli_and_rejects_extra_or_missing_files() {
+        let dir = TempDir::new("verify-payload");
+        let payload = staged_payload_dir(&staged_build_dir(&dir.0, "0.3.0"));
+        fs::create_dir_all(payload.join("cli")).unwrap();
+        let cli = b"cli binary bytes";
+        fs::write(payload.join("powertamer.exe"), CORE).unwrap();
+        fs::write(payload.join("powertamer-ui.exe"), UI).unwrap();
+        fs::write(payload.join(CLI_PATH), cli).unwrap();
+        let archive = good_zip();
+        let mut manifest = manifest_for(&archive);
+        manifest.files.push(File {
+            path: CLI_PATH.into(),
+            size_bytes: cli.len() as u64,
+            sha256: hex(cli),
+        });
+        assert_eq!(verify_payload_tree(&payload, &manifest), Ok(()));
+
+        // Extra file at root is rejected.
+        let extra = payload.join("extra.dll");
+        fs::write(&extra, b"x").unwrap();
+        assert_eq!(
+            verify_payload_tree(&payload, &manifest),
+            Err(UpdateError::ArchiveInvalid)
+        );
+        fs::remove_file(&extra).unwrap();
+
+        // Extra file inside cli/ is rejected.
+        let extra_cli = payload.join("cli").join("other.exe");
+        fs::write(&extra_cli, b"x").unwrap();
+        assert_eq!(
+            verify_payload_tree(&payload, &manifest),
+            Err(UpdateError::ArchiveInvalid)
+        );
+        fs::remove_file(&extra_cli).unwrap();
+
+        // Tampered file fails with ChecksumMismatch.
+        fs::write(payload.join(CLI_PATH), b"cli binary byteZ").unwrap();
+        assert_eq!(
+            verify_payload_tree(&payload, &manifest),
+            Err(UpdateError::ChecksumMismatch)
+        );
+        fs::write(payload.join(CLI_PATH), cli).unwrap();
+
+        // Missing file fails with ArchiveInvalid.
+        fs::remove_file(payload.join("powertamer-ui.exe")).unwrap();
+        assert_eq!(
+            verify_payload_tree(&payload, &manifest),
+            Err(UpdateError::ArchiveInvalid)
+        );
     }
 }
