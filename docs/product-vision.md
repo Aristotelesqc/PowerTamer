@@ -78,7 +78,11 @@ A section may combine statuses when its capabilities are at different stages of 
 
 > **In short:** Windows 11 desktops can be difficult to keep both *always reachable* and *quietly efficient*. PowerTamer addresses the gap between ordinary unattended operation in S0 and system sleep, without requiring users to abandon their preferred specialist tools.
 >
-> **Why this exists:** PowerTamer started from a real hardware annoyance on the owner's reference PC (an example, not a target): an ASUS PA278QV DisplayPort monitor that repeatedly hot-plugged about every 8.7 seconds whenever Windows tried to turn displays off, scrambling windows and burning power. Solving that problem exposed a broader one: Windows provides separate controls for different aspects of power management, but offers limited ways to coordinate them across operating contexts. Third-party utilities can fill individual gaps while introducing overlapping controls, duplicated background work, or conflicts.
+> **Why this exists:** PowerTamer originated from a display power management issue observed on the owner's reference PC (an example, not a target). An ASUS PA278QV DisplayPort monitor repeatedly disconnected and reconnected about every 8.7 seconds whenever Windows attempted to turn the displays off. This triggered repeated redraws by Windows Explorer (`explorer.exe`), accompanied by a steadily growing number of handles. The system eventually exhausted its 96 GB of physical RAM and available virtual memory, resulting in a complete system crash.
+>
+> A component can react to an event without understanding the wider consequences of its own behavior. In this case, Explorer kept responding to changes in display topology while the repeated cycle consumed more and more system resources. What appeared to be a monitor power management issue had cascading effects on the entire PC.
+>
+> This is a central motivation behind PowerTamer: a more context-aware approach to managing processes, devices, and hardware and power policies, with the aim of preventing avoidable feedback loops and conflicts rather than trying to repair every individual component. Windows already provides many of the underlying mechanisms; specialized utilities fill some of the gaps, but coordination across them is often missing.
 
 ### Four everyday moments PowerTamer is designed around
 
@@ -102,7 +106,7 @@ These scenarios describe the intended experience on supported hardware with the 
 
 ### Founding rules
 
-* **Patch Windows, better and finer:** Prefer documented Windows capabilities and granular control over crude overrides or kernel hacks.
+* **Patch Windows, better and finer:** PowerTamer is not an operating system within an operating system. It builds on the capabilities Windows already provides, adding finer control, context awareness, and coordination where they are missing. Wherever Windows does something well, use it; wherever it falls short, complement it with the smallest effective intervention. Prefer documented Windows capabilities over crude overrides or kernel hacks.
 * **Everything is optional — except safety:** Every domain ships **disabled by default**, and every behavior is a setting with a sensible default; very advanced settings may live only in the configuration file or the CLI, still validated by the core. Even hiding the tray icon is optional. Safety, recovery, and security mechanisms are **not** optional toggles — they stay active permanently.
 * **Local-first, no telemetry, offline-capable:** PowerTamer never requires an account, sends no telemetry, and works completely offline. Its network use is limited to signed update checks — by default it checks, downloads and verifies, then asks before installing ([ADR 0025](adr/0025-update-modes-pinning-downgrade.md)), and the user can switch to manual, with zero background requests ([ADR 0009](adr/0009-releases-channels-updater.md)) — and to features the user explicitly enables, such as mobile push notifications.
 * **Multilingual-ready from day one:** Built on Fluent localization so additional languages can be added cleanly, shipping natively with **English (`en`) and French (`fr`)** across the UI and tray.
