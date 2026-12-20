@@ -1409,6 +1409,7 @@ pub fn run(
     log_dir_override: Option<std::path::PathBuf>,
     journal_dir_override: Option<std::path::PathBuf>,
     config_dir_override: Option<std::path::PathBuf>,
+    update_startup: crate::UpdateStartup,
 ) -> std::process::ExitCode {
     use crate::clock::SystemClock;
     use crate::gate::{GateError, MutationGate, build_journal_gate};
@@ -1420,9 +1421,67 @@ pub fn run(
     use crate::platform;
     use crate::platform::wts;
     use crate::singleton::{self, AcquireResult};
+    use crate::updater::lock::{LockError, UpdateLease, UpdateLock};
+    use crate::updater::semver::SemVer;
+    use crate::updater::store as updater_store;
+    use crate::updater::tx::{self, RecoveryOutcome};
     use crate::workers::MonitorWorkerPool;
+    use std::cell::RefCell;
+    use std::io::Write as _;
+    use std::os::windows::io::{FromRawHandle, OwnedHandle};
     use std::process::ExitCode;
     use std::sync::Arc;
+    use std::time::{Duration, Instant};
+
+    let uses_default_dirs = log_dir_override.is_none()
+        && journal_dir_override.is_none()
+        && config_dir_override.is_none();
+    let default_data_dir = uses_default_dirs
+        .then(paths::default_data_dir)
+        .and_then(Result::ok);
+
+    // ADR 0009 §3 step 6: enforce strict lock order (update.lock -> monitor.lock -> singleton)
+    // and recover any incomplete update-tx.json before initializing normal runtime.
+    let initial_update_lease: Option<UpdateLease> = if let Some(data_dir) =
+        default_data_dir.as_ref()
+        && update_startup.verify_tx_id.is_none()
+    {
+        let update_lock = UpdateLock::open(data_dir);
+        if tx::tx_path(data_dir).exists() {
+            match update_lock.acquire_exclusive() {
+                Ok(_exclusive) => match tx::recover_incomplete_tx(data_dir) {
+                    Ok(RecoveryOutcome::RolledBack { failed_version }) => {
+                        let state_file = updater_store::state_path(data_dir);
+                        if let Ok(mut persisted) = updater_store::load(&state_file)
+                            && SemVer::parse(&failed_version).is_some()
+                        {
+                            persisted.failed_auto_version = Some(failed_version);
+                            let _ = updater_store::save(&state_file, &persisted);
+                        }
+                    }
+                    Ok(_) => {}
+                    Err(_) => return ExitCode::from(1),
+                },
+                Err(LockError::Held) => return ExitCode::SUCCESS,
+                Err(LockError::Io { .. }) => return ExitCode::from(1),
+            }
+        }
+        match update_lock.acquire_shared() {
+            Ok(lease) => Some(lease),
+            Err(LockError::Held) => return ExitCode::SUCCESS,
+            Err(LockError::Io { .. }) => return ExitCode::from(1),
+        }
+    } else {
+        None
+    };
+    let update_lease_slot = RefCell::new(initial_update_lease);
+    let verify_ready = RefCell::new(
+        update_startup
+            .verify_tx_id
+            .clone()
+            .zip(update_startup.ready_handle),
+    );
+    let is_update_verify = update_startup.verify_tx_id.is_some();
 
     let session_result = wts::query_session_id();
     let session_id = session_result.ok();
@@ -1554,6 +1613,10 @@ pub fn run(
     };
     if journal.is_degraded() {
         logger.error("monitor_journal_degraded", &[]);
+        if is_update_verify {
+            // ADR 0009 §3 step 5: fail readiness so the supervisor rolls back.
+            return ExitCode::from(1);
+        }
     }
 
     let config_custom = config_dir_override.is_some();
@@ -1704,6 +1767,33 @@ pub fn run(
     ) {
         Ok(started) => {
             state.section_tray_saved = Some(started.tray_saved.clone());
+            // ADR 0009 §3 step 5: signal healthy startup to the update supervisor once the
+            // hidden window and named pipe are up, then wait for commit to release update.lock.
+            if let Some((tx_id, raw_handle)) = verify_ready.borrow_mut().take() {
+                // SAFETY: the supervisor transferred exclusive ownership of this pipe write end.
+                let mut pipe_out =
+                    std::fs::File::from(unsafe { OwnedHandle::from_raw_handle(raw_handle as _) });
+                let signalled = writeln!(pipe_out, "{tx_id}")
+                    .and_then(|()| pipe_out.flush())
+                    .is_ok();
+                drop(pipe_out);
+                if signalled && let Some(data_dir) = default_data_dir.as_ref() {
+                    let deadline = Instant::now() + Duration::from_secs(5);
+                    let lock = UpdateLock::open(data_dir);
+                    loop {
+                        match lock.acquire_shared() {
+                            Ok(lease) => {
+                                *update_lease_slot.borrow_mut() = Some(lease);
+                                break;
+                            }
+                            Err(LockError::Held) if Instant::now() < deadline => {
+                                std::thread::sleep(Duration::from_millis(50));
+                            }
+                            Err(_) => break,
+                        }
+                    }
+                }
+            }
             Some(started)
         }
         Err(error) => {

@@ -9,6 +9,7 @@
 //! only on `Ok` results.
 
 pub(crate) mod check;
+pub(crate) mod install;
 pub(crate) mod install_env;
 pub(crate) mod lock;
 pub(crate) mod machine;
