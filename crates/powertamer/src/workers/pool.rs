@@ -551,6 +551,14 @@ impl MonitorWorkerPool {
         let _ = self.wait_all_workers_until(wall_deadline);
     }
 
+    /// A refused clean quit keeps the core alive. Allow fresh observations
+    /// to schedule recovery again without replaying cancelled followups.
+    #[cfg(windows)]
+    pub(crate) fn resume_after_quit_refusal(&self) {
+        let mut state = self.shared.state.lock().unwrap_or_else(|p| p.into_inner());
+        state.followups_enabled = true;
+    }
+
     /// Explicit quit (`WM_CLOSE`): restores eligible owned monitors with normal bounded retries
     /// and calls [`Self::quit_restore_with_budget`] with a `10_000 ms` wait budget.
     ///

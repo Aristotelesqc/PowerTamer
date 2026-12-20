@@ -21,6 +21,8 @@ pub enum EventAction {
 /// Platform-independent state tracking the last known value of each lifecycle input.
 #[derive(Debug, Default)]
 pub struct CoreState {
+    #[cfg(windows)]
+    pub(crate) quit: Arc<crate::quit::Coordinator>,
     locked: Option<bool>,
     console_connected: Option<bool>,
     remote_connected: Option<bool>,
@@ -491,6 +493,37 @@ impl CoreState {
     }
 }
 
+/// Runs only on the window thread after admission. No pipe server lock is
+/// held across monitor recovery or the potentially slow UI shutdown.
+#[cfg(windows)]
+pub(crate) fn run_quit(
+    core: &mut CoreState,
+    observer: &mut dyn crate::platform::window::WindowObserver,
+    logger: &Logger,
+    close_ui: impl FnOnce() -> bool,
+) -> EventAction {
+    if let Some(keep_awake) = &mut core.keep_awake {
+        keep_awake.stop(false);
+    }
+    let ui_exited = close_ui();
+    let outcome = observer.on_explicit_quit(logger).with_ui(ui_exited);
+    let decision = core.quit.decide(outcome);
+    let action = if decision.exit {
+        if decision.restore_lighting {
+            observer.on_user_quit();
+        }
+        core.handle_observation(logger, Observation::Close)
+    } else {
+        observer.on_quit_refused();
+        if core.keep_awake.is_some() {
+            let _ = core.apply_keep_awake(core.keep_awake_enabled);
+        }
+        EventAction::Continue
+    };
+    core.quit.finish(decision);
+    action
+}
+
 /// Dispatches a window observation through the exact `WndProc` sequence:
 /// bounded shutdown/quit hook (if applicable), `CoreState` update, and observer follow-up.
 #[cfg(windows)]
@@ -507,10 +540,17 @@ pub(crate) fn dispatch_observation(
         // Run the bounded <= 1500 ms loop-independent cleanup BEFORE returning Quit.
         observer.on_end_session_true(logger);
     } else if matches!(obs, Observation::Close) {
-        if let Some(keep_awake) = &mut core.keep_awake {
-            keep_awake.stop(false);
+        // The tray has already recorded user intent. An unmarked WM_CLOSE
+        // follows the maintenance rule even when posted by the installer.
+        let params = crate::quit::QuitParams {
+            require_clean: false,
+            installer_stop: true,
+        };
+        if core.quit.request(params, || true).is_none() {
+            return (EventAction::Quit, Vec::new());
         }
-        observer.on_explicit_quit(logger);
+        // Until UI shutdown is connected, never claim that the UI exited.
+        return (run_quit(core, observer, logger, || false), Vec::new());
     }
 
     let action = core.handle_observation(logger, obs);
@@ -1230,8 +1270,12 @@ impl crate::platform::window::WindowObserver for MonitorRuntime {
             .shutdown_restore_bounded(crate::workers::END_SESSION_BUDGET_MS);
     }
 
-    fn on_explicit_quit(&mut self, _logger: &Logger) {
-        self.pool.quit_restore();
+    fn on_explicit_quit(&mut self, _logger: &Logger) -> crate::quit::MonitorOutcome {
+        self.pool.quit_restore()
+    }
+
+    fn on_quit_refused(&mut self) {
+        self.pool.resume_after_quit_refusal();
     }
 
     fn on_user_quit(&mut self) {
@@ -2081,6 +2125,55 @@ mod tests {
         );
         let _ = pool.refresh_discovery_only();
         (pool, journal, ddc, discovery, gate)
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn clean_quit_refusal_keeps_the_core_running_and_allows_retry() {
+        use crate::clock::test_support::FakeClock;
+        use crate::monitors::policy::EffectiveLockTimeout;
+        use crate::quit::{QuitParams, Restoration};
+        let dir = temp_test_dir("clean_quit_retry");
+        let logger = Arc::new(Logger::open(&dir).unwrap());
+        let clock = Arc::new(FakeClock::new(1_709_210_096_789));
+        let (pool, _journal, _ddc, _, _gate) = make_test_pool(&dir, clock.clone(), logger.clone());
+        let (tx, _rx) = std::sync::mpsc::channel();
+        let mut runtime = MonitorRuntime::with_test_channel(
+            pool,
+            tx,
+            clock,
+            Some(false),
+            logger.clone(),
+            Box::new(|_, _| EffectiveLockTimeout::Never),
+        );
+        let mut state = CoreState::new(Some(false), false);
+        for ui_exited in [false, true] {
+            let reply = state
+                .quit
+                .request(
+                    QuitParams {
+                        require_clean: true,
+                        installer_stop: true,
+                    },
+                    || true,
+                )
+                .unwrap();
+            let action = run_quit(&mut state, &mut runtime, &logger, || ui_exited);
+            let outcome = reply.borrow().unwrap();
+            assert_eq!(outcome.ui_exited, ui_exited);
+            assert_eq!(outcome.restoration, Restoration::NoneOwned);
+            if ui_exited {
+                assert_eq!(action, EventAction::Quit);
+                assert_eq!(state.stop_reason(), "wm_close");
+            } else {
+                assert_eq!(action, EventAction::Continue);
+                assert!(state.stop_reason.is_none());
+                assert!(!state.quit.quitting());
+            }
+        }
+        drop(runtime);
+        drop(logger);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[cfg(windows)]

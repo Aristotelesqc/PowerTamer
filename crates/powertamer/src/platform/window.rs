@@ -348,9 +348,11 @@ pub trait WindowObserver {
 
     /// Called on explicit quit (`WM_CLOSE`), whoever posted it (the tray Quit item or the
     /// installer).
-    fn on_explicit_quit(&mut self, logger: &Logger);
+    fn on_explicit_quit(&mut self, logger: &Logger) -> crate::quit::MonitorOutcome;
 
-    /// Called only when the user chose Quit in the tray menu, before the `WM_CLOSE` it raises.
+    fn on_quit_refused(&mut self);
+
+    /// Called only after committing to exit on an initiating user request.
     fn on_user_quit(&mut self) {}
 
     fn tray_monitor_status(&self) -> MonitorStatus {
@@ -933,7 +935,11 @@ impl WindowContext<'_> {
         item.log(self.logger);
         if let Some(observation) = item.observation() {
             if matches!(item, MenuAction::Quit) {
-                self.observer.borrow_mut().on_user_quit();
+                let _ = self
+                    .core
+                    .borrow()
+                    .quit
+                    .request(crate::quit::QuitParams::default(), || true);
             }
             return dispatch_window_observation(self, hwnd, WM_CLOSE, observation);
         }
@@ -2111,7 +2117,12 @@ fn failed_window_initialization_never_opens_pipe_admission() {
 
         fn on_end_session_true(&mut self, _: &Logger) {}
 
-        fn on_explicit_quit(&mut self, _: &Logger) {}
+        fn on_explicit_quit(&mut self, _: &Logger) -> crate::quit::MonitorOutcome {
+            unreachable!()
+        }
+        fn on_quit_refused(&mut self) {
+            unreachable!()
+        }
     }
 
     let dir =

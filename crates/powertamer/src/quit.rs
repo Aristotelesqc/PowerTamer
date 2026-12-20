@@ -81,6 +81,100 @@ impl Outcome {
     }
 }
 
+/// One attempt from admission through restoration. A shared result channel
+/// keeps a disconnected caller from cancelling an already admitted stop.
+#[derive(Debug, Default)]
+pub(crate) struct Coordinator(std::sync::Mutex<Phase>);
+
+#[derive(Debug, Default)]
+enum Phase {
+    #[default]
+    Idle,
+    Restoring {
+        user: bool,
+        requirement: Requirement,
+        replies: tokio::sync::watch::Sender<Option<Outcome>>,
+    },
+    Finishing,
+}
+
+pub(crate) struct Decision {
+    pub exit: bool,
+    pub restore_lighting: bool,
+    outcome: Outcome,
+    replies: tokio::sync::watch::Sender<Option<Outcome>>,
+}
+
+impl Coordinator {
+    pub fn quitting(&self) -> bool {
+        !matches!(*self.0.lock().unwrap(), Phase::Idle)
+    }
+
+    /// Admission and posting to the window are atomic with respect to other
+    /// callers. The post must be asynchronous and never wait for the window.
+    pub fn request(
+        &self,
+        params: QuitParams,
+        post: impl FnOnce() -> bool,
+    ) -> Option<tokio::sync::watch::Receiver<Option<Outcome>>> {
+        let mut phase = self.0.lock().unwrap();
+        match &mut *phase {
+            Phase::Idle => {
+                if !post() {
+                    return None;
+                }
+                let (replies, receiver) = tokio::sync::watch::channel(None);
+                *phase = Phase::Restoring {
+                    user: !params.installer_stop,
+                    requirement: params.requirement(),
+                    replies,
+                };
+                Some(receiver)
+            }
+            Phase::Restoring {
+                requirement,
+                replies,
+                ..
+            } => {
+                if !params.require_clean {
+                    *requirement = Requirement::Plain;
+                }
+                Some(replies.subscribe())
+            }
+            Phase::Finishing => None,
+        }
+    }
+
+    /// Freeze the set of joined callers before committing any exit-only work.
+    pub fn decide(&self, outcome: Outcome) -> Decision {
+        let mut phase = self.0.lock().unwrap();
+        let Phase::Restoring {
+            user,
+            requirement,
+            replies,
+        } = std::mem::replace(&mut *phase, Phase::Finishing)
+        else {
+            unreachable!("only the window thread decides an admitted quit")
+        };
+        let exit = outcome.permits(requirement);
+        Decision {
+            exit,
+            restore_lighting: exit && user,
+            outcome,
+            replies,
+        }
+    }
+
+    /// Publish after the window thread has restored normal operation or
+    /// committed to exit. Callers apply their own requirement to this outcome.
+    pub fn finish(&self, decision: Decision) {
+        if !decision.exit {
+            *self.0.lock().unwrap() = Phase::Idle;
+        }
+        let _ = decision.replies.send(Some(decision.outcome));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -144,5 +238,85 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn joined_requests_share_one_outcome_and_keep_the_initiating_lighting_intent() {
+        for installer_stop in [true, false] {
+            let coordinator = Coordinator::default();
+            let first = coordinator
+                .request(
+                    QuitParams {
+                        require_clean: true,
+                        installer_stop,
+                    },
+                    || true,
+                )
+                .unwrap();
+            let second = coordinator
+                .request(
+                    QuitParams {
+                        require_clean: false,
+                        installer_stop: !installer_stop,
+                    },
+                    || panic!("duplicate dispatch"),
+                )
+                .unwrap();
+            let decision = coordinator.decide(Outcome {
+                restoration: Restoration::Incomplete,
+                unresolved_records: 1,
+                workers_in_flight: 0,
+                ui_exited: true,
+            });
+            assert!(decision.exit);
+            assert_eq!(decision.restore_lighting, !installer_stop);
+            assert!(first.borrow().is_none());
+            coordinator.finish(decision);
+            assert!(!first.borrow().unwrap().permits(Requirement::Clean));
+            assert!(second.borrow().unwrap().permits(Requirement::Plain));
+            assert!(coordinator.quitting());
+            assert!(
+                coordinator
+                    .request(QuitParams::default(), || true)
+                    .is_none()
+            );
+        }
+    }
+
+    #[test]
+    fn failed_post_and_refusal_both_leave_room_for_another_attempt() {
+        let coordinator = Coordinator::default();
+        assert!(
+            coordinator
+                .request(QuitParams::default(), || false)
+                .is_none()
+        );
+        assert!(!coordinator.quitting());
+        let reply = coordinator
+            .request(
+                QuitParams {
+                    require_clean: true,
+                    installer_stop: false,
+                },
+                || true,
+            )
+            .unwrap();
+        let decision = coordinator.decide(Outcome {
+            restoration: Restoration::Complete,
+            unresolved_records: 0,
+            workers_in_flight: 0,
+            ui_exited: false,
+        });
+        assert!(!decision.exit);
+        assert!(!decision.restore_lighting);
+        assert!(coordinator.quitting());
+        coordinator.finish(decision);
+        assert!(!reply.borrow().unwrap().ui_exited);
+        assert!(!coordinator.quitting());
+        assert!(
+            coordinator
+                .request(QuitParams::default(), || true)
+                .is_some()
+        );
     }
 }
