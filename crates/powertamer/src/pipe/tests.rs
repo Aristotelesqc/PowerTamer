@@ -344,7 +344,7 @@ fn failed_slot_is_replaced_while_healthy_clients_keep_their_connections() {
                 async move {
                     if let Some((fault, injected)) = fault {
                         assert!(matches!(
-                            race(fault, slot.serve_clients(session, &state)).await,
+                            race(fault, slot.serve_clients(session, &state, None)).await,
                             First::Left(Ok(()))
                         ));
                         let _ = injected.send(());

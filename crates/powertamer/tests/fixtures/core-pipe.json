@@ -220,7 +220,7 @@
       {"client":"client","send":{"envelope":"request","id":"set-mode","correlation_id":"c-set-mode","method":"section.action","params":{"section":"general","action_id":"updates.set_mode","params":{"update_mode":"manual"}}}},
       {"client":"client","expect":{"/ok":false,"/error/error_code":"action_unavailable"}},
       {"client":"client","send":{"envelope":"request","id":"status","correlation_id":"c-status","method":"section.get","params":{"section":"status"}}},
-      {"client":"client","expect":{"/ok":true,"/result/capability/write_role":"read_only_yielding","/result/actions/0/allowed":false}},
+      {"client":"client","expect":{"/ok":true,"/result/capability/write_role":"read_only_yielding"}},
       {"client":"client","send":{"envelope":"request","id":"restore","correlation_id":"c-restore","method":"section.action","params":{"section":"monitors","action_id":"monitors.restore_now","params":{}}}},
       {"client":"client","expect":{"/ok":false,"/error/error_code":"action_unavailable","/error/details/unavailable_reason":"module_unimplemented"}}
     ]

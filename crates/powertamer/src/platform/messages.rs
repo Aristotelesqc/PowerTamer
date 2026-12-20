@@ -13,6 +13,7 @@ pub const WM_APP_AUTOSTART_CHANGED: u32 = WM_APP + 8;
 pub const WM_APP_APPLY_KEEP_AWAKE: u32 = WM_APP + 9;
 #[cfg(powertamer_mock)]
 pub const WM_APP_MOCK_SYNC: u32 = WM_APP + 10;
+pub const WM_APP_QUIT: u32 = WM_APP + 11;
 
 // Win32 one-shot timer IDs owned by the hidden core window.
 pub const TIMER_ID_LOCK_DEADLINE: usize = 1;
@@ -39,6 +40,7 @@ mod tests {
             WM_APP_AUTOSTART_CHANGED,
             WM_APP_APPLY_KEEP_AWAKE,
             WM_APP + 10,
+            WM_APP_QUIT,
         ];
         assert_eq!(ids.into_iter().collect::<HashSet<_>>().len(), ids.len());
     }

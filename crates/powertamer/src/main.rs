@@ -27,7 +27,6 @@ mod paths;
 mod pipe;
 #[cfg(windows)]
 mod platform;
-#[allow(dead_code, reason = "The resident quit dispatcher follows in #342")]
 mod quit;
 #[cfg(windows)]
 mod section_settings;

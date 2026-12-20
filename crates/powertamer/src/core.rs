@@ -1686,7 +1686,10 @@ pub fn run(
         )
     });
     let lighting_link = lighting.as_ref().map(|handle| handle.link());
-    let keep_awake_apply = Arc::new(platform::window::KeepAwakeApply::new(logger.clone()));
+    let keep_awake_apply = Arc::new(platform::window::KeepAwakeApply::new(
+        Arc::clone(&state.quit),
+        logger.clone(),
+    ));
     let window = keep_awake_apply.clone();
     state.section_observations = Some(observation_tx);
     let start_pipe = |state: &mut CoreState| match crate::pipe::real::Pipe::start(
