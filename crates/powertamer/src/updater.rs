@@ -18,6 +18,8 @@ pub(crate) mod net;
 pub(crate) mod semver;
 pub(crate) mod sha256;
 pub(crate) mod stage;
+#[cfg(windows)]
+pub(crate) mod startup;
 pub(crate) mod store;
 pub(crate) mod tx;
 #[cfg(windows)]

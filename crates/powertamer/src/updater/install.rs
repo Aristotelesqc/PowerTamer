@@ -172,6 +172,15 @@ pub(crate) fn prepare_install(
         blocked_by: machine::blocked_by(inputs.gates),
         quit_outcome: None,
     })?;
+    if tx::validate_roots(inputs.data_dir, inputs.install_dir).is_err()
+        || !matches!(tx::load_tx(inputs.data_dir, inputs.install_dir), Ok(None))
+    {
+        return Err(InstallRefusal {
+            error: UpdateError::FileError,
+            blocked_by: machine::blocked_by(inputs.gates),
+            quit_outcome: None,
+        });
+    }
     let verified = stage::verify_staged(inputs.data_dir, &target.version, inputs.verify_inputs)
         .map_err(|error| InstallRefusal {
             error,
@@ -286,6 +295,11 @@ pub(crate) enum SupervisorOutcome {
 /// Platform operations driven by [`execute_supervisor`], injectable for deterministic tests.
 pub(crate) trait SupervisorOps {
     fn wait_parent_exit(&self, parent_pid: u32, timeout: Duration) -> bool;
+    // Never replace a candidate that may still be executing. Real verification
+    // retains its process handle until the durable decision.
+    fn candidate_exited(&self) -> bool {
+        false
+    }
     fn launch_and_verify(&self, install_dir: &Path, tx_id: &str, timeout: Duration)
     -> VerifyResult;
     fn relaunch_previous(&self, install_dir: &Path, rolled_back: bool) -> io::Result<()>;
@@ -326,7 +340,7 @@ fn update_state_after_rollback(data_dir: &Path, failed_version: &str) {
 /// with zero unprotected gap until commit, rollback, or abort.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn execute_supervisor(
-    tx_file: &Path,
+    install_dir: &Path,
     data_dir: &Path,
     parent_pid: u32,
     exclusive_lock: UpdateLease,
@@ -340,13 +354,17 @@ pub(crate) fn execute_supervisor(
     #[cfg(not(windows))]
     let _ = keep_awake_handoff;
 
-    let Ok(Some(mut tx)) = tx::load_tx(tx_file) else {
+    let tx_file = &tx::tx_path(data_dir);
+    let Ok(Some(mut tx)) = tx::load_tx(data_dir, install_dir) else {
         #[cfg(windows)]
         drop(keep_awake.take());
         drop(exclusive_lock);
         return SupervisorOutcome::RollbackFailed;
     };
 
+    if tx.phase != TxPhase::Staging {
+        return SupervisorOutcome::RollbackFailed;
+    }
     if !ops.wait_parent_exit(parent_pid, config.parent_exit_timeout) {
         let _ = fs::remove_file(tx_file);
         #[cfg(windows)]
@@ -361,7 +379,9 @@ pub(crate) fn execute_supervisor(
             #[cfg(windows)]
             drop(keep_awake.take());
             drop(exclusive_lock);
-            let _ = ops.relaunch_previous(&tx.install_dir, false);
+            if ops.relaunch_previous(&tx.install_dir, false).is_err() {
+                return SupervisorOutcome::RollbackFailed;
+            }
             return SupervisorOutcome::SwapFailedRestarted(code);
         }
         Err(SwapError::RollbackFailed(_)) => {
@@ -376,18 +396,27 @@ pub(crate) fn execute_supervisor(
         VerifyResult::Ready => {
             tx.phase = TxPhase::Committed;
             if tx::save_tx(tx_file, &tx).is_err() {
-                // Keep prev_dir and update-tx.json intact if commit durability failed.
+                // Keep the exclusive lease while the uncommitted candidate times out.
                 #[cfg(windows)]
                 drop(keep_awake.take());
+                if !ops.candidate_exited() || tx::rollback_to_prev(&mut tx, tx_file).is_err() {
+                    return SupervisorOutcome::RollbackFailed;
+                }
+                update_state_after_rollback(data_dir, &tx.to_version);
                 drop(exclusive_lock);
-                return SupervisorOutcome::RollbackFailed;
+                return if ops.relaunch_previous(install_dir, true).is_ok() {
+                    SupervisorOutcome::RolledBackRestarted
+                } else {
+                    SupervisorOutcome::RollbackFailed
+                };
             }
             #[cfg(windows)]
             drop(keep_awake.take());
             // ADR 0034 §4: DisplayVersion update is best-effort and never undoes commit.
             let _ = registry.write_display_version(&tx.to_version);
             update_state_after_commit(data_dir, &tx);
-            tx::cleanup_committed(&tx, tx_file);
+            // Leave the durable proof for the candidate to consume under its
+            // shared lease. A crash here remains committed on ordinary startup.
             drop(exclusive_lock);
             SupervisorOutcome::Committed
         }
@@ -404,7 +433,9 @@ pub(crate) fn execute_supervisor(
             drop(keep_awake.take());
             // Release exclusive lock before relaunching so the previous core can take it shared.
             drop(exclusive_lock);
-            let _ = ops.relaunch_previous(&tx.install_dir, true);
+            if ops.relaunch_previous(&tx.install_dir, true).is_err() {
+                return SupervisorOutcome::RollbackFailed;
+            }
             SupervisorOutcome::RolledBackRestarted
         }
     }
@@ -413,7 +444,12 @@ pub(crate) fn execute_supervisor(
 #[cfg(all(windows, test))]
 use win32::RealSupervisorOps;
 #[cfg(windows)]
-pub(crate) use win32::run_supervisor_from_args;
+#[allow(unused_imports, reason = "Invoked by the updater service in #354")]
+pub(crate) use win32::spawn_supervisor;
+#[cfg(all(test, windows))]
+pub(crate) use win32::spawn_with_handles;
+#[cfg(windows)]
+pub(crate) use win32::{run_supervisor_from_args, spawn_recovery};
 
 #[cfg(windows)]
 mod win32 {
@@ -430,7 +466,7 @@ mod win32 {
     use std::io::{self, BufRead, BufReader};
     use std::os::windows::ffi::OsStrExt;
     use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
-    use std::path::{Path, PathBuf};
+    use std::path::Path;
     use std::process::ExitCode;
     use std::ptr::{null, null_mut};
     use std::sync::mpsc;
@@ -536,12 +572,30 @@ mod win32 {
     }
 
     /// Spawns a child process inheriting ONLY the single `inherited_handle`.
-    /// Clears `HANDLE_FLAG_INHERIT` on the parent's copy before returning.
+    /// Clears inheritance on the parent's copy before returning.
     pub(super) fn spawn_with_single_handle(
         exe: &Path,
         command_line: &OsStr,
         cwd: &Path,
         inherited_handle: HANDLE,
+        extra_flags: u32,
+        extra_env: &[(&str, &OsStr)],
+    ) -> io::Result<OwnedHandle> {
+        spawn_with_handles(
+            exe,
+            command_line,
+            cwd,
+            &mut [inherited_handle],
+            extra_flags,
+            extra_env,
+        )
+    }
+
+    pub(crate) fn spawn_with_handles(
+        exe: &Path,
+        command_line: &OsStr,
+        cwd: &Path,
+        handles: &mut [HANDLE],
         extra_flags: u32,
         extra_env: &[(&str, &OsStr)],
     ) -> io::Result<OwnedHandle> {
@@ -562,15 +616,15 @@ mod win32 {
             0
         };
 
-        // SAFETY: `inherited_handle` is a valid handle owned by the caller for the call duration.
-        if unsafe {
-            SetHandleInformation(inherited_handle, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT)
-        } == 0
-        {
-            return Err(io::Error::last_os_error());
-        }
-
         let result = (|| -> io::Result<OwnedHandle> {
+            for &handle in handles.iter() {
+                // SAFETY: caller holds each handle through process creation.
+                if unsafe { SetHandleInformation(handle, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT) }
+                    == 0
+                {
+                    return Err(io::Error::last_os_error());
+                }
+            }
             let mut bytes = 0usize;
             // SAFETY: null list queries required byte size for one attribute.
             unsafe { InitializeProcThreadAttributeList(null_mut(), 1, 0, &mut bytes) };
@@ -582,7 +636,7 @@ mod win32 {
             {
                 return Err(io::Error::last_os_error());
             }
-            let mut handles = [inherited_handle];
+
             let startup = STARTUPINFOEXW {
                 StartupInfo: STARTUPINFOW {
                     cb: size_of::<STARTUPINFOEXW>() as u32,
@@ -598,7 +652,7 @@ mod win32 {
                     0,
                     PROC_THREAD_ATTRIBUTE_HANDLE_LIST as usize,
                     handles.as_mut_ptr().cast(),
-                    size_of_val(&handles),
+                    size_of_val(handles),
                     null_mut(),
                     null(),
                 ) != 0;
@@ -653,8 +707,11 @@ mod win32 {
 
         // Never leave the handle inheritable for any unrelated future child process.
         // SAFETY: clears inherit flag on our handle copy.
-        unsafe {
-            SetHandleInformation(inherited_handle, HANDLE_FLAG_INHERIT, 0);
+        for &handle in handles.iter() {
+            // SAFETY: release the temporary inheritance bit on every exit.
+            unsafe {
+                SetHandleInformation(handle, HANDLE_FLAG_INHERIT, 0);
+            }
         }
         result
     }
@@ -722,34 +779,73 @@ mod win32 {
         parent_pid: u32,
         keep_awake_handoff: bool,
     ) -> io::Result<()> {
-        let lock_handle = prepared.exclusive_lock.raw_handle().ok_or_else(|| {
-            io::Error::new(io::ErrorKind::InvalidInput, "missing raw lock handle")
-        })?;
+        handoff(
+            &prepared.tx,
+            &prepared.exclusive_lock,
+            parent_pid,
+            keep_awake_handoff,
+            false,
+        )
+    }
+
+    pub(crate) fn spawn_recovery(tx: &super::Transaction, lease: &UpdateLease) -> io::Result<()> {
+        handoff(tx, lease, std::process::id(), false, true)
+    }
+
+    fn handoff(
+        tx: &super::Transaction,
+        lease: &UpdateLease,
+        parent_pid: u32,
+        keep_awake: bool,
+        recover: bool,
+    ) -> io::Result<()> {
+        use std::io::Read;
+        let lock = lease
+            .raw_handle()
+            .ok_or_else(|| io::Error::other("missing lock"))?;
+        let (mut reader, writer) = io::pipe()?;
+        let ack = writer.as_raw_handle();
+        let exe = &tx.supervisor_path;
         let mut cmd = OsString::from("\"");
-        cmd.push(&prepared.tx.supervisor_path);
-        cmd.push("\" --update-supervisor --tx \"");
-        cmd.push(&prepared.tx_file);
+        cmd.push(exe);
         cmd.push(format!(
-            "\" --parent-pid {parent_pid} --lock-handle {}",
-            lock_handle as usize
+            "\" --update-supervisor --parent-pid {parent_pid} --lock-handle {} --ack-handle {}",
+            lock as usize, ack as usize
         ));
-        if keep_awake_handoff {
+        if keep_awake {
             cmd.push(" --keep-awake");
         }
-        let cwd = prepared
-            .tx
-            .supervisor_path
+        if recover {
+            cmd.push(" --recover");
+        }
+        let cwd = exe
             .parent()
-            .unwrap_or(&prepared.tx.install_dir);
-        let _child =
-            spawn_with_single_handle(&prepared.tx.supervisor_path, &cmd, cwd, lock_handle, 0, &[])?;
-        Ok(())
+            .ok_or_else(|| io::Error::other("missing supervisor directory"))?;
+        let _child = spawn_with_handles(exe, &cmd, cwd, &mut [lock, ack], 0, &[])?;
+        drop(writer);
+        let (send, recv) = mpsc::channel();
+        std::thread::Builder::new().spawn(move || {
+            let mut byte = [0];
+            let _ = send.send(reader.read_exact(&mut byte).is_ok() && byte == [1]);
+        })?;
+        if recv.recv_timeout(Duration::from_secs(5)) == Ok(true) {
+            Ok(())
+        } else {
+            Err(io::Error::other("supervisor handoff failed"))
+        }
     }
 
     /// Real Windows supervisor operations.
-    pub(crate) struct RealSupervisorOps;
+    #[derive(Default)]
+    pub(crate) struct RealSupervisorOps(std::cell::RefCell<Option<OwnedHandle>>);
 
     impl SupervisorOps for RealSupervisorOps {
+        fn candidate_exited(&self) -> bool {
+            self.0.borrow().as_ref().is_some_and(|child| {
+                // SAFETY: the verifier owns the handle for this bounded wait.
+                unsafe { WaitForSingleObject(child.as_raw_handle(), 8_000) == WAIT_OBJECT_0 }
+            })
+        }
         fn wait_parent_exit(&self, parent_pid: u32, timeout: Duration) -> bool {
             // SAFETY: requests wait-only access to the exiting parent process.
             let raw = unsafe { OpenProcess(SYNCHRONIZE_ACCESS, 0, parent_pid) };
@@ -813,15 +909,20 @@ mod win32 {
                     break;
                 }
                 match rx.recv_timeout(left.min(Duration::from_millis(50))) {
-                    Ok(true) => return VerifyResult::Ready,
+                    Ok(true) => {
+                        // SAFETY: the spawned process is still owned here.
+                        if unsafe { WaitForSingleObject(child.as_raw_handle(), 0) } != WAIT_TIMEOUT
+                        {
+                            break;
+                        }
+                        self.0.replace(Some(child));
+                        return VerifyResult::Ready;
+                    }
                     Ok(false) | Err(mpsc::RecvTimeoutError::Disconnected) => break,
                     Err(mpsc::RecvTimeoutError::Timeout) => {
                         // SAFETY: checks whether this spawned child already exited.
                         if unsafe { WaitForSingleObject(child.as_raw_handle(), 0) } != WAIT_TIMEOUT
                         {
-                            if matches!(rx.try_recv(), Ok(true)) {
-                                return VerifyResult::Ready;
-                            }
                             break;
                         }
                     }
@@ -853,73 +954,104 @@ mod win32 {
     }
 
     struct SupervisorArgs {
-        tx_path: PathBuf,
+        ack: usize,
         parent_pid: u32,
         lock_handle: usize,
         keep_awake: bool,
+        recover: bool,
     }
 
     fn parse_supervisor_args(args: impl IntoIterator<Item = OsString>) -> Option<SupervisorArgs> {
-        let mut iter = args.into_iter().skip(2);
-        let mut tx_path = None;
-        let mut parent_pid = None;
-        let mut lock_handle = None;
-        let mut keep_awake = false;
-        while let Some(arg) = iter.next() {
-            match arg.to_str()? {
-                "--tx" if tx_path.is_none() => tx_path = Some(PathBuf::from(iter.next()?)),
-                "--parent-pid" if parent_pid.is_none() => {
-                    parent_pid = Some(iter.next()?.to_str()?.parse::<u32>().ok()?);
-                }
-                "--lock-handle" if lock_handle.is_none() => {
-                    lock_handle = Some(iter.next()?.to_str()?.parse::<usize>().ok()?);
-                }
-                "--keep-awake" if !keep_awake => keep_awake = true,
-                _ => return None,
-            }
-        }
-        let lock_handle = lock_handle?;
-        if lock_handle == 0 {
+        let mut args = args.into_iter().skip(2);
+        let mut next = |flag: &str| {
+            (args.next()? == flag)
+                .then(|| args.next()?.to_str()?.parse::<usize>().ok())
+                .flatten()
+        };
+        let parent_pid = u32::try_from(next("--parent-pid")?).ok()?;
+        let lock_handle = next("--lock-handle")?;
+        let ack = next("--ack-handle")?;
+        if parent_pid == 0 || lock_handle == 0 || ack == 0 || ack == lock_handle {
             return None;
         }
-        Some(SupervisorArgs {
-            tx_path: tx_path?,
-            parent_pid: parent_pid?,
+        let mut parsed = SupervisorArgs {
+            ack,
+            parent_pid,
             lock_handle,
-            keep_awake,
-        })
+            keep_awake: false,
+            recover: false,
+        };
+        match args.next().as_deref().and_then(OsStr::to_str) {
+            None => {}
+            Some("--keep-awake") => parsed.keep_awake = true,
+            Some("--recover") => parsed.recover = true,
+            _ => return None,
+        }
+        args.next().is_none().then_some(parsed)
     }
 
-    /// Entry point for `powertamer.exe --update-supervisor ...`.
+    fn supervise(parsed: SupervisorArgs) -> Option<SupervisorOutcome> {
+        use crate::updater::{lock, startup, tx};
+        use std::io::Write;
+        let data = crate::paths::default_data_dir().ok()?;
+        let root = startup::registered_root(&data)?;
+        let exe = root.join("powertamer.exe");
+        if !startup::is_current(&tx::supervisor_exe_path(&data)) {
+            return None;
+        }
+        let exclusive = lock::inherited_lease(parsed.lock_handle, parsed.parent_pid, &exe, &data)?;
+        let mut ack = lock::inherited_ready(parsed.ack, &exe)?;
+        let record = tx::load_tx(&data, &root).ok()??;
+        if parsed.recover {
+            if !tx::verified_supervisor(&record)
+                || matches!(record.phase, tx::TxPhase::Committed | tx::TxPhase::Staging)
+            {
+                return None;
+            }
+        } else if record.phase != tx::TxPhase::Staging
+            || record.from_version != crate::build_info::semver()
+        {
+            return None;
+        }
+        ack.write_all(&[1]).ok()?;
+        drop(ack);
+        let config = SupervisorConfig::default();
+        let ops = RealSupervisorOps::default();
+        if parsed.recover {
+            if !ops.wait_parent_exit(parsed.parent_pid, config.parent_exit_timeout) {
+                return None;
+            }
+            let tx::RecoveryOutcome::RolledBack { failed_version } =
+                tx::recover_incomplete_tx(&data, &root).ok()?
+            else {
+                return None;
+            };
+            super::update_state_after_rollback(&data, &failed_version);
+            drop(exclusive);
+            ops.relaunch_previous(&root, true).ok()?;
+            return Some(SupervisorOutcome::RolledBackRestarted);
+        }
+        Some(execute_supervisor(
+            &root,
+            &data,
+            parsed.parent_pid,
+            exclusive,
+            parsed.keep_awake,
+            config,
+            &ops,
+            &HkcuUninstallRegistry,
+        ))
+    }
+
     pub(crate) fn run_supervisor_from_args() -> ExitCode {
         let Some(parsed) = parse_supervisor_args(std::env::args_os()) else {
             return ExitCode::from(2);
         };
-        let Some(data_dir) = parsed
-            .tx_path
-            .parent()
-            .and_then(Path::parent)
-            .map(Path::to_path_buf)
-        else {
-            return ExitCode::from(2);
-        };
-        // SAFETY: the spawning core transferred unique ownership of this open `update.lock`
-        // handle via PROC_THREAD_ATTRIBUTE_HANDLE_LIST.
-        let exclusive_lock =
-            unsafe { UpdateLease::from_inherited_handle(parsed.lock_handle as HANDLE) };
-        let outcome = execute_supervisor(
-            &parsed.tx_path,
-            &data_dir,
-            parsed.parent_pid,
-            exclusive_lock,
-            parsed.keep_awake,
-            SupervisorConfig::default(),
-            &RealSupervisorOps,
-            &HkcuUninstallRegistry,
-        );
-        match outcome {
-            SupervisorOutcome::Committed => ExitCode::SUCCESS,
-            _ => ExitCode::from(1),
+        match supervise(parsed) {
+            Some(SupervisorOutcome::Committed | SupervisorOutcome::RolledBackRestarted) => {
+                ExitCode::SUCCESS
+            }
+            _ => ExitCode::FAILURE,
         }
     }
 }
@@ -1267,7 +1399,7 @@ mod tests {
 
         impl SupervisorOps for ScriptedProcessOps {
             fn wait_parent_exit(&self, parent_pid: u32, timeout: Duration) -> bool {
-                RealSupervisorOps.wait_parent_exit(parent_pid, timeout)
+                RealSupervisorOps::default().wait_parent_exit(parent_pid, timeout)
             }
 
             fn launch_and_verify(
@@ -1434,7 +1566,7 @@ mod tests {
                 relaunched: RefCell::new(None),
             };
             let outcome = execute_supervisor(
-                &tx_file,
+                &tx.install_dir,
                 &data,
                 exited_parent_pid(),
                 exclusive,
@@ -1447,6 +1579,31 @@ mod tests {
                 &reg,
             );
             assert_eq!(outcome, SupervisorOutcome::Committed);
+            let receipt = tx::load_tx(&data, &install).unwrap().unwrap();
+            assert_eq!(receipt.phase, TxPhase::Committed);
+            assert_eq!(receipt.tx_id, tx.tx_id);
+            use crate::updater::startup::matches_candidate;
+            assert!(matches_candidate(
+                &receipt,
+                &tx.tx_id,
+                TxPhase::Committed,
+                &tx.to_version
+            ));
+            assert!(!matches_candidate(
+                &receipt,
+                "wrong",
+                TxPhase::Committed,
+                &tx.to_version
+            ));
+            let mut uncommitted = receipt.clone();
+            uncommitted.phase = TxPhase::Verifying;
+            assert!(!matches_candidate(
+                &uncommitted,
+                &tx.tx_id,
+                TxPhase::Committed,
+                &tx.to_version
+            ));
+            tx::cleanup_committed(&receipt, &tx_file);
             assert_eq!(
                 sha256::file_size_and_sha256(&install.join("powertamer.exe"))
                     .unwrap()
@@ -1494,7 +1651,7 @@ mod tests {
                 relaunched: RefCell::new(None),
             };
             let outcome = execute_supervisor(
-                &tx_file,
+                &tx.install_dir,
                 &data,
                 exited_parent_pid(),
                 exclusive,
@@ -1529,7 +1686,7 @@ mod tests {
 
         #[test]
         fn win32_supervisor_swap_failure_restarts_previous() {
-            let (_root, install, data, tx_file, tx) = make_fixture("sup-swap-fail");
+            let (_root, install, data, _tx_file, tx) = make_fixture("sup-swap-fail");
             let v1_expected = sha256::file_size_and_sha256(&install.join("powertamer.exe"))
                 .unwrap()
                 .1;
@@ -1548,7 +1705,7 @@ mod tests {
                 relaunched: RefCell::new(None),
             };
             let outcome = execute_supervisor(
-                &tx_file,
+                &tx.install_dir,
                 &data,
                 exited_parent_pid(),
                 exclusive,
@@ -1581,7 +1738,7 @@ mod tests {
             }
             impl SupervisorOps for SabotageTxFileOps {
                 fn wait_parent_exit(&self, parent_pid: u32, timeout: Duration) -> bool {
-                    RealSupervisorOps.wait_parent_exit(parent_pid, timeout)
+                    RealSupervisorOps::default().wait_parent_exit(parent_pid, timeout)
                 }
                 fn launch_and_verify(
                     &self,
@@ -1611,7 +1768,7 @@ mod tests {
                 tx_file: tx_file.clone(),
             };
             let outcome = execute_supervisor(
-                &tx_file,
+                &tx.install_dir,
                 &data,
                 exited_parent_pid(),
                 exclusive,

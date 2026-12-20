@@ -240,10 +240,307 @@ mod win32 {
     }
 }
 
+#[cfg(windows)]
+pub(crate) use handoff::{inherited_lease, inherited_ready};
+
+#[cfg(windows)]
+mod handoff {
+    use super::{LockError, UpdateLease, UpdateLock, update_lock_path};
+    use crate::updater::install_env::final_path;
+    use std::ffi::OsString;
+    use std::fs::File;
+    use std::os::windows::ffi::OsStringExt;
+    use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+    use std::path::{Path, PathBuf};
+    use std::ptr::null_mut;
+    use windows_sys::Win32::Foundation::{
+        CompareObjectHandles, DUPLICATE_SAME_ACCESS, DuplicateHandle, GetHandleInformation, HANDLE,
+        HANDLE_FLAG_INHERIT, INVALID_HANDLE_VALUE, SetHandleInformation,
+    };
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_NAME_NORMALIZED, FILE_TYPE_DISK, FILE_TYPE_PIPE, GetFileType,
+        GetFinalPathNameByHandleW,
+    };
+    use windows_sys::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW,
+        TH32CS_SNAPPROCESS,
+    };
+    use windows_sys::Win32::System::Pipes::GetNamedPipeServerProcessId;
+    use windows_sys::Win32::System::RemoteDesktop::ProcessIdToSessionId;
+    use windows_sys::Win32::System::Threading::{
+        GetCurrentProcess, GetCurrentProcessId, OpenProcess, PROCESS_DUP_HANDLE,
+        PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
+    };
+
+    fn parent(pid: u32, expected: &Path, extra_access: u32) -> Option<OwnedHandle> {
+        // SAFETY: Query a live process. Keep its handle while checking the snapshot and image.
+        let raw = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | extra_access, 0, pid) };
+        if raw.is_null() {
+            return None;
+        }
+        // SAFETY: OpenProcess returned a new owned handle.
+        let process = unsafe { OwnedHandle::from_raw_handle(raw) };
+        let mut own_session = 0;
+        let mut parent_session = 0;
+        // SAFETY: Current process ID is always available. Both output slots are writable.
+        let current = unsafe { GetCurrentProcessId() };
+        if unsafe { ProcessIdToSessionId(current, &mut own_session) } == 0
+            || unsafe { ProcessIdToSessionId(pid, &mut parent_session) } == 0
+            || own_session != parent_session
+        {
+            return None;
+        }
+        // SAFETY: Snapshot all processes and own the returned handle on success.
+        let snap = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) };
+        if snap == INVALID_HANDLE_VALUE || snap.is_null() {
+            return None;
+        }
+        let snapshot = unsafe { OwnedHandle::from_raw_handle(snap) };
+        let mut entry = PROCESSENTRY32W {
+            dwSize: size_of::<PROCESSENTRY32W>() as u32,
+            ..Default::default()
+        };
+        // SAFETY: The snapshot is live and the sized entry is writable throughout iteration.
+        let mut found = unsafe { Process32FirstW(snapshot.as_raw_handle(), &mut entry) };
+        while found != 0 && entry.th32ProcessID != current {
+            found = unsafe { Process32NextW(snapshot.as_raw_handle(), &mut entry) };
+        }
+        if found == 0 || entry.th32ParentProcessID != pid {
+            return None;
+        }
+        let mut buf = vec![0u16; 32768];
+        let mut len = buf.len() as u32;
+        // SAFETY: The process has query rights and buf spans len units.
+        if unsafe { QueryFullProcessImageNameW(raw, 0, buf.as_mut_ptr(), &mut len) } == 0 {
+            return None;
+        }
+        let path = PathBuf::from(OsString::from_wide(&buf[..len as usize]));
+        (final_path(&path).ok()? == final_path(expected).ok()?).then_some(process)
+    }
+
+    fn inherited(raw: usize, kind: u32) -> Option<HANDLE> {
+        let handle = raw as HANDLE;
+        let mut flags = 0;
+        // SAFETY: Query only. No ownership is assumed for a command-line handle number.
+        if handle.is_null()
+            || handle == INVALID_HANDLE_VALUE
+            || unsafe { GetHandleInformation(handle, &mut flags) } == 0
+            || flags & HANDLE_FLAG_INHERIT == 0
+            || unsafe { GetFileType(handle) } != kind
+        {
+            return None;
+        }
+        Some(handle)
+    }
+
+    /// Only accept the same kernel file object as the parent's exclusive lock. The parent
+    /// retains its lease until the child acknowledges this step. No path reopen for ownership.
+    pub(crate) fn inherited_lease(
+        raw: usize,
+        parent_pid: u32,
+        core_exe: &Path,
+        data_dir: &Path,
+    ) -> Option<UpdateLease> {
+        let handle = inherited(raw, FILE_TYPE_DISK)?;
+        let process = parent(parent_pid, core_exe, PROCESS_DUP_HANDLE)?;
+        let mut copy = null_mut();
+        // SAFETY: The parent is open for duplication. Inherited handles retain their numeric
+        // value across CreateProcessW. No DUPLICATE_CLOSE_SOURCE or inheritance on this copy.
+        if unsafe {
+            DuplicateHandle(
+                process.as_raw_handle(),
+                handle,
+                GetCurrentProcess(),
+                &mut copy,
+                0,
+                0,
+                DUPLICATE_SAME_ACCESS,
+            )
+        } == 0
+        {
+            return None;
+        }
+        // SAFETY: DuplicateHandle returned a new handle owned by this process.
+        let duplicate = unsafe { OwnedHandle::from_raw_handle(copy) };
+        // SAFETY: Both handles remain open through comparison.
+        if unsafe { CompareObjectHandles(handle, duplicate.as_raw_handle()) } == 0 {
+            return None;
+        }
+        let mut buf = vec![0u16; 32768];
+        // SAFETY: This is a disk file handle and buf is writable up to its length.
+        let len = unsafe {
+            GetFinalPathNameByHandleW(
+                handle,
+                buf.as_mut_ptr(),
+                buf.len() as u32,
+                FILE_NAME_NORMALIZED,
+            )
+        } as usize;
+        if len == 0 || len >= buf.len() {
+            return None;
+        }
+        let actual = PathBuf::from(OsString::from_wide(&buf[..len]));
+        if actual != final_path(&update_lock_path(data_dir)).ok()?
+            || !matches!(
+                UpdateLock::open(data_dir).acquire_shared(),
+                Err(LockError::Held)
+            )
+        {
+            return None;
+        }
+        // SAFETY: Disarm inheritance before taking sole ownership of the transferred handle.
+        if unsafe { SetHandleInformation(handle, HANDLE_FLAG_INHERIT, 0) } == 0 {
+            return None;
+        }
+        // SAFETY: The inherited object matches the parent's open lock, which denies shared
+        // access. Clearing inheritance also prevents a second adoption of the same number.
+        Some(unsafe { UpdateLease::from_inherited_handle(handle) })
+    }
+
+    /// The supervisor creates the anonymous pipe and retains its read (server) end.
+    pub(crate) fn inherited_ready(raw: usize, supervisor_exe: &Path) -> Option<File> {
+        let handle = inherited(raw, FILE_TYPE_PIPE)?;
+        let mut server = 0;
+        // SAFETY: The inherited object is a pipe and the PID slot is writable.
+        if unsafe { GetNamedPipeServerProcessId(handle, &mut server) } == 0 {
+            return None;
+        }
+        let _parent = parent(server, supervisor_exe, 0)?;
+        // SAFETY: Do not allow another launch to inherit the readiness channel.
+        if unsafe { SetHandleInformation(handle, HANDLE_FLAG_INHERIT, 0) } == 0 {
+            return None;
+        }
+        // SAFETY: The validated supervisor transferred only this pipe end, now uniquely owned.
+        Some(unsafe { File::from_raw_handle(handle) })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::gate::test_support::FakeConfigLock;
+
+    #[cfg(windows)]
+    #[test]
+    fn command_line_numbers_cannot_adopt_local_handles() {
+        use std::io::{Read, Write};
+        use std::os::windows::io::AsRawHandle;
+
+        let exe = std::env::current_exe().unwrap();
+        let dir = exe.parent().unwrap();
+        let (mut reader, mut writer) = std::io::pipe().unwrap();
+        let write_end = writer.as_raw_handle() as usize;
+        for raw in [0, usize::MAX, write_end] {
+            assert!(inherited_ready(raw, &exe).is_none());
+            assert!(inherited_lease(raw, std::process::id(), &exe, dir).is_none());
+        }
+        // A rejected argument never consumes a handle owned by the caller.
+        writer.write_all(b"x").unwrap();
+        let mut byte = [0];
+        reader.read_exact(&mut byte).unwrap();
+        assert_eq!(&byte, b"x");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn validated_handoff_keeps_exclusivity_until_child_release() {
+        use crate::updater::install::spawn_with_handles;
+        use std::ffi::{OsStr, OsString};
+        use std::io::Read;
+        use std::os::windows::io::AsRawHandle;
+        use std::time::Duration;
+        use windows_sys::Win32::Foundation::WAIT_OBJECT_0;
+        use windows_sys::Win32::System::Threading::{GetExitCodeProcess, WaitForSingleObject};
+
+        let exe = std::env::current_exe().unwrap();
+        let dir = std::env::temp_dir()
+            .join(powertamer_contracts::windows_pipe::new_instance_id().unwrap());
+        std::fs::create_dir(&dir).unwrap();
+        let lock = UpdateLock::open(&dir);
+        let lease = lock.acquire_exclusive().unwrap();
+        let (mut reader, writer) = std::io::pipe().unwrap();
+        let mut handles = [lease.raw_handle().unwrap(), writer.as_raw_handle()];
+        let mut command = OsString::from("\"");
+        command.push(&exe);
+        command.push("\" --exact updater::lock::tests::validated_handoff_child --nocapture");
+        let pid = std::process::id().to_string();
+        let disk = (handles[0] as usize).to_string();
+        let pipe = (handles[1] as usize).to_string();
+        let env = [
+            ("POWERTAMER_TEST_HANDOFF_PARENT", OsStr::new(&pid)),
+            ("POWERTAMER_TEST_HANDOFF_DISK", OsStr::new(&disk)),
+            ("POWERTAMER_TEST_HANDOFF_PIPE", OsStr::new(&pipe)),
+        ];
+        let child = spawn_with_handles(&exe, &command, &dir, &mut handles, 0, &env).unwrap();
+        drop(writer);
+        let (send, recv) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let mut ack = [0];
+            let _ = send.send(reader.read_exact(&mut ack).map(|()| ack[0]));
+        });
+        assert_eq!(
+            recv.recv_timeout(Duration::from_secs(10)).unwrap().unwrap(),
+            1
+        );
+        drop(lease);
+        assert_eq!(lock.acquire_shared().err(), Some(LockError::Held));
+        assert_eq!(lock.acquire_exclusive().err(), Some(LockError::Held));
+        std::fs::write(dir.join("release"), b"go").unwrap();
+
+        let mut exit_code = 1;
+        // SAFETY: The child process handle is live through both calls. The code slot is writable.
+        unsafe {
+            assert_eq!(
+                WaitForSingleObject(child.as_raw_handle(), 10_000),
+                WAIT_OBJECT_0
+            );
+            assert_ne!(GetExitCodeProcess(child.as_raw_handle(), &mut exit_code), 0);
+        }
+        assert_eq!(exit_code, 0);
+        drop(lock.acquire_exclusive().unwrap());
+        std::fs::remove_file(dir.join("release")).unwrap();
+        std::fs::remove_file(update_lock_path(&dir)).unwrap();
+        std::fs::remove_dir(updates_dir(&dir)).unwrap();
+        std::fs::remove_dir(dir).unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn validated_handoff_child() {
+        use std::io::Write;
+        use std::time::{Duration, Instant};
+
+        let Ok(parent) = std::env::var("POWERTAMER_TEST_HANDOFF_PARENT") else {
+            return;
+        };
+        let pid = parent.parse().unwrap();
+        let disk = std::env::var("POWERTAMER_TEST_HANDOFF_DISK")
+            .unwrap()
+            .parse()
+            .unwrap();
+        let pipe = std::env::var("POWERTAMER_TEST_HANDOFF_PIPE")
+            .unwrap()
+            .parse()
+            .unwrap();
+        let exe = std::env::current_exe().unwrap();
+        let dir = std::env::current_dir().unwrap();
+        let mut ack = inherited_ready(pipe, &exe).expect("supervisor pipe");
+        let Some(lease) = inherited_lease(disk, pid, &exe, &dir) else {
+            ack.write_all(&[0]).unwrap();
+            panic!("exclusive parent lease rejected");
+        };
+        // Cleared inheritance prevents reuse or accidental propagation to another process.
+        assert!(inherited_ready(pipe, &exe).is_none());
+        assert!(inherited_lease(disk, pid, &exe, &dir).is_none());
+        ack.write_all(&[1]).unwrap();
+        drop(ack);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !dir.join("release").exists() {
+            assert!(Instant::now() < deadline, "missing parent release");
+            std::thread::sleep(Duration::from_millis(15));
+        }
+        drop(lease);
+    }
 
     fn lock() -> (FakeConfigLock, UpdateLock) {
         let fake = FakeConfigLock::new();

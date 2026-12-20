@@ -117,6 +117,13 @@ impl Config {
         )
     }
 
+    pub(crate) fn startup_compatible(&self) -> bool {
+        Section::ACTIVE
+            .into_iter()
+            .filter(|section| *section != Section::Status)
+            .all(|section| self.load_startup(section).is_ok())
+    }
+
     pub(super) fn load_startup(&self, section: Section) -> Result<Values, ()> {
         match section {
             Section::General => self.startup_general().cloned().map_err(|_| ()),

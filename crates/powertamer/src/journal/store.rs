@@ -249,6 +249,43 @@ pub struct JournalWriter {
 }
 
 impl JournalWriter {
+    /// Admission for a verification child. Never initialize, quarantine, or clean
+    /// up files before the supervisor commits. A missing session file is normal
+    /// after a clean shutdown. The first post-commit append persists it.
+    #[cfg(any(windows, test))]
+    pub(crate) fn open_verifying(
+        lease: Box<dyn GateLease>,
+        journal_dir: PathBuf,
+        session_id: Option<u32>,
+        fs: Arc<dyn JournalFs>,
+        clock: Arc<dyn Clock>,
+    ) -> Option<Self> {
+        let path = session_journal_path(&journal_dir, session_id);
+        let tmp_path = temp_path_for(&path);
+        if fs.read_to_string(&tmp_path).ok()?.is_some() {
+            return None;
+        }
+        let entries = match fs.read_to_string(&path).ok()? {
+            Some(text) => parse_journal(&text).ok()?.entries,
+            None => Vec::new(),
+        };
+        Some(Self {
+            lease: Some(lease),
+            journal_dir,
+            session_id,
+            path,
+            tmp_path,
+            fs,
+            clock,
+            io_lock: Mutex::new(()),
+            state: Mutex::new(JournalWriterInner {
+                entries,
+                degraded: false,
+                next_record_seq: 1,
+            }),
+        })
+    }
+
     /// Opens (or initializes / quarantines) the journal for `session_id` inside `journal_dir`.
     ///
     /// Requires an active [`GateLease`], guaranteeing no journal directory creation, init,
@@ -1024,6 +1061,32 @@ mod tests {
         let gate = FakeGate::new();
         let lease = gate.try_acquire().expect("acquire fake gate");
         (gate, lease)
+    }
+
+    #[test]
+    fn verification_never_initializes_quarantines_or_cleans_the_journal() {
+        let fs = Arc::new(FakeJournalFs::new());
+        let dir = PathBuf::from("journal");
+        let open = || {
+            let (_gate, lease) = fake_lease();
+            JournalWriter::open_verifying(
+                lease,
+                dir.clone(),
+                Some(1),
+                fs.clone(),
+                Arc::new(FakeClock::new(1_709_210_096_789)),
+            )
+        };
+        assert!(open().is_some());
+        let file = dir.join("session-1.json");
+        assert!(fs.read_raw(&file).is_none());
+        fs.seed_file(&file, "{corrupt");
+        assert!(open().is_none());
+        assert_eq!(fs.read_raw(&file).as_deref(), Some("{corrupt"));
+        let tmp = temp_path_for(&file);
+        fs.seed_file(&tmp, "partial");
+        assert!(open().is_none());
+        assert_eq!(fs.read_raw(&tmp).as_deref(), Some("partial"));
     }
 
     #[test]

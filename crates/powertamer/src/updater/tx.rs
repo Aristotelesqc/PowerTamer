@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 use super::manifest::{CLI_PATH, Channel, UpdateError, valid_install_file_name, valid_sha256};
 use super::semver::SemVer;
 use super::sha256;
-use super::stage::staged_payload_dir;
+use super::stage::{staged_build_dir, staged_payload_dir};
 use super::store::updates_dir;
 use crate::journal::store::{temp_path_for, write_atomic_replace_file};
 
@@ -119,10 +119,14 @@ pub(crate) struct Transaction {
 fn file_records_are_safe(records: &[FileRecord]) -> bool {
     let mut seen = HashSet::new();
     records.iter().all(|record| {
-        (record.path == CLI_PATH || valid_install_file_name(&record.path))
+        // ADR 0034 §2. A transaction is local state, not a signed file list.
+        (record.path == CLI_PATH
+            || (valid_install_file_name(&record.path)
+                && (record.path.eq_ignore_ascii_case("powertamer.exe")
+                    || record.path.eq_ignore_ascii_case("powertamer-ui.exe"))))
             && valid_sha256(&record.sha256)
             && seen.insert(record.path.to_ascii_lowercase())
-    }) && !(seen.contains(CLI_PATH) && seen.contains("cli"))
+    })
 }
 
 impl Transaction {
@@ -137,7 +141,19 @@ impl Transaction {
             && !self.from_label.is_empty()
             && SemVer::parse(&self.to_version).is_some()
             && !self.to_label.is_empty()
-            && !self.new_files.is_empty()
+            && self.recovery_disposition == RecoveryDisposition::RollBack
+            && self.config_backup_path.is_none()
+            && self
+                .new_files
+                .iter()
+                .any(|r| r.path.eq_ignore_ascii_case("powertamer.exe"))
+            && match self.phase {
+                TxPhase::Staging => self.old_files.is_empty(),
+                _ => self
+                    .old_files
+                    .iter()
+                    .any(|r| r.path.eq_ignore_ascii_case("powertamer.exe")),
+            }
             && file_records_are_safe(&self.old_files)
             && file_records_are_safe(&self.new_files)
     }
@@ -160,8 +176,86 @@ pub(crate) fn save_tx(path: &Path, tx: &Transaction) -> io::Result<()> {
     write_atomic_replace_file(path, &temp_path_for(path), &bytes)
 }
 
+fn invalid_tx() -> io::Error {
+    io::Error::new(
+        io::ErrorKind::InvalidData,
+        "unsafe update transaction path or file set",
+    )
+}
+
+fn is_link(meta: &fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
+        meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
+    }
+    #[cfg(not(windows))]
+    {
+        meta.file_type().is_symlink()
+    }
+}
+
+// Check existing components from the root down. A file can legitimately be missing
+// between the two moves, but no ancestor may redirect a later rename or removal.
+fn check_path(path: &Path) -> io::Result<()> {
+    if !path.is_absolute()
+        || path
+            .components()
+            .any(|c| c == std::path::Component::ParentDir)
+    {
+        return Err(invalid_tx());
+    }
+    for ancestor in path.ancestors().collect::<Vec<_>>().into_iter().rev() {
+        if !ancestor.has_root() {
+            continue;
+        }
+        match fs::symlink_metadata(ancestor) {
+            Ok(meta) if is_link(&meta) => return Err(invalid_tx()),
+            Ok(_) => {}
+            Err(err) if err.kind() == io::ErrorKind::NotFound => break,
+            Err(err) => return Err(err),
+        }
+    }
+    Ok(())
+}
+
+/// Called with the data and install locations resolved independently of update-tx.json.
+pub(crate) fn validate_roots(data_dir: &Path, install_dir: &Path) -> io::Result<()> {
+    for path in [tx_path(data_dir), supervisor_exe_path(data_dir)] {
+        check_path(&path)?;
+        check_path(&temp_path_for(&path))?;
+    }
+    check_path(&prev_dir(data_dir))?;
+    check_path(install_dir)?;
+    for name in ["powertamer.exe", "powertamer-ui.exe", CLI_PATH] {
+        check_path(&install_dir.join(name))?;
+    }
+    Ok(())
+}
+
+fn validate_paths(tx: &Transaction, data_dir: &Path, install_dir: &Path) -> io::Result<()> {
+    if tx.install_dir.as_os_str() != install_dir.as_os_str()
+        || tx.staged_dir.as_os_str() != staged_build_dir(data_dir, &tx.to_version).as_os_str()
+        || tx.prev_dir.as_os_str() != prev_dir(data_dir).as_os_str()
+        || tx.supervisor_path.as_os_str() != supervisor_exe_path(data_dir).as_os_str()
+    {
+        return Err(invalid_tx());
+    }
+    let payload = staged_payload_dir(&tx.staged_dir);
+    check_path(&payload)?;
+    for file in tx.old_files.iter().chain(&tx.new_files) {
+        check_path(&install_dir.join(&file.path))?;
+        check_path(&tx.prev_dir.join(&file.path))?;
+        check_path(&payload.join(&file.path))?;
+    }
+    Ok(())
+}
+
 /// Reads and strictly validates `update-tx.json`. Returns `Ok(None)` if absent.
-pub(crate) fn load_tx(path: &Path) -> io::Result<Option<Transaction>> {
+pub(crate) fn load_tx(data_dir: &Path, install_dir: &Path) -> io::Result<Option<Transaction>> {
+    validate_roots(data_dir, install_dir)?;
+    let path = tx_path(data_dir);
     let bytes = match fs::read(path) {
         Ok(bytes) => bytes,
         Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(None),
@@ -175,6 +269,7 @@ pub(crate) fn load_tx(path: &Path) -> io::Result<Option<Transaction>> {
             "invalid update-tx.json",
         ));
     }
+    validate_paths(&tx, data_dir, install_dir)?;
     Ok(Some(tx))
 }
 
@@ -245,11 +340,21 @@ fn file_matches(path: &Path, record: &FileRecord) -> bool {
     let Ok(meta) = fs::symlink_metadata(path) else {
         return false;
     };
-    if !meta.file_type().is_file() || meta.len() != record.size_bytes {
+    if is_link(&meta) || !meta.file_type().is_file() || meta.len() != record.size_bytes {
         return false;
     }
     sha256::file_size_and_sha256(path)
         .is_ok_and(|(size, sha)| size == record.size_bytes && sha == record.sha256)
+}
+
+/// Check the recovery copy against the pre-swap snapshot after load_tx has bound its path.
+pub(super) fn verified_supervisor(tx: &Transaction) -> bool {
+    check_path(&tx.supervisor_path).is_ok()
+        && tx
+            .old_files
+            .iter()
+            .find(|r| r.path.eq_ignore_ascii_case("powertamer.exe"))
+            .is_some_and(|r| file_matches(&tx.supervisor_path, r))
 }
 
 fn ensure_cli_parent(root: &Path, rel: &str) -> io::Result<()> {
@@ -322,11 +427,18 @@ fn move_file_verified(src: &Path, dst: &Path, expected: &FileRecord) -> Result<(
 ///
 /// Any failure before `Verifying` restores the previous files and never touches `journal\`.
 pub(crate) fn swap_in(tx: &mut Transaction, tx_file: &Path) -> Result<(), SwapError> {
-    if !tx.is_valid() {
+    if tx.phase != TxPhase::Staging || !tx.is_valid() {
         return Err(SwapError::BeforeSwap(UpdateError::ArchiveInvalid));
     }
     tx.old_files = snapshot_old_files(&tx.install_dir, &tx.new_files)
         .map_err(|err| SwapError::BeforeSwap(io_update_error(&err)))?;
+    if !tx
+        .old_files
+        .iter()
+        .any(|r| r.path.eq_ignore_ascii_case("powertamer.exe"))
+    {
+        return Err(SwapError::BeforeSwap(UpdateError::FileError));
+    }
     remove_dir_if_present(&tx.prev_dir)
         .map_err(|err| SwapError::BeforeSwap(io_update_error(&err)))?;
     fs::create_dir_all(&tx.prev_dir).map_err(|err| SwapError::BeforeSwap(io_update_error(&err)))?;
@@ -347,11 +459,7 @@ pub(crate) fn swap_in(tx: &mut Transaction, tx_file: &Path) -> Result<(), SwapEr
         }
     }
 
-    tx.phase = TxPhase::Swapping;
-    if let Err(err) = save_tx(tx_file, tx) {
-        let _ = rollback_to_prev(tx, tx_file);
-        return Err(SwapError::RolledBack(io_update_error(&err)));
-    }
+    persist_or_rollback(tx, tx_file, TxPhase::Swapping)?;
 
     let payload = staged_payload_dir(&tx.staged_dir);
     let new_files = tx.new_files.clone();
@@ -369,7 +477,17 @@ pub(crate) fn swap_in(tx: &mut Transaction, tx_file: &Path) -> Result<(), SwapEr
         }
     }
 
-    tx.phase = TxPhase::Verifying;
+    persist_or_rollback(tx, tx_file, TxPhase::Verifying)
+}
+
+// Once backups have moved, a failed phase write is only recoverable if the
+// old set is verifiably restored. The durable earlier phase still allows retry.
+fn persist_or_rollback(
+    tx: &mut Transaction,
+    tx_file: &Path,
+    phase: TxPhase,
+) -> Result<(), SwapError> {
+    tx.phase = phase;
     if let Err(err) = save_tx(tx_file, tx) {
         return match rollback_to_prev(tx, tx_file) {
             Ok(()) => Err(SwapError::RolledBack(io_update_error(&err))),
@@ -392,13 +510,15 @@ pub(crate) fn rollback_to_prev(tx: &mut Transaction, tx_file: &Path) -> io::Resu
         .map(|f| f.path.to_ascii_lowercase())
         .collect();
 
+    let mut first_error: Option<io::Error> = None;
     for new_file in &tx.new_files {
-        if !old_set.contains(&new_file.path.to_ascii_lowercase()) {
-            let _ = remove_file_if_present(&tx.install_dir.join(&new_file.path));
+        if !old_set.contains(&new_file.path.to_ascii_lowercase())
+            && let Err(err) = remove_file_if_present(&tx.install_dir.join(&new_file.path))
+        {
+            first_error.get_or_insert(err);
         }
     }
 
-    let mut first_error: Option<io::Error> = None;
     for old in &tx.old_files {
         let dst = tx.install_dir.join(&old.path);
         if file_matches(&dst, old) {
@@ -446,9 +566,6 @@ pub(crate) fn rollback_to_prev(tx: &mut Transaction, tx_file: &Path) -> io::Resu
 pub(crate) fn cleanup_committed(tx: &Transaction, tx_file: &Path) {
     let _ = remove_dir_if_present(&tx.prev_dir);
     let _ = remove_dir_if_present(&tx.staged_dir);
-    if let Some(backup) = &tx.config_backup_path {
-        let _ = remove_file_if_present(backup);
-    }
     let _ = remove_file_if_present(tx_file);
 }
 
@@ -457,9 +574,12 @@ pub(crate) fn cleanup_committed(tx: &Transaction, tx_file: &Path) {
 /// Any incomplete swap phase is idempotently rolled back to verified `old_files` without touching
 /// `journal\`. On rollback failure `update-tx.json` is left on disk and `Err(UpdateError::FileError)`
 /// is returned so startup fails closed instead of running half-swapped binaries.
-pub(crate) fn recover_incomplete_tx(data_dir: &Path) -> Result<RecoveryOutcome, UpdateError> {
+pub(crate) fn recover_incomplete_tx(
+    data_dir: &Path,
+    install_dir: &Path,
+) -> Result<RecoveryOutcome, UpdateError> {
     let tx_file = tx_path(data_dir);
-    let Some(mut tx) = load_tx(&tx_file).map_err(|_| UpdateError::FileError)? else {
+    let Some(mut tx) = load_tx(data_dir, install_dir).map_err(|_| UpdateError::FileError)? else {
         return Ok(RecoveryOutcome::None);
     };
     match tx.phase {
@@ -678,7 +798,7 @@ mod tests {
         let (_r1, d1, tx1, f1) = setup("rec-staging", false);
         save_tx(&f1, &tx1).unwrap();
         assert_eq!(
-            recover_incomplete_tx(&d1).unwrap(),
+            recover_incomplete_tx(&d1, &tx1.install_dir).unwrap(),
             RecoveryOutcome::CleanedStaging
         );
         assert!(!f1.exists());
@@ -699,7 +819,7 @@ mod tests {
         .unwrap();
         save_tx(&f2, &tx2).unwrap();
         assert_eq!(
-            recover_incomplete_tx(&d2).unwrap(),
+            recover_incomplete_tx(&d2, &tx2.install_dir).unwrap(),
             RecoveryOutcome::RolledBack {
                 failed_version: "0.2.0-dev.2".into()
             }
@@ -734,7 +854,7 @@ mod tests {
         fs::write(tx3.install_dir.join(CLI_PATH), NEW_CLI).unwrap();
         save_tx(&f3, &tx3).unwrap();
         assert_eq!(
-            recover_incomplete_tx(&d3).unwrap(),
+            recover_incomplete_tx(&d3, &tx3.install_dir).unwrap(),
             RecoveryOutcome::RolledBack {
                 failed_version: "0.2.0-dev.2".into()
             }
@@ -754,7 +874,7 @@ mod tests {
         let (_r4, d4, mut tx4, f4) = setup("rec-verifying", true);
         swap_in(&mut tx4, &f4).unwrap();
         assert_eq!(
-            recover_incomplete_tx(&d4).unwrap(),
+            recover_incomplete_tx(&d4, &tx4.install_dir).unwrap(),
             RecoveryOutcome::RolledBack {
                 failed_version: "0.2.0-dev.2".into()
             }
@@ -776,7 +896,7 @@ mod tests {
         tx5.phase = TxPhase::RollingBack;
         save_tx(&f5, &tx5).unwrap();
         assert_eq!(
-            recover_incomplete_tx(&d5).unwrap(),
+            recover_incomplete_tx(&d5, &tx5.install_dir).unwrap(),
             RecoveryOutcome::RolledBack {
                 failed_version: "0.2.0-dev.2".into()
             }
@@ -793,7 +913,7 @@ mod tests {
         tx6.phase = TxPhase::Committed;
         save_tx(&f6, &tx6).unwrap();
         assert_eq!(
-            recover_incomplete_tx(&d6).unwrap(),
+            recover_incomplete_tx(&d6, &tx6.install_dir).unwrap(),
             RecoveryOutcome::CleanedCommitted
         );
         assert!(!f6.exists());
@@ -805,6 +925,114 @@ mod tests {
         );
         assert_eq!(fs::read(tx6.install_dir.join(CLI_PATH)).unwrap(), NEW_CLI);
         assert_untouched_non_program_files(&tx6.install_dir);
+    }
+
+    #[test]
+    fn failed_swapping_write_reports_a_failed_restore_and_keeps_the_record() {
+        let (_root, data, mut tx, tx_file) = setup("failed-phase", false);
+        tx.old_files = snapshot_old_files(&tx.install_dir, &tx.new_files).unwrap();
+        tx.phase = TxPhase::BackingUp;
+        save_tx(&tx_file, &tx).unwrap();
+        fs::create_dir_all(&tx.prev_dir).unwrap();
+        let core = "powertamer.exe";
+        fs::rename(tx.install_dir.join(core), tx.prev_dir.join(core)).unwrap();
+        fs::write(tx.prev_dir.join(core), b"damaged").unwrap();
+        let blocked = temp_path_for(&tx_file);
+        fs::create_dir(&blocked).unwrap();
+        assert!(matches!(
+            persist_or_rollback(&mut tx, &tx_file, TxPhase::Swapping),
+            Err(SwapError::RollbackFailed(_))
+        ));
+        assert!(tx_file.exists());
+        assert!(tx.prev_dir.join(core).exists());
+        fs::remove_dir(blocked).unwrap();
+        fs::write(tx.prev_dir.join(core), OLD_CORE).unwrap();
+        assert!(matches!(
+            recover_incomplete_tx(&data, &tx.install_dir).unwrap(),
+            RecoveryOutcome::RolledBack { .. }
+        ));
+        assert_untouched_non_program_files(&tx.install_dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn recovery_rejects_a_redirected_install_subdirectory() {
+        let (_root, data, tx, tx_file) = setup("linked-cli", true);
+        save_tx(&tx_file, &tx).unwrap();
+        std::os::unix::fs::symlink(tx.install_dir.join("journal"), tx.install_dir.join("cli"))
+            .unwrap();
+        assert!(recover_incomplete_tx(&data, &tx.install_dir).is_err());
+        assert!(tx_file.exists());
+        assert_untouched_non_program_files(&tx.install_dir);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn locked_new_cli_keeps_the_rollback_recoverable() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let (_root, data, mut tx, tx_file) = setup("locked-new-cli", true);
+        swap_in(&mut tx, &tx_file).unwrap();
+        let held = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(1)
+            .open(tx.install_dir.join(CLI_PATH))
+            .unwrap();
+        assert!(rollback_to_prev(&mut tx, &tx_file).is_err());
+        assert!(tx_file.exists());
+        assert!(tx.prev_dir.exists());
+        assert_eq!(
+            fs::read(tx.install_dir.join("powertamer.exe")).unwrap(),
+            OLD_CORE
+        );
+        drop(held);
+        assert!(matches!(
+            recover_incomplete_tx(&data, &tx.install_dir).unwrap(),
+            RecoveryOutcome::RolledBack { .. }
+        ));
+        assert!(!tx_file.exists());
+        assert!(!tx.install_dir.join(CLI_PATH).exists());
+        assert_untouched_non_program_files(&tx.install_dir);
+    }
+
+    #[test]
+    fn recovery_binds_paths_and_records_before_cleanup() {
+        let (_root, data, mut tx, tx_file) = setup("wrong-root", true);
+        swap_in(&mut tx, &tx_file).unwrap();
+        tx.phase = TxPhase::Committed;
+        let variants: [fn(&mut Transaction); 9] = [
+            |t| t.prev_dir = t.install_dir.join("journal"),
+            |t| t.install_dir = t.install_dir.join("config"),
+            |t| t.staged_dir = t.install_dir.join("journal"),
+            |t| t.supervisor_path = t.install_dir.join("uninstall.exe"),
+            |t| t.config_backup_path = Some(t.install_dir.join("user-note.txt")),
+            |t| t.old_files.clear(),
+            |t| t.new_files.push(rec("uninstall.exe", b"bad")),
+            |t| t.old_files.push(rec("user-note.txt", b"bad")),
+            |t| t.recovery_disposition = RecoveryDisposition::ContinueCommit,
+        ];
+        for forge in variants {
+            let mut forged = tx.clone();
+            forge(&mut forged);
+            fs::write(&tx_file, serde_json::to_vec(&forged).unwrap()).unwrap();
+            assert!(recover_incomplete_tx(&data, &tx.install_dir).is_err());
+            assert!(tx_file.exists());
+            assert!(tx.prev_dir.exists());
+            assert_untouched_non_program_files(&tx.install_dir);
+        }
+    }
+
+    #[test]
+    fn supervisor_must_match_pre_swap_core_even_when_installed_core_is_missing() {
+        let (_root, data, mut tx, tx_file) = setup("supervisor", false);
+        swap_in(&mut tx, &tx_file).unwrap();
+        fs::remove_file(tx.install_dir.join("powertamer.exe")).unwrap();
+        let loaded = load_tx(&data, &tx.install_dir).unwrap().unwrap();
+        assert!(!verified_supervisor(&loaded));
+        fs::create_dir_all(supervisor_dir(&data)).unwrap();
+        fs::write(&tx.supervisor_path, NEW_CORE).unwrap();
+        assert!(!verified_supervisor(&loaded));
+        fs::write(&tx.supervisor_path, OLD_CORE).unwrap();
+        assert!(verified_supervisor(&loaded));
     }
 
     #[test]
