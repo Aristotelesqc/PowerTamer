@@ -202,6 +202,8 @@ Autostart is off by default. Enable it from the tray or run `powertamer --autost
 `powertamer --autostart off` removes the task and `powertamer --autostart status` prints `on`,
 `off`, `points_elsewhere`, or `modified`. These commands also work while the core is running.
 Run `on` from the new executable after moving the ZIP contents or to repair a modified task.
+New registrations pass only `--background` to start the resident without activating Settings.
+Checking status leaves older tasks without arguments untouched, including disabled tasks.
 The executable path must be free of `%` because Task Scheduler expands it.
 
 The task lives under `\PowerTamer` in Task Scheduler and includes the current user's SID in its

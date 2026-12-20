@@ -334,7 +334,7 @@ mod task {
     <RestartOnFailure><Interval>PT1M</Interval><Count>3</Count></RestartOnFailure>
   </Settings>
   <Actions Context="User">
-    <Exec><Command>&quot;{command}&quot;</Command></Exec>
+    <Exec><Command>&quot;{command}&quot;</Command><Arguments>--background</Arguments></Exec>
   </Actions>
 </Task>
 "#
@@ -477,11 +477,17 @@ mod task {
             && ["Repetition", "StartBoundary", "EndBoundary"]
                 .iter()
                 .all(|tag| element(trigger, tag).is_none());
-        let has_extra_exec_fields = ["Arguments", "WorkingDirectory"].iter().any(|tag| {
-            field(exec, tag).is_some_and(|value| {
-                unescape_xml(value).is_none_or(|value| !value.trim().is_empty())
+        // Older registrations omitted Arguments. Recognize them only after
+        // the same principal, trigger and executable checks as current tasks.
+        let unexpected = |tag, allowed: &str| {
+            find_element(exec, tag).is_some_and(|(_, body, rest)| {
+                element(rest, tag).is_some()
+                    || unescape_xml(body)
+                        .is_none_or(|value| !value.trim().is_empty() && value != allowed)
             })
-        });
+        };
+        let has_extra_exec_fields =
+            unexpected("Arguments", "--background") || unexpected("WorkingDirectory", "");
         Ok(
             if !expected_principal
                 || !expected_trigger
@@ -711,7 +717,7 @@ mod tests {
             "<DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>",
             "<StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>",
             "<RestartOnFailure><Interval>PT1M</Interval><Count>3</Count></RestartOnFailure>",
-            r"<Exec><Command>&quot;C:\Example &amp; co\Démarrage\PowerTamer.exe&quot;</Command></Exec>",
+            r"<Exec><Command>&quot;C:\Example &amp; co\Démarrage\PowerTamer.exe&quot;</Command><Arguments>--background</Arguments></Exec>",
         ] {
             assert!(xml.contains(setting), "missing {setting}");
         }
@@ -951,6 +957,35 @@ mod tests {
     }
 
     #[test]
+    fn reads_legacy_registrations_without_mutating_them_and_marks_explicit_re_registration() {
+        let fake = FakeScheduler::default();
+        let task = Task::new(SID);
+        let run = |action| {
+            task.execute(&fake, action, || Ok(EXE.to_owned()))
+                .unwrap()
+                .0
+        };
+        let marker = "<Arguments>--background</Arguments>";
+        assert_eq!(run(Action::On), Status::On);
+        let legacy = fake.tasks.borrow()[NAME].replace(marker, "");
+        for (definition, expected) in [
+            (
+                legacy.replace("<Enabled>true</Enabled>", "<Enabled>false</Enabled>"),
+                Status::Off,
+            ),
+            (legacy, Status::On),
+        ] {
+            fake.tasks
+                .borrow_mut()
+                .insert(NAME.to_owned(), definition.clone());
+            assert_eq!(run(Action::Status), expected);
+            assert_eq!(fake.tasks.borrow()[NAME], definition);
+        }
+        assert_eq!(run(Action::On), Status::On);
+        assert_eq!(fake.tasks.borrow()[NAME].matches(marker).count(), 1);
+    }
+
+    #[test]
     fn status_reports_case_insensitive_paths_and_stable_codes() {
         let fake = FakeScheduler::default();
         let task = Task::new(SID);
@@ -984,6 +1019,9 @@ mod tests {
                 "</Exec>",
                 "</Exec><Exec><Command>other.exe</Command></Exec>",
             ),
+            ("--background", "--background --uninstall"),
+            ("--background", "--uninstall"),
+            ("--background", "--background "),
             ("</Exec>", "<Arguments>--uninstall</Arguments></Exec>"),
         ] {
             let edited = definition.replace(field, replacement);

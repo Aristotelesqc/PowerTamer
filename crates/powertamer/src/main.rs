@@ -249,6 +249,10 @@ where
             set_mode(&mut mode, RequestedMode::Version)?;
         } else if arg == "--help" {
             set_mode(&mut mode, RequestedMode::Help)?;
+        } else if arg == "--background" {
+            // The resident path is silent on a duplicate launch. Keep this mode
+            // separate from any manual no-argument activation added by #347.
+            set_mode(&mut mode, RequestedMode::Run)?;
         } else if arg == "--list-monitors" {
             set_mode(&mut mode, RequestedMode::ListMonitors)?;
         } else if arg == "--restore-owned" {
@@ -1000,6 +1004,26 @@ mod tests {
             parse_args(args(&["powertamer", "--keep-awake=on", "--opt-in=mon"])),
             Err(CliError::ConflictingActions)
         );
+    }
+
+    #[test]
+    fn background_only_starts_the_resident() {
+        assert_eq!(
+            parse_args(args(&["powertamer", "--background"])),
+            parse_args(args(&["powertamer"]))
+        );
+        for action in [
+            "--background",
+            "--version",
+            "--uninstall",
+            "--restore-owned",
+        ] {
+            assert_eq!(
+                parse_args(args(&["powertamer", "--background", action])),
+                Err(CliError::ConflictingActions)
+            );
+        }
+        assert!(parse_args(args(&["powertamer", "--background=on"])).is_err());
     }
 
     #[test]

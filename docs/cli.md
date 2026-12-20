@@ -52,6 +52,9 @@ as a fallback. Do not use this check alone to decide whether files are safe to r
 
 ## Internal interface
 
+Logon registrations use `powertamer.exe --background`. A duplicate background launch exits
+without bringing Settings forward. This flag cannot be combined with another action.
+
 The installer-only `--installer-stop` flag marks a quit as maintenance, preserving lighting
 restoration for the successor. It grants no additional permissions. The client invokes
 `powertamer.exe --request --client-build <identity>` with redirected standard handles.
