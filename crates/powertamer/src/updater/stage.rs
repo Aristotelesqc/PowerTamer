@@ -430,7 +430,7 @@ fn extract_inner(archive: &Path, manifest: &Manifest, dest: &Path) -> Result<(),
             // Only create this directory ourselves. Never reuse a pre-existing link or directory.
             fs::create_dir(dest.join("cli"))?;
         }
-        let mut out = fs::File::create_new(dest.join(&name))?;
+        let mut out = fs::File::create_new(super::tx::join_rel(dest, &name))?;
         let mut hasher = Sha256::new()?;
         let mut written: u64 = 0;
         let mut buffer = vec![0u8; 64 * 1024];

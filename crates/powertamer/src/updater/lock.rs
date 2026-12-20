@@ -241,12 +241,12 @@ mod win32 {
 }
 
 #[cfg(windows)]
-pub(crate) use handoff::{inherited_lease, inherited_ready};
+pub(crate) use handoff::{inherited_commit, inherited_lease, inherited_ready};
 
 #[cfg(windows)]
 mod handoff {
     use super::{LockError, UpdateLease, UpdateLock, update_lock_path};
-    use crate::updater::install_env::final_path;
+    use crate::updater::install_env::{final_path, normalize_for_compare};
     use std::ffi::OsString;
     use std::fs::File;
     use std::os::windows::ffi::OsStringExt;
@@ -271,6 +271,8 @@ mod handoff {
         GetCurrentProcess, GetCurrentProcessId, OpenProcess, PROCESS_DUP_HANDLE,
         PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
     };
+
+    const SYNCHRONIZE_ACCESS: u32 = 0x0010_0000;
 
     fn parent(pid: u32, expected: &Path, extra_access: u32) -> Option<OwnedHandle> {
         // SAFETY: Query a live process. Keep its handle while checking the snapshot and image.
@@ -315,7 +317,11 @@ mod handoff {
             return None;
         }
         let path = PathBuf::from(OsString::from_wide(&buf[..len as usize]));
-        (final_path(&path).ok()? == final_path(expected).ok()?).then_some(process)
+        let matches = final_path(&path)
+            .ok()
+            .zip(final_path(expected).ok())
+            .is_some_and(|(a, b)| normalize_for_compare(&a) == normalize_for_compare(&b));
+        matches.then_some(process)
     }
 
     fn inherited(raw: usize, kind: u32) -> Option<HANDLE> {
@@ -335,14 +341,19 @@ mod handoff {
 
     /// Only accept the same kernel file object as the parent's exclusive lock. The parent
     /// retains its lease until the child acknowledges this step. No path reopen for ownership.
+    /// Returns the inherited lease together with a `SYNCHRONIZE` handle to the validated parent.
     pub(crate) fn inherited_lease(
         raw: usize,
         parent_pid: u32,
         core_exe: &Path,
         data_dir: &Path,
-    ) -> Option<UpdateLease> {
+    ) -> Option<(UpdateLease, OwnedHandle)> {
         let handle = inherited(raw, FILE_TYPE_DISK)?;
-        let process = parent(parent_pid, core_exe, PROCESS_DUP_HANDLE)?;
+        let process = parent(
+            parent_pid,
+            core_exe,
+            PROCESS_DUP_HANDLE | SYNCHRONIZE_ACCESS,
+        )?;
         let mut copy = null_mut();
         // SAFETY: The parent is open for duplication. Inherited handles retain their numeric
         // value across CreateProcessW. No DUPLICATE_CLOSE_SOURCE or inheritance on this copy.
@@ -380,7 +391,8 @@ mod handoff {
             return None;
         }
         let actual = PathBuf::from(OsString::from_wide(&buf[..len]));
-        if actual != final_path(&update_lock_path(data_dir)).ok()?
+        let expected_lock = final_path(&update_lock_path(data_dir)).ok()?;
+        if normalize_for_compare(&actual) != normalize_for_compare(&expected_lock)
             || !matches!(
                 UpdateLock::open(data_dir).acquire_shared(),
                 Err(LockError::Held)
@@ -394,11 +406,13 @@ mod handoff {
         }
         // SAFETY: The inherited object matches the parent's open lock, which denies shared
         // access. Clearing inheritance also prevents a second adoption of the same number.
-        Some(unsafe { UpdateLease::from_inherited_handle(handle) })
+        Some((
+            unsafe { UpdateLease::from_inherited_handle(handle) },
+            process,
+        ))
     }
 
-    /// The supervisor creates the anonymous pipe and retains its read (server) end.
-    pub(crate) fn inherited_ready(raw: usize, supervisor_exe: &Path) -> Option<File> {
+    fn inherited_pipe(raw: usize, supervisor_exe: &Path) -> Option<File> {
         let handle = inherited(raw, FILE_TYPE_PIPE)?;
         let mut server = 0;
         // SAFETY: The inherited object is a pipe and the PID slot is writable.
@@ -406,12 +420,22 @@ mod handoff {
             return None;
         }
         let _parent = parent(server, supervisor_exe, 0)?;
-        // SAFETY: Do not allow another launch to inherit the readiness channel.
+        // SAFETY: Do not allow another launch to inherit the handoff pipe.
         if unsafe { SetHandleInformation(handle, HANDLE_FLAG_INHERIT, 0) } == 0 {
             return None;
         }
         // SAFETY: The validated supervisor transferred only this pipe end, now uniquely owned.
         Some(unsafe { File::from_raw_handle(handle) })
+    }
+
+    /// The supervisor creates the readiness pipe and retains its read end.
+    pub(crate) fn inherited_ready(raw: usize, supervisor_exe: &Path) -> Option<File> {
+        inherited_pipe(raw, supervisor_exe)
+    }
+
+    /// The supervisor creates the commit pipe and retains its write end.
+    pub(crate) fn inherited_commit(raw: usize, supervisor_exe: &Path) -> Option<File> {
+        inherited_pipe(raw, supervisor_exe)
     }
 }
 
@@ -432,6 +456,7 @@ mod tests {
         let write_end = writer.as_raw_handle() as usize;
         for raw in [0, usize::MAX, write_end] {
             assert!(inherited_ready(raw, &exe).is_none());
+            assert!(inherited_commit(raw, &exe).is_none());
             assert!(inherited_lease(raw, std::process::id(), &exe, dir).is_none());
         }
         // A rejected argument never consumes a handle owned by the caller.
@@ -459,20 +484,28 @@ mod tests {
         let lock = UpdateLock::open(&dir);
         let lease = lock.acquire_exclusive().unwrap();
         let (mut reader, writer) = std::io::pipe().unwrap();
-        let mut handles = [lease.raw_handle().unwrap(), writer.as_raw_handle()];
+        let (commit_reader, mut commit_writer) = std::io::pipe().unwrap();
+        let mut handles = [
+            lease.raw_handle().unwrap(),
+            writer.as_raw_handle(),
+            commit_reader.as_raw_handle(),
+        ];
         let mut command = OsString::from("\"");
         command.push(&exe);
         command.push("\" --exact updater::lock::tests::validated_handoff_child --nocapture");
         let pid = std::process::id().to_string();
         let disk = (handles[0] as usize).to_string();
         let pipe = (handles[1] as usize).to_string();
+        let commit_pipe = (handles[2] as usize).to_string();
         let env = [
             ("POWERTAMER_TEST_HANDOFF_PARENT", OsStr::new(&pid)),
             ("POWERTAMER_TEST_HANDOFF_DISK", OsStr::new(&disk)),
             ("POWERTAMER_TEST_HANDOFF_PIPE", OsStr::new(&pipe)),
+            ("POWERTAMER_TEST_HANDOFF_COMMIT", OsStr::new(&commit_pipe)),
         ];
         let child = spawn_with_handles(&exe, &command, &dir, &mut handles, 0, &env).unwrap();
         drop(writer);
+        drop(commit_reader);
         let (send, recv) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
             let mut ack = [0];
@@ -485,6 +518,8 @@ mod tests {
         drop(lease);
         assert_eq!(lock.acquire_shared().err(), Some(LockError::Held));
         assert_eq!(lock.acquire_exclusive().err(), Some(LockError::Held));
+        std::io::Write::write_all(&mut commit_writer, b"ok\n").unwrap();
+        drop(commit_writer);
         std::fs::write(dir.join("release"), b"go").unwrap();
 
         let mut exit_code = 1;
@@ -522,18 +557,28 @@ mod tests {
             .unwrap()
             .parse()
             .unwrap();
+        let commit_pipe = std::env::var("POWERTAMER_TEST_HANDOFF_COMMIT")
+            .unwrap()
+            .parse()
+            .unwrap();
         let exe = std::env::current_exe().unwrap();
         let dir = std::env::current_dir().unwrap();
         let mut ack = inherited_ready(pipe, &exe).expect("supervisor pipe");
-        let Some(lease) = inherited_lease(disk, pid, &exe, &dir) else {
+        let mut commit = inherited_commit(commit_pipe, &exe).expect("supervisor commit pipe");
+        let Some((lease, _parent_handle)) = inherited_lease(disk, pid, &exe, &dir) else {
             ack.write_all(&[0]).unwrap();
             panic!("exclusive parent lease rejected");
         };
         // Cleared inheritance prevents reuse or accidental propagation to another process.
         assert!(inherited_ready(pipe, &exe).is_none());
+        assert!(inherited_commit(commit_pipe, &exe).is_none());
         assert!(inherited_lease(disk, pid, &exe, &dir).is_none());
         ack.write_all(&[1]).unwrap();
         drop(ack);
+        let mut line = String::new();
+        std::io::BufRead::read_line(&mut std::io::BufReader::new(&mut commit), &mut line).unwrap();
+        assert_eq!(line.trim_end(), "ok");
+        drop(commit);
         let deadline = Instant::now() + Duration::from_secs(10);
         while !dir.join("release").exists() {
             assert!(Instant::now() < deadline, "missing parent release");

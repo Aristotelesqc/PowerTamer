@@ -287,6 +287,10 @@ impl KeepAwakeApply {
         }
     }
 
+    pub(crate) fn mark_ready(&self) {
+        self.queue.set_ready(true);
+    }
+
     fn close(&self) {
         self.queue.set_ready(false);
         self.notifier.clear();

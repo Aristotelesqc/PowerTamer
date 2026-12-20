@@ -56,6 +56,7 @@ use std::process::ExitCode;
 pub(crate) struct UpdateStartup {
     pub(crate) verify_tx_id: Option<String>,
     pub(crate) ready_handle: Option<usize>,
+    pub(crate) commit_handle: Option<usize>,
     pub(crate) rolled_back: bool,
 }
 
@@ -201,6 +202,7 @@ where
     let mut wake_at_lock = None;
     let mut update_verify_tx: Option<String> = None;
     let mut ready_handle: Option<usize> = None;
+    let mut commit_handle: Option<usize> = None;
     let mut update_rolled_back = false;
     #[cfg(powertamer_mock)]
     let mut mock_tag = None;
@@ -288,6 +290,19 @@ where
                 return Err(CliError::ConflictingActions);
             }
             ready_handle = Some(parsed);
+        } else if arg == "--commit-handle" {
+            let value = iter
+                .next()
+                .ok_or_else(|| CliError::UnknownArg("--commit-handle".into()))?;
+            let parsed = value
+                .parse::<usize>()
+                .ok()
+                .filter(|&v| v != 0)
+                .ok_or_else(|| CliError::UnknownArg(format!("--commit-handle={value}")))?;
+            if commit_handle.is_some() {
+                return Err(CliError::ConflictingActions);
+            }
+            commit_handle = Some(parsed);
         } else if arg == "--update-rolled-back" {
             if update_rolled_back {
                 return Err(CliError::ConflictingActions);
@@ -440,7 +455,14 @@ where
         return Err(CliError::ConflictingActions);
     }
 
-    if update_verify_tx.is_some() != ready_handle.is_some() {
+    let verify_flags = (
+        update_verify_tx.is_some(),
+        ready_handle.is_some(),
+        commit_handle.is_some(),
+    );
+    if !matches!(verify_flags, (true, true, true) | (false, false, false))
+        || (ready_handle.is_some() && ready_handle == commit_handle)
+    {
         return Err(CliError::ConflictingActions);
     }
     if (update_verify_tx.is_some() || update_rolled_back)
@@ -457,6 +479,7 @@ where
             update: UpdateStartup {
                 verify_tx_id: update_verify_tx,
                 ready_handle,
+                commit_handle,
                 rolled_back: update_rolled_back,
             },
         }),
@@ -468,6 +491,7 @@ where
             update: UpdateStartup {
                 verify_tx_id: update_verify_tx,
                 ready_handle,
+                commit_handle,
                 rolled_back: update_rolled_back,
             },
         }),
@@ -1118,7 +1142,9 @@ mod tests {
                 "--update-verify",
                 "tx-1",
                 "--ready-handle",
-                "42"
+                "42",
+                "--commit-handle",
+                "43"
             ])),
             Ok(CliAction::Run {
                 log_dir: None,
@@ -1128,6 +1154,7 @@ mod tests {
                 update: UpdateStartup {
                     verify_tx_id: Some("tx-1".into()),
                     ready_handle: Some(42),
+                    commit_handle: Some(43),
                     rolled_back: false,
                 },
             })
@@ -1146,23 +1173,69 @@ mod tests {
                 update: UpdateStartup {
                     verify_tx_id: None,
                     ready_handle: None,
+                    commit_handle: None,
                     rolled_back: true,
                 },
             })
         );
-        assert_eq!(
-            parse_args(args(&["powertamer", "--update-verify", "tx-1"])),
-            Err(CliError::ConflictingActions)
-        );
-        assert_eq!(
-            parse_args(args(&["powertamer", "--ready-handle", "42"])),
-            Err(CliError::ConflictingActions)
-        );
+        for incomplete in [
+            vec!["powertamer", "--update-verify", "tx-1"],
+            vec!["powertamer", "--ready-handle", "42"],
+            vec!["powertamer", "--commit-handle", "43"],
+            vec![
+                "powertamer",
+                "--update-verify",
+                "tx-1",
+                "--ready-handle",
+                "42",
+            ],
+            vec![
+                "powertamer",
+                "--update-verify",
+                "tx-1",
+                "--commit-handle",
+                "43",
+            ],
+            vec![
+                "powertamer",
+                "--ready-handle",
+                "42",
+                "--commit-handle",
+                "43",
+            ],
+            vec![
+                "powertamer",
+                "--update-verify",
+                "tx-1",
+                "--ready-handle",
+                "42",
+                "--commit-handle",
+                "42",
+            ],
+            vec![
+                "powertamer",
+                "--update-verify",
+                "tx-1",
+                "--ready-handle",
+                "42",
+                "--commit-handle",
+                "43",
+                "--commit-handle",
+                "44",
+            ],
+        ] {
+            assert_eq!(
+                parse_args(args(&incomplete)),
+                Err(CliError::ConflictingActions),
+                "{incomplete:?}"
+            );
+        }
         assert_eq!(
             parse_args(args(&["powertamer", "--version", "--update-rolled-back"])),
             Err(CliError::ConflictingActions)
         );
         assert!(parse_args(args(&["powertamer", "--ready-handle", "0"])).is_err());
+        assert!(parse_args(args(&["powertamer", "--commit-handle", "0"])).is_err());
     }
 
     #[test]

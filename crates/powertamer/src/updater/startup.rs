@@ -1,7 +1,7 @@
 //! Ordinary and candidate startup under update.lock (ADR 0009 §3).
 use super::{
     install,
-    install_env::{self, HkcuUninstallRegistry, InstallEligibility, UninstallRegistry},
+    install_env::{self, HkcuUninstallRegistry},
     lock::{LockError, UpdateLease, UpdateLock},
     sha256,
     tx::{self, Transaction, TxPhase},
@@ -9,29 +9,22 @@ use super::{
 use std::{
     path::{Path, PathBuf},
     process::ExitCode,
+    time::Duration,
 };
 
 pub(super) fn registered_root(data: &Path) -> Option<PathBuf> {
-    let recorded = HkcuUninstallRegistry.read_install_location().ok()??;
-    let path = Path::new(install_env::strip_wrapping_quotes(&recorded));
-    if !path.is_absolute() {
-        return None;
-    }
-    match install_env::check_install_folder(
-        &path.join("powertamer.exe"),
-        data,
-        &HkcuUninstallRegistry,
-    ) {
-        InstallEligibility::Eligible(dir) => Some(dir),
-        _ => None,
-    }
+    install_env::resolve_registered_install_dir(data, &HkcuUninstallRegistry)
 }
 
 pub(super) fn is_current(expected: &Path) -> bool {
     let Ok(exe) = std::env::current_exe() else {
         return false;
     };
-    matches!((install_env::final_path(&exe),install_env::final_path(expected)),(Ok(a),Ok(b)) if a==b)
+    matches!(
+        (install_env::final_path(&exe), install_env::final_path(expected)),
+        (Ok(a), Ok(b))
+            if install_env::normalize_for_compare(&a) == install_env::normalize_for_compare(&b)
+    )
 }
 
 fn candidate(data: &Path, id: &str, phase: TxPhase) -> Option<Transaction> {
@@ -56,19 +49,14 @@ pub(super) fn matches_candidate(
         && record.tx_id == id
         && record.to_version == version
         && record.new_files.iter().all(|file| {
-            sha256::file_size_and_sha256(&root.join(&file.path))
+            sha256::file_size_and_sha256(&tx::join_rel(root, &file.path))
                 .is_ok_and(|(size, hash)| size == file.size_bytes && hash == file.sha256)
         })
 }
 
-// A supervisor crash or failed commit also unlocks the file. Require positive
-// durable evidence before authorizing any mutation, even if the lock is free.
-pub(crate) fn confirm_commit(data: &Path, id: &str) -> bool {
-    let Some(record) = candidate(data, id, TxPhase::Committed) else {
-        return false;
-    };
-    tx::cleanup_committed(&record, &tx::tx_path(data));
-    true
+fn cleanup_stale_supervisor(data: &Path) {
+    let _ = std::fs::remove_file(tx::supervisor_exe_path(data));
+    let _ = std::fs::remove_dir(tx::supervisor_dir(data));
 }
 
 fn exit(error: LockError) -> ExitCode {
@@ -78,10 +66,13 @@ fn exit(error: LockError) -> ExitCode {
     }
 }
 
-pub(crate) fn enter(args: &crate::UpdateStartup) -> Result<Option<UpdateLease>, ExitCode> {
-    let data = crate::paths::default_data_dir().map_err(|_| ExitCode::FAILURE)?;
-    let lock = UpdateLock::open(&data);
+pub(crate) fn enter(
+    args: &crate::UpdateStartup,
+    uses_default_dirs: bool,
+) -> Result<Option<UpdateLease>, ExitCode> {
     if let Some(id) = &args.verify_tx_id {
+        let data = crate::paths::default_data_dir().map_err(|_| ExitCode::FAILURE)?;
+        let lock = UpdateLock::open(&data);
         if !matches!(lock.acquire_shared(), Err(LockError::Held))
             || candidate(&data, id, TxPhase::Verifying).is_none()
         {
@@ -89,40 +80,64 @@ pub(crate) fn enter(args: &crate::UpdateStartup) -> Result<Option<UpdateLease>, 
         }
         return Ok(None);
     }
-    let shared = lock.acquire_shared().map_err(exit)?;
-    if !tx::tx_path(&data)
-        .try_exists()
-        .map_err(|_| ExitCode::FAILURE)?
-    {
-        return Ok(Some(shared));
+    if !uses_default_dirs {
+        return Ok(None);
     }
-    drop(shared);
-    let exclusive = lock.acquire_exclusive().map_err(exit)?;
-    let root = registered_root(&data).ok_or(ExitCode::FAILURE)?;
+    let data = crate::paths::default_data_dir().map_err(|_| ExitCode::FAILURE)?;
+    let Some(root) = registered_root(&data) else {
+        return Ok(None);
+    };
     if !is_current(&root.join("powertamer.exe")) {
-        return Err(ExitCode::FAILURE);
+        return Ok(None);
     }
-    if let Some(record) = tx::load_tx(&data, &root).map_err(|_| ExitCode::FAILURE)? {
-        match record.phase {
-            TxPhase::Committed | TxPhase::Staging => {
-                tx::recover_incomplete_tx(&data, &root).map_err(|_| ExitCode::FAILURE)?;
-            }
-            _ => {
-                if !tx::verified_supervisor(&record) || install_env::other_session_active(&root) {
+    let lock = UpdateLock::open(&data);
+    let mut retries_left = 3u32;
+    loop {
+        let shared = lock.acquire_shared().map_err(exit)?;
+        if !tx::tx_path(&data)
+            .try_exists()
+            .map_err(|_| ExitCode::FAILURE)?
+        {
+            cleanup_stale_supervisor(&data);
+            return Ok(Some(shared));
+        }
+        drop(shared);
+        match lock.acquire_exclusive() {
+            Ok(exclusive) => {
+                if let Some(record) = tx::load_tx(&data, &root).map_err(|_| ExitCode::FAILURE)? {
+                    match record.phase {
+                        TxPhase::Committed | TxPhase::Staging => {
+                            tx::recover_incomplete_tx(&data, &root)
+                                .map_err(|_| ExitCode::FAILURE)?;
+                        }
+                        _ => {
+                            if !tx::verified_supervisor(&record)
+                                || install_env::other_session_active(&root)
+                            {
+                                return Err(ExitCode::FAILURE);
+                            }
+                            install::spawn_recovery(&record, &exclusive)
+                                .map_err(|_| ExitCode::FAILURE)?;
+                            return Err(ExitCode::SUCCESS);
+                        }
+                    }
+                }
+                drop(exclusive);
+                let shared = lock.acquire_shared().map_err(exit)?;
+                if tx::tx_path(&data)
+                    .try_exists()
+                    .map_err(|_| ExitCode::FAILURE)?
+                {
                     return Err(ExitCode::FAILURE);
                 }
-                install::spawn_recovery(&record, &exclusive).map_err(|_| ExitCode::FAILURE)?;
-                return Err(ExitCode::SUCCESS);
+                cleanup_stale_supervisor(&data);
+                return Ok(Some(shared));
             }
+            Err(LockError::Held) if retries_left > 0 => {
+                retries_left -= 1;
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            Err(err) => return Err(exit(err)),
         }
     }
-    drop(exclusive);
-    let shared = lock.acquire_shared().map_err(exit)?;
-    if tx::tx_path(&data)
-        .try_exists()
-        .map_err(|_| ExitCode::FAILURE)?
-    {
-        return Err(ExitCode::FAILURE);
-    }
-    Ok(Some(shared))
 }

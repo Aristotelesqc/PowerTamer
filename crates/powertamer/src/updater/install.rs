@@ -295,13 +295,13 @@ pub(crate) enum SupervisorOutcome {
 /// Platform operations driven by [`execute_supervisor`], injectable for deterministic tests.
 pub(crate) trait SupervisorOps {
     fn wait_parent_exit(&self, parent_pid: u32, timeout: Duration) -> bool;
-    // Never replace a candidate that may still be executing. Real verification
-    // retains its process handle until the durable decision.
-    fn candidate_exited(&self) -> bool {
-        false
-    }
     fn launch_and_verify(&self, install_dir: &Path, tx_id: &str, timeout: Duration)
     -> VerifyResult;
+    fn notify_committed(&self, _tx_id: &str) {}
+    /// Closes the commit pipe to signal abort immediately, then waits/terminates the candidate.
+    fn abort_candidate(&self) -> bool {
+        false
+    }
     fn relaunch_previous(&self, install_dir: &Path, rolled_back: bool) -> io::Result<()>;
 }
 
@@ -396,28 +396,30 @@ pub(crate) fn execute_supervisor(
         VerifyResult::Ready => {
             tx.phase = TxPhase::Committed;
             if tx::save_tx(tx_file, &tx).is_err() {
-                // Keep the exclusive lease while the uncommitted candidate times out.
+                // Keep the exclusive lease while aborting the uncommitted candidate.
                 #[cfg(windows)]
                 drop(keep_awake.take());
-                if !ops.candidate_exited() || tx::rollback_to_prev(&mut tx, tx_file).is_err() {
+                let exited = ops.abort_candidate();
+                if !exited || tx::rollback_to_prev(&mut tx, tx_file).is_err() {
+                    drop(exclusive_lock);
                     return SupervisorOutcome::RollbackFailed;
                 }
                 update_state_after_rollback(data_dir, &tx.to_version);
                 drop(exclusive_lock);
-                return if ops.relaunch_previous(install_dir, true).is_ok() {
+                return if ops.relaunch_previous(&tx.install_dir, true).is_ok() {
                     SupervisorOutcome::RolledBackRestarted
                 } else {
                     SupervisorOutcome::RollbackFailed
                 };
             }
+            ops.notify_committed(&tx.tx_id);
+            update_state_after_commit(data_dir, &tx);
+            tx::cleanup_committed(&tx, tx_file);
             #[cfg(windows)]
             drop(keep_awake.take());
-            // ADR 0034 §4: DisplayVersion update is best-effort and never undoes commit.
-            let _ = registry.write_display_version(&tx.to_version);
-            update_state_after_commit(data_dir, &tx);
-            // Leave the durable proof for the candidate to consume under its
-            // shared lease. A crash here remains committed on ordinary startup.
             drop(exclusive_lock);
+            // ADR 0034 §4: DisplayVersion update is best-effort outside the candidate's lock wait.
+            let _ = registry.write_display_version(&tx.to_version);
             SupervisorOutcome::Committed
         }
         VerifyResult::Failed => {
@@ -799,11 +801,10 @@ mod win32 {
         keep_awake: bool,
         recover: bool,
     ) -> io::Result<()> {
-        use std::io::Read;
         let lock = lease
             .raw_handle()
             .ok_or_else(|| io::Error::other("missing lock"))?;
-        let (mut reader, writer) = io::pipe()?;
+        let (reader, writer) = io::pipe()?;
         let ack = writer.as_raw_handle();
         let exe = &tx.supervisor_path;
         let mut cmd = OsString::from("\"");
@@ -821,32 +822,92 @@ mod win32 {
         let cwd = exe
             .parent()
             .ok_or_else(|| io::Error::other("missing supervisor directory"))?;
-        let _child = spawn_with_handles(exe, &cmd, cwd, &mut [lock, ack], 0, &[])?;
+        let child = spawn_with_handles(exe, &cmd, cwd, &mut [lock, ack], 0, &[])?;
         drop(writer);
+        wait_ack_or_terminate(child, reader, Duration::from_secs(5))
+    }
+
+    pub(super) fn wait_ack_or_terminate(
+        child: OwnedHandle,
+        mut reader: io::PipeReader,
+        timeout: Duration,
+    ) -> io::Result<()> {
+        use std::io::Read;
         let (send, recv) = mpsc::channel();
         std::thread::Builder::new().spawn(move || {
             let mut byte = [0];
             let _ = send.send(reader.read_exact(&mut byte).is_ok() && byte == [1]);
         })?;
-        if recv.recv_timeout(Duration::from_secs(5)) == Ok(true) {
+        if recv.recv_timeout(timeout) == Ok(true) {
             Ok(())
         } else {
+            // SAFETY: `child` is uniquely owned and was spawned by this caller.
+            unsafe {
+                if WaitForSingleObject(child.as_raw_handle(), 0) == WAIT_TIMEOUT {
+                    let _ = TerminateProcess(child.as_raw_handle(), 1);
+                    let _ = WaitForSingleObject(child.as_raw_handle(), 5_000);
+                }
+            }
             Err(io::Error::other("supervisor handoff failed"))
         }
     }
 
     /// Real Windows supervisor operations.
     #[derive(Default)]
-    pub(crate) struct RealSupervisorOps(std::cell::RefCell<Option<OwnedHandle>>);
+    pub(crate) struct RealSupervisorOps {
+        candidate: std::cell::RefCell<Option<(OwnedHandle, Option<io::PipeWriter>)>>,
+        parent: std::cell::RefCell<Option<OwnedHandle>>,
+    }
+
+    impl RealSupervisorOps {
+        fn with_parent(parent: OwnedHandle) -> Self {
+            Self {
+                candidate: std::cell::RefCell::new(None),
+                parent: std::cell::RefCell::new(Some(parent)),
+            }
+        }
+    }
 
     impl SupervisorOps for RealSupervisorOps {
-        fn candidate_exited(&self) -> bool {
-            self.0.borrow().as_ref().is_some_and(|child| {
-                // SAFETY: the verifier owns the handle for this bounded wait.
-                unsafe { WaitForSingleObject(child.as_raw_handle(), 8_000) == WAIT_OBJECT_0 }
-            })
+        fn notify_committed(&self, tx_id: &str) {
+            use std::io::Write;
+            let commit_write = self
+                .candidate
+                .borrow_mut()
+                .as_mut()
+                .and_then(|(_, writer)| writer.take());
+            if let Some(mut writer) = commit_write {
+                let _ = writeln!(writer, "{tx_id}").and_then(|()| writer.flush());
+                drop(writer);
+            }
         }
+
+        fn abort_candidate(&self) -> bool {
+            let Some((child, commit_write)) = self.candidate.borrow_mut().take() else {
+                return false;
+            };
+            // Closing the write end delivers immediate EOF on the candidate's commit_read.
+            drop(commit_write);
+            // SAFETY: `child` is uniquely owned and was spawned by this supervisor.
+            unsafe {
+                let wait = WaitForSingleObject(child.as_raw_handle(), 5_000);
+                if wait == WAIT_OBJECT_0 {
+                    return true;
+                }
+                if wait == WAIT_TIMEOUT {
+                    let _ = TerminateProcess(child.as_raw_handle(), 1);
+                    return WaitForSingleObject(child.as_raw_handle(), 5_000) == WAIT_OBJECT_0;
+                }
+                false
+            }
+        }
+
         fn wait_parent_exit(&self, parent_pid: u32, timeout: Duration) -> bool {
+            let ms = timeout.as_millis().min(u128::from(u32::MAX - 1)) as u32;
+            if let Some(handle) = self.parent.borrow().as_ref() {
+                // SAFETY: handle was opened with SYNCHRONIZE access during inherited_lease.
+                return unsafe { WaitForSingleObject(handle.as_raw_handle(), ms) == WAIT_OBJECT_0 };
+            }
             // SAFETY: requests wait-only access to the exiting parent process.
             let raw = unsafe { OpenProcess(SYNCHRONIZE_ACCESS, 0, parent_pid) };
             if raw.is_null() {
@@ -855,7 +916,6 @@ mod win32 {
             }
             // SAFETY: OpenProcess returned an owned handle.
             let handle = unsafe { OwnedHandle::from_raw_handle(raw) };
-            let ms = timeout.as_millis().min(u128::from(u32::MAX - 1)) as u32;
             // SAFETY: handle has SYNCHRONIZE access.
             unsafe { WaitForSingleObject(handle.as_raw_handle(), ms) == WAIT_OBJECT_0 }
         }
@@ -874,27 +934,38 @@ mod win32 {
                 return VerifyResult::Failed;
             }
             let exe = install_dir.join("powertamer.exe");
-            let Ok((read_end, write_end)) = io::pipe() else {
+            let Ok((ready_read, ready_write)) = io::pipe() else {
                 return VerifyResult::Failed;
             };
-            let raw_write = write_end.as_raw_handle();
+            let Ok((commit_read, commit_write)) = io::pipe() else {
+                return VerifyResult::Failed;
+            };
+            let raw_ready_write = ready_write.as_raw_handle();
+            let raw_commit_read = commit_read.as_raw_handle();
             let mut cmd = OsString::from("\"");
             cmd.push(&exe);
             cmd.push(format!(
-                "\" --background --update-verify {tx_id} --ready-handle {}",
-                raw_write as usize
+                "\" --background --update-verify {tx_id} --ready-handle {} --commit-handle {}",
+                raw_ready_write as usize, raw_commit_read as usize
             ));
-            let Ok(child) = spawn_with_single_handle(&exe, &cmd, install_dir, raw_write, 0, &[])
-            else {
+            let Ok(child) = spawn_with_handles(
+                &exe,
+                &cmd,
+                install_dir,
+                &mut [raw_ready_write, raw_commit_read],
+                0,
+                &[],
+            ) else {
                 return VerifyResult::Failed;
             };
-            // Drop parent copy so EOF fires immediately if the child exits without signalling.
-            drop(write_end);
+            // Drop parent copies so EOF fires immediately if the child exits without signalling.
+            drop(ready_write);
+            drop(commit_read);
 
             let (tx, rx) = mpsc::channel();
             let expected = tx_id.to_owned();
             let _reader = std::thread::spawn(move || {
-                let mut reader = BufReader::new(read_end);
+                let mut reader = BufReader::new(ready_read);
                 let mut line = String::new();
                 let ok = reader
                     .read_line(&mut line)
@@ -915,7 +986,7 @@ mod win32 {
                         {
                             break;
                         }
-                        self.0.replace(Some(child));
+                        self.candidate.replace(Some((child, Some(commit_write))));
                         return VerifyResult::Ready;
                     }
                     Ok(false) | Err(mpsc::RecvTimeoutError::Disconnected) => break,
@@ -928,6 +999,7 @@ mod win32 {
                     }
                 }
             }
+            drop(commit_write);
             // Terminate ONLY the child process handle we just spawned, then wait up to 5 s so
             // file locks release before rollback.
             // SAFETY: `child` is owned and was spawned by this function.
@@ -999,7 +1071,8 @@ mod win32 {
         if !startup::is_current(&tx::supervisor_exe_path(&data)) {
             return None;
         }
-        let exclusive = lock::inherited_lease(parsed.lock_handle, parsed.parent_pid, &exe, &data)?;
+        let (exclusive, parent_handle) =
+            lock::inherited_lease(parsed.lock_handle, parsed.parent_pid, &exe, &data)?;
         let mut ack = lock::inherited_ready(parsed.ack, &exe)?;
         let record = tx::load_tx(&data, &root).ok()??;
         if parsed.recover {
@@ -1016,7 +1089,7 @@ mod win32 {
         ack.write_all(&[1]).ok()?;
         drop(ack);
         let config = SupervisorConfig::default();
-        let ops = RealSupervisorOps::default();
+        let ops = RealSupervisorOps::with_parent(parent_handle);
         if parsed.recover {
             if !ops.wait_parent_exit(parsed.parent_pid, config.parent_exit_timeout) {
                 return None;
@@ -1579,31 +1652,6 @@ mod tests {
                 &reg,
             );
             assert_eq!(outcome, SupervisorOutcome::Committed);
-            let receipt = tx::load_tx(&data, &install).unwrap().unwrap();
-            assert_eq!(receipt.phase, TxPhase::Committed);
-            assert_eq!(receipt.tx_id, tx.tx_id);
-            use crate::updater::startup::matches_candidate;
-            assert!(matches_candidate(
-                &receipt,
-                &tx.tx_id,
-                TxPhase::Committed,
-                &tx.to_version
-            ));
-            assert!(!matches_candidate(
-                &receipt,
-                "wrong",
-                TxPhase::Committed,
-                &tx.to_version
-            ));
-            let mut uncommitted = receipt.clone();
-            uncommitted.phase = TxPhase::Verifying;
-            assert!(!matches_candidate(
-                &uncommitted,
-                &tx.tx_id,
-                TxPhase::Committed,
-                &tx.to_version
-            ));
-            tx::cleanup_committed(&receipt, &tx_file);
             assert_eq!(
                 sha256::file_size_and_sha256(&install.join("powertamer.exe"))
                     .unwrap()
@@ -1634,6 +1682,172 @@ mod tests {
                 b"journal-keep"
             );
             assert!(lock.acquire_shared().is_ok());
+        }
+
+        #[test]
+        fn win32_supervisor_commit_notifies_and_cleans_up_before_unlock() {
+            struct CommitOrderOps {
+                data: PathBuf,
+                install: PathBuf,
+                notified: RefCell<Option<String>>,
+            }
+            impl SupervisorOps for CommitOrderOps {
+                fn wait_parent_exit(&self, parent_pid: u32, timeout: Duration) -> bool {
+                    RealSupervisorOps::default().wait_parent_exit(parent_pid, timeout)
+                }
+                fn launch_and_verify(
+                    &self,
+                    _install_dir: &Path,
+                    _tx_id: &str,
+                    _timeout: Duration,
+                ) -> VerifyResult {
+                    VerifyResult::Ready
+                }
+                fn notify_committed(&self, tx_id: &str) {
+                    let receipt = tx::load_tx(&self.data, &self.install).unwrap().unwrap();
+                    assert_eq!(receipt.phase, TxPhase::Committed);
+                    assert_eq!(receipt.tx_id, tx_id);
+                    // Exclusive lock must still be held when notifying the candidate.
+                    assert_eq!(
+                        UpdateLock::open(&self.data).acquire_shared().err(),
+                        Some(crate::updater::lock::LockError::Held)
+                    );
+                    *self.notified.borrow_mut() = Some(tx_id.to_owned());
+                }
+                fn relaunch_previous(
+                    &self,
+                    _install_dir: &Path,
+                    _rolled_back: bool,
+                ) -> io::Result<()> {
+                    panic!("must not relaunch previous on commit");
+                }
+            }
+            struct PostUnlockRegistry {
+                data: PathBuf,
+                tx_file: PathBuf,
+                display_version: RefCell<Option<String>>,
+            }
+            impl UninstallRegistry for PostUnlockRegistry {
+                fn read_install_location(&self) -> io::Result<Option<String>> {
+                    Ok(None)
+                }
+                fn write_display_version(&self, display_version: &str) -> io::Result<()> {
+                    // DisplayVersion write happens after cleanup and lock release.
+                    assert!(!self.tx_file.exists());
+                    assert!(UpdateLock::open(&self.data).acquire_shared().is_ok());
+                    *self.display_version.borrow_mut() = Some(display_version.to_owned());
+                    Ok(())
+                }
+            }
+
+            let (_root, install, data, tx_file, tx) = make_fixture("sup-commit-order");
+            let lock = UpdateLock::open(&data);
+            let exclusive = lock.acquire_exclusive().unwrap();
+            let ops = CommitOrderOps {
+                data: data.clone(),
+                install: install.clone(),
+                notified: RefCell::new(None),
+            };
+            let reg = PostUnlockRegistry {
+                data: data.clone(),
+                tx_file: tx_file.clone(),
+                display_version: RefCell::new(None),
+            };
+            let outcome = execute_supervisor(
+                &tx.install_dir,
+                &data,
+                exited_parent_pid(),
+                exclusive,
+                false,
+                SupervisorConfig {
+                    parent_exit_timeout: Duration::from_secs(5),
+                    verify_timeout: Duration::from_secs(5),
+                },
+                &ops,
+                &reg,
+            );
+            assert_eq!(outcome, SupervisorOutcome::Committed);
+            assert_eq!(ops.notified.borrow().as_deref(), Some(tx.tx_id.as_str()));
+            assert_eq!(reg.display_version.borrow().as_deref(), Some("0.2.0-dev.2"));
+            assert!(!tx_file.exists());
+            assert!(!tx.prev_dir.exists());
+            assert!(!tx.staged_dir.exists());
+            // A concurrent ordinary launch arriving right after unlock sees no update-tx.json.
+            let _shared = lock.acquire_shared().unwrap();
+            assert!(!tx_file.try_exists().unwrap());
+        }
+
+        #[test]
+        fn win32_handoff_timeout_terminates_stalled_child() {
+            use std::ffi::OsStr;
+            let dir = TempDir::new("handoff-timeout");
+            let lock = UpdateLock::open(&dir.0);
+            let exclusive = lock.acquire_exclusive().unwrap();
+            let raw_lock = exclusive.raw_handle().unwrap();
+            let (reader, writer) = io::pipe().unwrap();
+            let raw_ack = writer.as_raw_handle();
+            let ready = dir.0.join("stalled-ready");
+            let exe = std::env::current_exe().unwrap();
+            let mut cmd = OsString::from("\"");
+            cmd.push(&exe);
+            cmd.push("\" --exact updater::install::tests::win32_supervisor_tests::win32_handoff_timeout_child --nocapture");
+            let lock_env = (raw_lock as usize).to_string();
+            let ack_env = (raw_ack as usize).to_string();
+            let extra_env = [
+                ("POWERTAMER_TEST_HANDOFF_TIMEOUT_HOLD", OsStr::new("1")),
+                (
+                    "POWERTAMER_TEST_HANDOFF_TIMEOUT_LOCK",
+                    OsStr::new(&lock_env),
+                ),
+                ("POWERTAMER_TEST_HANDOFF_TIMEOUT_ACK", OsStr::new(&ack_env)),
+                ("POWERTAMER_TEST_HANDOFF_TIMEOUT_READY", ready.as_os_str()),
+            ];
+            let child = win32::spawn_with_handles(
+                &exe,
+                &cmd,
+                &dir.0,
+                &mut [raw_lock, raw_ack],
+                0,
+                &extra_env,
+            )
+            .unwrap();
+            drop(writer);
+            let deadline = std::time::Instant::now() + Duration::from_secs(5);
+            while !ready.exists() {
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "stalled handoff child did not start"
+                );
+                std::thread::sleep(Duration::from_millis(15));
+            }
+            assert!(
+                win32::wait_ack_or_terminate(child, reader, Duration::from_millis(300)).is_err()
+            );
+            drop(exclusive);
+            assert!(lock.acquire_shared().is_ok());
+        }
+
+        #[test]
+        fn win32_handoff_timeout_child() {
+            if std::env::var_os("POWERTAMER_TEST_HANDOFF_TIMEOUT_HOLD").is_none() {
+                return;
+            }
+            let raw_lock = std::env::var("POWERTAMER_TEST_HANDOFF_TIMEOUT_LOCK")
+                .unwrap()
+                .parse::<usize>()
+                .unwrap() as windows_sys::Win32::Foundation::HANDLE;
+            let raw_ack = std::env::var("POWERTAMER_TEST_HANDOFF_TIMEOUT_ACK")
+                .unwrap()
+                .parse::<usize>()
+                .unwrap() as windows_sys::Win32::Foundation::HANDLE;
+            let ready =
+                PathBuf::from(std::env::var_os("POWERTAMER_TEST_HANDOFF_TIMEOUT_READY").unwrap());
+            // SAFETY: parent transferred both handles exclusively to this child.
+            let _lease = unsafe { UpdateLease::from_inherited_handle(raw_lock) };
+            let _ack = unsafe { OwnedHandle::from_raw_handle(raw_ack) };
+            fs::write(&ready, b"holding").unwrap();
+            // Intentionally stall without writing ack so the parent times out and terminates us.
+            std::thread::sleep(Duration::from_secs(15));
         }
 
         #[test]

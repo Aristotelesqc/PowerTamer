@@ -1447,25 +1447,34 @@ pub fn run(
     use std::sync::Arc;
     use std::time::{Duration, Instant};
 
-    let initial_update_lease = match crate::updater::startup::enter(&update_startup) {
-        Ok(lease) => lease,
-        Err(code) => return code,
-    };
+    let uses_default_dirs = log_dir_override.is_none()
+        && journal_dir_override.is_none()
+        && config_dir_override.is_none();
+    let initial_update_lease =
+        match crate::updater::startup::enter(&update_startup, uses_default_dirs) {
+            Ok(lease) => lease,
+            Err(code) => return code,
+        };
     let mut update_lease_slot = initial_update_lease;
     let is_update_verify = update_startup.verify_tx_id.is_some();
     let verify_ready = if let Some(tx_id) = update_startup.verify_tx_id {
         let Ok(data_dir) = paths::default_data_dir() else {
             return ExitCode::FAILURE;
         };
-        let Some(pipe) = update_startup.ready_handle.and_then(|raw| {
-            crate::updater::lock::inherited_ready(
-                raw,
-                &crate::updater::tx::supervisor_exe_path(&data_dir),
-            )
-        }) else {
+        let supervisor = crate::updater::tx::supervisor_exe_path(&data_dir);
+        let Some(ready_out) = update_startup
+            .ready_handle
+            .and_then(|raw| crate::updater::lock::inherited_ready(raw, &supervisor))
+        else {
             return ExitCode::FAILURE;
         };
-        Some((tx_id, data_dir, pipe))
+        let Some(commit_in) = update_startup
+            .commit_handle
+            .and_then(|raw| crate::updater::lock::inherited_commit(raw, &supervisor))
+        else {
+            return ExitCode::FAILURE;
+        };
+        Some((tx_id, data_dir, ready_out, commit_in))
     } else {
         None
     };
@@ -1770,6 +1779,7 @@ pub fn run(
         logger.clone(),
     ));
     let window = keep_awake_apply.clone();
+    let keep_awake_ready = keep_awake_apply.clone();
     state.section_observations = Some(observation_tx);
     let start_pipe = |state: &mut CoreState,
                       observer: &mut dyn platform::window::WindowObserver| {
@@ -1799,22 +1809,35 @@ pub fn run(
                 None
             }
         };
-        if let Some((tx_id, data_dir, mut pipe_out)) = verify_ready {
-            let signalled = writeln!(pipe_out, "{tx_id}")
-                .and_then(|()| pipe_out.flush())
+        if let Some((tx_id, data_dir, mut ready_out, commit_in)) = verify_ready {
+            let signalled = writeln!(ready_out, "{tx_id}")
+                .and_then(|()| ready_out.flush())
                 .is_ok();
-            drop(pipe_out);
-            let deadline = Instant::now() + Duration::from_secs(5);
-            let lock = UpdateLock::open(&data_dir);
-            let acquired = if signalled {
+            drop(ready_out);
+            let committed = if signalled {
+                let (send, recv) = std::sync::mpsc::channel();
+                let expected = tx_id.clone();
+                std::thread::spawn(move || {
+                    use std::io::BufRead as _;
+                    let mut reader = std::io::BufReader::new(commit_in);
+                    let mut line = String::new();
+                    let ok = reader
+                        .read_line(&mut line)
+                        .is_ok_and(|n| n > 0 && line.trim_end() == expected);
+                    let _ = send.send(ok);
+                });
+                matches!(recv.recv_timeout(Duration::from_secs(10)), Ok(true))
+            } else {
+                false
+            };
+            let acquired = if committed {
+                let deadline = Instant::now() + Duration::from_secs(10);
+                let lock = UpdateLock::open(&data_dir);
                 loop {
                     match lock.acquire_shared() {
-                        Ok(lease) => {
-                            break crate::updater::startup::confirm_commit(&data_dir, &tx_id)
-                                .then_some(lease);
-                        }
+                        Ok(lease) => break Some(lease),
                         Err(LockError::Held) if Instant::now() < deadline => {
-                            std::thread::sleep(Duration::from_millis(50));
+                            std::thread::sleep(Duration::from_millis(25));
                         }
                         Err(_) => break None,
                     }
@@ -1836,6 +1859,7 @@ pub fn run(
         observer.set_lighting(lighting);
         if let Some(pipe) = &started {
             state.section_tray_saved = Some(pipe.tray_saved.clone());
+            keep_awake_ready.mark_ready();
             let _ = activate.send(link);
         }
         Ok(started)

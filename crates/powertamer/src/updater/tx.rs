@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use super::install_env;
 use super::manifest::{CLI_PATH, Channel, UpdateError, valid_install_file_name, valid_sha256};
 use super::semver::SemVer;
 use super::sha256;
@@ -196,21 +197,81 @@ fn is_link(meta: &fs::Metadata) -> bool {
     }
 }
 
-// Check existing components from the root down. A file can legitimately be missing
-// between the two moves, but no ancestor may redirect a later rename or removal.
-fn check_path(path: &Path) -> io::Result<()> {
-    if !path.is_absolute()
-        || path
+/// Joins a `/`-separated relative transaction path onto `root` segment by segment so verbatim
+/// `\\?\` Windows roots never receive forward slashes.
+pub(crate) fn join_rel(root: &Path, rel: &str) -> PathBuf {
+    rel.split('/').fold(root.to_path_buf(), |mut path, seg| {
+        path.push(seg);
+        path
+    })
+}
+
+fn relative_segments_under<'a>(root: &Path, target: &'a Path) -> Option<Vec<&'a std::ffi::OsStr>> {
+    if let Ok(rel) = target.strip_prefix(root) {
+        return Some(
+            rel.components()
+                .filter_map(|c| match c {
+                    std::path::Component::Normal(s) => Some(s),
+                    _ => None,
+                })
+                .collect(),
+        );
+    }
+    #[cfg(windows)]
+    {
+        let root_norm = install_env::normalize_for_compare(root);
+        let target_norm = install_env::normalize_for_compare(target);
+        if root_norm.is_empty() {
+            return None;
+        }
+        let rest = if target_norm == root_norm {
+            ""
+        } else {
+            let suffix = target_norm.strip_prefix(&root_norm)?;
+            suffix.strip_prefix('\\')?
+        };
+        let depth = rest
+            .split('\\')
+            .filter(|s| !s.is_empty() && *s != ".")
+            .count();
+        let normals: Vec<&std::ffi::OsStr> = target
+            .components()
+            .filter_map(|c| match c {
+                std::path::Component::Normal(s) => Some(s),
+                _ => None,
+            })
+            .collect();
+        if depth > normals.len() {
+            return None;
+        }
+        Some(normals[normals.len() - depth..].to_vec())
+    }
+    #[cfg(not(windows))]
+    {
+        None
+    }
+}
+
+// Check only components strictly below `root`. System-ancestor junctions above `data_dir` or
+// `install_dir` are permitted (ADR 0034 §1), while any link/junction inside those roots is
+// rejected. Missing leaves stop the walk cleanly because files may be absent between moves.
+fn check_under_root(root: &Path, target: &Path) -> io::Result<()> {
+    if !root.is_absolute()
+        || !target.is_absolute()
+        || root
+            .components()
+            .any(|c| c == std::path::Component::ParentDir)
+        || target
             .components()
             .any(|c| c == std::path::Component::ParentDir)
     {
         return Err(invalid_tx());
     }
-    for ancestor in path.ancestors().collect::<Vec<_>>().into_iter().rev() {
-        if !ancestor.has_root() {
-            continue;
-        }
-        match fs::symlink_metadata(ancestor) {
+    let rel = relative_segments_under(root, target).ok_or_else(invalid_tx)?;
+    let mut cur = root.to_path_buf();
+    for seg in rel {
+        cur.push(seg);
+        match fs::symlink_metadata(&cur) {
             Ok(meta) if is_link(&meta) => return Err(invalid_tx()),
             Ok(_) => {}
             Err(err) if err.kind() == io::ErrorKind::NotFound => break,
@@ -222,32 +283,38 @@ fn check_path(path: &Path) -> io::Result<()> {
 
 /// Called with the data and install locations resolved independently of update-tx.json.
 pub(crate) fn validate_roots(data_dir: &Path, install_dir: &Path) -> io::Result<()> {
+    let updates = updates_dir(data_dir);
+    check_under_root(data_dir, &updates)?;
     for path in [tx_path(data_dir), supervisor_exe_path(data_dir)] {
-        check_path(&path)?;
-        check_path(&temp_path_for(&path))?;
+        check_under_root(&updates, &path)?;
+        check_under_root(&updates, &temp_path_for(&path))?;
     }
-    check_path(&prev_dir(data_dir))?;
-    check_path(install_dir)?;
+    check_under_root(&updates, &prev_dir(data_dir))?;
     for name in ["powertamer.exe", "powertamer-ui.exe", CLI_PATH] {
-        check_path(&install_dir.join(name))?;
+        check_under_root(install_dir, &join_rel(install_dir, name))?;
     }
     Ok(())
 }
 
 fn validate_paths(tx: &Transaction, data_dir: &Path, install_dir: &Path) -> io::Result<()> {
-    if tx.install_dir.as_os_str() != install_dir.as_os_str()
-        || tx.staged_dir.as_os_str() != staged_build_dir(data_dir, &tx.to_version).as_os_str()
-        || tx.prev_dir.as_os_str() != prev_dir(data_dir).as_os_str()
-        || tx.supervisor_path.as_os_str() != supervisor_exe_path(data_dir).as_os_str()
+    if install_env::normalize_for_compare(&tx.install_dir)
+        != install_env::normalize_for_compare(install_dir)
+        || install_env::normalize_for_compare(&tx.staged_dir)
+            != install_env::normalize_for_compare(&staged_build_dir(data_dir, &tx.to_version))
+        || install_env::normalize_for_compare(&tx.prev_dir)
+            != install_env::normalize_for_compare(&prev_dir(data_dir))
+        || install_env::normalize_for_compare(&tx.supervisor_path)
+            != install_env::normalize_for_compare(&supervisor_exe_path(data_dir))
     {
         return Err(invalid_tx());
     }
+    let updates = updates_dir(data_dir);
     let payload = staged_payload_dir(&tx.staged_dir);
-    check_path(&payload)?;
+    check_under_root(&updates, &payload)?;
     for file in tx.old_files.iter().chain(&tx.new_files) {
-        check_path(&install_dir.join(&file.path))?;
-        check_path(&tx.prev_dir.join(&file.path))?;
-        check_path(&payload.join(&file.path))?;
+        check_under_root(install_dir, &join_rel(install_dir, &file.path))?;
+        check_under_root(&updates, &join_rel(&tx.prev_dir, &file.path))?;
+        check_under_root(&updates, &join_rel(&payload, &file.path))?;
     }
     Ok(())
 }
@@ -349,7 +416,10 @@ fn file_matches(path: &Path, record: &FileRecord) -> bool {
 
 /// Check the recovery copy against the pre-swap snapshot after load_tx has bound its path.
 pub(super) fn verified_supervisor(tx: &Transaction) -> bool {
-    check_path(&tx.supervisor_path).is_ok()
+    let Some(updates) = tx.supervisor_path.parent().and_then(Path::parent) else {
+        return false;
+    };
+    check_under_root(updates, &tx.supervisor_path).is_ok()
         && tx
             .old_files
             .iter()
@@ -386,7 +456,7 @@ pub(crate) fn snapshot_old_files(
     }
     let mut records = Vec::new();
     for rel in candidates {
-        let path = install_dir.join(&rel);
+        let path = join_rel(install_dir, &rel);
         match fs::symlink_metadata(&path) {
             Ok(meta) if meta.file_type().is_file() => {
                 let (size_bytes, sha256) = sha256::file_size_and_sha256(&path)?;
@@ -447,8 +517,8 @@ pub(crate) fn swap_in(tx: &mut Transaction, tx_file: &Path) -> Result<(), SwapEr
     save_tx(tx_file, tx).map_err(|err| SwapError::BeforeSwap(io_update_error(&err)))?;
 
     for old in &tx.old_files {
-        let src = tx.install_dir.join(&old.path);
-        let dst = tx.prev_dir.join(&old.path);
+        let src = join_rel(&tx.install_dir, &old.path);
+        let dst = join_rel(&tx.prev_dir, &old.path);
         if let Err(err) =
             ensure_cli_parent(&tx.prev_dir, &old.path).and_then(|()| rename_with_retry(&src, &dst))
         {
@@ -464,8 +534,8 @@ pub(crate) fn swap_in(tx: &mut Transaction, tx_file: &Path) -> Result<(), SwapEr
     let payload = staged_payload_dir(&tx.staged_dir);
     let new_files = tx.new_files.clone();
     for file in &new_files {
-        let src = payload.join(&file.path);
-        let dst = tx.install_dir.join(&file.path);
+        let src = join_rel(&payload, &file.path);
+        let dst = join_rel(&tx.install_dir, &file.path);
         let placed = ensure_cli_parent(&tx.install_dir, &file.path)
             .map_err(|err| io_update_error(&err))
             .and_then(|()| move_file_verified(&src, &dst, file));
@@ -513,18 +583,18 @@ pub(crate) fn rollback_to_prev(tx: &mut Transaction, tx_file: &Path) -> io::Resu
     let mut first_error: Option<io::Error> = None;
     for new_file in &tx.new_files {
         if !old_set.contains(&new_file.path.to_ascii_lowercase())
-            && let Err(err) = remove_file_if_present(&tx.install_dir.join(&new_file.path))
+            && let Err(err) = remove_file_if_present(&join_rel(&tx.install_dir, &new_file.path))
         {
             first_error.get_or_insert(err);
         }
     }
 
     for old in &tx.old_files {
-        let dst = tx.install_dir.join(&old.path);
+        let dst = join_rel(&tx.install_dir, &old.path);
         if file_matches(&dst, old) {
             continue;
         }
-        let bak = tx.prev_dir.join(&old.path);
+        let bak = join_rel(&tx.prev_dir, &old.path);
         if !file_matches(&bak, old) {
             first_error.get_or_insert_with(|| {
                 io::Error::new(
@@ -1043,5 +1113,152 @@ mod tests {
             tx.tx_id = bad.into();
             assert!(!tx.is_valid(), "expected tx_id {bad:?} to be rejected");
         }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn verbatim_install_dir_with_cli_path_round_trips_tx_and_candidate_check() {
+        let (_root, data, mut tx, tx_file) = setup("verbatim-cli", true);
+        let install_verbatim = install_env::final_path(&tx.install_dir).unwrap();
+        let data_verbatim = install_env::final_path(&data).unwrap();
+        assert!(
+            install_verbatim.to_string_lossy().starts_with(r"\\?\"),
+            "expected verbatim path, got {install_verbatim:?}"
+        );
+        tx.install_dir = install_verbatim.clone();
+        tx.staged_dir = staged_build_dir(&data_verbatim, &tx.to_version);
+        tx.prev_dir = prev_dir(&data_verbatim);
+        tx.supervisor_path = supervisor_exe_path(&data_verbatim);
+
+        validate_roots(&data_verbatim, &install_verbatim).unwrap();
+        save_tx(&tx_file, &tx).unwrap();
+        let mut loaded = load_tx(&data_verbatim, &install_verbatim).unwrap().unwrap();
+        assert_eq!(loaded.tx_id, tx.tx_id);
+
+        swap_in(&mut loaded, &tx_file).unwrap();
+        assert_eq!(loaded.phase, TxPhase::Verifying);
+        assert_eq!(
+            fs::read(join_rel(&install_verbatim, CLI_PATH)).unwrap(),
+            NEW_CLI
+        );
+        assert!(crate::updater::startup::matches_candidate(
+            &loaded,
+            &loaded.tx_id,
+            TxPhase::Verifying,
+            &loaded.to_version,
+        ));
+
+        rollback_to_prev(&mut loaded, &tx_file).unwrap();
+        assert_eq!(
+            fs::read(join_rel(&install_verbatim, "powertamer.exe")).unwrap(),
+            OLD_CORE
+        );
+        assert!(!join_rel(&install_verbatim, CLI_PATH).exists());
+        assert!(!tx_file.exists());
+        assert_untouched_non_program_files(&install_verbatim);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn win32_junction_allowed_above_root_but_rejected_inside_install_dir() {
+        let root = TempDir::new("junction");
+        let real_parent = root.0.join("real");
+        let real_install = real_parent.join("install");
+        let real_data = real_parent.join("data");
+        let staged = real_data.join("updates").join("staged").join("0.2.0-dev.2");
+        let payload = staged_payload_dir(&staged);
+        fs::create_dir_all(real_install.join("journal")).unwrap();
+        fs::create_dir_all(real_install.join("config")).unwrap();
+        fs::create_dir_all(payload.join("cli")).unwrap();
+        fs::write(real_install.join("powertamer.exe"), OLD_CORE).unwrap();
+        fs::write(real_install.join("powertamer-ui.exe"), OLD_UI).unwrap();
+        fs::write(real_install.join("uninstall.exe"), b"uninstaller").unwrap();
+        fs::write(real_install.join("user-note.txt"), b"keep me").unwrap();
+        fs::write(
+            real_install.join("journal").join("session-1.json"),
+            b"journal-keep",
+        )
+        .unwrap();
+        fs::write(
+            real_install.join("config").join("general.json"),
+            b"config-keep",
+        )
+        .unwrap();
+        fs::write(payload.join("powertamer.exe"), NEW_CORE).unwrap();
+        fs::write(payload.join("powertamer-ui.exe"), NEW_UI).unwrap();
+        fs::write(join_rel(&payload, CLI_PATH), NEW_CLI).unwrap();
+
+        let ancestor_link = root.0.join("ancestor-junction");
+        let status = std::process::Command::new("cmd")
+            .args([
+                "/C",
+                "mklink",
+                "/J",
+                &ancestor_link.to_string_lossy(),
+                &real_parent.to_string_lossy(),
+            ])
+            .status()
+            .unwrap();
+        assert!(status.success(), "mklink /J for ancestor junction failed");
+
+        let j_install = ancestor_link.join("install");
+        let j_data = ancestor_link.join("data");
+        let j_staged = staged_build_dir(&j_data, "0.2.0-dev.2");
+        let j_tx_file = tx_path(&j_data);
+        let tx = Transaction {
+            schema_version: TX_SCHEMA_VERSION,
+            tx_id: "tx-junction".into(),
+            channel: TxChannel::Dev,
+            from_version: "0.2.0-dev.1".into(),
+            from_label: "v0.2.0-dev.1".into(),
+            to_version: "0.2.0-dev.2".into(),
+            to_label: "v0.2.0-dev.2".into(),
+            install_dir: j_install.clone(),
+            staged_dir: j_staged,
+            prev_dir: prev_dir(&j_data),
+            supervisor_path: supervisor_exe_path(&j_data),
+            config_backup_path: None,
+            old_files: Vec::new(),
+            new_files: vec![
+                rec("powertamer.exe", NEW_CORE),
+                rec("powertamer-ui.exe", NEW_UI),
+                rec(CLI_PATH, NEW_CLI),
+            ],
+            phase: TxPhase::Staging,
+            recovery_disposition: RecoveryDisposition::RollBack,
+            keep_awake_handoff: false,
+        };
+
+        // Ancestor junction above data_dir and install_dir must be accepted.
+        validate_roots(&j_data, &j_install).unwrap();
+        save_tx(&j_tx_file, &tx).unwrap();
+        let mut loaded = load_tx(&j_data, &j_install).unwrap().unwrap();
+        swap_in(&mut loaded, &j_tx_file).unwrap();
+        rollback_to_prev(&mut loaded, &j_tx_file).unwrap();
+        assert_untouched_non_program_files(&real_install);
+
+        // Junction inside install_dir\cli must be rejected.
+        let cli_link = real_install.join("cli");
+        let status = std::process::Command::new("cmd")
+            .args([
+                "/C",
+                "mklink",
+                "/J",
+                &cli_link.to_string_lossy(),
+                &real_install.join("journal").to_string_lossy(),
+            ])
+            .status()
+            .unwrap();
+        assert!(status.success(), "mklink /J for cli junction failed");
+
+        save_tx(&j_tx_file, &tx).unwrap();
+        assert!(validate_roots(&j_data, &j_install).is_err());
+        assert!(recover_incomplete_tx(&j_data, &j_install).is_err());
+        assert!(j_tx_file.exists());
+        assert_untouched_non_program_files(&real_install);
+
+        // Remove junctions explicitly before TempDir drops.
+        fs::remove_dir(&cli_link).unwrap();
+        fs::remove_dir(&ancestor_link).unwrap();
     }
 }

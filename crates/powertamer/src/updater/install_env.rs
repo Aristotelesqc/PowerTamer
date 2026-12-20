@@ -82,15 +82,45 @@ pub(crate) fn path_is_inside(candidate: &Path, root: &Path) -> bool {
     cand.starts_with(&base) && cand.as_bytes().get(base.len()) == Some(&b'\\')
 }
 
+fn is_on_updates_volume(install_final: &Path, data_dir: &Path) -> bool {
+    let updates = updates_dir(data_dir);
+    let updates_anchor = if updates.exists() {
+        updates.as_path()
+    } else {
+        data_dir
+    };
+    let Ok(updates_final) = final_path(updates_anchor) else {
+        return false;
+    };
+    matches!(same_volume(install_final, &updates_final), Ok(true))
+}
+
+/// Resolves the registered install folder from HKCU `InstallLocation` and checks volume
+/// alignment with `updates\` without creating write-probe files in `install_dir`.
+pub(crate) fn resolve_registered_install_dir(
+    data_dir: &Path,
+    registry: &dyn UninstallRegistry,
+) -> Option<PathBuf> {
+    let recorded = registry.read_install_location().ok()??;
+    let install_text = strip_wrapping_quotes(&recorded);
+    if install_text.is_empty() {
+        return None;
+    }
+    let install_dir = Path::new(install_text);
+    if !install_dir.is_absolute() {
+        return None;
+    }
+    let install_final = final_path(install_dir).ok()?;
+    is_on_updates_volume(&install_final, data_dir).then_some(install_final)
+}
+
 /// Verifies that `exe_path` sits in the folder recorded by `InstallLocation`, on the same volume
-/// as `updates\`, and that the folder is writable.
-///
-/// Separate from [`check_eligibility`] so an explicit ADR 0029 `local -> signed` transition can
-/// reuse the exact same folder checks.
-pub(crate) fn check_install_folder(
+/// as `updates\`, and (when `require_writable` is true) that the folder is writable.
+pub(crate) fn check_install_folder_with_probe(
     exe_path: &Path,
     data_dir: &Path,
     registry: &dyn UninstallRegistry,
+    require_writable: bool,
 ) -> InstallEligibility {
     let Some(exe_dir) = exe_path.parent() else {
         return InstallEligibility::Unavailable("not_installed");
@@ -110,22 +140,26 @@ pub(crate) fn check_install_folder(
     if normalize_for_compare(&exe_final) != normalize_for_compare(&install_final) {
         return InstallEligibility::Unavailable("not_installed");
     }
-    let updates = updates_dir(data_dir);
-    let updates_anchor = if updates.exists() {
-        updates.as_path()
-    } else {
-        data_dir
-    };
-    let Ok(updates_final) = final_path(updates_anchor) else {
-        return InstallEligibility::Unavailable("install_location_unsupported");
-    };
-    if !matches!(same_volume(&install_final, &updates_final), Ok(true)) {
+    if !is_on_updates_volume(&install_final, data_dir) {
         return InstallEligibility::Unavailable("install_location_unsupported");
     }
-    if !is_dir_writable(&install_final) {
+    if require_writable && !is_dir_writable(&install_final) {
         return InstallEligibility::Unavailable("install_location_unsupported");
     }
     InstallEligibility::Eligible(install_final)
+}
+
+/// Verifies that `exe_path` sits in the folder recorded by `InstallLocation`, on the same volume
+/// as `updates\`, and that the folder is writable.
+///
+/// Separate from [`check_eligibility`] so an explicit ADR 0029 `local -> signed` transition can
+/// reuse the exact same folder checks.
+pub(crate) fn check_install_folder(
+    exe_path: &Path,
+    data_dir: &Path,
+    registry: &dyn UninstallRegistry,
+) -> InstallEligibility {
+    check_install_folder_with_probe(exe_path, data_dir, registry, true)
 }
 
 /// Checks full self-update eligibility: release channel (`stable`/`dev`) plus
