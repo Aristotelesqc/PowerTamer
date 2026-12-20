@@ -136,12 +136,22 @@ pub(crate) fn build_ref(manifest: &Manifest) -> BuildRef {
 /// Returns the verified manifest when a build is available, for the download step. A check that
 /// cannot start (another step runs) is refused with `update_in_progress` and changes nothing.
 pub(crate) fn run_check(
+    lock: &super::lock::UpdateLock,
     updater: &mut UpdaterState,
     transport: &mut dyn Transport,
     policy: &Policy,
     inputs: CheckInputs<'_>,
     now_utc: impl FnOnce() -> String,
 ) -> Result<Option<Box<Manifest>>, UpdateError> {
+    // Serialize against the exclusive installer even for a user-initiated check.
+    let _lease = lock.acquire_shared().map_err(|err| err.update_error())?;
+    if updater
+        .pending_channel()
+        .is_some_and(|old| old != channel_name(inputs.channel))
+    {
+        // The service must discard the previous channel's pending build first.
+        return Err(UpdateError::InProgress);
+    }
     updater
         .begin_check()
         .map_err(|refused| refused.update_error().unwrap_or(UpdateError::InProgress))?;
@@ -198,6 +208,12 @@ trusted comment: timestamp:1766016000\tfile:foreign.json\tprehashed
 nnXtY6khJeoV03phT49IIYD3ne5JDMb/oOtkWX5muVHQPlQZrIS76bG+1CcdG4yL/zspaUNbsU+sU5gL2mqqAw==";
 
     const NOW: &str = "2026-12-18T12:00:00Z";
+
+    fn lock() -> super::super::lock::UpdateLock {
+        super::super::lock::UpdateLock::new(Box::new(
+            crate::gate::test_support::FakeConfigLock::new(),
+        ))
+    }
 
     fn serve(channel: Channel, manifest: &str, signature: &str) -> Scripted {
         let (manifest_url, signature_url) = manifest_urls(channel);
@@ -463,6 +479,7 @@ nnXtY6khJeoV03phT49IIYD3ne5JDMb/oOtkWX5muVHQPlQZrIS76bG+1CcdG4yL/zspaUNbsU+sU5gL
         let mut updater = UpdaterState::new(None);
         let mut transport = serve(Channel::Stable, STABLE, STABLE_SIG);
         let manifest = run_check(
+            &lock(),
             &mut updater,
             &mut transport,
             &RELEASES,
@@ -485,6 +502,57 @@ nnXtY6khJeoV03phT49IIYD3ne5JDMb/oOtkWX5muVHQPlQZrIS76bG+1CcdG4yL/zspaUNbsU+sU5gL
     }
 
     #[test]
+    fn checking_during_install_does_not_touch_the_network_or_state() {
+        let lock = lock();
+        let install = lock.acquire_exclusive().unwrap();
+        let mut state = UpdaterState::default();
+        let running = SemVer::parse("0.2.0").unwrap();
+        let mut transport = serve(Channel::Stable, STABLE, STABLE_SIG);
+        assert_eq!(
+            run_check(
+                &lock,
+                &mut state,
+                &mut transport,
+                &RELEASES,
+                inputs(&running, &State::default(), &[KEY]),
+                || NOW.into()
+            )
+            .unwrap_err(),
+            UpdateError::InProgress
+        );
+        assert_eq!(state, UpdaterState::default());
+        drop(install);
+        let offer = run_check(
+            &lock,
+            &mut state,
+            &mut transport,
+            &RELEASES,
+            inputs(&running, &State::default(), &[KEY]),
+            || NOW.into(),
+        )
+        .unwrap()
+        .unwrap();
+        state.begin_download(offer.archive.size_bytes).unwrap();
+        state.record_progress(offer.archive.size_bytes).unwrap();
+        state.finish_download().unwrap();
+        state.finish_verification().unwrap();
+        let mut transport = serve(Channel::Stable, STABLE, STABLE_SIG);
+        assert!(
+            run_check(
+                &lock,
+                &mut state,
+                &mut transport,
+                &RELEASES,
+                inputs(&running, &State::default(), &[KEY]),
+                || NOW.into()
+            )
+            .unwrap()
+            .is_none()
+        );
+        assert_eq!(state.phase(), Phase::Staged);
+    }
+
+    #[test]
     fn run_check_reports_failures_and_keeps_the_last_check_time() {
         let running = SemVer::parse("0.2.0").unwrap();
         let state = State::default();
@@ -492,6 +560,7 @@ nnXtY6khJeoV03phT49IIYD3ne5JDMb/oOtkWX5muVHQPlQZrIS76bG+1CcdG4yL/zspaUNbsU+sU5gL
         let mut transport = Scripted::default();
         assert_eq!(
             run_check(
+                &lock(),
                 &mut updater,
                 &mut transport,
                 &RELEASES,
@@ -514,6 +583,7 @@ nnXtY6khJeoV03phT49IIYD3ne5JDMb/oOtkWX5muVHQPlQZrIS76bG+1CcdG4yL/zspaUNbsU+sU5gL
         let mut transport = Scripted::default();
         assert_eq!(
             run_check(
+                &lock(),
                 &mut updater,
                 &mut transport,
                 &RELEASES,

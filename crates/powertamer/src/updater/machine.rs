@@ -232,6 +232,13 @@ impl UpdaterState {
         self.target.as_ref()
     }
 
+    pub(super) fn pending_channel(&self) -> Option<&str> {
+        self.target
+            .as_ref()
+            .or(self.retained.as_ref())
+            .map(|build| build.channel.as_str())
+    }
+
     pub(crate) fn last_checked_at_utc(&self) -> Option<&str> {
         self.last_checked_at_utc.as_deref()
     }
@@ -372,7 +379,8 @@ impl UpdaterState {
         if !matches!(
             self.phase,
             Phase::Available | Phase::Downloading | Phase::Verifying | Phase::Staged
-        ) {
+        ) && !(self.phase == Phase::Error && self.retained.is_some())
+        {
             return Err(self.invalid("discard"));
         }
         self.retained = None;
@@ -602,26 +610,23 @@ mod tests {
         state
             .finish_check(CheckOutcome::Available(new.clone()), NOW.into())
             .unwrap();
-        {
-            let mut trial = state;
-            trial.begin_download(10).unwrap();
-            assert_eq!(trial.target(), Some(&new));
-            trial.record_progress(10).unwrap();
-            trial.finish_download().unwrap();
-            assert_eq!(trial.target(), Some(&new));
-            let mut failed = trial.clone();
-            failed.fail(UpdateError::ArchiveInvalid).unwrap();
-            assert_eq!(failed.phase(), Phase::Error);
-            failed.clear().unwrap();
-            assert_eq!(failed.phase(), Phase::Staged);
-            assert_eq!(failed.target(), Some(&old));
-            trial.finish_verification().unwrap();
-            trial.begin_check().unwrap();
-            trial
-                .finish_check(CheckOutcome::UpToDate, NOW.into())
-                .unwrap();
-            assert_eq!(trial.target(), Some(&new));
-        }
+        state.begin_download(10).unwrap();
+        assert_eq!(state.target(), Some(&new));
+        state.record_progress(10).unwrap();
+        state.finish_download().unwrap();
+        assert_eq!(state.target(), Some(&new));
+        let mut failed = state.clone();
+        failed.fail(UpdateError::ArchiveInvalid).unwrap();
+        assert_eq!(failed.phase(), Phase::Error);
+        failed.clear().unwrap();
+        assert_eq!(failed.phase(), Phase::Staged);
+        assert_eq!(failed.target(), Some(&old));
+        state.finish_verification().unwrap();
+        state.begin_check().unwrap();
+        state
+            .finish_check(CheckOutcome::UpToDate, NOW.into())
+            .unwrap();
+        assert_eq!(state.target(), Some(&new));
     }
 
     #[test]

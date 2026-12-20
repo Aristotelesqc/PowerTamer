@@ -312,6 +312,23 @@ fn remove_if_present(path: &Path) -> io::Result<()> {
     }
 }
 
+/// On a committed channel change, forget the old offer and its fallback even if a
+/// locked file survives cleanup. No directory alone authorizes installation.
+pub(crate) fn discard_other_channel(
+    updater: &mut UpdaterState,
+    data_dir: &Path,
+    selected: super::manifest::Channel,
+) -> Result<(), UpdateError> {
+    if updater
+        .pending_channel()
+        .is_some_and(|old| old != super::check::channel_name(selected))
+    {
+        updater.discard().map_err(|_| UpdateError::InProgress)?;
+        remove_if_present(&staged_dir(data_dir)).map_err(|e| StageError::Io(e).update_error())?;
+    }
+    Ok(())
+}
+
 /// Runs [`stage`] through `updater`: `available` → `downloading` → `verifying` → `staged`, or
 /// `error` with the failure's code.
 pub(crate) fn run_stage(
@@ -323,6 +340,9 @@ pub(crate) fn run_stage(
     persisted: &mut PersistedState,
     publish: &mut dyn FnMut(&UpdaterState),
 ) -> Result<PathBuf, UpdateError> {
+    if updater.target() != Some(&super::check::build_ref(manifest)) {
+        return Err(UpdateError::InProgress);
+    }
     updater
         .begin_download(manifest.archive.size_bytes)
         .map_err(|refused| refused.update_error().unwrap_or(UpdateError::InProgress))?;
@@ -751,6 +771,144 @@ mod tests {
             UpdateError::ArchiveInvalid
         );
         assert_untouched(&dir, &persisted);
+    }
+
+    fn offer(updater: &mut UpdaterState, manifest: &Manifest) {
+        updater.begin_check().unwrap();
+        updater
+            .finish_check(
+                super::super::machine::CheckOutcome::Available(super::super::check::build_ref(
+                    manifest,
+                )),
+                "2026-12-18T12:00:00Z".into(),
+            )
+            .unwrap();
+    }
+
+    fn replace(
+        dir: &TempDir,
+        updater: &mut UpdaterState,
+        persisted: &mut PersistedState,
+        manifest: &Manifest,
+        bytes: &[u8],
+    ) -> Result<PathBuf, UpdateError> {
+        offer(updater, manifest);
+        run_stage(
+            updater,
+            &mut Scripted::default().body(URL, bytes),
+            &RELEASES,
+            manifest,
+            &dir.0,
+            persisted,
+            &mut |_| {},
+        )
+    }
+
+    #[test]
+    fn only_verified_replacement_retires_the_staged_build_and_raises_marks() {
+        let dir = TempDir::new("replace");
+        let archive = good_zip();
+        let mut manifest = manifest_for(&archive);
+        let mut state = UpdaterState::default();
+        let mut persisted = PersistedState::default();
+        let old = replace(&dir, &mut state, &mut persisted, &manifest, &archive).unwrap();
+        let marks = persisted.clone();
+        let path = store::state_path(&dir.0);
+        manifest.version = "0.4.0".into();
+        manifest.label = "v0.4.0".into();
+        manifest.published_at_utc = "2026-12-19T00:00:00Z".into();
+        for (served, candidate, code) in [
+            (&archive[1..], &manifest, UpdateError::ChecksumMismatch),
+            (
+                &b"bad"[..],
+                &Manifest {
+                    version: "0.4.0".into(),
+                    ..manifest_for(b"bad")
+                },
+                UpdateError::ArchiveInvalid,
+            ),
+        ] {
+            assert_eq!(
+                replace(&dir, &mut state, &mut persisted, candidate, served),
+                Err(code)
+            );
+            assert_eq!(state.phase(), Phase::Error);
+            state.clear().unwrap();
+            assert_eq!(state.phase(), Phase::Staged);
+            assert_eq!(state.target().unwrap().version, "0.3.0");
+            assert_eq!(fs::read(old.join("powertamer.exe")).unwrap(), CORE);
+            assert_eq!(store::load(&path).unwrap(), marks);
+        }
+        let new = replace(&dir, &mut state, &mut persisted, &manifest, &archive).unwrap();
+        assert!(!old.exists());
+        assert_eq!(fs::read(new.join("powertamer.exe")).unwrap(), CORE);
+        assert_eq!(state.target().unwrap().version, "0.4.0");
+        assert_ne!(persisted, marks);
+        assert_eq!(store::load(&path).unwrap(), persisted);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn locked_old_file_after_marks_does_not_resurrect_a_stale_build() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let dir = TempDir::new("locked-old");
+        let bytes = good_zip();
+        let mut manifest = manifest_for(&bytes);
+        let mut state = UpdaterState::default();
+        let mut persisted = PersistedState::default();
+        let old = replace(&dir, &mut state, &mut persisted, &manifest, &bytes).unwrap();
+        let held = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(old.join("powertamer.exe"))
+            .unwrap();
+        manifest.version = "0.4.0".into();
+        manifest.label = "v0.4.0".into();
+        assert_eq!(
+            replace(&dir, &mut state, &mut persisted, &manifest, &bytes),
+            Err(UpdateError::FileError)
+        );
+        state.clear().unwrap();
+        assert_eq!(state.phase(), Phase::Idle);
+        assert!(state.target().is_none());
+        drop(held);
+        let mut restarted = store::load(&store::state_path(&dir.0)).unwrap();
+        assert_eq!(
+            restarted
+                .channel(Channel::Stable)
+                .highest_accepted_version
+                .as_deref(),
+            Some("0.4.0")
+        );
+        let mut state = UpdaterState::default();
+        replace(&dir, &mut state, &mut restarted, &manifest, &bytes).unwrap();
+        assert!(!old.exists());
+        assert_eq!(state.phase(), Phase::Staged);
+    }
+
+    #[test]
+    fn channel_change_discards_the_hidden_fallback_even_after_failure() {
+        let dir = TempDir::new("channel");
+        let bytes = good_zip();
+        let mut manifest = manifest_for(&bytes);
+        let mut state = UpdaterState::default();
+        let mut persisted = PersistedState::default();
+        let old = replace(&dir, &mut state, &mut persisted, &manifest, &bytes).unwrap();
+        discard_other_channel(&mut state, &dir.0, Channel::Stable).unwrap();
+        assert!(old.exists());
+        manifest.version = "0.4.0".into();
+        assert!(replace(&dir, &mut state, &mut persisted, &manifest, &bytes[1..]).is_err());
+        discard_other_channel(&mut state, &dir.0, Channel::Dev).unwrap();
+        assert!(!old.exists());
+        assert_eq!(state.phase(), Phase::Idle);
+        assert_eq!(state.pending_channel(), None);
+        assert_eq!(
+            persisted
+                .channel(Channel::Stable)
+                .highest_accepted_version
+                .as_deref(),
+            Some("0.3.0")
+        );
     }
 
     #[test]
