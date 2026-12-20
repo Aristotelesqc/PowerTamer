@@ -1,33 +1,52 @@
 # PowerTamer — Product Vision
 
-> **Document role:** This is the long-term product vision for PowerTamer — the *why*, the *what*, and the boundaries that guide every design decision. It is **not** a second backlog, a low-level spec, a release schedule or an authorization to write hardware settings.
->
-> * For accepted architectural decisions, see [`docs/adr/DECISIONS.md`](adr/DECISIONS.md) and [`docs/adr/README.md`](adr/README.md). Individual ADRs are authoritative.
-> * For current module design and rules, see [`docs/spec.md`](spec.md).
-> * For sequencing and open work, see [`docs/roadmap.md`](roadmap.md) and [`BACKLOG.md`](https://github.com/Aristotelesqc/PowerTamer/blob/backlog/BACKLOG.md).
->
-> RenderRail, the graphical development harness, has its own separate vision in [`apps/ui/harness/VISION.md`](../apps/ui/harness/VISION.md).
+## About this document
+
+This document describes the long-term vision for PowerTamer: who it is intended for, the problems it seeks to solve, the principles that guide its development, what it aspires to become, and how it broadly intends to achieve its goals.
+
+For current and prospective users, it offers a deeper understanding of PowerTamer than the README can provide, helping them determine whether the application and its philosophy are relevant to their needs.
+
+For contributors, developers, and AI agents involved in the project's evolution, it provides the broader context needed to evaluate ideas, make informed contributions, and exercise sound judgment beyond individual specifications and implementation tasks.
+
+It is neither a technical specification, a promotional document, nor a substitute for the project backlog. Technical details are included when they help explain an idea, establish its feasibility, or illuminate an important trade-off.
+
+Every proposed capability or research direction described here should have a corresponding backlog entry. The vision explains these ideas in the context of the product as a whole, the backlog tracks their development, and the Architectural Decision Records (ADRs) document the decisions governing their implementation.
+
+This vision extends beyond any individual release. It encompasses established directions, planned capabilities, and exploratory ideas without treating them as equally settled or promising their eventual implementation. It is not a release schedule, does not establish new normative engineering requirements, and does not authorize hardware changes.
+
+It is expected to evolve as the software takes shape, new possibilities emerge, and real-world use challenges its assumptions.
+
+For further reading:
+
+* Accepted architectural decisions: [ADR index](adr/README.md) and [decisions digest](adr/DECISIONS.md). Individual ADRs are authoritative; the digest is a navigation aid.
+* Current product design and rules: [specification](spec.md).
+* Provisional delivery direction and open work: [roadmap](roadmap.md) and [backlog](https://github.com/Aristotelesqc/PowerTamer/blob/backlog/BACKLOG.md).
+
+RenderRail, the graphical development harness, has its own [vision](../apps/ui/harness/VISION.md).
 
 ---
 
 <a id="tldr"></a>
 ## TL;DR (30-Second Overview)
 
-**PowerTamer** is a lightweight, local-first Windows 11 control layer built in Rust for powerful, always-on PCs. Its motto is simple: **patch what Windows already does — more granularly, more reliably, and without getting in your way.**
+**PowerTamer** is a lightweight, local-first Windows 11 application for managing how a PC behaves under different conditions. It builds on existing Windows capabilities, complements specialized hardware utilities, and allows otherwise independent components of the system to work together when useful.
 
-* **Who it is for:** Desktop, workstation, and power users who want a fast PC that stays silent and low-power when they step away, wakes instantly when they return, stays reachable remotely (Moonlight/Sunshine, SSH, remote coding agents) even across unattended reboots, and never fights with tools they already trust.
+* **Who it is for:** Desktop, workstation, and power users who want their PC to remain responsive when they need it, consume less power and make less noise when idle, or stay reachable through unattended work and reboots. It is also for people who simply need better control of one particular aspect of their system, such as displays, process rules, or cooling.
 * **How it behaves:** Every domain (displays, CPU & process rules, GPU, cooling, lighting, automation) is **opt-in and useful on its own**. Nothing turns on silently. Safety, recovery, and security stay on permanently.
-* **How it runs:** One tiny, unprivileged Rust core (`powertamer.exe`) with a native tray icon; a clean Windows 11 desktop UI (Tauri + Svelte, zero Electron) that **exits completely when closed**; an on-demand elevated helper only for privileged hardware writes; and a thin CLI (`pwrtmr.exe`) for scripting and automation.
-* **What it guarantees:** **Local-first: no account, no cloud service, no telemetry, works offline.** Network use is limited to update checks (configurable down to manual) and features the user opts into. Multilingual-ready from day one, shipping natively in **English and French**. Coexists by default with Process Lasso, Fan Control, OpenRGB, and PowerToys Awake — yielding rather than fighting.
+* **How it runs:** One lightweight, unprivileged Rust core (`powertamer.exe`) with a native tray icon; a clean Windows 11 desktop UI (Tauri + Svelte, zero Electron) that **exits completely when closed**; an on-demand elevated helper only for privileged hardware writes; and a thin CLI (`pwrtmr.exe`) for scripting and automation.
+* **Guiding commitments:** **Local-first: no account, no cloud service, no telemetry, works offline.** Network use is limited to update checks (configurable down to manual) and features the user opts into. Multilingual-ready from day one, shipping natively in **English and French**. Coexists by default with Process Lasso, Fan Control, OpenRGB, and PowerToys Awake — yielding rather than fighting.
 
 ### Maturity legend used in this document
 
 | Badge | Meaning |
 | :--- | :--- |
-| **`In place`** | Already implemented in `dev` (or covered by early releases). |
-| **`Decided / Planned`** | Grounded in accepted ADRs and/or active backlog issues. |
-| **`Exploratory`** | High-value direction we want to investigate carefully before committing to an ADR. |
-| **`Non-goal`** | Deliberately out of scope so PowerTamer stays focused, safe, and reliable. |
+| **`In place`** | Implemented in the development branch; not necessarily release-validated. |
+| **`Decided`** | Established through an accepted ADR. |
+| **`Planned`** | Intended functionality tracked in the backlog; design and implementation may still be open. |
+| **`Exploratory`** | An idea requiring further research or evaluation. |
+| **`Non-goal`** | Deliberately outside the product's scope. |
+
+A section may combine statuses when its capabilities are at different stages of maturity. A planned or exploratory direction is not a release commitment.
 
 ---
 
@@ -57,16 +76,18 @@
 <a id="the-real-problem"></a>
 ## 1. The Real Problem & A Day with PowerTamer
 
-> **In short:** Modern Windows 11 desktops are terrible at being both *always reachable* and *quietly efficient*. PowerTamer fills the gap between full-power S0 and sleep without forcing you to abandon the specialist tools you already like.
+> **In short:** Windows 11 desktops can be difficult to keep both *always reachable* and *quietly efficient*. PowerTamer addresses the gap between ordinary unattended operation in S0 and system sleep, without requiring users to abandon their preferred specialist tools.
 >
-> **Why this exists:** PowerTamer started from a real hardware annoyance on the owner's reference PC (an example, not a target): an ASUS PA278QV DisplayPort monitor that repeatedly hot-plugged about every 8.7 seconds whenever Windows tried to turn displays off, scrambling windows and burning power. Solving that cleanly exposed a much bigger problem — Windows treats desktop power management as a blunt on/off switch, while third-party suites fight each other, run bloated background daemons, and break when you least expect it.
+> **Why this exists:** PowerTamer started from a real hardware annoyance on the owner's reference PC (an example, not a target): an ASUS PA278QV DisplayPort monitor that repeatedly hot-plugged about every 8.7 seconds whenever Windows tried to turn displays off, scrambling windows and burning power. Solving that problem exposed a broader one: Windows provides separate controls for different aspects of power management, but offers limited ways to coordinate them across operating contexts. Third-party utilities can fill individual gaps while introducing overlapping controls, duplicated background work, or conflicts.
 
 ### Four everyday moments PowerTamer is designed around
 
+These scenarios describe the intended experience on supported hardware with the relevant capabilities enabled and available. They include planned and exploratory features, rather than a list of what is already implemented.
+
 1. **Stepping away for coffee (or overnight):** You leave your desk. Instead of leaving your PC idling at full power with bright screens and noisy fans — or putting it into S3/S0ix sleep and breaking SSH, downloads, and remote access — PowerTamer steps smoothly through `Active` → `Away` → `Drowsy`. Monitors turn off safely over DDC/CI without DisplayPort hot-plug loops, refresh rates step down, CPU and GPU ceilings tighten, and RGB turns off. Move the mouse, and your desktop comes right back.
 2. **Gaming or heavy builds without babysitting:** You launch a game protected by kernel anti-cheat, or kick off a 30-minute compile and walk away. PowerTamer never pokes protected game binaries (preferring to corral background clutter onto E-cores / `EcoQoS`), and when sustained compute runs while you are away from the keyboard, it keeps CPU/GPU headroom available in `Away` **without waking your physical monitors**.
-3. **Working or gaming remotely — even after a 3 AM Windows Update:** From the couch or on the road, you stream a game with Moonlight/Sunshine (physical monitors stay off under a streaming lease) or connect to remote coding agents (Claude Code, Codex, Antigravity, SSH). If Windows reboots overnight, PowerTamer aims to resume cleanly and — only when explicitly configured — relaunch your allowlisted IDEs and remote agent bridges once, so you aren't locked out until you walk back to your desk.
-4. **A sudden power flicker on UPS:** Power goes out at home and your desktop's USB UPS switches to battery. PowerTamer detects the battery state, tightens CPU/GPU power ceilings, blanks displays, and stretches your UPS runtime so you have time to save work or shut down cleanly.
+3. **Working or gaming remotely — even after a 3 AM Windows Update:** From the couch or on the road, you stream a game with Moonlight/Sunshine (PowerTamer refrains from waking physical monitors under a streaming lease) or connect to remote coding agents (Claude Code, Codex, Antigravity, SSH). If Windows reboots overnight, PowerTamer aims to resume cleanly and — only when explicitly configured — relaunch your allowlisted IDEs and remote agent bridges once, so you aren't locked out until you walk back to your desk.
+4. **A sudden power flicker on UPS:** Power goes out at home and your desktop's USB UPS switches to battery. PowerTamer could detect the battery state, reduce supported CPU/GPU power ceilings, and turn off opted-in displays to extend UPS runtime when conditions allow, giving you more time to save work or shut down cleanly.
 
 **Anchors:** [README](../README.md) · [`spec.md`](spec.md)
 
@@ -77,7 +98,7 @@
 
 > **In short:** Three clean layers — standalone opt-in modules, a mandatory safety/observability core, and optional cross-domain orchestration — guided by one rule: everything is optional except safety, recovery, and security.
 >
-> **Why this exists:** All-in-one PC suites fail because they force you to adopt everything at once and silently hijack settings you didn't ask them to touch. Single-purpose utilities fail because they can't coordinate when you actually *do* want displays, power limits, fans, and lighting to react to the same context.
+> **Why this exists:** An integrated suite loses much of its appeal if users have to adopt every module at once or give up tools they already trust. Conversely, independent utilities may work well individually without being able to coordinate displays, power limits, fans, and lighting when the machine's context changes.
 
 ### Founding rules
 
@@ -89,8 +110,8 @@
 ### The three-layer design
 
 1. **Bottom-up standalone modules (`Decided / Planned`):** Each domain (Keep-awake, Displays, Processor & Process Rules, Graphics, Cooling & Sensors, Lighting) delivers clear value by itself. If you only want reliable DisplayPort monitor control or persistent process rules, you never have to touch tiers or cooling.
-2. **Mandatory cross-cutting foundation (`In place` / `Decided`):** Shared across every module: lightweight Rust runtime, ownership detection, crash-safe per-domain recovery, demand-driven event-first telemetry, strict privilege boundaries, and plain-language explainability (*"Who controls what / Why?"*).
-3. **Optional top-down orchestration (`Decided / Planned`):** When you *do* enable multiple domains, PowerTamer coordinates them deterministically through presence tiers (`Active` / `Away` / `Drowsy`), composable profiles, schedules, power-source states, and remote-streaming leases. One shared profile resolver composes named, typed partial profiles: omitted fields inherit rather than reset, precedence is deterministic per setting, conflicts and skipped values are shown, and a dry-run preview comes before any write ([ADR 0014](adr/0014-profiles.md), [#59](https://github.com/Aristotelesqc/PowerTamer/issues/59)).
+2. **Mandatory cross-cutting foundation (`In place` / `Decided` / `Planned`):** Every module shares a lightweight Rust runtime, ownership awareness, domain-appropriate recovery, event-driven and demand-driven telemetry, strict privilege boundaries, and a common approach to explainability (*"Who controls what / Why?"*). Disabled modules should add no continuous sampling or new policy writes; discovery, shared data requested by other features, and authorized recovery may still be needed.
+3. **Optional top-down orchestration (`Decided / Planned`):** Contextual tiers (`Active` / `Away` / `Drowsy`), schedules, profiles, power-source states, and remote-streaming leases can coordinate multiple domains, but they can also serve independent needs. Someone who wants scheduled keep-awake or contextual monitor management should not need to adopt unrelated modules. When several domains are combined, profiles let users compose and reuse settings: unspecified values inherit rather than reset, precedence is consistent, and previews explain conflicts and skipped settings before changes are authorized ([ADR 0014](adr/0014-profiles.md), [#59](https://github.com/Aristotelesqc/PowerTamer/issues/59)).
 
 ```mermaid
 flowchart TB
@@ -140,7 +161,7 @@ flowchart TB
 <a id="trust-safety-coexistence"></a>
 ## 3. Trust, Safety, Coexistence & Explainability
 
-> **In short:** PowerTamer earns trust by proving what it *would* do before touching hardware, yielding whenever another tool owns a resource, detecting silent background interference, and recovering cleanly from crashes.
+> **In short:** PowerTamer aims to earn trust by showing what it *would* do before making changes, respecting other tools' ownership, detecting background interference where possible, and providing recovery appropriate to each kind of setting.
 >
 > **Why this exists:** PC enthusiasts already run specialized tools they trust (Fan Control, Process Lasso, OpenRGB, OEM utilities) and have been burned by apps that leave monitors black, power plans stuck, or fans frozen after a crash. Trust has to be architectural, not promised in marketing copy.
 
@@ -150,15 +171,19 @@ flowchart TB
   * *Known or declared:* resources in PowerTamer's own journal, or held by an explicitly detected tool.
   * *Observed:* ownership inferred from running processes, services, or configuration.
   * *Verifiable vs. opaque:* some controls allow reliable read-back; others are write-only or cannot be verified after writing.
-  * *Unknown origin:* changes whose author cannot be identified — shown honestly as *unknown*, and PowerTamer yields rather than overwrite.
-* **Active contention & drift detection (`Decided` for CPU power plan → `Planned` cross-domain):** Knowing what is installed isn't enough when OEM background services (Armoury Crate, MSI Center, Gigabyte Control Center, GPU drivers) quietly overwrite settings behind your back. Already established for PowerTamer's own Windows Power Scheme (if another actor switches the active plan, PowerTamer stops managing power until its scheme is selected again, and says so — [ADR 0016 §7](adr/0016-persistent-mutations.md)), this principle generalizes across domains: **if an external actor repeatedly overwrites a PowerTamer-owned setting, stop fighting immediately and surface the conflict cleanly** ([#420](https://github.com/Aristotelesqc/PowerTamer/issues/420)).
+  * *Unknown origin:* changes whose author cannot be identified, shown honestly as *unknown*, with PowerTamer yielding rather than overwriting.
+
+  Coexistence need not mean choosing a single tool for an entire domain. Where control is reliably independent, users should be able to divide responsibilities between applications. For example, PowerTamer might manage a GPU's fans while another utility manages its other settings. Where independence or ownership cannot be established reliably, PowerTamer yields.
+* **Active contention & drift detection (`Decided` for CPU power plan → `Planned` cross-domain):** Knowing what is installed isn't enough when OEM background services (Armoury Crate, MSI Center, Gigabyte Control Center, GPU drivers) quietly overwrite settings behind your back. Already established for PowerTamer's own Windows Power Scheme (if another actor switches the active plan, PowerTamer stops managing power until its scheme is selected again, and says so — [ADR 0016 §7](adr/0016-persistent-mutations.md)), this principle generalizes across domains: **when competing software repeatedly changes a setting PowerTamer manages, recognize the conflict, stop enforcing that setting, and make the situation visible to the user** ([#420](https://github.com/Aristotelesqc/PowerTamer/issues/420)).
 * **Observation mode (`would-apply`) (`Planned`):** Before granting write control, you can run PowerTamer — globally or per module — in observation mode to inspect the exact actions it *would* take in real conditions. Ownership, safety, and eligibility are checked **first**, so a policy that would yield or be blocked says why instead of claiming it would apply. The observation gate sits immediately before any new policy write: it blocks new writes, keeps journal-authorized recovery available, leaves an explicit user keep-awake independent, and **never replays recorded decisions on exit** — the next decision is computed fresh ([#135](https://github.com/Aristotelesqc/PowerTamer/issues/135)).
 * **First-Run Discovery Scan (`Planned`):** Because every module starts disabled, onboarding must never feel like an empty cockpit. On first launch, a read-only discovery scan maps your hardware (CPU topology, GPUs, DDC/CI monitors, UPS, existing tools) into an immediate **"Who controls what"** view and offers safe, one-click `would-apply` previews tailored to your machine ([#418](https://github.com/Aristotelesqc/PowerTamer/issues/418)).
-* **"Who controls what / Why?" + Event Timeline (`Planned`):** At any moment, you can inspect which tool owns each resource and *which exact rule won* (deterministic precedence trace, [#136](https://github.com/Aristotelesqc/PowerTamer/issues/136)). Alongside the live snapshot, a lightweight, event-only **decision & wake timeline ("flight recorder")** — recording only transitions, inhibitors, drift detections, and wakes, with no polling — answers retrospective questions like *"What woke my PC at 3:14 AM?"* or *"Why didn't it enter Drowsy last night?"* ([#419](https://github.com/Aristotelesqc/PowerTamer/issues/419)).
-* **Crash-safe, per-domain recovery (`In place` / `Decided`):** PowerTamer rejects naive blanket restores that overwrite deliberate manual changes. Every mutation is categorized by persistence class and backed by atomic write-ahead journaling ([ADR 0005](adr/0005-mutation-journal.md), [ADR 0016](adr/0016-persistent-mutations.md)). On restart after a crash, PowerTamer restores **only** what it still owns and what remains unchanged since its last verified write. Recovery follows each domain's physics:
+* **"Who controls what / Why?" + Event Timeline (`Planned`):** Users should be able to understand who controls a resource, where that can be established, and which rule determined the outcome ([#136](https://github.com/Aristotelesqc/PowerTamer/issues/136)). Alongside the live snapshot, a lightweight, event-only **decision & wake timeline ("flight recorder")** — recording only transitions, inhibitors, drift detections, and wakes, with no polling — helps answer retrospective questions like *"What was observed when my PC woke at 3:14 AM?"* or *"Why didn't it enter Drowsy last night?"* ([#419](https://github.com/Aristotelesqc/PowerTamer/issues/419)).
+
+  Every module should be designed with explainability in mind from the outset. Users should be able to understand what PowerTamer intended to do, what it actually did, whether the action succeeded, and why it may have chosen not to act. Another application's ownership, a hardware setting that cannot be read back, or a lack of reliable information are meaningful outcomes to explain.
+* **Crash-safe, per-domain recovery (`In place` / `Decided`):** PowerTamer rejects naive blanket restores that overwrite deliberate manual changes. PowerTamer records its owned changes before making them when required and recovers only within the authority and verification rules of each domain ([ADR 0005](adr/0005-mutation-journal.md), [ADR 0016](adr/0016-persistent-mutations.md)). Recovery differs according to what is being controlled:
   * *Reversible OS policies* (power scheme, process rules): journaled, verified where observable, restored on disable, quit, crash or uninstall.
   * *Transient hardware* (DDC/CI power, fan speeds, GPU limits): hardware-appropriate verification, thermal floors, connector-scoped recovery ([ADR 0012](adr/0012-connector-scoped-monitor-recovery.md)).
-  * *External profiles* (OpenRGB): an owed-restore record; by default, a night-time restart, update or crash never turns the lights back on ([ADR 0032](adr/0032-openrgb-lighting-rules.md)).
+  * *External profiles* (OpenRGB): an owed-restore record; by default, PowerTamer does not turn the lights back on simply because it restarts after an update or crash ([ADR 0032](adr/0032-openrgb-lighting-rules.md)).
   * *Scoped interactive edits* (a monitor layout the user confirms): applied as the user asked, with **no automatic rollback** ([ADR 0030](adr/0030-monitor-layout-write.md)).
   * *Silicon tuning* (exploratory): a hang or reboot can stop the core before cleanup, so it needs its own pre-boot/post-reboot recovery research and ADR before any write ([#408](https://github.com/Aristotelesqc/PowerTamer/issues/408)).
 
@@ -197,7 +222,7 @@ flowchart TB
 
 > **In short:** One ultra-light unprivileged Rust core, a Tauri + Svelte UI that exits completely when closed, an on-demand elevated helper for privileged hardware writes, a thin contract-driven CLI, and clean extension hooks instead of core bloat.
 >
-> **Why this exists:** A power manager that wastes CPU cycles, holds hundreds of MB of Electron RAM, runs permanently as `SYSTEM`, or polls sensors every 200 ms defeats its own purpose.
+> **Why this exists:** A power manager defeats much of its purpose if its idle footprint is large or if it continuously samples data that nobody needs. A small resident core, an interface that runs only when opened, and narrowly scoped privilege are therefore part of the product's identity.
 
 ### Process & privilege model
 
@@ -207,15 +232,17 @@ flowchart TB
 * **No exploratory features in real mode (`Decided`):** The real interface only exposes verified, integrated capabilities. Exploratory designs live only in the isolated mock profiles until they are promoted ([ADR 0018](adr/0018-isolated-mock-instance.md), [ADR 0022](adr/0022-mock-profiles.md)).
 * **Tray (`In place` / `Planned`):** Tray interactions stay fast and lightweight, with planned single-click flyout, customizable tray composition, optional sensor tray icons, and mini-widgets ([#280](https://github.com/Aristotelesqc/PowerTamer/issues/280), [#172](https://github.com/Aristotelesqc/PowerTamer/issues/172), [#173](https://github.com/Aristotelesqc/PowerTamer/issues/173)).
 * **On-demand elevated helper (`Decided / Planned`):** Privileged actions (GPU limits, opt-in sensor/fan I/O) never elevate the core or UI. Instead, an explicitly enrolled **protected Program Files copy of the same `powertamer.exe`** is launched on demand via fixed Task Scheduler tasks. It exposes a closed, typed command surface, re-validates every request itself without trusting the core, and includes a dedicated minimal recovery-only role that can only return fans to firmware automatic control ([ADR 0007](adr/0007-elevated-helper.md)).
-* **Hardened local IPC (`In place` / `Decided`):** Core, UI, and CLI communicate over a versioned per-session named pipe protected by a user-SID DACL, local-only access, peer executable validation, and bounded framing ([ADR 0006](adr/0006-contracts-protocol-mock.md)).
+* **Hardened local IPC (`In place` / `Decided`):** Core, UI, and CLI communicate through a local, session-scoped channel that checks the identity of its clients and limits what requests can do ([ADR 0006](adr/0006-contracts-protocol-mock.md)).
 * **Signed self-updater (`Decided / Planned`):** Explicit update modes, channel selection, version pinning, safe downgrade, and code signing so updates never break trust or surprise you ([ADR 0009](adr/0009-releases-channels-updater.md), [ADR 0025](adr/0025-update-modes-pinning-downgrade.md), [ADR 0034](adr/0034-update-in-installer-folder.md), [ADR 0036](adr/0036-updater-staged-build-and-capability-names.md)).
 * **Alerts & opt-in mobile companion (`Planned`):** Optional local alert rules (temperature thresholds, monitor recovery issues, drift alerts, UPS on-battery) with an optional **Android companion app** for push notifications — strictly opt-in, so nothing leaves the PC for users who don't enable push delivery ([#175](https://github.com/Aristotelesqc/PowerTamer/issues/175), [#176](https://github.com/Aristotelesqc/PowerTamer/issues/176)).
 
-### Thin automation & extensibility escape hatch
+### Automation & extensibility
 
-* **Contract-aligned CLI (`Decided / Planned`):** `pwrtmr.exe` is a zero-logic interpreter over the exact same typed contracts as the UI (`key=value` and `--json`, stable exit codes, online over the local pipe or offline via `powertamer.exe --request`) ([ADR 0035](adr/0035-command-line-client.md), [#340](https://github.com/Aristotelesqc/PowerTamer/issues/340)).
+The desktop interface, system tray, command line, and possible future integrations are different ways of interacting with the same underlying application. PowerTamer's capabilities should be accessible to humans, scripts, automation systems, and AI agents without duplicating the engine or allowing any interface to bypass its safeguards.
+
+* **First-class command-line interface (`Decided / Planned`):** `pwrtmr.exe` gives advanced users, scripts, developers, and AI agents access to the same underlying capabilities as the graphical application. It can talk to a running core or invoke it for supported standalone operations; it does not make independent policy decisions. Maintaining functional parity between these interfaces is a design principle, with the exceptions defined in the ADR ([ADR 0035](adr/0035-command-line-client.md), [#340](https://github.com/Aristotelesqc/PowerTamer/issues/340)).
 * **Out-of-process extensions (`Exploratory`):** Rather than bloating the core with niche hardware controllers or smart-home integrations, PowerTamer aims to support an **opt-in, out-of-process hook/extension model** built on the same typed contract and capability boundary as the CLI. Extensions run outside the core and can never bypass safety, ownership, or recovery guardrails ([#423](https://github.com/Aristotelesqc/PowerTamer/issues/423)).
-* **Local MCP server (`Exploratory`):** An optional local `stdio` MCP surface exposing PowerTamer's typed state to local developer agents — strictly capability-scoped, defaulting to **read-only + `would-apply` proposals**, with explicit user approval required for any state-changing lease ([#395](https://github.com/Aristotelesqc/PowerTamer/issues/395)). **No LLM is ever embedded in PowerTamer's runtime**; daily control remains deterministic.
+* **Local MCP server (`Exploratory`):** An optional local `stdio` MCP interface for user-selected AI agents, starting with read-only access and potentially `would-apply` proposals. Any additional authority would require explicit user approval and a separate decision ([#395](https://github.com/Aristotelesqc/PowerTamer/issues/395)). **No LLM is ever embedded in PowerTamer's runtime**; daily control remains deterministic.
 
 **Anchors:** [`adr/DECISIONS.md`](adr/DECISIONS.md) (ADR 0001, 0002, 0006, 0007, 0009, 0013, 0021, 0023, 0025, 0034, 0035, 0036) · Issues [#24](https://github.com/Aristotelesqc/PowerTamer/issues/24), [#57](https://github.com/Aristotelesqc/PowerTamer/issues/57), [#172](https://github.com/Aristotelesqc/PowerTamer/issues/172), [#173](https://github.com/Aristotelesqc/PowerTamer/issues/173), [#175](https://github.com/Aristotelesqc/PowerTamer/issues/175), [#176](https://github.com/Aristotelesqc/PowerTamer/issues/176), [#280](https://github.com/Aristotelesqc/PowerTamer/issues/280), [#340](https://github.com/Aristotelesqc/PowerTamer/issues/340), [#395](https://github.com/Aristotelesqc/PowerTamer/issues/395), [#423](https://github.com/Aristotelesqc/PowerTamer/issues/423)
 
@@ -236,6 +263,8 @@ PowerTamer explicitly recognizes five distinct optimization axes that profiles c
 4. **Latency & Responsiveness:** Instant wake from `Away`/`Drowsy`, clean frame pacing, and keeping background noise away from foreground games or real-time audio.
 5. **Validated Peak Performance:** Full, repeatable throughput when you explicitly ask for it — including a temporary maximum-performance request ([#427](https://github.com/Aristotelesqc/PowerTamer/issues/427)).
 
+**Performance-relative objectives (`Exploratory`):** Users may know how much performance they are willing to sacrifice for a cooler, quieter, or more energy-efficient machine, but have little idea which power limits or frequency settings would achieve that result. PowerTamer could eventually let users express an acceptable measured performance loss relative to a qualified baseline and explore configurations that satisfy this preference on their own hardware, rather than relying on universal assumptions ([#408](https://github.com/Aristotelesqc/PowerTamer/issues/408)).
+
 ### Honest power measurement & the Idle Power Audit
 
 * **Idle Power / "Power Vampire" Audit (`Planned`):** A read-only diagnostic checklist that helps uncover *why* a desktop refuses to idle low — inspecting package C-state residency, GPU P-states (such as high-refresh multi-monitor VRAM lock), timer-resolution offenders, PCIe ASPM, active `powercfg /requests`, and recent wake sources. It starts as a reproducible procedure in the validation guide, then becomes an in-app projection ([#152](https://github.com/Aristotelesqc/PowerTamer/issues/152)).
@@ -255,14 +284,14 @@ PowerTamer explicitly recognizes five distinct optimization axes that profiles c
 >
 > **Why this exists:** An "always-on" PC fails the moment a background build gets throttled to a crawl, a remote mouse movement lights up bedroom monitors, a power outage drains the UPS in 6 minutes, or a 3 AM Windows Update leaves PowerTamer and your remote dev tools offline.
 
-* **Event-driven tier state machine (`Decided / Planned`):** Transitions across `Active`, `Away`, and `Drowsy` from local idle time, session lock, input origin classification (`probable_local` vs. remote/injected so remote sessions never wake physical monitors), OS presentation/display inhibitors, and **sustained compute load** ("Busy-Idle": SSH, local agents, compiles, or renders pull `Drowsy` back to `Away` to restore compute headroom **without turning physical monitors on**). A tier expresses policy intent, never proof of applied hardware state.
-* **Deterministic precedence & composable policy layers (`Decided / Planned`):** Clear control precedence (`Shutdown > Disabled > Pause > Manual override > Remote-stream lease > Automatic`, with ownership yields honored at every level) combined with three inspectable policy layers (`hardware_baseline`, `per_process_policy`, transient `tier_policy`), named modes, and remote-streaming leases (monitors off while streaming; PowerTamer itself never wakes physical panels, without claiming to stop wakes by Windows or other software).
+* **Event-driven tier state machine (`Decided / Planned`):** Transitions across `Active`, `Away`, and `Drowsy` from local idle time, session lock, distinguishing likely local input from known remote or injected input so PowerTamer does not wake physical monitors in response to remote streaming, OS presentation/display inhibitors, and **sustained compute load** ("Busy-Idle": SSH, local agents, compiles, or renders pull `Drowsy` back to `Away` to restore compute headroom **without turning physical monitors on**). A tier expresses policy intent, never proof of applied hardware state.
+* **Deterministic precedence & composable policy layers (`Decided / Planned`):** Clear control precedence (`Shutdown > Disabled > Pause > Manual override > Remote-stream lease > Automatic`, with ownership yields honored at every level) combined with three inspectable policy layers (`hardware_baseline`, `per_process_policy`, transient `tier_policy`), named modes, and remote-streaming leases (PowerTamer yields display control and refrains from waking physical panels, without claiming to stop wakes by Windows or other software).
 * **Keep-awake schedules (`In place` / `Planned`):** Readable Windows power requests, plus an optional timetable that holds keep-awake during chosen hours and releases PowerTamer's request outside them, so Windows can enter real sleep if nothing else prevents it ([#76](https://github.com/Aristotelesqc/PowerTamer/issues/76)).
-* **Power-source & UPS Survival context (`Planned`):** Native awareness of AC / Battery / **USB UPS On-Battery** (via standard Windows HID battery APIs, zero kernel driver). When mains power drops, PowerTamer can enforce a low-power Survival state (displays off, tight CPU/GPU ceilings, optional alert) to multiply UPS runtime — while also serving laptops and handhelds naturally ([#414](https://github.com/Aristotelesqc/PowerTamer/issues/414)).
+* **Power-source & UPS Survival context (`Planned`):** Native awareness of AC / Battery / **USB UPS On-Battery** (via standard Windows HID battery APIs, zero kernel driver). When mains power drops, PowerTamer can enforce a low-power Survival state (displays off, tight CPU/GPU ceilings, optional alert) to extend UPS runtime where supported — while also serving laptops and handhelds naturally ([#414](https://github.com/Aristotelesqc/PowerTamer/issues/414)).
 * **Always-on continuity across reboots (Pre-Login & Post-Reboot Readiness, [#413](https://github.com/Aristotelesqc/PowerTamer/issues/413)):** Because PowerTamer avoids a permanent `SYSTEM` service by default, surviving unattended reboots (Windows Updates, power flickers, Wake-on-LAN) requires deliberate layered engineering:
   1. **ARSO & locked-session startup (`Planned`):** Detect and report Windows *Automatic Restart Sign-On* (ARSO) status in the startup audit ([#65](https://github.com/Aristotelesqc/PowerTamer/issues/65)), and make sure that starting inside an already-locked session enters locked `Away` immediately ([ADR 0004](adr/0004-tier-state-machine.md), [#49](https://github.com/Aristotelesqc/PowerTamer/issues/49)).
-  2. **Opt-in one-shot `At Startup` boot guard (`Exploratory`):** A short-lived task using the protected Program Files binary (runs in about a second, no resident process) to reconcile crash-dirty persistent state and apply a quiet pre-login power/GPU ceiling. Today ADR 0007 runs helper tasks only under the enrolled user's interactive token, with no sign-in trigger, so this needs an ADR 0007 amendment first ([#415](https://github.com/Aristotelesqc/PowerTamer/issues/415)).
-  3. **Opt-in bounded pre-login guard (`Exploratory`):** For machines that must stay actively managed during long unattended windows before any user logs on (cold power recovery, Wake-on-LAN / SSH-only access, UPS monitoring), an explicitly opt-in, ultra-narrow session-0 guard using the same signed Program Files binary — reading **only** admin-ACL `%ProgramData%` config, exposing **zero** untrusted user IPC, sleeping event-driven until `WTS_SESSION_LOGON`, and handing off cleanly once the user session starts. It goes against ADR 0007's rejection of a resident service and spec principle 5 as they stand, so it needs a dedicated security ADR; crossing into `WinSta0\Winlogon` (for pre-login DDC/CI) remains a hard security boundary ([#416](https://github.com/Aristotelesqc/PowerTamer/issues/416)).
+  2. **Opt-in one-shot `At Startup` boot guard (`Exploratory`):** A short-lived startup task using the protected program binary could reconcile eligible changes left by a crash and apply a quiet pre-login power policy, without running a permanent process. The existing helper is designed for an enrolled, signed-in user; pre-login execution would require an amendment to ADR 0007 ([#415](https://github.com/Aristotelesqc/PowerTamer/issues/415)).
+  3. **Opt-in bounded pre-login guard (`Exploratory`):** For machines that must remain managed before anyone signs in (cold power recovery, Wake-on-LAN, SSH-only access, UPS monitoring), a narrowly scoped, opt-in session-0 guard could continue approved policies and hand control back to the ordinary user-session core at sign-in. This is a significant departure from the existing no-permanent-service design, so feasibility, privileges, trusted configuration, and the security boundary of the Windows sign-in desktop need a dedicated review and ADR before implementation ([#416](https://github.com/Aristotelesqc/PowerTamer/issues/416)).
   4. **Post-reboot app relaunch (`Exploratory`):** Once the user session resumes (via ARSO or logon), PowerTamer can optionally relaunch an **explicit user allowlist** of unprivileged user-session apps — such as chosen IDEs and remote coding-agent bridges (e.g., Antigravity, Codex, Claude Code) — **once after the reboot, with an optional delay, and with no continuous watchdog** afterwards ([#417](https://github.com/Aristotelesqc/PowerTamer/issues/417)).
 * **Multi-user console ownership (`Decided / Planned`):** On shared PCs using Fast User Switching, only the active console session owns physical hardware; disconnected or background sessions yield hardware control ([#49](https://github.com/Aristotelesqc/PowerTamer/issues/49), [#387](https://github.com/Aristotelesqc/PowerTamer/issues/387)).
 
@@ -278,9 +307,9 @@ PowerTamer explicitly recognizes five distinct optimization axes that profiles c
 > **Why this exists:** DisplayPort and DDC/CI firmware on Windows monitors is notoriously buggy — ranging from endless hot-plug loops to monitor USB hubs disconnecting keyboards/DACs, to Windows bugchecks triggered by unsafe capability queries.
 
 * **Safe per-monitor DDC/CI control & recovery (`In place` / `Decided`):** Learns each monitor's real Off behavior, never calls `GetCapabilitiesStringLength` (avoiding Windows bugcheck `0x139`), persists per-VCP crash markers before read probes, maintains preventive exclusion lists, and recovers exact physical connectors cleanly after crashes or wake failures. Monitors without DDC/CI are left untouched.
-* **Practical multi-monitor controls (`Planned`):** Automatic refresh-rate step-down in `Away`/`Drowsy` (which also eliminates the classic multi-monitor high-refresh GPU idle power penalty), awareness and warnings for active USB devices attached to a monitor's built-in USB hub before cutting monitor power, general VCP controls (brightness, input, contrast), and an interactive Windows pixel-coordinate **Monitor Layout Editor** (draft + apply).
+* **Practical multi-monitor controls (`Planned`):** Automatic refresh-rate step-down in `Away`/`Drowsy` (which can reduce the GPU idle power penalty associated with some high-refresh multi-monitor setups), awareness and warnings for active USB devices attached to a monitor's built-in USB hub before cutting monitor power, general VCP controls (brightness, input, contrast), and an interactive Windows pixel-coordinate **Monitor Layout Editor** (draft + apply).
 * **Lock-screen display accountability (`Planned`):** See which application kept screens awake while the session was locked, reported quietly at unlock rather than with lock-time pop-ups, with optional enforcement for screens that stay lit ([#294](https://github.com/Aristotelesqc/PowerTamer/issues/294)).
-* **Gentle transitions, Soft-Blank & window preservation (`Exploratory`):** An optional multi-stage screen-off sequence — brief pre-dim warning → **Soft-Blank** (pure-black borderless overlay + hidden cursor for instant wake with no DisplayPort hot-plug disruption, useful on LCD today and OLED-safe long-term) → full hardware DPMS/DDC Off after a longer `Drowsy` delay, paired with optional window-position snapshot and restore on wake ([#424](https://github.com/Aristotelesqc/PowerTamer/issues/424)). *(OLED-specific validation is a later-horizon item pending test hardware or community contributors.)*
+* **Gentle transitions, Soft-Blank & window preservation (`Exploratory`):** An optional multi-stage screen-off sequence — brief pre-dim warning → **Soft-Blank** (pure-black borderless overlay + hidden cursor for instant wake with no DisplayPort hot-plug disruption, potentially useful on LCD and OLED displays, subject to validation) → full hardware DPMS/DDC Off after a longer `Drowsy` delay, paired with optional window-position snapshot and restore on wake ([#424](https://github.com/Aristotelesqc/PowerTamer/issues/424)). *(OLED-specific validation is a later-horizon item pending test hardware or community contributors.)*
 
 **Anchors:** [`adr/DECISIONS.md`](adr/DECISIONS.md) (ADR 0005, 0011, 0012, 0019, 0030, 0031) · Issues [#26](https://github.com/Aristotelesqc/PowerTamer/issues/26), [#80](https://github.com/Aristotelesqc/PowerTamer/issues/80), [#178](https://github.com/Aristotelesqc/PowerTamer/issues/178), [#294](https://github.com/Aristotelesqc/PowerTamer/issues/294), [#295](https://github.com/Aristotelesqc/PowerTamer/issues/295), [#296](https://github.com/Aristotelesqc/PowerTamer/issues/296), [#424](https://github.com/Aristotelesqc/PowerTamer/issues/424)
 
@@ -343,7 +372,7 @@ PowerTamer explicitly recognizes five distinct optimization axes that profiles c
 > **Why this exists:** An always-on PC in a bedroom or home office shouldn't light up the room like a Christmas tree when it enters `Drowsy` — and it definitely shouldn't flash back on at 3 AM after a crash or update.
 
 * **OpenRGB loopback orchestration (`Decided / Planned`):** PowerTamer loads whole, user-authored OpenRGB profiles strictly over local loopback in the active console session — never writing onboard hardware memory or duplicating OpenRGB's device drivers ([#70](https://github.com/Aristotelesqc/PowerTamer/issues/70), [#308](https://github.com/Aristotelesqc/PowerTamer/issues/308)).
-* **Night safety first (`Decided`):** A persistent owed-restore record (`lighting-state.json`) means that, by default, PowerTamer never turns LEDs back on during a nighttime reboot, Windows Update, or crash recovery; the opposite behavior is only an advanced setting ([ADR 0032 §5, §6, §11](adr/0032-openrgb-lighting-rules.md)).
+* **Night safety first (`Decided`):** PowerTamer remembers when it owes a lighting restoration. By default, a nighttime restart, Windows Update, or crash recovery does not itself trigger a return to the base lighting profile; different behavior can be configured ([ADR 0032 §5, §6, §11](adr/0032-openrgb-lighting-rules.md)).
 * **Windows Dynamic Lighting (open decision):** Today PowerTamer drives **only OpenRGB**. Whether it should also drive Windows Dynamic Lighting (HID LampArray) devices through a second backend, or only show the Windows setting and ask the user to choose one controller, is still open ([ADR 0032 §9](adr/0032-openrgb-lighting-rules.md), [#309](https://github.com/Aristotelesqc/PowerTamer/issues/309)).
 
 **Anchors:** [`adr/DECISIONS.md`](adr/DECISIONS.md) (ADR 0032) · Issues [#70](https://github.com/Aristotelesqc/PowerTamer/issues/70), [#308](https://github.com/Aristotelesqc/PowerTamer/issues/308), [#309](https://github.com/Aristotelesqc/PowerTamer/issues/309)
@@ -357,15 +386,19 @@ PowerTamer explicitly recognizes five distinct optimization axes that profiles c
 >
 > **Why this exists:** Many users leave significant power and heat savings on the table simply because manually testing many combinations of GPU power limits, CPU caps, and fan ceilings takes hours. Meanwhile, enthusiasts who undervolt in BIOS struggle with fragmented stability tools and forgotten provenance after BIOS or driver updates.
 
-**Hard architectural firewall:** Nothing in this track ever silently alters voltage/frequency curves during daily tier transitions. The daily runtime only ever activates **explicitly qualified, user-approved profiles**.
+**Separation from daily automation:** Experiments are explicit, opt-in sessions. Daily tier changes do not automatically rewrite voltage/frequency curves; the runtime uses user-approved policies and qualified hardware baselines where required. Qualification does not itself authorize an experimental setting for everyday use.
 
 * **Tier A — Safe Policy & Power Pareto Lab (`Exploratory`, high everyday value):**
-  * Runs bounded, zero-corruption-risk sweeps across safe OS/API controls (GPU power limits, CPU power limits/EPP/boost settings, fan ceilings) using real workloads or pluggable benchmarks — optionally paired with local wall-power readings.
-  * Plots clear **Watts vs. Performance vs. Thermals/Acoustics** Pareto frontiers so you can pick your preferred sweet spot and export it straight into a normal PowerTamer profile.
+  * Runs bounded, comparatively low-risk experiments using supported operating-system and hardware controls (GPU power limits, CPU power limits/EPP/boost settings, and cooling policies within validated thermal limits), using real workloads or pluggable benchmarks and optionally paired with local wall-power readings.
+  * Compares **power, energy per task, performance, temperatures, and noise** on a Pareto frontier, identifying configurations for which improving one measured objective requires a compromise elsewhere. Users can choose a configuration that fits their needs and export eligible settings into a normal PowerTamer profile.
 * **Tier B — Silicon Stability Qualification Harness (`Exploratory`, advanced opt-in companion):**
-  * Dedicated to enthusiasts validating BIOS undervolts, Curve Optimizer, or manual GPU V/F tuning — orchestrating multi-load soak harnesses, tracking Windows **WHEA error logs** and effective-vs-reported clock stretching, surviving crashes/reboots cleanly, recording full provenance, and automatically marking evidence **stale** when BIOS, firmware, GPU driver, cooling, or hardware changes.
+  * Dedicated to enthusiasts validating BIOS undervolts, Curve Optimizer, or manual GPU V/F tuning — orchestrating multi-load soak harnesses, tracking Windows **WHEA error logs** and effective-vs-reported clock stretching, developing reliable crash and reboot recovery, recording test conditions, and marking evidence **stale** when BIOS, firmware, GPU driver, cooling, or hardware changes.
+  * Unlike ordinary power-policy experiments, an unstable silicon setting can freeze or restart the entire machine before PowerTamer can respond. Establishing trustworthy crash and reboot recovery is part of determining whether automated tuning is feasible. No tuning writes are authorized without the required research and decisions.
   * A passed suite is evidence for the tested conditions only, never proof of universal stability.
-  * Optional statistical or AI-assisted experiment selection may help choose the *next* candidate test point inside this bounded lab, always behind deterministic safety and explicit user consent gates.
+
+Both tracks should accommodate different ways of experimenting: **manual measurement, benchmark-only characterization, stability-only testing, and combined characterization**, depending on which workflows are applicable to each track. A user may simply want to measure an existing configuration rather than search for a new one. Automated experimentation is optional. Statistical or AI-assisted guidance may help select the next test within the chosen scope and budget, but the engine retains authority over safety, consent, and execution.
+
+Meaningful comparison depends on preserving the exact configuration, workload, test conditions, repetitions, interruptions, and uncertainty behind the results. A measured optimum is only meaningful within that context.
 
 ```mermaid
 flowchart LR
@@ -375,14 +408,16 @@ flowchart LR
         Gate{"Deterministic gate:<br/>eligibility, limits, consent"}
         TierA["Tier A — safe policy sweeps<br/>(power limits, EPP, fan ceilings)"]
         TierB["Tier B — stability qualification<br/>(undervolt, V/F, WHEA, soak)"]
-        Pareto["Pareto comparison & provenance<br/>(watts, performance, heat, noise,<br/>tested scope)"]
-        Pick["User picks & approves<br/>a configuration"]
+        Modes["Applicable workflows<br/>Manual measurement, benchmark,<br/>stability, combined characterization"]
+        Pareto["Pareto comparison & test evidence<br/>(power, energy, performance,<br/>heat, noise, tested scope)"]
+        Pick["User reviews results<br/>and selects a configuration<br/>where eligible"]
 
         Assist -.->|"proposes"| Gate
         Gate --> TierA
         Gate --> TierB
-        TierA --> Pareto
-        TierB --> Pareto
+        TierA --> Modes
+        TierB --> Modes
+        Modes --> Pareto
         Pareto --> Pick
     end
 
@@ -395,7 +430,7 @@ flowchart LR
         Base --> Tiers --> Switch
     end
 
-    Pick --> Base
+    Pick -.->|"separately qualified and authorized"| Base
 ```
 
 **Anchors:** Issues [#43](https://github.com/Aristotelesqc/PowerTamer/issues/43), [#37](https://github.com/Aristotelesqc/PowerTamer/issues/37), [#41](https://github.com/Aristotelesqc/PowerTamer/issues/41), [#42](https://github.com/Aristotelesqc/PowerTamer/issues/42), [#152](https://github.com/Aristotelesqc/PowerTamer/issues/152), [#408](https://github.com/Aristotelesqc/PowerTamer/issues/408), [#422](https://github.com/Aristotelesqc/PowerTamer/issues/422) · Origin: [PR #390](https://github.com/Aristotelesqc/PowerTamer/pull/390)
@@ -414,18 +449,20 @@ flowchart LR
 * **Native cooling studio:** Run fan curves, derived sensors, and quiet/performance cooling profiles in a native, low-footprint application without a .NET runtime or conflicting background services.
 * **Transparent tuning workbench *(exploratory)*:** Run measurements, benchmarks, or stability suites with a repeatable method, compare trade-offs on a Pareto frontier, and keep an honest record of what was tested.
 
-### Cross-domain journeys
+### Scheduled and cross-domain journeys
 
 * **Scheduled availability with real sleep:** Hold keep-awake during chosen daytime hours, then release PowerTamer's request outside the schedule so Windows can enter ordinary sleep overnight if nothing else prevents it, while Wake-on-LAN remains possible ([#76](https://github.com/Aristotelesqc/PowerTamer/issues/76)).
 * **Temporary maximum performance *(candidate)*:** Ask explicitly for peak validated performance for an urgent render, game, or benchmark — temporarily accepting heat, noise, and high wattage — then return cleanly to the everyday baseline. It stays subordinate to safety gates and documented precedence ([#427](https://github.com/Aristotelesqc/PowerTamer/issues/427)).
 
 ### End-to-end walkthrough: an overnight build
 
+This illustrates the target integrated experience, assuming the relevant capabilities are qualified, enabled, and supported. In particular, direct DDC/CI display-off does not necessarily produce a Windows console display-off event; lighting follows its configured triggers and the observed state ([ADR 0032](adr/0032-openrgb-lighting-rules.md)).
+
 * **What the user chose:** Keep-awake on so the machine stays available; DDC/CI display-off on lock or absence; an OpenRGB dark profile when displays turn off; a `Drowsy` CPU profile plus a quiet fan profile bound to `Drowsy`; and Process Lasso left in charge of per-process rules.
-* **Departure & sustained work:** The user starts a long build and locks the session. The core moves from `Active` to `Away`. Because sustained compute is running, **compute availability wins over idle frugality**: full CPU performance and normal cooling stay, while opted-in monitors turn off and the dark lighting profile loads. Process Lasso owns process rules, so PowerTamer yields that domain.
+* **Departure & sustained work:** The user starts a long build and locks the session. The core moves from `Active` to `Away`. Because sustained compute is running, **compute availability wins over idle frugality**: full CPU performance and normal cooling stay, while the eligible unattended display policy turns off opted-in monitors and the dark lighting profile loads when its configured trigger is observed. Process Lasso owns process rules, so PowerTamer yields that domain.
 * **Completion & idle:** When the build finishes and load settles, the core steps down to `Drowsy`: low-load CPU settings and the quiet cooling profile apply, and the machine stays reachable for remote connections or new work.
-* **Return:** In the morning, local input restores `Active`, lifts `Drowsy` restrictions, wakes owned monitors, and restores the base lighting profile.
-* **Where the user sees why:** **Home** shows the current tier; the **decision & wake timeline** shows each transition with its cause and verified outcome (or what would have applied, in observation mode); **Who controls what / Why?** shows that PowerTamer managed the power scheme, displays, cooling, and lighting while yielding process rules to Process Lasso.
+* **Return:** In the morning, local input restores `Active`, lifts `Drowsy` restrictions, restores eligible owned monitors, and resolves the lighting target again from the remaining active rules, returning to the base profile when none applies.
+* **Where the user sees why:** **Home** shows the current tier; the **decision & wake timeline** shows each transition and its cause, distinguishing confirmed, unconfirmed, yielded, blocked, and failed actions, or what would have applied in observation mode; **Who controls what / Why?** shows that PowerTamer managed the power scheme, displays, cooling, and lighting while yielding process rules to Process Lasso.
 
 **Experience aspiration:** Once configured, PowerTamer fades into the background — quiet and frugal when the machine is waiting, immediately responsive when work starts, and completely transparent whenever you ask what it did and why.
 
@@ -439,7 +476,7 @@ flowchart LR
 | **Core, UI, Tray & IPC** | Zero-bloat resident control with clean exit-on-close UI | Never runs elevated; SID-DACL pipe; zero periodic wake-ups budget in quiet `Active` | `In place` / `Decided` | ADR 0001, 0002, 0006, 0013, 0023 |
 | **Privileged Helper** | Safe hardware writes without an elevated core | Protected Program Files binary, closed typed commands, self-verifying | `Decided / Planned` | ADR 0007 · [#24](https://github.com/Aristotelesqc/PowerTamer/issues/24) |
 | **Keep-Awake & Schedules** | Stay reachable in S0 on a timetable without forgetting | Detects PowerToys Awake, Process Lasso, Caffeine; readable power-request reason | `In place` / `Planned` | [#76](https://github.com/Aristotelesqc/PowerTamer/issues/76) |
-| **Tiers, Profiles & UPS** | Automatic quiet `Drowsy`, Busy-Idle, streaming, UPS survival | Deterministic precedence; remote input never wakes physical screens | `Decided / Planned` | ADR 0004, 0014 · [#13](https://github.com/Aristotelesqc/PowerTamer/issues/13), [#59](https://github.com/Aristotelesqc/PowerTamer/issues/59), [#75](https://github.com/Aristotelesqc/PowerTamer/issues/75), [#414](https://github.com/Aristotelesqc/PowerTamer/issues/414), [#427](https://github.com/Aristotelesqc/PowerTamer/issues/427) |
+| **Tiers, Profiles & UPS** | Automatic quiet `Drowsy`, Busy-Idle, streaming, UPS survival | Deterministic precedence; PowerTamer does not wake physical screens in response to remote streaming | `Decided / Planned` | ADR 0004, 0014 · [#13](https://github.com/Aristotelesqc/PowerTamer/issues/13), [#59](https://github.com/Aristotelesqc/PowerTamer/issues/59), [#75](https://github.com/Aristotelesqc/PowerTamer/issues/75), [#414](https://github.com/Aristotelesqc/PowerTamer/issues/414), [#427](https://github.com/Aristotelesqc/PowerTamer/issues/427) |
 | **Reboot Continuity & App Relaunch** | Stay reachable & bring remote coding tools back after 3 AM reboots | ARSO reporting; boot and pre-login guards need ADRs; one allowlisted relaunch, no watchdog | `Planned` / `Exploratory` | ADR 0004, 0007 · [#413](https://github.com/Aristotelesqc/PowerTamer/issues/413), [#65](https://github.com/Aristotelesqc/PowerTamer/issues/65) |
 | **Displays & Multi-Monitor** | Stop DisplayPort loops, lower refresh rate, protect USB hubs | Never calls `GetCapabilitiesStringLength` (`0x139`); durable crash markers; exact recovery | `In place` / `Planned` / `Exploratory` | ADR 0005, 0011, 0012, 0019, 0030, 0031 · [#26](https://github.com/Aristotelesqc/PowerTamer/issues/26), [#80](https://github.com/Aristotelesqc/PowerTamer/issues/80), [#294](https://github.com/Aristotelesqc/PowerTamer/issues/294), [#424](https://github.com/Aristotelesqc/PowerTamer/issues/424) |
 | **Processor & Process Rules** | Granular CPU caps, persistent rules, anti-cheat-safe containment | Dedicated power scheme (stops on external switch); CPU Sets default; live Process Lasso interop | `Decided / Planned` | ADR 0008, 0016 · [#20](https://github.com/Aristotelesqc/PowerTamer/issues/20), [#40](https://github.com/Aristotelesqc/PowerTamer/issues/40), [#68](https://github.com/Aristotelesqc/PowerTamer/issues/68), [#425](https://github.com/Aristotelesqc/PowerTamer/issues/425) |
@@ -465,7 +502,7 @@ PowerTamer deliberately refuses to become any of the following:
 * **Not an RGB effects studio:** PowerTamer orchestrates existing lighting profiles; it never builds per-LED zone, color, or animation editors.
 * **No Windows scheduler replacement:** PowerTamer guides Windows with CPU Sets, priorities, and power settings — no dynamic priority demotion (ProBalance), forced working-set trimming (SmartTrim), process watchdog or kill engines, or custom scheduling.
 * **No mandatory always-on bloat service, WinRing0, or unsigned kernel drivers:** Hardware access stays strictly within documented user-mode APIs, USB HID, Fan Control interop, or explicitly opt-in signed PawnIO; no arbitrary MSR writes or firmware/security bypasses.
-* **No silent takeovers:** PowerTamer never overrides another tool without telling you or asking first.
+* **No silent takeovers:** PowerTamer respects existing ownership and requires explicit consent before taking control from another application.
 * **No exploratory features in the real interface:** Real mode ships only verified, integrated functionality; experiments stay in isolated mock profiles until promoted.
 * **No cloud accounts, telemetry, or embedded LLM runtime:** Daily automation is local, offline-capable, and deterministic.
 * **No dishonest engineering claims:** S0 `Drowsy` is *not* true S3/S0ix sleep, summed component sensors are not wall watts, and empirical stability testing provides documented evidence under tested loads — never a false promise of "100% stability."
@@ -479,7 +516,7 @@ PowerTamer deliberately refuses to become any of the following:
 >
 > **Why this exists:** Naming unresolved design boundaries explicitly keeps future ADRs honest and prevents scope creep before trade-offs are properly weighed.
 
-1. **Pre-login guard boundary (`#415`, `#416`):** How far should the opt-in pre-login continuity layer go beyond ARSO and a one-shot `At Startup` task? What minimal scope would justify an event-driven session-0 guard, and what security criteria (code signing `#57`, auditability, antivirus impact) would ever justify touching `WinSta0\Winlogon` for pre-login DDC/CI?
+1. **Pre-login guard boundary (`#415`, `#416`):** How far should the opt-in pre-login continuity layer go beyond ARSO and a one-shot `At Startup` task? What minimal scope would justify an event-driven session-0 guard, and can pre-login display control be achieved without crossing the protected Windows sign-in desktop boundary? Code signing (`#57`), auditability, antivirus compatibility, and security remain essential.
 2. **Post-reboot app relaunch (`#417`):** What is the cleanest user contract for the one allowlisted relaunch after an unattended reboot — how to tell it from an ordinary sign-in, which delay to offer, how to handle a locked session, with zero credential storage and no watchdog?
 3. **Out-of-process extension boundary (`#423`):** Should extensibility stay purely CLI + event-hook scripts (`pwrtmr`), or evolve into a formally versioned out-of-process extension manifest with declared read/write capabilities?
 4. **Local MCP authority (`#395`):** If a local `stdio` MCP server ships, should it remain strictly `read + would-apply proposal`, or also support time-bounded, user-approved operational leases (e.g., temporary keep-awake or profile switch)?
