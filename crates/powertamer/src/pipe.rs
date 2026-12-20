@@ -4,6 +4,7 @@ use std::collections::VecDeque;
 use std::future::{Future, pending};
 use std::io;
 use std::os::windows::io::{AsRawHandle, BorrowedHandle};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
@@ -292,13 +293,45 @@ async fn replace_slot(name: &str, attempts: usize) -> Option<Slot> {
     None
 }
 
+pub(crate) type UiClients = Arc<Mutex<Vec<(u64, u32)>>>;
+
+static NEXT_CONN_ID: AtomicU64 = AtomicU64::new(1);
+
+struct UiClientRegistration {
+    id: u64,
+    clients: UiClients,
+}
+
+impl Drop for UiClientRegistration {
+    fn drop(&mut self) {
+        self.clients
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .retain(|(id, _)| *id != self.id);
+    }
+}
+
+enum LinkExit {
+    Drop,
+    Drain(Duration, Option<crate::quit::FlushGuard>),
+}
+
 async fn run_slot(
-    mut slot: Slot,
+    slot: Slot,
     session: Option<u32>,
     server: SharedServer<impl Sections>,
 ) -> (Slot, io::Error) {
+    run_slot_with_ui(slot, session, server, None).await
+}
+
+async fn run_slot_with_ui(
+    mut slot: Slot,
+    session: Option<u32>,
+    server: SharedServer<impl Sections>,
+    ui_clients: Option<UiClients>,
+) -> (Slot, io::Error) {
     let error = slot
-        .serve_clients(session, &server)
+        .serve_clients(session, &server, ui_clients.as_ref())
         .await
         .expect_err("slot runs until an I/O error");
     (slot, error)
@@ -309,16 +342,22 @@ impl Slot {
         &mut self,
         session: Option<u32>,
         server: &SharedServer<impl Sections>,
+        ui_clients: Option<&UiClients>,
     ) -> io::Result<()> {
         let mut aborted_accepts = 0;
         loop {
             match self.pipe.connect().await {
                 Ok(()) => {
                     let pipe = &mut self.pipe;
-                    if windows_pipe::verify_peer(pipe, Peer::Client).is_ok()
-                        && link(pipe, session, server).await
-                    {
-                        drain_terminal_frame(pipe).await?;
+                    if windows_pipe::verify_peer(pipe, Peer::Client).is_ok() {
+                        match link(pipe, session, server, ui_clients).await {
+                            LinkExit::Drain(budget, _flush_guard) => {
+                                drain_terminal_frame(pipe, budget).await?;
+                            }
+                            LinkExit::Drop => {
+                                disconnect(pipe)?;
+                            }
+                        }
                     } else {
                         disconnect(pipe)?;
                     }
@@ -358,9 +397,9 @@ fn disconnect(pipe: &NamedPipeServer) -> io::Result<()> {
     })
 }
 
-async fn drain_terminal_frame(pipe: &NamedPipeServer) -> io::Result<()> {
+async fn drain_terminal_frame(pipe: &NamedPipeServer, budget: Duration) -> io::Result<()> {
     // DisconnectNamedPipe discards unread bytes. Let Windows wait for the
-    // final frame to be read, on a worker and only for the write deadline.
+    // final frame to be read, on a worker and only for the remaining deadline.
     // SAFETY: The reference keeps the source handle live through duplication.
     let handle =
         unsafe { BorrowedHandle::borrow_raw(pipe.as_raw_handle()) }.try_clone_to_owned()?;
@@ -368,7 +407,7 @@ async fn drain_terminal_frame(pipe: &NamedPipeServer) -> io::Result<()> {
         // SAFETY: The worker owns the live pipe handle for this call.
         unsafe { FlushFileBuffers(handle.as_raw_handle()) };
     });
-    let flushed = timeout(CONTROL_TIMEOUT, &mut flush).await;
+    let flushed = timeout(budget, &mut flush).await;
     disconnect(pipe)?;
     match flushed {
         Ok(result) => result?,
@@ -385,6 +424,9 @@ trait Sections: Send + Sized + 'static {
     fn mock_profile(&self) -> Option<MockProfile> {
         None
     }
+    fn quitting(&self) -> bool {
+        false
+    }
     fn get(&self, params: GetParams) -> Result<SectionSnapshot, RpcError>;
     fn list(&self, params: ListParams) -> Result<SectionList, RpcError>;
     fn patch(&mut self, params: PatchParams) -> Result<Mutation<Self>, RpcError>;
@@ -398,11 +440,13 @@ enum Mutation<B> {
     #[cfg(any(powertamer_mock, test))]
     Ready(Box<SectionSnapshot>),
     Deferred(DeferredWrite<B>),
+    Quit(crate::quit::PipeQuitTicket),
 }
 
 enum Reply<B> {
     Ready(Value),
     Write(DeferredWrite<B>),
+    Quit(crate::quit::PipeQuitTicket),
 }
 
 #[cfg(any(powertamer_mock, test))]
@@ -456,6 +500,8 @@ struct Output {
     events: VecDeque<Arc<Event<SectionChanged>>>,
     subscription: Option<Subscription>,
     final_response: Option<Response>,
+    final_timeout: Option<Duration>,
+    final_flush_guard: Option<crate::quit::FlushGuard>,
     closing: bool,
 }
 
@@ -491,6 +537,21 @@ impl Link {
         let mut output = self.output.lock().unwrap();
         output.closing = true;
         output.final_response = Some(response);
+        output.final_timeout = Some(CONTROL_TIMEOUT);
+        output.final_flush_guard = None;
+        output.subscription = None;
+        output.responses.clear();
+        output.events.clear();
+        self.input.lock().unwrap().clear();
+        self.output_ready.notify_one();
+    }
+
+    fn finish_quit(&self, response: Response, guard: Option<crate::quit::FlushGuard>) {
+        let mut output = self.output.lock().unwrap();
+        output.closing = true;
+        output.final_response = Some(response);
+        output.final_timeout = Some(crate::quit::QUIT_FLUSH_TIMEOUT);
+        output.final_flush_guard = guard;
         output.subscription = None;
         output.responses.clear();
         output.events.clear();
@@ -549,34 +610,47 @@ async fn link<B: Sections>(
     pipe: &mut NamedPipeServer,
     session: Option<u32>,
     server: &SharedServer<B>,
-) -> bool {
+    ui_clients: Option<&UiClients>,
+) -> LinkExit {
     let first = match timeout(CONTROL_TIMEOUT, receive(pipe)).await {
         Ok(Ok(value)) => value,
         Ok(Err(FrameError::Json)) => {
-            return matches!(
+            return if matches!(
                 timeout(CONTROL_TIMEOUT, send(pipe, &invalid_json())).await,
                 Ok(Ok(()))
-            );
+            ) {
+                LinkExit::Drain(CONTROL_TIMEOUT, None)
+            } else {
+                LinkExit::Drop
+            };
         }
-        _ => return false,
+        _ => return LinkExit::Drop,
     };
     let hello = match negotiate(&first) {
         Ok(hello) => hello,
         Err(response) => {
-            return matches!(
+            return if matches!(
                 timeout(CONTROL_TIMEOUT, send(pipe, &response)).await,
                 Ok(Ok(()))
-            );
+            ) {
+                LinkExit::Drain(CONTROL_TIMEOUT, None)
+            } else {
+                LinkExit::Drop
+            };
         }
     };
     // Fail closed before any request: a missing, unknown or mismatched mock profile is rejected
     // and the connection closes (ADR 0022 section 2).
     let mock_profile = server.lock().unwrap().backend.mock_profile();
     if let Err(response) = check_hello_profile(&hello, B::MODE, mock_profile) {
-        return matches!(
+        return if matches!(
             timeout(CONTROL_TIMEOUT, send(pipe, &response)).await,
             Ok(Ok(()))
-        );
+        ) {
+            LinkExit::Drain(CONTROL_TIMEOUT, None)
+        } else {
+            LinkExit::Drop
+        };
     }
     let welcome = Welcome {
         kind: WelcomeType::Welcome,
@@ -598,8 +672,24 @@ async fn link<B: Sections>(
         timeout(CONTROL_TIMEOUT, send(pipe, &welcome)).await,
         Ok(Ok(()))
     ) {
-        return false;
+        return LinkExit::Drop;
     }
+    let _ui_registration = if hello.client_name == "powertamer-ui"
+        && let Some(clients) = ui_clients
+        && let Ok(pid) = windows_pipe::peer_process_id(pipe, Peer::Client)
+    {
+        let id = NEXT_CONN_ID.fetch_add(1, Ordering::Relaxed);
+        clients
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .push((id, pid));
+        Some(UiClientRegistration {
+            id,
+            clients: Arc::clone(clients),
+        })
+    } else {
+        None
+    };
     let state = Arc::new(Link::new());
     {
         let mut server = server.lock().unwrap();
@@ -613,8 +703,8 @@ async fn link<B: Sections>(
     )
     .await
     {
-        First::Left(drained) => drained,
-        First::Right(_) => false,
+        First::Left(exit) => exit,
+        First::Right(_) => LinkExit::Drop,
     }
 }
 
@@ -721,6 +811,41 @@ async fn dispatch<B: Sections>(server: &SharedServer<B>, state: &Link) {
             let result = match result {
                 Ok(Reply::Ready(value)) => Ok(value),
                 Err(error) => Err(rejected_request(&queued.request, error)),
+                Ok(Reply::Quit(mut ticket)) => {
+                    // Wait outside the Server mutex and outside CONTROL_TIMEOUT so
+                    // monitor recovery and UI exit can run up to their own bounds.
+                    let completed = loop {
+                        if let Some(done) = *ticket.receiver.borrow_and_update() {
+                            break done;
+                        }
+                        if ticket.receiver.changed().await.is_err() {
+                            return;
+                        }
+                    };
+                    let outcome_result = if completed.outcome.permits(ticket.requirement) {
+                        to_value(completed.outcome)
+                    } else {
+                        Err(RpcError::with_details(
+                            ErrorCode::ActionUnavailable,
+                            json!({
+                                "unavailable_reason": "restoration_not_clean",
+                                "restoration": completed.outcome.restoration,
+                                "unresolved_records": completed.outcome.unresolved_records,
+                                "workers_in_flight": completed.outcome.workers_in_flight,
+                                "ui_exited": completed.outcome.ui_exited,
+                            }),
+                        ))
+                    };
+                    let response = queued.request.response(outcome_result);
+                    if completed.exiting {
+                        state.finish_quit(response, ticket.flush_guard.take());
+                        pending::<()>().await;
+                        return;
+                    }
+                    drop(ticket.flush_guard);
+                    state.reply(response);
+                    continue;
+                }
                 Ok(Reply::Write(write)) => {
                     // The write and its publication outlive this connection once admitted.
                     let server = Arc::clone(server);
@@ -751,17 +876,19 @@ async fn dispatch<B: Sections>(server: &SharedServer<B>, state: &Link) {
 }
 
 enum Outbound {
-    Final(Response),
+    Final(Response, Duration, Option<crate::quit::FlushGuard>),
     Response(Response),
     Event(Arc<Event<SectionChanged>>),
 }
 
-async fn outbound(writer: &mut (impl AsyncWrite + Unpin), state: &Link) -> bool {
+async fn outbound(writer: &mut (impl AsyncWrite + Unpin), state: &Link) -> LinkExit {
     loop {
         let next = {
             let mut output = state.output.lock().unwrap();
             if let Some(response) = output.final_response.take() {
-                Some(Outbound::Final(response))
+                let budget = output.final_timeout.take().unwrap_or(CONTROL_TIMEOUT);
+                let guard = output.final_flush_guard.take();
+                Some(Outbound::Final(response, budget, guard))
             } else if let Some(response) = output.responses.pop_front() {
                 Some(Outbound::Response(response))
             } else {
@@ -769,11 +896,13 @@ async fn outbound(writer: &mut (impl AsyncWrite + Unpin), state: &Link) -> bool 
             }
         };
         let sent = match next {
-            Some(Outbound::Final(response)) => {
-                return matches!(
-                    timeout(CONTROL_TIMEOUT, send(writer, &response)).await,
-                    Ok(Ok(()))
-                );
+            Some(Outbound::Final(response, budget, guard)) => {
+                let deadline = Instant::now() + budget;
+                return if matches!(timeout(budget, send(writer, &response)).await, Ok(Ok(()))) {
+                    LinkExit::Drain(deadline.saturating_duration_since(Instant::now()), guard)
+                } else {
+                    LinkExit::Drop
+                };
             }
             Some(Outbound::Response(response)) => {
                 timeout(CONTROL_TIMEOUT, send(writer, &response)).await
@@ -787,7 +916,7 @@ async fn outbound(writer: &mut (impl AsyncWrite + Unpin), state: &Link) -> bool 
             }
         };
         if !matches!(sent, Ok(Ok(()))) {
-            return false;
+            return LinkExit::Drop;
         }
     }
 }
@@ -875,6 +1004,10 @@ impl<B: Sections> Server<B> {
                 }
                 Ok(Reply::Ready(json!({})))
             }
+            "lease.acquire" if self.backend.quitting() => Err(RpcError::with_details(
+                ErrorCode::ActionUnavailable,
+                json!({"unavailable_reason": "quit_in_progress"}),
+            )),
             _ => Err(RpcError::new(ErrorCode::UnknownMethod)),
         }
     }
@@ -888,6 +1021,7 @@ impl<B: Sections> Server<B> {
             #[cfg(any(powertamer_mock, test))]
             Mutation::Ready(snapshot) => self.changed(request, *snapshot).map(Reply::Ready),
             Mutation::Deferred(write) => Ok(Reply::Write(write)),
+            Mutation::Quit(ticket) => Ok(Reply::Quit(ticket)),
         }
     }
 

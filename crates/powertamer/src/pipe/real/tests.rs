@@ -31,7 +31,16 @@ async fn serve_resident(
     tray_updates: async_mpsc::UnboundedReceiver<TraySave>,
 ) -> io::Result<()> {
     let listener = windows_pipe::listen(name, true)?;
-    super::serve_resident(name, session, listener, server, competitors, tray_updates).await
+    super::serve_resident(
+        name,
+        session,
+        listener,
+        server,
+        competitors,
+        tray_updates,
+        Arc::default(),
+    )
+    .await
 }
 
 struct TempConfig(PathBuf);
@@ -1888,4 +1897,519 @@ fn basic_topology_stays_visible_without_details_and_keeps_known_details() {
     let context = monitors_context(Some(&replugged));
     assert_eq!(context["monitors"][0]["resource_id"], "ID2");
     assert_eq!(context["monitors"][0]["monitor_name"], Value::Null);
+}
+
+struct TestQuitWindow {
+    coordinator: Arc<crate::quit::Coordinator>,
+    posted: Arc<std::sync::Mutex<std::sync::mpsc::Sender<usize>>>,
+}
+
+impl TestQuitWindow {
+    fn new(coordinator: Arc<crate::quit::Coordinator>) -> (Self, std::sync::mpsc::Receiver<usize>) {
+        let (tx, rx) = std::sync::mpsc::channel();
+        (
+            Self {
+                coordinator,
+                posted: Arc::new(std::sync::Mutex::new(tx)),
+            },
+            rx,
+        )
+    }
+}
+
+impl SectionWindow for TestQuitWindow {
+    fn available(&self) -> bool {
+        !self.coordinator.quitting()
+    }
+
+    fn apply(&self, _: bool) -> ApplyOutcome {
+        ApplyOutcome::Completed(Ok(()))
+    }
+
+    fn locale_changed(&self, _: LocalePreference) {}
+
+    fn quitting(&self) -> bool {
+        self.coordinator.quitting()
+    }
+
+    fn quit_allowed(&self) -> Result<(), &'static str> {
+        self.coordinator.pipe_quit_availability()
+    }
+
+    fn request_quit(
+        &self,
+        params: crate::quit::QuitParams,
+    ) -> Result<crate::quit::PipeQuitTicket, crate::quit::QuitRefusal> {
+        self.coordinator.request_pipe(params, |attempt| {
+            self.posted.lock().unwrap().send(attempt).is_ok()
+        })
+    }
+}
+
+#[test]
+fn core_quit_descriptor_and_invalid_requests() {
+    use crate::quit::{Outcome, Restoration};
+
+    let coordinator = Arc::new(crate::quit::Coordinator::default());
+    let (window, attempts) = TestQuitWindow::new(Arc::clone(&coordinator));
+    let dir = TempConfig::new();
+    let store = RealStore::new(
+        Some(Arc::new(dir.config())),
+        watch::channel(Observations::default()).1,
+        None,
+        Arc::new(window),
+    );
+    let server = test_server(store);
+    let coord_for_client = Arc::clone(&coordinator);
+    with_pipe(
+        |name, session| async move { serve_shared(&name, session, server).await },
+        |name| async move {
+            let mut client = connect(&name).await;
+            let status = call(
+                &mut client,
+                "st",
+                "section.get",
+                json!({"section":"status"}),
+            )
+            .await;
+            assert_eq!(status["ok"], true);
+            assert_eq!(status["result"]["actions"][0]["action_id"], "core.quit");
+            assert_eq!(status["result"]["actions"][0]["allowed"], true);
+            assert_eq!(
+                status["result"]["actions"][0]["unavailable_reason"],
+                Value::Null
+            );
+
+            // Private updater level, unknown fields, and bad types fail with invalid_params.
+            for bad in [
+                json!({"require_swap_safe": true}),
+                json!({"unknown": true}),
+                json!({"require_clean": "yes"}),
+                json!({"installer_stop": 1}),
+            ] {
+                let resp = call(
+                    &mut client,
+                    "bad",
+                    "section.action",
+                    json!({"section":"status", "action_id":"core.quit", "params": bad}),
+                )
+                .await;
+                assert_eq!(resp["ok"], false);
+                assert_eq!(resp["error"]["error_code"], "invalid_params");
+            }
+
+            // Stale expected_revision is rejected; wrong section is rejected.
+            let stale = call(
+                &mut client,
+                "stale",
+                "section.action",
+                json!({"section":"status", "action_id":"core.quit", "expected_revision": 99, "params":{}}),
+            )
+            .await;
+            assert_eq!(stale["error"]["error_code"], "revision_conflict");
+            let wrong_section = call(
+                &mut client,
+                "wrong",
+                "section.action",
+                json!({"section":"general", "action_id":"core.quit", "params":{}}),
+            )
+            .await;
+            assert_eq!(wrong_section["error"]["error_code"], "action_unavailable");
+            assert_eq!(
+                wrong_section["error"]["details"]["unavailable_reason"],
+                "unknown_action"
+            );
+
+            // Updater-owned quit reports update_in_progress on status descriptor and rejects pipe.
+            let updater_coord = Arc::new(crate::quit::Coordinator::default());
+            let _wait = updater_coord.request_updater(true, |_| true).unwrap();
+            assert_eq!(
+                updater_coord.pipe_quit_availability(),
+                Err("update_in_progress")
+            );
+
+            // Late core.quit in Phase::Finishing reports quit_in_progress.
+            let _ticket = coord_for_client
+                .request_pipe(crate::quit::QuitParams::default(), |_| true)
+                .unwrap();
+            assert!(coord_for_client.begin_run(1));
+            let _decision = coord_for_client.decide(Outcome {
+                restoration: Restoration::NoneOwned,
+                unresolved_records: 0,
+                workers_in_flight: 0,
+                ui_exited: true,
+            });
+            let finishing_status = call(
+                &mut client,
+                "st2",
+                "section.get",
+                json!({"section":"status"}),
+            )
+            .await;
+            assert_eq!(finishing_status["result"]["actions"][0]["allowed"], false);
+            assert_eq!(
+                finishing_status["result"]["actions"][0]["unavailable_reason"],
+                "quit_in_progress"
+            );
+            let late = call(
+                &mut client,
+                "late",
+                "section.action",
+                json!({"section":"status", "action_id":"core.quit", "params":{}}),
+            )
+            .await;
+            assert_eq!(late["error"]["error_code"], "action_unavailable");
+            assert_eq!(
+                late["error"]["details"]["unavailable_reason"],
+                "quit_in_progress"
+            );
+            drop(attempts);
+        },
+    );
+}
+
+#[test]
+fn core_quit_fences_mutations_and_survives_past_control_timeout() {
+    use crate::quit::{Outcome, Restoration};
+
+    let coordinator = Arc::new(crate::quit::Coordinator::default());
+    let (window, attempts) = TestQuitWindow::new(Arc::clone(&coordinator));
+    let dir = TempConfig::new();
+    let store = RealStore::new(
+        Some(Arc::new(dir.config())),
+        watch::channel(Observations::default()).1,
+        None,
+        Arc::new(window),
+    );
+    let server = test_server(store);
+    let coord_driver = Arc::clone(&coordinator);
+    let driver = std::thread::spawn(move || {
+        let attempt = attempts.recv().unwrap();
+        assert!(coord_driver.begin_run(attempt));
+        // Exceed CONTROL_TIMEOUT (2 s) to prove Reply::Quit waits outside it.
+        std::thread::sleep(CONTROL_TIMEOUT + Duration::from_millis(250));
+        let decision = coord_driver.decide(Outcome {
+            restoration: Restoration::Complete,
+            unresolved_records: 0,
+            workers_in_flight: 0,
+            ui_exited: true,
+        });
+        assert!(decision.exit);
+        assert!(coord_driver.finish_and_flush(decision, crate::quit::QUIT_FLUSH_WAIT));
+    });
+    with_pipe(
+        |name, session| async move { serve_shared(&name, session, server).await },
+        |name| async move {
+            let mut quitter = connect(&name).await;
+            let mut observer = connect(&name).await;
+            send(
+                &mut quitter,
+                &json!({
+                    "envelope":"request", "id":"q1", "correlation_id":"c-q1",
+                    "method":"section.action",
+                    "params":{"section":"status", "action_id":"core.quit", "expected_revision": 1, "params":{}}
+                }),
+            )
+            .await
+            .unwrap();
+
+            // Wait until the coordinator enters Restoring.
+            let wait_deadline = Instant::now() + Duration::from_secs(2);
+            while !coordinator.quitting() && Instant::now() < wait_deadline {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            assert!(coordinator.quitting());
+
+            // section.get still succeeds while quitting.
+            let status = call(
+                &mut observer,
+                "s1",
+                "section.get",
+                json!({"section":"status"}),
+            )
+            .await;
+            assert_eq!(status["ok"], true);
+            assert_eq!(status["result"]["actions"][0]["allowed"], true);
+
+            // Patches, actions, lighting actions, and lease.acquire are fenced with quit_in_progress.
+            let patch = call(
+                &mut observer,
+                "p1",
+                "section.patch",
+                json!({"section":"general", "expected_revision":1, "patches":{"locale":{"op":"override","value":"fr"}}}),
+            )
+            .await;
+            assert_eq!(patch["error"]["error_code"], "action_unavailable");
+            assert_eq!(
+                patch["error"]["details"]["unavailable_reason"],
+                "quit_in_progress"
+            );
+            let keep = call(
+                &mut observer,
+                "a1",
+                "section.action",
+                json!({"section":"keepAwake", "action_id":"keepAwake.set_enabled", "params":{"enabled":true}}),
+            )
+            .await;
+            assert_eq!(
+                keep["error"]["details"]["unavailable_reason"],
+                "quit_in_progress"
+            );
+            let lighting = call(
+                &mut observer,
+                "l1",
+                "section.action",
+                json!({"section":"lighting", "action_id":"lighting.refresh", "params":{}}),
+            )
+            .await;
+            assert_eq!(
+                lighting["error"]["details"]["unavailable_reason"],
+                "quit_in_progress"
+            );
+            let lease = call(&mut observer, "le1", "lease.acquire", json!({})).await;
+            assert_eq!(lease["error"]["error_code"], "action_unavailable");
+            assert_eq!(
+                lease["error"]["details"]["unavailable_reason"],
+                "quit_in_progress"
+            );
+
+            // Quitter receives the complete outcome even after > CONTROL_TIMEOUT.
+            let done = read(&mut quitter).await.unwrap();
+            assert_eq!(done["ok"], true);
+            assert_eq!(done["result"]["restoration"], "complete");
+            assert_eq!(done["result"]["ui_exited"], true);
+        },
+    );
+    driver.join().unwrap();
+}
+
+#[test]
+fn core_quit_concurrent_mixed_join_and_refusal_retry() {
+    use crate::quit::{Outcome, Restoration};
+
+    // 1. Mixed join (clean + plain) on unclean outcome: clean gets restoration_not_clean
+    //    without write_outcome; plain gets ok: true; both flushed before shutdown.
+    let coordinator = Arc::new(crate::quit::Coordinator::default());
+    let (window, attempts) = TestQuitWindow::new(Arc::clone(&coordinator));
+    let dir = TempConfig::new();
+    let store = RealStore::new(
+        Some(Arc::new(dir.config())),
+        watch::channel(Observations::default()).1,
+        None,
+        Arc::new(window),
+    );
+    let server = test_server(store);
+    let coord_driver = Arc::clone(&coordinator);
+    let driver = std::thread::spawn(move || {
+        let attempt = attempts.recv().unwrap();
+        std::thread::sleep(Duration::from_millis(80));
+        assert!(coord_driver.begin_run(attempt));
+        let decision = coord_driver.decide(Outcome {
+            restoration: Restoration::Incomplete,
+            unresolved_records: 2,
+            workers_in_flight: 0,
+            ui_exited: true,
+        });
+        assert!(decision.exit);
+        assert!(coord_driver.finish_and_flush(decision, crate::quit::QUIT_FLUSH_WAIT));
+    });
+    with_pipe(
+        |name, session| async move { serve_shared(&name, session, server).await },
+        |name| async move {
+            let mut clean = connect(&name).await;
+            let mut plain = connect(&name).await;
+            send(
+                &mut clean,
+                &json!({
+                    "envelope":"request", "id":"clean", "correlation_id":"c-clean",
+                    "method":"section.action",
+                    "params":{"section":"status", "action_id":"core.quit", "params":{"require_clean": true}}
+                }),
+            )
+            .await
+            .unwrap();
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            send(
+                &mut plain,
+                &json!({
+                    "envelope":"request", "id":"plain", "correlation_id":"c-plain",
+                    "method":"section.action",
+                    "params":{"section":"status", "action_id":"core.quit", "params":{}}
+                }),
+            )
+            .await
+            .unwrap();
+            let clean_reply = read(&mut clean).await.unwrap();
+            let plain_reply = read(&mut plain).await.unwrap();
+            assert_eq!(clean_reply["ok"], false);
+            assert_eq!(clean_reply["error"]["error_code"], "action_unavailable");
+            assert_eq!(
+                clean_reply["error"]["details"]["unavailable_reason"],
+                "restoration_not_clean"
+            );
+            assert_eq!(clean_reply["error"]["details"]["unresolved_records"], 2);
+            assert!(clean_reply["error"].get("write_outcome").is_none());
+            assert_eq!(plain_reply["ok"], true);
+            assert_eq!(plain_reply["result"]["restoration"], "incomplete");
+        },
+    );
+    driver.join().unwrap();
+
+    // 2. Concurrent clean refusal keeps pipe open; subsequent patch and retry succeed.
+    let coordinator = Arc::new(crate::quit::Coordinator::default());
+    let (window, attempts) = TestQuitWindow::new(Arc::clone(&coordinator));
+    let dir = TempConfig::new();
+    let store = RealStore::new(
+        Some(Arc::new(dir.config())),
+        watch::channel(Observations::default()).1,
+        None,
+        Arc::new(window),
+    );
+    let server = test_server(store);
+    let coord_driver = Arc::clone(&coordinator);
+    let driver = std::thread::spawn(move || {
+        // First attempt refused (ui_exited = false).
+        let first = attempts.recv().unwrap();
+        std::thread::sleep(Duration::from_millis(60));
+        assert!(coord_driver.begin_run(first));
+        let d1 = coord_driver.decide(Outcome {
+            restoration: Restoration::Complete,
+            unresolved_records: 0,
+            workers_in_flight: 0,
+            ui_exited: false,
+        });
+        assert!(!d1.exit);
+        assert!(coord_driver.finish_and_flush(d1, Duration::ZERO));
+
+        // Second attempt succeeds cleanly.
+        let second = attempts.recv().unwrap();
+        assert!(coord_driver.begin_run(second));
+        let d2 = coord_driver.decide(Outcome {
+            restoration: Restoration::Complete,
+            unresolved_records: 0,
+            workers_in_flight: 0,
+            ui_exited: true,
+        });
+        assert!(d2.exit);
+        assert!(coord_driver.finish_and_flush(d2, crate::quit::QUIT_FLUSH_WAIT));
+    });
+    with_pipe(
+        |name, session| async move { serve_shared(&name, session, server).await },
+        |name| async move {
+            let mut c1 = connect(&name).await;
+            let mut c2 = connect(&name).await;
+            for (c, id) in [(&mut c1, "r1"), (&mut c2, "r2")] {
+                send(
+                    c,
+                    &json!({
+                        "envelope":"request", "id": id, "correlation_id": id,
+                        "method":"section.action",
+                        "params":{"section":"status", "action_id":"core.quit", "params":{"require_clean": true}}
+                    }),
+                )
+                .await
+                .unwrap();
+            }
+            let r1 = read(&mut c1).await.unwrap();
+            let r2 = read(&mut c2).await.unwrap();
+            assert_eq!(
+                r1["error"]["details"]["unavailable_reason"],
+                "restoration_not_clean"
+            );
+            assert_eq!(
+                r2["error"]["details"]["unavailable_reason"],
+                "restoration_not_clean"
+            );
+            assert_eq!(r1["error"]["details"]["ui_exited"], false);
+
+            // Pipe stays open and accepts writes again after refusal.
+            let patch = call(
+                &mut c1,
+                "p2",
+                "section.patch",
+                json!({"section":"general", "expected_revision":1, "patches":{"locale":{"op":"override","value":"fr"}}}),
+            )
+            .await;
+            assert_eq!(patch["ok"], true);
+
+            let retry = call(
+                &mut c1,
+                "r3",
+                "section.action",
+                json!({"section":"status", "action_id":"core.quit", "params":{"require_clean": true}}),
+            )
+            .await;
+            assert_eq!(retry["ok"], true);
+            assert_eq!(retry["result"]["ui_exited"], true);
+        },
+    );
+    driver.join().unwrap();
+}
+
+#[test]
+fn core_quit_stalled_joined_client_does_not_lose_responsive_reply() {
+    use crate::quit::{Outcome, Restoration};
+
+    let coordinator = Arc::new(crate::quit::Coordinator::default());
+    let (window, attempts) = TestQuitWindow::new(Arc::clone(&coordinator));
+    let dir = TempConfig::new();
+    let store = RealStore::new(
+        Some(Arc::new(dir.config())),
+        watch::channel(Observations::default()).1,
+        None,
+        Arc::new(window),
+    );
+    let server = test_server(store);
+    let coord_driver = Arc::clone(&coordinator);
+    let (elapsed_tx, elapsed_rx) = std::sync::mpsc::channel();
+    let driver = std::thread::spawn(move || {
+        let attempt = attempts.recv().unwrap();
+        std::thread::sleep(Duration::from_millis(80));
+        assert!(coord_driver.begin_run(attempt));
+        let decision = coord_driver.decide(Outcome {
+            restoration: Restoration::NoneOwned,
+            unresolved_records: 0,
+            workers_in_flight: 0,
+            ui_exited: true,
+        });
+        let start = Instant::now();
+        let all_flushed = coord_driver.finish_and_flush(decision, crate::quit::QUIT_FLUSH_WAIT);
+        let _ = elapsed_tx.send((all_flushed, start.elapsed()));
+    });
+    with_pipe(
+        |name, session| async move { serve_shared(&name, session, server).await },
+        |name| async move {
+            let mut stalled = connect(&name).await;
+            let mut responsive = connect(&name).await;
+            send(
+                &mut stalled,
+                &json!({
+                    "envelope":"request", "id":"st", "correlation_id":"c-st",
+                    "method":"section.action",
+                    "params":{"section":"status", "action_id":"core.quit", "params":{}}
+                }),
+            )
+            .await
+            .unwrap();
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            send(
+                &mut responsive,
+                &json!({
+                    "envelope":"request", "id":"ok", "correlation_id":"c-ok",
+                    "method":"section.action",
+                    "params":{"section":"status", "action_id":"core.quit", "params":{}}
+                }),
+            )
+            .await
+            .unwrap();
+            let reply = read(&mut responsive).await.unwrap();
+            assert_eq!(reply["ok"], true);
+            assert_eq!(reply["result"]["restoration"], "none_owned");
+            // Keep `stalled` open without reading until the driver completes.
+            let (_all_flushed, elapsed) = elapsed_rx.recv().unwrap();
+            assert!(elapsed < Duration::from_secs(2), "elapsed: {elapsed:?}");
+            drop(stalled);
+        },
+    );
+    driver.join().unwrap();
 }

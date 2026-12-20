@@ -35,6 +35,18 @@ pub(crate) trait SectionWindow: Send + Sync {
     fn available(&self) -> bool;
     fn apply(&self, enabled: bool) -> ApplyOutcome;
     fn locale_changed(&self, preference: LocalePreference);
+    fn quitting(&self) -> bool {
+        false
+    }
+    fn quit_allowed(&self) -> Result<(), &'static str> {
+        Err("module_unimplemented")
+    }
+    fn request_quit(
+        &self,
+        _params: crate::quit::QuitParams,
+    ) -> Result<crate::quit::PipeQuitTicket, crate::quit::QuitRefusal> {
+        Err(crate::quit::QuitRefusal::PostFailed)
+    }
 }
 
 pub(crate) struct TraySave {
@@ -205,11 +217,20 @@ fn object(value: Value) -> serde_json::Map<String, Value> {
 pub(crate) struct Pipe {
     stop: Option<oneshot::Sender<bool>>,
     stopping: Arc<AtomicBool>,
+    ui_clients: UiClients,
     thread: std::thread::JoinHandle<()>,
     pub tray_saved: mpsc::UnboundedSender<TraySave>,
 }
 
 impl Pipe {
+    pub(crate) fn ui_client_pids(&self) -> Vec<u32> {
+        self.ui_clients
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .iter()
+            .map(|&(_, pid)| pid)
+            .collect()
+    }
     #[allow(clippy::too_many_arguments)] // one handle per core service the pipe exposes
     pub(crate) fn start(
         session: Option<u32>,
@@ -247,6 +268,8 @@ impl Pipe {
         let (stop, stopped) = oneshot::channel();
         let stopping = Arc::new(AtomicBool::new(false));
         let worker_stopping = stopping.clone();
+        let ui_clients: UiClients = Arc::default();
+        let worker_ui_clients = Arc::clone(&ui_clients);
         let (tray_saved, tray_updates) = mpsc::unbounded_channel();
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
@@ -277,6 +300,7 @@ impl Pipe {
                                 server,
                                 competitors,
                                 tray_updates,
+                                worker_ui_clients,
                             )
                             .await
                         },
@@ -310,6 +334,7 @@ impl Pipe {
         Ok(Self {
             stop: Some(stop),
             stopping,
+            ui_clients,
             thread,
             tray_saved,
         })
@@ -337,6 +362,7 @@ async fn serve_resident(
     server: SharedServer<RealStore>,
     mut competitors: watch::Receiver<Option<ObservedContext>>,
     mut tray_updates: mpsc::UnboundedReceiver<TraySave>,
+    ui_clients: UiClients,
 ) -> io::Result<()> {
     let mut observations = server.lock().unwrap().backend.latest_observations.clone();
     let publish_observations = async {
@@ -421,7 +447,7 @@ async fn serve_resident(
     };
     match race(
         supervise_bound(name, listener, |slot| {
-            run_slot(slot, session, server.clone())
+            run_slot_with_ui(slot, session, server.clone(), Some(Arc::clone(&ui_clients)))
         }),
         race(
             publish_observations,
@@ -555,6 +581,24 @@ impl RealStore {
                 .to_context(),
             _ => Default::default(),
         };
+        let mut action_list = actions(section, state.unavailable);
+        let quitting = self.window.quitting();
+        if section == Section::Status {
+            let availability = self.window.quit_allowed();
+            for action in &mut action_list {
+                if action.action_id == "core.quit" {
+                    action.allowed = availability.is_ok();
+                    action.unavailable_reason = availability.err().map(str::to_owned);
+                }
+            }
+        } else if quitting {
+            for action in &mut action_list {
+                if action.allowed {
+                    action.allowed = false;
+                    action.unavailable_reason = Some("quit_in_progress".to_owned());
+                }
+            }
+        }
         SectionSnapshot {
             section,
             revision: state.revision,
@@ -582,7 +626,7 @@ impl RealStore {
             },
             desired_settings: desired,
             verified_applied_settings: Vec::new(),
-            actions: actions(section, state.unavailable),
+            actions: action_list,
         }
     }
 
@@ -671,6 +715,9 @@ impl RealStore {
     }
 
     fn demand(&self, section: Section) {
+        if self.window.quitting() {
+            return;
+        }
         if section == Section::Lighting
             && let Some(lighting) = &self.lighting
         {
@@ -739,6 +786,10 @@ impl RealStore {
 impl Sections for RealStore {
     const MODE: Mode = Mode::Real;
 
+    fn quitting(&self) -> bool {
+        self.window.quitting()
+    }
+
     fn get(&self, params: GetParams) -> RpcResult<SectionSnapshot> {
         let section = section_from_name(&params.section)?;
         self.demand(section);
@@ -763,6 +814,9 @@ impl Sections for RealStore {
     fn patch(&mut self, params: PatchParams) -> RpcResult<Mutation<Self>> {
         let section = section_from_name(&params.section)?;
         authorize_patch(section, &params.patches)?;
+        if self.window.quitting() {
+            return Err(unavailable("quit_in_progress"));
+        }
         if self.stopping.load(Ordering::Acquire) {
             return Err(config_error(
                 io::ErrorKind::Interrupted.into(),
@@ -894,6 +948,20 @@ impl Sections for RealStore {
 
     fn action(&mut self, params: ActionParams) -> RpcResult<Mutation<Self>> {
         let section = section_from_name(&params.section)?;
+        if section == Section::Status && params.action_id == "core.quit" {
+            let revision = self.sections[&Section::Status].revision;
+            check_revision(revision, params.expected_revision)?;
+            let quit_params: crate::quit::QuitParams = serde_json::from_value(params.params)
+                .map_err(|_| RpcError::new(ErrorCode::InvalidParams))?;
+            return self
+                .window
+                .request_quit(quit_params)
+                .map(Mutation::Quit)
+                .map_err(|refusal| unavailable(refusal.unavailable_reason()));
+        }
+        if self.window.quitting() {
+            return Err(unavailable("quit_in_progress"));
+        }
         let snapshot = self.snapshot(section);
         if section == Section::Lighting
             && matches!(

@@ -21,6 +21,8 @@ pub enum EventAction {
 /// Platform-independent state tracking the last known value of each lifecycle input.
 #[derive(Debug, Default)]
 pub struct CoreState {
+    #[cfg(windows)]
+    pub(crate) quit: Arc<crate::quit::Coordinator>,
     locked: Option<bool>,
     console_connected: Option<bool>,
     remote_connected: Option<bool>,
@@ -367,6 +369,17 @@ impl CoreState {
         result
     }
 
+    /// Re-arms keep-awake after a refused clean quit without bumping
+    /// `keep_awake_write_generation` or clearing `keep_awake_toggle_failed`, so
+    /// `RealStore::observe` continues accepting live observations.
+    #[cfg(windows)]
+    pub(crate) fn rearm_keep_awake_after_quit_refusal(&mut self) {
+        if let Some(runtime) = self.keep_awake.as_mut() {
+            let _ = runtime.set_live_enabled(self.keep_awake_enabled);
+        }
+        self.publish_section_observations(None);
+    }
+
     #[cfg(windows)]
     pub fn complete_keep_awake_toggle(
         &mut self,
@@ -491,6 +504,59 @@ impl CoreState {
     }
 }
 
+/// Optional handoff seam for the in-process updater's bounded temporary
+/// keep-awake continuity during swap (ADR 0009 §3 step 3).
+#[cfg(windows)]
+pub(crate) trait KeepAwakeQuitHook {
+    fn on_stop(&mut self, _currently_active: bool) {}
+    fn on_refused(&mut self) {}
+}
+
+#[cfg(windows)]
+pub(crate) struct NoKeepAwakeHandoff;
+
+#[cfg(windows)]
+impl KeepAwakeQuitHook for NoKeepAwakeHandoff {}
+
+/// Runs only on the window thread after admission. No pipe server lock is
+/// held across monitor recovery or the potentially slow UI shutdown.
+#[cfg(windows)]
+pub(crate) fn run_quit(
+    core: &mut CoreState,
+    observer: &mut dyn crate::platform::window::WindowObserver,
+    logger: &Logger,
+    keep_awake_handoff: &mut dyn KeepAwakeQuitHook,
+    close_ui: impl FnOnce() -> bool,
+) -> EventAction {
+    let active = core.keep_awake_enabled && core.keep_awake_active();
+    keep_awake_handoff.on_stop(active);
+    if let Some(keep_awake) = &mut core.keep_awake {
+        keep_awake.stop(false);
+    }
+    let ui_exited = close_ui();
+    let outcome = observer.on_explicit_quit(logger).with_ui(ui_exited);
+    let decision = core.quit.decide(outcome);
+    if decision.exit {
+        if decision.restore_lighting {
+            observer.on_user_quit();
+        }
+        observer.on_quit_commit();
+        let action = core.handle_observation(logger, Observation::Close);
+        let _ = core
+            .quit
+            .finish_and_flush(decision, crate::quit::QUIT_FLUSH_WAIT);
+        action
+    } else {
+        observer.on_quit_refused();
+        core.rearm_keep_awake_after_quit_refusal();
+        keep_awake_handoff.on_refused();
+        let _ = core
+            .quit
+            .finish_and_flush(decision, std::time::Duration::ZERO);
+        EventAction::Continue
+    }
+}
+
 /// Dispatches a window observation through the exact `WndProc` sequence:
 /// bounded shutdown/quit hook (if applicable), `CoreState` update, and observer follow-up.
 #[cfg(windows)]
@@ -507,10 +573,26 @@ pub(crate) fn dispatch_observation(
         // Run the bounded <= 1500 ms loop-independent cleanup BEFORE returning Quit.
         observer.on_end_session_true(logger);
     } else if matches!(obs, Observation::Close) {
-        if let Some(keep_awake) = &mut core.keep_awake {
-            keep_awake.stop(false);
+        // The tray records user intent before calling run_quit; an unmarked WM_CLOSE
+        // follows the maintenance rule even when posted by the installer.
+        match core
+            .quit
+            .admit_local(crate::quit::QuitRequest::unclassified_wm_close())
+        {
+            crate::quit::LocalAdmission::RunNow => {}
+            crate::quit::LocalAdmission::AlreadyRunning => {
+                return (EventAction::Continue, Vec::new());
+            }
+            crate::quit::LocalAdmission::AlreadyFinishing => {
+                return (EventAction::Quit, Vec::new());
+            }
         }
-        observer.on_explicit_quit(logger);
+        let mut handoff = NoKeepAwakeHandoff;
+        // Until UI shutdown is connected in milestone 3B, never claim that the UI exited.
+        return (
+            run_quit(core, observer, logger, &mut handoff, || false),
+            Vec::new(),
+        );
     }
 
     let action = core.handle_observation(logger, obs);
@@ -1230,8 +1312,16 @@ impl crate::platform::window::WindowObserver for MonitorRuntime {
             .shutdown_restore_bounded(crate::workers::END_SESSION_BUDGET_MS);
     }
 
-    fn on_explicit_quit(&mut self, _logger: &Logger) {
-        self.pool.quit_restore();
+    fn on_explicit_quit(&mut self, _logger: &Logger) -> crate::quit::MonitorOutcome {
+        self.pool.quit_restore()
+    }
+
+    fn on_quit_refused(&mut self) {
+        self.pool.resume_after_quit_refusal();
+    }
+
+    fn on_quit_commit(&mut self) {
+        self.pool.commit_quit_cleanup();
     }
 
     fn on_user_quit(&mut self) {
@@ -1596,7 +1686,10 @@ pub fn run(
         )
     });
     let lighting_link = lighting.as_ref().map(|handle| handle.link());
-    let keep_awake_apply = Arc::new(platform::window::KeepAwakeApply::new(logger.clone()));
+    let keep_awake_apply = Arc::new(platform::window::KeepAwakeApply::new(
+        Arc::clone(&state.quit),
+        logger.clone(),
+    ));
     let window = keep_awake_apply.clone();
     state.section_observations = Some(observation_tx);
     let start_pipe = |state: &mut CoreState| match crate::pipe::real::Pipe::start(
@@ -2081,6 +2174,66 @@ mod tests {
         );
         let _ = pool.refresh_discovery_only();
         (pool, journal, ddc, discovery, gate)
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn clean_quit_refusal_keeps_the_core_running_and_allows_retry() {
+        use crate::clock::test_support::FakeClock;
+        use crate::monitors::policy::EffectiveLockTimeout;
+        use crate::quit::{QuitParams, Restoration};
+        let dir = temp_test_dir("clean_quit_retry");
+        let logger = Arc::new(Logger::open(&dir).unwrap());
+        let clock = Arc::new(FakeClock::new(1_709_210_096_789));
+        let (pool, _journal, _ddc, _, _gate) = make_test_pool(&dir, clock.clone(), logger.clone());
+        let (tx, _rx) = std::sync::mpsc::channel();
+        let mut runtime = MonitorRuntime::with_test_channel(
+            pool,
+            tx,
+            clock,
+            Some(false),
+            logger.clone(),
+            Box::new(|_, _| EffectiveLockTimeout::Never),
+        );
+        let mut state = CoreState::new(Some(false), false);
+        for ui_exited in [false, true] {
+            let mut attempt = 0usize;
+            let reply = state
+                .quit
+                .request_pipe(
+                    QuitParams {
+                        require_clean: true,
+                        installer_stop: true,
+                    },
+                    |id| {
+                        attempt = id;
+                        true
+                    },
+                )
+                .unwrap();
+            assert!(state.quit.begin_run(attempt));
+            drop(reply.flush_guard);
+            let mut handoff = NoKeepAwakeHandoff;
+            let action = run_quit(&mut state, &mut runtime, &logger, &mut handoff, || {
+                ui_exited
+            });
+            let done = reply.receiver.borrow().unwrap();
+            let outcome = done.outcome;
+            assert_eq!(done.exiting, ui_exited);
+            assert_eq!(outcome.ui_exited, ui_exited);
+            assert_eq!(outcome.restoration, Restoration::NoneOwned);
+            if ui_exited {
+                assert_eq!(action, EventAction::Quit);
+                assert_eq!(state.stop_reason(), "wm_close");
+            } else {
+                assert_eq!(action, EventAction::Continue);
+                assert!(state.stop_reason.is_none());
+                assert!(!state.quit.quitting());
+            }
+        }
+        drop(runtime);
+        drop(logger);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[cfg(windows)]
@@ -2879,6 +3032,144 @@ mod tests {
         drop(runtime);
         drop(pool);
         drop(journal);
+        drop(logger);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn refused_clean_quit_preserves_keep_awake_generation_and_calls_handoff_hooks() {
+        use crate::platform::window::{WindowNotifier, WindowObserver};
+        use crate::quit::{MonitorOutcome, QuitParams, Restoration};
+
+        struct FakeObs {
+            outcome: Restoration,
+            committed: bool,
+            refused: bool,
+            user_quit: bool,
+        }
+        impl WindowObserver for FakeObs {
+            fn on_window_ready(
+                &mut self,
+                _: &Logger,
+                _: bool,
+                _: WindowNotifier,
+            ) -> Vec<crate::platform::window::WindowCommand> {
+                Vec::new()
+            }
+            fn on_observation(
+                &mut self,
+                _: &Logger,
+                _: &CoreState,
+                _: Observation,
+            ) -> Vec<crate::platform::window::WindowCommand> {
+                Vec::new()
+            }
+            fn on_sync_lock_timer(
+                &mut self,
+                _: &Logger,
+                _: &CoreState,
+            ) -> Vec<crate::platform::window::WindowCommand> {
+                Vec::new()
+            }
+            fn on_sync_restore_timer(&mut self) -> Vec<crate::platform::window::WindowCommand> {
+                Vec::new()
+            }
+            fn on_end_session_true(&mut self, _: &Logger) {}
+            fn on_explicit_quit(&mut self, _: &Logger) -> MonitorOutcome {
+                MonitorOutcome {
+                    restoration: self.outcome,
+                    unresolved_records: 0,
+                    workers_in_flight: 0,
+                }
+            }
+            fn on_quit_refused(&mut self) {
+                self.refused = true;
+            }
+            fn on_quit_commit(&mut self) {
+                self.committed = true;
+            }
+            fn on_user_quit(&mut self) {
+                self.user_quit = true;
+            }
+        }
+        struct RecordingHook(Vec<&'static str>);
+        impl KeepAwakeQuitHook for RecordingHook {
+            fn on_stop(&mut self, _active: bool) {
+                self.0.push("stop");
+            }
+            fn on_refused(&mut self) {
+                self.0.push("refused");
+            }
+        }
+
+        let dir = temp_test_dir("quit_refusal_gen");
+        let logger = Arc::new(Logger::open(&dir).expect("open logger"));
+
+        // 1. Refused clean quit preserves keep_awake_write_generation and toggle failure flag.
+        let mut core = CoreState::new(Some(false), false);
+        core.keep_awake_write_generation = 7;
+        core.keep_awake_toggle_failed = true;
+        let _ticket = core
+            .quit
+            .request_pipe(
+                QuitParams {
+                    require_clean: true,
+                    installer_stop: false,
+                },
+                |_| true,
+            )
+            .unwrap();
+        assert!(core.quit.begin_run(1));
+        let mut obs = FakeObs {
+            outcome: Restoration::Complete,
+            committed: false,
+            refused: false,
+            user_quit: false,
+        };
+        let mut hook = RecordingHook(Vec::new());
+        assert_eq!(
+            run_quit(&mut core, &mut obs, &logger, &mut hook, || false),
+            EventAction::Continue
+        );
+        assert_eq!(core.keep_awake_write_generation, 7);
+        assert!(core.keep_awake_toggle_failed);
+        assert_eq!(hook.0, ["stop", "refused"]);
+        assert!(obs.refused);
+        assert!(!obs.committed);
+        assert!(!obs.user_quit);
+
+        // 2. Committed user quit calls on_user_quit + on_quit_commit; installer_stop skips on_user_quit.
+        for (installer_stop, expect_user_quit) in [(false, true), (true, false)] {
+            let mut core = CoreState::new(Some(false), false);
+            let _ticket = core
+                .quit
+                .request_pipe(
+                    QuitParams {
+                        require_clean: true,
+                        installer_stop,
+                    },
+                    |_| true,
+                )
+                .unwrap();
+            assert!(core.quit.begin_run(1));
+            let mut obs = FakeObs {
+                outcome: Restoration::NoneOwned,
+                committed: false,
+                refused: false,
+                user_quit: false,
+            };
+            let mut hook = RecordingHook(Vec::new());
+            assert_eq!(
+                run_quit(&mut core, &mut obs, &logger, &mut hook, || true),
+                EventAction::Quit
+            );
+            assert_eq!(hook.0, ["stop"]);
+            assert!(!obs.refused);
+            assert!(obs.committed);
+            assert_eq!(obs.user_quit, expect_user_quit);
+        }
+
         drop(logger);
         let _ = fs::remove_dir_all(&dir);
     }

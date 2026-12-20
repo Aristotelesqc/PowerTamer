@@ -27,6 +27,7 @@ mod paths;
 mod pipe;
 #[cfg(windows)]
 mod platform;
+mod quit;
 #[cfg(windows)]
 mod section_settings;
 #[cfg(windows)]

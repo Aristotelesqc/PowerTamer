@@ -1,0 +1,778 @@
+//! Shared stop policy (ADR 0035 §5). No I/O and no authority to initiate a stop.
+use serde::{Deserialize, Serialize};
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::{Duration, Instant};
+
+pub(crate) const QUIT_FLUSH_TIMEOUT: Duration = Duration::from_millis(500);
+pub(crate) const QUIT_FLUSH_WAIT: Duration = Duration::from_millis(650);
+pub(crate) const UI_CLOSE_TIMEOUT: Duration = Duration::from_secs(5);
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub(crate) struct QuitParams {
+    pub require_clean: bool,
+    pub installer_stop: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Requirement {
+    Plain,
+    /// Only the in-process updater can choose this level.
+    SwapSafe,
+    Clean,
+}
+
+impl Requirement {
+    /// Strictest level is `Clean`; joining with a less-strict level relaxes exit policy.
+    pub fn relax(self, other: Self) -> Self {
+        match (self, other) {
+            (Self::Plain, _) | (_, Self::Plain) => Self::Plain,
+            (Self::SwapSafe, _) | (_, Self::SwapSafe) => Self::SwapSafe,
+            (Self::Clean, Self::Clean) => Self::Clean,
+        }
+    }
+}
+
+impl QuitParams {
+    pub fn requirement(&self) -> Requirement {
+        if self.require_clean {
+            Requirement::Clean
+        } else {
+            Requirement::Plain
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct QuitRequest {
+    pub requirement: Requirement,
+    pub user_intent: bool,
+    pub updater_owned: bool,
+}
+
+impl QuitRequest {
+    pub fn from_pipe(params: QuitParams) -> Self {
+        Self {
+            requirement: params.requirement(),
+            user_intent: !params.installer_stop,
+            updater_owned: false,
+        }
+    }
+
+    pub fn tray_quit() -> Self {
+        Self {
+            requirement: Requirement::Plain,
+            user_intent: true,
+            updater_owned: false,
+        }
+    }
+
+    pub fn unclassified_wm_close() -> Self {
+        Self {
+            requirement: Requirement::Plain,
+            user_intent: false,
+            updater_owned: false,
+        }
+    }
+
+    #[allow(dead_code, reason = "Used by the in-process updater service in #353")]
+    pub fn updater(swap_safe_only: bool) -> Self {
+        Self {
+            requirement: if swap_safe_only {
+                Requirement::SwapSafe
+            } else {
+                Requirement::Clean
+            },
+            user_intent: false,
+            updater_owned: true,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum QuitRefusal {
+    Finishing,
+    UpdateInProgress,
+    PostFailed,
+}
+
+impl QuitRefusal {
+    pub fn unavailable_reason(self) -> &'static str {
+        match self {
+            Self::UpdateInProgress => "update_in_progress",
+            Self::Finishing | Self::PostFailed => "quit_in_progress",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum LocalAdmission {
+    RunNow,
+    AlreadyRunning,
+    AlreadyFinishing,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Restoration {
+    Complete,
+    NoneOwned,
+    RestoredUnverified,
+    Incomplete,
+    Unavailable,
+}
+
+#[derive(Debug)]
+pub(crate) struct MonitorOutcome {
+    pub restoration: Restoration,
+    pub unresolved_records: usize,
+    pub workers_in_flight: usize,
+}
+
+impl MonitorOutcome {
+    pub fn with_ui(self, ui_exited: bool) -> Outcome {
+        Outcome {
+            restoration: self.restoration,
+            unresolved_records: self.unresolved_records,
+            workers_in_flight: self.workers_in_flight,
+            ui_exited,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub(crate) struct Outcome {
+    pub restoration: Restoration,
+    pub unresolved_records: usize,
+    pub workers_in_flight: usize,
+    pub ui_exited: bool,
+}
+
+impl Outcome {
+    /// Decide separately for each caller. A plain quit can commit exit while a
+    /// concurrent clean request still receives restoration_not_clean.
+    pub fn permits(self, requirement: Requirement) -> bool {
+        match requirement {
+            Requirement::Plain => true,
+            Requirement::SwapSafe => self.workers_in_flight == 0 && self.ui_exited,
+            Requirement::Clean => {
+                self.permits(Requirement::SwapSafe)
+                    && self.unresolved_records == 0
+                    && matches!(
+                        self.restoration,
+                        Restoration::Complete | Restoration::NoneOwned
+                    )
+            }
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct CompletedQuit {
+    pub outcome: Outcome,
+    pub exiting: bool,
+}
+
+#[derive(Debug, Default)]
+pub(crate) struct FlushBarrier {
+    pending: Mutex<usize>,
+    done: Condvar,
+}
+
+impl FlushBarrier {
+    fn register(self: &Arc<Self>) -> FlushGuard {
+        *self.pending.lock().unwrap_or_else(|p| p.into_inner()) += 1;
+        FlushGuard {
+            barrier: Arc::clone(self),
+        }
+    }
+
+    fn wait_timeout(&self, budget: Duration) -> bool {
+        let deadline = Instant::now() + budget;
+        let mut pending = self.pending.lock().unwrap_or_else(|p| p.into_inner());
+        while *pending > 0 {
+            let now = Instant::now();
+            if now >= deadline {
+                return false;
+            }
+            let (next, _) = self
+                .done
+                .wait_timeout(pending, deadline.saturating_duration_since(now))
+                .unwrap_or_else(|p| p.into_inner());
+            pending = next;
+        }
+        true
+    }
+}
+
+#[derive(Debug)]
+pub(crate) struct FlushGuard {
+    barrier: Arc<FlushBarrier>,
+}
+
+impl Drop for FlushGuard {
+    fn drop(&mut self) {
+        let mut pending = self
+            .barrier
+            .pending
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
+        *pending = pending.saturating_sub(1);
+        if *pending == 0 {
+            self.barrier.done.notify_all();
+        }
+    }
+}
+
+pub(crate) struct PipeQuitTicket {
+    pub requirement: Requirement,
+    pub receiver: tokio::sync::watch::Receiver<Option<CompletedQuit>>,
+    pub flush_guard: Option<FlushGuard>,
+}
+
+#[allow(dead_code, reason = "Used by the in-process updater service in #353")]
+pub(crate) struct UpdaterQuitWait {
+    pub requirement: Requirement,
+    pub receiver: tokio::sync::watch::Receiver<Option<CompletedQuit>>,
+}
+
+/// One attempt from admission through restoration. A shared result channel
+/// keeps a disconnected caller from cancelling an already admitted stop.
+#[derive(Debug, Default)]
+pub(crate) struct Coordinator(Mutex<State>);
+
+#[derive(Debug, Default)]
+struct State {
+    next_attempt: usize,
+    phase: Phase,
+}
+
+#[derive(Debug, Default)]
+enum Phase {
+    #[default]
+    Idle,
+    Restoring {
+        attempt_id: usize,
+        started: bool,
+        user: bool,
+        updater_owned: bool,
+        requirement: Requirement,
+        replies: tokio::sync::watch::Sender<Option<CompletedQuit>>,
+        barrier: Arc<FlushBarrier>,
+    },
+    Finishing,
+}
+
+pub(crate) struct Decision {
+    pub exit: bool,
+    pub restore_lighting: bool,
+    outcome: Outcome,
+    replies: tokio::sync::watch::Sender<Option<CompletedQuit>>,
+    barrier: Arc<FlushBarrier>,
+}
+
+impl Coordinator {
+    pub fn quitting(&self) -> bool {
+        !matches!(
+            self.0.lock().unwrap_or_else(|p| p.into_inner()).phase,
+            Phase::Idle
+        )
+    }
+
+    /// Returns whether `core.quit` can currently be admitted over the pipe.
+    pub fn pipe_quit_availability(&self) -> Result<(), &'static str> {
+        let state = self.0.lock().unwrap_or_else(|p| p.into_inner());
+        match &state.phase {
+            Phase::Idle => Ok(()),
+            Phase::Restoring { updater_owned, .. } if *updater_owned => Err("update_in_progress"),
+            Phase::Restoring { .. } => Ok(()),
+            Phase::Finishing => Err("quit_in_progress"),
+        }
+    }
+
+    /// Admission and posting to the window are atomic with respect to other
+    /// callers. The post must be asynchronous and never wait for the window.
+    pub fn request_pipe(
+        &self,
+        params: QuitParams,
+        post: impl FnOnce(usize) -> bool,
+    ) -> Result<PipeQuitTicket, QuitRefusal> {
+        let req = QuitRequest::from_pipe(params);
+        let mut state = self.0.lock().unwrap_or_else(|p| p.into_inner());
+        match &mut state.phase {
+            Phase::Idle => {
+                let attempt_id = state.next_attempt.wrapping_add(1).max(1);
+                if !post(attempt_id) {
+                    return Err(QuitRefusal::PostFailed);
+                }
+                state.next_attempt = attempt_id;
+                let (replies, receiver) = tokio::sync::watch::channel(None);
+                let barrier = Arc::new(FlushBarrier::default());
+                let flush_guard = barrier.register();
+                state.phase = Phase::Restoring {
+                    attempt_id,
+                    started: false,
+                    user: req.user_intent,
+                    updater_owned: false,
+                    requirement: req.requirement,
+                    replies,
+                    barrier,
+                };
+                Ok(PipeQuitTicket {
+                    requirement: req.requirement,
+                    receiver,
+                    flush_guard: Some(flush_guard),
+                })
+            }
+            Phase::Restoring { updater_owned, .. } if *updater_owned => {
+                Err(QuitRefusal::UpdateInProgress)
+            }
+            Phase::Restoring {
+                requirement,
+                replies,
+                barrier,
+                ..
+            } => {
+                *requirement = requirement.relax(req.requirement);
+                let flush_guard = barrier.register();
+                Ok(PipeQuitTicket {
+                    requirement: req.requirement,
+                    receiver: replies.subscribe(),
+                    flush_guard: Some(flush_guard),
+                })
+            }
+            Phase::Finishing => Err(QuitRefusal::Finishing),
+        }
+    }
+
+    /// Admits an internal updater quit (which may request `SwapSafe`).
+    /// Never exposed on the pipe.
+    #[allow(dead_code, reason = "Used by the in-process updater service in #353")]
+    pub fn request_updater(
+        &self,
+        swap_safe_only: bool,
+        post: impl FnOnce(usize) -> bool,
+    ) -> Result<UpdaterQuitWait, QuitRefusal> {
+        let req = QuitRequest::updater(swap_safe_only);
+        let mut state = self.0.lock().unwrap_or_else(|p| p.into_inner());
+        match &mut state.phase {
+            Phase::Idle => {
+                let attempt_id = state.next_attempt.wrapping_add(1).max(1);
+                if !post(attempt_id) {
+                    return Err(QuitRefusal::PostFailed);
+                }
+                state.next_attempt = attempt_id;
+                let (replies, receiver) = tokio::sync::watch::channel(None);
+                state.phase = Phase::Restoring {
+                    attempt_id,
+                    started: false,
+                    user: false,
+                    updater_owned: true,
+                    requirement: req.requirement,
+                    replies,
+                    barrier: Arc::new(FlushBarrier::default()),
+                };
+                Ok(UpdaterQuitWait {
+                    requirement: req.requirement,
+                    receiver,
+                })
+            }
+            Phase::Restoring {
+                updater_owned,
+                requirement,
+                replies,
+                ..
+            } => {
+                if !*updater_owned {
+                    return Err(QuitRefusal::Finishing);
+                }
+                *requirement = requirement.relax(req.requirement);
+                Ok(UpdaterQuitWait {
+                    requirement: req.requirement,
+                    receiver: replies.subscribe(),
+                })
+            }
+            Phase::Finishing => Err(QuitRefusal::Finishing),
+        }
+    }
+
+    /// Admits a local stop (tray Quit or unclassified `WM_CLOSE`) directly on
+    /// the window thread without posting a duplicate message.
+    pub fn admit_local(&self, req: QuitRequest) -> LocalAdmission {
+        let mut state = self.0.lock().unwrap_or_else(|p| p.into_inner());
+        match &mut state.phase {
+            Phase::Idle => {
+                let attempt_id = state.next_attempt.wrapping_add(1).max(1);
+                state.next_attempt = attempt_id;
+                let (replies, _) = tokio::sync::watch::channel(None);
+                state.phase = Phase::Restoring {
+                    attempt_id,
+                    started: true,
+                    user: req.user_intent,
+                    updater_owned: req.updater_owned,
+                    requirement: req.requirement,
+                    replies,
+                    barrier: Arc::new(FlushBarrier::default()),
+                };
+                LocalAdmission::RunNow
+            }
+            Phase::Restoring {
+                started,
+                updater_owned,
+                requirement,
+                ..
+            } => {
+                if !*updater_owned {
+                    *requirement = requirement.relax(req.requirement);
+                }
+                if *started {
+                    LocalAdmission::AlreadyRunning
+                } else {
+                    *started = true;
+                    LocalAdmission::RunNow
+                }
+            }
+            Phase::Finishing => LocalAdmission::AlreadyFinishing,
+        }
+    }
+
+    /// Marks the queued `WM_APP_QUIT` attempt as started on the window thread.
+    /// Returns `false` for stale or already-run messages so they become no-ops.
+    pub fn begin_run(&self, expected_attempt: usize) -> bool {
+        let mut state = self.0.lock().unwrap_or_else(|p| p.into_inner());
+        if let Phase::Restoring {
+            attempt_id,
+            started,
+            ..
+        } = &mut state.phase
+            && *attempt_id == expected_attempt
+            && !*started
+        {
+            *started = true;
+            return true;
+        }
+        false
+    }
+
+    /// Freeze the set of joined callers before committing any exit-only work.
+    pub fn decide(&self, outcome: Outcome) -> Decision {
+        let mut state = self.0.lock().unwrap_or_else(|p| p.into_inner());
+        let Phase::Restoring {
+            user,
+            requirement,
+            replies,
+            barrier,
+            ..
+        } = std::mem::replace(&mut state.phase, Phase::Finishing)
+        else {
+            unreachable!("only the window thread decides an admitted quit")
+        };
+        let exit = outcome.permits(requirement);
+        Decision {
+            exit,
+            restore_lighting: exit && user,
+            outcome,
+            replies,
+            barrier,
+        }
+    }
+
+    /// Publish after the window thread has restored normal operation or
+    /// committed to exit, then wait up to `flush_wait` for joined pipe clients
+    /// to write and flush their terminal responses.
+    pub fn finish_and_flush(&self, decision: Decision, flush_wait: Duration) -> bool {
+        if !decision.exit {
+            self.0.lock().unwrap_or_else(|p| p.into_inner()).phase = Phase::Idle;
+        }
+        let _ = decision.replies.send(Some(CompletedQuit {
+            outcome: decision.outcome,
+            exiting: decision.exit,
+        }));
+        if decision.exit && !flush_wait.is_zero() {
+            decision.barrier.wait_timeout(flush_wait)
+        } else {
+            true
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn pipe_cannot_request_the_private_updater_level() {
+        let user: QuitParams = serde_json::from_value(json!({})).unwrap();
+        assert_eq!(user.requirement(), Requirement::Plain);
+        assert!(!user.installer_stop);
+        let installer: QuitParams = serde_json::from_value(json!({
+            "require_clean": true, "installer_stop": true
+        }))
+        .unwrap();
+        assert_eq!(installer.requirement(), Requirement::Clean);
+        assert!(installer.installer_stop);
+        for bad in [
+            json!({"require_swap_safe": true}),
+            json!({"require_clean": null}),
+            json!({"installer_stop": 1}),
+            json!({"require_clean": "false"}),
+        ] {
+            assert!(serde_json::from_value::<QuitParams>(bad).is_err());
+        }
+    }
+
+    #[test]
+    fn requirement_relaxation_follows_plain_swap_safe_clean_order() {
+        use Requirement::*;
+        assert_eq!(Clean.relax(Clean), Clean);
+        assert_eq!(Clean.relax(SwapSafe), SwapSafe);
+        assert_eq!(SwapSafe.relax(Clean), SwapSafe);
+        assert_eq!(SwapSafe.relax(Plain), Plain);
+        assert_eq!(Plain.relax(Clean), Plain);
+        assert_eq!(Clean.relax(Plain), Plain);
+    }
+
+    #[test]
+    fn exit_checks_cover_every_restoration_and_quiescence_combination() {
+        use Restoration::*;
+        for (restoration, code, verified) in [
+            (Complete, "complete", true),
+            (NoneOwned, "none_owned", true),
+            (RestoredUnverified, "restored_unverified", false),
+            (Incomplete, "incomplete", false),
+            (Unavailable, "unavailable", false),
+        ] {
+            for workers_in_flight in [0, 1] {
+                for ui_exited in [false, true] {
+                    for unresolved_records in [0, 2] {
+                        let outcome = Outcome {
+                            restoration,
+                            unresolved_records,
+                            workers_in_flight,
+                            ui_exited,
+                        };
+                        let idle = workers_in_flight == 0 && ui_exited;
+                        assert!(outcome.permits(Requirement::Plain));
+                        assert_eq!(outcome.permits(Requirement::SwapSafe), idle);
+                        assert_eq!(
+                            outcome.permits(Requirement::Clean),
+                            idle && verified && unresolved_records == 0
+                        );
+                        assert_eq!(
+                            json!(outcome),
+                            json!({
+                                "restoration":code, "unresolved_records":unresolved_records,
+                                "workers_in_flight":workers_in_flight, "ui_exited":ui_exited
+                            })
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn joined_requests_share_one_outcome_and_keep_the_initiating_lighting_intent() {
+        for installer_stop in [true, false] {
+            let coordinator = Coordinator::default();
+            let first = coordinator
+                .request_pipe(
+                    QuitParams {
+                        require_clean: true,
+                        installer_stop,
+                    },
+                    |attempt| attempt == 1,
+                )
+                .unwrap();
+            let second = coordinator
+                .request_pipe(
+                    QuitParams {
+                        require_clean: false,
+                        installer_stop: !installer_stop,
+                    },
+                    |_| panic!("duplicate dispatch"),
+                )
+                .unwrap();
+            assert!(coordinator.begin_run(1));
+            assert!(!coordinator.begin_run(1));
+            let decision = coordinator.decide(Outcome {
+                restoration: Restoration::Incomplete,
+                unresolved_records: 1,
+                workers_in_flight: 0,
+                ui_exited: true,
+            });
+            assert!(decision.exit);
+            assert_eq!(decision.restore_lighting, !installer_stop);
+            assert!(first.receiver.borrow().is_none());
+            drop(first.flush_guard);
+            drop(second.flush_guard);
+            assert!(coordinator.finish_and_flush(decision, QUIT_FLUSH_WAIT));
+            let done_first = first.receiver.borrow().unwrap();
+            let done_second = second.receiver.borrow().unwrap();
+            assert!(done_first.exiting);
+            assert!(done_second.exiting);
+            assert!(!done_first.outcome.permits(first.requirement));
+            assert!(done_second.outcome.permits(second.requirement));
+            assert!(coordinator.quitting());
+            assert_eq!(
+                coordinator
+                    .request_pipe(QuitParams::default(), |_| true)
+                    .err(),
+                Some(QuitRefusal::Finishing)
+            );
+            assert_eq!(
+                coordinator.pipe_quit_availability(),
+                Err("quit_in_progress")
+            );
+        }
+    }
+
+    #[test]
+    fn updater_owned_quit_refuses_pipe_joins_and_accepts_swap_safe() {
+        let coordinator = Coordinator::default();
+        let wait = coordinator
+            .request_updater(true, |attempt| attempt == 1)
+            .unwrap();
+        assert_eq!(
+            coordinator.pipe_quit_availability(),
+            Err("update_in_progress")
+        );
+        assert_eq!(
+            coordinator
+                .request_pipe(QuitParams::default(), |_| panic!("must not post"))
+                .err(),
+            Some(QuitRefusal::UpdateInProgress)
+        );
+        assert!(coordinator.begin_run(1));
+        let decision = coordinator.decide(Outcome {
+            restoration: Restoration::RestoredUnverified,
+            unresolved_records: 1,
+            workers_in_flight: 0,
+            ui_exited: true,
+        });
+        assert!(decision.exit);
+        assert!(!decision.restore_lighting);
+        assert!(coordinator.finish_and_flush(decision, Duration::ZERO));
+        let done = wait.receiver.borrow().unwrap();
+        assert!(done.exiting);
+        assert!(done.outcome.permits(wait.requirement));
+    }
+
+    #[test]
+    fn local_admission_runs_before_stale_window_message_without_panicking() {
+        let coordinator = Coordinator::default();
+        let mut posted = 0usize;
+        let _ticket = coordinator
+            .request_pipe(
+                QuitParams {
+                    require_clean: true,
+                    installer_stop: false,
+                },
+                |attempt| {
+                    posted = attempt;
+                    true
+                },
+            )
+            .unwrap();
+        assert_eq!(
+            coordinator.admit_local(QuitRequest::unclassified_wm_close()),
+            LocalAdmission::RunNow
+        );
+        // The queued WM_APP_QUIT arrives late and must be ignored.
+        assert!(!coordinator.begin_run(posted));
+        let decision = coordinator.decide(Outcome {
+            restoration: Restoration::Complete,
+            unresolved_records: 0,
+            workers_in_flight: 0,
+            ui_exited: true,
+        });
+        assert!(decision.exit);
+        assert!(decision.restore_lighting);
+        assert!(coordinator.finish_and_flush(decision, Duration::ZERO));
+    }
+
+    #[test]
+    fn flush_barrier_waits_for_guards_and_bounds_stalled_clients() {
+        let coordinator = Coordinator::default();
+        let first = coordinator
+            .request_pipe(QuitParams::default(), |_| true)
+            .unwrap();
+        let second = coordinator
+            .request_pipe(QuitParams::default(), |_| true)
+            .unwrap();
+        assert!(coordinator.begin_run(1));
+        let decision = coordinator.decide(Outcome {
+            restoration: Restoration::NoneOwned,
+            unresolved_records: 0,
+            workers_in_flight: 0,
+            ui_exited: true,
+        });
+        drop(first.flush_guard);
+        let guard = second.flush_guard.unwrap();
+        let started = Instant::now();
+        let flushed = coordinator.finish_and_flush(decision, Duration::from_millis(60));
+        assert!(!flushed);
+        assert!(started.elapsed() >= Duration::from_millis(45));
+        drop(guard);
+
+        let coordinator = Coordinator::default();
+        let ticket = coordinator
+            .request_pipe(QuitParams::default(), |_| true)
+            .unwrap();
+        assert!(coordinator.begin_run(1));
+        let decision = coordinator.decide(Outcome {
+            restoration: Restoration::NoneOwned,
+            unresolved_records: 0,
+            workers_in_flight: 0,
+            ui_exited: true,
+        });
+        let guard = ticket.flush_guard.unwrap();
+        let releaser = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(25));
+            drop(guard);
+        });
+        assert!(coordinator.finish_and_flush(decision, Duration::from_millis(500)));
+        releaser.join().unwrap();
+    }
+
+    #[test]
+    fn failed_post_and_refusal_both_leave_room_for_another_attempt() {
+        let coordinator = Coordinator::default();
+        assert_eq!(
+            coordinator
+                .request_pipe(QuitParams::default(), |_| false)
+                .err(),
+            Some(QuitRefusal::PostFailed)
+        );
+        assert!(!coordinator.quitting());
+        let reply = coordinator
+            .request_pipe(
+                QuitParams {
+                    require_clean: true,
+                    installer_stop: false,
+                },
+                |_| true,
+            )
+            .unwrap();
+        assert!(coordinator.begin_run(1));
+        let decision = coordinator.decide(Outcome {
+            restoration: Restoration::Complete,
+            unresolved_records: 0,
+            workers_in_flight: 0,
+            ui_exited: false,
+        });
+        assert!(!decision.exit);
+        assert!(!decision.restore_lighting);
+        assert!(coordinator.quitting());
+        assert!(coordinator.finish_and_flush(decision, Duration::ZERO));
+        assert!(!reply.receiver.borrow().unwrap().outcome.ui_exited);
+        assert!(!reply.receiver.borrow().unwrap().exiting);
+        assert!(!coordinator.quitting());
+        assert!(
+            coordinator
+                .request_pipe(QuitParams::default(), |_| true)
+                .is_ok()
+        );
+    }
+}

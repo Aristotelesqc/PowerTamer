@@ -16,7 +16,7 @@ pub use crate::platform::messages::{
 };
 use crate::platform::messages::{
     TIMER_ID_TRAY_MENU, WM_APP_APPLY_KEEP_AWAKE, WM_APP_AUTOSTART_CHANGED,
-    WM_APP_KEEP_AWAKE_LANGUAGE, WM_APP_SYNC_LOCK_TIMER, WM_APP_SYNC_RESTORE_TIMER,
+    WM_APP_KEEP_AWAKE_LANGUAGE, WM_APP_QUIT, WM_APP_SYNC_LOCK_TIMER, WM_APP_SYNC_RESTORE_TIMER,
     WM_APP_TRAY_APPEARANCE, WM_APP_TRAY_MENU_READY, WM_APP_TRAY_STATUS, WM_TRAY_CALLBACK,
 };
 use crate::platform::tray::{
@@ -112,6 +112,10 @@ impl WindowNotifier {
     fn notify_locale_changed(&self, preference: LocalePreference, logger: &Logger) {
         *self.pending_locale.lock().unwrap() = Some(preference);
         self.post(WM_APP_KEEP_AWAKE_LANGUAGE, logger);
+    }
+
+    pub(crate) fn notify_quit(&self, attempt_id: usize, logger: &Logger) -> bool {
+        self.post_with_wparam(WM_APP_QUIT, attempt_id, logger)
     }
 
     #[cfg(powertamer_mock)]
@@ -267,14 +271,16 @@ impl ApplyQueue {
 
 /// Handoff to the window thread, which owns the resident power-request handle and tray.
 pub(crate) struct KeepAwakeApply {
+    quit: Arc<crate::quit::Coordinator>,
     notifier: WindowNotifier,
     queue: ApplyQueue,
     logger: Arc<Logger>,
 }
 
 impl KeepAwakeApply {
-    pub(crate) fn new(logger: Arc<Logger>) -> Self {
+    pub(crate) fn new(quit: Arc<crate::quit::Coordinator>, logger: Arc<Logger>) -> Self {
         Self {
+            quit,
             notifier: WindowNotifier::default(),
             queue: ApplyQueue::default(),
             logger,
@@ -289,7 +295,7 @@ impl KeepAwakeApply {
 
 impl SectionWindow for KeepAwakeApply {
     fn available(&self) -> bool {
-        self.queue.available()
+        !self.quit.quitting() && self.queue.available()
     }
 
     fn apply(&self, enabled: bool) -> ApplyOutcome {
@@ -307,6 +313,23 @@ impl SectionWindow for KeepAwakeApply {
     fn locale_changed(&self, preference: LocalePreference) {
         self.notifier
             .notify_locale_changed(preference, &self.logger);
+    }
+
+    fn quitting(&self) -> bool {
+        self.quit.quitting()
+    }
+
+    fn quit_allowed(&self) -> Result<(), &'static str> {
+        self.quit.pipe_quit_availability()
+    }
+
+    fn request_quit(
+        &self,
+        params: crate::quit::QuitParams,
+    ) -> Result<crate::quit::PipeQuitTicket, crate::quit::QuitRefusal> {
+        self.quit.request_pipe(params, |attempt| {
+            self.notifier.notify_quit(attempt, &self.logger)
+        })
     }
 }
 
@@ -348,9 +371,14 @@ pub trait WindowObserver {
 
     /// Called on explicit quit (`WM_CLOSE`), whoever posted it (the tray Quit item or the
     /// installer).
-    fn on_explicit_quit(&mut self, logger: &Logger);
+    fn on_explicit_quit(&mut self, logger: &Logger) -> crate::quit::MonitorOutcome;
 
-    /// Called only when the user chose Quit in the tray menu, before the `WM_CLOSE` it raises.
+    fn on_quit_refused(&mut self);
+
+    /// Called once a quit decision commits to exit, before closing the loop.
+    fn on_quit_commit(&mut self) {}
+
+    /// Called only after committing to exit on an initiating user request.
     fn on_user_quit(&mut self) {}
 
     fn tray_monitor_status(&self) -> MonitorStatus {
@@ -622,6 +650,63 @@ impl WindowContext<'_> {
         }
     }
 
+    fn admit_and_run_local_quit(&self, hwnd: HWND, req: crate::quit::QuitRequest) -> LRESULT {
+        match self.core.borrow().quit.admit_local(req) {
+            crate::quit::LocalAdmission::RunNow => self.execute_quit(hwnd),
+            crate::quit::LocalAdmission::AlreadyRunning => 0,
+            crate::quit::LocalAdmission::AlreadyFinishing => {
+                if !self.quit_posted.replace(true) {
+                    self.cancel_tray_menu(hwnd, true);
+                    // SAFETY: PostQuitMessage(0) exits the thread's GetMessageW loop with code 0.
+                    unsafe { PostQuitMessage(0) };
+                }
+                0
+            }
+        }
+    }
+
+    fn execute_quit(&self, hwnd: HWND) -> LRESULT {
+        self.cancel_tray_menu(hwnd, true);
+        let ui_pids = self
+            .section_pipe
+            .borrow()
+            .as_ref()
+            .map(Pipe::ui_client_pids)
+            .unwrap_or_default();
+        let action = {
+            let mut core = self.core.borrow_mut();
+            let mut observer = self.observer.borrow_mut();
+            let mut handoff = crate::core::NoKeepAwakeHandoff;
+            crate::core::run_quit(
+                &mut core,
+                &mut **observer,
+                self.logger,
+                &mut handoff,
+                || {
+                    crate::ui_launcher::close_real_ui(
+                        crate::quit::UI_CLOSE_TIMEOUT,
+                        &ui_pids,
+                        self.logger,
+                    )
+                },
+            )
+        };
+        match action {
+            EventAction::Quit => {
+                self.begin_section_shutdown(false);
+                if !self.quit_posted.replace(true) {
+                    // SAFETY: PostQuitMessage(0) exits the thread's GetMessageW loop with code 0.
+                    unsafe { PostQuitMessage(0) };
+                }
+            }
+            EventAction::Continue => {
+                self.refresh_tray(hwnd, Refresh::StateChanged);
+            }
+            EventAction::AllowEndSession => {}
+        }
+        0
+    }
+
     fn developer_mode(&self) -> bool {
         #[cfg(powertamer_mock)]
         {
@@ -643,6 +728,9 @@ impl WindowContext<'_> {
     }
 
     fn open_app(&self, hwnd: HWND) {
+        if self.core.borrow().quit.quitting() {
+            return;
+        }
         let next_notice = crate::ui_launcher::launch_real_ui(self.logger).err();
         if self.ui_launch_notice.replace(next_notice) != next_notice {
             self.refresh_tray(hwnd, Refresh::StateChanged);
@@ -720,6 +808,7 @@ impl WindowContext<'_> {
 
     fn request_tray_menu(&self, hwnd: HWND, request: MenuRequest) -> LRESULT {
         if self.quit_posted.get()
+            || self.core.borrow().quit.quitting()
             || self.open_tray_menu.borrow().is_some()
             || self.tray_menu_query.borrow().pending_tray_menu.is_some()
         {
@@ -933,7 +1022,7 @@ impl WindowContext<'_> {
         item.log(self.logger);
         if let Some(observation) = item.observation() {
             if matches!(item, MenuAction::Quit) {
-                self.observer.borrow_mut().on_user_quit();
+                return self.admit_and_run_local_quit(hwnd, crate::quit::QuitRequest::tray_quit());
             }
             return dispatch_window_observation(self, hwnd, WM_CLOSE, observation);
         }
@@ -942,6 +1031,9 @@ impl WindowContext<'_> {
                 self.open_app(hwnd);
             }
             MenuAction::SetKeepAwake(enabled) => {
+                if self.core.borrow().quit.quitting() {
+                    return 0;
+                }
                 let config = self.core.borrow().keep_awake_config();
                 if live.can_toggle_keep_awake
                     && live.keep_awake_enabled != enabled
@@ -973,6 +1065,9 @@ impl WindowContext<'_> {
                 }
             }
             MenuAction::ToggleAutostart => {
+                if self.core.borrow().quit.quitting() {
+                    return 0;
+                }
                 if let Some(action) = open.autostart.action() {
                     self.change_autostart(hwnd, action);
                 }
@@ -1552,6 +1647,13 @@ fn handle_message(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESU
         return 0;
     }
 
+    if msg == WM_APP_QUIT {
+        if ctx.core.borrow().quit.begin_run(wparam) {
+            return ctx.execute_quit(hwnd);
+        }
+        return 0;
+    }
+
     if msg == WM_APP_APPLY_KEEP_AWAKE {
         if let Some(enabled) = ctx.keep_awake_apply.queue.begin(wparam) {
             let result = ctx.core.borrow_mut().apply_keep_awake(enabled);
@@ -1639,11 +1741,11 @@ fn dispatch_window_observation(
     if observation_dismisses_tray_menu(obs) {
         ctx.cancel_tray_menu(hwnd, true);
     }
-    if matches!(
-        obs,
-        Observation::Close | Observation::EndSession { ending: true, .. }
-    ) {
-        ctx.begin_section_shutdown(matches!(obs, Observation::EndSession { ending: true, .. }));
+    if matches!(obs, Observation::EndSession { ending: true, .. }) {
+        ctx.begin_section_shutdown(true);
+    } else if matches!(obs, Observation::Close) {
+        return ctx
+            .admit_and_run_local_quit(hwnd, crate::quit::QuitRequest::unclassified_wm_close());
     }
     // Bind `action` and observer commands first so RefCell borrows are dropped before Win32 calls.
     let (action, cmds, keep_awake_changed) = {
@@ -1980,7 +2082,7 @@ fn startup_and_locale_notifications_use_the_same_language_for_tray_and_active_re
     let lock = Win32ConfigLock::new(crate::paths::monitors_config_lock_path(&dir));
     let config = Config::new(dir.clone(), lock.try_acquire_shared().unwrap().into());
     let logger = Arc::new(Logger::open(&dir).unwrap());
-    let bridge = KeepAwakeApply::new(logger.clone());
+    let bridge = KeepAwakeApply::new(Arc::default(), logger.clone());
     // SAFETY: STATIC is a system class. The message-only test window is owned by this thread.
     let hwnd = unsafe {
         CreateWindowExW(
@@ -2111,7 +2213,12 @@ fn failed_window_initialization_never_opens_pipe_admission() {
 
         fn on_end_session_true(&mut self, _: &Logger) {}
 
-        fn on_explicit_quit(&mut self, _: &Logger) {}
+        fn on_explicit_quit(&mut self, _: &Logger) -> crate::quit::MonitorOutcome {
+            unreachable!()
+        }
+        fn on_quit_refused(&mut self) {
+            unreachable!()
+        }
     }
 
     let dir =
@@ -2129,7 +2236,7 @@ fn failed_window_initialization_never_opens_pipe_admission() {
     class.lpfnWndProc = Some(DefWindowProcW);
     // SAFETY: The structure and class name live through registration. No window uses the class.
     assert_ne!(unsafe { RegisterClassExW(&class) }, 0);
-    let window = Arc::new(KeepAwakeApply::new(logger.clone()));
+    let window = Arc::new(KeepAwakeApply::new(Arc::default(), logger.clone()));
     let started = Cell::new(false);
     let result = run_event_loop(
         &logger,
