@@ -339,7 +339,8 @@ impl UpdaterState {
     }
 
     /// A check, download or verification failed with `error`. Installed binaries and
-    /// `last_checked_at_utc` stay as they were.
+    /// `last_checked_at_utc` stay as they were. A failed check while a build is staged changes
+    /// nothing (ADR 0036 §1).
     pub(crate) fn fail(&mut self, error: UpdateError) -> Result<(), InvalidTransition> {
         if !matches!(
             self.phase,
@@ -347,7 +348,11 @@ impl UpdaterState {
         ) {
             return Err(self.invalid("fail"));
         }
-        self.enter_error(error);
+        if self.phase == Phase::Checking && self.retained.is_some() {
+            self.restore_or(Phase::Staged);
+        } else {
+            self.enter_error(error);
+        }
         Ok(())
     }
 
@@ -602,7 +607,7 @@ mod tests {
         }
         state.begin_check().unwrap();
         state.fail(UpdateError::NetworkError).unwrap();
-        state.clear().unwrap();
+        assert_eq!(state.phase(), Phase::Staged);
         assert_eq!(state.target(), Some(&old));
 
         let new = build("0.1.0-dev.10");

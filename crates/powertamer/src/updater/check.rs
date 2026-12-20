@@ -575,6 +575,47 @@ nnXtY6khJeoV03phT49IIYD3ne5JDMb/oOtkWX5muVHQPlQZrIS76bG+1CcdG4yL/zspaUNbsU+sU5gL
     }
 
     #[test]
+    fn a_failed_check_while_staged_changes_nothing() {
+        let lock = lock();
+        let running = SemVer::parse("0.2.0").unwrap();
+        let state = State::default();
+        let mut updater = UpdaterState::new(Some("2026-12-17T00:00:00Z".into()));
+        let mut transport = serve(Channel::Stable, STABLE, STABLE_SIG);
+        let offer = run_check(
+            &lock,
+            &mut updater,
+            &mut transport,
+            &RELEASES,
+            inputs(&running, &state, &[KEY]),
+            || NOW.into(),
+        )
+        .unwrap()
+        .unwrap();
+        updater.begin_download(offer.archive.size_bytes).unwrap();
+        updater.record_progress(offer.archive.size_bytes).unwrap();
+        updater.finish_download().unwrap();
+        updater.finish_verification().unwrap();
+        let staged_target = updater.target().unwrap().clone();
+
+        let mut offline = Scripted::default();
+        assert_eq!(
+            run_check(
+                &lock,
+                &mut updater,
+                &mut offline,
+                &RELEASES,
+                inputs(&running, &state, &[KEY]),
+                || "2026-12-19T00:00:00Z".into(),
+            )
+            .unwrap_err(),
+            UpdateError::NetworkError
+        );
+        assert_eq!(updater.phase(), Phase::Staged);
+        assert_eq!(updater.target(), Some(&staged_target));
+        assert_eq!(updater.last_checked_at_utc(), Some(NOW));
+    }
+
+    #[test]
     fn run_check_is_refused_while_a_check_runs() {
         let running = SemVer::parse("0.2.0").unwrap();
         let state = State::default();
