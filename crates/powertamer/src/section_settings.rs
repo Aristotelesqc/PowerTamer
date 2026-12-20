@@ -372,6 +372,13 @@ const fn tier_decimal(key: &'static str, default: f64, min: f64, max: f64) -> Fi
     }
 }
 
+#[cfg(windows)]
+pub(crate) fn known_general_field(key: &str) -> bool {
+    fields(Section::General)
+        .iter()
+        .any(|field| field.key == key)
+}
+
 fn fields(section: Section) -> &'static [Field] {
     match section {
         Section::General => &[
