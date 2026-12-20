@@ -121,6 +121,10 @@ jobs:
         run: cargo test --locked --workspace
       - name: Build release
         run: cargo build --locked --release
+      - name: Check the standalone CLI against the optimized core
+        env:
+          CARGO_TARGET_DIR: ${{ github.workspace }}/target
+        run: cargo test --locked --release -p pwrtmr offline::tests::standalone_release_round_trip -- --ignored --exact
 
   ui:
     needs: changes

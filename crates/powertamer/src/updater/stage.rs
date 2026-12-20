@@ -19,7 +19,7 @@ use zip::CompressionMethod;
 use zip::ZipArchive;
 
 use super::machine::UpdaterState;
-use super::manifest::{Manifest, UpdateError};
+use super::manifest::{CLI_PATH, Manifest, UpdateError};
 use super::net::{self, NetError, Policy, Transport};
 use super::sha256::{self, Sha256};
 use super::store::{self, PersistedState};
@@ -168,8 +168,10 @@ fn extract_inner(archive: &Path, manifest: &Manifest, dest: &Path) -> Result<(),
     // with any local header that disagrees with its central record, overlaps another entry or is
     // missing from the central directory.
     zip.validate_header_consistency().map_err(|_| invalid())?;
-    // Every `files[]` entry exactly once and nothing else: the names are unique plain file
-    // names (`Manifest::validate`), so an entry that matches one cannot leave `dest`.
+    // Recheck the allowed names at extraction, even for a caller supplying a parsed manifest.
+    if !manifest.files_are_safe() {
+        return Err(invalid());
+    }
     let mut expected: HashMap<&str, (u64, &str)> = manifest
         .files
         .iter()
@@ -194,6 +196,10 @@ fn extract_inner(archive: &Path, manifest: &Manifest, dest: &Path) -> Result<(),
             || entry.size() != size_bytes
         {
             return Err(invalid());
+        }
+        if name == CLI_PATH {
+            // Only create this directory ourselves. Never reuse a pre-existing link or directory.
+            fs::create_dir(dest.join("cli"))?;
         }
         let mut out = fs::File::create_new(dest.join(&name))?;
         let mut hasher = Sha256::new()?;
@@ -558,6 +564,40 @@ mod tests {
             UpdateError::FileError
         );
         assert_eq!(persisted, PersistedState::default());
+    }
+
+    #[test]
+    fn only_the_signed_cli_path_can_be_staged_below_the_root() {
+        let cli = b"cli binary bytes";
+        for (path, data, valid) in [
+            (CLI_PATH, cli.as_slice(), true),
+            (CLI_PATH, b"bad binary bytes".as_slice(), false),
+            ("cli/other.exe", cli.as_slice(), false),
+            ("CLI/pwrtmr.exe", cli.as_slice(), false),
+            ("cli/../pwrtmr.exe", cli.as_slice(), false),
+        ] {
+            let dir = TempDir::new("cli");
+            let archive = zip_of(&[
+                ("powertamer.exe", CORE, CompressionMethod::Stored),
+                ("powertamer-ui.exe", UI, CompressionMethod::Stored),
+                (path, data, CompressionMethod::Deflated),
+            ]);
+            let mut manifest = manifest_for(&archive);
+            manifest.files.push(File {
+                path: path.into(),
+                size_bytes: cli.len() as u64,
+                sha256: hex(cli),
+            });
+            let mut persisted = PersistedState::default();
+            assert_eq!(manifest.files_are_safe(), path == CLI_PATH);
+            let result = stage_with(&dir, &archive, &manifest, &mut persisted);
+            if valid {
+                assert_eq!(fs::read(result.unwrap().join(CLI_PATH)).unwrap(), cli);
+            } else {
+                assert!(result.is_err(), "{path}");
+                assert_untouched(&dir, &persisted);
+            }
+        }
     }
 
     #[test]

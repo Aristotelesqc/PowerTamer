@@ -29,6 +29,8 @@ mod pipe;
 mod platform;
 mod quit;
 #[cfg(windows)]
+mod request;
+#[cfg(windows)]
 mod section_settings;
 #[cfg(windows)]
 mod singleton;
@@ -55,6 +57,7 @@ enum CliAction {
         log_dir: Option<PathBuf>,
         journal_dir: Option<PathBuf>,
         config_dir: Option<PathBuf>,
+        background: bool,
     },
     Version,
     Help,
@@ -134,6 +137,7 @@ enum CliError {
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum RequestedMode {
     Run,
+    RunBackground,
     Version,
     Help,
     #[cfg(powertamer_mock)]
@@ -247,6 +251,10 @@ where
             set_mode(&mut mode, RequestedMode::Version)?;
         } else if arg == "--help" {
             set_mode(&mut mode, RequestedMode::Help)?;
+        } else if arg == "--background" {
+            // The resident path is silent on a duplicate launch. Keep this mode
+            // distinct from bare launches so #347 can activate Settings on manual starts only.
+            set_mode(&mut mode, RequestedMode::RunBackground)?;
         } else if arg == "--list-monitors" {
             set_mode(&mut mode, RequestedMode::ListMonitors)?;
         } else if arg == "--restore-owned" {
@@ -384,6 +392,7 @@ where
         && !matches!(
             chosen,
             RequestedMode::Run
+                | RequestedMode::RunBackground
                 | RequestedMode::ListMonitors
                 | RequestedMode::OptIn(_)
                 | RequestedMode::OptOut(_)
@@ -398,6 +407,13 @@ where
             log_dir,
             journal_dir,
             config_dir,
+            background: false,
+        }),
+        RequestedMode::RunBackground => Ok(CliAction::Run {
+            log_dir,
+            journal_dir,
+            config_dir,
+            background: true,
         }),
         RequestedMode::Version => Ok(CliAction::Version),
         RequestedMode::Help => Ok(CliAction::Help),
@@ -443,6 +459,13 @@ fn set_mode(slot: &mut Option<RequestedMode>, next: RequestedMode) -> Result<(),
 }
 
 fn main() -> ExitCode {
+    #[cfg(windows)]
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|arg| arg == "--request")
+    {
+        return request::run();
+    }
     #[cfg(all(windows, not(target_env = "msvc")))]
     // SAFETY: No windows have been created. MSVC builds set this through the manifest instead.
     unsafe {
@@ -456,6 +479,7 @@ fn main() -> ExitCode {
             log_dir,
             journal_dir,
             config_dir,
+            background: _,
         }) => run_platform(log_dir, journal_dir, config_dir),
         other => {
             attach_parent_console();
@@ -994,6 +1018,31 @@ mod tests {
     }
 
     #[test]
+    fn background_only_starts_the_resident() {
+        assert_eq!(
+            parse_args(args(&["powertamer", "--background"])),
+            Ok(CliAction::Run {
+                log_dir: None,
+                journal_dir: None,
+                config_dir: None,
+                background: true,
+            })
+        );
+        for action in [
+            "--background",
+            "--version",
+            "--uninstall",
+            "--restore-owned",
+        ] {
+            assert_eq!(
+                parse_args(args(&["powertamer", "--background", action])),
+                Err(CliError::ConflictingActions)
+            );
+        }
+        assert!(parse_args(args(&["powertamer", "--background=on"])).is_err());
+    }
+
+    #[test]
     fn parses_default_run() {
         assert_eq!(
             parse_args(args(&["powertamer"])),
@@ -1001,6 +1050,7 @@ mod tests {
                 log_dir: None,
                 journal_dir: None,
                 config_dir: None,
+                background: false,
             })
         );
     }
@@ -1027,6 +1077,7 @@ mod tests {
                 log_dir: Some(PathBuf::from("logs")),
                 journal_dir: Some(PathBuf::from("journal")),
                 config_dir: Some(PathBuf::from("cfg")),
+                background: false,
             })
         );
         assert_eq!(
@@ -1035,6 +1086,7 @@ mod tests {
                 log_dir: Some(PathBuf::from("logs")),
                 journal_dir: None,
                 config_dir: None,
+                background: false,
             })
         );
     }

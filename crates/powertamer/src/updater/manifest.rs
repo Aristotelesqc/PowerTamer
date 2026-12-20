@@ -178,14 +178,14 @@ impl Manifest {
         }
     }
 
-    /// ADR 0034 §2: every `files[]` entry is a plain file name directly in the install folder.
-    fn files_are_safe(&self) -> bool {
+    /// ADR 0034 §2 as amended by ADR 0035. Only the CLI may be nested.
+    pub(super) fn files_are_safe(&self) -> bool {
         let mut seen = HashSet::new();
         self.files.iter().all(|file| {
-            valid_install_file_name(&file.path)
+            (file.path == CLI_PATH || valid_install_file_name(&file.path))
                 && valid_sha256(&file.sha256)
                 && seen.insert(file.path.to_ascii_lowercase())
-        })
+        }) && !(seen.contains(CLI_PATH) && seen.contains("cli"))
     }
 
     /// Identifiers are lowercase ASCII words joined by hyphens, each declared once.
@@ -200,6 +200,8 @@ impl Manifest {
         })
     }
 }
+
+pub(super) const CLI_PATH: &str = "cli/pwrtmr.exe";
 
 fn valid_sha256(text: &str) -> bool {
     text.len() == 64 && text.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
@@ -460,6 +462,8 @@ wLMDjy9FLAuxZ3q4NlEvkgtyhrr0gtTu6KC4KBJdITbbOeAi1zBIYo0v4iTgt8jJpIidRJnp94ABQkJA
 
     #[test]
     fn accepts_a_well_formed_manifest_for_its_channel_only() {
+        let cli = json("dev", "0.1.0-dev.5+abc1234").replace("powertamer-ui.exe", CLI_PATH);
+        assert!(parse(&cli, Channel::Dev).is_ok());
         assert!(parse(&json("dev", "0.1.0-dev.5+abc1234"), Channel::Dev).is_ok());
         assert_eq!(
             parse(&json("dev", "0.1.0-dev.5+abc1234"), Channel::Stable).err(),
@@ -484,7 +488,12 @@ wLMDjy9FLAuxZ3q4NlEvkgtyhrr0gtTu6KC4KBJdITbbOeAi1zBIYo0v4iTgt8jJpIidRJnp94ABQkJA
             good.replace("0.1.0-dev.5+abc1234", "not-a-version"),
             // ADR 0034 §2: plain file names directly in the install folder.
             good.replace("powertamer-ui.exe", "bin/powertamer-ui.exe"),
-            good.replace("powertamer-ui.exe", "cli/pwrtmr.exe"),
+            good.replace("powertamer-ui.exe", "cli/other.exe"),
+            good.replace("powertamer-ui.exe", "CLI/pwrtmr.exe"),
+            good.replace("powertamer-ui.exe", "cli/../pwrtmr.exe"),
+            good.replace("powertamer-ui.exe", "cli/pwrtmr.exe:stream"),
+            good.replace("powertamer-ui.exe", "cli/pwrtmr.exe")
+                .replace("powertamer.exe", "CLI"),
             good.replace("powertamer-ui.exe", "powertamer-ui.exe."),
             good.replace("powertamer-ui.exe", "powertamer-ui.exe "),
             good.replace("powertamer-ui.exe", "NUL"),
