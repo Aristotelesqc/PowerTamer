@@ -1,6 +1,6 @@
 # PowerTamer command line
 
-The first development build of `pwrtmr.exe` talks to a running core of the same build.
+The development build of `pwrtmr.exe` uses the PowerTamer core of the same build.
 Use the console program beside `powertamer.exe` or in its `cli\` subfolder. The installed
 and portable packages do not yet include it. This slice of [ADR 0035](adr/0035-command-line-client.md)
 does not replace the existing installer hooks.
@@ -10,7 +10,9 @@ does not replace the existing installer hooks.
 - `pwrtmr --help` or `pwrtmr <command> --help` shows English or French help.
 - `pwrtmr --version` prints the client identity and the matching core identity when online.
 - `pwrtmr status` asks the core for its Status section. Success prints
-  `status=ok running=true`. Use `--json` for the snapshot.
+  `status=ok running=true`. Use `--json` for the snapshot. If the pipe is unavailable,
+  the standalone check reports whether this session has a core. A result with
+  `source=saved` confirms only presence or absence, never responsiveness.
 - `pwrtmr quit [--require-clean] [--no-wait]` requests the same user stop as Quit in the tray.
   The core attempts restoration. By default the client waits for the process to exit.
   With `--no-wait` it returns after the reply, so a successful result does not prove process exit.
@@ -32,7 +34,7 @@ with `status` and optional `reason`, `result` and `details`. Help and version us
 
 | Exit | Meaning |
 | --- | --- |
-| 0 | Success. A clean quit prints `status=stopped restoration=complete` or `none_owned`. |
+| 0 | Success. If no core is present, quit prints `status=not_running`. A clean quit prints `status=stopped restoration=complete` or `none_owned`. |
 | 1 | Operating system, framing or internal error. |
 | 2 | Invalid command or arguments. |
 | 3 | Restoration unverified, unavailable or unknown after loss of the reply and confirmed process exit. |
@@ -43,15 +45,20 @@ with `status` and optional `reason`, `result` and `details`. Help and version us
 | 12 | Timeout. A quit wait reports `stage=connecting`, `restoring` or `exiting`. |
 | 13 | Unsupported operation, peer verification failure or version mismatch. |
 
-Until the standalone channel is available, a missing real pipe reports
-`status=refused reason=core_not_answering` (10). This does not prove that the core stopped.
-Do not use this build to decide whether files are safe to replace.
+When the real pipe is missing, quit asks the matching executable once whether this session
+has a core. If present, quit retries the pipe every 250 ms within the original timeout.
+A timeout never proves that the core stopped. This build does not yet use window messages
+as a fallback. Do not use this check alone to decide whether files are safe to replace.
 
 ## Internal interface
 
 The installer-only `--installer-stop` flag marks a quit as maintenance, preserving lighting
-restoration for the successor. It grants no additional permissions. The standalone
-`--request` channel and window fallback are pending.
+restoration for the successor. It grants no additional permissions. The client invokes
+`powertamer.exe --request --client-build <identity>` with redirected standard handles.
+The only supported standalone method is `core.status` with empty parameters. It reads one
+request envelope (at most 256 KiB) and returns one response without a length prefix.
+The core takes a shared update lock and bounds standard input and output independently.
+This path never starts a resident instance.
 
 Agents can use the CLI for setup and inspection. To validate a graphical interaction,
 exercise the actual control and observe the result in the product.

@@ -29,6 +29,8 @@ mod pipe;
 mod platform;
 mod quit;
 #[cfg(windows)]
+mod request;
+#[cfg(windows)]
 mod section_settings;
 #[cfg(windows)]
 mod singleton;
@@ -443,6 +445,13 @@ fn set_mode(slot: &mut Option<RequestedMode>, next: RequestedMode) -> Result<(),
 }
 
 fn main() -> ExitCode {
+    #[cfg(windows)]
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|arg| arg == "--request")
+    {
+        return request::run();
+    }
     #[cfg(all(windows, not(target_env = "msvc")))]
     // SAFETY: No windows have been created. MSVC builds set this through the manifest instead.
     unsafe {

@@ -1,4 +1,8 @@
 mod args;
+#[cfg(windows)]
+mod launch;
+#[cfg(windows)]
+mod offline;
 mod output;
 #[cfg(windows)]
 mod transport;
@@ -76,15 +80,23 @@ fn online(options: Options) -> Output {
     };
     let quit = options.command == Command::Quit;
     let is_version = options.command == Command::Version;
-    let reply = transport::run(
-        &install.join("powertamer.exe"),
-        &target,
-        quit.then_some(options.params),
-        options.no_wait,
-        is_version,
-        options.timeout,
-    );
-    match reply {
+    let core = install.join("powertamer.exe");
+    let pipe = |timeout| {
+        transport::run(
+            &core,
+            &target,
+            quit.then(|| options.params.clone()),
+            options.no_wait,
+            is_version,
+            timeout,
+        )
+    };
+    if matches!(target, PipeTarget::Real) && !is_version {
+        return offline::dispatch(quit, options.timeout, pipe, |budget| {
+            offline::status(&core, budget)
+        });
+    }
+    match pipe(options.timeout) {
         Ok((welcome, _)) if is_version => text(format!(
             "{}\n{}",
             version("pwrtmr"),
@@ -100,18 +112,23 @@ fn online(options: Options) -> Output {
             Output(10, json!({"status":"not_running"}))
         }
         Err(Error::Offline) if is_version => text(version("pwrtmr")),
-        // Only core.status through the standalone channel can prove that there is no core.
-        Err(Error::Offline) => failure("core_not_answering", &Value::Null),
-        Err(Error::Timeout(stage)) => {
-            Output(12, json!({"status":"timeout","details":{"stage":stage}}))
-        }
-        Err(Error::LostAfterExit) => Output(
+        Err(error) => transport_error(error),
+    }
+}
+
+#[cfg(windows)]
+fn transport_error(error: transport::Error) -> Output {
+    use transport::Error;
+    match error {
+        Error::Offline => failure("core_not_answering", &Value::Null),
+        Error::Timeout(stage) => Output(12, json!({"status":"timeout","details":{"stage":stage}})),
+        Error::LostAfterExit => Output(
             3,
             json!({"status":"stopped","result":{"restoration":"unknown"}}),
         ),
-        Err(Error::Peer) => failure("peer_check_failed", &Value::Null),
-        Err(Error::Version) => failure("version_mismatch", &Value::Null),
-        Err(Error::Failed) => failure("os_error", &Value::Null),
+        Error::Peer => failure("peer_check_failed", &Value::Null),
+        Error::Version => failure("version_mismatch", &Value::Null),
+        Error::Failed => failure("os_error", &Value::Null),
     }
 }
 

@@ -66,7 +66,7 @@ fn request(id: String, quit: Option<Value>) -> Request {
     }
 }
 
-fn identity(name: &str) -> String {
+pub(crate) fn identity(name: &str) -> String {
     format!(
         "{}@{}",
         super::version(name),
