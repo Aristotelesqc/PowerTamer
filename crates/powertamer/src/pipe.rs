@@ -656,7 +656,15 @@ async fn link<B: Sections>(
         kind: WelcomeType::Welcome,
         protocol_version: VERSION,
         supported_versions: vec![VERSION],
-        core_version: env!("CARGO_PKG_VERSION").into(),
+        core_version: if hello.client_name == "pwrtmr" {
+            format!(
+                "{}@{}",
+                crate::build_info::version_line(),
+                option_env!("POWERTAMER_COMMIT_SHA").unwrap_or("")
+            )
+        } else {
+            env!("CARGO_PKG_VERSION").into()
+        },
         mode: B::MODE,
         session_id: session,
         capabilities: WelcomeCapabilities {

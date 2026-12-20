@@ -1,0 +1,18 @@
+[package]
+name = "pwrtmr"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+fluent-bundle = "=0.16.0"
+unic-langid = "=0.9.6"
+powertamer-contracts = { path = "../powertamer-contracts", features = ["windows-pipe"] }
+serde_json = "=1.0.157"
+
+[target.'cfg(windows)'.dependencies]
+tokio = { version = "=1.54.1", features = ["rt", "net", "time", "io-util"] }
+windows-sys = { version = "=0.61.2", features = [
+    "Win32_Foundation", "Win32_System_Threading", "Win32_Globalization",
+] }

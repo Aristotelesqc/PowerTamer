@@ -1,0 +1,57 @@
+# PowerTamer command line
+
+The first development build of `pwrtmr.exe` talks to a running core of the same build.
+Use the console program beside `powertamer.exe` or in its `cli\` subfolder. The installed
+and portable packages do not yet include it. This slice of [ADR 0035](adr/0035-command-line-client.md)
+does not replace the existing installer hooks.
+
+## Commands
+
+- `pwrtmr --help` or `pwrtmr <command> --help` shows English or French help.
+- `pwrtmr --version` prints the client identity and the matching core identity when online.
+- `pwrtmr status` asks the core for its Status section. Success prints
+  `status=ok running=true`. Use `--json` for the snapshot.
+- `pwrtmr quit [--require-clean] [--no-wait]` requests the same user stop as Quit in the tray.
+  The core attempts restoration. By default the client waits for the process to exit.
+  With `--no-wait` it returns after the reply, so a successful result does not prove process exit.
+  With `--require-clean`, the core refuses this request unless restoration is verified,
+  workers have stopped and the settings window has exited. Another concurrent plain quit
+  can still cause the process to exit.
+
+Global options may precede or follow the command. `--timeout <seconds>` takes a positive
+whole number. The default budget is 30 seconds for quit and 15 for status. Each status
+handshake and read is limited to two seconds. On non-stable builds, `--mock-pipe <tag>`
+selects only that isolated pipe. `--mock-profile conformance|exploratory` requires the tag
+and defaults to conformance. A missing mock never redirects to the real core.
+
+## Script output
+
+Use `--kv` for space-separated key=value output (default) or `--json` for one object
+with `status` and optional `reason`, `result` and `details`. Help and version use
+`result.text` in JSON. The client preserves error details.
+
+| Exit | Meaning |
+| --- | --- |
+| 0 | Success. A clean quit prints `status=stopped restoration=complete` or `none_owned`. |
+| 1 | Operating system, framing or internal error. |
+| 2 | Invalid command or arguments. |
+| 3 | Restoration unverified, unavailable or unknown after loss of the reply and confirmed process exit. |
+| 4 | Incomplete stop. Inspect `restoration`, `unresolved`, `workers_in_flight` and `ui_exited`. |
+| 5 | Refused. Inspect `reason`, for example `restoration_not_clean`. |
+| 10 | No responding core. A missing mock reports `status=not_running`. |
+| 11 | Core rejected a parameter or value. |
+| 12 | Timeout. A quit wait reports `stage=connecting`, `restoring` or `exiting`. |
+| 13 | Unsupported operation, peer verification failure or version mismatch. |
+
+Until the standalone channel is available, a missing real pipe reports
+`status=refused reason=core_not_answering` (10). This does not prove that the core stopped.
+Do not use this build to decide whether files are safe to replace.
+
+## Internal interface
+
+The installer-only `--installer-stop` flag marks a quit as maintenance, preserving lighting
+restoration for the successor. It grants no additional permissions. The standalone
+`--request` channel and window fallback are pending.
+
+Agents can use the CLI for setup and inspection. To validate a graphical interaction,
+exercise the actual control and observe the result in the product.
