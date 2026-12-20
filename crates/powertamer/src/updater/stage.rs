@@ -30,6 +30,8 @@ pub(crate) enum StageError {
     Update(UpdateError),
     /// Writing, renaming or reading a local file failed (disk full, access denied, ...).
     Io(io::Error),
+    /// Marks are durable. Even if old files survive cleanup, never offer them again.
+    Promotion(io::Error),
 }
 
 impl From<UpdateError> for StageError {
@@ -50,8 +52,10 @@ impl StageError {
     pub(crate) fn update_error(&self) -> UpdateError {
         match self {
             Self::Update(error) => *error,
-            Self::Io(error) if is_disk_full(error) => UpdateError::DiskFull,
-            Self::Io(_) => UpdateError::FileError,
+            Self::Io(error) | Self::Promotion(error) if is_disk_full(error) => {
+                UpdateError::DiskFull
+            }
+            Self::Io(_) | Self::Promotion(_) => UpdateError::FileError,
         }
     }
 }
@@ -263,17 +267,28 @@ pub(crate) fn stage(
     // delete the extracted folder too; a retry stages the same version again.
     let target = staged_build_dir(data_dir, &manifest.version);
     let promoted = (|| -> io::Result<()> {
+        let mut first_error = None;
         for entry in fs::read_dir(&staged)? {
-            let path = entry?.path();
-            if path != partial {
-                remove_if_present(&path)?;
+            let result = entry.and_then(|entry| {
+                let path = entry.path();
+                if path != partial {
+                    remove_if_present(&path)
+                } else {
+                    Ok(())
+                }
+            });
+            if let Err(error) = result {
+                first_error.get_or_insert(error);
             }
+        }
+        if let Some(error) = first_error {
+            return Err(error);
         }
         rename_with_retry(&partial, &target)
     })();
     if let Err(error) = promoted {
         let _ = fs::remove_dir_all(&partial);
-        return Err(error.into());
+        return Err(StageError::Promotion(error));
     }
     Ok(target)
 }
@@ -308,9 +323,30 @@ fn remove_if_present(path: &Path) -> io::Result<()> {
     }
 }
 
+/// On a committed channel change, forget the old offer and its fallback even if a
+/// locked file survives cleanup. No directory alone authorizes installation.
+pub(crate) fn discard_other_channel(
+    lock: &super::lock::UpdateLock,
+    updater: &mut UpdaterState,
+    data_dir: &Path,
+    selected: super::manifest::Channel,
+) -> Result<(), UpdateError> {
+    let _lease = lock.acquire_shared().map_err(|err| err.update_error())?;
+    if updater
+        .pending_channel()
+        .is_some_and(|old| old != super::check::channel_name(selected))
+    {
+        updater.discard().map_err(|_| UpdateError::InProgress)?;
+        remove_if_present(&staged_dir(data_dir)).map_err(|e| StageError::Io(e).update_error())?;
+    }
+    Ok(())
+}
+
 /// Runs [`stage`] through `updater`: `available` → `downloading` → `verifying` → `staged`, or
 /// `error` with the failure's code.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn run_stage(
+    lock: &super::lock::UpdateLock,
     updater: &mut UpdaterState,
     transport: &mut dyn Transport,
     policy: &Policy,
@@ -319,6 +355,10 @@ pub(crate) fn run_stage(
     persisted: &mut PersistedState,
     publish: &mut dyn FnMut(&UpdaterState),
 ) -> Result<PathBuf, UpdateError> {
+    let _lease = lock.acquire_shared().map_err(|err| err.update_error())?;
+    if updater.target() != Some(&super::check::build_ref(manifest)) {
+        return Err(UpdateError::InProgress);
+    }
     updater
         .begin_download(manifest.archive.size_bytes)
         .map_err(|refused| refused.update_error().unwrap_or(UpdateError::InProgress))?;
@@ -352,6 +392,9 @@ pub(crate) fn run_stage(
             Ok(path)
         }
         Err(error) => {
+            if matches!(error, StageError::Promotion(_)) {
+                updater.forget_retained();
+            }
             let code = error.update_error();
             // `record_progress` or `finish_download` may already have moved to `error`.
             let _ = updater.fail(code);
@@ -746,6 +789,275 @@ mod tests {
         assert_untouched(&dir, &persisted);
     }
 
+    fn offer(updater: &mut UpdaterState, manifest: &Manifest) {
+        updater.begin_check().unwrap();
+        updater
+            .finish_check(
+                super::super::machine::CheckOutcome::Available(super::super::check::build_ref(
+                    manifest,
+                )),
+                "2026-12-18T12:00:00Z".into(),
+            )
+            .unwrap();
+    }
+
+    fn lock() -> super::super::lock::UpdateLock {
+        super::super::lock::UpdateLock::new(Box::new(
+            crate::gate::test_support::FakeConfigLock::new(),
+        ))
+    }
+
+    fn replace(
+        dir: &TempDir,
+        updater: &mut UpdaterState,
+        persisted: &mut PersistedState,
+        manifest: &Manifest,
+        bytes: &[u8],
+    ) -> Result<PathBuf, UpdateError> {
+        offer(updater, manifest);
+        run_stage(
+            &lock(),
+            updater,
+            &mut Scripted::default().body(URL, bytes),
+            &RELEASES,
+            manifest,
+            &dir.0,
+            persisted,
+            &mut |_| {},
+        )
+    }
+
+    #[test]
+    fn only_verified_replacement_retires_the_staged_build_and_raises_marks() {
+        let dir = TempDir::new("replace");
+        let archive = good_zip();
+        let mut manifest = manifest_for(&archive);
+        let mut state = UpdaterState::default();
+        let mut persisted = PersistedState::default();
+        let old = replace(&dir, &mut state, &mut persisted, &manifest, &archive).unwrap();
+        let marks = persisted.clone();
+        let path = store::state_path(&dir.0);
+        manifest.version = "0.4.0".into();
+        manifest.label = "v0.4.0".into();
+        manifest.published_at_utc = "2026-12-19T00:00:00Z".into();
+        for (served, candidate, code) in [
+            (&archive[1..], &manifest, UpdateError::ChecksumMismatch),
+            (
+                &b"bad"[..],
+                &Manifest {
+                    version: "0.4.0".into(),
+                    ..manifest_for(b"bad")
+                },
+                UpdateError::ArchiveInvalid,
+            ),
+        ] {
+            assert_eq!(
+                replace(&dir, &mut state, &mut persisted, candidate, served),
+                Err(code)
+            );
+            assert_eq!(state.phase(), Phase::Error);
+            state.clear().unwrap();
+            assert_eq!(state.phase(), Phase::Staged);
+            assert_eq!(state.target().unwrap().version, "0.3.0");
+            assert_eq!(fs::read(old.join("powertamer.exe")).unwrap(), CORE);
+            assert_eq!(store::load(&path).unwrap(), marks);
+        }
+        let new = replace(&dir, &mut state, &mut persisted, &manifest, &archive).unwrap();
+        assert!(!old.exists());
+        assert_eq!(fs::read(new.join("powertamer.exe")).unwrap(), CORE);
+        assert_eq!(state.target().unwrap().version, "0.4.0");
+        assert_ne!(persisted, marks);
+        assert_eq!(store::load(&path).unwrap(), persisted);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn locked_old_file_after_marks_does_not_resurrect_a_stale_build() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let dir = TempDir::new("locked-old");
+        let bytes = good_zip();
+        let mut manifest = manifest_for(&bytes);
+        let mut state = UpdaterState::default();
+        let mut persisted = PersistedState::default();
+        let old = replace(&dir, &mut state, &mut persisted, &manifest, &bytes).unwrap();
+        let held = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(old.join("powertamer.exe"))
+            .unwrap();
+        manifest.version = "0.4.0".into();
+        manifest.label = "v0.4.0".into();
+        assert_eq!(
+            replace(&dir, &mut state, &mut persisted, &manifest, &bytes),
+            Err(UpdateError::FileError)
+        );
+        state.clear().unwrap();
+        assert_eq!(state.phase(), Phase::Idle);
+        assert!(state.target().is_none());
+        drop(held);
+        let mut restarted = store::load(&store::state_path(&dir.0)).unwrap();
+        assert_eq!(
+            restarted
+                .channel(Channel::Stable)
+                .highest_accepted_version
+                .as_deref(),
+            Some("0.4.0")
+        );
+        let mut state = UpdaterState::default();
+        replace(&dir, &mut state, &mut restarted, &manifest, &bytes).unwrap();
+        assert!(!old.exists());
+        assert_eq!(state.phase(), Phase::Staged);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn post_mark_cleanup_deletes_unlocked_builds_even_when_another_entry_is_locked() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let dir = TempDir::new("locked-multi");
+        let bytes = good_zip();
+        let mut manifest = manifest_for(&bytes);
+        let mut state = UpdaterState::default();
+        let mut persisted = PersistedState::default();
+        let old = replace(&dir, &mut state, &mut persisted, &manifest, &bytes).unwrap();
+        let locked_dir = staged_dir(&dir.0).join("0.2.0-leftover");
+        fs::create_dir_all(&locked_dir).unwrap();
+        let locked_file = locked_dir.join("held.bin");
+        fs::write(&locked_file, b"locked").unwrap();
+        let held = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(&locked_file)
+            .unwrap();
+
+        manifest.version = "0.4.0".into();
+        manifest.label = "v0.4.0".into();
+        assert_eq!(
+            replace(&dir, &mut state, &mut persisted, &manifest, &bytes),
+            Err(UpdateError::FileError)
+        );
+        // Even with one entry locked, the unlocked older build must not survive below the marks.
+        assert!(!old.exists());
+        assert!(locked_dir.exists());
+        state.clear().unwrap();
+        assert_eq!(state.phase(), Phase::Idle);
+        drop(held);
+    }
+
+    #[test]
+    fn post_mark_failure_reoffers_the_same_version_and_blocks_older_replays() {
+        use super::super::manifest::{self, Decision};
+        use super::super::semver::SemVer;
+        let dir = TempDir::new("post-mark-decision");
+        let bytes = good_zip();
+        let mut manifest = manifest_for(&bytes);
+        let mut persisted = PersistedState::default();
+        persisted.accept(&manifest);
+        manifest.version = "0.4.0".into();
+        manifest.label = "v0.4.0".into();
+        manifest.published_at_utc = "2026-12-19T00:00:00Z".into();
+        persisted.accept(&manifest);
+        store::save(&store::state_path(&dir.0), &persisted).unwrap();
+
+        let reloaded = store::load(&store::state_path(&dir.0)).unwrap();
+        let running = SemVer::parse("0.2.0").unwrap();
+        let floor = SemVer::parse("0.1.0").unwrap();
+        assert_eq!(
+            manifest::decide(
+                &manifest,
+                &running,
+                reloaded.channel(Channel::Stable),
+                &floor,
+                (1, 1),
+                false,
+            ),
+            Ok(Decision::Available)
+        );
+        let mut older = manifest_for(&bytes);
+        older.version = "0.3.0".into();
+        older.published_at_utc = "2026-12-18T00:00:00Z".into();
+        assert_eq!(
+            manifest::decide(
+                &older,
+                &running,
+                reloaded.channel(Channel::Stable),
+                &floor,
+                (1, 1),
+                false,
+            ),
+            Err(UpdateError::RollbackBlocked)
+        );
+    }
+
+    #[test]
+    fn stage_and_discard_refuse_while_exclusive_update_lock_is_held() {
+        let dir = TempDir::new("locked-ops");
+        let bytes = good_zip();
+        let mut manifest = manifest_for(&bytes);
+        let mut state = UpdaterState::default();
+        let mut persisted = PersistedState::default();
+        let staged = replace(&dir, &mut state, &mut persisted, &manifest, &bytes).unwrap();
+
+        let lock = lock();
+        let exclusive = lock.acquire_exclusive().unwrap();
+        assert_eq!(
+            discard_other_channel(&lock, &mut state, &dir.0, Channel::Dev),
+            Err(UpdateError::InProgress)
+        );
+        assert_eq!(state.phase(), Phase::Staged);
+        assert!(staged.exists());
+
+        manifest.version = "0.4.0".into();
+        manifest.label = "v0.4.0".into();
+        offer(&mut state, &manifest);
+        let before = state.clone();
+        let marks = persisted.clone();
+        let mut transport = Scripted::default().body(URL, &bytes);
+        assert_eq!(
+            run_stage(
+                &lock,
+                &mut state,
+                &mut transport,
+                &RELEASES,
+                &manifest,
+                &dir.0,
+                &mut persisted,
+                &mut |_| {},
+            ),
+            Err(UpdateError::InProgress)
+        );
+        assert_eq!(state, before);
+        assert_eq!(persisted, marks);
+        assert!(transport.requested.is_empty());
+        assert!(staged.exists());
+        drop(exclusive);
+    }
+
+    #[test]
+    fn channel_change_discards_the_hidden_fallback_even_after_failure() {
+        let dir = TempDir::new("channel");
+        let bytes = good_zip();
+        let mut manifest = manifest_for(&bytes);
+        let mut state = UpdaterState::default();
+        let mut persisted = PersistedState::default();
+        let old = replace(&dir, &mut state, &mut persisted, &manifest, &bytes).unwrap();
+        let lock = lock();
+        discard_other_channel(&lock, &mut state, &dir.0, Channel::Stable).unwrap();
+        assert!(old.exists());
+        manifest.version = "0.4.0".into();
+        assert!(replace(&dir, &mut state, &mut persisted, &manifest, &bytes[1..]).is_err());
+        discard_other_channel(&lock, &mut state, &dir.0, Channel::Dev).unwrap();
+        assert!(!old.exists());
+        assert_eq!(state.phase(), Phase::Idle);
+        assert_eq!(state.pending_channel(), None);
+        assert_eq!(
+            persisted
+                .channel(Channel::Stable)
+                .highest_accepted_version
+                .as_deref(),
+            Some("0.3.0")
+        );
+    }
+
     #[test]
     fn run_stage_moves_the_updater_to_staged() {
         let dir = TempDir::new("machine");
@@ -765,6 +1077,7 @@ mod tests {
         let mut persisted = PersistedState::default();
         let mut seen = Vec::new();
         run_stage(
+            &lock(),
             &mut updater,
             &mut transport,
             &RELEASES,
@@ -799,6 +1112,7 @@ mod tests {
         let mut persisted = PersistedState::default();
         assert_eq!(
             run_stage(
+                &lock(),
                 &mut updater,
                 &mut transport,
                 &RELEASES,
