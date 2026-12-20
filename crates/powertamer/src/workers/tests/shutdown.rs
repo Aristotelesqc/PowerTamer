@@ -744,3 +744,45 @@ fn explicit_quit_never_reports_an_unreadable_journal_as_empty() {
     h.journal.mark_degraded();
     assert_eq!(h.pool.quit_restore().restoration, Restoration::Incomplete);
 }
+
+#[test]
+fn quit_restore_fences_off_writes_keeps_journal_until_commit_and_resumes_on_refusal() {
+    let h = make_harness("quit_fence", &[(r"\\.\DISPLAY1", MON_A)], QUIRKS_TABLE);
+    opt_in(&h.pool, MON_A);
+    h.pool.request_off_managed(OffTrigger::DisplayOff);
+    h.pool.wait_idle_for_test();
+    assert!(
+        h.fs.read_raw(&PathBuf::from("journal").join("session-1.json"))
+            .is_some()
+    );
+
+    // Queue a pending Off directly and verify quit_restore_with_budget cancels it and sets quitting.
+    h.pool.quit_restore_with_budget(2_000);
+    assert!(h.journal.entries().is_empty());
+    // Journal file must still exist until commit_quit_cleanup() is called after decide().
+    assert!(
+        h.fs.read_raw(&PathBuf::from("journal").join("session-1.json"))
+            .is_some(),
+        "journal must not be deleted before quit decision commits"
+    );
+
+    // While quitting, new Off requests are fenced out and perform no DDC writes.
+    let writes_before = h.ddc.write_count();
+    h.pool.request_off_managed(OffTrigger::DisplayOff);
+    h.pool.wait_idle_for_test();
+    assert_eq!(h.ddc.write_count(), writes_before);
+
+    // Refusal re-enables Off writes and followups.
+    h.pool.resume_after_quit_refusal();
+    h.pool.request_off_managed(OffTrigger::DisplayOff);
+    h.pool.wait_idle_for_test();
+    assert!(h.ddc.write_count() > writes_before);
+
+    // After a committed quit with quiesced workers, commit_quit_cleanup removes the clean file.
+    h.pool.quit_restore_with_budget(2_000);
+    h.pool.commit_quit_cleanup();
+    assert!(
+        h.fs.read_raw(&PathBuf::from("journal").join("session-1.json"))
+            .is_none()
+    );
+}

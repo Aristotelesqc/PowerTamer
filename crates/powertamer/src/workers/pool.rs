@@ -253,6 +253,8 @@ impl MonitorWorkerPool {
                 Err("display_yielded")
             } else if state.shutting_down {
                 Err("shutting_down")
+            } else if state.quitting {
+                Err("quitting")
             } else if state.control_mode != ControlMode::Active {
                 Err(match state.control_mode {
                     ControlMode::Active => "active",
@@ -552,11 +554,21 @@ impl MonitorWorkerPool {
     }
 
     /// A refused clean quit keeps the core alive. Allow fresh observations
-    /// to schedule recovery again without replaying cancelled followups.
-    #[cfg(windows)]
+    /// and new Off writes again without replaying cancelled followups.
+    #[cfg(any(windows, test))]
     pub(crate) fn resume_after_quit_refusal(&self) {
         let mut state = self.shared.state.lock().unwrap_or_else(|p| p.into_inner());
+        state.quitting = false;
         state.followups_enabled = true;
+    }
+
+    /// Commits clean journal closure once a quit decision is final and all
+    /// workers have quiesced.
+    #[cfg(any(windows, test))]
+    pub(crate) fn commit_quit_cleanup(&self) {
+        if self.shared.active_workers.load(Ordering::SeqCst) == 0 {
+            self.shared.journal.close_clean(&self.shared.logger);
+        }
     }
 
     /// Explicit quit (`WM_CLOSE`): restores eligible owned monitors with normal bounded retries
@@ -593,8 +605,19 @@ impl MonitorWorkerPool {
             .any(|entry| entry.phase.has_unresolved_restore());
         {
             let mut state = self.shared.state.lock().unwrap_or_else(|p| p.into_inner());
+            state.quitting = true;
             state.followups_enabled = false;
             clear_restore_followups(&mut state);
+            for slot in state.slots.values_mut() {
+                if matches!(
+                    slot.pending.as_ref().map(|cmd| &cmd.intent),
+                    Some(WorkerIntent::Off { .. })
+                ) {
+                    slot.generation = slot.generation.saturating_add(1);
+                    slot.latest_intent = None;
+                    slot.pending = None;
+                }
+            }
         }
         self.request_restore_owned(false);
         let quiesced = self.wait_all_workers_until(Instant::now() + Duration::from_millis(wait_ms));
@@ -609,8 +632,6 @@ impl MonitorWorkerPool {
                     ("pending_workers", FieldValue::U64(workers_in_flight as u64)),
                 ],
             );
-        } else {
-            journal.close_clean(&self.shared.logger);
         }
 
         // The journal snapshot takes the state lock only, never the I/O lock
@@ -675,37 +696,42 @@ impl MonitorWorkerPool {
         let mut spawn_failed = false;
         let outcome: Option<(&'static str, bool)> = {
             let mut state = self.shared.state.lock().unwrap_or_else(|p| p.into_inner());
-            let persisted_max = self.shared.journal.max_generation_for_resource(resource_id);
-            let slot = state.slots.entry(key.clone()).or_default();
-            if slot.degraded || slot.relinquished {
-                Some((
-                    if slot.degraded {
-                        "slot_degraded"
-                    } else {
-                        "relinquished"
-                    },
-                    false,
-                ))
+            if state.quitting {
+                Some(("quitting", false))
             } else {
-                slot.generation = slot.generation.max(persisted_max).saturating_add(1);
-                let generation = slot.generation;
-                slot.latest_intent = Some(DesiredIntent::Off { trigger, quirk });
-                slot.pending = Some(WorkerCommand {
-                    generation,
-                    intent: WorkerIntent::Off { trigger, quirk },
-                    max_attempts: NORMAL_DDC_MAX_ATTEMPTS,
-                    deadline_ms: None,
-                });
+                let persisted_max = self.shared.journal.max_generation_for_resource(resource_id);
+                let slot = state.slots.entry(key.clone()).or_default();
+                if slot.degraded || slot.relinquished {
+                    Some((
+                        if slot.degraded {
+                            "slot_degraded"
+                        } else {
+                            "relinquished"
+                        },
+                        false,
+                    ))
+                } else {
+                    slot.generation = slot.generation.max(persisted_max).saturating_add(1);
+                    let generation = slot.generation;
+                    slot.latest_intent = Some(DesiredIntent::Off { trigger, quirk });
+                    slot.pending = Some(WorkerCommand {
+                        generation,
+                        intent: WorkerIntent::Off { trigger, quirk },
+                        max_attempts: NORMAL_DDC_MAX_ATTEMPTS,
+                        deadline_ms: None,
+                    });
 
-                if !slot.worker_running {
-                    if !try_start_slot_worker(&self.shared, slot, key, resource_id.to_string()) {
-                        spawn_failed = true;
-                        Some(("worker_spawn_failed", true))
+                    if !slot.worker_running {
+                        if !try_start_slot_worker(&self.shared, slot, key, resource_id.to_string())
+                        {
+                            spawn_failed = true;
+                            Some(("worker_spawn_failed", true))
+                        } else {
+                            None
+                        }
                     } else {
                         None
                     }
-                } else {
-                    None
                 }
             }
         };

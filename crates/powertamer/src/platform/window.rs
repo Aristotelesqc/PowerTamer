@@ -352,6 +352,9 @@ pub trait WindowObserver {
 
     fn on_quit_refused(&mut self);
 
+    /// Called once a quit decision commits to exit, before closing the loop.
+    fn on_quit_commit(&mut self) {}
+
     /// Called only after committing to exit on an initiating user request.
     fn on_user_quit(&mut self) {}
 
@@ -622,6 +625,57 @@ impl WindowContext<'_> {
         if let Some(pipe) = self.section_pipe.borrow_mut().as_mut() {
             pipe.begin_shutdown(ending_session);
         }
+    }
+
+    fn admit_and_run_local_quit(&self, hwnd: HWND, req: crate::quit::QuitRequest) -> LRESULT {
+        match self.core.borrow().quit.admit_local(req) {
+            crate::quit::LocalAdmission::RunNow => self.execute_quit(hwnd),
+            crate::quit::LocalAdmission::AlreadyRunning => 0,
+            crate::quit::LocalAdmission::AlreadyFinishing => {
+                if !self.quit_posted.replace(true) {
+                    self.cancel_tray_menu(hwnd, true);
+                    // SAFETY: PostQuitMessage(0) exits the thread's GetMessageW loop with code 0.
+                    unsafe { PostQuitMessage(0) };
+                }
+                0
+            }
+        }
+    }
+
+    fn execute_quit(&self, hwnd: HWND) -> LRESULT {
+        self.cancel_tray_menu(hwnd, true);
+        let action = {
+            let mut core = self.core.borrow_mut();
+            let mut observer = self.observer.borrow_mut();
+            let mut handoff = crate::core::NoKeepAwakeHandoff;
+            crate::core::run_quit(
+                &mut core,
+                &mut **observer,
+                self.logger,
+                &mut handoff,
+                || {
+                    crate::ui_launcher::close_real_ui(
+                        crate::quit::UI_CLOSE_TIMEOUT,
+                        &[],
+                        self.logger,
+                    )
+                },
+            )
+        };
+        match action {
+            EventAction::Quit => {
+                self.begin_section_shutdown(false);
+                if !self.quit_posted.replace(true) {
+                    // SAFETY: PostQuitMessage(0) exits the thread's GetMessageW loop with code 0.
+                    unsafe { PostQuitMessage(0) };
+                }
+            }
+            EventAction::Continue => {
+                self.refresh_tray(hwnd, Refresh::StateChanged);
+            }
+            EventAction::AllowEndSession => {}
+        }
+        0
     }
 
     fn developer_mode(&self) -> bool {
@@ -935,11 +989,7 @@ impl WindowContext<'_> {
         item.log(self.logger);
         if let Some(observation) = item.observation() {
             if matches!(item, MenuAction::Quit) {
-                let _ = self
-                    .core
-                    .borrow()
-                    .quit
-                    .request(crate::quit::QuitParams::default(), || true);
+                return self.admit_and_run_local_quit(hwnd, crate::quit::QuitRequest::tray_quit());
             }
             return dispatch_window_observation(self, hwnd, WM_CLOSE, observation);
         }
@@ -1645,11 +1695,11 @@ fn dispatch_window_observation(
     if observation_dismisses_tray_menu(obs) {
         ctx.cancel_tray_menu(hwnd, true);
     }
-    if matches!(
-        obs,
-        Observation::Close | Observation::EndSession { ending: true, .. }
-    ) {
-        ctx.begin_section_shutdown(matches!(obs, Observation::EndSession { ending: true, .. }));
+    if matches!(obs, Observation::EndSession { ending: true, .. }) {
+        ctx.begin_section_shutdown(true);
+    } else if matches!(obs, Observation::Close) {
+        return ctx
+            .admit_and_run_local_quit(hwnd, crate::quit::QuitRequest::unclassified_wm_close());
     }
     // Bind `action` and observer commands first so RefCell borrows are dropped before Win32 calls.
     let (action, cmds, keep_awake_changed) = {
