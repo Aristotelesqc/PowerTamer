@@ -87,7 +87,7 @@ pub fn run(
         .enable_all()
         .build()
         .map_err(|_| Error::Failed)?;
-    runtime.block_on(async {
+    let (raw, process, answer) = runtime.block_on(async {
         let session = pipe::session_id().ok_or(Error::Failed)?;
         let name = pipe::resolve_pipe_name(target, Some(session)).map_err(|_| Error::Failed)?;
         let mut client =
@@ -153,7 +153,7 @@ pub fn run(
         }
 
         if version_only {
-            return Ok((raw, Value::Null));
+            return Ok((raw, None, Some(Value::Null)));
         }
         let command = request(hello.client_instance_id, quit);
         let answer = timeout_at(deadline(), async {
@@ -167,9 +167,7 @@ pub fn run(
         let frame = match answer {
             Ok(frame) => frame,
             Err(FrameError::Io(_)) => {
-                let server = process.as_ref().ok_or(Error::Offline)?;
-                wait(server, until, "restoring")?;
-                return Err(Error::LostAfterExit);
+                return Ok((raw, process, None));
             }
             Err(_) => return Err(Error::Failed),
         };
@@ -182,14 +180,25 @@ pub fn run(
         {
             return Err(Error::Failed);
         }
-        if ok
-            && !no_wait
-            && let Some(server) = process
-        {
-            wait(&server, until, "exiting")?;
-        }
-        Ok((raw, frame))
-    })
+        Ok((raw, process.filter(|_| ok && !no_wait), Some(frame)))
+    })?;
+    // Release the IOCP driver and any pending pipe reads before blocking on
+    // process exit. A server can be waiting for its client to disconnect.
+    drop(runtime);
+    if let Some(server) = process {
+        wait(
+            &server,
+            until,
+            if answer.is_some() {
+                "exiting"
+            } else {
+                "restoring"
+            },
+        )?;
+    } else if answer.is_none() {
+        return Err(Error::Offline);
+    }
+    answer.map(|frame| (raw, frame)).ok_or(Error::LostAfterExit)
 }
 
 #[cfg(test)]
@@ -197,118 +206,143 @@ mod tests {
     use super::*;
     use powertamer_contracts::{MockPipeTag, MockProfile, WelcomeCapabilities, WelcomeType};
 
-    #[test]
-    fn isolated_status_and_quit_check_the_build_before_sending() {
-        // Exercise the real basename and canonical image checks, without relaxing either
-        // for tests or launching the installed core. Only the renamed test process listens.
-        let image = std::env::current_exe().unwrap();
-        if image.file_name().unwrap() != "powertamer.exe" {
-            let folder = std::env::temp_dir().join(pipe::new_instance_id().unwrap());
-            std::fs::create_dir(&folder).unwrap();
-            let renamed = folder.join("powertamer.exe");
-            std::fs::copy(image, &renamed).unwrap();
-            let status = std::process::Command::new(&renamed)
-                .args([
-                    "--exact",
-                    "transport::tests::isolated_status_and_quit_check_the_build_before_sending",
-                ])
-                .status();
-            std::fs::remove_file(renamed).unwrap();
-            std::fs::remove_dir(folder).unwrap();
-            assert!(status.unwrap().success());
+    fn target(tag: &str) -> PipeTarget {
+        PipeTarget::Mock(MockPipeTag::parse(tag).unwrap(), MockProfile::Exploratory)
+    }
+
+    // The disposable child owns only a unique mock pipe. The client must still pass
+    // the normal basename, canonical image, session, profile and build checks.
+    async fn serve(case: &str, tag: &str) {
+        let session = pipe::session_id();
+        let target = target(tag);
+        let name = pipe::resolve_pipe_name(&target, session).unwrap();
+        let mut server = pipe::listen(&name, true).unwrap();
+        println!("fixture-ready");
+        server.connect().await.unwrap();
+        let hello = receive(&mut server).await.unwrap();
+        assert_eq!(hello["client_name"], "pwrtmr");
+        assert_eq!(hello["client_version"], identity("pwrtmr"));
+        let mut core_version = identity("powertamer");
+        if case == "mismatch" {
+            core_version = core_version.replace(
+                &format!(", {})", env!("POWERTAMER_BUILD_CHANNEL")),
+                ", other)",
+            );
+        }
+        let welcome = Welcome {
+            kind: WelcomeType::Welcome,
+            protocol_version: VERSION,
+            supported_versions: vec![VERSION],
+            core_version,
+            mode: target.expected_mode(),
+            session_id: session,
+            capabilities: WelcomeCapabilities {
+                max_frame_bytes: MAX_FRAME_BYTES,
+                sections: vec![],
+                supports_leases: false,
+                supports_telemetry: false,
+                simulated: true,
+            },
+            mock_profile: target.expected_profile(),
+        };
+        send(&mut server, &welcome).await.unwrap();
+        let incoming = receive(&mut server).await;
+        if matches!(case, "mismatch" | "version") {
+            assert!(matches!(incoming, Err(FrameError::Io(_))));
             return;
         }
-        let runtime = Builder::new_current_thread().enable_all().build().unwrap();
-        for (quit, mismatch, version_only) in [
-            (false, false, true),
-            (false, false, false),
-            (true, false, false),
-            (true, true, false),
-        ] {
-            let tag = pipe::new_instance_id().unwrap().replace('-', "");
-            let target =
-                PipeTarget::Mock(MockPipeTag::parse(&tag).unwrap(), MockProfile::Exploratory);
-            let session = pipe::session_id();
-            let name = pipe::resolve_pipe_name(&target, session).unwrap();
-            let (mut server, client) = runtime.block_on(async {
-                let server = pipe::listen(&name, true).unwrap();
-                let client = std::thread::spawn({
-                    let target = target.clone();
-                    move || {
-                        run(
-                            &std::env::current_exe().unwrap(),
-                            &target,
-                            quit.then(|| json!({"require_clean":true,"installer_stop":true})),
-                            true,
-                            version_only,
-                            Duration::from_secs(5),
-                        )
-                    }
-                });
-                (server, client)
-            });
-            runtime.block_on(async {
-                tokio::time::timeout(Duration::from_secs(6), async {
-                    server.connect().await.unwrap();
-                    let hello = receive(&mut server).await.unwrap();
-                    assert_eq!(hello["client_name"], "pwrtmr");
-                    assert_eq!(hello["client_version"], identity("pwrtmr"));
-                    let welcome = Welcome {
-                        kind: WelcomeType::Welcome,
-                        protocol_version: VERSION,
-                        supported_versions: vec![VERSION],
-                        core_version: if mismatch {
-                            identity("powertamer").replace(
-                                &format!(", {})", env!("POWERTAMER_BUILD_CHANNEL")),
-                                ", other)",
-                            )
-                        } else {
-                            identity("powertamer")
-                        },
-                        mode: target.expected_mode(),
-                        session_id: session,
-                        capabilities: WelcomeCapabilities {
-                            max_frame_bytes: MAX_FRAME_BYTES,
-                            sections: vec![],
-                            supports_leases: false,
-                            supports_telemetry: false,
-                            simulated: true,
-                        },
-                        mock_profile: target.expected_profile(),
-                    };
-                    send(&mut server, &welcome).await.unwrap();
-                    let incoming = receive(&mut server).await;
-                    if mismatch || version_only {
-                        assert!(matches!(incoming, Err(FrameError::Io(_))));
-                        return;
-                    }
-                    let command: Request = serde_json::from_value(incoming.unwrap()).unwrap();
-                    if quit {
-                        assert_eq!(command.method, "section.action");
-                        assert_eq!(
-                            command.params,
-                            json!({"section":"status","action_id":"core.quit",
-                            "params":{"require_clean":true,"installer_stop":true}})
-                        );
-                    } else {
-                        assert_eq!(command.method, "section.get");
-                        assert_eq!(command.params, json!({"section":"status"}));
-                    }
-                    send(&mut server, &command.response(Ok(json!({"received":true}))))
+        let command: Request = serde_json::from_value(incoming.unwrap()).unwrap();
+        if case == "status" {
+            assert_eq!(command.method, "section.get");
+            assert_eq!(command.params, json!({"section":"status"}));
+        } else {
+            assert_eq!(command.method, "section.action");
+            assert_eq!(
+                command.params,
+                json!({"section":"status","action_id":"core.quit","params":{"require_clean":true,"installer_stop":true}})
+            );
+        }
+        if case == "lost" {
+            return;
+        }
+        send(&mut server, &command.response(Ok(json!({"received":true}))))
+            .await
+            .unwrap();
+        // Wait for the client to consume the reply before letting Windows close this pipe.
+        assert!(matches!(receive(&mut server).await, Err(FrameError::Io(_))));
+        if matches!(case, "timeout" | "no-wait") {
+            tokio::time::sleep(Duration::from_secs(2)).await;
+        }
+    }
+
+    #[test]
+    fn isolated_session() {
+        use std::io::{BufRead, BufReader, Read};
+        use std::process::{Command, Stdio};
+        let image = std::env::current_exe().unwrap();
+        if image.file_name().unwrap() == "powertamer.exe" {
+            let case = std::env::var("PWRTMR_TEST_CASE").unwrap();
+            let tag = std::env::var("PWRTMR_TEST_TAG").unwrap();
+            Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap()
+                .block_on(async {
+                    tokio::time::timeout(Duration::from_secs(10), serve(&case, &tag))
                         .await
                         .unwrap();
-                })
-                .await
+                });
+            return;
+        }
+        let folder = std::env::temp_dir().join(pipe::new_instance_id().unwrap());
+        std::fs::create_dir(&folder).unwrap();
+        let renamed = folder.join("powertamer.exe");
+        std::fs::copy(image, &renamed).unwrap();
+        for case in [
+            "version", "status", "mismatch", "quit", "lost", "timeout", "no-wait",
+        ] {
+            let tag = pipe::new_instance_id().unwrap().replace('-', "");
+            let mut child = Command::new(&renamed)
+                .args([
+                    "--exact",
+                    "transport::tests::isolated_session",
+                    "--nocapture",
+                ])
+                .env("PWRTMR_TEST_CASE", case)
+                .env("PWRTMR_TEST_TAG", &tag)
+                .stdout(Stdio::piped())
+                .spawn()
                 .unwrap();
-            });
-            let result = client.join().unwrap();
-            if mismatch {
-                assert_eq!(result, Err(Error::Version));
-            } else if version_only {
-                assert!(result.unwrap().1.is_null())
-            } else {
-                assert_eq!(result.unwrap().1["result"]["received"], true);
+            let mut output = BufReader::new(child.stdout.take().unwrap());
+            assert!(
+                output
+                    .by_ref()
+                    .lines()
+                    .any(|line| line.unwrap().contains("fixture-ready"))
+            );
+            let quit = !matches!(case, "version" | "status");
+            let reply = run(
+                &renamed,
+                &target(&tag),
+                quit.then(|| json!({"require_clean":true,"installer_stop":true})),
+                case == "no-wait",
+                case == "version",
+                Duration::from_secs(if case == "timeout" { 1 } else { 5 }),
+            );
+            let exited = child.try_wait().unwrap().is_some();
+            assert!(child.wait().unwrap().success(), "{case}");
+            match case {
+                "mismatch" => assert_eq!(reply, Err(Error::Version)),
+                "version" => assert!(reply.unwrap().1.is_null()),
+                "lost" => assert_eq!(reply, Err(Error::LostAfterExit)),
+                "timeout" => assert_eq!(reply, Err(Error::Timeout("exiting"))),
+                _ => assert_eq!(reply.unwrap().1["result"]["received"], true),
+            }
+            if matches!(case, "quit" | "lost" | "no-wait") {
+                assert_eq!(exited, case != "no-wait", "{case}")
             }
         }
+        std::fs::remove_file(renamed).unwrap();
+        std::fs::remove_dir(folder).unwrap();
     }
 }
