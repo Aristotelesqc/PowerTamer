@@ -154,6 +154,23 @@ fn read_frame(reader: impl Read) -> io::Result<Vec<u8>> {
     Ok(bytes)
 }
 
+fn finish_exchange(
+    code: u32,
+    output: mpsc::Receiver<io::Result<Vec<u8>>>,
+    sent: mpsc::Receiver<io::Result<()>>,
+    deadline: Instant,
+) -> Result<(u32, Vec<u8>), Error> {
+    // Collect stdout before stdin so an early child exit (BrokenPipe on stdin)
+    // never discards the child's exit code and JSON error response.
+    let reply = collect(output, deadline)?;
+    if let Err(err) = collect(sent, deadline)
+        && reply.is_empty()
+    {
+        return Err(err);
+    }
+    Ok((code, reply))
+}
+
 pub fn exchange(core: &Path, input: &[u8], timeout: Duration) -> Result<(u32, Vec<u8>), Error> {
     let deadline = Instant::now().checked_add(timeout).ok_or(Error::Failed)?;
     if input.is_empty() || input.len() > MAX_FRAME_BYTES {
@@ -194,8 +211,7 @@ pub fn exchange(core: &Path, input: &[u8], timeout: Duration) -> Result<(u32, Ve
             return Err(Error::Failed);
         }
     }
-    collect(sent, deadline)?;
-    Ok((code, collect(output, deadline)?))
+    finish_exchange(code, output, sent, deadline)
 }
 
 #[cfg(test)]
@@ -225,5 +241,31 @@ mod tests {
             Err(Error::Timeout("connecting"))
         );
         drop(writer);
+    }
+
+    #[test]
+    fn broken_pipe_on_send_preserves_child_reply() {
+        let deadline = Instant::now() + Duration::from_secs(1);
+        let (out_tx, out_rx) = mpsc::channel();
+        let (sent_tx, sent_rx) = mpsc::channel();
+        out_tx.send(Ok(b"{\"ok\":false}".to_vec())).unwrap();
+        sent_tx
+            .send(Err(io::Error::from(io::ErrorKind::BrokenPipe)))
+            .unwrap();
+        assert_eq!(
+            finish_exchange(13, out_rx, sent_rx, deadline),
+            Ok((13, b"{\"ok\":false}".to_vec()))
+        );
+
+        let (out_tx, out_rx) = mpsc::channel();
+        let (sent_tx, sent_rx) = mpsc::channel();
+        out_tx.send(Ok(Vec::new())).unwrap();
+        sent_tx
+            .send(Err(io::Error::from(io::ErrorKind::BrokenPipe)))
+            .unwrap();
+        assert_eq!(
+            finish_exchange(1, out_rx, sent_rx, deadline),
+            Err(Error::Failed)
+        );
     }
 }

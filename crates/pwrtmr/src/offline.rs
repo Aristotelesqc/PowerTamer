@@ -5,17 +5,35 @@ use crate::{
     output::{self, Output},
     transport::Error,
 };
-use powertamer_contracts::{Request, RequestType, Response, windows_pipe};
+use powertamer_contracts::{ErrorCode, Request, RequestType, Response, windows_pipe};
 use serde_json::{Value, json};
 use std::{
     path::Path,
     time::{Duration, Instant},
 };
 
+fn is_pre_parse_error(reply: &Response) -> bool {
+    !reply.ok
+        && reply.id.is_none()
+        && reply.correlation_id.is_none()
+        && reply.error.as_ref().is_some_and(|err| {
+            matches!(
+                err.error_code,
+                ErrorCode::Timeout
+                    | ErrorCode::InvalidFrame
+                    | ErrorCode::InvalidUtf8
+                    | ErrorCode::InvalidJson
+                    | ErrorCode::InvalidParams
+            )
+        })
+}
+
 fn decode(id: &str, code: u32, bytes: &[u8]) -> Result<bool, Output> {
     let invalid = || output::failure("invalid_frame", &Value::Null);
     let reply: Response = serde_json::from_slice(bytes).map_err(|_| invalid())?;
-    if reply.id.as_deref() != Some(id) || reply.correlation_id.as_deref() != Some(id) {
+    let matching_ids =
+        reply.id.as_deref() == Some(id) && reply.correlation_id.as_deref() == Some(id);
+    if !matching_ids && !is_pre_parse_error(&reply) {
         return Err(invalid());
     }
     match reply.into_result() {
@@ -130,7 +148,56 @@ mod tests {
         assert!(decode("a", 5, &bytes).is_err());
         assert!(decode("b", 0, &bytes).is_err());
         frame["result"] = json!({});
-        assert!(decode("a", 0, &serde_json::to_vec(&frame).unwrap()).is_err());
+        assert_eq!(
+            decode("a", 0, &serde_json::to_vec(&frame).unwrap())
+                .unwrap_err()
+                .0,
+            1
+        );
+    }
+
+    #[test]
+    fn decodes_pre_parse_errors_without_ids_when_exit_code_matches() {
+        let timeout = json!({
+            "envelope": "response",
+            "id": null,
+            "correlation_id": null,
+            "ok": false,
+            "error": { "error_code": "timeout" }
+        });
+        let timeout_bytes = serde_json::to_vec(&timeout).unwrap();
+        let decoded = decode("a", 12, &timeout_bytes).unwrap_err();
+        assert_eq!(decoded.0, 12);
+        assert_eq!(decoded.render(false), "status=timeout reason=timeout");
+
+        // Mismatched exit code, non-pre-parse errors, and ok:true with null ids stay rejected.
+        assert_eq!(decode("a", 1, &timeout_bytes).unwrap_err().0, 1);
+        let not_pre_parse = json!({
+            "envelope": "response",
+            "id": null,
+            "correlation_id": null,
+            "ok": false,
+            "error": { "error_code": "unknown_method" }
+        });
+        assert_eq!(
+            decode("a", 13, &serde_json::to_vec(&not_pre_parse).unwrap())
+                .unwrap_err()
+                .0,
+            1
+        );
+        let ok_null = json!({
+            "envelope": "response",
+            "id": null,
+            "correlation_id": null,
+            "ok": true,
+            "result": { "running": false }
+        });
+        assert_eq!(
+            decode("a", 0, &serde_json::to_vec(&ok_null).unwrap())
+                .unwrap_err()
+                .0,
+            1
+        );
     }
     #[test]
     fn absent_is_success_only_after_probe_and_a_sent_quit_is_never_retried() {
@@ -140,7 +207,7 @@ mod tests {
         assert_eq!(absent.render(false), "status=not_running");
         assert_eq!(absent.0, 0);
         let held = dispatch(false, budget, offline, |_| Ok(true));
-        assert_eq!(held.render(false), "status=ok running=true");
+        assert_eq!(held.render(false), "status=ok running=true source=saved");
         let mut calls = 0;
         let stopped = dispatch(
             true,

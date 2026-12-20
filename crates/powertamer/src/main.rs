@@ -57,6 +57,7 @@ enum CliAction {
         log_dir: Option<PathBuf>,
         journal_dir: Option<PathBuf>,
         config_dir: Option<PathBuf>,
+        background: bool,
     },
     Version,
     Help,
@@ -136,6 +137,7 @@ enum CliError {
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum RequestedMode {
     Run,
+    RunBackground,
     Version,
     Help,
     #[cfg(powertamer_mock)]
@@ -251,8 +253,8 @@ where
             set_mode(&mut mode, RequestedMode::Help)?;
         } else if arg == "--background" {
             // The resident path is silent on a duplicate launch. Keep this mode
-            // separate from any manual no-argument activation added by #347.
-            set_mode(&mut mode, RequestedMode::Run)?;
+            // distinct from bare launches so #347 can activate Settings on manual starts only.
+            set_mode(&mut mode, RequestedMode::RunBackground)?;
         } else if arg == "--list-monitors" {
             set_mode(&mut mode, RequestedMode::ListMonitors)?;
         } else if arg == "--restore-owned" {
@@ -390,6 +392,7 @@ where
         && !matches!(
             chosen,
             RequestedMode::Run
+                | RequestedMode::RunBackground
                 | RequestedMode::ListMonitors
                 | RequestedMode::OptIn(_)
                 | RequestedMode::OptOut(_)
@@ -404,6 +407,13 @@ where
             log_dir,
             journal_dir,
             config_dir,
+            background: false,
+        }),
+        RequestedMode::RunBackground => Ok(CliAction::Run {
+            log_dir,
+            journal_dir,
+            config_dir,
+            background: true,
         }),
         RequestedMode::Version => Ok(CliAction::Version),
         RequestedMode::Help => Ok(CliAction::Help),
@@ -469,6 +479,7 @@ fn main() -> ExitCode {
             log_dir,
             journal_dir,
             config_dir,
+            background: _,
         }) => run_platform(log_dir, journal_dir, config_dir),
         other => {
             attach_parent_console();
@@ -1010,7 +1021,12 @@ mod tests {
     fn background_only_starts_the_resident() {
         assert_eq!(
             parse_args(args(&["powertamer", "--background"])),
-            parse_args(args(&["powertamer"]))
+            Ok(CliAction::Run {
+                log_dir: None,
+                journal_dir: None,
+                config_dir: None,
+                background: true,
+            })
         );
         for action in [
             "--background",
@@ -1034,6 +1050,7 @@ mod tests {
                 log_dir: None,
                 journal_dir: None,
                 config_dir: None,
+                background: false,
             })
         );
     }
@@ -1060,6 +1077,7 @@ mod tests {
                 log_dir: Some(PathBuf::from("logs")),
                 journal_dir: Some(PathBuf::from("journal")),
                 config_dir: Some(PathBuf::from("cfg")),
+                background: false,
             })
         );
         assert_eq!(
@@ -1068,6 +1086,7 @@ mod tests {
                 log_dir: Some(PathBuf::from("logs")),
                 journal_dir: None,
                 config_dir: None,
+                background: false,
             })
         );
     }

@@ -7,7 +7,7 @@ mod output;
 #[cfg(windows)]
 mod transport;
 
-use args::{Command, Options};
+use args::{Command, Options, ParseError};
 use output::{Output, failure};
 use serde_json::{Value, json};
 use std::io::Write;
@@ -143,14 +143,24 @@ fn online(options: Options) -> Output {
 
 fn main() -> ExitCode {
     let raw: Vec<_> = std::env::args_os().skip(1).collect();
-    let json = raw.iter().any(|arg| arg == "--json");
+    let fallback_json =
+        raw.iter().any(|arg| arg == "--json") && !raw.iter().any(|arg| arg == "--kv");
     let decoded: Option<Vec<_>> = raw.into_iter().map(|arg| arg.into_string().ok()).collect();
-    let options =
-        decoded.and_then(|args| args::parse(&args, env!("POWERTAMER_BUILD_CHANNEL") == "stable"));
-    let result = match options {
-        None => failure("invalid_arg", &Value::Null),
-        Some(options) if options.command == Command::Help => text(help(french())),
-        Some(options) => online(options),
+    let (json, result) = match decoded {
+        None => (fallback_json, failure("invalid_arg", &Value::Null)),
+        Some(args) => match args::parse(&args, env!("POWERTAMER_BUILD_CHANNEL") == "stable") {
+            Err(err) => {
+                if err == ParseError::MissingCommand {
+                    let _ = writeln!(std::io::stderr().lock(), "{}", help(french()));
+                }
+                (fallback_json, failure(err.code(), &Value::Null))
+            }
+            Ok(options) if options.command == Command::Help => (options.json, text(help(french()))),
+            Ok(options) => {
+                let json = options.json;
+                (json, online(options))
+            }
+        },
     };
     if writeln!(std::io::stdout().lock(), "{}", result.render(json)).is_err() {
         return ExitCode::FAILURE;

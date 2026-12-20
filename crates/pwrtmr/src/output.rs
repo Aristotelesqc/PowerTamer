@@ -9,7 +9,7 @@ pub fn failure(reason: &str, details: &Value) -> Output {
         reason
     };
     let (exit, status) = match reason {
-        "invalid_arg" => (2, "error"),
+        "missing_arg" | "invalid_arg" | "unknown_arg" | "conflicting_args" => (2, "error"),
         "internal_error" | "invalid_frame" | "invalid_utf8" | "invalid_json"
         | "handshake_required" | "slow_client" | "os_error" => (1, "error"),
         "version_mismatch"
@@ -100,6 +100,7 @@ impl Output {
             ("reason", &data["reason"]),
             ("stage", &data["details"]["stage"]),
             ("running", &result["running"]),
+            ("source", &result["source"]),
             ("restoration", &result["restoration"]),
             ("restoration", &data["details"]["restoration"]),
         ] {
@@ -159,5 +160,25 @@ mod tests {
             failure("x y=z", &Value::Null).render(false),
             r#"status=refused reason="x y=z""#
         );
+    }
+    #[test]
+    fn maps_all_usage_codes_and_renders_source_when_present() {
+        for reason in [
+            "missing_arg",
+            "invalid_arg",
+            "unknown_arg",
+            "conflicting_args",
+        ] {
+            let out = failure(reason, &Value::Null);
+            assert_eq!(out.0, 2, "{reason}");
+            assert_eq!(out.render(false), format!("status=error reason={reason}"));
+        }
+        let saved = Output(
+            0,
+            json!({"status":"ok","result":{"running":true,"source":"saved"}}),
+        );
+        assert_eq!(saved.render(false), "status=ok running=true source=saved");
+        let live = Output(0, json!({"status":"ok","result":{"running":true}}));
+        assert_eq!(live.render(false), "status=ok running=true");
     }
 }

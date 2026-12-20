@@ -8,6 +8,7 @@ does not replace the existing installer hooks.
 ## Commands
 
 - `pwrtmr --help` or `pwrtmr <command> --help` shows English or French help.
+  Running `pwrtmr` without a command prints help on standard error and exits 2 (`missing_arg`).
 - `pwrtmr --version` prints the client identity and the matching core identity when online.
 - `pwrtmr status` asks the core for its Status section. Success prints
   `status=ok running=true`. Use `--json` for the snapshot. If the pipe is unavailable,
