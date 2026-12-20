@@ -129,6 +129,10 @@ impl Transaction {
     pub(crate) fn is_valid(&self) -> bool {
         self.schema_version == TX_SCHEMA_VERSION
             && !self.tx_id.is_empty()
+            && !self
+                .tx_id
+                .chars()
+                .any(|c| c.is_whitespace() || matches!(c, '"' | '\\' | '\0'))
             && !self.from_version.is_empty()
             && !self.from_label.is_empty()
             && SemVer::parse(&self.to_version).is_some()
@@ -269,6 +273,7 @@ pub(crate) fn snapshot_old_files(
 ) -> io::Result<Vec<FileRecord>> {
     let mut candidates: Vec<String> = new_files.iter().map(|f| f.path.clone()).collect();
     let mut seen: HashSet<String> = candidates.iter().map(|p| p.to_ascii_lowercase()).collect();
+    // Always inspect `CLI_PATH` so an orphaned `cli/pwrtmr.exe` is cleaned up on `Dev -> Stable`.
     for standard in ["powertamer.exe", "powertamer-ui.exe", CLI_PATH] {
         if seen.insert(standard.to_ascii_lowercase()) {
             candidates.push(standard.to_owned());
@@ -304,21 +309,8 @@ fn move_file_verified(src: &Path, dst: &Path, expected: &FileRecord) -> Result<(
         return Err(UpdateError::ChecksumMismatch);
     }
     let _ = remove_file_if_present(dst);
-    match rename_with_retry(src, dst) {
-        Ok(()) => {}
-        Err(err) => {
-            // Best-effort copy fallback if rename fails across mount points; verify afterwards.
-            if err.kind() == io::ErrorKind::CrossesDevices {
-                fs::copy(src, dst).map_err(|copy_err| io_update_error(&copy_err))?;
-                let file = fs::File::open(dst).map_err(|open_err| io_update_error(&open_err))?;
-                file.sync_all()
-                    .map_err(|sync_err| io_update_error(&sync_err))?;
-                let _ = fs::remove_file(src);
-            } else {
-                return Err(io_update_error(&err));
-            }
-        }
-    }
+    // ADR 0034 §1 forbids cross-volume swaps; fail closed if rename fails.
+    rename_with_retry(src, dst).map_err(|err| io_update_error(&err))?;
     if !file_matches(dst, expected) {
         return Err(UpdateError::ChecksumMismatch);
     }
@@ -342,25 +334,17 @@ pub(crate) fn swap_in(tx: &mut Transaction, tx_file: &Path) -> Result<(), SwapEr
     tx.phase = TxPhase::BackingUp;
     save_tx(tx_file, tx).map_err(|err| SwapError::BeforeSwap(io_update_error(&err)))?;
 
-    let mut moved_to_prev: Vec<&FileRecord> = Vec::new();
     for old in &tx.old_files {
         let src = tx.install_dir.join(&old.path);
         let dst = tx.prev_dir.join(&old.path);
         if let Err(err) =
             ensure_cli_parent(&tx.prev_dir, &old.path).and_then(|()| rename_with_retry(&src, &dst))
         {
-            // Undo any backups already moved before returning.
-            for backed in moved_to_prev.into_iter().rev() {
-                let back_src = tx.prev_dir.join(&backed.path);
-                let back_dst = tx.install_dir.join(&backed.path);
-                let _ = ensure_cli_parent(&tx.install_dir, &backed.path);
-                let _ = rename_with_retry(&back_src, &back_dst);
-            }
-            let _ = remove_dir_if_present(&tx.prev_dir);
-            let _ = remove_file_if_present(tx_file);
-            return Err(SwapError::BeforeSwap(io_update_error(&err)));
+            return match rollback_to_prev(tx, tx_file) {
+                Ok(()) => Err(SwapError::BeforeSwap(io_update_error(&err))),
+                Err(rollback_err) => Err(SwapError::RollbackFailed(rollback_err)),
+            };
         }
-        moved_to_prev.push(old);
     }
 
     tx.phase = TxPhase::Swapping;
@@ -821,5 +805,15 @@ mod tests {
         );
         assert_eq!(fs::read(tx6.install_dir.join(CLI_PATH)).unwrap(), NEW_CLI);
         assert_untouched_non_program_files(&tx6.install_dir);
+    }
+
+    #[test]
+    fn tx_is_valid_rejects_unsafe_tx_id_characters() {
+        let (_root, _data, mut tx, _file) = setup("bad-tx-id", false);
+        assert!(tx.is_valid());
+        for bad in ["tx id", "tx\"id", "tx\\id", "tx\0id", "tx\nid"] {
+            tx.tx_id = bad.into();
+            assert!(!tx.is_valid(), "expected tx_id {bad:?} to be rejected");
+        }
     }
 }

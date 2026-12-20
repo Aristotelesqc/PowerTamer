@@ -374,10 +374,16 @@ pub(crate) fn execute_supervisor(
 
     match ops.launch_and_verify(&tx.install_dir, &tx.tx_id, config.verify_timeout) {
         VerifyResult::Ready => {
+            tx.phase = TxPhase::Committed;
+            if tx::save_tx(tx_file, &tx).is_err() {
+                // Keep prev_dir and update-tx.json intact if commit durability failed.
+                #[cfg(windows)]
+                drop(keep_awake.take());
+                drop(exclusive_lock);
+                return SupervisorOutcome::RollbackFailed;
+            }
             #[cfg(windows)]
             drop(keep_awake.take());
-            tx.phase = TxPhase::Committed;
-            let _ = tx::save_tx(tx_file, &tx);
             // ADR 0034 §4: DisplayVersion update is best-effort and never undoes commit.
             let _ = registry.write_display_version(&tx.to_version);
             update_state_after_commit(data_dir, &tx);
@@ -434,8 +440,8 @@ mod win32 {
         SetHandleInformation, WAIT_OBJECT_0, WAIT_TIMEOUT,
     };
     use windows_sys::Win32::System::Threading::{
-        CREATE_BREAKAWAY_FROM_JOB, CREATE_NO_WINDOW, CreateProcessW, DETACHED_PROCESS,
-        DeleteProcThreadAttributeList, EXTENDED_STARTUPINFO_PRESENT,
+        CREATE_BREAKAWAY_FROM_JOB, CREATE_NO_WINDOW, CREATE_UNICODE_ENVIRONMENT, CreateProcessW,
+        DETACHED_PROCESS, DeleteProcThreadAttributeList, EXTENDED_STARTUPINFO_PRESENT,
         InitializeProcThreadAttributeList, OpenProcess, PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
         PROCESS_INFORMATION, STARTF_FORCEOFFFEEDBACK, STARTUPINFOEXW, STARTUPINFOW,
         TerminateProcess, UpdateProcThreadAttribute, WaitForSingleObject,
@@ -488,6 +494,47 @@ mod win32 {
         }
     }
 
+    fn build_unicode_env_block(extra_env: &[(&str, &OsStr)]) -> io::Result<Vec<u16>> {
+        let mut entries: Vec<(OsString, OsString)> = std::env::vars_os().collect();
+        for &(key, value) in extra_env {
+            if key.is_empty() || key.contains(['=', '\0']) {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "invalid environment variable name",
+                ));
+            }
+            let key_upper = key.to_ascii_uppercase();
+            entries.retain(|(existing, _)| {
+                existing
+                    .to_str()
+                    .is_none_or(|s| s.to_ascii_uppercase() != key_upper)
+            });
+            entries.push((OsString::from(key), value.to_os_string()));
+        }
+        entries.sort_by(|(a, _), (b, _)| {
+            let a_key = a.to_string_lossy().to_ascii_uppercase();
+            let b_key = b.to_string_lossy().to_ascii_uppercase();
+            a_key.cmp(&b_key)
+        });
+        let mut block = Vec::new();
+        for (key, value) in entries {
+            let mut key_u16: Vec<u16> = key.encode_wide().collect();
+            let mut val_u16: Vec<u16> = value.encode_wide().collect();
+            if key_u16.contains(&0) || val_u16.contains(&0) {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "embedded nul in environment variable",
+                ));
+            }
+            block.append(&mut key_u16);
+            block.push(b'=' as u16);
+            block.append(&mut val_u16);
+            block.push(0);
+        }
+        block.push(0);
+        Ok(block)
+    }
+
     /// Spawns a child process inheriting ONLY the single `inherited_handle`.
     /// Clears `HANDLE_FLAG_INHERIT` on the parent's copy before returning.
     pub(super) fn spawn_with_single_handle(
@@ -496,10 +543,24 @@ mod win32 {
         cwd: &Path,
         inherited_handle: HANDLE,
         extra_flags: u32,
+        extra_env: &[(&str, &OsStr)],
     ) -> io::Result<OwnedHandle> {
         let image = wide_nul(exe.as_os_str())?;
         let directory = wide_nul(cwd.as_os_str())?;
-        let mut command: Vec<u16> = command_line.encode_wide().chain([0]).collect();
+        let command_template: Vec<u16> = command_line.encode_wide().chain([0]).collect();
+        let env_block = if extra_env.is_empty() {
+            None
+        } else {
+            Some(build_unicode_env_block(extra_env)?)
+        };
+        let env_ptr = env_block
+            .as_ref()
+            .map_or(null(), |block| block.as_ptr().cast());
+        let env_flag = if env_block.is_some() {
+            CREATE_UNICODE_ENVIRONMENT
+        } else {
+            0
+        };
 
         // SAFETY: `inherited_handle` is a valid handle owned by the caller for the call duration.
         if unsafe {
@@ -541,6 +602,7 @@ mod win32 {
                     null_mut(),
                     null(),
                 ) != 0;
+                let mut command = command_template.clone();
                 let mut ok = updated
                     && CreateProcessW(
                         image.as_ptr(),
@@ -551,21 +613,23 @@ mod win32 {
                         CREATE_NO_WINDOW
                             | EXTENDED_STARTUPINFO_PRESENT
                             | CREATE_BREAKAWAY_FROM_JOB
+                            | env_flag
                             | extra_flags,
-                        null(),
+                        env_ptr,
                         directory.as_ptr(),
                         &startup.StartupInfo,
                         &mut info,
                     ) != 0;
                 if !ok && updated && GetLastError() == ERROR_ACCESS_DENIED {
+                    let mut retry_command = command_template.clone();
                     ok = CreateProcessW(
                         image.as_ptr(),
-                        command.as_mut_ptr(),
+                        retry_command.as_mut_ptr(),
                         null(),
                         null(),
                         1,
-                        CREATE_NO_WINDOW | EXTENDED_STARTUPINFO_PRESENT | extra_flags,
-                        null(),
+                        CREATE_NO_WINDOW | EXTENDED_STARTUPINFO_PRESENT | env_flag | extra_flags,
+                        env_ptr,
                         directory.as_ptr(),
                         &startup.StartupInfo,
                         &mut info,
@@ -602,7 +666,7 @@ mod win32 {
     ) -> io::Result<OwnedHandle> {
         let image = wide_nul(exe.as_os_str())?;
         let directory = wide_nul(cwd.as_os_str())?;
-        let mut command: Vec<u16> = command_line.encode_wide().chain([0]).collect();
+        let command_template: Vec<u16> = command_line.encode_wide().chain([0]).collect();
         let startup = STARTUPINFOW {
             cb: size_of::<STARTUPINFOW>() as u32,
             dwFlags: STARTF_FORCEOFFFEEDBACK,
@@ -611,6 +675,7 @@ mod win32 {
         let mut info = PROCESS_INFORMATION::default();
         // SAFETY: valid nul-terminated strings, no inherited handles.
         let ok = unsafe {
+            let mut command = command_template.clone();
             let mut ok = CreateProcessW(
                 image.as_ptr(),
                 command.as_mut_ptr(),
@@ -624,9 +689,10 @@ mod win32 {
                 &mut info,
             ) != 0;
             if !ok && GetLastError() == ERROR_ACCESS_DENIED {
+                let mut retry_command = command_template.clone();
                 ok = CreateProcessW(
                     image.as_ptr(),
-                    command.as_mut_ptr(),
+                    retry_command.as_mut_ptr(),
                     null(),
                     null(),
                     0,
@@ -676,7 +742,7 @@ mod win32 {
             .parent()
             .unwrap_or(&prepared.tx.install_dir);
         let _child =
-            spawn_with_single_handle(&prepared.tx.supervisor_path, &cmd, cwd, lock_handle, 0)?;
+            spawn_with_single_handle(&prepared.tx.supervisor_path, &cmd, cwd, lock_handle, 0, &[])?;
         Ok(())
     }
 
@@ -704,6 +770,13 @@ mod win32 {
             tx_id: &str,
             timeout: Duration,
         ) -> VerifyResult {
+            if tx_id.is_empty()
+                || tx_id
+                    .chars()
+                    .any(|c| c.is_whitespace() || matches!(c, '"' | '\\' | '\0'))
+            {
+                return VerifyResult::Failed;
+            }
             let exe = install_dir.join("powertamer.exe");
             let Ok((read_end, write_end)) = io::pipe() else {
                 return VerifyResult::Failed;
@@ -715,7 +788,8 @@ mod win32 {
                 "\" --background --update-verify {tx_id} --ready-handle {}",
                 raw_write as usize
             ));
-            let Ok(child) = spawn_with_single_handle(&exe, &cmd, install_dir, raw_write, 0) else {
+            let Ok(child) = spawn_with_single_handle(&exe, &cmd, install_dir, raw_write, 0, &[])
+            else {
                 return VerifyResult::Failed;
             };
             // Drop parent copy so EOF fires immediately if the child exits without signalling.
@@ -1095,7 +1169,7 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn win32_zero_gap_inherited_update_lock_survives_parent_drop() {
-        use std::ffi::OsString;
+        use std::ffi::{OsStr, OsString};
         use std::os::windows::io::AsRawHandle;
 
         let dir = TempDir::new("zero-gap-lock");
@@ -1108,20 +1182,15 @@ mod tests {
         let mut child_cmd = OsString::from("\"");
         child_cmd.push(&exe);
         child_cmd.push("\" --exact updater::install::tests::win32_lock_child_helper --nocapture");
-        // SAFETY: single-threaded unit test sets env for child launch only.
-        let child = unsafe {
-            std::env::set_var(
-                "POWERTAMER_TEST_LOCK_HANDLE",
-                (raw_handle as usize).to_string(),
-            );
-            std::env::set_var("POWERTAMER_TEST_LOCK_READY", &ready);
-            std::env::set_var("POWERTAMER_TEST_LOCK_RELEASE", &release);
-            let res = win32::spawn_with_single_handle(&exe, &child_cmd, &dir.0, raw_handle, 0);
-            std::env::remove_var("POWERTAMER_TEST_LOCK_HANDLE");
-            std::env::remove_var("POWERTAMER_TEST_LOCK_READY");
-            std::env::remove_var("POWERTAMER_TEST_LOCK_RELEASE");
-            res.unwrap()
-        };
+        let handle_env = (raw_handle as usize).to_string();
+        let extra_env = [
+            ("POWERTAMER_TEST_LOCK_HANDLE", OsStr::new(&handle_env)),
+            ("POWERTAMER_TEST_LOCK_READY", ready.as_os_str()),
+            ("POWERTAMER_TEST_LOCK_RELEASE", release.as_os_str()),
+        ];
+        let child =
+            win32::spawn_with_single_handle(&exe, &child_cmd, &dir.0, raw_handle, 0, &extra_env)
+                .unwrap();
 
         let deadline = std::time::Instant::now() + Duration::from_secs(5);
         while !ready.exists() {
@@ -1217,20 +1286,19 @@ mod tests {
                         let mut cmd = OsString::from("\"");
                         cmd.push(&exe);
                         cmd.push("\" --exact updater::install::tests::win32_supervisor_tests::verify_child_helper --nocapture");
-                        // SAFETY: single-threaded unit test sets env for child launch only.
-                        unsafe {
-                            std::env::set_var("PT_TEST_VERIFY_TX", tx_id);
-                            std::env::set_var(
-                                "PT_TEST_VERIFY_HANDLE",
-                                (raw_write as usize).to_string(),
-                            );
-                        }
-                        let spawned =
-                            win32::spawn_with_single_handle(&exe, &cmd, install_dir, raw_write, 0);
-                        unsafe {
-                            std::env::remove_var("PT_TEST_VERIFY_TX");
-                            std::env::remove_var("PT_TEST_VERIFY_HANDLE");
-                        }
+                        let handle_env = (raw_write as usize).to_string();
+                        let extra_env = [
+                            ("PT_TEST_VERIFY_TX", std::ffi::OsStr::new(tx_id)),
+                            ("PT_TEST_VERIFY_HANDLE", std::ffi::OsStr::new(&handle_env)),
+                        ];
+                        let spawned = win32::spawn_with_single_handle(
+                            &exe,
+                            &cmd,
+                            install_dir,
+                            raw_write,
+                            0,
+                            &extra_env,
+                        );
                         let Ok(_child) = spawned else {
                             return VerifyResult::Failed;
                         };
@@ -1504,6 +1572,64 @@ mod tests {
             );
             assert_eq!(*ops.relaunched.borrow(), Some(false));
             assert!(lock.acquire_shared().is_ok());
+        }
+
+        #[test]
+        fn win32_supervisor_commit_save_tx_failure_preserves_prev_dir() {
+            struct SabotageTxFileOps {
+                tx_file: PathBuf,
+            }
+            impl SupervisorOps for SabotageTxFileOps {
+                fn wait_parent_exit(&self, parent_pid: u32, timeout: Duration) -> bool {
+                    RealSupervisorOps.wait_parent_exit(parent_pid, timeout)
+                }
+                fn launch_and_verify(
+                    &self,
+                    _install_dir: &Path,
+                    _tx_id: &str,
+                    _timeout: Duration,
+                ) -> VerifyResult {
+                    // Replace tx_file with a directory so persisting TxPhase::Committed fails.
+                    let _ = fs::remove_file(&self.tx_file);
+                    fs::create_dir(&self.tx_file).unwrap();
+                    VerifyResult::Ready
+                }
+                fn relaunch_previous(
+                    &self,
+                    _install_dir: &Path,
+                    _rolled_back: bool,
+                ) -> io::Result<()> {
+                    panic!("must not relaunch previous after Ready when commit save fails");
+                }
+            }
+
+            let (_root, _install, data, tx_file, tx) = make_fixture("sup-commit-save-fail");
+            let lock = UpdateLock::open(&data);
+            let exclusive = lock.acquire_exclusive().unwrap();
+            let reg = FakeRegistry::default();
+            let ops = SabotageTxFileOps {
+                tx_file: tx_file.clone(),
+            };
+            let outcome = execute_supervisor(
+                &tx_file,
+                &data,
+                exited_parent_pid(),
+                exclusive,
+                false,
+                SupervisorConfig {
+                    parent_exit_timeout: Duration::from_secs(5),
+                    verify_timeout: Duration::from_secs(5),
+                },
+                &ops,
+                &reg,
+            );
+            assert_eq!(outcome, SupervisorOutcome::RollbackFailed);
+            assert!(tx.prev_dir.is_dir());
+            assert!(tx.staged_dir.is_dir());
+            assert_eq!(*reg.display_version.borrow(), None);
+            assert!(lock.acquire_shared().is_ok());
+            // Clean up directory created in place of tx_file so TempDir drops cleanly.
+            let _ = fs::remove_dir(&tx_file);
         }
     }
 }

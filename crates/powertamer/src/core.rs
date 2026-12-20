@@ -711,6 +711,8 @@ struct MonitorRuntime {
     lock_timeout_reader: LockTimeoutReader,
     /// Optional OpenRGB lighting rules (ADR 0032). Never blocks monitor handling.
     lighting: Option<crate::lighting::runtime::LightingHandle>,
+    /// Suppresses monitor/hardware mutations while `--update-verify` awaits commit.
+    mutations_allowed: Arc<std::sync::atomic::AtomicBool>,
 }
 
 #[cfg(windows)]
@@ -744,6 +746,7 @@ impl MonitorRuntime {
             lock_started_at_ms: None,
             lock_timeout_reader: Box::new(crate::platform::power_plan::read_lock_display_timeout),
             lighting: None,
+            mutations_allowed: Arc::new(std::sync::atomic::AtomicBool::new(true)),
         }
     }
 
@@ -771,6 +774,7 @@ impl MonitorRuntime {
             lock_started_at_ms: None,
             lock_timeout_reader,
             lighting: None,
+            mutations_allowed: Arc::new(std::sync::atomic::AtomicBool::new(true)),
         }
     }
 
@@ -780,6 +784,10 @@ impl MonitorRuntime {
 
     fn set_lighting(&mut self, lighting: Option<crate::lighting::runtime::LightingHandle>) {
         self.lighting = lighting;
+    }
+
+    fn set_mutations_allowed(&mut self, allowed: Arc<std::sync::atomic::AtomicBool>) {
+        self.mutations_allowed = allowed;
     }
 
     /// Windows is ending the session: the lighting worker keeps any owed restore for the next
@@ -1035,7 +1043,10 @@ impl crate::platform::window::WindowObserver for MonitorRuntime {
                 id: TIMER_ID_STARTUP_RECONCILE,
                 delay_ms: 1_000,
             }]
-        } else {
+        } else if self
+            .mutations_allowed
+            .load(std::sync::atomic::Ordering::Acquire)
+        {
             self.startup_reconciled = true;
             self.send(CoordinatorJob::StartupReconcile {
                 locked: self.initial_locked,
@@ -1049,6 +1060,8 @@ impl crate::platform::window::WindowObserver for MonitorRuntime {
             } else {
                 Vec::new()
             }
+        } else {
+            Vec::new()
         }
     }
 
@@ -1060,6 +1073,13 @@ impl crate::platform::window::WindowObserver for MonitorRuntime {
     ) -> Vec<crate::platform::window::WindowCommand> {
         use crate::monitors::policy::OffTrigger;
         use crate::platform::window::{TIMER_ID_STARTUP_RECONCILE, WindowCommand};
+
+        if !self
+            .mutations_allowed
+            .load(std::sync::atomic::Ordering::Acquire)
+        {
+            return Vec::new();
+        }
 
         let display = match obs {
             Observation::DisplayState(display) => Some(display),
@@ -1440,7 +1460,7 @@ pub fn run(
         .then(paths::default_data_dir)
         .and_then(Result::ok);
 
-    // ADR 0009 §3 step 6: enforce strict lock order (update.lock -> monitor.lock -> singleton)
+    // ADR 0009 §3 step 6: enforce strict lock order (update.lock -> singleton -> monitor.lock -> monitors.lock)
     // and recover any incomplete update-tx.json before initializing normal runtime.
     let initial_update_lease: Option<UpdateLease> = if let Some(data_dir) =
         default_data_dir.as_ref()
@@ -1482,6 +1502,8 @@ pub fn run(
             .zip(update_startup.ready_handle),
     );
     let is_update_verify = update_startup.verify_tx_id.is_some();
+    let verify_failed = std::cell::Cell::new(false);
+    let mutations_allowed = Arc::new(std::sync::atomic::AtomicBool::new(!is_update_verify));
 
     let session_result = wts::query_session_id();
     let session_id = session_result.ok();
@@ -1725,29 +1747,34 @@ pub fn run(
             .own_session_id
             .zip(auth.active_console_session_id)
             .is_some_and(|(own, console)| own == console);
-    let lighting = lighting_journal_dir.as_ref().ok().and_then(|journal_dir| {
-        // Unreadable settings start the integration off; the page shows them as unreadable.
-        let config = match section_config
-            .as_deref()
-            .map(crate::pipe::real::Config::startup_lighting)
-        {
-            Some(Ok(config)) => config,
-            Some(Err(err)) => {
-                logger.warn(
-                    "lighting_config_rejected",
-                    &[("reason", FieldValue::Str(&format!("{:?}", err.kind())))],
-                );
-                crate::lighting::config::LightingConfig::default()
-            }
-            None => crate::lighting::config::LightingConfig::default(),
-        };
-        crate::lighting::runtime::LightingHandle::start(
-            config,
-            journal_dir,
-            on_console,
-            Arc::clone(&logger),
-        )
-    });
+    let lighting = if is_update_verify {
+        // ADR 0009 §3 step 5: keep lighting mutations disabled until verification is committed.
+        None
+    } else {
+        lighting_journal_dir.as_ref().ok().and_then(|journal_dir| {
+            // Unreadable settings start the integration off; the page shows them as unreadable.
+            let config = match section_config
+                .as_deref()
+                .map(crate::pipe::real::Config::startup_lighting)
+            {
+                Some(Ok(config)) => config,
+                Some(Err(err)) => {
+                    logger.warn(
+                        "lighting_config_rejected",
+                        &[("reason", FieldValue::Str(&format!("{:?}", err.kind())))],
+                    );
+                    crate::lighting::config::LightingConfig::default()
+                }
+                None => crate::lighting::config::LightingConfig::default(),
+            };
+            crate::lighting::runtime::LightingHandle::start(
+                config,
+                journal_dir,
+                on_console,
+                Arc::clone(&logger),
+            )
+        })
+    };
     let lighting_link = lighting.as_ref().map(|handle| handle.link());
     let keep_awake_apply = Arc::new(platform::window::KeepAwakeApply::new(
         Arc::clone(&state.quit),
@@ -1777,21 +1804,33 @@ pub fn run(
                     .and_then(|()| pipe_out.flush())
                     .is_ok();
                 drop(pipe_out);
-                if signalled && let Some(data_dir) = default_data_dir.as_ref() {
+                let acquired = if signalled && let Some(data_dir) = default_data_dir.as_ref() {
                     let deadline = Instant::now() + Duration::from_secs(5);
                     let lock = UpdateLock::open(data_dir);
                     loop {
                         match lock.acquire_shared() {
                             Ok(lease) => {
                                 *update_lease_slot.borrow_mut() = Some(lease);
-                                break;
+                                mutations_allowed.store(true, std::sync::atomic::Ordering::Release);
+                                break true;
                             }
                             Err(LockError::Held) if Instant::now() < deadline => {
                                 std::thread::sleep(Duration::from_millis(50));
                             }
-                            Err(_) => break,
+                            Err(_) => break false,
                         }
                     }
+                } else {
+                    false
+                };
+                if !acquired {
+                    verify_failed.set(true);
+                    // SAFETY: posts WM_QUIT(1) to the current event-loop thread.
+                    unsafe {
+                        windows_sys::Win32::UI::WindowsAndMessaging::PostQuitMessage(1);
+                    }
+                    drop(started);
+                    return None;
                 }
             }
             Some(started)
@@ -1804,6 +1843,13 @@ pub fn run(
                     FieldValue::I64(i64::from(error.raw_os_error().unwrap_or(-1))),
                 )],
             );
+            if is_update_verify {
+                verify_failed.set(true);
+                // SAFETY: posts WM_QUIT(1) to the current event-loop thread.
+                unsafe {
+                    windows_sys::Win32::UI::WindowsAndMessaging::PostQuitMessage(1);
+                }
+            }
             None
         }
     };
@@ -1825,6 +1871,7 @@ pub fn run(
         Arc::clone(&logger),
     );
     runtime.set_lighting(lighting);
+    runtime.set_mutations_allowed(Arc::clone(&mutations_allowed));
     let exit_code = match platform::window::run_event_loop(
         &logger,
         &mut state,
@@ -1834,6 +1881,7 @@ pub fn run(
         keep_awake_apply,
         start_pipe,
     ) {
+        Ok(0) if verify_failed.get() => ExitCode::from(1),
         Ok(0) => ExitCode::SUCCESS,
         Ok(code) => ExitCode::from(code),
         Err(err) => {

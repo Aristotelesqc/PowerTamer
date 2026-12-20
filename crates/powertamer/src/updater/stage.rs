@@ -103,7 +103,22 @@ pub(crate) fn staged_signature_path(build_dir: &Path) -> PathBuf {
     build_dir.join("manifest.json.minisig")
 }
 
-/// Reads a regular file (never following symlinks) up to `max_bytes`.
+fn is_symlink_or_reparse(meta: &fs::Metadata) -> bool {
+    if meta.file_type().is_symlink() {
+        return true;
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
+        if meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+            return true;
+        }
+    }
+    false
+}
+
+/// Reads a regular file (never following symlinks or reparse points) up to `max_bytes`.
 fn read_bounded_regular_file(path: &Path, max_bytes: u64) -> Result<Vec<u8>, UpdateError> {
     let meta = fs::symlink_metadata(path).map_err(|error| {
         if error.kind() == io::ErrorKind::NotFound {
@@ -112,7 +127,7 @@ fn read_bounded_regular_file(path: &Path, max_bytes: u64) -> Result<Vec<u8>, Upd
             UpdateError::FileError
         }
     })?;
-    if !meta.file_type().is_file() || meta.len() > max_bytes {
+    if is_symlink_or_reparse(&meta) || !meta.file_type().is_file() || meta.len() > max_bytes {
         return Err(UpdateError::ArchiveInvalid);
     }
     let mut bytes = Vec::new();
@@ -178,15 +193,16 @@ pub(crate) fn verify_staged(
             inputs.supported_ceilings,
             true,
         )?;
-    } else {
-        manifest::decide(
-            &manifest,
-            inputs.running,
-            inputs.state,
-            inputs.stable_base_floor,
-            inputs.supported_ceilings,
-            inputs.confirmed_channel_switch,
-        )?;
+    } else if manifest::decide(
+        &manifest,
+        inputs.running,
+        inputs.state,
+        inputs.stable_base_floor,
+        inputs.supported_ceilings,
+        inputs.confirmed_channel_switch,
+    )? != manifest::Decision::Available
+    {
+        return Err(UpdateError::RollbackBlocked);
     }
 
     let payload_dir = staged_payload_dir(&build_dir);
@@ -200,7 +216,7 @@ pub(crate) fn verify_staged(
 
 fn verify_payload_tree(payload_dir: &Path, manifest: &Manifest) -> Result<(), UpdateError> {
     let dir_meta = fs::symlink_metadata(payload_dir).map_err(|_| UpdateError::ArchiveInvalid)?;
-    if !dir_meta.file_type().is_dir() {
+    if is_symlink_or_reparse(&dir_meta) || !dir_meta.file_type().is_dir() {
         return Err(UpdateError::ArchiveInvalid);
     }
     let allow_cli_dir = manifest.files.iter().any(|file| file.path == CLI_PATH);
@@ -213,10 +229,11 @@ fn verify_payload_tree(payload_dir: &Path, manifest: &Manifest) -> Result<(), Up
 
     for entry in fs::read_dir(payload_dir).map_err(|_| UpdateError::FileError)? {
         let entry = entry.map_err(|_| UpdateError::FileError)?;
-        let file_type = entry.file_type().map_err(|_| UpdateError::FileError)?;
-        if file_type.is_symlink() {
+        let meta = fs::symlink_metadata(entry.path()).map_err(|_| UpdateError::ArchiveInvalid)?;
+        if is_symlink_or_reparse(&meta) {
             return Err(UpdateError::ArchiveInvalid);
         }
+        let file_type = meta.file_type();
         let name = entry
             .file_name()
             .into_string()
@@ -251,8 +268,8 @@ fn verify_cli_subdir(
     let mut found_cli = false;
     for entry in fs::read_dir(cli_dir).map_err(|_| UpdateError::FileError)? {
         let entry = entry.map_err(|_| UpdateError::FileError)?;
-        let file_type = entry.file_type().map_err(|_| UpdateError::FileError)?;
-        if file_type.is_symlink() || !file_type.is_file() {
+        let meta = fs::symlink_metadata(entry.path()).map_err(|_| UpdateError::ArchiveInvalid)?;
+        if is_symlink_or_reparse(&meta) || !meta.file_type().is_file() {
             return Err(UpdateError::ArchiveInvalid);
         }
         let name = entry
@@ -281,7 +298,7 @@ fn verify_single_file(
     expected_sha: &str,
 ) -> Result<(), UpdateError> {
     let meta = fs::symlink_metadata(path).map_err(|_| UpdateError::ArchiveInvalid)?;
-    if !meta.file_type().is_file() {
+    if is_symlink_or_reparse(&meta) || !meta.file_type().is_file() {
         return Err(UpdateError::ArchiveInvalid);
     }
     let (actual_size, actual_sha) =
@@ -1564,6 +1581,26 @@ trusted comment: timestamp:1766016000\tfile:stable.json\tprehashed
         assert_eq!(
             verify_staged(&dir.0, "0.3.0", inputs(Channel::Stable, &empty, &[KEY])).unwrap_err(),
             UpdateError::ChecksumMismatch
+        );
+        // Same running version (Decision::UpToDate) must be rejected.
+        let same_running = SemVer::parse("0.3.0").unwrap();
+        assert_eq!(
+            verify_staged(
+                &dir.0,
+                "0.3.0",
+                VerifyStagedInputs {
+                    channel: Channel::Stable,
+                    running: &same_running,
+                    state: &empty,
+                    stable_base_floor: &floor,
+                    supported_ceilings: (1, 1),
+                    confirmed_channel_switch: false,
+                    confirmed_downgrade: false,
+                    trusted_keys: &[KEY],
+                }
+            )
+            .unwrap_err(),
+            UpdateError::RollbackBlocked
         );
     }
 
