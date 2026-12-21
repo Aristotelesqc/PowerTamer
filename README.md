@@ -14,7 +14,7 @@ Its engine follows explicit, deterministic rules, with traceable causes, reversi
 **Status:** early development, no official release yet. Day-to-day work lands on the `dev` integration branch ([ADR 0021](docs/adr/0021-dev-before-first-release.md)); `main` is the trusted dogfood line, updated by owner-approved promotions from `dev`. The owner chooses when the first official release happens and which version it carries. CI builds of `dev` are available only as workflow artifacts, not as published releases. You can build the source yourself.
 
 For a closer look at PowerTamer's long-term goals and how its modules can work together,
-read the [product vision](docs/VISION.md).
+read the [product vision](docs/product-vision.md).
 
 The [provisional product roadmap](docs/roadmap.md) describes the current first-release ambition
 and how the intended scope may evolve.
