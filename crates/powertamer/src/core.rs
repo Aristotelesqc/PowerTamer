@@ -1781,6 +1781,11 @@ pub fn run(
     let window = keep_awake_apply.clone();
     let keep_awake_ready = keep_awake_apply.clone();
     state.section_observations = Some(observation_tx);
+    let resident = Arc::new(crate::updater::handoff::Resident::new(
+        &pool,
+        &journal,
+        uses_default_dirs && (update_lease_slot.is_some() || is_update_verify),
+    ));
     let start_pipe = |state: &mut CoreState,
                       observer: &mut dyn platform::window::WindowObserver| {
         let pipe = crate::pipe::real::Pipe::start(
@@ -1792,6 +1797,7 @@ pub fn run(
             window,
             Some(activation),
             logger.clone(),
+            resident,
         );
         let started = match pipe {
             Ok(started) => Some(started),

@@ -79,17 +79,18 @@ uses its existing uncertain-write and resync flow after a connection timeout.
 
 The General section carries the updater's settings, state and actions ([ADR 0009
 §3](adr/0009-releases-channels-updater.md), [ADR 0025](adr/0025-update-modes-pinning-downgrade.md)
-and [ADR 0027](adr/0027-developer-mode-gates-channel-switching.md)). The updater service is not
-built yet (#57), so both backends report the same honest state: nothing can be checked,
-downloaded or installed.
+and [ADR 0027](adr/0027-developer-mode-gates-channel-switching.md)). The resident service can check and stage
+with a configured trust list. The list remains empty pending #355, so no production network
+request or installation is enabled. The isolated mock never contacts a release server.
 
 - `update_mode` is a desired setting: `automatic`, `ask` (default) or `manual` (ADR 0025 §1).
-  Until the updater ships, a `section.patch` that contains `update_mode` is refused in full with
+  When mode changes are unavailable, a `section.patch` containing `update_mode` is refused with
   `action_unavailable`, `updates.set_mode` is unavailable, and the resolved value carries the
   updater's reason in `conflict_or_skip_reason`.
 - `observed_context.updates.unavailable_reason` explains why the updater cannot act on this build:
   `non_release_build` for `local` and `pr` builds, which never update themselves, and
-  `module_unimplemented` for `dev` and `stable` builds until the service ships. The service adds
+  `module_unimplemented` for the isolated mock on release builds. The resident reports
+  `update_unconfigured` when no signing key is compiled in. The service adds
   `not_installed` for a copy that runs outside its installed folder (ADR 0009 §3, ADR 0034). It
   is `null` once the updater can act.
 - `observed_context.updates.installed` is the running build: `version` (SemVer), `label` and
@@ -122,9 +123,12 @@ downloaded or installed.
 
 The section lists the seven updater actions: `updates.check_now`, `updates.install_and_restart`,
 `updates.set_mode`, `updates.set_channel`, `updates.revert_previous`, `updates.list_builds` and
-`updates.install_build`. Each one is unavailable with the reason in
-`observed_context.updates.unavailable_reason`, unless a section-wide reason, such as a missing
-config lease, takes precedence. The UI never decides eligibility itself (ADR 0006): it shows
+`updates.install_build`. Use the reason on each action. A section-wide reason such as a
+missing config lease takes precedence. Check takes an empty object. Set mode takes
+`{ "update_mode": "manual" }` or another mode above. Install requires the current revision
+and `{ "target": { "version": "...", "label": "...", "channel": "..." } }` matching the
+confirmed offer. It remains unavailable until the resident can hand off its lock safely.
+A configured resident checks at startup in Ask and Automatic. Manual schedules no check. The UI never decides eligibility itself (ADR 0006): it shows
 these actions and their reasons as the core reports them. The `update_channel` and
 `developer_mode` settings arrive with the ADR 0027 slice.
 

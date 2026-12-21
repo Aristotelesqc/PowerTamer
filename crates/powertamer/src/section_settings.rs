@@ -212,6 +212,7 @@ pub(crate) fn action_patch(
     let field = match params.action_id.as_str() {
         "tiers.set_enabled" | "keepAwake.set_enabled" => "enabled",
         "general.set_locale" => "locale",
+        "updates.set_mode" => "update_mode",
         "general.set_theme" => "theme",
         "monitors.set_layout_scale" => "layout_scale",
         "monitors.set_layout_anchor" => "layout_anchor",

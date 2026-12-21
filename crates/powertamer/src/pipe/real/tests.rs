@@ -874,6 +874,7 @@ fn verify_listener_serves_no_clients_before_commit() {
         None,
         Arc::new(TestApply(|_| unreachable!())),
         Some(pending),
+        None,
         logger,
     )
     .unwrap();
@@ -920,6 +921,7 @@ fn start_named_reports_the_bind_result_before_returning() {
             watch::channel(None).1,
             None,
             Arc::new(TestApply(|_| unreachable!())),
+            None,
             None,
             logger.clone(),
         )
@@ -981,6 +983,7 @@ fn ordinary_stop_bounds_the_drain_and_fences_a_write_before_replacement() {
                 ApplyOutcome::Completed(Ok(()))
             }
         })),
+        None,
         None,
         logger,
     )
@@ -1069,6 +1072,7 @@ fn ordinary_stop_disconnects_clients_and_drains_a_write_past_replacement() {
                 .unwrap();
             ApplyOutcome::Completed(Ok(()))
         })),
+        None,
         None,
         logger,
     )

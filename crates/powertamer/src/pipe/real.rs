@@ -14,6 +14,10 @@ use crate::log::{FieldValue, Logger};
 use crate::monitors::identity::{DiscoverySnapshot, MonitorDetails};
 use crate::platform::keep_awake::SectionRefresh;
 use crate::section_settings::*;
+use crate::updater::{
+    handoff::Resident,
+    service::{self, Service},
+};
 use config::{SaveError, Values, WRITABLE};
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -241,6 +245,7 @@ impl Pipe {
         window: Window,
         lighting: Option<oneshot::Receiver<Option<LightingLink>>>,
         logger: Arc<Logger>,
+        resident: Arc<Resident>,
     ) -> io::Result<Self> {
         Self::start_named(
             (windows_pipe::pipe_name(session), session),
@@ -250,6 +255,7 @@ impl Pipe {
             refresh,
             window,
             lighting,
+            Some(resident),
             logger,
         )
     }
@@ -263,6 +269,7 @@ impl Pipe {
         refresh: Option<SectionRefresh>,
         window: Window,
         lighting: Option<oneshot::Receiver<Option<LightingLink>>>,
+        resident: Option<Arc<Resident>>,
         logger: Arc<Logger>,
     ) -> io::Result<Self> {
         let (stop, stopped) = oneshot::channel();
@@ -297,6 +304,7 @@ impl Pipe {
                                     RealStore::new(config, observations, refresh, window);
                                 store.stopping = worker_stopping;
                                 store.lighting = lighting;
+                                store.updater = resident.map(Service::new);
                                 store
                             })
                             .await?;
@@ -372,6 +380,39 @@ async fn serve_resident(
     mut tray_updates: mpsc::UnboundedReceiver<TraySave>,
     ui_clients: UiClients,
 ) -> io::Result<()> {
+    let publish_updates = async {
+        let channels = {
+            let mut state = server.lock().unwrap();
+            let mode = state.backend.update_mode();
+            let readable = state.backend.sections[&Section::General]
+                .unavailable
+                .is_none();
+            state.backend.updater.as_mut().map(|u| {
+                if readable {
+                    u.start(service::Request::Startup, mode)
+                }
+                (u.events.clone(), u.finished.take().unwrap())
+            })
+        };
+        let Some((mut events, mut finished)) = channels else {
+            return pending::<()>().await;
+        };
+        loop {
+            let result = race(events.changed(), finished.recv()).await;
+            let mut state = server.lock().unwrap();
+            let u = state.backend.updater.as_mut().unwrap();
+            match result {
+                First::Left(Ok(())) => u.progress(events.borrow_and_update().clone()),
+                First::Right(Some((worker, error))) => {
+                    events.borrow_and_update();
+                    u.complete(worker, error)
+                }
+                _ => break,
+            }
+            state.publish_observation(Section::General);
+        }
+        pending::<()>().await
+    };
     let mut observations = server.lock().unwrap().backend.latest_observations.clone();
     let publish_observations = async {
         loop {
@@ -461,7 +502,7 @@ async fn serve_resident(
             publish_observations,
             race(
                 publish_competitors,
-                race(publish_tray_saves, publish_lighting),
+                race(publish_tray_saves, race(publish_lighting, publish_updates)),
             ),
         ),
     )
@@ -500,6 +541,7 @@ struct SectionState {
 }
 
 struct RealStore {
+    updater: Option<Service>,
     config: Option<Arc<Config>>,
     sections: BTreeMap<Section, SectionState>,
     observations: Observations,
@@ -549,6 +591,7 @@ impl RealStore {
             config,
             sections,
             observations,
+            updater: None,
             pending_keep_awake_generation: None,
             stopping: Arc::default(),
             latest_observations,
@@ -557,6 +600,15 @@ impl RealStore {
             refresh,
             lighting: None,
         }
+    }
+
+    fn update_mode(&self) -> crate::updater::manifest::UpdateMode {
+        service::mode(
+            self.sections[&Section::General]
+                .settings
+                .get("update_mode")
+                .map(|v| &v.0),
+        )
     }
 
     fn snapshot(&self, section: Section) -> SectionSnapshot {
@@ -579,7 +631,7 @@ impl RealStore {
             })),
             Section::General => object(json!({
                 "locale_scope": LOCALE_SCOPE,
-                "updates": running_updates_context(),
+                "updates": self.updater.as_ref().map(|u|u.view.clone()).unwrap_or_else(running_updates_context),
             })),
             Section::Monitors => monitors_context(self.observations.monitors.as_ref()),
             Section::Lighting => self
@@ -590,6 +642,22 @@ impl RealStore {
             _ => Default::default(),
         };
         let mut action_list = actions(section, state.unavailable);
+        if section == Section::General
+            && state.unavailable.is_none()
+            && let Some(service) = &self.updater
+        {
+            if let Some(mode) = desired.values.get_mut("update_mode") {
+                mode.conflict_or_skip_reason =
+                    service.reason("updates.set_mode").map(str::to_owned);
+            }
+            for action in &mut action_list {
+                if UPDATE_ACTIONS.contains(&action.action_id.as_str()) {
+                    action.unavailable_reason =
+                        service.reason(&action.action_id).map(str::to_owned);
+                    action.allowed = action.unavailable_reason.is_none();
+                }
+            }
+        }
         let quitting = self.window.quitting();
         if section == Section::Status {
             let availability = self.window.quit_allowed();
@@ -821,7 +889,19 @@ impl Sections for RealStore {
 
     fn patch(&mut self, params: PatchParams) -> RpcResult<Mutation<Self>> {
         let section = section_from_name(&params.section)?;
-        authorize_patch(section, &params.patches)?;
+        if section == Section::General
+            && params.patches.contains_key("update_mode")
+            && let Some(service) = &self.updater
+        {
+            if let Some(reason) = service.reason("updates.set_mode") {
+                return Err(unavailable(reason));
+            }
+            if params.patches.contains_key("tray_icon_enabled") {
+                return Err(unavailable(TRAY_VISIBILITY_UNAVAILABLE));
+            }
+        } else {
+            authorize_patch(section, &params.patches)?;
+        }
         if self.window.quitting() {
             return Err(unavailable("quit_in_progress"));
         }
@@ -978,6 +1058,50 @@ impl Sections for RealStore {
             )
         {
             return self.lighting_action(&snapshot, params);
+        }
+        if section == Section::General
+            && matches!(
+                params.action_id.as_str(),
+                "updates.check_now" | "updates.install_and_restart"
+            )
+        {
+            let action = snapshot
+                .actions
+                .iter()
+                .find(|a| a.action_id == params.action_id)
+                .ok_or_else(|| unavailable("unknown_action"))?;
+            if !action.allowed {
+                return Err(unavailable(
+                    action
+                        .unavailable_reason
+                        .as_deref()
+                        .unwrap_or("action_unavailable"),
+                ));
+            }
+            check_revision(snapshot.revision, params.expected_revision)?;
+            let mode = self.update_mode();
+            let service = self
+                .updater
+                .as_mut()
+                .ok_or_else(|| unavailable("module_unimplemented"))?;
+            let request = match params.action_id.as_str() {
+                "updates.check_now" if params.params == json!({}) => service::Request::Check,
+                "updates.install_and_restart"
+                    if params.expected_revision.is_some()
+                        && service.view["target"].is_object()
+                        && params.params == json!({"target":service.view["target"]}) =>
+                {
+                    service::Request::Install
+                }
+                _ => return Err(RpcError::new(ErrorCode::InvalidParams)),
+            };
+            service.start(request, mode);
+            self.sections.get_mut(&section).unwrap().revision += 1;
+            return Ok(Mutation::Deferred(Box::new(move || {
+                Box::new(move |server, request| {
+                    server.changed(request, server.backend.snapshot(section))
+                })
+            })));
         }
         self.patch(action_patch(&snapshot, params)?)
     }
