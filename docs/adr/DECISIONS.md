@@ -65,7 +65,7 @@ marks a change that is accepted but not yet in effect.
 | [0035](0035-command-line-client.md) Command-line interpreter `pwrtmr.exe` | accepted | — |
 | [0036](0036-updater-staged-build-and-capability-names.md) Staged builds and capability names | accepted | — |
 | [0037](0037-processor-graphics-observation.md) Processor and Graphics observation | accepted | — |
-| [0038](0038-resident-update-lock-transition.md) Resident update lock transition | proposed, not in force | — (amends 0009 §3; builds on 0009, 0025, 0028, 0029, 0034, 0035, 0036; supersedes nothing) |
+| [0038](0038-resident-update-lock-transition.md) Resident update lock transition | proposed, not in force | — (amends 0009 §3, 0035 §5, 0036 §1 and 0025 §4; builds on 0009, 0025, 0028, 0029, 0034, 0035, 0036; supersedes nothing) |
 
 ## Process and repository
 
@@ -696,5 +696,10 @@ Not in force until accepted.
   back to the GDI renderer and then the classic menu (#206).
 - [ADR 0038](0038-resident-update-lock-transition.md): two-phase resident update lock transition
   separating `updates\staging.lock` from `updates\update.lock`, requiring install-folder
-  `powertamer-ui.exe` to hold shared `update.lock`, and defining a narrow non-blocking Phase 2
-  lock-order exception (#57, #353, #354).
+  `powertamer-ui.exe` and installed mocks to hold shared `update.lock` (the UI exits without a
+  window when it cannot), refusing an install before any drain while an installed mock runs
+  (`update_mock_running`), re-checking admission after the fence, letting an explicit user quit
+  before Phase 2 abandon the install and exit, and defining a narrow non-blocking Phase 2
+  lock-order exception; when the shared lock cannot be taken back within 5 s the core logs
+  `update_lock_lost` with the holder and exits, the one case where it can stay stopped. Amends
+  0009 §3, 0035 §5, 0036 §1 and 0025 §4 (#57, #353, #354, #449).
