@@ -576,9 +576,9 @@ None.
 
 Open pull requests that name no issue (`Closes #N`, `Refs #N`) and give no `No issue:` reason:
 
-- [#439](https://github.com/Aristotelesqc/PowerTamer/pull/439) build(deps): bump tokio from 1.54.1 to 1.54.2 in the cargo group
 - [#440](https://github.com/Aristotelesqc/PowerTamer/pull/440) build(deps-dev): bump the npm-ui group in /apps/ui with 5 updates
 - [#441](https://github.com/Aristotelesqc/PowerTamer/pull/441) build(deps-dev): bump typescript from 6.0.3 to 7.0.2 in /apps/ui in the npm-ui-major group
+- [#444](https://github.com/Aristotelesqc/PowerTamer/pull/444) build(deps): bump the cargo group across 2 directories with 2 updates
 
 Open pull requests that say `No issue:`:
 
