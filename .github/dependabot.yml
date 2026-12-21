@@ -18,14 +18,28 @@ updates:
         update-types:
           - major
 
+  # Both workspaces consume powertamer-contracts and have separate lockfiles.
   - package-ecosystem: cargo
-    directory: /
+    directories:
+      - /
+      - /apps/ui/src-tauri
     schedule:
       interval: weekly
-    open-pull-requests-limit: 2
+    # Preserve the combined budget of the two former Cargo entries.
+    open-pull-requests-limit: 4
     labels:
       - area:platform
+      - area:ui
     groups:
+      # First match wins. Keep each shared pin together across both workspaces.
+      cargo-contracts:
+        applies-to: version-updates
+        patterns:
+          - serde
+          - serde_json
+          - tokio
+          - windows-sys
+        group-by: dependency-name
       cargo:
         update-types:
           - minor
@@ -34,31 +48,16 @@ updates:
         update-types:
           - major
     ignore:
-      # Upgrade shared contracts and both workspace lockfiles in one PR.
-      - dependency-name: windows-sys
-        versions: [">= 0.62.0"]
-
-  # The settings window is its own Cargo workspace with its own lockfile.
-  - package-ecosystem: cargo
-    directory: /apps/ui/src-tauri
-    schedule:
-      interval: weekly
-    open-pull-requests-limit: 2
-    labels:
-      - area:ui
-    groups:
-      cargo-ui:
-        update-types:
-          - minor
-          - patch
-      cargo-ui-major:
-        update-types:
-          - major
-    ignore:
-      # Keep the direct Windows bindings on Tauri's 0.62 line.
+      # Keep Tauri on windows 0.62 and the core on its own windows/windows-core line. Allow patches on both.
       - dependency-name: windows
-        versions: [">= 0.63.0"]
-      # Upgrade shared contracts and both workspace lockfiles in one PR.
+        update-types:
+          - version-update:semver-minor
+          - version-update:semver-major
+      - dependency-name: windows-core
+        update-types:
+          - version-update:semver-minor
+          - version-update:semver-major
+      # Upgrade shared contracts and both workspace lockfiles in one reviewed change.
       - dependency-name: windows-sys
         versions: [">= 0.62.0"]
 
