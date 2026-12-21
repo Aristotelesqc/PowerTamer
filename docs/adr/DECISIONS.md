@@ -697,9 +697,12 @@ Not in force until accepted.
 - [ADR 0038](0038-resident-update-lock-transition.md): two-phase resident update lock transition
   separating `updates\staging.lock` from `updates\update.lock`, requiring install-folder
   `powertamer-ui.exe` and installed mocks to hold shared `update.lock` (the UI exits without a
-  window when it cannot), refusing an install before any drain while an installed mock runs
-  (`update_mock_running`), re-checking admission after the fence, letting an explicit user quit
-  before Phase 2 abandon the install and exit, and defining a narrow non-blocking Phase 2
-  lock-order exception; when the shared lock cannot be taken back within 5 s the core logs
-  `update_lock_lost` with the holder and exits, the one case where it can stay stopped. Amends
-  0009 §3, 0035 §5, 0036 §1 and 0025 §4 (#57, #353, #354, #449).
+  window when it cannot), closing mock launch admission and then refusing an install before any
+  drain while an installed mock it launched runs or is starting (`update_mock_running`),
+  re-checking admission after the fence, letting an explicit user quit (not an installer stop,
+  which stays refused) before Phase 2 abandon the install and exit keeping the staged build,
+  and defining a narrow non-blocking Phase 2 lock-order exception; a supervisor that does not
+  ACK is ended through its own process handle; when the shared lock cannot be taken back within
+  5 s the core logs `update_lock_lost` with the holder and exits, the only case where it can
+  stay stopped without a user quit. Amends 0009 §3, 0035 §5, 0036 §1 and 0025 §4 (#57, #353,
+  #354, #449).

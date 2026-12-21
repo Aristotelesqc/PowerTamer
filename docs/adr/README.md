@@ -50,7 +50,7 @@ a rule, read its source sections here.
 ## Under review
 
 - [ADR 0024: Tray menu rendered with Windows.UI.Composition](0024-tray-menu-composition.md) (proposed, 2026-12-11, #206)
-- [ADR 0038: Two-phase resident update lock transition and UI participation](0038-resident-update-lock-transition.md) (proposed, 2026-12-21, #57, #353, #354)
+- [ADR 0038: Two-phase resident update lock transition and UI participation](0038-resident-update-lock-transition.md) (proposed, 2026-12-21, #57, #353, #354, #449)
 
 ## Writing a new ADR
 
