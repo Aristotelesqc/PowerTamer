@@ -50,6 +50,7 @@ a rule, read its source sections here.
 ## Under review
 
 - [ADR 0024: Tray menu rendered with Windows.UI.Composition](0024-tray-menu-composition.md) (proposed, 2026-12-11, #206)
+- [ADR 0039: Every monitor is managed per instance, with a persistent user override](0039-per-instance-monitor-management.md) (proposed, 2026-12-21, #460)
 
 ## Writing a new ADR
 

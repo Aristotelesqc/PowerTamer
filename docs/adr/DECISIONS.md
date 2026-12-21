@@ -65,6 +65,7 @@ marks a change that is accepted but not yet in effect.
 | [0035](0035-command-line-client.md) Command-line interpreter `pwrtmr.exe` | accepted | — |
 | [0036](0036-updater-staged-build-and-capability-names.md) Staged builds and capability names | accepted | — |
 | [0037](0037-processor-graphics-observation.md) Processor and Graphics observation | accepted | — |
+| [0039](0039-per-instance-monitor-management.md) Per-instance monitor management and user override | proposed, not in force | — (would partially supersede 0011 §§1, 3, 4, 5 and 0031 §5 on acceptance) |
 
 ## Process and repository
 
@@ -693,3 +694,8 @@ Not in force until accepted.
 - [ADR 0024](0024-tray-menu-composition.md): the core renders the tray menu with
   Windows.UI.Composition (XAML menu acrylic, corners, shadow, stroke and motion), falling
   back to the GDI renderer and then the classic menu (#206).
+- [ADR 0039](0039-per-instance-monitor-management.md): no model table decides what PowerTamer may
+  do with a monitor, before the first release; each monitor has one choice (Leave to Windows by
+  default, Standby, Hard off), and the user can force Standby or Hard off persistently, within
+  guards a forced mode never lifts (capabilities request ban, written codes, recovery, identity,
+  yields) (#460, #459).
