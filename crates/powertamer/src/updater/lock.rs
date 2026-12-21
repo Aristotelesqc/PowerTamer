@@ -91,6 +91,12 @@ pub(crate) struct UpdateLock {
     backend: LockBackend,
 }
 
+pub(super) struct MutationLease {
+    #[cfg(windows)]
+    _writer: win32::InheritableLockHandle,
+    _install: UpdateLease,
+}
+
 enum LockBackend {
     Config(Box<dyn ConfigLock>),
     #[cfg(windows)]
@@ -110,6 +116,29 @@ impl UpdateLock {
         Self {
             backend: LockBackend::ShareMode(update_lock_path(data_dir)),
         }
+    }
+
+    /// Readers may coexist with downloads. Only one session can change the staged tree
+    /// and state.json at a time. Always take the shared install lease first.
+    pub(super) fn begin_mutation(&self, data_dir: &Path) -> Result<MutationLease, UpdateError> {
+        let path = updates_dir(data_dir).join("staging.lock");
+        for file in [
+            update_lock_path(data_dir),
+            path.clone(),
+            super::store::state_path(data_dir),
+            super::stage::download_dir(data_dir),
+            super::stage::staged_dir(data_dir),
+        ] {
+            super::tx::check_under_root(data_dir, &file).map_err(|_| UpdateError::FileError)?;
+        }
+        let install = self.acquire_shared().map_err(|e| e.update_error())?;
+        #[cfg(windows)]
+        let writer = win32::acquire(&path, true).map_err(|e| e.update_error())?;
+        Ok(MutationLease {
+            #[cfg(windows)]
+            _writer: writer,
+            _install: install,
+        })
     }
 
     /// Held by every launch for its lifetime, so a swap cannot start under a running process.
