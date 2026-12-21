@@ -65,6 +65,7 @@ marks a change that is accepted but not yet in effect.
 | [0035](0035-command-line-client.md) Command-line interpreter `pwrtmr.exe` | accepted | — |
 | [0036](0036-updater-staged-build-and-capability-names.md) Staged builds and capability names | accepted | — |
 | [0037](0037-processor-graphics-observation.md) Processor and Graphics observation | accepted | — |
+| [0038](0038-resident-update-lock-transition.md) Resident update lock transition | proposed, not in force | — (amends 0009 §3; builds on 0009, 0025, 0028, 0029, 0034, 0035, 0036; supersedes nothing) |
 
 ## Process and repository
 
@@ -693,3 +694,7 @@ Not in force until accepted.
 - [ADR 0024](0024-tray-menu-composition.md): the core renders the tray menu with
   Windows.UI.Composition (XAML menu acrylic, corners, shadow, stroke and motion), falling
   back to the GDI renderer and then the classic menu (#206).
+- [ADR 0038](0038-resident-update-lock-transition.md): two-phase resident update lock transition
+  separating `updates\staging.lock` from `updates\update.lock`, requiring install-folder
+  `powertamer-ui.exe` to hold shared `update.lock`, and defining a narrow non-blocking Phase 2
+  lock-order exception (#57, #353, #354).
