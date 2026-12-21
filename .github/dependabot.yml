@@ -48,8 +48,12 @@ updates:
         update-types:
           - major
     ignore:
-      # Keep Tauri on windows 0.62 and the core on its own line. Allow patches on both.
+      # Keep Tauri on windows 0.62 and the core on its own windows/windows-core line. Allow patches on both.
       - dependency-name: windows
+        update-types:
+          - version-update:semver-minor
+          - version-update:semver-major
+      - dependency-name: windows-core
         update-types:
           - version-update:semver-minor
           - version-update:semver-major
