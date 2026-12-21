@@ -721,6 +721,9 @@ struct MonitorRuntime {
     lighting: Option<crate::lighting::runtime::LightingHandle>,
     /// Suppresses monitor/hardware mutations while `--update-verify` awaits commit.
     mutations_allowed: Arc<std::sync::atomic::AtomicBool>,
+    /// Fences new monitor jobs while an install drains (ADR 0038 §3). Kept apart from
+    /// `mutations_allowed`, whose value also decides the journal's clean close at exit.
+    update_draining: Arc<std::sync::atomic::AtomicBool>,
 }
 
 #[cfg(windows)]
@@ -755,6 +758,7 @@ impl MonitorRuntime {
             lock_timeout_reader: Box::new(crate::platform::power_plan::read_lock_display_timeout),
             lighting: None,
             mutations_allowed: Arc::new(std::sync::atomic::AtomicBool::new(true)),
+            update_draining: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         }
     }
 
@@ -783,6 +787,7 @@ impl MonitorRuntime {
             lock_timeout_reader,
             lighting: None,
             mutations_allowed: Arc::new(std::sync::atomic::AtomicBool::new(true)),
+            update_draining: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         }
     }
 
@@ -792,6 +797,10 @@ impl MonitorRuntime {
 
     fn set_mutations_allowed(&mut self, allowed: Arc<std::sync::atomic::AtomicBool>) {
         self.mutations_allowed = allowed;
+    }
+
+    fn set_update_draining(&mut self, draining: Arc<std::sync::atomic::AtomicBool>) {
+        self.update_draining = draining;
     }
 
     /// Windows is ending the session: the lighting worker keeps any owed restore for the next
@@ -1085,6 +1094,9 @@ impl crate::platform::window::WindowObserver for MonitorRuntime {
         if !self
             .mutations_allowed
             .load(std::sync::atomic::Ordering::Acquire)
+            || self
+                .update_draining
+                .load(std::sync::atomic::Ordering::Acquire)
         {
             return Vec::new();
         }
@@ -1796,13 +1808,12 @@ pub fn run(
             .unwrap_or_else(|p| p.into_inner())
             .is_some()
             || is_update_verify);
-    keep_awake_apply.set_handoff_state(
-        Arc::clone(&update_lease_slot),
-        Arc::clone(&mutations_allowed),
-    );
+    let update_draining = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    keep_awake_apply
+        .set_handoff_state(Arc::clone(&update_lease_slot), Arc::clone(&update_draining));
     let handoff_context = installed_default.then(|| crate::updater::handoff::HandoffContext {
         lease_slot: Arc::clone(&update_lease_slot),
-        mutations_allowed: Arc::clone(&mutations_allowed),
+        update_draining: Arc::clone(&update_draining),
         trigger: keep_awake_apply.clone(),
     });
     let resident = Arc::new(crate::updater::handoff::Resident::new(
@@ -1916,6 +1927,7 @@ pub fn run(
         Arc::clone(&logger),
     );
     runtime.set_mutations_allowed(Arc::clone(&mutations_allowed));
+    runtime.set_update_draining(Arc::clone(&update_draining));
     let exit_code = match platform::window::run_event_loop(
         &logger,
         &mut state,

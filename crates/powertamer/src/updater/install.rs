@@ -62,46 +62,45 @@ pub(crate) fn admit_install(
             quit_outcome: None,
         });
     };
-    match policy {
-        InstallPolicy::Automatic => {
-            if failed_auto_version == Some(target.version.as_str()) {
-                return Err(InstallRefusal {
-                    error: UpdateError::RollbackTriggered,
-                    blocked_by: holding,
-                    quit_outcome: None,
-                });
-            }
-            if !holding.is_empty() {
-                let error = if holding.contains(&Gate::OtherSessionActive) {
-                    UpdateError::OtherSessionActive
-                } else {
-                    UpdateError::InProgress
-                };
-                return Err(InstallRefusal {
-                    error,
-                    blocked_by: holding,
-                    quit_outcome: None,
-                });
-            }
-        }
-        InstallPolicy::UserConfirmed => {
-            if holding.contains(&Gate::OtherSessionActive) {
-                return Err(InstallRefusal {
-                    error: UpdateError::OtherSessionActive,
-                    blocked_by: holding,
-                    quit_outcome: None,
-                });
-            }
-            if holding.contains(&Gate::Lease) || holding.contains(&Gate::DdcJob) {
-                return Err(InstallRefusal {
-                    error: UpdateError::InProgress,
-                    blocked_by: holding,
-                    quit_outcome: None,
-                });
-            }
-        }
+    if policy == InstallPolicy::Automatic && failed_auto_version == Some(target.version.as_str()) {
+        return Err(InstallRefusal {
+            error: UpdateError::RollbackTriggered,
+            blocked_by: holding,
+            quit_outcome: None,
+        });
     }
+    admit_gates(policy, gates)?;
     Ok(target)
+}
+
+/// The gate rules of each install policy, without the staged-build checks of
+/// [`admit_install`]. Also used to re-admit an install with live state once the core is
+/// fenced (ADR 0038 §3 Phase 1 step 5).
+pub(crate) fn admit_gates(policy: InstallPolicy, gates: GateInputs) -> Result<(), InstallRefusal> {
+    let holding = machine::blocked_by(gates);
+    let error = match policy {
+        InstallPolicy::Automatic if holding.contains(&Gate::OtherSessionActive) => {
+            Some(UpdateError::OtherSessionActive)
+        }
+        InstallPolicy::Automatic if !holding.is_empty() => Some(UpdateError::InProgress),
+        InstallPolicy::UserConfirmed if holding.contains(&Gate::OtherSessionActive) => {
+            Some(UpdateError::OtherSessionActive)
+        }
+        InstallPolicy::UserConfirmed
+            if holding.contains(&Gate::Lease) || holding.contains(&Gate::DdcJob) =>
+        {
+            Some(UpdateError::InProgress)
+        }
+        _ => None,
+    };
+    match error {
+        Some(error) => Err(InstallRefusal {
+            error,
+            blocked_by: holding,
+            quit_outcome: None,
+        }),
+        None => Ok(()),
+    }
 }
 
 /// Verified install transaction holding the exclusive `update.lock` lease until the core either

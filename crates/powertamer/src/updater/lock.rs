@@ -198,6 +198,88 @@ impl UpdateLock {
     }
 }
 
+/// Names the processes that hold `path` open, as `pid:name`, for the `update_lock_lost` log
+/// event (ADR 0038 §3). Best effort: an empty list when Windows cannot tell.
+#[cfg(windows)]
+pub(crate) fn lock_holders(path: &Path) -> Vec<String> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::System::RestartManager::{
+        CCH_RM_SESSION_KEY, RM_PROCESS_INFO, RmEndSession, RmGetList, RmRegisterResources,
+        RmStartSession,
+    };
+    const ERROR_MORE_DATA: u32 = 234;
+
+    let mut key = [0u16; CCH_RM_SESSION_KEY as usize + 1];
+    let mut session = 0u32;
+    // SAFETY: `key` has room for the session key and its terminator.
+    if unsafe { RmStartSession(&mut session, 0, key.as_mut_ptr()) } != 0 {
+        return Vec::new();
+    }
+    let wide: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
+    let files = [wide.as_ptr()];
+    let mut holders = Vec::new();
+    // SAFETY: `files` holds one nul-terminated path that outlives the session.
+    let registered = unsafe {
+        RmRegisterResources(
+            session,
+            1,
+            files.as_ptr(),
+            0,
+            std::ptr::null(),
+            0,
+            std::ptr::null(),
+        )
+    } == 0;
+    if registered {
+        let mut needed = 0u32;
+        let mut count = 0u32;
+        let mut reasons = 0u32;
+        // SAFETY: a first call with no buffer only reports how many entries exist.
+        let first = unsafe {
+            RmGetList(
+                session,
+                &mut needed,
+                &mut count,
+                std::ptr::null_mut(),
+                &mut reasons,
+            )
+        };
+        if first == ERROR_MORE_DATA && needed > 0 {
+            // SAFETY: RM_PROCESS_INFO is plain data; zero is a valid initial value.
+            let mut infos: Vec<RM_PROCESS_INFO> =
+                vec![unsafe { std::mem::zeroed() }; needed as usize];
+            count = needed;
+            // SAFETY: `infos` has room for `count` entries.
+            let second = unsafe {
+                RmGetList(
+                    session,
+                    &mut needed,
+                    &mut count,
+                    infos.as_mut_ptr(),
+                    &mut reasons,
+                )
+            };
+            if second == 0 {
+                for info in infos.iter().take(count as usize) {
+                    let name_len = info
+                        .strAppName
+                        .iter()
+                        .position(|&c| c == 0)
+                        .unwrap_or(info.strAppName.len());
+                    holders.push(format!(
+                        "{}:{}",
+                        info.Process.dwProcessId,
+                        String::from_utf16_lossy(&info.strAppName[..name_len])
+                    ));
+                }
+            }
+        }
+    }
+    // SAFETY: `session` was started above and is ended once.
+    unsafe { RmEndSession(session) };
+    holders
+}
+
 #[cfg(windows)]
 mod win32 {
     use super::LockError;

@@ -26,7 +26,7 @@ use super::{
         self, AutoApplyBaseline, InstallPolicy, InstallRefusal, PrepareInputs, PreparedInstall,
     },
     install_env,
-    lock::{StagingLease, UpdateLease, UpdateLock},
+    lock::{LockError, StagingLease, UpdateLease, UpdateLock},
     machine::{GateInputs, UpdaterState, blocked_by},
     manifest::{Channel, State, UpdateError},
     semver::SemVer,
@@ -37,6 +37,22 @@ use crate::{journal::store::JournalWriter, platform::wts, workers::MonitorWorker
 
 const EXCLUSIVE_RETRY_ATTEMPTS: usize = 5;
 const EXCLUSIVE_RETRY_DELAY: Duration = Duration::from_millis(20);
+/// ADR 0038 §3 (owner decision D1): how long Phase 2 polls to take the shared lease back.
+const SHARED_REACQUIRE_BUDGET: Duration = Duration::from_secs(5);
+const SHARED_REACQUIRE_DELAY: Duration = Duration::from_millis(50);
+
+/// Polls for the shared lease without blocking on it. Nothing is written and no binary is
+/// touched meanwhile; the core is still draining.
+fn reacquire_shared(lock: &UpdateLock, budget: Duration) -> Result<UpdateLease, LockError> {
+    let deadline = Instant::now() + budget;
+    loop {
+        match lock.acquire_shared() {
+            Ok(shared) => return Ok(shared),
+            Err(_) if Instant::now() < deadline => std::thread::sleep(SHARED_REACQUIRE_DELAY),
+            Err(err) => return Err(err),
+        }
+    }
+}
 
 /// Result sent back from the window thread to the updater worker after an in-process quit handoff.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -123,6 +139,9 @@ pub(crate) struct PendingUpdaterHandoff {
     /// `update_stop` defaults to `false` (`Clean`) in Step B.
     pub(crate) swap_safe_only: bool,
     pub(crate) reply: oneshot::Sender<HandoffResult>,
+    /// Re-admits the install with live state, using the rules of its own policy. Run on the
+    /// window thread right after the drain fence (ADR 0038 §3 Phase 1 step 5).
+    pub(crate) readmit: Box<dyn Fn() -> Result<(), InstallRefusal> + Send>,
 }
 
 /// Abstraction implemented by the window bridge so the updater worker can trigger an in-process
@@ -135,7 +154,8 @@ pub(crate) trait UpdaterQuitTrigger: Send + Sync {
 #[derive(Clone)]
 pub(crate) struct HandoffContext {
     pub(crate) lease_slot: Arc<Mutex<Option<UpdateLease>>>,
-    pub(crate) mutations_allowed: Arc<AtomicBool>,
+    /// Set while an install drains; fences new monitor jobs (ADR 0038 §3).
+    pub(crate) update_draining: Arc<AtomicBool>,
     pub(crate) trigger: Arc<dyn UpdaterQuitTrigger>,
 }
 
@@ -146,9 +166,10 @@ pub(crate) enum Phase2Outcome {
     /// Phase 2 failed before spawn and shared `update.lock` was re-acquired; roll back quit and
     /// resume normal operation with the staged build preserved.
     AbortedKeepRunning(InstallRefusal),
-    /// Phase 2 failed and shared `update.lock` could not be re-acquired (external exclusive
-    /// installer holds it); exit cleanly without spawning a supervisor.
-    ExitWithoutSupervisor(InstallRefusal),
+    /// Phase 2 failed and shared `update.lock` could not be taken back within
+    /// [`SHARED_REACQUIRE_BUDGET`]; log `update_lock_lost` with the cause and exit without a
+    /// supervisor. The holder is never assumed to restart PowerTamer (ADR 0038 §3, D1).
+    ExitWithoutSupervisor(InstallRefusal, LockError),
 }
 
 /// Executes Phase 2 on the window thread after worker drain and `powertamer-ui.exe` exit.
@@ -189,12 +210,12 @@ pub(crate) fn phase2_handoff(
                     blocked_by: blocked_by(gates),
                     quit_outcome: None,
                 };
-                return match lock.acquire_shared() {
+                return match reacquire_shared(lock, SHARED_REACQUIRE_BUDGET) {
                     Ok(shared) => {
                         *slot = Some(shared);
                         Phase2Outcome::AbortedKeepRunning(refusal)
                     }
-                    Err(_) => Phase2Outcome::ExitWithoutSupervisor(refusal),
+                    Err(lost) => Phase2Outcome::ExitWithoutSupervisor(refusal, lost),
                 };
             }
         }
@@ -213,12 +234,12 @@ pub(crate) fn phase2_handoff(
                 let _ = fs::remove_file(tx::tx_path(&inputs.data_dir));
             }
             drop(err.exclusive_lock);
-            return match lock.acquire_shared() {
+            return match reacquire_shared(lock, SHARED_REACQUIRE_BUDGET) {
                 Ok(shared) => {
                     *slot = Some(shared);
                     Phase2Outcome::AbortedKeepRunning(err.refusal)
                 }
-                Err(_) => Phase2Outcome::ExitWithoutSupervisor(err.refusal),
+                Err(lost) => Phase2Outcome::ExitWithoutSupervisor(err.refusal, lost),
             };
         }
     };
@@ -230,12 +251,12 @@ pub(crate) fn phase2_handoff(
             blocked_by: blocked_by(inputs.gates),
             quit_outcome: None,
         };
-        return match lock.acquire_shared() {
+        return match reacquire_shared(lock, SHARED_REACQUIRE_BUDGET) {
             Ok(shared) => {
                 *slot = Some(shared);
                 Phase2Outcome::AbortedKeepRunning(refusal)
             }
-            Err(_) => Phase2Outcome::ExitWithoutSupervisor(refusal),
+            Err(lost) => Phase2Outcome::ExitWithoutSupervisor(refusal, lost),
         };
     }
 
@@ -295,22 +316,9 @@ impl Resident {
         self.installed_default && self.handoff.is_some()
     }
 
-    /// Conservative baseline for Automatic apply. While the live tier engine is not yet wired
-    /// into `CoreState`, `away_or_drowsy` reports `true` so unattended Automatic restarts fail
-    /// closed without blocking `UserConfirmed` restarts.
+    /// See [`auto_baseline_for`].
     fn auto_baseline(&self) -> AutoApplyBaseline {
-        let auth = wts::query_session_auth(wts::query_session_id().ok(), wts::is_remote_session());
-        let yielded = self
-            .pool
-            .upgrade()
-            .is_none_or(|pool| pool.is_display_yielded());
-        AutoApplyBaseline {
-            session_locked: None,
-            away_or_drowsy: true,
-            paused_or_disabled_or_yielded: yielded
-                || !auth.holds_physical_console()
-                || auth.remote_or_disconnected,
-        }
+        auto_baseline_for(&self.pool)
     }
 
     pub(crate) fn install(
@@ -386,11 +394,25 @@ impl Resident {
             }
         })?;
         let (reply_tx, reply_rx) = oneshot::channel();
+        let policy = inputs.policy;
+        let (pool, journal, installed_default) = (
+            self.pool.clone(),
+            self.journal.clone(),
+            self.installed_default,
+        );
+        let readmit = Box::new(move || {
+            let live = live_gates(&pool, &journal, installed_default);
+            if policy == InstallPolicy::Automatic {
+                install::admit_auto_baseline(auto_baseline_for(&pool), live)?;
+            }
+            install::admit_gates(policy, live)
+        });
         let pending = PendingUpdaterHandoff {
             inputs: OwnedPrepareInputs::from_borrowed(target.version, &inputs),
             staging_lease,
             swap_safe_only: false,
             reply: reply_tx,
+            readmit,
         };
         handoff_ctx.trigger.request_updater_quit(pending)?;
         match reply_rx.blocking_recv() {
@@ -407,32 +429,56 @@ impl Resident {
     /// A snapshot for reporting, never permission to restart. Automatic admission
     /// also requires evidence of the Active tier and a drain preventing new jobs.
     pub(crate) fn gates(&self) -> GateInputs {
-        if !self.installed_default {
-            return GateInputs::UNKNOWN;
-        }
-        let peer = crate::paths::default_data_dir()
-            .ok()
-            .and_then(|data| startup::registered_root(&data))
-            .filter(|root| startup::is_current(&root.join("powertamer.exe")))
-            .is_none_or(|root| install_env::other_session_active(&root));
-        let (Some(pool), Some(journal)) = (self.pool.upgrade(), self.journal.upgrade()) else {
-            return GateInputs::UNKNOWN;
-        };
-        let auth = wts::query_session_auth(wts::query_session_id().ok(), wts::is_remote_session());
-        GateInputs {
-            // The resident has no lease.acquire implementation. Stream yield is
-            // the worker pool's current indication of a remote-stream lease.
-            lease_active: pool.is_display_yielded(),
-            ddc_job_active: !pool.wait_all_workers_until(Instant::now()),
-            passive_yielded: !auth.holds_physical_console() || auth.remote_or_disconnected,
-            journal_blocks: !journal.holds_gate()
-                || journal.is_degraded()
-                || journal
-                    .entries()
-                    .iter()
-                    .any(|e| e.phase.has_unresolved_restore()),
-            other_session_active: peer,
-        }
+        live_gates(&self.pool, &self.journal, self.installed_default)
+    }
+}
+
+/// Conservative baseline for Automatic apply. While the live tier engine is not yet wired
+/// into `CoreState`, `away_or_drowsy` reports `true` so unattended Automatic restarts fail
+/// closed without blocking `UserConfirmed` restarts.
+fn auto_baseline_for(pool: &Weak<MonitorWorkerPool>) -> AutoApplyBaseline {
+    let auth = wts::query_session_auth(wts::query_session_id().ok(), wts::is_remote_session());
+    let yielded = pool.upgrade().is_none_or(|pool| pool.is_display_yielded());
+    AutoApplyBaseline {
+        session_locked: None,
+        away_or_drowsy: true,
+        paused_or_disabled_or_yielded: yielded
+            || !auth.holds_physical_console()
+            || auth.remote_or_disconnected,
+    }
+}
+
+/// A snapshot of the hard safety gates (ADR 0009 §3), read from live state.
+fn live_gates(
+    pool: &Weak<MonitorWorkerPool>,
+    journal: &Weak<JournalWriter>,
+    installed_default: bool,
+) -> GateInputs {
+    if !installed_default {
+        return GateInputs::UNKNOWN;
+    }
+    let peer = crate::paths::default_data_dir()
+        .ok()
+        .and_then(|data| startup::registered_root(&data))
+        .filter(|root| startup::is_current(&root.join("powertamer.exe")))
+        .is_none_or(|root| install_env::other_session_active(&root));
+    let (Some(pool), Some(journal)) = (pool.upgrade(), journal.upgrade()) else {
+        return GateInputs::UNKNOWN;
+    };
+    let auth = wts::query_session_auth(wts::query_session_id().ok(), wts::is_remote_session());
+    GateInputs {
+        // The resident has no lease.acquire implementation. Stream yield is
+        // the worker pool's current indication of a remote-stream lease.
+        lease_active: pool.is_display_yielded(),
+        ddc_job_active: !pool.wait_all_workers_until(Instant::now()),
+        passive_yielded: !auth.holds_physical_console() || auth.remote_or_disconnected,
+        journal_blocks: !journal.holds_gate()
+            || journal.is_degraded()
+            || journal
+                .entries()
+                .iter()
+                .any(|e| e.phase.has_unresolved_restore()),
+        other_session_active: peer,
     }
 }
 
@@ -453,6 +499,37 @@ fn refuse_before_handoff(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shared_reacquire_polls_within_its_budget_and_reports_the_cause() {
+        use crate::gate::test_support::FakeConfigLock;
+        let fake = FakeConfigLock::new();
+        let lock = UpdateLock::new(Box::new(fake.clone()));
+
+        let exclusive = lock.acquire_exclusive().unwrap();
+        let started = Instant::now();
+        assert_eq!(
+            reacquire_shared(&lock, Duration::from_millis(120)).err(),
+            Some(LockError::Held)
+        );
+        assert!(started.elapsed() >= Duration::from_millis(120));
+        drop(exclusive);
+
+        // A holder that goes away within the budget lets the core take its lease back.
+        let exclusive = lock.acquire_exclusive().unwrap();
+        let release = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(60));
+            drop(exclusive);
+        });
+        assert!(reacquire_shared(&lock, Duration::from_secs(2)).is_ok());
+        release.join().unwrap();
+
+        fake.set_fail_io(true);
+        assert!(matches!(
+            reacquire_shared(&lock, Duration::from_millis(60)),
+            Err(LockError::Io { .. })
+        ));
+    }
     use crate::updater::{
         lock::LockError,
         machine::{BuildRef, CheckOutcome, Phase},
@@ -621,7 +698,7 @@ mod tests {
             rolled_back: false,
             handoff: Some(HandoffContext {
                 lease_slot: Arc::new(Mutex::new(Some(shared))),
-                mutations_allowed: Arc::new(AtomicBool::new(true)),
+                update_draining: Arc::new(AtomicBool::new(false)),
                 trigger: Arc::new(StubTrigger {
                     result: Mutex::new(None),
                 }),
@@ -731,7 +808,7 @@ mod tests {
             rolled_back: false,
             handoff: Some(HandoffContext {
                 lease_slot: Arc::new(Mutex::new(Some(shared))),
-                mutations_allowed: Arc::new(AtomicBool::new(true)),
+                update_draining: Arc::new(AtomicBool::new(false)),
                 trigger: Arc::new(StubTrigger {
                     result: Mutex::new(None),
                 }),
@@ -832,7 +909,7 @@ mod tests {
             rolled_back: false,
             handoff: Some(HandoffContext {
                 lease_slot: Arc::new(Mutex::new(Some(shared))),
-                mutations_allowed: Arc::new(AtomicBool::new(true)),
+                update_draining: Arc::new(AtomicBool::new(false)),
                 trigger: Arc::new(StubTrigger {
                     result: Mutex::new(Some(HandoffResult::Refused(refusal.clone()))),
                 }),

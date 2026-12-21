@@ -232,7 +232,16 @@ pub(crate) fn action_patch(
         section: params.section,
         expected_revision: params.expected_revision,
         profile_id: None,
-        patches: BTreeMap::from([(field.into(), Patch::Override { value })]),
+        patches: BTreeMap::from([(
+            field.into(),
+            // "Ask me" is the default update mode: inherit it, so Restore defaults has nothing
+            // left to restore (as the Updates section did before it used this action).
+            if field == "update_mode" && value == Value::String("ask".into()) {
+                Patch::Inherit {}
+            } else {
+                Patch::Override { value }
+            },
+        )]),
     })
 }
 

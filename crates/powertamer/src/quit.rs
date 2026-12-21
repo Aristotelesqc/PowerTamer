@@ -246,6 +246,10 @@ struct State {
     next_attempt: usize,
     phase: Phase,
     updating_draining: bool,
+    /// A plain user quit (tray Quit, `WM_CLOSE`, `core.quit` without `installer_stop` or
+    /// `require_clean`) joined an updater-owned stop. The install is abandoned before Phase 2
+    /// and the core exits (ADR 0038 §3, owner decision D2).
+    user_quit_joined: bool,
 }
 
 #[derive(Debug, Default)]
@@ -267,6 +271,8 @@ enum Phase {
 pub(crate) struct Decision {
     pub exit: bool,
     pub restore_lighting: bool,
+    /// Taken atomically with the move to `Finishing`, so no quit can join after it is read.
+    pub user_quit_joined: bool,
     outcome: Outcome,
     replies: tokio::sync::watch::Sender<Option<CompletedQuit>>,
     barrier: Arc<FlushBarrier>,
@@ -295,12 +301,10 @@ impl Coordinator {
     /// Returns whether `core.quit` can currently be admitted over the pipe.
     pub fn pipe_quit_availability(&self) -> Result<(), &'static str> {
         let state = self.0.lock().unwrap_or_else(|p| p.into_inner());
-        if state.updating_draining {
-            return Err("update_in_progress");
-        }
         match &state.phase {
             Phase::Idle => Ok(()),
-            Phase::Restoring { updater_owned, .. } if *updater_owned => Err("update_in_progress"),
+            // A plain user quit joins an updater-owned stop; an installer stop or a
+            // `require_clean` quit is refused at admission with `update_in_progress`.
             Phase::Restoring { .. } => Ok(()),
             Phase::Finishing => Err("quit_in_progress"),
         }
@@ -315,8 +319,18 @@ impl Coordinator {
     ) -> Result<PipeQuitTicket, QuitRefusal> {
         let req = QuitRequest::from_pipe(params);
         let mut state = self.0.lock().unwrap_or_else(|p| p.into_inner());
-        if state.updating_draining {
-            return Err(QuitRefusal::UpdateInProgress);
+        if matches!(
+            state.phase,
+            Phase::Restoring {
+                updater_owned: true,
+                ..
+            }
+        ) {
+            // ADR 0038 §3: only a plain user quit joins the updater's stop, and it wins.
+            if !req.user_intent || req.requirement != Requirement::Plain {
+                return Err(QuitRefusal::UpdateInProgress);
+            }
+            state.user_quit_joined = true;
         }
         match &mut state.phase {
             Phase::Idle => {
@@ -342,9 +356,6 @@ impl Coordinator {
                     receiver,
                     flush_guard: Some(flush_guard),
                 })
-            }
-            Phase::Restoring { updater_owned, .. } if *updater_owned => {
-                Err(QuitRefusal::UpdateInProgress)
             }
             Phase::Restoring {
                 requirement,
@@ -419,6 +430,20 @@ impl Coordinator {
     /// the window thread without posting a duplicate message.
     pub fn admit_local(&self, req: QuitRequest) -> LocalAdmission {
         let mut state = self.0.lock().unwrap_or_else(|p| p.into_inner());
+        if !req.updater_owned
+            && let Phase::Restoring {
+                updater_owned: true,
+                requirement,
+                ..
+            } = &mut state.phase
+        {
+            // A tray Quit or `WM_CLOSE` never runs the updater's handoff itself: the queued
+            // `WM_APP_QUIT` does. It joins as a plain quit, so the install is abandoned before
+            // Phase 2 and the core exits (ADR 0038 §3, ADR 0005 §4).
+            *requirement = requirement.relax(req.requirement);
+            state.user_quit_joined = true;
+            return LocalAdmission::AlreadyRunning;
+        }
         match &mut state.phase {
             Phase::Idle => {
                 let attempt_id = state.next_attempt.wrapping_add(1).max(1);
@@ -487,9 +512,11 @@ impl Coordinator {
             unreachable!("only the window thread decides an admitted quit")
         };
         let exit = outcome.permits(requirement);
+        let user_quit_joined = std::mem::take(&mut state.user_quit_joined);
         Decision {
             exit,
             restore_lighting: exit && user,
+            user_quit_joined,
             outcome,
             replies,
             barrier,
@@ -504,6 +531,7 @@ impl Coordinator {
             let mut state = self.0.lock().unwrap_or_else(|p| p.into_inner());
             state.phase = Phase::Idle;
             state.updating_draining = false;
+            state.user_quit_joined = false;
         }
         let _ = decision.replies.send(Some(CompletedQuit {
             outcome: decision.outcome,
@@ -516,6 +544,35 @@ impl Coordinator {
         }
     }
 
+    /// Ends an updater-owned attempt before its quit routine ran, when the install is refused
+    /// right after the drain fence (ADR 0038 §3 Phase 1 step 5). Returns `true` when a plain user
+    /// quit had joined: the attempt then becomes that quit, and the caller runs the ordinary
+    /// quit routine, which exits.
+    pub fn abandon_updater_before_routine(&self) -> bool {
+        let mut state = self.0.lock().unwrap_or_else(|p| p.into_inner());
+        state.updating_draining = false;
+        let joined = std::mem::take(&mut state.user_quit_joined);
+        let mut idle = false;
+        if let Phase::Restoring {
+            updater_owned,
+            requirement,
+            ..
+        } = &mut state.phase
+            && *updater_owned
+        {
+            if joined {
+                *updater_owned = false;
+                *requirement = Requirement::Plain;
+            } else {
+                idle = true;
+            }
+        }
+        if idle {
+            state.phase = Phase::Idle;
+        }
+        joined
+    }
+
     /// Rolls back a `Finishing` decision to `Idle` when Phase 2 of the two-phase updater handoff
     /// fails before spawning the supervisor and shared `update.lock` is re-acquired (ADR 0038).
     pub fn rollback_finishing_to_idle(&self, decision: Decision, outcome: Outcome) {
@@ -523,6 +580,7 @@ impl Coordinator {
             let mut state = self.0.lock().unwrap_or_else(|p| p.into_inner());
             state.phase = Phase::Idle;
             state.updating_draining = false;
+            state.user_quit_joined = false;
         }
         let _ = decision.replies.send(Some(CompletedQuit {
             outcome,
@@ -664,18 +722,23 @@ mod tests {
     }
 
     #[test]
-    fn updater_owned_quit_refuses_pipe_joins_and_accepts_swap_safe() {
+    fn updater_owned_quit_refuses_installer_joins_and_accepts_swap_safe() {
         let coordinator = Coordinator::default();
         let wait = coordinator
             .request_updater(true, |attempt| attempt == 1)
             .unwrap();
-        assert_eq!(
-            coordinator.pipe_quit_availability(),
-            Err("update_in_progress")
-        );
+        // A plain user quit may join (ADR 0038 §3); the installer's stop is refused, so the
+        // hook aborts with code 2 instead of racing the drain (ADR 0035 §5).
+        assert_eq!(coordinator.pipe_quit_availability(), Ok(()));
         assert_eq!(
             coordinator
-                .request_pipe(QuitParams::default(), |_| panic!("must not post"))
+                .request_pipe(
+                    QuitParams {
+                        require_clean: false,
+                        installer_stop: true,
+                    },
+                    |_| panic!("must not post"),
+                )
                 .err(),
             Some(QuitRefusal::UpdateInProgress)
         );
@@ -811,38 +874,58 @@ mod tests {
         );
     }
 
-    #[test]
-    fn updating_draining_and_phase2_rollback_restore_clean_idle_state() {
-        let coordinator = Coordinator::default();
-        coordinator.set_updating_draining(true);
-        assert!(coordinator.updating_draining());
-        assert!(coordinator.quitting());
-        assert_eq!(
-            coordinator.pipe_quit_availability(),
-            Err("update_in_progress")
-        );
-        assert_eq!(
-            coordinator
-                .request_pipe(QuitParams::default(), |_| panic!("must not post"))
-                .err(),
-            Some(QuitRefusal::UpdateInProgress)
-        );
-
-        let wait = coordinator
-            .request_updater(false, |attempt| attempt == 1)
-            .unwrap();
-        assert!(coordinator.begin_run(1));
-        let outcome = Outcome {
+    fn clean() -> Outcome {
+        Outcome {
             restoration: Restoration::Complete,
             unresolved_records: 0,
             workers_in_flight: 0,
             ui_exited: true,
-        };
-        let decision = coordinator.decide(outcome);
+        }
+    }
+
+    fn unclean() -> Outcome {
+        Outcome {
+            restoration: Restoration::Incomplete,
+            unresolved_records: 1,
+            workers_in_flight: 0,
+            ui_exited: true,
+        }
+    }
+
+    #[test]
+    fn updating_draining_and_phase2_rollback_restore_clean_idle_state() {
+        let coordinator = Coordinator::default();
+        let wait = coordinator
+            .request_updater(false, |attempt| attempt == 1)
+            .unwrap();
+        assert!(coordinator.begin_run(1));
+        coordinator.set_updating_draining(true);
+        assert!(coordinator.updating_draining());
+        assert!(coordinator.quitting());
+        // An installer stop and a `require_clean` quit stay refused during the drain.
+        for params in [
+            QuitParams {
+                require_clean: false,
+                installer_stop: true,
+            },
+            QuitParams {
+                require_clean: true,
+                installer_stop: false,
+            },
+        ] {
+            assert_eq!(
+                coordinator
+                    .request_pipe(params, |_| panic!("must not post"))
+                    .err(),
+                Some(QuitRefusal::UpdateInProgress)
+            );
+        }
+        let decision = coordinator.decide(clean());
         assert!(decision.exit);
+        assert!(!decision.user_quit_joined);
         assert!(coordinator.quitting());
 
-        coordinator.rollback_finishing_to_idle(decision, outcome);
+        coordinator.rollback_finishing_to_idle(decision, clean());
         assert!(!coordinator.updating_draining());
         assert!(!coordinator.quitting());
         assert_eq!(coordinator.pipe_quit_availability(), Ok(()));
@@ -852,5 +935,76 @@ mod tests {
                 .request_pipe(QuitParams::default(), |_| true)
                 .is_ok()
         );
+    }
+
+    #[test]
+    fn a_plain_pipe_quit_joins_the_updater_stop_and_wins() {
+        let coordinator = Coordinator::default();
+        let _wait = coordinator.request_updater(false, |_| true).unwrap();
+        assert!(coordinator.begin_run(1));
+        coordinator.set_updating_draining(true);
+        assert_eq!(coordinator.pipe_quit_availability(), Ok(()));
+        let ticket = coordinator
+            .request_pipe(QuitParams::default(), |_| panic!("a join posts nothing"))
+            .unwrap();
+        assert_eq!(ticket.requirement, Requirement::Plain);
+        // The updater's Clean requirement is relaxed, so even an unclean outcome exits.
+        let decision = coordinator.decide(unclean());
+        assert!(decision.exit);
+        assert!(decision.user_quit_joined);
+        // Maintenance lighting: the updater initiated the stop (ADR 0035 §5, ADR 0032 §6).
+        assert!(!decision.restore_lighting);
+    }
+
+    #[test]
+    fn a_local_stop_never_runs_the_updater_handoff_but_joins_it() {
+        let coordinator = Coordinator::default();
+        let _wait = coordinator.request_updater(false, |_| true).unwrap();
+        for req in [
+            QuitRequest::tray_quit(),
+            QuitRequest::unclassified_wm_close(),
+        ] {
+            assert_eq!(coordinator.admit_local(req), LocalAdmission::AlreadyRunning);
+        }
+        // The queued WM_APP_QUIT of the updater's attempt still runs it.
+        assert!(coordinator.begin_run(1));
+        let decision = coordinator.decide(unclean());
+        assert!(decision.exit);
+        assert!(decision.user_quit_joined);
+    }
+
+    #[test]
+    fn abandoning_before_the_routine_hands_the_attempt_to_a_joined_quit() {
+        let coordinator = Coordinator::default();
+        let _wait = coordinator.request_updater(false, |_| true).unwrap();
+        assert!(coordinator.begin_run(1));
+        coordinator.set_updating_draining(true);
+        assert!(!coordinator.abandon_updater_before_routine());
+        assert!(!coordinator.quitting(), "no joined quit: back to idle");
+
+        let _wait = coordinator.request_updater(false, |_| true).unwrap();
+        assert!(coordinator.begin_run(2));
+        coordinator.set_updating_draining(true);
+        assert_eq!(
+            coordinator.admit_local(QuitRequest::tray_quit()),
+            LocalAdmission::AlreadyRunning
+        );
+        assert!(coordinator.abandon_updater_before_routine());
+        assert!(!coordinator.updating_draining());
+        // The attempt is now an ordinary plain quit: a pipe quit joins it like any other.
+        assert!(
+            coordinator
+                .request_pipe(
+                    QuitParams {
+                        require_clean: false,
+                        installer_stop: true,
+                    },
+                    |_| panic!("a join posts nothing"),
+                )
+                .is_ok()
+        );
+        let decision = coordinator.decide(unclean());
+        assert!(decision.exit);
+        assert!(!decision.user_quit_joined);
     }
 }
