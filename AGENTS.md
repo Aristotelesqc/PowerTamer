@@ -11,6 +11,15 @@
 3. `DESIGN.md`: visual language and tokens of the main application window. For RenderRail's own development-tooling interface, see [its scoped design direction](apps/ui/harness/DESIGN.md) and [vision](apps/ui/harness/VISION.md). Host components rendered or inspected by the harness remain governed by the root `DESIGN.md`; accepted ADRs and shared engineering/security rules govern both. The vision is not an ADR or a new implementation mandate.
 4. GitHub issues: needs and backlog. Issues describe needs, not decisions.
 
+**Product vision and direction:** [docs/product-vision.md](docs/product-vision.md) describes
+PowerTamer's intended audience, purpose, guiding philosophy, broad architectural direction and
+long-term ambitions. Consult it when evaluating ideas, making product decisions or designing
+capabilities across modules; use [docs/roadmap.md](docs/roadmap.md) for the provisional delivery
+direction. Exercise judgment in light of the vision without treating exploratory ideas as
+accepted decisions, superseding ADRs or independently authorizing implementation. Preserve the
+vision's editorial purpose and ensure proposed capabilities and research directions are represented
+in the backlog without assigning priorities or release commitments without the owner's direction.
+
 **Documentation alignment rule:** On accepting an ADR, the same pull request — or an explicitly
 scheduled bounded documentation follow-up before dependent code lands — must: (a) update directly
 contradicted normative text (such as `docs/spec.md` or `AGENTS.md`); (b) add dated, scoped
