@@ -487,6 +487,18 @@ impl CoreState {
         matches!(self.remote_connected, Some(true)) || matches!(self.console_connected, Some(false))
     }
 
+    #[cfg(windows)]
+    pub(crate) fn stop_keep_awake_for_quit(
+        &mut self,
+        keep_awake_handoff: &mut dyn KeepAwakeQuitHook,
+    ) {
+        let active = self.keep_awake_enabled && self.keep_awake_active();
+        keep_awake_handoff.on_stop(active);
+        if let Some(keep_awake) = &mut self.keep_awake {
+            keep_awake.stop(false);
+        }
+    }
+
     /// Logs the terminal `stop` event once for this run and flushes the log.
     pub fn log_stop(&mut self, logger: &Logger) {
         if self.stop_logged {
@@ -528,11 +540,7 @@ pub(crate) fn run_quit(
     keep_awake_handoff: &mut dyn KeepAwakeQuitHook,
     close_ui: impl FnOnce() -> bool,
 ) -> EventAction {
-    let active = core.keep_awake_enabled && core.keep_awake_active();
-    keep_awake_handoff.on_stop(active);
-    if let Some(keep_awake) = &mut core.keep_awake {
-        keep_awake.stop(false);
-    }
+    core.stop_keep_awake_for_quit(keep_awake_handoff);
     let ui_exited = close_ui();
     let outcome = observer.on_explicit_quit(logger).with_ui(ui_exited);
     let decision = core.quit.decide(outcome);
@@ -1455,7 +1463,7 @@ pub fn run(
             Ok(lease) => lease,
             Err(code) => return code,
         };
-    let mut update_lease_slot = initial_update_lease;
+    let update_lease_slot = Arc::new(std::sync::Mutex::new(initial_update_lease));
     let is_update_verify = update_startup.verify_tx_id.is_some();
     let verify_ready = if let Some(tx_id) = update_startup.verify_tx_id {
         let Ok(data_dir) = paths::default_data_dir() else {
@@ -1782,11 +1790,27 @@ pub fn run(
     let window = keep_awake_apply.clone();
     let keep_awake_ready = keep_awake_apply.clone();
     state.section_observations = Some(observation_tx);
+    let installed_default = uses_default_dirs
+        && (update_lease_slot
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .is_some()
+            || is_update_verify);
+    keep_awake_apply.set_handoff_state(
+        Arc::clone(&update_lease_slot),
+        Arc::clone(&mutations_allowed),
+    );
+    let handoff_context = installed_default.then(|| crate::updater::handoff::HandoffContext {
+        lease_slot: Arc::clone(&update_lease_slot),
+        mutations_allowed: Arc::clone(&mutations_allowed),
+        trigger: keep_awake_apply.clone(),
+    });
     let resident = Arc::new(crate::updater::handoff::Resident::new(
         &pool,
         &journal,
-        uses_default_dirs && (update_lease_slot.is_some() || is_update_verify),
+        installed_default,
         update_startup.rolled_back,
+        handoff_context,
     ));
     let start_pipe = |state: &mut CoreState,
                       observer: &mut dyn platform::window::WindowObserver| {
@@ -1860,7 +1884,7 @@ pub fn run(
                 }
                 return Err("verify_commit");
             };
-            update_lease_slot = Some(lease);
+            *update_lease_slot.lock().unwrap_or_else(|p| p.into_inner()) = Some(lease);
             mutations_allowed.store(true, std::sync::atomic::Ordering::Release);
         }
         let lighting = start_lighting();
@@ -1936,7 +1960,12 @@ pub fn run(
         state.log_stop(&logger);
         guard.release(&logger);
     }
-    drop(update_lease_slot);
+    drop(
+        update_lease_slot
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .take(),
+    );
     // Drop the hook's Arc<Logger> clone cleanly before exiting.
     let _ = std::panic::take_hook();
 

@@ -142,6 +142,47 @@ pub(crate) struct PrepareInputs<'a> {
     pub(crate) verify_inputs: VerifyStagedInputs<'a>,
 }
 
+/// Runtime conditions required before Automatic mode may initiate an unattended restart
+/// (ADR 0009 §3 "Opt-in automatic apply").
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct AutoApplyBaseline {
+    pub(crate) session_locked: Option<bool>,
+    pub(crate) away_or_drowsy: bool,
+    pub(crate) paused_or_disabled_or_yielded: bool,
+}
+
+impl AutoApplyBaseline {
+    pub(crate) fn is_clean_active(self) -> bool {
+        self.session_locked == Some(false)
+            && !self.away_or_drowsy
+            && !self.paused_or_disabled_or_yielded
+    }
+}
+
+/// Refuses Automatic apply unless the session is in a clean `Active` baseline.
+pub(crate) fn admit_auto_baseline(
+    baseline: AutoApplyBaseline,
+    gates: GateInputs,
+) -> Result<(), InstallRefusal> {
+    if baseline.is_clean_active() {
+        Ok(())
+    } else {
+        Err(InstallRefusal {
+            error: UpdateError::InProgress,
+            blocked_by: machine::blocked_by(gates),
+            quit_outcome: None,
+        })
+    }
+}
+
+/// Error returned by [`prepare_install_with_exclusive_lock`], handing the exclusive lease back so
+/// Phase 2 can drop it and re-acquire a shared lease cleanly (ADR 0038).
+pub(crate) struct PrepareWithLockError {
+    pub(crate) refusal: InstallRefusal,
+    pub(crate) exclusive_lock: UpdateLease,
+    pub(crate) tx_written: bool,
+}
+
 /// Runs admission, peer-session check, exclusive `update.lock`, staged re-verification,
 /// known-good supervisor copy, and initial `update-tx.json` (`Staging`) persistence.
 ///
@@ -172,27 +213,85 @@ pub(crate) fn prepare_install(
         blocked_by: machine::blocked_by(inputs.gates),
         quit_outcome: None,
     })?;
+    let data_dir = inputs.data_dir.to_path_buf();
+    prepare_install_with_exclusive_lock(
+        &target.version,
+        exclusive_lock,
+        inputs,
+        |_| false,
+        stage::verify_staged,
+    )
+    .map_err(|err| {
+        if err.tx_written {
+            let _ = fs::remove_file(tx::tx_path(&data_dir));
+        }
+        err.refusal
+    })
+}
+
+/// Prepares the install transaction using an already-acquired exclusive `update.lock` lease
+/// (shared between [`prepare_install`] and ADR 0038 Phase 2 handoff).
+pub(crate) fn prepare_install_with_exclusive_lock(
+    target_version: &str,
+    exclusive_lock: UpdateLease,
+    inputs: PrepareInputs<'_>,
+    other_session_check: impl FnOnce(&Path) -> bool,
+    verify: impl FnOnce(&Path, &str, VerifyStagedInputs<'_>) -> Result<VerifiedManifest, UpdateError>,
+) -> Result<PreparedInstall, PrepareWithLockError> {
+    if other_session_check(inputs.install_dir) {
+        let mut gates = inputs.gates;
+        gates.other_session_active = true;
+        return Err(PrepareWithLockError {
+            refusal: InstallRefusal {
+                error: UpdateError::OtherSessionActive,
+                blocked_by: machine::blocked_by(gates),
+                quit_outcome: None,
+            },
+            exclusive_lock,
+            tx_written: false,
+        });
+    }
     if tx::validate_roots(inputs.data_dir, inputs.install_dir).is_err()
         || !matches!(tx::load_tx(inputs.data_dir, inputs.install_dir), Ok(None))
     {
-        return Err(InstallRefusal {
-            error: UpdateError::FileError,
-            blocked_by: machine::blocked_by(inputs.gates),
-            quit_outcome: None,
+        return Err(PrepareWithLockError {
+            refusal: InstallRefusal {
+                error: UpdateError::FileError,
+                blocked_by: machine::blocked_by(inputs.gates),
+                quit_outcome: None,
+            },
+            exclusive_lock,
+            tx_written: false,
         });
     }
-    let verified = stage::verify_staged(inputs.data_dir, &target.version, inputs.verify_inputs)
-        .map_err(|error| InstallRefusal {
-            error,
-            blocked_by: machine::blocked_by(inputs.gates),
-            quit_outcome: None,
-        })?;
-    let supervisor_path = stage_known_good_supervisor(inputs.current_exe, inputs.data_dir)
-        .map_err(|_| InstallRefusal {
-            error: UpdateError::FileError,
-            blocked_by: machine::blocked_by(inputs.gates),
-            quit_outcome: None,
-        })?;
+    let verified = match verify(inputs.data_dir, target_version, inputs.verify_inputs) {
+        Ok(verified) => verified,
+        Err(error) => {
+            return Err(PrepareWithLockError {
+                refusal: InstallRefusal {
+                    error,
+                    blocked_by: machine::blocked_by(inputs.gates),
+                    quit_outcome: None,
+                },
+                exclusive_lock,
+                tx_written: false,
+            });
+        }
+    };
+    let supervisor_path = match stage_known_good_supervisor(inputs.current_exe, inputs.data_dir) {
+        Ok(path) => path,
+        Err(_) => {
+            return Err(PrepareWithLockError {
+                refusal: InstallRefusal {
+                    error: UpdateError::FileError,
+                    blocked_by: machine::blocked_by(inputs.gates),
+                    quit_outcome: None,
+                },
+                exclusive_lock,
+                tx_written: false,
+            });
+        }
+    };
     let new_files: Vec<FileRecord> = verified
         .manifest
         .files
@@ -223,11 +322,17 @@ pub(crate) fn prepare_install(
         recovery_disposition: RecoveryDisposition::RollBack,
         keep_awake_handoff: false,
     };
-    tx::save_tx(&tx_file, &tx).map_err(|_| InstallRefusal {
-        error: UpdateError::FileError,
-        blocked_by: machine::blocked_by(inputs.gates),
-        quit_outcome: None,
-    })?;
+    if tx::save_tx(&tx_file, &tx).is_err() {
+        return Err(PrepareWithLockError {
+            refusal: InstallRefusal {
+                error: UpdateError::FileError,
+                blocked_by: machine::blocked_by(inputs.gates),
+                quit_outcome: None,
+            },
+            exclusive_lock,
+            tx_written: true,
+        });
+    }
     Ok(PreparedInstall {
         verified,
         tx,

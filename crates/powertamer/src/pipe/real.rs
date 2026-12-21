@@ -42,6 +42,9 @@ pub(crate) trait SectionWindow: Send + Sync {
     fn quitting(&self) -> bool {
         false
     }
+    fn updating_draining(&self) -> bool {
+        false
+    }
     fn quit_allowed(&self) -> Result<(), &'static str> {
         Err("module_unimplemented")
     }
@@ -687,6 +690,7 @@ impl RealStore {
                 }
             }
         }
+        let updating_draining = self.window.updating_draining();
         let quitting = self.window.quitting();
         if section == Section::Status {
             let availability = self.window.quit_allowed();
@@ -694,6 +698,13 @@ impl RealStore {
                 if action.action_id == "core.quit" {
                     action.allowed = availability.is_ok();
                     action.unavailable_reason = availability.err().map(str::to_owned);
+                }
+            }
+        } else if updating_draining {
+            for action in &mut action_list {
+                if action.allowed {
+                    action.allowed = false;
+                    action.unavailable_reason = Some("update_in_progress".to_owned());
                 }
             }
         } else if quitting {
@@ -933,6 +944,9 @@ impl Sections for RealStore {
         } else {
             authorize_patch(section, &params.patches)?;
         }
+        if self.window.updating_draining() {
+            return Err(unavailable("update_in_progress"));
+        }
         if self.window.quitting() {
             return Err(unavailable("quit_in_progress"));
         }
@@ -1077,6 +1091,9 @@ impl Sections for RealStore {
                 .request_quit(quit_params)
                 .map(Mutation::Quit)
                 .map_err(|refusal| unavailable(refusal.unavailable_reason()));
+        }
+        if self.window.updating_draining() {
+            return Err(unavailable("update_in_progress"));
         }
         if self.window.quitting() {
             return Err(unavailable("quit_in_progress"));

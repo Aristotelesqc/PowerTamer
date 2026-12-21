@@ -269,12 +269,19 @@ impl ApplyQueue {
     }
 }
 
+type HandoffState = (
+    Arc<Mutex<Option<crate::updater::lock::UpdateLease>>>,
+    Arc<AtomicBool>,
+);
+
 /// Handoff to the window thread, which owns the resident power-request handle and tray.
 pub(crate) struct KeepAwakeApply {
     quit: Arc<crate::quit::Coordinator>,
     notifier: WindowNotifier,
     queue: ApplyQueue,
     logger: Arc<Logger>,
+    pending_updater: Mutex<Option<crate::updater::handoff::PendingUpdaterHandoff>>,
+    handoff_state: Mutex<Option<HandoffState>>,
 }
 
 impl KeepAwakeApply {
@@ -284,7 +291,32 @@ impl KeepAwakeApply {
             notifier: WindowNotifier::default(),
             queue: ApplyQueue::default(),
             logger,
+            pending_updater: Mutex::new(None),
+            handoff_state: Mutex::new(None),
         }
+    }
+
+    pub(crate) fn set_handoff_state(
+        &self,
+        lease_slot: Arc<Mutex<Option<crate::updater::lock::UpdateLease>>>,
+        mutations_allowed: Arc<AtomicBool>,
+    ) {
+        *self.handoff_state.lock().unwrap_or_else(|p| p.into_inner()) =
+            Some((lease_slot, mutations_allowed));
+    }
+
+    fn handoff_state(&self) -> Option<HandoffState> {
+        self.handoff_state
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .clone()
+    }
+
+    fn take_pending_updater(&self) -> Option<crate::updater::handoff::PendingUpdaterHandoff> {
+        self.pending_updater
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .take()
     }
 
     pub(crate) fn mark_ready(&self) {
@@ -294,6 +326,42 @@ impl KeepAwakeApply {
     fn close(&self) {
         self.queue.set_ready(false);
         self.notifier.clear();
+    }
+}
+
+impl crate::updater::handoff::UpdaterQuitTrigger for KeepAwakeApply {
+    fn request_updater_quit(
+        &self,
+        handoff: crate::updater::handoff::PendingUpdaterHandoff,
+    ) -> Result<(), crate::updater::install::InstallRefusal> {
+        let blocked_by = crate::updater::machine::blocked_by(handoff.inputs.gates);
+        let swap_safe_only = handoff.swap_safe_only;
+        {
+            let mut slot = self
+                .pending_updater
+                .lock()
+                .unwrap_or_else(|p| p.into_inner());
+            if slot.is_some() {
+                return Err(crate::updater::install::InstallRefusal {
+                    error: crate::updater::manifest::UpdateError::InProgress,
+                    blocked_by,
+                    quit_outcome: None,
+                });
+            }
+            *slot = Some(handoff);
+        }
+        let posted = self.quit.request_updater(swap_safe_only, |attempt| {
+            self.notifier.notify_quit(attempt, &self.logger)
+        });
+        if posted.is_err() {
+            let _ = self.take_pending_updater();
+            return Err(crate::updater::install::InstallRefusal {
+                error: crate::updater::manifest::UpdateError::InProgress,
+                blocked_by,
+                quit_outcome: None,
+            });
+        }
+        Ok(())
     }
 }
 
@@ -321,6 +389,10 @@ impl SectionWindow for KeepAwakeApply {
 
     fn quitting(&self) -> bool {
         self.quit.quitting()
+    }
+
+    fn updating_draining(&self) -> bool {
+        self.quit.updating_draining()
     }
 
     fn quit_allowed(&self) -> Result<(), &'static str> {
@@ -672,6 +744,9 @@ impl WindowContext<'_> {
     }
 
     fn execute_quit(&self, hwnd: HWND) -> LRESULT {
+        if let Some(handoff) = self.keep_awake_apply.take_pending_updater() {
+            return self.execute_updater_quit(hwnd, handoff);
+        }
         self.cancel_tray_menu(hwnd, true);
         let ui_pids = self
             .section_pipe
@@ -709,6 +784,149 @@ impl WindowContext<'_> {
                 self.refresh_tray(hwnd, Refresh::StateChanged);
             }
             EventAction::AllowEndSession => {}
+        }
+        0
+    }
+
+    fn execute_updater_quit(
+        &self,
+        hwnd: HWND,
+        handoff: crate::updater::handoff::PendingUpdaterHandoff,
+    ) -> LRESULT {
+        use crate::core::KeepAwakeQuitHook as _;
+        use crate::updater::handoff::{HandoffResult, Phase2Outcome, phase2_handoff};
+        use crate::updater::install::{InstallRefusal, SupervisorKeepAwakeHook, spawn_supervisor};
+        use crate::updater::install_env::other_session_active;
+        use crate::updater::lock::UpdateLock;
+        use crate::updater::machine::blocked_by;
+        use crate::updater::manifest::UpdateError;
+        use crate::updater::stage::verify_staged;
+
+        self.cancel_tray_menu(hwnd, true);
+        let Some((lease_slot, mutations_allowed)) = self.keep_awake_apply.handoff_state() else {
+            let refusal = InstallRefusal {
+                error: UpdateError::InProgress,
+                blocked_by: blocked_by(handoff.inputs.gates),
+                quit_outcome: None,
+            };
+            let outcome = crate::quit::Outcome {
+                restoration: crate::quit::Restoration::Unavailable,
+                unresolved_records: 0,
+                workers_in_flight: 0,
+                ui_exited: false,
+            };
+            let decision = self.core.borrow().quit.decide(outcome);
+            self.core
+                .borrow()
+                .quit
+                .rollback_finishing_to_idle(decision, outcome);
+            let _ = handoff.reply.send(HandoffResult::Refused(refusal));
+            return 0;
+        };
+
+        let ui_pids = self
+            .section_pipe
+            .borrow()
+            .as_ref()
+            .map(Pipe::ui_client_pids)
+            .unwrap_or_default();
+
+        // Phase 1: enter updating_draining, fence new DDC/CI Off jobs, stop keep-awake, close UI,
+        // and drain monitor workers under the existing shared update.lock + exclusive staging.lock.
+        self.core.borrow().quit.set_updating_draining(true);
+        mutations_allowed.store(false, Ordering::Release);
+        let mut keep_awake_hook = SupervisorKeepAwakeHook::default();
+        let (outcome, decision) = {
+            let mut core = self.core.borrow_mut();
+            let mut observer = self.observer.borrow_mut();
+            core.stop_keep_awake_for_quit(&mut keep_awake_hook);
+            let ui_exited = crate::ui_launcher::close_real_ui(
+                crate::quit::UI_CLOSE_TIMEOUT,
+                &ui_pids,
+                self.logger,
+            );
+            let outcome = observer.on_explicit_quit(self.logger).with_ui(ui_exited);
+            let decision = core.quit.decide(outcome);
+            (outcome, decision)
+        };
+
+        if !decision.exit {
+            {
+                let mut core = self.core.borrow_mut();
+                let mut observer = self.observer.borrow_mut();
+                observer.on_quit_refused();
+                core.rearm_keep_awake_after_quit_refusal();
+                keep_awake_hook.on_refused();
+                let _ = core
+                    .quit
+                    .finish_and_flush(decision, std::time::Duration::ZERO);
+            }
+            mutations_allowed.store(true, Ordering::Release);
+            let refusal = InstallRefusal {
+                error: UpdateError::InProgress,
+                blocked_by: blocked_by(handoff.inputs.gates),
+                quit_outcome: Some(outcome),
+            };
+            drop(handoff.staging_lease);
+            let _ = handoff.reply.send(HandoffResult::Refused(refusal));
+            self.refresh_tray(hwnd, Refresh::StateChanged);
+            return 0;
+        }
+
+        // Phase 2: drop shared update.lock, acquire exclusive update.lock, prepare transaction,
+        // and spawn the known-good supervisor with zero-gap inheritance.
+        let lock = UpdateLock::open(&handoff.inputs.data_dir);
+        let phase2 = phase2_handoff(
+            &lease_slot,
+            &lock,
+            &handoff.inputs,
+            keep_awake_hook.handed_off,
+            other_session_active,
+            verify_staged,
+            spawn_supervisor,
+        );
+        match phase2 {
+            Phase2Outcome::AbortedKeepRunning(mut refusal) => {
+                refusal.quit_outcome = Some(outcome);
+                {
+                    let mut core = self.core.borrow_mut();
+                    let mut observer = self.observer.borrow_mut();
+                    core.quit.rollback_finishing_to_idle(decision, outcome);
+                    observer.on_quit_refused();
+                    core.rearm_keep_awake_after_quit_refusal();
+                    keep_awake_hook.on_refused();
+                }
+                mutations_allowed.store(true, Ordering::Release);
+                drop(handoff.staging_lease);
+                let _ = handoff.reply.send(HandoffResult::Refused(refusal));
+                self.refresh_tray(hwnd, Refresh::StateChanged);
+            }
+            Phase2Outcome::SpawnedSupervisor | Phase2Outcome::ExitWithoutSupervisor(_) => {
+                let result = match phase2 {
+                    Phase2Outcome::SpawnedSupervisor => HandoffResult::CommittedAndExiting,
+                    Phase2Outcome::ExitWithoutSupervisor(mut refusal) => {
+                        refusal.quit_outcome = Some(outcome);
+                        HandoffResult::Refused(refusal)
+                    }
+                    Phase2Outcome::AbortedKeepRunning(_) => unreachable!(),
+                };
+                drop(handoff.staging_lease);
+                let _ = handoff.reply.send(result);
+                {
+                    let mut core = self.core.borrow_mut();
+                    let mut observer = self.observer.borrow_mut();
+                    observer.on_quit_commit();
+                    let _ = core.handle_observation(self.logger, Observation::Close);
+                    let _ = core
+                        .quit
+                        .finish_and_flush(decision, crate::quit::QUIT_FLUSH_WAIT);
+                }
+                self.begin_section_shutdown(false);
+                if !self.quit_posted.replace(true) {
+                    // SAFETY: PostQuitMessage(0) exits the thread's GetMessageW loop with code 0.
+                    unsafe { PostQuitMessage(0) };
+                }
+            }
         }
         0
     }

@@ -245,6 +245,7 @@ pub(crate) struct Coordinator(Mutex<State>);
 struct State {
     next_attempt: usize,
     phase: Phase,
+    updating_draining: bool,
 }
 
 #[derive(Debug, Default)]
@@ -273,15 +274,30 @@ pub(crate) struct Decision {
 
 impl Coordinator {
     pub fn quitting(&self) -> bool {
-        !matches!(
-            self.0.lock().unwrap_or_else(|p| p.into_inner()).phase,
-            Phase::Idle
-        )
+        let state = self.0.lock().unwrap_or_else(|p| p.into_inner());
+        state.updating_draining || !matches!(state.phase, Phase::Idle)
+    }
+
+    pub fn updating_draining(&self) -> bool {
+        self.0
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .updating_draining
+    }
+
+    pub fn set_updating_draining(&self, active: bool) {
+        self.0
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .updating_draining = active;
     }
 
     /// Returns whether `core.quit` can currently be admitted over the pipe.
     pub fn pipe_quit_availability(&self) -> Result<(), &'static str> {
         let state = self.0.lock().unwrap_or_else(|p| p.into_inner());
+        if state.updating_draining {
+            return Err("update_in_progress");
+        }
         match &state.phase {
             Phase::Idle => Ok(()),
             Phase::Restoring { updater_owned, .. } if *updater_owned => Err("update_in_progress"),
@@ -299,6 +315,9 @@ impl Coordinator {
     ) -> Result<PipeQuitTicket, QuitRefusal> {
         let req = QuitRequest::from_pipe(params);
         let mut state = self.0.lock().unwrap_or_else(|p| p.into_inner());
+        if state.updating_draining {
+            return Err(QuitRefusal::UpdateInProgress);
+        }
         match &mut state.phase {
             Phase::Idle => {
                 let attempt_id = state.next_attempt.wrapping_add(1).max(1);
@@ -482,7 +501,9 @@ impl Coordinator {
     /// to write and flush their terminal responses.
     pub fn finish_and_flush(&self, decision: Decision, flush_wait: Duration) -> bool {
         if !decision.exit {
-            self.0.lock().unwrap_or_else(|p| p.into_inner()).phase = Phase::Idle;
+            let mut state = self.0.lock().unwrap_or_else(|p| p.into_inner());
+            state.phase = Phase::Idle;
+            state.updating_draining = false;
         }
         let _ = decision.replies.send(Some(CompletedQuit {
             outcome: decision.outcome,
@@ -493,6 +514,20 @@ impl Coordinator {
         } else {
             true
         }
+    }
+
+    /// Rolls back a `Finishing` decision to `Idle` when Phase 2 of the two-phase updater handoff
+    /// fails before spawning the supervisor and shared `update.lock` is re-acquired (ADR 0038).
+    pub fn rollback_finishing_to_idle(&self, decision: Decision, outcome: Outcome) {
+        {
+            let mut state = self.0.lock().unwrap_or_else(|p| p.into_inner());
+            state.phase = Phase::Idle;
+            state.updating_draining = false;
+        }
+        let _ = decision.replies.send(Some(CompletedQuit {
+            outcome,
+            exiting: false,
+        }));
     }
 }
 
@@ -769,6 +804,49 @@ mod tests {
         assert!(!reply.receiver.borrow().unwrap().outcome.ui_exited);
         assert!(!reply.receiver.borrow().unwrap().exiting);
         assert!(!coordinator.quitting());
+        assert!(
+            coordinator
+                .request_pipe(QuitParams::default(), |_| true)
+                .is_ok()
+        );
+    }
+
+    #[test]
+    fn updating_draining_and_phase2_rollback_restore_clean_idle_state() {
+        let coordinator = Coordinator::default();
+        coordinator.set_updating_draining(true);
+        assert!(coordinator.updating_draining());
+        assert!(coordinator.quitting());
+        assert_eq!(
+            coordinator.pipe_quit_availability(),
+            Err("update_in_progress")
+        );
+        assert_eq!(
+            coordinator
+                .request_pipe(QuitParams::default(), |_| panic!("must not post"))
+                .err(),
+            Some(QuitRefusal::UpdateInProgress)
+        );
+
+        let wait = coordinator
+            .request_updater(false, |attempt| attempt == 1)
+            .unwrap();
+        assert!(coordinator.begin_run(1));
+        let outcome = Outcome {
+            restoration: Restoration::Complete,
+            unresolved_records: 0,
+            workers_in_flight: 0,
+            ui_exited: true,
+        };
+        let decision = coordinator.decide(outcome);
+        assert!(decision.exit);
+        assert!(coordinator.quitting());
+
+        coordinator.rollback_finishing_to_idle(decision, outcome);
+        assert!(!coordinator.updating_draining());
+        assert!(!coordinator.quitting());
+        assert_eq!(coordinator.pipe_quit_availability(), Ok(()));
+        assert!(!wait.receiver.borrow().unwrap().exiting);
         assert!(
             coordinator
                 .request_pipe(QuitParams::default(), |_| true)

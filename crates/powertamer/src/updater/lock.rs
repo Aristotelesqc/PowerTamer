@@ -91,9 +91,13 @@ pub(crate) struct UpdateLock {
     backend: LockBackend,
 }
 
-pub(super) struct MutationLease {
+pub(crate) struct StagingLease {
     #[cfg(windows)]
     _writer: win32::InheritableLockHandle,
+}
+
+pub(super) struct MutationLease {
+    _staging: StagingLease,
     _install: UpdateLease,
 }
 
@@ -101,6 +105,20 @@ enum LockBackend {
     Config(Box<dyn ConfigLock>),
     #[cfg(windows)]
     ShareMode(PathBuf),
+}
+
+fn check_update_paths(data_dir: &Path) -> Result<PathBuf, UpdateError> {
+    let path = updates_dir(data_dir).join("staging.lock");
+    for file in [
+        update_lock_path(data_dir),
+        path.clone(),
+        super::store::state_path(data_dir),
+        super::stage::download_dir(data_dir),
+        super::stage::staged_dir(data_dir),
+    ] {
+        super::tx::check_under_root(data_dir, &file).map_err(|_| UpdateError::FileError)?;
+    }
+    Ok(path)
 }
 
 impl UpdateLock {
@@ -118,25 +136,31 @@ impl UpdateLock {
         }
     }
 
+    /// Acquires exclusive `staging.lock` without taking a second `update.lock` handle.
+    /// Used by the resident process, which already holds shared `update.lock` (ADR 0038 §2).
+    pub(super) fn acquire_staging_only(
+        &self,
+        data_dir: &Path,
+    ) -> Result<StagingLease, UpdateError> {
+        let path = check_update_paths(data_dir)?;
+        #[cfg(windows)]
+        let writer = win32::acquire(&path, true).map_err(|e| e.update_error())?;
+        #[cfg(not(windows))]
+        let _ = path;
+        Ok(StagingLease {
+            #[cfg(windows)]
+            _writer: writer,
+        })
+    }
+
     /// Readers may coexist with downloads. Only one session can change the staged tree
     /// and state.json at a time. Always take the shared install lease first.
     pub(super) fn begin_mutation(&self, data_dir: &Path) -> Result<MutationLease, UpdateError> {
-        let path = updates_dir(data_dir).join("staging.lock");
-        for file in [
-            update_lock_path(data_dir),
-            path.clone(),
-            super::store::state_path(data_dir),
-            super::stage::download_dir(data_dir),
-            super::stage::staged_dir(data_dir),
-        ] {
-            super::tx::check_under_root(data_dir, &file).map_err(|_| UpdateError::FileError)?;
-        }
+        let _ = check_update_paths(data_dir)?;
         let install = self.acquire_shared().map_err(|e| e.update_error())?;
-        #[cfg(windows)]
-        let writer = win32::acquire(&path, true).map_err(|e| e.update_error())?;
+        let staging = self.acquire_staging_only(data_dir)?;
         Ok(MutationLease {
-            #[cfg(windows)]
-            _writer: writer,
+            _staging: staging,
             _install: install,
         })
     }
