@@ -1,0 +1,62 @@
+name: RenderRail browser preview
+
+# Publishes the RenderRail browser preview (#455) to the `renderrail-site` branch, which
+# GitHub Pages serves (repository Settings > Pages > Deploy from a branch:
+# `renderrail-site`, folder `/`). It builds only development pages on the simulated core
+# (`vite build --mode renderrail`): browser rendering, never native evidence. Pull
+# requests build and test the same site in ci.yml without publishing it. It always runs
+# the default branch's own code; no pull request or issue text reaches a shell command.
+on:
+  push:
+    branches: [dev]
+    paths:
+      - 'apps/ui/**'
+      - 'locales/**'
+      - '.github/workflows/renderrail-site.yml'
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: renderrail-site
+  cancel-in-progress: true
+
+jobs:
+  publish:
+    name: Publish the RenderRail browser preview
+    if: github.repository == 'Aristotelesqc/PowerTamer'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      # Writes the `renderrail-site` branch only. `main` and `dev` are protected by the
+      # repository ruleset (pull request required, no bypass).
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          package_json_file: apps/ui/package.json
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+          cache-dependency-path: apps/ui/pnpm-lock.yaml
+      - name: Install frontend dependencies
+        run: pnpm --dir apps/ui install --frozen-lockfile
+      - name: Build the browser preview
+        env:
+          PT_RENDERRAIL_BASE: /${{ github.event.repository.name }}/
+        run: pnpm --dir apps/ui run build:renderrail
+      - name: Publish to the renderrail-site branch
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        working-directory: target/renderrail
+        run: |
+          # One orphan commit each time: the branch holds only the latest site.
+          git init -q -b renderrail-site
+          git add -A
+          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+            commit -q -m "RenderRail browser preview from ${GITHUB_SHA}"
+          git push -q --force "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" HEAD:renderrail-site

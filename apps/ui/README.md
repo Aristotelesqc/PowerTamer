@@ -389,7 +389,10 @@ maps: the inspection then gives the box, computed layout and selectors with `sou
 
 ## Harness gallery (development only)
 
-`pnpm --dir apps/ui dev`, then open `http://localhost:1420/harness/` (`?lang=en` for English). The gallery is
+`pnpm --dir apps/ui dev`, then open `http://localhost:1420/harness/` (`?lang=en` for English), or open the published
+browser preview at <https://aristotelesqc.github.io/PowerTamer/harness/> (#455), rebuilt from `dev` on every merge and
+marked "Browser preview": browser rendering on simulated data, never native evidence. `pnpm test:geometry -- --site
+<dir>` runs contracts against a built preview (`pnpm build:renderrail`); CI runs the two workbench contracts on it. The gallery is
 the RenderRail workbench (#323): a full-width toolbar of two fixed rows, a navigation panel, the stage with the inspected render
 in its own frame, and a tools panel. It adds:
 

@@ -52,6 +52,18 @@
 
 .rr-workbench .rr-title { font: var(--rr-text-title); }
 
+/* The browser preview's permanent host mark (#455): outlined, not colour alone. */
+.rr-workbench .rr-badge {
+  flex: none;
+  padding: 0 var(--rr-space-2);
+  border: 1px solid var(--rr-outline);
+  border-radius: var(--rr-radius-s);
+  color: var(--rr-on-secondary-container);
+  background: var(--rr-secondary-container);
+  font: var(--rr-text-label);
+  line-height: 20px;
+}
+
 .rr-workbench .rr-group,
 .rr-workbench .rr-toolbar-end {
   display: flex;

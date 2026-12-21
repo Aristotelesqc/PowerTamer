@@ -115,9 +115,11 @@
     return () => observer.disconnect();
   });
 
-  const src = $derived(mode === 'lab' ? `/harness/lab.html?lang=${locale}`
-    : mode === 'app' ? `/scripts/fixtures/settings-pages.html?simulated=true&system=${locale}&scenario=${scenario}`
-    : `/?preview=primitives&lang=${locale}`);
+  // Paths under Vite's base: "/" on the dev server, the Pages path on the browser preview (#455).
+  const base = import.meta.env.BASE_URL;
+  const src = $derived(mode === 'lab' ? `${base}harness/lab.html?lang=${locale}`
+    : mode === 'app' ? `${base}scripts/fixtures/settings-pages.html?simulated=true&system=${locale}&scenario=${scenario}`
+    : `${base}harness/primitives.html?lang=${locale}`);
   const overlay = createOverlayController();
 
   // The overlay API takes a Playwright-like page; the preview frame stands in for it.
@@ -223,7 +225,9 @@
     const fromRoot = (entry: { file: string; line: number }) => ({ ...entry, file: `apps/ui/${entry.file}` });
     const viewport = { width: viewportInline, height: viewportBlock };
     // The frame's own address, not the toolbar's: the fixture keeps the open page in it.
-    const route = `${win.location.pathname}${win.location.search}`;
+    // Relative to the dev server root, so the copied command reproduces it from the
+    // browser preview too, whose pages live under the Pages base.
+    const route = `/${win.location.pathname.slice(win.location.pathname.startsWith(base) ? base.length : 1)}${win.location.search}`;
     inspected = {
       selector, description: description as unknown as Description, view: mode, route, scenario,
       lab: { component: labComponent, props: $state.snapshot(labValues[labComponent]) },
@@ -283,6 +287,8 @@
 
   // The commit comes from the dev server at copy time; without it, revision is null.
   async function revision(): Promise<{ commit: string | null; dirty: boolean | null } | null> {
+    // The browser preview is static: its build records the commit it was built from.
+    if (__PT_RENDERRAIL_SITE__) return __PT_RENDERRAIL_REVISION__;
     try {
       const response = await fetch('/__renderrail/revision', { cache: 'no-store' });
       return response.ok ? await response.json() : null;
@@ -375,6 +381,12 @@
         title={text('preview-harness-panel-start')} onclick={() => (startOpen = !startOpen)}
       >{@render panelIcon('start')}</button>
       <h1 class="rr-title">{text('preview-harness-title')}</h1>
+      {#if __PT_RENDERRAIL_SITE__}
+        <!-- Browser rendering on simulated data: never native evidence (#455, #333). -->
+        <span class="rr-badge" data-rr-host="browser-preview" title={text('preview-harness-browser-preview-detail')}>
+          {text('preview-harness-browser-preview')}
+        </span>
+      {/if}
 
       <div class="rr-segmented" role="group" aria-label={text('preview-harness-modes')}>
         <button type="button" aria-pressed={mode === 'preview'} data-rr-control="mode-preview" onclick={() => (mode = 'preview')}>{@render check()}{text('preview-harness-mode-preview')}</button>
