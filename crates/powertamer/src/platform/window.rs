@@ -656,18 +656,24 @@ impl WindowContext<'_> {
         }
     }
 
-    /// Admits a local stop and releases the `core` borrow before returning, so the caller can
-    /// run the quit routine, which borrows `core` mutably. Matching directly on
-    /// `self.core.borrow().quit.admit_local(req)` keeps that borrow alive through the match arms
-    /// and aborts the release core on every tray Quit and `WM_CLOSE` (#448).
-    fn admit_local_quit(&self, req: crate::quit::QuitRequest) -> crate::quit::LocalAdmission {
-        self.core.borrow().quit.admit_local(req)
+    fn admit_and_run_local_quit(&self, hwnd: HWND, req: crate::quit::QuitRequest) -> LRESULT {
+        self.admit_and_run_local_quit_with(hwnd, req, Self::execute_quit)
     }
 
-    fn admit_and_run_local_quit(&self, hwnd: HWND, req: crate::quit::QuitRequest) -> LRESULT {
-        let admission = self.admit_local_quit(req);
+    /// Admits a local stop, then runs `run_quit` for a fresh admission. The admission is bound
+    /// before the `match` so the `core` borrow ends before the quit routine borrows `core`
+    /// mutably; matching on `self.core.borrow().quit.admit_local(req)` keeps it alive through the
+    /// arms and aborts the release core (#448). `run_quit` is a parameter only so a test can stand
+    /// in for `execute_quit`, which closes the session's real settings window.
+    fn admit_and_run_local_quit_with(
+        &self,
+        hwnd: HWND,
+        req: crate::quit::QuitRequest,
+        run_quit: impl FnOnce(&Self, HWND) -> LRESULT,
+    ) -> LRESULT {
+        let admission = self.core.borrow().quit.admit_local(req);
         match admission {
-            crate::quit::LocalAdmission::RunNow => self.execute_quit(hwnd),
+            crate::quit::LocalAdmission::RunNow => run_quit(self, hwnd),
             crate::quit::LocalAdmission::AlreadyRunning => 0,
             crate::quit::LocalAdmission::AlreadyFinishing => {
                 if !self.quit_posted.replace(true) {
@@ -2445,17 +2451,17 @@ mod local_quit_tests {
         fn on_end_session_true(&mut self, _: &Logger) {}
 
         fn on_explicit_quit(&mut self, _: &Logger) -> crate::quit::MonitorOutcome {
-            unreachable!("admission alone never runs the quit routine")
+            unreachable!("the test closure stands in for the quit routine")
         }
 
         fn on_quit_refused(&mut self) {}
     }
 
-    /// #448: admitting a tray Quit or `WM_CLOSE` must leave `core` free for the quit routine's
-    /// `borrow_mut`. This test drives only the admission, because the routine itself closes the
-    /// real settings window of the session (`close_real_ui`).
+    /// #448: a tray Quit or `WM_CLOSE` must reach the quit routine with `core` free for its
+    /// `borrow_mut`. A closure stands in for `execute_quit`, which closes the session's real
+    /// settings window (`close_real_ui`).
     #[test]
-    fn local_quit_admission_releases_the_core_borrow() {
+    fn local_quit_runs_the_routine_with_core_free() {
         let dir = std::env::temp_dir()
             .join(powertamer_contracts::windows_pipe::new_instance_id().unwrap());
         std::fs::create_dir(&dir).unwrap();
@@ -2487,21 +2493,21 @@ mod local_quit_tests {
             log_path: None,
         };
 
+        let mut runs = 0;
         for req in [
             crate::quit::QuitRequest::tray_quit(),
             crate::quit::QuitRequest::unclassified_wm_close(),
         ] {
-            let admission = ctx.admit_local_quit(req);
-            assert!(
-                ctx.core.try_borrow_mut().is_ok(),
-                "the quit routine must be able to borrow core mutably after admission"
-            );
-            // The first stop runs the routine; the second joins the routine already running.
-            assert!(matches!(
-                admission,
-                crate::quit::LocalAdmission::RunNow | crate::quit::LocalAdmission::AlreadyRunning
-            ));
+            let result = ctx.admit_and_run_local_quit_with(std::ptr::null_mut(), req, |ctx, _| {
+                // Panics with `already borrowed` if the admission still holds `core` (#448).
+                let _core = ctx.core.borrow_mut();
+                runs += 1;
+                0
+            });
+            assert_eq!(result, 0);
         }
+        // The tray Quit runs the routine; the `WM_CLOSE` joins the routine already running.
+        assert_eq!(runs, 1);
 
         drop(ctx);
         drop(keep_awake_apply);
