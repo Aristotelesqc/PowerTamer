@@ -1774,6 +1774,7 @@ pub fn run(
         })
     };
     let (activate, activation) = tokio::sync::oneshot::channel();
+    let (updater_activate, updater_activation) = tokio::sync::oneshot::channel();
     let keep_awake_apply = Arc::new(platform::window::KeepAwakeApply::new(
         Arc::clone(&state.quit),
         logger.clone(),
@@ -1785,6 +1786,7 @@ pub fn run(
         &pool,
         &journal,
         uses_default_dirs && (update_lease_slot.is_some() || is_update_verify),
+        update_startup.rolled_back,
     ));
     let start_pipe = |state: &mut CoreState,
                       observer: &mut dyn platform::window::WindowObserver| {
@@ -1796,6 +1798,7 @@ pub fn run(
             refresh,
             window,
             Some(activation),
+            Some(updater_activation),
             logger.clone(),
             resident,
         );
@@ -1867,6 +1870,7 @@ pub fn run(
             state.section_tray_saved = Some(pipe.tray_saved.clone());
             keep_awake_ready.mark_ready();
             let _ = activate.send(link);
+            let _ = updater_activate.send(());
         }
         Ok(started)
     };

@@ -20,6 +20,7 @@ pub(crate) struct Resident {
     pool: Weak<MonitorWorkerPool>,
     journal: Weak<JournalWriter>,
     installed_default: bool,
+    rolled_back: bool,
 }
 
 impl Resident {
@@ -29,6 +30,7 @@ impl Resident {
             pool: Weak::new(),
             journal: Weak::new(),
             installed_default: false,
+            rolled_back: false,
         })
     }
 
@@ -36,15 +38,21 @@ impl Resident {
         self.installed_default
     }
 
+    pub(super) fn rolled_back(&self) -> bool {
+        self.rolled_back
+    }
+
     pub(crate) fn new(
         pool: &Arc<MonitorWorkerPool>,
         journal: &Arc<JournalWriter>,
         installed_default: bool,
+        rolled_back: bool,
     ) -> Self {
         Self {
             pool: Arc::downgrade(pool),
             journal: Arc::downgrade(journal),
             installed_default,
+            rolled_back,
         }
     }
 
@@ -128,6 +136,7 @@ mod tests {
             pool: Weak::new(),
             journal: Weak::new(),
             installed_default: false,
+            rolled_back: false,
         };
         assert!(!resident.can_handoff());
         assert_eq!(resident.gates(), GateInputs::UNKNOWN);

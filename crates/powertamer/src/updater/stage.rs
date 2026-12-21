@@ -103,7 +103,7 @@ pub(crate) fn staged_signature_path(build_dir: &Path) -> PathBuf {
     build_dir.join("manifest.json.minisig")
 }
 
-fn is_symlink_or_reparse(meta: &fs::Metadata) -> bool {
+pub(super) fn is_symlink_or_reparse(meta: &fs::Metadata) -> bool {
     if meta.file_type().is_symlink() {
         return true;
     }

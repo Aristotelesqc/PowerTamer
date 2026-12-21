@@ -39,6 +39,7 @@ async fn serve_resident(
         competitors,
         tray_updates,
         Arc::default(),
+        None,
     )
     .await
 }
@@ -875,6 +876,7 @@ fn verify_listener_serves_no_clients_before_commit() {
         Arc::new(TestApply(|_| unreachable!())),
         Some(pending),
         None,
+        None,
         logger,
     )
     .unwrap();
@@ -921,6 +923,7 @@ fn start_named_reports_the_bind_result_before_returning() {
             watch::channel(None).1,
             None,
             Arc::new(TestApply(|_| unreachable!())),
+            None,
             None,
             None,
             logger.clone(),
@@ -983,6 +986,7 @@ fn ordinary_stop_bounds_the_drain_and_fences_a_write_before_replacement() {
                 ApplyOutcome::Completed(Ok(()))
             }
         })),
+        None,
         None,
         None,
         logger,
@@ -1072,6 +1076,7 @@ fn ordinary_stop_disconnects_clients_and_drains_a_write_past_replacement() {
                 .unwrap();
             ApplyOutcome::Completed(Ok(()))
         })),
+        None,
         None,
         None,
         logger,
@@ -2454,4 +2459,67 @@ fn core_quit_stalled_joined_client_does_not_lose_responsive_reply() {
         },
     );
     driver.join().unwrap();
+}
+
+#[test]
+fn update_mode_patch_still_authorizes_sibling_keys() {
+    let dir = TempConfig::new();
+    let live = LiveRequest::new();
+    let mut store = live.store(Arc::new(dir.config()));
+    let service = Service::for_test_idle(dir.0.clone());
+    assert_eq!(service.reason("updates.set_mode"), None);
+    store.updater = Some(service);
+
+    let err = store
+        .patch(PatchParams {
+            section: "general".into(),
+            expected_revision: None,
+            profile_id: None,
+            patches: BTreeMap::from([
+                (
+                    "update_mode".into(),
+                    Patch::Override {
+                        value: json!("manual"),
+                    },
+                ),
+                (
+                    "tray_icon_enabled".into(),
+                    Patch::Override {
+                        value: json!(false),
+                    },
+                ),
+            ]),
+        })
+        .err()
+        .expect("multi-key patch containing tray_icon_enabled must fail closed");
+    assert_eq!(err.error_code, ErrorCode::ActionUnavailable);
+    assert_eq!(
+        err.details,
+        Some(json!({"unavailable_reason": TRAY_VISIBILITY_UNAVAILABLE}))
+    );
+
+    // Allowed sibling key with update_mode still succeeds.
+    assert!(
+        store
+            .patch(PatchParams {
+                section: "general".into(),
+                expected_revision: None,
+                profile_id: None,
+                patches: BTreeMap::from([
+                    (
+                        "update_mode".into(),
+                        Patch::Override {
+                            value: json!("manual"),
+                        },
+                    ),
+                    (
+                        "locale".into(),
+                        Patch::Override {
+                            value: json!("fr-CA"),
+                        },
+                    ),
+                ]),
+            })
+            .is_ok()
+    );
 }

@@ -244,6 +244,7 @@ impl Pipe {
         refresh: Option<SectionRefresh>,
         window: Window,
         lighting: Option<oneshot::Receiver<Option<LightingLink>>>,
+        updater_activate: Option<oneshot::Receiver<()>>,
         logger: Arc<Logger>,
         resident: Arc<Resident>,
     ) -> io::Result<Self> {
@@ -255,6 +256,7 @@ impl Pipe {
             refresh,
             window,
             lighting,
+            updater_activate,
             Some(resident),
             logger,
         )
@@ -269,6 +271,7 @@ impl Pipe {
         refresh: Option<SectionRefresh>,
         window: Window,
         lighting: Option<oneshot::Receiver<Option<LightingLink>>>,
+        updater_activate: Option<oneshot::Receiver<()>>,
         resident: Option<Arc<Resident>>,
         logger: Arc<Logger>,
     ) -> io::Result<Self> {
@@ -304,7 +307,7 @@ impl Pipe {
                                     RealStore::new(config, observations, refresh, window);
                                 store.stopping = worker_stopping;
                                 store.lighting = lighting;
-                                store.updater = resident.map(Service::new);
+                                store.updater = resident.map(Service::deferred);
                                 store
                             })
                             .await?;
@@ -317,6 +320,7 @@ impl Pipe {
                                 competitors,
                                 tray_updates,
                                 worker_ui_clients,
+                                updater_activate,
                             )
                             .await
                         },
@@ -371,6 +375,7 @@ impl Pipe {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn serve_resident(
     name: &str,
     session: Option<u32>,
@@ -379,24 +384,48 @@ async fn serve_resident(
     mut competitors: watch::Receiver<Option<ObservedContext>>,
     mut tray_updates: mpsc::UnboundedReceiver<TraySave>,
     ui_clients: UiClients,
+    updater_activate: Option<oneshot::Receiver<()>>,
 ) -> io::Result<()> {
     let publish_updates = async {
+        let has_updater = server.lock().unwrap().backend.updater.is_some();
+        if !has_updater {
+            return pending::<()>().await;
+        }
+        if let Some(ready) = updater_activate
+            && ready.await.is_err()
+        {
+            return pending::<()>().await;
+        }
+        let deferred = server.lock().unwrap().backend.updater.take();
+        let Some(mut service) = deferred else {
+            return pending::<()>().await;
+        };
+        if service.is_deferred() {
+            let Ok(activated) = tokio::task::spawn_blocking(move || {
+                service.activate();
+                service
+            })
+            .await
+            else {
+                return pending::<()>().await;
+            };
+            service = activated;
+        }
         let channels = {
             let mut state = server.lock().unwrap();
             let mode = state.backend.update_mode();
             let readable = state.backend.sections[&Section::General]
                 .unavailable
                 .is_none();
-            state.backend.updater.as_mut().map(|u| {
-                if readable {
-                    u.start(service::Request::Startup, mode)
-                }
-                (u.events.clone(), u.finished.take().unwrap())
-            })
+            if readable {
+                service.start(service::Request::Startup, mode);
+            }
+            let channels = (service.events.clone(), service.finished.take().unwrap());
+            state.backend.updater = Some(service);
+            state.publish_observation(Section::General);
+            channels
         };
-        let Some((mut events, mut finished)) = channels else {
-            return pending::<()>().await;
-        };
+        let (mut events, mut finished) = channels;
         loop {
             let result = race(events.changed(), finished.recv()).await;
             let mut state = server.lock().unwrap();
@@ -896,8 +925,10 @@ impl Sections for RealStore {
             if let Some(reason) = service.reason("updates.set_mode") {
                 return Err(unavailable(reason));
             }
-            if params.patches.contains_key("tray_icon_enabled") {
-                return Err(unavailable(TRAY_VISIBILITY_UNAVAILABLE));
+            let mut remaining = params.patches.clone();
+            remaining.remove("update_mode");
+            if !remaining.is_empty() {
+                authorize_patch(section, &remaining)?;
             }
         } else {
             authorize_patch(section, &params.patches)?;
