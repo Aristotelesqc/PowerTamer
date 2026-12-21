@@ -54,7 +54,12 @@ pub(super) fn matches_candidate(
         })
 }
 
-fn cleanup_stale_supervisor(data: &Path) {
+pub(super) fn cleanup_stale_supervisor(data: &Path, install: &Path) {
+    // A normal launch without a transaction never calls load_tx. Apply the
+    // same junction checks before removing even a single stale file.
+    if tx::validate_roots(data, install).is_err() {
+        return;
+    }
     let _ = std::fs::remove_file(tx::supervisor_exe_path(data));
     let _ = std::fs::remove_dir(tx::supervisor_dir(data));
 }
@@ -71,6 +76,9 @@ pub(crate) fn enter(
     uses_default_dirs: bool,
 ) -> Result<Option<UpdateLease>, ExitCode> {
     if let Some(id) = &args.verify_tx_id {
+        if !uses_default_dirs {
+            return Err(ExitCode::FAILURE);
+        }
         let data = crate::paths::default_data_dir().map_err(|_| ExitCode::FAILURE)?;
         let lock = UpdateLock::open(&data);
         if !matches!(lock.acquire_shared(), Err(LockError::Held))
@@ -80,9 +88,8 @@ pub(crate) fn enter(
         }
         return Ok(None);
     }
-    if !uses_default_dirs {
-        return Ok(None);
-    }
+    // Custom config, journal or log paths do not isolate installed binaries.
+    // Portable binaries are excluded by the registered image comparison below.
     let data = crate::paths::default_data_dir().map_err(|_| ExitCode::FAILURE)?;
     let Some(root) = registered_root(&data) else {
         return Ok(None);
@@ -98,7 +105,7 @@ pub(crate) fn enter(
             .try_exists()
             .map_err(|_| ExitCode::FAILURE)?
         {
-            cleanup_stale_supervisor(&data);
+            cleanup_stale_supervisor(&data, &root);
             return Ok(Some(shared));
         }
         drop(shared);
@@ -130,7 +137,7 @@ pub(crate) fn enter(
                 {
                     return Err(ExitCode::FAILURE);
                 }
-                cleanup_stale_supervisor(&data);
+                cleanup_stale_supervisor(&data, &root);
                 return Ok(Some(shared));
             }
             Err(LockError::Held) if retries_left > 0 => {

@@ -1148,6 +1148,17 @@ mod tests {
             &loaded.to_version,
         ));
 
+        for (id, phase) in [
+            ("different", TxPhase::Verifying),
+            (loaded.tx_id.as_str(), TxPhase::Committed),
+        ] {
+            assert!(!crate::updater::startup::matches_candidate(
+                &loaded,
+                id,
+                phase,
+                &loaded.to_version
+            ));
+        }
         rollback_to_prev(&mut loaded, &tx_file).unwrap();
         assert_eq!(
             fs::read(join_rel(&install_verbatim, "powertamer.exe")).unwrap(),
@@ -1156,6 +1167,37 @@ mod tests {
         assert!(!join_rel(&install_verbatim, CLI_PATH).exists());
         assert!(!tx_file.exists());
         assert_untouched_non_program_files(&install_verbatim);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn stale_supervisor_cleanup_never_follows_a_junction() {
+        let root = TempDir::new("stale-supervisor");
+        let data = root.0.join("data");
+        let install = root.0.join("install");
+        let outside = root.0.join("other");
+        for dir in [&install, &outside, &updates_dir(&data)] {
+            fs::create_dir_all(dir).unwrap();
+        }
+        let other = outside.join("powertamer.exe");
+        fs::write(&other, OLD_CORE).unwrap();
+        let link = supervisor_dir(&data);
+        assert!(
+            std::process::Command::new("cmd")
+                .args(["/C", "mklink", "/J"])
+                .arg(&link)
+                .arg(&outside)
+                .status()
+                .unwrap()
+                .success()
+        );
+        crate::updater::startup::cleanup_stale_supervisor(&data, &install);
+        assert_eq!(fs::read(other).unwrap(), OLD_CORE);
+        fs::remove_dir(&link).unwrap();
+        fs::create_dir(&link).unwrap();
+        fs::write(supervisor_exe_path(&data), OLD_CORE).unwrap();
+        crate::updater::startup::cleanup_stale_supervisor(&data, &install);
+        assert!(!link.exists());
     }
 
     #[cfg(windows)]
