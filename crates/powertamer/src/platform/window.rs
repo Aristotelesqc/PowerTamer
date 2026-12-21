@@ -656,8 +656,17 @@ impl WindowContext<'_> {
         }
     }
 
+    /// Admits a local stop and releases the `core` borrow before returning, so the caller can
+    /// run the quit routine, which borrows `core` mutably. Matching directly on
+    /// `self.core.borrow().quit.admit_local(req)` keeps that borrow alive through the match arms
+    /// and aborts the release core on every tray Quit and `WM_CLOSE` (#448).
+    fn admit_local_quit(&self, req: crate::quit::QuitRequest) -> crate::quit::LocalAdmission {
+        self.core.borrow().quit.admit_local(req)
+    }
+
     fn admit_and_run_local_quit(&self, hwnd: HWND, req: crate::quit::QuitRequest) -> LRESULT {
-        match self.core.borrow().quit.admit_local(req) {
+        let admission = self.admit_local_quit(req);
+        match admission {
             crate::quit::LocalAdmission::RunNow => self.execute_quit(hwnd),
             crate::quit::LocalAdmission::AlreadyRunning => 0,
             crate::quit::LocalAdmission::AlreadyFinishing => {
@@ -2397,5 +2406,106 @@ mod autostart_tests {
             assert!(state.collect());
             assert_eq!(state.notice_key(), Some(key));
         }
+    }
+}
+
+#[cfg(test)]
+mod local_quit_tests {
+    use super::*;
+
+    struct Observer;
+
+    impl WindowObserver for Observer {
+        fn on_window_ready(
+            &mut self,
+            _: &Logger,
+            _: bool,
+            _: WindowNotifier,
+        ) -> Vec<WindowCommand> {
+            Vec::new()
+        }
+
+        fn on_observation(
+            &mut self,
+            _: &Logger,
+            _: &CoreState,
+            _: Observation,
+        ) -> Vec<WindowCommand> {
+            Vec::new()
+        }
+
+        fn on_sync_lock_timer(&mut self, _: &Logger, _: &CoreState) -> Vec<WindowCommand> {
+            Vec::new()
+        }
+
+        fn on_sync_restore_timer(&mut self) -> Vec<WindowCommand> {
+            Vec::new()
+        }
+
+        fn on_end_session_true(&mut self, _: &Logger) {}
+
+        fn on_explicit_quit(&mut self, _: &Logger) -> crate::quit::MonitorOutcome {
+            unreachable!("admission alone never runs the quit routine")
+        }
+
+        fn on_quit_refused(&mut self) {}
+    }
+
+    /// #448: admitting a tray Quit or `WM_CLOSE` must leave `core` free for the quit routine's
+    /// `borrow_mut`. This test drives only the admission, because the routine itself closes the
+    /// real settings window of the session (`close_real_ui`).
+    #[test]
+    fn local_quit_admission_releases_the_core_borrow() {
+        let dir = std::env::temp_dir()
+            .join(powertamer_contracts::windows_pipe::new_instance_id().unwrap());
+        std::fs::create_dir(&dir).unwrap();
+        let logger = Arc::new(Logger::open(&dir).unwrap());
+        let mut core = CoreState::default();
+        let mut observer = Observer;
+        let keep_awake_apply = Arc::new(KeepAwakeApply::new(Arc::default(), logger.clone()));
+        let ctx = WindowContext {
+            logger: &logger,
+            core: RefCell::new(&mut core),
+            observer: RefCell::new(&mut observer),
+            notifier: keep_awake_apply.notifier.clone(),
+            taskbar_created_msg: 0,
+            registrations: Registrations::default(),
+            window_destroyed: Cell::new(false),
+            quit_posted: Cell::new(false),
+            panicked: Cell::new(false),
+            keep_awake_language_pending: Cell::new(false),
+            language: Cell::new(WindowLanguage::startup(None, || None)),
+            tray: Presentation::default(),
+            tray_appearance_pending: Cell::new(false),
+            open_tray_menu: RefCell::default(),
+            tray_menu_query: RefCell::default(),
+            autostart_change: RefCell::default(),
+            ui_launch_notice: Cell::new(None),
+            keep_awake_toggle: RefCell::new(None),
+            keep_awake_apply: keep_awake_apply.clone(),
+            section_pipe: RefCell::default(),
+            log_path: None,
+        };
+
+        for req in [
+            crate::quit::QuitRequest::tray_quit(),
+            crate::quit::QuitRequest::unclassified_wm_close(),
+        ] {
+            let admission = ctx.admit_local_quit(req);
+            assert!(
+                ctx.core.try_borrow_mut().is_ok(),
+                "the quit routine must be able to borrow core mutably after admission"
+            );
+            // The first stop runs the routine; the second joins the routine already running.
+            assert!(matches!(
+                admission,
+                crate::quit::LocalAdmission::RunNow | crate::quit::LocalAdmission::AlreadyRunning
+            ));
+        }
+
+        drop(ctx);
+        drop(keep_awake_apply);
+        drop(logger);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }
