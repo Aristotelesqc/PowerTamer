@@ -17,7 +17,7 @@ unic-langid = "=0.9.6"
 minisign-verify = "=0.3.2"
 serde = { version = "=1.0.230", features = ["derive"] }
 serde_json = { version = "=1.0.157", features = ["raw_value"] }
-tokio = { version = "=1.54.1", features = ["rt", "sync", "time"] }
+tokio = { version = "=1.54.2", features = ["rt", "sync", "time"] }
 # Reads the update archive (ADR 0009 §3): stored and deflate entries only, pure-Rust inflate.
 zip = { version = "=9.10.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
@@ -53,7 +53,6 @@ windows-sys = { version = "0.61", features = [
     "Win32_System_IO",
     "Win32_System_JobObjects",
     "Win32_System_LibraryLoader",
-    "Win32_System_Pipes",
     "Win32_System_Power",
     "Win32_System_Registry",
     "Win32_System_RemoteDesktop",
