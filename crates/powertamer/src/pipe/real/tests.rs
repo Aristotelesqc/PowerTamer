@@ -2067,13 +2067,28 @@ fn core_quit_descriptor_and_invalid_requests() {
                 "unknown_action"
             );
 
-            // Updater-owned quit reports update_in_progress on status descriptor and rejects pipe.
+            // Updater-owned stop (ADR 0038 §3): the Status descriptor stays allowed because a
+            // plain user quit joins it; an installer stop or a `require_clean` quit is refused.
             let updater_coord = Arc::new(crate::quit::Coordinator::default());
             let _wait = updater_coord.request_updater(true, |_| true).unwrap();
-            assert_eq!(
-                updater_coord.pipe_quit_availability(),
-                Err("update_in_progress")
-            );
+            assert_eq!(updater_coord.pipe_quit_availability(), Ok(()));
+            for params in [
+                crate::quit::QuitParams {
+                    require_clean: false,
+                    installer_stop: true,
+                },
+                crate::quit::QuitParams {
+                    require_clean: true,
+                    installer_stop: false,
+                },
+            ] {
+                assert_eq!(
+                    updater_coord
+                        .request_pipe(params, |_| panic!("must not post"))
+                        .err(),
+                    Some(crate::quit::QuitRefusal::UpdateInProgress)
+                );
+            }
 
             // Late core.quit in Phase::Finishing reports quit_in_progress.
             let _ticket = coord_for_client

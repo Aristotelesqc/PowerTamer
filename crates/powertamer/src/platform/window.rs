@@ -322,10 +322,11 @@ impl KeepAwakeApply {
             .pending_updater
             .lock()
             .unwrap_or_else(|p| p.into_inner());
-        if slot.as_ref().is_some_and(|(id, _)| *id == attempt) {
-            slot.take().map(|(_, handoff)| handoff)
-        } else {
-            None
+        // A payload of another attempt is stale: drop it, which closes its reply channel (the
+        // updater reports `update_in_progress`) and releases its `staging.lock`.
+        match slot.take() {
+            Some((id, handoff)) if id == attempt => Some(handoff),
+            _ => None,
         }
     }
 
@@ -819,7 +820,7 @@ impl WindowContext<'_> {
         handoff: crate::updater::handoff::PendingUpdaterHandoff,
     ) -> LRESULT {
         use crate::core::KeepAwakeQuitHook as _;
-        use crate::updater::handoff::{HandoffResult, Phase2Outcome, phase2_handoff};
+        use crate::updater::handoff::{HandoffResult, LockLost, Phase2Outcome, phase2_handoff};
         use crate::updater::install::{InstallRefusal, SupervisorKeepAwakeHook, spawn_supervisor};
         use crate::updater::install_env::other_session_active;
         use crate::updater::lock::{LockError, UpdateLock, update_lock_path};
@@ -830,9 +831,11 @@ impl WindowContext<'_> {
         self.cancel_tray_menu(hwnd, true);
         let refused_before_routine =
             |reply: tokio::sync::oneshot::Sender<HandoffResult>, refusal: InstallRefusal| {
-                let _ = reply.send(HandoffResult::Refused(refusal));
+                // Resolve the attempt before answering the updater, so no new request races it.
                 // A plain user quit that joined becomes that quit and exits (ADR 0038 §3, D2).
-                if self.core.borrow().quit.abandon_updater_before_routine() {
+                let joined = self.core.borrow().quit.abandon_updater_before_routine();
+                let _ = reply.send(HandoffResult::Refused(refusal));
+                if joined {
                     return self.execute_quit(hwnd);
                 }
                 self.refresh_tray(hwnd, Refresh::StateChanged);
@@ -972,8 +975,9 @@ impl WindowContext<'_> {
             }
             Phase2Outcome::ExitWithoutSupervisor(mut refusal, lost) => {
                 let (cause, os_error) = match lost {
-                    LockError::Held => ("sharing_violation", 0u64),
-                    LockError::Io { code } => ("io_error", u64::from(code)),
+                    LockLost::Lock(LockError::Held) => ("sharing_violation", 0u64),
+                    LockLost::Lock(LockError::Io { code }) => ("io_error", u64::from(code)),
+                    LockLost::SessionEnd => ("session_end", 0u64),
                 };
                 let holders = update_lock_path(&handoff.inputs.data_dir);
                 let holders = crate::updater::lock::lock_holders(&holders).join(",");

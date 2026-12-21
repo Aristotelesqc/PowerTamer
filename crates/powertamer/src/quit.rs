@@ -407,21 +407,12 @@ impl Coordinator {
                     receiver,
                 })
             }
-            Phase::Restoring {
-                updater_owned,
-                requirement,
-                replies,
-                ..
-            } => {
-                if !*updater_owned {
-                    return Err(QuitRefusal::Finishing);
-                }
-                *requirement = requirement.relax(req.requirement);
-                Ok(UpdaterQuitWait {
-                    requirement: req.requirement,
-                    receiver: replies.subscribe(),
-                })
+            // One updater attempt at a time: a second request would carry a handoff that no
+            // message runs (ADR 0038 §3).
+            Phase::Restoring { updater_owned, .. } if *updater_owned => {
+                Err(QuitRefusal::UpdateInProgress)
             }
+            Phase::Restoring { .. } => Err(QuitRefusal::Finishing),
             Phase::Finishing => Err(QuitRefusal::Finishing),
         }
     }

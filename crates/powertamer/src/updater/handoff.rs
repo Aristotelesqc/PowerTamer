@@ -43,14 +43,46 @@ const SHARED_REACQUIRE_DELAY: Duration = Duration::from_millis(50);
 
 /// Polls for the shared lease without blocking on it. Nothing is written and no binary is
 /// touched meanwhile; the core is still draining.
-fn reacquire_shared(lock: &UpdateLock, budget: Duration) -> Result<UpdateLease, LockError> {
+fn reacquire_shared(lock: &UpdateLock, budget: Duration) -> Result<UpdateLease, LockLost> {
+    reacquire_shared_with(lock, budget, session_ending)
+}
+
+fn reacquire_shared_with(
+    lock: &UpdateLock,
+    budget: Duration,
+    session_ending: impl Fn() -> bool,
+) -> Result<UpdateLease, LockLost> {
     let deadline = Instant::now() + budget;
     loop {
         match lock.acquire_shared() {
             Ok(shared) => return Ok(shared),
+            Err(_) if session_ending() => return Err(LockLost::SessionEnd),
             Err(_) if Instant::now() < deadline => std::thread::sleep(SHARED_REACQUIRE_DELAY),
-            Err(err) => return Err(err),
+            Err(err) => return Err(LockLost::Lock(err)),
         }
+    }
+}
+
+/// Why Phase 2 could not take the shared lease back (logged as `update_lock_lost`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum LockLost {
+    Lock(LockError),
+    /// Windows is ending the session; the polling stops at once (ADR 0038 §3).
+    SessionEnd,
+}
+
+/// Whether Windows is shutting down or signing out. Read without the message loop, which is
+/// busy with the handoff, so nothing re-enters the window procedure.
+fn session_ending() -> bool {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_SHUTTINGDOWN};
+        // SAFETY: GetSystemMetrics has no preconditions.
+        unsafe { GetSystemMetrics(SM_SHUTTINGDOWN) != 0 }
+    }
+    #[cfg(not(windows))]
+    {
+        false
     }
 }
 
@@ -169,7 +201,7 @@ pub(crate) enum Phase2Outcome {
     /// Phase 2 failed and shared `update.lock` could not be taken back within
     /// [`SHARED_REACQUIRE_BUDGET`]; log `update_lock_lost` with the cause and exit without a
     /// supervisor. The holder is never assumed to restart PowerTamer (ADR 0038 §3, D1).
-    ExitWithoutSupervisor(InstallRefusal, LockError),
+    ExitWithoutSupervisor(InstallRefusal, LockLost),
 }
 
 /// Executes Phase 2 on the window thread after worker drain and `powertamer-ui.exe` exit.
@@ -509,8 +541,8 @@ mod tests {
         let exclusive = lock.acquire_exclusive().unwrap();
         let started = Instant::now();
         assert_eq!(
-            reacquire_shared(&lock, Duration::from_millis(120)).err(),
-            Some(LockError::Held)
+            reacquire_shared_with(&lock, Duration::from_millis(120), || false).err(),
+            Some(LockLost::Lock(LockError::Held))
         );
         assert!(started.elapsed() >= Duration::from_millis(120));
         drop(exclusive);
@@ -521,13 +553,23 @@ mod tests {
             std::thread::sleep(Duration::from_millis(60));
             drop(exclusive);
         });
-        assert!(reacquire_shared(&lock, Duration::from_secs(2)).is_ok());
+        assert!(reacquire_shared_with(&lock, Duration::from_secs(2), || false).is_ok());
         release.join().unwrap();
+
+        // Session end stops the polling at once instead of using the whole budget.
+        let exclusive = lock.acquire_exclusive().unwrap();
+        let started = Instant::now();
+        assert_eq!(
+            reacquire_shared_with(&lock, Duration::from_secs(5), || true).err(),
+            Some(LockLost::SessionEnd)
+        );
+        assert!(started.elapsed() < Duration::from_secs(1));
+        drop(exclusive);
 
         fake.set_fail_io(true);
         assert!(matches!(
-            reacquire_shared(&lock, Duration::from_millis(60)),
-            Err(LockError::Io { .. })
+            reacquire_shared_with(&lock, Duration::from_millis(60), || false),
+            Err(LockLost::Lock(LockError::Io { .. }))
         ));
     }
     use crate::updater::{
