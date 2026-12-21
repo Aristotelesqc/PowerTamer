@@ -287,6 +287,10 @@ impl KeepAwakeApply {
         }
     }
 
+    pub(crate) fn mark_ready(&self) {
+        self.queue.set_ready(true);
+    }
+
     fn close(&self) {
         self.queue.set_ready(false);
         self.notifier.clear();
@@ -344,7 +348,9 @@ pub enum WindowCommand {
 
 /// Callback interface allowing core modules to react to window events without blocking `WndProc`.
 pub trait WindowObserver {
-    /// Called immediately after notification registration on the hidden window.
+    fn set_lighting(&mut self, _lighting: Option<crate::lighting::runtime::LightingHandle>) {}
+
+    /// Called after registration and any pending update commit.
     fn on_window_ready(
         &mut self,
         logger: &Logger,
@@ -1159,7 +1165,7 @@ pub(crate) fn run_event_loop(
     log_path: Option<&Path>,
     language: WindowLanguage,
     keep_awake_apply: Arc<KeepAwakeApply>,
-    on_ready: impl FnOnce(&mut CoreState) -> Option<Pipe>,
+    on_ready: impl FnOnce(&mut CoreState, &mut dyn WindowObserver) -> Result<Option<Pipe>, &'static str>,
 ) -> Result<u8, &'static str> {
     // UI Automation and ShellExecute share this STA across every popup and nested dispatch.
     let _com = MessageThreadCom::enter();
@@ -1271,24 +1277,33 @@ pub(crate) fn run_event_loop(
     let ctx_ref = unsafe { &*ctx_ptr };
     ctx_ref.registrations.register(hwnd, logger);
     let display_registered = ctx_ref.registrations.display_state.get() != 0;
-    let init_cmds =
-        ctx_ref
-            .observer
-            .borrow_mut()
-            .on_window_ready(logger, display_registered, notifier.clone());
-    apply_window_commands(hwnd, logger, &init_cmds);
-    ctx_ref.refresh_tray(hwnd, Refresh::StateChanged);
-    if !ctx_ref.quit_posted.get() {
+    // Do not arm policy timers, publish a tray icon or pump any messages until
+    // the candidate has explicit confirmation of its durable update commit.
+    let mut loop_result = if ctx_ref.quit_posted.get() {
+        Err("startup_interrupted")
+    } else {
+        on_ready(
+            &mut ctx_ref.core.borrow_mut(),
+            *ctx_ref.observer.borrow_mut(),
+        )
+        .map(|pipe| {
+            ctx_ref.section_pipe.replace(pipe);
+        })
+    };
+    if loop_result.is_ok() {
+        let init_cmds = ctx_ref.observer.borrow_mut().on_window_ready(
+            logger,
+            display_registered,
+            notifier.clone(),
+        );
+        apply_window_commands(hwnd, logger, &init_cmds);
+        ctx_ref.refresh_tray(hwnd, Refresh::StateChanged);
         keep_awake_apply.queue.set_ready(true);
-        ctx_ref
-            .section_pipe
-            .replace(on_ready(&mut ctx_ref.core.borrow_mut()));
     }
 
     // SAFETY: MSG is a plain C struct where zeroed initialization is valid.
     let mut msg: MSG = unsafe { std::mem::zeroed() };
-    let mut loop_result = Ok(());
-    loop {
+    while loop_result.is_ok() {
         // SAFETY: msg is a valid writable MSG; null hwnd retrieves all thread messages including WM_QUIT.
         let ret = unsafe { GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) };
         if ret == 0 {
@@ -2245,9 +2260,9 @@ fn failed_window_initialization_never_opens_pipe_admission() {
         None,
         WindowLanguage::startup(None, || None),
         window.clone(),
-        |_| {
+        |_, _| {
             started.set(true);
-            None
+            Ok(None)
         },
     );
     unregister_class(&class_name, module, &logger);

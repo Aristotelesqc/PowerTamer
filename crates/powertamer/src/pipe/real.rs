@@ -239,7 +239,7 @@ impl Pipe {
         competitors: watch::Receiver<Option<ObservedContext>>,
         refresh: Option<SectionRefresh>,
         window: Window,
-        lighting: Option<LightingLink>,
+        lighting: Option<oneshot::Receiver<Option<LightingLink>>>,
         logger: Arc<Logger>,
     ) -> io::Result<Self> {
         Self::start_named(
@@ -262,7 +262,7 @@ impl Pipe {
         competitors: watch::Receiver<Option<ObservedContext>>,
         refresh: Option<SectionRefresh>,
         window: Window,
-        lighting: Option<LightingLink>,
+        lighting: Option<oneshot::Receiver<Option<LightingLink>>>,
         logger: Arc<Logger>,
     ) -> io::Result<Self> {
         let (stop, stopped) = oneshot::channel();
@@ -284,6 +284,14 @@ impl Pipe {
                 let (result, ending_session) = runtime.block_on(async {
                     match race(
                         async move {
+                            // Bind the listener for readiness but never dispatch requests
+                            // before the supervisor has durably committed the verified build.
+                            let lighting = match lighting {
+                                Some(ready) => {
+                                    ready.await.map_err(|_| io::ErrorKind::Interrupted)?
+                                }
+                                None => None,
+                            };
                             let store = tokio::task::spawn_blocking(move || {
                                 let mut store =
                                     RealStore::new(config, observations, refresh, window);

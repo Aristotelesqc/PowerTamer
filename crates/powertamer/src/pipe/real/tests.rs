@@ -859,6 +859,44 @@ struct SlowLock {
 }
 
 #[test]
+fn verify_listener_serves_no_clients_before_commit() {
+    let dir = TempConfig::new();
+    let logger = Arc::new(Logger::open(&dir.0).unwrap());
+    let session = windows_pipe::session_id();
+    let id = windows_pipe::new_instance_id().unwrap();
+    let name = format!("{}.Test.{id}", windows_pipe::pipe_name(session));
+    let (activate, pending) = tokio::sync::oneshot::channel();
+    let pipe = Pipe::start_named(
+        (name.clone(), session),
+        None,
+        watch::channel(Observations::default()).1,
+        watch::channel(None).1,
+        None,
+        Arc::new(TestApply(|_| unreachable!())),
+        Some(pending),
+        logger,
+    )
+    .unwrap();
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    runtime.block_on(async {
+        let mut handshake = Box::pin(connect(&name));
+        assert!(
+            tokio::time::timeout(Duration::from_millis(50), &mut handshake)
+                .await
+                .is_err()
+        );
+        assert!(activate.send(None).is_ok());
+        let _client = tokio::time::timeout(TEST_DEADLINE, handshake)
+            .await
+            .unwrap();
+    });
+    pipe.stop(false);
+}
+
+#[test]
 fn start_named_reports_the_bind_result_before_returning() {
     let dir = TempConfig::new();
     let logger = Arc::new(Logger::open(&dir.0).unwrap());

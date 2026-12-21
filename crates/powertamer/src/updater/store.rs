@@ -91,6 +91,22 @@ struct Channels {
     dev: ChannelMarks,
 }
 
+/// A build recorded as `previous` in `updates\state.json` (ADR 0025 §3).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct StoredBuildRef {
+    pub(crate) version: String,
+    pub(crate) label: String,
+    pub(crate) channel: String,
+}
+
+impl StoredBuildRef {
+    fn is_valid(&self) -> bool {
+        SemVer::parse(&self.version).is_some()
+            && !self.label.is_empty()
+            && matches!(self.channel.as_str(), "stable" | "dev")
+    }
+}
+
 /// Fields that a later schema 1 build adds are ignored, so an older build can still read the
 /// file after a downgrade.
 #[derive(Debug, Serialize, Deserialize)]
@@ -99,6 +115,10 @@ struct StoredState {
     #[serde(deserialize_with = "present")]
     last_checked_at_utc: Option<String>,
     channels: Channels,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    previous: Option<StoredBuildRef>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    failed_auto_version: Option<String>,
 }
 
 /// What `state.json` holds.
@@ -107,6 +127,11 @@ pub(crate) struct PersistedState {
     pub(crate) last_checked_at_utc: Option<String>,
     stable: State,
     dev: State,
+    /// The build that ran immediately before the current one (ADR 0025 §3).
+    pub(crate) previous: Option<StoredBuildRef>,
+    /// Target version whose startup check failed and rolled back, suppressing auto-apply retry
+    /// loops (ADR 0009 §3 step 5).
+    pub(crate) failed_auto_version: Option<String>,
 }
 
 impl PersistedState {
@@ -136,6 +161,11 @@ impl PersistedState {
             .is_none_or(valid_timestamp)
             && ChannelMarks::from(&self.stable).is_valid()
             && ChannelMarks::from(&self.dev).is_valid()
+            && self.previous.as_ref().is_none_or(StoredBuildRef::is_valid)
+            && self
+                .failed_auto_version
+                .as_deref()
+                .is_none_or(|version| SemVer::parse(version).is_some())
     }
 
     fn from_json(bytes: &[u8]) -> Result<Self, StoreError> {
@@ -159,6 +189,8 @@ impl PersistedState {
             last_checked_at_utc: stored.last_checked_at_utc,
             stable: stored.channels.stable.into(),
             dev: stored.channels.dev.into(),
+            previous: stored.previous,
+            failed_auto_version: stored.failed_auto_version,
         };
         if state.is_valid() {
             Ok(state)
@@ -175,6 +207,8 @@ impl PersistedState {
                 stable: (&self.stable).into(),
                 dev: (&self.dev).into(),
             },
+            previous: self.previous.clone(),
+            failed_auto_version: self.failed_auto_version.clone(),
         };
         let mut text =
             serde_json::to_string_pretty(&stored).expect("updater state always serializes");
@@ -391,5 +425,43 @@ mod tests {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(&path, b"{\"schema_version\": 1").unwrap();
         assert!(matches!(load(&path), Err(StoreError::Malformed)));
+    }
+
+    #[test]
+    fn round_trips_previous_and_failed_auto_version_and_rejects_malformed() {
+        let dir = TempDir::new("extended");
+        let path = state_path(&dir.0);
+        let mut state = sample();
+        state.previous = Some(StoredBuildRef {
+            version: "0.1.0-dev.5+abc1234".into(),
+            label: "v0.1.0-dev.5".into(),
+            channel: "dev".into(),
+        });
+        state.failed_auto_version = Some("0.1.0-dev.7+0123456".into());
+        save(&path, &state).unwrap();
+        assert_eq!(load(&path).unwrap(), state);
+
+        let mut bad_prev = sample();
+        bad_prev.previous = Some(StoredBuildRef {
+            version: "not-semver".into(),
+            label: "v".into(),
+            channel: "dev".into(),
+        });
+        assert!(matches!(save(&path, &bad_prev), Err(StoreError::Malformed)));
+
+        let mut bad_chan = sample();
+        bad_chan.previous = Some(StoredBuildRef {
+            version: "0.1.0".into(),
+            label: "v0.1.0".into(),
+            channel: "local".into(),
+        });
+        assert!(matches!(save(&path, &bad_chan), Err(StoreError::Malformed)));
+
+        let mut bad_failed = sample();
+        bad_failed.failed_auto_version = Some("bad".into());
+        assert!(matches!(
+            save(&path, &bad_failed),
+            Err(StoreError::Malformed)
+        ));
     }
 }

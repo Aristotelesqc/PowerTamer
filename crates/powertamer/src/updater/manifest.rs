@@ -203,7 +203,7 @@ impl Manifest {
 
 pub(super) const CLI_PATH: &str = "cli/pwrtmr.exe";
 
-fn valid_sha256(text: &str) -> bool {
+pub(super) fn valid_sha256(text: &str) -> bool {
     text.len() == 64 && text.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
@@ -215,7 +215,7 @@ fn valid_file_name(text: &str) -> bool {
 /// and `_`, so no folder, space, stream, wildcard or reserved character; no trailing dot; and no
 /// Windows device name (`CON`, `CONIN$`, `NUL`, `COM1` and the like, with or without an
 /// extension), on top of [`valid_relative_path`].
-fn valid_install_file_name(text: &str) -> bool {
+pub(super) fn valid_install_file_name(text: &str) -> bool {
     const DEVICES: [&str; 4] = ["con", "prn", "aux", "nul"];
     let stem = text
         .split('.')

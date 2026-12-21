@@ -192,6 +192,24 @@ pub(crate) fn digest(data: &[u8]) -> [u8; 32] {
     hasher.finish()
 }
 
+/// Streams `path` through SHA-256 and returns `(size_bytes, lowercase_hex_sha256)`.
+pub(crate) fn file_size_and_sha256(path: &std::path::Path) -> std::io::Result<(u64, String)> {
+    use std::io::Read;
+    let mut file = std::fs::File::open(path)?;
+    let mut hasher = Sha256::new()?;
+    let mut buf = vec![0u8; 64 * 1024];
+    let mut total: u64 = 0;
+    loop {
+        let read = file.read(&mut buf)?;
+        if read == 0 {
+            break;
+        }
+        total += read as u64;
+        hasher.update(&buf[..read]);
+    }
+    Ok((total, to_hex(&hasher.finish())))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
