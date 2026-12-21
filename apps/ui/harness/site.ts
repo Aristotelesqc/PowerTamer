@@ -3,8 +3,8 @@
 // core, for GitHub Pages. It is a browser preview: browser rendering on simulated data,
 // never native evidence (the 1:1 reference is the app's own webview, #333). The
 // production build (`vite build`) is unchanged and still emits no harness code.
-import { execFileSync } from 'node:child_process';
 import type { Plugin } from 'vite';
+import { readRevision } from './dev-revision.ts';
 
 export const SITE_MODE = 'renderrail';
 
@@ -26,17 +26,7 @@ export const SITE_PAGES = {
 // The commit the site was built from, for RenderRail's "Copy context" (the dev server
 // answers this at /__renderrail/revision instead). CI gives it in GITHUB_SHA.
 export function siteRevision(env: Record<string, string | undefined>, cwd: string): { commit: string | null; dirty: boolean | null } {
-  if (env.GITHUB_SHA) return { commit: env.GITHUB_SHA, dirty: false };
-  const git = (...args: string[]): string | null => {
-    try {
-      return execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
-    } catch {
-      return null;
-    }
-  };
-  const commit = git('rev-parse', 'HEAD');
-  const changes = commit === null ? null : git('--no-optional-locks', 'status', '--porcelain', '--untracked-files=no');
-  return { commit, dirty: changes === null ? null : changes.length > 0 };
+  return env.GITHUB_SHA ? { commit: env.GITHUB_SHA, dirty: false } : readRevision(cwd);
 }
 
 // The site's root page sends the visitor to the workbench. No script, so no CSP question.

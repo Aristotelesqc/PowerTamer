@@ -152,7 +152,7 @@
   // The preview mounts after the frame's load event (it imports lazily), so wait for it.
   function postLab(): void {
     if (mode !== 'lab') return;
-    frame?.contentWindow?.postMessage({ type: 'pt-lab', component: labComponent, props: $state.snapshot(labValues[labComponent]) }, '*');
+    frame?.contentWindow?.postMessage({ type: 'pt-lab', component: labComponent, props: $state.snapshot(labValues[labComponent]) }, location.origin);
   }
 
   // The lab frame announces itself once mounted, and again whenever a control changes.

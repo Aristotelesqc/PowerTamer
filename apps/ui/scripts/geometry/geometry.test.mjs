@@ -117,6 +117,17 @@ test('the RenderRail browser preview builds the development pages under the Page
   }
 });
 
+test('the workbench Components page renders like the application page', () => {
+  // The workbench frames harness/primitives.html on every host (#455): it needs the
+  // application page's solid window surface and its text-scale opt-in.
+  const app = readFileSync(new URL('../../index.html', import.meta.url), 'utf8');
+  const page = readFileSync(new URL('../../harness/primitives.html', import.meta.url), 'utf8');
+  for (const marker of ['data-backdrop="solid"', '<meta name="text-scale" content="scale" />']) {
+    assert.ok(app.includes(marker), `index.html still has ${marker}`);
+    assert.ok(page.includes(marker), `harness/primitives.html has ${marker}`);
+  }
+});
+
 test('the browser preview base must be an absolute folder path', async () => {
   const { siteBase } = await import('../../harness/site.ts');
   assert.equal(siteBase({}), '/PowerTamer/');

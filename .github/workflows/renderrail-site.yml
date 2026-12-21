@@ -4,14 +4,16 @@ name: RenderRail browser preview
 # GitHub Pages serves (repository Settings > Pages > Deploy from a branch:
 # `renderrail-site`, folder `/`). It builds only development pages on the simulated core
 # (`vite build --mode renderrail`): browser rendering, never native evidence. Pull
-# requests build and test the same site in ci.yml without publishing it. It always runs
-# the default branch's own code; no pull request or issue text reaches a shell command.
+# requests build and test the same site in ci.yml without publishing it. It only
+# publishes `dev` (a manual run on another branch is skipped); no pull request or issue
+# text reaches a shell command.
 on:
   push:
     branches: [dev]
     paths:
       - 'apps/ui/**'
       - 'locales/**'
+      - '.node-version'
       - '.github/workflows/renderrail-site.yml'
   workflow_dispatch:
 
@@ -24,7 +26,7 @@ concurrency:
 jobs:
   publish:
     name: Publish the RenderRail browser preview
-    if: github.repository == 'Aristotelesqc/PowerTamer'
+    if: github.repository == 'Aristotelesqc/PowerTamer' && github.ref == 'refs/heads/dev'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:

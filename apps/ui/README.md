@@ -396,7 +396,7 @@ marked "Browser preview": browser rendering on simulated data, never native evid
 the RenderRail workbench (#323): a full-width toolbar of two fixed rows, a navigation panel, the stage with the inspected render
 in its own frame, and a tools panel. It adds:
 
-- a component list that jumps to each section of the primitive preview (`?preview=primitives`);
+- a component list that jumps to each section of the primitive preview (`harness/primitives.html`, the same preview as `/?preview=primitives`);
 - a lab ("Lab" view): pick a real component (ToggleSwitch, Button, InfoBar, Select, Slider, SettingsCard), toggle its properties and states, and use it. Add a component in `harness/lab-components.ts` and `harness/Lab.svelte`;
 - an "Application" view: the real settings pages on the simulated core (`scripts/fixtures/settings-pages.html`) in a named scenario you pick from a list. The fixture's address follows the open page (`?page=`), so an inspection records and reproduces that page; exploratory pages stay out of the address because they open only in an admitted session;
 - preview settings: language, preview theme (system, light, dark), viewport width (fill by default, or 320 to 1280 px)
