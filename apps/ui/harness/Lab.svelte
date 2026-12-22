@@ -45,7 +45,9 @@
 
   $effect(() => {
     const listen = (event: MessageEvent) => {
-      if (event.source !== window.parent || typeof event.data !== 'object' || event.data?.type !== 'pt-lab') return;
+      // Only the workbench that frames this page drives it: the browser preview is public (#455).
+      if (event.source !== window.parent || event.origin !== location.origin
+        || typeof event.data !== 'object' || event.data?.type !== 'pt-lab') return;
       component = event.data.component;
       props = event.data.props;
       checked = props.checked === true;
@@ -57,7 +59,7 @@
       revision += 1;
     };
     window.addEventListener('message', listen);
-    window.parent.postMessage({ type: 'pt-lab-ready' }, '*');
+    window.parent.postMessage({ type: 'pt-lab-ready' }, location.origin);
     return () => window.removeEventListener('message', listen);
   });
 
