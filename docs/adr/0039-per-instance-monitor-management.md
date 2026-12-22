@@ -1,7 +1,8 @@
 # ADR 0039: Every monitor is managed per instance, with a persistent user override
 
-- Status: proposed
+- Status: accepted
 - Date: 2026-12-21
+- Accepted: 2026-12-22
 - Partially supersedes: [ADR 0011](0011-monitor-capabilities.md) §1 (the model table as a source
   of advertised support); §2 (for a forced mode only: the suspension of unattended hard off on a
   contradiction, the requalification it requires and the re-test cooldown after a failure); §2

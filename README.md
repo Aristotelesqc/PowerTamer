@@ -33,9 +33,9 @@ These features are on `dev`. They have not shipped in an official release.
   restores it after a crash. Opting in is a command-line step for now
   (`powertamer --list-monitors`, then `powertamer --opt-in <resource_id>` with the core stopped;
   see the [core README](crates/powertamer/README.md#cli-options)).
-  Windows' own handling is enough for most monitors. This model table is temporary: a proposed
-  decision would replace it, if accepted, before the first release with per-monitor learning and
-  a user override
+  Windows' own handling is enough for most monitors. This model table is temporary: an accepted
+  decision, not yet implemented, replaces it before the first release with per-monitor learning
+  and a user override
   ([#459](https://github.com/Aristotelesqc/PowerTamer/issues/459), see Planned).
 - **Notification-area icon.** Shows PowerTamer's status, warns when a monitor needs attention, and
   has a menu to open PowerTamer, keep the PC awake, open the log folder, start with Windows and
@@ -69,7 +69,7 @@ yet. The issue holds the details and current status.
   monitor, learns from its Off and wake cycles, lets you choose Leave to Windows, Standby or Hard
   off per monitor, and lets you force a mode it has not learned yet
   ([#459](https://github.com/Aristotelesqc/PowerTamer/issues/459),
-  [ADR 0011](docs/adr/0011-monitor-capabilities.md), proposed
+  [ADR 0011](docs/adr/0011-monitor-capabilities.md),
   [ADR 0039](docs/adr/0039-per-instance-monitor-management.md)); a guided wake test on the
   Monitors page ([#467](https://github.com/Aristotelesqc/PowerTamer/issues/467)); Monitors module
   phase 2 ([#295](https://github.com/Aristotelesqc/PowerTamer/issues/295)), per-monitor timeouts
