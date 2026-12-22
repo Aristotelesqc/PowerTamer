@@ -11,7 +11,7 @@
   import frSource from '../../../locales/fr/ui-preview.ftl?raw';
   import enExploration from '../../../locales/en/exploration.ftl?raw';
   import frExploration from '../../../locales/fr/exploration.ftl?raw';
-  import { LAB_COMPONENTS, labFor, type Control } from './lab-components';
+  import { LAB_COMPONENTS, labFor, stateValues, type Control } from './lab-components';
   import { catalogueFor } from './component-catalogue';
   import { componentManifest } from '../components.manifest.ts';
   import { CONTRACTS } from '../scripts/geometry/contracts.mjs';
@@ -99,7 +99,10 @@
   // describes what was clicked, not whatever the toolbar shows later.
   let inspected = $state<{
     selector: string; description: Description; view: typeof mode; route: string; scenario: string;
-    lab: { component: string; props: Record<string, string | number | boolean> };
+    lab: {
+      component: string; view: 'matrix' | 'interactive'; state?: string; scheme?: 'light' | 'dark';
+      props: Record<string, string | number | boolean>;
+    };
     locale: 'en' | 'fr'; previewTheme: string; textScale: number; viewport: { width: number; height: number };
   }>();
   const inspectedLab = $derived(inspected?.view === 'lab' ? undefined : labFor(inspected?.description.component?.id));
@@ -243,9 +246,19 @@
     // Relative to the dev server root, so the copied command reproduces it from the
     // browser preview too, whose pages live under the Pages base.
     const route = `/${win.location.pathname.slice(win.location.pathname.startsWith(base) ? base.length : 1)}${win.location.search}`;
+    // In the matrix, the inspected cell's state and theme are what was rendered, not the
+    // interactive controls or the frame's colour scheme.
+    const cell = inFrame<{ state: string; scheme: 'light' | 'dark' } | null>(() => {
+      const td = (window as Window & { __ptInspectTarget?: Element }).__ptInspectTarget?.closest<HTMLElement>('td.lab-cell');
+      const state = td?.closest<HTMLElement>('tr')?.dataset.labState;
+      return td && state ? { state, scheme: td.dataset.labScheme as 'light' | 'dark' } : null;
+    }, null);
+    const matrixState = cell ? labEntry?.states.find(({ id }) => id === cell.state) : undefined;
     inspected = {
       selector, description: description as unknown as Description, view: mode, route, scenario,
-      lab: { component: labComponent, props: $state.snapshot(labValues[labComponent]) },
+      lab: matrixState && labEntry && cell
+        ? { component: labComponent, view: 'matrix', state: matrixState.id, scheme: cell.scheme, props: stateValues(labEntry, matrixState) }
+        : { component: labComponent, view: 'interactive', props: $state.snapshot(labValues[labComponent]) },
       locale, previewTheme: theme, textScale: scale, viewport,
     };
     diagnostic = formatInspection({

@@ -1,3 +1,17 @@
+<script module lang="ts">
+  import { createBundle } from '../src/i18n.svelte';
+  import enCooling from '../../../locales/en/exploration.ftl?raw';
+  import frCooling from '../../../locales/fr/exploration.ftl?raw';
+  import enSource from '../../../locales/en/ui-preview.ftl?raw';
+  import frSource from '../../../locales/fr/ui-preview.ftl?raw';
+
+  // The catalogs are static: one set of bundles serves every item of a matrix.
+  const bundles = {
+    en: { preview: createBundle('en', enSource), cooling: createBundle('en', enCooling) },
+    fr: { preview: createBundle('fr', frSource), cooling: createBundle('fr', frCooling) },
+  };
+</script>
+
 <script lang="ts">
   // One real component as the lab renders it (#202, #456): the interactive view shows
   // one LabItem, the showcase matrix one per state and theme. Each item keeps its own
@@ -12,8 +26,6 @@
   import PopupMenu from '../src/components/PopupMenu.svelte';
   import RadioGroup from '../src/components/RadioGroup.svelte';
   import SettingsExpander from '../src/components/SettingsExpander.svelte';
-  import enCooling from '../../../locales/en/exploration.ftl?raw';
-  import frCooling from '../../../locales/fr/exploration.ftl?raw';
   import Button from '../src/components/Button.svelte';
   import DisclosureButton from '../src/components/DisclosureButton.svelte';
   import DisclosurePanel from '../src/components/DisclosurePanel.svelte';
@@ -26,9 +38,7 @@
   import Slider from '../src/components/Slider.svelte';
   import ToggleSwitch from '../src/components/ToggleSwitch.svelte';
   import { untrack } from 'svelte';
-  import { createBundle, resolve } from '../src/i18n.svelte';
-  import enSource from '../../../locales/en/ui-preview.ftl?raw';
-  import frSource from '../../../locales/fr/ui-preview.ftl?raw';
+  import { resolve } from '../src/i18n.svelte';
   import { MONITOR_ARRANGEMENTS } from './monitor-layout-samples';
 
   let { component, props, locale }: {
@@ -37,15 +47,12 @@
     locale: 'en' | 'fr';
   } = $props();
   const uid = $props.id();
-  const coolingBundle = $derived(createBundle(locale, locale === 'fr' ? frCooling : enCooling));
-  const cooling = (key: string) => resolve(coolingBundle, key) ?? key;
+  const cooling = (key: string) => resolve(bundles[locale].cooling, key) ?? key;
   const percent = (v: number) => new Intl.NumberFormat(locale, { style: 'percent' }).format(v / 100);
   // A fixed illustrative curve: 20 % up to 40 degrees, then a straight rise to 100 % at 90 degrees.
   const sampleCurve = (temperature: number) => Math.max(20, Math.min(100, 20 + (temperature - 40) * 1.6));
-  const english = createBundle('en', enSource);
-  const french = createBundle('fr', frSource);
   function text(key: `preview-${string}`): string {
-    return (locale === 'fr' ? resolve(french, key) : undefined) ?? resolve(english, key) ?? key;
+    return (locale === 'fr' ? resolve(bundles.fr.preview, key) : undefined) ?? resolve(bundles.en.preview, key) ?? key;
   }
 
   // Interactive state, seeded once from the given values: the lab re-creates the item

@@ -57,7 +57,10 @@ export function buildInspectionContext({
     scenario: view === 'app' ? scenario : null,
     // The lab renders what the workbench posts to it, so its component and props are
     // recorded; the inspector command cannot post them, so the lab view has no command.
-    lab: view === 'lab' && lab ? { component: lab.component, props: { ...lab.props } } : null,
+    // In the state matrix, the inspected cell's state and theme are recorded too.
+    lab: view === 'lab' && lab
+      ? { component: lab.component, view: lab.view ?? 'interactive', state: lab.state ?? null, scheme: lab.scheme ?? null, props: { ...lab.props } }
+      : null,
     locale,
     previewTheme,
     // What "system" resolved to in the preview, which the command reproduces.

@@ -41,6 +41,11 @@ async (page, { geometry, revision, command, artifactDir } = {}) => {
     const overflowing = cells.filter((cell) => cell.scrollWidth > cell.clientWidth + 1)
       .map((cell) => `${cell.closest('tr')?.dataset.labState}/${cell.dataset.labScheme}`);
     const pair = (scheme) => getComputedStyle(document.querySelector(`td.lab-cell[data-lab-scheme="${scheme}"]`)).backgroundColor;
+    // The component's own ink, not only the cell's background, follows the cell's scheme.
+    const ink = (scheme) => {
+      const first = document.querySelector(`td.lab-cell[data-lab-scheme="${scheme}"]`)?.firstElementChild;
+      return first ? getComputedStyle(first).color : '';
+    };
     return {
       rows: document.querySelectorAll('tr[data-lab-state]').length,
       cells: cells.length,
@@ -48,7 +53,7 @@ async (page, { geometry, revision, command, artifactDir } = {}) => {
       overlaps,
       overflowing,
       pageOverflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
-      themed: cells.length > 0 && pair('light') !== pair('dark'),
+      themed: cells.length > 0 && pair('light') !== pair('dark') && ink('light') !== ink('dark'),
     };
   }
 
@@ -67,10 +72,12 @@ async (page, { geometry, revision, command, artifactDir } = {}) => {
       await page.locator(`[data-rr-guide="${id}"]`).waitFor();
       const guided = await page.locator(`[data-rr-guide="${id}"] [data-rr-guide-entry]`).count();
       expect(guided >= 1, `${id}: the guide names the components it shows (${guided})`);
+      const raw = await page.locator(`[data-rr-guide="${id}"] dd`).evaluateAll((items) => items.filter((item) => item.textContent.trim().startsWith('preview-')).length);
+      expect(raw === 0, `${id}: every guide text is resolved (${raw} bare keys)`);
       const matrixButton = control('lab-view-matrix');
       if (await matrixButton.isDisabled()) {
         expect(await control('lab-view-interactive').getAttribute('aria-pressed') === 'true', `${id}: without a matrix, the interactive view is shown`);
-        await preview.locator('main[data-lab-view="interactive"]').waitFor();
+        await preview.locator('main[data-lab-view="interactive"] dialog[open]').waitFor();
         continue;
       }
       expect(await matrixButton.getAttribute('aria-pressed') === 'true', `${id}: the matrix is the default view`);

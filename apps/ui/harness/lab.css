@@ -48,5 +48,6 @@ main { padding: var(--space-4); }
   border-radius: var(--radius-overlay);
   background: var(--surface-window);
   color: var(--text-primary);
-  overflow: hidden;
+  /* Scrolls rather than clips, so a component that does not fit shows it. */
+  overflow-x: auto;
 }

@@ -285,7 +285,7 @@
 .rr-workbench .rr-diagnostic { margin-block-start: var(--rr-space-3); }
 
 /* Lab view switch and component guide (#456). */
-.rr-workbench .rr-segmented button:disabled { color: var(--rr-on-surface-variant); cursor: default; opacity: 0.6; }
+.rr-workbench .rr-segmented button:disabled { color: color-mix(in srgb, var(--rr-on-surface) 38%, transparent); cursor: default; }
 .rr-workbench .rr-guide + .rr-guide { margin-block-start: var(--rr-space-4); padding-block-start: var(--rr-space-3); border-block-start: 1px solid var(--rr-outline-variant); }
 .rr-workbench .rr-guide h3 { margin: 0 0 var(--rr-space-2); font: var(--rr-text-title); }
 .rr-workbench .rr-guide-note { color: var(--rr-on-surface-variant); font: var(--rr-text-label); }
