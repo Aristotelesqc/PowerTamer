@@ -3,7 +3,8 @@
 - Status: proposed
 - Date: 2026-12-22
 - Builds on: [ADR 0013](0013-collection-layer.md) §§2, 4 (demand, footprint),
-  [ADR 0037](0037-processor-graphics-observation.md) §§1, 4 (GPU temperature source, budget)
+  [ADR 0037](0037-processor-graphics-observation.md) §§1, 4 (GPU temperature source, budget),
+  [ADR 0040](0040-telemetry-subscriptions.md) §3 (admission; proposed)
 - Amends: [ADR 0037](0037-processor-graphics-observation.md) §1, the GPU temperature row ("where
   the driver reports it"): on hybrid laptops, the temperature of a dedicated adapter that drives no
   display is not read by default. All other rules of ADR 0037 stand.
@@ -45,7 +46,7 @@ inputs whether it may query `KMTQAITYPE_ADAPTERPERFDATA` for the temperature:
 | no display | other | any | read |
 | no display | mobile or unknown | yes | withheld |
 | no display | mobile or unknown | no | read |
-| no display | mobile | unknown | withheld when the machine has more than one hardware adapter and this one is not the panel adapter (below), or when the panel adapter cannot be identified; otherwise read |
+| no display | mobile | unknown | withheld when the machine has more than one hardware adapter and either this one is not the panel adapter (below) or the panel adapter cannot be identified; otherwise read |
 | no display | unknown | unknown | read |
 
 The **panel adapter** is the adapter of the internal panel's target: a path of

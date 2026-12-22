@@ -735,9 +735,10 @@ Not in force until accepted.
   back to the GDI renderer and then the classic menu (#206).
 - [ADR 0041](0041-hybrid-gpu-temperature.md): the temperature of a hardware adapter that drives
   no display (active `QueryDisplayConfig` path) is not read when the driver reports
-  `HybridDiscrete` and the power platform role is mobile, slate or unknown, or when, on a mobile or
-  slate machine whose adapter-type query fails, it is not the internal panel's adapter on a
-  multi-adapter machine; an adapter that drives a display, or any adapter on another role, is read.
+  `HybridDiscrete` and the power platform role is mobile, slate or unknown, or when, on a
+  multi-adapter mobile or slate machine whose adapter-type query fails, it is not the internal
+  panel's adapter or that adapter cannot be identified; an adapter that drives a display, or any
+  adapter on another role, is read.
   Withholding is per adapter inside `gpu.temperature` (no `celsius`, reason
   `hybrid_adapter_withheld`); the signal stays accepted with its demand. The adapter type is read
   once per hardware generation; role and display are re-read on display, session and resume
