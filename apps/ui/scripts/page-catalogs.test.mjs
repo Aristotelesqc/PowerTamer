@@ -90,6 +90,7 @@ function argumentsOf(part) {
   if (part == null || typeof part !== 'object') return [];
   if (Array.isArray(part)) return part.flatMap(argumentsOf);
   if (part.type === 'var') return [part.name];
+  assert.notEqual(part.type, 'func', `${part.name}() is outside the Fluent subset of ADR 0010`);
   return [part.selector, part.args, part.value, part.variants?.map(({ value }) => value)].flatMap(argumentsOf);
 }
 

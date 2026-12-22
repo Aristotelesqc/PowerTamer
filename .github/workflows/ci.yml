@@ -53,7 +53,7 @@ jobs:
             run_all
           fi
 
-          ui_regex='^(apps/ui/|locales/|crates/powertamer-contracts/|Cargo\.toml$|DESIGN\.md$|\.github/workflows/ci\.yml$|\.node-version$|rust-toolchain\.toml$|assets/icons/generated/app/app-32\.png$|assets/icons/generated/app/powertamer\.ico$|assets/icons/generated/app-mock/)'
+          ui_regex='^(apps/ui/|locales/|scripts/add-third-language\.py$|crates/powertamer-contracts/|Cargo\.toml$|DESIGN\.md$|\.github/workflows/ci\.yml$|\.node-version$|rust-toolchain\.toml$|assets/icons/generated/app/app-32\.png$|assets/icons/generated/app/powertamer\.ico$|assets/icons/generated/app-mock/)'
           icons_regex='^(assets/brand/|assets/icons/|\.github/workflows/ci\.yml$|rust-toolchain\.toml$)'
 
           if grep -Eq "$ui_regex" <<< "$changed"; then

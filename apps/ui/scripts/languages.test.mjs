@@ -3,6 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { FluentBundle, FluentResource } from '@fluent/bundle';
 import { catalogSources, languageName, matchLanguage, orderLanguages } from '../src/languages.ts';
 import { languages } from './catalogs.mjs';
 
@@ -28,6 +29,14 @@ test('English is first, French is shipped, and every language has a name of its 
   assert.equal(languageName('fr'), 'Français');
 });
 
+test('a plural form that English does not have is chosen from a number, not from its text', () => {
+  const bundle = new FluentBundle('pl');
+  assert.deepEqual(bundle.addResource(new FluentResource('m = { $n ->\n    [few] few\n   *[other] other\n}')), []);
+  const { value } = bundle.getMessage('m');
+  assert.equal(bundle.formatPattern(value, { n: 3 }), 'few');
+  assert.equal(bundle.formatPattern(value, { n: '3' }), 'other');
+});
+
 test('catalog files are grouped by language', () => {
   assert.deepEqual(catalogSources({ '../locales/en/a.ftl': 'a', '../locales/en/b.ftl': 'b', '../locales/fr/a.ftl': 'c' }),
     { en: 'a\nb\n', fr: 'c\n' });
@@ -39,9 +48,11 @@ test('no code lists the languages: they come from the folders of locales/', () =
     { cwd: root, encoding: 'utf8' }).split('\n')
     .filter((file) => /\.(rs|ts|svelte)$|\.test\.mjs$/.test(file) && !file.includes('/fixtures/'));
   assert.ok(files.length > 100);
-  const list = /(['"])(?:en|fr)\1\s*[,|]\s*(['"])(?:en|fr)\2\s*[\];>|}]|locales\/(?:en|fr)\/[\w-]+\.ftl['"?]/;
-  assert.match("for (const locale of ['en', 'fr']) {", list);
-  assert.match("type Locale = 'en' | 'fr';", list);
+  // It finds lists, unions, match arms and catalog paths. It cannot see a comparison with one language,
+  // an object with a key per language, or a list over several lines: review those.
+  const list = /(['"])(?:en\1\s*[,|]\s*\1fr|fr\1\s*[,|]\s*\1en)\1|"fr"\s*=>|locales\/[a-z]{2,3}(?:-\w+)*\/[\w-]+\.ftl['"?]/;
+  for (const line of ["for (const locale of ['en', 'fr', 'de']) {", "type Locale = 'en' | 'fr';", 'matches!(tag, "en" | "fr")',
+    '"fr" => Self::French,', "import fr from '../../locales/fr/ui.ftl?raw';"]) assert.match(line, list);
   const found = files.filter((file) => file !== 'apps/ui/scripts/languages.test.mjs')
     .flatMap((file) => readFileSync(`${root}/${file}`, 'utf8').split('\n')
       .flatMap((line, index) => (list.test(line) ? [`${file}:${index + 1}`] : [])));

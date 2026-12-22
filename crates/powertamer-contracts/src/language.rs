@@ -58,9 +58,10 @@ impl Catalog {
 
 fn find(tag: &str, entries: &[Entry], likely: &[Likely]) -> Option<usize> {
     let (language, script, region) = subtags(tag)?;
+    let canonical = tag.replace('_', "-");
     if let Some(exact) = entries
         .iter()
-        .position(|entry| entry.tag.eq_ignore_ascii_case(tag))
+        .position(|entry| entry.tag.eq_ignore_ascii_case(&canonical))
     {
         return Some(exact);
     }
@@ -174,6 +175,21 @@ mod tests {
         }
         assert_eq!(Catalog::or_english(None), Catalog::ENGLISH);
         assert_eq!(Catalog::or_english(Some("???")), Catalog::ENGLISH);
+    }
+
+    #[test]
+    fn every_folder_of_locales_is_a_language() {
+        let mut folders: Vec<_> =
+            std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../../locales"))
+                .unwrap()
+                .map(Result::unwrap)
+                .filter(|entry| entry.file_type().unwrap().is_dir())
+                .map(|entry| entry.file_name().into_string().unwrap())
+                .collect();
+        let mut tags: Vec<_> = Catalog::all().map(Catalog::tag).collect();
+        folders.sort();
+        tags.sort_unstable();
+        assert_eq!(tags, folders);
     }
 
     #[test]

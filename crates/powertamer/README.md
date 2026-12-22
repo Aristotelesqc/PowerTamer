@@ -117,9 +117,9 @@ running application's behaviour.
 - **Caffeine** reports executable presence with effect `unknown`. Its paused and active
   modes can run under the same name. [Zhorn Software documentation](https://www.zhornsoftware.co.uk/caffeine/index.html)
 
-The reason shown by `powercfg /requests` comes from the embedded English and French Fluent
+The reason shown by `powercfg /requests` comes from the embedded Fluent
 catalogs in [`locales/`](../../locales/). The core looks through the Windows user's UI language
-preferences in order and selects the first supported base language (`fr-CA` uses French).
+preferences in order and selects the first language with a catalog (`fr-CA` uses French).
 It checks the preferences again on `WM_SETTINGCHANGE`. Catalog selection defaults to English,
 and resolution failures fall back to English and then the stable key.
 Workspace tests check syntax, IDs and the reason's argument and attribute signature.

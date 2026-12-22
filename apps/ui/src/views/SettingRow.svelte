@@ -52,7 +52,9 @@
         : t('general-language-inherit'),
     },
     ...(choice !== undefined && !languages.includes(choice) ? [{ value: choice, label: choice, disabled: true }] : []),
-    ...languages.map((language) => ({ value: language, label: languageLabel(language) })),
+    ...languages.map((language) => ({
+      value: language, label: languageLabel(language), lang: language === 'system' ? undefined : language,
+    })),
   ]);
 
   function formatValue(value: unknown): string {

@@ -186,6 +186,11 @@ mod tests {
         "tray-balloon-monitor-lost",
     ];
 
+    /// Letters below the East Asian scripts: those need a Latin letter after the label.
+    fn is_typed_with_one_key(access_key: char) -> bool {
+        access_key.is_alphabetic() && access_key < '\u{1100}'
+    }
+
     fn french() -> Catalog {
         Catalog::matching("fr").unwrap()
     }
@@ -371,7 +376,7 @@ mod tests {
                 });
                 assert_eq!(text.matches('&').count(), 1, "{tag}: {text}");
                 let access_key = text.split_once('&').unwrap().1.chars().next().unwrap();
-                assert!(access_key.is_alphabetic());
+                assert!(is_typed_with_one_key(access_key));
                 assert!(mnemonics.insert(access_key.to_lowercase().to_string()));
             }
         }
@@ -412,7 +417,13 @@ mod tests {
     fn windows_language_uses_the_matching_base_catalog_or_english() {
         let no_error = |locale: &str, code: &str| panic!("{locale}: {code}");
         let french = render(KEEP_AWAKE_REASON, "fr", french().text(&KEEP_AWAKE), None).unwrap();
-        let english = render(KEEP_AWAKE_REASON, "en", KEEP_AWAKE[0], None).unwrap();
+        let english = render(
+            KEEP_AWAKE_REASON,
+            "en",
+            Catalog::ENGLISH.text(&KEEP_AWAKE),
+            None,
+        )
+        .unwrap();
         assert_ne!(french, english);
         for tag in ["FR-ca", "fr-FR", "fr-Latn-CA"] {
             assert_eq!(keep_awake_reason(Some(tag), no_error), french);
@@ -435,14 +446,20 @@ mod tests {
             ("keep-awake-reason = {", "catalog_syntax"),
         ] {
             let mut files = [broken; Catalog::COUNT];
-            files[0] = KEEP_AWAKE[0];
+            files[0] = Catalog::ENGLISH.text(&KEEP_AWAKE);
             let mut errors = Vec::new();
             let text = resolve(KEEP_AWAKE_REASON, french(), &files, |locale, error| {
                 errors.push((locale.to_owned(), error.to_owned()));
             });
             assert_eq!(
                 text,
-                render(KEEP_AWAKE_REASON, "en", KEEP_AWAKE[0], None).unwrap()
+                render(
+                    KEEP_AWAKE_REASON,
+                    "en",
+                    Catalog::ENGLISH.text(&KEEP_AWAKE),
+                    None
+                )
+                .unwrap()
             );
             assert_eq!(errors, [("fr".to_owned(), code.to_owned())]);
             assert_eq!(
@@ -517,7 +534,7 @@ mod tests {
                     tray_mock_text(key, Some(tag), |locale, code| panic!("{locale}: {code}"));
                 assert_eq!(text.matches('&').count(), 1, "{tag}: {text}");
                 let access_key = text.split_once('&').unwrap().1.chars().next().unwrap();
-                assert!(access_key.is_alphabetic(), "{tag}: {text}");
+                assert!(is_typed_with_one_key(access_key), "{tag}: {text}");
                 assert!(
                     mnemonics.insert(access_key.to_lowercase().to_string()),
                     "{tag}: duplicate mnemonic {access_key} in {text}"
@@ -562,7 +579,7 @@ mod tests {
                 });
                 assert_eq!(text.matches('&').count(), 1, "{tag}: {text}");
                 let access_key = text.split_once('&').unwrap().1.chars().next().unwrap();
-                assert!(access_key.is_alphabetic(), "{tag}: {text}");
+                assert!(is_typed_with_one_key(access_key), "{tag}: {text}");
                 assert!(
                     mnemonics.insert(access_key.to_lowercase().to_string()),
                     "{tag}: duplicate mnemonic {access_key} in {text}"

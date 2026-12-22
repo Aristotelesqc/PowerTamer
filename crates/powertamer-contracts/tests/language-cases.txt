@@ -22,6 +22,7 @@ sr-Cyrl-ME = sr-Cyrl
 
 # The exact tag, else the likely region.
 pt-PT = pt-PT
+pt_PT = pt-PT
 pt-BR = pt-BR
 pt = pt-BR
 pt-MZ = pt-BR
