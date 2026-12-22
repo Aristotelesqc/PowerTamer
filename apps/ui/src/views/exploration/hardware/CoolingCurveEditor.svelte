@@ -2,7 +2,7 @@
   import Button from '../../../components/Button.svelte';
   import NumberInput from '../../../components/NumberInput.svelte';
   import Select from '../../../components/Select.svelte';
-  import { formatNumber, t } from '../../../i18n.svelte';
+  import { formatList, formatNumber, t } from '../../../i18n.svelte';
   import CoolingIcons from './CoolingIcons.svelte';
   import {
     buildCurveSvgPath,
@@ -260,7 +260,7 @@
 
     <p class="bound-note">
       {#if boundControlNames.length > 0}
-        {t('cooling-editor-bound', { controls: boundControlNames.join(', ') })}
+        {t('cooling-editor-bound', { controls: formatList(boundControlNames) })}
       {:else}
         {t('cooling-editor-unbound')}
       {/if}

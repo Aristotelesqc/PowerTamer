@@ -15,7 +15,7 @@
   import Select from '../components/Select.svelte';
   import SettingsCard from '../components/SettingsCard.svelte';
   import SettingsExpander from '../components/SettingsExpander.svelte';
-  import { t } from '../i18n.svelte';
+  import { formatList, formatPlainNumber, t } from '../i18n.svelte';
   import type { PatchSetting, SectionSnapshot } from '../section-client';
   import {
     canAdjustPlacement, layOut, monitorLabels, readDiscovery, type LayoutAnchor, type LayoutScale, type Monitor, type Rotation,
@@ -65,31 +65,31 @@
   const orientationKeys: Record<Rotation, string> = {
     0: 'monitors-landscape', 90: 'monitors-portrait', 180: 'monitors-landscape-flipped', 270: 'monitors-portrait-flipped',
   };
-  // Known facts only; numbers go in as text so Fluent applies no grouping.
+  // Known facts only.
   const dimensions = (width: number, height: number) =>
-    t('monitors-dimensions', { width: String(width), height: String(height) });
+    t('monitors-dimensions', { width: formatPlainNumber(width), height: formatPlainNumber(height) });
   const diagonal = (item: Monitor) => item.physical_size_mm
     ? Math.round(Math.hypot(item.physical_size_mm.width, item.physical_size_mm.height) / 25.4) : 0;
   const summaryOf = (item: Monitor) => {
     const mode = item.desktop_mode;
     return [
-      diagonal(item) > 0 ? t('monitors-diagonal', { inches: String(diagonal(item)) }) : '',
+      diagonal(item) > 0 ? t('monitors-diagonal', { inches: formatPlainNumber(diagonal(item)) }) : '',
       mode ? dimensions(mode.width, mode.height) : '',
-      mode?.refresh_hz ? t('monitors-refresh-value', { rate: String(mode.refresh_hz) }) : '',
+      mode?.refresh_hz ? t('monitors-refresh-value', { rate: formatPlainNumber(mode.refresh_hz) }) : '',
       mode && mode.rotation !== 0 ? t(orientationKeys[mode.rotation]) : '',
-    ].filter(Boolean).join(' · ');
+    ].filter(Boolean);
   };
   const detailsOf = (item: Monitor): [string, string][] => {
     const mode = item.desktop_mode;
     const size = item.physical_size_mm;
     return ([
       [t('monitors-physical-size'), size ? t('monitors-size-mm', {
-        width: String(Math.round(size.width)), height: String(Math.round(size.height)),
+        width: formatPlainNumber(Math.round(size.width)), height: formatPlainNumber(Math.round(size.height)),
       }) : ''],
       [t('monitors-resolution'), mode ? dimensions(mode.width, mode.height) : ''],
-      [t('monitors-refresh'), mode?.refresh_hz ? t('monitors-refresh-value', { rate: String(mode.refresh_hz) }) : ''],
+      [t('monitors-refresh'), mode?.refresh_hz ? t('monitors-refresh-value', { rate: formatPlainNumber(mode.refresh_hz) }) : ''],
       [t('monitors-orientation'), mode ? t(orientationKeys[mode.rotation]) : ''],
-      [t('monitors-position'), mode ? t('monitors-position-value', { x: String(mode.x), y: String(mode.y) }) : ''],
+      [t('monitors-position'), mode ? t('monitors-position-value', { x: formatPlainNumber(mode.x), y: formatPlainNumber(mode.y) }) : ''],
       [t('monitors-adapter'), item.adapter_name ?? ''],
       [t('monitors-model'), item.edid_model_id ?? ''],
       [t('monitors-output'), item.display_name],
@@ -175,14 +175,16 @@
   {/if}
   {#if selected}
     <header class="monitor-header">
-      <h2 class="monitor-title">{label(selected)}</h2>
-      {#if summaryOf(selected)}<p class="monitor-summary u-tabular">{summaryOf(selected)}</p>{/if}
+      <h2 class="monitor-title"><bdi>{label(selected)}</bdi></h2>
+      {#if summaryOf(selected).length > 0}
+        <p class="monitor-summary u-tabular">{#each summaryOf(selected) as fact, i (i)}{i > 0 ? ' · ' : ''}<bdi>{fact}</bdi>{/each}</p>
+      {/if}
     </header>
     <SettingsExpander title={t('monitors-details')} expanded={remembered.detailsOpen}
       onRequestExpanded={(value) => { remembered.detailsOpen = value; }}>
       <dl class="facts u-tabular">
         {#each detailsOf(selected) as [name, value] (name)}
-          <div class="fact"><dt>{name}</dt><dd>{value}</dd></div>
+          <div class="fact"><dt>{name}</dt><dd><bdi>{value}</bdi></dd></div>
         {/each}
       </dl>
     </SettingsExpander>
@@ -197,7 +199,7 @@
 {/if}
 {#if discovery.state === 'observed' && discovery.ambiguous.length > 0}
   <InfoBar title={t('monitors-ambiguous', {
-    outputs: discovery.ambiguous.map(({ display_name }) => display_name.replace(/^\\\\\.\\/, '')).join(', '),
+    outputs: formatList(discovery.ambiguous.map(({ display_name }) => display_name.replace(/^\\\\\.\\/, ''))),
   })}
     message={t('monitors-ambiguous-message')} />
 {/if}

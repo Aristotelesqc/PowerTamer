@@ -34,7 +34,8 @@
   container-type: inline-size;
 }
 
-/* The caller sets the ratio and each tile's box, in percent of the drawing. */
+/* The caller sets the ratio and each tile's box, in percent of the drawing. Physical sides: the
+   monitors keep their places in right-to-left languages. */
 .pt-monitor-layout-diagram {
   --diagram-ratio: 1;
 
@@ -49,8 +50,7 @@
     --tile-height: 100;
 
     position: absolute;
-    inset-inline-start: calc(var(--tile-left) * 1%);
-    inset-block-start: calc(var(--tile-top) * 1%);
+    inset: calc(var(--tile-top) * 1%) auto auto calc(var(--tile-left) * 1%);
     inline-size: calc(var(--tile-width) * 1%);
     block-size: calc(var(--tile-height) * 1%);
   }

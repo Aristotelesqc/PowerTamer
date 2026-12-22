@@ -444,6 +444,10 @@
     font-family: var(--font-symbol);
   }
 
+  .open-icon:dir(rtl) {
+    scale: -1 1;
+  }
+
   .grip-icon {
     cursor: grab;
   }

@@ -1,5 +1,5 @@
 import { FluentBundle, FluentResource } from '@fluent/bundle';
-import { catalogSources, matchLanguage, orderLanguages } from './languages';
+import { catalogSources, directionOf, matchLanguage, orderLanguages } from './languages';
 
 type MessageArgs = Record<string, string | number>;
 
@@ -55,7 +55,7 @@ export function setLocale(language: string): void {
   locale = matchLanguage(formattingLocale, catalogLanguages) ?? 'en';
   const shown = locale === 'en' ? pseudo : undefined;
   document.documentElement.lang = shown?.tag ?? locale;
-  document.documentElement.dir = shown?.direction ?? 'ltr';
+  document.documentElement.dir = shown?.direction ?? directionOf(locale);
 }
 
 export function resolve(bundle: FluentBundle, key: string, args?: MessageArgs): string | undefined {
@@ -91,6 +91,16 @@ export function formatNumber(value: number, unit?: 'second' | 'minute' | 'hour' 
     ...(unit ? { style: 'unit', unit } : {}),
     maximumSignificantDigits: 21,
   }).format(value);
+}
+
+/** A size in pixels, a position or a rate: no thousands separator. */
+export function formatPlainNumber(value: number): string {
+  return new Intl.NumberFormat(formattingLocale, { useGrouping: false, maximumSignificantDigits: 21 }).format(value);
+}
+
+/** Names one after the other, with the separators of the language. */
+export function formatList(items: readonly string[]): string {
+  return new Intl.ListFormat(formattingLocale, { type: 'conjunction', style: 'narrow' }).format(items);
 }
 
 export function formatDuration(seconds: number): string {

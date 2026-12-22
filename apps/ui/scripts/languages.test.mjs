@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { FluentBundle, FluentResource } from '@fluent/bundle';
-import { catalogSources, languageName, matchLanguage, orderLanguages } from '../src/languages.ts';
+import { catalogSources, directionOf, languageName, matchLanguage, orderLanguages } from '../src/languages.ts';
 import { languages } from './catalogs.mjs';
 
 const root = fileURLToPath(new URL('../../..', import.meta.url));
@@ -27,6 +27,12 @@ test('English is first, French is shipped, and every language has a name of its 
   assert.equal(new Set(languages.map(languageName)).size, languages.length);
   assert.equal(languageName('en'), 'English');
   assert.equal(languageName('fr'), 'Français');
+});
+
+test('the direction of a language comes from its script', () => {
+  for (const tag of languages) assert.equal(directionOf(tag), 'ltr', tag);
+  assert.deepEqual(['ar', 'he', 'fa', 'ur', 'az-Arab', 'az', 'zh-Hant', 'ja'].map(directionOf),
+    ['rtl', 'rtl', 'rtl', 'rtl', 'rtl', 'ltr', 'ltr', 'ltr']);
 });
 
 test('a plural form that English does not have is chosen from a number, not from its text', () => {

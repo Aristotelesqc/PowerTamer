@@ -24,7 +24,7 @@
     scenarios,
     type ScenarioId,
   } from '../../../exploration/scenarios';
-  import { formatNumber, t } from '../../../i18n.svelte';
+  import { formatList, formatNumber, t } from '../../../i18n.svelte';
   import { celsius, rpm as formatRpm } from '../measurements';
   import CoolingControlCard from './CoolingControlCard.svelte';
   import CoolingCurveCard from './CoolingCurveCard.svelte';
@@ -240,7 +240,7 @@
   }
 
   function refuseDelete(name: string, userIds: string[]): void {
-    refusal = { name, users: userIds.map(userName).join(', ') };
+    refusal = { name, users: formatList(userIds.map(userName)) };
   }
 
   function scenarioStatusMessage(state: (typeof scenarioStatuses)[number]): string {

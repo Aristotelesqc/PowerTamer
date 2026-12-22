@@ -177,7 +177,7 @@
       <ul class="member-list" aria-label={t('cooling-curve-members-list', { name: displayName })}>
         {#each memberInfos as member (member.id)}
           <li class="member-item" data-driving={drivingCurveId === member.id ? 'true' : undefined}>
-            <span class="member-name" title={member.name}>{member.name}</span>
+            <span class="member-name" title={member.name}><bdi>{member.name}</bdi></span>
             <span class="member-value u-tabular">
               {member.percent !== null
                 ? t('cooling-unit-percent', { value: formatNumber(Math.round(member.percent * 10) / 10) })
