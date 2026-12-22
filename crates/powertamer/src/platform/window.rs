@@ -899,14 +899,12 @@ impl WindowContext<'_> {
                 let mut core = self.core.borrow_mut();
                 let mut observer = self.observer.borrow_mut();
                 // A user quit that won over the updater restores the lighting (ADR 0032 §6).
-                if decision.restore_lighting {
-                    observer.on_user_quit();
-                }
-                observer.on_quit_commit();
-                let _ = core.handle_observation(self.logger, Observation::Close);
-                let _ = core
-                    .quit
-                    .finish_and_flush(decision, crate::quit::QUIT_FLUSH_WAIT);
+                let _ = crate::core::commit_quit_exit(
+                    &mut core,
+                    &mut **observer,
+                    self.logger,
+                    decision,
+                );
             }
             self.begin_section_shutdown(false);
             if !self.quit_posted.replace(true) {
@@ -2910,7 +2908,8 @@ mod local_quit_tests {
 }
 
 /// ADR 0038 §3: a `WM_CLOSE` queued while the window thread drains is seen at the cutoff before
-/// Phase 2, and it stays queued so the ordinary quit still runs it afterwards.
+/// Phase 2, and it stays queued so the ordinary quit still runs it afterwards. This covers the
+/// check only; its call in `execute_updater_quit` needs a staged install and is not driven here.
 #[cfg(test)]
 #[test]
 fn a_wm_close_queued_during_the_drain_is_seen_and_left_queued() {

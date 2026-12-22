@@ -545,15 +545,7 @@ pub(crate) fn run_quit(
     let outcome = observer.on_explicit_quit(logger).with_ui(ui_exited);
     let decision = core.quit.decide(outcome);
     if decision.exit {
-        if decision.restore_lighting {
-            observer.on_user_quit();
-        }
-        observer.on_quit_commit();
-        let action = core.handle_observation(logger, Observation::Close);
-        let _ = core
-            .quit
-            .finish_and_flush(decision, crate::quit::QUIT_FLUSH_WAIT);
-        action
+        commit_quit_exit(core, observer, logger, decision)
     } else {
         observer.on_quit_refused();
         core.rearm_keep_awake_after_quit_refusal();
@@ -563,6 +555,27 @@ pub(crate) fn run_quit(
             .finish_and_flush(decision, std::time::Duration::ZERO);
         EventAction::Continue
     }
+}
+
+/// Commits an exit decision: a user quit restores the lighting (ADR 0032 §6), the monitor cleanup
+/// is committed, and the joined requests are answered. Shared by the ordinary quit and the
+/// updater's handoff (ADR 0038 §3).
+#[cfg(windows)]
+pub(crate) fn commit_quit_exit(
+    core: &mut CoreState,
+    observer: &mut dyn crate::platform::window::WindowObserver,
+    logger: &Logger,
+    decision: crate::quit::Decision,
+) -> EventAction {
+    if decision.restore_lighting {
+        observer.on_user_quit();
+    }
+    observer.on_quit_commit();
+    let action = core.handle_observation(logger, Observation::Close);
+    let _ = core
+        .quit
+        .finish_and_flush(decision, crate::quit::QUIT_FLUSH_WAIT);
+    action
 }
 
 /// Dispatches a window observation through the exact `WndProc` sequence:
@@ -3410,6 +3423,39 @@ mod tests {
             );
             assert_eq!(hook.0, ["stop"]);
             assert!(!obs.refused);
+            assert!(obs.committed);
+            assert_eq!(obs.user_quit, expect_user_quit);
+        }
+
+        // 3. ADR 0038 §3: a tray Quit that wins over the updater restores the lighting through
+        // the commit the updater's handoff uses; an unclassified WM_CLOSE does not.
+        for (req, expect_user_quit) in [
+            (crate::quit::QuitRequest::tray_quit(), true),
+            (crate::quit::QuitRequest::unclassified_wm_close(), false),
+        ] {
+            let mut core = CoreState::new(Some(false), false);
+            let _wait = core.quit.request_updater(false, |_| true).unwrap();
+            let _ = core.quit.admit_local(req);
+            assert!(core.quit.begin_run(1));
+            let decision = core.quit.decide(
+                MonitorOutcome {
+                    restoration: Restoration::Incomplete,
+                    unresolved_records: 1,
+                    workers_in_flight: 0,
+                }
+                .with_ui(true),
+            );
+            assert!(decision.exit && decision.user_quit_joined);
+            let mut obs = FakeObs {
+                outcome: Restoration::NoneOwned,
+                committed: false,
+                refused: false,
+                user_quit: false,
+            };
+            assert_eq!(
+                commit_quit_exit(&mut core, &mut obs, &logger, decision),
+                EventAction::Quit
+            );
             assert!(obs.committed);
             assert_eq!(obs.user_quit, expect_user_quit);
         }

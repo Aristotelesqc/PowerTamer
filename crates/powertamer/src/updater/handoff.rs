@@ -1076,33 +1076,46 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn a_journal_that_cannot_be_reconciled_is_kept_when_an_unresolved_supervisor_is_gone() {
-        let data = temp_dir("phase2-unresolved-backing-up");
-        let exe = data.join("powertamer.exe");
-        fs::write(&exe, b"known-good-core").unwrap();
-        let lock = UpdateLock::open(&data);
-        let slot = Mutex::new(Some(lock.acquire_shared().unwrap()));
-        let inputs = owned_inputs(&data, &exe, "1.2.3");
+        // An unreadable journal, then one that the supervisor advanced past `Staging`.
+        for past_staging in [false, true] {
+            let data = temp_dir(if past_staging {
+                "phase2-unresolved-backing-up"
+            } else {
+                "phase2-unresolved-unreadable"
+            });
+            let exe = data.join("powertamer.exe");
+            fs::write(&exe, b"known-good-core").unwrap();
+            let lock = UpdateLock::open(&data);
+            let slot = Mutex::new(Some(lock.acquire_shared().unwrap()));
+            let inputs = owned_inputs(&data, &exe, "1.2.3");
 
-        let outcome = phase2_handoff_with(
-            &slot,
-            &lock,
-            &inputs,
-            false,
-            |_| false,
-            |_, v, _| Ok(fake_verified(v)),
-            |prepared, _, _| {
-                // The journal is no longer the `Staging` record this core wrote.
-                fs::write(&prepared.tx_file, b"{}").unwrap();
-                Err(SpawnFailure::Unresolved(
-                    UnresolvedSupervisor::without_handle("exit_wait_timed_out"),
-                ))
-            },
-            || false,
-        );
-        assert!(matches!(outcome, Phase2Outcome::ExitJournalUnreconciled(_)));
-        // Left for the next start's recovery under the exclusive lock (ADR 0009 §3 step 6).
-        assert!(tx::tx_path(&data).exists());
-        let _ = fs::remove_dir_all(data);
+            let outcome = phase2_handoff_with(
+                &slot,
+                &lock,
+                &inputs,
+                false,
+                |_| false,
+                |_, v, _| Ok(fake_verified(v)),
+                |prepared, _, _| {
+                    if past_staging {
+                        let mut record = prepared.tx.clone();
+                        record.phase = tx::TxPhase::BackingUp;
+                        record.old_files = record.new_files.clone();
+                        tx::save_tx(&prepared.tx_file, &record).unwrap();
+                    } else {
+                        fs::write(&prepared.tx_file, b"{}").unwrap();
+                    }
+                    Err(SpawnFailure::Unresolved(
+                        UnresolvedSupervisor::without_handle("exit_wait_timed_out"),
+                    ))
+                },
+                || false,
+            );
+            assert!(matches!(outcome, Phase2Outcome::ExitJournalUnreconciled(_)));
+            // Left for the next start's recovery under the exclusive lock (ADR 0009 §3 step 6).
+            assert!(tx::tx_path(&data).exists());
+            let _ = fs::remove_dir_all(data);
+        }
     }
 
     #[cfg(windows)]
