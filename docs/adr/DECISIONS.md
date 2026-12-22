@@ -700,9 +700,12 @@ Not in force until accepted.
   window when it cannot), closing mock launch admission and then refusing an install before any
   drain while an installed mock it launched runs or is starting (`update_mock_running`),
   re-checking admission after the fence, letting an explicit user quit (not an installer stop,
-  which stays refused) before Phase 2 abandon the install and exit keeping the staged build,
-  and defining a narrow non-blocking Phase 2 lock-order exception; a supervisor that does not
-  ACK is ended through its own process handle; when the shared lock cannot be taken back within
-  5 s the core logs `update_lock_lost` with the holder and exits, the only case where it can
-  stay stopped without a user quit. Amends 0009 §3, 0035 §5, 0036 §1 and 0025 §4 (#57, #353,
-  #354, #449).
+  which stays refused) before Phase 2 abandon the install and exit keeping the staged build (a
+  `require_clean` one only on a clean outcome; a `WM_CLOSE` queued during the drain counts as
+  before Phase 2), holding a user quit that arrives during Phase 2 until the ACK or recovery,
+  refusing a directly started UI at its handshake, and defining a narrow non-blocking Phase 2
+  lock-order exception; a supervisor that does not ACK is ended through its own process handle,
+  and `update-tx.json` is removed only once its exit or the release of the lock is proven; when
+  the lock cannot be taken back within 5 s, or the session ends, the core logs
+  `update_lock_lost` with the holder and exits, the only case where it can stay stopped without
+  a user quit. Amends 0009 §3, 0035 §5, 0036 §1 and 0025 §4 (#57, #353, #354, #449).
