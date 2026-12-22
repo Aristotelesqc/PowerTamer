@@ -50,6 +50,7 @@ a rule, read its source sections here.
 ## Under review
 
 - [ADR 0024: Tray menu rendered with Windows.UI.Composition](0024-tray-menu-composition.md) (proposed, 2026-12-11, #206)
+- [ADR 0042: `pwrtmr hardware` and signal selection on `watch`](0042-pwrtmr-hardware-and-signals.md) (proposed, 2026-12-22, #473)
 
 ## Writing a new ADR
 

@@ -65,6 +65,7 @@ marks a change that is accepted but not yet in effect.
 | [0035](0035-command-line-client.md) Command-line interpreter `pwrtmr.exe` | accepted | — |
 | [0036](0036-updater-staged-build-and-capability-names.md) Staged builds and capability names | accepted | — |
 | [0037](0037-processor-graphics-observation.md) Processor and Graphics observation | accepted | — |
+| [0042](0042-pwrtmr-hardware-and-signals.md) `pwrtmr hardware` and signals on `watch` | proposed, not in force | — (would extend 0035 §8, on acceptance) |
 
 ## Process and repository
 
@@ -693,3 +694,9 @@ Not in force until accepted.
 - [ADR 0024](0024-tray-menu-composition.md): the core renders the tray menu with
   Windows.UI.Composition (XAML menu acrylic, corners, shadow, stroke and motion), falling
   back to the GDI renderer and then the classic menu (#206).
+- [ADR 0042](0042-pwrtmr-hardware-and-signals.md): `pwrtmr hardware` reads `hardware.describe`
+  online only (`requires_core`, exit 10, without a core); `watch` takes `--signals`, `--interval`
+  and `--per-core` for a telemetry part under ADR 0040, prints one record per signal's admission
+  and per delivered signal with its accepted interval, refuses with `no_signal_accepted` (exit 5)
+  when nothing is accepted, and treats an unknown signal as `unsupported` rather than a usage
+  error. Depends on ADR 0040 (#473).
