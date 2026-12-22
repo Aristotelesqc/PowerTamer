@@ -13,8 +13,8 @@ Areas: [core](#area-core) · [monitors](#area-monitors) · [cpu](#area-cpu) · [
 | Status | Open issues |
 | --- | ---: |
 | [blocked](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissue+is%3Aopen+label%3Astatus%3Ablocked) | 2 |
-| [review](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissue+is%3Aopen+label%3Astatus%3Areview) | 3 |
-| [in-progress](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissue+is%3Aopen+label%3Astatus%3Ain-progress) | 34 |
+| [review](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissue+is%3Aopen+label%3Astatus%3Areview) | 4 |
+| [in-progress](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissue+is%3Aopen+label%3Astatus%3Ain-progress) | 33 |
 | [ready](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissue+is%3Aopen+label%3Astatus%3Aready) | 1 |
 | [verified](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissue+is%3Aopen+label%3Astatus%3Averified) | 1 |
 | [backlog](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissue+is%3Aopen+label%3Astatus%3Abacklog) | 165 |
@@ -227,7 +227,7 @@ Parent issues and their open sub-issues (one level deep). The counts come from G
   - [#417](https://github.com/Aristotelesqc/PowerTamer/issues/417) Relaunch allowlisted apps once after an unattended reboot · backlog · no priority
 
 - [#459](https://github.com/Aristotelesqc/PowerTamer/issues/459) Monitors: per-instance learning replaces the model quirks table (ADR 0011 migration) · in-progress · no priority · 0/8 sub-issues closed
-  - [#460](https://github.com/Aristotelesqc/PowerTamer/issues/460) ADR 0039: per-instance monitor management before the first release, with a persistent user override · in-progress · no priority
+  - [#460](https://github.com/Aristotelesqc/PowerTamer/issues/460) ADR 0039: per-instance monitor management before the first release, with a persistent user override · review · no priority
   - [#461](https://github.com/Aristotelesqc/PowerTamer/issues/461) Monitor identity: EDID fingerprint, connection and transport (ADR 0011 §1) · backlog · no priority
   - [#462](https://github.com/Aristotelesqc/PowerTamer/issues/462) Monitors: Windows facts without DDC/CI on the Monitors page (ADR 0031 §2) · backlog · no priority
   - [#463](https://github.com/Aristotelesqc/PowerTamer/issues/463) Monitors: learn Off and wake behaviour per instance from complete cycles (ADR 0011 §2) · backlog · no priority
@@ -371,12 +371,12 @@ Label [area:monitors](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3A
 
 | Issue | Status | Priority | Parent | Pull requests | Other labels |
 | --- | --- | --- | --- | --- | --- |
+| [#460](https://github.com/Aristotelesqc/PowerTamer/issues/460) ADR 0039: per-instance monitor management before the first release, with a persistent user override | review | — | [#459](https://github.com/Aristotelesqc/PowerTamer/issues/459) | [#468](https://github.com/Aristotelesqc/PowerTamer/pull/468) | — |
 | [#16](https://github.com/Aristotelesqc/PowerTamer/issues/16) Monitors module | in-progress | p0 | — | — | — |
 | [#17](https://github.com/Aristotelesqc/PowerTamer/issues/17) DDC/CI power control by hardware ID | in-progress | p0 | [#16](https://github.com/Aristotelesqc/PowerTamer/issues/16) | — | — |
 | [#36](https://github.com/Aristotelesqc/PowerTamer/issues/36) System mutation ownership, rollback and crash recovery | in-progress | p0 | [#11](https://github.com/Aristotelesqc/PowerTamer/issues/11) | — | — |
 | [#52](https://github.com/Aristotelesqc/PowerTamer/issues/52) Pages, wave 2: Monitors | in-progress | p1 | [#27](https://github.com/Aristotelesqc/PowerTamer/issues/27) | — | — |
 | [#459](https://github.com/Aristotelesqc/PowerTamer/issues/459) Monitors: per-instance learning replaces the model quirks table (ADR 0011 migration) | in-progress | — | [#16](https://github.com/Aristotelesqc/PowerTamer/issues/16) | [#468](https://github.com/Aristotelesqc/PowerTamer/pull/468) | — |
-| [#460](https://github.com/Aristotelesqc/PowerTamer/issues/460) ADR 0039: per-instance monitor management before the first release, with a persistent user override | in-progress | — | [#459](https://github.com/Aristotelesqc/PowerTamer/issues/459) | [#468](https://github.com/Aristotelesqc/PowerTamer/pull/468) | — |
 | [#109](https://github.com/Aristotelesqc/PowerTamer/issues/109) Validate connector-scoped monitor recovery after deep sleep on the reference PC | ready | p0 | — | — | — |
 | [#294](https://github.com/Aristotelesqc/PowerTamer/issues/294) Screens that stay on while the session is locked: show who prevents it, report on return, optional enforcement | backlog | p0 | [#16](https://github.com/Aristotelesqc/PowerTamer/issues/16) | — | — |
 | [#19](https://github.com/Aristotelesqc/PowerTamer/issues/19) Per-monitor timeouts | backlog | p1 | [#295](https://github.com/Aristotelesqc/PowerTamer/issues/295) | — | — |
@@ -587,12 +587,12 @@ Label [area:docs](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissu
 
 | Issue | Status | Priority | Parent | Pull requests | Other labels |
 | --- | --- | --- | --- | --- | --- |
+| [#460](https://github.com/Aristotelesqc/PowerTamer/issues/460) ADR 0039: per-instance monitor management before the first release, with a persistent user override | review | — | [#459](https://github.com/Aristotelesqc/PowerTamer/issues/459) | [#468](https://github.com/Aristotelesqc/PowerTamer/pull/468) | — |
 | [#180](https://github.com/Aristotelesqc/PowerTamer/issues/180) Isolated mock core and tray instance for parallel UI debugging | in-progress | p1 | — | — | enhancement |
 | [#189](https://github.com/Aristotelesqc/PowerTamer/issues/189) Restore UI-first product design and preserve validated UX through implementation | in-progress | p1 | [#5](https://github.com/Aristotelesqc/PowerTamer/issues/5) | — | enhancement |
 | [#190](https://github.com/Aristotelesqc/PowerTamer/issues/190) Use the isolated Svelte mock as the product UX development platform | in-progress | p1 | [#27](https://github.com/Aristotelesqc/PowerTamer/issues/27) | — | enhancement |
 | [#191](https://github.com/Aristotelesqc/PowerTamer/issues/191) Activate dev before the first public release and decouple development from release numbering | in-progress | p1 | [#5](https://github.com/Aristotelesqc/PowerTamer/issues/5) | — | enhancement |
 | [#198](https://github.com/Aristotelesqc/PowerTamer/issues/198) Information architecture for the whole app: home, functional spaces and app settings | in-progress | p1 | [#27](https://github.com/Aristotelesqc/PowerTamer/issues/27) | — | — |
-| [#460](https://github.com/Aristotelesqc/PowerTamer/issues/460) ADR 0039: per-instance monitor management before the first release, with a persistent user override | in-progress | — | [#459](https://github.com/Aristotelesqc/PowerTamer/issues/459) | [#468](https://github.com/Aristotelesqc/PowerTamer/pull/468) | — |
 | [#341](https://github.com/Aristotelesqc/PowerTamer/issues/341) ADR: command-line client of the running core (extends ADR 0006) | verified | — | [#340](https://github.com/Aristotelesqc/PowerTamer/issues/340) | — | — |
 | [#37](https://github.com/Aristotelesqc/PowerTamer/issues/37) Reference-PC energy and responsiveness validation protocol | backlog | p0 | [#5](https://github.com/Aristotelesqc/PowerTamer/issues/5) | — | — |
 | [#149](https://github.com/Aristotelesqc/PowerTamer/issues/149) SECURITY.md and derived cross-ADR threat-model guide | backlog | p1 | [#5](https://github.com/Aristotelesqc/PowerTamer/issues/5) | — | — |
