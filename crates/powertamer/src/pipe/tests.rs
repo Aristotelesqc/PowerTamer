@@ -216,6 +216,7 @@ shared_fixtures!(
     disconnect_reconnect,
     handshake_required,
     config_contract,
+    telemetry_signals_refused,
 );
 
 #[test]

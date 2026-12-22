@@ -65,6 +65,8 @@ impl Signal {
 
 /// Most entries one `signals` array may hold (the first set has eight).
 pub const MAX_REQUESTED_SIGNALS: usize = 16;
+/// Longest signal name a request may carry; names are echoed in the result.
+pub const MAX_SIGNAL_NAME_BYTES: usize = 64;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -105,6 +107,12 @@ pub fn admit(
     unavailable: impl Fn(Signal) -> Option<&'static str>,
 ) -> Result<Vec<SignalAdmission>, AdmissionError> {
     if requested.is_empty() || requested.len() > MAX_REQUESTED_SIGNALS {
+        return Err(AdmissionError::InvalidSignals);
+    }
+    // A name is echoed in the result, so it is bounded: no empty, overlong or control text.
+    if requested.iter().any(|id| {
+        id.is_empty() || id.len() > MAX_SIGNAL_NAME_BYTES || id.chars().any(char::is_control)
+    }) {
         return Err(AdmissionError::InvalidSignals);
     }
     for (index, id) in requested.iter().enumerate() {
@@ -366,6 +374,37 @@ impl SignalValues {
             SignalValues::GpuTemperature(v) => v.is_some(),
         }
     }
+
+    /// Values that say something: at least one field or adapter row. An empty parked list is
+    /// content (no processor parked); an empty memory object or adapter list is not.
+    fn has_content(&self) -> bool {
+        match self {
+            SignalValues::Memory(Some(m)) => {
+                m.physical_total_bytes.is_some()
+                    || m.physical_available_bytes.is_some()
+                    || m.physical_in_use_bytes.is_some()
+                    || m.commit_charge_bytes.is_some()
+                    || m.commit_limit_bytes.is_some()
+                    || m.system_cache_bytes.is_some()
+                    || m.paged_pool_bytes.is_some()
+                    || m.nonpaged_pool_bytes.is_some()
+            }
+            SignalValues::SystemCounts(Some(c)) => {
+                c.processes.is_some() || c.threads.is_some() || c.handles.is_some()
+            }
+            SignalValues::GpuEngines(Some(adapters)) => {
+                !adapters.is_empty() && adapters.iter().all(|a| !a.engines.is_empty())
+            }
+            SignalValues::GpuMemory(Some(adapters)) => {
+                !adapters.is_empty()
+                    && adapters
+                        .iter()
+                        .all(|a| a.dedicated_used_bytes.is_some() || a.shared_used_bytes.is_some())
+            }
+            SignalValues::GpuTemperature(Some(adapters)) => !adapters.is_empty(),
+            _ => true,
+        }
+    }
 }
 
 /// One delivered signal in a `telemetry.sample`.
@@ -385,10 +424,14 @@ pub struct SignalReading {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ReadingError {
-    /// `unavailable` carries values, or another state carries none.
+    /// `unavailable` carries values, or another state carries none or only empty values.
     ValuesMismatch,
-    /// A state other than `fresh` without a reason.
+    /// A state other than `fresh` without a reason, or an empty reason or source.
     MissingReason,
+    /// A `fresh` reading with a reason.
+    UnexpectedReason,
+    /// A malformed LUID, or a logical processor or adapter named twice.
+    InvalidReference,
     /// A percent outside 0–100, a negative or non-finite number.
     OutOfRange,
 }
@@ -400,7 +443,7 @@ impl SignalReading {
 
     /// The rules of ADR 0037 §3 that both cores and the mock must keep.
     pub fn validate(&self) -> Result<(), ReadingError> {
-        let has_values = self.data.has_values();
+        let has_values = self.data.has_values() && self.data.has_content();
         match self.state {
             ReadingState::Unavailable if has_values => return Err(ReadingError::ValuesMismatch),
             ReadingState::Fresh | ReadingState::Stale | ReadingState::Incomplete if !has_values => {
@@ -408,8 +451,17 @@ impl SignalReading {
             }
             _ => {}
         }
-        if self.state != ReadingState::Fresh && self.reason.is_none() {
+        match (self.state, self.reason.as_deref()) {
+            (ReadingState::Fresh, Some(_)) => return Err(ReadingError::UnexpectedReason),
+            (ReadingState::Fresh, None) => {}
+            (_, None | Some("")) => return Err(ReadingError::MissingReason),
+            _ => {}
+        }
+        if self.source.trim().is_empty() {
             return Err(ReadingError::MissingReason);
+        }
+        if !self.references_are_valid() {
+            return Err(ReadingError::InvalidReference);
         }
         let percent = |v: f64| v.is_finite() && (0.0..=100.0).contains(&v);
         let positive = |v: f64| v.is_finite() && v >= 0.0;
@@ -436,7 +488,7 @@ impl SignalReading {
             SignalValues::GpuTemperature(Some(adapters)) => {
                 adapters.iter().all(|adapter| match adapter.celsius {
                     Some(celsius) => celsius.is_finite() && adapter.reason.is_none(),
-                    None => adapter.reason.is_some(),
+                    None => adapter.reason.as_deref().is_some_and(|r| !r.is_empty()),
                 })
             }
             _ => true,
@@ -445,6 +497,39 @@ impl SignalReading {
             Ok(())
         } else {
             Err(ReadingError::OutOfRange)
+        }
+    }
+
+    /// LUIDs are 16 lowercase hex digits and name each adapter once; per-logical lists are
+    /// not empty and name each processor once.
+    fn references_are_valid(&self) -> bool {
+        fn luids<'a>(luids: impl Iterator<Item = &'a str>) -> bool {
+            let mut seen = std::collections::BTreeSet::new();
+            luids.into_iter().all(|luid| {
+                luid.len() == 16
+                    && luid
+                        .bytes()
+                        .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+                    && seen.insert(luid)
+            })
+        }
+        fn logical(list: &Option<Vec<PerLogical>>) -> bool {
+            let Some(list) = list else {
+                return true;
+            };
+            let mut seen = std::collections::BTreeSet::new();
+            !list.is_empty()
+                && list
+                    .iter()
+                    .all(|entry| seen.insert((entry.group, entry.number)))
+        }
+        match &self.data {
+            SignalValues::CpuLoad(Some(load)) => logical(&load.per_logical),
+            SignalValues::CpuFrequency(Some(freq)) => logical(&freq.per_logical),
+            SignalValues::GpuEngines(Some(a)) => luids(a.iter().map(|x| x.luid.as_str())),
+            SignalValues::GpuMemory(Some(a)) => luids(a.iter().map(|x| x.luid.as_str())),
+            SignalValues::GpuTemperature(Some(a)) => luids(a.iter().map(|x| x.luid.as_str())),
+            _ => true,
         }
     }
 }

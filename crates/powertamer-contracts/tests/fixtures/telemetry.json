@@ -1,17 +1,17 @@
 {
-  "_comment": "ADR 0037 §3 contract examples for both cores and the mock. Fictional machine: no real device data (AGENTS.md).",
+  "_comment": "ADR 0037 §3 contract examples for both cores and the mock, one coherent exchange on one fictional machine (no real device data, AGENTS.md). The mock's telemetry scenarios use another fictional machine.",
   "welcome_capabilities": {
     "max_frame_bytes": 262144,
     "sections": ["status"],
     "supports_leases": false,
     "supports_telemetry": true,
-    "telemetry_signals": ["cpu.load", "cpu.frequency", "memory", "system.counts"]
+    "telemetry_signals": ["cpu.load", "cpu.frequency", "cpu.parking", "memory", "system.counts", "gpu.engines", "gpu.memory", "gpu.temperature"]
   },
   "subscribe_params": {
     "topics": ["telemetry.sample"],
     "min_interval_ms": 1000,
     "include_per_core": true,
-    "signals": ["cpu.load", "gpu.temperature", "memory"]
+    "signals": ["cpu.load", "cpu.frequency", "cpu.parking", "memory", "system.counts", "gpu.engines", "gpu.memory", "gpu.temperature", "cpu.temperature"]
   },
   "subscription": {
     "subscription_id": "3",
@@ -19,8 +19,14 @@
     "accepted_interval_ms": 1000,
     "signals": [
       {"signal": "cpu.load", "state": "accepted"},
-      {"signal": "gpu.temperature", "state": "unsupported", "reason": "not_listed"},
-      {"signal": "memory", "state": "accepted"}
+      {"signal": "cpu.frequency", "state": "accepted"},
+      {"signal": "cpu.parking", "state": "accepted"},
+      {"signal": "memory", "state": "accepted"},
+      {"signal": "system.counts", "state": "accepted"},
+      {"signal": "gpu.engines", "state": "accepted"},
+      {"signal": "gpu.memory", "state": "accepted"},
+      {"signal": "gpu.temperature", "state": "accepted"},
+      {"signal": "cpu.temperature", "state": "unsupported", "reason": "not_listed"}
     ]
   },
   "hardware_description": {
@@ -44,10 +50,10 @@
     "dropped_events_total": 5,
     "signals": [
       {"state": "fresh", "mono_ms": 120000, "source": "pdh", "signal": "cpu.load",
-       "values": {"total_percent": 23.5, "per_logical": [{"group": 0, "number": 0, "value": 40.0}, {"group": 0, "number": 1, "value": 7.0}]}},
+       "values": {"total_percent": 23.5, "per_logical": [{"group": 0, "number": 0, "value": 40.0}, {"group": 0, "number": 1, "value": 7.0}, {"group": 0, "number": 2, "value": 30.0}, {"group": 0, "number": 3, "value": 17.0}]}},
       {"state": "fresh", "mono_ms": 120000, "source": "pdh", "signal": "cpu.frequency",
        "values": {"average_mhz": 4512.0}},
-      {"state": "unavailable", "reason": "counter_missing", "mono_ms": 120000, "source": "pdh", "signal": "cpu.parking", "values": null},
+      {"state": "unavailable", "reason": "source_failed", "mono_ms": 120000, "source": "cpu_sets", "signal": "cpu.parking", "values": null},
       {"state": "fresh", "mono_ms": 119990, "source": "performance_info", "signal": "memory",
        "values": {"physical_total_bytes": 34359738368, "physical_in_use_bytes": 12884901888, "commit_charge_bytes": 17179869184}},
       {"state": "stale", "reason": "source_timeout", "mono_ms": 117000, "source": "performance_info", "signal": "system.counts",

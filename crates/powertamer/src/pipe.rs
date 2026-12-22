@@ -975,12 +975,14 @@ impl<B: Sections> Server<B> {
                 )
             }
             "events.subscribe" => {
-                let params: SubscribeParams = parse(params)?;
                 // Telemetry signals are served from the real-core slice of #397 under ADR 0040;
                 // until then a request that names them is refused, as before this field existed.
-                if params.signals.is_some() {
+                // The raw key is checked so that `"signals": null` is refused too, before any
+                // change to the connection's subscription.
+                if params.get("signals").is_some() {
                     return Err(RpcError::new(ErrorCode::InvalidParams));
                 }
+                let params: SubscribeParams = parse(params)?;
                 if params.topics.len() > 4
                     || params
                         .topics

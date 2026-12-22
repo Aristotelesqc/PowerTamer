@@ -1,7 +1,7 @@
-//! Telemetry scenarios for the exploratory mock profile and isolated tests (ADR 0022, ADR 0037
-//! §3). The conformance profile keeps the real core's capabilities and serves none of this until
-//! the real core serves telemetry (#397). Serving these samples on the exploratory pipe waits for
-//! ADR 0040 (#471), which decides how a telemetry subscription lives on a connection.
+//! Telemetry scenarios for isolated tests (ADR 0022, ADR 0037 §3). No mock core pipe serves them
+//! before the real core serves telemetry (#397): the conformance profile keeps the real core's
+//! capabilities, and telemetry that runs ahead of the real core stays in isolated tests and the
+//! UI-side exploration adapter (ADR 0022 §3, ADR 0040 §5).
 //!
 //! The machine is fictional (a small hybrid processor and two adapters): no real device data
 //! (AGENTS.md), and nothing here is a default for real hardware.

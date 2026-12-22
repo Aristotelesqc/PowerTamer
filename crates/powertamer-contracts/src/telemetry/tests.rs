@@ -17,9 +17,9 @@ fn round_trip<T: Serialize + for<'de> Deserialize<'de>>(value: &Value) -> T {
 fn contract_examples_round_trip() {
     let f = fixtures();
     let caps: WelcomeCapabilities = round_trip(&f["welcome_capabilities"]);
-    assert_eq!(caps.telemetry_signals.len(), 4);
+    assert_eq!(caps.telemetry_signals.len(), 8);
     let params: SubscribeParams = round_trip(&f["subscribe_params"]);
-    assert_eq!(params.signals.as_ref().unwrap().len(), 3);
+    assert_eq!(params.signals.as_ref().unwrap().len(), 9);
     let subscription: Subscription = round_trip(&f["subscription"]);
     assert_eq!(subscription.accepted_interval_ms, Some(1000));
     let hardware: HardwareDescription = round_trip(&f["hardware_description"]);
@@ -270,8 +270,10 @@ fn a_reading_names_its_signal_once() {
     assert!(serde_json::from_value::<SignalReading>(bad).is_err());
 }
 
-/// ADR 0006 §2 frame limit at 1,024 logical processors: the description and a sample with
-/// per-processor load and frequency both fit.
+/// ADR 0006 §2 frame limit at 1,024 logical processors in 512 two-thread cores, each with its
+/// own L1 data, L1 instruction and L2 caches: the description (about 249 KB) and a sample with
+/// per-processor load and frequency both fit. 1,024 single-thread cores would not; #397 answers
+/// such a description with a bounded error until a compact form exists.
 #[test]
 fn large_machines_fit_in_one_frame() {
     let logical: Vec<LogicalProcessorRef> = (0u16..16)
@@ -297,17 +299,34 @@ fn large_machines_fit_in_one_frame() {
             .collect(),
         packages: 4,
         cores,
-        caches: (0u16..16)
-            .map(|group| CacheInfo {
-                level: 3,
-                kind: CacheKind::Unified,
-                size_bytes: 1 << 26,
-                logical: logical
-                    .iter()
-                    .filter(|lp| lp.group == group)
-                    .copied()
-                    .collect(),
+        // Per core: L1 data, L1 instruction and L2; per group: L3.
+        caches: logical
+            .chunks(2)
+            .flat_map(|pair| {
+                [
+                    (1, CacheKind::Data, 48 << 10),
+                    (1, CacheKind::Instruction, 32 << 10),
+                    (2, CacheKind::Unified, 2 << 20),
+                ]
+                .map(|(level, kind, size_bytes)| CacheInfo {
+                    level,
+                    kind,
+                    size_bytes,
+                    logical: pair.to_vec(),
+                })
             })
+            .chain((0u16..16).map(|group| {
+                CacheInfo {
+                    level: 3,
+                    kind: CacheKind::Unified,
+                    size_bytes: 1 << 26,
+                    logical: logical
+                        .iter()
+                        .filter(|lp| lp.group == group)
+                        .copied()
+                        .collect(),
+                }
+            }))
             .collect(),
         adapters: Vec::new(),
     };
@@ -356,4 +375,172 @@ fn large_machines_fit_in_one_frame() {
     };
     let size = serde_json::to_vec(&sample).unwrap().len();
     assert!(size < crate::MAX_FRAME_BYTES, "sample: {size} bytes");
+}
+
+/// The fixture is one exchange: the result answers the request, the sample delivers only
+/// accepted signals of the described generation, and every processor and adapter it names is
+/// in the description (per-processor lists cover every described processor).
+#[test]
+fn the_fixture_is_one_coherent_exchange() {
+    let f = fixtures();
+    let caps: WelcomeCapabilities = round_trip(&f["welcome_capabilities"]);
+    let params: SubscribeParams = round_trip(&f["subscribe_params"]);
+    let subscription: Subscription = round_trip(&f["subscription"]);
+    let hardware: HardwareDescription = round_trip(&f["hardware_description"]);
+    let sample: TelemetrySample = round_trip(&f["telemetry_sample"]);
+    let listed: Vec<Signal> = caps
+        .telemetry_signals
+        .iter()
+        .map(|id| Signal::parse(id).unwrap())
+        .collect();
+    let admitted = admit(params.signals.as_deref().unwrap(), &listed, |_| None).unwrap();
+    assert_eq!(admitted, subscription.signals);
+    let accepted: Vec<&str> = admitted
+        .iter()
+        .filter(|a| a.state == AdmissionState::Accepted)
+        .map(|a| a.signal.as_str())
+        .collect();
+    assert_eq!(sample.hardware_generation, hardware.generation);
+    let described: std::collections::BTreeSet<(u16, u8)> = hardware
+        .cores
+        .iter()
+        .flat_map(|core| core.logical.iter().map(|lp| (lp.group, lp.number)))
+        .collect();
+    let luids: Vec<&str> = hardware.adapters.iter().map(|a| a.luid.as_str()).collect();
+    for reading in &sample.signals {
+        assert!(
+            accepted.contains(&reading.signal().id()),
+            "{:?}",
+            reading.signal()
+        );
+        let per_logical = match &reading.data {
+            SignalValues::CpuLoad(Some(v)) => v.per_logical.as_ref(),
+            SignalValues::CpuFrequency(Some(v)) => v.per_logical.as_ref(),
+            _ => None,
+        };
+        if let Some(list) = per_logical {
+            let named: std::collections::BTreeSet<_> =
+                list.iter().map(|e| (e.group, e.number)).collect();
+            assert_eq!(named, described);
+        }
+        let adapters: Vec<&str> = match &reading.data {
+            SignalValues::GpuEngines(Some(v)) => v.iter().map(|a| a.luid.as_str()).collect(),
+            SignalValues::GpuMemory(Some(v)) => v.iter().map(|a| a.luid.as_str()).collect(),
+            SignalValues::GpuTemperature(Some(v)) => v.iter().map(|a| a.luid.as_str()).collect(),
+            _ => Vec::new(),
+        };
+        assert!(adapters.iter().all(|luid| luids.contains(luid)));
+    }
+}
+
+/// An `unavailable` reading may omit `values` or carry `null`; it is written with `null`.
+#[test]
+fn an_unavailable_reading_may_omit_its_values() {
+    let omitted = json!({"state": "unavailable", "reason": "source_failed", "mono_ms": 1,
+        "source": "pdh", "signal": "cpu.load"});
+    let parsed: SignalReading = serde_json::from_value(omitted).unwrap();
+    assert_eq!(parsed.data, SignalValues::CpuLoad(None));
+    parsed.validate().unwrap();
+    assert_eq!(
+        serde_json::to_value(&parsed).unwrap()["values"],
+        Value::Null
+    );
+}
+
+#[test]
+fn readings_say_something_and_name_things_once() {
+    let fresh = |data| reading(ReadingState::Fresh, None, data);
+    // Empty objects and lists are not values.
+    assert_eq!(
+        fresh(SignalValues::Memory(Some(MemoryValues::default()))).validate(),
+        Err(ReadingError::ValuesMismatch)
+    );
+    assert_eq!(
+        fresh(SignalValues::GpuTemperature(Some(Vec::new()))).validate(),
+        Err(ReadingError::ValuesMismatch)
+    );
+    // An empty parked list is a value: no processor parked.
+    fresh(SignalValues::CpuParking(Some(CpuParking {
+        parked: Vec::new(),
+    })))
+    .validate()
+    .unwrap();
+    // A fresh reading has no reason; a reason or a source is never empty.
+    let memory = SignalValues::Memory(Some(MemoryValues {
+        physical_total_bytes: Some(0),
+        ..MemoryValues::default()
+    }));
+    assert_eq!(
+        reading(ReadingState::Fresh, Some("x"), memory.clone()).validate(),
+        Err(ReadingError::UnexpectedReason)
+    );
+    assert_eq!(
+        reading(ReadingState::Stale, Some(""), memory.clone()).validate(),
+        Err(ReadingError::MissingReason)
+    );
+    let mut no_source = fresh(memory);
+    no_source.source = String::new();
+    assert_eq!(no_source.validate(), Err(ReadingError::MissingReason));
+    // Temperatures: none, one or every adapter with a value; a missing one has its reason.
+    let temp = |rows: &[(&str, Option<f64>, Option<&str>)]| {
+        fresh(SignalValues::GpuTemperature(Some(
+            rows.iter()
+                .map(|&(luid, celsius, reason)| AdapterTemperature {
+                    luid: luid.into(),
+                    celsius,
+                    reason: reason.map(str::to_owned),
+                })
+                .collect(),
+        )))
+        .validate()
+    };
+    let a = "000000000000a1b2";
+    let b = "000000000000c3d4";
+    assert!(temp(&[(a, Some(50.0), None), (b, Some(40.0), None)]).is_ok());
+    assert!(temp(&[(a, Some(50.0), None), (b, None, Some("not_reported"))]).is_ok());
+    assert!(
+        temp(&[
+            (a, None, Some("hybrid_adapter_withheld")),
+            (b, None, Some("not_reported"))
+        ])
+        .is_ok()
+    );
+    assert_eq!(temp(&[(a, None, Some(""))]), Err(ReadingError::OutOfRange));
+    // A LUID is 16 lowercase hex digits and names one adapter once.
+    assert_eq!(
+        temp(&[("000000000000A1B2", Some(1.0), None)]),
+        Err(ReadingError::InvalidReference)
+    );
+    assert_eq!(
+        temp(&[(a, Some(1.0), None), (a, Some(2.0), None)]),
+        Err(ReadingError::InvalidReference)
+    );
+    // A per-processor list is not empty and names each processor once.
+    let entry = PerLogical {
+        group: 0,
+        number: 0,
+        value: 1.0,
+    };
+    for list in [Vec::new(), vec![entry, entry]] {
+        assert_eq!(
+            fresh(SignalValues::CpuLoad(Some(CpuLoad {
+                total_percent: 1.0,
+                per_logical: Some(list),
+            })))
+            .validate(),
+            Err(ReadingError::InvalidReference)
+        );
+    }
+}
+
+#[test]
+fn signal_names_are_bounded() {
+    let long = "x".repeat(MAX_SIGNAL_NAME_BYTES + 1);
+    for bad in ["", long.as_str(), "cpu\nload"] {
+        assert_eq!(
+            admit(&[bad.to_owned()], &Signal::ALL, |_| None),
+            Err(AdmissionError::InvalidSignals),
+            "{bad:?}"
+        );
+    }
 }

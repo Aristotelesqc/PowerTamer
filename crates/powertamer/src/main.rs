@@ -22,7 +22,7 @@ mod mock_launcher;
 #[cfg(any(powertamer_mock, test))]
 #[allow(
     dead_code,
-    reason = "served on the exploratory pipe once ADR 0040 is accepted (#397)"
+    reason = "isolated test scenarios until the real core serves telemetry (#397)"
 )]
 mod mock_telemetry;
 #[cfg(all(windows, powertamer_mock))]
