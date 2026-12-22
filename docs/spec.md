@@ -146,8 +146,13 @@ than `SetThreadExecutionState`, so `powercfg /requests` shows why the PC stays u
 
 ### Monitors
 - Use the Windows monitor device-interface identity for per-monitor settings. Two identical monitors
-  are configured separately. In v0.1, protective Off requires an unambiguous instance match, opt-in
-  and an eligible model quirk under [ADR 0005](adr/0005-mutation-journal.md#1-ownership-confidence-pre-write-checks-and-yield).
+  are configured separately. Until the mode slice (#464) ships, protective Off on `dev` requires an
+  unambiguous instance match, opt-in and an eligible model quirk under [ADR 0005](adr/0005-mutation-journal.md#1-ownership-confidence-pre-write-checks-and-yield).
+  [ADR 0039](adr/0039-per-instance-monitor-management.md) removes the model table before the first
+  release: each monitor, bound to its identity and connection, has one choice (Leave to Windows by
+  default, Standby, Hard off); unattended Hard off needs a learned wake Yes or a forced mode; a
+  forced mode persists and never lifts the guards listed in ADR 0039 §3. A clean install leaves
+  every monitor to Windows, and no build migrates a previous protection.
   When the exact instance is missing, owned recovery follows
   [ADR 0012](adr/0012-connector-scoped-monitor-recovery.md) (restore only, scoped to the original
   connector). Once the replacement of [ADR 0011](adr/0011-monitor-capabilities.md) ships, EDID,
@@ -169,7 +174,8 @@ than `SetThreadExecutionState`, so `powercfg /requests` shows why the PC stays u
   system, and nothing in user mode (worker thread, timeout, panic handler) can contain a kernel
   crash. See
   [Microsoft's PowerToys Power Display documentation](https://learn.microsoft.com/en-us/windows/powertoys/power-display).
-  Use the model quirks table to guide power control, read VCP `0xD6` to check the monitor's
+  Until #464 ships, the model quirks table guides power control; afterwards only per-instance
+  evidence, the user's choice and a forced mode do (ADR 0039). Read VCP `0xD6` to check the monitor's
   reported power state, and under [ADR 0031](adr/0031-monitor-facts-and-vcp-probes.md) publish
   non-DDC Windows monitor facts and allow read-only per-code VCP probes for listed codes under
   separate `probe_consent` and qualification/crash-marker guards (writes of new VCP codes remain
@@ -179,8 +185,8 @@ than `SetThreadExecutionState`, so `powercfg /requests` shows why the PC stays u
 - Waking at the lock screen is a per-monitor option, not a global behaviour: for example when a
   Windows Hello webcam is plugged into the monitor's USB hub, which has no power while the monitor
   is off over DDC. If nobody unlocks, turn it off again before the lock-screen timeout.
-- ADR 0011 (accepted, not yet implemented) calls for discovering advertised DDC/CI capabilities
-  and transport at runtime and keeping observations and consent separate. The design detects loops
+- ADR 0011 and ADR 0039 (accepted, not yet implemented, #459) call for discovering advertised
+  DDC/CI capabilities and transport at runtime and keeping observations and consent separate. The design detects loops
   when outputs go dark, including after display reconfiguration. Pre-timeout Off requires a verified
   per-monitor wake path to protect users during the gap before Windows turns all displays off.
 - Every power change is an owned, journaled mutation ([ADR 0005](adr/0005-mutation-journal.md),
