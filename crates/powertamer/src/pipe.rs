@@ -710,6 +710,7 @@ async fn link<B: Sections>(
             sections: Section::ACTIVE.into(),
             supports_leases: false,
             supports_telemetry: false,
+            telemetry_signals: Vec::new(),
             simulated: matches!(B::MODE, Mode::Mock),
         },
         mock_profile,
@@ -1000,6 +1001,13 @@ impl<B: Sections> Server<B> {
                 )
             }
             "events.subscribe" => {
+                // Telemetry signals are served from the real-core slice of #397 under ADR 0040;
+                // until then a request that names them is refused, as before this field existed.
+                // The raw key is checked so that `"signals": null` is refused too, before any
+                // change to the connection's subscription.
+                if params.get("signals").is_some() {
+                    return Err(RpcError::new(ErrorCode::InvalidParams));
+                }
                 let params: SubscribeParams = parse(params)?;
                 if params.topics.len() > 4
                     || params
@@ -1014,6 +1022,8 @@ impl<B: Sections> Server<B> {
                 let subscription = Subscription {
                     subscription_id: self.next_subscription.to_string(),
                     topics: params.topics,
+                    accepted_interval_ms: None,
+                    signals: Vec::new(),
                 };
                 let result = to_value(&subscription)?;
                 let mut output = link.output.lock().unwrap();

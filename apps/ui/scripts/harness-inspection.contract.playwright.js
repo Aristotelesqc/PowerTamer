@@ -238,8 +238,23 @@ async (page, { geometry, revision, command, artifactDir } = {}) => {
     expect(lab.context?.view === 'lab' && lab.context?.command === null && lab.context?.lab?.component === 'SettingsCard',
       `the lab context names the lab component and has no command (${JSON.stringify({ view: lab.context?.view, command: lab.context?.command, lab: lab.context?.lab })})`);
     expect(lab.context?.component?.id === 'settings-card', `the lab context names the inspected component (${lab.context?.component?.id})`);
+    expect(lab.context?.lab?.view === 'interactive' && lab.context?.lab?.state === null,
+      `the interactive lab context records the interactive view (${JSON.stringify(lab.context?.lab)})`);
     await inspecting(false);
     await shot('lab-facts');
+
+    // In the state matrix the context records the inspected cell's state and theme (#456).
+    await control('lab-view-matrix').click();
+    await preview.locator('table[data-lab-matrix="SettingsCard"]').waitFor();
+    const darkCell = preview.locator('tr[data-lab-state] td.lab-cell[data-lab-scheme="dark"]').nth(1);
+    const cellState = await darkCell.evaluate((cell) => cell.closest('tr').dataset.labState);
+    await inspecting(true);
+    await darkCell.locator('.pt-card-title, .pt-card-v2-title').first().click();
+    await fact('component').waitFor();
+    const matrix = await copiedContext();
+    expect(matrix.context?.lab?.view === 'matrix' && matrix.context?.lab?.state === cellState && matrix.context?.lab?.scheme === 'dark',
+      `the matrix context records the inspected cell's state and theme (${JSON.stringify(matrix.context?.lab)}, expected ${cellState}/dark)`);
+    await inspecting(false);
   } catch (error) {
     failures.push(`inspection contract stopped: ${error?.message ?? String(error)}`);
   } finally {
