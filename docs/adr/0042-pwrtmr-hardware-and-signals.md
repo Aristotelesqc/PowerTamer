@@ -1,10 +1,11 @@
 # ADR 0042: `pwrtmr hardware` and signal selection on `watch`
 
-- Status: proposed
+- Status: accepted
 - Date: 2026-12-22
+- Accepted: 2026-12-22
 - Builds on: [ADR 0035](0035-command-line-client.md) §8 (grammar, output, exit codes),
   [ADR 0037](0037-processor-graphics-observation.md) §3 (`hardware.describe`, signals, payload),
-  [ADR 0040](0040-telemetry-subscriptions.md) (telemetry part of a connection; proposed),
+  [ADR 0040](0040-telemetry-subscriptions.md) (telemetry part of a connection),
   [ADR 0003](0003-interface-language.md) and [ADR 0010](0010-message-catalogs.md) (help catalogs)
 - Extends: [ADR 0035](0035-command-line-client.md) §8 (a `hardware` row in the command table,
   `--signals`, `--interval` and `--per-core` on `watch`, the reason `no_signal_accepted`)
