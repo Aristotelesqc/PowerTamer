@@ -21,8 +21,8 @@ export function createLanguages() {
   // Brackets of the source would read as the delimiters.
   [['[', '('], [']', ')']]));
   const FILLER = ['öñé', 'ţŵö', 'ţĥŕéé', 'ƒöûŕ', 'ƒîṽé', 'šîẋ'];
-  // The three scripts come first, so that a short label has them all.
-  const EAST_ASIAN = [...'設の화定を면表示언어選択する簡体字與繁體字'];
+  // The three scripts take turns, so that a short label has them all.
+  const EAST_ASIAN = [...'設の화定を면表示언語る어選す국択と글簡が자體に말'];
   const WIDE = { '.': '。', ',': '、', ':': '：', ';': '；', '!': '！', '?': '？' };
   const RLO = '\u202e';
   const PDF = '\u202c';
@@ -61,7 +61,8 @@ export function createLanguages() {
 
   /** Han, kana and Hangul without spaces: font fallback, line breaks and line height. */
   function eastAsian(text) {
-    let next = 0;
+    // Two labels of the same length must not become the same text.
+    let next = [...text].reduce((sum, char) => sum + char.codePointAt(0), 0);
     return inside(text, (changed) => changed, (part) => part
       .replace(/[\p{L}\p{M}]+/gu, (word) => Array.from({ length: Math.ceil(lengthOf(word) / 2) },
         () => EAST_ASIAN[next++ % EAST_ASIAN.length]).join(''))
