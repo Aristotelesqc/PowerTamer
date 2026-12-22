@@ -19,7 +19,7 @@ across files.
 - "First official release" replaces the older `v0.1.0` point-in-time wording; "v0.1" still names
   a technical baseline ([ADR 0021 §4](0021-dev-before-first-release.md#4-release-anchored-wording-in-earlier-decisions)).
 
-Last aligned with ADR 0037 (accepted 2026-12-19).
+Last aligned with ADR 0039 (accepted 2026-12-22).
 
 ## ADR status and later changes
 
@@ -39,7 +39,7 @@ marks a change that is accepted but not yet in effect.
 | [0008](0008-process-rules.md) Process rules | accepted | Amended by 0014 and 0015 (§6) |
 | [0009](0009-releases-channels-updater.md) Releases and updater | accepted | Partially superseded by 0007 (Context, §3 helper packaging and trust boundary); partially superseded by 0016 (§3 drain and schema ceilings cover every journal); partially superseded by 0019 (§3 hard safety gate 4); partially superseded and extended by 0021 (§2 activation staging and the tied §1 bump rules, until the first official release; extends §1 build identity and §2 promotions); amended by 0025 (§2 `dev-channel` keeps the latest 10 builds; §3 update modes and user-confirmed downgrade); amended by 0027 (§3 channel switching and signed manifest capabilities); narrowly amended by 0029 (§3 explicit `local` -> signed channel transition waives only `non_release_build` / running-version comparison); amended by 0034 (§3 install directory is the installer's recorded folder, swap limited to `files[]`, package stays the ZIP); amended by 0036 (§3 checks while a build is staged, a refused install keeps it staged, strict `capabilities` identifiers, `update_disk_full` and `update_file_error` for local file failures, `SHA256SUMS.txt` not read by the updater); amended by 0035 (§1 `pwrtmr --version`; §3 `pwrtmr` takes no `update.lock`, step 3 runs the shared quit routine in process, `update_stop=quit_anyway` level) |
 | [0010](0010-message-catalogs.md) Message catalogs | accepted | — |
-| [0011](0011-monitor-capabilities.md) Monitor capabilities | accepted; its replacement and the amendments it makes take effect only once that replacement ships | Extended by 0030 (interactive position-only Windows layout writes via `SetDisplayConfig` under strict recovery admission/dispatch priority and coexistence qualification); partially superseded immediately by 0031 (§1 last bullet second paragraph and §2 storage sentence: Windows facts, read-only per-code VCP probes under separate `probe_consent` and §§3, 5 guards, and local storage; §1 capabilities-string ban widened to high-level calls and user requests; `0xD6`/`0x10` writes, §2 learning, §§3–5, and storage/privacy stand) |
+| [0011](0011-monitor-capabilities.md) Monitor capabilities | accepted; its replacement and the amendments it makes take effect only once that replacement ships | Extended by 0030 (interactive position-only Windows layout writes via `SetDisplayConfig` under strict recovery admission/dispatch priority and coexistence qualification); partially superseded immediately by 0031 (§1 last bullet second paragraph and §2 storage sentence: Windows facts, read-only per-code VCP probes under separate `probe_consent` and §§3, 5 guards, and local storage; §1 capabilities-string ban widened to high-level calls and user requests; `0xD6`/`0x10` writes, §2 learning, §§3–5, and storage/privacy stand); conditionally partially superseded by 0039, in effect when #464 ships (§1 model table as a source; §2 forced-mode vetoes, v1 intent file meaning and failed evidence save for a forced mode; §3 session risk acceptance replaced by a persistent forced mode; §4 forced Hard off and explicitly enabled pre-timeout Off conditions; §5 timing and migration: before the first release, no build migrates) |
 | [0012](0012-connector-scoped-monitor-recovery.md) Connector-scoped recovery | accepted | Amended by 0019 (Consequences and §2, hardware result and exact-identity follow-up timing) |
 | [0013](0013-collection-layer.md) Collection layer | accepted | Amended by 0008, 0014, 0015 (alignment notes in Context); extended by 0037 (§1 CPU frequency, parking, topology, memory and vendor-neutral GPU sources; §2 signal selection, accepted rate, hardware description) |
 | [0014](0014-profiles.md) Profiles | accepted | Extended by 0015 (registers the `fans` profile type under §§1–5) |
@@ -59,13 +59,14 @@ marks a change that is accepted but not yet in effect.
 | [0028](0028-in-app-mock-launcher.md) In-app isolated mock launcher | accepted | Extended by 0029 (§§1–5, Preview Manager multi-source `pt-build` orchestration, two-stage approval, identity-derived comparison tags, and `update.lock` independence) |
 | [0029](0029-pr-mock-preview-launcher.md) Build manager, multi-source mock preview launcher, and dual-mode installation | accepted | Amended by 0034 (§5 install directory, and how §§3–4 read `bin\`) |
 | [0030](0030-monitor-layout-write.md) Monitor layout write | accepted | — |
-| [0031](0031-monitor-facts-and-vcp-probes.md) Monitor facts and VCP support probes | accepted | — |
+| [0031](0031-monitor-facts-and-vcp-probes.md) Monitor facts and VCP support probes | accepted | Conditionally partially superseded by 0039, in effect when #464 ships (§5 first bullet: the model table as a safe source) |
 | [0032](0032-openrgb-lighting-rules.md) OpenRGB lighting rules | accepted | Amended by 0035 (§6 stop intent in the shared routine) |
 | [0034](0034-update-in-installer-folder.md) Updates in the installer's folder | accepted | Amended by 0035 (Context installer hook ordered stop, restart and uninstall restore; §2 `files[]` may name `cli\pwrtmr.exe`) |
 | [0035](0035-command-line-client.md) Command-line interpreter `pwrtmr.exe` | accepted | — |
 | [0036](0036-updater-staged-build-and-capability-names.md) Staged builds and capability names | accepted | — |
 | [0037](0037-processor-graphics-observation.md) Processor and Graphics observation | accepted | — |
 | [0038](0038-resident-update-lock-transition.md) Resident update lock transition | proposed, not in force | — (amends 0009 §3, 0035 §5, 0036 §1 and 0025 §4; builds on 0009, 0025, 0028, 0029, 0034, 0035, 0036; supersedes nothing) |
+| [0039](0039-per-instance-monitor-management.md) Per-instance monitor management and user override | accepted; takes effect when #464 ships | — |
 
 ## Process and repository
 
@@ -188,6 +189,28 @@ marks a change that is accepted but not yet in effect.
   are identified per instance and connection, capabilities are learned from complete off/wake
   cycles, the user picks a desired mode and the core computes an eligible one, and the model table
   is retired. [ADR 0011](0011-monitor-capabilities.md#decision)
+- **Per-instance management and user override (in effect when #464 ships; until then the model-table bullet above applies):** no model table decides what PowerTamer may
+  do with a monitor, before the first release; advertised support comes from user declarations,
+  Windows facts (not as DDC/CI support) and probed support, none of which authorizes a write.
+  Each instance, bound to its identity and connection, has one choice (Leave to Windows by
+  default, Standby, Hard off); a connection change or confirmed replacement goes back to Leave to
+  Windows. Unattended Hard off needs a current three-observation wake Yes for that instance and
+  connection or a forced Hard off; Standby evidence never qualifies it and a supervised trial
+  authorizes only itself. A forced mode is a separate confirmed action (power button or another
+  display within reach); it persists across restarts once saved, survives a contradiction with a
+  notice and skips the re-test cooldown (setting to keep it); forcing Standby never allows Hard
+  off; a failed save of the force blocks forced writes, a failed evidence save does not. It never
+  lifts the capabilities-request ban, the written-code limit, restore and recovery, an
+  unresolved prior Off, identity and continuity, one Off per lock with 60 seconds between attempts
+  and a new lock after a core restart, the lease, explicit sleep, console and inhibitor yields,
+  the ADR 0005 journal guards, or the ADR 0031 probe exclusion list and guards
+  ([§3](0039-per-instance-monitor-management.md#3-a-forced-mode-overrides-what-was-learned-and-persists)).
+  The pre-timeout Off at lock is a separate choice that the user can enable before its wake path
+  is verified; the rest of ADR 0011 §4 holds (no deadline when Never, `probable_local` wake, no
+  Off over an unowned DPMS state). No build migrates anything: a clean install leaves every
+  monitor to Windows; the owner's installation is set up once by hand, keeping the working build
+  if identity, persistence or equivalence cannot be shown, with identifiers off Git; the version 1
+  file keeps `opted_in` only for a Hard off choice. [ADR 0039 §§1–7](0039-per-instance-monitor-management.md#decision)
 - Recovery first targets the exact instance. Only when it is missing, and only in the resident
   core, may a record that authorizes owned restore permit one connector-scoped On write to exactly
   one live same-model candidate on the recorded adapter and target ID. This is conditional on
@@ -700,9 +723,9 @@ Not in force until accepted.
   window when it cannot), closing mock launch admission and then refusing an install before any
   drain while an installed mock it launched runs or is starting (`update_mock_running`),
   re-checking admission after the fence, letting an explicit user quit (not an installer stop,
-  which stays refused) before Phase 2 abandon the install and exit keeping the staged build (a
-  `require_clean` one only on a clean outcome; a `WM_CLOSE` queued during the drain counts as
-  before Phase 2), holding a user quit that arrives during Phase 2 until the ACK or recovery,
+  which stays refused) before Phase 2 abandon the install and exit keeping the staged build and
+  restoring the lighting as a user quit does (a `require_clean` one only on a clean outcome; a
+  `WM_CLOSE` queued during the drain counts as before Phase 2), holding a user quit that arrives during Phase 2 until the ACK or recovery,
   refusing a directly started UI at its handshake, and defining a narrow non-blocking Phase 2
   lock-order exception; a supervisor that does not ACK is ended through its own process handle,
   and `update-tx.json` is removed only once its exit or the release of the lock is proven; when
