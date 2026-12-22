@@ -5,10 +5,13 @@
 - Partially supersedes: [ADR 0011](0011-monitor-capabilities.md) §1 (the model table as a source
   of advertised support); §2 (for a forced mode only: the suspension of unattended hard off on a
   contradiction, the requalification it requires and the re-test cooldown after a failure); §2
-  storage and privacy (what the version 1 intent file means, for downgrade safety); §3 (session
+  storage and privacy (what the version 1 intent file means, for downgrade safety, and, for a forced
+  mode only, the block of new hard off after a failed evidence transaction, with the matching
+  sentence of §4); §3 (session
   risk acceptance, replaced by the forced mode of §3 below); §4 (for a forced Hard off only: the
   current hard-off wake Yes; for an explicitly enabled pre-timeout Off only: the controlled loop
-  test and the verified locked-session wake event); §5 (timing and migration of the model table);
+  test and the verified locked-session wake event); §5 (the timing of the table's removal and the migration of the `v0.1.0` behaviour; its rule that
+  learned records start empty survives);
   [ADR 0031](0031-monitor-facts-and-vcp-probes.md) §5 (the model table as a safe source)
 - Builds on: [ADR 0005](0005-mutation-journal.md), [ADR 0011](0011-monitor-capabilities.md),
   [ADR 0012](0012-connector-scoped-monitor-recovery.md),
@@ -46,9 +49,10 @@ restart or contradiction, which is the trigger of its hot-plug loop.
 ### 1. No model list decides what PowerTamer may do
 
 - The per-model quirks table is removed as a source of advertised support, eligibility, default
-  settings or command choice. Advertised support comes only from the user's declarations
-  (ADR 0011 §1). Windows facts, probe results, learned evidence and write authorization stay
-  separate, as ADR 0031 §§2–3 require. Without any source, support is `unknown`.
+  settings or command choice. Advertised support comes from the user's declarations (ADR 0011 §1),
+  the Windows facts of ADR 0031 §2 (not as DDC/CI support) and per-code probe results as probed
+  support (ADR 0031 §§3, 5). None of them authorizes a write. Windows facts, probe results, learned
+  evidence and write authorization stay separate. Without any source, support is `unknown`.
 - The removal happens before the first official release. No published build contains the table.
   `dev` builds keep it only until the mode slice (#464) ships under §5.
 - The preventive probe exclusion list of [ADR 0031 §5](0031-monitor-facts-and-vcp-probes.md#5-safe-sources-and-mitigations-around-probing)
@@ -69,7 +73,7 @@ Each monitor instance, bound to its identity and connection (ADR 0011 §1), has 
   ordinary Standby is blocked with its reason and the monitor stays with Windows, unless the
   user forces Standby under §3. A per-instance setting, off by default, asks for a guided test
   before the first Standby.
-- **Hard off** is sent only with a current hard-off wake Yes for the instance and connection:
+- **Unattended Hard off** is sent only with a current hard-off wake Yes for the instance and connection:
   three consecutive usable observations under ADR 0011 §2, from normal use or guided tests.
   Standby evidence never qualifies Hard off. One supervised trial authorizes only that trial
   (ADR 0011 §3); its observations count toward the Yes like any other. Without the Yes, Hard off
@@ -78,8 +82,10 @@ Each monitor instance, bound to its identity and connection (ADR 0011 §1), has 
   substitute command and publishes the reason (ADR 0011 §4).
 - The command, the timing and the wake are separate settings. Wake at the lock screen defaults to
   off. The pre-timeout Off at lock (ADR 0011 §4) is a separate choice, off by default, with a lead
-  time of 10 seconds. A lead time that meets or exceeds the active lock-screen timeout schedules
-  the Off at lock. A Windows timeout set to Never schedules none. No default comes from a model.
+  time of 10 seconds. The Off comes the lead time before the active lock-screen timeout; when that
+  timeout is at most twice the lead time, it comes at half the timeout, and never earlier than one
+  second after lock. A Windows timeout set to Never schedules none. No default comes from a
+  model.
 - A choice made on one connection does not apply on another. When the connection changes, or a
   confirmed replacement is detected, the monitor goes back to Leave to Windows, with a notice,
   even where its old mode would be eligible at once. A missing or ambiguous identity suspends the
@@ -88,17 +94,22 @@ Each monitor instance, bound to its identity and connection (ADR 0011 §1), has 
 ### 3. A forced mode overrides what was learned, and persists
 
 The user can force Standby or Hard off on one monitor through a separate action that names the
-mode, explains physical recovery (the monitor's power button) and asks for confirmation. The
+mode, explains physical recovery and asks the user to confirm that the monitor's power button, or
+another display with working input, is within reach. That confirmation replaces the independent
+recovery path ADR 0011 §3 required for accepting unattended hard-off risk. The
 session risk acceptance of ADR 0011 §3 is retired; the forced mode replaces it.
 
 A forced mode:
 
-- applies its command at Windows display-off without the learned result §2 would require, and
-  despite a No or Unreliable result;
+- applies its command at Windows display-off, and at the pre-timeout Off at lock when that is
+  enabled (§4), without the learned result §2 would require, and despite a No or Unreliable
+  result;
 - does not change the wake at lock, the pre-timeout Off or the lead time. Forcing Standby never
   allows Hard off: changing the mode ends the force, and forcing Hard off is its own action;
 - persists across core restart, sign-out, suspend and update, once durably saved. A failed save
-  of the force or of the settings it depends on blocks new forced writes and is shown;
+  of the force or of the settings it depends on blocks new forced writes and is shown. A failed
+  evidence transaction does not block a forced mode, because a forced mode does not rely on
+  cached evidence; the failure is shown and the evidence is treated as `unknown`;
 - ends when the user clears it or opts the monitor out, and when §2 sends the monitor back to
   Leave to Windows (connection change, confirmed replacement). It never moves to another monitor
   or connection;
@@ -137,7 +148,8 @@ and no Off over an unowned DPMS state (the DPMS upgrade is retired).
 
 ### 5. No build migrates anything; the owner's installation is set up once by hand
 
-- **Clean installation.** Every monitor starts on Leave to Windows, with no opt-in, forced mode,
+- **Clean installation**, meaning no existing PowerTamer configuration, evidence or journal for
+  the user. Every monitor starts on Leave to Windows, with no opt-in, forced mode,
   pre-timeout Off or other protective Off, including a clean install of a `dev` build on the same
   PC with the same monitor. The new build reads no authorization from the version 1 file or from
   the table: without saved settings under §2, a monitor is left to Windows.
@@ -153,12 +165,13 @@ and no Off over an unowned DPMS state (the DPMS upgrade is retired).
   2. write that instance's settings: Hard off forced, pre-timeout Off at lock, its lead time
      (10 seconds today) and its actual saved wake-at-lock value (an explicit false stays false);
      leave the other monitors alone and keep pending journal records;
-  3. check that the candidate build resolves those settings to the same effective protection; if
-     identity, persistence or equivalence cannot be shown, keep the working build;
+  3. check that the candidate build resolves those settings to the same Off command, Off time at
+     lock and wake-at-lock behaviour, except for the DPMS upgrade at display-off that ADR 0011 §4
+     retires; if identity, persistence or equivalence cannot be shown, keep the working build;
   4. verify lock, wake and crash recovery locally, with a way back to the working build.
 
   The identifiers and the resulting settings stay on that PC, outside Git and distributed
-  artifacts. Its learned records start empty (ADR 0011 §5).
+  artifacts. Its learned records start empty.
 - **Older builds.** The version 1 file keeps `opted_in` true only for an instance whose choice is
   Hard off, and mirrors the wake-at-lock value. A Standby or Leave to Windows choice is written
   as not opted in there, so an older build that ignores the new files cannot turn it into Hard

@@ -695,15 +695,24 @@ Not in force until accepted.
   Windows.UI.Composition (XAML menu acrylic, corners, shadow, stroke and motion), falling
   back to the GDI renderer and then the classic menu (#206).
 - [ADR 0039](0039-per-instance-monitor-management.md): no model table decides what PowerTamer may
-  do with a monitor, before the first release. Each instance, bound to its identity and
-  connection, has one choice (Leave to Windows by default, Standby, Hard off); Hard off needs a
-  current three-observation wake Yes or a forced mode; a connection change goes back to Leave to
-  Windows. A forced mode is a separate confirmed action, persists across restarts, survives a
-  contradiction with a notice and skips the re-test cooldown (setting to keep it), but never
-  lifts the capabilities-request ban, the written-code limit, recovery, unresolved ownership,
-  identity, one Off per lock and the yields. The pre-timeout Off at lock is a separate choice
-  that the user can enable before its wake path is verified. No build migrates anything: a clean
-  install leaves every monitor to Windows, and the owner's installation is set up once by hand
-  before the first build without the table replaces it; the version 1 file stays safe for older
-  builds.
-  Takes effect when #464 ships (#460, #459).
+  do with a monitor, before the first release; advertised support comes from user declarations,
+  Windows facts (not as DDC/CI support) and probed support, none of which authorizes a write.
+  Each instance, bound to its identity and connection, has one choice (Leave to Windows by
+  default, Standby, Hard off); a connection change or confirmed replacement goes back to Leave to
+  Windows. Unattended Hard off needs a current three-observation wake Yes for that instance and
+  connection or a forced Hard off; Standby evidence never qualifies it and a supervised trial
+  authorizes only itself. A forced mode is a separate confirmed action (power button or another
+  display within reach); it persists across restarts once saved, survives a contradiction with a
+  notice and skips the re-test cooldown (setting to keep it); forcing Standby never allows Hard
+  off; a failed save of the force blocks forced writes, a failed evidence save does not. It never
+  lifts the capabilities-request ban, the written-code limit, restore and recovery, an
+  unresolved prior Off, identity and continuity, one Off per lock with 60 seconds between attempts
+  and a new lock after a core restart, the lease, explicit sleep, console and inhibitor yields,
+  the ADR 0005 journal guards, or the ADR 0031 probe exclusion list and guards
+  ([§3](0039-per-instance-monitor-management.md#3-a-forced-mode-overrides-what-was-learned-and-persists)).
+  The pre-timeout Off at lock is a separate choice that the user can enable before its wake path
+  is verified; the rest of ADR 0011 §4 holds (no deadline when Never, `probable_local` wake, no
+  Off over an unowned DPMS state). No build migrates anything: a clean install leaves every
+  monitor to Windows; the owner's installation is set up once by hand, keeping the working build
+  if identity, persistence or equivalence cannot be shown, with identifiers off Git; the version 1
+  file keeps `opted_in` only for a Hard off choice. Takes effect when #464 ships (#460, #459).

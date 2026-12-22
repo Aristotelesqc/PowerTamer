@@ -34,7 +34,8 @@ These features are on `dev`. They have not shipped in an official release.
   (`powertamer --list-monitors`, then `powertamer --opt-in <resource_id>` with the core stopped;
   see the [core README](crates/powertamer/README.md#cli-options)).
   Windows' own handling is enough for most monitors. This model table is temporary: a proposed
-  decision replaces it before the first release with per-monitor learning and a user override
+  decision would replace it, if accepted, before the first release with per-monitor learning and
+  a user override
   ([#459](https://github.com/Aristotelesqc/PowerTamer/issues/459), see Planned).
 - **Notification-area icon.** Shows PowerTamer's status, warns when a monitor needs attention, and
   has a menu to open PowerTamer, keep the PC awake, open the log folder, start with Windows and
