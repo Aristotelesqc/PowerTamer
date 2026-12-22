@@ -172,6 +172,10 @@ jobs:
         run: pnpm --dir apps/ui run test:frontend
       - name: Run geometry contracts
         run: pnpm --dir apps/ui run test:geometry
+      - name: Build the RenderRail browser preview
+        run: pnpm --dir apps/ui run build:renderrail
+      - name: Run the workbench contracts on the browser preview
+        run: pnpm --dir apps/ui run test:geometry -- --site ../../target/renderrail --out-dir ../../target/geometry/site --only harness-workbench --only harness-inspection
       - name: Upload geometry report
         if: ${{ always() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

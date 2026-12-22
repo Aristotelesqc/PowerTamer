@@ -9,6 +9,13 @@
   [ADR 0004](0004-tier-state-machine.md), [ADR 0005](0005-mutation-journal.md)
 - Issues: #57
 
+*Amended by [ADR 0038](0038-resident-update-lock-transition.md#3-two-phase-resident-install-transition)
+(2026-12-22) for §4 only: the updater does not start the core again after an explicit user quit
+that abandoned the install, and the core can stay stopped in one residual case, when it cannot take
+`update.lock` back within 5 s (or the session ends, or a supervisor that did not ACK may still own
+the transaction): it logs `update_lock_lost` with the cause and the holder, keeps the staged build,
+and the next sign-in starts it again.*
+
 ## Context
 
 ADR 0009 gives the user an update policy (`disabled`, `notify_only`, `download_and_prompt`,

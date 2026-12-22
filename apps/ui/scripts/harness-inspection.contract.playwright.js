@@ -194,7 +194,9 @@ async (page, { geometry, revision, command, artifactDir } = {}) => {
       `the route and the command name the open page (${pageRoute})`);
     const reopened = await page.context().newPage();
     try {
-      await reopened.goto(new URL(pageRoute, page.url()).href);
+      // The route is relative to the dev server root; the browser preview serves it under
+      // its Pages base, which is the folder above the workbench page.
+      await reopened.goto(new URL(pageRoute.replace(/^\//, ''), new URL('..', page.url())).href);
       await reopened.waitForFunction(() => document.documentElement.dataset.scenarioApplied !== undefined);
       const heading = reopened.getByRole('main').getByRole('heading', { level: 1 });
       await heading.waitFor();
