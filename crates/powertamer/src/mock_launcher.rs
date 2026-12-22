@@ -505,6 +505,7 @@ mod tests {
                 sections: vec![Section::General],
                 supports_leases: false,
                 supports_telemetry: false,
+                telemetry_signals: Vec::new(),
                 simulated: true,
             },
             mock_profile: Some(MockProfile::Exploratory),

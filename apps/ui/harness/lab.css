@@ -13,3 +13,41 @@ main { padding: var(--space-4); }
   font-size: var(--text-size-body);
   margin-block: 0 var(--space-2);
 }
+
+/* Showcase matrix (#456): each cell sets its own color-scheme, so the host tokens written
+   with light-dark() resolve to that theme inside it; the cell paints the window surface. */
+.lab-matrix {
+  inline-size: 100%;
+  border-collapse: separate;
+  border-spacing: var(--space-2);
+  table-layout: fixed;
+}
+
+.lab-matrix caption {
+  text-align: start;
+  font-size: var(--text-size-body);
+  margin-block-end: var(--space-2);
+}
+
+.lab-matrix th {
+  text-align: start;
+  font-size: var(--text-size-caption);
+  font-weight: normal;
+  color: var(--text-secondary);
+  vertical-align: top;
+}
+
+.lab-matrix thead th:first-child { inline-size: calc(36 * var(--space-1)); }
+
+.lab-matrix th code { overflow-wrap: anywhere; }
+
+.lab-cell {
+  vertical-align: top;
+  padding: var(--space-3);
+  border: var(--stroke-width) solid var(--stroke-card);
+  border-radius: var(--radius-overlay);
+  background: var(--surface-window);
+  color: var(--text-primary);
+  /* Scrolls rather than clips, so a component that does not fit shows it. */
+  overflow-x: auto;
+}
