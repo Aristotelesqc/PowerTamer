@@ -201,7 +201,7 @@ async (page, { geometry, command, revision, captures, fixtureHooks } = {}) => {
   await visit('status');
   await layout(customized);
   await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
-  await main.getByRole('article', { name: 'M\u00e9moire' }).getByText(/ sur .* Gio$/).waitFor();
+  await main.getByRole('article', { name: 'M\u00e9moire' }).getByText(/ sur .*\u00a0Gio$/).waitFor();
   await main.getByRole('article', { name: 'Moniteurs' }).getByText('Absent', { exact: true }).waitFor();
   await bounds('customized', 1200, 100);
   await screenshot('customized-fr-dark-1200');
