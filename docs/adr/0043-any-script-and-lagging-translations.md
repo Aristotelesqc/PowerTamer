@@ -1,6 +1,6 @@
 # ADR 0043: Any script and direction, and translations that may lag behind English
 
-- Status: proposed
+- Status: accepted
 - Date: 2026-12-22
 - Partially supersedes: [ADR 0003](0003-interface-language.md#languages-and-catalogs), Languages
   and catalogs, first bullet (left-to-right languages only, right-to-left out of scope), and

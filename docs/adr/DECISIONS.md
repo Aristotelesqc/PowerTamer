@@ -19,7 +19,7 @@ across files.
 - "First official release" replaces the older `v0.1.0` point-in-time wording; "v0.1" still names
   a technical baseline ([ADR 0021 §4](0021-dev-before-first-release.md#4-release-anchored-wording-in-earlier-decisions)).
 
-Last aligned with ADR 0040 (accepted 2026-12-22).
+Last aligned with ADR 0043 (accepted 2026-12-22).
 
 ## ADR status and later changes
 
@@ -31,14 +31,14 @@ marks a change that is accepted but not yet in effect.
 |---|---|---|
 | [0001](0001-ui-stack.md) Settings window stack | accepted | Partially superseded by 0017 (Decision, Icons row); partially superseded by 0023 (Context, settings-window wording) |
 | [0002](0002-css-architecture.md) CSS architecture | accepted | Partially superseded by 0017 (Decision, icon paragraph, for symbol glyphs only); amended by 0026 (Decision, versioned primitives only: one stylesheet per version, `index.css` imports the selected one) |
-| [0003](0003-interface-language.md) Interface language | accepted | Open library and format question settled by 0010 |
+| [0003](0003-interface-language.md) Interface language | accepted | Open library and format question settled by 0010; partially superseded by 0043 (Languages and catalogs, first bullet: scope limited to left-to-right languages; Checks, first bullet: missing messages, for languages other than English and French); extended by 0043 (Runtime, locale resolution: script) |
 | [0004](0004-tier-state-machine.md) Tier state machine | accepted | Amended by 0008, 0013, 0014, 0015 (alignment notes in Context); partially superseded by 0016 (§1 default `Active` baseline, through 0016 §7); conditionally amended by 0011 (§1 Away display policy and HPD, once 0011's replacement ships); amended by 0035 (startup resolution: `--start-paused` resolves the first tier as paused) |
 | [0005](0005-mutation-journal.md) Mutation journal | accepted | Extended by 0016 (persistent mutations beyond monitors, including the Deferred section); amended by 0012 (§2, optional `connection` evidence); partially superseded by 0012 (§3, restore-only exception for a missing exact identity); partially superseded by 0016 (§6, uninstall deletion default); partially superseded by 0019 (§§3–4, recovery evidence); partially superseded by 0030 (scoped interactive exception: user-confirmed, position-only layout edits create no restore ownership while existing records, fences, and recovery priority remain in force); conditionally amended by 0011 (Context, §1 model exceptions, §3 quirk trigger, §7 model fields, once 0011's replacement ships); extended by 0035 (§4 shared quit routine with outcome and `require_clean`); partially superseded by 0035 (§§2, 3, 6 command names become `pwrtmr restore-owned` and `pwrtmr forget`) |
 | [0006](0006-contracts-protocol-mock.md) Contracts, protocol, mock | accepted | Partially superseded by 0007 (Context, separate elevated executable; also scopes the §4 sole-journal statement to v0.1 monitors); amended by 0008, 0013, 0014, 0015 (alignment notes); partially superseded by 0016 (§4, sole-journal statement scoped to v0.1 monitors); partially superseded and extended by 0018 (§2 mock pipe naming and session-ID fallback; extends §§2, 3, 5); partially superseded by 0019 (§3 badge precedence and tray menu); partially superseded and extended by 0020 (§§1, 3 closed value sets; extends §1 keep-awake observations, §2 write outcomes); partially superseded and extended by 0022 (§5 UI-side mock prohibition, for unpromoted exploratory content only; extends §2 mock handshake); extended by 0030 (`monitors` layout write action, typed outcomes, conformance mock support, and monitor-gate fencing); amended by 0032 (alignment note: active `lighting` section); extended by 0037 (§2 `signals` on `events.subscribe`, `hardware.describe`, `telemetry.sample` payload, `telemetry_signals` capability); conditionally amended by 0011 (§1 monitor off command, §5 fixtures, once 0011's replacement ships); amended and extended by 0035 (§§1–2 `core.quit`, `core.open_ui`, saved snapshots, `pwrtmr` client, internal channel, new reasons, `log.line`; §3 second-launch rule only for a launch without arguments, `second_launch` setting); extended by 0040 (§2 three parts per connection, telemetry aliases act on the telemetry part only, per-part queue drops, `subscription_id` in samples) |
 | [0007](0007-elevated-helper.md) Elevated helper | accepted | — |
 | [0008](0008-process-rules.md) Process rules | accepted | Amended by 0014 and 0015 (§6) |
 | [0009](0009-releases-channels-updater.md) Releases and updater | accepted | Partially superseded by 0007 (Context, §3 helper packaging and trust boundary); partially superseded by 0016 (§3 drain and schema ceilings cover every journal); partially superseded by 0019 (§3 hard safety gate 4); partially superseded and extended by 0021 (§2 activation staging and the tied §1 bump rules, until the first official release; extends §1 build identity and §2 promotions); amended by 0025 (§2 `dev-channel` keeps the latest 10 builds; §3 update modes and user-confirmed downgrade); amended by 0027 (§3 channel switching and signed manifest capabilities); narrowly amended by 0029 (§3 explicit `local` -> signed channel transition waives only `non_release_build` / running-version comparison); amended by 0034 (§3 install directory is the installer's recorded folder, swap limited to `files[]`, package stays the ZIP); amended by 0036 (§3 checks while a build is staged, a refused install keeps it staged, strict `capabilities` identifiers, `update_disk_full` and `update_file_error` for local file failures, `SHA256SUMS.txt` not read by the updater); amended by 0035 (§1 `pwrtmr --version`; §3 `pwrtmr` takes no `update.lock`, step 3 runs the shared quit routine in process, `update_stop=quit_anyway` level); amended by 0038 (§3 resident install: drain and quit routine before the exclusive `update.lock`, shared lease taken back within 5 s or `update_lock_lost`, UI and installed mocks hold a shared lease, non-blocking lock-order exception) |
-| [0010](0010-message-catalogs.md) Message catalogs | accepted | — |
+| [0010](0010-message-catalogs.md) Message catalogs | accepted | Partially superseded by 0043 (Decision, Build-time checks: missing keys, for languages other than English and French; Win32 text, for right-to-left languages only); extended by 0043 (Decision, Catalog and formatting locales: script) |
 | [0011](0011-monitor-capabilities.md) Monitor capabilities | accepted; its replacement and the amendments it makes take effect only once that replacement ships | Extended by 0030 (interactive position-only Windows layout writes via `SetDisplayConfig` under strict recovery admission/dispatch priority and coexistence qualification); partially superseded immediately by 0031 (§1 last bullet second paragraph and §2 storage sentence: Windows facts, read-only per-code VCP probes under separate `probe_consent` and §§3, 5 guards, and local storage; §1 capabilities-string ban widened to high-level calls and user requests; `0xD6`/`0x10` writes, §2 learning, §§3–5, and storage/privacy stand); conditionally partially superseded by 0039, in effect when #464 ships (§1 model table as a source; §2 forced-mode vetoes, v1 intent file meaning and failed evidence save for a forced mode; §3 session risk acceptance replaced by a persistent forced mode; §4 forced Hard off and explicitly enabled pre-timeout Off conditions; §5 timing and migration: before the first release, no build migrates) |
 | [0012](0012-connector-scoped-monitor-recovery.md) Connector-scoped recovery | accepted | Amended by 0019 (Consequences and §2, hardware result and exact-identity follow-up timing) |
 | [0013](0013-collection-layer.md) Collection layer | accepted | Amended by 0008, 0014, 0015 (alignment notes in Context); extended by 0037 (§1 CPU frequency, parking, topology, memory and vendor-neutral GPU sources; §2 signal selection, accepted rate, hardware description) |
@@ -64,11 +64,12 @@ marks a change that is accepted but not yet in effect.
 | [0034](0034-update-in-installer-folder.md) Updates in the installer's folder | accepted | Amended by 0035 (Context installer hook ordered stop, restart and uninstall restore; §2 `files[]` may name `cli\pwrtmr.exe`) |
 | [0035](0035-command-line-client.md) Command-line interpreter `pwrtmr.exe` | accepted | Amended by 0038 (§5 which quits join an updater-owned stop, held quits during Phase 2) |
 | [0036](0036-updater-staged-build-and-capability-names.md) Staged builds and capability names | accepted | Amended by 0038 (§1 checks refused while an install drains, swaps or rolls back) |
-| [0037](0037-processor-graphics-observation.md) Processor and Graphics observation | accepted | Partially superseded and extended by 0040 (§3 telemetry without `signals` refused, `not_listed`, accepted interval per delivered signal, per-signal admission, telemetry stale bound) |
+| [0037](0037-processor-graphics-observation.md) Processor and Graphics observation | accepted | Partially superseded and extended by 0040 (§3 telemetry without `signals` refused, `not_listed`, accepted interval per delivered signal, per-signal admission, telemetry stale bound); amended by 0041 (§1 GPU temperature of a hybrid laptop's dedicated adapter that drives no display is withheld per adapter) |
 | [0038](0038-resident-update-lock-transition.md) Resident update lock transition | accepted | — |
 | [0039](0039-per-instance-monitor-management.md) Per-instance monitor management and user override | accepted; takes effect when #464 ships | — |
 | [0040](0040-telemetry-subscriptions.md) Telemetry subscriptions next to a connection's other topics | accepted | — |
-| [0043](0043-any-script-and-lagging-translations.md) Any script and direction, and translations that may lag | proposed, not in force | — (would partially supersede 0003, Languages and catalogs and Checks, and 0010, Build-time checks and Win32 text, and extend their language matching, on acceptance) |
+| [0041](0041-hybrid-gpu-temperature.md) GPU temperature on hybrid laptops | accepted | — |
+| [0043](0043-any-script-and-lagging-translations.md) Any script and direction, and translations that may lag | accepted | — |
 
 ## Process and repository
 
@@ -124,15 +125,39 @@ marks a change that is accepted but not yet in effect.
 ## Language and messages
 
 - English is the source and French the first translation; both catalogs change in the same pull
-  request. Keys are namespaced by section, plurals live inside one key. No user-facing text in
-  code; the core sends codes and data, never sentences.
+  request and stay complete. Keys are namespaced by section, plurals live inside one key. No
+  user-facing text in code; the core sends codes and data, never sentences.
   [ADR 0003](0003-interface-language.md#decision)
 - Catalogs are Project Fluent files in `locales/<locale>/<section>.ftl`, read by `fluent-bundle`
   in the core and `@fluent/bundle` in the window. CI checks syntax, key sets and message
-  signatures. A missing message falls back to English, then to the key, without crashing. The
-  user's language choice, else the Windows UI language, selects the catalog by BCP 47 matching;
+  signatures; only a language other than English and French may lack messages. A missing message
+  falls back to English, then to the key, without crashing. The user's language choice, else the Windows UI language, selects the catalog by BCP 47 matching;
   the core applies a change without restart.
   [ADR 0010](0010-message-catalogs.md#decision)
+- Every script and direction is in scope: no code, layout or check assumes left to right, the Latin
+  alphabet, spaces between words or two plural forms. A right-to-left language is offered only once
+  the window (#486), the core's texts (#490) and the tray menu (#491) handle it; `pwrtmr` help stays
+  in English for it until its console output is checked.
+  [ADR 0043 §1](0043-any-script-and-lagging-translations.md#1-languages-in-scope)
+- A catalog other than English and French may lack messages: each is shown in English, CI reports the
+  share and never fails for it. A syntax error, an unknown message or a different signature still
+  fails; an English change that would cause one deletes the message from the lagging catalogs. Stable
+  builds list such a language from 90 % of their messages, and following Windows considers listed
+  languages only; a user who chose one keeps it below that. Dev-channel and local builds also list
+  the languages that are not ready, marked as incomplete and used only when chosen.
+  [ADR 0043 §2](0043-any-script-and-lagging-translations.md#2-other-languages-may-lag)
+- Matching completes a tag with its likely script and never exchanges two scripts. A choice without
+  a catalog gives English. The window, the core and `pwrtmr` give the same answer.
+  [ADR 0043 §3](0043-any-script-and-lagging-translations.md#3-matching-a-language)
+- The direction comes from the script of the catalog in use. Drawings of physical space, gauges,
+  plotted axes, icons that do not show a direction, identifiers, paths and commands do not mirror. In
+  the window, a name from the system or the user keeps its own direction. On a Win32 surface,
+  isolation marks are used for right-to-left languages only, once proven invisible there; where they
+  show, the name goes on its own line or is left out.
+  [ADR 0043 §§4–5](0043-any-script-and-lagging-translations.md#4-direction)
+- Pseudo-languages check the interface without translations. They are development tools that
+  RenderRail supplies for any host project, never offered to users.
+  [ADR 0043 §6](0043-any-script-and-lagging-translations.md#6-verification-without-translations)
 
 ## Tiers and observation
 
@@ -179,6 +204,18 @@ marks a change that is accepted but not yet in effect.
   default to 1 s and never sample faster than 1 Hz. Subscriptions select listed `telemetry_signals`;
   every value carries a fresh, stale, unavailable or incomplete state, never a substituted zero.
   [ADR 0037](0037-processor-graphics-observation.md#decision)
+- GPU temperature on hybrid laptops: the temperature of a hardware adapter that drives
+  no display (active `QueryDisplayConfig` path) is not read when the driver reports
+  `HybridDiscrete` and the power platform role is mobile, slate or unknown, or when, on a
+  multi-adapter mobile or slate machine whose adapter-type query fails, it is not the internal
+  panel's adapter or that adapter cannot be identified; an adapter that drives a display, or any
+  adapter on another role, is read.
+  Withholding is per adapter inside `gpu.temperature` (no `celsius`, reason
+  `hybrid_adapter_withheld`); the signal stays accepted with its demand. The adapter type is read
+  once per hardware generation; role and display are re-read on display, session and resume
+  changes. An advanced setting (default off, planned under #380, #474) allows the read. Whether
+  the reads wake the GPU is to be verified by a tester with such a laptop.
+  [ADR 0041](0041-hybrid-gpu-temperature.md#decision)
 
 ## Monitors
 
@@ -751,18 +788,3 @@ Not in force until accepted.
 - [ADR 0024](0024-tray-menu-composition.md): the core renders the tray menu with
   Windows.UI.Composition (XAML menu acrylic, corners, shadow, stroke and motion), falling
   back to the GDI renderer and then the classic menu (#206).
-- [ADR 0043](0043-any-script-and-lagging-translations.md): right-to-left languages and every script
-  are in scope. English stays the source and French stays complete, both changed in the same pull
-  request. Any other catalog may lack messages: each is shown in English, CI reports the share and
-  never fails for it. A syntax error, an unknown message or a different signature still fails; an
-  English change that would cause one deletes the message from the lagging catalogs. Stable builds
-  list such a language from 90 % of their messages, and following Windows considers listed languages
-  only; a user who chose one keeps it below that. Dev-channel and local builds also list the ones
-  that are not ready, marked as incomplete. A right-to-left language is offered only once the window,
-  the core's texts and the tray menu handle it; `pwrtmr` help stays in English for it until checked.
-  Matching completes the script and never exchanges two scripts; a choice without a catalog gives
-  English. The direction comes from the catalog's script; physical drawings, gauges, plotted axes,
-  icons that do not show a direction, identifiers, paths and commands do not mirror. Isolation marks
-  are used on a Win32 surface for right-to-left languages only, once proven invisible there; else the
-  name goes on its own line or is left out. Pseudo-languages are for development and never offered
-  (#485).

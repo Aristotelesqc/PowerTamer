@@ -153,8 +153,11 @@ local correctness, green checks and cross-model agreement do not establish produ
 - No user-facing text in code ([ADR 0003](docs/adr/0003-interface-language.md)), including
   accessibility attributes, window titles, the tray menu, notifications and the keep-awake reason:
   message keys namespaced by section, plurals inside one key, an English source catalog and a
-  French catalog with the same keys and placeholders, both changed in the same pull request. The
-  core sends codes and data to the window, never sentences.
+  French catalog with the same keys and placeholders, both changed in the same pull request. Any
+  other catalog may lack messages: when an English message is removed, or its arguments or meaning
+  change, delete it there instead of waiting for a translation. No code or layout assumes left to
+  right or the Latin alphabet ([ADR 0043](docs/adr/0043-any-script-and-lagging-translations.md)).
+  The core sends codes and data to the window, never sentences.
 - No new dependency without a demonstrated need, named in the pull request.
 - Event-driven by default; bounded adaptive sampling only where Windows emits no notification ([ADR 0004](docs/adr/0004-tier-state-machine.md), spec principle 6).
 - Read settings from Windows at the moment they matter; never hardcode a timeout or a device.

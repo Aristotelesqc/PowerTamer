@@ -24,6 +24,12 @@ minimal tray menu (#14) and the localized keep-awake reason (#12), which both sh
 
 ## Decision
 
+*Partially superseded by [ADR 0043](0043-any-script-and-lagging-translations.md#decision)
+(2026-12-22): in Build-time checks, a key missing from a language other than English and French is
+reported and no longer rejected; in Win32 text, isolation is turned on for right-to-left languages on
+each surface proven to keep the marks invisible. English and French keep both rules. Catalog and
+formatting locales is extended with script-aware matching. Every other rule of this section stands.*
+
 - **Format.** Use Project Fluent (`.ftl`), Mozilla's localization system. It is unrelated to
   Microsoft's Fluent Design. [Project Fluent](https://projectfluent.org/)
 - **Libraries.** The Rust core uses `fluent-bundle` to parse and resolve Fluent messages and

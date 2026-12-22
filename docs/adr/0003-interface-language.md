@@ -15,6 +15,11 @@ with its own Rust module and its own page, so translations must follow the same 
 
 ### Languages and catalogs
 
+*Partially superseded by [ADR 0043](0043-any-script-and-lagging-translations.md#1-languages-in-scope)
+(2026-12-22): languages of every script and direction are in scope, so the first bullet no longer
+limits catalogs to left-to-right languages. English as the source, French as the first translation,
+both changed in the same pull request, and every other rule of this section stand.*
+
 - **English is the source language; French is the first translation.** Other left-to-right
   languages are added as catalogs, without code changes. Right-to-left languages are out of scope
   until one is requested; the window still sets `lang` and `dir` on `<html>` from the locale, and
@@ -41,6 +46,11 @@ process names, power plan names), and developer logs.
 
 ### Checks
 
+*Partially superseded by [ADR 0043](0043-any-script-and-lagging-translations.md#2-other-languages-may-lag)
+(2026-12-22): in the first bullet, a message missing from a language other than English and French is
+shown in English and reported, and no longer fails. An unknown message or a different placeholder
+still fails in every language. The other checks stand.*
+
 - A key check fails when a locale's key set differs from English, or when a message's placeholders
   and their types differ between English and French.
 - A literal-string check fails on user-facing text outside the catalogs in the places listed above
@@ -50,6 +60,10 @@ process names, power plan names), and developer logs.
 - Both checks join the pre-push checks in `AGENTS.md` once they exist (#33).
 
 ### Runtime
+
+*Extended by [ADR 0043](0043-any-script-and-lagging-translations.md#3-matching-a-language)
+(2026-12-22): locale resolution also takes the script into account and considers listed languages
+when following Windows.*
 
 - **The core stays language-neutral on the wire.** It sends codes and data (tier-change causes,
   error codes, values with units), never sentences; the settings window maps codes to messages.

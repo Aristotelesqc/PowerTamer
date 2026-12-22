@@ -35,6 +35,13 @@ for any undocumented one; ADR 0004 §5 already excludes `ntdll` for CPU load.
 
 ### 1. Sources
 
+*Amended by [ADR 0041](0041-hybrid-gpu-temperature.md#decision) (2026-12-22): on the GPU
+temperature row, the core does not query the temperature of a hardware adapter that drives no
+display when the driver reports `HybridDiscrete` on a mobile, slate or unknown platform role, or,
+on a multi-adapter mobile or slate machine whose adapter-type query fails, when it is not the
+internal panel's adapter; the adapter's entry carries `hybrid_adapter_withheld` and the signal
+stays accepted. Every other row stands.*
+
 Each source runs only for admitted demand, under ADR 0013 §2, on a bounded worker with at most
 one call in flight and generation checks. All are user mode and unelevated.
 
