@@ -121,6 +121,8 @@ jobs:
         run: cargo test --locked --workspace
       - name: Build release
         run: cargo build --locked --release
+      - name: Show the size of the executables
+        run: Get-ChildItem target/release/*.exe | Format-Table Name, Length
       - name: Check the standalone CLI against the optimized core
         env:
           CARGO_TARGET_DIR: ${{ github.workspace }}/target
