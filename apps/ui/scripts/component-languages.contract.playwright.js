@@ -32,7 +32,14 @@ async (page, { geometry, artifactDir, known = [] } = {}) => {
 
   const fail = (component, line) => failing.set(component, [...(failing.get(component) ?? []), line]);
 
-  function judge(component, check, defects) {
+  async function judge(component, check, measure) {
+    let defects;
+    try {
+      defects = await measure();
+    } catch (error) {
+      fail(component, `${check}: not measured, ${error?.message ?? error}`);
+      return;
+    }
     const issue = known.find((entry) => entry.component === component && entry.check === check)?.issue;
     if (!defects.length) {
       if (issue) fail(component, `${check}: ${issue} is fixed here, remove it from the known defects`);
@@ -55,15 +62,13 @@ async (page, { geometry, artifactDir, known = [] } = {}) => {
   for (const { tag, untranslated } of PSEUDO_LANGUAGES) {
     await open(tag);
     for (const entry of entries) {
-      const selector = await show(tag, entry);
-      judge(entry.id, tag, await languageChecks.textDefects(page, { selector, untranslated }));
+      await judge(entry.id, tag, async () => languageChecks.textDefects(page, { selector: await show(tag, entry), untranslated }));
       if (artifactDir) await page.screenshot({ path: `${artifactDir}/component-languages-${entry.id}-${tag}.png`, fullPage: true });
     }
   }
   await open('en');
   for (const entry of entries) {
-    const selector = await show('en', entry);
-    judge(entry.id, 'mirroring', await languageChecks.mirroringDefects(page, { selector, physical: PHYSICAL }));
+    await judge(entry.id, 'mirroring', async () => languageChecks.mirroringDefects(page, { selector: await show('en', entry), physical: PHYSICAL }));
   }
 
   const failures = [...failing].map(([component, lines]) => `${component} ${lines.join(' | ')}`);

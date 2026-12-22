@@ -126,14 +126,14 @@ test('focus-order follows the direction of the page', () => {
 test('the language checks name each defect of a region', async () => {
   const checks = Function('core', `return (${createLanguageChecks})(core)`)(createGeometryCore());
   const { transform, untranslated } = language('en-XA');
-  const region = { drawn: 1, cut: [{ text: 'Save', in: 'p.label', px: 12 }], crossed: [{ text: 'a', with: 'b' }], texts: [
+  const region = { cut: [{ text: 'Save', in: 'p.label', px: 12 }], crossed: [{ text: 'a', with: 'b' }], texts: [
     { in: 'h2', text: transform('Theme') }, { in: 'p', text: 'Restart now' }, { in: 'span', text: 'DELL U2720Q' }, { in: 'span', text: '45 %' },
   ] };
   const page = (value) => ({ evaluate: async (_read, options) => (typeof value === 'function' ? value(options) : value) });
   assert.deepEqual(await checks.textDefects(page([region]), { selector: 'td', untranslated, data: ['DELL U2720Q'] }),
     ['not translated in p: Restart now', 'cut by p.label, 12 px out: Save', 'crossed: a / b']);
   await assert.rejects(checks.textDefects(page([]), { selector: 'td', untranslated }), /no region matches td/);
-  await assert.rejects(checks.textDefects(page([{ ...region, drawn: 0 }]), { selector: 'td', untranslated }), /no text is drawn/);
+  await assert.rejects(checks.textDefects(page([{ ...region, texts: [] }]), { selector: 'td', untranslated }), /no text and no name/);
 
   // A 100 px region: an icon that turns, a label that does not, and a drawing whose content must not move.
   const at = (x, width) => ({ x, y: 0, width, height: 10 });
