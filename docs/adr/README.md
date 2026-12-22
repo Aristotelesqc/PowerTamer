@@ -52,6 +52,7 @@ a rule, read its source sections here.
 ## Under review
 
 - [ADR 0024: Tray menu rendered with Windows.UI.Composition](0024-tray-menu-composition.md) (proposed, 2026-12-11, #206)
+- [ADR 0043: Any script and direction, and translations that may lag behind English](0043-any-script-and-lagging-translations.md) (proposed, 2026-12-22, #485)
 
 ## Writing a new ADR
 

@@ -67,6 +67,7 @@ marks a change that is accepted but not yet in effect.
 | [0037](0037-processor-graphics-observation.md) Processor and Graphics observation | accepted | — |
 | [0038](0038-resident-update-lock-transition.md) Resident update lock transition | accepted | — |
 | [0039](0039-per-instance-monitor-management.md) Per-instance monitor management and user override | accepted; takes effect when #464 ships | — |
+| [0043](0043-any-script-and-lagging-translations.md) Any script and direction, and translations that may lag | proposed, not in force | — (would partially supersede 0003, Languages and catalogs and Checks, and 0010, Build-time checks and Win32 text, and extend their language matching, on acceptance) |
 
 ## Process and repository
 
@@ -732,3 +733,13 @@ Not in force until accepted.
 - [ADR 0024](0024-tray-menu-composition.md): the core renders the tray menu with
   Windows.UI.Composition (XAML menu acrylic, corners, shadow, stroke and motion), falling
   back to the GDI renderer and then the classic menu (#206).
+- [ADR 0043](0043-any-script-and-lagging-translations.md): right-to-left languages and every script
+  are in scope. English stays the source and French stays complete, both changed in the same pull
+  request. Any other catalog may lack messages: each is shown in English, CI reports the share and
+  never fails for it, and a syntax error, an unknown message or a different signature still fails.
+  Stable builds list such a language from 90 % of their messages; a user who chose it keeps it below
+  that. A right-to-left language is offered only once the window, the core's texts and the tray menu
+  handle it. Matching uses the script and never exchanges two scripts. The direction comes from the
+  catalog's script; physical drawings, plotted axes and identifiers do not mirror. Isolation marks
+  are used on a Win32 surface for right-to-left languages only, once proven invisible there.
+  Pseudo-languages are for development and never offered (#485).
