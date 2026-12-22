@@ -351,3 +351,121 @@ fn malformed_cpu_set_buffers() {
         Err(TopologyError::Truncated { .. })
     ));
 }
+
+#[test]
+fn processor_records_need_their_group_count() {
+    // A core lies in exactly one group.
+    for masks in [&[][..], &[(0, 0b01), (0, 0b10)][..]] {
+        let mut b = Builder::default();
+        b.groups(&[(64, 0b11)]).package(&[(0, 0b11)]);
+        b.processor(RELATION_PROCESSOR_CORE, false, 0, masks);
+        assert!(matches!(
+            parse_logical_processor_information(b.bytes()),
+            Err(TopologyError::Inconsistent(_))
+        ));
+    }
+    // A package needs at least one group.
+    let mut b = Builder::default();
+    b.groups(&[(64, 0b1)]).package(&[]).core(false, 0, 0, 0b1);
+    assert!(matches!(
+        parse_logical_processor_information(b.bytes()),
+        Err(TopologyError::Inconsistent(_))
+    ));
+}
+
+#[test]
+fn a_package_spanning_two_groups() {
+    let mut b = Builder::default();
+    b.groups(&[(2, 0b11), (2, 0b11)])
+        .package(&[(0, 0b11), (1, 0b11)]);
+    for (group, bit) in [(0, 0), (0, 1), (1, 0), (1, 1)] {
+        b.core(false, 0, group, 1 << bit);
+    }
+    let topology = parse_logical_processor_information(b.bytes()).unwrap();
+    assert_eq!(topology.packages[0].logical.len(), 4);
+    assert!(topology.cores.iter().all(|core| core.package == 0));
+}
+
+#[test]
+fn a_mask_array_must_fit_its_record() {
+    // A core whose last mask lacks its reserved padding is truncated, not read short.
+    let mut b = Builder::default();
+    b.groups(&[(64, 0b1)]).package(&[(0, 0b1)]);
+    let mut body = vec![0u8, 0];
+    body.extend_from_slice(&[0; 20]);
+    body.extend_from_slice(&1u16.to_le_bytes());
+    Builder::affinities(&mut body, &[(0, 0b1)]);
+    body.truncate(body.len() - 6);
+    b.record(RELATION_PROCESSOR_CORE, &body);
+    assert!(matches!(
+        parse_logical_processor_information(b.bytes()),
+        Err(TopologyError::Truncated { .. })
+    ));
+    // A cache whose count names more masks than its record holds is truncated too.
+    let mut c = hybrid();
+    let mut body = vec![3u8, 8];
+    body.extend_from_slice(&64u16.to_le_bytes());
+    body.extend_from_slice(&(1u32 << 20).to_le_bytes());
+    body.extend_from_slice(&0u32.to_le_bytes());
+    body.extend_from_slice(&[0; 18]);
+    body.extend_from_slice(&2u16.to_le_bytes());
+    Builder::affinities(&mut body, &[(0, 0xff)]);
+    c.record(RELATION_CACHE, &body);
+    assert!(matches!(
+        parse_logical_processor_information(c.bytes()),
+        Err(TopologyError::Truncated { .. })
+    ));
+}
+
+#[test]
+fn a_longer_processor_record_is_walked_by_its_size() {
+    let mut b = Builder::default();
+    b.groups(&[(64, 0b1)]).package(&[(0, 0b1)]);
+    let mut body = vec![0u8, 0];
+    body.extend_from_slice(&[0; 20]);
+    body.extend_from_slice(&1u16.to_le_bytes());
+    Builder::affinities(&mut body, &[(0, 0b1)]);
+    body.extend_from_slice(&[0; 8]);
+    b.record(RELATION_PROCESSOR_CORE, &body);
+    assert_eq!(
+        parse_logical_processor_information(b.bytes())
+            .unwrap()
+            .cores
+            .len(),
+        1
+    );
+}
+
+#[test]
+fn duplicates_and_impossible_counts_are_inconsistent() {
+    // A cache naming the same processors twice.
+    let mut b = hybrid();
+    b.cache(2, 0, 1 << 20, 2, &[(0, 0b11), (0, 0b11)]);
+    assert!(matches!(
+        parse_logical_processor_information(b.bytes()),
+        Err(TopologyError::Inconsistent(_))
+    ));
+    // A group with more active processors than its maximum.
+    let mut b = Builder::default();
+    b.groups(&[(1, 0b11)])
+        .package(&[(0, 0b11)])
+        .core(false, 0, 0, 0b01)
+        .core(false, 0, 0, 0b10);
+    assert!(matches!(
+        parse_logical_processor_information(b.bytes()),
+        Err(TopologyError::Inconsistent(_))
+    ));
+    // Two CPU sets with one id.
+    let mut topology = parse_logical_processor_information(hybrid().bytes()).unwrap();
+    let mut sets = parse_cpu_sets(
+        &(0..8u8)
+            .flat_map(|number| cpu_set(0, number, number / 2, 0, 0))
+            .collect::<Vec<_>>(),
+    )
+    .unwrap();
+    sets[1].id = sets[0].id;
+    assert!(matches!(
+        topology.attach_cpu_sets(sets),
+        Err(TopologyError::Inconsistent(_))
+    ));
+}

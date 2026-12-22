@@ -16,6 +16,13 @@ const RELATION_CACHE: u32 = 2;
 const RELATION_PROCESSOR_PACKAGE: u32 = 3;
 const RELATION_GROUP: u32 = 4;
 
+// The offsets below assume a 64-bit `KAFFINITY` (x64 and ARM64); a 32-bit build would parse
+// garbage, so it does not compile.
+const _: () = assert!(
+    usize::BITS == 64,
+    "record offsets assume a 64-bit KAFFINITY"
+);
+
 // Offsets in `SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX` (x64): the relationship union starts at 8.
 const HEADER: usize = 8;
 // `PROCESSOR_RELATIONSHIP`.
@@ -112,6 +119,7 @@ pub struct Cache {
 pub struct CpuSet {
     pub id: u32,
     pub processor: LogicalProcessor,
+    /// Group-relative, as Windows reports it; it need not equal any processor's index.
     pub core_index: u8,
     pub last_level_cache_index: u8,
     pub numa_node_index: u8,
@@ -167,7 +175,11 @@ impl Topology {
     pub fn attach_cpu_sets(&mut self, mut sets: Vec<CpuSet>) -> Result<(), TopologyError> {
         let expected: BTreeSet<_> = self.logical_processors().collect();
         let mut seen = BTreeSet::new();
+        let mut ids = BTreeSet::new();
         for set in &sets {
+            if !ids.insert(set.id) {
+                return Err(TopologyError::Inconsistent("two CPU sets share an id"));
+            }
             if !expected.contains(&set.processor) {
                 return Err(TopologyError::Inconsistent(
                     "a CPU set names an inactive processor",
@@ -231,15 +243,47 @@ fn records(
     })
 }
 
+/// What a record's `GroupCount` may be.
+#[derive(Clone, Copy)]
+enum Masks {
+    /// A core lies in exactly one group (`PROCESSOR_RELATIONSHIP`).
+    Core,
+    /// A package has at least one group and may span several.
+    Package,
+    /// A cache record from before Windows 11 has a reserved (zero) count and one mask.
+    Cache,
+}
+
 fn affinities(
     record: &[u8],
     count_at: usize,
     masks_at: usize,
     offset: usize,
+    kind: Masks,
 ) -> Result<Vec<LogicalProcessor>, TopologyError> {
-    let count = u16_at(record, count_at).ok_or(TopologyError::Truncated { offset })?;
-    // A cache record from before Windows 11 has a reserved (zero) count and one mask.
-    let count = usize::from(count.max(1));
+    let raw = u16_at(record, count_at).ok_or(TopologyError::Truncated { offset })?;
+    let count = match (kind, raw) {
+        (Masks::Cache, 0) => 1,
+        (Masks::Core, 1) | (Masks::Package | Masks::Cache, 1..) => usize::from(raw),
+        (Masks::Core, _) => {
+            return Err(TopologyError::Inconsistent(
+                "a core record without exactly one group",
+            ));
+        }
+        (Masks::Package, 0) => {
+            return Err(TopologyError::Inconsistent(
+                "a package record without a group",
+            ));
+        }
+    };
+    // The whole declared array must lie inside the record, padding included.
+    let end = count
+        .checked_mul(AFFINITY_SIZE)
+        .and_then(|size| masks_at.checked_add(size))
+        .ok_or(TopologyError::Truncated { offset })?;
+    if record.len() < end {
+        return Err(TopologyError::Truncated { offset });
+    }
     let mut members = Vec::new();
     for index in 0..count {
         let at = masks_at + index * AFFINITY_SIZE;
@@ -247,6 +291,12 @@ fn affinities(
         let group =
             u16_at(record, at + AFFINITY_GROUP).ok_or(TopologyError::Truncated { offset })?;
         members.extend(mask_members(group, mask));
+    }
+    let unique: BTreeSet<_> = members.iter().collect();
+    if unique.len() != members.len() {
+        return Err(TopologyError::Inconsistent(
+            "a record names a processor twice",
+        ));
     }
     Ok(members)
 }
@@ -266,7 +316,13 @@ pub fn parse_logical_processor_information(buf: &[u8]) -> Result<Topology, Topol
             RELATION_PROCESSOR_CORE => {
                 let flags = u8_at(record, PROC_FLAGS).ok_or(truncated)?;
                 let efficiency_class = u8_at(record, PROC_EFFICIENCY).ok_or(truncated)?;
-                let logical = affinities(record, PROC_GROUP_COUNT, PROC_GROUP_MASKS, offset)?;
+                let logical = affinities(
+                    record,
+                    PROC_GROUP_COUNT,
+                    PROC_GROUP_MASKS,
+                    offset,
+                    Masks::Core,
+                )?;
                 cores.push((flags & LTP_PC_SMT != 0, efficiency_class, logical));
             }
             RELATION_PROCESSOR_PACKAGE => {
@@ -275,6 +331,7 @@ pub fn parse_logical_processor_information(buf: &[u8]) -> Result<Topology, Topol
                     PROC_GROUP_COUNT,
                     PROC_GROUP_MASKS,
                     offset,
+                    Masks::Package,
                 )?);
             }
             RELATION_CACHE => {
@@ -290,7 +347,13 @@ pub fn parse_logical_processor_information(buf: &[u8]) -> Result<Topology, Topol
                     kind,
                     size_bytes: u32_at(record, CACHE_SIZE).ok_or(truncated)?,
                     line_bytes: u16_at(record, CACHE_LINE).ok_or(truncated)?,
-                    logical: affinities(record, CACHE_GROUP_COUNT, CACHE_GROUP_MASKS, offset)?,
+                    logical: affinities(
+                        record,
+                        CACHE_GROUP_COUNT,
+                        CACHE_GROUP_MASKS,
+                        offset,
+                        Masks::Cache,
+                    )?,
                 });
             }
             RELATION_GROUP => {
@@ -316,6 +379,11 @@ pub fn parse_logical_processor_information(buf: &[u8]) -> Result<Topology, Topol
 
     let groups = groups.ok_or(TopologyError::MissingGroups)?;
     for group in &groups {
+        if group.active > group.maximum || group.maximum > 64 {
+            return Err(TopologyError::Inconsistent(
+                "a group's active count exceeds its maximum",
+            ));
+        }
         if group.active_mask.count_ones() != u32::from(group.active) {
             return Err(TopologyError::Inconsistent(
                 "a group's active count differs from its mask",
@@ -502,8 +570,9 @@ pub mod native {
     }
 
     /// Reads the topology and the CPU sets. Runs on a collection worker, never on the message
-    /// loop (ADR 0013 §2).
-    pub fn read() -> Result<Topology, ReadError> {
+    /// loop (ADR 0013 §2). A CPU-set failure keeps the topology (only `cpu.parking` needs the
+    /// CPU sets) and comes back beside it, with `cpu_sets` left empty.
+    pub fn read() -> Result<(Topology, Option<ReadError>), ReadError> {
         let records = fill(|buf, len| {
             // SAFETY: `buf` is null with `len == 0` or points to `len` writable bytes, 8-aligned.
             unsafe { GetLogicalProcessorInformationEx(RelationAll, buf.cast(), len) != 0 }
@@ -516,11 +585,10 @@ pub mod native {
             unsafe {
                 GetSystemCpuSetInformation(buf.cast(), capacity, len, std::ptr::null_mut(), 0) != 0
             }
-        })?;
-        topology
-            .attach_cpu_sets(parse_cpu_sets(&sets).map_err(ReadError::Parse)?)
-            .map_err(ReadError::Parse)?;
-        Ok(topology)
+        })
+        .and_then(|buf| parse_cpu_sets(&buf).map_err(ReadError::Parse))
+        .and_then(|sets| topology.attach_cpu_sets(sets).map_err(ReadError::Parse));
+        Ok((topology, sets.err()))
     }
 
     /// Calls `call` with a growing 8-aligned buffer until it fits. `call` receives the buffer
@@ -536,9 +604,15 @@ pub mod native {
                 storage.as_mut_ptr().cast::<u8>()
             };
             if call(ptr, &mut len) {
-                let used = (len as usize).min(storage.len() * 8);
-                let bytes: Vec<u8> = storage.iter().flat_map(|word| word.to_ne_bytes()).collect();
-                return Ok(bytes[..used].to_vec());
+                // A success that reports more than the buffer it was given is not trusted.
+                if len > capacity {
+                    return Err(ReadError::Unstable);
+                }
+                return Ok(storage
+                    .iter()
+                    .flat_map(|word| word.to_ne_bytes())
+                    .take(len as usize)
+                    .collect());
             }
             // SAFETY: no argument; reads the calling thread's last error.
             let error = unsafe { GetLastError() };
@@ -582,6 +656,19 @@ pub mod native {
             assert_eq!(
                 HEADER + offset_of!(PROCESSOR_RELATIONSHIP, GroupMask),
                 PROC_GROUP_MASKS
+            );
+            assert_eq!(
+                HEADER + offset_of!(PROCESSOR_RELATIONSHIP, Flags),
+                PROC_FLAGS
+            );
+            assert_eq!(HEADER + offset_of!(CACHE_RELATIONSHIP, Level), CACHE_LEVEL);
+            assert_eq!(
+                offset_of!(PROCESSOR_GROUP_INFO, MaximumProcessorCount),
+                GROUP_INFO_MAX
+            );
+            assert_eq!(
+                offset_of!(PROCESSOR_GROUP_INFO, ActiveProcessorCount),
+                GROUP_INFO_ACTIVE
             );
             assert_eq!(size_of::<GROUP_AFFINITY>(), AFFINITY_SIZE);
             assert_eq!(offset_of!(GROUP_AFFINITY, Group), AFFINITY_GROUP);
@@ -630,6 +717,14 @@ pub mod native {
                 SET_CORE
             );
             assert_eq!(
+                base + offset_of!(SYSTEM_CPU_SET_INFORMATION_0_0, LastLevelCacheIndex),
+                SET_LAST_LEVEL_CACHE
+            );
+            assert_eq!(
+                base + offset_of!(SYSTEM_CPU_SET_INFORMATION_0_0, NumaNodeIndex),
+                SET_NUMA_NODE
+            );
+            assert_eq!(
                 base + offset_of!(SYSTEM_CPU_SET_INFORMATION_0_0, EfficiencyClass),
                 SET_EFFICIENCY
             );
@@ -642,7 +737,8 @@ pub mod native {
         /// Windows CI: the topology covers every active logical processor of this machine.
         #[test]
         fn reads_this_machine() {
-            let topology = read().expect("topology");
+            let (topology, sets) = read().expect("topology");
+            assert_eq!(sets, None);
             // SAFETY: no pointer argument.
             let active = unsafe { GetActiveProcessorCount(ALL_PROCESSOR_GROUPS) } as usize;
             assert_eq!(topology.logical_processor_count(), active);

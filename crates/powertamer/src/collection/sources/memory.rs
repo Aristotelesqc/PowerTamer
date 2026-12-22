@@ -2,19 +2,20 @@
 //! `GetPerformanceInfo`, read once per sample. A value that a call does not give, or that
 //! overflows, is `None` (reported unavailable), never zero.
 //!
+//! Commit comes from `GetPerformanceInfo` only: `MEMORYSTATUSEX`'s page-file fields are bounded
+//! by the calling process's limits, so they could pass a job object's quota for the machine's.
+//! Each pair (physical total and available, commit limit and charge) comes from one call, so a
+//! difference never mixes two snapshots.
+//!
 //! Names follow Windows: `commit_charge` is the system commit charge (not the page file's size),
 //! and `system_cache` is `PERFORMANCE_INFORMATION::SystemCache` as Microsoft defines it (the
 //! standby list plus the system working set), which is not the same as Task Manager's Cached.
 
-/// `MEMORYSTATUSEX` values, in bytes.
+/// `MEMORYSTATUSEX` physical values, in bytes.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct RawMemoryStatus {
     pub total_physical: u64,
     pub available_physical: u64,
-    /// `ullTotalPageFile`: the current commit limit.
-    pub total_page_file: u64,
-    /// `ullAvailPageFile`: what can still be committed.
-    pub available_page_file: u64,
 }
 
 /// `PERFORMANCE_INFORMATION` values: memory fields in pages, `page_size` in bytes.
@@ -51,7 +52,7 @@ pub struct Memory {
 
 impl Memory {
     /// Combines whichever calls succeeded. Physical memory prefers `GlobalMemoryStatusEx`
-    /// (bytes); commit prefers `GetPerformanceInfo` and falls back to the page-file fields.
+    /// (bytes), as a pair; commit comes from `GetPerformanceInfo` only, as a pair.
     pub fn combine(status: Option<RawMemoryStatus>, perf: Option<RawPerformance>) -> Self {
         let pages = |count: u64| -> Option<u64> {
             let perf = perf?;
@@ -60,22 +61,24 @@ impl Memory {
             }
             count.checked_mul(perf.page_size)
         };
-        let physical_total = status
-            .map(|s| s.total_physical)
-            .filter(|&total| total > 0)
-            .or_else(|| perf.and_then(|p| pages(p.physical_total)));
-        let physical_available = status
-            .map(|s| s.available_physical)
-            .or_else(|| perf.and_then(|p| pages(p.physical_available)));
+        let (physical_total, physical_available) = match status.filter(|s| s.total_physical > 0) {
+            Some(s) => (Some(s.total_physical), Some(s.available_physical)),
+            None => match perf
+                .and_then(|p| pages(p.physical_total))
+                .filter(|&t| t > 0)
+            {
+                Some(total) => (Some(total), perf.and_then(|p| pages(p.physical_available))),
+                None => (None, None),
+            },
+        };
         let physical_in_use = physical_total
             .zip(physical_available)
             .and_then(|(total, available)| total.checked_sub(available));
-        let commit_limit = perf
-            .and_then(|p| pages(p.commit_limit))
-            .or_else(|| status.map(|s| s.total_page_file).filter(|&limit| limit > 0));
-        let commit_charge = perf
-            .and_then(|p| pages(p.commit_total))
-            .or_else(|| status.and_then(|s| s.total_page_file.checked_sub(s.available_page_file)));
+        let (commit_limit, commit_charge) =
+            match perf.and_then(|p| pages(p.commit_limit)).filter(|&l| l > 0) {
+                Some(limit) => (Some(limit), perf.and_then(|p| pages(p.commit_total))),
+                None => (None, None),
+            };
         Self {
             physical_total,
             physical_available,
@@ -111,14 +114,15 @@ pub mod native {
         Some(RawMemoryStatus {
             total_physical: status.ullTotalPhys,
             available_physical: status.ullAvailPhys,
-            total_page_file: status.ullTotalPageFile,
-            available_page_file: status.ullAvailPageFile,
         })
     }
 
     pub(super) fn performance() -> Option<RawPerformance> {
-        let mut info = PERFORMANCE_INFORMATION::default();
         let size = size_of::<PERFORMANCE_INFORMATION>() as u32;
+        let mut info = PERFORMANCE_INFORMATION {
+            cb: size,
+            ..Default::default()
+        };
         // SAFETY: `info` is a writable PERFORMANCE_INFORMATION of `size` bytes.
         if unsafe { GetPerformanceInfo(&mut info, size) } == 0 {
             return None;
@@ -187,8 +191,6 @@ mod tests {
         RawMemoryStatus {
             total_physical: 8_000 * 4096,
             available_physical: 2_000 * 4096,
-            total_page_file: 10_000 * 4096,
-            available_page_file: 7_000 * 4096,
         }
     }
 
@@ -209,8 +211,11 @@ mod tests {
         assert_eq!(memory.system_cache, None);
         assert_eq!(memory.processes, None);
         assert_eq!(memory.handles, None);
-        // Commit falls back to the page-file fields of GlobalMemoryStatusEx.
-        assert_eq!(memory.commit_charge, Some(3_000 * 4096));
+        // Commit never falls back to GlobalMemoryStatusEx, whose page-file fields are bounded
+        // by the calling process.
+        assert_eq!(memory.commit_charge, None);
+        assert_eq!(memory.commit_limit, None);
+        assert_eq!(memory.physical_in_use, Some(6_000 * 4096));
         let memory = Memory::combine(None, None);
         assert_eq!(memory, Memory::default());
         assert!(memory.physical_total.is_none());
@@ -248,5 +253,35 @@ mod tests {
             ..status()
         };
         assert_eq!(Memory::combine(Some(odd), None).physical_in_use, None);
+    }
+
+    #[test]
+    fn zero_totals_are_unavailable_and_pairs_never_mix() {
+        let zero = RawPerformance {
+            physical_total: 0,
+            commit_limit: 0,
+            ..perf()
+        };
+        let memory = Memory::combine(None, Some(zero));
+        assert_eq!(memory.physical_total, None);
+        assert_eq!(memory.physical_available, None);
+        assert_eq!(memory.commit_limit, None);
+        assert_eq!(memory.commit_charge, None);
+        // A zero total from GlobalMemoryStatusEx takes the whole pair from the pages.
+        let odd = RawMemoryStatus {
+            total_physical: 0,
+            available_physical: 1,
+        };
+        let memory = Memory::combine(Some(odd), Some(perf()));
+        assert_eq!(memory.physical_available, Some(2_000 * 4096));
+        assert_eq!(memory.physical_in_use, Some(6_000 * 4096));
+        // A commit charge that overflows leaves the limit and no charge from elsewhere.
+        let huge = RawPerformance {
+            commit_total: u64::MAX / 2,
+            ..perf()
+        };
+        let memory = Memory::combine(Some(status()), Some(huge));
+        assert_eq!(memory.commit_limit, Some(10_000 * 4096));
+        assert_eq!(memory.commit_charge, None);
     }
 }
