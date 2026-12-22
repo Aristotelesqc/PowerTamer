@@ -50,6 +50,7 @@ pub struct Signals(pub u32);
 
 impl Signals {
     pub const fn of(bit: u8) -> Self {
+        assert!(bit < 32, "a source has at most 32 signals");
         Self(1 << bit)
     }
 
@@ -62,7 +63,7 @@ impl Signals {
     }
 
     pub const fn contains(self, bit: u8) -> bool {
-        self.0 & (1 << bit) != 0
+        bit < 32 && self.0 & (1 << bit) != 0
     }
 
     pub const fn is_empty(self) -> bool {
@@ -114,6 +115,9 @@ pub struct Acquisition {
     pub signals: Signals,
     number: u64,
     generation: u64,
+    /// Changes only on a hard invalidation (suspend, explicit invalidation, last demand
+    /// gone); a re-prime for a grown signal set keeps it, so a call in flight still counts.
+    epoch: u64,
     hardware_generation: u64,
     started: Instant,
 }
@@ -185,6 +189,7 @@ struct Source<T> {
     floor: Duration,
     call_timeout: Duration,
     generation: u64,
+    epoch: u64,
     last_started: Option<Instant>,
     in_flight: Option<Acquisition>,
     latest: Option<Reading<T>>,
@@ -194,14 +199,15 @@ struct Source<T> {
 impl<T> Source<T> {
     fn invalidate(&mut self) {
         self.generation += 1;
+        self.epoch += 1;
         self.latest = None;
         // A cancelled worker still occupies its slot until it returns. A replacement
         // demand cannot start a competing call against the same provider.
     }
 
     /// A new generation for the provider (ADR 0004 §5 re-prime) that keeps the latest
-    /// reading: it still serves, and turns stale for, the demands whose signals it covers,
-    /// while a late result of the old generation is rejected.
+    /// reading and the call in flight: both still serve the demands whose signals they cover,
+    /// so a subscriber is never starved by others adding and dropping signals.
     fn reprime(&mut self) {
         self.generation += 1;
     }
@@ -285,6 +291,7 @@ impl<T: Sample> Collection<T> {
                 floor: shortest_period,
                 call_timeout: DEFAULT_CALL_TIMEOUT,
                 generation: 0,
+                epoch: 0,
                 last_started: None,
                 in_flight: None,
                 latest: None,
@@ -346,7 +353,8 @@ impl<T: Sample> Collection<T> {
     }
 
     /// Admits each demand on its own (ADR 0040 §3 admission per signal): a refused demand
-    /// holds nothing, and the others proceed.
+    /// holds nothing, and the others proceed. Callers coalesce a part's signals into one
+    /// demand per source, so a telemetry part holds at most one place per source.
     pub fn request_each(
         &mut self,
         demands: &[Demand],
@@ -520,6 +528,10 @@ impl<T: Sample> Collection<T> {
         self.suspended = false;
     }
 
+    pub fn is_suspended(&self) -> bool {
+        self.suspended
+    }
+
     /// The next useful wake: an acquisition deadline, a one-shot expiry, the moment a
     /// delivered reading turns stale, or a call's timeout while no reading exists. A busy
     /// source is not polled; its result wakes the driver.
@@ -547,30 +559,55 @@ impl<T: Sample> Collection<T> {
             .filter(|&deadline| deadline > now)
             .min();
         let work = self.next_source(now, ready).map(|(_, at, _)| at);
-        let staleness = self
-            .demands
-            .values()
-            .filter_map(|entry| {
-                let source = self.sources.get(&entry.demand.source)?;
-                let covering = source.covering(entry.demand.signals);
-                match (covering, entry.last_delivery) {
-                    // A delivered reading turns stale at `fresh_for`, even while a call is
-                    // blocked in a driver.
-                    (Some(reading), Some((_, number, kind)))
-                        if !(number == reading.acquisition.number && kind == Delivered::Stale) =>
+        let staleness =
+            self.demands
+                .values()
+                .filter_map(|entry| {
+                    let source = self.sources.get(&entry.demand.source)?;
+                    let covering = source.covering(entry.demand.signals);
+                    // A reading not delivered yet because of the caller's rate becomes deliverable
+                    // one accepted interval after the last paced delivery.
+                    if let (
+                        Some(reading),
+                        Some((_, number, _)),
+                        Some(paced),
+                        Cadence::Every(period),
+                    ) = (
+                        covering,
+                        entry.last_delivery,
+                        entry.last_paced_at,
+                        entry.demand.cadence,
+                    ) && number != reading.acquisition.number
+                        && let Some(at) = paced.checked_add(period.max(source.floor))
+                        && at > now
                     {
-                        reading.at.checked_add(source.fresh_for(&entry.demand))
+                        let stale = reading
+                            .value
+                            .is_ok()
+                            .then(|| reading.at.checked_add(source.fresh_for(&entry.demand)))
+                            .flatten();
+                        return Some(stale.map_or(at, |stale| stale.min(at)));
                     }
-                    (Some(_), _) => None,
-                    // No reading yet: the call's timeout ends the wait with `source_timeout`.
-                    (None, last) => source
-                        .in_flight
-                        .and_then(|flight| flight.started.checked_add(source.call_timeout))
-                        .filter(|_| !matches!(last, Some((_, _, Delivered::Unavailable)))),
-                }
-            })
-            .filter(|&at| at > now)
-            .min();
+                    match (covering, entry.last_delivery) {
+                        // A delivered value turns stale at `fresh_for`, even while a call is
+                        // blocked in a driver. A failure never turns stale.
+                        (Some(reading), Some((_, number, kind)))
+                            if reading.value.is_ok()
+                                && !(number == reading.acquisition.number
+                                    && kind == Delivered::Stale) =>
+                        {
+                            reading.at.checked_add(source.fresh_for(&entry.demand))
+                        }
+                        (Some(_), _) => None,
+                        // No reading yet: the call's timeout ends the wait with `source_timeout`.
+                        (None, last) => source
+                            .in_flight
+                            .and_then(|flight| flight.started.checked_add(source.call_timeout))
+                            .filter(|_| !matches!(last, Some((_, _, Delivered::Unavailable)))),
+                    }
+                })
+                .filter(|&at| at > now)
+                .min();
         expiry.into_iter().chain(work).chain(staleness).min()
     }
 
@@ -598,6 +635,7 @@ impl<T: Sample> Collection<T> {
             signals,
             number,
             generation: source.generation,
+            epoch: source.epoch,
             hardware_generation,
             started: now,
         };
@@ -611,7 +649,7 @@ impl<T: Sample> Collection<T> {
         !self.suspended
             && acquisition.hardware_generation == self.hardware_generation
             && self.sources.get(&acquisition.source).is_some_and(|source| {
-                source.generation == acquisition.generation && source.in_flight == Some(acquisition)
+                source.epoch == acquisition.epoch && source.in_flight == Some(acquisition)
             })
     }
 
@@ -680,6 +718,11 @@ impl<T: Sample> Collection<T> {
         let Some(source) = self.sources.get(&demand.source) else {
             return Observation::Absent;
         };
+        if self.suspended {
+            // Nothing is observed while suspended: a call cancelled by the suspend does not
+            // time out, and the next reading comes from a re-primed call after resume.
+            return Observation::Absent;
+        }
         if let Cadence::Once { deadline } = demand.cadence
             && deadline <= now
         {
@@ -707,10 +750,11 @@ impl<T: Sample> Collection<T> {
             }
             return Observation::Absent;
         };
-        if now.saturating_duration_since(reading.at) >= source.fresh_for(demand) {
-            return Observation::Stale { at: reading.at };
-        }
         match &reading.value {
+            // Only a value ages into `stale`; a failure stays unavailable (ADR 0037 §3).
+            Ok(_) if now.saturating_duration_since(reading.at) >= source.fresh_for(demand) => {
+                Observation::Stale { at: reading.at }
+            }
             Ok(value) => Observation::Fresh {
                 at: reading.at,
                 value: value.view(demand.signals),
@@ -756,6 +800,7 @@ impl<T: Sample> Collection<T> {
             return false;
         };
         let source = self.sources.get(&subscriber.demand.source);
+        let floor = source.map_or(Duration::ZERO, |source| source.floor);
         // A timeout without a reading has no acquisition number of its own.
         let number = source
             .and_then(|source| source.latest.as_ref())
@@ -766,11 +811,16 @@ impl<T: Sample> Collection<T> {
                 // A reading turning stale is reported once, at once.
                 Delivered::Stale => same && last_kind == Delivered::Stale,
                 _ => {
+                    // A change of state (a recovery from stale or unavailable) goes out at
+                    // once (ADR 0040 §4); the caller's rate paces values between themselves.
+                    let changed = last_kind != kind;
                     (same && last_kind == kind)
-                        || matches!((subscriber.demand.cadence, subscriber.last_paced_at),
-                            (Cadence::Every(period), Some(at))
-                                if now.saturating_duration_since(at) < period)
+                        || (!changed
+                            && matches!((subscriber.demand.cadence, subscriber.last_paced_at),
+                                (Cadence::Every(period), Some(at))
+                                    if now.saturating_duration_since(at) < period.max(floor)))
                         || matches!(subscriber.demand.cadence, Cadence::Once { .. })
+                            && !(last_kind == Delivered::Unavailable && kind == Delivered::Value)
                 }
             };
             if skip {

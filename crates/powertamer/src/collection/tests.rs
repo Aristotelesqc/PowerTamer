@@ -123,9 +123,14 @@ fn overlapping_consumers_share_reads_and_keep_independent_delivery_and_detail() 
 
     collection.release(fast);
     let slowed = next + ms(1_000);
-    // The latest reading turns stale (800 ms after it) before the slow subscriber's next read.
+    // The slow subscriber may take the newer reading one second after its last delivery,
+    // which wakes the driver; that reading then turns stale (800 ms after it) before the
+    // slow subscriber's next read.
+    let paced = now + ms(1_000);
+    assert_eq!(collection.next_wake(next), Some(paced));
+    assert!(collection.delivered(slow, paced));
     let stale = next + ms(800);
-    assert_eq!(collection.next_wake(next), Some(stale));
+    assert_eq!(collection.next_wake(paced), Some(stale));
     assert!(collection.delivered(slow, stale));
     assert_eq!(collection.next_wake(stale), Some(slowed));
     assert_eq!(collection.start_due(slowed).unwrap().signals, SUMMARY);
@@ -162,9 +167,13 @@ fn a_replacement_connection_cannot_reuse_or_publish_cancelled_work() {
             reason: REASON_SOURCE_FAILED
         }
     );
+    // A failure never ages into stale (ADR 0037 §3).
     assert_eq!(
         collection.observe(new, due + ms(801)),
-        Observation::Stale { at: due }
+        Observation::Unavailable {
+            at: due,
+            reason: REASON_SOURCE_FAILED
+        }
     );
 }
 

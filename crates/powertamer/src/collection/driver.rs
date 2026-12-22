@@ -13,8 +13,12 @@ use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::{Duration, Instant};
 
-use super::{Acquisition, Collection, REASON_WORKER_UNAVAILABLE, Sample, Signals, SourceId};
+use super::{
+    Acquisition, Collection, REASON_SOURCE_FAILED, REASON_WORKER_UNAVAILABLE, Sample, Signals,
+    SourceId,
+};
 use crate::clock::Clock;
+use std::panic::AssertUnwindSafe;
 
 /// Maps the core clock's monotonic milliseconds to `Instant`s, so the registry (which uses
 /// `Instant`) and everything stamped with `Clock::now_monotonic_ms` share one origin.
@@ -127,8 +131,10 @@ impl<T: Sample, E: Executor<T>> Driver<T, E> {
     /// Takes finished calls, starts due ones, stops workers that no demand needs, and returns
     /// the next wake (`None`: nothing to do until a demand or a result arrives).
     pub fn step(&mut self) -> Option<Instant> {
+        // Poll first, then read the clock, so no completion is stamped after `now`.
+        let events = self.executor.poll();
         let now = self.now();
-        for event in self.executor.poll() {
+        for event in events {
             if let Event::Done(done) = event {
                 let at = self.origin.instant(done.at_ms).min(now);
                 match done.outcome {
@@ -166,7 +172,8 @@ impl<T: Sample, E: Executor<T>> Driver<T, E> {
             .keys()
             .copied()
             .filter(|&source| {
-                !self.collection.has_demand(source)
+                // Suspend closes every provider's handles; resume starts fresh workers.
+                (!self.collection.has_demand(source) || self.collection.is_suspended())
                     && self.executor.running(source)
                     && !self.executor.stopping(source)
             })
@@ -177,6 +184,21 @@ impl<T: Sample, E: Executor<T>> Driver<T, E> {
         let executor = &self.executor;
         self.collection
             .next_wake_where(now, |source| !executor.stopping(source))
+    }
+
+    /// Asks every worker to close its provider and end, for the core's shutdown. Nothing is
+    /// joined: a worker blocked in a driver ends on its own once its call returns.
+    pub fn stop_all(&mut self) {
+        let running: Vec<SourceId> = self
+            .collection
+            .sources
+            .keys()
+            .copied()
+            .filter(|&source| self.executor.running(source))
+            .collect();
+        for source in running {
+            self.executor.stop(source);
+        }
     }
 }
 
@@ -240,7 +262,11 @@ impl<T: Send + 'static> ThreadExecutor<T> {
                 while let Ok(job) = inbox.recv() {
                     match job {
                         Job::Acquire(acquisition, request) => {
-                            let outcome = provider.acquire(request);
+                            // A panicking provider reports a failure; the call is never lost.
+                            let outcome = std::panic::catch_unwind(AssertUnwindSafe(|| {
+                                provider.acquire(request)
+                            }))
+                            .unwrap_or(Err(REASON_SOURCE_FAILED));
                             let done = Completion {
                                 source,
                                 acquisition,
@@ -255,9 +281,10 @@ impl<T: Send + 'static> ThreadExecutor<T> {
                         Job::Stop => break,
                     }
                 }
-                provider.close();
-                let _ = events.send(Event::Exited(source));
-                wake();
+                let _ = std::panic::catch_unwind(AssertUnwindSafe(|| provider.close()));
+                if events.send(Event::Exited(source)).is_ok() {
+                    wake();
+                }
             });
         spawned.ok().map(|_| jobs.clone())
     }
@@ -296,7 +323,10 @@ impl<T: Send + 'static> Executor<T> for ThreadExecutor<T> {
             && !worker.stopping
         {
             worker.stopping = true;
-            let _ = worker.jobs.send(Job::Stop);
+            if worker.jobs.send(Job::Stop).is_err() {
+                // The worker already ended: nothing will report its exit.
+                self.workers.remove(&source);
+            }
         }
     }
 

@@ -2,7 +2,7 @@ use super::test_support::ManualExecutor;
 use super::*;
 use crate::clock::test_support::FakeClock;
 use crate::collection::{
-    Cadence, Demand, HistoryValue, Observation, Owner, REASON_SOURCE_TIMEOUT,
+    Cadence, Demand, HistoryValue, Observation, Owner, REASON_SOURCE_FAILED, REASON_SOURCE_TIMEOUT,
     REASON_WORKER_UNAVAILABLE, SignalState,
 };
 use std::sync::Mutex;
@@ -472,9 +472,13 @@ fn suspend_stops_calls_and_resume_reprimes() {
     driver.executor.complete(CPU, 0, Ok(7));
     assert_eq!(driver.step(), None);
     assert_eq!(driver.collection.observe(id, now), Observation::Absent);
+    // Suspend closes the provider; resume starts a fresh worker once the old one ended.
+    assert!(driver.executor().stopping(CPU));
+    driver.executor.exit(CPU);
     driver.collection.resume();
     clock.advance_ms(1_000);
     driver.step();
+    assert_eq!(driver.executor().starts, 2);
     assert_ne!(driver.executor().pending[0].1.generation, before);
 }
 
@@ -553,4 +557,188 @@ fn threads_end_on_their_own_and_are_never_doubled() {
     assert_eq!(spawned.load(Ordering::SeqCst), 1);
     assert_eq!(closed.load(Ordering::SeqCst), 1);
     assert_eq!(executor.worker_count(), 0);
+}
+
+/// Subscribers adding and dropping signals never starve one that stays: its call in flight
+/// still counts after each re-prime.
+#[test]
+fn signal_churn_never_starves_a_persistent_subscriber() {
+    let (mut driver, clock) = driver();
+    let now = driver.now();
+    let load = driver
+        .collection
+        .request(every(CPU, Owner::Connection(1), LOAD), now)
+        .unwrap();
+    for round in 0..3u32 {
+        driver.step();
+        let (acquisition, _) = driver.executor().pending[0];
+        let at = driver.now();
+        let other = driver
+            .collection
+            .request(every(CPU, Owner::Connection(2), LOAD.union(FREQUENCY)), at)
+            .unwrap();
+        driver.collection.release(other);
+        let at_ms = driver.origin().mono_ms(at);
+        driver.executor.complete(CPU, at_ms, Ok(10 + round));
+        driver.step();
+        assert!(!driver.collection.is_current(acquisition));
+        assert!(matches!(
+            driver.collection.observe(load, driver.now()),
+            Observation::Fresh { value, .. } if value == 10 + round
+        ));
+        clock.advance_ms(1_000);
+    }
+}
+
+/// A value that arrives after a delivered timeout, while the next call blocks, is delivered
+/// at the subscriber's next turn instead of waiting until it turns stale.
+#[test]
+fn a_value_after_a_timeout_is_delivered_at_the_next_turn() {
+    let (mut driver, clock) = driver();
+    let now = driver.now();
+    let demand = Demand {
+        fresh_for: ms(10_000),
+        ..every(CPU, Owner::Core, LOAD)
+    };
+    let id = driver.collection.request(demand, now).unwrap();
+    driver.step();
+    clock.advance_ms(5_000);
+    driver.step();
+    assert!(driver.collection.delivered(id, driver.now()));
+    assert!(matches!(
+        driver.collection.observe(id, driver.now()),
+        Observation::Unavailable {
+            reason: REASON_SOURCE_TIMEOUT,
+            ..
+        }
+    ));
+    clock.advance_ms(100);
+    driver.executor.complete(CPU, 5_100, Ok(4));
+    // The next call starts at once and blocks; the recovery is a change of state, so it
+    // goes out at once.
+    driver.step();
+    assert_eq!(driver.executor().pending.len(), 1);
+    assert!(driver.collection.delivered(id, driver.now()));
+    // A newer value within the subscriber's rate waits for its turn, which wakes the driver.
+    clock.advance_ms(100);
+    driver.executor.complete(CPU, 5_200, Ok(5));
+    let wake = driver.step();
+    assert!(!driver.collection.delivered(id, driver.now()));
+    assert_eq!(wake, Some(now + ms(6_100)));
+    clock.advance_ms(900);
+    driver.step();
+    assert!(driver.collection.delivered(id, driver.now()));
+}
+
+/// A failure never turns stale: it stays unavailable until a newer reading.
+#[test]
+fn a_failure_stays_unavailable_and_never_turns_stale() {
+    let (mut driver, clock) = driver();
+    let now = driver.now();
+    let id = driver
+        .collection
+        .request(every(CPU, Owner::Core, LOAD), now)
+        .unwrap();
+    driver.step();
+    driver.executor.complete(CPU, 0, Err("counter_missing"));
+    driver.step();
+    assert!(driver.collection.delivered(id, now));
+    // The next call blocks; long after `fresh_for`, the failure is still the state.
+    clock.advance_ms(1_000);
+    driver.step();
+    clock.advance_ms(9_000);
+    driver.step();
+    assert_eq!(
+        driver.collection.observe(id, driver.now()),
+        Observation::Unavailable {
+            at: now,
+            reason: "counter_missing"
+        }
+    );
+    assert!(!driver.collection.delivered(id, driver.now()));
+}
+
+/// A one-shot that saw a timeout still takes the value if it arrives before its deadline.
+#[test]
+fn a_one_shot_takes_a_value_after_a_timeout_before_its_deadline() {
+    let (mut driver, clock) = driver();
+    let now = driver.now();
+    driver.collection.set_call_timeout(CPU, ms(1_000));
+    let demand = Demand {
+        cadence: Cadence::Once {
+            deadline: now + ms(3_000),
+        },
+        ..every(CPU, Owner::Core, LOAD)
+    };
+    let id = driver.collection.request(demand, now).unwrap();
+    driver.step();
+    clock.advance_ms(1_000);
+    driver.step();
+    assert!(driver.collection.delivered(id, driver.now()));
+    clock.advance_ms(500);
+    driver.executor.complete(CPU, 1_500, Ok(9));
+    driver.step();
+    assert!(driver.collection.delivered(id, driver.now()));
+    assert!(matches!(
+        driver.collection.observe(id, driver.now()),
+        Observation::Fresh { value: 9, .. }
+    ));
+    assert!(!driver.collection.delivered(id, driver.now()));
+}
+
+/// A provider that panics reports a failure, and its worker still closes and exits.
+#[test]
+fn a_panicking_provider_reports_a_failure_and_still_exits() {
+    struct Panicking;
+    impl Provider<u32> for Panicking {
+        fn acquire(&mut self, _request: Request) -> Result<u32, &'static str> {
+            panic!("driver fault");
+        }
+        fn close(&mut self) {
+            panic!("close fault");
+        }
+    }
+    let clock: Arc<dyn Clock> = Arc::new(FakeClock::new(0));
+    let mut executor = ThreadExecutor::new(Arc::clone(&clock), Arc::new(|| {}));
+    executor.register(CPU, Arc::new(|| Box::new(Panicking)));
+    let mut collection: Collection<u32> = Collection::default();
+    collection.register(CPU, ms(500)).unwrap();
+    let now = Instant::now();
+    collection
+        .request(every(CPU, Owner::Core, LOAD), now)
+        .unwrap();
+    let acquisition = collection.start_due(now).unwrap();
+    let request = Request {
+        signals: LOAD,
+        generation: acquisition.generation(),
+    };
+    assert!(executor.dispatch(acquisition, request));
+    wait_for(
+        &mut executor,
+        |event| matches!(event, Event::Done(done) if done.outcome == Err(REASON_SOURCE_FAILED)),
+    );
+    executor.stop(CPU);
+    wait_for(&mut executor, |event| matches!(event, Event::Exited(CPU)));
+    assert_eq!(executor.worker_count(), 0);
+}
+
+/// Nothing is observed while suspended, even with a call cancelled by the suspend still
+/// blocked past its timeout.
+#[test]
+fn a_suspended_registry_reports_nothing() {
+    let (mut driver, clock) = driver();
+    let now = driver.now();
+    let id = driver
+        .collection
+        .request(every(CPU, Owner::Core, LOAD), now)
+        .unwrap();
+    driver.step();
+    driver.collection.suspend(now);
+    clock.advance_ms(10_000);
+    assert_eq!(driver.step(), None);
+    assert_eq!(
+        driver.collection.observe(id, driver.now()),
+        Observation::Absent
+    );
+    assert!(!driver.collection.delivered(id, driver.now()));
 }
