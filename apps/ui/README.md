@@ -282,6 +282,10 @@ glued together. Names that come from the system are the host's `data`. The host 
 dates and plurals with its source language; a formatted date or unit is `data` too. An access key
 stays a Latin letter in `ja-XC`. No pseudo-language is offered to users.
 
+PowerTamer declares its languages in `harness/languages.ts`: its catalogs, and the pseudo-languages made
+from the English one when a message is displayed. The workbench offers them for each view; `lab.html` and
+`primitives.html` take `?lang=<tag>`, and `settings-pages.html` takes `?system=<tag>`.
+
 ### Reading reports: digest and comparison
 
 `geometry/digest.mjs` (Node, reads files only; never bundled) turns the `geometry-report.json` of any
@@ -417,15 +421,15 @@ the RenderRail workbench (#323): a full-width toolbar of two fixed rows, a navig
 in its own frame, and a tools panel. It adds:
 
 - a component list that jumps to each section of the primitive preview (`harness/primitives.html`, the same preview as `/?preview=primitives`);
-- a lab ("Lab" view): every component in `src/components` (#456). Each lab entry opens on its **state matrix**: its named states side by side, in light and dark, in the toolbar's language and text size; a switch moves to the **interactive** view, where you toggle its properties and use it (a modal dialog has no matrix and opens in the interactive view). The **guide** beside it gives each component's purpose, when to use it, its accessibility, its versions (the shipped one marked) and what it is built from. The catalogue is `harness/component-catalogue.ts` (guide text in `ui-preview.ftl` as `preview-catalogue-<id>-*`), the lab entries and their states are `harness/lab-components.ts`, and `LabItem.svelte` renders them; `component-catalogue.test.mjs` fails when a component has no entry;
+- a lab ("Lab" view): every component in `src/components` (#456). Each lab entry opens on its **state matrix**: its named states side by side, in light and dark, in the preview's language and text size; a switch moves to the **interactive** view, where you toggle its properties and use it (a modal dialog has no matrix and opens in the interactive view). The **guide** beside it gives each component's purpose, when to use it, its accessibility, its versions (the shipped one marked) and what it is built from. The catalogue is `harness/component-catalogue.ts` (guide text in `ui-preview.ftl` as `preview-catalogue-<id>-*`), the lab entries and their states are `harness/lab-components.ts`, and `LabItem.svelte` renders them; `component-catalogue.test.mjs` fails when a component has no entry;
 - an "Application" view: the real settings pages on the simulated core (`scripts/fixtures/settings-pages.html`) in a named scenario you pick from a list. The fixture's address follows the open page (`?page=`), so an inspection records and reproduces that page; exploratory pages stay out of the address because they open only in an admitted session;
-- preview settings: language, preview theme (system, light, dark), viewport width (fill by default, or 320 to 1280 px)
+- preview settings: language (the catalogs, then the pseudo-languages), preview theme (system, light, dark), viewport width (fill by default, or 320 to 1280 px)
   and height (600 to 1000 px, or fill) and text size (100, 150, 200 %), applied to the real components. The
   viewport always has an explicit size: the fill size is computed as if both panels were open, so showing
   or hiding a panel never resizes the render;
 - independent overlay layers: grid, container bounds and measure (hold Alt over the preview to measure an
   element). With every layer off the overlay leaves the inspected document;
-- a tools theme (system, light, dark) for the workbench only: it never changes the preview's theme;
+- a tools language and a tools theme (system, light, dark) for the workbench only: they never change the preview's;
 - an inspector (#324): switch on "Inspect element" and click an element in the preview. The tools panel
   shows where it was captured, its component (the nearest `data-ui-component` anchor, or none), version,
   which instance it is among the rendered components of the same kind with its name, the components

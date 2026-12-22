@@ -2,20 +2,14 @@
   // The lab frame (#202): one real component, driven by the workbench over postMessage.
   // The workbench posts { component, props, view }. The interactive view renders the
   // component once with the posted values; the showcase matrix (#456) renders every
-  // state of its lab entry side by side, in light and dark, in the posted language and
+  // state of its lab entry side by side, in light and dark, in the page's language and
   // at the workbench's text size.
-  import { createBundle, resolve } from '../src/i18n.svelte';
-  import enSource from '../../../locales/en/ui-preview.ftl?raw';
-  import frSource from '../../../locales/fr/ui-preview.ftl?raw';
   import LabItem from './LabItem.svelte';
   import { LAB_COMPONENTS, stateValues } from './lab-components';
+  import { message } from './languages';
 
-  let { locale }: { locale: 'en' | 'fr' } = $props();
-  const english = createBundle('en', enSource);
-  const french = createBundle('fr', frSource);
-  function text(key: `preview-${string}`): string {
-    return (locale === 'fr' ? resolve(french, key) : undefined) ?? resolve(english, key) ?? key;
-  }
+  let { locale }: { locale: string } = $props();
+  const text = (key: `preview-${string}`): string => message(locale, key);
 
   let component = $state('');
   let props = $state<Record<string, string | number | boolean>>({});
@@ -41,7 +35,7 @@
   });
 </script>
 
-<main lang={locale} data-lab-view={matrix ? 'matrix' : 'interactive'}>
+<main data-lab-view={matrix ? 'matrix' : 'interactive'}>
   {#key revision}
     {#if matrix && entry}
       <table class="lab-matrix" data-lab-matrix={entry.id}>

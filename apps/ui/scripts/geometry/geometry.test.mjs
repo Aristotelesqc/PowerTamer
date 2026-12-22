@@ -85,7 +85,7 @@ test('a production build contains no harness, gallery or overlay code', () => {
     assert.ok(emitted.length > 0);
     for (const entry of emitted) {
       const code = readFileSync(join(entry.parentPath, entry.name), 'utf8');
-      assert.doesNotMatch(code, /__ptGeometryOverlay|data-pt-geometry-overlay|ui-geometry-report|preview-harness-|preview-catalogue-|preview-lab-|data-lab-matrix|lab-cell|harness\/Gallery|rr-workbench|--rr-|data-rr-|__renderrail|renderrail\.inspection-context/,
+      assert.doesNotMatch(code, /__ptGeometryOverlay|data-pt-geometry-overlay|ui-geometry-report|preview-harness-|preview-catalogue-|preview-lab-|data-lab-matrix|lab-cell|harness\/Gallery|rr-workbench|--rr-|data-rr-|__renderrail|renderrail\.inspection-context|en-XA|ar-XB|ja-XC/,
         `${entry.name} contains harness code`);
     }
     assert.ok(!emitted.some((entry) => /^harness/.test(entry.name)), 'no harness page is emitted');
