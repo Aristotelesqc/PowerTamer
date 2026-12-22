@@ -869,7 +869,7 @@ impl WindowContext<'_> {
         // Phase 1 step 6: stop keep-awake, close the settings window and drain monitor workers
         // under the existing shared update.lock and exclusive staging.lock.
         let mut keep_awake_hook = SupervisorKeepAwakeHook::default();
-        let (outcome, decision) = {
+        let outcome = {
             let mut core = self.core.borrow_mut();
             let mut observer = self.observer.borrow_mut();
             core.stop_keep_awake_for_quit(&mut keep_awake_hook);
@@ -878,10 +878,19 @@ impl WindowContext<'_> {
                 &ui_pids,
                 self.logger,
             );
-            let outcome = observer.on_explicit_quit(self.logger).with_ui(ui_exited);
-            let decision = core.quit.decide(outcome);
-            (outcome, decision)
+            observer.on_explicit_quit(self.logger).with_ui(ui_exited)
         };
+        // The cutoff before Phase 2 (ADR 0038 §3, D2). This thread was busy draining, so a
+        // `WM_CLOSE` that Windows queued meanwhile has not run yet: it counts as a request before
+        // Phase 2 and joins here. It stays queued and runs once the attempt ends.
+        if wm_close_queued(hwnd) {
+            let _ = self
+                .core
+                .borrow()
+                .quit
+                .admit_local(crate::quit::QuitRequest::unclassified_wm_close());
+        }
+        let mut decision = self.core.borrow().quit.decide(outcome);
 
         // Commits the exit after the quit routine: answers joined requests, tears down and
         // leaves the message loop. The staged build stays unless a supervisor took over.
@@ -953,6 +962,23 @@ impl WindowContext<'_> {
         match phase2 {
             Phase2Outcome::AbortedKeepRunning(mut refusal) => {
                 refusal.quit_outcome = Some(outcome);
+                // A user quit held during Phase 2 now exits as one before Phase 2 would,
+                // keeping the staged build (ADR 0038 §3, D2).
+                let held = self.core.borrow().quit.take_held_quit();
+                let held_exits = match held {
+                    crate::quit::HeldQuit::Plain => true,
+                    crate::quit::HeldQuit::Clean => {
+                        outcome.permits(crate::quit::Requirement::Clean)
+                    }
+                    crate::quit::HeldQuit::None => false,
+                };
+                if held_exits {
+                    let _ = handoff.reply.send(HandoffResult::Refused(refusal));
+                    decision.exit = true;
+                    commit_exit(decision);
+                    drop(handoff.staging_lease);
+                    return 0;
+                }
                 {
                     let mut core = self.core.borrow_mut();
                     let mut observer = self.observer.borrow_mut();
@@ -993,6 +1019,37 @@ impl WindowContext<'_> {
                 let _ = handoff.reply.send(HandoffResult::Refused(refusal));
                 commit_exit(decision);
                 drop(handoff.staging_lease);
+            }
+            Phase2Outcome::ExitSupervisorUnresolved {
+                mut refusal,
+                supervisor,
+                session_end,
+            } => {
+                // update-tx.json stays: a live supervisor goes on once this core exits, and the
+                // next start reconciles it otherwise (ADR 0038 §3).
+                let holders = update_lock_path(&handoff.inputs.data_dir);
+                let holders = crate::updater::lock::lock_holders(&holders).join(",");
+                self.logger.error(
+                    "update_lock_lost",
+                    &[
+                        (
+                            "cause",
+                            FieldValue::Str(if session_end {
+                                "session_end"
+                            } else {
+                                "supervisor_unresolved"
+                            }),
+                        ),
+                        ("supervisor", FieldValue::Str(supervisor.reason)),
+                        ("holders", FieldValue::Str(&holders)),
+                    ],
+                );
+                refusal.quit_outcome = Some(outcome);
+                let _ = handoff.reply.send(HandoffResult::Refused(refusal));
+                commit_exit(decision);
+                drop(handoff.staging_lease);
+                // The process handle stays open until this core exits.
+                std::mem::forget(supervisor);
             }
         }
         0
@@ -2033,6 +2090,26 @@ fn handle_message(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESU
     };
 
     dispatch_window_observation(ctx, hwnd, msg, obs)
+}
+
+/// Whether Windows queued a `WM_CLOSE` for `hwnd` while this thread was busy. Only posted messages
+/// are examined, so no sent message is dispatched and nothing re-enters the window procedure.
+fn wm_close_queued(hwnd: HWND) -> bool {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        PM_NOREMOVE, PM_QS_POSTMESSAGE, PeekMessageW,
+    };
+    // SAFETY: MSG is a plain C struct where zeroed initialization is valid.
+    let mut msg: MSG = unsafe { std::mem::zeroed() };
+    // SAFETY: `hwnd` is this thread's window and `msg` outlives the call; the message stays queued.
+    unsafe {
+        PeekMessageW(
+            &mut msg,
+            hwnd,
+            WM_CLOSE,
+            WM_CLOSE,
+            PM_NOREMOVE | PM_QS_POSTMESSAGE,
+        ) != 0
+    }
 }
 
 fn dispatch_window_observation(

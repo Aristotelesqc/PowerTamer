@@ -348,6 +348,64 @@ pub(crate) fn abort_before_swap(prepared: PreparedInstall) {
     drop(prepared.exclusive_lock);
 }
 
+/// Why a supervisor handoff failed, and whether this core can prove that no supervisor still runs
+/// (ADR 0038 §3). Only a supervisor that never started or has exited lets the core remove
+/// `update-tx.json`.
+#[derive(Debug)]
+pub(crate) enum SpawnFailure {
+    /// No supervisor was started, or the one started is proven to have exited.
+    NotRunning(io::Error),
+    /// A supervisor was started, did not ACK, and its exit could not be proven: it may still own
+    /// the inherited exclusive `update.lock` and may have read the transaction.
+    Unresolved(UnresolvedSupervisor),
+}
+
+/// A supervisor whose exit this core could not prove. The process handle is kept until this core
+/// exits, so the process is never confused with another one.
+#[derive(Debug)]
+pub(crate) struct UnresolvedSupervisor {
+    /// What made the exit unprovable: `wait_failed`, `terminate_failed` or `exit_wait_timed_out`.
+    pub(crate) reason: &'static str,
+    #[cfg(windows)]
+    pub(crate) child: Option<std::os::windows::io::OwnedHandle>,
+}
+
+impl UnresolvedSupervisor {
+    #[cfg(test)]
+    pub(crate) fn without_handle(reason: &'static str) -> Self {
+        Self {
+            reason,
+            #[cfg(windows)]
+            child: None,
+        }
+    }
+}
+
+/// What one wait on an un-ACKed supervisor process returned.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum UnackedWait {
+    Exited,
+    Running,
+    Failed,
+}
+
+/// Decides from the first wait, the termination attempt and the bounded wait after it whether an
+/// un-ACKed supervisor is proven to have exited (ADR 0038 §3). Any doubt is unresolved.
+pub(crate) fn unacked_exit(
+    first: UnackedWait,
+    terminated: bool,
+    last: UnackedWait,
+) -> Result<(), &'static str> {
+    match (first, last) {
+        (UnackedWait::Exited, _) | (UnackedWait::Running, UnackedWait::Exited) => Ok(()),
+        (UnackedWait::Failed, _) | (UnackedWait::Running, UnackedWait::Failed) => {
+            Err("wait_failed")
+        }
+        (UnackedWait::Running, UnackedWait::Running) if !terminated => Err("terminate_failed"),
+        (UnackedWait::Running, UnackedWait::Running) => Err("exit_wait_timed_out"),
+    }
+}
+
 /// Tracks whether keep-awake should be held transiently by the supervisor (ADR 0009 §3 step 3).
 #[derive(Debug, Default)]
 pub(crate) struct SupervisorKeepAwakeHook {
@@ -560,8 +618,8 @@ pub(crate) use win32::{run_supervisor_from_args, spawn_recovery};
 #[cfg(windows)]
 mod win32 {
     use super::{
-        PreparedInstall, SupervisorConfig, SupervisorOps, SupervisorOutcome, VerifyResult,
-        execute_supervisor,
+        PreparedInstall, SpawnFailure, SupervisorConfig, SupervisorOps, SupervisorOutcome,
+        UnackedWait, UnresolvedSupervisor, VerifyResult, execute_supervisor, unacked_exit,
     };
     use crate::i18n::{keep_awake_reason, windows_ui_language};
     use crate::keep_awake::PowerRequests;
@@ -884,7 +942,7 @@ mod win32 {
         prepared: &PreparedInstall,
         parent_pid: u32,
         keep_awake_handoff: bool,
-    ) -> io::Result<()> {
+    ) -> Result<(), SpawnFailure> {
         handoff(
             &prepared.tx,
             &prepared.exclusive_lock,
@@ -894,7 +952,10 @@ mod win32 {
         )
     }
 
-    pub(crate) fn spawn_recovery(tx: &super::Transaction, lease: &UpdateLease) -> io::Result<()> {
+    pub(crate) fn spawn_recovery(
+        tx: &super::Transaction,
+        lease: &UpdateLease,
+    ) -> Result<(), SpawnFailure> {
         handoff(tx, lease, std::process::id(), false, true)
     }
 
@@ -904,11 +965,14 @@ mod win32 {
         parent_pid: u32,
         keep_awake: bool,
         recover: bool,
-    ) -> io::Result<()> {
+    ) -> Result<(), SpawnFailure> {
         let lock = lease
             .raw_handle()
-            .ok_or_else(|| io::Error::other("missing lock"))?;
-        let (reader, writer) = io::pipe()?;
+            .ok_or_else(|| SpawnFailure::NotRunning(io::Error::other("missing lock")))?;
+        let (reader, writer) = io::pipe().map_err(SpawnFailure::NotRunning)?;
+        // Start the ACK reader before the supervisor, so no failure after the spawn can return
+        // without ending it. If the spawn fails, dropping `writer` ends the reader.
+        let acked = ack_listener(reader).map_err(SpawnFailure::NotRunning)?;
         let ack = writer.as_raw_handle();
         let exe = &tx.supervisor_path;
         let mut cmd = OsString::from("\"");
@@ -923,36 +987,67 @@ mod win32 {
         if recover {
             cmd.push(" --recover");
         }
-        let cwd = exe
-            .parent()
-            .ok_or_else(|| io::Error::other("missing supervisor directory"))?;
-        let child = spawn_with_handles(exe, &cmd, cwd, &mut [lock, ack], 0, &[])?;
+        let cwd = exe.parent().ok_or_else(|| {
+            SpawnFailure::NotRunning(io::Error::other("missing supervisor directory"))
+        })?;
+        let child = spawn_with_handles(exe, &cmd, cwd, &mut [lock, ack], 0, &[])
+            .map_err(SpawnFailure::NotRunning)?;
         drop(writer);
-        wait_ack_or_terminate(child, reader, Duration::from_secs(5))
+        wait_ack_or_terminate(child, acked, Duration::from_secs(5))
     }
 
-    pub(super) fn wait_ack_or_terminate(
-        child: OwnedHandle,
-        mut reader: io::PipeReader,
-        timeout: Duration,
-    ) -> io::Result<()> {
+    /// Reads the supervisor's one-byte readiness ACK on its own thread.
+    pub(super) fn ack_listener(mut reader: io::PipeReader) -> io::Result<mpsc::Receiver<bool>> {
         use std::io::Read;
         let (send, recv) = mpsc::channel();
         std::thread::Builder::new().spawn(move || {
             let mut byte = [0];
             let _ = send.send(reader.read_exact(&mut byte).is_ok() && byte == [1]);
         })?;
-        if recv.recv_timeout(timeout) == Ok(true) {
-            Ok(())
-        } else {
-            // SAFETY: `child` is uniquely owned and was spawned by this caller.
-            unsafe {
-                if WaitForSingleObject(child.as_raw_handle(), 0) == WAIT_TIMEOUT {
-                    let _ = TerminateProcess(child.as_raw_handle(), 1);
-                    let _ = WaitForSingleObject(child.as_raw_handle(), 5_000);
-                }
+        Ok(recv)
+    }
+
+    fn wait_state(code: u32) -> UnackedWait {
+        match code {
+            WAIT_OBJECT_0 => UnackedWait::Exited,
+            WAIT_TIMEOUT => UnackedWait::Running,
+            _ => UnackedWait::Failed,
+        }
+    }
+
+    /// Waits for the ACK; without it, ends the supervisor through its own process handle and
+    /// reports whether its exit is proven (ADR 0038 §3). The handle is kept when it is not.
+    pub(super) fn wait_ack_or_terminate(
+        child: OwnedHandle,
+        acked: mpsc::Receiver<bool>,
+        timeout: Duration,
+    ) -> Result<(), SpawnFailure> {
+        if acked.recv_timeout(timeout) == Ok(true) {
+            return Ok(());
+        }
+        let process = child.as_raw_handle();
+        // SAFETY: `child` is uniquely owned and was spawned by this caller.
+        let (first, terminated, last) = unsafe {
+            let first = wait_state(WaitForSingleObject(process, 0));
+            if first == UnackedWait::Running {
+                let terminated = TerminateProcess(process, 1) != 0;
+                (
+                    first,
+                    terminated,
+                    wait_state(WaitForSingleObject(process, 5_000)),
+                )
+            } else {
+                (first, false, first)
             }
-            Err(io::Error::other("supervisor handoff failed"))
+        };
+        match unacked_exit(first, terminated, last) {
+            Ok(()) => Err(SpawnFailure::NotRunning(io::Error::other(
+                "supervisor handoff failed",
+            ))),
+            Err(reason) => Err(SpawnFailure::Unresolved(UnresolvedSupervisor {
+                reason,
+                child: Some(child),
+            })),
         }
     }
 
@@ -1236,6 +1331,25 @@ mod win32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_proven_exit_lets_the_core_clean_up_after_a_missed_ack() {
+        use UnackedWait::{Exited, Failed, Running};
+        assert_eq!(unacked_exit(Exited, false, Exited), Ok(()));
+        assert_eq!(unacked_exit(Running, true, Exited), Ok(()));
+        // It exited on its own although the termination call failed.
+        assert_eq!(unacked_exit(Running, false, Exited), Ok(()));
+        assert_eq!(unacked_exit(Failed, false, Failed), Err("wait_failed"));
+        assert_eq!(unacked_exit(Running, true, Failed), Err("wait_failed"));
+        assert_eq!(
+            unacked_exit(Running, false, Running),
+            Err("terminate_failed")
+        );
+        assert_eq!(
+            unacked_exit(Running, true, Running),
+            Err("exit_wait_timed_out")
+        );
+    }
     use crate::gate::test_support::FakeConfigLock;
     use crate::updater::machine::CheckOutcome;
     use crate::updater::manifest::{Archive, Channel, File, Manifest, SchemaCeilings};
@@ -1924,9 +2038,16 @@ mod tests {
                 );
                 std::thread::sleep(Duration::from_millis(15));
             }
-            assert!(
-                win32::wait_ack_or_terminate(child, reader, Duration::from_millis(300)).is_err()
-            );
+            // The stalled child is ended through its own handle and its exit is proven, so the
+            // caller may clean up (ADR 0038 §3).
+            assert!(matches!(
+                win32::wait_ack_or_terminate(
+                    child,
+                    win32::ack_listener(reader).unwrap(),
+                    Duration::from_millis(300)
+                ),
+                Err(SpawnFailure::NotRunning(_))
+            ));
             drop(exclusive);
             assert!(lock.acquire_shared().is_ok());
         }

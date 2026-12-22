@@ -2490,6 +2490,49 @@ mod tests {
 
     #[cfg(windows)]
     #[test]
+    fn the_install_drain_fence_starts_no_new_monitor_job() {
+        use crate::clock::test_support::FakeClock;
+        use crate::monitors::policy::{EffectiveLockTimeout, OffTrigger};
+        use std::sync::atomic::AtomicBool;
+        use std::sync::mpsc;
+        let dir = temp_test_dir("install_drain_fence");
+        let logger = Arc::new(Logger::open(&dir).unwrap());
+        let clock = Arc::new(FakeClock::new(1_709_210_096_789));
+        let (pool, _journal, _ddc, _, _gate) = make_test_pool(&dir, clock.clone(), logger.clone());
+        let (tx, rx) = mpsc::channel();
+        let mut runtime = MonitorRuntime::with_test_channel(
+            pool,
+            tx,
+            clock,
+            Some(false),
+            logger.clone(),
+            Box::new(|_, _| EffectiveLockTimeout::Never),
+        );
+        let mut state = CoreState::new(Some(false), false);
+        let off = Observation::DisplayState(DisplayState::Off);
+
+        // ADR 0038 §3 Phase 1 step 5: while an install drains, no DDC/CI job starts.
+        runtime.set_update_draining(Arc::new(AtomicBool::new(true)));
+        let (_, commands) = dispatch_observation(&mut state, &mut runtime, &logger, off);
+        assert!(commands.is_empty());
+        assert!(rx.try_recv().is_err());
+
+        // The same observation outside the drain asks for the off job.
+        runtime.set_update_draining(Arc::new(AtomicBool::new(false)));
+        let _ = dispatch_observation(&mut state, &mut runtime, &logger, off);
+        assert!(matches!(
+            rx.try_recv(),
+            Ok(CoordinatorJob::RequestOff {
+                trigger: OffTrigger::DisplayOff
+            })
+        ));
+        drop(runtime);
+        drop(logger);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
     fn suspend_then_resume_automatic_without_display_state_does_not_wake_monitors() {
         use crate::clock::test_support::FakeClock;
         use crate::journal::model::{

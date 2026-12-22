@@ -906,6 +906,10 @@ impl Sections for RealStore {
         self.window.quitting()
     }
 
+    fn updating_draining(&self) -> bool {
+        self.window.updating_draining()
+    }
+
     fn get(&self, params: GetParams) -> RpcResult<SectionSnapshot> {
         let section = section_from_name(&params.section)?;
         self.demand(section);

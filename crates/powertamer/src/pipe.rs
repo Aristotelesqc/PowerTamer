@@ -427,6 +427,10 @@ trait Sections: Send + Sized + 'static {
     fn quitting(&self) -> bool {
         false
     }
+    /// An install is draining (ADR 0038 §3 Phase 1 step 5).
+    fn updating_draining(&self) -> bool {
+        false
+    }
     fn get(&self, params: GetParams) -> Result<SectionSnapshot, RpcError>;
     fn list(&self, params: ListParams) -> Result<SectionList, RpcError>;
     fn patch(&mut self, params: PatchParams) -> Result<Mutation<Self>, RpcError>;
@@ -643,6 +647,26 @@ async fn link<B: Sections>(
     // and the connection closes (ADR 0022 section 2).
     let mock_profile = server.lock().unwrap().backend.mock_profile();
     if let Err(response) = check_hello_profile(&hello, B::MODE, mock_profile) {
+        return if matches!(
+            timeout(CONTROL_TIMEOUT, send(pipe, &response)).await,
+            Ok(Ok(()))
+        ) {
+            LinkExit::Drain(CONTROL_TIMEOUT, None)
+        } else {
+            LinkExit::Drop
+        };
+    }
+    // A `powertamer-ui.exe` started directly while an install drains would hold its shared
+    // `update.lock`: refuse it before any request so it exits (ADR 0038 §3).
+    if hello.client_name == "powertamer-ui" && server.lock().unwrap().backend.updating_draining() {
+        let response = Response::new(
+            None,
+            None,
+            Err(RpcError::with_details(
+                ErrorCode::ActionUnavailable,
+                json!({"unavailable_reason": "update_in_progress"}),
+            )),
+        );
         return if matches!(
             timeout(CONTROL_TIMEOUT, send(pipe, &response)).await,
             Ok(Ok(()))

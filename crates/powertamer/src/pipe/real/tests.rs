@@ -2068,27 +2068,35 @@ fn core_quit_descriptor_and_invalid_requests() {
             );
 
             // Updater-owned stop (ADR 0038 §3): the Status descriptor stays allowed because a
-            // plain user quit joins it; an installer stop or a `require_clean` quit is refused.
+            // user quit joins it, `require_clean` included; an installer stop is refused.
             let updater_coord = Arc::new(crate::quit::Coordinator::default());
             let _wait = updater_coord.request_updater(true, |_| true).unwrap();
             assert_eq!(updater_coord.pipe_quit_availability(), Ok(()));
-            for params in [
-                crate::quit::QuitParams {
-                    require_clean: false,
-                    installer_stop: true,
-                },
-                crate::quit::QuitParams {
-                    require_clean: true,
-                    installer_stop: false,
-                },
-            ] {
+            for require_clean in [false, true] {
                 assert_eq!(
                     updater_coord
-                        .request_pipe(params, |_| panic!("must not post"))
+                        .request_pipe(
+                            crate::quit::QuitParams {
+                                require_clean,
+                                installer_stop: true,
+                            },
+                            |_| panic!("must not post")
+                        )
                         .err(),
                     Some(crate::quit::QuitRefusal::UpdateInProgress)
                 );
             }
+            assert!(
+                updater_coord
+                    .request_pipe(
+                        crate::quit::QuitParams {
+                            require_clean: true,
+                            installer_stop: false,
+                        },
+                        |_| panic!("a join posts nothing")
+                    )
+                    .is_ok()
+            );
 
             // Late core.quit in Phase::Finishing reports quit_in_progress.
             let _ticket = coord_for_client
@@ -2536,5 +2544,66 @@ fn update_mode_patch_still_authorizes_sibling_keys() {
                 ]),
             })
             .is_ok()
+    );
+}
+
+#[test]
+fn a_ui_started_while_an_install_drains_is_refused_at_its_handshake() {
+    struct Draining(Window);
+
+    impl SectionWindow for Draining {
+        fn available(&self) -> bool {
+            self.0.available()
+        }
+
+        fn apply(&self, enabled: bool) -> ApplyOutcome {
+            self.0.apply(enabled)
+        }
+
+        fn locale_changed(&self, preference: LocalePreference) {
+            self.0.locale_changed(preference);
+        }
+
+        fn updating_draining(&self) -> bool {
+            true
+        }
+    }
+
+    let dir = TempConfig::new();
+    let config = Arc::new(dir.config());
+    let live = LiveRequest::new();
+    let server = test_server(RealStore::new(
+        Some(config),
+        live.observations.subscribe(),
+        None,
+        Arc::new(Draining(live.apply.clone())),
+    ));
+    with_pipe(
+        |name, session| async move { serve_shared(&name, session, server).await },
+        |name| async move {
+            let hello = |client_name: &str| Hello {
+                kind: HelloType::Hello,
+                protocol_version: VERSION,
+                supported_versions: vec![VERSION],
+                client_name: client_name.into(),
+                client_version: "0.1.0".into(),
+                client_instance_id: windows_pipe::new_instance_id().unwrap(),
+                mock_profile: None,
+            };
+            // ADR 0038 §3: the UI gets `update_in_progress` before any request and exits.
+            let mut ui = windows_pipe::open(&name).unwrap();
+            send(&mut ui, &hello("powertamer-ui")).await.unwrap();
+            let refused = read(&mut ui).await.unwrap();
+            assert_eq!(refused["envelope"], "response");
+            assert_eq!(refused["error"]["error_code"], "action_unavailable");
+            assert_eq!(
+                refused["error"]["details"]["unavailable_reason"],
+                "update_in_progress"
+            );
+            // Other clients still connect, so `pwrtmr` can report the install.
+            let mut cli = windows_pipe::open(&name).unwrap();
+            send(&mut cli, &hello("pwrtmr")).await.unwrap();
+            assert_eq!(read(&mut cli).await.unwrap()["type"], "welcome");
+        },
     );
 }

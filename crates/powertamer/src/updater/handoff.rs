@@ -12,7 +12,6 @@
 //! normal operation with the staged build preserved.
 
 use std::fs;
-use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex, Weak};
@@ -24,6 +23,7 @@ use super::{
     check::VerifiedManifest,
     install::{
         self, AutoApplyBaseline, InstallPolicy, InstallRefusal, PrepareInputs, PreparedInstall,
+        SpawnFailure, UnresolvedSupervisor,
     },
     install_env,
     lock::{LockError, StagingLease, UpdateLease, UpdateLock},
@@ -43,18 +43,23 @@ const SHARED_REACQUIRE_DELAY: Duration = Duration::from_millis(50);
 
 /// Polls for the shared lease without blocking on it. Nothing is written and no binary is
 /// touched meanwhile; the core is still draining.
-fn reacquire_shared(lock: &UpdateLock, budget: Duration) -> Result<UpdateLease, LockLost> {
-    reacquire_shared_with(lock, budget, session_ending)
-}
-
 fn reacquire_shared_with(
     lock: &UpdateLock,
     budget: Duration,
     session_ending: impl Fn() -> bool,
 ) -> Result<UpdateLease, LockLost> {
+    poll_lock(budget, session_ending, || lock.acquire_shared())
+}
+
+/// Polls a non-blocking lock attempt until it succeeds, the budget ends, or the session ends.
+fn poll_lock(
+    budget: Duration,
+    session_ending: impl Fn() -> bool,
+    mut attempt: impl FnMut() -> Result<UpdateLease, LockError>,
+) -> Result<UpdateLease, LockLost> {
     let deadline = Instant::now() + budget;
     loop {
-        match lock.acquire_shared() {
+        match attempt() {
             Ok(shared) => return Ok(shared),
             Err(_) if session_ending() => return Err(LockLost::SessionEnd),
             Err(_) if Instant::now() < deadline => std::thread::sleep(SHARED_REACQUIRE_DELAY),
@@ -202,6 +207,16 @@ pub(crate) enum Phase2Outcome {
     /// [`SHARED_REACQUIRE_BUDGET`]; log `update_lock_lost` with the cause and exit without a
     /// supervisor. The holder is never assumed to restart PowerTamer (ADR 0038 §3, D1).
     ExitWithoutSupervisor(InstallRefusal, LockLost),
+    /// A supervisor was spawned, did not ACK, and neither its exit nor the release of
+    /// `update.lock` could be proven within [`SHARED_REACQUIRE_BUDGET`]. It may own the
+    /// transaction, so `update-tx.json` stays: a live supervisor goes on once this core exits,
+    /// and otherwise the next start reconciles it (ADR 0009 §3 step 6, ADR 0038 §3). Logged as
+    /// `update_lock_lost` with the cause `supervisor_unresolved`, or `session_end`.
+    ExitSupervisorUnresolved {
+        refusal: InstallRefusal,
+        supervisor: UnresolvedSupervisor,
+        session_end: bool,
+    },
 }
 
 /// Executes Phase 2 on the window thread after worker drain and `powertamer-ui.exe` exit.
@@ -212,7 +227,33 @@ pub(crate) fn phase2_handoff(
     keep_awake_handed_off: bool,
     other_session_check: impl FnOnce(&Path) -> bool,
     verify: impl FnOnce(&Path, &str, VerifyStagedInputs<'_>) -> Result<VerifiedManifest, UpdateError>,
-    spawn: impl FnOnce(&PreparedInstall, u32, bool) -> io::Result<()>,
+    spawn: impl FnOnce(&PreparedInstall, u32, bool) -> Result<(), SpawnFailure>,
+) -> Phase2Outcome {
+    phase2_handoff_with(
+        lease_slot,
+        lock,
+        inputs,
+        keep_awake_handed_off,
+        other_session_check,
+        verify,
+        spawn,
+        session_ending,
+    )
+}
+
+#[allow(
+    clippy::too_many_arguments,
+    reason = "Phase 2 steps injected for tests"
+)]
+fn phase2_handoff_with(
+    lease_slot: &Mutex<Option<UpdateLease>>,
+    lock: &UpdateLock,
+    inputs: &OwnedPrepareInputs,
+    keep_awake_handed_off: bool,
+    other_session_check: impl FnOnce(&Path) -> bool,
+    verify: impl FnOnce(&Path, &str, VerifyStagedInputs<'_>) -> Result<VerifiedManifest, UpdateError>,
+    spawn: impl FnOnce(&PreparedInstall, u32, bool) -> Result<(), SpawnFailure>,
+    session_ending: impl Fn() -> bool + Copy,
 ) -> Phase2Outcome {
     let mut slot = lease_slot.lock().unwrap_or_else(|p| p.into_inner());
     // Drop the core's shared lease so we can attempt non-blocking exclusive acquisition.
@@ -242,7 +283,7 @@ pub(crate) fn phase2_handoff(
                     blocked_by: blocked_by(gates),
                     quit_outcome: None,
                 };
-                return match reacquire_shared(lock, SHARED_REACQUIRE_BUDGET) {
+                return match reacquire_shared_with(lock, SHARED_REACQUIRE_BUDGET, session_ending) {
                     Ok(shared) => {
                         *slot = Some(shared);
                         Phase2Outcome::AbortedKeepRunning(refusal)
@@ -266,7 +307,7 @@ pub(crate) fn phase2_handoff(
                 let _ = fs::remove_file(tx::tx_path(&inputs.data_dir));
             }
             drop(err.exclusive_lock);
-            return match reacquire_shared(lock, SHARED_REACQUIRE_BUDGET) {
+            return match reacquire_shared_with(lock, SHARED_REACQUIRE_BUDGET, session_ending) {
                 Ok(shared) => {
                     *slot = Some(shared);
                     Phase2Outcome::AbortedKeepRunning(err.refusal)
@@ -276,14 +317,28 @@ pub(crate) fn phase2_handoff(
         }
     };
 
-    if spawn(&prepared, std::process::id(), keep_awake_handed_off).is_err() {
-        install::abort_before_swap(prepared);
+    if let Err(failure) = spawn(&prepared, std::process::id(), keep_awake_handed_off) {
         let refusal = InstallRefusal {
             error: UpdateError::FileError,
             blocked_by: blocked_by(inputs.gates),
             quit_outcome: None,
         };
-        return match reacquire_shared(lock, SHARED_REACQUIRE_BUDGET) {
+        match failure {
+            // No supervisor runs: the transaction is this core's to remove.
+            SpawnFailure::NotRunning(_) => install::abort_before_swap(prepared),
+            SpawnFailure::Unresolved(supervisor) => {
+                return resolve_unacked_supervisor(
+                    prepared,
+                    supervisor,
+                    lock,
+                    inputs,
+                    &mut slot,
+                    refusal,
+                    session_ending,
+                );
+            }
+        }
+        return match reacquire_shared_with(lock, SHARED_REACQUIRE_BUDGET, session_ending) {
             Ok(shared) => {
                 *slot = Some(shared);
                 Phase2Outcome::AbortedKeepRunning(refusal)
@@ -295,6 +350,54 @@ pub(crate) fn phase2_handoff(
     // Child supervisor now owns the inherited exclusive lock handle; drop our duplicate.
     drop(prepared);
     Phase2Outcome::SpawnedSupervisor
+}
+
+/// A supervisor that did not ACK and whose exit is unproven may still hold the inherited exclusive
+/// `update.lock` and may have read `update-tx.json`, so the transaction stays until this core can
+/// prove that no process holds the lock (ADR 0038 §3). Dropping this core's copy of the exclusive
+/// handle and then taking `update.lock` exclusively again is that proof: the supervisor's
+/// inherited handle shares the lock until the supervisor closes it or exits.
+fn resolve_unacked_supervisor(
+    prepared: PreparedInstall,
+    supervisor: UnresolvedSupervisor,
+    lock: &UpdateLock,
+    inputs: &OwnedPrepareInputs,
+    slot: &mut Option<UpdateLease>,
+    refusal: InstallRefusal,
+    session_ending: impl Fn() -> bool + Copy,
+) -> Phase2Outcome {
+    drop(prepared.exclusive_lock);
+    let unresolved = |refusal, supervisor, session_end| Phase2Outcome::ExitSupervisorUnresolved {
+        refusal,
+        supervisor,
+        session_end,
+    };
+    let exclusive = match poll_lock(SHARED_REACQUIRE_BUDGET, session_ending, || {
+        lock.acquire_exclusive()
+    }) {
+        Ok(exclusive) => exclusive,
+        Err(lost) => return unresolved(refusal, supervisor, lost == LockLost::SessionEnd),
+    };
+    // No process holds `update.lock` any more, so no supervisor runs. Reconcile the journal as
+    // startup does (ADR 0009 §3 step 6). A supervisor only advances past `Staging` after this
+    // core exits, so any other phase is left for the next start.
+    let resumable = match tx::load_tx(&inputs.data_dir, &inputs.install_dir) {
+        Ok(None) => true,
+        Ok(Some(record)) => record.phase == tx::TxPhase::Staging,
+        Err(_) => false,
+    };
+    if !resumable || tx::recover_incomplete_tx(&inputs.data_dir, &inputs.install_dir).is_err() {
+        drop(exclusive);
+        return unresolved(refusal, supervisor, false);
+    }
+    drop(exclusive);
+    match reacquire_shared_with(lock, SHARED_REACQUIRE_BUDGET, session_ending) {
+        Ok(shared) => {
+            *slot = Some(shared);
+            Phase2Outcome::AbortedKeepRunning(refusal)
+        }
+        Err(lost) => Phase2Outcome::ExitWithoutSupervisor(refusal, lost),
+    }
 }
 
 /// Do not extend monitor or journal lease lifetimes through a background task.
@@ -796,6 +899,202 @@ mod tests {
         assert!(!tx::tx_path(&data).exists());
         assert_eq!(lock.acquire_exclusive().err(), Some(LockError::Held));
         drop(ui_shared);
+        drop(slot);
+        let _ = fs::remove_dir_all(data);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_lock_taken_by_another_process_during_phase2_ends_in_update_lock_lost() {
+        let data = temp_dir("phase2-lock-lost");
+        let exe = data.join("powertamer.exe");
+        fs::write(&exe, b"exe").unwrap();
+        let lock = UpdateLock::open(&data);
+        let slot = Mutex::new(Some(lock.acquire_shared().unwrap()));
+        let ui_shared = lock.acquire_shared().unwrap();
+        let inputs = owned_inputs(&data, &exe, "1.2.3");
+        let intruder = std::cell::RefCell::new(None);
+
+        let outcome = phase2_handoff_with(
+            &slot,
+            &lock,
+            &inputs,
+            false,
+            |_| {
+                // Between the failed exclusive attempt and the shared re-acquire, another
+                // process (an installer, say) takes update.lock exclusively.
+                drop(ui_shared);
+                *intruder.borrow_mut() = Some(UpdateLock::open(&data).acquire_exclusive().unwrap());
+                false
+            },
+            |_, v, _| Ok(fake_verified(v)),
+            |_, _, _| panic!("must not spawn supervisor when update.lock is contended"),
+            || false,
+        );
+        // ADR 0038 §3 (D1): after the 5 s budget the core exits without a supervisor and logs
+        // update_lock_lost with the cause; nothing was written.
+        assert!(matches!(
+            outcome,
+            Phase2Outcome::ExitWithoutSupervisor(_, LockLost::Lock(LockError::Held))
+        ));
+        assert!(slot.lock().unwrap().is_none());
+        assert!(!tx::tx_path(&data).exists());
+        drop(intruder);
+        let _ = fs::remove_dir_all(data);
+    }
+
+    /// Stands in for a supervisor that inherited the exclusive handle: a duplicate shares the
+    /// same lock until it is closed.
+    #[cfg(windows)]
+    fn inherited_copy(prepared: &PreparedInstall) -> std::os::windows::io::OwnedHandle {
+        use std::os::windows::io::BorrowedHandle;
+        let raw = prepared.exclusive_lock.raw_handle().unwrap();
+        // SAFETY: the prepared lease keeps the handle open for this call.
+        unsafe { BorrowedHandle::borrow_raw(raw) }
+            .try_clone_to_owned()
+            .unwrap()
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn an_unresolved_supervisor_that_still_holds_the_lock_keeps_the_transaction() {
+        let data = temp_dir("phase2-unresolved-held");
+        let exe = data.join("powertamer.exe");
+        fs::write(&exe, b"known-good-core").unwrap();
+        let lock = UpdateLock::open(&data);
+        let slot = Mutex::new(Some(lock.acquire_shared().unwrap()));
+        let inputs = owned_inputs(&data, &exe, "1.2.3");
+        let mut supervisor_copy = None;
+
+        let outcome = phase2_handoff_with(
+            &slot,
+            &lock,
+            &inputs,
+            false,
+            |_| false,
+            |_, v, _| Ok(fake_verified(v)),
+            |prepared, _, _| {
+                supervisor_copy = Some(inherited_copy(prepared));
+                Err(SpawnFailure::Unresolved(
+                    UnresolvedSupervisor::without_handle("terminate_failed"),
+                ))
+            },
+            || false,
+        );
+        assert!(matches!(
+            outcome,
+            Phase2Outcome::ExitSupervisorUnresolved {
+                session_end: false,
+                ..
+            }
+        ));
+        // The transaction stays for the supervisor or the next start (ADR 0038 §3).
+        assert!(tx::tx_path(&data).exists());
+        assert!(slot.lock().unwrap().is_none());
+        assert_eq!(lock.acquire_shared().err(), Some(LockError::Held));
+        drop(supervisor_copy);
+        assert!(lock.acquire_shared().is_ok());
+        let _ = fs::remove_dir_all(data);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn session_end_stops_waiting_for_an_unresolved_supervisor_and_keeps_the_transaction() {
+        let data = temp_dir("phase2-unresolved-session-end");
+        let exe = data.join("powertamer.exe");
+        fs::write(&exe, b"known-good-core").unwrap();
+        let lock = UpdateLock::open(&data);
+        let slot = Mutex::new(Some(lock.acquire_shared().unwrap()));
+        let inputs = owned_inputs(&data, &exe, "1.2.3");
+        let mut supervisor_copy = None;
+
+        let outcome = phase2_handoff_with(
+            &slot,
+            &lock,
+            &inputs,
+            false,
+            |_| false,
+            |_, v, _| Ok(fake_verified(v)),
+            |prepared, _, _| {
+                supervisor_copy = Some(inherited_copy(prepared));
+                Err(SpawnFailure::Unresolved(
+                    UnresolvedSupervisor::without_handle("wait_failed"),
+                ))
+            },
+            || true,
+        );
+        assert!(matches!(
+            outcome,
+            Phase2Outcome::ExitSupervisorUnresolved {
+                session_end: true,
+                ..
+            }
+        ));
+        assert!(tx::tx_path(&data).exists());
+        drop(supervisor_copy);
+        let _ = fs::remove_dir_all(data);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn an_unresolved_supervisor_that_released_the_lock_is_reconciled_and_the_core_resumes() {
+        let data = temp_dir("phase2-unresolved-gone");
+        let exe = data.join("powertamer.exe");
+        fs::write(&exe, b"known-good-core").unwrap();
+        let lock = UpdateLock::open(&data);
+        let slot = Mutex::new(Some(lock.acquire_shared().unwrap()));
+        let inputs = owned_inputs(&data, &exe, "1.2.3");
+
+        let outcome = phase2_handoff_with(
+            &slot,
+            &lock,
+            &inputs,
+            false,
+            |_| false,
+            |_, v, _| Ok(fake_verified(v)),
+            |_, _, _| {
+                Err(SpawnFailure::Unresolved(
+                    UnresolvedSupervisor::without_handle("exit_wait_timed_out"),
+                ))
+            },
+            || false,
+        );
+        // Taking update.lock exclusively again proves that no supervisor holds it, so the
+        // Staging transaction is removed as startup would, and the core keeps running.
+        assert!(matches!(outcome, Phase2Outcome::AbortedKeepRunning(_)));
+        assert!(!tx::tx_path(&data).exists());
+        assert!(slot.lock().unwrap().is_some());
+        drop(slot);
+        let _ = fs::remove_dir_all(data);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_supervisor_proven_gone_lets_phase2_remove_the_transaction() {
+        let data = temp_dir("phase2-not-running");
+        let exe = data.join("powertamer.exe");
+        fs::write(&exe, b"known-good-core").unwrap();
+        let lock = UpdateLock::open(&data);
+        let slot = Mutex::new(Some(lock.acquire_shared().unwrap()));
+        let inputs = owned_inputs(&data, &exe, "1.2.3");
+
+        let outcome = phase2_handoff_with(
+            &slot,
+            &lock,
+            &inputs,
+            false,
+            |_| false,
+            |_, v, _| Ok(fake_verified(v)),
+            |_, _, _| {
+                Err(SpawnFailure::NotRunning(std::io::Error::other(
+                    "supervisor handoff failed",
+                )))
+            },
+            || false,
+        );
+        assert!(matches!(outcome, Phase2Outcome::AbortedKeepRunning(_)));
+        assert!(!tx::tx_path(&data).exists());
+        assert!(slot.lock().unwrap().is_some());
         drop(slot);
         let _ = fs::remove_dir_all(data);
     }

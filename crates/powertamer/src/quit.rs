@@ -250,6 +250,31 @@ struct State {
     /// `require_clean`) joined an updater-owned stop. The install is abandoned before Phase 2
     /// and the core exits (ADR 0038 §3, owner decision D2).
     user_quit_joined: bool,
+    /// A user `core.quit` with `require_clean` joined an updater-owned stop. The install is
+    /// abandoned; the core exits only if the outcome is clean (ADR 0038 §3, D2).
+    clean_quit_joined: bool,
+    /// Set while Phase 2 of an updater handoff runs: user quits that arrive meanwhile are held
+    /// and answered once the supervisor ACKs or Phase 2 recovers (ADR 0038 §3, D2).
+    phase2: Option<Phase2Hold>,
+}
+
+/// User quits held while Phase 2 runs.
+#[derive(Debug)]
+struct Phase2Hold {
+    receiver: tokio::sync::watch::Receiver<Option<CompletedQuit>>,
+    barrier: Arc<FlushBarrier>,
+    plain: bool,
+    clean: bool,
+}
+
+/// The strongest user quit held during Phase 2, applied when Phase 2 recovers to running.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum HeldQuit {
+    None,
+    /// Only `require_clean` requests: the core exits only if the outcome is clean.
+    Clean,
+    /// A plain user quit: the core exits.
+    Plain,
 }
 
 #[derive(Debug, Default)]
@@ -303,9 +328,10 @@ impl Coordinator {
         let state = self.0.lock().unwrap_or_else(|p| p.into_inner());
         match &state.phase {
             Phase::Idle => Ok(()),
-            // A plain user quit joins an updater-owned stop; an installer stop or a
-            // `require_clean` quit is refused at admission with `update_in_progress`.
+            // A user quit joins an updater-owned stop, or is held during its Phase 2; an
+            // installer stop is refused at admission with `update_in_progress`.
             Phase::Restoring { .. } => Ok(()),
+            Phase::Finishing if state.phase2.is_some() => Ok(()),
             Phase::Finishing => Err("quit_in_progress"),
         }
     }
@@ -319,18 +345,37 @@ impl Coordinator {
     ) -> Result<PipeQuitTicket, QuitRefusal> {
         let req = QuitRequest::from_pipe(params);
         let mut state = self.0.lock().unwrap_or_else(|p| p.into_inner());
-        if matches!(
+        let updater_attempt = matches!(
             state.phase,
             Phase::Restoring {
                 updater_owned: true,
                 ..
             }
-        ) {
-            // ADR 0038 §3: only a plain user quit joins the updater's stop, and it wins.
-            if !req.user_intent || req.requirement != Requirement::Plain {
-                return Err(QuitRefusal::UpdateInProgress);
+        ) || state.phase2.is_some();
+        // ADR 0038 §3: an installer stop never joins the updater's stop.
+        if updater_attempt && !req.user_intent {
+            return Err(QuitRefusal::UpdateInProgress);
+        }
+        if let Some(hold) = &mut state.phase2 {
+            // Phase 2 runs: the request waits for the supervisor's ACK or for recovery.
+            if req.requirement == Requirement::Plain {
+                hold.plain = true;
+            } else {
+                hold.clean = true;
             }
-            state.user_quit_joined = true;
+            return Ok(PipeQuitTicket {
+                requirement: req.requirement,
+                receiver: hold.receiver.clone(),
+                flush_guard: Some(hold.barrier.register()),
+            });
+        }
+        if updater_attempt {
+            // A user quit wins before Phase 2: the install is abandoned.
+            if req.requirement == Requirement::Plain {
+                state.user_quit_joined = true;
+            } else {
+                state.clean_quit_joined = true;
+            }
         }
         match &mut state.phase {
             Phase::Idle => {
@@ -494,6 +539,7 @@ impl Coordinator {
         let mut state = self.0.lock().unwrap_or_else(|p| p.into_inner());
         let Phase::Restoring {
             user,
+            updater_owned,
             requirement,
             replies,
             barrier,
@@ -502,8 +548,25 @@ impl Coordinator {
         else {
             unreachable!("only the window thread decides an admitted quit")
         };
-        let exit = outcome.permits(requirement);
-        let user_quit_joined = std::mem::take(&mut state.user_quit_joined);
+        let plain = std::mem::take(&mut state.user_quit_joined);
+        let clean = std::mem::take(&mut state.clean_quit_joined);
+        // A joined user quit abandons the install: a plain one exits, a `require_clean` one
+        // exits only on a clean outcome (ADR 0038 §3, D2).
+        let user_quit_joined = updater_owned && (plain || clean);
+        let exit = if user_quit_joined {
+            plain || outcome.permits(Requirement::Clean)
+        } else {
+            outcome.permits(requirement)
+        };
+        if updater_owned && exit && !user_quit_joined {
+            // This is the cutoff: Phase 2 starts, and user quits are held from here on.
+            state.phase2 = Some(Phase2Hold {
+                receiver: replies.subscribe(),
+                barrier: Arc::clone(&barrier),
+                plain: false,
+                clean: false,
+            });
+        }
         Decision {
             exit,
             restore_lighting: exit && user,
@@ -518,11 +581,15 @@ impl Coordinator {
     /// committed to exit, then wait up to `flush_wait` for joined pipe clients
     /// to write and flush their terminal responses.
     pub fn finish_and_flush(&self, decision: Decision, flush_wait: Duration) -> bool {
-        if !decision.exit {
+        {
             let mut state = self.0.lock().unwrap_or_else(|p| p.into_inner());
-            state.phase = Phase::Idle;
-            state.updating_draining = false;
-            state.user_quit_joined = false;
+            state.phase2 = None;
+            if !decision.exit {
+                state.phase = Phase::Idle;
+                state.updating_draining = false;
+                state.user_quit_joined = false;
+                state.clean_quit_joined = false;
+            }
         }
         let _ = decision.replies.send(Some(CompletedQuit {
             outcome: decision.outcome,
@@ -542,7 +609,9 @@ impl Coordinator {
     pub fn abandon_updater_before_routine(&self) -> bool {
         let mut state = self.0.lock().unwrap_or_else(|p| p.into_inner());
         state.updating_draining = false;
-        let joined = std::mem::take(&mut state.user_quit_joined);
+        let plain = std::mem::take(&mut state.user_quit_joined);
+        let clean = std::mem::take(&mut state.clean_quit_joined);
+        let joined = plain || clean;
         let mut idle = false;
         if let Phase::Restoring {
             updater_owned,
@@ -553,7 +622,11 @@ impl Coordinator {
         {
             if joined {
                 *updater_owned = false;
-                *requirement = Requirement::Plain;
+                *requirement = if plain {
+                    Requirement::Plain
+                } else {
+                    Requirement::Clean
+                };
             } else {
                 idle = true;
             }
@@ -564,6 +637,18 @@ impl Coordinator {
         joined
     }
 
+    /// Ends the Phase 2 hold when Phase 2 recovers to running and reports the strongest user quit
+    /// that arrived meanwhile. A plain one makes the core exit; a `require_clean` one makes it
+    /// exit only if the outcome is clean (ADR 0038 §3, D2).
+    pub fn take_held_quit(&self) -> HeldQuit {
+        let mut state = self.0.lock().unwrap_or_else(|p| p.into_inner());
+        match state.phase2.take() {
+            Some(hold) if hold.plain => HeldQuit::Plain,
+            Some(hold) if hold.clean => HeldQuit::Clean,
+            _ => HeldQuit::None,
+        }
+    }
+
     /// Rolls back a `Finishing` decision to `Idle` when Phase 2 of the two-phase updater handoff
     /// fails before spawning the supervisor and shared `update.lock` is re-acquired (ADR 0038).
     pub fn rollback_finishing_to_idle(&self, decision: Decision, outcome: Outcome) {
@@ -572,6 +657,8 @@ impl Coordinator {
             state.phase = Phase::Idle;
             state.updating_draining = false;
             state.user_quit_joined = false;
+            state.clean_quit_joined = false;
+            state.phase2 = None;
         }
         let _ = decision.replies.send(Some(CompletedQuit {
             outcome,
@@ -893,30 +980,26 @@ mod tests {
         coordinator.set_updating_draining(true);
         assert!(coordinator.updating_draining());
         assert!(coordinator.quitting());
-        // An installer stop and a `require_clean` quit stay refused during the drain.
-        for params in [
-            QuitParams {
-                require_clean: false,
-                installer_stop: true,
-            },
-            QuitParams {
-                require_clean: true,
-                installer_stop: false,
-            },
-        ] {
-            assert_eq!(
-                coordinator
-                    .request_pipe(params, |_| panic!("must not post"))
-                    .err(),
-                Some(QuitRefusal::UpdateInProgress)
-            );
-        }
+        // An installer stop stays refused during the drain.
+        assert_eq!(
+            coordinator
+                .request_pipe(
+                    QuitParams {
+                        require_clean: true,
+                        installer_stop: true,
+                    },
+                    |_| panic!("must not post")
+                )
+                .err(),
+            Some(QuitRefusal::UpdateInProgress)
+        );
         let decision = coordinator.decide(clean());
         assert!(decision.exit);
         assert!(!decision.user_quit_joined);
         assert!(coordinator.quitting());
 
         coordinator.rollback_finishing_to_idle(decision, clean());
+        assert_eq!(coordinator.take_held_quit(), HeldQuit::None);
         assert!(!coordinator.updating_draining());
         assert!(!coordinator.quitting());
         assert_eq!(coordinator.pipe_quit_availability(), Ok(()));
@@ -997,5 +1080,140 @@ mod tests {
         let decision = coordinator.decide(unclean());
         assert!(decision.exit);
         assert!(!decision.user_quit_joined);
+    }
+
+    fn clean_quit() -> QuitParams {
+        QuitParams {
+            require_clean: true,
+            installer_stop: false,
+        }
+    }
+
+    fn installer_stop() -> QuitParams {
+        QuitParams {
+            require_clean: false,
+            installer_stop: true,
+        }
+    }
+
+    #[test]
+    fn a_require_clean_quit_joins_abandons_the_install_and_exits_only_when_clean() {
+        let coordinator = Coordinator::default();
+        let _wait = coordinator.request_updater(true, |_| true).unwrap();
+        assert!(coordinator.begin_run(1));
+        coordinator.set_updating_draining(true);
+        let ticket = coordinator
+            .request_pipe(clean_quit(), |_| panic!("a join posts nothing"))
+            .unwrap();
+        // Swap-safe but not clean: the updater alone would go on to Phase 2, but the user's
+        // conditional quit abandons the install and the core keeps running (ADR 0038 §3).
+        let decision = coordinator.decide(unclean());
+        assert!(!decision.exit);
+        assert!(decision.user_quit_joined);
+        assert!(coordinator.finish_and_flush(decision, Duration::ZERO));
+        let done = ticket.receiver.borrow().unwrap();
+        assert!(!done.exiting);
+        assert!(
+            !done.outcome.permits(ticket.requirement),
+            "restoration_not_clean"
+        );
+        assert!(!coordinator.quitting());
+
+        let _wait = coordinator.request_updater(true, |_| true).unwrap();
+        assert!(coordinator.begin_run(2));
+        let ticket = coordinator
+            .request_pipe(clean_quit(), |_| panic!("a join posts nothing"))
+            .unwrap();
+        let decision = coordinator.decide(clean());
+        assert!(decision.exit);
+        assert!(decision.user_quit_joined, "the install is abandoned");
+        assert!(coordinator.finish_and_flush(decision, Duration::ZERO));
+        let done = ticket.receiver.borrow().unwrap();
+        assert!(done.exiting && done.outcome.permits(ticket.requirement));
+    }
+
+    #[test]
+    fn a_plain_quit_exits_while_a_joined_clean_quit_learns_it_was_not_clean() {
+        let coordinator = Coordinator::default();
+        let _wait = coordinator.request_updater(false, |_| true).unwrap();
+        assert!(coordinator.begin_run(1));
+        let conditional = coordinator
+            .request_pipe(clean_quit(), |_| panic!("a join posts nothing"))
+            .unwrap();
+        let plain = coordinator
+            .request_pipe(QuitParams::default(), |_| panic!("a join posts nothing"))
+            .unwrap();
+        let decision = coordinator.decide(unclean());
+        assert!(decision.exit && decision.user_quit_joined);
+        // The updater initiated the stop: its lighting intent stays (ADR 0038 §3).
+        assert!(!decision.restore_lighting);
+        assert!(coordinator.finish_and_flush(decision, Duration::ZERO));
+        let done = plain.receiver.borrow().unwrap();
+        assert!(done.exiting && done.outcome.permits(plain.requirement));
+        let done = conditional.receiver.borrow().unwrap();
+        assert!(done.exiting && !done.outcome.permits(conditional.requirement));
+    }
+
+    #[test]
+    fn user_quits_during_phase2_are_held_and_answered_when_the_supervisor_acks() {
+        let coordinator = Coordinator::default();
+        let _wait = coordinator.request_updater(false, |_| true).unwrap();
+        assert!(coordinator.begin_run(1));
+        coordinator.set_updating_draining(true);
+        let decision = coordinator.decide(clean());
+        assert!(
+            decision.exit && !decision.user_quit_joined,
+            "Phase 2 starts"
+        );
+        assert_eq!(coordinator.pipe_quit_availability(), Ok(()));
+        assert_eq!(
+            coordinator
+                .request_pipe(installer_stop(), |_| panic!("must not post"))
+                .err(),
+            Some(QuitRefusal::UpdateInProgress)
+        );
+        let held = coordinator
+            .request_pipe(QuitParams::default(), |_| {
+                panic!("a held quit posts nothing")
+            })
+            .unwrap();
+        assert!(held.receiver.borrow().is_none(), "held until Phase 2 ends");
+        // The supervisor ACKed: the held request is answered as the core exits.
+        assert!(coordinator.finish_and_flush(decision, Duration::ZERO));
+        assert!(held.receiver.borrow().unwrap().exiting);
+        assert_eq!(
+            coordinator.pipe_quit_availability(),
+            Err("quit_in_progress")
+        );
+    }
+
+    #[test]
+    fn a_quit_held_during_phase2_is_reported_when_phase2_recovers() {
+        for (params, expected) in [
+            (None, HeldQuit::None),
+            (Some(clean_quit()), HeldQuit::Clean),
+            (Some(QuitParams::default()), HeldQuit::Plain),
+        ] {
+            let coordinator = Coordinator::default();
+            let _wait = coordinator.request_updater(false, |_| true).unwrap();
+            assert!(coordinator.begin_run(1));
+            let decision = coordinator.decide(clean());
+            let ticket = params.map(|params| {
+                coordinator
+                    .request_pipe(params, |_| panic!("a held quit posts nothing"))
+                    .unwrap()
+            });
+            assert_eq!(coordinator.take_held_quit(), expected);
+            if expected == HeldQuit::None {
+                coordinator.rollback_finishing_to_idle(decision, clean());
+                assert!(!coordinator.quitting());
+            } else {
+                // The window thread then exits as for a request before Phase 2.
+                let mut decision = decision;
+                decision.exit = true;
+                assert!(coordinator.finish_and_flush(decision, Duration::ZERO));
+                assert!(ticket.unwrap().receiver.borrow().unwrap().exiting);
+            }
+        }
     }
 }
