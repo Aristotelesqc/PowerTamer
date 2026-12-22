@@ -131,8 +131,9 @@ marks a change that is accepted but not yet in effect.
 - Catalogs are Project Fluent files in `locales/<locale>/<section>.ftl`, read by `fluent-bundle`
   in the core and `@fluent/bundle` in the window. CI checks syntax, key sets and message
   signatures; only a language other than English and French may lack messages. A missing message
-  falls back to English, then to the key, without crashing. The user's language choice, else the Windows UI language, selects the catalog by BCP 47 matching;
-  the core applies a change without restart.
+  falls back to English, then to the key, without crashing. The user's language choice, else the
+  Windows UI language, selects the catalog by BCP 47 matching; the core applies a change without
+  restart.
   [ADR 0010](0010-message-catalogs.md#decision)
 - Every script and direction is in scope: no code, layout or check assumes left to right, the Latin
   alphabet, spaces between words or two plural forms. A right-to-left language is offered only once
