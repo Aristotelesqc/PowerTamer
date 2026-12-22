@@ -1,7 +1,8 @@
 //! EDID parsing without any Windows call, shared by identity, connector recovery and facts.
 //!
-//! Every field here comes from the 128-byte base block. Extension blocks are kept as read, because
-//! the full EDID counts for change detection (ADR 0011 §1), but they are not interpreted.
+//! Identity fields come from the 128-byte base block. Extension blocks are kept as read, because
+//! the full EDID counts for change detection (ADR 0011 §1); only the HDMI vendor block is looked
+//! up in them.
 
 use crate::monitors::identity::PhysicalSize;
 
@@ -83,20 +84,47 @@ impl Edid {
         1990 + u16::from(self.0[17])
     }
 
-    /// The signal the EDID was written for. A digital EDID names its interface since EDID 1.4.
+    /// The signal the EDID was written for. A digital EDID names its interface since EDID 1.4;
+    /// without that, the HDMI vendor block tells an HDMI input. A declared interface wins, because
+    /// some DisplayPort inputs carry that block too.
     pub fn signal_family(&self) -> Option<SignalFamily> {
         let input = self.0[20];
         if input & 0x80 == 0 {
             return Some(SignalFamily::Analog);
         }
-        if self.0[18] != 1 || self.0[19] < 4 {
-            return None;
-        }
-        match input & 0x0f {
+        let declared = if self.0[18] == 1 && self.0[19] >= 4 {
+            input & 0x0f
+        } else {
+            0
+        };
+        match declared {
             1..=3 => Some(SignalFamily::Tmds),
             5 => Some(SignalFamily::DisplayPort),
-            _ => None,
+            _ => self.has_hdmi_block().then_some(SignalFamily::Tmds),
         }
+    }
+
+    /// Whether a CTA-861 extension holds the HDMI vendor block (OUI 00-0C-03).
+    fn has_hdmi_block(&self) -> bool {
+        self.0[BLOCK_SIZE..]
+            .as_chunks::<BLOCK_SIZE>()
+            .0
+            .iter()
+            .filter(|block| block[0] == 0x02 && block[1] >= 3)
+            .any(|block| {
+                // Data blocks run from byte 4 to the timing descriptors: tag and length, content.
+                let mut data = &block[4..usize::from(block[2]).clamp(4, BLOCK_SIZE - 1)];
+                while let Some((&head, rest)) = data.split_first() {
+                    let Some((body, next)) = rest.split_at_checked(usize::from(head & 0x1f)) else {
+                        return false;
+                    };
+                    if head >> 5 == 3 && body.starts_with(&[0x03, 0x0c, 0x00]) {
+                        return true;
+                    }
+                    data = next;
+                }
+                false
+            })
     }
 
     /// Visible image size. Prefers the first detailed timing descriptor (millimetres) when it
@@ -200,7 +228,26 @@ pub mod test_support {
             }
             block
         }
+
+        /// The usual EDID of an HDMI input: revision 1.3, which names no interface, and a CTA-861
+        /// extension with a video block followed by the vendor block of `oui`.
+        pub fn hdmi_bytes(&self, oui: [u8; 3]) -> Vec<u8> {
+            let mut bytes = Self {
+                extension: Some(0),
+                ..self.clone()
+            }
+            .bytes();
+            bytes[19] = 3;
+            seal(&mut bytes);
+            bytes[128..136].copy_from_slice(&[2, 3, 12, 0, 0x41, 0x10, 0x65, oui[0]]);
+            bytes[136..140].copy_from_slice(&[oui[1], oui[2], 0x10, 0]);
+            seal(&mut bytes[128..]);
+            bytes
+        }
     }
+
+    /// The HDMI vendor identifier, in EDID byte order.
+    pub const HDMI_OUI: [u8; 3] = [0x03, 0x0c, 0x00];
 
     /// Sets the checksum byte so that the block sums to zero.
     pub fn seal(block: &mut [u8]) {
@@ -214,7 +261,7 @@ pub mod test_support {
 
 #[cfg(test)]
 mod tests {
-    use super::test_support::{FakeEdid, seal};
+    use super::test_support::{FakeEdid, HDMI_OUI, seal};
     use super::*;
 
     fn parse(fake: &FakeEdid) -> Edid {
@@ -304,6 +351,47 @@ mod tests {
         old[19] = 3;
         seal(&mut old);
         assert_eq!(Edid::parse(old).unwrap().signal_family(), None);
+    }
+
+    #[test]
+    fn an_hdmi_vendor_block_names_the_signal_when_the_base_block_does_not() {
+        let family = |revision, video_input, oui| {
+            let mut bytes = FakeEdid {
+                video_input,
+                ..FakeEdid::default()
+            }
+            .hdmi_bytes(oui);
+            bytes[19] = revision;
+            seal(&mut bytes);
+            Edid::parse(bytes).unwrap().signal_family()
+        };
+        assert_eq!(family(3, 0x80, HDMI_OUI), Some(SignalFamily::Tmds));
+        assert_eq!(family(4, 0x80, HDMI_OUI), Some(SignalFamily::Tmds));
+        assert_eq!(family(4, 0xa5, HDMI_OUI), Some(SignalFamily::DisplayPort));
+        assert_eq!(family(3, 0x80, [0x1a, 0x00, 0x00]), None);
+    }
+
+    #[test]
+    fn a_malformed_extension_names_no_signal() {
+        let valid = FakeEdid::default().hdmi_bytes(HDMI_OUI);
+        // The timing offset points past the block, before the data, or inside the vendor block.
+        for offset in [0, 3, 8] {
+            let mut bytes = valid.clone();
+            bytes[130] = offset;
+            assert_eq!(
+                Edid::parse(bytes).unwrap().signal_family(),
+                None,
+                "{offset}"
+            );
+        }
+        let mut long = valid.clone();
+        (long[130], long[132]) = (0xff, 0x5f);
+        long[133..255].fill(0xff);
+        assert_eq!(Edid::parse(long).unwrap().signal_family(), None);
+        assert_eq!(
+            Edid::parse(valid[..200].to_vec()).unwrap().signal_family(),
+            None
+        );
     }
 
     #[test]

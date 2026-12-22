@@ -27,6 +27,13 @@ impl EdidSerial {
         }
     }
 
+    /// The serials of a cached EDID, if it is still the model on the live target.
+    pub fn from_cached(bytes: Vec<u8>, model: u32) -> Option<Self> {
+        Edid::parse(bytes)
+            .filter(|edid| edid.matches_ccd_model(model))
+            .map(|edid| Self::from_edid(&edid))
+    }
+
     fn contradicts(&self, other: &Self) -> bool {
         serial_number(self.numeric)
             .zip(serial_number(other.numeric))
@@ -275,5 +282,16 @@ mod tests {
         assert_eq!(serial(0, ""), EdidSerial::default());
         assert_eq!(serial(0x0101_0101, "0x01010101"), EdidSerial::default());
         assert_eq!(serial(0xffff_ffff, "00000000"), EdidSerial::default());
+    }
+
+    #[test]
+    fn a_cached_serial_needs_a_valid_edid_of_the_live_model() {
+        let fake = FakeEdid::default();
+        let model = fake.ccd_model();
+        assert!(EdidSerial::from_cached(fake.bytes(), model).is_some());
+        assert_eq!(EdidSerial::from_cached(fake.bytes(), model + 1), None);
+        let mut broken = fake.bytes();
+        broken[127] ^= 1;
+        assert_eq!(EdidSerial::from_cached(broken, model), None);
     }
 }

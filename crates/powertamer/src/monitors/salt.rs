@@ -31,7 +31,8 @@ impl std::fmt::Debug for SaltedHash {
 }
 
 impl InstallSalt {
-    /// Reads the salt in `config_dir`, or creates it on first use.
+    /// Reads the salt in `config_dir`, or creates it on first use. Call it only while holding the
+    /// monitor-mutation gate (ADR 0011 §2): two concurrent first uses would create two salts.
     #[cfg(windows)]
     pub fn load_or_create(config_dir: &Path) -> Result<Self, ConfigLoadError> {
         Self::load_or_create_with(config_dir, system_random)
@@ -149,8 +150,9 @@ mod tests {
     #[test]
     fn creates_the_salt_once_and_reuses_it() {
         let dir = temp_dir("reuse");
-        let first = InstallSalt::load_or_create_with(&dir, || Ok([7; 32])).unwrap();
-        assert_eq!(first.0, [7; 32]);
+        let bytes: [u8; 32] = std::array::from_fn(|index| index as u8 * 7);
+        let first = InstallSalt::load_or_create_with(&dir, || Ok(bytes)).unwrap();
+        assert_eq!(first.0, bytes);
         let again = InstallSalt::load_or_create_with(&dir, unused).unwrap();
         assert_eq!(again.0, first.0);
         std::fs::remove_dir_all(&dir).unwrap();

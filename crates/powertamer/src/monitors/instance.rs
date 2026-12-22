@@ -266,10 +266,18 @@ fn identify(
     })
 }
 
-/// The serials that can support a unit match. Connector recovery only vetoes on a difference, so
-/// it accepts a text such as `0`; here that text would lend support, so it is screened out too.
+/// Numeric serials seen on many units: 1 from several brands, "ET" from BenQ and 0x01000E00 from
+/// Samsung.
+const SHARED_NUMERIC_SERIALS: [u32; 3] = [1, 0x5445, 0x0100_0e00];
+
+/// The serials that can support a unit match. This is a heuristic and stricter than the screening
+/// of connector recovery, which only vetoes on a difference: here a serial adds confidence, so a
+/// value that many units share, or a text such as `0`, is screened out too.
 fn plausible_serial(edid: &Edid) -> EdidSerial {
     let mut serial = EdidSerial::from_edid(edid);
+    serial.numeric = serial
+        .numeric
+        .filter(|number| !SHARED_NUMERIC_SERIALS.contains(number));
     serial.text = serial.text.filter(|text| {
         let mut letters = text.bytes().filter(u8::is_ascii_alphanumeric);
         letters
@@ -282,11 +290,14 @@ fn plausible_serial(edid: &Edid) -> EdidSerial {
 /// Whether `other` is the same model with one of the serials of `edid`, or with serials that
 /// cannot be read and so cannot be told apart.
 fn may_share_serial(edid: &Edid, other: &Candidate<'_>) -> bool {
-    if !other
-        .target
-        .edid_model
-        .is_some_and(|model| edid.matches_ccd_model(model))
-    {
+    let same_model = match other.target.edid_model {
+        Some(model) => edid.matches_ccd_model(model),
+        // Windows does not name the live model: go by the cached one.
+        None => other.edid.as_ref().is_ok_and(|cached| {
+            cached.manufacturer() == edid.manufacturer() && cached.product() == edid.product()
+        }),
+    };
+    if !same_model {
         return false;
     }
     let Ok(other) = other.confirmed_edid() else {
@@ -415,7 +426,7 @@ impl IdentityRecord {
 mod tests {
     use super::*;
     use crate::monitors::discovery::test_support::FakeDiscovery;
-    use crate::monitors::edid::test_support::{FakeEdid, seal};
+    use crate::monitors::edid::test_support::{FakeEdid, HDMI_OUI, seal};
     use crate::monitors::identity::{RawDisplayOutput, RawMonitorDevice};
 
     const DISPLAYPORT: u32 = 10;
@@ -538,6 +549,9 @@ mod tests {
             (0xffff_ffff, "0x01010101"),
             (0, "0"),
             (0, "0000-0000"),
+            (1, ""),
+            (0x5445, ""),
+            (0x0100_0e00, ""),
         ] {
             let edid = FakeEdid {
                 numeric_serial,
@@ -601,6 +615,22 @@ mod tests {
         assert_eq!(first.confidence, Confidence::UnitProbable);
         assert_eq!(first.signals, [AttributionSignal::SerialCollision]);
         assert_eq!(both[1], Err(Unattributed::MissingEdid));
+
+        // Windows names no live model for the twin, and its cached EDID is not the same bytes.
+        let unnamed = Attached {
+            ccd_model: None,
+            ..attached(
+                2,
+                &FakeEdid {
+                    extension: Some(1),
+                    ..edid.clone()
+                },
+            )
+        };
+        let first = identities(&[attached(1, &edid), unnamed])
+            .remove(0)
+            .unwrap();
+        assert_eq!(first.signals, [AttributionSignal::SerialCollision]);
     }
 
     #[test]
@@ -638,6 +668,21 @@ mod tests {
         for (technology, video_input) in [(HDMI, 0xa1), (DISPLAYPORT, 0xa5), (HDMI, 0x80), (6, 0)] {
             assert_eq!(with_input(technology, video_input).signals, []);
         }
+    }
+
+    #[test]
+    fn an_hdmi_input_behind_a_displayport_output_is_a_mismatch() {
+        let edid = FakeEdid::default();
+        let on = |technology| {
+            identity(Attached {
+                technology,
+                edid: Some(edid.hdmi_bytes(HDMI_OUI)),
+                ..attached(1, &edid)
+            })
+        };
+        assert_eq!(on(DISPLAYPORT).signals, [AttributionSignal::SignalMismatch]);
+        assert_eq!(on(DISPLAYPORT).confidence, Confidence::UnitProbable);
+        assert_eq!(on(HDMI).confidence, Confidence::SerialSupported);
     }
 
     #[test]
@@ -937,6 +982,105 @@ mod tests {
                 ..attached(2, &edid)
             }),
             unsupported
+        );
+    }
+
+    #[test]
+    fn swapped_outputs_are_ambiguous() {
+        let edid = FakeEdid::default();
+        let (fake, mut targets) = discovery(&[attached(1, &edid), attached(2, &edid)]);
+        targets[0].display_name = r"\\.\DISPLAY2".to_string();
+        targets[1].display_name = r"\\.\DISPLAY1".to_string();
+        fake.set_connection_targets(targets);
+        for monitor in observe(&fake).unwrap() {
+            assert_eq!(monitor.identity, Err(Unattributed::AmbiguousMapping));
+        }
+    }
+
+    #[test]
+    fn twins_with_one_shared_placeholder_are_told_apart_by_the_other_serial() {
+        for (numeric, text) in [
+            ([0, 0], ["unit-a", "unit-b"]),
+            ([0x5445, 0x5445], ["unit-a", "unit-b"]),
+            ([0x2345_6789, 0x2345_678a], ["", ""]),
+        ] {
+            let pair = [0, 1].map(|index| {
+                let edid = FakeEdid {
+                    numeric_serial: numeric[index],
+                    text_serial: text[index],
+                    ..FakeEdid::default()
+                };
+                attached(index as u32 + 1, &edid)
+            });
+            for identity in identities(&pair) {
+                assert_eq!(identity.unwrap().confidence, Confidence::SerialSupported);
+            }
+        }
+    }
+
+    #[test]
+    fn the_same_target_id_on_another_adapter_is_another_connection() {
+        let (fake, mut targets) = discovery(&[attached(1, &FakeEdid::default())]);
+        let record = |fake: &FakeDiscovery| {
+            let identity = observe(fake).unwrap().remove(0).identity.unwrap();
+            identity.record(&salt()).unwrap()
+        };
+        let before = record(&fake);
+        targets[0].adapter_path = r"test\other".to_string();
+        fake.set_connection_targets(targets);
+        assert_eq!(
+            before.change_to(&record(&fake)),
+            IdentityChange::Connection {
+                same_unit_supported: true
+            }
+        );
+    }
+
+    #[test]
+    fn each_serial_field_counts_alone_and_a_missing_one_is_neutral() {
+        let edid = |(numeric_serial, text_serial)| FakeEdid {
+            numeric_serial,
+            text_serial,
+            ..FakeEdid::default()
+        };
+        let on = |port, from, to| change(attached(1, &edid(from)), attached(port, &edid(to)));
+        let (one, two) = (0x2345_6789, 0x2345_678a);
+        for (to, expected) in [
+            ((two, "unit-a"), IdentityChange::Replaced),
+            ((one, "unit-b"), IdentityChange::Replaced),
+            ((0, "unit-a"), IdentityChange::FullEdid),
+            ((one, ""), IdentityChange::FullEdid),
+        ] {
+            assert_eq!(on(1, (one, "unit-a"), to), expected);
+        }
+        for (from, to, same_unit_supported) in [
+            ((one, "unit-a"), (one, ""), true),
+            ((one, "unit-a"), (0, "unit-a"), true),
+            ((one, "unit-a"), (two, "unit-a"), false),
+            ((one, "unit-a"), (one, "unit-b"), false),
+            ((one, ""), (0, "unit-a"), false),
+        ] {
+            assert_eq!(
+                on(2, from, to),
+                IdentityChange::Connection {
+                    same_unit_supported
+                }
+            );
+        }
+    }
+
+    #[test]
+    fn a_unit_stored_as_only_probable_is_not_supported_after_a_move() {
+        let edid = FakeEdid::default();
+        let through_usb = Attached {
+            technology: 16,
+            ..attached(1, &edid)
+        };
+        assert_eq!(
+            change(through_usb, attached(2, &edid)),
+            IdentityChange::Connection {
+                same_unit_supported: false
+            }
         );
     }
 

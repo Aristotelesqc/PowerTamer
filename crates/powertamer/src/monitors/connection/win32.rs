@@ -1,7 +1,6 @@
 //! Event-scoped CCD discovery and optional EDID serial corroboration.
 
 use super::{ConnectionQuery, DisplayTarget, EdidSerial};
-use crate::monitors::edid::Edid;
 use std::mem::size_of;
 use std::ptr::{null, null_mut};
 use std::time::Duration;
@@ -224,9 +223,7 @@ impl Drop for DeviceKey {
 
 /// Cached EDID only corroborates the current CCD identity, so its model must match.
 fn cached_edid_serial(path: &[u16], model: u32) -> Option<EdidSerial> {
-    Edid::parse(read_edid(path)?)
-        .filter(|edid| edid.matches_ccd_model(model))
-        .map(|edid| EdidSerial::from_edid(&edid))
+    EdidSerial::from_cached(read_edid(path)?, model)
 }
 
 /// The EDID Windows cached for the monitor behind a CCD monitor device path, unvalidated.
