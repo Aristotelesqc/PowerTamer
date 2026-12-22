@@ -33,7 +33,10 @@ These features are on `dev`. They have not shipped in an official release.
   restores it after a crash. Opting in is a command-line step for now
   (`powertamer --list-monitors`, then `powertamer --opt-in <resource_id>` with the core stopped;
   see the [core README](crates/powertamer/README.md#cli-options)).
-  Windows' own handling is enough for most monitors.
+  Windows' own handling is enough for most monitors. This model table is temporary: an accepted
+  decision, not yet implemented, replaces it before the first release with per-monitor learning
+  and a user override
+  ([#459](https://github.com/Aristotelesqc/PowerTamer/issues/459), see Planned).
 - **Notification-area icon.** Shows PowerTamer's status, warns when a monitor needs attention, and
   has a menu to open PowerTamer, keep the PC awake, open the log folder, start with Windows and
   quit.
@@ -62,10 +65,16 @@ yet. The issue holds the details and current status.
   refresh rate in Away and Drowsy ([#26](https://github.com/Aristotelesqc/PowerTamer/issues/26)),
   elevated helper through a scheduled task ([#24](https://github.com/Aristotelesqc/PowerTamer/issues/24)),
   GPUs beyond NVIDIA ([#174](https://github.com/Aristotelesqc/PowerTamer/issues/174)).
-- **Monitors:** Monitors module phase 2 ([#295](https://github.com/Aristotelesqc/PowerTamer/issues/295)),
-  per-monitor timeouts ([#19](https://github.com/Aristotelesqc/PowerTamer/issues/19)), learning
-  each monitor's Off behaviour ([#178](https://github.com/Aristotelesqc/PowerTamer/issues/178),
-  [ADR 0011](docs/adr/0011-monitor-capabilities.md)), per-code VCP probes and general DDC/CI
+- **Monitors:** every monitor handled on its own, with no model list: PowerTamer recognizes each
+  monitor, learns from its Off and wake cycles, lets you choose Leave to Windows, Standby or Hard
+  off per monitor, and lets you force a mode it has not learned yet
+  ([#459](https://github.com/Aristotelesqc/PowerTamer/issues/459),
+  [ADR 0011](docs/adr/0011-monitor-capabilities.md),
+  [ADR 0039](docs/adr/0039-per-instance-monitor-management.md)); a guided wake test on the
+  Monitors page ([#467](https://github.com/Aristotelesqc/PowerTamer/issues/467)); Monitors module
+  phase 2 ([#295](https://github.com/Aristotelesqc/PowerTamer/issues/295)), per-monitor timeouts
+  ([#19](https://github.com/Aristotelesqc/PowerTamer/issues/19)), a safer command after a monitor
+  is lost after Off ([#178](https://github.com/Aristotelesqc/PowerTamer/issues/178)), per-code VCP probes and general DDC/CI
   controls ([#296](https://github.com/Aristotelesqc/PowerTamer/issues/296)), screens that stay on
   while the session is locked ([#294](https://github.com/Aristotelesqc/PowerTamer/issues/294)),
   USB devices on a monitor's hub ([#80](https://github.com/Aristotelesqc/PowerTamer/issues/80)),
