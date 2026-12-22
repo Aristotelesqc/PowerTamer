@@ -186,4 +186,32 @@ mod tests {
             Some(&Some(BTreeSet::from(["code"])))
         );
     }
+
+    /// The Dev build merges its own settings into this file, so the languages set here reach it.
+    /// NSIS takes the first language when Windows uses one the installer does not have.
+    #[test]
+    fn installer_has_every_shipped_language_with_english_first() {
+        let locales = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../locales");
+        let mut tags: Vec<_> = std::fs::read_dir(locales)
+            .unwrap()
+            .map(|entry| entry.unwrap())
+            .filter(|entry| entry.file_type().unwrap().is_dir())
+            .map(|entry| entry.file_name().into_string().unwrap())
+            .collect();
+        tags.sort_by_key(|tag| (tag != "en", tag.clone()));
+        let expected: Vec<_> = tags
+            .iter()
+            .map(|tag| match tag.as_str() {
+                "en" => "English",
+                "fr" => "French",
+                _ => panic!("name the NSIS language of locales/{tag} here and in tauri.conf.json"),
+            })
+            .collect();
+        let config: serde_json::Value =
+            serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        assert_eq!(
+            config["bundle"]["windows"]["nsis"]["languages"],
+            serde_json::json!(expected)
+        );
+    }
 }

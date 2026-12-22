@@ -3,6 +3,7 @@
 ; The core owns monitor power state, so it is closed the same way the tray Quit action does:
 ; WM_CLOSE to its message window restores owned monitors, then the process exits. If it does
 ; not exit in time, the installer aborts and changes nothing, leaving the running app intact.
+; They also save the language of the install for the uninstaller.
 
 !macro PowerTamerStopCore
   Push $R7
@@ -46,6 +47,12 @@ pt_done:
 
 !macro NSIS_HOOK_PREINSTALL
   !insertmacro PowerTamerStopCore
+!macroend
+
+; NSIS saves the language only when a page closes, and a silent install shows none. The uninstaller
+; would then ask for a language, or keep the one of an older install.
+!macro NSIS_HOOK_POSTINSTALL
+  WriteRegStr "${MUI_LANGDLL_REGISTRY_ROOT}" "${MUI_LANGDLL_REGISTRY_KEY}" "${MUI_LANGDLL_REGISTRY_VALUENAME}" $LANGUAGE
 !macroend
 
 !macro NSIS_HOOK_PREUNINSTALL
