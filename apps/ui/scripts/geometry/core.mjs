@@ -312,7 +312,8 @@ export function createGeometryCore() {
 
   // A right-to-left layout is the reflection of the left-to-right one: with the same
   // text, what was at the left edge of the container is as far from its right edge.
-  // Each state is compared with the first one, which has the other direction. A drawing
+  // Each state is compared with the first one, which has the other direction; an exception
+  // names a side of that state, not of the first one. A drawing
   // of physical space does not turn: use stable-inset for it.
   function mirrored(spec, snapshots) {
     const limit = tolerance(spec);
@@ -325,8 +326,8 @@ export function createGeometryCore() {
           ?? [{ name: spec.subject, rect: rect(snapshot.subjects[spec.subject].rect) }])
         : membersOf(spec, snapshot, 1);
       if (!Array.isArray(members)) return members;
-      const container = snapshot.subjects[spec.container].rect;
-      return members.map((member) => ({ ...member, insets: insets(container, member.rect) }));
+      const container = rect(snapshot.subjects[spec.container].rect);
+      return members.map((member) => ({ ...member, container, insets: insets(container, member.rect) }));
     };
     const [baseline, ...rest] = snapshots;
     const first = read(baseline);
@@ -339,7 +340,7 @@ export function createGeometryCore() {
         continue;
       }
       if (current.length !== first.length) {
-        observations.push(unavailable(snapshot.state, spec.group ?? spec.subject, 'rect',
+        observations.push(unavailable(snapshot.state, spec.group, 'rect',
           `${current.length} member(s) measured, ${first.length} in "${baseline.state}"`));
         continue;
       }
@@ -357,6 +358,7 @@ export function createGeometryCore() {
             delta: round(member.insets[side] - expected),
             unit: 'px',
             bounds: { before: first[index].rect, after: member.rect },
+            containerBounds: { before: first[index].container, after: member.container },
           }, limit, exceptions));
         }
       });
