@@ -13,7 +13,7 @@
   matching)
 - Builds on: [ADR 0002](0002-css-architecture.md) (logical properties),
   [ADR 0009](0009-releases-channels-updater.md)
-- Issues: #485 (this decision), #33, #483, #484, #486, #488, #490, #491, #493
+- Issues: #485 (this decision), #33, #483, #484, #486, #487, #488, #489, #490, #491, #493
 
 ## Context
 
@@ -33,62 +33,77 @@ fails on a missing message in **any** language would make each new English sente
 translator, or push unreviewed translations in.
 
 The code was read at `b139e90`. The settings window is nearly ready: its components use logical
-properties and a linter rejects most physical ones. The tray menu is drawn from the left, and the
-core turns Fluent's bidi isolation off.
+properties and a linter rejects most physical ones. Two gaps are known: `dir` is fixed to `ltr`, and
+the monitor layout would mirror (#486). The tray menu is drawn from the left, and the core and the
+window's native message box turn Fluent's bidi isolation off.
 
 ## Decision
 
 ### 1. Languages in scope
 
 - English stays the source and the fallback. French stays complete: a pull request that adds or
-  changes an English message changes the French one, and CI fails otherwise. This is ADR 0003's rule,
+  changes an English message updates the French one. CI fails on a missing message or different
+  arguments; the review checks that the French text still matches. This is ADR 0003's rule,
   unchanged for these two languages.
 - Every other language is in scope, whatever its script or direction. No code, layout or check may
   assume left to right, the Latin alphabet, spaces between words, or two plural forms.
 - A right-to-left language is offered to users only once the window (#486), the text of the core's
-  own surfaces (#490) and the tray menu (#491) handle that direction. Until then it can be shown in
-  development builds.
+  own surfaces (#490) and the tray menu (#491) handle that direction. `pwrtmr` help stays in
+  English for these languages until its console output is checked.
 
 ### 2. Other languages may lag
 
 - A catalog other than English and French may lack messages. A missing message is shown in English,
-  as the runtime fallback of ADR 0010 already does, with the direction and language of English.
+  as the runtime fallback of ADR 0010 already does. Where it is visible text in the window, its
+  element also carries `lang="en"` and `dir="ltr"` (#486). Attributes and Win32 text cannot carry a
+  language and show the English text only.
 - A missing message in such a catalog never fails a pull request. CI reports, per language, the share
   of messages translated and the missing ones.
 - A syntax error, a message English does not have, or a signature different from English fails in
-  every language.
+  every language. This never requires a translation: a pull request that removes an English message,
+  or changes its arguments or its meaning, deletes that message from the lagging catalogs. It then
+  counts as missing and is shown in English.
 - A language is listed in stable builds when at least **90 %** of the messages shipped in stable
   builds are translated. The threshold is one constant. It is a judgment, not a measurement: high
   enough that a page reads as translated, low enough that one new feature does not remove a language.
-- A user who already chose a language keeps it if it later falls below the threshold.
+- When the application follows Windows, only listed languages are considered. A language the user
+  chose stays in use if it later falls below the threshold, so its catalog stays in the build.
+- Dev-channel and local builds also list the languages that are not ready, marked as incomplete:
+  below the threshold, or right to left before §1 is met. They are used only when chosen.
 
 ### 3. Matching a language
 
-- For each language of the user's choice, then of the Windows list: the exact tag, then the same
-  language and script, then the language alone when the catalog's script is the expected one for the
-  request. A missing script is completed with the likely one (`zh-TW` means `zh-Hant`).
-- Two scripts are never exchanged: a user of Traditional Chinese is not given Simplified Chinese. The
-  next language of the list is tried, then English.
+- The input is the user's choice if set, otherwise the Windows list in order. A choice without a
+  matching catalog gives English, as today.
+- For each tag, a missing script is first completed with the likely one (`zh-TW` means `zh-Hant`).
+  Then: the exact tag, else a catalog with the same language and script. If several fit, the one
+  without a region comes first, then the one with the likely region, then the first in tag order.
+- Two scripts are never exchanged: a user of Traditional Chinese is not given Simplified Chinese.
+  When following Windows, the next language of the list is tried, then English.
 - The window, the core and `pwrtmr` give the same answer for the same input.
 
 ### 4. Direction
 
 - The direction comes from the script of the catalog in use, never from a list of languages in code.
 - The interface mirrors as a whole. These do not: a drawing of physical space (the monitor layout),
-  the axes of plotted data, icons that do not show a direction, and identifiers, paths and commands.
-- A name that comes from the system or the user keeps its own direction inside a sentence.
+  gauges, the axes of plotted data, icons that do not show a direction, and identifiers, paths and
+  commands.
+- A name that comes from the system or the user keeps its own direction inside a sentence in
+  the window. Win32 surfaces follow §5.
 
 ### 5. Core surfaces
 
 - For a right-to-left language, Fluent's isolation marks are used on each Win32 surface that is
   proven to keep them invisible. For English and French, and wherever that proof is missing, they
   stay off as ADR 0010 decided.
+- If a surface shows the marks, its right-to-left messages put the name on its own line or leave it
+  out.
 
 ### 6. Verification without translations
 
 - CI checks the interface with generated pseudo-languages: longer accented text, right to left, and
-  Chinese, Japanese and Korean text (#483). They are development tools. No user-facing list or build
-  offers one.
+  Chinese, Japanese and Korean text (#483). RenderRail supplies them for any host project;
+  PowerTamer is the first. They are development tools: no user-facing list or build offers one.
 
 ## Rejected
 
@@ -103,6 +118,8 @@ core turns Fluent's bidi isolation off.
 - Adding a left-to-right language needs catalog files only, once #484 ships.
 - Users of a lagging language see some English sentences, up to about one in ten before the language
   stops being listed for new users.
+- Right-to-left languages wait for the tray renderer of ADR 0024 (#206, proposed), or for the same
+  work in the current renderer if that decision is rejected.
 - A reviewer who speaks the language is still needed: no check here judges a translation.
 - Interface fonts per script (#488), number entry and regional formats (#489) and installer languages
   (#487) follow this scope and need no further decision here.

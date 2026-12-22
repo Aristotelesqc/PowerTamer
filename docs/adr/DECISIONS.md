@@ -736,10 +736,15 @@ Not in force until accepted.
 - [ADR 0043](0043-any-script-and-lagging-translations.md): right-to-left languages and every script
   are in scope. English stays the source and French stays complete, both changed in the same pull
   request. Any other catalog may lack messages: each is shown in English, CI reports the share and
-  never fails for it, and a syntax error, an unknown message or a different signature still fails.
-  Stable builds list such a language from 90 % of their messages; a user who chose it keeps it below
-  that. A right-to-left language is offered only once the window, the core's texts and the tray menu
-  handle it. Matching uses the script and never exchanges two scripts. The direction comes from the
-  catalog's script; physical drawings, plotted axes and identifiers do not mirror. Isolation marks
-  are used on a Win32 surface for right-to-left languages only, once proven invisible there.
-  Pseudo-languages are for development and never offered (#485).
+  never fails for it. A syntax error, an unknown message or a different signature still fails; an
+  English change that would cause one deletes the message from the lagging catalogs. Stable builds
+  list such a language from 90 % of their messages, and following Windows considers listed languages
+  only; a user who chose one keeps it below that. Dev-channel and local builds also list the ones
+  that are not ready, marked as incomplete. A right-to-left language is offered only once the window,
+  the core's texts and the tray menu handle it; `pwrtmr` help stays in English for it until checked.
+  Matching completes the script and never exchanges two scripts; a choice without a catalog gives
+  English. The direction comes from the catalog's script; physical drawings, gauges, plotted axes,
+  icons that do not show a direction, identifiers, paths and commands do not mirror. Isolation marks
+  are used on a Win32 surface for right-to-left languages only, once proven invisible there; else the
+  name goes on its own line or is left out. Pseudo-languages are for development and never offered
+  (#485).
