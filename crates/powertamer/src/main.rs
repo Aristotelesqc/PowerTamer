@@ -19,6 +19,12 @@ mod log;
 mod mock;
 #[cfg(all(windows, powertamer_mock))]
 mod mock_launcher;
+#[cfg(any(powertamer_mock, test))]
+#[allow(
+    dead_code,
+    reason = "served on the exploratory pipe once ADR 0040 is accepted (#397)"
+)]
+mod mock_telemetry;
 #[cfg(all(windows, powertamer_mock))]
 mod mock_tray;
 mod monitors;
