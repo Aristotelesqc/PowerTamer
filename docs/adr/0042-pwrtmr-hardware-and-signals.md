@@ -43,7 +43,7 @@ implements `help`, `version`, `status` and `quit`; everything here is to be buil
   names, and writes nothing to a file or log. ADR 0037 §5's redaction applies to the product's
   logs, diagnostics and exports, which this command does not produce; a redirection is the user's
   own act.
-- A core that answers `unknown_method` gives `status=refused reason=unsupported`, exit 13
+- A core that answers `unknown_method` gives `status=unsupported reason=unknown_method`, exit 13
   (ADR 0035 §8).
 
 ### 2. Signals on `watch`
@@ -70,7 +70,7 @@ pwrtmr watch [<section>...] [--signals <signal>[,<signal>...]] [--interval <ms>]
   in request order, gives its admission state, reason and `accepted_interval_ms`.
 - **Nothing to watch.** When no section is named and nothing can be subscribed:
   - the core does not serve telemetry (`supports_telemetry: false`, or `unknown_method`):
-    `status=refused reason=unsupported`, exit 13, after the admission records;
+    `status=unsupported reason=no_telemetry`, exit 13 (ADR 0035 §8), after the admission records;
   - the core serves telemetry but no requested signal is listed or accepted:
     `status=refused reason=no_signal_accepted`, exit 5, after the admission records.
 
@@ -86,7 +86,7 @@ pwrtmr watch [<section>...] [--signals <signal>[,<signal>...]] [--interval <ms>]
   `docs/cli.md` lists every key and a golden transcript.
 - **`--json`.** One object per line (ADR 0035 §8): first `{"status": "subscribed", "result": ...}`
   with the subscribe result and `pwrtmr`'s own `not_listed` entries added in request order (or the
-  refusal object with the same `result`), then each event envelope unchanged, and each
+  refusal or `unsupported` object with the same `result`), then each event envelope unchanged, and each
   `hardware_changed` object (below).
 - **Hardware generation.** The first sample sets the baseline and never prints a change. When a
   sample carries a new `hardware_generation`, `watch` re-reads `hardware.describe` before printing

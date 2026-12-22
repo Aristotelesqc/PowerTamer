@@ -738,8 +738,8 @@ Not in force until accepted.
   adapter records, model names included, to standard output only. `watch --signals` (with
   `--interval`, `--per-core`) is telemetry only without sections and mixed with them; usage errors
   exit 2; `pwrtmr` sends only listed signals and reports the others `unsupported`/`not_listed`;
-  admission records come first; with nothing to watch it exits 13 (`unsupported`) on a core
-  without telemetry, or 5 (`no_signal_accepted`). One `kind=sample` line per event with
+  admission records come first; with nothing to watch it exits 13 (`unsupported`, `no_telemetry`)
+  on a core without telemetry, or 5 (`no_signal_accepted`). One `kind=sample` line per event with
   per-signal keys; `--json` keeps one object per line; a new hardware generation re-reads the
   description before printing its values; Ctrl+C unsubscribes, waits at most 2 s and exits 0.
   Depends on ADR 0040 (#473).
