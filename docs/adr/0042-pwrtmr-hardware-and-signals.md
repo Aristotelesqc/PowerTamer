@@ -65,7 +65,10 @@ pwrtmr watch [<section>...] [--signals <signal>[,<signal>...]] [--interval <ms>]
 - **Which names go on the wire.** `pwrtmr` reads `telemetry_signals` from `welcome` and sends only
   listed signals, in request order (ADR 0037 §3). Each other requested name gets an admission
   record with `state=unsupported reason=not_listed`, written by `pwrtmr` without a request. A
-  name that is not listed is never a usage error, because the list depends on the machine.
+  name that is not listed is never a usage error, because the list depends on the machine. When
+  no requested name is listed, `pwrtmr` does not name `telemetry.sample` at all: with sections
+  named it subscribes to them only, and with none it applies "Nothing to watch" below. It never
+  sends an empty `signals` array (ADR 0040 §2).
 - **Admission records.** Before the first event, one `kind=signal` record per requested signal,
   in request order, gives its admission state, reason and `accepted_interval_ms`.
 - **Nothing to watch.** When no section is named and nothing can be subscribed:
@@ -74,25 +77,29 @@ pwrtmr watch [<section>...] [--signals <signal>[,<signal>...]] [--interval <ms>]
   - the core serves telemetry but no requested signal is listed or accepted:
     `status=refused reason=no_signal_accepted`, exit 5, after the admission records.
 
-  With sections named, `watch` goes on with them and, when no signal is accepted, ends the empty
-  telemetry part (ADR 0040 §1).
+  With sections named, `watch` goes on with them. When signals were sent but none is accepted, it
+  ends the empty telemetry part with `telemetry.unsubscribe` (ADR 0040 §1).
 - **Samples, one line per event.** Each `telemetry.sample` prints one `kind=sample` record, as
   ADR 0035 §8 prints one line per event. It carries `seq`, `subscription_id`,
   `hardware_generation`, the drop counters when not zero, and for each delivered signal keys named
   after the signal: `<signal>.state`, `<signal>.reason` when not fresh,
   `<signal>.interval_ms`, `<signal>.mono_ms`, and its values in the fixed units of ADR 0037 §3,
   one key per field (for example `memory.physical_in_use_bytes`). Per-logical-processor values use
-  `<field>.<group>:<number>` keys and per-adapter values use `<field>.<luid>` keys.
+  `<field>.<group>:<number>` keys, per-adapter values use `<field>.<luid>` keys, and an adapter's
+  own reason uses `<signal>.reason.<luid>` (for example
+  `gpu.temperature.reason.<luid>=hybrid_adapter_withheld`).
   `docs/cli.md` lists every key and a golden transcript.
 - **`--json`.** One object per line (ADR 0035 §8): first `{"status": "subscribed", "result": ...}`
   with the subscribe result and `pwrtmr`'s own `not_listed` entries added in request order (or the
   refusal or `unsupported` object with the same `result`), then each event envelope unchanged, and each
   `hardware_changed` object (below).
 - **Hardware generation.** The first sample sets the baseline and never prints a change. When a
-  sample carries a new `hardware_generation`, `watch` re-reads `hardware.describe` before printing
-  values of that generation (ADR 0037 §3), repeats the read while the description's generation
-  differs from the sample's, and prints a `kind=hardware_changed` record followed by the records of
-  §1 (with `--json`, `{"status": "hardware_changed", "result": <description>}`).
+  sample carries a newer `hardware_generation`, `watch` re-reads `hardware.describe` before
+  printing values of that generation (ADR 0037 §3). It reads again while the description's
+  generation is older than the sample's; when it is newer (the hardware changed again), it does
+  not print that sample's values, since a sample of the newer generation follows. It then prints a
+  `kind=hardware_changed` record followed by the records of §1 (with `--json`,
+  `{"status": "hardware_changed", "result": <description>}`).
 - **Stopping.** When the core closes the pipe, `watch` prints `status=stopped` and exits 0 without
   reconnecting (ADR 0035 §8). Ctrl+C sends `events.unsubscribe` with the subscription's id, which
   ends every part it holds (ADR 0040 §1), waits at most 2 s for the answer, closes the pipe,
