@@ -5,8 +5,8 @@
 - Builds on: [ADR 0013](0013-collection-layer.md) §§2, 4 (demand, footprint),
   [ADR 0037](0037-processor-graphics-observation.md) §§1, 4 (GPU temperature source, budget)
 - Amends: [ADR 0037](0037-processor-graphics-observation.md) §1, the GPU temperature row ("where
-  the driver reports it"): on hybrid laptops, the temperature of an idle dedicated adapter is not
-  read by default. All other rules of ADR 0037 stand.
+  the driver reports it"): on hybrid laptops, the temperature of a dedicated adapter that drives no
+  display is not read by default. All other rules of ADR 0037 stand.
 - Issues: #472 (this ADR), #400, #403, #474, #380, #239
 
 ## Context
@@ -28,7 +28,7 @@ desktops on a USB UPS, which Windows reports as a battery.
 ### 1. When the temperature is withheld
 
 The core does not query `KMTQAITYPE_ADAPTERPERFDATA` for an adapter, and reports its
-`gpu.temperature` as `unavailable` with the reason `idle_hybrid_adapter`, when all of these hold:
+`gpu.temperature` as `unavailable` with the reason `hybrid_adapter_withheld`, when all of these hold:
 
 1. the machine's power platform role (`PowerDeterminePlatformRoleEx`, `POWER_PLATFORM_ROLE_V2`)
    is `PlatformRoleMobile` or `PlatformRoleSlate`;
@@ -36,6 +36,10 @@ The core does not query `KMTQAITYPE_ADAPTERPERFDATA` for an adapter, and reports
    or, where that query fails, the machine has more than one hardware adapter (software adapters
    excluded) and this one is not the adapter that drives the internal panel;
 3. the adapter drives no display output.
+
+The reason says that the read was withheld, not that the adapter is idle: an adapter that drives
+no display may still render or compute, and the core does not query its activity to decide. The
+rule only avoids touching an adapter that may be powered down.
 
 Engine load and memory from the PDH counters (ADR 0037 §1) are unchanged unless §3's claims show
 that they wake the adapter too; then the same rule covers them through an amendment.
@@ -47,8 +51,9 @@ that they wake the adapter too; then the same rule covers them through an amendm
 - When the role or the adapter type cannot be determined on a mobile or slate machine, the core
   does not read (cautious default) and reports the same reason.
 - Known false positives, named in the interface's explanation of the reason: a convertible or
-  small desktop that reports a mobile role, and a dedicated GPU that drives only an external
-  display through the integrated GPU.
+  small desktop that reports a mobile role, a dedicated GPU that drives only an external display
+  through the integrated GPU, and a dedicated GPU that is busy rendering or computing for an
+  application while the integrated GPU drives the panel.
 
 ### 3. Setting
 

@@ -720,7 +720,7 @@ Not in force until accepted.
 - [ADR 0041](0041-hybrid-gpu-temperature.md): on a machine whose power platform role is mobile or
   slate, the temperature of a hybrid dedicated adapter (`HybridDiscrete`, or failing that query, a
   non-panel hardware adapter on a multi-adapter machine) that drives no display is not read; it
-  reports `unavailable` with `idle_hybrid_adapter`. Re-evaluated on display, session, resume and
+  reports `unavailable` with `hybrid_adapter_withheld`. Re-evaluated on display, session, resume and
   hardware generation changes; undetermined means no read. An advanced setting (default off,
   under #380, #474) allows the read. Whether the read wakes the GPU is to be verified by a tester
   with such a laptop (#472).
