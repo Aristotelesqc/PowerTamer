@@ -65,7 +65,7 @@ marks a change that is accepted but not yet in effect.
 | [0035](0035-command-line-client.md) Command-line interpreter `pwrtmr.exe` | accepted | — |
 | [0036](0036-updater-staged-build-and-capability-names.md) Staged builds and capability names | accepted | — |
 | [0037](0037-processor-graphics-observation.md) Processor and Graphics observation | accepted | — |
-| [0039](0039-per-instance-monitor-management.md) Per-instance monitor management and user override | proposed, not in force | — (would partially supersede 0011 §§1, 3, 4, 5 and 0031 §5 on acceptance) |
+| [0039](0039-per-instance-monitor-management.md) Per-instance monitor management and user override | proposed, not in force | — (would partially supersede 0011 §§1–5 for the scopes it names and 0031 §5, on acceptance; in effect when #464 ships) |
 
 ## Process and repository
 
@@ -695,7 +695,13 @@ Not in force until accepted.
   Windows.UI.Composition (XAML menu acrylic, corners, shadow, stroke and motion), falling
   back to the GDI renderer and then the classic menu (#206).
 - [ADR 0039](0039-per-instance-monitor-management.md): no model table decides what PowerTamer may
-  do with a monitor, before the first release; each monitor has one choice (Leave to Windows by
-  default, Standby, Hard off), and the user can force Standby or Hard off persistently, within
-  guards a forced mode never lifts (capabilities request ban, written codes, recovery, identity,
-  yields) (#460, #459).
+  do with a monitor, before the first release. Each instance, bound to its identity and
+  connection, has one choice (Leave to Windows by default, Standby, Hard off); Hard off needs a
+  current three-observation wake Yes or a forced mode; a connection change goes back to Leave to
+  Windows. A forced mode is a separate confirmed action, persists across restarts, survives a
+  contradiction with a notice and skips the re-test cooldown (setting to keep it), but never
+  lifts the capabilities-request ban, the written-code limit, recovery, unresolved ownership,
+  identity, one Off per lock and the yields. The pre-timeout Off at lock is a separate choice
+  that the user can enable before its wake path is verified. Only the instance protected under
+  the table migrates, once and fail closed; the version 1 file stays safe for older builds.
+  Takes effect when #464 ships (#460, #459).
