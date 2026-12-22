@@ -19,7 +19,7 @@ across files.
 - "First official release" replaces the older `v0.1.0` point-in-time wording; "v0.1" still names
   a technical baseline ([ADR 0021 §4](0021-dev-before-first-release.md#4-release-anchored-wording-in-earlier-decisions)).
 
-Last aligned with ADR 0037 (accepted 2026-12-19).
+Last aligned with ADR 0040 (accepted 2026-12-22).
 
 ## ADR status and later changes
 
@@ -34,12 +34,12 @@ marks a change that is accepted but not yet in effect.
 | [0003](0003-interface-language.md) Interface language | accepted | Open library and format question settled by 0010 |
 | [0004](0004-tier-state-machine.md) Tier state machine | accepted | Amended by 0008, 0013, 0014, 0015 (alignment notes in Context); partially superseded by 0016 (§1 default `Active` baseline, through 0016 §7); conditionally amended by 0011 (§1 Away display policy and HPD, once 0011's replacement ships); amended by 0035 (startup resolution: `--start-paused` resolves the first tier as paused) |
 | [0005](0005-mutation-journal.md) Mutation journal | accepted | Extended by 0016 (persistent mutations beyond monitors, including the Deferred section); amended by 0012 (§2, optional `connection` evidence); partially superseded by 0012 (§3, restore-only exception for a missing exact identity); partially superseded by 0016 (§6, uninstall deletion default); partially superseded by 0019 (§§3–4, recovery evidence); partially superseded by 0030 (scoped interactive exception: user-confirmed, position-only layout edits create no restore ownership while existing records, fences, and recovery priority remain in force); conditionally amended by 0011 (Context, §1 model exceptions, §3 quirk trigger, §7 model fields, once 0011's replacement ships); extended by 0035 (§4 shared quit routine with outcome and `require_clean`); partially superseded by 0035 (§§2, 3, 6 command names become `pwrtmr restore-owned` and `pwrtmr forget`) |
-| [0006](0006-contracts-protocol-mock.md) Contracts, protocol, mock | accepted | Partially superseded by 0007 (Context, separate elevated executable; also scopes the §4 sole-journal statement to v0.1 monitors); amended by 0008, 0013, 0014, 0015 (alignment notes); partially superseded by 0016 (§4, sole-journal statement scoped to v0.1 monitors); partially superseded and extended by 0018 (§2 mock pipe naming and session-ID fallback; extends §§2, 3, 5); partially superseded by 0019 (§3 badge precedence and tray menu); partially superseded and extended by 0020 (§§1, 3 closed value sets; extends §1 keep-awake observations, §2 write outcomes); partially superseded and extended by 0022 (§5 UI-side mock prohibition, for unpromoted exploratory content only; extends §2 mock handshake); extended by 0030 (`monitors` layout write action, typed outcomes, conformance mock support, and monitor-gate fencing); amended by 0032 (alignment note: active `lighting` section); extended by 0037 (§2 `signals` on `events.subscribe`, `hardware.describe`, `telemetry.sample` payload, `telemetry_signals` capability); conditionally amended by 0011 (§1 monitor off command, §5 fixtures, once 0011's replacement ships); amended and extended by 0035 (§§1–2 `core.quit`, `core.open_ui`, saved snapshots, `pwrtmr` client, internal channel, new reasons, `log.line`; §3 second-launch rule only for a launch without arguments, `second_launch` setting) |
+| [0006](0006-contracts-protocol-mock.md) Contracts, protocol, mock | accepted | Partially superseded by 0007 (Context, separate elevated executable; also scopes the §4 sole-journal statement to v0.1 monitors); amended by 0008, 0013, 0014, 0015 (alignment notes); partially superseded by 0016 (§4, sole-journal statement scoped to v0.1 monitors); partially superseded and extended by 0018 (§2 mock pipe naming and session-ID fallback; extends §§2, 3, 5); partially superseded by 0019 (§3 badge precedence and tray menu); partially superseded and extended by 0020 (§§1, 3 closed value sets; extends §1 keep-awake observations, §2 write outcomes); partially superseded and extended by 0022 (§5 UI-side mock prohibition, for unpromoted exploratory content only; extends §2 mock handshake); extended by 0030 (`monitors` layout write action, typed outcomes, conformance mock support, and monitor-gate fencing); amended by 0032 (alignment note: active `lighting` section); extended by 0037 (§2 `signals` on `events.subscribe`, `hardware.describe`, `telemetry.sample` payload, `telemetry_signals` capability); conditionally amended by 0011 (§1 monitor off command, §5 fixtures, once 0011's replacement ships); amended and extended by 0035 (§§1–2 `core.quit`, `core.open_ui`, saved snapshots, `pwrtmr` client, internal channel, new reasons, `log.line`; §3 second-launch rule only for a launch without arguments, `second_launch` setting); extended by 0040 (§2 three parts per connection, telemetry aliases act on the telemetry part only, per-part queue drops, `subscription_id` in samples) |
 | [0007](0007-elevated-helper.md) Elevated helper | accepted | — |
 | [0008](0008-process-rules.md) Process rules | accepted | Amended by 0014 and 0015 (§6) |
-| [0009](0009-releases-channels-updater.md) Releases and updater | accepted | Partially superseded by 0007 (Context, §3 helper packaging and trust boundary); partially superseded by 0016 (§3 drain and schema ceilings cover every journal); partially superseded by 0019 (§3 hard safety gate 4); partially superseded and extended by 0021 (§2 activation staging and the tied §1 bump rules, until the first official release; extends §1 build identity and §2 promotions); amended by 0025 (§2 `dev-channel` keeps the latest 10 builds; §3 update modes and user-confirmed downgrade); amended by 0027 (§3 channel switching and signed manifest capabilities); narrowly amended by 0029 (§3 explicit `local` -> signed channel transition waives only `non_release_build` / running-version comparison); amended by 0034 (§3 install directory is the installer's recorded folder, swap limited to `files[]`, package stays the ZIP); amended by 0036 (§3 checks while a build is staged, a refused install keeps it staged, strict `capabilities` identifiers, `update_disk_full` and `update_file_error` for local file failures, `SHA256SUMS.txt` not read by the updater); amended by 0035 (§1 `pwrtmr --version`; §3 `pwrtmr` takes no `update.lock`, step 3 runs the shared quit routine in process, `update_stop=quit_anyway` level) |
+| [0009](0009-releases-channels-updater.md) Releases and updater | accepted | Partially superseded by 0007 (Context, §3 helper packaging and trust boundary); partially superseded by 0016 (§3 drain and schema ceilings cover every journal); partially superseded by 0019 (§3 hard safety gate 4); partially superseded and extended by 0021 (§2 activation staging and the tied §1 bump rules, until the first official release; extends §1 build identity and §2 promotions); amended by 0025 (§2 `dev-channel` keeps the latest 10 builds; §3 update modes and user-confirmed downgrade); amended by 0027 (§3 channel switching and signed manifest capabilities); narrowly amended by 0029 (§3 explicit `local` -> signed channel transition waives only `non_release_build` / running-version comparison); amended by 0034 (§3 install directory is the installer's recorded folder, swap limited to `files[]`, package stays the ZIP); amended by 0036 (§3 checks while a build is staged, a refused install keeps it staged, strict `capabilities` identifiers, `update_disk_full` and `update_file_error` for local file failures, `SHA256SUMS.txt` not read by the updater); amended by 0035 (§1 `pwrtmr --version`; §3 `pwrtmr` takes no `update.lock`, step 3 runs the shared quit routine in process, `update_stop=quit_anyway` level); amended by 0038 (§3 resident install: drain and quit routine before the exclusive `update.lock`, shared lease taken back within 5 s or `update_lock_lost`, UI and installed mocks hold a shared lease, non-blocking lock-order exception) |
 | [0010](0010-message-catalogs.md) Message catalogs | accepted | — |
-| [0011](0011-monitor-capabilities.md) Monitor capabilities | accepted; its replacement and the amendments it makes take effect only once that replacement ships | Extended by 0030 (interactive position-only Windows layout writes via `SetDisplayConfig` under strict recovery admission/dispatch priority and coexistence qualification); partially superseded immediately by 0031 (§1 last bullet second paragraph and §2 storage sentence: Windows facts, read-only per-code VCP probes under separate `probe_consent` and §§3, 5 guards, and local storage; §1 capabilities-string ban widened to high-level calls and user requests; `0xD6`/`0x10` writes, §2 learning, §§3–5, and storage/privacy stand) |
+| [0011](0011-monitor-capabilities.md) Monitor capabilities | accepted; its replacement and the amendments it makes take effect only once that replacement ships | Extended by 0030 (interactive position-only Windows layout writes via `SetDisplayConfig` under strict recovery admission/dispatch priority and coexistence qualification); partially superseded immediately by 0031 (§1 last bullet second paragraph and §2 storage sentence: Windows facts, read-only per-code VCP probes under separate `probe_consent` and §§3, 5 guards, and local storage; §1 capabilities-string ban widened to high-level calls and user requests; `0xD6`/`0x10` writes, §2 learning, §§3–5, and storage/privacy stand); conditionally partially superseded by 0039, in effect when #464 ships (§1 model table as a source; §2 forced-mode vetoes, v1 intent file meaning and failed evidence save for a forced mode; §3 session risk acceptance replaced by a persistent forced mode; §4 forced Hard off and explicitly enabled pre-timeout Off conditions; §5 timing and migration: before the first release, no build migrates) |
 | [0012](0012-connector-scoped-monitor-recovery.md) Connector-scoped recovery | accepted | Amended by 0019 (Consequences and §2, hardware result and exact-identity follow-up timing) |
 | [0013](0013-collection-layer.md) Collection layer | accepted | Amended by 0008, 0014, 0015 (alignment notes in Context); extended by 0037 (§1 CPU frequency, parking, topology, memory and vendor-neutral GPU sources; §2 signal selection, accepted rate, hardware description) |
 | [0014](0014-profiles.md) Profiles | accepted | Extended by 0015 (registers the `fans` profile type under §§1–5) |
@@ -53,18 +53,21 @@ marks a change that is accepted but not yet in effect.
 | [0022](0022-mock-profiles.md) Mock profiles | accepted | Extended by 0028 (§§1–3, explicit in-app conformance/exploratory launcher in developer mode); extended by 0029 (§§1–3, manifest-constrained profile selection for multi-source preview comparisons) |
 | [0023](0023-main-application-interface.md) Main application interface | accepted | — |
 | [0024](0024-tray-menu-composition.md) Tray menu composition | proposed, not in force | — (builds on 0003, 0006 §3 as partially superseded by 0019, and 0018; supersedes nothing) |
-| [0025](0025-update-modes-pinning-downgrade.md) Update modes, pinning and downgrade | accepted | Amended by 0027 (§3 retained-list selection requires developer mode and the revert confirmation discloses a Stable target without the interface); amended by 0035 (§4 installer code 2 meaning; a manual install's hook restarts a core it ended) |
+| [0025](0025-update-modes-pinning-downgrade.md) Update modes, pinning and downgrade | accepted | Amended by 0027 (§3 retained-list selection requires developer mode and the revert confirmation discloses a Stable target without the interface); amended by 0035 (§4 installer code 2 meaning; a manual install's hook restarts a core it ended); amended by 0038 (§4 no restart after a user quit that abandons the install; one residual lock case) |
 | [0026](0026-component-version-selection.md) Build-time selection of component versions | accepted | — |
 | [0027](0027-developer-mode-gates-channel-switching.md) Developer mode gates channel switching | accepted | Extended by 0028 (`developer_mode` on mock-capable real cores also gates the in-app mock launcher); extended by 0029 (`developer_mode` also gates the Preview Manager without granting silent approval, and gates `Dev` target selection in explicit `local` -> signed transitions) |
 | [0028](0028-in-app-mock-launcher.md) In-app isolated mock launcher | accepted | Extended by 0029 (§§1–5, Preview Manager multi-source `pt-build` orchestration, two-stage approval, identity-derived comparison tags, and `update.lock` independence) |
 | [0029](0029-pr-mock-preview-launcher.md) Build manager, multi-source mock preview launcher, and dual-mode installation | accepted | Amended by 0034 (§5 install directory, and how §§3–4 read `bin\`) |
 | [0030](0030-monitor-layout-write.md) Monitor layout write | accepted | — |
-| [0031](0031-monitor-facts-and-vcp-probes.md) Monitor facts and VCP support probes | accepted | — |
+| [0031](0031-monitor-facts-and-vcp-probes.md) Monitor facts and VCP support probes | accepted | Conditionally partially superseded by 0039, in effect when #464 ships (§5 first bullet: the model table as a safe source) |
 | [0032](0032-openrgb-lighting-rules.md) OpenRGB lighting rules | accepted | Amended by 0035 (§6 stop intent in the shared routine) |
 | [0034](0034-update-in-installer-folder.md) Updates in the installer's folder | accepted | Amended by 0035 (Context installer hook ordered stop, restart and uninstall restore; §2 `files[]` may name `cli\pwrtmr.exe`) |
-| [0035](0035-command-line-client.md) Command-line interpreter `pwrtmr.exe` | accepted | — |
-| [0036](0036-updater-staged-build-and-capability-names.md) Staged builds and capability names | accepted | — |
-| [0037](0037-processor-graphics-observation.md) Processor and Graphics observation | accepted | — |
+| [0035](0035-command-line-client.md) Command-line interpreter `pwrtmr.exe` | accepted | Amended by 0038 (§5 which quits join an updater-owned stop, held quits during Phase 2) |
+| [0036](0036-updater-staged-build-and-capability-names.md) Staged builds and capability names | accepted | Amended by 0038 (§1 checks refused while an install drains, swaps or rolls back) |
+| [0037](0037-processor-graphics-observation.md) Processor and Graphics observation | accepted | Partially superseded and extended by 0040 (§3 telemetry without `signals` refused, `not_listed`, accepted interval per delivered signal, per-signal admission, telemetry stale bound) |
+| [0038](0038-resident-update-lock-transition.md) Resident update lock transition | accepted | — |
+| [0039](0039-per-instance-monitor-management.md) Per-instance monitor management and user override | accepted; takes effect when #464 ships | — |
+| [0040](0040-telemetry-subscriptions.md) Telemetry subscriptions next to a connection's other topics | accepted | — |
 
 ## Process and repository
 
@@ -187,6 +190,28 @@ marks a change that is accepted but not yet in effect.
   are identified per instance and connection, capabilities are learned from complete off/wake
   cycles, the user picks a desired mode and the core computes an eligible one, and the model table
   is retired. [ADR 0011](0011-monitor-capabilities.md#decision)
+- **Per-instance management and user override (in effect when #464 ships; until then the model-table bullet above applies):** no model table decides what PowerTamer may
+  do with a monitor, before the first release; advertised support comes from user declarations,
+  Windows facts (not as DDC/CI support) and probed support, none of which authorizes a write.
+  Each instance, bound to its identity and connection, has one choice (Leave to Windows by
+  default, Standby, Hard off); a connection change or confirmed replacement goes back to Leave to
+  Windows. Unattended Hard off needs a current three-observation wake Yes for that instance and
+  connection or a forced Hard off; Standby evidence never qualifies it and a supervised trial
+  authorizes only itself. A forced mode is a separate confirmed action (power button or another
+  display within reach); it persists across restarts once saved, survives a contradiction with a
+  notice and skips the re-test cooldown (setting to keep it); forcing Standby never allows Hard
+  off; a failed save of the force blocks forced writes, a failed evidence save does not. It never
+  lifts the capabilities-request ban, the written-code limit, restore and recovery, an
+  unresolved prior Off, identity and continuity, one Off per lock with 60 seconds between attempts
+  and a new lock after a core restart, the lease, explicit sleep, console and inhibitor yields,
+  the ADR 0005 journal guards, or the ADR 0031 probe exclusion list and guards
+  ([§3](0039-per-instance-monitor-management.md#3-a-forced-mode-overrides-what-was-learned-and-persists)).
+  The pre-timeout Off at lock is a separate choice that the user can enable before its wake path
+  is verified; the rest of ADR 0011 §4 holds (no deadline when Never, `probable_local` wake, no
+  Off over an unowned DPMS state). No build migrates anything: a clean install leaves every
+  monitor to Windows; the owner's installation is set up once by hand, keeping the working build
+  if identity, persistence or equivalence cannot be shown, with identifiers off Git; the version 1
+  file keeps `opted_in` only for a Hard off choice. [ADR 0039 §§1–7](0039-per-instance-monitor-management.md#decision)
 - Recovery first targets the exact instance. Only when it is missing, and only in the resident
   core, may a record that authorizes owned restore permit one connector-scoped On write to exactly
   one live same-model candidate on the recorded adapter and target ID. This is conditional on
@@ -552,6 +577,23 @@ marks a change that is accepted but not yet in effect.
   contract fields and actions. `pwrtmr shell` runs the same commands interactively or in batch
   (#394). Using the command line never replaces testing the interface by clicking it.
   [ADR 0035 §§10, 14–15](0035-command-line-client.md#14-parity-with-the-interface-the-command-line-grows-with-every-feature)
+- **Telemetry subscriptions (ADR 0040):** a connection holds at most one state part, one
+  `log.line` part and one telemetry part, each with its own `subscription_id`. `events.subscribe`
+  replaces only the parts it names (one new id for all of them) and `telemetry.subscribe` is its
+  telemetry-only alias; `telemetry.unsubscribe` ends the telemetry part only without an id or with
+  its current id; a shared id stays valid for the parts still holding it; a request is validated
+  before it changes anything. A replacement states the whole part: signals it leaves out are
+  released and never appear again, and a replacement drops only its own part's queued events;
+  samples carry their `subscription_id`. Telemetry without `signals` is refused
+  (`signals_required`; the recommended default, taken under the owner's delegation on 2026-12-22
+  and open to the owner's review). Admission is per signal with reasons (`capacity`, ...), one demand per
+  (part, source), replacements counted net of the old part, at most 40 telemetry demands with 16
+  registry places kept for core consumers. Every delivered signal carries its accepted interval;
+  a faster request is accepted at the source's interval; a telemetry value is stale at twice its
+  acquisition interval and the stale change is sent at once; a failure never turns stale; ADR
+  0004's tier freshness, windows and confirmations are unchanged; telemetry ahead of the real core
+  stays in isolated tests and the UI-side exploration adapter.
+  [ADR 0040](0040-telemetry-subscriptions.md#decision)
 
 ## Updates
 
@@ -685,6 +727,21 @@ marks a change that is accepted but not yet in effect.
   working uninstaller), or its builds are not installed builds and cannot make the transition.
   [ADR 0034 §1](0034-update-in-installer-folder.md#1-the-install-folder-is-the-one-the-installer-recorded)
   [ADR 0029 §5](0029-pr-mock-preview-launcher.md#5-installation-manager--dual-mode-installps1-and-local---signed-transition-300-57)
+- **Resident install (ADR 0038):** `updates\staging.lock` serializes updater work across sessions;
+  `update.lock` keeps its role, and `powertamer-ui.exe` and installed mocks started from the install
+  folder hold it shared (the UI exits without a window when it cannot). An install closes mock
+  launches and is refused (`update_mock_running`) while a mock it launched runs, then drains,
+  re-checks admission with live state and runs the ADR 0035 §5 quit routine under its shared lease;
+  only then does the core take the exclusive lease without blocking. A tray Quit, a user
+  `core.quit` or an unclassified `WM_CLOSE` before that point abandons the install and exits,
+  keeping the staged build (a tray Quit or user `core.quit` restores the lighting; a `require_clean`
+  one exits only on a clean outcome; a `WM_CLOSE` queued during the drain counts as before); one
+  during it is held until the supervisor's ACK or recovery; an installer stop stays refused, and a
+  directly started UI is refused at its handshake. A supervisor that does not ACK is ended through
+  its own handle, and `update-tx.json` is removed only once its exit or the release of the lock is
+  proven. When the lock cannot be taken back within 5 s, or the session ends, the core logs
+  `update_lock_lost` with the holder and exits: the only case where it stays stopped without a
+  user quit. [ADR 0038 §§1–5](0038-resident-update-lock-transition.md#decision)
 
 ## Proposed
 
