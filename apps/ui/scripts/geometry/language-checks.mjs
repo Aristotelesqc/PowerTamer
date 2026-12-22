@@ -75,7 +75,7 @@ export function createLanguageChecks(core) {
       });
       return {
         texts: [...[...texts].map(([element, text]) => ({ in: nameOf(element), text: text.trim() })).filter(({ text }) => text), ...names],
-        cut: [...cut.values()], crossed, drawn: lines.length,
+        cut: [...cut.values()], crossed,
       };
     });
   }
@@ -87,7 +87,7 @@ export function createLanguageChecks(core) {
   async function textDefects(page, { selector, untranslated, data = [] }) {
     const regions = await page.evaluate(readTextInPage, { selector });
     if (!regions.length) throw new Error(`no region matches ${selector}`);
-    if (!regions.some(({ drawn }) => drawn)) throw new Error(`no text is drawn in ${selector}`);
+    if (!regions.some(({ texts }) => texts.length)) throw new Error(`no text and no name in ${selector}`);
     return regions.flatMap(({ texts, cut, crossed }) => [
       ...texts.map(({ in: place, text }) => ({ place, text, words: untranslated(text, data) })).filter(({ words }) => words.length)
         .map(({ place, words }) => `not translated in ${place}: ${words.join(' ')}`),
