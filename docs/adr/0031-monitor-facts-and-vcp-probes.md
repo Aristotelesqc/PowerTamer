@@ -16,6 +16,12 @@
 
 ## Context
 
+*Partially superseded by [ADR 0039](0039-per-instance-monitor-management.md#1-no-model-list-decides-what-powertamer-may-do)
+(accepted 2026-12-22; takes effect when #464 ships): §5, first bullet, the per-model quirks table
+as a safe source of advertised support. Survives: the user's declarations, the Windows facts of §2
+and probe results as sources; the preventive probe exclusion list; the crash marker; every other
+rule of this ADR.*
+
 The Monitors page (PR #289) shows what Windows reports about each monitor. The owner wants more:
 which DDC/CI controls a monitor answers (brightness, contrast, input, volume, colour preset,
 power mode), plus colour depth, HDR and connection facts. The usual way to learn DDC/CI features
