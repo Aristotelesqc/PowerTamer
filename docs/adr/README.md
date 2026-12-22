@@ -50,6 +50,7 @@ a rule, read its source sections here.
 ## Under review
 
 - [ADR 0024: Tray menu rendered with Windows.UI.Composition](0024-tray-menu-composition.md) (proposed, 2026-12-11, #206)
+- [ADR 0040: Telemetry subscriptions next to a connection's other topics](0040-telemetry-subscriptions.md) (proposed, 2026-12-22, #471)
 
 ## Writing a new ADR
 

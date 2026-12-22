@@ -65,6 +65,7 @@ marks a change that is accepted but not yet in effect.
 | [0035](0035-command-line-client.md) Command-line interpreter `pwrtmr.exe` | accepted | — |
 | [0036](0036-updater-staged-build-and-capability-names.md) Staged builds and capability names | accepted | — |
 | [0037](0037-processor-graphics-observation.md) Processor and Graphics observation | accepted | — |
+| [0040](0040-telemetry-subscriptions.md) Telemetry subscriptions next to a connection's other topics | proposed, not in force | — (would extend 0006 §2 and 0037 §3, and partially supersede 0037 §3's rule for a subscription without `signals`, on acceptance) |
 
 ## Process and repository
 
@@ -693,3 +694,13 @@ Not in force until accepted.
 - [ADR 0024](0024-tray-menu-composition.md): the core renders the tray menu with
   Windows.UI.Composition (XAML menu acrylic, corners, shadow, stroke and motion), falling
   back to the GDI renderer and then the classic menu (#206).
+- [ADR 0040](0040-telemetry-subscriptions.md): a connection holds at most one state part and one
+  telemetry part, each with its own `subscription_id`; `telemetry.subscribe` and
+  `telemetry.unsubscribe` touch only the telemetry part, `events.subscribe` replaces the parts it
+  names, and a mixed subscription gets one id for both. A replacement states the whole part:
+  signals it leaves out are released and never appear again, and queued samples are dropped
+  before the response; samples carry their `subscription_id`. Telemetry without `signals` is
+  refused (`signals_required`). Admission is per signal with reasons (`capacity`, ...), at most
+  40 telemetry demands with 16 registry places kept for core consumers. Every delivered signal
+  carries its accepted interval; a telemetry reading is stale at twice its acquisition interval;
+  ADR 0004's tier freshness, windows and confirmations are unchanged (#471).
