@@ -734,8 +734,12 @@ Not in force until accepted.
   Windows.UI.Composition (XAML menu acrylic, corners, shadow, stroke and motion), falling
   back to the GDI renderer and then the classic menu (#206).
 - [ADR 0042](0042-pwrtmr-hardware-and-signals.md): `pwrtmr hardware` reads `hardware.describe`
-  online only (`requires_core`, exit 10, without a core); `watch` takes `--signals`, `--interval`
-  and `--per-core` for a telemetry part under ADR 0040, prints one record per signal's admission
-  and per delivered signal with its accepted interval, refuses with `no_signal_accepted` (exit 5)
-  when nothing is accepted, and treats an unknown signal as `unsupported` rather than a usage
-  error. Depends on ADR 0040 (#473).
+  online only (`requires_core`, exit 10, without a core) and prints summary, core, cache and
+  adapter records, model names included, to standard output only. `watch --signals` (with
+  `--interval`, `--per-core`) is telemetry only without sections and mixed with them; usage errors
+  exit 2; `pwrtmr` sends only listed signals and reports the others `unsupported`/`not_listed`;
+  admission records come first; with nothing to watch it exits 13 (`unsupported`) on a core
+  without telemetry, or 5 (`no_signal_accepted`). One `kind=sample` line per event with
+  per-signal keys; `--json` keeps one object per line; a new hardware generation re-reads the
+  description before printing its values; Ctrl+C unsubscribes, waits at most 2 s and exits 0.
+  Depends on ADR 0040 (#473).
