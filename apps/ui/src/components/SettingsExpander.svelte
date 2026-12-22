@@ -58,7 +58,7 @@
       {/if}
       {#if statusLine}
         <span class="pt-expander-status" id={statusId}>
-          {#each reserveStatus ?? [] as reserve (reserve)}
+          {#each new Set(reserveStatus) as reserve (reserve)}
             <span class="pt-expander-status-sizer" aria-hidden="true" data-reserve={reserve}></span>
           {/each}
           <span class="pt-expander-status-text">
