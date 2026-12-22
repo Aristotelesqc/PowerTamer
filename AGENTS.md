@@ -161,16 +161,20 @@ local correctness, green checks and cross-model agreement do not establish produ
 - The core runs without admin rights. Anything that needs elevation lives in the optional
   elevated helper.
 - Keep machine-specific data out of the repository: no user names, local paths, serial numbers,
-  monitor instance IDs or raw machine logs. Model hardware IDs are fine in the v0.1 quirks table
-  and for discovery and redacted evidence. Diagnostic exports for a public issue follow the
+  monitor instance IDs or raw machine logs. Model hardware IDs are fine for discovery and redacted
+  evidence, and in the v0.1 quirks table until #464 removes it
+  ([ADR 0039](docs/adr/0039-per-instance-monitor-management.md)); no setting, default or setup
+  step may target a particular machine or monitor. Diagnostic exports for a public issue follow the
   redaction in [ADR 0011](docs/adr/0011-monitor-capabilities.md#storage-and-privacy).
   `scripts/check-machine-data.py` checks this in CI and in the `.githooks/pre-push` hook (setup in
   its header); a deliberate match carries `machine-data: allow` and a reason.
 - The owner's reference PC (its CPU, GPU, monitors and tools such as Process Lasso or Afterburner)
   appears only as an example or as measured evidence, labelled as such. It is never a default, a
   constant or an assumption in code, mockups or acceptance criteria: detect topology, devices,
-  vendors and capabilities at runtime. In v0.1, model quirks help determine eligibility for
-  protective Off on opted-in instances. When the exact instance is missing, owned recovery follows
+  vendors and capabilities at runtime. Until #464 ships, model quirks help determine eligibility
+  for protective Off on opted-in instances; after it, no model list does
+  ([ADR 0039](docs/adr/0039-per-instance-monitor-management.md)), and the owner's own protection
+  lives only in local settings, never in the repository or a build. When the exact instance is missing, owned recovery follows
   [ADR 0012](docs/adr/0012-connector-scoped-monitor-recovery.md) (restore only, scoped to the
   original connector). Once the replacement of [ADR 0011](docs/adr/0011-monitor-capabilities.md)
   ships, its instance-scoped rules apply to new management writes and a model ID alone cannot
