@@ -17,7 +17,7 @@ Snapshot of the existing code and issue/PR records at [`feedc7ff`](https://githu
 | [`../scripts/geometry/adapter.mjs`](../scripts/geometry/adapter.mjs), [`overlay.mjs`](../scripts/geometry/overlay.mjs) | Playwright/CDP measurement and passive injected bounds/grid/spacing overlay. |
 | [`../scripts/geometry/inspector.mjs`](../scripts/geometry/inspector.mjs) | Source/box/layout inspection when available. Attribution limitations must be explicit; do not infer verified causes. |
 | [`../scripts/geometry/report-digest.mjs`](../scripts/geometry/report-digest.mjs), [`digest.mjs`](../scripts/geometry/digest.mjs) | Pure digest/comparison logic used by the gallery and runner, plus its Node CLI. |
-| [`Gallery.svelte`](Gallery.svelte), [`Lab.svelte`](Lab.svelte), [`lab-components.ts`](lab-components.ts) | Development-only gallery, component lab, fixture frame controls, inspector and report panel. |
+| [`Gallery.svelte`](Gallery.svelte), [`Lab.svelte`](Lab.svelte), [`LabItem.svelte`](LabItem.svelte), [`lab-components.ts`](lab-components.ts), [`component-catalogue.ts`](component-catalogue.ts) | Development-only gallery, component lab and showcase (state matrix, catalogue guide), fixture frame controls, inspector and report panel. |
 | [`../scripts/fixtures/scenarios.js`](../scripts/fixtures/scenarios.js) | Eleven named browser fixture scenarios at the recorded baseline, application mode and layout contracts. |
 | [`../scripts/geometry/contracts.mjs`](../scripts/geometry/contracts.mjs), [`run-contracts.mjs`](../scripts/geometry/run-contracts.mjs) | Contract registry, unified browser geometry command and CI artifacts. |
 

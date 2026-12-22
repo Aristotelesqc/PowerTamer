@@ -62,6 +62,15 @@ or web server, no kernel driver of PowerTamer's own for this purpose.
 
 ### 3. Live contract
 
+*Partially superseded by and extended by [ADR 0040](0040-telemetry-subscriptions.md#decision)
+(2026-12-22): a subscription that names
+`telemetry.sample` without a non-empty `signals` array is refused (`invalid_params`,
+`details.reason: "signals_required"`), replacing "Without it, behaviour is unchanged" below; a
+signal outside `telemetry_signals` is `unsupported` with the reason `not_listed`; every delivered
+signal carries its accepted interval; admission is per signal with one demand per (part, source);
+a telemetry value is stale at twice its acquisition interval. ADR 0004's tier freshness is
+unchanged. Every other rule of this section stands.*
+
 - **Capability.** `welcome` capabilities gain `telemetry_signals`: the signal identifiers this
   core can serve on this machine. `supports_telemetry` is true only when the list is not empty.
   A client sends only listed signals.
