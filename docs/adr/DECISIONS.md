@@ -733,10 +733,13 @@ Not in force until accepted.
 - [ADR 0024](0024-tray-menu-composition.md): the core renders the tray menu with
   Windows.UI.Composition (XAML menu acrylic, corners, shadow, stroke and motion), falling
   back to the GDI renderer and then the classic menu (#206).
-- [ADR 0041](0041-hybrid-gpu-temperature.md): on a machine whose power platform role is mobile or
-  slate, the temperature of a hybrid dedicated adapter (`HybridDiscrete`, or failing that query, a
-  non-panel hardware adapter on a multi-adapter machine) that drives no display is not read; it
-  reports `unavailable` with `hybrid_adapter_withheld`. Re-evaluated on display, session, resume and
-  hardware generation changes; undetermined means no read. An advanced setting (default off,
-  under #380, #474) allows the read. Whether the read wakes the GPU is to be verified by a tester
-  with such a laptop (#472).
+- [ADR 0041](0041-hybrid-gpu-temperature.md): the temperature of a hardware adapter that drives
+  no display (active `QueryDisplayConfig` path) is not read when the driver reports
+  `HybridDiscrete` and the power platform role is mobile, slate or unknown, or when, on a mobile or
+  slate machine whose adapter-type query fails, it is not the internal panel's adapter on a
+  multi-adapter machine; an adapter that drives a display, or any adapter on another role, is read.
+  Withholding is per adapter inside `gpu.temperature` (no `celsius`, reason
+  `hybrid_adapter_withheld`); the signal stays accepted with its demand. The adapter type is read
+  once per hardware generation; role and display are re-read on display, session and resume
+  changes. An advanced setting (default off, planned under #380, #474) allows the read. Whether
+  the reads wake the GPU is to be verified by a tester with such a laptop (#472).

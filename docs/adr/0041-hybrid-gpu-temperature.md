@@ -27,29 +27,59 @@ desktops on a USB UPS, which Windows reports as a battery.
 
 ### 1. When the temperature is withheld
 
-The core does not query `KMTQAITYPE_ADAPTERPERFDATA` for an adapter, and reports its
-`gpu.temperature` as `unavailable` with the reason `hybrid_adapter_withheld`, when all of these hold:
+For each hardware adapter (software and remote adapters excluded), the core decides from three
+inputs whether it may query `KMTQAITYPE_ADAPTERPERFDATA` for the temperature:
 
-1. the machine's power platform role (`PowerDeterminePlatformRoleEx`, `POWER_PLATFORM_ROLE_V2`)
-   is `PlatformRoleMobile` or `PlatformRoleSlate`;
-2. the adapter is a hybrid dedicated adapter: `KMTQAITYPE_ADAPTERTYPE` reports `HybridDiscrete`,
-   or, where that query fails, the machine has more than one hardware adapter (software adapters
-   excluded) and this one is not the adapter that drives the internal panel;
-3. the adapter drives no display output.
+- **Role:** the machine's power platform role (`PowerDeterminePlatformRoleEx`,
+  `POWER_PLATFORM_ROLE_V2`): mobile (`PlatformRoleMobile` or `PlatformRoleSlate`), other, or
+  unknown (`PlatformRoleUnspecified`, or the call fails).
+- **Type:** whether `KMTQAITYPE_ADAPTERTYPE` reports `HybridDiscrete`: yes, no, or unknown (the
+  query fails).
+- **Display:** whether the adapter drives a display: an active path of
+  `QueryDisplayConfig(QDC_ONLY_ACTIVE_PATHS)` has a target whose `adapterId` is the adapter's LUID.
+  When the paths cannot be read, the adapter counts as driving no display.
+
+| Display | Role | Type | Temperature |
+|---|---|---|---|
+| drives a display | any | any | read |
+| no display | other | any | read |
+| no display | mobile or unknown | yes | withheld |
+| no display | mobile or unknown | no | read |
+| no display | mobile | unknown | withheld when the machine has more than one hardware adapter and this one is not the panel adapter (below), or when the panel adapter cannot be identified; otherwise read |
+| no display | unknown | unknown | read |
+
+The **panel adapter** is the adapter of the internal panel's target: a path of
+`QueryDisplayConfig(QDC_ALL_PATHS)`, active or not (so a closed lid still counts), whose
+`outputTechnology` is `DISPLAYCONFIG_OUTPUT_TECHNOLOGY_INTERNAL`, `_DISPLAYPORT_EMBEDDED` or
+`_UDI_EMBEDDED`.
+
+An unknown role withholds only when the driver itself reports `HybridDiscrete`, never on the
+adapter-count fallback: a laptop with a firmware that does not report its role keeps the
+protection, and a desktop with several adapters keeps its temperatures.
+
+**On the wire.** Withholding is per adapter, inside the `gpu.temperature` signal (ADR 0037 §3):
+the adapter's entry has no `celsius` and the reason `hybrid_adapter_withheld`, while the other
+adapters keep their values or their own reasons (`not_reported`). The signal's state follows its
+reading (`fresh`, `stale`), whatever its rows say; it is `unavailable` only when the source itself
+fails. Admission never refuses `gpu.temperature` for this reason: the signal is accepted and keeps
+its demand (ADR 0040 §3), so the read starts as soon as re-evaluation allows it, without a new
+subscription.
 
 The reason says that the read was withheld, not that the adapter is idle: an adapter that drives
 no display may still render or compute, and the core does not query its activity to decide. The
 rule only avoids touching an adapter that may be powered down.
 
-Engine load and memory from the PDH counters (ADR 0037 §1) are unchanged unless §3's claims show
-that they wake the adapter too; then the same rule covers them through an amendment.
+Engine load and memory from the PDH counters (ADR 0037 §1) are unchanged unless the measurements
+in Claims to verify show that they wake the adapter too; then the same rule covers them through an
+amendment.
 
-### 2. Re-evaluation and uncertainty
+### 2. Re-evaluation
 
-- The conditions are re-evaluated on display configuration change, session change and resume,
-  and on each hardware description generation (ADR 0037 §3).
-- When the role or the adapter type cannot be determined on a mobile or slate machine, the core
-  does not read (cautious default) and reports the same reason.
+- The adapter type is read once per adapter per hardware description generation (ADR 0037 §3) and
+  kept; the core keeps no handle open on a withheld adapter.
+- The role and the display input are re-read on display configuration change, session change and
+  resume, and the rule in §1 is applied again. A reading started before such a change is not
+  delivered for an adapter that the change withholds.
 - Known false positives, named in the interface's explanation of the reason: a convertible or
   small desktop that reports a mobile role, a dedicated GPU that drives only an external display
   through the integrated GPU, and a dedicated GPU that is busy rendering or computing for an
@@ -59,8 +89,9 @@ that they wake the adapter too; then the same rule covers them through an amendm
 
 The owner's rule (2026-12-18) makes every behaviour a setting with a default. An advanced
 setting (no control in the interface; `pwrtmr set` and the settings file) allows the read on such
-adapters; default off. It follows the advanced-settings ADR (#380) and is tracked in #474. It is
-not needed for the first GPU implementation (#400).
+adapters; default off. It follows the planned advanced-settings ADR (#380), not yet written, and is
+tracked in #474, which also settles whether it is one switch or per adapter. It is not needed for
+the first GPU implementation (#400).
 
 ## Rejected
 
@@ -72,8 +103,11 @@ not needed for the first GPU implementation (#400).
 
 ## Consequences
 
-- #400 applies §§1–2 and tests the classification with recorded adapter-type and role fixtures,
-  including a desktop with an enabled integrated GPU and a desktop on a UPS.
+- #400 applies §§1–2 and tests every row of the table in §1 with recorded role, adapter-type and
+  display-path fixtures, including a desktop with an enabled integrated GPU, a desktop on a UPS,
+  an unspecified role, a closed lid with an external display, a dock and undock, and a remote
+  session. It takes the bit position of `HybridDiscrete` from the WDK's `d3dkmthk.h` (windows-sys
+  exposes `D3DKMT_ADAPTERTYPE` as a raw bit field) and pins it in a test.
 - #403 shows the reason's explanation and, when the setting exists, says how to allow the read.
 - On acceptance, ADR 0037 carries a dated `Amended by` note on its §1 GPU temperature row; the
   index and the digest list this ADR as accepted.
@@ -86,6 +120,9 @@ To be verified by a tester with a switchable-graphics laptop (the reference PC i
 - Whether `D3DKMTOpenAdapterFromLuid` plus `KMTQAITYPE_ADAPTERPERFDATA` at 1 s keeps an idle
   dedicated GPU powered (its runtime power state in Device Manager or the vendor's tools, and
   battery drain over 10 minutes), compared with no read.
-- Whether `KMTQAITYPE_ADAPTERTYPE` itself and the `GPU Engine` and `GPU Adapter Memory` counters
-  wake it.
+- Whether the classification alone (`D3DKMTOpenAdapterFromLuid` plus `KMTQAITYPE_ADAPTERTYPE`,
+  once), the `GPU Engine` and `GPU Adapter Memory` counters, and the temperature query wake it,
+  each measured separately.
+- Whether `D3DKMT_ADAPTERTYPE.RuntimePowerManagement` is set on such laptops' dedicated GPUs, and
+  whether it would be a better type input than `HybridDiscrete`.
 - That `HybridDiscrete` is set on such laptops and not on desktops with an enabled integrated GPU.
