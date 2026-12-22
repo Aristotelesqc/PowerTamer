@@ -305,9 +305,10 @@ test('every Lighting reason and load state the core reports has a sentence in bo
   }
 });
 
-test('French punctuation never starts a line: a no-break space holds it', () => {
+test('French has no ordinary space before its punctuation and units', () => {
   const folder = new URL('../../../locales/fr/', import.meta.url);
+  const breaks = / [;:!?»]|« |[\d}] (?:%|°C|tr\/min|Gio|min|ms|Hz|W|s|h)(?![\p{L}\d’])/u;
   const breakable = readdirSync(folder).flatMap((file) => readFileSync(new URL(file, folder), 'utf8').split('\n')
-    .flatMap((line, index) => (!line.startsWith('#') && / [;:!?»]|« /.test(line) ? [`${file}:${index + 1}`] : [])));
+    .flatMap((line, index) => (!line.startsWith('#') && breaks.test(line) ? [`${file}:${index + 1}`] : [])));
   assert.deepEqual(breakable, []);
 });
