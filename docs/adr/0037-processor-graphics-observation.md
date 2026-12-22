@@ -35,6 +35,13 @@ for any undocumented one; ADR 0004 §5 already excludes `ntdll` for CPU load.
 
 ### 1. Sources
 
+*Amended by [ADR 0041](0041-hybrid-gpu-temperature.md#decision) (2026-12-22): on the GPU
+temperature row, the core does not query the temperature of a hardware adapter that drives no
+display when the driver reports `HybridDiscrete` on a mobile, slate or unknown platform role, or,
+on a multi-adapter mobile or slate machine whose adapter-type query fails, when it is not the
+internal panel's adapter; the adapter's entry carries `hybrid_adapter_withheld` and the signal
+stays accepted. Every other row stands.*
+
 Each source runs only for admitted demand, under ADR 0013 §2, on a bounded worker with at most
 one call in flight and generation checks. All are user mode and unelevated.
 
@@ -61,6 +68,15 @@ the interface links to Cooling. No ACPI thermal zone reading, no third-party too
 or web server, no kernel driver of PowerTamer's own for this purpose.
 
 ### 3. Live contract
+
+*Partially superseded by and extended by [ADR 0040](0040-telemetry-subscriptions.md#decision)
+(2026-12-22): a subscription that names
+`telemetry.sample` without a non-empty `signals` array is refused (`invalid_params`,
+`details.reason: "signals_required"`), replacing "Without it, behaviour is unchanged" below; a
+signal outside `telemetry_signals` is `unsupported` with the reason `not_listed`; every delivered
+signal carries its accepted interval; admission is per signal with one demand per (part, source);
+a telemetry value is stale at twice its acquisition interval. ADR 0004's tier freshness is
+unchanged. Every other rule of this section stands.*
 
 - **Capability.** `welcome` capabilities gain `telemetry_signals`: the signal identifiers this
   core can serve on this machine. `supports_telemetry` is true only when the list is not empty.

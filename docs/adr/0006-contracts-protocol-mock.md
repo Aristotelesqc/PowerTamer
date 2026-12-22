@@ -64,6 +64,13 @@ Capture current lighting actions).*
 its result, a `telemetry_signals` capability, a read-only `hardware.describe` method and the
 `telemetry.sample` payload.*
 
+*Extended on 2026-12-22 by [ADR 0040](0040-telemetry-subscriptions.md#decision) (§2): a
+connection holds at most one state part, one `log.line` part and one telemetry part, each with its
+own `subscription_id`; `events.subscribe` replaces only the parts it names and
+`telemetry.subscribe` / `telemetry.unsubscribe` act on the telemetry part only; requests are
+validated before any change; a replacement drops only its own part's queued events, not counted
+as drops; the `telemetry.sample` payload carries its `subscription_id`.*
+
 *Partially superseded by [ADR 0007](0007-elevated-helper.md) (2026-12-05): the separate
 `powertamer-elevated` executable in Context becomes elevated roles of the same `powertamer.exe`,
 a protected copy started by fixed Task Scheduler roles over its own private pipe, never through
