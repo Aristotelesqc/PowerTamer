@@ -1,6 +1,12 @@
 /** True only in mock-capable build channels (local, pr, dev); replaced at build time by vite.config.ts. */
 declare const __PT_EXPLORATION__: boolean;
 
+/** True only in the RenderRail browser preview build (`vite build --mode renderrail`, #455). */
+declare const __PT_RENDERRAIL_SITE__: boolean;
+
+/** The commit the RenderRail browser preview was built from; null in every other build. */
+declare const __PT_RENDERRAIL_REVISION__: { commit: string | null; dirty: boolean | null } | null;
+
 /** Catalogue projection, injected only into the exploratory application module. */
 declare const __PT_EXPLORATORY_SCENARIOS__: typeof import('./scenario-catalogue').exploratoryScenarios;
 declare module 'pt-selected-settings-card' {

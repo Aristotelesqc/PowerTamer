@@ -1,6 +1,9 @@
 // Runs every browser geometry contract in one command (#202):
 //
-//   pnpm --dir apps/ui test:geometry [-- --only <name|tag>]... [--out-dir <dir>] [--url <dev server>]
+//   pnpm --dir apps/ui test:geometry [-- --only <name|tag>]... [--out-dir <dir>] [--url <dev server>] [--site <dir>]
+//
+// --site <dir> serves a built RenderRail browser preview (`pnpm build:renderrail`, #455)
+// with `vite preview` instead of the dev server, and passes `site: true` to each host.
 //
 // It starts the Vite dev server (or uses --url), launches Chrome through
 // playwright-core, composes each host test with the geometry core, adapter and
@@ -30,6 +33,7 @@ function parse(argv) {
     if (arg === '--only') args.only.push(argv[++index]);
     else if (arg === '--out-dir') args.outDir = resolve(argv[++index]);
     else if (arg === '--url') args.url = argv[++index];
+    else if (arg === '--site') args.site = resolve(argv[++index]);
     else if (arg === '--list') args.list = true;
     else if (arg !== '--') throw new Error(`Unknown argument: ${arg}`);
   }
@@ -72,6 +76,17 @@ export function duplicateRun(reports) {
   };
 }
 
+// The built browser preview under its Pages base, as GitHub Pages serves it.
+async function startSite(outDir) {
+  const { preview } = await import('vite');
+  const server = await preview({
+    root: uiRoot, mode: 'renderrail', logLevel: 'error',
+    build: { outDir },
+    preview: { port: 14300, strictPort: false, open: false },
+  });
+  return { url: server.resolvedUrls.local[0], close: () => server.close() };
+}
+
 async function startServer() {
   const { createServer } = await import('vite');
   const server = await createServer({
@@ -82,10 +97,10 @@ async function startServer() {
   return { url: server.resolvedUrls.local[0], close: () => server.close() };
 }
 
-export async function runContracts({ only = [], url, outDir }) {
+export async function runContracts({ only = [], url, outDir, site }) {
   const contracts = selectContracts(CONTRACTS, only);
   const { chromium } = await import('playwright-core');
-  const server = url ? { url, close: async () => {} } : await startServer();
+  const server = url ? { url, close: async () => {} } : site ? await startSite(site) : await startServer();
   const browser = await chromium.launch(process.env.PT_CHROME
     ? { executablePath: process.env.PT_CHROME }
     : { channel: 'chrome' });
@@ -107,6 +122,7 @@ export async function runContracts({ only = [], url, outDir }) {
         const source = readFileSync(join(uiRoot, 'scripts', contract.host), 'utf8');
         const code = composeRunCode(source, {
           revision: 'local', command: `pnpm --dir apps/ui test:geometry -- --only ${contract.name}`, artifactDir: outDir, ...contract.options,
+          ...(site ? { site: true } : {}),
         });
         outcome.result = await (0, eval)(`(${code})`)(page);
       } catch (error) {

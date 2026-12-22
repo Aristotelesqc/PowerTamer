@@ -93,6 +93,50 @@ test('a production build contains no harness, gallery or overlay code', () => {
   }
 });
 
+test('the RenderRail browser preview builds the development pages under the Pages base (#455)', () => {
+  const out = mkdtempSync(join(tmpdir(), 'pt-site-'));
+  try {
+    execFileSync('pnpm', ['exec', 'vite', 'build', '--mode', 'renderrail', '--outDir', out, '--emptyOutDir'], {
+      cwd: fileURLToPath(new URL('../../', import.meta.url)), stdio: 'pipe', shell: process.platform === 'win32',
+      env: { ...process.env, PT_RENDERRAIL_BASE: '/PowerTamer/', GITHUB_SHA: '0123456789abcdef0123456789abcdef01234567' },
+    });
+    for (const page of ['harness/index.html', 'harness/lab.html', 'harness/primitives.html', 'scripts/fixtures/settings-pages.html']) {
+      const html = readFileSync(join(out, page), 'utf8');
+      assert.match(html, /src="\/PowerTamer\/assets\//, `${page} loads its script under the Pages base`);
+      assert.doesNotMatch(html, /(src|href)="https?:/, `${page} loads nothing from another origin`);
+    }
+    assert.match(readFileSync(join(out, 'index.html'), 'utf8'), /url=harness\//, 'the site root sends visitors to the workbench');
+    assert.ok(readdirSync(out).includes('.nojekyll'), 'GitHub Pages serves the files as built');
+    const scripts = readdirSync(join(out, 'assets')).filter((name) => name.endsWith('.js'))
+      .map((name) => readFileSync(join(out, 'assets', name), 'utf8')).join('\n');
+    assert.match(scripts, /0123456789abcdef0123456789abcdef01234567/, 'the copied context names the commit the site was built from');
+    assert.doesNotMatch(scripts, /__renderrail\/revision/, 'the static site does not ask a dev server for its revision');
+    assert.ok(!readdirSync(out, { recursive: true }).some((name) => String(name).endsWith('.map')), 'no source maps');
+  } finally {
+    rmSync(out, { recursive: true, force: true });
+  }
+});
+
+test('the workbench Components page renders like the application page', () => {
+  // The workbench frames harness/primitives.html on every host (#455): it needs the
+  // application page's solid window surface and its text-scale opt-in.
+  const app = readFileSync(new URL('../../index.html', import.meta.url), 'utf8');
+  const page = readFileSync(new URL('../../harness/primitives.html', import.meta.url), 'utf8');
+  for (const marker of ['data-backdrop="solid"', '<meta name="text-scale" content="scale" />']) {
+    assert.ok(app.includes(marker), `index.html still has ${marker}`);
+    assert.ok(page.includes(marker), `harness/primitives.html has ${marker}`);
+  }
+});
+
+test('the browser preview base must be an absolute folder path', async () => {
+  const { siteBase } = await import('../../harness/site.ts');
+  assert.equal(siteBase({}), '/PowerTamer/');
+  assert.equal(siteBase({ PT_RENDERRAIL_BASE: '/' }), '/');
+  for (const bad of ['PowerTamer/', '/PowerTamer', 'https://example.com/', '/a b/', '//evil/']) {
+    assert.throws(() => siteBase({ PT_RENDERRAIL_BASE: bad }), /PT_RENDERRAIL_BASE/, bad);
+  }
+});
+
 test('every workbench message exists in both preview catalogs', () => {
   // The workbench falls back to the key itself when a message is missing, which a
   // reviewer would only notice on screen; check the literal keys it uses instead.
