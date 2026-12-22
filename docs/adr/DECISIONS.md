@@ -723,9 +723,10 @@ Not in force until accepted.
   window when it cannot), closing mock launch admission and then refusing an install before any
   drain while an installed mock it launched runs or is starting (`update_mock_running`),
   re-checking admission after the fence, letting an explicit user quit (not an installer stop,
-  which stays refused) before Phase 2 abandon the install and exit keeping the staged build and
-  restoring the lighting as a user quit does (a `require_clean` one only on a clean outcome; a
-  `WM_CLOSE` queued during the drain counts as before Phase 2), holding a user quit that arrives during Phase 2 until the ACK or recovery,
+  which stays refused) before Phase 2 abandon the install and exit keeping the staged build (a
+  tray Quit or user `core.quit` restores the lighting, an unclassified `WM_CLOSE` does not; a
+  `require_clean` quit exits only on a clean outcome; a `WM_CLOSE` queued during the drain counts
+  as before Phase 2), holding a user quit that arrives during Phase 2 until the ACK or recovery,
   refusing a directly started UI at its handshake, and defining a narrow non-blocking Phase 2
   lock-order exception; a supervisor that does not ACK is ended through its own process handle,
   and `update-tx.json` is removed only once its exit or the release of the lock is proven; when
