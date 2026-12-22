@@ -376,7 +376,10 @@ mod tests {
             .unwrap();
         match &temperature.data {
             SignalValues::GpuTemperature(Some(adapters)) => {
-                assert_eq!(adapters[0].reason.as_deref(), Some("hybrid_adapter_withheld"));
+                assert_eq!(
+                    adapters[0].reason.as_deref(),
+                    Some("hybrid_adapter_withheld")
+                );
             }
             other => panic!("{other:?}"),
         }
