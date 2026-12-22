@@ -4,18 +4,21 @@ use super::*;
 const CPU: SourceId = SourceId(0);
 const CPU_DETAIL: [u16; 4] = [17, 25, 49, 5];
 
+const SUMMARY: Signals = Signals::of(0);
+const EXTENDED: Signals = Signals(0b11);
+
 struct CpuSample;
 
 impl Sample for CpuSample {
     type View<'a> = (u16, Option<&'a [u16]>);
 
-    fn view(&self, detail: Detail) -> Self::View<'_> {
+    fn view(&self, signals: Signals) -> Self::View<'_> {
         let average = CPU_DETAIL.iter().sum::<u16>() / CPU_DETAIL.len() as u16;
-        (average, (detail == Detail::Extended).then_some(&CPU_DETAIL))
+        (average, signals.contains(1).then_some(&CPU_DETAIL))
     }
 
     fn history_value(&self) -> HistoryValue {
-        HistoryValue::Aggregate(f64::from(self.view(Detail::Summary).0))
+        HistoryValue::Aggregate(f64::from(self.view(SUMMARY).0))
     }
 }
 
@@ -29,12 +32,12 @@ fn collection() -> Collection<CpuSample> {
     result
 }
 
-fn periodic(owner: Owner, interval: u64, detail: Detail) -> Demand {
+fn periodic(owner: Owner, interval: u64, signals: Signals) -> Demand {
     Demand {
         source: CPU,
         owner,
         cadence: Cadence::Every(ms(interval)),
-        detail,
+        signals,
         fresh_for: ms(800),
     }
 }
@@ -45,11 +48,12 @@ fn there_is_no_work_before_demand_or_after_last_consumer_leaves() {
     let now = Instant::now();
     assert_eq!(collection.next_wake(now), None);
     let demand = collection
-        .request(periodic(Owner::Core, 500, Detail::Summary), now)
+        .request(periodic(Owner::Core, 500, SUMMARY), now)
         .unwrap();
     assert_eq!(collection.next_wake(now), Some(now));
     let flight = collection.start_due(now).unwrap();
-    assert_eq!(collection.next_wake(now), None);
+    // While the first call runs, the only wake is its timeout (no reading to go stale).
+    assert_eq!(collection.next_wake(now), Some(now + DEFAULT_CALL_TIMEOUT));
     collection.release(demand);
     assert!(!collection.is_current(flight));
     assert_eq!(collection.next_wake(now), None);
@@ -62,7 +66,7 @@ fn resubscribing_after_last_release_keeps_the_source_cooldown() {
     let mut collection = Collection::default();
     collection.register(CPU, ms(1_000)).unwrap();
     let now = Instant::now();
-    let demand = periodic(Owner::Core, 1_000, Detail::Summary);
+    let demand = periodic(Owner::Core, 1_000, SUMMARY);
     let first = collection.request(demand, now).unwrap();
     let acquisition = collection.start_due(now).unwrap();
     assert!(collection.finish(acquisition, now, now, Some(CpuSample)));
@@ -83,13 +87,13 @@ fn overlapping_consumers_share_reads_and_keep_independent_delivery_and_detail() 
     let mut collection = collection();
     let now = Instant::now();
     let slow = collection
-        .request(periodic(Owner::Connection(1), 1_000, Detail::Summary), now)
+        .request(periodic(Owner::Connection(1), 1_000, SUMMARY), now)
         .unwrap();
     let fast = collection
-        .request(periodic(Owner::Core, 250, Detail::Extended), now)
+        .request(periodic(Owner::Core, 250, EXTENDED), now)
         .unwrap();
     let first = collection.start_due(now).unwrap();
-    assert_eq!(first.detail, Detail::Extended);
+    assert_eq!(first.signals, EXTENDED);
     assert!(collection.start_due(now).is_none());
     assert!(collection.finish(first, now, now, Some(CpuSample)));
     assert!(collection.delivered(slow, now));
@@ -119,11 +123,12 @@ fn overlapping_consumers_share_reads_and_keep_independent_delivery_and_detail() 
 
     collection.release(fast);
     let slowed = next + ms(1_000);
-    assert_eq!(collection.next_wake(next), Some(slowed));
-    assert_eq!(
-        collection.start_due(slowed).unwrap().detail,
-        Detail::Summary
-    );
+    // The latest reading turns stale (800 ms after it) before the slow subscriber's next read.
+    let stale = next + ms(800);
+    assert_eq!(collection.next_wake(next), Some(stale));
+    assert!(collection.delivered(slow, stale));
+    assert_eq!(collection.next_wake(stale), Some(slowed));
+    assert_eq!(collection.start_due(slowed).unwrap().signals, SUMMARY);
 }
 
 #[test]
@@ -131,16 +136,17 @@ fn a_replacement_connection_cannot_reuse_or_publish_cancelled_work() {
     let mut collection = collection();
     let now = Instant::now();
     let old = collection
-        .request(periodic(Owner::Connection(11), 800, Detail::Summary), now)
+        .request(periodic(Owner::Connection(11), 800, SUMMARY), now)
         .unwrap();
     let stale_work = collection.start_due(now).unwrap();
     collection.disconnect(11);
     let new = collection
-        .request(periodic(Owner::Connection(12), 800, Detail::Summary), now)
+        .request(periodic(Owner::Connection(12), 800, SUMMARY), now)
         .unwrap();
     assert_eq!(collection.observe(old, now), Observation::Absent);
     assert_eq!(collection.observe(new, now), Observation::Absent);
-    assert_eq!(collection.next_wake(now), None);
+    // The cancelled call still holds the source; the new demand waits at most its timeout.
+    assert_eq!(collection.next_wake(now), Some(now + DEFAULT_CALL_TIMEOUT));
     assert!(collection.start_due(now).is_none());
     assert!(!collection.finish(stale_work, now, now, Some(CpuSample)));
 
@@ -151,7 +157,10 @@ fn a_replacement_connection_cannot_reuse_or_publish_cancelled_work() {
     assert!(collection.finish(fresh, due, due, None));
     assert_eq!(
         collection.observe(new, due),
-        Observation::Unavailable { at: due }
+        Observation::Unavailable {
+            at: due,
+            reason: REASON_SOURCE_FAILED
+        }
     );
     assert_eq!(
         collection.observe(new, due + ms(801)),
@@ -164,7 +173,7 @@ fn suspend_clears_measurement_baselines_and_only_current_demand_resumes() {
     let mut collection = collection();
     let now = Instant::now();
     let subscriber = collection
-        .request(periodic(Owner::Connection(1), 500, Detail::Summary), now)
+        .request(periodic(Owner::Connection(1), 500, SUMMARY), now)
         .unwrap();
     let first = collection.start_due(now).unwrap();
     assert!(collection.finish(first, now, now, Some(CpuSample)));
@@ -186,7 +195,7 @@ fn resume_reprimes_current_demand_within_the_source_limit() {
     let mut collection = collection();
     let now = Instant::now();
     let subscriber = collection
-        .request(periodic(Owner::Core, 100, Detail::Summary), now)
+        .request(periodic(Owner::Core, 100, SUMMARY), now)
         .unwrap();
     let first = collection.start_due(now).unwrap();
     assert!(collection.finish(first, now, now, Some(CpuSample)));
@@ -210,7 +219,7 @@ fn resume_reprimes_current_demand_within_the_source_limit() {
 fn one_shots_share_a_fresh_read_without_starting_a_timer() {
     let mut collection = collection();
     let now = Instant::now();
-    let mut demand = periodic(Owner::Core, 500, Detail::Summary);
+    let mut demand = periodic(Owner::Core, 500, SUMMARY);
     demand.cadence = Cadence::Once {
         deadline: now + ms(500),
     };
@@ -236,31 +245,36 @@ fn one_shots_share_a_fresh_read_without_starting_a_timer() {
 }
 
 #[test]
-fn admission_limits_cadence_and_the_number_of_outstanding_provider_calls() {
+fn admission_limits_cadence_and_a_blocked_source_holds_only_itself() {
     let mut collection = collection();
     let now = Instant::now();
     assert_eq!(
-        collection.request(periodic(Owner::Core, 99, Detail::Extended), now),
+        collection.request(periodic(Owner::Core, 99, EXTENDED), now),
         Err(AdmissionError::CadenceUnavailable)
     );
-    for index in 0..=MAX_IN_FLIGHT {
-        let source = SourceId(index as u16);
+    assert_eq!(
+        collection.request(periodic(Owner::Core, 100, Signals::default()), now),
+        Err(AdmissionError::NoSignal)
+    );
+    for index in 0..6u16 {
+        let source = SourceId(index);
         if source != CPU {
             collection.register(source, ms(100)).unwrap();
         }
         let demand = Demand {
             source,
-            ..periodic(Owner::Core, 100, Detail::Summary)
+            ..periodic(Owner::Core, 100, SUMMARY)
         };
         collection.request(demand, now).unwrap();
     }
-    let flights: Vec<_> = (0..MAX_IN_FLIGHT)
-        .map(|_| collection.start_due(now).unwrap())
-        .collect();
+    // Every source starts, one call each, whatever the others do.
+    let flights: Vec<_> = (0..6).map(|_| collection.start_due(now).unwrap()).collect();
     assert!(collection.start_due(now).is_none());
-    assert_eq!(collection.next_wake(now), None);
     assert!(collection.finish(flights[0], now, now, Some(CpuSample)));
-    assert!(collection.start_due(now).is_some());
+    let later = now + ms(100);
+    let again = collection.start_due(later).unwrap();
+    assert_eq!(again.source, flights[0].source);
+    assert!(collection.start_due(later).is_none());
 }
 
 #[test]
@@ -268,7 +282,7 @@ fn history_starts_without_backfill_and_records_only_accepted_aggregates_and_gaps
     let mut collection = collection();
     let now = Instant::now();
     let live = collection
-        .request(periodic(Owner::Connection(1), 500, Detail::Extended), now)
+        .request(periodic(Owner::Connection(1), 500, EXTENDED), now)
         .unwrap();
     let first = collection.start_due(now).unwrap();
     let later = now + ms(10);
@@ -296,7 +310,7 @@ fn history_starts_without_backfill_and_records_only_accepted_aggregates_and_gaps
         .request(
             Demand {
                 source: other_source,
-                ..periodic(Owner::Core, 500, Detail::Summary)
+                ..periodic(Owner::Core, 500, SUMMARY)
             },
             suspended_at,
         )
@@ -343,7 +357,7 @@ fn history_starts_without_backfill_and_records_only_accepted_aggregates_and_gaps
 fn history_is_shared_then_released_by_its_last_live_history_owner() {
     let mut collection = collection();
     let now = Instant::now();
-    let demand = |owner| periodic(owner, 500, Detail::Summary);
+    let demand = |owner| periodic(owner, 500, SUMMARY);
     let first = collection
         .request(demand(Owner::Connection(1)), now)
         .unwrap();
@@ -390,7 +404,7 @@ fn history_is_bounded_by_count_age_and_shared_memory_budget() {
     let mut collection = collection();
     let now = Instant::now();
     let live = collection
-        .request(periodic(Owner::Core, 100, Detail::Summary), now)
+        .request(periodic(Owner::Core, 100, SUMMARY), now)
         .unwrap();
     collection.retain_history(live, now).unwrap();
     for tick in 0..=300 {
@@ -414,7 +428,7 @@ fn history_is_bounded_by_count_age_and_shared_memory_budget() {
     for index in 1..MAX_SOURCES as u16 {
         let source = SourceId(index);
         collection.register(source, ms(100)).unwrap();
-        let mut demand = periodic(Owner::Core, 100, Detail::Summary);
+        let mut demand = periodic(Owner::Core, 100, SUMMARY);
         demand.source = source;
         let id = collection.request(demand, now).unwrap();
         let prior_bytes = collection.history_bytes();
@@ -440,7 +454,7 @@ fn one_shots_cannot_start_a_history_ring() {
                 cadence: Cadence::Once {
                     deadline: now + ms(500),
                 },
-                ..periodic(Owner::Core, 500, Detail::Summary)
+                ..periodic(Owner::Core, 500, SUMMARY)
             },
             now,
         )
