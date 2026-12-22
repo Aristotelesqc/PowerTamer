@@ -364,7 +364,7 @@ Label [area:core](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissu
 | [#432](https://github.com/Aristotelesqc/PowerTamer/issues/432) Tray: right-click context menu stalls up to 500 ms waiting for Task Scheduler autostart query | backlog | — | — | — | bug |
 | [#434](https://github.com/Aristotelesqc/PowerTamer/issues/434) Tray: left-click fails to reliably focus window and lacks click-to-toggle minimize | backlog | — | — | — | bug |
 | [#448](https://github.com/Aristotelesqc/PowerTamer/issues/448) Tray Quit and WM\_CLOSE abort the release core (RefCell borrowed twice) | backlog | — | [#340](https://github.com/Aristotelesqc/PowerTamer/issues/340) | — | bug |
-| [#449](https://github.com/Aristotelesqc/PowerTamer/issues/449) Installed mock cores take no update.lock and mocks can launch during an install | backlog | — | [#180](https://github.com/Aristotelesqc/PowerTamer/issues/180) | — | bug |
+| [#449](https://github.com/Aristotelesqc/PowerTamer/issues/449) Installed mock cores take no update.lock and mocks can launch during an install | backlog | — | [#180](https://github.com/Aristotelesqc/PowerTamer/issues/180) | [#442](https://github.com/Aristotelesqc/PowerTamer/pull/442) (draft) | bug |
 | [#450](https://github.com/Aristotelesqc/PowerTamer/issues/450) Updater: developer mode and channel switch | backlog | — | [#57](https://github.com/Aristotelesqc/PowerTamer/issues/57) | — | enhancement |
 | [#451](https://github.com/Aristotelesqc/PowerTamer/issues/451) Updater: revert and retained builds | backlog | — | [#57](https://github.com/Aristotelesqc/PowerTamer/issues/57) | — | enhancement |
 | [#452](https://github.com/Aristotelesqc/PowerTamer/issues/452) Updater: background check cadence and its setting | backlog | — | [#57](https://github.com/Aristotelesqc/PowerTamer/issues/57) | — | enhancement |
@@ -665,6 +665,7 @@ Label and link problems against the issue rules (docs/agents/issues-and-labels.m
 - [#399](https://github.com/Aristotelesqc/PowerTamer/issues/399): status:backlog but an open pull request names it.
 - [#400](https://github.com/Aristotelesqc/PowerTamer/issues/400): status:backlog but an open pull request names it.
 - [#408](https://github.com/Aristotelesqc/PowerTamer/issues/408): body names a parent (\#43) but GitHub has no sub-issue link.
+- [#449](https://github.com/Aristotelesqc/PowerTamer/issues/449): status:backlog but an open pull request names it.
 - [#461](https://github.com/Aristotelesqc/PowerTamer/issues/461): sub-issue of \#459 but its body has no `Parent #459` line.
 - [#462](https://github.com/Aristotelesqc/PowerTamer/issues/462): sub-issue of \#459 but its body has no `Parent #459` line.
 - [#463](https://github.com/Aristotelesqc/PowerTamer/issues/463): sub-issue of \#459 but its body has no `Parent #459` line.
