@@ -463,6 +463,11 @@ pwrtmr open [<page>]
 
 ### 8. Command grammar, output and exit codes
 
+*Extended on 2026-12-22 by [ADR 0042](0042-pwrtmr-hardware-and-signals.md#decision): a
+`hardware` command reads `hardware.describe` online only; `watch` takes `--signals`, `--interval`
+and `--per-core` to select telemetry signals, with the reason `no_signal_accepted` (exit 5) and
+`status=unsupported reason=no_telemetry` (exit 13). Every other rule of this section stands.*
+
 ```text
 pwrtmr [global options] <command> [arguments]
 ```
