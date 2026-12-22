@@ -11,6 +11,11 @@
   [ADR 0027](0027-developer-mode-gates-channel-switching.md)
 - Issues: #57, #352, #353, #355, #366
 
+*Amended by [ADR 0038](0038-resident-update-lock-transition.md#1-two-lock-separation)
+(2026-12-22) for §1 only: a check is refused with `update_in_progress` while an install drains,
+swaps or rolls back (locally while the core is `updating_draining`, across sessions while
+`staging.lock` or the exclusive `update.lock` is held), not only while the exclusive lock is held.*
+
 ## Context
 
 The offline base of the updater (#351, PR #362) implements the

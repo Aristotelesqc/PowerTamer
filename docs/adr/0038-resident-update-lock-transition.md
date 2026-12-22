@@ -1,7 +1,8 @@
 # ADR 0038: Two-phase resident update lock transition and UI participation
 
-- Status: proposed
+- Status: accepted
 - Date: 2026-12-21
+- Accepted: 2026-12-22
 - Amends: [ADR 0009](0009-releases-channels-updater.md#3-signed-native-auto-updater) §3 (resident-initiated swap lock transition, step 1/3 ordering, and non-blocking exception to lock order); [ADR 0035](0035-command-line-client.md#5-quit) §5 (the updater stops the core before it takes the exclusive `update.lock`, and which quit requests join an updater-owned stop); [ADR 0036](0036-updater-staged-build-and-capability-names.md#1-a-check-may-run-while-a-build-is-staged) §1 (a check is refused during an install's drain, swap or rollback, not only while the exclusive lock is held); [ADR 0025](0025-update-modes-pinning-downgrade.md#4-restart-of-the-core-after-any-install-result) §4 (the updater does not restart the core after an explicit user quit that abandons the install, and one residual lock case in which the core can stay stopped, §3 below)
 - Builds on: [ADR 0009](0009-releases-channels-updater.md), [ADR 0025](0025-update-modes-pinning-downgrade.md), [ADR 0028](0028-in-app-mock-launcher.md), [ADR 0029](0029-pr-mock-preview-launcher.md), [ADR 0034](0034-update-in-installer-folder.md), [ADR 0035](0035-command-line-client.md), [ADR 0036](0036-updater-staged-build-and-capability-names.md)
 - Issues: #57, #353, #354, #449

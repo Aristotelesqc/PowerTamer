@@ -102,6 +102,16 @@ manifest `update_archive_invalid`, and the publication workflow refuses to sign 
 failure while downloading or staging is `update_disk_full` or `update_file_error`, and the
 updater does not read `SHA256SUMS.txt`, which is published for manual downloads (ADR 0036 §4). Every other
 §3 rule stands.*
+*Amended by [ADR 0038](0038-resident-update-lock-transition.md#3-two-phase-resident-install-transition)
+(2026-12-22): in §3, a resident-initiated install no longer takes the exclusive `update.lock` at
+step 1. Under `updates\staging.lock` and its shared lease, the core drains, re-checks admission
+and runs the step 3 quit routine first; only then does it drop its shared lease and take the
+exclusive one without blocking (100 ms for the UI's handle to close), and on any refusal it takes
+the shared lease back within 5 s or logs `update_lock_lost` and exits. `powertamer-ui.exe` and
+installed mocks hold a shared `update.lock`. A supervisor that does not ACK is ended through its
+own process handle, and `update-tx.json` is removed only once its exit or the release of the lock
+is proven. The strict lock order has one non-blocking exception (ADR 0038 §4). Every other §3 rule
+stands.*
 
 ## Decision
 
