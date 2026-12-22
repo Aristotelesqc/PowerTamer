@@ -132,29 +132,38 @@ marks a change that is accepted but not yet in effect.
   in the core and `@fluent/bundle` in the window. CI checks syntax, key sets and message
   signatures; only a language other than English and French may lack messages. A missing message
   falls back to English, then to the key, without crashing. The user's language choice, else the
-  Windows UI language, selects the catalog by BCP 47 matching; the core applies a change without
-  restart.
+  Windows language list in order, selects the catalog by BCP 47 matching; the core applies a change
+  without restart.
   [ADR 0010](0010-message-catalogs.md#decision)
 - Every script and direction is in scope: no code, layout or check assumes left to right, the Latin
   alphabet, spaces between words or two plural forms. A right-to-left language is offered only once
   the window (#486), the core's texts (#490) and the tray menu (#491) handle it; `pwrtmr` help stays
   in English for it until its console output is checked.
   [ADR 0043 §1](0043-any-script-and-lagging-translations.md#1-languages-in-scope)
-- A catalog other than English and French may lack messages: each is shown in English, CI reports the
-  share and never fails for it. A syntax error, an unknown message or a different signature still
-  fails; an English change that would cause one deletes the message from the lagging catalogs. Stable
-  builds list such a language from 90 % of their messages, and following Windows considers listed
-  languages only; a user who chose one keeps it below that. Dev-channel and local builds also list
-  the languages that are not ready, marked as incomplete and used only when chosen.
+- A catalog other than English and French may lack messages: each is shown in English, CI reports
+  the share and never fails for it. In the window, visible text shown in English for a missing
+  message carries `lang="en"` and `dir="ltr"`. A syntax error, a message English does not have or a
+  different signature still fails in every language. A pull request that removes an English message,
+  or changes its arguments or its meaning, deletes that message from the lagging catalogs.
   [ADR 0043 §2](0043-any-script-and-lagging-translations.md#2-other-languages-may-lag)
-- Matching completes a tag with its likely script and never exchanges two scripts. A choice without
-  a catalog gives English. The window, the core and `pwrtmr` give the same answer.
+- Stable builds list such a language once at least 90 % of the messages shipped in stable builds are
+  translated; that the count excludes mock and development messages is still to be verified (#493).
+  Following Windows considers listed languages only. A language the user chose stays in use below
+  the threshold, so its catalog stays in the build. Dev-channel and local builds also list languages
+  that are not ready (below the threshold, or right to left before the conditions above are met),
+  marked as incomplete and used only when chosen.
+  [ADR 0043 §2](0043-any-script-and-lagging-translations.md#2-other-languages-may-lag)
+- Matching completes a tag with its likely script, then takes the exact tag, else a catalog with the
+  same language and script. It never exchanges two scripts. When following Windows, the next
+  language of the list is tried, then English. A choice without a catalog gives English. The window,
+  the core and `pwrtmr` give the same answer.
   [ADR 0043 §3](0043-any-script-and-lagging-translations.md#3-matching-a-language)
-- The direction comes from the script of the catalog in use. Drawings of physical space, gauges,
-  plotted axes, icons that do not show a direction, identifiers, paths and commands do not mirror. In
-  the window, a name from the system or the user keeps its own direction. On a Win32 surface,
-  isolation marks are used for right-to-left languages only, once proven invisible there; where they
-  show, the name goes on its own line or is left out.
+- The direction comes from the script of the catalog in use, never from a list of languages in code.
+  The interface mirrors as a whole, except drawings of physical space, gauges, plotted axes, icons
+  that do not show a direction, identifiers, paths and commands. In the window, a name from the
+  system or the user keeps its own direction. On a Win32 surface, isolation marks are used for
+  right-to-left languages only, once proven invisible there; where they show, the name goes on its
+  own line or is left out.
   [ADR 0043 §§4–5](0043-any-script-and-lagging-translations.md#4-direction)
 - Pseudo-languages check the interface without translations. They are development tools that
   RenderRail supplies for any host project, never offered to users.

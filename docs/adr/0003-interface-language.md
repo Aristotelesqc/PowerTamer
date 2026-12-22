@@ -62,8 +62,9 @@ still fails in every language. The other checks stand.*
 ### Runtime
 
 *Extended by [ADR 0043](0043-any-script-and-lagging-translations.md#3-matching-a-language)
-(2026-12-22): locale resolution also takes the script into account and considers listed languages
-when following Windows.*
+(2026-12-22): locale resolution also takes the script into account and, when following Windows, tries
+the listed languages in the order of the Windows list. A shipped catalog other than English and
+French may lack messages, so the runtime fallback also serves shipped catalogs.*
 
 - **The core stays language-neutral on the wire.** It sends codes and data (tier-change causes,
   error codes, values with units), never sentences; the settings window maps codes to messages.
