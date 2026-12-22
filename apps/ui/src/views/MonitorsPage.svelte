@@ -181,7 +181,7 @@
     <SettingsExpander title={t('monitors-details')} expanded={remembered.detailsOpen}
       onRequestExpanded={(value) => { remembered.detailsOpen = value; }}>
       <dl class="facts u-tabular">
-        {#each detailsOf(selected) as [name, value] (name)}
+        {#each detailsOf(selected) as [name, value], i (i)}
           <div class="fact"><dt>{name}</dt><dd>{value}</dd></div>
         {/each}
       </dl>
