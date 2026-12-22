@@ -127,6 +127,11 @@ jobs:
         env:
           CARGO_TARGET_DIR: ${{ github.workspace }}/target
         run: cargo test --locked --release -p pwrtmr offline::tests::standalone_release_round_trip -- --ignored --exact
+      - name: Repeat the tests with a third language
+        run: |
+          python scripts/add-third-language.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked --workspace
 
   ui:
     needs: changes
@@ -194,6 +199,13 @@ jobs:
         run: cargo test --manifest-path apps/ui/src-tauri/Cargo.toml --locked
       - name: Build Windows executable
         run: pnpm --dir apps/ui exec tauri build --no-bundle '--' --locked
+      - name: Repeat the tests with a third language
+        run: |
+          python scripts/add-third-language.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          pnpm --dir apps/ui run test:frontend
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --manifest-path apps/ui/src-tauri/Cargo.toml --locked
 
   icons:
     needs: changes

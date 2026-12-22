@@ -1,0 +1,42 @@
+# The one rule that picks a language, checked in Rust and in TypeScript (#484).
+# These catalogs exist for the cases only. A line gives a Windows list, then the catalog it must get.
+catalogs: en fr pt-AO pt-BR pt-PT sr-Cyrl sr-Latn zh-Hans zh-Hant
+
+en-GB = en
+fr = fr
+fr-CA = fr
+FR-Latn-CA = fr
+fr_CA = fr
+
+# A missing script is the likely one for the region.
+zh-CN = zh-Hans
+zh-SG = zh-Hans
+zh = zh-Hans
+zh-TW = zh-Hant
+zh-HK = zh-Hant
+zh-Hant-CN = zh-Hant
+sr = sr-Cyrl
+sr-ME = sr-Latn
+sr-Latn = sr-Latn
+sr-Cyrl-ME = sr-Cyrl
+
+# The exact tag, else the likely region.
+pt-PT = pt-PT
+pt-BR = pt-BR
+pt = pt-BR
+pt-MZ = pt-BR
+
+# A script without a catalog is not replaced by another one.
+fr-Cyrl = none
+
+# No catalog, or not a language tag.
+de-DE = none
+invalid! = none
+??? = none
+fr-CA! = none
+
+# The first language of the list that has a catalog.
+de-DE fr-CA en-US = fr
+de-DE en-GB fr-FR = en
+invalid! zh-TW en-US = zh-Hant
+de-DE ja-JP = none

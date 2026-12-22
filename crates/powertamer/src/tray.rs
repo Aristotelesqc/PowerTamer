@@ -770,7 +770,7 @@ pub(crate) mod tests {
                 Some("tray-status-keep-awake-release-pending"),
             ]
         );
-        for locale in ["en", "fr"] {
+        for locale in crate::i18n::Catalog::all().map(crate::i18n::Catalog::tag) {
             let text =
                 |key: &str| crate::i18n::tray_text(key, Some(locale), |_, code| panic!("{code}"));
             let lines = |product: String| {

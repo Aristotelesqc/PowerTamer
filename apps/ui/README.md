@@ -97,8 +97,8 @@ selected page when reconnecting. Reconnect reads fresh values before accepting a
 
 - **Status** (Home in the navigation pane) shows the reported observations and effective tier/control as text, with a separate
   line for applied-setting evidence. Unknown observations stay unknown.
-- **General** (Settings in the navigation pane) offers the Windows language or the two shipped
-  catalog languages, and preserves any other language tag reported by the core. It also sets the
+- **General** (Settings in the navigation pane) offers the Windows language or any language with a
+  catalog, each under its own name, and preserves any other tag reported by the core. It also sets the
   window theme (follow Windows, light or dark). Tray icon visibility follows the reported value and
   write capability. An unavailable row explains that the contract has no startup setting.
 - **Keep-awake** shows the preference and the separately reported detections of competing tools.

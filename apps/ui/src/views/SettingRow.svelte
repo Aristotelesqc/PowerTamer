@@ -6,9 +6,10 @@
   import Select from '../components/Select.svelte';
   import SettingsCard from '../components/SettingsCard.svelte';
   import ToggleSwitch from '../components/ToggleSwitch.svelte';
-  import { formatNumber, t } from '../i18n.svelte';
+  import { catalogLanguages, formatNumber, t } from '../i18n.svelte';
+  import { languageName } from '../languages';
   import { canRebaseDraft, type PatchSetting, type SectionSnapshot } from '../section-client';
-  import { languageKey, languages, readOnlyReason, reasonKey } from './section-presentation';
+  import { readOnlyReason, reasonKey } from './section-presentation';
 
   type Field =
     | { kind: 'switch' | 'language'; action: string }
@@ -38,6 +39,10 @@
     snapshot.desired_settings.profile_id === 'baseline');
   const choice = $derived(typeof value === 'string' ? value : undefined);
   const inheritedLanguage = ':inherit';
+  const languages = ['system', ...catalogLanguages];
+  // Each language keeps its own name, so that someone who cannot read the current one finds theirs.
+  const languageLabel = (language: string) =>
+    language === 'system' ? t('general-language-system') : languageName(language);
   const chosenLanguage = $derived(baselineOverride ? (choice ?? '') : inheritedLanguage);
   const options = $derived([
     {
@@ -46,14 +51,13 @@
         ? t('general-language-inherited', { language: formatValue(choice) })
         : t('general-language-inherit'),
     },
-    ...(choice !== undefined && !languageKey(choice) ? [{ value: choice, label: choice, disabled: true }] : []),
-    ...languages.map((language) => ({ value: language, label: t(`general-language-${language}`) })),
+    ...(choice !== undefined && !languages.includes(choice) ? [{ value: choice, label: choice, disabled: true }] : []),
+    ...languages.map((language) => ({ value: language, label: languageLabel(language) })),
   ]);
 
   function formatValue(value: unknown): string {
     if (typeof value === 'string') {
-      const key = languageKey(value);
-      return key ? t(key) : value;
+      return languages.includes(value) ? languageLabel(value) : value;
     }
     if (typeof value === 'boolean') return t(value ? 'ui-on' : 'ui-off');
     if (typeof value === 'number') return formatNumber(value, bounded?.unit);

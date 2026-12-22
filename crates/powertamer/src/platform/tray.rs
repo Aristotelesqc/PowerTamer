@@ -874,7 +874,7 @@ mod tests {
     fn mock_menu_labels_are_translated_and_keep_access_keys() {
         let logger = Logger::mock_stderr();
         let state = TrayState::for_mock(true, crate::tray::Badge::None, false);
-        for locale in ["en", "fr"] {
+        for locale in crate::i18n::Catalog::all().map(crate::i18n::Catalog::tag) {
             let adapter = Adapter::new_mock(
                 std::ptr::null_mut(),
                 &logger,

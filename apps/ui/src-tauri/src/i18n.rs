@@ -1,88 +1,32 @@
-use std::ptr::null_mut;
-
 use fluent_bundle::{FluentArgs, FluentBundle, FluentResource};
-use windows_sys::Win32::Globalization::{GetUserPreferredUILanguages, MUI_LANGUAGE_NAME};
+use powertamer_contracts::catalog_files;
+use powertamer_contracts::language::{Catalog as Language, CatalogFiles, windows_ui_language};
 
+const UI: CatalogFiles = catalog_files!("ui.ftl");
 #[cfg(powertamer_mock)]
-const EN: &str = concat!(
-    include_str!("../../../../locales/en/ui.ftl"),
-    "\n",
-    include_str!("../../../../locales/en/ui-mock.ftl")
-);
-#[cfg(powertamer_mock)]
-const FR: &str = concat!(
-    include_str!("../../../../locales/fr/ui.ftl"),
-    "\n",
-    include_str!("../../../../locales/fr/ui-mock.ftl")
-);
-#[cfg(not(powertamer_mock))]
-const EN: &str = include_str!("../../../../locales/en/ui.ftl");
-#[cfg(not(powertamer_mock))]
-const FR: &str = include_str!("../../../../locales/fr/ui.ftl");
+const UI_MOCK: CatalogFiles = catalog_files!("ui-mock.ftl");
 
 pub fn display_language() -> String {
-    preferred_ui_language().unwrap_or_else(|| "en".to_owned())
-}
-
-fn preferred_ui_language() -> Option<String> {
-    let mut count = 0;
-    let mut length = 0;
-    // SAFETY: With a null buffer, Windows only writes the count and required UTF-16 length.
-    let result = unsafe {
-        GetUserPreferredUILanguages(MUI_LANGUAGE_NAME, &mut count, null_mut(), &mut length)
-    };
-    if result == 0 || length == 0 {
-        return None;
-    }
-
-    let mut languages = vec![0; length as usize];
-    // SAFETY: The buffer has the number of writable UTF-16 elements given to Windows.
-    let result = unsafe {
-        GetUserPreferredUILanguages(
-            MUI_LANGUAGE_NAME,
-            &mut count,
-            languages.as_mut_ptr(),
-            &mut length,
-        )
-    };
-    if result == 0 || count == 0 {
-        return None;
-    }
-
-    preferred_supported_language(languages.get(..length as usize)?)
-}
-
-fn preferred_supported_language(languages: &[u16]) -> Option<String> {
-    languages
-        .split(|&unit| unit == 0)
-        .take_while(|language| !language.is_empty())
-        .filter_map(|language| String::from_utf16(language).ok())
-        .find(|tag| {
-            let primary = tag.split('-').next().unwrap_or_default();
-            primary.eq_ignore_ascii_case("en") || primary.eq_ignore_ascii_case("fr")
-        })
+    windows_ui_language().unwrap_or_else(|| Language::ENGLISH.tag().to_owned())
 }
 
 pub struct Catalog {
+    chosen: Option<FluentBundle<FluentResource>>,
     english: Option<FluentBundle<FluentResource>>,
-    french: Option<FluentBundle<FluentResource>>,
 }
 
 impl Catalog {
     pub fn new(language: &str) -> Self {
-        let french = language
-            .split('-')
-            .next()
-            .filter(|primary| primary.eq_ignore_ascii_case("fr"))
-            .and_then(|_| bundle("fr", FR));
         Self {
-            english: bundle("en", EN),
-            french,
+            chosen: Language::matching(language)
+                .filter(|&language| language != Language::ENGLISH)
+                .and_then(bundle),
+            english: bundle(Language::ENGLISH),
         }
     }
 
     pub fn format(&self, key: &str, args: Option<&FluentArgs<'_>>) -> String {
-        [&self.french, &self.english]
+        [&self.chosen, &self.english]
             .into_iter()
             .flatten()
             .find_map(|bundle| {
@@ -99,10 +43,18 @@ impl Catalog {
     }
 }
 
-fn bundle(locale: &str, source: &str) -> Option<FluentBundle<FluentResource>> {
+fn source(language: Language) -> String {
+    let source = language.text(&UI).to_owned();
+    #[cfg(powertamer_mock)]
+    let source = source + "\n" + language.text(&UI_MOCK);
+    source
+}
+
+fn bundle(language: Language) -> Option<FluentBundle<FluentResource>> {
+    let locale = language.tag();
     let mut bundle = FluentBundle::new(vec![locale.parse().ok()?]);
     bundle.set_use_isolating(false);
-    let resource = FluentResource::try_new(source.to_owned()).unwrap_or_else(|(resource, _)| {
+    let resource = FluentResource::try_new(source(language)).unwrap_or_else(|(resource, _)| {
         eprintln!("UI_CATALOG_INVALID: {locale}");
         resource
     });
@@ -117,30 +69,6 @@ mod tests {
     use super::*;
     use fluent_syntax::ast;
     use std::collections::{BTreeMap, BTreeSet};
-
-    #[test]
-    fn preferred_language_skips_unsupported_catalogs() {
-        let languages: Vec<_> = "de-DE\0fr-CA\0\0".encode_utf16().collect();
-        assert_eq!(
-            preferred_supported_language(&languages).as_deref(),
-            Some("fr-CA")
-        );
-    }
-
-    #[test]
-    fn preferred_language_preserves_supported_order() {
-        let languages: Vec<_> = "EN-GB\0fr-CA\0\0".encode_utf16().collect();
-        assert_eq!(
-            preferred_supported_language(&languages).as_deref(),
-            Some("EN-GB")
-        );
-    }
-
-    #[test]
-    fn preferred_language_returns_none_without_a_supported_catalog() {
-        let languages: Vec<_> = "de-DE\0ja-JP\0\0".encode_utf16().collect();
-        assert_eq!(preferred_supported_language(&languages), None);
-    }
 
     type Signature<'a> = BTreeMap<(&'a str, Option<&'a str>), Option<BTreeSet<&'a str>>>;
 
@@ -229,18 +157,26 @@ mod tests {
     #[test]
     fn mock_window_identity_matches_the_build_channel() {
         let key = "ui-window-title-simulated";
-        for locale in ["en", "fr"] {
+        for language in Language::all() {
             assert_eq!(
-                Catalog::new(locale).format(key, None) != key,
+                Catalog::new(language.tag()).format(key, None) != key,
                 cfg!(powertamer_mock)
             );
         }
     }
 
     #[test]
-    fn english_and_french_share_ui_keys_and_placeholders() {
-        let english = signature("en", EN);
-        assert_eq!(english, signature("fr", FR));
+    fn every_catalog_has_the_ui_keys_and_placeholders_of_english() {
+        let source_text = source(Language::ENGLISH);
+        let english = signature("en", &source_text);
+        for language in Language::all() {
+            assert_eq!(
+                english,
+                signature(language.tag(), &source(language)),
+                "{}",
+                language.tag()
+            );
+        }
         assert_eq!(
             english.get(&("ui-webview-unsupported", None)),
             Some(&Some(BTreeSet::from(["minimum"])))
