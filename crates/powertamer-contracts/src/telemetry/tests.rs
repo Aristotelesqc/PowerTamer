@@ -235,7 +235,7 @@ fn units_are_checked() {
     let both = SignalValues::GpuTemperature(Some(vec![AdapterTemperature {
         luid: format_luid(0, 1),
         celsius: Some(40.0),
-        reason: Some("idle_hybrid_adapter".into()),
+        reason: Some("hybrid_adapter_withheld".into()),
     }]));
     assert_eq!(
         reading(ReadingState::Fresh, None, both).validate(),

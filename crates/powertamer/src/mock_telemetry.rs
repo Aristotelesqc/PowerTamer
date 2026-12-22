@@ -18,7 +18,7 @@ pub(crate) enum TelemetryScenario {
     /// Every signal fresh.
     Normal,
     /// Each non-fresh state once: frequency unavailable, engines incomplete, counts stale, the
-    /// dedicated adapter's temperature withheld as on an idle hybrid laptop (ADR 0041).
+    /// dedicated adapter's temperature withheld as on a hybrid laptop (ADR 0041).
     Degraded,
 }
 
@@ -261,7 +261,7 @@ pub(crate) fn sample(
                     AdapterTemperature {
                         luid: format_luid(DEDICATED.0, DEDICATED.1),
                         celsius: None,
-                        reason: Some("idle_hybrid_adapter".into()),
+                        reason: Some("hybrid_adapter_withheld".into()),
                     }
                 } else {
                     AdapterTemperature {
@@ -376,7 +376,7 @@ mod tests {
             .unwrap();
         match &temperature.data {
             SignalValues::GpuTemperature(Some(adapters)) => {
-                assert_eq!(adapters[0].reason.as_deref(), Some("idle_hybrid_adapter"));
+                assert_eq!(adapters[0].reason.as_deref(), Some("hybrid_adapter_withheld"));
             }
             other => panic!("{other:?}"),
         }

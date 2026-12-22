@@ -308,7 +308,7 @@ pub struct AdapterMemoryUse {
     pub shared_used_bytes: Option<u64>,
 }
 
-/// One adapter's temperature, or the reason it has none (`idle_hybrid_adapter`, ...).
+/// One adapter's temperature, or the reason it has none (`hybrid_adapter_withheld`, ...).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct AdapterTemperature {
     pub luid: String,
