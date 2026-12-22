@@ -890,7 +890,7 @@ impl WindowContext<'_> {
                 .quit
                 .admit_local(crate::quit::QuitRequest::unclassified_wm_close());
         }
-        let mut decision = self.core.borrow().quit.decide(outcome);
+        let decision = self.core.borrow().quit.decide(outcome);
 
         // Commits the exit after the quit routine: answers joined requests, tears down and
         // leaves the message loop. The staged build stays unless a supervisor took over.
@@ -898,6 +898,10 @@ impl WindowContext<'_> {
             {
                 let mut core = self.core.borrow_mut();
                 let mut observer = self.observer.borrow_mut();
+                // A user quit that won over the updater restores the lighting (ADR 0032 §6).
+                if decision.restore_lighting {
+                    observer.on_user_quit();
+                }
                 observer.on_quit_commit();
                 let _ = core.handle_observation(self.logger, Observation::Close);
                 let _ = core
@@ -963,18 +967,15 @@ impl WindowContext<'_> {
             Phase2Outcome::AbortedKeepRunning(mut refusal) => {
                 refusal.quit_outcome = Some(outcome);
                 // A user quit held during Phase 2 now exits as one before Phase 2 would,
-                // keeping the staged build (ADR 0038 §3, D2).
-                let held = self.core.borrow().quit.take_held_quit();
-                let held_exits = match held {
-                    crate::quit::HeldQuit::Plain => true,
-                    crate::quit::HeldQuit::Clean => {
-                        outcome.permits(crate::quit::Requirement::Clean)
-                    }
-                    crate::quit::HeldQuit::None => false,
-                };
-                if held_exits {
+                // keeping the staged build (ADR 0038 §3, D2). Bound first: the borrow must end
+                // before `commit_exit` borrows `core` mutably (#448).
+                let held_exit = self
+                    .core
+                    .borrow()
+                    .quit
+                    .end_phase2_recovered(decision, outcome);
+                if let Some(decision) = held_exit {
                     let _ = handoff.reply.send(HandoffResult::Refused(refusal));
-                    decision.exit = true;
                     commit_exit(decision);
                     drop(handoff.staging_lease);
                     return 0;
@@ -982,7 +983,6 @@ impl WindowContext<'_> {
                 {
                     let mut core = self.core.borrow_mut();
                     let mut observer = self.observer.borrow_mut();
-                    core.quit.rollback_finishing_to_idle(decision, outcome);
                     observer.on_quit_refused();
                     core.rearm_keep_awake_after_quit_refusal();
                     keep_awake_hook.on_refused();
@@ -1014,6 +1014,18 @@ impl WindowContext<'_> {
                         ("os_error", FieldValue::U64(os_error)),
                         ("holders", FieldValue::Str(&holders)),
                     ],
+                );
+                refusal.quit_outcome = Some(outcome);
+                let _ = handoff.reply.send(HandoffResult::Refused(refusal));
+                commit_exit(decision);
+                drop(handoff.staging_lease);
+            }
+            Phase2Outcome::ExitJournalUnreconciled(mut refusal) => {
+                // No process holds update.lock, but the journal is not this core's to remove:
+                // the next start reconciles it (ADR 0038 §3, ADR 0009 §3 step 6).
+                self.logger.error(
+                    "update_lock_lost",
+                    &[("cause", FieldValue::Str("journal_unreconciled"))],
                 );
                 refusal.quit_outcome = Some(outcome);
                 let _ = handoff.reply.send(HandoffResult::Refused(refusal));
@@ -2092,8 +2104,9 @@ fn handle_message(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESU
     dispatch_window_observation(ctx, hwnd, msg, obs)
 }
 
-/// Whether Windows queued a `WM_CLOSE` for `hwnd` while this thread was busy. Only posted messages
-/// are examined, so no sent message is dispatched and nothing re-enters the window procedure.
+/// Whether Windows queued a `WM_CLOSE` for `hwnd` while this thread was busy. The message stays
+/// queued. `PM_QS_POSTMESSAGE` asks for posted messages only; should Windows still dispatch a sent
+/// message here, no `RefCell` borrow is held by the caller.
 fn wm_close_queued(hwnd: HWND) -> bool {
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         PM_NOREMOVE, PM_QS_POSTMESSAGE, PeekMessageW,

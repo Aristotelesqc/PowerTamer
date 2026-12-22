@@ -258,23 +258,13 @@ struct State {
     phase2: Option<Phase2Hold>,
 }
 
-/// User quits held while Phase 2 runs.
+/// User quits held while Phase 2 runs. Only user quits are held (an installer stop is refused).
 #[derive(Debug)]
 struct Phase2Hold {
     receiver: tokio::sync::watch::Receiver<Option<CompletedQuit>>,
     barrier: Arc<FlushBarrier>,
     plain: bool,
     clean: bool,
-}
-
-/// The strongest user quit held during Phase 2, applied when Phase 2 recovers to running.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum HeldQuit {
-    None,
-    /// Only `require_clean` requests: the core exits only if the outcome is clean.
-    Clean,
-    /// A plain user quit: the core exits.
-    Plain,
 }
 
 #[derive(Debug, Default)]
@@ -370,11 +360,15 @@ impl Coordinator {
             });
         }
         if updater_attempt {
-            // A user quit wins before Phase 2: the install is abandoned.
+            // A user quit wins before Phase 2: the install is abandoned, and the stop is now the
+            // user's, so it restores the lighting like any user quit (ADR 0032 §6, ADR 0038 §3).
             if req.requirement == Requirement::Plain {
                 state.user_quit_joined = true;
             } else {
                 state.clean_quit_joined = true;
+            }
+            if let Phase::Restoring { user, .. } = &mut state.phase {
+                *user = true;
             }
         }
         match &mut state.phase {
@@ -470,13 +464,16 @@ impl Coordinator {
             && let Phase::Restoring {
                 updater_owned: true,
                 requirement,
+                user,
                 ..
             } = &mut state.phase
         {
             // A tray Quit or `WM_CLOSE` never runs the updater's handoff itself: the queued
             // `WM_APP_QUIT` does. It joins as a plain quit, so the install is abandoned before
-            // Phase 2 and the core exits (ADR 0038 §3, ADR 0005 §4).
+            // Phase 2 and the core exits (ADR 0038 §3, ADR 0005 §4). A tray Quit restores the
+            // lighting; an unclassified `WM_CLOSE` does not (ADR 0032 §6).
             *requirement = requirement.relax(req.requirement);
+            *user |= req.user_intent;
             state.user_quit_joined = true;
             return LocalAdmission::AlreadyRunning;
         }
@@ -637,33 +634,36 @@ impl Coordinator {
         joined
     }
 
-    /// Ends the Phase 2 hold when Phase 2 recovers to running and reports the strongest user quit
-    /// that arrived meanwhile. A plain one makes the core exit; a `require_clean` one makes it
-    /// exit only if the outcome is clean (ADR 0038 §3, D2).
-    pub fn take_held_quit(&self) -> HeldQuit {
-        let mut state = self.0.lock().unwrap_or_else(|p| p.into_inner());
-        match state.phase2.take() {
-            Some(hold) if hold.plain => HeldQuit::Plain,
-            Some(hold) if hold.clean => HeldQuit::Clean,
-            _ => HeldQuit::None,
-        }
-    }
-
-    /// Rolls back a `Finishing` decision to `Idle` when Phase 2 of the two-phase updater handoff
-    /// fails before spawning the supervisor and shared `update.lock` is re-acquired (ADR 0038).
-    pub fn rollback_finishing_to_idle(&self, decision: Decision, outcome: Outcome) {
+    /// Ends Phase 2 when it recovered to running, in one locked step so no quit falls between the
+    /// hold and the return to `Idle` (ADR 0038 §3, D2). A held plain user quit, or a held
+    /// `require_clean` one with a clean outcome, makes the core exit: the decision is returned
+    /// for the window thread to commit, restoring the lighting as a user quit does. Otherwise
+    /// the coordinator returns to `Idle` and answers every held request as not exiting.
+    pub fn end_phase2_recovered(
+        &self,
+        mut decision: Decision,
+        outcome: Outcome,
+    ) -> Option<Decision> {
         {
             let mut state = self.0.lock().unwrap_or_else(|p| p.into_inner());
+            let exits = state.phase2.take().is_some_and(|hold| {
+                hold.plain || (hold.clean && outcome.permits(Requirement::Clean))
+            });
+            if exits {
+                debug_assert!(decision.exit, "Phase 2 runs only after an exit decision");
+                decision.restore_lighting = true;
+                return Some(decision);
+            }
             state.phase = Phase::Idle;
             state.updating_draining = false;
             state.user_quit_joined = false;
             state.clean_quit_joined = false;
-            state.phase2 = None;
         }
         let _ = decision.replies.send(Some(CompletedQuit {
             outcome,
             exiting: false,
         }));
+        None
     }
 }
 
@@ -998,8 +998,11 @@ mod tests {
         assert!(!decision.user_quit_joined);
         assert!(coordinator.quitting());
 
-        coordinator.rollback_finishing_to_idle(decision, clean());
-        assert_eq!(coordinator.take_held_quit(), HeldQuit::None);
+        assert!(
+            coordinator
+                .end_phase2_recovered(decision, clean())
+                .is_none()
+        );
         assert!(!coordinator.updating_draining());
         assert!(!coordinator.quitting());
         assert_eq!(coordinator.pipe_quit_availability(), Ok(()));
@@ -1026,8 +1029,8 @@ mod tests {
         let decision = coordinator.decide(unclean());
         assert!(decision.exit);
         assert!(decision.user_quit_joined);
-        // Maintenance lighting: the updater initiated the stop (ADR 0035 §5, ADR 0032 §6).
-        assert!(!decision.restore_lighting);
+        // The stop is now the user's quit: it restores the lighting (ADR 0032 §6, ADR 0038 §3).
+        assert!(decision.restore_lighting);
     }
 
     #[test]
@@ -1145,8 +1148,8 @@ mod tests {
             .unwrap();
         let decision = coordinator.decide(unclean());
         assert!(decision.exit && decision.user_quit_joined);
-        // The updater initiated the stop: its lighting intent stays (ADR 0038 §3).
-        assert!(!decision.restore_lighting);
+        // A user quit won, so the lighting is restored (ADR 0032 §6, ADR 0038 §3).
+        assert!(decision.restore_lighting);
         assert!(coordinator.finish_and_flush(decision, Duration::ZERO));
         let done = plain.receiver.borrow().unwrap();
         assert!(done.exiting && done.outcome.permits(plain.requirement));
@@ -1188,32 +1191,83 @@ mod tests {
     }
 
     #[test]
-    fn a_quit_held_during_phase2_is_reported_when_phase2_recovers() {
-        for (params, expected) in [
-            (None, HeldQuit::None),
-            (Some(clean_quit()), HeldQuit::Clean),
-            (Some(QuitParams::default()), HeldQuit::Plain),
-        ] {
+    fn phase2_recovery_exits_for_a_held_user_quit_and_otherwise_returns_to_idle() {
+        // (held request, outcome of the quit routine, core exits)
+        let cases = [
+            (None, clean(), false),
+            (Some(QuitParams::default()), unclean(), true),
+            (Some(clean_quit()), clean(), true),
+            // Swap-safe but not clean: the conditional request is refused and the core runs on.
+            (Some(clean_quit()), unclean(), false),
+        ];
+        for (params, outcome, exits) in cases {
             let coordinator = Coordinator::default();
-            let _wait = coordinator.request_updater(false, |_| true).unwrap();
+            let _wait = coordinator.request_updater(true, |_| true).unwrap();
             assert!(coordinator.begin_run(1));
-            let decision = coordinator.decide(clean());
+            coordinator.set_updating_draining(true);
+            let decision = coordinator.decide(outcome);
+            assert!(decision.exit, "Phase 2 starts");
+            assert!(!decision.restore_lighting, "the updater initiated the stop");
             let ticket = params.map(|params| {
                 coordinator
                     .request_pipe(params, |_| panic!("a held quit posts nothing"))
                     .unwrap()
             });
-            assert_eq!(coordinator.take_held_quit(), expected);
-            if expected == HeldQuit::None {
-                coordinator.rollback_finishing_to_idle(decision, clean());
-                assert!(!coordinator.quitting());
-            } else {
-                // The window thread then exits as for a request before Phase 2.
-                let mut decision = decision;
-                decision.exit = true;
-                assert!(coordinator.finish_and_flush(decision, Duration::ZERO));
-                assert!(ticket.unwrap().receiver.borrow().unwrap().exiting);
+            match coordinator.end_phase2_recovered(decision, outcome) {
+                Some(decision) => {
+                    assert!(exits);
+                    // The stop is now the user's: it restores the lighting (ADR 0032 §6).
+                    assert!(decision.restore_lighting);
+                    // No quit falls between the hold and the exit.
+                    assert_eq!(
+                        coordinator.pipe_quit_availability(),
+                        Err("quit_in_progress")
+                    );
+                    assert!(coordinator.finish_and_flush(decision, Duration::ZERO));
+                    let ticket = ticket.unwrap();
+                    let done = ticket.receiver.borrow().unwrap();
+                    assert!(done.exiting && done.outcome.permits(ticket.requirement));
+                }
+                None => {
+                    assert!(!exits);
+                    assert!(!coordinator.quitting());
+                    assert!(!coordinator.updating_draining());
+                    if let Some(ticket) = ticket {
+                        let done = ticket.receiver.borrow().unwrap();
+                        assert!(!done.exiting);
+                        assert!(
+                            !done.outcome.permits(ticket.requirement),
+                            "restoration_not_clean"
+                        );
+                    }
+                }
             }
+        }
+    }
+
+    #[test]
+    fn a_user_quit_that_wins_over_the_updater_restores_the_lighting() {
+        for (local, restores) in [
+            (Some(QuitRequest::tray_quit()), true),
+            (Some(QuitRequest::unclassified_wm_close()), false),
+            (None, true),
+        ] {
+            let coordinator = Coordinator::default();
+            let _wait = coordinator.request_updater(false, |_| true).unwrap();
+            match local {
+                Some(req) => {
+                    assert_eq!(coordinator.admit_local(req), LocalAdmission::AlreadyRunning);
+                }
+                None => {
+                    let _ticket = coordinator
+                        .request_pipe(QuitParams::default(), |_| panic!("a join posts nothing"))
+                        .unwrap();
+                }
+            }
+            assert!(coordinator.begin_run(1));
+            let decision = coordinator.decide(unclean());
+            assert!(decision.exit && decision.user_quit_joined);
+            assert_eq!(decision.restore_lighting, restores);
         }
     }
 }

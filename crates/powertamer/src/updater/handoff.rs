@@ -217,6 +217,10 @@ pub(crate) enum Phase2Outcome {
         supervisor: UnresolvedSupervisor,
         session_end: bool,
     },
+    /// No process holds `update.lock` any more, but `update-tx.json` is past `Staging` or cannot
+    /// be read or removed, so the core keeps it and exits; the next start reconciles it (ADR 0009
+    /// §3 step 6). Logged as `update_lock_lost` with the cause `journal_unreconciled`.
+    ExitJournalUnreconciled(InstallRefusal),
 }
 
 /// Executes Phase 2 on the window thread after worker drain and `powertamer-ui.exe` exit.
@@ -388,7 +392,8 @@ fn resolve_unacked_supervisor(
     };
     if !resumable || tx::recover_incomplete_tx(&inputs.data_dir, &inputs.install_dir).is_err() {
         drop(exclusive);
-        return unresolved(refusal, supervisor, false);
+        drop(supervisor);
+        return Phase2Outcome::ExitJournalUnreconciled(refusal);
     }
     drop(exclusive);
     match reacquire_shared_with(lock, SHARED_REACQUIRE_BUDGET, session_ending) {
@@ -1065,6 +1070,38 @@ mod tests {
         assert!(!tx::tx_path(&data).exists());
         assert!(slot.lock().unwrap().is_some());
         drop(slot);
+        let _ = fs::remove_dir_all(data);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_journal_that_cannot_be_reconciled_is_kept_when_an_unresolved_supervisor_is_gone() {
+        let data = temp_dir("phase2-unresolved-backing-up");
+        let exe = data.join("powertamer.exe");
+        fs::write(&exe, b"known-good-core").unwrap();
+        let lock = UpdateLock::open(&data);
+        let slot = Mutex::new(Some(lock.acquire_shared().unwrap()));
+        let inputs = owned_inputs(&data, &exe, "1.2.3");
+
+        let outcome = phase2_handoff_with(
+            &slot,
+            &lock,
+            &inputs,
+            false,
+            |_| false,
+            |_, v, _| Ok(fake_verified(v)),
+            |prepared, _, _| {
+                // The journal is no longer the `Staging` record this core wrote.
+                fs::write(&prepared.tx_file, b"{}").unwrap();
+                Err(SpawnFailure::Unresolved(
+                    UnresolvedSupervisor::without_handle("exit_wait_timed_out"),
+                ))
+            },
+            || false,
+        );
+        assert!(matches!(outcome, Phase2Outcome::ExitJournalUnreconciled(_)));
+        // Left for the next start's recovery under the exclusive lock (ADR 0009 §3 step 6).
+        assert!(tx::tx_path(&data).exists());
         let _ = fs::remove_dir_all(data);
     }
 
