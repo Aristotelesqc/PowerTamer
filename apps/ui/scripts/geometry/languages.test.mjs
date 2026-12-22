@@ -50,6 +50,7 @@ test('ja-XC has no Latin letter and no space between words', () => {
   assert.match(result, /\p{Script=Hangul}/u);
   assert.ok(result.endsWith('。'));
   assert.match(language('ja-XC').transform('Runs at 2.5 GHz'), /2\.5/);
+  assert.notEqual(language('ja-XC').transform('Light'), language('ja-XC').transform('Tiers'));
 });
 
 test('a text written in code or glued to a message is found; declared data is not', () => {
