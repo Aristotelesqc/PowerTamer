@@ -221,6 +221,7 @@ preview-harness-guide-access = Accessibilité
 preview-harness-guide-versions = Versions
 preview-harness-guide-shipped = livrée
 preview-harness-guide-parts = Construit avec
+preview-harness-guide-related = Composants liés
 preview-harness-family-action = Action
 preview-harness-family-input = Saisie
 preview-harness-family-container = Conteneur

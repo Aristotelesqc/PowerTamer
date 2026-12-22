@@ -20,28 +20,30 @@ export interface CatalogueEntry {
   versions?: readonly string[];
   // Other catalogue entries it is built from.
   parts?: readonly string[];
+  // Catalogue entries to weigh instead of or beside it.
+  related?: readonly string[];
 }
 
 export const CATALOGUE: readonly CatalogueEntry[] = [
-  { file: 'Button', id: 'button', family: 'action', lab: 'Button' },
-  { file: 'PopupMenu', id: 'popup-menu', family: 'action', lab: 'PopupMenu' },
-  { file: 'ToggleSwitch', id: 'toggle-switch', family: 'input', lab: 'ToggleSwitch' },
-  { file: 'Select', id: 'select', family: 'input', lab: 'Select' },
-  { file: 'Slider', id: 'slider', family: 'input', lab: 'Slider' },
-  { file: 'NumberInput', id: 'number-input', family: 'input', lab: 'NumberInput' },
-  { file: 'RadioGroup', id: 'radio-group', family: 'input', lab: 'RadioGroup', parts: ['radio-button'] },
-  { file: 'RadioButton', id: 'radio-button', family: 'input', lab: 'RadioGroup' },
-  { file: 'SettingsCard', id: 'settings-card', family: 'container', lab: 'SettingsCard', versions: ['v1', 'v2'] },
-  { file: 'SettingsExpander', id: 'settings-expander', family: 'container', lab: 'SettingsExpander' },
-  { file: 'DisclosureButton', id: 'disclosure-button', family: 'container', lab: 'Disclosure' },
-  { file: 'DisclosurePanel', id: 'disclosure-panel', family: 'container', lab: 'Disclosure' },
-  { file: 'InfoBar', id: 'info-bar', family: 'feedback', lab: 'InfoBar' },
+  { file: 'Button', id: 'button', family: 'action', lab: 'Button', related: ['popup-menu'] },
+  { file: 'PopupMenu', id: 'popup-menu', family: 'action', lab: 'PopupMenu', related: ['button'] },
+  { file: 'ToggleSwitch', id: 'toggle-switch', family: 'input', lab: 'ToggleSwitch', related: ['settings-card', 'radio-group'] },
+  { file: 'Select', id: 'select', family: 'input', lab: 'Select', related: ['radio-group'] },
+  { file: 'Slider', id: 'slider', family: 'input', lab: 'Slider', related: ['number-input'] },
+  { file: 'NumberInput', id: 'number-input', family: 'input', lab: 'NumberInput', related: ['slider'] },
+  { file: 'RadioGroup', id: 'radio-group', family: 'input', lab: 'RadioGroup', parts: ['radio-button'], related: ['select', 'toggle-switch'] },
+  { file: 'RadioButton', id: 'radio-button', family: 'input', lab: 'RadioGroup', related: ['radio-group'] },
+  { file: 'SettingsCard', id: 'settings-card', family: 'container', lab: 'SettingsCard', versions: ['v1', 'v2'], related: ['settings-expander', 'toggle-switch'] },
+  { file: 'SettingsExpander', id: 'settings-expander', family: 'container', lab: 'SettingsExpander', related: ['settings-card', 'disclosure-button'] },
+  { file: 'DisclosureButton', id: 'disclosure-button', family: 'container', lab: 'Disclosure', related: ['disclosure-panel', 'settings-expander'] },
+  { file: 'DisclosurePanel', id: 'disclosure-panel', family: 'container', lab: 'Disclosure', related: ['disclosure-button'] },
+  { file: 'InfoBar', id: 'info-bar', family: 'feedback', lab: 'InfoBar', related: ['dialog'] },
   { file: 'NavigationView', id: 'navigation-view', family: 'navigation', lab: 'NavigationView' },
-  { file: 'LoadMeter', id: 'load-meter', family: 'data', lab: 'LoadMeter' },
-  { file: 'MetricBar', id: 'metric-bar', family: 'data', lab: 'MetricBar', versions: ['v1'], parts: ['load-meter'] },
-  { file: 'CurvePreview', id: 'curve-preview', family: 'data', lab: 'CurvePreview', versions: ['v1'] },
-  { file: 'MonitorLayout', id: 'monitor-layout', family: 'data', lab: 'MonitorLayout' },
-  { file: 'Dialog', id: 'dialog', family: 'overlay', lab: 'Dialog' },
+  { file: 'LoadMeter', id: 'load-meter', family: 'data', lab: 'LoadMeter', related: ['metric-bar'] },
+  { file: 'MetricBar', id: 'metric-bar', family: 'data', lab: 'MetricBar', versions: ['v1'], parts: ['load-meter'], related: ['curve-preview'] },
+  { file: 'CurvePreview', id: 'curve-preview', family: 'data', lab: 'CurvePreview', versions: ['v1'], related: ['metric-bar'] },
+  { file: 'MonitorLayout', id: 'monitor-layout', family: 'data', lab: 'MonitorLayout', related: ['radio-group'] },
+  { file: 'Dialog', id: 'dialog', family: 'overlay', lab: 'Dialog', related: ['info-bar', 'calibration-dialog'] },
   { file: 'CalibrationDialog', id: 'calibration-dialog', family: 'overlay', lab: 'CalibrationDialog', versions: ['v1'], parts: ['dialog'] },
 ];
 

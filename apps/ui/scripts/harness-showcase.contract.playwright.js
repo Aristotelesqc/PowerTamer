@@ -4,8 +4,10 @@ async (page, { geometry, revision, command, artifactDir } = {}) => {
   // is drawn, no cell overlaps another, no component overflows its cell or the lab page,
   // and the dark column really renders in the dark theme. An entry without a matrix (a
   // modal dialog) disables the matrix switch and shows the interactive view. The guide
-  // names the catalogued components the entry shows. Switching between the matrix and the
-  // interactive view never moves or resizes the inspected viewport or the toolbar. With
+  // names the catalogued components the entry shows. Picking an entry from the list
+  // always opens its matrix, even after the interactive view was chosen. Switching
+  // between the matrix and the interactive view never moves or resizes the inspected
+  // viewport or the toolbar. With
   // `artifactDir` it saves screenshots of representative matrices for review.
   const { adapter } = geometry;
   const failures = [];
@@ -114,6 +116,10 @@ async (page, { geometry, revision, command, artifactDir } = {}) => {
     expect(report.status === 'pass', `switching between the matrix and the interactive view moves nothing (${report.status})`);
     await control('lab-view-interactive').click();
     await shot('interactive-SettingsCard');
+    // Picking another entry from the list goes back to its matrix.
+    await entries.filter({ hasText: /^Button$/ }).click();
+    await preview.locator('table[data-lab-matrix="Button"]').waitFor();
+    expect(await control('lab-view-matrix').getAttribute('aria-pressed') === 'true', 'picking an entry from the list opens its matrix');
   } catch (error) {
     failures.push(`showcase contract stopped: ${error?.message ?? String(error)}`);
   } finally {

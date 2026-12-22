@@ -30,6 +30,10 @@ test('catalogue ids match the anchors the components set, and parts and versions
       assert.equal(anchor, entry.id, `${entry.file} sets the anchor ${anchor}`);
     }
     for (const part of entry.parts ?? []) assert.ok(ids.has(part), `${entry.id}: part ${part} is not catalogued`);
+    for (const other of entry.related ?? []) {
+      assert.ok(ids.has(other), `${entry.id}: related ${other} is not catalogued`);
+      assert.notEqual(other, entry.id, `${entry.id} lists itself as related`);
+    }
     for (const version of entry.versions ?? []) {
       assert.ok(existsSync(new URL(`${entry.id}/${version}.svelte`, components)), `${entry.id}: no ${version}.svelte`);
       const versionSource = readFileSync(new URL(`${entry.id}/${version}.svelte`, components), 'utf8');

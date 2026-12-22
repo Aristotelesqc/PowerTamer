@@ -510,7 +510,7 @@
           {/each}
         {:else if mode === 'lab'}
           {#each LAB_COMPONENTS as item (item.id)}
-            <li><button type="button" aria-current={item.id === labComponent} onclick={() => (labComponent = item.id)}>{item.id}</button></li>
+            <li><button type="button" aria-current={item.id === labComponent} onclick={() => { labComponent = item.id; labView = 'matrix'; }}>{item.id}</button></li>
           {/each}
         {:else}
           {#each sections as section (section.index)}
@@ -600,6 +600,10 @@
                 {#if entry.parts}
                   <dt>{text('preview-harness-guide-parts')}</dt>
                   <dd>{entry.parts.join(', ')}</dd>
+                {/if}
+                {#if entry.related}
+                  <dt>{text('preview-harness-guide-related')}</dt>
+                  <dd>{entry.related.join(', ')}</dd>
                 {/if}
               </dl>
             </article>
