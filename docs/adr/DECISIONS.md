@@ -702,6 +702,8 @@ Not in force until accepted.
   contradiction with a notice and skips the re-test cooldown (setting to keep it), but never
   lifts the capabilities-request ban, the written-code limit, recovery, unresolved ownership,
   identity, one Off per lock and the yields. The pre-timeout Off at lock is a separate choice
-  that the user can enable before its wake path is verified. Only the instance protected under
-  the table migrates, once and fail closed; the version 1 file stays safe for older builds.
+  that the user can enable before its wake path is verified. No build migrates anything: a clean
+  install leaves every monitor to Windows, and the owner's installation is set up once by hand
+  before the first build without the table replaces it; the version 1 file stays safe for older
+  builds.
   Takes effect when #464 ships (#460, #459).

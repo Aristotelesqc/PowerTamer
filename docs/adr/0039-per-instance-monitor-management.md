@@ -33,6 +33,8 @@ On 2026-12-21 the owner decided, on #459, that:
    official release;
 2. the user can override what was learned, and the override persists across restarts;
 3. the reference monitor moves to the new path as a forced hard Off with its current settings.
+   The owner clarified on 2026-12-22 (#459, #468) that this is a one-time setup on the owner's
+   existing installation only; no build converts anything.
 
 ADR 0011 does not allow (1) before `v0.1.0` ships, and limits any acceptance of hard-off risk to
 one session that ends at restart, sign-out, suspend or contradictory evidence (§3). For the
@@ -133,36 +135,46 @@ and how to recover with the power button. Everything else in ADR 0011 §4 holds:
 the timeout is Never, wake only from `probable_local` input on the physical console, the yields,
 and no Off over an unowned DPMS state (the DPMS upgrade is retired).
 
-### 5. The reference monitor migrates as a forced mode
+### 5. No build migrates anything; the owner's installation is set up once by hand
 
-- **Who migrates.** Only an instance that was protected under the table: opted in, with a table
-  entry that allowed the protective Off, and found again with exact identity at the first start
-  of the new build. It gets Hard off as a forced mode and the pre-timeout Off at lock, with its
-  saved wake-at-lock value (an explicit false stays false; without a saved value, what the table
-  applied) and its lead time. Its learned records start empty (ADR 0011 §5). Pending journal
-  records carry forward unchanged.
-- **Everyone else.** Any other opted-in instance is not migrated. It goes to Leave to Windows,
-  with a notice asking the user to choose, because a version 1 opt-in does not prove protection.
-- **Once, fail closed.** Migration runs once, at start-up, before any new Off. If it cannot be
-  saved, the instance gets no new Off, the failure is shown and the migration retries at the next
-  start. Recovery is unaffected. A later opt-out, re-opt-in or cleared force never re-runs it.
-- **Visible and clearable at once.** The build that ships migration also shows the forced mode
-  and lets the user clear it (at least through `pwrtmr` and a notice), even if the full page
-  (#465) follows later.
+- **Clean installation.** Every monitor starts on Leave to Windows, with no opt-in, forced mode,
+  pre-timeout Off or other protective Off, including a clean install of a `dev` build on the same
+  PC with the same monitor. The new build reads no authorization from the version 1 file or from
+  the table: without saved settings under §2, a monitor is left to Windows.
+- **No machine-specific setup in the product.** No source, build flag, bundled configuration,
+  installer or first-run logic converts a previous protection or recognizes a monitor. Neither
+  hardware detection nor the release channel triggers any setup. Normal updates keep saved
+  settings, and clearing them never recreates them.
+- **The owner's existing dogfooding installation.** The agent that installs the first build with
+  the mode slice (#464) converts its current protection, once, into ordinary per-instance settings
+  before replacing the working build:
+  1. back up the local configuration, and identify the exact instance and connection that are
+     actually protected; a model match or a version 1 opt-in alone is not enough;
+  2. write that instance's settings: Hard off forced, pre-timeout Off at lock, its lead time
+     (10 seconds today) and its actual saved wake-at-lock value (an explicit false stays false);
+     leave the other monitors alone and keep pending journal records;
+  3. check that the candidate build resolves those settings to the same effective protection; if
+     identity, persistence or equivalence cannot be shown, keep the working build;
+  4. verify lock, wake and crash recovery locally, with a way back to the working build.
+
+  The identifiers and the resulting settings stay on that PC, outside Git and distributed
+  artifacts. Its learned records start empty (ADR 0011 §5).
 - **Older builds.** The version 1 file keeps `opted_in` true only for an instance whose choice is
   Hard off, and mirrors the wake-at-lock value. A Standby or Leave to Windows choice is written
   as not opted in there, so an older build that ignores the new files cannot turn it into Hard
   off.
-- **Removal.** The table code is removed in the same slice, after a run on the reference PC shows
-  that the hot-plug loop stays stopped, that recovery works during the pre-timeout gap and after a
-  crash, and that other monitors stay with Windows until the user picks a mode.
+- **Removal.** The table code is removed in the mode slice. The owner's setup above runs before
+  that build replaces the working one, and the run on the reference PC shows that the hot-plug
+  loop stays stopped and that recovery works during the pre-timeout gap and after a crash.
 
 ### 6. The interface and the command line expose the same choices
 
 The Monitors page and `pwrtmr` (ADR 0035) expose the same actions: the mode, forcing and clearing
 it, wake at lock, the pre-timeout Off and its lead time, the guided-test and cooldown preferences,
 resetting what was learned for one monitor, and the guided test of ADR 0011 §3 where it needs no
-on-screen answer. Refusals use the same reason codes.
+on-screen answer. Refusals use the same reason codes. The first build that can apply a forced mode
+also shows it and lets the user clear it, at least through `pwrtmr` and a notice, even if the full
+page (#465) comes later.
 
 ### 7. When this takes effect
 
@@ -176,8 +188,10 @@ slice (#464) ships. Until then `dev` keeps the table.
   the first release would publish the rule ADR 0011 already rejected.
 - **Session-only risk acceptance (ADR 0011 §3 as written).** After each restart or contradiction
   the reference monitor would go back to Windows display-off, which triggers its loop.
-- **Migrate every version 1 opt-in as forced Hard off.** An opt-in on a model outside the table
-  never sent an Off; migrating it would grant a power the user never had.
+- **Migrate at start-up.** An automatic conversion would put machine-specific behaviour in every
+  build, and an interrupted conversion retried at the next start could leave the reference
+  monitor with Windows display-off, which brings back its loop. A version 1 opt-in on a model
+  outside the table never sent an Off, so converting it would grant a power the user never had.
 - **A forced mode that also bypasses identity, ownership or recovery rules.** It is a choice about
   one known monitor; it cannot be trusted for another monitor or delay a restore.
 
@@ -191,9 +205,11 @@ slice (#464) ships. Until then `dev` keeps the table.
 
 ## Claims to verify
 
-- On the reference PC: the migrated forced Hard off keeps the hot-plug loop stopped across
-  restart, sign-out, sleep and an update; recovery works during the pre-timeout gap and after a
-  crash.
+- On the owner's dogfooding installation, after the one-time setup of §5: the forced Hard off
+  keeps the hot-plug loop stopped across restart, sign-out, sleep and an update; recovery works
+  during the pre-timeout gap and after a crash.
+- On a clean install of the same build on the same PC: every monitor is on Leave to Windows, and
+  no opt-in, forced mode or protective Off is sent until the user chooses one.
 - A connection change (another port, a dock) sends the monitor back to Leave to Windows with the
   reason shown, including when its old Standby choice would be eligible.
 - A confirmed exhausted loss after Off under a forced mode raises the ADR 0019 alert (one balloon
