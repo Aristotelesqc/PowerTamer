@@ -229,6 +229,40 @@ fn handshake_sends_and_requires_the_exact_profile_of_the_launch_target() {
 }
 
 #[test]
+fn a_handshake_refused_for_an_install_is_recognized_so_the_ui_exits() {
+    tauri::async_runtime::block_on(async {
+        let (mut pipe, mut core) = duplex(4096);
+        let server = tokio::spawn(async move {
+            let _: Hello = decode(receive(&mut core).await.unwrap()).unwrap();
+            // The frame the core sends (crates/powertamer/src/pipe.rs, `link`).
+            let refusal = Response::new(
+                None,
+                None,
+                Err(RpcError::with_details(
+                    ErrorCode::ActionUnavailable,
+                    json!({"unavailable_reason": "update_in_progress"}),
+                )),
+            );
+            send(&mut core, &refusal).await.unwrap();
+        });
+        let error = handshake(&mut pipe, "id", Some(42), Mode::Real, None)
+            .await
+            .unwrap_err();
+        server.await.unwrap();
+        // ADR 0038 §3: the UI started during an install exits instead of retrying.
+        assert!(refused_for_update(&error));
+        let other = RpcError::with_details(
+            ErrorCode::ActionUnavailable,
+            json!({"unavailable_reason": "quit_in_progress"}),
+        );
+        assert!(!refused_for_update(&other));
+        assert!(!refused_for_update(&RpcError::new(
+            ErrorCode::VersionMismatch
+        )));
+    });
+}
+
+#[test]
 fn reconnect_with_equal_revisions_requires_fresh_evidence_and_never_replays() {
     for mode in [Mode::Real, Mode::Mock] {
         check_reconnect(mode);
