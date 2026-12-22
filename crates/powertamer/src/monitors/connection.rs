@@ -1,5 +1,6 @@
 //! Restore-only connector evidence. Windows device interface paths are opaque.
 
+use super::edid::Edid;
 use super::identity::{RawDisplayOutput, resource_ids_equal};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -18,6 +19,14 @@ pub struct EdidSerial {
 }
 
 impl EdidSerial {
+    /// Both serial fields of `edid`, without the values that are placeholders.
+    pub fn from_edid(edid: &Edid) -> Self {
+        Self {
+            numeric: serial_number(Some(edid.numeric_serial())),
+            text: serial_text(edid.text_serial().as_deref()).map(str::to_string),
+        }
+    }
+
     fn contradicts(&self, other: &Self) -> bool {
         serial_number(self.numeric)
             .zip(serial_number(other.numeric))
@@ -87,25 +96,48 @@ impl ConnectionEvidence {
     }
 }
 
+/// Why no single live target could be paired with a monitor interface.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TargetError {
+    /// No active path leads to the interface.
+    Missing,
+    /// The interface or its connector appears more than once.
+    Ambiguous,
+    /// The path is inactive or its adapter has no name.
+    Unresolved,
+}
+
+/// Finds the one active target of a monitor interface, on a connector no other path uses.
+pub fn target_for_instance<'a>(
+    targets: &'a [DisplayTarget],
+    resource_id: &str,
+) -> Result<&'a DisplayTarget, TargetError> {
+    let mut matches = targets
+        .iter()
+        .filter(|target| resource_ids_equal(&target.resource_id, resource_id));
+    let target = matches.next().ok_or(TargetError::Missing)?;
+    if matches.next().is_some() {
+        return Err(TargetError::Ambiguous);
+    }
+    if !target.available || target.adapter_path.is_empty() {
+        return Err(TargetError::Unresolved);
+    }
+    if targets
+        .iter()
+        .filter(|other| same_connector(target, other))
+        .count()
+        != 1
+    {
+        return Err(TargetError::Ambiguous);
+    }
+    Ok(target)
+}
+
 pub fn evidence_for_instance(
     targets: &[DisplayTarget],
     resource_id: &str,
 ) -> Option<ConnectionEvidence> {
-    let mut matches = targets
-        .iter()
-        .filter(|target| resource_ids_equal(&target.resource_id, resource_id));
-    let target = matches.next()?;
-    if matches.next().is_some()
-        || !target.available
-        || target.adapter_path.is_empty()
-        || targets
-            .iter()
-            .filter(|other| same_connector(target, other))
-            .count()
-            != 1
-    {
-        return None;
-    }
+    let target = target_for_instance(targets, resource_id).ok()?;
     Some(ConnectionEvidence {
         adapter_path: target.adapter_path.clone(),
         target_id: target.target_id,
@@ -217,3 +249,31 @@ pub fn find_connector_candidate<'a>(
 
 #[cfg(windows)]
 pub mod win32;
+
+#[cfg(test)]
+mod tests {
+    use super::super::edid::test_support::FakeEdid;
+    use super::*;
+
+    #[test]
+    fn reads_both_serials_and_drops_placeholders() {
+        let serial = |numeric_serial, text_serial| {
+            let fake = FakeEdid {
+                numeric_serial,
+                text_serial,
+                ..FakeEdid::default()
+            };
+            EdidSerial::from_edid(&Edid::parse(fake.bytes()).unwrap())
+        };
+        assert_eq!(
+            serial(0x2345_6789, "serial-test "),
+            EdidSerial {
+                numeric: Some(0x2345_6789),
+                text: Some("serial-test".to_string()),
+            }
+        );
+        assert_eq!(serial(0, ""), EdidSerial::default());
+        assert_eq!(serial(0x0101_0101, "0x01010101"), EdidSerial::default());
+        assert_eq!(serial(0xffff_ffff, "00000000"), EdidSerial::default());
+    }
+}

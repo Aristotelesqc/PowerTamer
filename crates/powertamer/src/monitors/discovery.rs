@@ -15,6 +15,9 @@ pub trait MonitorDiscovery: Send + Sync {
     /// from a worker or coordinator thread, never from the window thread.
     fn connection_targets(&self, query: ConnectionQuery<'_>) -> Result<Vec<DisplayTarget>, u32>;
 
+    /// Reads the EDID Windows cached for a monitor interface, unvalidated. No DDC/CI traffic.
+    fn cached_edid(&self, resource_id: &str) -> Option<Vec<u8>>;
+
     /// Reads display-only facts for each monitor of `snapshot`, in the same order. A fact that
     /// cannot be read is `None`; this never fails. Same threading rule as `connection_targets`.
     fn describe(&self, snapshot: &DiscoverySnapshot) -> Vec<MonitorDetails> {
@@ -32,8 +35,9 @@ pub mod win32 {
     use super::MonitorDiscovery;
     use crate::monitors::connection::{
         ConnectionQuery, DisplayTarget,
-        win32::{physical_size_mm, query_display_targets},
+        win32::{cached_edid, query_display_targets},
     };
+    use crate::monitors::edid::Edid;
     use crate::monitors::identity::{
         DiscoverySnapshot, DisplayMode, MonitorDetails, RawDisplayOutput, RawMonitorDevice,
         resource_ids_equal,
@@ -73,6 +77,10 @@ pub mod win32 {
             query_display_targets(query)
         }
 
+        fn cached_edid(&self, resource_id: &str) -> Option<Vec<u8>> {
+            cached_edid(resource_id)
+        }
+
         fn describe(&self, snapshot: &DiscoverySnapshot) -> Vec<MonitorDetails> {
             let targets = query_display_targets(ConnectionQuery::Topology).unwrap_or_default();
             let adapters = adapter_names();
@@ -91,7 +99,8 @@ pub mod win32 {
                         .find(|target| {
                             resource_ids_equal(&target.resource_id, &monitor.resource_id)
                         })
-                        .and_then(|target| physical_size_mm(&target.resource_id)),
+                        .and_then(|target| Edid::parse(cached_edid(&target.resource_id)?))
+                        .and_then(|edid| edid.physical_size()),
                     adapter_name: adapters
                         .iter()
                         .find(|(output, _)| output.eq_ignore_ascii_case(&monitor.display_name))
@@ -291,6 +300,7 @@ pub mod test_support {
         DiscoveredMonitor, DiscoverySnapshot, MonitorDetails, RawDisplayOutput, RawMonitorDevice,
         extract_edid_model_id,
     };
+    use std::collections::HashMap;
     use std::sync::{Arc, Mutex};
 
     /// Test hook that replaces `describe`, e.g. to block it on a barrier.
@@ -310,6 +320,7 @@ pub mod test_support {
     pub struct FakeDiscovery {
         topology: Arc<Mutex<(DiscoverySnapshot, Vec<RawDisplayOutput>)>>,
         connection_targets: Arc<Mutex<Vec<DisplayTarget>>>,
+        edids: Arc<Mutex<HashMap<String, Vec<u8>>>>,
         enumerate_error: Arc<Mutex<Option<u32>>>,
         describe_hook: DescribeHolder,
     }
@@ -320,6 +331,7 @@ pub mod test_support {
             Self {
                 topology: Arc::new(Mutex::new((DiscoverySnapshot::default(), Vec::new()))),
                 connection_targets: Arc::default(),
+                edids: Arc::default(),
                 enumerate_error: Arc::default(),
                 describe_hook: DescribeHolder::default(),
             }
@@ -375,6 +387,11 @@ pub mod test_support {
                 .unwrap_or_else(|p| p.into_inner()) = targets;
         }
 
+        /// Sets the EDID read for each monitor interface; the others have none.
+        pub fn set_edids(&self, edids: HashMap<String, Vec<u8>>) {
+            *self.edids.lock().unwrap() = edids;
+        }
+
         pub fn set_describe_hook(&self, hook: Option<DescribeHook>) {
             *self.describe_hook.0.lock().unwrap() = hook;
         }
@@ -396,6 +413,10 @@ pub mod test_support {
     }
 
     impl MonitorDiscovery for FakeDiscovery {
+        fn cached_edid(&self, resource_id: &str) -> Option<Vec<u8>> {
+            self.edids.lock().unwrap().get(resource_id).cloned()
+        }
+
         fn describe(&self, snapshot: &DiscoverySnapshot) -> Vec<MonitorDetails> {
             let hook = self.describe_hook.0.lock().unwrap().clone();
             match hook {
