@@ -50,6 +50,7 @@ a rule, read its source sections here.
 ## Under review
 
 - [ADR 0024: Tray menu rendered with Windows.UI.Composition](0024-tray-menu-composition.md) (proposed, 2026-12-11, #206)
+- [ADR 0041: GPU temperature on hybrid laptops](0041-hybrid-gpu-temperature.md) (proposed, 2026-12-22, #472)
 
 ## Writing a new ADR
 

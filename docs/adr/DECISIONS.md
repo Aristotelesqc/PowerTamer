@@ -65,6 +65,7 @@ marks a change that is accepted but not yet in effect.
 | [0035](0035-command-line-client.md) Command-line interpreter `pwrtmr.exe` | accepted | — |
 | [0036](0036-updater-staged-build-and-capability-names.md) Staged builds and capability names | accepted | — |
 | [0037](0037-processor-graphics-observation.md) Processor and Graphics observation | accepted | — |
+| [0041](0041-hybrid-gpu-temperature.md) GPU temperature on hybrid laptops | proposed, not in force | — (would amend 0037 §1, GPU temperature row, on acceptance) |
 
 ## Process and repository
 
@@ -693,3 +694,10 @@ Not in force until accepted.
 - [ADR 0024](0024-tray-menu-composition.md): the core renders the tray menu with
   Windows.UI.Composition (XAML menu acrylic, corners, shadow, stroke and motion), falling
   back to the GDI renderer and then the classic menu (#206).
+- [ADR 0041](0041-hybrid-gpu-temperature.md): on a machine whose power platform role is mobile or
+  slate, the temperature of a hybrid dedicated adapter (`HybridDiscrete`, or failing that query, a
+  non-panel hardware adapter on a multi-adapter machine) that drives no display is not read; it
+  reports `unavailable` with `idle_hybrid_adapter`. Re-evaluated on display, session, resume and
+  hardware generation changes; undetermined means no read. An advanced setting (default off,
+  under #380, #474) allows the read. Whether the read wakes the GPU is to be verified by a tester
+  with such a laptop (#472).
