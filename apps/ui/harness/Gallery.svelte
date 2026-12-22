@@ -12,6 +12,8 @@
   import enExploration from '../../../locales/en/exploration.ftl?raw';
   import frExploration from '../../../locales/fr/exploration.ftl?raw';
   import { LAB_COMPONENTS, labFor, type Control } from './lab-components';
+  import { catalogueFor } from './component-catalogue';
+  import { componentManifest } from '../components.manifest.ts';
   import { CONTRACTS } from '../scripts/geometry/contracts.mjs';
   import { browserScenarios, exploratoryScenarios, scenarioCatalogue } from '../src/scenario-catalogue';
   import { createOverlayController } from '../scripts/geometry/overlay.mjs';
@@ -70,7 +72,18 @@
   let labValues = $state<Record<string, Record<string, string | number | boolean>>>(
     Object.fromEntries(LAB_COMPONENTS.map(({ id, controls }) => [id, Object.fromEntries(controls.map(({ name, value }) => [name, value]))])),
   );
-  const labControls = $derived<readonly Control[]>(LAB_COMPONENTS.find(({ id }) => id === labComponent)?.controls ?? []);
+  const labEntry = $derived(LAB_COMPONENTS.find(({ id }) => id === labComponent));
+  const labControls = $derived<readonly Control[]>(labEntry?.controls ?? []);
+  // The showcase matrix (#456) is the lab's default view; a modal component has none.
+  let labView = $state<'matrix' | 'interactive'>('matrix');
+  const labMatrix = $derived(labView === 'matrix' && (labEntry?.states.length ?? 0) > 0);
+  const labGuide = $derived(catalogueFor(labComponent));
+  const shipped = (id: string): string | undefined => (componentManifest as Record<string, string>)[id];
+  const familyKeys = {
+    action: 'preview-harness-family-action', input: 'preview-harness-family-input', container: 'preview-harness-family-container',
+    feedback: 'preview-harness-family-feedback', navigation: 'preview-harness-family-navigation', data: 'preview-harness-family-data',
+    overlay: 'preview-harness-family-overlay',
+  } as const;
   let inspectOn = $state(false);
   let diagnostic = $state<string>();
   let copied = $state<'diagnostic' | 'context'>();
@@ -152,7 +165,9 @@
   // The preview mounts after the frame's load event (it imports lazily), so wait for it.
   function postLab(): void {
     if (mode !== 'lab') return;
-    frame?.contentWindow?.postMessage({ type: 'pt-lab', component: labComponent, props: $state.snapshot(labValues[labComponent]) }, location.origin);
+    frame?.contentWindow?.postMessage({
+      type: 'pt-lab', component: labComponent, props: $state.snapshot(labValues[labComponent]), view: labMatrix ? 'matrix' : 'interactive',
+    }, location.origin);
   }
 
   // The lab frame announces itself once mounted, and again whenever a control changes.
@@ -168,7 +183,7 @@
   });
 
   $effect(() => {
-    void labComponent; void JSON.stringify(labValues[labComponent]); void mode;
+    void labComponent; void JSON.stringify(labValues[labComponent]); void mode; void labMatrix;
     postLab();
   });
 
@@ -317,6 +332,8 @@
       labValues[entry.id].version = version && control.options.includes(version) ? version : control.value;
     }
     labComponent = entry.id;
+    // The interactive view shows the inspected version; the matrix shows every state.
+    labView = 'interactive';
     mode = 'lab';
     await tick();
     document.querySelector<HTMLButtonElement>('.rr-panel-start .rr-list button[aria-current="true"]')?.focus();
@@ -518,6 +535,17 @@
     <aside id="rr-panel-end" class="rr-panel rr-panel-end" hidden={!endOpen} aria-label={text('preview-harness-tools')}>
       {#if mode === 'lab'}
         <section>
+          <h2>{text('preview-harness-lab-view')}</h2>
+          <div class="rr-segmented" role="group" aria-label={text('preview-harness-lab-view')}>
+            <button type="button" aria-pressed={labMatrix} data-rr-control="lab-view-matrix"
+              disabled={(labEntry?.states.length ?? 0) === 0} onclick={() => (labView = 'matrix')}>{@render check()}{text('preview-harness-view-matrix')}</button>
+            <button type="button" aria-pressed={!labMatrix} data-rr-control="lab-view-interactive"
+              onclick={() => (labView = 'interactive')}>{@render check()}{text('preview-harness-view-interactive')}</button>
+          </div>
+          {#if (labEntry?.states.length ?? 0) === 0}<p class="rr-hint">{text('preview-harness-view-matrix-unavailable')}</p>{/if}
+        </section>
+        {#if !labMatrix}
+        <section>
           <h2>{text('preview-harness-lab-controls')}</h2>
           <ul class="rr-controls">
             {#each labControls as control (control.name)}
@@ -538,6 +566,31 @@
               </li>
             {/each}
           </ul>
+        </section>
+        {/if}
+        <section data-rr-guide={labComponent}>
+          <h2>{text('preview-harness-guide')}</h2>
+          {#each labGuide as entry (entry.id)}
+            <article class="rr-guide" data-rr-guide-entry={entry.id}>
+              <h3>{entry.file} <span class="rr-guide-note">· {text(familyKeys[entry.family])}</span></h3>
+              <dl class="rr-facts">
+                <dt>{text('preview-harness-guide-purpose')}</dt>
+                <dd>{text(`preview-catalogue-${entry.id}-purpose`)}</dd>
+                <dt>{text('preview-harness-guide-use')}</dt>
+                <dd>{text(`preview-catalogue-${entry.id}-use`)}</dd>
+                <dt>{text('preview-harness-guide-access')}</dt>
+                <dd>{text(`preview-catalogue-${entry.id}-a11y`)}</dd>
+                {#if entry.versions}
+                  <dt>{text('preview-harness-guide-versions')}</dt>
+                  <dd>{#each entry.versions as version, index (version)}{index ? ', ' : ''}{version}{#if shipped(entry.id) === version}{' '}<span class="rr-guide-note">({text('preview-harness-guide-shipped')})</span>{/if}{/each}</dd>
+                {/if}
+                {#if entry.parts}
+                  <dt>{text('preview-harness-guide-parts')}</dt>
+                  <dd>{entry.parts.join(', ')}</dd>
+                {/if}
+              </dl>
+            </article>
+          {/each}
         </section>
       {/if}
       <section>
