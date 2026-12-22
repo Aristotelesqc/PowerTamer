@@ -3,6 +3,7 @@
 //! no timers, threads or provider sessions.
 
 mod history;
+pub mod sources;
 
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
