@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Language checks test fixture</title>
+    <!--
+      Self-test fixture for scripts/geometry/language-checks.mjs (#483). Plain HTML with a list of
+      messages on purpose: it exercises the checks, not a host. `?lang=` takes the page's own
+      language or a pseudo-language. Every region is sound in English; each broken one has the
+      defect it is named after.
+    -->
+    <style>
+      body { font-family: system-ui, sans-serif; margin: 1rem; }
+      section { box-sizing: border-box; inline-size: 24rem; padding: 0.75rem 1rem; border: 1px solid #888; margin-block-end: 1rem; }
+      .row { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
+      p { margin: 0; }
+      .icon { flex: none; inline-size: 1rem; block-size: 1rem; background: currentcolor; }
+      .one-line { inline-size: 8rem; overflow: hidden; white-space: nowrap; }
+      .fixed-height { block-size: 1.5rem; }
+      .indented { margin-left: 2rem; }
+      .drawing { position: relative; block-size: 3rem; border: 1px solid #888; }
+      .drawing i { position: absolute; inline-size: 2rem; block-size: 2rem; background: currentcolor; }
+    </style>
+  </head>
+  <body>
+    <section data-region="sound">
+      <div class="row"><span class="icon"></span><p data-message="title"></p><button data-message="action"></button></div>
+      <p data-message="help"></p>
+      <p>DELL U2720Q</p>
+    </section>
+    <section data-region="cut"><p class="one-line" data-message="title"></p></section>
+    <section data-region="crossed"><p class="fixed-height" data-message="help-short"></p><p data-message="title"></p></section>
+    <section data-region="hard-coded"><p data-message="title"></p><p>Restart now</p></section>
+    <section data-region="hard-coded-name"><button aria-label="Close" data-message="action"></button></section>
+    <section data-region="glued"><p data-message="start end"></p></section>
+    <section data-region="unmirrored"><p class="indented" data-message="title"></p></section>
+    <section data-region="drawing"><div class="drawing" data-physical><i style="left: 1rem"></i></div></section>
+    <section data-region="turning-drawing"><div class="drawing" data-physical><i style="inset-inline-start: 1rem"></i></div></section>
+    <script type="module">
+      import { createLanguages } from '../geometry/languages.mjs';
+
+      const MESSAGES = {
+        title: 'Screen timeout',
+        action: 'Change',
+        help: 'Turn the screen off after a while.',
+        'help-short': 'Applies to all screens.',
+        start: 'Sleep in ',
+        end: 'five minutes',
+      };
+      const { PSEUDO_LANGUAGES } = createLanguages();
+      const tag = new URLSearchParams(location.search).get('lang') ?? 'en';
+      const language = PSEUDO_LANGUAGES.find((pseudo) => pseudo.tag === tag) ?? { tag, direction: 'ltr', transform: (text) => text };
+      document.documentElement.lang = language.tag;
+      document.documentElement.dir = language.direction;
+      for (const element of document.querySelectorAll('[data-message]')) {
+        element.textContent = element.dataset.message.split(' ').map((key) => language.transform(MESSAGES[key])).join('');
+      }
+      document.documentElement.dataset.ready = '';
+    </script>
+  </body>
+</html>

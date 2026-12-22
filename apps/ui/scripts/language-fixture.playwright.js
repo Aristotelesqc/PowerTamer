@@ -1,0 +1,43 @@
+async (page, { geometry } = {}) => {
+  // Self-test of the language checks (#483) on scripts/fixtures/languages.html, a page with no
+  // host: the sound region passes in every pseudo-language and turns from right to left, and
+  // each broken region fails on the defect it is named after.
+  const { languages: { PSEUDO_LANGUAGES }, languageChecks } = geometry;
+  const url = new URL(page.url());
+  const failures = [];
+  const region = (name) => `[data-region="${name}"]`;
+
+  function expect(what, defects, pattern) {
+    const right = pattern ? defects.some((defect) => pattern.test(defect)) : !defects.length;
+    if (!right) failures.push(`${what}: expected ${pattern ?? 'no defect'}, received ${JSON.stringify(defects)}`);
+  }
+
+  async function open(tag) {
+    url.searchParams.set('lang', tag);
+    await page.goto(url.href);
+    await page.locator('html[data-ready]').waitFor();
+  }
+
+  for (const { tag, untranslated } of PSEUDO_LANGUAGES) {
+    await open(tag);
+    const defects = (name) => languageChecks.textDefects(page, { selector: region(name), untranslated, data: ['DELL U2720Q'] });
+    expect(`${tag} sound`, await defects('sound'));
+    expect(`${tag} undeclared data`, await languageChecks.textDefects(page, { selector: region('sound'), untranslated }), /not translated.*DELL/);
+    expect(`${tag} hard-coded`, await defects('hard-coded'), /not translated.*Restart now/);
+    expect(`${tag} hard-coded name`, await defects('hard-coded-name'), /not translated in button aria-label: Close/);
+    if (tag !== 'en-XA') continue;
+    expect(`${tag} cut`, await defects('cut'), /^cut by p\.one-line/);
+    expect(`${tag} crossed`, await defects('crossed'), /^crossed/);
+    expect(`${tag} glued`, await defects('glued'), /not translated/);
+  }
+
+  await open('en');
+  const mirroring = (name) => languageChecks.mirroringDefects(page, { selector: region(name), physical: '[data-physical]' });
+  expect('mirroring sound', await mirroring('sound'));
+  expect('mirroring unmirrored', await mirroring('unmirrored'), /^does not turn: 0 p\.indented/);
+  expect('mirroring drawing', await mirroring('drawing'));
+  expect('mirroring turning drawing', await mirroring('turning-drawing'), /^moves: 1 i/);
+
+  const status = failures.length ? 'fail' : 'pass';
+  return { status, failures, summary: failures.length ? failures.map((line) => `FAIL ${line}`) : ['PASS the language checks find each defect of the fixture'], reports: [] };
+}

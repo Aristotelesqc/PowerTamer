@@ -1,0 +1,158 @@
+// Checks of a page in a language nobody has translated yet (#483), for any host: text that is
+// cut, crossed by another text or not translated, and a layout that does not turn from right
+// to left. The host gives the page, the selector of the regions to check, the names its page
+// shows as data and the regions that draw physical space.
+//
+// Like core.mjs, everything lives inside one factory with no imports. The functions named
+// *InPage run in the browser.
+
+export function createLanguageChecks(core) {
+  function readTextInPage({ selector }) {
+    const VISIBLE = { visibilityProperty: true, contentVisibilityAuto: true };
+    const NAMES = ['aria-label', 'aria-description', 'aria-valuetext', 'title', 'placeholder', 'alt'];
+    const nameOf = (element) => {
+      const slot = element.dataset?.uiSlot;
+      return element.localName + (element.id ? `#${element.id}` : '') + (slot ? `[${slot}]` : [...element.classList].slice(0, 1).map((name) => `.${name}`).join(''));
+    };
+    return [...document.querySelectorAll(selector)].map((root) => {
+      const texts = new Map(); // element -> the text written directly in it
+      const names = [];
+      const lines = [];
+      const cut = new Map();
+      for (const element of [root, ...root.querySelectorAll('*')]) {
+        if (!element.checkVisibility(VISIBLE)) continue;
+        for (const name of NAMES) {
+          const value = element.getAttribute(name)?.trim();
+          if (value) names.push({ in: `${nameOf(element)} ${name}`, text: value });
+        }
+      }
+      const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        const element = node.parentElement;
+        if (!element.checkVisibility(VISIBLE)) continue;
+        texts.set(element, `${texts.get(element) ?? ''}${node.data}`);
+        if (!node.data.trim()) continue;
+        const frames = [];
+        let hidden = false;
+        for (let frame = element; frame; frame = frame === root ? null : frame.parentElement) {
+          const box = frame.getBoundingClientRect();
+          const style = getComputedStyle(frame);
+          if (style.display === 'inline' || style.display === 'contents') continue;
+          // The usual way to give a text to a screen reader only.
+          if (box.width <= 1 || box.height <= 1) hidden = true;
+          const left = box.left + frame.clientLeft;
+          const top = box.top + frame.clientTop;
+          frames.push({
+            name: nameOf(frame), left, right: left + frame.clientWidth, top, bottom: top + frame.clientHeight,
+            inline: style.overflowX !== 'visible' || frame === root, block: style.overflowY !== 'visible' || frame === root,
+          });
+        }
+        if (hidden) continue;
+        const range = document.createRange();
+        range.selectNodeContents(node);
+        for (const line of range.getClientRects()) {
+          if (line.width < 1 || line.height < 1) continue;
+          lines.push({ element, text: node.data.trim(), left: line.left, right: line.right, top: line.top, bottom: line.bottom });
+          for (const frame of frames) {
+            const inline = frame.inline ? Math.max(frame.left - line.left, line.right - frame.right) : 0;
+            const block = frame.block ? Math.max(frame.top - line.top, line.bottom - frame.bottom) : 0;
+            // A line box holds more than the ink: a quarter of it can go before a letter does.
+            if (inline > 1 || block > line.height / 4) {
+              cut.set(node, { text: node.data.trim(), in: frame.name, px: Math.round(Math.max(inline, block)) });
+              break;
+            }
+          }
+        }
+      }
+      const crossed = [];
+      lines.forEach((a, index) => {
+        for (const b of lines.slice(index + 1)) {
+          if (a.element === b.element) continue;
+          const inline = Math.min(a.right, b.right) - Math.max(a.left, b.left);
+          const block = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
+          if (inline > 1 && block > Math.min(a.bottom - a.top, b.bottom - b.top) / 4) crossed.push({ text: a.text, with: b.text });
+        }
+      });
+      return {
+        texts: [...[...texts].map(([element, text]) => ({ in: nameOf(element), text: text.trim() })).filter(({ text }) => text), ...names],
+        cut: [...cut.values()], crossed, drawn: lines.length,
+      };
+    });
+  }
+
+  /**
+   * What is wrong with the text of each region, one line per defect. `untranslated` is the
+   * function of the pseudo-language the page shows.
+   */
+  async function textDefects(page, { selector, untranslated, data = [] }) {
+    const regions = await page.evaluate(readTextInPage, { selector });
+    if (!regions.length) throw new Error(`no region matches ${selector}`);
+    if (!regions.some(({ drawn }) => drawn)) throw new Error(`no text is drawn in ${selector}`);
+    return regions.flatMap(({ texts, cut, crossed }) => [
+      ...texts.map(({ in: place, text }) => ({ place, text, words: untranslated(text, data) })).filter(({ words }) => words.length)
+        .map(({ place, words }) => `not translated in ${place}: ${words.join(' ')}`),
+      ...cut.map(({ text, in: place, px }) => `cut by ${place}, ${px} px out: ${text}`),
+      ...crossed.map((pair) => `crossed: ${pair.text} / ${pair.with}`),
+    ]);
+  }
+
+  async function readLayoutInPage({ selector, physical, direction }) {
+    document.documentElement.dir = direction;
+    const frame = () => new Promise((resolve) => { requestAnimationFrame(resolve); });
+    await frame();
+    await frame();
+    const endless = (animation) => animation.effect?.getComputedTiming().endTime === Infinity;
+    await Promise.allSettled(document.getAnimations().filter((animation) => !endless(animation)).map(({ finished }) => finished));
+    const rectOf = (element) => {
+      const { x, y, width, height } = element.getBoundingClientRect();
+      return { x, y, width, height };
+    };
+    return [...document.querySelectorAll(selector)].map((root) => {
+      const members = [];
+      for (const element of root.querySelectorAll('*')) {
+        const { display } = getComputedStyle(element);
+        const box = rectOf(element);
+        // The place of an inline element follows its sentence; the inside of a drawing is one image.
+        if (['inline', 'contents', 'none'].includes(display) || !box.width || !box.height || element.ownerSVGElement
+          || element.getAnimations().some(endless)) continue;
+        const slot = element.dataset?.uiSlot;
+        const region = physical ? element.parentElement.closest(physical) : null;
+        members.push({
+          name: `${members.length} ${element.localName}${slot ? `[${slot}]` : [...element.classList].slice(0, 1).map((name) => `.${name}`).join('')}`,
+          rect: box, region: region && root.contains(region) ? rectOf(region) : null,
+        });
+      }
+      return { rect: rectOf(root), members };
+    });
+  }
+
+  /**
+   * What does not turn when the page goes from left to right to right to left with the same
+   * text, one line per element. A region that `physical` matches turns as a whole; what it
+   * holds keeps its place in it.
+   */
+  async function mirroringDefects(page, { selector, physical }) {
+    const [ltr, rtl] = [
+      await page.evaluate(readLayoutInPage, { selector, physical, direction: 'ltr' }),
+      await page.evaluate(readLayoutInPage, { selector, physical, direction: 'rtl' }),
+    ];
+    if (!ltr.length) throw new Error(`no region matches ${selector}`);
+    const snapshot = (state, container, { name, rect }) => ({ state, subjects: { container: { rect: container }, [name]: { rect } } });
+    return ltr.flatMap((region, index) => {
+      const turned = rtl[index];
+      if (turned?.members.length !== region.members.length) return ['the two directions do not show the same elements'];
+      return region.members.flatMap((member, place) => {
+        const after = turned.members[place];
+        const kind = member.region ? 'stable-inset' : 'mirrored';
+        const { observations } = core.evaluate({ id: kind, kind, container: 'container', subject: member.name, tolerance: 1 }, [
+          snapshot('ltr', member.region ?? region.rect, member), snapshot('rtl', after.region ?? turned.rect, { ...after, name: member.name }),
+        ]);
+        const wrong = observations.filter(({ status }) => status !== 'pass')
+          .map(({ property, expected, observed }) => `${property} ${observed} instead of ${expected}`);
+        return wrong.length ? [`${member.region ? 'moves' : 'does not turn'}: ${member.name} (${wrong.join(', ')})`] : [];
+      });
+    });
+  }
+
+  return { textDefects, mirroringDefects, readTextInPage, readLayoutInPage };
+}

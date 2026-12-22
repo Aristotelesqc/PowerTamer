@@ -3,7 +3,8 @@
 // `playwright-cli run-code` accepts one function expression and offers no import,
 // require or process, so the geometry core and the adapter are inlined from their
 // factories. The host test is a function expression `async (page, options) => …`;
-// it receives `options.geometry = { core, adapter, overlay }` plus the JSON options given here.
+// it receives `options.geometry = { core, adapter, overlay, languages, languageChecks }` plus the JSON
+// options given here.
 // If it throws, the error carries the reports it had built as `error.reports`.
 //
 //   node apps/ui/scripts/geometry/compose.mjs <host.playwright.js> [--options <json> | --options-file <file>] [--out <file>]
@@ -12,6 +13,8 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { createPlaywrightAdapter } from './adapter.mjs';
 import { createGeometryCore } from './core.mjs';
+import { createLanguageChecks } from './language-checks.mjs';
+import { createLanguages } from './languages.mjs';
 import { createOverlayController } from './overlay.mjs';
 
 export function composeRunCode(hostSource, options = {}) {
@@ -24,6 +27,8 @@ export function composeRunCode(hostSource, options = {}) {
     `  const core = (${createGeometryCore.toString()})();`,
     `  const adapter = (${createPlaywrightAdapter.toString()})(core);`,
     `  const overlay = (${createOverlayController.toString()})();`,
+    `  const languages = (${createLanguages.toString()})();`,
+    `  const languageChecks = (${createLanguageChecks.toString()})(core);`,
     `  const options = ${JSON.stringify(options)};`,
     // Every report the host builds is kept, so a host that throws midway still hands
     // the runner what it measured (the error carries them as error.reports).
@@ -31,7 +36,7 @@ export function composeRunCode(hostSource, options = {}) {
     '  const buildReport = core.buildReport;',
     '  core.buildReport = (input) => { const report = buildReport(input); measured.push(report); return report; };',
     '  try {',
-    `    return await (${host})(page, { ...options, geometry: { core, adapter, overlay } });`,
+    `    return await (${host})(page, { ...options, geometry: { core, adapter, overlay, languages, languageChecks } });`,
     '  } catch (error) {',
     "    if (error && typeof error === 'object' && !error.reports) error.reports = measured;",
     '    throw error;',

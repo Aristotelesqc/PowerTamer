@@ -1,0 +1,75 @@
+async (page, { geometry, artifactDir, known = [] } = {}) => {
+  // Every catalogued component in the languages nobody has translated yet (#483), text at
+  // 200 %: in each pseudo-language no text is cut, crossed by another or left in English, and
+  // in English the layout from right to left is the reflection of the layout from left to
+  // right. A drawing of physical space, the monitors, keeps its sides.
+  //
+  // `known` lists the defects that have their issue: { component, check, issue }, where the
+  // check is a language tag or `mirroring`. They are reported and do not fail; an entry whose
+  // defect is gone does, so the list only shrinks. With `artifactDir` it saves screenshots.
+  const { languages: { PSEUDO_LANGUAGES }, languageChecks } = geometry;
+  const PHYSICAL = '[data-ui-slot="diagram"]';
+  const url = new URL(page.url());
+  const passes = [];
+  const failing = new Map(); // component -> its lines, so that a report names every component
+  const accepted = [];
+
+  async function open(tag) {
+    url.searchParams.set('lang', tag);
+    await page.goto(url.href);
+    await page.evaluate(() => { document.documentElement.style.fontSize = '200%'; });
+  }
+
+  // Shows one lab entry and gives the regions to check: a cell per state, or the open dialog.
+  async function show(tag, { id, matrix, props }) {
+    if (!matrix) await open(tag); // a modal dialog stays open over the next one
+    // The page is its own parent here, so it accepts the message as the workbench's.
+    await page.evaluate((data) => window.postMessage(data, location.origin),
+      { type: 'pt-lab', component: id, props, view: matrix ? 'matrix' : 'interactive' });
+    await page.locator(matrix ? `table[data-lab-matrix="${id}"]` : 'dialog[open]').waitFor();
+    return matrix ? 'td.lab-cell[data-lab-scheme="light"]' : 'dialog[open]';
+  }
+
+  const fail = (component, line) => failing.set(component, [...(failing.get(component) ?? []), line]);
+
+  function judge(component, check, defects) {
+    const issue = known.find((entry) => entry.component === component && entry.check === check)?.issue;
+    if (!defects.length) {
+      if (issue) fail(component, `${check}: ${issue} is fixed here, remove it from the known defects`);
+      else passes.push(`${component} ${check}`);
+      return;
+    }
+    const distinct = [...new Set(defects)];
+    const line = `${check}: ${distinct.slice(0, 6).join('; ')}${distinct.length > 6 ? `; and ${distinct.length - 6} more` : ''}`;
+    if (issue) accepted.push(`${component} ${line} (known, ${issue})`);
+    else fail(component, line);
+  }
+
+  await page.setViewportSize({ width: 1760, height: 1000 });
+  await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' });
+  const entries = await page.evaluate(async () => (await import('/harness/lab-components.ts')).LAB_COMPONENTS
+    .map(({ id, states, controls }) => ({
+      id, matrix: states.length > 0, props: Object.fromEntries(controls.map(({ name, value }) => [name, value])),
+    })));
+
+  for (const { tag, untranslated } of PSEUDO_LANGUAGES) {
+    await open(tag);
+    for (const entry of entries) {
+      const selector = await show(tag, entry);
+      judge(entry.id, tag, await languageChecks.textDefects(page, { selector, untranslated }));
+      if (artifactDir) await page.screenshot({ path: `${artifactDir}/component-languages-${entry.id}-${tag}.png`, fullPage: true });
+    }
+  }
+  await open('en');
+  for (const entry of entries) {
+    const selector = await show('en', entry);
+    judge(entry.id, 'mirroring', await languageChecks.mirroringDefects(page, { selector, physical: PHYSICAL }));
+  }
+
+  const failures = [...failing].map(([component, lines]) => `${component} ${lines.join(' | ')}`);
+  const status = failures.length ? 'fail' : 'pass';
+  return {
+    status, failures, reports: [],
+    summary: [...failures.map((line) => `FAIL ${line}`), ...accepted.map((line) => `KNOWN ${line}`), ...passes.map((line) => `PASS ${line}`)],
+  };
+}

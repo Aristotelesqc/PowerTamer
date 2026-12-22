@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { createGeometryCore } from './core.mjs';
+import { createLanguageChecks } from './language-checks.mjs';
 import { createLanguages } from './languages.mjs';
 
 // Rebuilt from its source, as a run-code file does: the factory needs nothing around it.
@@ -121,8 +122,32 @@ test('focus-order follows the direction of the page', () => {
   assert.throws(() => status(ltr, 'up'), /direction must be ltr or rtl/);
 });
 
+test('the language checks name each defect of a region', async () => {
+  const checks = Function('core', `return (${createLanguageChecks})(core)`)(createGeometryCore());
+  const { transform, untranslated } = language('en-XA');
+  const region = { drawn: 1, cut: [{ text: 'Save', in: 'p.label', px: 12 }], crossed: [{ text: 'a', with: 'b' }], texts: [
+    { in: 'h2', text: transform('Theme') }, { in: 'p', text: 'Restart now' }, { in: 'span', text: 'DELL U2720Q' }, { in: 'span', text: '45 %' },
+  ] };
+  const page = (value) => ({ evaluate: async (_read, options) => (typeof value === 'function' ? value(options) : value) });
+  assert.deepEqual(await checks.textDefects(page([region]), { selector: 'td', untranslated, data: ['DELL U2720Q'] }),
+    ['not translated in p: Restart now', 'cut by p.label, 12 px out: Save', 'crossed: a / b']);
+  await assert.rejects(checks.textDefects(page([]), { selector: 'td', untranslated }), /no region matches td/);
+  await assert.rejects(checks.textDefects(page([{ ...region, drawn: 0 }]), { selector: 'td', untranslated }), /no text is drawn/);
+
+  // A 100 px region: an icon that turns, a label that does not, and a drawing whose content must not move.
+  const at = (x, width) => ({ x, y: 0, width, height: 10 });
+  const layout = (icon, label, dot) => [{ rect: at(0, 100), members: [
+    { name: '0 icon', rect: at(icon, 10), region: null }, { name: '1 label', rect: at(label, 30), region: null },
+    { name: '2 dot', rect: at(dot, 5), region: at(40, 20) },
+  ] }];
+  const turn = (rtl) => page(({ direction }) => (direction === 'ltr' ? layout(0, 10, 42) : rtl));
+  assert.deepEqual(await checks.mirroringDefects(turn(layout(90, 60, 42)), { selector: 'td' }), []);
+  assert.deepEqual(await checks.mirroringDefects(turn(layout(90, 10, 53)), { selector: 'td' }),
+    ['does not turn: 1 label (right 60 instead of 10, left 10 instead of 60)', 'moves: 2 dot (right 2 instead of 13, left 13 instead of 2)']);
+});
+
 test('the generic part names no host, message format or shipped language', () => {
-  for (const file of ['languages.mjs', 'core.mjs', 'adapter.mjs']) {
+  for (const file of ['languages.mjs', 'language-checks.mjs', 'core.mjs', 'adapter.mjs']) {
     const code = readFileSync(new URL(file, import.meta.url), 'utf8').replace(/^\s*\/\/.*$/gm, '');
     assert.doesNotMatch(code, /\bimport\b|fluent|locales\/|powertamer|['"](?:en|fr)['"]/i, file);
   }

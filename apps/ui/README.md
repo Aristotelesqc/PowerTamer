@@ -236,6 +236,7 @@ through `-GeometryTest`, against the native mock window:
 | `harness-workbench.contract.playwright.js` (#323) | RenderRail workbench: hiding either panel, switching the tools theme and each overlay layer (grid, bounds, measure, all) leave the viewport size, the toolbar and the inspected application's navigation, page, heading and first card in place, at a fixed width and at the fill size. Layers are independent, all-off removes the overlay, the tools theme never reaches the preview, toolbar controls are named, and Escape leaves inspect mode from the chrome and from the preview. Saves review screenshots next to the report, including the French lab in its state matrix and its interactive view | `harness/index.html?lang=en` |
 | `harness-inspection.contract.playwright.js` (#324) | RenderRail inspection: turning inspect on, clicking a card in a list of settings cards, copying the context and turning inspect off leave the viewport and the application's navigation, page, heading and cards in place. The facts name the clicked card (component, version, its place among the visible cards, its title, its bounds, the contracts that locate it); an element outside every anchor reports none; "Copied" does not resize its button; the copied context has the documented shape and no machine data; Open in lab shows the same component and version, takes focus there, and the lab context has no command. Saves review screenshots | `harness/index.html?lang=en` |
 | `harness-showcase.contract.playwright.js` (#456) | RenderRail showcase: every lab entry opens on its state matrix (or, for a modal dialog, on the interactive view with the matrix switch disabled); every state is drawn in light and dark, no cell overlaps another, no component overflows its cell or the lab page, the dark column renders dark, and the guide names the components shown with no unresolved text. Picking an entry from the list goes back to its matrix, and switching between the matrix and the interactive view leaves the viewport and the toolbar in place. Saves review screenshots | `harness/index.html?lang=en` |
+| `component-languages.contract.playwright.js` (#483) | Every catalogued component with text at 200 %, in each pseudo-language: no text is cut, crossed by another or left in English; in English, the layout from right to left is the reflection of the other one, and the monitor drawing keeps its sides. Known defects are listed with their issue in `contracts.mjs`: they are reported, and the run fails once one is fixed and still listed |
 
 ### Invariant catalogue
 
@@ -281,6 +282,12 @@ pseudo-language: text written in code, or glued to a message. In `en-XA` it also
 glued together. Names that come from the system are the host's `data`. The host formats numbers,
 dates and plurals with its source language; a formatted date or unit is `data` too. An access key
 stays a Latin letter in `ja-XC`. No pseudo-language is offered to users.
+
+`createLanguageChecks` in `geometry/language-checks.mjs` checks the regions of a page. `textDefects` finds text
+that is cut, crossed by another text or not translated, accessible names included. `mirroringDefects`
+compares the layouts of the same text in both directions: every element must be at the mirrored place,
+and what a drawing of physical space holds must keep its own. They see neither the text inside a native
+`select` nor the direction of an icon.
 
 PowerTamer declares its languages in `harness/languages.ts`: its catalogs, and the pseudo-languages made
 from the English one when a message is displayed. The workbench offers them for each view; `lab.html` and

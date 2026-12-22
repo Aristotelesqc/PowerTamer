@@ -29,8 +29,8 @@ function report(invariants, snapshots, environment = {}) {
   });
 }
 
-test('the core, adapter and overlay import nothing', () => {
-  for (const name of ['core.mjs', 'adapter.mjs', 'overlay.mjs']) {
+test('the factories that run in the browser import nothing', () => {
+  for (const name of ['core.mjs', 'adapter.mjs', 'overlay.mjs', 'languages.mjs', 'language-checks.mjs']) {
     const code = source(name).replace(/\/\/.*$/gm, '').replace(/\/\*[\s\S]*?\*\//g, '');
     assert.doesNotMatch(code, /^\s*import\b/m, `${name} has a static import`);
     assert.doesNotMatch(code, /\bimport\s*\(/, `${name} has a dynamic import`);
