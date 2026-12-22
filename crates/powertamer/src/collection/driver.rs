@@ -263,6 +263,8 @@ impl<T: Send + 'static> ThreadExecutor<T> {
                     match job {
                         Job::Acquire(acquisition, request) => {
                             // A panicking provider reports a failure; the call is never lost.
+                            // (Release builds use `panic = "abort"`: there a provider panic ends
+                            // the core, as any other panic does.)
                             let outcome = std::panic::catch_unwind(AssertUnwindSafe(|| {
                                 provider.acquire(request)
                             }))
