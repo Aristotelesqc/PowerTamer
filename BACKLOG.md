@@ -71,7 +71,7 @@ Parent issues and their open sub-issues (one level deep). The counts come from G
   - [#26](https://github.com/Aristotelesqc/PowerTamer/issues/26) Lower the refresh rate in Away and Drowsy · backlog · p2
   - [#174](https://github.com/Aristotelesqc/PowerTamer/issues/174) GPU support beyond NVIDIA: AMD, Intel, Qualcomm · backlog · p3
 
-- [#27](https://github.com/Aristotelesqc/PowerTamer/issues/27) Settings window · in-progress · p1 · 1/24 sub-issues closed
+- [#27](https://github.com/Aristotelesqc/PowerTamer/issues/27) Settings window · in-progress · p1 · 1/26 sub-issues closed
   - [#33](https://github.com/Aristotelesqc/PowerTamer/issues/33) Localization: English source, French translation · in-progress · p0
   - [#29](https://github.com/Aristotelesqc/PowerTamer/issues/29) Prototype to verify the stack · in-progress · p1
   - [#30](https://github.com/Aristotelesqc/PowerTamer/issues/30) DESIGN.md, tokens and lint setup · in-progress · p1
@@ -95,6 +95,8 @@ Parent issues and their open sub-issues (one level deep). The counts come from G
   - [#404](https://github.com/Aristotelesqc/PowerTamer/issues/404) Setting: live observation rate · backlog · no priority
   - [#405](https://github.com/Aristotelesqc/PowerTamer/issues/405) Setting: per-core view (logical processors or physical cores) · backlog · no priority
   - [#406](https://github.com/Aristotelesqc/PowerTamer/issues/406) Setting: temperature unit · backlog · no priority
+  - [#470](https://github.com/Aristotelesqc/PowerTamer/issues/470) Window bridge: relay telemetry subscriptions and the hardware description · backlog · no priority
+  - [#474](https://github.com/Aristotelesqc/PowerTamer/issues/474) Setting: read the temperature of an idle hybrid-laptop GPU (advanced) · backlog · no priority
 
 - [#36](https://github.com/Aristotelesqc/PowerTamer/issues/36) System mutation ownership, rollback and crash recovery · in-progress · p0 · 0/1 sub-issues closed
   - [#240](https://github.com/Aristotelesqc/PowerTamer/issues/240) Implement generalized persistent mutation ownership and recovery (ADR 0016) · backlog · p1
@@ -189,9 +191,10 @@ Parent issues and their open sub-issues (one level deep). The counts come from G
   - [#456](https://github.com/Aristotelesqc/PowerTamer/issues/456) RenderRail: component showcase covering every host component · backlog · no priority
   - [#457](https://github.com/Aristotelesqc/PowerTamer/issues/457) RenderRail: cloud Linux host and Linux/Windows rendering gap · backlog · no priority
 
-- [#239](https://github.com/Aristotelesqc/PowerTamer/issues/239) Implement the shared demand-driven collection layer (ADR 0013) · in-progress · p1 · 1/5 sub-issues closed
+- [#239](https://github.com/Aristotelesqc/PowerTamer/issues/239) Implement the shared demand-driven collection layer (ADR 0013) · in-progress · p1 · 1/8 sub-issues closed
   - [#469](https://github.com/Aristotelesqc/PowerTamer/issues/469) Collection: extend the registry for ADR 0037 signals and add its driver · in-progress · no priority
   - [#471](https://github.com/Aristotelesqc/PowerTamer/issues/471) ADR 0040: telemetry subscriptions next to a connection's other topics (extends ADR 0006 and ADR 0037) · in-progress · no priority
+  - [#472](https://github.com/Aristotelesqc/PowerTamer/issues/472) ADR 0041: GPU temperature on hybrid laptops (amends ADR 0037) · in-progress · no priority
   - [#397](https://github.com/Aristotelesqc/PowerTamer/issues/397) Collection: per-connection telemetry subscriptions with signal selection, rate and hardware description · backlog · no priority
   - [#398](https://github.com/Aristotelesqc/PowerTamer/issues/398) Collection source: per-logical-processor CPU load, frequency and parking, reusable by the tier engine · backlog · no priority
   - [#399](https://github.com/Aristotelesqc/PowerTamer/issues/399) Collection source: processor topology and memory · backlog · no priority
@@ -201,7 +204,8 @@ Parent issues and their open sub-issues (one level deep). The counts come from G
   - [#19](https://github.com/Aristotelesqc/PowerTamer/issues/19) Per-monitor timeouts · backlog · p1
   - [#80](https://github.com/Aristotelesqc/PowerTamer/issues/80) USB devices on a monitor's hub: per-monitor off mode (Windows Hello webcam, keyboards, mice) · backlog · p1
 
-- [#340](https://github.com/Aristotelesqc/PowerTamer/issues/340) Scriptable command-line interface for the running core · backlog · no priority · 0/20 sub-issues closed
+- [#340](https://github.com/Aristotelesqc/PowerTamer/issues/340) Scriptable command-line interface for the running core · backlog · no priority · 0/21 sub-issues closed
+  - [#473](https://github.com/Aristotelesqc/PowerTamer/issues/473) ADR 0042: pwrtmr hardware read and signal selection on watch (extends ADR 0035) · in-progress · no priority
   - [#341](https://github.com/Aristotelesqc/PowerTamer/issues/341) ADR: command-line client of the running core (extends ADR 0006) · verified · no priority
   - [#342](https://github.com/Aristotelesqc/PowerTamer/issues/342) CLI slice 1: core.quit in the real core and a quit command · backlog · no priority
   - [#343](https://github.com/Aristotelesqc/PowerTamer/issues/343) CLI slice 2: generic get, set, reset and do commands with a generated reference · backlog · no priority
@@ -368,8 +372,8 @@ Label [area:core](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissu
 | [#464](https://github.com/Aristotelesqc/PowerTamer/issues/464) Monitors: per-monitor mode, evidence-based eligibility, persistent override and removal of the quirks table | backlog | — | [#459](https://github.com/Aristotelesqc/PowerTamer/issues/459) | — | — |
 | [#466](https://github.com/Aristotelesqc/PowerTamer/issues/466) pwrtmr: monitor commands (list, opt-in, mode, override, reset learning) | backlog | — | [#459](https://github.com/Aristotelesqc/PowerTamer/issues/459) | — | — |
 | [#467](https://github.com/Aristotelesqc/PowerTamer/issues/467) Monitors page: guided Off and wake test (ADR 0011 §3) | backlog | — | [#459](https://github.com/Aristotelesqc/PowerTamer/issues/459) | — | — |
-| [#470](https://github.com/Aristotelesqc/PowerTamer/issues/470) Window bridge: relay telemetry subscriptions and the hardware description | backlog | — | — | — | — |
-| [#474](https://github.com/Aristotelesqc/PowerTamer/issues/474) Setting: read the temperature of an idle hybrid-laptop GPU (advanced) | backlog | — | — | — | — |
+| [#470](https://github.com/Aristotelesqc/PowerTamer/issues/470) Window bridge: relay telemetry subscriptions and the hardware description | backlog | — | [#27](https://github.com/Aristotelesqc/PowerTamer/issues/27) | — | — |
+| [#474](https://github.com/Aristotelesqc/PowerTamer/issues/474) Setting: read the temperature of an idle hybrid-laptop GPU (advanced) | backlog | — | [#27](https://github.com/Aristotelesqc/PowerTamer/issues/27) | — | — |
 
 ## Area: monitors
 
@@ -435,7 +439,7 @@ Label [area:gpu](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissue
 | Issue | Status | Priority | Parent | Pull requests | Other labels |
 | --- | --- | --- | --- | --- | --- |
 | [#36](https://github.com/Aristotelesqc/PowerTamer/issues/36) System mutation ownership, rollback and crash recovery | in-progress | p0 | [#11](https://github.com/Aristotelesqc/PowerTamer/issues/11) | — | — |
-| [#472](https://github.com/Aristotelesqc/PowerTamer/issues/472) ADR 0041: GPU temperature on hybrid laptops (amends ADR 0037) | in-progress | — | — | — | — |
+| [#472](https://github.com/Aristotelesqc/PowerTamer/issues/472) ADR 0041: GPU temperature on hybrid laptops (amends ADR 0037) | in-progress | — | [#239](https://github.com/Aristotelesqc/PowerTamer/issues/239) | — | — |
 | [#25](https://github.com/Aristotelesqc/PowerTamer/issues/25) GPU telemetry through NVML | backlog | p1 | [#23](https://github.com/Aristotelesqc/PowerTamer/issues/23) | — | — |
 | [#23](https://github.com/Aristotelesqc/PowerTamer/issues/23) GPU module (optional, admin) | backlog | p2 | — | — | — |
 | [#26](https://github.com/Aristotelesqc/PowerTamer/issues/26) Lower the refresh rate in Away and Drowsy | backlog | p2 | [#23](https://github.com/Aristotelesqc/PowerTamer/issues/23) | — | — |
@@ -448,7 +452,7 @@ Label [area:gpu](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissue
 | [#400](https://github.com/Aristotelesqc/PowerTamer/issues/400) Collection source: vendor-neutral GPU load and memory (DXGI and PDH) | backlog | — | [#239](https://github.com/Aristotelesqc/PowerTamer/issues/239) | — | — |
 | [#402](https://github.com/Aristotelesqc/PowerTamer/issues/402) Graphics page: live observation (read-only) | backlog | — | [#27](https://github.com/Aristotelesqc/PowerTamer/issues/27) | — | — |
 | [#403](https://github.com/Aristotelesqc/PowerTamer/issues/403) Temperatures on the Processor and Graphics pages | backlog | — | [#27](https://github.com/Aristotelesqc/PowerTamer/issues/27) | — | — |
-| [#474](https://github.com/Aristotelesqc/PowerTamer/issues/474) Setting: read the temperature of an idle hybrid-laptop GPU (advanced) | backlog | — | — | — | — |
+| [#474](https://github.com/Aristotelesqc/PowerTamer/issues/474) Setting: read the temperature of an idle hybrid-laptop GPU (advanced) | backlog | — | [#27](https://github.com/Aristotelesqc/PowerTamer/issues/27) | — | — |
 
 ## Area: ui
 
@@ -544,7 +548,7 @@ Label [area:ui](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissue+
 | [#462](https://github.com/Aristotelesqc/PowerTamer/issues/462) Monitors: Windows facts without DDC/CI on the Monitors page (ADR 0031 §2) | backlog | — | [#459](https://github.com/Aristotelesqc/PowerTamer/issues/459) | — | — |
 | [#465](https://github.com/Aristotelesqc/PowerTamer/issues/465) Monitors page: protection state, mode and override for the selected monitor | backlog | — | [#459](https://github.com/Aristotelesqc/PowerTamer/issues/459) | — | — |
 | [#467](https://github.com/Aristotelesqc/PowerTamer/issues/467) Monitors page: guided Off and wake test (ADR 0011 §3) | backlog | — | [#459](https://github.com/Aristotelesqc/PowerTamer/issues/459) | — | — |
-| [#470](https://github.com/Aristotelesqc/PowerTamer/issues/470) Window bridge: relay telemetry subscriptions and the hardware description | backlog | — | — | — | — |
+| [#470](https://github.com/Aristotelesqc/PowerTamer/issues/470) Window bridge: relay telemetry subscriptions and the hardware description | backlog | — | [#27](https://github.com/Aristotelesqc/PowerTamer/issues/27) | — | — |
 
 ## Area: platform
 
@@ -560,7 +564,7 @@ Label [area:platform](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3A
 | [#191](https://github.com/Aristotelesqc/PowerTamer/issues/191) Activate dev before the first public release and decouple development from release numbering | in-progress | p1 | [#5](https://github.com/Aristotelesqc/PowerTamer/issues/5) | — | enhancement |
 | [#239](https://github.com/Aristotelesqc/PowerTamer/issues/239) Implement the shared demand-driven collection layer (ADR 0013) | in-progress | p1 | [#11](https://github.com/Aristotelesqc/PowerTamer/issues/11) | — | — |
 | [#352](https://github.com/Aristotelesqc/PowerTamer/issues/352) Updater: check and download over WinHTTP with verification | in-progress | — | [#57](https://github.com/Aristotelesqc/PowerTamer/issues/57) | [#442](https://github.com/Aristotelesqc/PowerTamer/pull/442) (draft) | enhancement |
-| [#473](https://github.com/Aristotelesqc/PowerTamer/issues/473) ADR 0042: pwrtmr hardware read and signal selection on watch (extends ADR 0035) | in-progress | — | — | — | — |
+| [#473](https://github.com/Aristotelesqc/PowerTamer/issues/473) ADR 0042: pwrtmr hardware read and signal selection on watch (extends ADR 0035) | in-progress | — | [#340](https://github.com/Aristotelesqc/PowerTamer/issues/340) | — | — |
 | [#37](https://github.com/Aristotelesqc/PowerTamer/issues/37) Reference-PC energy and responsiveness validation protocol | backlog | p0 | [#5](https://github.com/Aristotelesqc/PowerTamer/issues/5) | — | — |
 | [#24](https://github.com/Aristotelesqc/PowerTamer/issues/24) Elevated helper through a scheduled task | backlog | p1 | [#11](https://github.com/Aristotelesqc/PowerTamer/issues/11) | — | — |
 | [#149](https://github.com/Aristotelesqc/PowerTamer/issues/149) SECURITY.md and derived cross-ADR threat-model guide | backlog | p1 | [#5](https://github.com/Aristotelesqc/PowerTamer/issues/5) | — | — |
@@ -604,8 +608,8 @@ Label [area:docs](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissu
 | [#191](https://github.com/Aristotelesqc/PowerTamer/issues/191) Activate dev before the first public release and decouple development from release numbering | in-progress | p1 | [#5](https://github.com/Aristotelesqc/PowerTamer/issues/5) | — | enhancement |
 | [#198](https://github.com/Aristotelesqc/PowerTamer/issues/198) Information architecture for the whole app: home, functional spaces and app settings | in-progress | p1 | [#27](https://github.com/Aristotelesqc/PowerTamer/issues/27) | — | — |
 | [#471](https://github.com/Aristotelesqc/PowerTamer/issues/471) ADR 0040: telemetry subscriptions next to a connection's other topics (extends ADR 0006 and ADR 0037) | in-progress | — | [#239](https://github.com/Aristotelesqc/PowerTamer/issues/239) | — | — |
-| [#472](https://github.com/Aristotelesqc/PowerTamer/issues/472) ADR 0041: GPU temperature on hybrid laptops (amends ADR 0037) | in-progress | — | — | — | — |
-| [#473](https://github.com/Aristotelesqc/PowerTamer/issues/473) ADR 0042: pwrtmr hardware read and signal selection on watch (extends ADR 0035) | in-progress | — | — | — | — |
+| [#472](https://github.com/Aristotelesqc/PowerTamer/issues/472) ADR 0041: GPU temperature on hybrid laptops (amends ADR 0037) | in-progress | — | [#239](https://github.com/Aristotelesqc/PowerTamer/issues/239) | — | — |
+| [#473](https://github.com/Aristotelesqc/PowerTamer/issues/473) ADR 0042: pwrtmr hardware read and signal selection on watch (extends ADR 0035) | in-progress | — | [#340](https://github.com/Aristotelesqc/PowerTamer/issues/340) | — | — |
 | [#341](https://github.com/Aristotelesqc/PowerTamer/issues/341) ADR: command-line client of the running core (extends ADR 0006) | verified | — | [#340](https://github.com/Aristotelesqc/PowerTamer/issues/340) | — | — |
 | [#37](https://github.com/Aristotelesqc/PowerTamer/issues/37) Reference-PC energy and responsiveness validation protocol | backlog | p0 | [#5](https://github.com/Aristotelesqc/PowerTamer/issues/5) | — | — |
 | [#149](https://github.com/Aristotelesqc/PowerTamer/issues/149) SECURITY.md and derived cross-ADR threat-model guide | backlog | p1 | [#5](https://github.com/Aristotelesqc/PowerTamer/issues/5) | — | — |
@@ -662,7 +666,3 @@ Label and link problems against the issue rules (docs/agents/issues-and-labels.m
 - [#465](https://github.com/Aristotelesqc/PowerTamer/issues/465): sub-issue of \#459 but its body has no `Parent #459` line.
 - [#466](https://github.com/Aristotelesqc/PowerTamer/issues/466): sub-issue of \#459 but its body has no `Parent #459` line.
 - [#467](https://github.com/Aristotelesqc/PowerTamer/issues/467): sub-issue of \#459 but its body has no `Parent #459` line.
-- [#470](https://github.com/Aristotelesqc/PowerTamer/issues/470): body names a parent (\#27) but GitHub has no sub-issue link.
-- [#472](https://github.com/Aristotelesqc/PowerTamer/issues/472): body names a parent (\#239) but GitHub has no sub-issue link.
-- [#473](https://github.com/Aristotelesqc/PowerTamer/issues/473): body names a parent (\#340) but GitHub has no sub-issue link.
-- [#474](https://github.com/Aristotelesqc/PowerTamer/issues/474): body names a parent (\#27) but GitHub has no sub-issue link.
