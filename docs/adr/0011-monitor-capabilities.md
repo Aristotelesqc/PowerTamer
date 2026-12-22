@@ -52,6 +52,30 @@ ship):*
   a learning observation); §§3–5, storage and privacy (including exported-diagnostic redaction),
   and the Rejected section.*
 
+*Partially superseded by [ADR 0039](0039-per-instance-monitor-management.md#decision)
+(accepted 2026-12-22; takes effect when the mode slice #464 ships, and ADR 0011's own conditional
+amendments to ADR 0004, ADR 0005 and ADR 0006 take effect with it):*
+- *Replaced: §1, the per-model table as a source of advertised support (sources are the user's
+  declarations, the Windows facts of ADR 0031 §2 not as DDC/CI support, and probed support; none
+  authorizes a write); §2, for a forced mode only, the suspension of unattended hard off on a
+  contradiction, the requalification it requires and the re-test cooldown after a failure; §2
+  storage and privacy, the meaning of the version 1 intent file (`opted_in` true only for a Hard
+  off choice) and, for a forced mode only, the block of new hard off after a failed evidence
+  transaction (with the matching sentence of §4); §3, session risk acceptance (replaced by the
+  persistent forced mode of ADR 0039 §3); §4, for a forced Hard off only, the current hard-off wake
+  Yes, and for an explicitly enabled pre-timeout Off only, the controlled loop test and the
+  verified locked-session wake event; §5, the timing of the table's removal (before the first
+  official release) and the migration of the `v0.1.0` behaviour (no build migrates anything; the
+  owner's installation is set up once by hand).*
+- *Survives: everything else, including all identity, fingerprint, continuity and intermediary
+  rules; the three-observation Yes, Unknown, No and Unreliable; learning, spacing, one unattended
+  hard off per lock, 60 seconds between attempts and a new lock after restart; the guided test and
+  its recovery-path, consent and outcome rules for supervised trials; the `0xD6` and dim-only
+  `0x10` write limits; recovery never gated by evidence; the rest of §4 (Never timeout,
+  `probable_local` wake, yields, no Off over an unowned DPMS state, DPMS upgrade retired); §5's
+  rule that learned records start empty; storage, privacy and redaction; and the Rejected
+  section.*
+
 ## Decision
 
 ### 1. Discover and identify each monitor
