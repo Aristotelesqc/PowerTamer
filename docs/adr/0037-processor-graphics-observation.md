@@ -62,8 +62,8 @@ or web server, no kernel driver of PowerTamer's own for this purpose.
 
 ### 3. Live contract
 
-*Partially superseded and extended on 2026-12-22 by
-[ADR 0040](0040-telemetry-subscriptions.md#decision): a subscription that names
+*Partially superseded by and extended by [ADR 0040](0040-telemetry-subscriptions.md#decision)
+(2026-12-22): a subscription that names
 `telemetry.sample` without a non-empty `signals` array is refused (`invalid_params`,
 `details.reason: "signals_required"`), replacing "Without it, behaviour is unchanged" below; a
 signal outside `telemetry_signals` is `unsupported` with the reason `not_listed`; every delivered
