@@ -2,7 +2,8 @@ use super::test_support::ManualExecutor;
 use super::*;
 use crate::clock::test_support::FakeClock;
 use crate::collection::{
-    Cadence, Demand, HistoryValue, Observation, Owner, REASON_SOURCE_TIMEOUT, SignalState,
+    Cadence, Demand, HistoryValue, Observation, Owner, REASON_SOURCE_TIMEOUT,
+    REASON_WORKER_UNAVAILABLE, SignalState,
 };
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -219,12 +220,17 @@ fn a_grown_signal_set_reprimes_and_partial_signals_keep_their_state() {
     let first = driver.executor().pending[0].1;
     driver.executor.complete(CPU, 0, Ok(20));
     driver.step();
-    // A second subscriber adds frequency: the source is invalidated and re-primed.
+    // A second subscriber adds frequency: the source is re-primed, and the first keeps its
+    // reading (it covers load), while the new subscriber has none yet.
     let both = driver
         .collection
         .request(every(CPU, Owner::Connection(2), LOAD.union(FREQUENCY)), now)
         .unwrap();
-    assert_eq!(driver.collection.observe(load, now), Observation::Absent);
+    assert!(matches!(
+        driver.collection.observe(load, now),
+        Observation::Fresh { value: 20, .. }
+    ));
+    assert_eq!(driver.collection.observe(both, now), Observation::Absent);
     clock.advance_ms(1_000);
     driver.step();
     let second = driver.executor().pending[0].1;
@@ -259,6 +265,158 @@ fn a_source_over_budget_runs_slower_and_says_so() {
     clock.advance_ms(1_000);
     driver.step();
     assert!(driver.executor().pending.is_empty());
+    // At the slower rate, each reading stays fresh until the next one: never stale.
+    let mut kinds = Vec::new();
+    for _ in 0..12 {
+        clock.advance_ms(1_000);
+        driver.step();
+        if !driver.executor().pending.is_empty() {
+            let at_ms = driver.origin().mono_ms(driver.now());
+            driver.executor.complete(GPU, at_ms, Ok(1));
+            driver.step();
+        }
+        let at = driver.now();
+        if driver.collection.delivered(id, at) {
+            kinds.push(driver.collection.observe(id, at));
+        }
+    }
+    assert!(!kinds.is_empty());
+    assert!(
+        kinds
+            .iter()
+            .all(|kind| matches!(kind, Observation::Fresh { .. })),
+        "{kinds:?}"
+    );
+}
+
+/// A source whose worker is still stopping is due but cannot start; the driver waits for the
+/// worker's exit instead of returning a wake time already past.
+#[test]
+fn a_stopping_worker_never_yields_a_past_wake() {
+    let (mut driver, clock) = driver();
+    let now = driver.now();
+    let id = driver
+        .collection
+        .request(every(CPU, Owner::Core, LOAD), now)
+        .unwrap();
+    driver.step();
+    driver.executor.complete(CPU, 0, Ok(1));
+    driver.step();
+    driver.collection.release(id);
+    driver.step();
+    assert!(driver.executor().stopping(CPU));
+    clock.advance_ms(3_000);
+    let later = driver.now();
+    driver
+        .collection
+        .request(every(CPU, Owner::Core, LOAD), later)
+        .unwrap();
+    let wake = driver.step();
+    assert!(
+        wake.is_none_or(|wake| wake > later),
+        "{wake:?} at {later:?}"
+    );
+    assert!(driver.executor().pending.is_empty());
+    // The worker's exit wakes the driver, which then starts the call.
+    driver.executor.exit(CPU);
+    driver.step();
+    assert_eq!(driver.executor().pending.len(), 1);
+}
+
+/// A call the executor cannot hand over is recorded as failed, so the source keeps trying
+/// at its period instead of holding a call that nothing will complete.
+#[test]
+fn a_refused_hand_over_fails_the_call_and_retries() {
+    let (mut driver, clock) = driver();
+    driver.executor.refuse.insert(CPU);
+    let now = driver.now();
+    let id = driver
+        .collection
+        .request(every(CPU, Owner::Core, LOAD), now)
+        .unwrap();
+    assert_eq!(driver.step(), Some(now + ms(1_000)));
+    assert_eq!(
+        driver.collection.observe(id, now),
+        Observation::Unavailable {
+            at: now,
+            reason: REASON_WORKER_UNAVAILABLE
+        }
+    );
+    driver.executor.refuse.clear();
+    clock.advance_ms(1_000);
+    driver.step();
+    assert_eq!(driver.executor().pending.len(), 1);
+    driver.executor.complete(CPU, 1_000, Ok(3));
+    driver.step();
+    assert!(matches!(
+        driver.collection.observe(id, driver.now()),
+        Observation::Fresh { value: 3, .. }
+    ));
+}
+
+/// One connection growing the signal set does not take another's state away: its reading
+/// still turns stale on time while the re-primed call is blocked.
+#[test]
+fn a_grown_signal_set_keeps_the_stale_report_of_other_subscribers() {
+    let (mut driver, clock) = driver();
+    let now = driver.now();
+    let load = driver
+        .collection
+        .request(every(CPU, Owner::Connection(1), LOAD), now)
+        .unwrap();
+    driver.step();
+    driver.executor.complete(CPU, 0, Ok(20));
+    driver.step();
+    assert!(driver.collection.delivered(load, now));
+    clock.advance_ms(300);
+    driver
+        .collection
+        .request(
+            every(CPU, Owner::Connection(2), LOAD.union(FREQUENCY)),
+            driver.now(),
+        )
+        .unwrap();
+    // The re-primed call starts at 1 s and blocks; the first reading turns stale at 2 s.
+    clock.advance_ms(700);
+    assert_eq!(driver.step(), Some(now + ms(2_000)));
+    clock.advance_ms(1_000);
+    driver.step();
+    let at = driver.now();
+    assert_eq!(
+        driver.collection.observe(load, at),
+        Observation::Stale { at: now }
+    );
+    assert!(driver.collection.delivered(load, at));
+}
+
+/// After a stale notice, the recovered value is delivered at once, not one period later.
+#[test]
+fn a_recovered_value_is_not_held_back_by_a_stale_notice() {
+    let (mut driver, clock) = driver();
+    let now = driver.now();
+    let id = driver
+        .collection
+        .request(every(CPU, Owner::Core, LOAD), now)
+        .unwrap();
+    driver.step();
+    driver.executor.complete(CPU, 0, Ok(1));
+    driver.step();
+    assert!(driver.collection.delivered(id, now));
+    // The call started at 1 s blocks; the reading turns stale at 2 s.
+    clock.advance_ms(1_000);
+    driver.step();
+    clock.advance_ms(1_000);
+    driver.step();
+    assert!(driver.collection.delivered(id, driver.now()));
+    clock.advance_ms(200);
+    driver.executor.complete(CPU, 2_200, Ok(2));
+    driver.step();
+    let at = driver.now();
+    assert!(matches!(
+        driver.collection.observe(id, at),
+        Observation::Fresh { value: 2, .. }
+    ));
+    assert!(driver.collection.delivered(id, at));
 }
 
 #[test]
@@ -363,7 +521,7 @@ fn threads_end_on_their_own_and_are_never_doubled() {
         let (gate, closed, spawned) = (gate.clone(), closed.clone(), spawned.clone());
         executor.register(
             CPU,
-            Box::new(move || {
+            Arc::new(move || {
                 spawned.fetch_add(1, Ordering::SeqCst);
                 Box::new(Blocking {
                     gate: gate.clone(),
@@ -383,15 +541,16 @@ fn threads_end_on_their_own_and_are_never_doubled() {
         signals: LOAD,
         generation: acquisition.generation(),
     };
-    executor.dispatch(acquisition, request);
+    assert!(executor.dispatch(acquisition, request));
     executor.stop(CPU);
     assert!(executor.stopping(CPU));
     // A dispatch while stopping is refused, not queued behind the stop.
-    executor.dispatch(acquisition, request);
-    assert_eq!(spawned.load(Ordering::SeqCst), 1);
+    assert!(!executor.dispatch(acquisition, request));
     assert_eq!(executor.worker_count(), 1);
     open.send(()).unwrap();
     wait_for(&mut executor, |event| matches!(event, Event::Exited(CPU)));
+    // The provider is built once, on the worker thread.
+    assert_eq!(spawned.load(Ordering::SeqCst), 1);
     assert_eq!(closed.load(Ordering::SeqCst), 1);
     assert_eq!(executor.worker_count(), 0);
 }

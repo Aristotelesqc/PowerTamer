@@ -13,7 +13,7 @@ use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::{Duration, Instant};
 
-use super::{Acquisition, Collection, Sample, Signals, SourceId};
+use super::{Acquisition, Collection, REASON_WORKER_UNAVAILABLE, Sample, Signals, SourceId};
 use crate::clock::Clock;
 
 /// Maps the core clock's monotonic milliseconds to `Instant`s, so the registry (which uses
@@ -82,8 +82,10 @@ pub enum Event<T> {
 
 /// Runs provider calls. `dispatch` never blocks; results come back through `poll`.
 pub trait Executor<T> {
-    /// Starts the source's worker if it has none, and gives it the call.
-    fn dispatch(&mut self, acquisition: Acquisition, request: Request);
+    /// Starts the source's worker if it has none, and gives it the call. `false` when the call
+    /// could not be handed over; the driver then records it as failed, so the source is
+    /// never left with a call in flight that nothing will complete.
+    fn dispatch(&mut self, acquisition: Acquisition, request: Request) -> bool;
     /// Asks the worker to close its provider and end after its current call.
     fn stop(&mut self, source: SourceId);
     /// True while the source's worker is ending: no new call goes to it.
@@ -152,7 +154,11 @@ impl<T: Sample, E: Executor<T>> Driver<T, E> {
                 signals: acquisition.signals,
                 generation: acquisition.generation(),
             };
-            self.executor.dispatch(acquisition, request);
+            if !self.executor.dispatch(acquisition, request) {
+                // Clears the call; the next attempt waits one period (`last_started` is `now`).
+                self.collection
+                    .fail(acquisition, now, now, REASON_WORKER_UNAVAILABLE);
+            }
         }
         let idle: Vec<SourceId> = self
             .collection
@@ -168,11 +174,15 @@ impl<T: Sample, E: Executor<T>> Driver<T, E> {
         for source in idle {
             self.executor.stop(source);
         }
-        self.collection.next_wake(now)
+        let executor = &self.executor;
+        self.collection
+            .next_wake_where(now, |source| !executor.stopping(source))
     }
 }
 
-type Factory<T> = Box<dyn Fn() -> Box<dyn Provider<T>> + Send>;
+/// Builds a source's provider. It runs on the worker thread, so opening native handles never
+/// happens on the core thread (ADR 0013 §2).
+type Factory<T> = Arc<dyn Fn() -> Box<dyn Provider<T>> + Send + Sync>;
 
 enum Job {
     Acquire(Acquisition, Request),
@@ -218,8 +228,7 @@ impl<T: Send + 'static> ThreadExecutor<T> {
     }
 
     fn spawn(&mut self, source: SourceId) -> Option<Sender<Job>> {
-        let factory = self.factories.get(&source)?;
-        let mut provider = factory();
+        let factory = Arc::clone(self.factories.get(&source)?);
         let (jobs, inbox) = mpsc::channel::<Job>();
         let events = self.sender.clone();
         let clock = Arc::clone(&self.clock);
@@ -227,6 +236,7 @@ impl<T: Send + 'static> ThreadExecutor<T> {
         let spawned = std::thread::Builder::new()
             .name(format!("collection-{}", source.0))
             .spawn(move || {
+                let mut provider = factory();
                 while let Ok(job) = inbox.recv() {
                     match job {
                         Job::Acquire(acquisition, request) => {
@@ -254,14 +264,14 @@ impl<T: Send + 'static> ThreadExecutor<T> {
 }
 
 impl<T: Send + 'static> Executor<T> for ThreadExecutor<T> {
-    fn dispatch(&mut self, acquisition: Acquisition, request: Request) {
+    fn dispatch(&mut self, acquisition: Acquisition, request: Request) -> bool {
         let source = acquisition.source;
         let jobs = match self.workers.get(&source) {
             Some(worker) if !worker.stopping => worker.jobs.clone(),
-            Some(_) => return,
+            Some(_) => return false,
             None => {
                 let Some(jobs) = self.spawn(source) else {
-                    return;
+                    return false;
                 };
                 self.workers.insert(
                     source,
@@ -273,7 +283,12 @@ impl<T: Send + 'static> Executor<T> for ThreadExecutor<T> {
                 jobs
             }
         };
-        let _ = jobs.send(Job::Acquire(acquisition, request));
+        if jobs.send(Job::Acquire(acquisition, request)).is_err() {
+            // The worker ended on its own; the next call starts a new one.
+            self.workers.remove(&source);
+            return false;
+        }
+        true
     }
 
     fn stop(&mut self, source: SourceId) {
@@ -319,14 +334,20 @@ pub(crate) mod test_support {
         pub(crate) running: BTreeSet<SourceId>,
         pub(crate) stopping: BTreeSet<SourceId>,
         pub(crate) starts: usize,
+        /// Sources whose calls cannot be handed over (no provider, thread or channel).
+        pub(crate) refuse: BTreeSet<SourceId>,
     }
 
     impl Executor<u32> for ManualExecutor {
-        fn dispatch(&mut self, acquisition: Acquisition, request: Request) {
+        fn dispatch(&mut self, acquisition: Acquisition, request: Request) -> bool {
+            if self.refuse.contains(&acquisition.source) {
+                return false;
+            }
             if self.running.insert(acquisition.source) {
                 self.starts += 1;
             }
             self.pending.push((acquisition, request));
+            true
         }
 
         fn stop(&mut self, source: SourceId) {

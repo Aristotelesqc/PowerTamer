@@ -234,24 +234,35 @@ fn one_shots_share_a_fresh_read_without_starting_a_timer() {
     collection.release(second);
     assert_eq!(collection.next_wake(now), None);
 
+    // A one-shot not answered by its deadline reports `source_timeout` once, then goes.
     let expired = collection.request(demand, now).unwrap();
     let due = now + ms(100);
-    let started = collection.start_due(due).unwrap();
-    assert!(!collection.finish(started, due, now + ms(501), Some(CpuSample)));
+    let _started = collection.start_due(due).unwrap();
+    let late = now + ms(501);
     assert_eq!(
-        collection.observe(expired, now + ms(501)),
-        Observation::Absent
+        collection.observe(expired, late),
+        Observation::Unavailable {
+            at: now + ms(500),
+            reason: REASON_SOURCE_TIMEOUT
+        }
     );
+    assert!(collection.delivered(expired, late));
+    assert!(!collection.delivered(expired, late));
+    assert!(collection.start_due(late).is_none());
+    assert_eq!(collection.observe(expired, late), Observation::Absent);
+    assert!(!collection.has_demand(CPU));
 }
 
 #[test]
 fn admission_limits_cadence_and_a_blocked_source_holds_only_itself() {
     let mut collection = collection();
     let now = Instant::now();
-    assert_eq!(
-        collection.request(periodic(Owner::Core, 99, EXTENDED), now),
-        Err(AdmissionError::CadenceUnavailable)
-    );
+    // Faster than the source allows: accepted at the source's interval.
+    let fast = collection
+        .request(periodic(Owner::Core, 99, EXTENDED), now)
+        .unwrap();
+    assert_eq!(collection.accepted_interval(fast), Some(ms(100)));
+    collection.release(fast);
     assert_eq!(
         collection.request(periodic(Owner::Core, 100, Signals::default()), now),
         Err(AdmissionError::NoSignal)

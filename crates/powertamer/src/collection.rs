@@ -29,6 +29,8 @@ const DEFAULT_CALL_TIMEOUT: Duration = Duration::from_secs(5);
 /// Language-neutral reason codes the registry itself produces.
 pub const REASON_SOURCE_TIMEOUT: &str = "source_timeout";
 pub const REASON_SOURCE_FAILED: &str = "source_failed";
+/// The executor could not hand the call to a worker (no provider, thread or channel).
+pub const REASON_WORKER_UNAVAILABLE: &str = "worker_unavailable";
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub struct SourceId(pub u16);
@@ -90,7 +92,6 @@ pub enum AdmissionError {
     DuplicateSource,
     /// No place left: connections reached their share, or the registry is full.
     Capacity,
-    CadenceUnavailable,
     /// The demand names no signal.
     NoSignal,
 }
@@ -100,7 +101,6 @@ impl AdmissionError {
     pub const fn reason(self) -> &'static str {
         match self {
             AdmissionError::Capacity => "capacity",
-            AdmissionError::CadenceUnavailable => "cadence_unavailable",
             AdmissionError::UnknownSource => "source_unavailable",
             AdmissionError::InvalidLimit | AdmissionError::NoSignal => "invalid_demand",
             AdmissionError::DuplicateSource => "duplicate_source",
@@ -198,6 +198,31 @@ impl<T> Source<T> {
         // A cancelled worker still occupies its slot until it returns. A replacement
         // demand cannot start a competing call against the same provider.
     }
+
+    /// A new generation for the provider (ADR 0004 §5 re-prime) that keeps the latest
+    /// reading: it still serves, and turns stale for, the demands whose signals it covers,
+    /// while a late result of the old generation is rejected.
+    fn reprime(&mut self) {
+        self.generation += 1;
+    }
+
+    /// Freshness for `demand`, stretched to twice the floor when the source runs slower than
+    /// the demand asked (ADR 0037 §4; ADR 0040 §4), so a slowed source is not stale each cycle.
+    fn fresh_for(&self, demand: &Demand) -> Duration {
+        match demand.cadence {
+            Cadence::Every(period) if self.floor > period => {
+                demand.fresh_for.max(self.floor.saturating_mul(2))
+            }
+            _ => demand.fresh_for,
+        }
+    }
+
+    /// The latest reading if it covers `signals`.
+    fn covering(&self, signals: Signals) -> Option<&Reading<T>> {
+        self.latest
+            .as_ref()
+            .filter(|reading| reading.acquisition.signals.covers(signals))
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -210,6 +235,9 @@ enum Delivered {
 struct Subscriber {
     demand: Demand,
     last_delivery: Option<(Instant, u64, Delivered)>,
+    /// When a value or an unavailable state was last delivered: the caller's rate applies
+    /// between those only, so a stale notice does not hold back the recovered value.
+    last_paced_at: Option<Instant>,
     retain_history: bool,
 }
 
@@ -268,10 +296,9 @@ impl<T: Sample> Collection<T> {
 
     pub fn request(&mut self, demand: Demand, now: Instant) -> Result<DemandId, AdmissionError> {
         self.expire(now);
-        let source = self
-            .sources
-            .get(&demand.source)
-            .ok_or(AdmissionError::UnknownSource)?;
+        if !self.sources.contains_key(&demand.source) {
+            return Err(AdmissionError::UnknownSource);
+        }
         if demand.signals.is_empty() {
             return Err(AdmissionError::NoSignal);
         }
@@ -280,9 +307,8 @@ impl<T: Sample> Collection<T> {
         {
             return Err(AdmissionError::InvalidLimit);
         }
-        if matches!(demand.cadence, Cadence::Every(period) if period < source.shortest_period) {
-            return Err(AdmissionError::CadenceUnavailable);
-        }
+        // A period shorter than the source allows is accepted at the source's interval, never
+        // refused (ADR 0040 §4): `accepted_interval` reports it, and freshness follows it.
         if self.demands.len() >= MAX_SUBSCRIPTIONS {
             return Err(AdmissionError::Capacity);
         }
@@ -296,14 +322,15 @@ impl<T: Sample> Collection<T> {
         {
             return Err(AdmissionError::Capacity);
         }
-        // A grown signal set needs a re-primed acquisition: invalidate so the provider sees a
-        // new generation and no reading without the new signals is served as fresh.
+        // A grown signal set needs a re-primed acquisition: the provider sees a new generation.
+        // The latest reading stays for the demands it covers (they keep their state and turn
+        // stale on time); it never covers the new signals, so it is not served for them.
         let current = self.signals_of(demand.source);
         if !current.is_empty() && !current.covers(demand.signals) {
             self.sources
                 .get_mut(&demand.source)
                 .expect("registered source")
-                .invalidate();
+                .reprime();
         }
         let id = DemandId(self.allocate_id());
         self.demands.insert(
@@ -311,6 +338,7 @@ impl<T: Sample> Collection<T> {
             Subscriber {
                 demand,
                 last_delivery: None,
+                last_paced_at: None,
                 retain_history: false,
             },
         );
@@ -384,6 +412,7 @@ impl<T: Sample> Collection<T> {
             .filter(|entry| entry.demand.source == source)
         {
             subscriber.last_delivery = None;
+            subscriber.last_paced_at = None;
         }
     }
 
@@ -400,6 +429,7 @@ impl<T: Sample> Collection<T> {
         }
         for subscriber in self.demands.values_mut() {
             subscriber.last_delivery = None;
+            subscriber.last_paced_at = None;
         }
         self.hardware_generation
     }
@@ -480,6 +510,7 @@ impl<T: Sample> Collection<T> {
         }
         for subscriber in self.demands.values_mut() {
             subscriber.last_delivery = None;
+            subscriber.last_paced_at = None;
         }
     }
 
@@ -493,6 +524,16 @@ impl<T: Sample> Collection<T> {
     /// delivered reading turns stale, or a call's timeout while no reading exists. A busy
     /// source is not polled; its result wakes the driver.
     pub fn next_wake(&self, now: Instant) -> Option<Instant> {
+        self.next_wake_where(now, |_| true)
+    }
+
+    /// Like [`Self::next_wake`], ignoring sources `ready` refuses: a stopping worker reports
+    /// its exit, which wakes the driver, so its source needs no wake of its own.
+    pub fn next_wake_where(
+        &self,
+        now: Instant,
+        ready: impl Fn(SourceId) -> bool,
+    ) -> Option<Instant> {
         if self.suspended {
             return None;
         }
@@ -503,24 +544,22 @@ impl<T: Sample> Collection<T> {
                 Cadence::Once { deadline } => Some(deadline),
                 Cadence::Every(_) => None,
             })
+            .filter(|&deadline| deadline > now)
             .min();
-        let work = self.next_source(now, |_| true).map(|(_, at, _)| at);
+        let work = self.next_source(now, ready).map(|(_, at, _)| at);
         let staleness = self
             .demands
             .values()
             .filter_map(|entry| {
                 let source = self.sources.get(&entry.demand.source)?;
-                let covering = source
-                    .latest
-                    .as_ref()
-                    .filter(|reading| reading.acquisition.signals.covers(entry.demand.signals));
+                let covering = source.covering(entry.demand.signals);
                 match (covering, entry.last_delivery) {
                     // A delivered reading turns stale at `fresh_for`, even while a call is
                     // blocked in a driver.
                     (Some(reading), Some((_, number, kind)))
                         if !(number == reading.acquisition.number && kind == Delivered::Stale) =>
                     {
-                        reading.at.checked_add(entry.demand.fresh_for)
+                        reading.at.checked_add(source.fresh_for(&entry.demand))
                     }
                     (Some(_), _) => None,
                     // No reading yet: the call's timeout ends the wait with `source_timeout`.
@@ -638,17 +677,24 @@ impl<T: Sample> Collection<T> {
             return Observation::Absent;
         };
         let demand = &subscriber.demand;
-        if matches!(demand.cadence, Cadence::Once { deadline } if deadline <= now) {
-            return Observation::Absent;
-        }
         let Some(source) = self.sources.get(&demand.source) else {
             return Observation::Absent;
         };
-        let Some(reading) = source
-            .latest
-            .as_ref()
-            .filter(|reading| reading.acquisition.signals.covers(demand.signals))
-        else {
+        if let Cadence::Once { deadline } = demand.cadence
+            && deadline <= now
+        {
+            // A one-shot not answered by its deadline ends as `source_timeout`, once (plan
+            // slice D); an answered one has nothing more to say.
+            return if subscriber.last_delivery.is_none() {
+                Observation::Unavailable {
+                    at: deadline,
+                    reason: REASON_SOURCE_TIMEOUT,
+                }
+            } else {
+                Observation::Absent
+            };
+        }
+        let Some(reading) = source.covering(demand.signals) else {
             // A call blocked in a driver with no earlier reading ends as unavailable.
             if let Some(flight) = source.in_flight
                 && let Some(deadline) = flight.started.checked_add(source.call_timeout)
@@ -661,7 +707,7 @@ impl<T: Sample> Collection<T> {
             }
             return Observation::Absent;
         };
-        if now.saturating_duration_since(reading.at) >= demand.fresh_for {
+        if now.saturating_duration_since(reading.at) >= source.fresh_for(demand) {
             return Observation::Stale { at: reading.at };
         }
         match &reading.value {
@@ -714,15 +760,16 @@ impl<T: Sample> Collection<T> {
         let number = source
             .and_then(|source| source.latest.as_ref())
             .map_or(0, |reading| reading.acquisition.number);
-        if let Some((at, last_number, last_kind)) = subscriber.last_delivery {
+        if let Some((_, last_number, last_kind)) = subscriber.last_delivery {
             let same = last_number == number;
             let skip = match kind {
                 // A reading turning stale is reported once, at once.
                 Delivered::Stale => same && last_kind == Delivered::Stale,
                 _ => {
                     (same && last_kind == kind)
-                        || matches!(subscriber.demand.cadence,
-                            Cadence::Every(period) if now.saturating_duration_since(at) < period)
+                        || matches!((subscriber.demand.cadence, subscriber.last_paced_at),
+                            (Cadence::Every(period), Some(at))
+                                if now.saturating_duration_since(at) < period)
                         || matches!(subscriber.demand.cadence, Cadence::Once { .. })
                 }
             };
@@ -731,6 +778,9 @@ impl<T: Sample> Collection<T> {
             }
         }
         subscriber.last_delivery = Some((now, number, kind));
+        if kind != Delivered::Stale {
+            subscriber.last_paced_at = Some(now);
+        }
         true
     }
 
@@ -788,16 +838,28 @@ impl<T: Sample> Collection<T> {
     }
 
     fn has_fresh_reading(demand: &Demand, source: &Source<T>, now: Instant) -> bool {
-        source.latest.as_ref().is_some_and(|reading| {
-            reading.acquisition.signals.covers(demand.signals)
-                && now.saturating_duration_since(reading.at) < demand.fresh_for
+        source.covering(demand.signals).is_some_and(|reading| {
+            now.saturating_duration_since(reading.at) < source.fresh_for(demand)
         })
     }
 
+    /// Releases expired one-shots, except one whose `source_timeout` is not delivered yet.
     fn expire(&mut self, now: Instant) {
-        self.release_matching(
-            |demand| matches!(demand.cadence, Cadence::Once { deadline } if deadline <= now),
-        );
+        let released: Vec<_> = self
+            .demands
+            .iter()
+            .filter_map(|(&id, subscriber)| {
+                let Cadence::Once { deadline } = subscriber.demand.cadence else {
+                    return None;
+                };
+                let pending = subscriber.last_delivery.is_none()
+                    && matches!(self.observe(id, now), Observation::Unavailable { .. });
+                (deadline <= now && !pending).then_some(id)
+            })
+            .collect();
+        for id in released {
+            self.release(id);
+        }
     }
 
     fn release_matching(&mut self, predicate: impl Fn(&Demand) -> bool) {
