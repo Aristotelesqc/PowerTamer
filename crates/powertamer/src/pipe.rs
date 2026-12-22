@@ -656,6 +656,24 @@ async fn link<B: Sections>(
             LinkExit::Drop
         };
     }
+    // Register a UI before reading the drain fence: the window sets the fence before it lists the
+    // UIs to close, so a UI is either refused here or closed by the install (ADR 0038 §3).
+    let _ui_registration = if hello.client_name == "powertamer-ui"
+        && let Some(clients) = ui_clients
+        && let Ok(pid) = windows_pipe::peer_process_id(pipe, Peer::Client)
+    {
+        let id = NEXT_CONN_ID.fetch_add(1, Ordering::Relaxed);
+        clients
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .push((id, pid));
+        Some(UiClientRegistration {
+            id,
+            clients: Arc::clone(clients),
+        })
+    } else {
+        None
+    };
     // A `powertamer-ui.exe` started directly while an install drains would hold its shared
     // `update.lock`: refuse it before any request so it exits (ADR 0038 §3).
     if hello.client_name == "powertamer-ui" && server.lock().unwrap().backend.updating_draining() {
@@ -702,22 +720,6 @@ async fn link<B: Sections>(
     ) {
         return LinkExit::Drop;
     }
-    let _ui_registration = if hello.client_name == "powertamer-ui"
-        && let Some(clients) = ui_clients
-        && let Ok(pid) = windows_pipe::peer_process_id(pipe, Peer::Client)
-    {
-        let id = NEXT_CONN_ID.fetch_add(1, Ordering::Relaxed);
-        clients
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .push((id, pid));
-        Some(UiClientRegistration {
-            id,
-            clients: Arc::clone(clients),
-        })
-    } else {
-        None
-    };
     let state = Arc::new(Link::new());
     {
         let mut server = server.lock().unwrap();

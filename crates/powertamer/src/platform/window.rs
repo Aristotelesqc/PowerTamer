@@ -2908,3 +2908,46 @@ mod local_quit_tests {
         });
     }
 }
+
+/// ADR 0038 §3: a `WM_CLOSE` queued while the window thread drains is seen at the cutoff before
+/// Phase 2, and it stays queued so the ordinary quit still runs it afterwards.
+#[cfg(test)]
+#[test]
+fn a_wm_close_queued_during_the_drain_is_seen_and_left_queued() {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        DestroyWindow, HWND_MESSAGE, PM_REMOVE, PeekMessageW,
+    };
+    // SAFETY: STATIC is a system class. The message-only test window is owned by this thread.
+    let hwnd = unsafe {
+        CreateWindowExW(
+            0,
+            windows_sys::w!("STATIC"),
+            std::ptr::null(),
+            0,
+            0,
+            0,
+            0,
+            0,
+            HWND_MESSAGE,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            std::ptr::null(),
+        )
+    };
+    assert!(!hwnd.is_null());
+    assert!(!wm_close_queued(hwnd));
+    // SAFETY: the window belongs to this thread.
+    assert_ne!(unsafe { PostMessageW(hwnd, WM_CLOSE, 0, 0) }, 0);
+    assert!(wm_close_queued(hwnd));
+    assert!(wm_close_queued(hwnd), "peeking leaves the message queued");
+    let mut msg = MSG::default();
+    // SAFETY: the window belongs to this thread and msg has writable storage.
+    assert_ne!(
+        unsafe { PeekMessageW(&mut msg, hwnd, WM_CLOSE, WM_CLOSE, PM_REMOVE) },
+        0
+    );
+    assert_eq!(msg.message, WM_CLOSE);
+    assert!(!wm_close_queued(hwnd));
+    // SAFETY: the window belongs to this thread.
+    unsafe { DestroyWindow(hwnd) };
+}
