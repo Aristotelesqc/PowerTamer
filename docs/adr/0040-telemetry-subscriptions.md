@@ -1,7 +1,8 @@
 # ADR 0040: Telemetry subscriptions next to a connection's other topics
 
-- Status: proposed
+- Status: accepted
 - Date: 2026-12-22
+- Accepted: 2026-12-22
 - Builds on: [ADR 0004](0004-tier-state-machine.md) (tier evidence freshness),
   [ADR 0006](0006-contracts-protocol-mock.md) §2 (subscriptions, bounded queues, reconnect),
   [ADR 0013](0013-collection-layer.md) §2 (demand and delivery),
@@ -93,7 +94,10 @@ A connection holds at most one of each **part**, and each part present has a `su
   telemetry part's id.
 - A subscription that names `telemetry.sample` without a non-empty `signals` array is refused
   with `invalid_params` and `details: {"reason": "signals_required"}`. This replaces ADR 0037 §3's
-  "Without it, behaviour is unchanged". A `signals` entry that is not in `telemetry_signals` is
+  "Without it, behaviour is unchanged". This is the recommended default that the owner was shown
+  (refuse rather than accept an empty part); it was taken on 2026-12-22 under the owner's
+  delegation to move the reviewed pull requests forward, and stays open to the owner's later
+  review. A `signals` entry that is not in `telemetry_signals` is
   `unsupported` with the reason `not_listed`, as ADR 0037 §3 says.
 
 ### 3. Admission per signal
