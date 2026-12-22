@@ -1,10 +1,11 @@
 # ADR 0041: GPU temperature on hybrid laptops
 
-- Status: proposed
+- Status: accepted
 - Date: 2026-12-22
+- Accepted: 2026-12-22
 - Builds on: [ADR 0013](0013-collection-layer.md) §§2, 4 (demand, footprint),
   [ADR 0037](0037-processor-graphics-observation.md) §§1, 4 (GPU temperature source, budget),
-  [ADR 0040](0040-telemetry-subscriptions.md) §3 (admission; proposed)
+  [ADR 0040](0040-telemetry-subscriptions.md) §3 (admission)
 - Amends: [ADR 0037](0037-processor-graphics-observation.md) §1, the GPU temperature row ("where
   the driver reports it"): on hybrid laptops, the temperature of a dedicated adapter that drives no
   display is not read by default. All other rules of ADR 0037 stand.

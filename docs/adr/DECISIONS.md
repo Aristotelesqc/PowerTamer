@@ -19,7 +19,7 @@ across files.
 - "First official release" replaces the older `v0.1.0` point-in-time wording; "v0.1" still names
   a technical baseline ([ADR 0021 §4](0021-dev-before-first-release.md#4-release-anchored-wording-in-earlier-decisions)).
 
-Last aligned with ADR 0040 (accepted 2026-12-22).
+Last aligned with ADR 0041 (accepted 2026-12-22).
 
 ## ADR status and later changes
 
@@ -64,11 +64,11 @@ marks a change that is accepted but not yet in effect.
 | [0034](0034-update-in-installer-folder.md) Updates in the installer's folder | accepted | Amended by 0035 (Context installer hook ordered stop, restart and uninstall restore; §2 `files[]` may name `cli\pwrtmr.exe`) |
 | [0035](0035-command-line-client.md) Command-line interpreter `pwrtmr.exe` | accepted | Amended by 0038 (§5 which quits join an updater-owned stop, held quits during Phase 2) |
 | [0036](0036-updater-staged-build-and-capability-names.md) Staged builds and capability names | accepted | Amended by 0038 (§1 checks refused while an install drains, swaps or rolls back) |
-| [0037](0037-processor-graphics-observation.md) Processor and Graphics observation | accepted | Partially superseded and extended by 0040 (§3 telemetry without `signals` refused, `not_listed`, accepted interval per delivered signal, per-signal admission, telemetry stale bound) |
+| [0037](0037-processor-graphics-observation.md) Processor and Graphics observation | accepted | Partially superseded and extended by 0040 (§3 telemetry without `signals` refused, `not_listed`, accepted interval per delivered signal, per-signal admission, telemetry stale bound); amended by 0041 (§1 GPU temperature of a hybrid laptop's dedicated adapter that drives no display is withheld per adapter) |
 | [0038](0038-resident-update-lock-transition.md) Resident update lock transition | accepted | — |
 | [0039](0039-per-instance-monitor-management.md) Per-instance monitor management and user override | accepted; takes effect when #464 ships | — |
 | [0040](0040-telemetry-subscriptions.md) Telemetry subscriptions next to a connection's other topics | accepted | — |
-| [0041](0041-hybrid-gpu-temperature.md) GPU temperature on hybrid laptops | proposed, not in force | — (would amend 0037 §1, GPU temperature row, on acceptance) |
+| [0041](0041-hybrid-gpu-temperature.md) GPU temperature on hybrid laptops | accepted | — |
 
 ## Process and repository
 
@@ -179,6 +179,18 @@ marks a change that is accepted but not yet in effect.
   default to 1 s and never sample faster than 1 Hz. Subscriptions select listed `telemetry_signals`;
   every value carries a fresh, stale, unavailable or incomplete state, never a substituted zero.
   [ADR 0037](0037-processor-graphics-observation.md#decision)
+- GPU temperature on hybrid laptops: the temperature of a hardware adapter that drives
+  no display (active `QueryDisplayConfig` path) is not read when the driver reports
+  `HybridDiscrete` and the power platform role is mobile, slate or unknown, or when, on a
+  multi-adapter mobile or slate machine whose adapter-type query fails, it is not the internal
+  panel's adapter or that adapter cannot be identified; an adapter that drives a display, or any
+  adapter on another role, is read.
+  Withholding is per adapter inside `gpu.temperature` (no `celsius`, reason
+  `hybrid_adapter_withheld`); the signal stays accepted with its demand. The adapter type is read
+  once per hardware generation; role and display are re-read on display, session and resume
+  changes. An advanced setting (default off, planned under #380, #474) allows the read. Whether
+  the reads wake the GPU is to be verified by a tester with such a laptop.
+  [ADR 0041](0041-hybrid-gpu-temperature.md#decision)
 
 ## Monitors
 
@@ -751,14 +763,3 @@ Not in force until accepted.
 - [ADR 0024](0024-tray-menu-composition.md): the core renders the tray menu with
   Windows.UI.Composition (XAML menu acrylic, corners, shadow, stroke and motion), falling
   back to the GDI renderer and then the classic menu (#206).
-- [ADR 0041](0041-hybrid-gpu-temperature.md): the temperature of a hardware adapter that drives
-  no display (active `QueryDisplayConfig` path) is not read when the driver reports
-  `HybridDiscrete` and the power platform role is mobile, slate or unknown, or when, on a
-  multi-adapter mobile or slate machine whose adapter-type query fails, it is not the internal
-  panel's adapter or that adapter cannot be identified; an adapter that drives a display, or any
-  adapter on another role, is read.
-  Withholding is per adapter inside `gpu.temperature` (no `celsius`, reason
-  `hybrid_adapter_withheld`); the signal stays accepted with its demand. The adapter type is read
-  once per hardware generation; role and display are re-read on display, session and resume
-  changes. An advanced setting (default off, planned under #380, #474) allows the read. Whether
-  the reads wake the GPU is to be verified by a tester with such a laptop (#472).
