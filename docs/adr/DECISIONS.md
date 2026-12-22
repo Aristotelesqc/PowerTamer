@@ -19,7 +19,7 @@ across files.
 - "First official release" replaces the older `v0.1.0` point-in-time wording; "v0.1" still names
   a technical baseline ([ADR 0021 §4](0021-dev-before-first-release.md#4-release-anchored-wording-in-earlier-decisions)).
 
-Last aligned with ADR 0041 (accepted 2026-12-22).
+Last aligned with ADR 0042 (accepted 2026-12-22).
 
 ## ADR status and later changes
 
@@ -62,13 +62,14 @@ marks a change that is accepted but not yet in effect.
 | [0031](0031-monitor-facts-and-vcp-probes.md) Monitor facts and VCP support probes | accepted | Conditionally partially superseded by 0039, in effect when #464 ships (§5 first bullet: the model table as a safe source) |
 | [0032](0032-openrgb-lighting-rules.md) OpenRGB lighting rules | accepted | Amended by 0035 (§6 stop intent in the shared routine) |
 | [0034](0034-update-in-installer-folder.md) Updates in the installer's folder | accepted | Amended by 0035 (Context installer hook ordered stop, restart and uninstall restore; §2 `files[]` may name `cli\pwrtmr.exe`) |
-| [0035](0035-command-line-client.md) Command-line interpreter `pwrtmr.exe` | accepted | Amended by 0038 (§5 which quits join an updater-owned stop, held quits during Phase 2) |
+| [0035](0035-command-line-client.md) Command-line interpreter `pwrtmr.exe` | accepted | Amended by 0038 (§5 which quits join an updater-owned stop, held quits during Phase 2); extended by 0042 (§8 `hardware` command and signal selection on `watch`) |
 | [0036](0036-updater-staged-build-and-capability-names.md) Staged builds and capability names | accepted | Amended by 0038 (§1 checks refused while an install drains, swaps or rolls back) |
 | [0037](0037-processor-graphics-observation.md) Processor and Graphics observation | accepted | Partially superseded and extended by 0040 (§3 telemetry without `signals` refused, `not_listed`, accepted interval per delivered signal, per-signal admission, telemetry stale bound); amended by 0041 (§1 GPU temperature of a hybrid laptop's dedicated adapter that drives no display is withheld per adapter) |
 | [0038](0038-resident-update-lock-transition.md) Resident update lock transition | accepted | — |
 | [0039](0039-per-instance-monitor-management.md) Per-instance monitor management and user override | accepted; takes effect when #464 ships | — |
 | [0040](0040-telemetry-subscriptions.md) Telemetry subscriptions next to a connection's other topics | accepted | — |
 | [0041](0041-hybrid-gpu-temperature.md) GPU temperature on hybrid laptops | accepted | — |
+| [0042](0042-pwrtmr-hardware-and-signals.md) `pwrtmr hardware` and signals on `watch` | accepted | — |
 
 ## Process and repository
 
@@ -590,6 +591,16 @@ marks a change that is accepted but not yet in effect.
   contract fields and actions. `pwrtmr shell` runs the same commands interactively or in batch
   (#394). Using the command line never replaces testing the interface by clicking it.
   [ADR 0035 §§10, 14–15](0035-command-line-client.md#14-parity-with-the-interface-the-command-line-grows-with-every-feature)
+- Hardware and signals on the command line: `pwrtmr hardware` reads `hardware.describe`
+  online only (`requires_core`, exit 10, without a core) and prints summary, core, cache and
+  adapter records, model names included, to standard output only. `watch --signals` (with
+  `--interval`, `--per-core`) is telemetry only without sections and mixed with them; usage errors
+  exit 2; `pwrtmr` sends only listed signals and reports the others `unsupported`/`not_listed`;
+  admission records come first; with nothing to watch it exits 13 (`unsupported`, `no_telemetry`)
+  on a core without telemetry, or 5 (`no_signal_accepted`). One `kind=sample` line per event with
+  per-signal keys; `--json` keeps one object per line; a new hardware generation re-reads the
+  description before printing its values; Ctrl+C unsubscribes, waits at most 2 s and exits 0.
+  [ADR 0042](0042-pwrtmr-hardware-and-signals.md#decision)
 - **Telemetry subscriptions (ADR 0040):** a connection holds at most one state part, one
   `log.line` part and one telemetry part, each with its own `subscription_id`. `events.subscribe`
   replaces only the parts it names (one new id for all of them) and `telemetry.subscribe` is its
