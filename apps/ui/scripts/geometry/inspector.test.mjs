@@ -89,7 +89,13 @@ test('the inspection context has the documented, versioned shape', () => {
   const lab = buildInspectionContext({ ...sampleInput, view: 'lab', route: '/harness/lab.html?lang=en', lab: { component: 'SettingsCard', props: { version: 'v2' } } });
   assert.equal(lab.command, null);
   assert.equal(lab.scenario, null);
-  assert.deepEqual(lab.lab, { component: 'SettingsCard', props: { version: 'v2' } });
+  assert.deepEqual(lab.lab, { component: 'SettingsCard', view: 'interactive', state: null, scheme: null, props: { version: 'v2' } });
+  const cell = buildInspectionContext({
+    ...sampleInput, view: 'lab', route: '/harness/lab.html?lang=en',
+    lab: { component: 'SettingsCard', view: 'matrix', state: 'v2-disabled', scheme: 'dark', props: { version: 'v2', disabled: true } },
+  });
+  assert.deepEqual(cell.lab, { component: 'SettingsCard', view: 'matrix', state: 'v2-disabled', scheme: 'dark', props: { version: 'v2', disabled: true } });
+  assert.equal(cell.command, null);
   assert.equal(buildInspectionContext({ ...sampleInput, description: { ...sampleDescription, component: null } }).component, null);
 });
 

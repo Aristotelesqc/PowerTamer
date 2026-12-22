@@ -279,8 +279,12 @@ async (page, { geometry, revision, command, artifactDir, site = false } = {}) =>
     await control('preview-theme').selectOption('system');
     await control('language').selectOption('fr');
     await control('mode-lab').click();
-    await page.locator('.rr-controls li').first().waitFor();
+    // The lab opens on the state matrix (#456): review it in French, then the controls.
+    await preview.locator('table[data-lab-matrix]').waitFor();
     await shot('lab-french');
+    await control('lab-view-interactive').click();
+    await page.locator('.rr-controls li').first().waitFor();
+    await shot('lab-french-interactive');
     await page.setViewportSize({ width: 1366, height: 768 });
     await shot('lab-french-1366');
   } catch (error) {
