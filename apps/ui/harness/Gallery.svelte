@@ -12,7 +12,7 @@
   import enExploration from '../../../locales/en/exploration.ftl?raw';
   import frExploration from '../../../locales/fr/exploration.ftl?raw';
   import { LAB_COMPONENTS, labFor, stateValues, type Control } from './lab-components';
-  import { catalogueFor } from './component-catalogue';
+  import { CATALOGUE, catalogueFor } from './component-catalogue';
   import { componentManifest } from '../components.manifest.ts';
   import { CONTRACTS } from '../scripts/geometry/contracts.mjs';
   import { browserScenarios, exploratoryScenarios, scenarioCatalogue } from '../src/scenario-catalogue';
@@ -78,6 +78,8 @@
   let labView = $state<'matrix' | 'interactive'>('matrix');
   const labMatrix = $derived(labView === 'matrix' && (labEntry?.states.length ?? 0) > 0);
   const labGuide = $derived(catalogueFor(labComponent));
+  // The guide names other components by file name, as its headings and the lab list do.
+  const fileOf = (id: string) => CATALOGUE.find((entry) => entry.id === id)?.file ?? id;
   const shipped = (id: string): string | undefined => (componentManifest as Record<string, string>)[id];
   const familyKeys = {
     action: 'preview-harness-family-action', input: 'preview-harness-family-input', container: 'preview-harness-family-container',
@@ -256,9 +258,11 @@
     const matrixState = cell ? labEntry?.states.find(({ id }) => id === cell.state) : undefined;
     inspected = {
       selector, description: description as unknown as Description, view: mode, route, scenario,
-      lab: matrixState && labEntry && cell
-        ? { component: labComponent, view: 'matrix', state: matrixState.id, scheme: cell.scheme, props: stateValues(labEntry, matrixState) }
-        : { component: labComponent, view: 'interactive', props: $state.snapshot(labValues[labComponent]) },
+      lab: !labMatrix
+        ? { component: labComponent, view: 'interactive', props: $state.snapshot(labValues[labComponent]) }
+        : matrixState && labEntry && cell
+          ? { component: labComponent, view: 'matrix', state: matrixState.id, scheme: cell.scheme, props: stateValues(labEntry, matrixState) }
+          : { component: labComponent, view: 'matrix', props: {} },
       locale, previewTheme: theme, textScale: scale, viewport,
     };
     diagnostic = formatInspection({
@@ -599,11 +603,11 @@
                 {/if}
                 {#if entry.parts}
                   <dt>{text('preview-harness-guide-parts')}</dt>
-                  <dd>{entry.parts.join(', ')}</dd>
+                  <dd>{entry.parts.map(fileOf).join(', ')}</dd>
                 {/if}
                 {#if entry.related}
                   <dt>{text('preview-harness-guide-related')}</dt>
-                  <dd>{entry.related.join(', ')}</dd>
+                  <dd>{entry.related.map(fileOf).join(', ')}</dd>
                 {/if}
               </dl>
             </article>

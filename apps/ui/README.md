@@ -428,7 +428,7 @@ the machine: no absolute path, host, port or user name (`inspector.test.mjs` che
 | `view` | `"app"`, `"lab"` or `"preview"` |
 | `route` | the preview's path and query, relative to the dev server, as the preview holds them when you click (in the application view, with the open page) |
 | `scenario` | the application scenario (`"app"` view only) |
-| `lab` | `{ component, props }`, the lab component and its settings (`"lab"` view only) |
+| `lab` | `{ component, view, state, scheme, props }` (`"lab"` view only): the lab component, `view` (`"matrix"` or `"interactive"`) and the props it rendered. In the matrix, `state` and `scheme` name the inspected cell's state and theme (the top-level `colorScheme` stays the frame's), and `props` are that state's values; outside a cell, `state` and `scheme` are `null` and `props` is empty. In the interactive view, `state` and `scheme` are `null` and `props` are the lab controls |
 | `locale`, `previewTheme` | the preview's language and theme setting (`system`, `light`, `dark`) |
 | `colorScheme` | the scheme the preview rendered with (`light` or `dark`), which is what `system` resolved to |
 | `textScale` | the preview's text size in percent |

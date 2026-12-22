@@ -79,7 +79,10 @@ async (page, { geometry, revision, command, artifactDir } = {}) => {
       const matrixButton = control('lab-view-matrix');
       if (await matrixButton.isDisabled()) {
         expect(await control('lab-view-interactive').getAttribute('aria-pressed') === 'true', `${id}: without a matrix, the interactive view is shown`);
-        await preview.locator('main[data-lab-view="interactive"] dialog[open]').waitFor();
+        // CalibrationDialog follows Dialog, whose modal may still be open: tell them apart.
+        await preview.locator(id === 'CalibrationDialog'
+          ? 'main[data-lab-view="interactive"] dialog[open] [data-ui-component="calibration-dialog"]'
+          : 'main[data-lab-view="interactive"] dialog[open]:not(:has([data-ui-component="calibration-dialog"]))').waitFor();
         continue;
       }
       expect(await matrixButton.getAttribute('aria-pressed') === 'true', `${id}: the matrix is the default view`);
