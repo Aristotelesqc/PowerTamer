@@ -85,14 +85,16 @@ A connection holds at most one of each **part**, and each part present has a `su
   drops every `telemetry.sample` still queued for that connection, and only those: queued state
   notifications and `log.line` events stay queued. Samples dropped this way are not counted in
   `dropped_events_since_last` or `dropped_events_total` (ADR 0006 §2). The first sample after the
-  response belongs to the new part. This replaces today's clearing of the whole queue.
+  response belongs to the new part. Likewise, replacing or ending the state part drops only queued
+  events of topics the new state part does not name, and replacing or ending the log part drops
+  only queued `log.line` events. No request clears the whole queue, as the pipe does today.
 - The `telemetry.sample` payload carries the `subscription_id` of the telemetry part it serves;
   the `Event` envelope is unchanged. A client discards a sample whose id is not its current
   telemetry part's id.
 - A subscription that names `telemetry.sample` without a non-empty `signals` array is refused
   with `invalid_params` and `details: {"reason": "signals_required"}`. This replaces ADR 0037 §3's
   "Without it, behaviour is unchanged". A `signals` entry that is not in `telemetry_signals` is
-  `unsupported`, as ADR 0037 §3 says.
+  `unsupported` with the reason `not_listed`, as ADR 0037 §3 says.
 
 ### 3. Admission per signal
 
@@ -128,8 +130,9 @@ A connection holds at most one of each **part**, and each part present has a `su
   top-level `accepted_interval_ms` is the shortest of them: the interval at which samples can
   arrive.
 - **Every delivered signal** in a `telemetry.sample` carries its current `accepted_interval_ms`,
-  whatever its state. When a source slows down for its budget, the next sample shows the new
-  value; no other notification is sent.
+  whatever its state. When a source slows down for its budget past the subscriber's
+  `min_interval_ms`, the next sample shows the new accepted interval; no other notification is
+  sent.
 - A sample carries each accepted signal that has a reading newer than the one last delivered to
   this subscriber, or whose state changed since then. New values are paced by the accepted
   interval; a change of state (to `stale` or `unavailable`, or back to a value) is sent at once.
@@ -140,8 +143,9 @@ A connection holds at most one of each **part**, and each part present has a `su
 - Example: a source acquired every second serves a subscriber that asked for 5 s. The subscriber's
   accepted interval is 5 s, so it gets at most one sample every 5 s, with the newest reading
   (at most about a second old); that reading is stale for it after 2 s without a newer one. If the
-  source slows to 3 s for its budget, the next sample says so; the accepted interval stays 5 s and
-  the stale bound becomes 6 s.
+  source slows to 3 s for its budget, the accepted interval stays 5 s, so the samples look the
+  same, and the stale bound becomes 6 s; had it slowed to 10 s, the next sample would carry
+  `accepted_interval_ms: 10000`.
 - ADR 0004's tier evidence keeps its own freshness, measurement windows, staleness and 1 s exit
   confirmation (ADR 0004 §§2–5, ADR 0013 §2). Telemetry demand, intervals and freshness never
   change them, and an extra telemetry sample never counts as a tier confirmation.
