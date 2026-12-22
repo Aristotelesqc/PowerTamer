@@ -85,7 +85,7 @@ export const CONTRACTS = [
   },
   {
     name: 'harness-showcase', host: 'harness-showcase.contract.playwright.js', url: 'harness/index.html?lang=en',
-    tags: ['harness', 'showcase'],
+    tags: ['harness', 'showcase'], anchors: ['calibration-dialog'],
   },
   {
     name: 'overlay-csp', host: 'overlay.contract.playwright.js', url: 'scripts/fixtures/overlay-csp.html',
