@@ -29,7 +29,7 @@ about-channel-stable = Stable
 about-channel-local = Build local
 about-channel-pr = Aperçu de pull request
 about-note = Indiquez ces trois lignes lorsque vous signalez un problème. Survoler l’icône de la zone de notification affiche aussi la version.
-about-dirty = Ce build contient des modifications non commitées : le commit ne l’identifie pas entièrement.
+about-dirty = Ce build contient des modifications non commitées : le commit ne l’identifie pas entièrement.
 general-diagnostics-description = Consultez la page État pour voir les signaux système et les problèmes signalés.
 
 general-language-inherit = Utiliser la langue héritée
@@ -52,7 +52,7 @@ general-updates-phase-verifying = Vérification de la mise à jour…
 general-updates-phase-staged = Une mise à jour est prête à installer
 general-updates-phase-error = La dernière étape de mise à jour a échoué
 general-updates-phase-unknown = L’état des mises à jour est inconnu
-general-updates-last-checked = Dernière recherche : { $checked } UTC.
+general-updates-last-checked = Dernière recherche : { $checked } UTC.
 general-updates-not-downloaded = { $label } n’est pas encore téléchargé.
 general-updates-build = { $label }
 general-updates-downloading-progress = { $label } · { $percent } téléchargé
