@@ -37,6 +37,11 @@
     "icon": [
       "../../../assets/icons/generated/app/app-32.png",
       "../../../assets/icons/generated/app/powertamer.ico"
-    ]
+    ],
+    "windows": {
+      "nsis": {
+        "languages": ["English", "French"]
+      }
+    }
   }
 }
