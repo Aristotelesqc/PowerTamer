@@ -440,8 +440,9 @@ Use **Segoe UI Variable** optical families. Never set `font-size` on `html` or `
 
 ### Font Stacks
 
-- **Text optical family** (`caption`, `body`, `body-strong`): `"Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif`
-- **Display optical family** (`subtitle`, `title`): `"Segoe UI Variable Display", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif`
+- **Text optical family** (`caption`, `body`, `body-strong`): `"Segoe UI Variable Text", "Segoe UI"`, the script font, `system-ui, sans-serif`
+- **Display optical family** (`subtitle`, `title`): `"Segoe UI Variable Display", "Segoe UI Variable Text", "Segoe UI"`, the script font, `system-ui, sans-serif`
+- **Script font** (`--font-script`): the Windows interface font of a script that Segoe UI does not have, chosen by the page's language: Microsoft YaHei UI (Simplified Chinese), Microsoft JhengHei UI (Traditional Chinese), Yu Gothic UI (Japanese), Malgun Gothic (Korean), Leelawadee UI (Thai, Lao, Khmer), Nirmala UI (Indic scripts). It comes after Segoe UI, so Latin names, numbers and units look the same in every language. All ship with Windows 11. Where a font has no semibold, its bold is used.
 - **Shell symbols** (`--font-symbol`): locally installed `"Segoe Fluent Icons", "Segoe MDL2 Assets"`. Both Windows fonts map the shell's glyphs at the same code points.
 
 ### Type Ramp
