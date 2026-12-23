@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { FluentBundle, FluentResource } from '@fluent/bundle';
+import { languages } from './catalogs.mjs';
 import { realSettingsSnapshots } from './fixtures/settings-snapshots.js';
 import {
   codedKey, controlKeys, themeOf, themes, detectionSourceKeys, freshnessKeys, keepAwakeActiveKey, powerSourceKeys,
@@ -84,6 +85,15 @@ const tiersSignatures = {
   'tiers-manual-unavailable': [],
 };
 
+// The arguments of a pattern in all its variants: plural forms differ between languages.
+function argumentsOf(part) {
+  if (part == null || typeof part !== 'object') return [];
+  if (Array.isArray(part)) return part.flatMap(argumentsOf);
+  if (part.type === 'var') return [part.name];
+  assert.notEqual(part.type, 'func', `${part.name}() is outside the Fluent subset of ADR 0010`);
+  return [part.selector, part.args, part.value, part.variants?.map(({ value }) => value)].flatMap(argumentsOf);
+}
+
 function signatures(locale) {
   const bundle = new FluentBundle(locale);
   const signatures = new Map();
@@ -94,12 +104,9 @@ function signatures(locale) {
     assert.deepEqual(resource.body.map((message) => message.id), ids, `${locale}/${file} parse`);
     assert.deepEqual(bundle.addResource(resource), []);
     for (const id of ids) {
-      // These page messages use simple text and named placeables.
       const pattern = bundle.getMessage(id).value;
       assert.ok(pattern, id);
-      const variables = typeof pattern === 'string'
-        ? []
-        : pattern.filter((part) => part.type === 'var').map((part) => part.name).sort();
+      const variables = [...new Set(argumentsOf(pattern))].sort();
       const errors = [];
       const args = Object.fromEntries(variables.map((name) => [name, 'example']));
       const formatted = bundle.formatPattern(pattern, args, errors);
@@ -115,8 +122,8 @@ function signatures(locale) {
   return signatures;
 }
 
-test('page catalogs parse and have matching English and French message keys and arguments', () => {
-  assert.deepEqual(signatures('fr'), signatures('en'));
+test('page catalogs parse and have the message keys and arguments of English', () => {
+  for (const locale of languages) assert.deepEqual(signatures(locale), signatures('en'), locale);
 });
 
 test('real Tiers distinguishes the saved preference and the unavailable runtime', () => {
@@ -183,7 +190,7 @@ test('an unreadable Monitors preference file says what still works', () => {
   assert.equal(sectionNoticeMessageKey(monitors), undefined);
 });
 
-test('real Keep-awake values and evidence retain unknown request state in both catalogs', () => {
+test('real Keep-awake values and evidence retain unknown request state in every catalog', () => {
   const { keepAwake } = realSettingsSnapshots();
   const context = keepAwake.observed_context;
   const [tool] = context.competing_keep_awake;
@@ -196,7 +203,7 @@ test('real Keep-awake values and evidence retain unknown request state in both c
   assert.equal(codedKey(tool.detection_source, detectionSourceKeys), 'keep-awake-detection-process-and-config');
   assert.equal(codedKey(tool.process.freshness, freshnessKeys), 'keep-awake-freshness-observed');
   assert.equal(codedKey(tool.setting.freshness, freshnessKeys), 'keep-awake-freshness-stale');
-  for (const locale of ['en', 'fr']) {
+  for (const locale of languages) {
     const keys = signatures(locale);
     for (const [key, variables] of [
       ['status-tier-unavailable', []], ['status-mode-unavailable', []], ['status-power-short-term', []],
@@ -212,20 +219,20 @@ test('real Keep-awake values and evidence retain unknown request state in both c
   }
 });
 
-test('theme setting is read-only when yielded, falls back to system and has both catalogs', () => {
+test('theme setting is read-only when yielded, falls back to system and has every catalog', () => {
   const { general } = realSettingsSnapshots();
   assert.equal(readOnlyReason(general, general.desired_settings.values.theme, 'general.set_theme'), undefined);
   assert.equal(themeOf(undefined), 'system');
   assert.equal(themeOf('sepia'), 'system');
   assert.equal(themeOf('dark'), 'dark');
-  for (const locale of ['en', 'fr']) {
+  for (const locale of languages) {
     const keys = signatures(locale);
     for (const key of ['general-theme', 'general-theme-description', 'general-theme-system-description',
       ...themes.map((theme) => `general-theme-${theme}`)]) assert.deepEqual(keys.get(key), [], `${locale}/${key}`);
   }
 });
 
-test('the updates status words every reported state and has both catalogs', () => {
+test('the updates status words every reported state and has every catalog', () => {
   const { general } = realSettingsSnapshots();
   const local = updatesContext(general);
   assert.equal(local.installed.label, 'v0.1.0-local');
@@ -275,7 +282,7 @@ test('the updates status words every reported state and has both catalogs', () =
   assert.equal(checkedAt('not a date'), null);
   assert.equal(checkedAt('2026-12-18T09:30:00Z'), '2026-12-18T09:30:00Z');
 
-  for (const locale of ['en', 'fr']) {
+  for (const locale of languages) {
     const keys = signatures(locale);
     for (const key of updatesMessageKeys) assert.deepEqual(keys.get(key), [], `${locale}/${key}`);
     for (const [key, variables] of Object.entries(updatesMessageSignatures)) {
@@ -284,7 +291,7 @@ test('the updates status words every reported state and has both catalogs', () =
   }
 });
 
-test('every Lighting reason and load state the core reports has a sentence in both catalogs', () => {
+test('every Lighting reason and load state the core reports has a sentence in every catalog', () => {
   const keys = [
     ...lightingReasons.map(lightingReasonKey), lightingReasonKey('future_code'),
     ...lightingLoadStates.map((state) => lightingLoadKey(state)), lightingLoadKey(undefined),
@@ -299,8 +306,16 @@ test('every Lighting reason and load state the core reports has a sentence in bo
   assert.equal(lightingLoadKey('io_error'), 'lighting-state-uncertain');
   assert.equal(plainText('PowerTamer capture \u20681\u2069'), 'PowerTamer capture 1');
   assert.ok(keys.includes('lighting-reason-not_listed') && keys.includes('lighting-reason-not_confirmed'));
-  for (const locale of ['en', 'fr']) {
+  for (const locale of languages) {
     const known = signatures(locale);
     for (const key of keys) assert.ok(known.has(key), `${locale}/${key}`);
   }
+});
+
+test('French has no ordinary space before its punctuation and units', () => {
+  const folder = new URL('../../../locales/fr/', import.meta.url);
+  const breaks = / [;:!?»]|« |[\d}] (?:%|°C|tr\/min|Gio|min|ms|Hz|W|s|h)(?![\p{L}\d’])/u;
+  const breakable = readdirSync(folder).flatMap((file) => readFileSync(new URL(file, folder), 'utf8').split('\n')
+    .flatMap((line, index) => (!line.startsWith('#') && breaks.test(line) ? [`${file}:${index + 1}`] : [])));
+  assert.deepEqual(breakable, []);
 });

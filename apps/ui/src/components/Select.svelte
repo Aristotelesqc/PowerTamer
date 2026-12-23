@@ -3,6 +3,8 @@
     value: string;
     label: string;
     disabled?: boolean;
+    /** Language of the label, when it is not the one of the page. */
+    lang?: string;
   }
 
   interface Props {
@@ -49,7 +51,7 @@
       aria-describedby={describedBy} onchange={requestChange}>
       {#if placeholder}<option value="" disabled>{placeholder}</option>{/if}
       {#each options as option (option.value)}
-        <option value={option.value} disabled={option.disabled}>{option.label}</option>
+        <option value={option.value} lang={option.lang} disabled={option.disabled}>{option.label}</option>
       {/each}
     </select>
   </div>

@@ -100,6 +100,42 @@ async (page, {
         }
       }
     }
+    // Exercise the integrated controls through the browser fixture. No system operation runs here.
+    if (chosen.includes('updates-staged')) {
+      await open('updates-staged', 'en');
+      await go('general', 960);
+      const status = main.locator('[data-update-phase="staged"]');
+      const install = status.getByRole('button', { name: 'Install and restart' });
+      if (!await install.isDisabled()) throw new Error('The fixture blocked installation, but the button is active');
+      await status.getByRole('button', { name: 'Check now' }).click();
+      const manual = main.getByRole('radio', { name: /Manual/ });
+      await manual.click();
+      if (!await manual.isChecked()) throw new Error('Manual mode was not applied');
+      await page.evaluate(() => window.settingsFixture.setUpdates({ phase: 'available', blocked_by: [] }));
+      await main.locator('[data-update-phase="available"]').getByRole('button', { name: 'Install and restart' }).click();
+      await page.getByRole('dialog').getByText(/download and verify/).waitFor();
+      await page.getByRole('button', { name: 'Cancel' }).click();
+      await page.evaluate(() => window.settingsFixture.setUpdates({ phase: 'staged' }));
+      await install.click();
+      const dialog = page.getByRole('dialog');
+      const confirm = dialog.getByRole('button', { name: 'Install and restart' });
+      await dialog.getByText(/v0.2.0-dev.42/).waitFor();
+      const target = { version: '0.2.0-dev.43', label: 'v0.2.0-dev.43', channel: 'dev' };
+      await page.evaluate((target) => window.settingsFixture.setUpdates({ target }), target);
+      await dialog.getByRole('alert').waitFor();
+      if (!await confirm.isDisabled()) throw new Error('A new target inherited confirmation');
+      await page.keyboard.press('Escape');
+      await install.click();
+      await dialog.getByText(/v0.2.0-dev.43/).waitFor();
+      await confirm.click();
+      const calls = await page.evaluate(() => window.settingsFixture.requests);
+      if (calls.length !== 3 || calls[0].action_id !== 'updates.check_now' ||
+          calls[1].action_id !== 'updates.set_mode' || calls[1].params.update_mode !== 'manual' ||
+          calls[2].action_id !== 'updates.install_and_restart' ||
+          Object.keys(target).some((key) => calls[2].params.target[key] !== target[key])) {
+        throw new Error('Wrong update action sequence or confirmation target');
+      }
+    }
   } finally {
     await setTextScale(1);
     if (initialViewport) await page.setViewportSize(initialViewport);

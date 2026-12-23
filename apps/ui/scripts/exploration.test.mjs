@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { FluentBundle, FluentResource } from '@fluent/bundle';
+import { languages } from './catalogs.mjs';
 import { explorationAllowed } from '../channel.ts';
 import { integratedRoutes, resolveRoutes } from '../src/routes.ts';
 import { browserScenarios, exploratoryScenarios, scenarioCatalogue } from '../src/scenario-catalogue.ts';
@@ -51,13 +52,13 @@ test('exploratory tree keeps every integrated page once and marks the rest', () 
   assert.equal(routes[2].title, 'ui-nav-settings');
 });
 
-test('exploration catalogs define the same messages in both languages', () => {
+test('exploration catalogs define the same messages in every language', () => {
   const ids = (source) => {
     const bundle = new FluentBundle('en');
     assert.deepEqual(bundle.addResource(new FluentResource(source)), []);
     return [...bundle._messages.keys()].sort();
   };
-  assert.deepEqual(ids(locales('fr')), ids(locales('en')));
+  for (const locale of languages) assert.deepEqual(ids(locales(locale)), ids(locales('en')), locale);
 });
 
 test('one catalogue partitions scenario IDs and defines their applicability', () => {
@@ -79,11 +80,11 @@ test('one catalogue partitions scenario IDs and defines their applicability', ()
   for (const id of browserIds) assert.equal(scenarioCatalogue[id].adapter, 'browser');
 });
 
-test('the gallery and machine selector can resolve all scenario messages in both languages', () => {
+test('the gallery and machine selector can resolve all scenario messages in every language', () => {
   const galleryKeys = ['preview-harness-scenarios-exploratory-only',
     ...Object.values(scenarioCatalogue).map(({ description }) => description)];
   assert.equal(new Set(galleryKeys).size, galleryKeys.length);
-  for (const locale of ['en', 'fr']) {
+  for (const locale of languages) {
     const bundle = new FluentBundle(locale);
     assert.deepEqual(bundle.addResource(new FluentResource(locales(locale, 'ui-preview'))), []);
     assert.deepEqual(bundle.addResource(new FluentResource(locales(locale))), []);
@@ -97,9 +98,9 @@ test('the gallery and machine selector can resolve all scenario messages in both
   }
 });
 
-test('monitor resolution dimensions are ungrouped in both languages, as in Windows', async () => {
+test('monitor resolution dimensions are ungrouped in every language, as in Windows', async () => {
   const { readFileSync } = await import('node:fs');
-  for (const locale of ['en', 'fr']) {
+  for (const locale of languages) {
     const bundle = new FluentBundle(locale, { useIsolating: false });
     const source = readFileSync(join(root, `../../locales/${locale}/monitors.ftl`), 'utf8');
     assert.deepEqual(bundle.addResource(new FluentResource(source)), []);
@@ -128,7 +129,7 @@ test('every exploratory destination has its title and summary messages', async (
   const source = readFileSync(join(root, 'src/exploration/index.ts'), 'utf8');
   const ids = [...source.matchAll(/kind: 'exploratory', id: '([a-z]+)'/g)].map((match) => match[1]);
   assert.equal(ids.length, 9);
-  for (const code of ['en', 'fr']) {
+  for (const code of languages) {
     for (const id of ids) {
       assert.match(locales(code), new RegExp(`^exploration-nav-${id} =`, 'm'), `${code} nav ${id}`);
       assert.match(locales(code), new RegExp(`^exploration-summary-${id} =`, 'm'), `${code} summary ${id}`);

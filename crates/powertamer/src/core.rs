@@ -487,6 +487,18 @@ impl CoreState {
         matches!(self.remote_connected, Some(true)) || matches!(self.console_connected, Some(false))
     }
 
+    #[cfg(windows)]
+    pub(crate) fn stop_keep_awake_for_quit(
+        &mut self,
+        keep_awake_handoff: &mut dyn KeepAwakeQuitHook,
+    ) {
+        let active = self.keep_awake_enabled && self.keep_awake_active();
+        keep_awake_handoff.on_stop(active);
+        if let Some(keep_awake) = &mut self.keep_awake {
+            keep_awake.stop(false);
+        }
+    }
+
     /// Logs the terminal `stop` event once for this run and flushes the log.
     pub fn log_stop(&mut self, logger: &Logger) {
         if self.stop_logged {
@@ -528,24 +540,12 @@ pub(crate) fn run_quit(
     keep_awake_handoff: &mut dyn KeepAwakeQuitHook,
     close_ui: impl FnOnce() -> bool,
 ) -> EventAction {
-    let active = core.keep_awake_enabled && core.keep_awake_active();
-    keep_awake_handoff.on_stop(active);
-    if let Some(keep_awake) = &mut core.keep_awake {
-        keep_awake.stop(false);
-    }
+    core.stop_keep_awake_for_quit(keep_awake_handoff);
     let ui_exited = close_ui();
     let outcome = observer.on_explicit_quit(logger).with_ui(ui_exited);
     let decision = core.quit.decide(outcome);
     if decision.exit {
-        if decision.restore_lighting {
-            observer.on_user_quit();
-        }
-        observer.on_quit_commit();
-        let action = core.handle_observation(logger, Observation::Close);
-        let _ = core
-            .quit
-            .finish_and_flush(decision, crate::quit::QUIT_FLUSH_WAIT);
-        action
+        commit_quit_exit(core, observer, logger, decision)
     } else {
         observer.on_quit_refused();
         core.rearm_keep_awake_after_quit_refusal();
@@ -555,6 +555,27 @@ pub(crate) fn run_quit(
             .finish_and_flush(decision, std::time::Duration::ZERO);
         EventAction::Continue
     }
+}
+
+/// Commits an exit decision: a user quit restores the lighting (ADR 0032 §6), the monitor cleanup
+/// is committed, and the joined requests are answered. Shared by the ordinary quit and the
+/// updater's handoff (ADR 0038 §3).
+#[cfg(windows)]
+pub(crate) fn commit_quit_exit(
+    core: &mut CoreState,
+    observer: &mut dyn crate::platform::window::WindowObserver,
+    logger: &Logger,
+    decision: crate::quit::Decision,
+) -> EventAction {
+    if decision.restore_lighting {
+        observer.on_user_quit();
+    }
+    observer.on_quit_commit();
+    let action = core.handle_observation(logger, Observation::Close);
+    let _ = core
+        .quit
+        .finish_and_flush(decision, crate::quit::QUIT_FLUSH_WAIT);
+    action
 }
 
 /// Dispatches a window observation through the exact `WndProc` sequence:
@@ -713,6 +734,9 @@ struct MonitorRuntime {
     lighting: Option<crate::lighting::runtime::LightingHandle>,
     /// Suppresses monitor/hardware mutations while `--update-verify` awaits commit.
     mutations_allowed: Arc<std::sync::atomic::AtomicBool>,
+    /// Fences new monitor jobs while an install drains (ADR 0038 §3). Kept apart from
+    /// `mutations_allowed`, whose value also decides the journal's clean close at exit.
+    update_draining: Arc<std::sync::atomic::AtomicBool>,
 }
 
 #[cfg(windows)]
@@ -747,6 +771,7 @@ impl MonitorRuntime {
             lock_timeout_reader: Box::new(crate::platform::power_plan::read_lock_display_timeout),
             lighting: None,
             mutations_allowed: Arc::new(std::sync::atomic::AtomicBool::new(true)),
+            update_draining: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         }
     }
 
@@ -775,6 +800,7 @@ impl MonitorRuntime {
             lock_timeout_reader,
             lighting: None,
             mutations_allowed: Arc::new(std::sync::atomic::AtomicBool::new(true)),
+            update_draining: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         }
     }
 
@@ -784,6 +810,10 @@ impl MonitorRuntime {
 
     fn set_mutations_allowed(&mut self, allowed: Arc<std::sync::atomic::AtomicBool>) {
         self.mutations_allowed = allowed;
+    }
+
+    fn set_update_draining(&mut self, draining: Arc<std::sync::atomic::AtomicBool>) {
+        self.update_draining = draining;
     }
 
     /// Windows is ending the session: the lighting worker keeps any owed restore for the next
@@ -1077,6 +1107,9 @@ impl crate::platform::window::WindowObserver for MonitorRuntime {
         if !self
             .mutations_allowed
             .load(std::sync::atomic::Ordering::Acquire)
+            || self
+                .update_draining
+                .load(std::sync::atomic::Ordering::Acquire)
         {
             return Vec::new();
         }
@@ -1455,7 +1488,7 @@ pub fn run(
             Ok(lease) => lease,
             Err(code) => return code,
         };
-    let mut update_lease_slot = initial_update_lease;
+    let update_lease_slot = Arc::new(std::sync::Mutex::new(initial_update_lease));
     let is_update_verify = update_startup.verify_tx_id.is_some();
     let verify_ready = if let Some(tx_id) = update_startup.verify_tx_id {
         let Ok(data_dir) = paths::default_data_dir() else {
@@ -1774,6 +1807,7 @@ pub fn run(
         })
     };
     let (activate, activation) = tokio::sync::oneshot::channel();
+    let (updater_activate, updater_activation) = tokio::sync::oneshot::channel();
     let keep_awake_apply = Arc::new(platform::window::KeepAwakeApply::new(
         Arc::clone(&state.quit),
         logger.clone(),
@@ -1781,6 +1815,27 @@ pub fn run(
     let window = keep_awake_apply.clone();
     let keep_awake_ready = keep_awake_apply.clone();
     state.section_observations = Some(observation_tx);
+    let installed_default = uses_default_dirs
+        && (update_lease_slot
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .is_some()
+            || is_update_verify);
+    let update_draining = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    keep_awake_apply
+        .set_handoff_state(Arc::clone(&update_lease_slot), Arc::clone(&update_draining));
+    let handoff_context = installed_default.then(|| crate::updater::handoff::HandoffContext {
+        lease_slot: Arc::clone(&update_lease_slot),
+        update_draining: Arc::clone(&update_draining),
+        trigger: keep_awake_apply.clone(),
+    });
+    let resident = Arc::new(crate::updater::handoff::Resident::new(
+        &pool,
+        &journal,
+        installed_default,
+        update_startup.rolled_back,
+        handoff_context,
+    ));
     let start_pipe = |state: &mut CoreState,
                       observer: &mut dyn platform::window::WindowObserver| {
         let pipe = crate::pipe::real::Pipe::start(
@@ -1791,7 +1846,9 @@ pub fn run(
             refresh,
             window,
             Some(activation),
+            Some(updater_activation),
             logger.clone(),
+            resident,
         );
         let started = match pipe {
             Ok(started) => Some(started),
@@ -1851,7 +1908,7 @@ pub fn run(
                 }
                 return Err("verify_commit");
             };
-            update_lease_slot = Some(lease);
+            *update_lease_slot.lock().unwrap_or_else(|p| p.into_inner()) = Some(lease);
             mutations_allowed.store(true, std::sync::atomic::Ordering::Release);
         }
         let lighting = start_lighting();
@@ -1861,6 +1918,7 @@ pub fn run(
             state.section_tray_saved = Some(pipe.tray_saved.clone());
             keep_awake_ready.mark_ready();
             let _ = activate.send(link);
+            let _ = updater_activate.send(());
         }
         Ok(started)
     };
@@ -1882,6 +1940,7 @@ pub fn run(
         Arc::clone(&logger),
     );
     runtime.set_mutations_allowed(Arc::clone(&mutations_allowed));
+    runtime.set_update_draining(Arc::clone(&update_draining));
     let exit_code = match platform::window::run_event_loop(
         &logger,
         &mut state,
@@ -1926,7 +1985,12 @@ pub fn run(
         state.log_stop(&logger);
         guard.release(&logger);
     }
-    drop(update_lease_slot);
+    drop(
+        update_lease_slot
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .take(),
+    );
     // Drop the hook's Arc<Logger> clone cleanly before exiting.
     let _ = std::panic::take_hook();
 
@@ -2433,6 +2497,49 @@ mod tests {
         drop(runtime);
         drop(pool);
         drop(journal);
+        drop(logger);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn the_install_drain_fence_starts_no_new_monitor_job() {
+        use crate::clock::test_support::FakeClock;
+        use crate::monitors::policy::{EffectiveLockTimeout, OffTrigger};
+        use std::sync::atomic::AtomicBool;
+        use std::sync::mpsc;
+        let dir = temp_test_dir("install_drain_fence");
+        let logger = Arc::new(Logger::open(&dir).unwrap());
+        let clock = Arc::new(FakeClock::new(1_709_210_096_789));
+        let (pool, _journal, _ddc, _, _gate) = make_test_pool(&dir, clock.clone(), logger.clone());
+        let (tx, rx) = mpsc::channel();
+        let mut runtime = MonitorRuntime::with_test_channel(
+            pool,
+            tx,
+            clock,
+            Some(false),
+            logger.clone(),
+            Box::new(|_, _| EffectiveLockTimeout::Never),
+        );
+        let mut state = CoreState::new(Some(false), false);
+        let off = Observation::DisplayState(DisplayState::Off);
+
+        // ADR 0038 §3 Phase 1 step 5: while an install drains, no DDC/CI job starts.
+        runtime.set_update_draining(Arc::new(AtomicBool::new(true)));
+        let (_, commands) = dispatch_observation(&mut state, &mut runtime, &logger, off);
+        assert!(commands.is_empty());
+        assert!(rx.try_recv().is_err());
+
+        // The same observation outside the drain asks for the off job.
+        runtime.set_update_draining(Arc::new(AtomicBool::new(false)));
+        let _ = dispatch_observation(&mut state, &mut runtime, &logger, off);
+        assert!(matches!(
+            rx.try_recv(),
+            Ok(CoordinatorJob::RequestOff {
+                trigger: OffTrigger::DisplayOff
+            })
+        ));
+        drop(runtime);
         drop(logger);
         fs::remove_dir_all(dir).unwrap();
     }
@@ -3316,6 +3423,39 @@ mod tests {
             );
             assert_eq!(hook.0, ["stop"]);
             assert!(!obs.refused);
+            assert!(obs.committed);
+            assert_eq!(obs.user_quit, expect_user_quit);
+        }
+
+        // 3. ADR 0038 §3: a tray Quit that wins over the updater restores the lighting through
+        // the commit the updater's handoff uses; an unclassified WM_CLOSE does not.
+        for (req, expect_user_quit) in [
+            (crate::quit::QuitRequest::tray_quit(), true),
+            (crate::quit::QuitRequest::unclassified_wm_close(), false),
+        ] {
+            let mut core = CoreState::new(Some(false), false);
+            let _wait = core.quit.request_updater(false, |_| true).unwrap();
+            let _ = core.quit.admit_local(req);
+            assert!(core.quit.begin_run(1));
+            let decision = core.quit.decide(
+                MonitorOutcome {
+                    restoration: Restoration::Incomplete,
+                    unresolved_records: 1,
+                    workers_in_flight: 0,
+                }
+                .with_ui(true),
+            );
+            assert!(decision.exit && decision.user_quit_joined);
+            let mut obs = FakeObs {
+                outcome: Restoration::NoneOwned,
+                committed: false,
+                refused: false,
+                user_quit: false,
+            };
+            assert_eq!(
+                commit_quit_exit(&mut core, &mut obs, &logger, decision),
+                EventAction::Quit
+            );
             assert!(obs.committed);
             assert_eq!(obs.user_quit, expect_user_quit);
         }

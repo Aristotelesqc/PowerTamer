@@ -62,7 +62,7 @@ async function start(): Promise<void> {
     new URLSearchParams(location.search).get('preview') === 'primitives'
   )) {
     const { default: PrimitivePreview } = await import('./views/PrimitivePreview.svelte');
-    const locale = new URLSearchParams(location.search).get('lang') === 'en' ? 'en' : 'fr';
+    const locale = new URLSearchParams(location.search).get('lang') ?? 'fr';
     mount(PrimitivePreview, { target, props: { locale } });
   } else {
     mount(SettingsView, { target, props: { systemLanguage: language, mockLaunch, exploration } });

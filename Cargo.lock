@@ -247,6 +247,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tokio",
+ "unic-langid",
  "windows-sys",
 ]
 

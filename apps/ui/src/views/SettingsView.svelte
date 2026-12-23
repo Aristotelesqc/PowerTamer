@@ -383,7 +383,7 @@
             {/key}
           {/if}
         {:else if page === 'general'}
-          <GeneralPage {snapshot} {busy} patch={client.patch} showAbout={!admitted} showUpdates={!admitted} />
+          <GeneralPage {snapshot} {busy} action={client.action} patch={client.patch} showAbout={!admitted} showUpdates={!admitted} />
           <SectionReset {snapshot} {busy} patchMany={client.patchMany} items={[
             { title: t('general-language'), fields: ['locale'], action: 'general.set_locale' },
             { title: t('general-theme'), fields: ['theme'], action: 'general.set_theme' },
