@@ -157,6 +157,11 @@ pub fn monitors_view_config_path(config_dir: &Path) -> PathBuf {
     config_dir.join("monitors-view.json")
 }
 
+/// Returns the path to the install-local salt for stored monitor hashes inside `config_dir`.
+pub fn monitors_salt_path(config_dir: &Path) -> PathBuf {
+    config_dir.join("monitors-salt.json")
+}
+
 #[cfg(any(windows, test))]
 pub fn keep_awake_config_path(config_dir: &Path) -> PathBuf {
     config_dir.join("keep-awake.json")
