@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { FluentBundle, FluentResource } from '@fluent/bundle';
 import { realSettingsSnapshots } from './fixtures/settings-snapshots.js';
@@ -303,4 +303,12 @@ test('every Lighting reason and load state the core reports has a sentence in bo
     const known = signatures(locale);
     for (const key of keys) assert.ok(known.has(key), `${locale}/${key}`);
   }
+});
+
+test('French has no ordinary space before its punctuation and units', () => {
+  const folder = new URL('../../../locales/fr/', import.meta.url);
+  const breaks = / [;:!?»]|« |[\d}] (?:%|°C|tr\/min|Gio|min|ms|Hz|W|s|h)(?![\p{L}\d’])/u;
+  const breakable = readdirSync(folder).flatMap((file) => readFileSync(new URL(file, folder), 'utf8').split('\n')
+    .flatMap((line, index) => (!line.startsWith('#') && breaks.test(line) ? [`${file}:${index + 1}`] : [])));
+  assert.deepEqual(breakable, []);
 });
