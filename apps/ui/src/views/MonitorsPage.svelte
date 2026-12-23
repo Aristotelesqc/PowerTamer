@@ -17,6 +17,7 @@
   import SettingsExpander from '../components/SettingsExpander.svelte';
   import { t } from '../i18n.svelte';
   import type { PatchSetting, SectionSnapshot } from '../section-client';
+  import { betterResolution, higherRefresh, type Connection, type Hdr } from './monitor-facts';
   import {
     canAdjustPlacement, layOut, monitorLabels, readDiscovery, type LayoutAnchor, type LayoutScale, type Monitor, type Rotation,
   } from './monitors-layout';
@@ -65,6 +66,15 @@
   const orientationKeys: Record<Rotation, string> = {
     0: 'monitors-landscape', 90: 'monitors-portrait', 180: 'monitors-landscape-flipped', 270: 'monitors-portrait-flipped',
   };
+  const connectionKeys: Record<Connection, string> = {
+    vga: 'monitors-connection-vga', dvi: 'monitors-connection-dvi', hdmi: 'monitors-connection-hdmi',
+    displayport: 'monitors-connection-displayport', internal: 'monitors-connection-internal',
+    miracast: 'monitors-connection-miracast', indirect_wired: 'monitors-connection-indirect-wired',
+    virtual: 'monitors-connection-virtual', other: 'monitors-connection-other',
+  };
+  const hdrKeys: Record<Hdr, string> = {
+    on: 'monitors-hdr-on', available: 'monitors-hdr-available', off: 'monitors-hdr-off', unsupported: 'monitors-hdr-unsupported',
+  };
   // Known facts only; numbers go in as text so Fluent applies no grouping.
   const dimensions = (width: number, height: number) =>
     t('monitors-dimensions', { width: String(width), height: String(height) });
@@ -76,21 +86,52 @@
       diagonal(item) > 0 ? t('monitors-diagonal', { inches: String(diagonal(item)) }) : '',
       mode ? dimensions(mode.width, mode.height) : '',
       mode?.refresh_hz ? t('monitors-refresh-value', { rate: String(mode.refresh_hz) }) : '',
+      item.facts?.hdr === 'on' ? t('monitors-hdr') : '',
       mode && mode.rotation !== 0 ? t(orientationKeys[mode.rotation]) : '',
     ].filter(Boolean).join(' · ');
+  };
+  // What the monitor can do better is worth a word only when it is not already in use.
+  const resolutionOf = ({ facts, desktop_mode: mode }: Monitor): string => {
+    if (!mode) return '';
+    const best = facts ? betterResolution(facts, mode) : undefined;
+    const current = dimensions(mode.width, mode.height);
+    return best ? t('monitors-resolution-recommended', { current, best: dimensions(best.width, best.height) }) : current;
+  };
+  const refreshOf = ({ facts, desktop_mode: mode }: Monitor): string => {
+    if (!mode?.refresh_hz) return '';
+    const best = facts ? higherRefresh(facts, mode) : undefined;
+    const rate = String(mode.refresh_hz);
+    return best ? t('monitors-refresh-up-to', { rate, best: String(best) }) : t('monitors-refresh-value', { rate });
+  };
+  const manufacturedOf = ({ facts }: Monitor): [string, string] => {
+    const date = facts?.manufactured;
+    if (!date) return ['', ''];
+    const year = String(date.year);
+    return [
+      t(date.model_year ? 'monitors-model-year' : 'monitors-manufactured'),
+      date.week ? t('monitors-manufactured-week', { year, week: String(date.week) }) : year,
+    ];
   };
   const detailsOf = (item: Monitor): [string, string][] => {
     const mode = item.desktop_mode;
     const size = item.physical_size_mm;
+    const facts = item.facts;
     return ([
       [t('monitors-physical-size'), size ? t('monitors-size-mm', {
         width: String(Math.round(size.width)), height: String(Math.round(size.height)),
       }) : ''],
-      [t('monitors-resolution'), mode ? dimensions(mode.width, mode.height) : ''],
-      [t('monitors-refresh'), mode?.refresh_hz ? t('monitors-refresh-value', { rate: String(mode.refresh_hz) }) : ''],
+      [t('monitors-resolution'), resolutionOf(item)],
+      [t('monitors-refresh'), refreshOf(item)],
+      [t('monitors-hdr'), facts?.hdr ? t(hdrKeys[facts.hdr]) : ''],
+      [t('monitors-color-depth'), facts?.bits_per_color
+        ? t('monitors-color-depth-value', { bits: String(facts.bits_per_color) }) : ''],
+      [t('monitors-peak-brightness'), facts?.peak_nits
+        ? t('monitors-peak-brightness-value', { nits: String(Math.round(facts.peak_nits)) }) : ''],
       [t('monitors-orientation'), mode ? t(orientationKeys[mode.rotation]) : ''],
       [t('monitors-position'), mode ? t('monitors-position-value', { x: String(mode.x), y: String(mode.y) }) : ''],
+      [t('monitors-connection'), facts?.connection ? t(connectionKeys[facts.connection]) : ''],
       [t('monitors-adapter'), item.adapter_name ?? ''],
+      manufacturedOf(item),
       [t('monitors-model'), item.edid_model_id ?? ''],
       [t('monitors-output'), item.display_name],
     ] as [string, string][]).filter(([, value]) => value !== '');

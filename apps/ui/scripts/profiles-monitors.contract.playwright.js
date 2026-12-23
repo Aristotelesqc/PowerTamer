@@ -174,6 +174,10 @@ async (page, { geometry, revision, command, captures } = {}) => {
   await facts.getByText(/^\W*531\W+×\W+299\W+mm\W*$/).waitFor();
   await facts.getByText(/^\W*-1080\W*,\W+-240\W*$/).waitFor();
   await facts.getByText('Windows output', { exact: true }).waitFor();
+  // What the monitor could do better is said beside what is in use, and a Windows default is not shown.
+  await facts.getByText(/^\W*60\W+Hz\W+the monitor supports up to\W+75\W+Hz\W*$/).waitFor();
+  await facts.getByText('Not supported', { exact: true }).waitFor();
+  if (await facts.getByText('Peak brightness', { exact: true }).count()) throw new Error('A Windows default is not a fact');
   await measure('monitors-details-en-light', 'light', monitorBlocks);
   await page.keyboard.press('Space');
   await facts.waitFor({ state: 'hidden' });
@@ -183,7 +187,7 @@ async (page, { geometry, revision, command, captures } = {}) => {
   await layout.getByRole('radio', { name: 'Example 24' }).focus();
   await page.keyboard.press('ArrowRight');
   await monitorTitle('Example 27').waitFor();
-  await summary.filter({ hasText: /^\W*27\W+in\W+·\W+2560\W+×\W+1440\W+·\W+144\W+Hz\W*$/ }).waitFor();
+  await summary.filter({ hasText: /^\W*27\W+in\W+·\W+2560\W+×\W+1440\W+·\W+144\W+Hz\W+·\W+HDR\W*$/ }).waitFor();
   if (/Portrait|Landscape/.test(await summary.innerText())) throw new Error('A native orientation is not worth a word');
   await layout.locator('label', { hasText: 'Example 24' }).click();
   await monitorTitle('Example 24').waitFor();
