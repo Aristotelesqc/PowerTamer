@@ -257,7 +257,7 @@ async (page, { geometry, revision, command, captures } = {}) => {
   await visit('monitors', 480, 200);
   await main.getByRole('radiogroup', { name: 'Disposition des écrans' }).locator('label', { hasText: 'Example 27' }).click();
   await main.getByRole('heading', { level: 2, name: 'Example 27', exact: true }).waitFor();
-  await main.locator('.monitor-summary').filter({ hasText: /^\W*27\W+po\W+·\W+2560\W+×\W+1440\W+·\W+144\W+Hz\W*$/ }).waitFor();
+  await main.locator('.monitor-summary').filter({ hasText: /^\W*27\W+po\W+·\W+2560\W+×\W+1440\W+·\W+144\W+Hz\W+·\W+HDR\W*$/ }).waitFor();
   await main.getByRole('button', { name: 'Détails', exact: true }).click();
   await main.locator('.facts').getByText('Fréquence de rafraîchissement', { exact: true }).waitFor();
   await main.locator('.facts').getByText('Position sur le bureau', { exact: true }).waitFor();
