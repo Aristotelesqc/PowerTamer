@@ -39,7 +39,7 @@ test('a plural form that English does not have is chosen from a number, not from
   bundle.addResource(new FluentResource('p = { $n ->\n    [few] { $n } punkty\n   *[many] { $n } punktów\n}'));
   const points = bundle.getMessage('p').value;
   const shown = (n) => bundle.formatPattern(points, { n }).replace(/[\u2068\u2069]/g, '');
-  assert.equal(shown(new Amount(3, '3,0')), '3,0 punkty', 'the form from the number, the text as given');
+  assert.equal(shown(new Amount(1234, '1 234')), '1 234 punkty', 'the form from the number, the text as given');
   assert.equal(shown(new Amount(5, '5')), '5 punktów');
 });
 
