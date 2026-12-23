@@ -2,13 +2,13 @@ async (page, { geometry, artifactDir, known = [] } = {}) => {
   // Every catalogued component in the languages nobody has translated yet (#483), text at
   // 200 %: in each pseudo-language no text is cut, crossed by another or left in English, and
   // in English the layout from right to left is the reflection of the layout from left to
-  // right. A drawing of physical space, the monitors, keeps its sides.
+  // right. A drawing of physical space, the monitors and their places, keeps its sides.
   //
   // `known` lists the defects that have their issue: { component, check, issue }, where the
   // check is a language tag or `mirroring`. They are reported and do not fail; an entry whose
   // defect is gone does, so the list only shrinks. With `artifactDir` it saves screenshots.
   const { languages: { PSEUDO_LANGUAGES }, languageChecks } = geometry;
-  const PHYSICAL = '[data-ui-slot="diagram"]';
+  const PHYSICAL = '[data-ui-slot="diagram"], [data-ui-slot="screen"]';
   const url = new URL(page.url());
   const passes = [];
   const failing = new Map(); // component -> its lines, so that a report names every component
