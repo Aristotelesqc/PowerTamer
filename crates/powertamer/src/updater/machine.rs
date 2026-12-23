@@ -224,12 +224,26 @@ impl UpdaterState {
         }
     }
 
+    /// Restores a re-verified staged build waiting on disk across restart (ADR 0009 §3, ADR 0036 §1).
+    pub(crate) fn restored_staged(target: BuildRef, last_checked_at_utc: Option<String>) -> Self {
+        Self {
+            phase: Phase::Staged,
+            target: Some(target),
+            last_checked_at_utc,
+            ..Self::default()
+        }
+    }
+
     pub(crate) fn phase(&self) -> Phase {
         self.phase
     }
 
     pub(crate) fn target(&self) -> Option<&BuildRef> {
         self.target.as_ref()
+    }
+
+    pub(crate) fn has_retained(&self) -> bool {
+        self.retained.is_some()
     }
 
     pub(super) fn pending_channel(&self) -> Option<&str> {
@@ -354,6 +368,20 @@ impl UpdaterState {
             self.enter_error(error);
         }
         Ok(())
+    }
+
+    /// Records an error that prevented a check or download from entering a busy phase (such as
+    /// concurrent `state.json` drift or transport setup failure). A staged build is never replaced
+    /// by an error; any retained build stays available to `clear()` or the next check.
+    pub(crate) fn record_error(&mut self, error: UpdateError) {
+        if self.phase == Phase::Staged {
+            return;
+        }
+        if self.phase == Phase::Checking && self.retained.is_some() {
+            self.restore_or(Phase::Staged);
+        } else {
+            self.enter_error(error);
+        }
     }
 
     fn restore_or(&mut self, otherwise: Phase) {

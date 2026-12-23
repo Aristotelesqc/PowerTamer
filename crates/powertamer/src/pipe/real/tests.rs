@@ -39,6 +39,7 @@ async fn serve_resident(
         competitors,
         tray_updates,
         Arc::default(),
+        None,
     )
     .await
 }
@@ -874,6 +875,8 @@ fn verify_listener_serves_no_clients_before_commit() {
         None,
         Arc::new(TestApply(|_| unreachable!())),
         Some(pending),
+        None,
+        None,
         logger,
     )
     .unwrap();
@@ -920,6 +923,8 @@ fn start_named_reports_the_bind_result_before_returning() {
             watch::channel(None).1,
             None,
             Arc::new(TestApply(|_| unreachable!())),
+            None,
+            None,
             None,
             logger.clone(),
         )
@@ -981,6 +986,8 @@ fn ordinary_stop_bounds_the_drain_and_fences_a_write_before_replacement() {
                 ApplyOutcome::Completed(Ok(()))
             }
         })),
+        None,
+        None,
         None,
         logger,
     )
@@ -1069,6 +1076,8 @@ fn ordinary_stop_disconnects_clients_and_drains_a_write_past_replacement() {
                 .unwrap();
             ApplyOutcome::Completed(Ok(()))
         })),
+        None,
+        None,
         None,
         logger,
     )
@@ -2058,12 +2067,35 @@ fn core_quit_descriptor_and_invalid_requests() {
                 "unknown_action"
             );
 
-            // Updater-owned quit reports update_in_progress on status descriptor and rejects pipe.
+            // Updater-owned stop (ADR 0038 §3): the Status descriptor stays allowed because a
+            // user quit joins it, `require_clean` included; an installer stop is refused.
             let updater_coord = Arc::new(crate::quit::Coordinator::default());
             let _wait = updater_coord.request_updater(true, |_| true).unwrap();
-            assert_eq!(
-                updater_coord.pipe_quit_availability(),
-                Err("update_in_progress")
+            assert_eq!(updater_coord.pipe_quit_availability(), Ok(()));
+            for require_clean in [false, true] {
+                assert_eq!(
+                    updater_coord
+                        .request_pipe(
+                            crate::quit::QuitParams {
+                                require_clean,
+                                installer_stop: true,
+                            },
+                            |_| panic!("must not post")
+                        )
+                        .err(),
+                    Some(crate::quit::QuitRefusal::UpdateInProgress)
+                );
+            }
+            assert!(
+                updater_coord
+                    .request_pipe(
+                        crate::quit::QuitParams {
+                            require_clean: true,
+                            installer_stop: false,
+                        },
+                        |_| panic!("a join posts nothing")
+                    )
+                    .is_ok()
             );
 
             // Late core.quit in Phase::Finishing reports quit_in_progress.
@@ -2450,4 +2482,128 @@ fn core_quit_stalled_joined_client_does_not_lose_responsive_reply() {
         },
     );
     driver.join().unwrap();
+}
+
+#[test]
+fn update_mode_patch_still_authorizes_sibling_keys() {
+    let dir = TempConfig::new();
+    let live = LiveRequest::new();
+    let mut store = live.store(Arc::new(dir.config()));
+    let service = Service::for_test_idle(dir.0.clone());
+    assert_eq!(service.reason("updates.set_mode"), None);
+    store.updater = Some(service);
+
+    let err = store
+        .patch(PatchParams {
+            section: "general".into(),
+            expected_revision: None,
+            profile_id: None,
+            patches: BTreeMap::from([
+                (
+                    "update_mode".into(),
+                    Patch::Override {
+                        value: json!("manual"),
+                    },
+                ),
+                (
+                    "tray_icon_enabled".into(),
+                    Patch::Override {
+                        value: json!(false),
+                    },
+                ),
+            ]),
+        })
+        .err()
+        .expect("multi-key patch containing tray_icon_enabled must fail closed");
+    assert_eq!(err.error_code, ErrorCode::ActionUnavailable);
+    assert_eq!(
+        err.details,
+        Some(json!({"unavailable_reason": TRAY_VISIBILITY_UNAVAILABLE}))
+    );
+
+    // Allowed sibling key with update_mode still succeeds.
+    assert!(
+        store
+            .patch(PatchParams {
+                section: "general".into(),
+                expected_revision: None,
+                profile_id: None,
+                patches: BTreeMap::from([
+                    (
+                        "update_mode".into(),
+                        Patch::Override {
+                            value: json!("manual"),
+                        },
+                    ),
+                    (
+                        "locale".into(),
+                        Patch::Override {
+                            value: json!("fr-CA"),
+                        },
+                    ),
+                ]),
+            })
+            .is_ok()
+    );
+}
+
+#[test]
+fn a_ui_started_while_an_install_drains_is_refused_at_its_handshake() {
+    struct Draining(Window);
+
+    impl SectionWindow for Draining {
+        fn available(&self) -> bool {
+            self.0.available()
+        }
+
+        fn apply(&self, enabled: bool) -> ApplyOutcome {
+            self.0.apply(enabled)
+        }
+
+        fn locale_changed(&self, preference: LocalePreference) {
+            self.0.locale_changed(preference);
+        }
+
+        fn updating_draining(&self) -> bool {
+            true
+        }
+    }
+
+    let dir = TempConfig::new();
+    let config = Arc::new(dir.config());
+    let live = LiveRequest::new();
+    let server = test_server(RealStore::new(
+        Some(config),
+        live.observations.subscribe(),
+        None,
+        Arc::new(Draining(live.apply.clone())),
+    ));
+    with_pipe(
+        |name, session| async move { serve_shared(&name, session, server).await },
+        |name| async move {
+            let hello = |client_name: &str| Hello {
+                kind: HelloType::Hello,
+                protocol_version: VERSION,
+                supported_versions: vec![VERSION],
+                client_name: client_name.into(),
+                client_version: "0.1.0".into(),
+                client_instance_id: windows_pipe::new_instance_id().unwrap(),
+                mock_profile: None,
+            };
+            // ADR 0038 §3: the UI gets `update_in_progress` before any request and exits.
+            let mut ui = windows_pipe::open(&name).unwrap();
+            send(&mut ui, &hello("powertamer-ui")).await.unwrap();
+            let refused = read(&mut ui).await.unwrap();
+            assert_eq!(refused["envelope"], "response");
+            assert_eq!(refused["error"]["error_code"], "action_unavailable");
+            assert_eq!(
+                refused["error"]["details"]["unavailable_reason"],
+                "update_in_progress"
+            );
+            // Other clients still connect, so `pwrtmr` can report the install.
+            let mut cli = windows_pipe::open(&name).unwrap();
+            send(&mut cli, &hello("pwrtmr")).await.unwrap();
+            assert_eq!(read(&mut cli).await.unwrap()["type"], "welcome");
+        },
+    );
 }

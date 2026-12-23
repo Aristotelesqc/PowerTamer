@@ -191,7 +191,7 @@ pub(crate) fn run_check(
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::super::machine::Phase;
     use super::super::net::RELEASES;
     use super::super::net::tests::Scripted;
@@ -226,6 +226,11 @@ nnXtY6khJeoV03phT49IIYD3ne5JDMb/oOtkWX5muVHQPlQZrIS76bG+1CcdG4yL/zspaUNbsU+sU5gL
         super::super::lock::UpdateLock::new(Box::new(
             crate::gate::test_support::FakeConfigLock::new(),
         ))
+    }
+
+    #[cfg(windows)]
+    pub(in crate::updater) fn signed_fixture() -> (Scripted, &'static str) {
+        (serve(Channel::Stable, STABLE, STABLE_SIG), KEY)
     }
 
     fn serve(channel: Channel, manifest: &str, signature: &str) -> Scripted {
