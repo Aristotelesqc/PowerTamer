@@ -98,7 +98,8 @@ export const CONTRACTS = [
   },
   {
     name: 'component-languages', host: 'component-languages.contract.playwright.js', url: 'harness/lab.html?lang=en-XA',
-    options: { known: [{ component: 'MonitorLayout', check: 'mirroring', issue: '#486' }] },
+    anchors: ['curve-preview'],
+    options: { known: [{ component: 'MonitorLayout', check: 'mirroring', pattern: '^moves: ', issue: '#486' }] },
     tags: ['languages', 'layout', 'harness'],
   },
   {

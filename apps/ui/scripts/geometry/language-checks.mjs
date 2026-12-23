@@ -34,24 +34,36 @@ export function createLanguageChecks(core) {
         if (!node.data.trim()) continue;
         const frames = [];
         let hidden = false;
+        let port = null;
         for (let frame = element; frame; frame = frame === root ? null : frame.parentElement) {
           const box = frame.getBoundingClientRect();
           const style = getComputedStyle(frame);
           if (style.display === 'inline' || style.display === 'contents') continue;
-          // The usual way to give a text to a screen reader only.
-          if (box.width <= 1 || box.height <= 1) hidden = true;
+          // The usual way to give a text to a screen reader only. A text squeezed on one side is cut.
+          if (box.width <= 1 && box.height <= 1) hidden = true;
+          // The reader sees where this box ends, even if nothing is clipped there.
+          const edge = frame === root || style.backgroundColor !== 'rgba(0, 0, 0, 0)';
+          const inlineEdge = edge || style.overflowX !== 'visible' || Number.parseFloat(style.borderInlineEndWidth) > 0;
+          const blockEdge = edge || style.overflowY !== 'visible' || Number.parseFloat(style.borderBlockEndWidth) > 0;
+          // What is further down a list or a dialog is not cut: the reader scrolls to it.
+          const scrolls = frame !== root && /auto|scroll/.test(style.overflowY);
           const left = box.left + frame.clientLeft;
           const top = box.top + frame.clientTop;
           frames.push({
             name: nameOf(frame), left, right: left + frame.clientWidth, top, bottom: top + frame.clientHeight,
-            inline: style.overflowX !== 'visible' || frame === root, block: style.overflowY !== 'visible' || frame === root,
+            inline: inlineEdge, block: blockEdge && !scrolls,
           });
+          if (scrolls) {
+            port = frames.at(-1);
+            break;
+          }
         }
         if (hidden) continue;
         const range = document.createRange();
         range.selectNodeContents(node);
         for (const line of range.getClientRects()) {
           if (line.width < 1 || line.height < 1) continue;
+          if (port && (line.top >= port.bottom - 1 || line.bottom <= port.top + 1)) continue;
           lines.push({ element, text: node.data.trim(), left: line.left, right: line.right, top: line.top, bottom: line.bottom });
           for (const frame of frames) {
             const inline = frame.inline ? Math.max(frame.left - line.left, line.right - frame.right) : 0;
@@ -112,15 +124,23 @@ export function createLanguageChecks(core) {
       for (const element of root.querySelectorAll('*')) {
         const { display } = getComputedStyle(element);
         const box = rectOf(element);
-        // The place of an inline element follows its sentence; the inside of a drawing is one image.
-        if (['inline', 'contents', 'none'].includes(display) || !box.width || !box.height || element.ownerSVGElement
-          || element.getAnimations().some(endless)) continue;
+        const inside = physical ? element.parentElement.closest(physical) : null;
+        const region = inside && root.contains(inside) ? inside : null;
+        // The place of an inline element follows its sentence, and an icon is one image. A drawing
+        // of physical space is compared shape by shape.
+        const shape = !!element.ownerSVGElement;
+        if (display === 'none' || (!(shape && region) && (shape || ['inline', 'contents'].includes(display)))
+          || !box.width || !box.height || element.getAnimations().some(endless)) continue;
         const slot = element.dataset?.uiSlot;
-        const region = physical ? element.parentElement.closest(physical) : null;
         members.push({
           name: `${members.length} ${element.localName}${slot ? `[${slot}]` : [...element.classList].slice(0, 1).map((name) => `.${name}`).join('')}`,
-          rect: box, region: region && root.contains(region) ? rectOf(region) : null,
+          rect: box, region: region && rectOf(region),
         });
+        // Where the text sits in its box: a wide paragraph can turn while its text does not.
+        if (region || ![...element.childNodes].some((node) => node.nodeType === Node.TEXT_NODE && node.data.trim())) continue;
+        const range = document.createRange();
+        range.selectNodeContents(element);
+        members.push({ name: `${members.length} text of ${element.localName}`, rect: rectOf(range), region: null });
       }
       return { rect: rectOf(root), members };
     });

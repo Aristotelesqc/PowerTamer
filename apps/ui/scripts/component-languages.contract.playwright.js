@@ -2,13 +2,14 @@ async (page, { geometry, artifactDir, known = [] } = {}) => {
   // Every catalogued component in the languages nobody has translated yet (#483), text at
   // 200 %: in each pseudo-language no text is cut, crossed by another or left in English, and
   // in English the layout from right to left is the reflection of the layout from left to
-  // right. A drawing of physical space, the monitors and their places, keeps its sides.
+  // right. A drawing of physical space, the monitors or a plotted
+  // curve, keeps its sides.
   //
-  // `known` lists the defects that have their issue: { component, check, issue }, where the
-  // check is a language tag or `mirroring`. They are reported and do not fail; an entry whose
+  // `known` lists the defects that have their issue: { component, check, pattern, issue },
+  // where the check is a language tag or `mirroring` and the pattern fits every defect of it. They are reported and do not fail; an entry whose
   // defect is gone does, so the list only shrinks. With `artifactDir` it saves screenshots.
   const { languages: { PSEUDO_LANGUAGES }, languageChecks } = geometry;
-  const PHYSICAL = '[data-ui-slot="diagram"], [data-ui-slot="screen"]';
+  const PHYSICAL = '[data-ui-slot="diagram"], [data-ui-slot="screen"], [data-ui-component="curve-preview"] svg';
   const url = new URL(page.url());
   const passes = [];
   const failing = new Map(); // component -> its lines, so that a report names every component
@@ -40,7 +41,8 @@ async (page, { geometry, artifactDir, known = [] } = {}) => {
       fail(component, `${check}: not measured, ${error?.message ?? error}`);
       return;
     }
-    const issue = known.find((entry) => entry.component === component && entry.check === check)?.issue;
+    const entry = known.find((item) => item.component === component && item.check === check);
+    const issue = entry?.issue;
     if (!defects.length) {
       if (issue) fail(component, `${check}: ${issue} is fixed here, remove it from the known defects`);
       else passes.push(`${component} ${check}`);
@@ -48,7 +50,7 @@ async (page, { geometry, artifactDir, known = [] } = {}) => {
     }
     const distinct = [...new Set(defects)];
     const line = `${check}: ${distinct.slice(0, 6).join('; ')}${distinct.length > 6 ? `; and ${distinct.length - 6} more` : ''}`;
-    if (issue) accepted.push(`${component} ${line} (known, ${issue})`);
+    if (issue && distinct.every((defect) => new RegExp(entry.pattern).test(defect))) accepted.push(`${component} ${line} (known, ${issue})`);
     else fail(component, line);
   }
 
