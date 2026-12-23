@@ -27,14 +27,22 @@ async (page, { geometry } = {}) => {
     expect(`${tag} hard-coded name`, await defects('hard-coded-name'), /not translated in button aria-label: Close/);
     if (tag !== 'en-XA') continue;
     expect(`${tag} cut`, await defects('cut'), /^cut by p\.one-line/);
+    expect(`${tag} squeezed`, await defects('squeezed'), /^cut by p\.squeezed/);
+    expect(`${tag} spilled`, await defects('spilled'), /^cut by span\.button/);
+    expect(`${tag} scrolled`, await defects('scrolled'));
     expect(`${tag} crossed`, await defects('crossed'), /^crossed/);
     expect(`${tag} glued`, await defects('glued'), /not translated/);
   }
 
+  await open('he');
+  if (await page.evaluate(() => document.documentElement.dir) !== 'rtl') failures.push('he: the direction of a declared language does not come from its script');
   await open('en');
   const mirroring = (name) => languageChecks.mirroringDefects(page, { selector: region(name), physical: '[data-physical]' });
   expect('mirroring sound', await mirroring('sound'));
   expect('mirroring unmirrored', await mirroring('unmirrored'), /^does not turn: 0 p\.indented/);
+  expect('mirroring left-aligned', await mirroring('left-aligned'), /^does not turn: 1 text of p/);
+  expect('mirroring curve', await mirroring('curve'));
+  expect('mirroring turning curve', await mirroring('turning-curve'), /^moves: 1 rect/);
   expect('mirroring drawing', await mirroring('drawing'));
   expect('mirroring turning drawing', await mirroring('turning-drawing'), /^moves: 1 i/);
 

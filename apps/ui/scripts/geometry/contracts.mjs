@@ -98,6 +98,7 @@ export const CONTRACTS = [
   },
   {
     name: 'component-languages', host: 'component-languages.contract.playwright.js', url: 'harness/lab.html?lang=en-XA',
+    anchors: ['curve-preview'],
     options: { known: [] }, tags: ['languages', 'layout', 'harness'],
   },
   {

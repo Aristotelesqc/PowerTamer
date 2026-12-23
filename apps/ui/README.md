@@ -287,7 +287,7 @@ stays a Latin letter in `ja-XC`. No pseudo-language is offered to users.
 that is cut, crossed by another text or not translated, accessible names included. `mirroringDefects`
 compares the layouts of the same text in both directions: every element must be at the mirrored place,
 and what a drawing of physical space holds must keep its own. They see neither the text inside a native
-`select` nor the direction of an icon.
+`select`, nor the direction of an icon, nor a character that no font has.
 
 PowerTamer declares its languages in `harness/languages.ts`: its catalogs, and the pseudo-languages made
 from the English one when a message is displayed. The workbench offers them for each view; `lab.html` and

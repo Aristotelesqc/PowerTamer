@@ -88,7 +88,7 @@ export function createLanguages() {
   const PSEUDO_LANGUAGES = [
     {
       tag: 'en-XA', direction: 'ltr', pseudo: true, transform: longer,
-      untranslated: leftovers(/\[[^[\]]*\]/gu, /\]\s*\[/u),
+      untranslated: leftovers(/\[[^[\]]*\]/gu, /\][^\p{L}\p{N}\ufffc[\]]*\[/u),
     },
     {
       tag: 'ar-XB', direction: 'rtl', pseudo: true, transform: rightToLeft,
