@@ -14,10 +14,10 @@ Areas: [core](#area-core) · [monitors](#area-monitors) · [cpu](#area-cpu) · [
 | --- | ---: |
 | [blocked](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissue+is%3Aopen+label%3Astatus%3Ablocked) | 2 |
 | [review](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissue+is%3Aopen+label%3Astatus%3Areview) | 2 |
-| [in-progress](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissue+is%3Aopen+label%3Astatus%3Ain-progress) | 37 |
+| [in-progress](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissue+is%3Aopen+label%3Astatus%3Ain-progress) | 38 |
 | [ready](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissue+is%3Aopen+label%3Astatus%3Aready) | 1 |
 | [verified](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissue+is%3Aopen+label%3Astatus%3Averified) | 1 |
-| [backlog](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissue+is%3Aopen+label%3Astatus%3Abacklog) | 177 |
+| [backlog](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissue+is%3Aopen+label%3Astatus%3Abacklog) | 176 |
 | unclassified | 0 |
 
 ## Priority
@@ -244,7 +244,7 @@ Parent issues and their open sub-issues (one level deep). The counts come from G
   - [#417](https://github.com/Aristotelesqc/PowerTamer/issues/417) Relaunch allowlisted apps once after an unattended reboot · backlog · no priority
 
 - [#459](https://github.com/Aristotelesqc/PowerTamer/issues/459) Monitors: per-instance learning replaces the model quirks table (ADR 0011 migration) · in-progress · no priority · 2/8 sub-issues closed
-  - [#462](https://github.com/Aristotelesqc/PowerTamer/issues/462) Monitors: Windows facts without DDC/CI on the Monitors page (ADR 0031 §2) · backlog · no priority
+  - [#462](https://github.com/Aristotelesqc/PowerTamer/issues/462) Monitors: Windows facts without DDC/CI on the Monitors page (ADR 0031 §2) · in-progress · no priority
   - [#463](https://github.com/Aristotelesqc/PowerTamer/issues/463) Monitors: learn Off and wake behaviour per instance from complete cycles (ADR 0011 §2) · backlog · no priority
   - [#464](https://github.com/Aristotelesqc/PowerTamer/issues/464) Monitors: per-monitor mode, evidence-based eligibility, persistent override and removal of the quirks table · backlog · no priority
   - [#465](https://github.com/Aristotelesqc/PowerTamer/issues/465) Monitors page: protection state, mode and override for the selected monitor · backlog · no priority
@@ -273,6 +273,7 @@ Label [area:core](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissu
 | [#239](https://github.com/Aristotelesqc/PowerTamer/issues/239) Implement the shared demand-driven collection layer (ADR 0013) | in-progress | p1 | [#11](https://github.com/Aristotelesqc/PowerTamer/issues/11) | — | — |
 | [#352](https://github.com/Aristotelesqc/PowerTamer/issues/352) Updater: check and download over WinHTTP with verification | in-progress | — | [#57](https://github.com/Aristotelesqc/PowerTamer/issues/57) | — | enhancement |
 | [#459](https://github.com/Aristotelesqc/PowerTamer/issues/459) Monitors: per-instance learning replaces the model quirks table (ADR 0011 migration) | in-progress | — | [#16](https://github.com/Aristotelesqc/PowerTamer/issues/16) | — | — |
+| [#462](https://github.com/Aristotelesqc/PowerTamer/issues/462) Monitors: Windows facts without DDC/CI on the Monitors page (ADR 0031 §2) | in-progress | — | [#459](https://github.com/Aristotelesqc/PowerTamer/issues/459) | — | — |
 | [#469](https://github.com/Aristotelesqc/PowerTamer/issues/469) Collection: extend the registry for ADR 0037 signals and add its driver | in-progress | — | [#239](https://github.com/Aristotelesqc/PowerTamer/issues/239) | — | — |
 | [#471](https://github.com/Aristotelesqc/PowerTamer/issues/471) ADR 0040: telemetry subscriptions next to a connection's other topics (extends ADR 0006 and ADR 0037) | in-progress | — | [#239](https://github.com/Aristotelesqc/PowerTamer/issues/239) | — | — |
 | [#341](https://github.com/Aristotelesqc/PowerTamer/issues/341) ADR: command-line client of the running core (extends ADR 0006) | verified | — | [#340](https://github.com/Aristotelesqc/PowerTamer/issues/340) | — | — |
@@ -375,7 +376,6 @@ Label [area:core](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissu
 | [#451](https://github.com/Aristotelesqc/PowerTamer/issues/451) Updater: revert and retained builds | backlog | — | [#57](https://github.com/Aristotelesqc/PowerTamer/issues/57) | — | enhancement |
 | [#452](https://github.com/Aristotelesqc/PowerTamer/issues/452) Updater: background check cadence and its setting | backlog | — | [#57](https://github.com/Aristotelesqc/PowerTamer/issues/57) | — | enhancement |
 | [#453](https://github.com/Aristotelesqc/PowerTamer/issues/453) Updater: tray entries | backlog | — | [#57](https://github.com/Aristotelesqc/PowerTamer/issues/57) | — | enhancement |
-| [#462](https://github.com/Aristotelesqc/PowerTamer/issues/462) Monitors: Windows facts without DDC/CI on the Monitors page (ADR 0031 §2) | backlog | — | [#459](https://github.com/Aristotelesqc/PowerTamer/issues/459) | — | — |
 | [#463](https://github.com/Aristotelesqc/PowerTamer/issues/463) Monitors: learn Off and wake behaviour per instance from complete cycles (ADR 0011 §2) | backlog | — | [#459](https://github.com/Aristotelesqc/PowerTamer/issues/459) | — | — |
 | [#464](https://github.com/Aristotelesqc/PowerTamer/issues/464) Monitors: per-monitor mode, evidence-based eligibility, persistent override and removal of the quirks table | backlog | — | [#459](https://github.com/Aristotelesqc/PowerTamer/issues/459) | — | — |
 | [#466](https://github.com/Aristotelesqc/PowerTamer/issues/466) pwrtmr: monitor commands (list, opt-in, mode, override, reset learning) | backlog | — | [#459](https://github.com/Aristotelesqc/PowerTamer/issues/459) | — | — |
@@ -401,6 +401,7 @@ Label [area:monitors](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3A
 | [#36](https://github.com/Aristotelesqc/PowerTamer/issues/36) System mutation ownership, rollback and crash recovery | in-progress | p0 | [#11](https://github.com/Aristotelesqc/PowerTamer/issues/11) | — | — |
 | [#52](https://github.com/Aristotelesqc/PowerTamer/issues/52) Pages, wave 2: Monitors | in-progress | p1 | [#27](https://github.com/Aristotelesqc/PowerTamer/issues/27) | — | — |
 | [#459](https://github.com/Aristotelesqc/PowerTamer/issues/459) Monitors: per-instance learning replaces the model quirks table (ADR 0011 migration) | in-progress | — | [#16](https://github.com/Aristotelesqc/PowerTamer/issues/16) | — | — |
+| [#462](https://github.com/Aristotelesqc/PowerTamer/issues/462) Monitors: Windows facts without DDC/CI on the Monitors page (ADR 0031 §2) | in-progress | — | [#459](https://github.com/Aristotelesqc/PowerTamer/issues/459) | — | — |
 | [#109](https://github.com/Aristotelesqc/PowerTamer/issues/109) Validate connector-scoped monitor recovery after deep sleep on the reference PC | ready | p0 | — | — | — |
 | [#294](https://github.com/Aristotelesqc/PowerTamer/issues/294) Screens that stay on while the session is locked: show who prevents it, report on return, optional enforcement | backlog | p0 | [#16](https://github.com/Aristotelesqc/PowerTamer/issues/16) | — | — |
 | [#19](https://github.com/Aristotelesqc/PowerTamer/issues/19) Per-monitor timeouts | backlog | p1 | [#295](https://github.com/Aristotelesqc/PowerTamer/issues/295) | — | — |
@@ -413,7 +414,6 @@ Label [area:monitors](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3A
 | [#296](https://github.com/Aristotelesqc/PowerTamer/issues/296) Monitors: per-code VCP probes, write qualification, and general DDC/CI controls | backlog | — | — | — | — |
 | [#424](https://github.com/Aristotelesqc/PowerTamer/issues/424) Monitors: staged screen-off with Soft-Blank and window position restore | backlog | — | — | — | — |
 | [#431](https://github.com/Aristotelesqc/PowerTamer/issues/431) Monitors diagram: align active accent, canvas border, and unselected tile tones with Windows Display | backlog | — | — | — | enhancement |
-| [#462](https://github.com/Aristotelesqc/PowerTamer/issues/462) Monitors: Windows facts without DDC/CI on the Monitors page (ADR 0031 §2) | backlog | — | [#459](https://github.com/Aristotelesqc/PowerTamer/issues/459) | — | — |
 | [#463](https://github.com/Aristotelesqc/PowerTamer/issues/463) Monitors: learn Off and wake behaviour per instance from complete cycles (ADR 0011 §2) | backlog | — | [#459](https://github.com/Aristotelesqc/PowerTamer/issues/459) | — | — |
 | [#464](https://github.com/Aristotelesqc/PowerTamer/issues/464) Monitors: per-monitor mode, evidence-based eligibility, persistent override and removal of the quirks table | backlog | — | [#459](https://github.com/Aristotelesqc/PowerTamer/issues/459) | — | — |
 | [#465](https://github.com/Aristotelesqc/PowerTamer/issues/465) Monitors page: protection state, mode and override for the selected monitor | backlog | — | [#459](https://github.com/Aristotelesqc/PowerTamer/issues/459) | — | — |
@@ -493,6 +493,7 @@ Label [area:ui](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissue+
 | [#226](https://github.com/Aristotelesqc/PowerTamer/issues/226) Implement the exploratory mock profile and the information architecture shell | in-progress | p1 | — | — | — |
 | [#127](https://github.com/Aristotelesqc/PowerTamer/issues/127) Fan pages: sensors, controls, curve editor and fan profiles | in-progress | p2 | [#119](https://github.com/Aristotelesqc/PowerTamer/issues/119) | — | — |
 | [#323](https://github.com/Aristotelesqc/PowerTamer/issues/323) RenderRail: workbench chrome with independent overlays and a stable viewport | in-progress | — | [#202](https://github.com/Aristotelesqc/PowerTamer/issues/202) | — | enhancement |
+| [#462](https://github.com/Aristotelesqc/PowerTamer/issues/462) Monitors: Windows facts without DDC/CI on the Monitors page (ADR 0031 §2) | in-progress | — | [#459](https://github.com/Aristotelesqc/PowerTamer/issues/459) | — | — |
 | [#32](https://github.com/Aristotelesqc/PowerTamer/issues/32) Accessible telemetry chart | backlog | p1 | [#27](https://github.com/Aristotelesqc/PowerTamer/issues/27) | — | — |
 | [#53](https://github.com/Aristotelesqc/PowerTamer/issues/53) Pages, wave 3: CPU and Process Lasso | backlog | p1 | [#27](https://github.com/Aristotelesqc/PowerTamer/issues/27) | — | — |
 | [#59](https://github.com/Aristotelesqc/PowerTamer/issues/59) Composable profiles and meta-profile orchestration | backlog | p1 | — | — | — |
@@ -556,7 +557,6 @@ Label [area:ui](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissue+
 | [#452](https://github.com/Aristotelesqc/PowerTamer/issues/452) Updater: background check cadence and its setting | backlog | — | [#57](https://github.com/Aristotelesqc/PowerTamer/issues/57) | — | enhancement |
 | [#453](https://github.com/Aristotelesqc/PowerTamer/issues/453) Updater: tray entries | backlog | — | [#57](https://github.com/Aristotelesqc/PowerTamer/issues/57) | — | enhancement |
 | [#457](https://github.com/Aristotelesqc/PowerTamer/issues/457) RenderRail: cloud Linux host and Linux/Windows rendering gap | backlog | — | [#202](https://github.com/Aristotelesqc/PowerTamer/issues/202) | — | enhancement |
-| [#462](https://github.com/Aristotelesqc/PowerTamer/issues/462) Monitors: Windows facts without DDC/CI on the Monitors page (ADR 0031 §2) | backlog | — | [#459](https://github.com/Aristotelesqc/PowerTamer/issues/459) | — | — |
 | [#465](https://github.com/Aristotelesqc/PowerTamer/issues/465) Monitors page: protection state, mode and override for the selected monitor | backlog | — | [#459](https://github.com/Aristotelesqc/PowerTamer/issues/459) | — | — |
 | [#467](https://github.com/Aristotelesqc/PowerTamer/issues/467) Monitors page: guided Off and wake test (ADR 0011 §3) | backlog | — | [#459](https://github.com/Aristotelesqc/PowerTamer/issues/459) | — | — |
 | [#470](https://github.com/Aristotelesqc/PowerTamer/issues/470) Window bridge: relay telemetry subscriptions and the hardware description | backlog | — | [#27](https://github.com/Aristotelesqc/PowerTamer/issues/27) | — | — |
