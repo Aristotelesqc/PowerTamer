@@ -91,10 +91,34 @@ pub(crate) struct UpdateLock {
     backend: LockBackend,
 }
 
+pub(crate) struct StagingLease {
+    #[cfg(windows)]
+    _writer: win32::InheritableLockHandle,
+}
+
+pub(super) struct MutationLease {
+    _staging: StagingLease,
+    _install: UpdateLease,
+}
+
 enum LockBackend {
     Config(Box<dyn ConfigLock>),
     #[cfg(windows)]
     ShareMode(PathBuf),
+}
+
+fn check_update_paths(data_dir: &Path) -> Result<PathBuf, UpdateError> {
+    let path = updates_dir(data_dir).join("staging.lock");
+    for file in [
+        update_lock_path(data_dir),
+        path.clone(),
+        super::store::state_path(data_dir),
+        super::stage::download_dir(data_dir),
+        super::stage::staged_dir(data_dir),
+    ] {
+        super::tx::check_under_root(data_dir, &file).map_err(|_| UpdateError::FileError)?;
+    }
+    Ok(path)
 }
 
 impl UpdateLock {
@@ -110,6 +134,35 @@ impl UpdateLock {
         Self {
             backend: LockBackend::ShareMode(update_lock_path(data_dir)),
         }
+    }
+
+    /// Acquires exclusive `staging.lock` without taking a second `update.lock` handle.
+    /// Used by the resident process, which already holds shared `update.lock` (ADR 0038 §2).
+    pub(super) fn acquire_staging_only(
+        &self,
+        data_dir: &Path,
+    ) -> Result<StagingLease, UpdateError> {
+        let path = check_update_paths(data_dir)?;
+        #[cfg(windows)]
+        let writer = win32::acquire(&path, true).map_err(|e| e.update_error())?;
+        #[cfg(not(windows))]
+        let _ = path;
+        Ok(StagingLease {
+            #[cfg(windows)]
+            _writer: writer,
+        })
+    }
+
+    /// Readers may coexist with downloads. Only one session can change the staged tree
+    /// and state.json at a time. Always take the shared install lease first.
+    pub(super) fn begin_mutation(&self, data_dir: &Path) -> Result<MutationLease, UpdateError> {
+        let _ = check_update_paths(data_dir)?;
+        let install = self.acquire_shared().map_err(|e| e.update_error())?;
+        let staging = self.acquire_staging_only(data_dir)?;
+        Ok(MutationLease {
+            _staging: staging,
+            _install: install,
+        })
     }
 
     /// Held by every launch for its lifetime, so a swap cannot start under a running process.
@@ -143,6 +196,88 @@ impl UpdateLock {
             }),
         }
     }
+}
+
+/// Names the processes that hold `path` open, as `pid:name`, for the `update_lock_lost` log
+/// event (ADR 0038 §3). Best effort: an empty list when Windows cannot tell.
+#[cfg(windows)]
+pub(crate) fn lock_holders(path: &Path) -> Vec<String> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::System::RestartManager::{
+        CCH_RM_SESSION_KEY, RM_PROCESS_INFO, RmEndSession, RmGetList, RmRegisterResources,
+        RmStartSession,
+    };
+    const ERROR_MORE_DATA: u32 = 234;
+
+    let mut key = [0u16; CCH_RM_SESSION_KEY as usize + 1];
+    let mut session = 0u32;
+    // SAFETY: `key` has room for the session key and its terminator.
+    if unsafe { RmStartSession(&mut session, 0, key.as_mut_ptr()) } != 0 {
+        return Vec::new();
+    }
+    let wide: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
+    let files = [wide.as_ptr()];
+    let mut holders = Vec::new();
+    // SAFETY: `files` holds one nul-terminated path that outlives the session.
+    let registered = unsafe {
+        RmRegisterResources(
+            session,
+            1,
+            files.as_ptr(),
+            0,
+            std::ptr::null(),
+            0,
+            std::ptr::null(),
+        )
+    } == 0;
+    if registered {
+        let mut needed = 0u32;
+        let mut count = 0u32;
+        let mut reasons = 0u32;
+        // SAFETY: a first call with no buffer only reports how many entries exist.
+        let first = unsafe {
+            RmGetList(
+                session,
+                &mut needed,
+                &mut count,
+                std::ptr::null_mut(),
+                &mut reasons,
+            )
+        };
+        if first == ERROR_MORE_DATA && needed > 0 {
+            // SAFETY: RM_PROCESS_INFO is plain data; zero is a valid initial value.
+            let mut infos: Vec<RM_PROCESS_INFO> =
+                vec![unsafe { std::mem::zeroed() }; needed as usize];
+            count = needed;
+            // SAFETY: `infos` has room for `count` entries.
+            let second = unsafe {
+                RmGetList(
+                    session,
+                    &mut needed,
+                    &mut count,
+                    infos.as_mut_ptr(),
+                    &mut reasons,
+                )
+            };
+            if second == 0 {
+                for info in infos.iter().take(count as usize) {
+                    let name_len = info
+                        .strAppName
+                        .iter()
+                        .position(|&c| c == 0)
+                        .unwrap_or(info.strAppName.len());
+                    holders.push(format!(
+                        "{}:{}",
+                        info.Process.dwProcessId,
+                        String::from_utf16_lossy(&info.strAppName[..name_len])
+                    ));
+                }
+            }
+        }
+    }
+    // SAFETY: `session` was started above and is ended once.
+    unsafe { RmEndSession(session) };
+    holders
 }
 
 #[cfg(windows)]

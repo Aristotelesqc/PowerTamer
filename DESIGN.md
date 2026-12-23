@@ -458,11 +458,12 @@ Use **Segoe UI Variable** optical families. Never set `font-size` on `html` or `
 
 - **Hierarchy through tone, not weight bloat:** `SettingsCard` titles and selected navigation rows stay Regular (`400`). Secondary lines use `--text-secondary`, never a smaller size alone.
 - **Tabular numerals:** Apply `.u-tabular` (`font-variant-numeric: tabular-nums`) to live telemetry numbers, counters, timestamps, and slider readouts so digits stay aligned during updates.
-### Localization ([ADR 0003](docs/adr/0003-interface-language.md))
+### Localization ([ADR 0003](docs/adr/0003-interface-language.md), [ADR 0043](docs/adr/0043-any-script-and-lagging-translations.md))
 
-- **Catalogs and key parity:** English is the source language and French is the first translation, with message keys namespaced by section (`common.*`, `status.*`, `tiers.*`, `keepAwake.*`, `monitors.*`, `cpu.*`, `gpu.*`, `general.*`, `tray.*`). Plurals and select variants live inside a single key (never `_one` / `_other` suffixes). Both English and French catalogs are updated together in the same PR with matching key sets and identical placeholder names and types.
+- **Catalogs and key parity:** English is the source language and French is the first translation, with message keys namespaced by section (`common.*`, `status.*`, `tiers.*`, `keepAwake.*`, `monitors.*`, `cpu.*`, `gpu.*`, `general.*`, `tray.*`). Plurals and select variants live inside a single key (never `_one` / `_other` suffixes). Both English and French catalogs are updated together in the same PR with matching key sets and identical placeholder names and types. Any other catalog may lack messages, which then show in English.
+- **Scripts and directions:** Every script and direction is in scope. The interface mirrors as a whole in a right-to-left language, except drawings of physical space (the monitor layout), gauges, plotted axes, icons that do not show a direction, identifiers, paths and commands. A name from the system or the user keeps its own direction inside a sentence. No layout assumes the Latin alphabet or spaces between words.
 - **User-facing scope:** Every visible or spoken string resolves from message keys at render time—text nodes, window title, page `<h1>` titles, `<figcaption>`, table headers, `.u-sr-only` text, TypeScript UI errors and chart labels, and accessibility attributes (`aria-label`, `aria-description`, `aria-valuetext`, `title`, `placeholder`, `alt`). System/user identifiers (EDID monitor models, process names, Windows power plan names) and developer logs stay untranslated.
-- **Locale resolution and core ownership:** Resolution follows `user preference -> Windows display language -> English` via BCP 47 matching (`fr-CA -> fr -> en`), falling back at runtime to English then the key itself. The core owns and persists the language preference; changing it on the General page updates `lang` and `dir` on `<html>` and re-renders the window immediately without restart, while the core rebuilds its tray menu and keep-awake reason.
+- **Locale resolution and core ownership:** Resolution follows `user preference -> Windows language list, in order -> English` via BCP 47 matching that respects the script (`fr-CA -> fr -> en`; `zh-TW` never gets Simplified Chinese), falling back at runtime to English then the key itself. The core owns and persists the language preference; changing it on the General page updates `lang` and `dir` on `<html>` and re-renders the window immediately without restart, while the core rebuilds its tray menu and keep-awake reason.
 - **Language-neutral core wire contract:** The core sends only language-neutral codes, identifiers, and numeric/unit values over IPC—never pre-formatted sentences—and the window maps codes to localized strings at render time.
 - **Formatting and French typography:** Format numbers, units, durations, and dates via `Intl.NumberFormat` and `Intl.DateTimeFormat`. In French, always insert a non-breaking space (`\u00A0`) before `:`, `;`, `?`, `!`, and before units (`10\u00A0min`, `1\u00A0s`, `25\u00A0%`).
 
@@ -707,7 +708,7 @@ in a trailing control slot.
 
 ### Toggle Switch (`.pt-switch`)
 
-- **Anatomy:** `<input type="checkbox" role="switch">` (`2.5rem × 1.25rem` / `40 × 20 px`, pill radius) with its `"On"` / `"Off"` state text to its **inline-start (left)** separated by `0.75rem` (`12 px`).
+- **Anatomy:** `<input type="checkbox" role="switch">` (`2.5rem × 1.25rem` / `40 × 20 px`, pill radius) with its `"On"` / `"Off"` state text to its **inline-start** separated by `0.75rem` (`12 px`).
 - **Accessibility:** The `"On"` / `"Off"` text carries `aria-hidden="true"`. The switch is named by its parent card title via `aria-labelledby`.
 - **States:**
   - Off rest: `1px solid var(--stroke-control-strong)`, `--control-alt-fill`, `0.75rem` (`12 px`) circular thumb at `inset-inline-start: 0.1875rem`.

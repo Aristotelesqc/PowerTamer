@@ -122,6 +122,17 @@ mockIPC(async (command, { params, connectionEpoch, key, value } = {}) => {
     return command === 'section_list' ? { sections: [...sections.values()] } : sections.get(params.section);
   }
   if (command === 'section_action') {
+    if (params.section === 'general' && params.action_id.startsWith('updates.')) {
+      requests.push(params);
+      const descriptor = sections.get('general').actions.find((entry) => entry.action_id === params.action_id);
+      if (!descriptor?.allowed) throw { error_code: 'action_unavailable' };
+      if (params.action_id === 'updates.set_mode') {
+        return change('general', (snapshot) => {
+          snapshot.desired_settings.values.update_mode = setting(params.params.update_mode,
+            params.params.update_mode === 'ask' ? 0 : snapshot.revision, 'hardware_baseline');
+        });
+      }
+    }
     return sections.get(params.section);
   }
   if (command === 'section_patch') {
@@ -227,7 +238,14 @@ window.settingsFixture = {
     const reason = updates.unavailable_reason;
     for (const action of snapshot.actions) {
       if (['updates.check_now', 'updates.install_and_restart', 'updates.set_mode'].includes(action.action_id)) {
-        Object.assign(action, { allowed: reason === null, unavailable_reason: reason });
+        let unavailable = reason;
+        if (!unavailable && action.action_id === 'updates.install_and_restart') {
+          if (!['available', 'staged'].includes(updates.phase)) unavailable = 'update_not_staged';
+          else if (updates.blocked_by.length) unavailable = 'stream_lease_active';
+        }
+        if (!reason &&
+            ['checking', 'downloading', 'verifying'].includes(updates.phase)) unavailable = 'update_in_progress';
+        Object.assign(action, { allowed: unavailable === null, unavailable_reason: unavailable });
       } else if (action.action_id.startsWith('updates.') && reason === null) {
         Object.assign(action, { allowed: false, unavailable_reason: 'module_unimplemented' });
       }

@@ -255,7 +255,7 @@ fn relative_segments_under<'a>(root: &Path, target: &'a Path) -> Option<Vec<&'a 
 // Check only components strictly below `root`. System-ancestor junctions above `data_dir` or
 // `install_dir` are permitted (ADR 0034 §1), while any link/junction inside those roots is
 // rejected. Missing leaves stop the walk cleanly because files may be absent between moves.
-fn check_under_root(root: &Path, target: &Path) -> io::Result<()> {
+pub(super) fn check_under_root(root: &Path, target: &Path) -> io::Result<()> {
     if !root.is_absolute()
         || !target.is_absolute()
         || root

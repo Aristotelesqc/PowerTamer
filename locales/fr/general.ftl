@@ -38,6 +38,16 @@ general-language-inherit = Utiliser la langue héritée
 general-language-inherited = Langue héritée ({ $language })
 
 general-updates = Mises à jour
+general-updates-check = Vérifier maintenant
+general-updates-install = Installer et redémarrer
+general-updates-confirm = Redémarrer PowerTamer pour installer la mise à jour ?
+general-updates-confirm-detail = PowerTamer va se fermer, installer { $label }, puis redémarrer.
+general-updates-confirm-download = PowerTamer va télécharger et vérifier { $label }, puis redémarrer pour l’installer.
+general-updates-cancel = Annuler
+general-updates-changed = La mise à jour a changé. Annulez et vérifiez la mise à jour proposée avant de l’installer.
+general-updates-not-staged = Aucune mise à jour vérifiée n’est prête à être installée.
+general-updates-unavailable-update_unconfigured = Les mises à jour ne sont pas configurées
+general-updates-unavailable-update_unconfigured-detail = Cette version ne dispose pas des clés nécessaires pour vérifier les mises à jour.
 general-updates-unavailable = Les mises à jour ne sont pas disponibles
 general-updates-unavailable-non_release_build = Cette version ne se met pas à jour elle-même
 general-updates-unavailable-non_release_build-detail = Les builds locaux et ceux des pull requests ne sont pas publiés comme versions. Installez une version publiée pour recevoir les mises à jour.

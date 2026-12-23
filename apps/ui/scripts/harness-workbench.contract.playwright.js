@@ -1,4 +1,4 @@
-async (page, { geometry, revision, command, artifactDir } = {}) => {
+async (page, { geometry, revision, command, artifactDir, site = false } = {}) => {
   // RenderRail workbench contract (#323). The chrome around the inspected render must
   // never move or resize it: opening or closing a panel, changing the tools theme or
   // switching an overlay layer keeps the viewport's size and every measured element of
@@ -9,7 +9,9 @@ async (page, { geometry, revision, command, artifactDir } = {}) => {
   // toolbar control is reachable with Tab and exposes its name and state; Escape leaves
   // inspect mode from the chrome and from the preview, also after the preview reloads.
   // With `artifactDir` (run-contracts.mjs passes its output directory) it also saves
-  // screenshots of representative workbench states for review.
+  // screenshots of representative workbench states for review. With `site: true`
+  // (run-contracts.mjs --site, #455) it runs on the built browser preview, which must
+  // show its permanent "Browser preview" mark; the dev server shows none.
   const { adapter } = geometry;
   const failures = [];
   const passes = [];
@@ -172,6 +174,12 @@ async (page, { geometry, revision, command, artifactDir } = {}) => {
   try {
     await page.setViewportSize({ width: 1600, height: 1000 });
     await page.locator('.rr-workbench').waitFor();
+    const hostMark = page.locator('[data-rr-host="browser-preview"]');
+    expect(await hostMark.count() === (site ? 1 : 0),
+      site ? 'the browser preview shows its permanent host mark' : 'the dev server shows no browser-preview mark');
+    if (site) {
+      expect((await hostMark.getAttribute('title'))?.length > 0, 'the browser-preview mark explains itself');
+    }
     await shot('overview');
 
     // The toolbar fits common desktop widths in both languages without scrolling.
@@ -271,8 +279,12 @@ async (page, { geometry, revision, command, artifactDir } = {}) => {
     await control('preview-theme').selectOption('system');
     await control('language').selectOption('fr');
     await control('mode-lab').click();
-    await page.locator('.rr-controls li').first().waitFor();
+    // The lab opens on the state matrix (#456): review it in French, then the controls.
+    await preview.locator('table[data-lab-matrix]').waitFor();
     await shot('lab-french');
+    await control('lab-view-interactive').click();
+    await page.locator('.rr-controls li').first().waitFor();
+    await shot('lab-french-interactive');
     await page.setViewportSize({ width: 1366, height: 768 });
     await shot('lab-french-1366');
   } catch (error) {

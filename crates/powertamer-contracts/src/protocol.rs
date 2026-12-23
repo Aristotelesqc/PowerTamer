@@ -224,6 +224,10 @@ pub struct WelcomeCapabilities {
     pub sections: Vec<Section>,
     pub supports_leases: bool,
     pub supports_telemetry: bool,
+    /// ADR 0037 §3: the signals this core serves on this machine. Empty (and omitted) while
+    /// `supports_telemetry` is false.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub telemetry_signals: Vec<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub simulated: bool,
 }
@@ -362,12 +366,20 @@ pub struct SubscribeParams {
     pub min_interval_ms: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub include_per_core: Option<bool>,
+    /// ADR 0037 §3: signals for `telemetry.sample`, as the client wrote them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signals: Option<Vec<String>>,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
 pub struct Subscription {
     pub subscription_id: String,
     pub topics: Vec<Topic>,
+    /// ADR 0037 §3: present when the subscription has telemetry signals.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub accepted_interval_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub signals: Vec<crate::telemetry::SignalAdmission>,
 }
 
 pub fn negotiate(frame: &Value) -> Result<Hello, Box<Response>> {

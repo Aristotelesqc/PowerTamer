@@ -241,6 +241,7 @@ mod tests {
                 sections: vec![],
                 supports_leases: false,
                 supports_telemetry: false,
+                telemetry_signals: Vec::new(),
                 simulated: true,
             },
             mock_profile: target.expected_profile(),

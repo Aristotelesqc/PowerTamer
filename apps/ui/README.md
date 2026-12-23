@@ -233,8 +233,9 @@ through `-GeometryTest`, against the native mock window:
 | `tab-order.contract.playwright.js` | Keyboard: on every destination, Tab goes through the page in reading order (from the heading to the end of the main region); same matrix | `settings-pages.html?simulated=true` |
 | `settings-layout.contract.playwright.js` | Page-level layout on all four destinations: card alignment and non-overlap, row controls aligned, headings on the 4 px grid, Select height; EN, FR, 960 and 600 px, 100 % and 200 % text | `settings-pages.html?simulated=true` |
 | `overlay.contract.playwright.js` | Installing, selecting and removing the overlay moves no card, navigation or page column and leaves it fixed, passive and outside `<body>` | `settings-pages.html?simulated=true`, and `overlay-csp.html` with `{"csp":true}` for the window's CSP and Trusted Types |
-| `harness-workbench.contract.playwright.js` (#323) | RenderRail workbench: hiding either panel, switching the tools theme and each overlay layer (grid, bounds, measure, all) leave the viewport size, the toolbar and the inspected application's navigation, page, heading and first card in place, at a fixed width and at the fill size. Layers are independent, all-off removes the overlay, the tools theme never reaches the preview, toolbar controls are named, and Escape leaves inspect mode from the chrome and from the preview. Saves review screenshots next to the report | `harness/index.html?lang=en` |
+| `harness-workbench.contract.playwright.js` (#323) | RenderRail workbench: hiding either panel, switching the tools theme and each overlay layer (grid, bounds, measure, all) leave the viewport size, the toolbar and the inspected application's navigation, page, heading and first card in place, at a fixed width and at the fill size. Layers are independent, all-off removes the overlay, the tools theme never reaches the preview, toolbar controls are named, and Escape leaves inspect mode from the chrome and from the preview. Saves review screenshots next to the report, including the French lab in its state matrix and its interactive view | `harness/index.html?lang=en` |
 | `harness-inspection.contract.playwright.js` (#324) | RenderRail inspection: turning inspect on, clicking a card in a list of settings cards, copying the context and turning inspect off leave the viewport and the application's navigation, page, heading and cards in place. The facts name the clicked card (component, version, its place among the visible cards, its title, its bounds, the contracts that locate it); an element outside every anchor reports none; "Copied" does not resize its button; the copied context has the documented shape and no machine data; Open in lab shows the same component and version, takes focus there, and the lab context has no command. Saves review screenshots | `harness/index.html?lang=en` |
+| `harness-showcase.contract.playwright.js` (#456) | RenderRail showcase: every lab entry opens on its state matrix (or, for a modal dialog, on the interactive view with the matrix switch disabled); every state is drawn in light and dark, no cell overlaps another, no component overflows its cell or the lab page, the dark column renders dark, and the guide names the components shown with no unresolved text. Picking an entry from the list goes back to its matrix, and switching between the matrix and the interactive view leaves the viewport and the toolbar in place. Saves review screenshots | `harness/index.html?lang=en` |
 
 ### Invariant catalogue
 
@@ -389,12 +390,15 @@ maps: the inspection then gives the box, computed layout and selectors with `sou
 
 ## Harness gallery (development only)
 
-`pnpm --dir apps/ui dev`, then open `http://localhost:1420/harness/` (`?lang=en` for English). The gallery is
+`pnpm --dir apps/ui dev`, then open `http://localhost:1420/harness/` (`?lang=en` for English), or open the published
+browser preview at <https://aristotelesqc.github.io/PowerTamer/harness/> (#455), rebuilt from `dev` on every merge and
+marked "Browser preview": browser rendering on simulated data, never native evidence. `pnpm test:geometry -- --site
+<dir>` runs contracts against a built preview (`pnpm build:renderrail`); CI runs the two workbench contracts on it. The gallery is
 the RenderRail workbench (#323): a full-width toolbar of two fixed rows, a navigation panel, the stage with the inspected render
 in its own frame, and a tools panel. It adds:
 
-- a component list that jumps to each section of the primitive preview (`?preview=primitives`);
-- a lab ("Lab" view): pick a real component (ToggleSwitch, Button, InfoBar, Select, Slider, SettingsCard), toggle its properties and states, and use it. Add a component in `harness/lab-components.ts` and `harness/Lab.svelte`;
+- a component list that jumps to each section of the primitive preview (`harness/primitives.html`, the same preview as `/?preview=primitives`);
+- a lab ("Lab" view): every component in `src/components` (#456). Each lab entry opens on its **state matrix**: its named states side by side, in light and dark, in the toolbar's language and text size; a switch moves to the **interactive** view, where you toggle its properties and use it (a modal dialog has no matrix and opens in the interactive view). The **guide** beside it gives each component's purpose, when to use it, its accessibility, its versions (the shipped one marked) and what it is built from. The catalogue is `harness/component-catalogue.ts` (guide text in `ui-preview.ftl` as `preview-catalogue-<id>-*`), the lab entries and their states are `harness/lab-components.ts`, and `LabItem.svelte` renders them; `component-catalogue.test.mjs` fails when a component has no entry;
 - an "Application" view: the real settings pages on the simulated core (`scripts/fixtures/settings-pages.html`) in a named scenario you pick from a list. The fixture's address follows the open page (`?page=`), so an inspection records and reproduces that page; exploratory pages stay out of the address because they open only in an admitted session;
 - preview settings: language, preview theme (system, light, dark), viewport width (fill by default, or 320 to 1280 px)
   and height (600 to 1000 px, or fill) and text size (100, 150, 200 %), applied to the real components. The
@@ -424,7 +428,7 @@ the machine: no absolute path, host, port or user name (`inspector.test.mjs` che
 | `view` | `"app"`, `"lab"` or `"preview"` |
 | `route` | the preview's path and query, relative to the dev server, as the preview holds them when you click (in the application view, with the open page) |
 | `scenario` | the application scenario (`"app"` view only) |
-| `lab` | `{ component, props }`, the lab component and its settings (`"lab"` view only) |
+| `lab` | `{ component, view, state, scheme, props }` (`"lab"` view only): the lab component, `view` (`"matrix"` or `"interactive"`) and the props it rendered. In the matrix, `state` and `scheme` name the inspected cell's state and theme (the top-level `colorScheme` stays the frame's), and `props` are that state's values; outside a cell, `state` and `scheme` are `null` and `props` is empty. In the interactive view, `state` and `scheme` are `null` and `props` are the lab controls |
 | `locale`, `previewTheme` | the preview's language and theme setting (`system`, `light`, `dark`) |
 | `colorScheme` | the scheme the preview rendered with (`light` or `dark`), which is what `system` resolved to |
 | `textScale` | the preview's text size in percent |
