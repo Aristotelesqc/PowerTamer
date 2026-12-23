@@ -200,12 +200,6 @@ export function readOnlyReason(snapshot: SectionSnapshot, setting: ResolvedSetti
   );
 }
 
-export const languages = ['system', 'en', 'fr'] as const;
-
-export function languageKey(value: string): string | undefined {
-  return languages.find((language) => language === value) && `general-language-${value}`;
-}
-
 export const themes = ['system', 'light', 'dark'] as const;
 export type Theme = typeof themes[number];
 

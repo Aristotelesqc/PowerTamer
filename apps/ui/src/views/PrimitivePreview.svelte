@@ -15,15 +15,20 @@
   import Slider from '../components/Slider.svelte';
   import ToggleSwitch from '../components/ToggleSwitch.svelte';
   import { createBundle, resolve } from '../i18n.svelte';
-  import enSource from '../../../../locales/en/ui-preview.ftl?raw';
-  import frSource from '../../../../locales/fr/ui-preview.ftl?raw';
+  import { catalogSources, matchLanguage } from '../languages';
 
-  let { locale }: { locale: 'en' | 'fr' } = $props();
-  const english = createBundle('en', enSource);
-  const french = createBundle('fr', frSource);
+  let { locale }: { locale: string } = $props();
+  const sources = catalogSources(import.meta.glob<string>('../../../../locales/*/ui-preview.ftl', {
+    eager: true, query: '?raw', import: 'default',
+  }));
+  const english = createBundle('en', sources.en ?? '');
+  const chosen = $derived.by(() => {
+    const code = matchLanguage(locale, Object.keys(sources)) ?? 'en';
+    return code === 'en' ? english : createBundle(code, sources[code] ?? '');
+  });
 
   function text(key: `preview-${string}`): string {
-    return (locale === 'fr' ? resolve(french, key) : undefined) ?? resolve(english, key) ?? key;
+    return resolve(chosen, key) ?? resolve(english, key) ?? key;
   }
 
   let current = $state('first');

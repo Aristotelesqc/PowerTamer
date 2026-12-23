@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import vm from 'node:vm';
+import { languages } from '../catalogs.mjs';
 import { createPlaywrightAdapter } from './adapter.mjs';
 import { composeRunCode } from './compose.mjs';
 import { createGeometryCore } from './core.mjs';
@@ -137,14 +138,14 @@ test('the browser preview base must be an absolute folder path', async () => {
   }
 });
 
-test('every workbench message exists in both preview catalogs', () => {
+test('every workbench message exists in every preview catalog', () => {
   // The workbench falls back to the key itself when a message is missing, which a
   // reviewer would only notice on screen; check the literal keys it uses instead.
   const gallery = source('../../harness/Gallery.svelte');
   const used = new Set(gallery.match(/preview-harness-[a-z-]*[a-z]/g));
   for (const theme of ['system', 'light', 'dark']) used.add(`preview-harness-theme-${theme}`);
   assert.ok(used.size > 20);
-  for (const locale of ['en', 'fr']) {
+  for (const locale of languages) {
     const catalog = readFileSync(new URL(`../../../../locales/${locale}/ui-preview.ftl`, import.meta.url), 'utf8');
     const defined = new Set([...catalog.matchAll(/^(preview-harness-[a-z-]+) = \S/gm)].map(([, key]) => key));
     for (const key of used) assert.ok(defined.has(key), `${locale}: ${key}`);
