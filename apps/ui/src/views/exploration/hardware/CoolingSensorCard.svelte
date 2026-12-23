@@ -119,7 +119,7 @@
     <span class="card-icon" aria-hidden="true">
       <CoolingIcons name={sensor.kind === 'time-avg' ? 'sensor-avg' : 'sensor-mix'} />
     </span>
-    <h3 class="card-title" title={displayName}>{displayName}</h3>
+    <h3 class="card-title" title={displayName}><bdi>{displayName}</bdi></h3>
     <div class="card-menu">
       <PopupMenu
         label={t('cooling-sensor-actions', { name: displayName })}

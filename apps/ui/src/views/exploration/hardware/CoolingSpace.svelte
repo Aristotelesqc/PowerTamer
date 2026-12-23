@@ -133,7 +133,7 @@
     const name = sensorName(id);
     const reading = evaluation.sensorReadings.get(id);
     if (reading && 'value' in reading) {
-      return `${name} · ${celsius(Math.round(reading.value * 10) / 10)}`;
+      return t('cooling-sensor-option', { name, reading: celsius(Math.round(reading.value * 10) / 10) });
     }
     return name;
   }
@@ -957,7 +957,7 @@
   accept={t('cooling-calibration-accept')}
   onFinish={finishCalibration}
 >
-  <p><strong>{calibrationControl ? controlName(calibrationControl) : ''}</strong></p>
+  <p><strong><bdi>{calibrationControl ? controlName(calibrationControl) : ''}</bdi></strong></p>
   <p>{t('cooling-calibration-info')}</p>
   {#each [25, 50, 75, 100] as level (level)}
     <MetricBar

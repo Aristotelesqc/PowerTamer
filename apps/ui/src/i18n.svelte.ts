@@ -98,9 +98,9 @@ export function formatPlainNumber(value: number): string {
   return new Intl.NumberFormat(formattingLocale, { useGrouping: false, maximumSignificantDigits: 21 }).format(value);
 }
 
-/** Names one after the other, with the separators of the language. */
+/** Names one after the other, with the separators of the language of the text. */
 export function formatList(items: readonly string[]): string {
-  return new Intl.ListFormat(formattingLocale, { type: 'conjunction', style: 'narrow' }).format(items);
+  return new Intl.ListFormat(locale, { type: 'conjunction', style: 'narrow' }).format(items);
 }
 
 export function formatDuration(seconds: number): string {

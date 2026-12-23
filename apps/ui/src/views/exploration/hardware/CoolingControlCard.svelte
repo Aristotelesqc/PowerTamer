@@ -148,7 +148,7 @@
         <Button type="submit" variant="subtle">{t('cooling-rename-save')}</Button>
       </form>
     {:else}
-      <h3 class="card-title" title={displayName}>{displayName}</h3>
+      <h3 class="card-title" title={displayName}><bdi>{displayName}</bdi></h3>
     {/if}
     <div class="card-menu">
       <PopupMenu

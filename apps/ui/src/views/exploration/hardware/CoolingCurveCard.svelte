@@ -114,7 +114,7 @@
       <span class="card-icon" aria-hidden="true">
         <CoolingIcons name={curve.kind === 'graph' ? 'curve-graph' : 'curve-mix'} />
       </span>
-      <h3 class="card-title" title={displayName}>{displayName}</h3>
+      <h3 class="card-title" title={displayName}><bdi>{displayName}</bdi></h3>
       <div class="card-menu">
         <PopupMenu
           label={t('cooling-curve-actions', { name: displayName })}
@@ -327,6 +327,8 @@
   }
 
   .sparkline-button {
+    /* The dot follows the curve, which does not turn in a right-to-left language. */
+    direction: ltr;
     position: relative;
     display: block;
     inline-size: 100%;
