@@ -1454,6 +1454,7 @@ fn a_slow_source_adds_details_later_and_gives_way_to_a_new_observation() {
         }
     }));
     let (reached, slow_source) = std::sync::mpsc::channel();
+    let (gave_way, end_of_wait) = std::sync::mpsc::channel();
     let reads = AtomicUsize::new(0);
     h.discovery
         .set_describe_hook(Some(Arc::new(move |snapshot, sink| {
@@ -1467,13 +1468,14 @@ fn a_slow_source_adds_details_later_and_gives_way_to_a_new_observation() {
             if read == 0 {
                 // A source that never answers: only a newer observation ends the wait.
                 reached.send(()).unwrap();
-                assert!(wait_until(|| !sink.is_current()));
+                gave_way.send(wait_until(|| !sink.is_current())).unwrap();
             }
             sink.publish(named("slow"));
         })));
     assert!(h.pool.refresh_discovery_only().is_ok());
     slow_source.recv_timeout(Duration::from_secs(5)).unwrap();
     assert!(h.pool.refresh_discovery_only().is_ok());
+    assert!(end_of_wait.recv_timeout(Duration::from_secs(10)).unwrap());
     let seen = || published.lock().unwrap().clone();
     assert!(wait_until(|| seen().contains(&"1 slow".to_owned())));
     let seen = seen();

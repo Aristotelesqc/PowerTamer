@@ -216,7 +216,7 @@ pub struct MonitorFacts {
     pub luminance: Fact<Luminance>,
     pub color_mode: Fact<ColorMode>,
     pub hdr_supported: Fact<bool>,
-    /// WMI has not answered yet for this observation.
+    /// WMI has not answered for this observation, or failed to. Not published.
     pub wmi_pending: bool,
 }
 

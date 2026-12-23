@@ -5,7 +5,7 @@ use super::{ColorSpace, ListedMode, Luminance, OutputReading, WmiReading};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
-use windows::Win32::Foundation::RPC_E_TIMEOUT;
+use windows::Win32::Foundation::{E_FAIL, RPC_E_TIMEOUT};
 use windows::Win32::Graphics::Dxgi::Common::{
     DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709, DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020,
 };
@@ -23,9 +23,9 @@ use windows::Win32::System::Variant::{
 };
 use windows::Win32::System::Wmi::{
     IWbemClassObject, IWbemLocator, IWbemServices, WBEM_FLAG_CONNECT_USE_MAX_WAIT,
-    WBEM_FLAG_FORWARD_ONLY, WBEM_FLAG_RETURN_IMMEDIATELY, WbemLocator,
+    WBEM_FLAG_FORWARD_ONLY, WBEM_FLAG_RETURN_IMMEDIATELY, WBEM_S_TIMEDOUT, WbemLocator,
 };
-use windows_core::{BSTR, IUnknown, Interface, PCWSTR, Param, w};
+use windows_core::{BSTR, HRESULT, IUnknown, Interface, PCWSTR, Param, w};
 
 /// Reads every desktop output. A new factory each time, because an old one keeps old values.
 pub fn read_outputs() -> Vec<OutputReading> {
@@ -72,12 +72,12 @@ fn text(buffer: &[u16]) -> String {
 }
 
 const WMI_BUDGET: Duration = Duration::from_secs(5);
-const WMI_ROW_TIMEOUT_MS: i32 = 2_000;
+const WMI_ROW_TIMEOUT_MS: i32 = 5_000;
 
 /// Reads the monitor classes on their own thread and waits for a bounded time, because a broken
 /// WMI service can block a connection for minutes. It also gives up as soon as `still_wanted`
 /// says so. One read runs at a time: a leftover one is waited for within the same bounds.
-pub fn read_wmi(still_wanted: &dyn Fn() -> bool) -> windows_core::Result<Vec<WmiReading>> {
+pub fn read_wmi(still_wanted: &dyn Fn() -> bool) -> Result<Vec<WmiReading>, HRESULT> {
     const STEP: Duration = Duration::from_millis(50);
     static RUNNING: AtomicBool = AtomicBool::new(false);
     struct Running;
@@ -90,7 +90,7 @@ pub fn read_wmi(still_wanted: &dyn Fn() -> bool) -> windows_core::Result<Vec<Wmi
     let give_up = || Instant::now() >= deadline || !still_wanted();
     while RUNNING.swap(true, Ordering::AcqRel) {
         if give_up() {
-            return Err(RPC_E_TIMEOUT.into());
+            return Err(RPC_E_TIMEOUT);
         }
         std::thread::sleep(STEP);
     }
@@ -101,12 +101,13 @@ pub fn read_wmi(still_wanted: &dyn Fn() -> bool) -> windows_core::Result<Vec<Wmi
         .spawn(move || {
             let _running = running;
             let _ = sender.send(query_wmi());
-        })?;
+        })
+        .map_err(|_| E_FAIL)?;
     loop {
         match receiver.recv_timeout(STEP) {
             Ok(read) => return read,
             Err(mpsc::RecvTimeoutError::Timeout) if !give_up() => {}
-            Err(_) => return Err(RPC_E_TIMEOUT.into()),
+            Err(_) => return Err(RPC_E_TIMEOUT),
         }
     }
 }
@@ -150,8 +151,13 @@ fn connect(namespace: &str) -> windows_core::Result<IWbemServices> {
     Ok(services)
 }
 
-fn query_wmi() -> windows_core::Result<Vec<WmiReading>> {
-    let _apartment = ComApartment::enter()?;
+/// Only the code of an error leaves the apartment: the error itself can hold a COM object.
+fn query_wmi() -> Result<Vec<WmiReading>, HRESULT> {
+    let _apartment = ComApartment::enter().map_err(|error| error.code())?;
+    read_monitor_classes().map_err(|error| error.code())
+}
+
+fn read_monitor_classes() -> windows_core::Result<Vec<WmiReading>> {
     let services = connect(r"root\wmi")?;
 
     // The columns are named so that the serial number is never read.
@@ -239,7 +245,7 @@ where
     }
 }
 
-/// The rows of one query. It fails when the class is missing.
+/// The rows of one query. It fails when the class is missing or a row does not come in time.
 fn rows(services: &IWbemServices, query: &str) -> windows_core::Result<Vec<IWbemClassObject>> {
     // SAFETY: The connection and the strings are live.
     let found = unsafe {
@@ -257,10 +263,10 @@ fn rows(services: &IWbemServices, query: &str) -> windows_core::Result<Vec<IWbem
         let mut count = 0;
         // SAFETY: The array has room for the one row asked for, and the count is writable.
         let status = unsafe { found.Next(WMI_ROW_TIMEOUT_MS, &mut row, &mut count) };
-        // Other success codes mean the end of the rows, or a row that did not come in time.
         status.ok()?;
         match row[0].take() {
             Some(row) => rows.push(row),
+            None if status.0 == WBEM_S_TIMEDOUT.0 => return Err(RPC_E_TIMEOUT.into()),
             None => return Ok(rows),
         }
     }
@@ -382,7 +388,7 @@ mod tests {
         // An unwanted read does not wait for WMI.
         let started = Instant::now();
         let _ = read_wmi(&|| false);
-        assert!(started.elapsed() < WMI_BUDGET);
+        assert!(started.elapsed() < WMI_BUDGET / 2);
     }
 
     /// Classes that every PC has go through the same connection, query and conversions.

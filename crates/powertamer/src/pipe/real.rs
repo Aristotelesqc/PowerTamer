@@ -817,7 +817,11 @@ impl RealStore {
             keep_awake = current.keep_awake;
             changed.push(Section::KeepAwake);
         }
-        if current.monitors != self.observations.monitors {
+        // The details also hold working state that the section does not publish.
+        if current.monitors != self.observations.monitors
+            && monitors_context(current.monitors.as_ref())
+                != monitors_context(self.observations.monitors.as_ref())
+        {
             changed.push(Section::Monitors);
         }
         current.keep_awake = self.observations.keep_awake;

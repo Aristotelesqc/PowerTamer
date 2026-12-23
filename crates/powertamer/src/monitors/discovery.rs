@@ -170,7 +170,7 @@ pub mod win32 {
             }
             let (readings, error) = match readers::read_wmi(&|| sink.is_current()) {
                 Ok(readings) => (readings, None),
-                Err(error) => (Vec::new(), Some(error.code().0)),
+                Err(error) => (Vec::new(), Some(error.0)),
             };
             let mut matched = 0;
             for ((monitor, attribution), detail) in snapshot
@@ -183,7 +183,8 @@ pub mod win32 {
                 else {
                     continue;
                 };
-                facts.wmi_pending = false;
+                // Without an answer, what WMI said before still stands.
+                facts.wmi_pending = error.is_some();
                 if let Some(device_id) = device_instance_id(&monitor.resource_id)
                     && let Some(reading) = wmi_reading(&readings, &device_id, monitor, attribution)
                 {
