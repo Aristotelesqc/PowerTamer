@@ -1,6 +1,8 @@
 // The rule that picks a language, as crates/powertamer-contracts/src/language.rs applies it:
 // both run the cases of crates/powertamer-contracts/tests/language-cases.txt (#484).
 
+import { FluentNumber } from '@fluent/bundle';
+
 /** English first, then the catalogs without a region, with the likely region, and the others. */
 export function orderLanguages(tags: Iterable<string>): string[] {
   const rank = (tag: string) => {
@@ -41,4 +43,18 @@ export function catalogSources(files: Record<string, string>): Record<string, st
     sources[tag] = `${sources[tag] ?? ''}${source}\n`;
   }
   return sources;
+}
+
+/** A number that a sentence counts with: the message shows `text` and picks its plural form from `value`. */
+export class Amount extends FluentNumber {
+  readonly text: string;
+
+  constructor(value: number, text: string) {
+    super(value);
+    this.text = text;
+  }
+
+  override toString(): string {
+    return this.text;
+  }
 }

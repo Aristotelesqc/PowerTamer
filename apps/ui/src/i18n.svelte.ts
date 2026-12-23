@@ -1,7 +1,7 @@
-import { FluentBundle, FluentResource } from '@fluent/bundle';
-import { catalogSources, matchLanguage, orderLanguages } from './languages';
+import { FluentBundle, FluentResource, type FluentVariable } from '@fluent/bundle';
+import { Amount, catalogSources, matchLanguage, orderLanguages } from './languages';
 
-type MessageArgs = Record<string, string | number>;
+type MessageArgs = Record<string, FluentVariable>;
 
 const files = import.meta.glob<string>(
   '../../../locales/*/{ui,status,general,keep-awake-settings,tiers,monitors,lighting}.ftl',
@@ -80,6 +80,11 @@ export function formatNumber(value: number, unit?: 'second' | 'minute' | 'hour' 
     ...(unit ? { style: 'unit', unit } : {}),
     maximumSignificantDigits: 21,
   }).format(value);
+}
+
+/** A number that a sentence counts with, as a message argument. */
+export function amount(value: number): Amount {
+  return new Amount(value, formatNumber(value));
 }
 
 export function formatDuration(seconds: number): string {

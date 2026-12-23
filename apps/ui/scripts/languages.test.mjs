@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { FluentBundle, FluentResource } from '@fluent/bundle';
-import { catalogSources, languageName, matchLanguage, orderLanguages } from '../src/languages.ts';
+import { Amount, catalogSources, languageName, matchLanguage, orderLanguages } from '../src/languages.ts';
 import { languages } from './catalogs.mjs';
 
 const root = fileURLToPath(new URL('../../..', import.meta.url));
@@ -35,6 +35,12 @@ test('a plural form that English does not have is chosen from a number, not from
   const { value } = bundle.getMessage('m');
   assert.equal(bundle.formatPattern(value, { n: 3 }), 'few');
   assert.equal(bundle.formatPattern(value, { n: '3' }), 'other');
+
+  bundle.addResource(new FluentResource('p = { $n ->\n    [few] { $n } punkty\n   *[many] { $n } punktów\n}'));
+  const points = bundle.getMessage('p').value;
+  const shown = (n) => bundle.formatPattern(points, { n }).replace(/[\u2068\u2069]/g, '');
+  assert.equal(shown(new Amount(3, '3,0')), '3,0 punkty', 'the form from the number, the text as given');
+  assert.equal(shown(new Amount(5, '5')), '5 punktów');
 });
 
 test('catalog files are grouped by language', () => {
