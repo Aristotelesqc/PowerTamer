@@ -62,46 +62,45 @@ pub(crate) fn admit_install(
             quit_outcome: None,
         });
     };
-    match policy {
-        InstallPolicy::Automatic => {
-            if failed_auto_version == Some(target.version.as_str()) {
-                return Err(InstallRefusal {
-                    error: UpdateError::RollbackTriggered,
-                    blocked_by: holding,
-                    quit_outcome: None,
-                });
-            }
-            if !holding.is_empty() {
-                let error = if holding.contains(&Gate::OtherSessionActive) {
-                    UpdateError::OtherSessionActive
-                } else {
-                    UpdateError::InProgress
-                };
-                return Err(InstallRefusal {
-                    error,
-                    blocked_by: holding,
-                    quit_outcome: None,
-                });
-            }
-        }
-        InstallPolicy::UserConfirmed => {
-            if holding.contains(&Gate::OtherSessionActive) {
-                return Err(InstallRefusal {
-                    error: UpdateError::OtherSessionActive,
-                    blocked_by: holding,
-                    quit_outcome: None,
-                });
-            }
-            if holding.contains(&Gate::Lease) || holding.contains(&Gate::DdcJob) {
-                return Err(InstallRefusal {
-                    error: UpdateError::InProgress,
-                    blocked_by: holding,
-                    quit_outcome: None,
-                });
-            }
-        }
+    if policy == InstallPolicy::Automatic && failed_auto_version == Some(target.version.as_str()) {
+        return Err(InstallRefusal {
+            error: UpdateError::RollbackTriggered,
+            blocked_by: holding,
+            quit_outcome: None,
+        });
     }
+    admit_gates(policy, gates)?;
     Ok(target)
+}
+
+/// The gate rules of each install policy, without the staged-build checks of
+/// [`admit_install`]. Also used to re-admit an install with live state once the core is
+/// fenced (ADR 0038 §3 Phase 1 step 5).
+pub(crate) fn admit_gates(policy: InstallPolicy, gates: GateInputs) -> Result<(), InstallRefusal> {
+    let holding = machine::blocked_by(gates);
+    let error = match policy {
+        InstallPolicy::Automatic if holding.contains(&Gate::OtherSessionActive) => {
+            Some(UpdateError::OtherSessionActive)
+        }
+        InstallPolicy::Automatic if !holding.is_empty() => Some(UpdateError::InProgress),
+        InstallPolicy::UserConfirmed if holding.contains(&Gate::OtherSessionActive) => {
+            Some(UpdateError::OtherSessionActive)
+        }
+        InstallPolicy::UserConfirmed
+            if holding.contains(&Gate::Lease) || holding.contains(&Gate::DdcJob) =>
+        {
+            Some(UpdateError::InProgress)
+        }
+        _ => None,
+    };
+    match error {
+        Some(error) => Err(InstallRefusal {
+            error,
+            blocked_by: holding,
+            quit_outcome: None,
+        }),
+        None => Ok(()),
+    }
 }
 
 /// Verified install transaction holding the exclusive `update.lock` lease until the core either
@@ -142,6 +141,47 @@ pub(crate) struct PrepareInputs<'a> {
     pub(crate) verify_inputs: VerifyStagedInputs<'a>,
 }
 
+/// Runtime conditions required before Automatic mode may initiate an unattended restart
+/// (ADR 0009 §3 "Opt-in automatic apply").
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct AutoApplyBaseline {
+    pub(crate) session_locked: Option<bool>,
+    pub(crate) away_or_drowsy: bool,
+    pub(crate) paused_or_disabled_or_yielded: bool,
+}
+
+impl AutoApplyBaseline {
+    pub(crate) fn is_clean_active(self) -> bool {
+        self.session_locked == Some(false)
+            && !self.away_or_drowsy
+            && !self.paused_or_disabled_or_yielded
+    }
+}
+
+/// Refuses Automatic apply unless the session is in a clean `Active` baseline.
+pub(crate) fn admit_auto_baseline(
+    baseline: AutoApplyBaseline,
+    gates: GateInputs,
+) -> Result<(), InstallRefusal> {
+    if baseline.is_clean_active() {
+        Ok(())
+    } else {
+        Err(InstallRefusal {
+            error: UpdateError::InProgress,
+            blocked_by: machine::blocked_by(gates),
+            quit_outcome: None,
+        })
+    }
+}
+
+/// Error returned by [`prepare_install_with_exclusive_lock`], handing the exclusive lease back so
+/// Phase 2 can drop it and re-acquire a shared lease cleanly (ADR 0038).
+pub(crate) struct PrepareWithLockError {
+    pub(crate) refusal: InstallRefusal,
+    pub(crate) exclusive_lock: UpdateLease,
+    pub(crate) tx_written: bool,
+}
+
 /// Runs admission, peer-session check, exclusive `update.lock`, staged re-verification,
 /// known-good supervisor copy, and initial `update-tx.json` (`Staging`) persistence.
 ///
@@ -172,27 +212,85 @@ pub(crate) fn prepare_install(
         blocked_by: machine::blocked_by(inputs.gates),
         quit_outcome: None,
     })?;
+    let data_dir = inputs.data_dir.to_path_buf();
+    prepare_install_with_exclusive_lock(
+        &target.version,
+        exclusive_lock,
+        inputs,
+        |_| false,
+        stage::verify_staged,
+    )
+    .map_err(|err| {
+        if err.tx_written {
+            let _ = fs::remove_file(tx::tx_path(&data_dir));
+        }
+        err.refusal
+    })
+}
+
+/// Prepares the install transaction using an already-acquired exclusive `update.lock` lease
+/// (shared between [`prepare_install`] and ADR 0038 Phase 2 handoff).
+pub(crate) fn prepare_install_with_exclusive_lock(
+    target_version: &str,
+    exclusive_lock: UpdateLease,
+    inputs: PrepareInputs<'_>,
+    other_session_check: impl FnOnce(&Path) -> bool,
+    verify: impl FnOnce(&Path, &str, VerifyStagedInputs<'_>) -> Result<VerifiedManifest, UpdateError>,
+) -> Result<PreparedInstall, PrepareWithLockError> {
+    if other_session_check(inputs.install_dir) {
+        let mut gates = inputs.gates;
+        gates.other_session_active = true;
+        return Err(PrepareWithLockError {
+            refusal: InstallRefusal {
+                error: UpdateError::OtherSessionActive,
+                blocked_by: machine::blocked_by(gates),
+                quit_outcome: None,
+            },
+            exclusive_lock,
+            tx_written: false,
+        });
+    }
     if tx::validate_roots(inputs.data_dir, inputs.install_dir).is_err()
         || !matches!(tx::load_tx(inputs.data_dir, inputs.install_dir), Ok(None))
     {
-        return Err(InstallRefusal {
-            error: UpdateError::FileError,
-            blocked_by: machine::blocked_by(inputs.gates),
-            quit_outcome: None,
+        return Err(PrepareWithLockError {
+            refusal: InstallRefusal {
+                error: UpdateError::FileError,
+                blocked_by: machine::blocked_by(inputs.gates),
+                quit_outcome: None,
+            },
+            exclusive_lock,
+            tx_written: false,
         });
     }
-    let verified = stage::verify_staged(inputs.data_dir, &target.version, inputs.verify_inputs)
-        .map_err(|error| InstallRefusal {
-            error,
-            blocked_by: machine::blocked_by(inputs.gates),
-            quit_outcome: None,
-        })?;
-    let supervisor_path = stage_known_good_supervisor(inputs.current_exe, inputs.data_dir)
-        .map_err(|_| InstallRefusal {
-            error: UpdateError::FileError,
-            blocked_by: machine::blocked_by(inputs.gates),
-            quit_outcome: None,
-        })?;
+    let verified = match verify(inputs.data_dir, target_version, inputs.verify_inputs) {
+        Ok(verified) => verified,
+        Err(error) => {
+            return Err(PrepareWithLockError {
+                refusal: InstallRefusal {
+                    error,
+                    blocked_by: machine::blocked_by(inputs.gates),
+                    quit_outcome: None,
+                },
+                exclusive_lock,
+                tx_written: false,
+            });
+        }
+    };
+    let supervisor_path = match stage_known_good_supervisor(inputs.current_exe, inputs.data_dir) {
+        Ok(path) => path,
+        Err(_) => {
+            return Err(PrepareWithLockError {
+                refusal: InstallRefusal {
+                    error: UpdateError::FileError,
+                    blocked_by: machine::blocked_by(inputs.gates),
+                    quit_outcome: None,
+                },
+                exclusive_lock,
+                tx_written: false,
+            });
+        }
+    };
     let new_files: Vec<FileRecord> = verified
         .manifest
         .files
@@ -223,11 +321,17 @@ pub(crate) fn prepare_install(
         recovery_disposition: RecoveryDisposition::RollBack,
         keep_awake_handoff: false,
     };
-    tx::save_tx(&tx_file, &tx).map_err(|_| InstallRefusal {
-        error: UpdateError::FileError,
-        blocked_by: machine::blocked_by(inputs.gates),
-        quit_outcome: None,
-    })?;
+    if tx::save_tx(&tx_file, &tx).is_err() {
+        return Err(PrepareWithLockError {
+            refusal: InstallRefusal {
+                error: UpdateError::FileError,
+                blocked_by: machine::blocked_by(inputs.gates),
+                quit_outcome: None,
+            },
+            exclusive_lock,
+            tx_written: true,
+        });
+    }
     Ok(PreparedInstall {
         verified,
         tx,
@@ -242,6 +346,64 @@ pub(crate) fn prepare_install(
 pub(crate) fn abort_before_swap(prepared: PreparedInstall) {
     let _ = fs::remove_file(&prepared.tx_file);
     drop(prepared.exclusive_lock);
+}
+
+/// Why a supervisor handoff failed, and whether this core can prove that no supervisor still runs
+/// (ADR 0038 §3). Only a supervisor that never started or has exited lets the core remove
+/// `update-tx.json`.
+#[derive(Debug)]
+pub(crate) enum SpawnFailure {
+    /// No supervisor was started, or the one started is proven to have exited.
+    NotRunning(io::Error),
+    /// A supervisor was started, did not ACK, and its exit could not be proven: it may still own
+    /// the inherited exclusive `update.lock` and may have read the transaction.
+    Unresolved(UnresolvedSupervisor),
+}
+
+/// A supervisor whose exit this core could not prove. The process handle is kept until this core
+/// exits, so the process is never confused with another one.
+#[derive(Debug)]
+pub(crate) struct UnresolvedSupervisor {
+    /// What made the exit unprovable: `wait_failed`, `terminate_failed` or `exit_wait_timed_out`.
+    pub(crate) reason: &'static str,
+    #[cfg(windows)]
+    pub(crate) child: Option<std::os::windows::io::OwnedHandle>,
+}
+
+impl UnresolvedSupervisor {
+    #[cfg(test)]
+    pub(crate) fn without_handle(reason: &'static str) -> Self {
+        Self {
+            reason,
+            #[cfg(windows)]
+            child: None,
+        }
+    }
+}
+
+/// What one wait on an un-ACKed supervisor process returned.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum UnackedWait {
+    Exited,
+    Running,
+    Failed,
+}
+
+/// Decides from the first wait, the termination attempt and the bounded wait after it whether an
+/// un-ACKed supervisor is proven to have exited (ADR 0038 §3). Any doubt is unresolved.
+pub(crate) fn unacked_exit(
+    first: UnackedWait,
+    terminated: bool,
+    last: UnackedWait,
+) -> Result<(), &'static str> {
+    match (first, last) {
+        (UnackedWait::Exited, _) | (UnackedWait::Running, UnackedWait::Exited) => Ok(()),
+        (UnackedWait::Failed, _) | (UnackedWait::Running, UnackedWait::Failed) => {
+            Err("wait_failed")
+        }
+        (UnackedWait::Running, UnackedWait::Running) if !terminated => Err("terminate_failed"),
+        (UnackedWait::Running, UnackedWait::Running) => Err("exit_wait_timed_out"),
+    }
 }
 
 /// Tracks whether keep-awake should be held transiently by the supervisor (ADR 0009 §3 step 3).
@@ -456,8 +618,8 @@ pub(crate) use win32::{run_supervisor_from_args, spawn_recovery};
 #[cfg(windows)]
 mod win32 {
     use super::{
-        PreparedInstall, SupervisorConfig, SupervisorOps, SupervisorOutcome, VerifyResult,
-        execute_supervisor,
+        PreparedInstall, SpawnFailure, SupervisorConfig, SupervisorOps, SupervisorOutcome,
+        UnackedWait, UnresolvedSupervisor, VerifyResult, execute_supervisor, unacked_exit,
     };
     use crate::i18n::{keep_awake_reason, windows_ui_language};
     use crate::keep_awake::PowerRequests;
@@ -780,7 +942,7 @@ mod win32 {
         prepared: &PreparedInstall,
         parent_pid: u32,
         keep_awake_handoff: bool,
-    ) -> io::Result<()> {
+    ) -> Result<(), SpawnFailure> {
         handoff(
             &prepared.tx,
             &prepared.exclusive_lock,
@@ -790,7 +952,10 @@ mod win32 {
         )
     }
 
-    pub(crate) fn spawn_recovery(tx: &super::Transaction, lease: &UpdateLease) -> io::Result<()> {
+    pub(crate) fn spawn_recovery(
+        tx: &super::Transaction,
+        lease: &UpdateLease,
+    ) -> Result<(), SpawnFailure> {
         handoff(tx, lease, std::process::id(), false, true)
     }
 
@@ -800,11 +965,14 @@ mod win32 {
         parent_pid: u32,
         keep_awake: bool,
         recover: bool,
-    ) -> io::Result<()> {
+    ) -> Result<(), SpawnFailure> {
         let lock = lease
             .raw_handle()
-            .ok_or_else(|| io::Error::other("missing lock"))?;
-        let (reader, writer) = io::pipe()?;
+            .ok_or_else(|| SpawnFailure::NotRunning(io::Error::other("missing lock")))?;
+        let (reader, writer) = io::pipe().map_err(SpawnFailure::NotRunning)?;
+        // Start the ACK reader before the supervisor, so no failure after the spawn can return
+        // without ending it. If the spawn fails, dropping `writer` ends the reader.
+        let acked = ack_listener(reader).map_err(SpawnFailure::NotRunning)?;
         let ack = writer.as_raw_handle();
         let exe = &tx.supervisor_path;
         let mut cmd = OsString::from("\"");
@@ -819,36 +987,67 @@ mod win32 {
         if recover {
             cmd.push(" --recover");
         }
-        let cwd = exe
-            .parent()
-            .ok_or_else(|| io::Error::other("missing supervisor directory"))?;
-        let child = spawn_with_handles(exe, &cmd, cwd, &mut [lock, ack], 0, &[])?;
+        let cwd = exe.parent().ok_or_else(|| {
+            SpawnFailure::NotRunning(io::Error::other("missing supervisor directory"))
+        })?;
+        let child = spawn_with_handles(exe, &cmd, cwd, &mut [lock, ack], 0, &[])
+            .map_err(SpawnFailure::NotRunning)?;
         drop(writer);
-        wait_ack_or_terminate(child, reader, Duration::from_secs(5))
+        wait_ack_or_terminate(child, acked, Duration::from_secs(5))
     }
 
-    pub(super) fn wait_ack_or_terminate(
-        child: OwnedHandle,
-        mut reader: io::PipeReader,
-        timeout: Duration,
-    ) -> io::Result<()> {
+    /// Reads the supervisor's one-byte readiness ACK on its own thread.
+    pub(super) fn ack_listener(mut reader: io::PipeReader) -> io::Result<mpsc::Receiver<bool>> {
         use std::io::Read;
         let (send, recv) = mpsc::channel();
         std::thread::Builder::new().spawn(move || {
             let mut byte = [0];
             let _ = send.send(reader.read_exact(&mut byte).is_ok() && byte == [1]);
         })?;
-        if recv.recv_timeout(timeout) == Ok(true) {
-            Ok(())
-        } else {
-            // SAFETY: `child` is uniquely owned and was spawned by this caller.
-            unsafe {
-                if WaitForSingleObject(child.as_raw_handle(), 0) == WAIT_TIMEOUT {
-                    let _ = TerminateProcess(child.as_raw_handle(), 1);
-                    let _ = WaitForSingleObject(child.as_raw_handle(), 5_000);
-                }
+        Ok(recv)
+    }
+
+    fn wait_state(code: u32) -> UnackedWait {
+        match code {
+            WAIT_OBJECT_0 => UnackedWait::Exited,
+            WAIT_TIMEOUT => UnackedWait::Running,
+            _ => UnackedWait::Failed,
+        }
+    }
+
+    /// Waits for the ACK; without it, ends the supervisor through its own process handle and
+    /// reports whether its exit is proven (ADR 0038 §3). The handle is kept when it is not.
+    pub(super) fn wait_ack_or_terminate(
+        child: OwnedHandle,
+        acked: mpsc::Receiver<bool>,
+        timeout: Duration,
+    ) -> Result<(), SpawnFailure> {
+        if acked.recv_timeout(timeout) == Ok(true) {
+            return Ok(());
+        }
+        let process = child.as_raw_handle();
+        // SAFETY: `child` is uniquely owned and was spawned by this caller.
+        let (first, terminated, last) = unsafe {
+            let first = wait_state(WaitForSingleObject(process, 0));
+            if first == UnackedWait::Running {
+                let terminated = TerminateProcess(process, 1) != 0;
+                (
+                    first,
+                    terminated,
+                    wait_state(WaitForSingleObject(process, 5_000)),
+                )
+            } else {
+                (first, false, first)
             }
-            Err(io::Error::other("supervisor handoff failed"))
+        };
+        match unacked_exit(first, terminated, last) {
+            Ok(()) => Err(SpawnFailure::NotRunning(io::Error::other(
+                "supervisor handoff failed",
+            ))),
+            Err(reason) => Err(SpawnFailure::Unresolved(UnresolvedSupervisor {
+                reason,
+                child: Some(child),
+            })),
         }
     }
 
@@ -1132,6 +1331,25 @@ mod win32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_proven_exit_lets_the_core_clean_up_after_a_missed_ack() {
+        use UnackedWait::{Exited, Failed, Running};
+        assert_eq!(unacked_exit(Exited, false, Exited), Ok(()));
+        assert_eq!(unacked_exit(Running, true, Exited), Ok(()));
+        // It exited on its own although the termination call failed.
+        assert_eq!(unacked_exit(Running, false, Exited), Ok(()));
+        assert_eq!(unacked_exit(Failed, false, Failed), Err("wait_failed"));
+        assert_eq!(unacked_exit(Running, true, Failed), Err("wait_failed"));
+        assert_eq!(
+            unacked_exit(Running, false, Running),
+            Err("terminate_failed")
+        );
+        assert_eq!(
+            unacked_exit(Running, true, Running),
+            Err("exit_wait_timed_out")
+        );
+    }
     use crate::gate::test_support::FakeConfigLock;
     use crate::updater::machine::CheckOutcome;
     use crate::updater::manifest::{Archive, Channel, File, Manifest, SchemaCeilings};
@@ -1820,9 +2038,16 @@ mod tests {
                 );
                 std::thread::sleep(Duration::from_millis(15));
             }
-            assert!(
-                win32::wait_ack_or_terminate(child, reader, Duration::from_millis(300)).is_err()
-            );
+            // The stalled child is ended through its own handle and its exit is proven, so the
+            // caller may clean up (ADR 0038 §3).
+            assert!(matches!(
+                win32::wait_ack_or_terminate(
+                    child,
+                    win32::ack_listener(reader).unwrap(),
+                    Duration::from_millis(300)
+                ),
+                Err(SpawnFailure::NotRunning(_))
+            ));
             drop(exclusive);
             assert!(lock.acquire_shared().is_ok());
         }
