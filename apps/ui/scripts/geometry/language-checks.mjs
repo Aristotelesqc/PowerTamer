@@ -64,7 +64,10 @@ export function createLanguageChecks(core) {
         for (const line of range.getClientRects()) {
           if (line.width < 1 || line.height < 1) continue;
           if (port && (line.top >= port.bottom - 1 || line.bottom <= port.top + 1)) continue;
-          lines.push({ element, text: node.data.trim(), left: line.left, right: line.right, top: line.top, bottom: line.bottom });
+          lines.push({
+            element, text: node.data.trim(), left: line.left, right: line.right,
+            top: Math.max(line.top, port?.top ?? -Infinity), bottom: Math.min(line.bottom, port?.bottom ?? Infinity),
+          });
           for (const frame of frames) {
             const inline = frame.inline ? Math.max(frame.left - line.left, line.right - frame.right) : 0;
             const block = frame.block ? Math.max(frame.top - line.top, line.bottom - frame.bottom) : 0;
