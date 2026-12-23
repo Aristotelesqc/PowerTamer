@@ -11,6 +11,7 @@ use crate::keep_awake::{Evidence, Freshness, ObservedContext, PowerFailure, Save
 use crate::lighting::config::LightingConfig;
 use crate::lighting::runtime::{LightingLink, Status as LightingStatus};
 use crate::log::{FieldValue, Logger};
+use crate::monitors::facts::MonitorFacts;
 use crate::monitors::identity::{DiscoverySnapshot, MonitorDetails};
 use crate::platform::keep_awake::SectionRefresh;
 use crate::section_settings::*;
@@ -96,14 +97,21 @@ pub(crate) enum MonitorsObservation {
 
 impl MonitorsObservation {
     /// When this observation has no details and `previous` observed the same topology, takes
-    /// over the details of `previous`.
+    /// over the details of `previous`, except the facts a display change can alter.
     pub(crate) fn keep_details_of(&mut self, previous: Option<&Self>) {
         if let (Self::Observed(snapshot, details), Some(Self::Observed(old, old_details))) =
             (&mut *self, previous)
             && details.is_empty()
             && snapshot == old
         {
-            details.clone_from(old_details);
+            *details = old_details
+                .iter()
+                .cloned()
+                .map(|detail| MonitorDetails {
+                    facts: detail.facts.map(MonitorFacts::without_live_state),
+                    ..detail
+                })
+                .collect();
         }
     }
 
@@ -132,20 +140,25 @@ pub(crate) fn monitors_context(
             "discovery_error": null,
             "monitors": snapshot.monitors.iter().enumerate().map(|(index, monitor)| {
                 let detail = details.get(index).cloned().unwrap_or_default();
+                let physical_size = detail.physical_size_mm();
+                let facts = detail.facts.as_ref();
                 json!({
                     "resource_id": monitor.resource_id,
                     "display_name": monitor.display_name,
                     "edid_model_id": monitor.edid_model_id,
                     "physical_monitor_count": monitor.physical_monitor_count,
-                    "monitor_name": detail.monitor_name,
+                    "monitor_name": detail.monitor_name.as_deref().or_else(|| {
+                        Some(facts?.name.as_ref()?.value.as_str())
+                    }),
                     "adapter_name": detail.adapter_name,
                     "desktop_mode": detail.desktop_mode.map(|mode| json!({
                         "x": mode.x, "y": mode.y, "width": mode.width, "height": mode.height,
                         "refresh_hz": mode.refresh_hz, "rotation": mode.rotation,
                     })),
-                    "physical_size_mm": detail.physical_size_mm.map(|size| json!({
+                    "physical_size_mm": physical_size.map(|size| json!({
                         "width": size.width, "height": size.height,
                     })),
+                    "facts": facts.map(MonitorFacts::to_contract),
                 })
             }).collect::<Vec<_>>(),
             "ambiguous_displays": snapshot.ambiguous.iter().map(|display| json!({

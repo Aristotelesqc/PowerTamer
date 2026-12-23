@@ -1,8 +1,8 @@
 //! EDID parsing without any Windows call, shared by identity, connector recovery and facts.
 //!
 //! Identity fields come from the 128-byte base block. Extension blocks are kept as read, because
-//! the full EDID counts for change detection (ADR 0011 §1); only the HDMI vendor block is looked
-//! up in them.
+//! the full EDID counts for change detection (ADR 0011 §1). They are searched only for the HDMI
+//! vendor block and for a stated luminance.
 
 use crate::monitors::identity::PhysicalSize;
 
@@ -61,11 +61,20 @@ impl Edid {
 
     /// Serial string descriptor as written, placeholders included.
     pub fn text_serial(&self) -> Option<String> {
+        self.text_descriptor(0xff)
+    }
+
+    /// Name the manufacturer gave the monitor.
+    pub fn name(&self) -> Option<String> {
+        self.text_descriptor(0xfc)
+    }
+
+    fn text_descriptor(&self, tag: u8) -> Option<String> {
         let descriptor = self.0[54..126]
             .as_chunks::<18>()
             .0
             .iter()
-            .find(|descriptor| descriptor[..5] == [0, 0, 0, 0xff, 0])?;
+            .find(|descriptor| descriptor[..5] == [0, 0, 0, tag, 0])?;
         let text = descriptor[5..].split(|&byte| byte == b'\n').next()?;
         if !text.iter().all(|b| b.is_ascii_graphic() || *b == b' ') {
             return None;
@@ -106,10 +115,29 @@ impl Edid {
 
     /// Whether a CTA-861 extension holds the HDMI vendor block (OUI 00-0C-03).
     fn has_hdmi_block(&self) -> bool {
-        self.0[BLOCK_SIZE..]
-            .as_chunks::<BLOCK_SIZE>()
-            .0
-            .iter()
+        self.any_cta_block(|tag, body| tag == 3 && body.starts_with(&[0x03, 0x0c, 0x00]))
+    }
+
+    /// Whether the monitor states its peak luminance, in the HDR static metadata block of CTA-861
+    /// or in the display parameters block of DisplayID 2. Without it, a luminance Windows reports
+    /// is a default.
+    pub fn states_luminance(&self) -> bool {
+        // Extended tag 6; then the transfer functions, the metadata types and the peak luminance.
+        self.any_cta_block(|tag, body| {
+            tag == 7 && body.first() == Some(&6) && body.get(3).is_some_and(|&peak| peak != 0)
+        }) || self.any_displayid_block(|tag, body| {
+            // Half floats at 21 (full screen) and 23 (a tenth of it); 0 is unspecified.
+            tag == 0x21 && body.get(21..25).is_some_and(|peaks| peaks != [0; 4])
+        })
+    }
+
+    fn extensions(&self) -> impl Iterator<Item = &[u8; BLOCK_SIZE]> {
+        self.0[BLOCK_SIZE..].as_chunks::<BLOCK_SIZE>().0.iter()
+    }
+
+    /// Looks for a CTA-861 data block by its tag and content.
+    fn any_cta_block(&self, found: impl Fn(u8, &[u8]) -> bool) -> bool {
+        self.extensions()
             .filter(|block| block[0] == 0x02 && block[1] >= 3)
             .any(|block| {
                 // Data blocks run from byte 4 to the timing descriptors: tag and length, content.
@@ -118,13 +146,48 @@ impl Edid {
                     let Some((body, next)) = rest.split_at_checked(usize::from(head & 0x1f)) else {
                         return false;
                     };
-                    if head >> 5 == 3 && body.starts_with(&[0x03, 0x0c, 0x00]) {
+                    if found(head >> 5, body) {
                         return true;
                     }
                     data = next;
                 }
                 false
             })
+    }
+
+    /// Looks for a DisplayID 2 data block by its tag and content.
+    fn any_displayid_block(&self, found: impl Fn(u8, &[u8]) -> bool) -> bool {
+        self.extensions()
+            .filter(|block| block[0] == 0x70 && block[1] >> 4 == 2)
+            .any(|block| {
+                // The section header is 4 bytes; each data block has tag, revision and length.
+                let mut data = &block[5..(5 + usize::from(block[2])).min(BLOCK_SIZE - 1)];
+                while let [tag, _, length, rest @ ..] = data {
+                    let Some((body, next)) = rest.split_at_checked(usize::from(*length)) else {
+                        return false;
+                    };
+                    if found(*tag, body) {
+                        return true;
+                    }
+                    data = next;
+                }
+                false
+            })
+    }
+
+    /// Red, green, blue and white point as CIE 1931 `x` and `y`, in 1/1024. `None` when the
+    /// monitor leaves one of them out.
+    pub fn chromaticities(&self) -> Option<[[u16; 2]; 4]> {
+        let bytes = &self.0[25..35];
+        // Two bytes hold the low bits of the eight values, which start with the highest ones.
+        let low = u16::from_be_bytes([bytes[0], bytes[1]]);
+        let value =
+            |index: usize| (u16::from(bytes[2 + index]) << 2) | (low >> (14 - 2 * index) & 3);
+        let points = [0, 2, 4, 6].map(|index| [value(index), value(index + 1)]);
+        points
+            .iter()
+            .all(|[x, y]| *x != 0 && *y != 0)
+            .then_some(points)
     }
 
     /// Visible image size. Prefers the first detailed timing descriptor (millimetres) when it
@@ -392,6 +455,64 @@ mod tests {
             Edid::parse(valid[..200].to_vec()).unwrap().signal_family(),
             None
         );
+    }
+
+    #[test]
+    fn finds_a_stated_luminance_in_either_kind_of_extension() {
+        // Rewrites the vendor block of the fake CTA extension as an HDR block with this peak.
+        let cta = |peak| {
+            let mut bytes = FakeEdid::default().hdmi_bytes([6, 5, 1]);
+            (bytes[134], bytes[138]) = (0xe5, peak);
+            Edid::parse(bytes).unwrap().states_luminance()
+        };
+        assert!(cta(120));
+        assert!(!cta(0));
+        assert!(!parse(&FakeEdid::default()).states_luminance());
+
+        let displayid = |version, tag, length: u8, peak| {
+            let mut bytes = FakeEdid {
+                extension: Some(0),
+                ..FakeEdid::default()
+            }
+            .bytes();
+            bytes[128..131].copy_from_slice(&[0x70, version, 40]);
+            // An unrelated 2-byte block first, then the display parameters.
+            bytes[133..138].copy_from_slice(&[0x20, 0, 2, 1, 1]);
+            bytes[138..141].copy_from_slice(&[tag, 0, length]);
+            bytes[141 + 22] = peak;
+            Edid::parse(bytes).unwrap().states_luminance()
+        };
+        assert!(displayid(0x20, 0x21, 29, 0x5c));
+        assert!(!displayid(0x20, 0x21, 29, 0));
+        assert!(!displayid(0x12, 0x21, 29, 0x5c));
+        assert!(!displayid(0x20, 0x22, 29, 0x5c));
+        assert!(!displayid(0x20, 0x21, 255, 0x5c));
+    }
+
+    #[test]
+    fn reads_the_name_and_the_chromaticities() {
+        let mut bytes = FakeEdid::default().bytes();
+        let plain = Edid::parse(bytes.clone()).unwrap();
+        assert_eq!((plain.name(), plain.chromaticities()), (None, None));
+
+        bytes[90..95].copy_from_slice(&[0, 0, 0, 0xfc, 0]);
+        bytes[95..108].copy_from_slice(b"Example 27\n  ");
+        // The sRGB primaries and D65, as most monitors write them.
+        bytes[25..35]
+            .copy_from_slice(&[0xee, 0x91, 0xa3, 0x54, 0x4c, 0x99, 0x26, 0x0f, 0x50, 0x54]);
+        seal(&mut bytes);
+        let edid = Edid::parse(bytes.clone()).unwrap();
+        assert_eq!(edid.name().as_deref(), Some("Example 27"));
+        assert_eq!(edid.text_serial().as_deref(), Some("unit-a"));
+        assert_eq!(
+            edid.chromaticities(),
+            Some([[655, 338], [307, 614], [154, 61], [320, 337]])
+        );
+
+        // A white point left out.
+        (bytes[26], bytes[33]) = (0x90, 0);
+        seal(&mut bytes);
+        assert_eq!(Edid::parse(bytes).unwrap().chromaticities(), None);
     }
 
     #[test]

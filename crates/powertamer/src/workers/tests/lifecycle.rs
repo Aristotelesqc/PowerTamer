@@ -1332,6 +1332,19 @@ struct BlockedDescribe {
     published: Arc<Mutex<Vec<(String, usize)>>>,
 }
 
+fn details_named_after_interface(
+    snapshot: &DiscoverySnapshot,
+) -> Vec<crate::monitors::identity::MonitorDetails> {
+    snapshot
+        .monitors
+        .iter()
+        .map(|monitor| crate::monitors::identity::MonitorDetails {
+            monitor_name: Some(monitor.resource_id.clone()),
+            ..Default::default()
+        })
+        .collect()
+}
+
 impl BlockedDescribe {
     fn install(h: &Harness) -> Self {
         let this = Self {
@@ -1341,7 +1354,7 @@ impl BlockedDescribe {
         };
         let (calls, open) = (this.calls.clone(), this.open.clone());
         h.discovery
-            .set_describe_hook(Some(Arc::new(move |snapshot| {
+            .set_describe_hook(Some(Arc::new(move |snapshot, publish| {
                 // Only the first call blocks; later ones answer at once.
                 if calls.fetch_add(1, Ordering::SeqCst) == 0 {
                     let (lock, cv) = &*open;
@@ -1350,14 +1363,7 @@ impl BlockedDescribe {
                         released = cv.wait(released).unwrap();
                     }
                 }
-                snapshot
-                    .monitors
-                    .iter()
-                    .map(|monitor| crate::monitors::identity::MonitorDetails {
-                        monitor_name: Some(monitor.resource_id.clone()),
-                        ..Default::default()
-                    })
-                    .collect()
+                publish(details_named_after_interface(snapshot));
             })));
         let sink = this.published.clone();
         h.pool.set_on_discovery(Arc::new(move |result| {
@@ -1427,6 +1433,45 @@ fn late_details_of_an_older_generation_never_overwrite_a_newer_one() {
             .iter()
             .any(|(name, _)| name == MON_A)
     );
+    let log_dir = h.log_dir.clone();
+    drop(h);
+    let _ = std::fs::remove_dir_all(&log_dir);
+}
+
+#[test]
+fn details_can_be_published_in_steps_until_the_topology_changes() {
+    let h = make_harness("stepped-details", &[(r"\\.\DISPLAY1", MON_A)], QUIRKS_TABLE);
+    let published = Arc::new(AtomicUsize::new(0));
+    let sink = published.clone();
+    h.pool.set_on_discovery(Arc::new(move |result| {
+        if result.is_ok_and(|(_, details)| !details.is_empty()) {
+            sink.fetch_add(1, Ordering::SeqCst);
+        }
+    }));
+    let answers = Arc::new(Mutex::new(Vec::new()));
+    let (reached, slow_source) = std::sync::mpsc::channel();
+    let (finish, finished) = std::sync::mpsc::channel::<()>();
+    let (seen, finished) = (answers.clone(), Mutex::new(finished));
+    h.discovery
+        .set_describe_hook(Some(Arc::new(move |snapshot, publish| {
+            let details = details_named_after_interface(snapshot);
+            let first = publish(details.clone());
+            let second = publish(details.clone());
+            // The displays change while a slower source is still being read.
+            reached.send(()).unwrap();
+            finished.lock().unwrap().recv().unwrap();
+            let late = publish(details);
+            seen.lock().unwrap().extend([first, second, late]);
+        })));
+    assert!(h.pool.refresh_discovery_only().is_ok());
+    slow_source.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert_eq!(published.load(Ordering::SeqCst), 2);
+    h.discovery.set_describe_hook(None);
+    assert!(h.pool.refresh_discovery_only().is_ok());
+    finish.send(()).unwrap();
+    // Two steps of the first read, then the read of the new observation.
+    assert!(wait_until(|| published.load(Ordering::SeqCst) == 3));
+    assert_eq!(*answers.lock().unwrap(), [true, true, false]);
     let log_dir = h.log_dir.clone();
     drop(h);
     let _ = std::fs::remove_dir_all(&log_dir);

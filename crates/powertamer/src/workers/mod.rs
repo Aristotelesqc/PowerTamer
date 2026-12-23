@@ -406,16 +406,19 @@ impl Presentation {
                     state = self.wake.wait(state).unwrap_or_else(|p| p.into_inner());
                 }
             };
-            // No lock is held during the native calls.
-            let details = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                discovery.describe(&snapshot)
+            let mut publish = |details: Vec<MonitorDetails>| {
+                // The check and the publication are atomic with respect to newer observations.
+                let state = self.lock();
+                let current = !state.closed && state.sequence == sequence;
+                if current {
+                    notify(Ok((&snapshot, &details)));
+                }
+                current
+            };
+            // No lock is held during the native calls. What was published before a panic stays.
+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                discovery.describe(&snapshot, &mut publish);
             }));
-            let Ok(details) = details else { continue };
-            // The check and the publication are atomic with respect to newer observations.
-            let state = self.lock();
-            if !state.closed && state.sequence == sequence {
-                notify(Ok((&snapshot, &details)));
-            }
         }
     }
 }
