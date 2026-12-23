@@ -4,15 +4,15 @@
 use super::{ColorSpace, ListedMode, Luminance, OutputReading, WmiReading};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
-use std::time::Duration;
-use windows::Win32::Foundation::S_OK;
+use std::time::{Duration, Instant};
+use windows::Win32::Foundation::RPC_E_TIMEOUT;
 use windows::Win32::Graphics::Dxgi::Common::{
     DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709, DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020,
 };
 use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory1, IDXGIFactory1, IDXGIOutput6};
 use windows::Win32::System::Com::{
     CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx,
-    CoSetProxyBlanket, CoUninitialize, EOAC_NONE, RPC_C_AUTHN_LEVEL_CALL,
+    CoSetProxyBlanket, CoTaskMemFree, CoUninitialize, EOAC_NONE, RPC_C_AUTHN_LEVEL_CALL,
     RPC_C_IMP_LEVEL_IMPERSONATE,
 };
 use windows::Win32::System::Ole::SafeArrayGetElement;
@@ -25,7 +25,7 @@ use windows::Win32::System::Wmi::{
     IWbemClassObject, IWbemLocator, IWbemServices, WBEM_FLAG_CONNECT_USE_MAX_WAIT,
     WBEM_FLAG_FORWARD_ONLY, WBEM_FLAG_RETURN_IMMEDIATELY, WbemLocator,
 };
-use windows_core::{BSTR, IUnknown, Interface, PCWSTR, w};
+use windows_core::{BSTR, IUnknown, Interface, PCWSTR, Param, w};
 
 /// Reads every desktop output. A new factory each time, because an old one keeps old values.
 pub fn read_outputs() -> Vec<OutputReading> {
@@ -75,9 +75,10 @@ const WMI_BUDGET: Duration = Duration::from_secs(5);
 const WMI_ROW_TIMEOUT_MS: i32 = 2_000;
 
 /// Reads the monitor classes on their own thread and waits for a bounded time, because a broken
-/// WMI service can block a connection for minutes. While a blocked read is still running, later
-/// calls return nothing instead of adding threads.
-pub fn read_wmi() -> Vec<WmiReading> {
+/// WMI service can block a connection for minutes. It also gives up as soon as `still_wanted`
+/// says so. One read runs at a time: a leftover one is waited for within the same bounds.
+pub fn read_wmi(still_wanted: &dyn Fn() -> bool) -> windows_core::Result<Vec<WmiReading>> {
+    const STEP: Duration = Duration::from_millis(50);
     static RUNNING: AtomicBool = AtomicBool::new(false);
     struct Running;
     impl Drop for Running {
@@ -85,24 +86,41 @@ pub fn read_wmi() -> Vec<WmiReading> {
             RUNNING.store(false, Ordering::Release);
         }
     }
-    if RUNNING.swap(true, Ordering::AcqRel) {
-        return Vec::new();
+    let deadline = Instant::now() + WMI_BUDGET;
+    let give_up = || Instant::now() >= deadline || !still_wanted();
+    while RUNNING.swap(true, Ordering::AcqRel) {
+        if give_up() {
+            return Err(RPC_E_TIMEOUT.into());
+        }
+        std::thread::sleep(STEP);
     }
     let running = Running;
     let (sender, receiver) = mpsc::channel();
-    let spawned = std::thread::Builder::new()
+    std::thread::Builder::new()
         .name("monitor-wmi".to_owned())
         .spawn(move || {
             let _running = running;
-            let _ = sender.send(query_wmi().unwrap_or_default());
-        });
-    if spawned.is_err() {
-        return Vec::new();
+            let _ = sender.send(query_wmi());
+        })?;
+    loop {
+        match receiver.recv_timeout(STEP) {
+            Ok(read) => return read,
+            Err(mpsc::RecvTimeoutError::Timeout) if !give_up() => {}
+            Err(_) => return Err(RPC_E_TIMEOUT.into()),
+        }
     }
-    receiver.recv_timeout(WMI_BUDGET).unwrap_or_default()
 }
 
+/// COM on the current thread, until dropped.
 struct ComApartment;
+
+impl ComApartment {
+    fn enter() -> windows_core::Result<Self> {
+        // SAFETY: The caller's thread has no apartment of another kind; the call fails if it does.
+        unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.ok()?;
+        Ok(Self)
+    }
+}
 
 impl Drop for ComApartment {
     fn drop(&mut self) {
@@ -111,17 +129,15 @@ impl Drop for ComApartment {
     }
 }
 
-fn query_wmi() -> windows_core::Result<Vec<WmiReading>> {
-    // SAFETY: This thread belongs to this read and has no apartment yet.
-    unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.ok()?;
-    let _apartment = ComApartment;
-    // SAFETY: COM is initialized on this thread for all the calls below. The strings and the
-    // interfaces outlive the calls that use them.
+/// Connects to a WMI namespace of this PC. The thread must be in a [`ComApartment`].
+fn connect(namespace: &str) -> windows_core::Result<IWbemServices> {
+    // SAFETY: COM is initialized on this thread. The strings and the interfaces outlive the calls
+    // that use them.
     let services = unsafe {
         let locator: IWbemLocator = CoCreateInstance(&WbemLocator, None, CLSCTX_INPROC_SERVER)?;
         let none = BSTR::new();
         locator.ConnectServer(
-            &BSTR::from(r"root\wmi"),
+            &BSTR::from(namespace),
             &none,
             &none,
             &none,
@@ -131,17 +147,23 @@ fn query_wmi() -> windows_core::Result<Vec<WmiReading>> {
         )?
     };
     allow_impersonation(&services)?;
+    Ok(services)
+}
+
+fn query_wmi() -> windows_core::Result<Vec<WmiReading>> {
+    let _apartment = ComApartment::enter()?;
+    let services = connect(r"root\wmi")?;
 
     // The columns are named so that the serial number is never read.
     let mut readings: Vec<WmiReading> = rows(
         &services,
         "SELECT InstanceName, ManufacturerName, ProductCodeID, UserFriendlyName, \
          WeekOfManufacture, YearOfManufacture FROM WmiMonitorID",
-    )
+    )?
     .iter()
     .filter_map(|row| {
         Some(WmiReading {
-            instance_name: instance_name(row)?,
+            instance_name: string(row, w!("InstanceName"))?,
             model_id: characters(row, w!("ManufacturerName"))?
                 + &characters(row, w!("ProductCodeID"))?,
             name: characters(row, w!("UserFriendlyName")),
@@ -152,8 +174,9 @@ fn query_wmi() -> windows_core::Result<Vec<WmiReading>> {
     })
     .collect();
     let mut join = |query: &str, add: fn(&mut WmiReading, &IWbemClassObject)| {
-        for row in rows(&services, query) {
-            if let Some(name) = instance_name(&row)
+        // A missing class only leaves its own facts absent.
+        for row in rows(&services, query).unwrap_or_default() {
+            if let Some(name) = string(&row, w!("InstanceName"))
                 && let Some(reading) = readings
                     .iter_mut()
                     .find(|reading| reading.instance_name.eq_ignore_ascii_case(&name))
@@ -194,14 +217,17 @@ fn query_wmi() -> windows_core::Result<Vec<WmiReading>> {
     Ok(readings)
 }
 
-/// WMI answers only a caller it can impersonate. The setting is per proxy, so that the rest of
-/// the process keeps its own.
-fn allow_impersonation(proxy: &impl Interface) -> windows_core::Result<()> {
-    let proxy: IUnknown = proxy.cast()?;
+/// WMI answers only a caller it can impersonate. The setting is per interface proxy, so the
+/// interface itself is passed: a query for `IUnknown` would return another proxy. The rest of the
+/// process keeps its own setting.
+fn allow_impersonation<'a, T>(proxy: &'a T) -> windows_core::Result<()>
+where
+    &'a T: Param<IUnknown>,
+{
     // SAFETY: The proxy is live, and the server name and identity are optional.
     unsafe {
         CoSetProxyBlanket(
-            &proxy,
+            proxy,
             RPC_C_AUTHN_WINNT,
             RPC_C_AUTHZ_NONE,
             None,
@@ -213,30 +239,31 @@ fn allow_impersonation(proxy: &impl Interface) -> windows_core::Result<()> {
     }
 }
 
-/// The rows of one query; none when the class is missing or the query fails.
-fn rows(services: &IWbemServices, query: &str) -> Vec<IWbemClassObject> {
+/// The rows of one query. It fails when the class is missing.
+fn rows(services: &IWbemServices, query: &str) -> windows_core::Result<Vec<IWbemClassObject>> {
     // SAFETY: The connection and the strings are live.
-    let Ok(found) = (unsafe {
+    let found = unsafe {
         services.ExecQuery(
             &BSTR::from("WQL"),
             &BSTR::from(query),
             WBEM_FLAG_FORWARD_ONLY | WBEM_FLAG_RETURN_IMMEDIATELY,
             None,
         )
-    }) else {
-        return Vec::new();
-    };
-    if allow_impersonation(&found).is_err() {
-        return Vec::new();
-    }
-    std::iter::from_fn(|| {
+    }?;
+    allow_impersonation(&found)?;
+    let mut rows = Vec::new();
+    loop {
         let mut row = [None];
         let mut count = 0;
         // SAFETY: The array has room for the one row asked for, and the count is writable.
         let status = unsafe { found.Next(WMI_ROW_TIMEOUT_MS, &mut row, &mut count) };
-        if status == S_OK { row[0].take() } else { None }
-    })
-    .collect()
+        // Other success codes mean the end of the rows, or a row that did not come in time.
+        status.ok()?;
+        match row[0].take() {
+            Some(row) => rows.push(row),
+            None => return Ok(rows),
+        }
+    }
 }
 
 /// A property value, cleared when dropped.
@@ -262,28 +289,36 @@ fn integer(row: &IWbemClassObject, name: PCWSTR) -> Option<i32> {
     unsafe { VariantToInt32(&value.0) }.ok()
 }
 
-fn instance_name(row: &IWbemClassObject) -> Option<String> {
-    let value = property(row, w!("InstanceName"))?;
+fn string(row: &IWbemClassObject, name: PCWSTR) -> Option<String> {
+    let value = property(row, name)?;
     // SAFETY: The variant is live. The returned string is owned and freed below.
     unsafe {
         let text = VariantToStringAlloc(&value.0).ok()?;
-        let name = text.to_string().ok();
-        windows::Win32::System::Com::CoTaskMemFree(Some(text.0 as *const _));
-        name
+        let copy = text.to_string().ok();
+        CoTaskMemFree(Some(text.0 as *const _));
+        copy
     }
-    .filter(|name| !name.is_empty())
+    .filter(|text| !text.is_empty())
+}
+
+fn numbers(row: &IWbemClassObject, name: PCWSTR) -> Vec<i32> {
+    let Some(value) = property(row, name) else {
+        return Vec::new();
+    };
+    // SAFETY: The variant is live, and each index is below its element count.
+    unsafe {
+        (0..VariantGetElementCount(&value.0))
+            .map_while(|index| VariantGetInt32Elem(&value.0, index).ok())
+            .collect()
+    }
 }
 
 /// Text that WMI returns as an array of character codes, up to the first zero.
 fn characters(row: &IWbemClassObject, name: PCWSTR) -> Option<String> {
-    let value = property(row, name)?;
-    // SAFETY: The variant is live, and each index is below its element count.
-    let units: Vec<u16> = unsafe {
-        (0..VariantGetElementCount(&value.0))
-            .map_while(|index| VariantGetInt32Elem(&value.0, index).ok())
-            .map_while(|unit| u16::try_from(unit).ok())
-            .collect()
-    };
+    let units: Vec<u16> = numbers(row, name)
+        .into_iter()
+        .map_while(|unit| u16::try_from(unit).ok())
+        .collect();
     let text = text(&units).trim().replace(char::is_control, " ");
     (!text.is_empty()).then_some(text)
 }
@@ -329,16 +364,63 @@ fn listed_mode(mode: &IWbemClassObject) -> Option<ListedMode> {
     )
 }
 
-/// Runners have no monitor, so this only shows that the native calls are sound and bounded.
-#[test]
-fn native_reads_return_without_a_monitor() {
-    let started = std::time::Instant::now();
-    for output in read_outputs() {
-        assert!(!output.display_name.is_empty());
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use windows::Win32::System::Com::CoQueryProxyBlanket;
+
+    /// CI runners have no monitor, so this only shows that the native calls are sound and bounded.
+    #[test]
+    fn native_reads_return_without_a_monitor() {
+        for output in read_outputs() {
+            assert!(!output.display_name.is_empty());
+        }
+        for reading in read_wmi(&|| true).unwrap_or_default() {
+            assert!(!reading.instance_name.is_empty());
+            assert!(!reading.model_id.is_empty());
+        }
+        // An unwanted read does not wait for WMI.
+        let started = Instant::now();
+        let _ = read_wmi(&|| false);
+        assert!(started.elapsed() < WMI_BUDGET);
     }
-    for reading in read_wmi() {
-        assert!(!reading.instance_name.is_empty());
-        assert!(!reading.model_id.is_empty());
+
+    /// Classes that every PC has go through the same connection, query and conversions.
+    #[test]
+    fn wmi_rows_are_read_as_a_caller_it_can_impersonate() {
+        let _apartment = ComApartment::enter().unwrap();
+        let services = connect(r"root\cimv2").unwrap();
+        let mut level = 0;
+        // SAFETY: The proxy is live and the level is writable.
+        unsafe {
+            CoQueryProxyBlanket(
+                &services,
+                None,
+                None,
+                None,
+                None,
+                Some(&mut level),
+                None,
+                None,
+            )
+        }
+        .unwrap();
+        assert_eq!(level, RPC_C_IMP_LEVEL_IMPERSONATE.0);
+
+        let systems = rows(
+            &services,
+            "SELECT Caption, OSType FROM Win32_OperatingSystem",
+        )
+        .unwrap();
+        assert_eq!(systems.len(), 1);
+        assert!(string(&systems[0], w!("Caption")).is_some());
+        // 18 is Windows NT and its successors.
+        assert_eq!(integer(&systems[0], w!("OSType")), Some(18));
+        assert_eq!(integer(&systems[0], w!("NoSuchColumn")), None);
+
+        let firmware = rows(&services, "SELECT BiosCharacteristics FROM Win32_BIOS").unwrap();
+        assert!(!numbers(&firmware[0], w!("BiosCharacteristics")).is_empty());
+
+        assert!(rows(&services, "SELECT Name FROM PowerTamer_NoSuchClass").is_err());
     }
-    assert!(started.elapsed() < Duration::from_secs(60));
 }

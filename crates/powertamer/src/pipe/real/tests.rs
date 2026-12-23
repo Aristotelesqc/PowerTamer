@@ -1976,6 +1976,32 @@ fn basic_topology_stays_visible_without_details_and_keeps_known_details() {
         basic,
         MonitorsObservation::Observed(snapshot.clone(), details(lasting))
     );
+    // The fast sources do not take away what WMI said, until it answers again.
+    let from_wmi = || MonitorFacts {
+        name: Some(Known {
+            value: "Example 27".into(),
+            status: Status::Reported,
+            source: Source::Wmi,
+        }),
+        ..Default::default()
+    };
+    let answered = MonitorsObservation::Observed(snapshot.clone(), details(from_wmi()));
+    for (wmi_pending, kept) in [(true, from_wmi()), (false, MonitorFacts::default())] {
+        let read = MonitorFacts {
+            wmi_pending,
+            ..Default::default()
+        };
+        let mut next = MonitorsObservation::Observed(snapshot.clone(), details(read));
+        next.keep_details_of(Some(&answered));
+        let kept = MonitorFacts {
+            wmi_pending,
+            ..kept
+        };
+        assert_eq!(
+            next,
+            MonitorsObservation::Observed(snapshot.clone(), details(kept))
+        );
+    }
     // The name of the facts stands in for the one the live connection did not give.
     assert_eq!(
         monitors_context(Some(&basic))["monitors"][0]["monitor_name"],

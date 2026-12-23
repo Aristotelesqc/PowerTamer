@@ -96,14 +96,24 @@ pub(crate) enum MonitorsObservation {
 }
 
 impl MonitorsObservation {
-    /// When this observation has no details and `previous` observed the same topology, takes
-    /// over the details of `previous`, except the facts a display change can alter.
+    /// When `previous` observed the same topology, keeps what it knew and this observation has not
+    /// read again yet: every detail except the facts a display change can alter while there are
+    /// none, then the facts of a WMI answer still to come.
     pub(crate) fn keep_details_of(&mut self, previous: Option<&Self>) {
-        if let (Self::Observed(snapshot, details), Some(Self::Observed(old, old_details))) =
-            (&mut *self, previous)
-            && details.is_empty()
-            && snapshot == old
-        {
+        let (Self::Observed(snapshot, details), Some(Self::Observed(old, old_details))) =
+            (self, previous)
+        else {
+            return;
+        };
+        if snapshot != old {
+            return;
+        }
+        for (detail, old) in details.iter_mut().zip(old_details) {
+            if let Some((facts, old)) = detail.facts.as_mut().zip(old.facts.as_ref()) {
+                facts.keep_wmi_of(old);
+            }
+        }
+        if details.is_empty() {
             *details = old_details
                 .iter()
                 .cloned()

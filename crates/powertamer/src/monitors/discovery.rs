@@ -3,8 +3,28 @@
 use crate::monitors::connection::{ConnectionQuery, DisplayTarget};
 use crate::monitors::identity::{DiscoverySnapshot, MonitorDetails, RawDisplayOutput};
 
-/// Receives details in the order of the snapshot; false once that snapshot is stale.
-pub type PublishDetails<'a> = &'a mut dyn FnMut(Vec<MonitorDetails>) -> bool;
+/// Where [`MonitorDiscovery::describe`] sends what it reads about one snapshot.
+pub trait DetailsSink {
+    /// Publishes details in the order of the snapshot, unless the snapshot is stale.
+    fn publish(&mut self, details: Vec<MonitorDetails>);
+
+    /// False once a newer observation replaced the snapshot. A slow read then has no use.
+    fn is_current(&self) -> bool;
+
+    /// WMI did not answer for every monitor that has a live connection.
+    fn wmi_incomplete(&self, gap: WmiGap);
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WmiGap {
+    /// Monitors with a live connection.
+    pub expected: usize,
+    pub matched: usize,
+    /// Rows WMI returned, whichever monitor they name.
+    pub rows: usize,
+    /// `HRESULT` of the failed read.
+    pub error: Option<i32>,
+}
 
 /// Abstraction over runtime display topology enumeration.
 pub trait MonitorDiscovery: Send + Sync {
@@ -22,11 +42,10 @@ pub trait MonitorDiscovery: Send + Sync {
     fn cached_edid(&self, resource_id: &str) -> Option<Vec<u8>>;
 
     /// Reads display-only facts for each monitor of `snapshot`, in the same order, and publishes
-    /// them once or more, each time complete with what is known by then. It stops when `publish`
-    /// returns false, because a newer observation made the snapshot stale. A fact that cannot be
+    /// them once or more, each time complete with what is known by then. A fact that cannot be
     /// read is `None`; this never fails. Same threading rule as `connection_targets`.
-    fn describe(&self, snapshot: &DiscoverySnapshot, publish: PublishDetails<'_>) {
-        publish(vec![MonitorDetails::default(); snapshot.monitors.len()]);
+    fn describe(&self, snapshot: &DiscoverySnapshot, sink: &mut dyn DetailsSink) {
+        sink.publish(vec![MonitorDetails::default(); snapshot.monitors.len()]);
     }
 }
 
@@ -37,7 +56,7 @@ pub trait MonitorDiscovery: Send + Sync {
 /// `GetNumberOfPhysicalMonitorsFromHMONITOR`.
 #[cfg(windows)]
 pub mod win32 {
-    use super::{MonitorDiscovery, PublishDetails};
+    use super::{DetailsSink, MonitorDiscovery, WmiGap};
     use crate::monitors::connection::{
         ConnectionQuery, DisplayTarget,
         win32::{cached_edid, device_instance_id, query_color_states, query_display_targets},
@@ -86,14 +105,25 @@ pub mod win32 {
             cached_edid(resource_id)
         }
 
-        fn describe(&self, snapshot: &DiscoverySnapshot, publish: PublishDetails<'_>) {
-            let topology = || query_display_targets(ConnectionQuery::Topology).unwrap_or_default();
-            let targets = topology();
+        fn describe(&self, snapshot: &DiscoverySnapshot, sink: &mut dyn DetailsSink) {
+            let read = || {
+                let topology =
+                    || query_display_targets(ConnectionQuery::Topology).unwrap_or_default();
+                (
+                    topology(),
+                    readers::read_outputs(),
+                    query_color_states(),
+                    topology(),
+                )
+            };
+            // The mapping must be the same around the reads for a fact to belong to a monitor. A
+            // query that failed once gets a second chance; a real change brings a new observation.
+            let mut reads = read();
+            if reads.0.is_empty() || reads.0 != reads.3 {
+                reads = read();
+            }
+            let (targets, outputs, colors, after) = reads;
             let adapters = adapter_names();
-            let outputs = readers::read_outputs();
-            let colors = query_color_states();
-            // The mapping must be the same around the reads for a fact to belong to a monitor.
-            let after = topology();
             let attributions: Vec<_> = snapshot
                 .monitors
                 .iter()
@@ -133,29 +163,43 @@ pub mod win32 {
                 })
                 .collect();
             // WMI starts a provider process and can be slow, so the rest does not wait for it.
-            if !publish(details.clone()) || attributions.iter().all(Option::is_none) {
+            sink.publish(details.clone());
+            let expected = attributions.iter().flatten().count();
+            if expected == 0 || !sink.is_current() {
                 return;
             }
-            let readings = readers::read_wmi();
-            let mut changed = false;
+            let (readings, error) = match readers::read_wmi(&|| sink.is_current()) {
+                Ok(readings) => (readings, None),
+                Err(error) => (Vec::new(), Some(error.code().0)),
+            };
+            let mut matched = 0;
             for ((monitor, attribution), detail) in snapshot
                 .monitors
                 .iter()
                 .zip(&attributions)
                 .zip(&mut details)
             {
-                if let Some(attribution) = attribution
-                    && let Some(facts) = &mut detail.facts
-                    && let Some(device_id) = device_instance_id(&monitor.resource_id)
-                    && let Some(reading) = wmi_reading(&readings, &device_id, monitor)
+                let Some((attribution, facts)) = attribution.as_ref().zip(detail.facts.as_mut())
+                else {
+                    continue;
+                };
+                facts.wmi_pending = false;
+                if let Some(device_id) = device_instance_id(&monitor.resource_id)
+                    && let Some(reading) = wmi_reading(&readings, &device_id, monitor, attribution)
                 {
                     facts.add_wmi(attribution, reading);
-                    changed = true;
+                    matched += 1;
                 }
             }
-            if changed {
-                publish(details);
+            if matched < expected && sink.is_current() {
+                sink.wmi_incomplete(WmiGap {
+                    expected,
+                    matched,
+                    rows: readings.len(),
+                    error,
+                });
             }
+            sink.publish(details);
         }
     }
 
@@ -342,7 +386,7 @@ pub mod win32 {
 /// Deterministic in-memory discovery fake for failure-injection tests.
 #[cfg(test)]
 pub mod test_support {
-    use super::{MonitorDiscovery, PublishDetails};
+    use super::{DetailsSink, MonitorDiscovery};
     use crate::monitors::connection::{ConnectionQuery, DisplayTarget};
     use crate::monitors::identity::{
         DiscoveredMonitor, DiscoverySnapshot, MonitorDetails, RawDisplayOutput, RawMonitorDevice,
@@ -352,7 +396,7 @@ pub mod test_support {
     use std::sync::{Arc, Mutex};
 
     /// Test hook that replaces `describe`, e.g. to block it on a barrier.
-    pub type DescribeHook = Arc<dyn Fn(&DiscoverySnapshot, PublishDetails<'_>) + Send + Sync>;
+    pub type DescribeHook = Arc<dyn Fn(&DiscoverySnapshot, &mut dyn DetailsSink) + Send + Sync>;
 
     #[derive(Clone, Default)]
     struct DescribeHolder(Arc<Mutex<Option<DescribeHook>>>);
@@ -465,13 +509,11 @@ pub mod test_support {
             self.edids.lock().unwrap().get(resource_id).cloned()
         }
 
-        fn describe(&self, snapshot: &DiscoverySnapshot, publish: PublishDetails<'_>) {
+        fn describe(&self, snapshot: &DiscoverySnapshot, sink: &mut dyn DetailsSink) {
             let hook = self.describe_hook.0.lock().unwrap().clone();
             match hook {
-                Some(hook) => hook(snapshot, publish),
-                None => {
-                    publish(vec![MonitorDetails::default(); snapshot.monitors.len()]);
-                }
+                Some(hook) => hook(snapshot, sink),
+                None => sink.publish(vec![MonitorDetails::default(); snapshot.monitors.len()]),
             }
         }
 

@@ -216,6 +216,8 @@ pub struct MonitorFacts {
     pub luminance: Fact<Luminance>,
     pub color_mode: Fact<ColorMode>,
     pub hdr_supported: Fact<bool>,
+    /// WMI has not answered yet for this observation.
+    pub wmi_pending: bool,
 }
 
 /// `IDXGIOutput6::GetDesc1` of one desktop output.
@@ -277,7 +279,7 @@ impl ColorReading {
 }
 
 /// What the `root\wmi` monitor classes say about one instance. The serial number is never read.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct WmiReading {
     pub instance_name: String,
     /// Manufacturer and product code, written as in a device path (`ABC1234`).
@@ -291,6 +293,13 @@ pub struct WmiReading {
     /// In the order Windows lists them; see [`ListedModes::from_listed`].
     pub modes: Vec<Option<ListedMode>>,
     pub preferred_mode: Option<usize>,
+}
+
+/// The instance name identifies one device, so it never reaches a log through `{:?}`.
+impl std::fmt::Debug for WmiReading {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("WmiReading(..)")
+    }
 }
 
 /// What ties one monitor to its readings.
@@ -395,7 +404,27 @@ impl MonitorFacts {
             hdr_supported: color
                 .and_then(|color| color.hdr_supported)
                 .and_then(|(supported, status)| fact(Source::Ccd, status, supported)),
+            wmi_pending: true,
         }
+    }
+
+    /// While WMI has not answered for this observation, keeps what it said for the previous one
+    /// of the same topology, so that lasting facts do not come and go on every display change.
+    pub fn keep_wmi_of(&mut self, previous: &Self) {
+        fn keep<T: Clone>(fact: &mut Fact<T>, previous: &Fact<T>) {
+            let from_wmi = |known: &Known<T>| known.source == Source::Wmi;
+            if fact.is_none() && previous.as_ref().is_some_and(from_wmi) {
+                fact.clone_from(previous);
+            }
+        }
+        if !self.wmi_pending {
+            return;
+        }
+        keep(&mut self.name, &previous.name);
+        keep(&mut self.manufactured, &previous.manufactured);
+        keep(&mut self.physical_size, &previous.physical_size);
+        keep(&mut self.connector, &previous.connector);
+        keep(&mut self.listed_modes, &previous.listed_modes);
     }
 
     /// Adds what WMI knows and corroborates the connector with it.
@@ -534,12 +563,34 @@ fn manufacture_date(week: u8, year: u16) -> Option<ManufactureDate> {
     })
 }
 
+/// Whether a model written as `ABC1234` is the one the display configuration API packs in
+/// `ccd_model`, in either byte order of the manufacturer (see [`Edid::matches_ccd_model`]).
+fn is_ccd_model(model_id: &str, ccd_model: u32) -> bool {
+    let Some((manufacturer, product)) = model_id.split_at_checked(3) else {
+        return false;
+    };
+    // Three letters of five bits, A being 1.
+    let Some(manufacturer) = manufacturer.bytes().try_fold(0u16, |packed, letter| {
+        let letter = letter.to_ascii_uppercase();
+        letter
+            .is_ascii_uppercase()
+            .then(|| (packed << 5) | u16::from(letter - b'A' + 1))
+    }) else {
+        return false;
+    };
+    let live = (ccd_model >> 16) as u16;
+    (live == manufacturer || live.swap_bytes() == manufacturer)
+        && u16::from_str_radix(product, 16) == Ok(ccd_model as u16)
+}
+
 /// The WMI reading of the monitor device `device_id`. Windows names a WMI instance after its
-/// device with `_` and a number added. The model must agree, and only one row may fit.
+/// device with `_` and a number added. Only one row may fit, and its model must be the one on the
+/// live target or, when Windows gives none there, the one in the device path.
 pub fn wmi_reading<'a>(
     readings: &'a [WmiReading],
     device_id: &str,
     monitor: &DiscoveredMonitor,
+    attribution: &Attribution<'_>,
 ) -> Option<&'a WmiReading> {
     let names_device = |instance: &str| {
         instance.rsplit_once('_').is_some_and(|(device, index)| {
@@ -553,11 +604,12 @@ pub fn wmi_reading<'a>(
             .iter()
             .filter(|reading| names_device(&reading.instance_name)),
     )
-    .filter(|reading| {
-        monitor
+    .filter(|reading| match attribution.target.edid_model {
+        Some(live) => is_ccd_model(&reading.model_id, live),
+        None => monitor
             .edid_model_id
             .as_deref()
-            .is_some_and(|model| model.eq_ignore_ascii_case(&reading.model_id))
+            .is_some_and(|model| model.eq_ignore_ascii_case(&reading.model_id)),
     })
 }
 
@@ -574,8 +626,8 @@ mod tests {
     use crate::monitors::identity::extract_edid_model_id;
 
     const ID: &str =
-        r"\\?\DISPLAY#ABC1234#5&00000001&0&UID1#{e6f07b5f-ee97-4a90-b076-33f57bf4eaa7}";
-    const DEVICE: &str = r"DISPLAY\ABC1234\5&00000001&0&UID1";
+        r"\\?\DISPLAY#DQT5678#5&00000001&0&UID1#{e6f07b5f-ee97-4a90-b076-33f57bf4eaa7}";
+    const DEVICE: &str = r"DISPLAY\DQT5678\5&00000001&0&UID1";
     const OUTPUT: &str = r"\\.\DISPLAY1";
 
     fn monitor() -> DiscoveredMonitor {
@@ -635,7 +687,7 @@ mod tests {
     fn wmi() -> WmiReading {
         WmiReading {
             instance_name: format!("{DEVICE}_0"),
-            model_id: "ABC1234".into(),
+            model_id: "DQT5678".into(),
             name: Some("From WMI".into()),
             week: Some(0),
             year: Some(2023),
@@ -821,17 +873,70 @@ mod tests {
             model_id: model.into(),
             ..WmiReading::default()
         };
-        let found = |rows: &[WmiReading]| wmi_reading(rows, DEVICE, &monitor()).is_some();
-        let own = row(&format!("{}_0", DEVICE.to_lowercase()), "abc1234");
+        let targets = [target()];
+        let attribution = attribute(&targets, None);
+        let found =
+            |rows: &[WmiReading]| wmi_reading(rows, DEVICE, &monitor(), &attribution).is_some();
+        let own = row(&format!("{}_0", DEVICE.to_lowercase()), "dqt5678");
         assert!(found(std::slice::from_ref(&own)));
-        assert!(found(&[row("another_0", "ABC1234"), own.clone()]));
+        assert!(found(&[row("another_0", "DQT5678"), own.clone()]));
         assert!(!found(&[]));
-        assert!(!found(&[row(DEVICE, "ABC1234")]));
-        assert!(!found(&[row(&format!("{DEVICE}_"), "ABC1234")]));
+        assert!(!found(&[row(DEVICE, "DQT5678")]));
+        assert!(!found(&[row(&format!("{DEVICE}_"), "DQT5678")]));
         // Instance 1 is the start of the name of instance 12.
-        assert!(!found(&[row(&format!("{DEVICE}2_0"), "ABC1234")]));
+        assert!(!found(&[row(&format!("{DEVICE}2_0"), "DQT5678")]));
         assert!(!found(&[row(&format!("{DEVICE}_0"), "ABC9999")]));
-        assert!(!found(&[own, row(&format!("{DEVICE}_1"), "ABC1234")]));
+        assert!(!found(&[
+            own.clone(),
+            row(&format!("{DEVICE}_1"), "DQT5678")
+        ]));
+
+        // The live model decides, in either byte order; without one, the device path does.
+        let on_model = |edid_model| {
+            let mut targets = [target()];
+            targets[0].edid_model = edid_model;
+            let attribution = attribute(&targets, None);
+            wmi_reading(std::slice::from_ref(&own), DEVICE, &monitor(), &attribution).is_some()
+        };
+        assert!(on_model(Some(0x1234_5678)));
+        assert!(on_model(Some(0x3412_5678)));
+        assert!(on_model(None));
+        assert!(!on_model(Some(0x1234_5679)));
+        assert!(!on_model(Some(0x1235_5678)));
+        for malformed in ["", "DQ", "D1T5678", "DQT", "DQTxyz", "ÉQ5678"] {
+            assert!(!is_ccd_model(malformed, 0x1234_5678), "{malformed}");
+        }
+    }
+
+    #[test]
+    fn wmi_facts_stay_while_a_new_answer_is_pending() {
+        let targets = [target()];
+        let attribution = attribute(&targets, None);
+        let read = || MonitorFacts::read(&attribution, &[output(OUTPUT)], None);
+        let mut complete = read();
+        complete.add_wmi(&attribution, &wmi());
+        complete.wmi_pending = false;
+
+        let mut pending = read();
+        pending.keep_wmi_of(&complete);
+        assert_eq!(pending.name, complete.name);
+        assert_eq!(pending.listed_modes, complete.listed_modes);
+        assert_eq!(pending.physical_size, complete.physical_size);
+        // The live path answered at once for the connector.
+        assert_eq!(pending.connector, read().connector);
+        // What another source answered at once is not replaced.
+        let edid_facts = {
+            let attribution = attribute(&targets, Some(edid(false)));
+            MonitorFacts::read(&attribution, &[], None)
+        };
+        let mut described = edid_facts.clone();
+        described.keep_wmi_of(&complete);
+        assert_eq!(described.name, edid_facts.name);
+        // An answer without a fact is final.
+        let mut answered = read();
+        answered.wmi_pending = false;
+        answered.keep_wmi_of(&complete);
+        assert_eq!(answered.name, None);
     }
 
     #[test]

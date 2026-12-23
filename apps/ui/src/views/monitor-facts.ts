@@ -86,10 +86,13 @@ interface CurrentMode {
 const native = ({ width, height, rotation }: CurrentMode) =>
   rotation === 90 || rotation === 270 ? { width: height, height: width } : { width, height };
 
-/** The resolution the monitor recommends, as the desktop would turn it, when it is not the current one. */
+/**
+ * The resolution the monitor recommends, as the desktop would turn it, when it is above the current one. Some
+ * monitors recommend less than they can show, and that is no reason to leave a higher resolution.
+ */
 export function betterResolution(facts: MonitorFacts, mode: CurrentMode): { width: number; height: number } | undefined {
   const [current, best] = [native(mode), facts.preferred_mode];
-  if (!best || (best.width === current.width && best.height === current.height)) return;
+  if (!best || best.width * best.height <= current.width * current.height) return;
   return native({ ...mode, width: best.width, height: best.height });
 }
 

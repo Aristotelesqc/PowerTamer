@@ -103,13 +103,16 @@ It is `null` until the presentation worker has read the monitor. Every fact is
 | `color_space` | `srgb`, `hdr10` or `other`. `srgb` covers every SDR mode. |
 | `luminance_nits` | `min`, `max` (peak) and `max_full_frame`. |
 | `color_mode` | `sdr`, `wide_color` (SDR with automatic colour management) or `hdr`. |
-| `hdr_supported` | Boolean. `estimated` before Windows 11 24H2, which reports only "advanced colour". |
+| `hdr_supported` | Boolean. Before Windows 11 24H2, Windows reports only "advanced colour": the value is then `estimated` when that is supported and off, and `absent` when it is on for wide colour. |
 
 A monitor gets facts only when one active connection leads to it, on the desktop output found by
 discovery, and nothing changed while they were read. WMI rows match by device instance ID and
-model. Two revisions follow each discovery: the fast sources first, then WMI, which is given up after
-5 seconds. The facts that a display change can alter (`bits_per_color`, `color_space`,
-`luminance_nits`, `color_mode`, `hdr_supported`) are `absent` until they are read again. Serial
+model. The fast sources are published first, then WMI, which is given up after 5 seconds or as soon
+as a newer discovery replaces this one. While the topology is unchanged, what WMI said before stays
+until it answers again. The facts that a display change can alter (`bits_per_color`, `color_space`,
+`luminance_nits`, `color_mode`, `hdr_supported`) are `absent` until they are read again. Displays that
+Windows duplicates usually appear in `ambiguous_displays`, without facts; the simulated clone covers
+the case where discovery still separates them. Serial
 numbers, EDID bytes and hashes are never published. WMI is never asked for the serial number.
 
 ### Updater contract

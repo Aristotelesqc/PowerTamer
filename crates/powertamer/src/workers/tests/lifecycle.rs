@@ -1354,7 +1354,7 @@ impl BlockedDescribe {
         };
         let (calls, open) = (this.calls.clone(), this.open.clone());
         h.discovery
-            .set_describe_hook(Some(Arc::new(move |snapshot, publish| {
+            .set_describe_hook(Some(Arc::new(move |snapshot, sink| {
                 // Only the first call blocks; later ones answer at once.
                 if calls.fetch_add(1, Ordering::SeqCst) == 0 {
                     let (lock, cv) = &*open;
@@ -1363,7 +1363,7 @@ impl BlockedDescribe {
                         released = cv.wait(released).unwrap();
                     }
                 }
-                publish(details_named_after_interface(snapshot));
+                sink.publish(details_named_after_interface(snapshot));
             })));
         let sink = this.published.clone();
         h.pool.set_on_discovery(Arc::new(move |result| {
@@ -1439,39 +1439,48 @@ fn late_details_of_an_older_generation_never_overwrite_a_newer_one() {
 }
 
 #[test]
-fn details_can_be_published_in_steps_until_the_topology_changes() {
+fn a_slow_source_adds_details_later_and_gives_way_to_a_new_observation() {
     let h = make_harness("stepped-details", &[(r"\\.\DISPLAY1", MON_A)], QUIRKS_TABLE);
-    let published = Arc::new(AtomicUsize::new(0));
-    let sink = published.clone();
+    let published = Arc::new(Mutex::new(Vec::new()));
+    let names = published.clone();
     h.pool.set_on_discovery(Arc::new(move |result| {
-        if result.is_ok_and(|(_, details)| !details.is_empty()) {
-            sink.fetch_add(1, Ordering::SeqCst);
+        if let Ok((_, details)) = result
+            && let Some(detail) = details.first()
+        {
+            names
+                .lock()
+                .unwrap()
+                .push(detail.monitor_name.clone().unwrap_or_default());
         }
     }));
-    let answers = Arc::new(Mutex::new(Vec::new()));
     let (reached, slow_source) = std::sync::mpsc::channel();
-    let (finish, finished) = std::sync::mpsc::channel::<()>();
-    let (seen, finished) = (answers.clone(), Mutex::new(finished));
+    let reads = AtomicUsize::new(0);
     h.discovery
-        .set_describe_hook(Some(Arc::new(move |snapshot, publish| {
-            let details = details_named_after_interface(snapshot);
-            let first = publish(details.clone());
-            let second = publish(details.clone());
-            // The displays change while a slower source is still being read.
-            reached.send(()).unwrap();
-            finished.lock().unwrap().recv().unwrap();
-            let late = publish(details);
-            seen.lock().unwrap().extend([first, second, late]);
+        .set_describe_hook(Some(Arc::new(move |snapshot, sink| {
+            let read = reads.fetch_add(1, Ordering::SeqCst);
+            let named = |step: &str| {
+                let mut details = details_named_after_interface(snapshot);
+                details[0].monitor_name = Some(format!("{read} {step}"));
+                details
+            };
+            sink.publish(named("fast"));
+            if read == 0 {
+                // A source that never answers: only a newer observation ends the wait.
+                reached.send(()).unwrap();
+                assert!(wait_until(|| !sink.is_current()));
+            }
+            sink.publish(named("slow"));
         })));
     assert!(h.pool.refresh_discovery_only().is_ok());
     slow_source.recv_timeout(Duration::from_secs(5)).unwrap();
-    assert_eq!(published.load(Ordering::SeqCst), 2);
-    h.discovery.set_describe_hook(None);
     assert!(h.pool.refresh_discovery_only().is_ok());
-    finish.send(()).unwrap();
-    // Two steps of the first read, then the read of the new observation.
-    assert!(wait_until(|| published.load(Ordering::SeqCst) == 3));
-    assert_eq!(*answers.lock().unwrap(), [true, true, false]);
+    let seen = || published.lock().unwrap().clone();
+    assert!(wait_until(|| seen().contains(&"1 slow".to_owned())));
+    let seen = seen();
+    assert!(seen.contains(&"0 fast".to_owned()));
+    assert_eq!(seen[seen.len() - 2..], ["1 fast", "1 slow"]);
+    // What the stale read found too late is never published.
+    assert!(!seen.contains(&"0 slow".to_owned()));
     let log_dir = h.log_dir.clone();
     drop(h);
     let _ = std::fs::remove_dir_all(&log_dir);

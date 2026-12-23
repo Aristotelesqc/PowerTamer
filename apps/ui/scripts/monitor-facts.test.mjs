@@ -54,6 +54,8 @@ test('a better mode is named only when it is not in use', () => {
   const mode = (width, height, refresh_hz, rotation = 0) => ({ width, height, refresh_hz, rotation });
   assert.equal(betterResolution(facts, mode(2560, 1440, 144)), undefined);
   assert.deepEqual(betterResolution(facts, mode(1920, 1080, 60)), { width: 2560, height: 1440 });
+  // Never a step down, for a monitor that recommends less than what is in use.
+  assert.equal(betterResolution(facts, mode(3840, 2160, 60)), undefined);
   assert.equal(higherRefresh(facts, mode(2560, 1440, 60)), 144);
   assert.equal(higherRefresh(facts, mode(2560, 1440, 144)), undefined);
   // The same rate, written 59.94 Hz by the monitor and 59 or 60 Hz by Windows.
