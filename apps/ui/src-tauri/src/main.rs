@@ -10,6 +10,7 @@ mod mock_icon;
 mod monitors;
 mod single_instance;
 mod startup;
+mod update_lock;
 mod webview;
 
 use accent::{AccentRamp, AccentSettings};
@@ -284,6 +285,18 @@ fn main() -> ExitCode {
         return ExitCode::FAILURE;
     }
 
+    let update_lease = match update_lock::acquire_if_installed() {
+        Ok(lease) => lease,
+        Err(update_lock::LockError::Held) => {
+            eprintln!("UI_UPDATE_IN_PROGRESS");
+            return ExitCode::SUCCESS;
+        }
+        Err(update_lock::LockError::Io(code)) => {
+            eprintln!("UI_UPDATE_LOCK_FAILED: {code}");
+            return ExitCode::FAILURE;
+        }
+    };
+
     let instance_lock = match single_instance::acquire(&instance_key) {
         Ok(single_instance::AcquireResult::Owner(lock)) => {
             std::sync::Arc::new(std::sync::Mutex::new(Some(lock)))
@@ -387,6 +400,7 @@ fn main() -> ExitCode {
 
     app.run(|_, _| {});
     drop(instance_lock);
+    drop(update_lease);
     ExitCode::SUCCESS
 }
 
