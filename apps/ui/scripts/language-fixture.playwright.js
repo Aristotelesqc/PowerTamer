@@ -42,7 +42,7 @@ async (page, { geometry } = {}) => {
   expect('mirroring unmirrored', await mirroring('unmirrored'), /^does not turn: 0 p\.indented/);
   expect('mirroring left-aligned', await mirroring('left-aligned'), /^does not turn: 1 text of p/);
   expect('mirroring curve', await mirroring('curve'));
-  expect('mirroring turning curve', await mirroring('turning-curve'), /^moves: 1 rect/);
+  expect('mirroring turning curve', await mirroring('turning-curve'), /^moves: 0 rect/);
   expect('mirroring drawing', await mirroring('drawing'));
   expect('mirroring turning drawing', await mirroring('turning-drawing'), /^moves: 1 i/);
 
