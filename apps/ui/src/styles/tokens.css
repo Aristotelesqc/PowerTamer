@@ -310,12 +310,13 @@
 }
 
 /* Without these, Windows picks a font from its own language: Japanese could show Chinese shapes.
-   Segoe UI itself has Latin, Greek, Cyrillic, Arabic, Hebrew, Armenian and Georgian. */
+   Segoe UI itself has Latin, Greek, Cyrillic, Arabic, Hebrew, Armenian and Georgian.
+   One :lang() per language: Chrome drops a list inside it. */
 :root:where(:lang(zh)) {
   --font-script: "Microsoft YaHei UI";
 }
 
-:root:where(:lang(zh-Hant, zh-TW, zh-HK, zh-MO)) {
+:root:where(:lang(zh-Hant), :lang(zh-TW), :lang(zh-HK), :lang(zh-MO)) {
   --font-script: "Microsoft JhengHei UI";
 }
 
@@ -327,11 +328,11 @@
   --font-script: "Malgun Gothic";
 }
 
-:root:where(:lang(th, lo, km)) {
+:root:where(:lang(th), :lang(lo), :lang(km)) {
   --font-script: "Leelawadee UI";
 }
 
-:root:where(:lang(hi, bn, gu, kn, ml, mr, ne, or, pa, si, ta, te)) {
+:root:where(:lang(hi), :lang(as), :lang(bn), :lang(gu), :lang(kn), :lang(kok), :lang(ml), :lang(mr), :lang(ne), :lang(or), :lang(pa), :lang(si), :lang(ta), :lang(te)) {
   --font-script: "Nirmala UI";
 }
 

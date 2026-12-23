@@ -1,7 +1,7 @@
 async (page) => {
   // The interface font of each script (#488): the text of a language uses the Windows font chosen
-  // for it, Latin letters beside it stay in Segoe UI, and no character is left without a glyph.
-  // A computer without one of these optional fonts reports it, and does not pass the check for it.
+  // for it, and Latin letters beside it stay in Segoe UI. A computer without one of these fonts
+  // reports it, and does not pass the check for it.
   const CASES = [
     ['zh-Hans', '设置直', 'Microsoft YaHei UI'], ['zh-CN', '设置直', 'Microsoft YaHei UI'],
     ['zh-Hant', '設定直', 'Microsoft JhengHei UI'], ['zh-TW', '設定直', 'Microsoft JhengHei UI'],
@@ -50,7 +50,7 @@ async (page) => {
     const latin = await drawnWith('script-font-latin');
     if (!latin.every((name) => name.startsWith('Segoe UI'))) failures.push(`${tag}: Latin letters drawn with ${latin.join(', ')}`);
   }
-  if (!passes.length) failures.push('no script font could be checked');
+  if (!passes.some((line) => !line.includes(': Segoe UI'))) failures.push('no script font could be checked');
   const status = failures.length ? 'fail' : 'pass';
   return {
     status, failures, reports: [],
