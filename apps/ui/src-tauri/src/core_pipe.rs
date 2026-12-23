@@ -65,11 +65,22 @@ impl Method {
 impl Bridge {
     pub(crate) fn start(app: AppHandle, target: PipeTarget) -> Self {
         let (bridge, jobs, epoch) = Self::channel();
+        let exit = app.clone();
         tauri::async_runtime::spawn(async move {
             worker(
                 jobs,
                 epoch,
-                || connect(&target),
+                || async {
+                    let connected = connect(&target).await;
+                    // ADR 0038 §3: a UI started while an install drains exits at once, so its
+                    // shared `update.lock` does not stop the install.
+                    if let Err(error) = &connected
+                        && refused_for_update(error)
+                    {
+                        exit.exit(0);
+                    }
+                    connected
+                },
                 move |name, value| {
                     let _ = app.emit_to("main", name, value);
                 },
@@ -337,6 +348,17 @@ async fn serve_connection(
     }
     epoch.send_replace(None);
     emit("sections-resynced", Value::Null);
+}
+
+/// The core refused this UI at its handshake because an install is draining (ADR 0038 §3).
+fn refused_for_update(error: &RpcError) -> bool {
+    error.error_code == ErrorCode::ActionUnavailable
+        && error
+            .details
+            .as_ref()
+            .and_then(|details| details.get("unavailable_reason"))
+            .and_then(Value::as_str)
+            == Some("update_in_progress")
 }
 
 async fn connect(target: &PipeTarget) -> Result<(NamedPipeClient, String)> {

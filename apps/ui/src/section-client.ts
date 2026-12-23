@@ -347,7 +347,8 @@ export function createSectionClient({ invoke, listen }: Transport) {
       if (closed) return;
       const failure = rpcError(error);
       const kind = writeFailure(failure);
-      update({ notice: { section, field: actionId, kind, code: failure.error_code } });
+      const reason = failure.details?.reason ?? failure.details?.unavailable_reason;
+      update({ notice: { section, field: actionId, kind, code: failure.error_code, ...(reason && { reason }) } });
       return kind;
     } finally {
       if (!closed) update({ pending: undefined });

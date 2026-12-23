@@ -21,7 +21,7 @@ export interface UpdatesContext {
 export const updateModes = ['automatic', 'ask', 'manual'] as const;
 
 const phases = ['idle', 'checking', 'up_to_date', 'available', 'downloading', 'verifying', 'staged', 'error'];
-const unavailableReasons = ['non_release_build', 'module_unimplemented', 'not_installed'];
+const unavailableReasons = ['non_release_build', 'module_unimplemented', 'not_installed', 'update_unconfigured'];
 const errorCodes = [
   'update_network_error', 'update_signature_invalid', 'update_checksum_mismatch', 'update_archive_invalid',
   'update_rollback_blocked', 'update_rollback_triggered', 'update_other_session_active', 'update_in_progress',
@@ -125,6 +125,8 @@ export function updatesStatus(context: UpdatesContext, mode?: string): { title: 
 
 /** Every message the status card can show, for the catalog test. */
 export const updatesMessageKeys = [
+  'general-updates-check', 'general-updates-install', 'general-updates-confirm',
+  'general-updates-cancel', 'general-updates-changed', 'general-updates-not-staged',
   'general-updates', 'general-updates-mode', 'general-updates-unavailable',
   ...unavailableReasons.flatMap((reason) => [`general-updates-unavailable-${reason}`, `general-updates-unavailable-${reason}-detail`]),
   ...phases.map((phase) => `general-updates-phase-${phase}`), 'general-updates-phase-unknown',
@@ -133,6 +135,8 @@ export const updatesMessageKeys = [
 ] as const;
 
 export const updatesMessageSignatures: Readonly<Record<string, readonly string[]>> = {
+  'general-updates-confirm-detail': ['label'],
+  'general-updates-confirm-download': ['label'],
   'general-updates-last-checked': ['checked'],
   'general-updates-not-downloaded': ['label'],
   'general-updates-build': ['label'],

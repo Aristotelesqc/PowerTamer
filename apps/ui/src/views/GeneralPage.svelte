@@ -3,16 +3,17 @@
   import SettingsCard from '../components/SettingsCard.svelte';
   import AboutSection from './AboutSection.svelte';
   import { t } from '../i18n.svelte';
-  import type { PatchSetting, SectionSnapshot } from '../section-client';
+  import type { PatchSetting, RunAction, SectionSnapshot } from '../section-client';
   import { readOnlyReason, themeOf, themes } from './section-presentation';
   import SettingRow from './SettingRow.svelte';
   import UpdatesSection from './UpdatesSection.svelte';
   import { updatesContext } from './updates-presentation';
 
-  let { snapshot, busy, patch, showAbout = true, showUpdates = true }: {
+  let { snapshot, busy, patch, action, showAbout = true, showUpdates = true }: {
     snapshot: SectionSnapshot;
     busy: boolean;
     patch: PatchSetting;
+    action: RunAction;
     showAbout?: boolean;
     /** The exploratory profile shows its own Updates page instead. */
     showUpdates?: boolean;
@@ -71,7 +72,7 @@
 
 {#if showUpdates && updates}
 <h2>{t('general-updates')}</h2>
-<UpdatesSection {snapshot} context={updates} {busy} {patch} />
+<UpdatesSection {snapshot} context={updates} {busy} {action} />
 {/if}
 
 {#if showAbout}
