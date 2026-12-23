@@ -1,6 +1,6 @@
 //! Opt-in simulated notification icon and isolated Win32 message loop (`--mock --tray`).
 
-use crate::i18n::{LocalePreference, windows_ui_language};
+use crate::i18n::{Catalog, LocalePreference, windows_ui_language};
 use crate::log::{FieldValue, Logger};
 use crate::mock::{MockTrayView, Scenario, Scenarios};
 use crate::platform::messages::{WM_APP_MOCK_SYNC, WM_TRAY_CALLBACK};
@@ -315,11 +315,9 @@ impl<'a> MockWindowContext<'a> {
             MenuAction::MockToggleAway => self.toggle_override(hwnd, Tier::Away),
             MenuAction::MockToggleDrowsy => self.toggle_override(hwnd, Tier::Drowsy),
             MenuAction::MockSwitchLocale => {
-                let next = if self.locale.get() == "fr" {
-                    "en"
-                } else {
-                    "fr"
-                };
+                let next = Catalog::or_english(Some(self.locale.get()))
+                    .following()
+                    .tag();
                 self.locale.set(next);
                 let _ = self.pipe.set_locale(next);
                 self.refresh_tray(hwnd, Refresh::AppearanceChanged);

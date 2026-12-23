@@ -1,3 +1,4 @@
+pub mod language;
 mod protocol;
 mod sections;
 pub mod telemetry;

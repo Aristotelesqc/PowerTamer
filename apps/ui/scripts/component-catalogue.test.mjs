@@ -4,6 +4,7 @@
 import assert from 'node:assert/strict';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import test from 'node:test';
+import { languages } from './catalogs.mjs';
 import { componentManifest } from '../components.manifest.ts';
 import { CATALOGUE, FAMILIES } from '../harness/component-catalogue.ts';
 import { LAB_COMPONENTS, labFor, stateValues } from '../harness/lab-components.ts';
@@ -48,8 +49,8 @@ test('catalogue ids match the anchors the components set, and parts and versions
   }
 });
 
-test('every catalogue entry has its guide, and every family its name, in English and French', () => {
-  for (const locale of ['en', 'fr']) {
+test('every catalogue entry has its guide, and every family its name, in every language', () => {
+  for (const locale of languages) {
     const keys = defined(catalog(locale));
     for (const { id } of CATALOGUE) {
       for (const part of ['purpose', 'use', 'a11y']) assert.ok(keys.has(`preview-catalogue-${id}-${part}`), `${locale}: preview-catalogue-${id}-${part}`);
