@@ -66,6 +66,7 @@ test('a text written in code or glued to a message is found; declared data is no
   const { transform, untranslated } = language('en-XA');
   const [start, end] = ['Sleep in ', 'five minutes'].map(transform);
   assert.equal(untranslated(start + end).length, 1, 'two messages glued together');
+  assert.equal(untranslated(`${start}: ${end}`).length, 1, 'two messages glued by a sign');
   assert.deepEqual(untranslated(`${start}5${end}`), [], 'one message around a value');
   assert.deepEqual(untranslated(`${start}DELL${end}`, ['DELL']), [], 'one message around a name');
 });
