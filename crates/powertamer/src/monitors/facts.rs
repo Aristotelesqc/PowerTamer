@@ -650,8 +650,7 @@ mod tests {
 
     fn attribute(targets: &[DisplayTarget], edid: Option<Vec<u8>>) -> Attribution<'_> {
         Attribution::new(&monitor(), targets, targets, |_| edid)
-            .ok()
-            .expect("one live target")
+            .unwrap_or_else(|error| panic!("not attributed: {error:?}"))
     }
 
     fn status<T>(fact: &Fact<T>) -> Option<Status> {
