@@ -1,9 +1,14 @@
 # PowerTamer command line
 
 The development build of `pwrtmr.exe` uses the PowerTamer core of the same build.
-Use the console program beside `powertamer.exe` or in its `cli\` subfolder. The installed
-and portable packages do not yet include it. This slice of [ADR 0035](adr/0035-command-line-client.md)
-does not replace the existing installer hooks.
+Use the console program beside `powertamer.exe` or in its `cli\` subfolder. The installer and the ZIP
+of a development build put it in `cli\`; the folder is not on `PATH` yet, so call the program by its
+full path. The installer still stops the core with a window message, not with `pwrtmr quit`
+([ADR 0035](adr/0035-command-line-client.md) §5). Then it waits up to 5 seconds for the installed
+`pwrtmr` to finish and ends the commands that still run in the same Windows session. If the file is
+still in use, it changes nothing, starts PowerTamer again if it had stopped it, and ends with code 2.
+If a program starts again during the copy, the installer also ends with code 2, but some files may
+already be replaced and the installer does not start PowerTamer again: run the installer again.
 
 ## Commands
 

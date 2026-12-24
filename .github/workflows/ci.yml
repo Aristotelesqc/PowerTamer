@@ -108,6 +108,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Test the Claude Code launcher on Windows
+        run: python .agents/skills/claude-cli-worker/scripts/test_run_claude.py
       - name: Install Rust toolchain
         run: rustup show
       - name: Check formatting
@@ -280,6 +282,11 @@ jobs:
           persist-credentials: false
       - name: Test the backlog index generator
         run: python3 scripts/test_backlog_index.py
+      - name: Test the agent launchers
+        run: |
+          set -euo pipefail
+          python3 .agents/skills/agy/scripts/test_run_agy.py
+          python3 .agents/skills/claude-cli-worker/scripts/test_run_claude.py
 
   gate:
     name: CI Gate
