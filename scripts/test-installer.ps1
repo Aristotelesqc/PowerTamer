@@ -257,9 +257,10 @@ Assert-Restarted $first
 $first = Get-Core
 
 Write-Host '7. An install that fails during the copy starts PowerTamer again, and the next one repairs it.'
-# The installer does not look at this file before the copy.
+# The installer does not look at this file before the copy. Only the right to change its content is denied:
+# (W) would also stop the core from checking that its window is closed.
 $window = Join-Path $app 'powertamer-ui.exe'
-icacls $window /deny '*S-1-1-0:(W)' | Out-Null
+icacls $window /deny '*S-1-1-0:(WD)' | Out-Null
 if ($LASTEXITCODE -ne 0) { throw 'Could not protect the window program.' }
 Install 2
 icacls $window /remove:d '*S-1-1-0' | Out-Null
