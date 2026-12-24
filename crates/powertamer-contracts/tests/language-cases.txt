@@ -35,6 +35,7 @@ zh-Hant-419 = zh-Hant
 
 # Extensions do not change the catalog.
 fr-CA-u-hc-h23 = fr
+fr-x-true = fr
 pt-PT-u-hc-h23 = pt-PT
 pt_PT_x_test = pt-PT
 zh-TW-t-en-x-a = zh-Hant

@@ -25,6 +25,7 @@ test('the window picks a language as the core does', () => {
 test('the window formats numbers with a tag that Windows or a file writes with an underscore', () => {
   assert.equal(canonicalTag('fr_CA'), 'fr-CA');
   assert.equal(canonicalTag('fr-ca-u-hc-h23'), 'fr-CA-u-hc-h23');
+  assert.equal(canonicalTag('fr-x-true'), 'fr');
   for (const text of ['', 'fr-12', 'fr-x', 'invalid!']) assert.equal(canonicalTag(text), undefined, text);
 });
 

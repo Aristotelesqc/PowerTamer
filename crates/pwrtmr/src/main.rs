@@ -33,9 +33,9 @@ fn help_from<'a>(catalogs: impl IntoIterator<Item = (&'a str, &'a str)>) -> Stri
 fn render(key: &str, tag: &str, source: &str) -> Option<String> {
     use fluent_bundle::{FluentBundle, FluentResource};
     let mut bundle = FluentBundle::new(vec![tag.parse::<unic_langid::LanguageIdentifier>().ok()?]);
-    // One broken message does not take the others away.
-    let resource = FluentResource::try_new(source.to_owned()).unwrap_or_else(|(kept, _)| kept);
-    let _ = bundle.add_resource(resource);
+    bundle
+        .add_resource(FluentResource::try_new(source.to_owned()).ok()?)
+        .ok()?;
     let mut errors = Vec::new();
     let text = bundle.format_pattern(bundle.get_message(key)?.value()?, None, &mut errors);
     errors.is_empty().then(|| text.into_owned())
@@ -187,7 +187,7 @@ mod tests {
             ("other = Autre", "Usage"),
             ("", "Usage"),
             ("pwrtmr-help = { $missing }", "Usage"),
-            ("pwrtmr-help = {", "Usage"),
+            ("pwrtmr-help =\n    Utilisation\n--quit", "Usage"),
         ] {
             assert_eq!(super::help_from([("fr", source), english]), expected);
         }

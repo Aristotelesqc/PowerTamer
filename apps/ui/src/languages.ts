@@ -12,20 +12,25 @@ export function orderLanguages(tags: Iterable<string>): string[] {
   return [...tags].sort((a, b) => rank(a) - rank(b) || (a < b ? -1 : 1));
 }
 
-/** A language tag as `Intl` writes it, or `undefined` for a text that is not one. */
-export function canonicalTag(tag: string): string | undefined {
+function parseTag(tag: string): Intl.Locale | undefined {
   try {
-    return new Intl.Locale(tag.replaceAll('_', '-')).toString();
+    return new Intl.Locale(tag.replaceAll('_', '-'));
   } catch {
     return undefined;
   }
 }
 
+/** A language tag as `Intl` writes it, or `undefined` for a text that is not one. */
+export function canonicalTag(tag: string): string | undefined {
+  const locale = parseTag(tag);
+  // `Intl` drops the value `true`, which can leave a tag that it refuses: `fr-x-true` gives `fr-x`.
+  return locale && (parseTag(locale.toString()) ?? parseTag(locale.baseName))?.toString();
+}
+
 /** The catalog of a language tag: the same tag, else the first one with the same language and script. */
 export function matchLanguage(tag: string, available: Iterable<string>): string | undefined {
-  const canonical = canonicalTag(tag);
-  if (canonical === undefined) return undefined;
-  const wanted = new Intl.Locale(canonical);
+  const wanted = parseTag(tag);
+  if (!wanted) return undefined;
   const { language, script } = wanted.maximize();
   const ordered = orderLanguages(available);
   return ordered.find((candidate) => candidate === wanted.baseName) ?? ordered.find((candidate) => {
