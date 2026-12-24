@@ -1,6 +1,6 @@
 # The one rule that picks a language, checked in Rust and in TypeScript (#484).
 # These catalogs exist for the cases only. A line gives a Windows list, then the catalog it must get.
-catalogs: en fr pt-AO pt-BR pt-PT sr-Cyrl sr-Latn zh-Hans zh-Hant
+catalogs: en es-419 es-ES fr pt-AO pt-BR pt-PT sr-Cyrl sr-Latn zh-Hans zh-Hant
 
 en-GB = en
 fr = fr
@@ -27,6 +27,20 @@ pt-BR = pt-BR
 pt = pt-BR
 pt-MZ = pt-BR
 
+# A region of three digits.
+es-419 = es-419
+es-MX = es-ES
+fr-419 = fr
+zh-Hant-419 = zh-Hant
+
+# Extensions do not change the catalog.
+fr-CA-u-hc-h23 = fr
+fr-x-true = fr
+pt-PT-u-hc-h23 = pt-PT
+pt_PT_x_test = pt-PT
+zh-TW-t-en-x-a = zh-Hant
+pt-PT-abcde = pt-BR
+
 # A script without a catalog is not replaced by another one.
 fr-Cyrl = none
 
@@ -35,6 +49,16 @@ de-DE = none
 invalid! = none
 ??? = none
 fr-CA! = none
+fr-12 = none
+fr-a = none
+fr-x = none
+fr-u = none
+fr-u-hc-u-nu = none
+fr--CA = none
+fr-u-hc--h23 = none
+fr-CA-FR = none
+fr-abcde-ABCDE = none
+x-fr = none
 
 # The first language of the list that has a catalog.
 de-DE fr-CA en-US = fr

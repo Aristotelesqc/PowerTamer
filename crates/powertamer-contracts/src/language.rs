@@ -38,6 +38,11 @@ impl Catalog {
         find(tag, &shipped::ENTRIES, shipped::LIKELY).map(Self)
     }
 
+    /// Whether a text is a language tag, with a catalog or not.
+    pub fn is_tag(text: &str) -> bool {
+        subtags(text).is_some()
+    }
+
     pub fn or_english(tag: Option<&str>) -> Self {
         tag.and_then(Self::matching).unwrap_or(Self::ENGLISH)
     }
@@ -57,11 +62,15 @@ impl Catalog {
 }
 
 fn find(tag: &str, entries: &[Entry], likely: &[Likely]) -> Option<usize> {
-    let (language, script, region) = subtags(tag)?;
-    let canonical = tag.replace('_', "-");
+    let Subtags {
+        base,
+        language,
+        script,
+        region,
+    } = subtags(tag)?;
     if let Some(exact) = entries
         .iter()
-        .position(|entry| entry.tag.eq_ignore_ascii_case(&canonical))
+        .position(|entry| entry.tag.eq_ignore_ascii_case(&base))
     {
         return Some(exact);
     }
@@ -80,20 +89,67 @@ fn find(tag: &str, entries: &[Entry], likely: &[Likely]) -> Option<usize> {
     })
 }
 
-/// Language, script and region of a BCP 47 tag; what follows them does not change the catalog.
-fn subtags(tag: &str) -> Option<(&str, Option<&str>, Option<&str>)> {
-    let well_formed = tag.split(['-', '_']).all(|part| {
-        (1..=8).contains(&part.len()) && part.bytes().all(|byte| byte.is_ascii_alphanumeric())
-    });
-    if !well_formed {
+struct Subtags<'a> {
+    /// The tag without its extensions, which do not change the catalog.
+    base: String,
+    language: &'a str,
+    script: Option<&'a str>,
+    region: Option<&'a str>,
+}
+
+/// Reads a BCP 47 tag, written with `-` or `_`. It refuses what the window's `Intl.Locale` refuses,
+/// but does not look inside an extension.
+fn subtags(tag: &str) -> Option<Subtags<'_>> {
+    let alphabetic = |part: &str| part.bytes().all(|byte| byte.is_ascii_alphabetic());
+    let numeric = |part: &str| part.bytes().all(|byte| byte.is_ascii_digit());
+    let all: Vec<_> = tag.split(['-', '_']).collect();
+    if !all
+        .iter()
+        .all(|part| part.len() <= 8 && part.bytes().all(|byte| byte.is_ascii_alphanumeric()))
+    {
         return None;
     }
-    let mut parts = tag.split(['-', '_']).peekable();
-    let language = parts.next()?;
-    let alphabetic = |part: &str| part.bytes().all(|byte| byte.is_ascii_alphabetic());
+    // The first one-character part starts the extensions.
+    let end = all.iter().position(|part| part.len() == 1);
+    let (base, extensions) = all.split_at(end.unwrap_or(all.len()));
+    if !are_extensions(extensions) {
+        return None;
+    }
+    let mut parts = base.iter().copied().peekable();
+    let language = parts.next_if(|part| matches!(part.len(), 2 | 3 | 5..=8) && alphabetic(part))?;
     let script = parts.next_if(|part| part.len() == 4 && alphabetic(part));
-    let region = parts.next_if(|part| part.len() == 2 && alphabetic(part));
-    Some((language, script, region))
+    let region = parts
+        .next_if(|part| part.len() == 2 && alphabetic(part) || part.len() == 3 && numeric(part));
+    let variants: Vec<_> = parts.map(str::to_ascii_lowercase).collect();
+    let well_formed = variants.iter().enumerate().all(|(index, part)| {
+        (part.len() >= 5 || part.len() == 4 && part.as_bytes()[0].is_ascii_digit())
+            && !variants[..index].contains(part)
+    });
+    well_formed.then(|| Subtags {
+        base: base.join("-"),
+        language,
+        script,
+        region,
+    })
+}
+
+/// Each extension has its own letter or digit, then parts of two characters or more; `x` takes
+/// everything after it.
+fn are_extensions(mut parts: &[&str]) -> bool {
+    let mut seen = Vec::new();
+    while let [singleton, rest @ ..] = parts {
+        let singleton = singleton.to_ascii_lowercase();
+        if singleton == "x" {
+            return !rest.is_empty() && rest.iter().all(|part| !part.is_empty());
+        }
+        let length = rest.iter().take_while(|part| part.len() > 1).count();
+        if singleton.is_empty() || length == 0 || seen.contains(&singleton) {
+            return false;
+        }
+        seen.push(singleton);
+        parts = &rest[length..];
+    }
+    true
 }
 
 /// The first language of a Windows list (UTF-16, each ended by a zero) that has a catalog.

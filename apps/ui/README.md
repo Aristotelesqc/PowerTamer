@@ -127,6 +127,34 @@ playwright-cli -s=settings-pages run-code --filename=apps/ui/scripts/settings-pa
 playwright-cli -s=settings-pages close
 ```
 
+## Captures from CI
+
+The `UI captures` workflow (#509) takes captures of the settings pages of a pull request in Chrome on
+`windows-latest`, for reviewers who cannot run them. It runs only on request, for a branch of this
+repository:
+
+```powershell
+gh workflow run ui-captures.yml -f pull_request=500 -f state=hdr -f 'click=Example 27'
+```
+
+| Input | Default | Meaning |
+| --- | --- | --- |
+| `pages` | `monitors` | Route IDs: `status`, `tiers`, `keepAwake`, `monitors`, `general`... |
+| `languages` | `en,fr` | Any language of the browser fixture, and its pseudo-languages where the branch has them |
+| `schemes`, `widths`, `text` | `light,dark`, `960`, `100` | Every combination gives one image, 40 at most |
+| `state` | `default` | One word for the file names. Required with `click`, `profile`, `scenario` or `expand=false` |
+| `click` | none | Texts to click first, in order, separated by <code>&#124;</code>. They are matched as displayed, so ask for one language at a time when they are translated. |
+| `expand` | `true` | Unfolds the expanders |
+| `profile`, `scenario` | none | `exploratory` for the pages of the preview, and a scenario of `src/scenario-catalogue.ts` whose adapter is `browser` |
+
+The images go to `pr-<number>/<commit>/chrome/` on `ui-screenshots`, with a manifest. They show the browser
+fixture with simulated data in Chrome. They help a visual review and do not replace the native captures that
+[AGENTS.md](AGENTS.md#visual-review-evidence) asks for.
+
+The first job runs the code of the pull request and can only read. The second one checks the files, scans them
+for machine-specific data and writes to `ui-screenshots`. A pull request that changes the workflow or its scripts
+runs both and publishes nothing.
+
 ## Live window check
 
 `scripts/live-window.playwright.js` drives the real debug window against the mock core over the
@@ -224,6 +252,7 @@ through `-GeometryTest`, against the native mock window:
 |---|---|---|
 | `toggle-switch.contract.playwright.js` (#199) | Switch, On/Off label box and switch inset in its card stay put across Off, busy, On and Off on Keep-awake and Status; EN, FR, 960 and 600 px, 100 % and 200 % text | `settings-pages.html?simulated=true` with `{"fixtureHooks":true}` to hold the write and measure the busy state |
 | `select-card.contract.playwright.js` (#200) | Card, heading, control slot and select bounds and the select's inset stay put across every option that keeps the window language (General language, Tiers away); same matrix | `settings-pages.html?simulated=true` (EN) and `?simulated=true&system=fr` with `{"locales":["fr"]}` |
+| `window-language.contract.playwright.js` | The window opens in the language of its Windows tag, an underscore included, and formats numbers with its region | `settings-pages.html?simulated=true&system=fr_CA` |
 | `radio-expander.contract.playwright.js` | Tiers: selecting any preset leaves the RadioGroup, each option row and each radio input in place; the Custom-limits expander keeps its header and chevron in place across preset changes and across collapse/expand (the header losing one stroke of height when expanded is a declared exception); same matrix | `settings-pages.html?simulated=true` |
 | `number-input.contract.playwright.js` | Tiers custom limits: an invalid draft (out of range, not a number) moves and resizes nothing: not the header, any input or its cell; frames stay at least 32 px tall. The error line, header note and summary reserve their space (DESIGN.md rule 13) | `settings-pages.html?simulated=true` |
 | `dialog-nav.contract.playwright.js` | Navigation drawer (600 px): menu button at least 40 x 40, drawer inside the viewport, items 36 px tall, left-aligned, not overlapping. "Restore defaults" dialog at every width and text scale: inside the viewport, no overflow, buttons at least 32 px tall, not overlapping, same top edge | `settings-pages.html?simulated=true` |
