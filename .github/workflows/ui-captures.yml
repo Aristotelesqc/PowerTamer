@@ -1,54 +1,14 @@
 name: UI captures
 
+# TEMPORARY BRANCH, never merged: tries #510 before `workflow_dispatch` can start it from dev. Each push
+# of `captures-request.json` is one request.
+#
 # Captures of the settings pages of one pull request, in Chrome, for people and agents who cannot
 # open them (#509). They are published to `ui-screenshots` and marked as Chrome: they do not replace
 # native captures. How to ask: apps/ui/README.md, "Captures from CI".
 on:
-  workflow_dispatch:
-    inputs:
-      pull_request:
-        description: Number of a pull request of this repository
-        required: true
-        type: string
-      pages:
-        description: Pages, by route ID (monitors, tiers, keepAwake, general, status...)
-        default: monitors
-        type: string
-      languages:
-        description: Languages or pseudo-languages of the fixture
-        default: en,fr
-        type: string
-      schemes:
-        description: light, dark or both
-        default: light,dark
-        type: string
-      widths:
-        description: Widths in pixels
-        default: '960'
-        type: string
-      text:
-        description: Text sizes in percent
-        default: '100'
-        type: string
-      state:
-        description: Short name of what the captures show, used in the file names
-        default: default
-        type: string
-      click:
-        description: Texts to click first, in order, separated by |
-        default: ''
-        type: string
-      expand:
-        description: Unfold the expanders
-        default: true
-        type: boolean
-  # A change of the workflow or its scripts takes captures of its own pull request and publishes nothing.
-  pull_request:
-    paths:
-      - .github/workflows/ui-captures.yml
-      - apps/ui/scripts/captures/**
-      - scripts/publish-ui-captures.py
-      - scripts/test_publish_ui_captures.py
+  push:
+    branches: [captures/requests]
 
 permissions: {}
 
@@ -72,9 +32,10 @@ jobs:
         id: revision
         env:
           GH_TOKEN: ${{ github.token }}
-          NUMBER: ${{ inputs.pull_request || github.event.pull_request.number }}
         run: |
           set -euo pipefail
+          NUMBER=$(gh api "repos/$GITHUB_REPOSITORY/contents/captures-request.json?ref=$GITHUB_SHA" \
+            -H 'Accept: application/vnd.github.raw' --jq .pull_request)
           [[ "$NUMBER" =~ ^[1-9][0-9]*$ ]] || { echo "::error::Not a pull request number"; exit 1; }
           read -r repository sha < <(gh api "repos/$GITHUB_REPOSITORY/pulls/$NUMBER" \
             --jq '"\(.head.repo.full_name) \(.head.sha)"')
@@ -105,9 +66,8 @@ jobs:
       - name: Install frontend dependencies
         run: pnpm --dir app/apps/ui install --frozen-lockfile
       - name: Take the captures
-        env:
-          UI_CAPTURES_REQUEST: ${{ toJSON(inputs) }}
-        run: node tool/apps/ui/scripts/captures/captures.mjs --ui-root app/apps/ui --out-dir captures
+        shell: bash
+        run: UI_CAPTURES_REQUEST=$(cat tool/captures-request.json) node tool/apps/ui/scripts/captures/captures.mjs --ui-root app/apps/ui --out-dir captures
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ui-captures
@@ -160,7 +120,7 @@ jobs:
             git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
               commit -q -m "Add Chrome captures of #$NUMBER at ${SHA:0:7}"
             python3 ../tool/scripts/check-machine-data.py range HEAD~1 HEAD
-            if [ "$GITHUB_EVENT_NAME" != workflow_dispatch ]; then
+            if [ "$GITHUB_EVENT_NAME" != push ]; then
               echo "Checked and not published." >> "$GITHUB_STEP_SUMMARY"
               exit 0
             fi
