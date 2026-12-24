@@ -7,6 +7,14 @@
 - Builds on: [ADR 0009](0009-releases-channels-updater.md), [ADR 0025](0025-update-modes-pinning-downgrade.md), [ADR 0028](0028-in-app-mock-launcher.md), [ADR 0029](0029-pr-mock-preview-launcher.md), [ADR 0034](0034-update-in-installer-folder.md), [ADR 0035](0035-command-line-client.md), [ADR 0036](0036-updater-staged-build-and-capability-names.md)
 - Issues: #57, #353, #354, #449
 
+*Amended by [ADR 0044](0044-source-install-through-core.md#decision) (2026-12-24), for a
+source install only: in §3, both phases verify the package manifest, digests and commit of a source
+package in place of the signature. After a forced stop, Phase 2 has a second way in: the installed
+`powertamer.exe`, run once by `install.ps1`, takes `staging.lock` and the exclusive `update.lock`,
+repeats the checks and starts the supervisor in the place of the core. In §5, the ordered stop with
+`WM_CLOSE` and termination belongs to that script, never to the updater. The two-lock separation, the
+supervisor's ACK and recovery, and every rule for a signed update stand.*
+
 ## Context
 
 On Windows, `updates\update.lock` uses `CreateFileW` share modes (`dwShareMode = 0` for exclusive vs `FILE_SHARE_READ | FILE_SHARE_WRITE` for shared) so an exclusive lease can be inherited gap-free across `CreateProcessW` into the known-good supervisor ([ADR 0009 §3](0009-releases-channels-updater.md#3-signed-native-auto-updater)). Neither `CreateFileW` nor `LockFileEx` supports atomic in-place promotion of an open handle from shared to exclusive.
