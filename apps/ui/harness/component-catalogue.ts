@@ -4,7 +4,7 @@
 // come from components.manifest.ts. component-catalogue.test.mjs keeps this list, the
 // component files, the lab entries and both catalogs in step.
 
-export type Family = 'action' | 'input' | 'container' | 'feedback' | 'navigation' | 'data' | 'overlay';
+export type Family = 'action' | 'input' | 'container' | 'feedback' | 'navigation' | 'data' | 'overlay' | 'icon';
 
 export interface CatalogueEntry {
   // The component's file in src/components, without `.svelte`.
@@ -45,9 +45,10 @@ export const CATALOGUE: readonly CatalogueEntry[] = [
   { file: 'MonitorLayout', id: 'monitor-layout', family: 'data', lab: 'MonitorLayout', related: ['radio-group'] },
   { file: 'Dialog', id: 'dialog', family: 'overlay', lab: 'Dialog', related: ['info-bar', 'calibration-dialog'] },
   { file: 'CalibrationDialog', id: 'calibration-dialog', family: 'overlay', lab: 'CalibrationDialog', versions: ['v1'], parts: ['dialog'] },
+  { file: 'Icon', id: 'icon', family: 'icon', lab: 'Icon', related: ['button', 'settings-card'] },
 ];
 
-export const FAMILIES: readonly Family[] = ['action', 'input', 'container', 'feedback', 'navigation', 'data', 'overlay'];
+export const FAMILIES: readonly Family[] = ['action', 'input', 'container', 'feedback', 'navigation', 'data', 'overlay', 'icon'];
 
 // The catalogue entries a lab entry shows.
 export const catalogueFor = (lab: string): readonly CatalogueEntry[] => CATALOGUE.filter((entry) => entry.lab === lab);

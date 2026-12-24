@@ -15,6 +15,7 @@
   import Button from '../src/components/Button.svelte';
   import DisclosureButton from '../src/components/DisclosureButton.svelte';
   import DisclosurePanel from '../src/components/DisclosurePanel.svelte';
+  import Icon from '../src/components/Icon.svelte';
   import InfoBar from '../src/components/InfoBar.svelte';
   import MonitorLayout from '../src/components/MonitorLayout.svelte';
   import Select from '../src/components/Select.svelte';
@@ -24,6 +25,7 @@
   import Slider from '../src/components/Slider.svelte';
   import ToggleSwitch from '../src/components/ToggleSwitch.svelte';
   import { untrack } from 'svelte';
+  import { EXPLORATORY_ICONS, ICONS, type IconName } from '../src/icons';
   import { message } from './languages';
   import { MONITOR_ARRANGEMENTS } from './monitor-layout-samples';
 
@@ -81,6 +83,7 @@
   ] as const;
   const arrangement = $derived(MONITOR_ARRANGEMENTS[String(props.arrangement)] ?? MONITOR_ARRANGEMENTS['portrait-left']);
   const tiles = $derived(arrangement.tiles.map(({ labelKey, ...tile }) => ({ ...tile, label: text(labelKey) })));
+  const icons = $derived(props.name === 'all' ? [...ICONS, ...EXPLORATORY_ICONS] : [props.name as IconName]);
   const tone = $derived((props.tone as 'info' | 'success' | 'caution' | 'critical') ?? 'info');
 </script>
 
@@ -259,6 +262,13 @@
   >
     <p>{text('preview-dialog-body')}</p>
   </CalibrationDialog>
+{:else if component === 'Icon'}
+  <h2 id="{uid}-icons">{text('preview-icons')}</h2>
+  <ul class="lab-icons" aria-labelledby="{uid}-icons" style:--lab-icon-size="{Number(props.size) / 16}rem">
+    {#each icons as name (name)}
+      <li data-lab-icon={name}><span class="lab-icon"><Icon {name} /></span></li>
+    {/each}
+  </ul>
 {/if}
 
 {#snippet labCommands()}

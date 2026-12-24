@@ -1,1 +1,7 @@
 /* Custom property registrations belong here. */
+
+/* The drawing that a .pt-icon shows: one of the --icon-<name> variables of icons.css. */
+@property --icon {
+  syntax: "*";
+  inherits: false;
+}

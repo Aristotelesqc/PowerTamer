@@ -82,7 +82,7 @@
   const familyKeys = {
     action: 'preview-harness-family-action', input: 'preview-harness-family-input', container: 'preview-harness-family-container',
     feedback: 'preview-harness-family-feedback', navigation: 'preview-harness-family-navigation', data: 'preview-harness-family-data',
-    overlay: 'preview-harness-family-overlay',
+    overlay: 'preview-harness-family-overlay', icon: 'preview-harness-family-icon',
   } as const;
   let inspectOn = $state(false);
   let diagnostic = $state<string>();

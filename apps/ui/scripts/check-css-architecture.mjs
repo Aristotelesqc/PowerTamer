@@ -13,6 +13,7 @@ const localLayers = {
   'icons.css': 'base',
   'utilities.css': 'utilities',
 };
+const aliasLayers = { 'pt-exploratory-icons-style': 'base' };
 
 function inspectMarkup(node, requireRule) {
   if (!node || typeof node !== 'object') return;
@@ -40,7 +41,7 @@ function inspectEntry(css, requireRule) {
     (_, path, layer = '') => {
       const expected = path.startsWith('./') && !path.startsWith('./components/')
         ? localLayers[path.slice(2)]
-        : 'components';
+        : aliasLayers[path] ?? 'components';
       requireRule(layer === expected, `incorrect layer for ${path}`);
       requireRule(!imported.has(path), `import ${path} once`);
       imported.add(path);
