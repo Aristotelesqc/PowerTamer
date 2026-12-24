@@ -467,7 +467,10 @@ class LauncherTests(unittest.TestCase):
                 run_claude.resolve_cli("claude")
         self.assertEqual(run_claude.resolve_cli(str(planted)), [str(planted.resolve())])
 
-    def test_a_missing_cli_is_reported_as_missing(self):
+    def test_a_missing_cli_is_never_taken_from_the_current_directory(self):
+        (self.fake.parent / "claude").touch()
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(self.fake.parent)
         with patch.object(run_claude.shutil, "which", return_value=None):
             with self.assertRaisesRegex(ValueError, "not found"):
                 run_claude.resolve_cli("claude")
