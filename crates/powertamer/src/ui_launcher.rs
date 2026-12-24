@@ -588,33 +588,6 @@ mod tests {
         }
     }
 
-    fn describe(hwnd: HWND) -> String {
-        use windows_sys::Win32::UI::WindowsAndMessaging::GetClassNameW;
-        let at = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_micros();
-        if hwnd.is_null() {
-            return format!("at={at} none");
-        }
-        let mut class = [0u16; 256];
-        let len = unsafe { GetClassNameW(hwnd, class.as_mut_ptr(), 256) };
-        let mut pid = 0u32;
-        unsafe { GetWindowThreadProcessId(hwnd, &mut pid) };
-        let mut image = vec![0u16; 4096];
-        let mut size = image.len() as u32;
-        let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
-        let ok = !process.is_null()
-            && unsafe { QueryFullProcessImageNameW(process, 0, image.as_mut_ptr(), &mut size) } != 0;
-        let image = if ok { String::from_utf16_lossy(&image[..size as usize]) } else { "?".into() };
-        format!(
-            "at={at} hwnd={hwnd:?} class={} pid={pid} own={} image={}",
-            String::from_utf16_lossy(&class[..len.max(0) as usize]),
-            pid == std::process::id(),
-            image.rsplit('\\').next().unwrap()
-        )
-    }
-
     fn wide_nul(text: &str) -> Vec<u16> {
         OsStr::new(text).encode_wide().chain([0]).collect()
     }
@@ -623,21 +596,22 @@ mod tests {
     fn a_marked_window_is_found_only_for_its_own_executable() {
         use windows_sys::Win32::Foundation::HANDLE;
         use windows_sys::Win32::UI::WindowsAndMessaging::{
-            CreateWindowExW, DestroyWindow, RemovePropW, SetPropW, WS_POPUP, WS_VISIBLE,
+            CreateWindowExW, DestroyWindow, RemovePropW, SW_SHOWNOACTIVATE, SetPropW,
+            WS_EX_NOACTIVATE, WS_POPUP,
         };
         let prop_name = wide_nul(&format!("PowerTamer.Test.UI.Find.{}", std::process::id()));
         let class_name = wide_nul("Static");
-        use windows_sys::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
-        let d0 = describe(unsafe { GetForegroundWindow() });
         let this_exe = std::env::current_exe().unwrap();
         assert!(find_window(&prop_name, &this_exe).is_none());
+        // The window must be visible to be found, and must not take the foreground from the tests that
+        // run at the same time (#539).
         // SAFETY: The names are nul-terminated; `Static` is a system class.
         let window = unsafe {
             CreateWindowExW(
-                0,
+                WS_EX_NOACTIVATE,
                 class_name.as_ptr(),
                 class_name.as_ptr(),
-                WS_POPUP | WS_VISIBLE,
+                WS_POPUP,
                 0,
                 0,
                 1,
@@ -650,17 +624,17 @@ mod tests {
         };
         assert!(!window.is_null());
         // SAFETY: `window` belongs to this thread and `prop_name` outlives the property.
-        unsafe { SetPropW(window, prop_name.as_ptr(), 1usize as HANDLE) };
+        unsafe {
+            SetPropW(window, prop_name.as_ptr(), 1usize as HANDLE);
+            ShowWindow(window, SW_SHOWNOACTIVATE);
+        }
         let found = find_window(&prop_name, &this_exe);
         let elsewhere = find_window(&prop_name, Path::new(r"C:\Windows\explorer.exe"));
         // SAFETY: As above.
-        let d1 = describe(unsafe { GetForegroundWindow() });
         unsafe {
             RemovePropW(window, prop_name.as_ptr());
             DestroyWindow(window);
         }
-        let d2 = describe(unsafe { GetForegroundWindow() });
-        eprintln!("PROOF neighbour window={window:?}\nPROOF   0 {d0}\nPROOF   1 {d1}\nPROOF   2 {d2}");
         assert_eq!(found, Some((window, std::process::id())));
         assert!(elsewhere.is_none());
     }
@@ -697,13 +671,19 @@ mod tests {
 
     #[test]
     fn close_ui_closes_marked_hidden_and_visible_windows_and_times_out_unresponsive() {
+        use std::sync::atomic::{AtomicBool, Ordering};
         use windows_sys::Win32::Foundation::{HANDLE, LRESULT, WPARAM};
         use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
         use windows_sys::Win32::UI::WindowsAndMessaging::{
-            CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetForegroundWindow,
-            GetMessageW, MSG, PostQuitMessage, RegisterClassExW, RemovePropW, SW_SHOWNOACTIVATE,
-            SetPropW, TranslateMessage, UnregisterClassW, WM_DESTROY, WNDCLASSEXW, WS_OVERLAPPED,
+            CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageW, MSG,
+            PostQuitMessage, RegisterClassExW, RemovePropW, SW_SHOWNOACTIVATE, SetPropW,
+            TranslateMessage, UnregisterClassW, WA_INACTIVE, WM_ACTIVATE, WM_DESTROY, WNDCLASSEXW,
+            WS_EX_NOACTIVATE, WS_OVERLAPPED,
         };
+
+        // Set when Windows activates the window that the test closes. The foreground window of the
+        // desktop would not do: any other test or program can change it during the call (#539).
+        static ACTIVATED: AtomicBool = AtomicBool::new(false);
 
         unsafe extern "system" fn responsive_proc(
             hwnd: HWND,
@@ -711,6 +691,9 @@ mod tests {
             wparam: WPARAM,
             lparam: LPARAM,
         ) -> LRESULT {
+            if msg == WM_ACTIVATE && wparam as u32 & 0xffff != WA_INACTIVE {
+                ACTIVATED.store(true, Ordering::Relaxed);
+            }
             if msg == WM_CLOSE {
                 unsafe { DestroyWindow(hwnd) };
                 return 0;
@@ -754,7 +737,7 @@ mod tests {
                 unsafe { RegisterClassExW(&wc) };
                 let hwnd = unsafe {
                     CreateWindowExW(
-                        0,
+                        WS_EX_NOACTIVATE,
                         class_name.as_ptr(),
                         class_name.as_ptr(),
                         WS_OVERLAPPED,
@@ -786,8 +769,6 @@ mod tests {
                 }
             });
             let _hwnd = ready_rx.recv().unwrap();
-            let fg_before = unsafe { GetForegroundWindow() };
-            let c0 = describe(fg_before);
             assert!(close_ui_for_target(
                 &prop_name,
                 &mutex_name,
@@ -798,11 +779,11 @@ mod tests {
                 &logger,
                 Some(std::process::id()),
             ));
-            let fg_after = unsafe { GetForegroundWindow() };
-            let c1 = describe(fg_after);
-            eprintln!("PROOF close visible={visible} own={_hwnd:x}\nPROOF   before {c0}\nPROOF   after  {c1}");
-            assert_eq!(fg_before, fg_after);
             thread.join().unwrap();
+            assert!(
+                !ACTIVATED.load(Ordering::Relaxed),
+                "closing activated the window (visible: {visible})"
+            );
         }
 
         // Unresponsive window (ignores WM_CLOSE) times out without being terminated.

@@ -8,11 +8,30 @@ permissions:
 jobs:
   build:
     runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [fixed, break-hidden, break-visible]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - run: rustup show
+      - name: Make closing take the focus, on purpose
+        if: matrix.variant != 'fixed'
+        shell: bash
+        run: |
+          python - "${{ matrix.variant }}" <<'P'
+          import sys
+          path = 'crates/powertamer/src/ui_launcher.rs'
+          text = open(path, encoding='utf-8', newline='').read()
+          close = 'unsafe { PostMessageW(*hwnd, WM_CLOSE, 0, 0) };'
+          assert text.count(close) == 1
+          test = '' if sys.argv[1] == 'break-hidden' else 'if unsafe { IsWindowVisible(*hwnd) } != 0 '
+          extra = (test + '{ ' if test else '') + 'unsafe { SetForegroundWindow(*hwnd) };' + (' }' if test else '')
+          open(path, 'w', encoding='utf-8', newline='').write(text.replace(close, extra + ' ' + close))
+          P
+          git diff
       - name: Build the test program
         shell: bash
         run: |
@@ -24,7 +43,7 @@ jobs:
           cp "$(cat names.txt)" out/tests.exe
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: tests
+          name: tests-${{ matrix.variant }}
           path: out/
           retention-days: 3
   repeat:
@@ -34,16 +53,32 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        variant: [fixed]
         part: [1, 2, 3, 4, 5]
+        include:
+          - { variant: break-hidden, part: 1 }
+          - { variant: break-visible, part: 1 }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: tests
+          name: tests-${{ matrix.variant }}
           path: out
+      - name: Repeat the broken test alone
+        if: matrix.variant != 'fixed'
+        shell: bash
+        working-directory: crates/powertamer
+        run: |
+          set +e +o pipefail; failed=0
+          for i in $(seq 1 30); do
+            ../../out/tests.exe --exact ui_launcher::tests::close_ui_closes_marked_hidden_and_visible_windows_and_times_out_unresponsive > log.txt 2>&1
+            if grep -aq 'closing activated' log.txt; then failed=$((failed+1)); [ "$failed" -le 2 ] && grep -a 'closing activated\|test result' log.txt; fi
+          done
+          echo "SUMMARY ${{ matrix.variant }} runs=30 detected=$failed"
       - name: Repeat the tests
+        if: matrix.variant == 'fixed'
         shell: bash
         working-directory: crates/powertamer
         run: |
