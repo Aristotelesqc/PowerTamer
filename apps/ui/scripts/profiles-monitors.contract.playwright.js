@@ -293,13 +293,17 @@ async (page, { geometry, revision, command, captures } = {}) => {
   await measureLayout('monitors-layout-fr-dark-480-200');
   await measure('monitors-fr-dark-480-200', 'dark', monitorBlocks);
   // Large text in a wide window: the navigation stays, so the card is narrow and each value goes under its label.
-  await visit('monitors', 960, 200);
-  const squeezed = await facts.locator('.fact').evaluateAll((rows) => rows.filter((row) => {
+  const stacked = () => facts.locator('.fact').evaluateAll((rows) => rows.map((row) => {
     const [name, value] = [...row.children].map((cell) => cell.getBoundingClientRect());
-    return value.top < name.bottom - 1;
-  }).map((row) => row.textContent.trim()));
-  if (squeezed.length) throw new Error(`Values squeezed beside their labels: ${squeezed.join(', ')}`);
+    return value.top >= name.bottom - 1;
+  }));
+  await visit('monitors', 960, 200);
+  await facts.waitFor();
+  const large = await stacked();
+  if (!large.length || large.includes(false)) throw new Error('With large text, each value goes under its label');
   await measureLayout('monitors-layout-fr-dark-960-200');
+  await visit('monitors', 960);
+  if ((await stacked()).includes(true)) throw new Error('With normal text, each value sits beside its label');
 
   return { status: reports.every(({ status }) => status === 'pass') ? 'pass' : 'fail',
     summary: reports.flatMap(({ summary }) => summary), reports, screenshots };

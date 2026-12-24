@@ -109,10 +109,10 @@ A monitor gets facts only when one active connection leads to it, on the desktop
 discovery, and nothing changed while they were read. WMI rows match by device instance ID and
 model. The fast sources are published first, then WMI, which is given up after 5 seconds or as soon
 as a newer discovery replaces this one. While the topology is unchanged, what WMI said before stays
-until WMI answers in full or gives a new value. The facts that a display change can alter (`bits_per_color`, `color_space`,
-`luminance_nits`, `color_mode`, `hdr_supported`) are `absent` until they are read again. Displays that
-Windows duplicates usually appear in `ambiguous_displays`, without facts; the simulated clone covers
-the case where discovery still separates them. Serial
+until WMI answers in full or gives a new value. The facts that a display change can alter
+(`bits_per_color`, `color_space`, `luminance_nits`, `color_mode`, `hdr_supported`) are `absent`
+until they are read again. Displays that Windows duplicates usually appear in `ambiguous_displays`,
+without facts; the simulated clone covers the case where discovery still separates them. Serial
 numbers, EDID bytes and hashes are never published. WMI is never asked for the serial number.
 
 ### Updater contract

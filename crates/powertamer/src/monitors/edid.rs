@@ -599,6 +599,17 @@ mod tests {
         seal(&mut hdmi[128..]);
         hdmi.extend(&displayid[128..]);
         assert!(parse(&hdmi).states_luminance());
+        // That count adds to a base block that counts at least one, and a count of 0 says nothing.
+        let mut none = hdmi.clone();
+        none[126] = 0;
+        seal(&mut none);
+        assert!(!parse(&none).states_luminance());
+        let mut zero = hdmi.clone();
+        zero[126] = 2;
+        seal(&mut zero);
+        zero[134] = 0;
+        seal(&mut zero[128..256]);
+        assert!(parse(&zero).states_luminance());
         hdmi[250] ^= 1;
         assert!(!parse(&hdmi).states_luminance());
 

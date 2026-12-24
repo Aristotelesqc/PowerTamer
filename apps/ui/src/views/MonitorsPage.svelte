@@ -318,7 +318,7 @@
       gap: 0;
     }
 
-    .fact dd {
+    .fact:not(:last-child) dd {
       margin-block-end: var(--space-2);
     }
   }
