@@ -234,7 +234,7 @@ Parent issues and their open sub-issues (one level deep). The counts come from G
   - [#473](https://github.com/Aristotelesqc/PowerTamer/issues/473) ADR 0042: pwrtmr hardware read and signal selection on watch (extends ADR 0035) · in-progress · no priority
   - [#341](https://github.com/Aristotelesqc/PowerTamer/issues/341) ADR: command-line client of the running core (extends ADR 0006) · verified · no priority
   - [#342](https://github.com/Aristotelesqc/PowerTamer/issues/342) CLI slice 1: core.quit in the real core and a quit command · backlog · no priority
-  - [#343](https://github.com/Aristotelesqc/PowerTamer/issues/343) CLI slice 2: generic get, set, reset and do commands with a generated reference · backlog · no priority
+  - [#343](https://github.com/Aristotelesqc/PowerTamer/issues/343) CLI slice 2: generic get, set, reset, release and action commands with a generated reference · backlog · no priority
   - [#344](https://github.com/Aristotelesqc/PowerTamer/issues/344) CLI slice 3: shortcut commands for frequent tasks · backlog · no priority
   - [#345](https://github.com/Aristotelesqc/PowerTamer/issues/345) CLI slice 4: watch command for core events · backlog · no priority
   - [#346](https://github.com/Aristotelesqc/PowerTamer/issues/346) CLI slice 5: do and undo hooks for streaming hosts · backlog · no priority
@@ -332,7 +332,7 @@ Label [area:core](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissu
 | [#312](https://github.com/Aristotelesqc/PowerTamer/issues/312) Lighting: import and take over OpenRGB's own startup and suspend settings | backlog | — | [#70](https://github.com/Aristotelesqc/PowerTamer/issues/70) | — | — |
 | [#340](https://github.com/Aristotelesqc/PowerTamer/issues/340) Scriptable command-line interface for the running core | backlog | — | — | — | enhancement |
 | [#342](https://github.com/Aristotelesqc/PowerTamer/issues/342) CLI slice 1: core.quit in the real core and a quit command | backlog | — | [#340](https://github.com/Aristotelesqc/PowerTamer/issues/340) | — | enhancement |
-| [#343](https://github.com/Aristotelesqc/PowerTamer/issues/343) CLI slice 2: generic get, set, reset and do commands with a generated reference | backlog | — | [#340](https://github.com/Aristotelesqc/PowerTamer/issues/340) | — | enhancement |
+| [#343](https://github.com/Aristotelesqc/PowerTamer/issues/343) CLI slice 2: generic get, set, reset, release and action commands with a generated reference | backlog | — | [#340](https://github.com/Aristotelesqc/PowerTamer/issues/340) | — | enhancement |
 | [#344](https://github.com/Aristotelesqc/PowerTamer/issues/344) CLI slice 3: shortcut commands for frequent tasks | backlog | — | [#340](https://github.com/Aristotelesqc/PowerTamer/issues/340) | — | enhancement |
 | [#345](https://github.com/Aristotelesqc/PowerTamer/issues/345) CLI slice 4: watch command for core events | backlog | — | [#340](https://github.com/Aristotelesqc/PowerTamer/issues/340) | — | enhancement |
 | [#346](https://github.com/Aristotelesqc/PowerTamer/issues/346) CLI slice 5: do and undo hooks for streaming hosts | backlog | — | [#340](https://github.com/Aristotelesqc/PowerTamer/issues/340) | — | enhancement |
@@ -682,7 +682,7 @@ Label [area:docs](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissu
 | [#42](https://github.com/Aristotelesqc/PowerTamer/issues/42) Research optional GPU voltage/frequency tuning backend | backlog | p3 | [#43](https://github.com/Aristotelesqc/PowerTamer/issues/43) | — | — |
 | [#408](https://github.com/Aristotelesqc/PowerTamer/issues/408) Research automated tuning characterization and stability evidence | backlog | p3 | — | — | — |
 | [#340](https://github.com/Aristotelesqc/PowerTamer/issues/340) Scriptable command-line interface for the running core | backlog | — | — | — | enhancement |
-| [#343](https://github.com/Aristotelesqc/PowerTamer/issues/343) CLI slice 2: generic get, set, reset and do commands with a generated reference | backlog | — | [#340](https://github.com/Aristotelesqc/PowerTamer/issues/340) | — | enhancement |
+| [#343](https://github.com/Aristotelesqc/PowerTamer/issues/343) CLI slice 2: generic get, set, reset, release and action commands with a generated reference | backlog | — | [#340](https://github.com/Aristotelesqc/PowerTamer/issues/340) | — | enhancement |
 | [#358](https://github.com/Aristotelesqc/PowerTamer/issues/358) CLI: move the offline commands of powertamer.exe behind pwrtmr | backlog | — | [#340](https://github.com/Aristotelesqc/PowerTamer/issues/340) | — | enhancement |
 | [#380](https://github.com/Aristotelesqc/PowerTamer/issues/380) ADR: advanced settings, owned by the core but not shown in the interface | backlog | — | — | — | — |
 | [#485](https://github.com/Aristotelesqc/PowerTamer/issues/485) ADR 0043: any script and direction, and translations that may lag behind English | backlog | — | [#33](https://github.com/Aristotelesqc/PowerTamer/issues/33) | — | documentation |
