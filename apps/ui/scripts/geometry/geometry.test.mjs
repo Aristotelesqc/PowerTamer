@@ -363,7 +363,7 @@ test('min-size flags a collapsed control and a too-small hit target', () => {
 
 test('the catalogue lists every kind and specs with unknown parameters are rejected', () => {
   assert.deepEqual(core.CATALOG.map(({ kind }) => kind),
-    ['stable-bounds', 'stable-inset', 'no-overflow', 'contained', 'aligned', 'no-overlap', 'on-grid', 'min-size', 'focus-order']);
+    ['stable-bounds', 'stable-inset', 'no-overflow', 'contained', 'mirrored', 'aligned', 'no-overlap', 'on-grid', 'min-size', 'focus-order']);
   for (const entry of core.CATALOG) assert.ok(entry.description.length > 20, entry.kind);
   const two = [snap('a', { s: box(0, 0, 1, 1) }), snap('b', { s: box(0, 0, 1, 1) })];
   assert.throws(() => core.evaluate({ id: 't', kind: 'stable-bounds', subject: 's', tolerence: 2 }, two),

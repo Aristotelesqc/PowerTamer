@@ -280,17 +280,36 @@ in the snapshot).
 | `stable-inset` | Subject keeps its distance to each container edge across states |
 | `no-overflow` | No scrollable overflow beyond the client box |
 | `contained` | Subject stays inside the container's border box |
+| `mirrored` | With the same text, a right-to-left layout is the reflection, inside the container, of the first state (left to right). A drawing of physical space uses `stable-inset` instead |
 | `aligned` | Members share an edge or centre line (`edge`: left, right, top, bottom, center-x, center-y) |
 | `no-overlap` | No two members intersect (reports the overlap depth) |
 | `on-grid` | Insets from the container's padding box (or `from: 'border'`) are multiples of `grid` (4 px per DESIGN.md) |
 | `min-size` | Subject or every member is at least `width` and/or `height` (hit targets, collapsed controls) |
-| `focus-order` | Each stop of a measured Tab sequence is at or below the previous one, and to its right on the same row. `adapter.tabSequence(page, { start, scope })` records the sequence; pass it to `adapter.run({ sequences: { name: fn } })` and name it in `sequence` |
+| `focus-order` | Each stop of a measured Tab sequence is at or below the previous one, and after it on the same row (to its right, or to its left with `direction: 'rtl'`, one direction for all the states of a run). `adapter.tabSequence(page, { start, scope })` records the sequence; pass it to `adapter.run({ sequences: { name: fn } })` and name it in `sequence` |
 
 `settings-layout.contract.playwright.js` applies them to every settings page: cards share their left
 and right edges and never overlap, controls on the heading's row share their right edge, card
 headings sit on the 4 px grid, and Selects are at least 32 px tall. Cards whose control wraps under
 the heading are left out of the right-edge check (WinUI wraps by design). Browser fixture:
 `settings-pages.html?simulated=true`; native: `-GeometryTest` as above.
+
+### Languages and pseudo-languages
+
+`createLanguages` in `geometry/languages.mjs` (#483) holds what any host needs to check a language it does not have yet. A
+host declares its source language and its languages with `declareLanguages`; the direction comes from
+the script. The harness adds three pseudo-languages, each a function on the source text:
+
+| Tag | Shows |
+|---|---|
+| `en-XA` | Accented text between brackets, at least 40 % longer and twice as long for one or two words: cut or overflowing text |
+| `ar-XB` | The same letters from right to left |
+| `ja-XC` | Han, kana and Hangul without spaces: font fallback, line breaks and line height |
+
+`untranslated(text, data)` lists the words of a visible text that did not go through the
+pseudo-language: text written in code, or glued to a message. In `en-XA` it also finds two messages
+glued together. Names that come from the system are the host's `data`. The host formats numbers,
+dates and plurals with its source language; a formatted date or unit is `data` too. An access key
+stays a Latin letter in `ja-XC`. No pseudo-language is offered to users.
 
 ### Reading reports: digest and comparison
 
