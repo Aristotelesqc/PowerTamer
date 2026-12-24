@@ -32,7 +32,11 @@ jobs:
         shell: bash
         run: |
           set +e
-          pnpm --dir apps/ui run test:geometry -- --only navigation-fold --only navigation-fold-rtl; code=$?
+          code=0
+          if [ "${{ matrix.shell }}" = after ]; then
+            for i in 1 2 3 4 5 6 7 8; do pnpm --dir apps/ui run test:geometry -- --only navigation-fold --only navigation-fold-rtl | grep -E '^ *(PASS|FAIL)'; [ "${PIPESTATUS[0]}" = 0 ] || code=1; done
+          fi
+          pnpm --dir apps/ui run test:geometry -- --only navigation-fold --only navigation-fold-rtl || code=1
           node -e '
             const fs=require("fs"),path=require("path");
             const walk=(d)=>fs.readdirSync(d,{withFileTypes:true}).flatMap((e)=>e.isDirectory()?walk(path.join(d,e.name)):[path.join(d,e.name)]);
