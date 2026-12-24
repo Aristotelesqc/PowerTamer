@@ -6,7 +6,9 @@
 - Partially supersedes: [ADR 0009](0009-releases-channels-updater.md#3-signed-native-auto-updater)
   §3, for a source install only: the signature and signed channel manifest checks, the refusal on
   `local` builds, the comparison with the running version, and, only once a clean stop has failed,
-  the refusals and safety gates that §4 below lists
+  the refusals and safety gates that §4 below lists; and, for that last case only,
+  [ADR 0016](0016-persistent-mutations.md#4-ownership-and-lifecycle-recovery) §4 "Update", which
+  restates the drain and the same two refusals
 - Amends: [ADR 0025](0025-update-modes-pinning-downgrade.md) §3 (one more waiver for a revert that
   starts from a source build) and §4 (who starts the core again after a forced stop),
   [ADR 0029](0029-pr-mock-preview-launcher.md#5-installation-manager--dual-mode-installps1-and-local---signed-transition-300-57)
@@ -238,8 +240,8 @@ does not depend on this: it always applies.
 
 ## Owner decisions
 
-The owner accepted this ADR as written on 2026-12-24, which accepts the middle column. Section 5 is
-not in this list: it completes an accepted decision.
+The owner accepted this ADR as written on 2026-12-24, which accepts the "Decision" column. Section 5
+is not in this list: it completes an accepted decision.
 
 | # | Question | Decision (written above) | Other choice, not taken |
 |---|---|---|---|

@@ -44,7 +44,7 @@ marks a change that is accepted but not yet in effect.
 | [0013](0013-collection-layer.md) Collection layer | accepted | Amended by 0008, 0014, 0015 (alignment notes in Context); extended by 0037 (§1 CPU frequency, parking, topology, memory and vendor-neutral GPU sources; §2 signal selection, accepted rate, hardware description) |
 | [0014](0014-profiles.md) Profiles | accepted | Extended by 0015 (registers the `fans` profile type under §§1–5) |
 | [0015](0015-fans.md) Fans and sensors | accepted | — |
-| [0016](0016-persistent-mutations.md) Persistent mutations | accepted | Partially superseded by 0030 (§§1–4, scoped interactive exception for user-confirmed, position-only Windows layout edits only); partially superseded by 0032 (§§1, 2, 4, OpenRGB profile loads only: base-profile restore target, unconfirmable loads, debt kept across session end and update; machine-scope gate replaced by console-only) |
+| [0016](0016-persistent-mutations.md) Persistent mutations | accepted | Partially superseded by 0030 (§§1–4, scoped interactive exception for user-confirmed, position-only Windows layout edits only); partially superseded by 0032 (§§1, 2, 4, OpenRGB profile loads only: base-profile restore target, unconfirmable loads, debt kept across session end and update; machine-scope gate replaced by console-only); partially superseded by 0044 (§4 update: drain, and deferral on monitor restoration or a monitor command in flight, once the clean stop of a source install has failed) |
 | [0017](0017-icon-sources.md) Icon sources | accepted | — |
 | [0018](0018-isolated-mock-instance.md) Isolated mock instance | accepted | Amended by 0022 (§§1–5, mock profile, identity and exclusion); extended by 0028 (§§2–3, core-owned in-app mock launcher in developer mode); extended by 0029 (§§1–6, Preview Manager, identity-derived comparison tags, full-digest handshake verification, and `bin\` / `update.lock` separation) |
 | [0019](0019-monitor-loss-at-return.md) Monitor loss at return | accepted | — |
@@ -708,8 +708,9 @@ actions, keyboard, dismissal, UI Automation and at-most-once dispatch stay as #1
 - The signed native updater offers `Stable` (default) and `Dev` channels and four policies
   (`disabled`, `notify_only`, `download_and_prompt` by default, opt-in `auto_stage_and_apply`).
   Only the core makes HTTPS requests, through WinHTTP; manifests are verified with Minisign and the
-  swap is safe with `.prev` rollback. It is off on `local`, `pr` and non-installed builds, except
-  for the source install and the confirmed revert of ADR 0044, below.
+  swap is safe with `.prev` rollback. It is off on `local`, `pr` and non-installed builds; of
+  these, only an installed `local` build still lets a person start the transition of ADR 0029 §5, or
+  the source install or revert of ADR 0044, all below.
   [ADR 0009 §3](0009-releases-channels-updater.md#3-signed-native-auto-updater)
 - The install folder is the one the per-user installer records as `InstallLocation` under
   `HKCU\…\Uninstall\PowerTamer` (`%LOCALAPPDATA%\PowerTamer\` by default), not `bin\`; a core
@@ -725,7 +726,9 @@ actions, keyboard, dismissal, UI Automation and at-most-once dispatch stay as #1
   makes the package `update_archive_invalid`, and the uninstaller and data folders are never
   touched. `update.lock`, staging, `.prev` and the supervisor copy stay in
   `%LOCALAPPDATA%\PowerTamer\updates\`, which must share the install folder's volume (otherwise
-  `install_location_unsupported`). The package stays the ZIP; the updater never runs the installer.
+  `install_location_unsupported`). The package of a signed update stays the ZIP (a source
+  install uses a folder of files with its own manifest, ADR 0044 §1); the updater never runs the
+  installer.
   After `committed` it writes the new `DisplayVersion` to the uninstall entry (a pre-commit `.prev`
   rollback leaves it unchanged; a failed write never undoes the update). [ADR 0034 §§1–4](0034-update-in-installer-folder.md#decision)
 - Automatic apply happens only when every ADR 0009 §3 hard safety gate passes (no live lease, no
@@ -735,7 +738,8 @@ actions, keyboard, dismissal, UI Automation and at-most-once dispatch stay as #1
   `resolved_by_active_path` record does not.
   [ADR 0009 §3](0009-releases-channels-updater.md#safe-windows-binary-swap-and-startup-rollback-adr-0004-adr-0005),
   [ADR 0019 §3](0019-monitor-loss-at-return.md#3-apply-the-updater-gate)
-- Before any swap, both writers are fenced and every PowerTamer journal drains, under ADR 0009's
+- Before any swap (except a source install whose clean stop has failed, ADR 0044 §4, below), both
+  writers are fenced and every PowerTamer journal drains, under ADR 0009's
   locks and schema ceilings; an owed OpenRGB restore is handed to the successor instead
   ([ADR 0032 §6](0032-openrgb-lighting-rules.md#6-lifecycle)). An explicit restart is a separate path: it may hand off quiescent
   recovery records only if the successor and rollback build can read them through a compatible
@@ -748,7 +752,8 @@ actions, keyboard, dismissal, UI Automation and at-most-once dispatch stay as #1
   installed build until the user acts, and there is no separate pin. `dev-channel` keeps the latest
   10 builds, each with its own signed manifest. The user may confirm one downgrade, through a
   single "revert to previous version" action or a pick from the retained builds, which waives only
-  the running-build check and the high-water marks for that target. Signature, channel,
+  the running-build check and the high-water marks for that target (and `non_release_build` for a
+  revert from a source build, ADR 0044 §5). Signature, channel,
   architecture, `files[]`, `stable_base_floor`, schema ceilings against the data on disk, the hard
   safety gates and the `.prev` swap are never waived, and after a downgrade the mode becomes
   Manual. The core restarts after any install result.
@@ -825,7 +830,7 @@ actions, keyboard, dismissal, UI Automation and at-most-once dispatch stay as #1
   or passing off a source build as signed; replacing an existing real core additionally requires
   explicit confirmation, safe shutdown and owned restoration without bypassing `updating_draining`/ADR
   0005/ADR 0016, `update.lock`, `schema_ceilings`, and `.prev` rollback; ADR 0044, next entry, sets
-  how). Once `#57` publishes
+  how, and what a failed clean stop gives up). Once `#57` publishes
   signed channels, an installed `local` build may make one explicit user-confirmed transition onto
   `Stable` or `Dev` (`Dev` gated on `developer_mode == true`): this narrow exception waives ONLY
   `non_release_build` / running-version comparison (displaying target channel, `version`, `label`,
@@ -850,7 +855,8 @@ actions, keyboard, dismissal, UI Automation and at-most-once dispatch stay as #1
   a commit. The build reports `local`, never passes for a signed one, moves no high-water mark, and
   automatic checks and installs stay off. Its package is never the staged build, leaves a staged
   signed build untouched and is deleted after any result. A digest proves integrity, not origin.
-  [ADR 0044 §1](0044-source-install-through-core.md#1-the-core-installs-a-source-package-and-only-that)
+  [ADR 0044
+  §1](0044-source-install-through-core.md#1-the-core-installs-a-source-package-and-only-that)
 - One approval covers its build and the replacement, shown after sealing and before any candidate
   code runs, with the commit, source digest, recipe and installed build; any change before the core
   stops asks again. An agent may pass on the person's answer to that message, never its own
@@ -862,22 +868,28 @@ actions, keyboard, dismissal, UI Automation and at-most-once dispatch stay as #1
   limits, not settings.
   [ADR 0044 §3](0044-source-install-through-core.md#3-developer-mode-a-live-stream-and-an-open-mock)
 - When its clean stop fails, the script follows the installer's ordered stop, after a read-only
-  check that stops nothing: plain quit only after `restoration_not_clean` or a monitor command still
+  check that stops nothing and ends the script if it fails (a core that is not running is started
+  first; if it cannot start, the script goes on from `WM_CLOSE` when a process is there, otherwise
+  straight to the swap): plain quit only after `restoration_not_clean` or a monitor command still
   running after 30 s (any other refusal ends the script); `WM_CLOSE` when the core never answers;
-  termination, only of programs directly in the install folder and in this session. It never acts
-  during a swap or ends a supervisor, and `install_stop` applies. After a forced stop, the refusals
-  for a failed restoration or a monitor command in flight no longer apply, the stream, monitor
-  command and yielded-session gates cannot be read, and an open mock may be closed; the recovery
-  records are kept and the next core restores what is owed. The installed `powertamer.exe`, run once
-  under `staging.lock` and the exclusive `update.lock`, then repeats the checks and starts the
-  supervisor; the new build never supervises its own install. A signed update never uses these
-  steps.
-  [ADR 0044 §4](0044-source-install-through-core.md#4-when-the-clean-stop-fails-the-steps-of-decision-5c)
+  termination, only when a stop that has begun is not over 30 s later, when the core outlives the
+  plain quit or `WM_CLOSE`, or when a program still holds `update.lock` 5 s after the core ended,
+  and only of programs directly in the install folder and in this session. It never acts during a
+  swap or ends a supervisor, and `install_stop` applies. After a forced stop, the refusals for a
+  failed restoration or a monitor command in flight no longer apply, the stream, monitor command and
+  yielded-session gates cannot be read, and an open mock may be closed; when the core never
+  answered, the result says that a live stream could not be ruled out; the recovery records are kept
+  and the next core restores what is owed. The installed `powertamer.exe`, run once under
+  `staging.lock` and the exclusive `update.lock`, then repeats the checks and starts the supervisor
+  (an interrupted earlier swap is recovered and reported instead); the new build never supervises
+  its own install. A signed update never uses these steps. [ADR 0044
+  §4](0044-source-install-through-core.md#4-when-the-clean-stop-fails-the-steps-of-decision-5c)
 - "Revert to previous version" works from a source build when the build it replaced was signed and
-  its `.prev` set is intact or its signed archive is retained: `non_release_build` is waived for that
-  one confirmed target, and no other check of ADR 0025 §3 is. An unsigned previous build is not
-  offered. The automatic return after a failed first start always applies.
-  [ADR 0044 §5](0044-source-install-through-core.md#5-going-back-from-a-source-build)
+  its `.prev` set is intact or its signed archive is retained: `non_release_build` is waived for
+  that one confirmed target, on top of the two waivers of ADR 0025 §3 (running version, high-water
+  marks). The checks that section never waives still hold. Accepted, not implemented yet (#451). An
+  unsigned previous build is not offered. The automatic return after a failed first start always
+  applies. [ADR 0044 §5](0044-source-install-through-core.md#5-going-back-from-a-source-build)
 - **Resident install (ADR 0038):** `updates\staging.lock` serializes updater work across sessions;
   `update.lock` keeps its role, and `powertamer-ui.exe` and installed mocks started from the install
   folder hold it shared (the UI exits without a window when it cannot). An install closes mock
