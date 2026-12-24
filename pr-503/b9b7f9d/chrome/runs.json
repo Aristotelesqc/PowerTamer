@@ -7,5 +7,14 @@
       "chrome-editor-cooling-ar-XB-light-960.png",
       "chrome-editor-cooling-ar-XB-dark-960.png"
     ]
+  },
+  {
+    "url": "https://github.com/Aristotelesqc/PowerTamer/actions/runs/51489237751",
+    "browser": "159.0.8154.59",
+    "view": "click  Updates ; profile exploratory",
+    "files": [
+      "chrome-updates-general-ar-XB-light-960.png",
+      "chrome-updates-general-ar-XB-dark-960.png"
+    ]
   }
 ]
