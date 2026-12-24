@@ -138,14 +138,14 @@ actions, keyboard, dismissal, UI Automation and at-most-once dispatch stay as #1
   measurements on the implementing pull request and the owner's approval there.
   [ADR 0024 §1](0024-tray-menu-composition.md#1-composition-renderer)
 - The look matches the Windows 11 XAML `MenuFlyout`: WinUI acrylic over the host backdrop (no
-  noise), clipped 1 epx inside the menu; a solid fallback (colors to confirm at
-  implementation) when transparency effects are off, on Battery Saver and in a remote session,
-  re-read while open; the WinUI directional shadow drawn
-  without its caster, in transparent insets that do not count for position, hit testing,
-  dismissal or UI Automation bounds; a translucent 1 epx `SurfaceStrokeColorFlyout` stroke over the
-  shadow and the desktop, never an opaque color derived from the menu surface; in high contrast,
-  no backdrop and no shadow, system colors only and a solid `COLOR_WINDOWTEXT` stroke; the 250 ms slide from behind the taskbar, none when Windows animations are
-  off. [ADR 0024 §2](0024-tray-menu-composition.md#2-look)
+  noise), clipped 1 epx inside the menu; a solid fallback (colors to confirm at implementation) when
+  transparency effects are off, on Battery Saver and in a remote session, re-read while open; the
+  WinUI directional shadow drawn without its caster, in transparent insets that do not count for
+  position, hit testing, dismissal or UI Automation bounds; a translucent 1 epx
+  `SurfaceStrokeColorFlyout` stroke over the shadow and the desktop, never an opaque color derived
+  from the menu surface; in high contrast, no backdrop and no shadow, system colors only and a solid
+  `COLOR_WINDOWTEXT` stroke; the 250 ms slide from behind the taskbar, none when Windows animations
+  are off. [ADR 0024 §2](0024-tray-menu-composition.md#2-look)
 - Rows are drawn with Direct2D on a Direct3D 11 device (WARP when no hardware device exists) and
   DirectWrite, with #171's font, metrics, icon sources and WinUI brushes. Focus and pressed states
   follow the WinUI menu item, and the implementing pull request lists any divergence. The layout also
@@ -165,9 +165,9 @@ actions, keyboard, dismissal, UI Automation and at-most-once dispatch stay as #1
   [ADR 0024 §5](0024-tray-menu-composition.md#5-dependencies)
 - The implementation is accepted only after the measurements and checks the ADR lists: 100
   consecutive openings without failure or growth, the four contrast themes, 100, 150 and 200 %,
-  mixed DPI, transparency off, Battery Saver, Remote Desktop, WARP only, device loss, an
-  Explorer restart while the menu is open and Narrator across the slide, plus latency, memory and binary size against #171.
-  [ADR 0024](0024-tray-menu-composition.md#claims-to-verify-at-implementation)
+  mixed DPI, transparency off, Battery Saver, Remote Desktop, WARP only, device loss, an Explorer
+  restart while the menu is open and Narrator across the slide, plus latency, memory and binary size
+  against #171. [ADR 0024](0024-tray-menu-composition.md#claims-to-verify-at-implementation)
 
 ## Language and messages
 
