@@ -29,5 +29,36 @@
       "chrome-nav511-general-fr-light-1520-text150.png",
       "chrome-nav511-general-fr-light-1520-text200.png"
     ]
+  },
+  {
+    "url": "https://github.com/Aristotelesqc/PowerTamer/actions/runs/51655192779",
+    "browser": "159.0.8154.59",
+    "view": "",
+    "files": [
+      "chrome-nav511-monitors-en-light-960.png",
+      "chrome-nav511-monitors-en-light-960-text150.png",
+      "chrome-nav511-monitors-en-light-960-text200.png",
+      "chrome-nav511-monitors-en-dark-960.png",
+      "chrome-nav511-monitors-en-dark-960-text150.png",
+      "chrome-nav511-monitors-en-dark-960-text200.png",
+      "chrome-nav511-monitors-fr-light-960.png",
+      "chrome-nav511-monitors-fr-light-960-text150.png",
+      "chrome-nav511-monitors-fr-light-960-text200.png",
+      "chrome-nav511-monitors-fr-dark-960.png",
+      "chrome-nav511-monitors-fr-dark-960-text150.png",
+      "chrome-nav511-monitors-fr-dark-960-text200.png",
+      "chrome-nav511-general-en-light-960.png",
+      "chrome-nav511-general-en-light-960-text150.png",
+      "chrome-nav511-general-en-light-960-text200.png",
+      "chrome-nav511-general-en-dark-960.png",
+      "chrome-nav511-general-en-dark-960-text150.png",
+      "chrome-nav511-general-en-dark-960-text200.png",
+      "chrome-nav511-general-fr-light-960.png",
+      "chrome-nav511-general-fr-light-960-text150.png",
+      "chrome-nav511-general-fr-light-960-text200.png",
+      "chrome-nav511-general-fr-dark-960.png",
+      "chrome-nav511-general-fr-dark-960-text150.png",
+      "chrome-nav511-general-fr-dark-960-text200.png"
+    ]
   }
 ]
