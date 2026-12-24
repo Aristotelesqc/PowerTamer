@@ -1,5 +1,5 @@
 import { FluentBundle, FluentResource } from '@fluent/bundle';
-import { catalogSources, matchLanguage, orderLanguages } from './languages';
+import { canonicalTag, catalogSources, matchLanguage, orderLanguages } from './languages';
 
 type MessageArgs = Record<string, string | number>;
 
@@ -47,11 +47,7 @@ let locale = $state('en');
 let formattingLocale = $state('en');
 
 export function setLocale(language: string): void {
-  try {
-    formattingLocale = Intl.getCanonicalLocales(language)[0] ?? 'en';
-  } catch {
-    formattingLocale = 'en';
-  }
+  formattingLocale = canonicalTag(language) ?? 'en';
   locale = matchLanguage(formattingLocale, catalogLanguages) ?? 'en';
   const shown = locale === 'en' ? pseudo : undefined;
   document.documentElement.lang = shown?.tag ?? locale;
