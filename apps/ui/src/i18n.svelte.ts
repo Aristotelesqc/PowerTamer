@@ -1,7 +1,7 @@
 import { FluentBundle, FluentResource } from '@fluent/bundle';
-import { canonicalTag, catalogSources, directionOf, isolated, matchLanguage, orderLanguages } from './languages';
+import { Amount, canonicalTag, catalogSources, directionOf, EXACT, isolated, matchLanguage, orderLanguages } from './languages';
 
-type MessageArgs = Record<string, string | number>;
+type MessageArgs = Record<string, string | number | Amount>;
 
 const files = import.meta.glob<string>(
   '../../../locales/*/{ui,status,general,keep-awake-settings,tiers,monitors,lighting}.ftl',
@@ -87,13 +87,18 @@ export function formatUtcDate(timestamp: string, includeTime = false): string {
 export function formatNumber(value: number, unit?: 'second' | 'minute' | 'hour' | 'percent'): string {
   return new Intl.NumberFormat(formattingLocale, {
     ...(unit ? { style: 'unit', unit } : {}),
-    maximumSignificantDigits: 21,
+    ...EXACT,
   }).format(value);
+}
+
+/** A number that a sentence counts with, as a message argument. */
+export function amount(value: number): Amount {
+  return new Amount(value, formatNumber(value), EXACT);
 }
 
 /** A size in pixels, a position or a rate: no thousands separator. */
 export function formatPlainNumber(value: number): string {
-  return new Intl.NumberFormat(formattingLocale, { useGrouping: false, maximumSignificantDigits: 21 }).format(value);
+  return new Intl.NumberFormat(formattingLocale, { useGrouping: false, ...EXACT }).format(value);
 }
 
 /** Names one after the other, with the separators of the language of the text. */

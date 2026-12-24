@@ -3,7 +3,7 @@
   import LoadMeter from '../../../components/LoadMeter.svelte';
   import SettingsCard from '../../../components/SettingsCard.svelte';
   import SettingsExpander from '../../../components/SettingsExpander.svelte';
-  import { t } from '../../../i18n.svelte';
+  import { amount, t } from '../../../i18n.svelte';
   import type { Scenario } from '../../../exploration/scenarios';
   import { percent, readingText } from '../measurements';
 
@@ -21,12 +21,12 @@
   <div class="utilization">
     <div class="summary">
       <strong>{readingText(processor.state, percent)}</strong>
-      <span>{t('exploration-cpu-topology', { cores: topology.length, threads: topology.flat().length })}</span>
+      <span>{t('exploration-cpu-topology', { cores: amount(topology.length), threads: amount(topology.flat().length) })}</span>
     </div>
     {#each processor.groups as { kind, cores } (kind)}
       <div class="group">
         <h3>{t('exploration-cpu-' + kind)}</h3>
-        <p>{t('exploration-cpu-topology', { cores: cores.length, threads: cores.flat().length })}</p>
+        <p>{t('exploration-cpu-topology', { cores: amount(cores.length), threads: amount(cores.flat().length) })}</p>
         {#if processor.state.state === 'fresh'}
           <ol class="cores" aria-label={t('exploration-cpu-' + kind)}>
             {#each cores as threads, index (index)}

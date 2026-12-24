@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { FluentBundle, FluentResource } from '@fluent/bundle';
-import { canonicalTag, catalogSources, directionOf, isolated, languageName, matchLanguage, orderLanguages } from '../src/languages.ts';
+import { Amount, canonicalTag, catalogSources, directionOf, EXACT, isolated, languageName, matchLanguage, orderLanguages } from '../src/languages.ts';
 import { catalogs, languages } from './catalogs.mjs';
 import { createLanguages } from './geometry/languages.mjs';
 
@@ -50,6 +50,18 @@ test('a plural form that English does not have is chosen from a number, not from
   const { value } = bundle.getMessage('m');
   assert.equal(bundle.formatPattern(value, { n: 3 }), 'few');
   assert.equal(bundle.formatPattern(value, { n: '3' }), 'other');
+
+  bundle.addResource(new FluentResource('p = { $n ->\n    [few] { $n } punkty\n   *[many] { $n } punktów\n}'));
+  const points = bundle.getMessage('p').value;
+  const shown = (value, text) => bundle.formatPattern(points, { n: new Amount(value, text, EXACT) }).replace(/[\u2068\u2069]/g, '');
+  assert.equal(shown(1234, '1 234'), '1 234 punkty', 'the form from the number, the text as given');
+  assert.equal(shown(5, '5'), '5 punktów');
+
+  const english = new FluentBundle('en', { useIsolating: false });
+  english.addResource(new FluentResource('p = { $n ->\n    [0] none\n    [one] { $n } point\n   *[other] { $n } points\n}'));
+  for (const [value, expected] of [[0, 'none'], [1, '1 point'], [-1, '-1 point'], [1.0001, '1.0001 points'], [0.25, '0.25 points']]) {
+    assert.equal(english.formatPattern(english.getMessage('p').value, { n: new Amount(value, String(value), EXACT) }), expected);
+  }
 });
 
 test('a translated name inside a translated sentence is no defect of the pseudo-languages', () => {

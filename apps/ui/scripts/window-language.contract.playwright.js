@@ -17,6 +17,13 @@ async (page) => {
     const shown = await show(tag);
     expect(shown === expected, `${tag} shows ${expected} (${shown})`);
   }
+  const counted = await page.evaluate(async () => {
+    const { amount, setLocale } = await import('/src/i18n.svelte.ts');
+    setLocale('en');
+    const number = amount(1.0001);
+    return `${number} ${number.opts.maximumSignificantDigits}`;
+  });
+  expect(counted === '1.0001 21', `a counted number keeps its digits for its plural form (${counted})`);
   const list = await page.evaluate(async () => {
     const { formatList, setLocale } = await import('/src/i18n.svelte.ts');
     setLocale('en');
