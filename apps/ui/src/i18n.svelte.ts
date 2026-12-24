@@ -1,7 +1,7 @@
-import { FluentBundle, FluentResource, type FluentVariable } from '@fluent/bundle';
+import { FluentBundle, FluentResource } from '@fluent/bundle';
 import { Amount, canonicalTag, catalogSources, directionOf, EXACT, isolated, matchLanguage, orderLanguages } from './languages';
 
-type MessageArgs = Record<string, FluentVariable>;
+type MessageArgs = Record<string, string | number | Amount>;
 
 const files = import.meta.glob<string>(
   '../../../locales/*/{ui,status,general,keep-awake-settings,tiers,monitors,lighting}.ftl',

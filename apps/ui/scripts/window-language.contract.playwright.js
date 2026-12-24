@@ -17,6 +17,18 @@ async (page) => {
     const shown = await show(tag);
     expect(shown === expected, `${tag} shows ${expected} (${shown})`);
   }
+  const counted = await page.evaluate(async () => {
+    const { amount } = await import('/src/i18n.svelte.ts');
+    const number = amount(1.0001);
+    return `${number} ${number.opts.maximumSignificantDigits}`;
+  });
+  expect(counted === '1.0001 21', `a counted number keeps its digits for its plural form (${counted})`);
+  const list = await page.evaluate(async () => {
+    const { formatList, setLocale } = await import('/src/i18n.svelte.ts');
+    setLocale('en');
+    return formatList(['A (1)', 'B']);
+  });
+  expect(list === '\u2068A (1)\u2069, \u2068B\u2069', `each name of a list is isolated (${list})`);
   // An English text in a French page, where a message is missing, is no text of the pseudo-language.
   const fallback = await page.evaluate(async () => {
     const { createBundle, resolve, setLocale, setPseudoLanguage } = await import('/src/i18n.svelte.ts');

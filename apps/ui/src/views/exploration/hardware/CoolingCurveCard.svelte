@@ -177,7 +177,7 @@
       <ul class="member-list" aria-label={t('cooling-curve-members-list', { name: displayName })}>
         {#each memberInfos as member (member.id)}
           <li class="member-item" data-driving={drivingCurveId === member.id ? 'true' : undefined}>
-            <span class="member-name" title={member.name}><bdi>{member.name}</bdi></span>
+            <span class="member-name" dir="auto" title={member.name}>{member.name}</span>
             <span class="member-value u-tabular">
               {member.percent !== null
                 ? t('cooling-unit-percent', { value: formatNumber(Math.round(member.percent * 10) / 10) })
@@ -431,8 +431,11 @@
     }
   }
 
+  /* The name is cut at its own end (dir="auto") and stays at the start of the row. */
   .member-name {
+    justify-self: start;
     min-inline-size: 0;
+    max-inline-size: 100%;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;

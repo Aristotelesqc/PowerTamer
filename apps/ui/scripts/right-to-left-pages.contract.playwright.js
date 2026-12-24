@@ -26,8 +26,7 @@ async (page, { geometry, revision, command, artifactDir } = {}) => {
 
   const routes = await nav.locator('[data-route-id]:visible').evaluateAll((items) => items.map(({ dataset }) => dataset.routeId));
   expect(routes.includes('monitors') && routes.includes('cooling'), `the pages are found (${routes.join(', ')})`);
-  for (const route of routes) {
-    await open(route);
+  const check = async (route) => {
     reports.push(await adapter.run({
       page, scenario: `right-to-left-${route}`, component: 'settings-window', states: [{ name: 'visible' }], subjects: { main, root }, revision, command,
       invariants: [
@@ -36,6 +35,20 @@ async (page, { geometry, revision, command, artifactDir } = {}) => {
       ],
     }));
     await shot(route);
+  };
+  for (const route of routes) {
+    await open(route);
+    await check(route);
+  }
+  // The pages inside Settings have their links in the General page.
+  await open('general');
+  const settings = main.getByRole('navigation');
+  const inner = await settings.locator('[data-route-id]').evaluateAll((items) => items.map(({ dataset }) => dataset.routeId));
+  expect(inner.includes('settings-about'), `the settings pages are found (${inner.join(', ')})`);
+  for (const route of inner.filter((id) => id !== 'general')) {
+    await settings.locator(`[data-route-id="${route}"]`).click();
+    await settings.locator(`[data-route-id="${route}"][aria-current="page"]`).waitFor();
+    await check(route);
   }
 
   await open('cooling');
@@ -48,6 +61,15 @@ async (page, { geometry, revision, command, artifactDir } = {}) => {
     const opened = await turn();
     expect(['0deg', 'none'].includes(opened), `the open ${name} arrow points down (${opened})`);
   }
+  // The pseudo-language turns every sample name, so a long Latin one is written here.
+  const kept = await main.locator('.member-name').first().evaluate((node) => {
+    node.textContent = 'A long Latin name of a curve '.repeat(6);
+    const range = document.createRange();
+    range.setStart(node.firstChild, 0);
+    range.setEnd(node.firstChild, 1);
+    return node.scrollWidth > node.clientWidth && range.getBoundingClientRect().left >= node.getBoundingClientRect().left - 1;
+  });
+  expect(kept, 'a long Latin name keeps its beginning');
   await main.locator('.sparkline-button').first().click();
   const plot = page.locator('.plot-svg');
   await plot.waitFor();
