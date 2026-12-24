@@ -7,7 +7,8 @@ It says nothing about how a page looks, or about the native window.
 
 Measured on 2026-12-24 at commit `6bc0cf6` ([run and logs](https://github.com/Aristotelesqc/PowerTamer/actions/runs/51640924146)),
 with the languages and the Monitors page of `dev`. [Earlier runs](https://github.com/Aristotelesqc/PowerTamer/pull/512) of the
-26 contracts that existed before them gave the same verdicts.
+26 contracts that existed before them gave the same verdicts, except `profiles-monitors` with the fallback font: it passed
+before that merge.
 
 ## Result
 
@@ -18,7 +19,8 @@ with the languages and the Monitors page of `dev`. [Earlier runs](https://github
 
 A contract agrees when it gives the same verdict on both systems and each of its checks has the same status. Two sizes are
 the same when they differ by less than 0.5 px. A contract can also differ in a check of its own, which the third column
-does not count.
+does not count. Nor does it count the 17 checks that `profiles-monitors` did not reach with the fallback font, where it
+stops early. The 29 elements it did not measure there are left out of the last column.
 
 The one that differs with Selawik is `script-fonts`. It checks that Windows draws each script with its own font, so it can
 only pass where those fonts are. It carries the `windows-only` tag, and its result on Linux is always `ADVISORY`: neither a
