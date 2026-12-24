@@ -396,9 +396,9 @@ long on both systems: ask for the few you need with `--only`, since a full run t
 
 A contract whose result depends on the Windows fonts carries the `windows-fonts` tag in `contracts.mjs`. On another
 system, unless Selawik drew its page (below), the runner prints it as `ADVISORY` with what it measured: neither a pass
-nor a failure, and it does not change the exit code. A contract that throws, or whose page raises an
-uncaught error, still fails. `run-summary.json` names the
-system and, for each contract, the fonts that drew its page.
+nor a failure, and it does not change the exit code. A contract that checks something only Windows has carries `windows-only`
+and is always `ADVISORY` elsewhere. A contract that throws, or whose page raises an uncaught error, still fails.
+`run-summary.json` names the system and, for each contract, the fonts that drew its page.
 
 **With Chrome or Chromium on your Linux machine or sandbox**, from the repository root, with the dependencies installed:
 

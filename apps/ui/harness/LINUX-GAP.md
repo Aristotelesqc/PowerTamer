@@ -5,20 +5,24 @@ same commit on GitHub's `windows-latest` and `ubuntu-latest` runners, in Chrome 
 ([#457](https://github.com/Aristotelesqc/PowerTamer/issues/457)). It covers geometry in a browser on simulated data.
 It says nothing about how a page looks, or about the native window.
 
-Measured on 2026-12-24 at commit `53f314b` ([run and logs](https://github.com/Aristotelesqc/PowerTamer/actions/runs/51492460893)).
-Two runs before it, at [`90072fb`](https://github.com/Aristotelesqc/PowerTamer/actions/runs/51487085014) and
-[`282aa6e`](https://github.com/Aristotelesqc/PowerTamer/actions/runs/51489156693), gave the same figures. Every element
-measured on Windows was also measured on Linux.
+Measured on 2026-12-24 at commit `6bc0cf6` ([run and logs](https://github.com/Aristotelesqc/PowerTamer/actions/runs/51640924146)),
+with the languages and the Monitors page of `dev`. [Earlier runs](https://github.com/Aristotelesqc/PowerTamer/pull/512) of the
+26 contracts that existed before them gave the same verdicts.
 
 ## Result
 
 | Linux with | Contracts that agree with Windows | Checks that differ | Elements of the same size |
 | --- | --- | --- | --- |
-| [Selawik](https://github.com/microsoft/Selawik) | 26 of 26 | 0 | 6783 of 7030 (96 %) |
-| its own fallback, DejaVu Sans | 23 of 26 | 6 | 3866 of 7030 (54 %) |
+| [Selawik](https://github.com/microsoft/Selawik) | 30 of 31 | 0 | 6823 of 7071 (96 %) |
+| its own fallback, DejaVu Sans | 25 of 31 | 6 | 3875 of 7042 (55 %) |
 
 A contract agrees when it gives the same verdict on both systems and each of its checks has the same status. Two sizes are
-the same when they differ by less than 0.5 px.
+the same when they differ by less than 0.5 px. A contract can also differ in a check of its own, which the third column
+does not count.
+
+The one that differs with Selawik is `script-fonts`. It checks that Windows draws each script with its own font, so it can
+only pass where those fonts are. It carries the `windows-only` tag, and its result on Linux is always `ADVISORY`: neither a
+pass nor a failure.
 
 **Use Selawik.** The `RenderRail hosts` workflow does by default, and the [UI README](../README.md#contracts-on-linux) says
 how to do it on your machine.
@@ -33,32 +37,37 @@ how to do it on your machine.
 | Component showcase | 94 of 94 | none |
 
 - **Other pages and scenarios differ a little more.** Over every contract of the application, widths differ by up to 2.3 px.
-- **A line can still wrap elsewhere.** It happens only on the Lighting page: in English with text at 200 %, one card is one
-  line (32 px) taller on Linux, and at a width of 600 px another one is 16 px taller. Every check passes on both systems,
-  since the layout absorbs the line.
+- **A line can still wrap elsewhere.** On the Lighting page, in English with text at 200 %, one card is one line (32 px)
+  taller on Linux, and at a width of 600 px another one is 16 px taller. In the drawing of the monitors, in French with text
+  at 200 %, one screen is one line taller. Every check passes on both systems, since the layout absorbs the line.
 - **RenderRail's own interface is not covered.** The workbench asks for `system-ui`, which Chrome on Linux still draws with
   DejaVu Sans. Its contracts agree, but in `harness-workbench` half of the elements have another width, by up to 10.2 px.
 - **Icons are not the real ones.** Linux has no Segoe Fluent Icons, so it draws characters of another font in their place.
 
 ## With the fallback font
 
-DejaVu Sans is wider, so more lines wrap: elements are up to 45 px wider or narrower, and whole pages get longer. Three
-contracts give another verdict, all on the exploratory Cooling page in French, 480 px wide, with text at 200 %:
+DejaVu Sans is wider, so more lines wrap: elements are up to 45 px wider or narrower, and whole pages get longer. Besides
+`script-fonts`, five contracts give another verdict. The first three do so on the exploratory Cooling page in French, 480 px
+wide, with text at 200 %:
 
 | Contract | What differs |
 | --- | --- |
 | `cooling-v2` | the window overflows by 21 px and the page's content by 36 px |
 | `hardware-spaces` | the window overflows by 21 px and the page's content by 36 px |
 | `exploration-scenarios` | the window overflows by 21 px, and the scenario list moves by 32 px when the scenario changes |
+| `component-languages` | from right to left, four lines of text are 2 to 3 px away from the reflection of their place |
+| `profiles-monitors` | the name of a monitor is cut inside a word, and the contract stops there |
 
 They carry the `windows-fonts` tag in [`contracts.mjs`](../scripts/geometry/contracts.mjs). Without Selawik, their result
-on Linux is `ADVISORY`: neither a pass nor a failure.
+on Linux is `ADVISORY` too. `profiles-monitors` is the exception: a contract that stops midway did not measure the rest, so
+it stays a failure.
 
 ## How far to trust it
 
 | Kind of check | On Linux with Selawik |
 | --- | --- |
 | Alignment, containment, overlap, spacing, focus order, states, navigation | Same answer as Windows in every contract |
+| The fonts themselves, by language | None. Windows decides |
 | Exact text width, or the point where a line wraps | A good estimate. Windows decides |
 | Icons, sharpness and look of the text, colors, native window | Not measured. Use Windows |
 
@@ -71,5 +80,6 @@ This is a measurement of one day. A new page or a new contract can depend on fon
 gh workflow run renderrail-hosts.yml --ref <branch> -f compare=true
 ```
 
-If a contract differs with Selawik too, `isAdvisory` in [`run-contracts.mjs`](../scripts/geometry/run-contracts.mjs), which
-trusts any contract drawn with Selawik, no longer holds for it. Change that rule and update this page.
+If a contract differs with Selawik too, look first for a defect in the contract. That is how `right-to-left-pages` was
+found to read an arrow while it was still turning. If it checks something only Windows has, give it the `windows-only` tag,
+and update this page.
