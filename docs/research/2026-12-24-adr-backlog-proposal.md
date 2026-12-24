@@ -1726,5 +1726,6 @@ For the owner only. Nothing is applied from this table.
 
 1. The owner decides whether this file is merged as a dated record or closed unmerged. GitHub issues
    stay the only tracking system.
-2. The plan of #537 (icons) waits for the owner. D3 is decided with #75. ADR 0045 (D1) is accepted;
+2. The owner approved the plan of #537 (icons) on 2026-12-24; its code waits for the open interface
+   pull requests. D3 is decided with #75. ADR 0045 (D1) is accepted;
    its setting (#536) waits for a test on Windows.
