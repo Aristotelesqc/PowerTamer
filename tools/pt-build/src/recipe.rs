@@ -92,7 +92,12 @@ impl Recipe {
         require_rust(&rustc, &pinned.rust)?;
         let node = ask("node", "--version")?;
         require_major("Node.js", &pinned.node, &node)?;
-        let pnpm = ask("pnpm", "--version")?;
+        let pnpm = ask("pnpm", "--version").map_err(|error| {
+            format!(
+                "{error}\nWith Corepack, choose a default version first: corepack install --global pnpm@{}",
+                pinned.pnpm
+            )
+        })?;
         require_major("pnpm", &pinned.pnpm, &pnpm)?;
         let mut lockfiles = BTreeMap::new();
         for path in LOCKFILES {
@@ -113,7 +118,7 @@ impl Recipe {
             msvc: msvc(tools, cache)?,
             windows_sdk: windows_sdk()?,
             lockfiles,
-            settings: settings(source)?,
+            settings: settings(tools, source, cache)?,
         })
     }
 
@@ -239,7 +244,7 @@ fn require_major(name: &str, pinned: &str, found: &str) -> Result<()> {
 }
 
 /// Cargo and pnpm also read settings outside the copy, and they can change the result.
-fn settings(source: &Path) -> Result<BTreeMap<String, String>> {
+fn settings(tools: &Tools, source: &Path, cache: &Path) -> Result<BTreeMap<String, String>> {
     let mut found = BTreeMap::new();
     for (variable, file) in [
         ("USERPROFILE", ".npmrc"),
@@ -253,6 +258,15 @@ fn settings(source: &Path) -> Result<BTreeMap<String, String>> {
                 found.insert(format!("npm/{file}"), hash(&path)?);
             }
         }
+    }
+    // The global settings of npm are beside Node.js.
+    let mut node = tools.command("node", cache)?;
+    node.args(["-p", "process.execPath"]);
+    let path = PathBuf::from(tools::output(node)?)
+        .with_file_name("etc")
+        .join("npmrc");
+    if path.is_file() {
+        found.insert("npm/node/etc/npmrc".into(), hash(&path)?);
     }
     let home = std::env::var_os("CARGO_HOME")
         .map(PathBuf::from)
@@ -297,7 +311,8 @@ fn hash(path: &Path) -> Result<String> {
 /// Whether Cargo settings may name other files (`include`). Says yes too often rather than not
 /// enough: any key that starts with it counts.
 fn includes_files(settings: &str) -> bool {
-    settings.lines().any(|line| {
+    // Cargo skips a byte order mark, which Windows PowerShell writes.
+    settings.trim_start_matches('\u{feff}').lines().any(|line| {
         line.trim_start_matches(|c: char| c.is_whitespace() || matches!(c, '[' | '"' | '\''))
             .starts_with("include")
     })
@@ -441,6 +456,7 @@ pub(crate) mod tests {
             "[net]\nretry = 2\n  include=[\"a\"]",
             "\"include\" = \"a\"",
             "[[include]]\npath = \"a\"",
+            "\u{feff}include = [\"a\"]",
         ] {
             assert!(includes_files(text), "{text}");
         }

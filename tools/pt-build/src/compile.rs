@@ -45,7 +45,7 @@ pub(crate) fn build(
     )?;
     if recipe != prepared.recipe {
         return Err(
-            "a build tool, or pt-build itself, changed since the approval. Run prepare again."
+            "a build tool, a setting or pt-build itself changed since the approval. Run prepare again."
                 .into(),
         );
     }
@@ -59,17 +59,16 @@ pub(crate) fn build(
     let release = target.join("release");
     let interface = source.join("apps").join("ui");
     recipe.require_same_in(tools, &interface)?;
+    // A `pnpm-workspace.yaml` in a folder above would otherwise take over, also in the `pnpm build`
+    // that Tauri starts.
     let command = |name: &str, folder: &Path, args: &[&str]| {
         let mut command = recipe.command(tools, name, folder, &target)?;
-        command.args(args);
+        command
+            .args(args)
+            .env("NPM_CONFIG_WORKSPACE_DIR", &interface);
         tools::run(command)
     };
-    // A `pnpm-workspace.yaml` in a folder above would otherwise take over.
-    command(
-        "pnpm",
-        &interface,
-        &["install", "--ignore-workspace", "--frozen-lockfile"],
-    )?;
+    command("pnpm", &interface, &["install", "--frozen-lockfile"])?;
     command(
         "cargo",
         &source,
