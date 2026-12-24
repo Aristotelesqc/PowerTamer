@@ -22,7 +22,7 @@ const updateActions = [
 const localUpdates = {
   unavailable_reason: 'non_release_build',
   installed: { version: '0.1.0-local', label: 'v0.1.0-local', channel: 'local' },
-  previous: null, phase: 'idle', target: null, progress: null, error_code: null,
+  previous: null, phase: 'idle', target: null, progress: null, error_code: null, refusal_code: null,
   last_checked_at_utc: null, blocked_by: [], can_leave_dev: null, leave_dev_reason: null,
 };
 

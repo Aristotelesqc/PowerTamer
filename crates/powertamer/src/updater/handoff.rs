@@ -33,6 +33,8 @@ use super::{
     stage::{self, VerifyStagedInputs},
     startup, tx,
 };
+#[cfg(powertamer_mock)]
+use crate::mock_gate::LaunchesClosed;
 use crate::{journal::store::JournalWriter, platform::wts, workers::MonitorWorkerPool};
 
 const EXCLUSIVE_RETRY_ATTEMPTS: usize = 5;
@@ -179,6 +181,11 @@ pub(crate) struct PendingUpdaterHandoff {
     /// Re-admits the install with live state, using the rules of its own policy. Run on the
     /// window thread right after the drain fence (ADR 0038 §3 Phase 1 step 5).
     pub(crate) readmit: Box<dyn Fn() -> Result<(), InstallRefusal> + Send>,
+    /// Refuses mock launches until the install is refused or this core exits (ADR 0038 §3
+    /// Phase 1 step 3). Dropped with the payload, so every refusal reopens them; once a
+    /// supervisor runs, its exclusive `update.lock` refuses them instead.
+    #[cfg(powertamer_mock)]
+    pub(crate) mock_launches: LaunchesClosed,
 }
 
 /// Abstraction implemented by the window bridge so the updater worker can trigger an in-process
@@ -194,6 +201,9 @@ pub(crate) struct HandoffContext {
     /// Set while an install drains; fences new monitor jobs (ADR 0038 §3).
     pub(crate) update_draining: Arc<AtomicBool>,
     pub(crate) trigger: Arc<dyn UpdaterQuitTrigger>,
+    /// Closes mock launches, or returns `None` while an installed mock is starting or running.
+    #[cfg(powertamer_mock)]
+    pub(crate) close_mock_launches: Arc<dyn Fn() -> Option<LaunchesClosed> + Send + Sync>,
 }
 
 /// Outcome of Phase 2 lock transfer, prepare, and supervisor spawn on the window thread.
@@ -526,6 +536,13 @@ impl Resident {
                 quit_outcome: None,
             });
         }
+        // Closed before the look-up, and before anything drains (ADR 0038 §3 Phase 1 step 3).
+        #[cfg(powertamer_mock)]
+        let mock_launches = (handoff_ctx.close_mock_launches)().ok_or_else(|| InstallRefusal {
+            error: UpdateError::MockRunning,
+            blocked_by: blocked_by(gates),
+            quit_outcome: None,
+        })?;
         verify(inputs.data_dir, &target.version, inputs.verify_inputs).map_err(|error| {
             InstallRefusal {
                 error,
@@ -553,6 +570,8 @@ impl Resident {
             swap_safe_only: false,
             reply: reply_tx,
             readmit,
+            #[cfg(powertamer_mock)]
+            mock_launches,
         };
         handoff_ctx.trigger.request_updater_quit(pending)?;
         match reply_rx.blocking_recv() {
@@ -639,6 +658,8 @@ fn refuse_before_handoff(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(powertamer_mock)]
+    use {crate::mock_gate::MockGate, std::sync::atomic::Ordering};
 
     #[test]
     fn shared_reacquire_polls_within_its_budget_and_reports_the_cause() {
@@ -776,6 +797,18 @@ mod tests {
         }
     }
 
+    #[cfg(powertamer_mock)]
+    fn mock_launches(
+        gate: &'static MockGate,
+    ) -> Arc<dyn Fn() -> Option<LaunchesClosed> + Send + Sync> {
+        Arc::new(move || gate.close(|| false))
+    }
+
+    #[cfg(powertamer_mock)]
+    fn no_mocks() -> Arc<dyn Fn() -> Option<LaunchesClosed> + Send + Sync> {
+        mock_launches(Box::leak(Box::default()))
+    }
+
     struct StubTrigger {
         result: Mutex<Option<HandoffResult>>,
     }
@@ -852,6 +885,8 @@ mod tests {
                 trigger: Arc::new(StubTrigger {
                     result: Mutex::new(None),
                 }),
+                #[cfg(powertamer_mock)]
+                close_mock_launches: no_mocks(),
             }),
         };
         let (state, _build) = staged_state("1.2.3");
@@ -1203,6 +1238,8 @@ mod tests {
                 trigger: Arc::new(StubTrigger {
                     result: Mutex::new(None),
                 }),
+                #[cfg(powertamer_mock)]
+                close_mock_launches: no_mocks(),
             }),
         };
         let (state, build) = staged_state("1.2.3");
@@ -1268,6 +1305,91 @@ mod tests {
         let _ = fs::remove_dir_all(data);
     }
 
+    #[cfg(powertamer_mock)]
+    #[test]
+    fn a_running_mock_refuses_the_install_before_anything_drains() {
+        let data = temp_dir("mock-running");
+        let exe = data.join("powertamer.exe");
+        fs::write(&exe, b"exe").unwrap();
+        let lock = UpdateLock::open(&data);
+        let gate: &'static MockGate = Box::leak(Box::default());
+
+        /// Checks what the window thread sees, then refuses there.
+        struct WindowThread {
+            gate: &'static MockGate,
+            reached: AtomicBool,
+        }
+        impl UpdaterQuitTrigger for WindowThread {
+            fn request_updater_quit(
+                &self,
+                handoff: PendingUpdaterHandoff,
+            ) -> Result<(), InstallRefusal> {
+                self.reached.store(true, Ordering::Release);
+                assert!(self.gate.begin_launch().is_none());
+                Err(InstallRefusal {
+                    error: UpdateError::InProgress,
+                    blocked_by: blocked_by(handoff.inputs.gates),
+                    quit_outcome: None,
+                })
+            }
+        }
+        let window = Arc::new(WindowThread {
+            gate,
+            reached: AtomicBool::new(false),
+        });
+        let resident = Resident {
+            pool: Weak::new(),
+            journal: Weak::new(),
+            installed_default: true,
+            rolled_back: false,
+            handoff: Some(HandoffContext {
+                lease_slot: Arc::new(Mutex::new(Some(lock.acquire_shared().unwrap()))),
+                update_draining: Arc::new(AtomicBool::new(false)),
+                trigger: window.clone(),
+                close_mock_launches: mock_launches(gate),
+            }),
+        };
+        let (state, build) = staged_state("1.2.3");
+        let install = |verify: fn(&str) -> Result<VerifiedManifest, UpdateError>| {
+            let owned = owned_inputs(&data, &exe, "1.2.3");
+            resident
+                .install_with(
+                    &state,
+                    owned.as_prepare_inputs(),
+                    AutoApplyBaseline {
+                        session_locked: Some(false),
+                        away_or_drowsy: false,
+                        paused_or_disabled_or_yielded: false,
+                    },
+                    |_| false,
+                    |_, version, _| verify(version),
+                )
+                .unwrap_err()
+        };
+
+        // While a mock is open: refused before the payload is read or the window is asked.
+        let mock = gate.begin_launch().unwrap();
+        let refusal = install(|_| panic!("refused before the payload is verified"));
+        assert_eq!(refusal.error, UpdateError::MockRunning);
+        assert!(refusal.blocked_by.is_empty() && refusal.quit_outcome.is_none());
+        assert!(!window.reached.load(Ordering::Acquire));
+        assert_eq!(lock.acquire_exclusive().err(), Some(LockError::Held));
+        assert_eq!(state.target(), Some(&build));
+        drop(mock);
+
+        // Each later refusal reopens mock launches, on the worker and on the window thread.
+        let refusal = install(|_| Err(UpdateError::ChecksumMismatch));
+        assert_eq!(refusal.error, UpdateError::ChecksumMismatch);
+        assert!(gate.begin_launch().is_some());
+        let refusal = install(|version| Ok(fake_verified(version)));
+        assert_eq!(refusal.error, UpdateError::InProgress);
+        assert!(window.reached.load(Ordering::Acquire));
+        assert!(gate.begin_launch().is_some());
+        assert_eq!(state.phase(), Phase::Staged);
+        drop(resident);
+        let _ = fs::remove_dir_all(data);
+    }
+
     #[cfg(windows)]
     #[test]
     fn refused_quit_drain_preserves_shared_lock_and_staged_build() {
@@ -1304,6 +1426,8 @@ mod tests {
                 trigger: Arc::new(StubTrigger {
                     result: Mutex::new(Some(HandoffResult::Refused(refusal.clone()))),
                 }),
+                #[cfg(powertamer_mock)]
+                close_mock_launches: no_mocks(),
             }),
         };
         let (state, build) = staged_state("1.2.3");

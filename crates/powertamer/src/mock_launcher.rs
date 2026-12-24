@@ -2,9 +2,10 @@
 
 use crate::build_info;
 use crate::log::{FieldValue, Logger};
+use crate::mock_gate::{LaunchPermit, LaunchesClosed, MockGate};
 use crate::ui_launcher::{
     allow_foreground_for_child, sibling_ui_args, sibling_ui_exe, try_focus_existing_window,
-    ui_instance_exists,
+    ui_instance_exists, window_is_open,
 };
 use crate::updater::lock::{LockError, UpdateLease};
 use crate::updater::startup::acquire_installed_shared;
@@ -32,6 +33,7 @@ const BUSY_RETRY_TIMEOUT: Duration = Duration::from_secs(2);
 const PROBE_POLL_INTERVAL: Duration = Duration::from_millis(50);
 
 static LAUNCH_CLAIMS: OnceLock<LaunchClaims> = OnceLock::new();
+static GATE: MockGate = MockGate::new();
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct LaunchOutcome {
@@ -43,7 +45,7 @@ enum LaunchFailure {
     Timeout(&'static str),
     Unverified(&'static str),
     Failed(&'static str),
-    /// An install is replacing the files the mock would run from.
+    /// An install is about to replace, or is replacing, the files the mock would run from.
     Updating,
 }
 
@@ -168,6 +170,63 @@ pub(crate) fn launch_mock_in_background(
     }
 }
 
+/// Refuses mock launches until the returned guard is dropped. Returns `None` while an installed
+/// mock core or window is starting or running (ADR 0038 §3).
+pub(crate) fn close_launches() -> Option<LaunchesClosed> {
+    GATE.close(installed_mock_running)
+}
+
+/// Whether a mock core of this folder serves a canonical pipe, or one of its windows is open. It
+/// finds the mocks this core has no handle on: those an earlier core left open, and a window that
+/// a mock reopened from its own tray icon. A worktree or Preview Manager mock with the same tag is
+/// another executable and does not count (ADR 0038 §2).
+fn installed_mock_running() -> bool {
+    let (Some(session), Ok(current_exe)) = (windows_pipe::session_id(), std::env::current_exe())
+    else {
+        return false;
+    };
+    let core_exe = sibling_core_exe(&current_exe);
+    let ui_exe = sibling_ui_exe(&current_exe);
+    [MockProfile::Conformance, MockProfile::Exploratory]
+        .into_iter()
+        .any(|profile| {
+            let target = PipeTarget::Mock(canonical_tag(profile), profile);
+            window_is_open(&target, &ui_exe)
+                || windows_pipe::resolve_pipe_name(&target, Some(session))
+                    .is_ok_and(|pipe_name| serves_pipe(&core_exe, &pipe_name))
+        })
+}
+
+/// Whether `core_exe` serves `pipe_name`. A pipe that stays busy counts, since its owner cannot
+/// be read; any other failure leaves the decision to `update.lock`, which an installed mock holds.
+fn serves_pipe(core_exe: &Path, pipe_name: &str) -> bool {
+    let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+    else {
+        return false;
+    };
+    let _context = runtime.enter();
+    let busy_deadline = Instant::now() + BUSY_RETRY_TIMEOUT;
+    loop {
+        match windows_pipe::open(pipe_name) {
+            Ok(pipe) => {
+                let peer = Peer::Server {
+                    expected_image: core_exe,
+                };
+                return windows_pipe::verify_peer(&pipe, peer).is_ok();
+            }
+            Err(err) if err.raw_os_error() == Some(ERROR_PIPE_BUSY as i32) => {
+                if Instant::now() >= busy_deadline {
+                    return true;
+                }
+                std::thread::sleep(PROBE_POLL_INTERVAL);
+            }
+            Err(_) => return false,
+        }
+    }
+}
+
 fn launch_mock_sync(profile: MockProfile, logger: &Logger) -> Option<Option<&'static str>> {
     let Some(session) = windows_pipe::session_id() else {
         logger.warn(
@@ -219,7 +278,14 @@ fn launch_mock_sync(profile: MockProfile, logger: &Logger) -> Option<Option<&'st
         ));
     }
 
-    let acquired = acquire_installed_shared();
+    // Before the lease: an install closes the gate, then drops the core's own lease.
+    // A refused launch does not touch the lock, which that install then needs for itself.
+    let permit = GATE.begin_launch();
+    let acquired = if permit.is_some() {
+        acquire_installed_shared()
+    } else {
+        Ok(None)
+    };
     if let Err(LockError::Io { code }) = &acquired {
         logger.warn(
             "mock_update_lock_failed",
@@ -229,8 +295,8 @@ fn launch_mock_sync(profile: MockProfile, logger: &Logger) -> Option<Option<&'st
             ],
         );
     }
-    let result = installed_lease(acquired).and_then(|lease| {
-        let outcome = run_launch_protocol(session, profile, &core_exe, &ui_exe, logger);
+    let result = admitted(permit, acquired).and_then(|(permit, lease)| {
+        let outcome = run_launch_protocol(session, profile, &core_exe, &ui_exe, &permit, logger);
         // Held until the mock core and its window hold their own (ADR 0028 §4). The core's lease
         // does not cover this: an install drops it, and this thread does not stop for one.
         drop(lease);
@@ -267,14 +333,18 @@ fn launch_mock_sync(profile: MockProfile, logger: &Logger) -> Option<Option<&'st
     })
 }
 
-/// Refuses the launch when the install lock cannot be shared (ADR 0028 §4).
-fn installed_lease(
+/// Refuses the launch while this core installs an update, or when the install lock cannot be
+/// shared (ADR 0028 §4).
+fn admitted(
+    permit: Option<LaunchPermit>,
     acquired: Result<Option<UpdateLease>, LockError>,
-) -> Result<Option<UpdateLease>, LaunchFailure> {
-    acquired.map_err(|error| match error {
-        LockError::Held => LaunchFailure::Updating,
-        LockError::Io { .. } => LaunchFailure::Failed("update_lock"),
-    })
+) -> Result<(LaunchPermit, Option<UpdateLease>), LaunchFailure> {
+    let permit = permit.ok_or(LaunchFailure::Updating)?;
+    match acquired {
+        Ok(lease) => Ok((permit, lease)),
+        Err(LockError::Held) => Err(LaunchFailure::Updating),
+        Err(LockError::Io { .. }) => Err(LaunchFailure::Failed("update_lock")),
+    }
 }
 
 fn run_launch_protocol(
@@ -282,6 +352,7 @@ fn run_launch_protocol(
     profile: MockProfile,
     core_exe: &Path,
     ui_exe: &Path,
+    permit: &LaunchPermit,
     logger: &Logger,
 ) -> Result<LaunchOutcome, LaunchFailure> {
     let runtime = tokio::runtime::Builder::new_current_thread()
@@ -304,8 +375,12 @@ fn run_launch_protocol(
                         spawn_detached_with_breakaway(core_exe, &core_args, logger, "mock_core")
                             .map_err(|_| LaunchFailure::Failed("core_spawn"))?;
                     breakaway_limited |= core_limited;
-                    wait_for_verified_mock(&mut child, &pipe_name, core_exe, session, profile)
-                        .await?;
+                    let ready =
+                        wait_for_verified_mock(&mut child, &pipe_name, core_exe, session, profile)
+                            .await;
+                    // A core that failed to answer in time still runs from this folder.
+                    permit.track(child);
+                    ready?;
                     false
                 }
             };
@@ -322,7 +397,9 @@ fn run_launch_protocol(
         breakaway_limited |= ui_limited;
         wait_for_started_ui(&mut ui_child, || ui_instance_exists(&target)).await;
         // A window that finds another one open, or an install under way, ends with success.
-        if matches!(ui_child.try_wait(), Ok(Some(status)) if !status.success()) {
+        let exited_early = matches!(ui_child.try_wait(), Ok(Some(status)) if !status.success());
+        permit.track(ui_child);
+        if exited_early {
             return Err(LaunchFailure::Failed("ui_exited_early"));
         }
         Ok(LaunchOutcome { breakaway_limited })
@@ -584,15 +661,78 @@ mod tests {
 
     #[test]
     fn an_install_in_progress_refuses_the_launch_with_its_own_message() {
-        assert!(installed_lease(Ok(None)).unwrap().is_none());
-        let updating = installed_lease(Err(LockError::Held)).err().unwrap();
+        let gate: &'static MockGate = Box::leak(Box::default());
+        assert!(admitted(gate.begin_launch(), Ok(None)).is_ok());
+        let closed = gate.close(|| false).unwrap();
+        assert_eq!(
+            admitted(gate.begin_launch(), Ok(None)).err(),
+            Some(LaunchFailure::Updating)
+        );
+        drop(closed);
+        let updating = admitted(gate.begin_launch(), Err(LockError::Held))
+            .err()
+            .unwrap();
         assert_eq!(updating, LaunchFailure::Updating);
         assert_eq!(updating.reason(), "update_in_progress");
         assert_eq!(updating.notice_key(), "tray-mock-status-launch-updating");
-        let broken = installed_lease(Err(LockError::Io { code: 5 }))
+        let broken = admitted(gate.begin_launch(), Err(LockError::Io { code: 5 }))
             .err()
             .unwrap();
         assert_eq!(broken, LaunchFailure::Failed("update_lock"));
+    }
+
+    /// Serves a pipe from a copy of this test program named `powertamer.exe`, as an installed
+    /// mock core does.
+    #[test]
+    fn only_a_mock_core_from_this_folder_counts_as_installed() {
+        use std::io::{BufRead, BufReader};
+        use std::process::Stdio;
+
+        const PIPE: &str = "POWERTAMER_TEST_MOCK_GATE_PIPE";
+        let image = std::env::current_exe().unwrap();
+        if image.file_name().unwrap() == "powertamer.exe" {
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap();
+            let _context = runtime.enter();
+            let _server = windows_pipe::listen(&std::env::var(PIPE).unwrap(), true).unwrap();
+            println!("fixture-ready");
+            std::thread::sleep(Duration::from_secs(30));
+            return;
+        }
+
+        let id = windows_pipe::new_instance_id().unwrap();
+        let folder = std::env::temp_dir().join(&id);
+        let elsewhere = folder.join("elsewhere");
+        std::fs::create_dir_all(&elsewhere).unwrap();
+        let installed = folder.join("powertamer.exe");
+        let other = elsewhere.join("powertamer.exe");
+        std::fs::copy(&image, &installed).unwrap();
+        std::fs::copy(&image, &other).unwrap();
+        for (serving, expected) in [(&installed, true), (&other, false)] {
+            let name = format!(r"\\.\pipe\PowerTamer.Test.mock-gate.{id}.{expected}");
+            assert!(!serves_pipe(&installed, &name));
+            let mut child = Command::new(serving)
+                .args([
+                    "--exact",
+                    "mock_launcher::tests::only_a_mock_core_from_this_folder_counts_as_installed",
+                    "--nocapture",
+                ])
+                .env(PIPE, &name)
+                .stdout(Stdio::piped())
+                .spawn()
+                .unwrap();
+            let ready = BufReader::new(child.stdout.take().unwrap())
+                .lines()
+                .any(|line| line.unwrap().contains("fixture-ready"));
+            let served = serves_pipe(&installed, &name);
+            child.kill().unwrap();
+            child.wait().unwrap();
+            assert!(ready);
+            assert_eq!(served, expected);
+        }
+        let _ = std::fs::remove_dir_all(folder);
     }
 
     #[test]
