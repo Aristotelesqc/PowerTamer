@@ -155,10 +155,10 @@ actions, keyboard, dismissal, UI Automation and at-most-once dispatch stay as #1
 - The core tries composition, then #171's GDI and DWM renderer, then the classic
   `TrackPopupMenu` menu, with the same items. A renderer may fail only before an action is
   committed, after retiring its popup cleanly, and the core logs the failure stage. A device loss
-  while open dismisses the menu; the next opening starts from composition again. Tests cover the
-  fallback order and at-most-once dispatch across all three.
-  [ADR 0024 §4](0024-tray-menu-composition.md#4-fallback-chain) The ADR 0018 mock tray uses the same
-  renderer. [ADR 0024](0024-tray-menu-composition.md#consequences)
+  while open dismisses the menu; the next opening starts from composition again.
+  [ADR 0024 §4](0024-tray-menu-composition.md#4-fallback-chain) Tests cover the fallback order and
+  at-most-once dispatch across all three. The ADR 0018 mock tray uses the same renderer.
+  [ADR 0024](0024-tray-menu-composition.md#consequences)
 - It uses features of `windows` and `windows-core` (including `Graphics_Effects` and
   `Win32_System_WinRT_Graphics_Direct2D`) and the `windows-numerics` companion already in the lock
   file, no other crate. The implementing pull request names the added features.
