@@ -298,6 +298,6 @@ preview-catalogue-calibration-dialog-purpose = Demande de confirmer ou d’annul
 preview-catalogue-calibration-dialog-use = Exploratoire : seulement pour la calibration ; construite sur Dialog.
 preview-catalogue-calibration-dialog-a11y = Hérite du comportement modal, du titre et de la gestion du focus de Dialog.
 preview-catalogue-icon-purpose = Montre un symbole de la liste commune, dans la couleur du texte qui l’entoure.
-preview-catalogue-icon-use = Dans un composant ou une page qui a besoin d’un symbole SVG : donnez son nom, et laissez le conteneur fixer la taille. Un nouveau dessin va dans la liste, jamais dans le composant qui le montre. Un symbole qu’une page montre déjà avec un caractère de la police de Windows le reste.
+preview-catalogue-icon-use = Dans un composant ou une page qui a besoin d’un symbole SVG : donnez son nom, et laissez le conteneur fixer la taille. Un nouveau dessin va dans la liste, jamais dans le composant qui le montre. Un symbole qu’une page montre déjà sous forme de caractère de la police de Windows reste un caractère.
 preview-catalogue-icon-a11y = Décorative et cachée des technologies d’assistance : le nom vient de la commande ou du texte à côté.
 preview-icons = Icônes par nom
