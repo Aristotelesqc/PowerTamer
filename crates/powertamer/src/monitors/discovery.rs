@@ -11,7 +11,7 @@ pub trait DetailsSink {
     /// False once a newer observation replaced the snapshot. A slow read then has no use.
     fn is_current(&self) -> bool;
 
-    /// WMI did not answer for every monitor that has a live connection.
+    /// WMI did not answer in full, or not for every monitor that has a live connection.
     fn wmi_incomplete(&self, gap: WmiGap);
 }
 
@@ -22,7 +22,7 @@ pub struct WmiGap {
     pub matched: usize,
     /// Rows WMI returned, whichever monitor they name.
     pub rows: usize,
-    /// `HRESULT` of the failed read.
+    /// `HRESULT` of the read, or of the first class, that failed.
     pub error: Option<i32>,
 }
 
@@ -169,9 +169,12 @@ pub mod win32 {
                 return;
             }
             let (readings, error) = match readers::read_wmi(&|| sink.is_current()) {
-                Ok(readings) => (readings, None),
-                Err(error) => (Vec::new(), Some(error.0)),
+                Ok(answer) => (answer.readings, answer.incomplete),
+                Err(error) => (Vec::new(), Some(error)),
             };
+            if !sink.is_current() {
+                return;
+            }
             let mut matched = 0;
             for ((monitor, attribution), detail) in snapshot
                 .monitors
@@ -183,21 +186,22 @@ pub mod win32 {
                 else {
                     continue;
                 };
-                // Without an answer, what WMI said before still stands.
+                // Without a whole answer, what WMI said before still stands where it is silent now.
                 facts.wmi_pending = error.is_some();
-                if let Some(device_id) = device_instance_id(&monitor.resource_id)
+                if !readings.is_empty()
+                    && let Some(device_id) = device_instance_id(&monitor.resource_id)
                     && let Some(reading) = wmi_reading(&readings, &device_id, monitor, attribution)
                 {
                     facts.add_wmi(attribution, reading);
                     matched += 1;
                 }
             }
-            if matched < expected && sink.is_current() {
+            if matched < expected || error.is_some() {
                 sink.wmi_incomplete(WmiGap {
                     expected,
                     matched,
                     rows: readings.len(),
-                    error,
+                    error: error.map(|error| error.0),
                 });
             }
             sink.publish(details);

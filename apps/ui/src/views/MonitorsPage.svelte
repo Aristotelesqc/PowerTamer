@@ -15,7 +15,7 @@
   import Select from '../components/Select.svelte';
   import SettingsCard from '../components/SettingsCard.svelte';
   import SettingsExpander from '../components/SettingsExpander.svelte';
-  import { t } from '../i18n.svelte';
+  import { formatNumber, formatPlainNumber, t } from '../i18n.svelte';
   import type { PatchSetting, SectionSnapshot } from '../section-client';
   import { betterResolution, higherRefresh, type Connection, type Hdr } from './monitor-facts';
   import {
@@ -75,20 +75,22 @@
   const hdrKeys: Record<Hdr, string> = {
     on: 'monitors-hdr-on', available: 'monitors-hdr-available', off: 'monitors-hdr-off', unsupported: 'monitors-hdr-unsupported',
   };
-  // Known facts only; numbers go in as text so Fluent applies no grouping.
+  // Known facts only.
   const dimensions = (width: number, height: number) =>
-    t('monitors-dimensions', { width: String(width), height: String(height) });
+    t('monitors-dimensions', { width: formatPlainNumber(width), height: formatPlainNumber(height) });
+  // The number chooses the plural form, and its regional text is what the message shows (ADR 0010).
+  const counted = (count: number) => ({ count, number: formatNumber(count) });
   const diagonal = (item: Monitor) => item.physical_size_mm
     ? Math.round(Math.hypot(item.physical_size_mm.width, item.physical_size_mm.height) / 25.4) : 0;
   const summaryOf = (item: Monitor) => {
     const mode = item.desktop_mode;
     return [
-      diagonal(item) > 0 ? t('monitors-diagonal', { inches: String(diagonal(item)) }) : '',
+      diagonal(item) > 0 ? t('monitors-diagonal', { inches: formatPlainNumber(diagonal(item)) }) : '',
       mode ? dimensions(mode.width, mode.height) : '',
-      mode?.refresh_hz ? t('monitors-refresh-value', { rate: String(mode.refresh_hz) }) : '',
+      mode?.refresh_hz ? t('monitors-refresh-value', { rate: formatPlainNumber(mode.refresh_hz) }) : '',
       item.facts?.hdr === 'on' ? t('monitors-hdr') : '',
       mode && mode.rotation !== 0 ? t(orientationKeys[mode.rotation]) : '',
-    ].filter(Boolean).join(' · ');
+    ].filter(Boolean);
   };
   // What the monitor can do better is worth a word only when it is not already in use.
   const resolutionOf = ({ facts, desktop_mode: mode }: Monitor): string => {
@@ -100,16 +102,16 @@
   const refreshOf = ({ facts, desktop_mode: mode }: Monitor): string => {
     if (!mode?.refresh_hz) return '';
     const best = facts ? higherRefresh(facts, mode) : undefined;
-    const rate = String(mode.refresh_hz);
-    return best ? t('monitors-refresh-up-to', { rate, best: String(best) }) : t('monitors-refresh-value', { rate });
+    const rate = formatPlainNumber(mode.refresh_hz);
+    return best ? t('monitors-refresh-up-to', { rate, best: formatPlainNumber(best) }) : t('monitors-refresh-value', { rate });
   };
   const manufacturedOf = ({ facts }: Monitor): [string, string] => {
     const date = facts?.manufactured;
     if (!date) return ['', ''];
-    const year = String(date.year);
+    const year = formatPlainNumber(date.year);
     return [
       t(date.model_year ? 'monitors-model-year' : 'monitors-manufactured'),
-      date.week ? t('monitors-manufactured-week', { year, week: String(date.week) }) : year,
+      date.week ? t('monitors-manufactured-week', { year, week: formatPlainNumber(date.week) }) : year,
     ];
   };
   const detailsOf = (item: Monitor): [string, string][] => {
@@ -118,17 +120,17 @@
     const facts = item.facts;
     return ([
       [t('monitors-physical-size'), size ? t('monitors-size-mm', {
-        width: String(Math.round(size.width)), height: String(Math.round(size.height)),
+        width: formatPlainNumber(Math.round(size.width)), height: formatPlainNumber(Math.round(size.height)),
       }) : ''],
       [t('monitors-resolution'), resolutionOf(item)],
       [t('monitors-refresh'), refreshOf(item)],
       [t('monitors-hdr'), facts?.hdr ? t(hdrKeys[facts.hdr]) : ''],
       [t('monitors-color-depth'), facts?.bits_per_color
-        ? t('monitors-color-depth-value', { bits: String(facts.bits_per_color) }) : ''],
+        ? t('monitors-color-depth-value', counted(facts.bits_per_color)) : ''],
       [t('monitors-peak-brightness'), facts?.peak_nits
-        ? t('monitors-peak-brightness-value', { nits: String(Math.round(facts.peak_nits)) }) : ''],
+        ? t('monitors-peak-brightness-value', counted(facts.peak_nits)) : ''],
       [t('monitors-orientation'), mode ? t(orientationKeys[mode.rotation]) : ''],
-      [t('monitors-position'), mode ? t('monitors-position-value', { x: String(mode.x), y: String(mode.y) }) : ''],
+      [t('monitors-position'), mode ? t('monitors-position-value', { x: formatPlainNumber(mode.x), y: formatPlainNumber(mode.y) }) : ''],
       [t('monitors-connection'), facts?.connection ? t(connectionKeys[facts.connection]) : ''],
       [t('monitors-adapter'), item.adapter_name ?? ''],
       manufacturedOf(item),
@@ -216,14 +218,16 @@
   {/if}
   {#if selected}
     <header class="monitor-header">
-      <h2 class="monitor-title">{label(selected)}</h2>
-      {#if summaryOf(selected)}<p class="monitor-summary u-tabular">{summaryOf(selected)}</p>{/if}
+      <h2 class="monitor-title"><bdi>{label(selected)}</bdi></h2>
+      {#if summaryOf(selected).length > 0}
+        <p class="monitor-summary u-tabular">{#each summaryOf(selected) as fact, i (i)}{i > 0 ? ' · ' : ''}<bdi>{fact}</bdi>{/each}</p>
+      {/if}
     </header>
     <SettingsExpander title={t('monitors-details')} expanded={remembered.detailsOpen}
       onRequestExpanded={(value) => { remembered.detailsOpen = value; }}>
       <dl class="facts u-tabular">
-        {#each detailsOf(selected) as [name, value] (name)}
-          <div class="fact"><dt>{name}</dt><dd>{value}</dd></div>
+        {#each detailsOf(selected) as [name, value], i (i)}
+          <div class="fact"><dt>{name}</dt><dd><bdi>{value}</bdi></dd></div>
         {/each}
       </dl>
     </SettingsExpander>

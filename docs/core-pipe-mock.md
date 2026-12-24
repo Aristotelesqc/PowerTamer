@@ -85,7 +85,7 @@ It is `null` until the presentation worker has read the monitor. Every fact is
 | `status` | Meaning |
 | --- | --- |
 | `reported` | Windows or the monitor states the value. |
-| `default` | Windows filled a gap with a standard value: the EDID is missing, invalid or stale, the output is in a clone set, or the EDID states no luminance. It says nothing about the monitor, and the Monitors page does not show it. |
+| `default` | Windows filled a gap with a standard value: the EDID is missing, invalid or stale, the output is in a clone set, or the EDID states no usable luminance in an extension that it declares and whose checksums are right. It says nothing about the monitor, and the Monitors page does not show it. |
 | `estimated` | Derived, or from a source that does not answer the exact question. |
 | `absent` | Not available, or not attributable to one monitor. `value` and `source` are `null`. |
 
@@ -109,7 +109,7 @@ A monitor gets facts only when one active connection leads to it, on the desktop
 discovery, and nothing changed while they were read. WMI rows match by device instance ID and
 model. The fast sources are published first, then WMI, which is given up after 5 seconds or as soon
 as a newer discovery replaces this one. While the topology is unchanged, what WMI said before stays
-until it answers again. The facts that a display change can alter (`bits_per_color`, `color_space`,
+until the class that holds it answers again. The facts that a display change can alter (`bits_per_color`, `color_space`,
 `luminance_nits`, `color_mode`, `hdr_supported`) are `absent` until they are read again. Displays that
 Windows duplicates usually appear in `ambiguous_displays`, without facts; the simulated clone covers
 the case where discovery still separates them. Serial

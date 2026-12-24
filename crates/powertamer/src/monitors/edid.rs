@@ -26,8 +26,7 @@ impl Edid {
     /// Accepts bytes whose base block has the EDID header and a valid checksum.
     pub fn parse(bytes: Vec<u8>) -> Option<Self> {
         let base = bytes.get(..BLOCK_SIZE)?;
-        (base[..8] == HEADER && base.iter().copied().fold(0u8, u8::wrapping_add) == 0)
-            .then_some(Self(bytes))
+        (base[..8] == HEADER && sums_to_zero(base)).then_some(Self(bytes))
     }
 
     /// All bytes Windows returned, extension blocks included.
@@ -115,7 +114,11 @@ impl Edid {
 
     /// Whether a CTA-861 extension holds the HDMI vendor block (OUI 00-0C-03).
     fn has_hdmi_block(&self) -> bool {
-        self.any_cta_block(|tag, body| tag == 3 && body.starts_with(&[0x03, 0x0c, 0x00]))
+        // Also in a damaged extension: the block can only add a doubt about the connection, and a
+        // doubt lowers the confidence in the identity.
+        any_cta_block(self.extensions(), |tag, body| {
+            tag == 3 && body.starts_with(&[0x03, 0x0c, 0x00])
+        })
     }
 
     /// Whether the monitor states its peak luminance, in the HDR static metadata block of CTA-861
@@ -123,56 +126,25 @@ impl Edid {
     /// is a default.
     pub fn states_luminance(&self) -> bool {
         // Extended tag 6; then the transfer functions, the metadata types and the peak luminance.
-        self.any_cta_block(|tag, body| {
+        any_cta_block(self.valid_extensions(), |tag, body| {
             tag == 7 && body.first() == Some(&6) && body.get(3).is_some_and(|&peak| peak != 0)
-        }) || self.any_displayid_block(|tag, body| {
-            // Half floats at 21 (full screen) and 23 (a tenth of it); 0 is unspecified.
-            tag == 0x21 && body.get(21..25).is_some_and(|peaks| peaks != [0; 4])
+        }) || any_displayid_block(self.valid_extensions(), |tag, body| {
+            // Half floats at 21 (full screen) and 23 (a tenth of it).
+            let peaks = body.get(21..25).unwrap_or_default().as_chunks::<2>().0;
+            tag == 0x21 && peaks.iter().any(|&peak| is_luminance(peak))
         })
     }
 
+    /// Every extension block Windows returned, damaged or not.
     fn extensions(&self) -> impl Iterator<Item = &[u8; BLOCK_SIZE]> {
         self.0[BLOCK_SIZE..].as_chunks::<BLOCK_SIZE>().0.iter()
     }
 
-    /// Looks for a CTA-861 data block by its tag and content.
-    fn any_cta_block(&self, found: impl Fn(u8, &[u8]) -> bool) -> bool {
+    /// The extension blocks that the base block counts and whose own checksum is right.
+    fn valid_extensions(&self) -> impl Iterator<Item = &[u8; BLOCK_SIZE]> {
         self.extensions()
-            .filter(|block| block[0] == 0x02 && block[1] >= 3)
-            .any(|block| {
-                // Data blocks run from byte 4 to the timing descriptors: tag and length, content.
-                let mut data = &block[4..usize::from(block[2]).clamp(4, BLOCK_SIZE - 1)];
-                while let Some((&head, rest)) = data.split_first() {
-                    let Some((body, next)) = rest.split_at_checked(usize::from(head & 0x1f)) else {
-                        return false;
-                    };
-                    if found(head >> 5, body) {
-                        return true;
-                    }
-                    data = next;
-                }
-                false
-            })
-    }
-
-    /// Looks for a DisplayID 2 data block by its tag and content.
-    fn any_displayid_block(&self, found: impl Fn(u8, &[u8]) -> bool) -> bool {
-        self.extensions()
-            .filter(|block| block[0] == 0x70 && block[1] >> 4 == 2)
-            .any(|block| {
-                // The section header is 4 bytes; each data block has tag, revision and length.
-                let mut data = &block[5..(5 + usize::from(block[2])).min(BLOCK_SIZE - 1)];
-                while let [tag, _, length, rest @ ..] = data {
-                    let Some((body, next)) = rest.split_at_checked(usize::from(*length)) else {
-                        return false;
-                    };
-                    if found(*tag, body) {
-                        return true;
-                    }
-                    data = next;
-                }
-                false
-            })
+            .take(usize::from(self.0[126]))
+            .filter(|block| sums_to_zero(&block[..]))
     }
 
     /// Red, green, blue and white point as CIE 1931 `x` and `y`, in 1/1024. `None` when the
@@ -215,6 +187,69 @@ impl Edid {
             (mm, None) => mm,
         }
     }
+}
+
+fn sums_to_zero(bytes: &[u8]) -> bool {
+    bytes.iter().copied().fold(0u8, u8::wrapping_add) == 0
+}
+
+/// Whether a half float is a finite value above 0. A display writes 0 or 0x8000 (negative zero)
+/// for a luminance it does not state.
+fn is_luminance(half: [u8; 2]) -> bool {
+    // Positive infinity is 0x7c00; NaN and every negative value come after it.
+    (1..0x7c00).contains(&u16::from_le_bytes(half))
+}
+
+/// Looks for a CTA-861 data block by its tag and content.
+fn any_cta_block<'a>(
+    extensions: impl Iterator<Item = &'a [u8; BLOCK_SIZE]>,
+    found: impl Fn(u8, &[u8]) -> bool,
+) -> bool {
+    extensions
+        .filter(|block| block[0] == 0x02 && block[1] >= 3)
+        .any(|block| {
+            // Data blocks run from byte 4 to the timing descriptors: tag and length, content.
+            let mut data = &block[4..usize::from(block[2]).clamp(4, BLOCK_SIZE - 1)];
+            while let Some((&head, rest)) = data.split_first() {
+                let Some((body, next)) = rest.split_at_checked(usize::from(head & 0x1f)) else {
+                    return false;
+                };
+                if found(head >> 5, body) {
+                    return true;
+                }
+                data = next;
+            }
+            false
+        })
+}
+
+/// Looks for a DisplayID 2 data block by its tag and content.
+fn any_displayid_block<'a>(
+    extensions: impl Iterator<Item = &'a [u8; BLOCK_SIZE]>,
+    found: impl Fn(u8, &[u8]) -> bool,
+) -> bool {
+    extensions
+        .filter(|block| block[0] == 0x70 && block[1] >> 4 == 2)
+        .any(|block| {
+            // The section starts after the extension tag: 4 bytes, the data blocks, a checksum.
+            // The last byte of the extension is not part of it.
+            let end = 5 + usize::from(block[2]);
+            if end >= BLOCK_SIZE - 1 || !sums_to_zero(&block[1..=end]) {
+                return false;
+            }
+            // Each data block has tag, revision and length.
+            let mut data = &block[5..end];
+            while let [tag, _, length, rest @ ..] = data {
+                let Some((body, next)) = rest.split_at_checked(usize::from(*length)) else {
+                    return false;
+                };
+                if found(*tag, body) {
+                    return true;
+                }
+                data = next;
+            }
+            false
+        })
 }
 
 /// The content identifies one unit, so it never reaches a log through `{:?}`.
@@ -459,34 +494,105 @@ mod tests {
 
     #[test]
     fn finds_a_stated_luminance_in_either_kind_of_extension() {
+        let states = |bytes: &[u8]| Edid::parse(bytes.to_vec()).unwrap().states_luminance();
         // Rewrites the vendor block of the fake CTA extension as an HDR block with this peak.
         let cta = |peak| {
             let mut bytes = FakeEdid::default().hdmi_bytes([6, 5, 1]);
             (bytes[134], bytes[138]) = (0xe5, peak);
-            Edid::parse(bytes).unwrap().states_luminance()
+            seal(&mut bytes[128..]);
+            bytes
         };
-        assert!(cta(120));
-        assert!(!cta(0));
-        assert!(!parse(&FakeEdid::default()).states_luminance());
+        assert!(states(&cta(120)));
+        assert!(!states(&cta(0)));
+        assert!(!states(&FakeEdid::default().bytes()));
 
-        let displayid = |version, tag, length: u8, peak| {
-            let mut bytes = FakeEdid {
-                extension: Some(0),
-                ..FakeEdid::default()
-            }
-            .bytes();
-            bytes[128..131].copy_from_slice(&[0x70, version, 40]);
-            // An unrelated 2-byte block first, then the display parameters.
-            bytes[133..138].copy_from_slice(&[0x20, 0, 2, 1, 1]);
-            bytes[138..141].copy_from_slice(&[tag, 0, length]);
-            bytes[141 + 22] = peak;
-            Edid::parse(bytes).unwrap().states_luminance()
-        };
-        assert!(displayid(0x20, 0x21, 29, 0x5c));
-        assert!(!displayid(0x20, 0x21, 29, 0));
-        assert!(!displayid(0x12, 0x21, 29, 0x5c));
-        assert!(!displayid(0x20, 0x22, 29, 0x5c));
-        assert!(!displayid(0x20, 0x21, 255, 0x5c));
+        let peak = [0x00, 0x5c];
+        let displayid =
+            |version, tag, length, peaks| displayid_bytes(version, tag, length, peaks, 0);
+        assert!(states(&displayid(0x20, 0x21, 29, [peak, [0; 2]])));
+        assert!(!states(&displayid(0x12, 0x21, 29, [peak; 2])));
+        assert!(!states(&displayid(0x20, 0x22, 29, [peak; 2])));
+        assert!(!states(&displayid(0x20, 0x21, 255, [peak; 2])));
+
+        // Zero, "do not use", a negative value, infinity and NaN are not a luminance. One usable
+        // value of the two is enough.
+        for unusable in [0x0000u16, 0x8000, 0xdc00, 0x7c00, 0x7e00, 0xfc00].map(u16::to_le_bytes) {
+            assert!(!states(&displayid(0x20, 0x21, 29, [unusable; 2])));
+            assert!(states(&displayid(0x20, 0x21, 29, [unusable, peak])));
+            assert!(states(&displayid(0x20, 0x21, 29, [peak, unusable])));
+        }
+    }
+
+    /// A DisplayID extension with an unrelated 2-byte block, then `tag` with these two peaks.
+    /// `skew` makes the checksum of the section wrong and leaves the one of the block right.
+    fn displayid_bytes(version: u8, tag: u8, length: u8, peaks: [[u8; 2]; 2], skew: u8) -> Vec<u8> {
+        let mut bytes = FakeEdid {
+            extension: Some(0),
+            ..FakeEdid::default()
+        }
+        .bytes();
+        let section = &mut bytes[129..];
+        section[..2].copy_from_slice(&[version, 40]);
+        section[4..9].copy_from_slice(&[0x20, 0, 2, 1, 1]);
+        section[9..12].copy_from_slice(&[tag, 0, length]);
+        section[12 + 21..12 + 25].copy_from_slice(peaks.as_flattened());
+        let sum = section[..44].iter().copied().fold(0u8, u8::wrapping_add);
+        section[44] = skew.wrapping_sub(sum);
+        bytes[128] = 0x70;
+        seal(&mut bytes[128..]);
+        bytes
+    }
+
+    #[test]
+    fn a_damaged_or_undeclared_extension_states_no_luminance() {
+        let parse = |bytes: &[u8]| Edid::parse(bytes.to_vec()).unwrap();
+        let mut cta = FakeEdid::default().hdmi_bytes([6, 5, 1]);
+        (cta[134], cta[138]) = (0xe5, 120);
+        seal(&mut cta[128..]);
+        let displayid = displayid_bytes(0x20, 0x21, 29, [[0x00, 0x5c]; 2], 0);
+        for valid in [&cta, &displayid] {
+            assert!(parse(valid).states_luminance());
+
+            // A changed byte anywhere breaks the checksum of the block.
+            let mut damaged = valid.clone();
+            damaged[250] ^= 1;
+            assert!(!parse(&damaged).states_luminance());
+            // The facts of the base block do not depend on it.
+            assert_eq!(parse(&damaged).product(), 0x5678);
+            assert_eq!(parse(&damaged).text_serial().as_deref(), Some("unit-a"));
+
+            // The base block counts no extension, or a first one that is another block.
+            let mut undeclared = valid.clone();
+            undeclared[126] = 0;
+            seal(&mut undeclared);
+            assert!(!parse(&undeclared).states_luminance());
+            let mut second = valid.clone();
+            second.splice(128..128, [0; 128]);
+            assert!(!parse(&second).states_luminance());
+            second[126] = 2;
+            seal(&mut second);
+            assert!(parse(&second).states_luminance());
+        }
+
+        let wrong_section = displayid_bytes(0x20, 0x21, 29, [[0x00, 0x5c]; 2], 1);
+        assert!(!parse(&wrong_section).states_luminance());
+        // A section that would run over the checksum of the block.
+        for length in [122, 255] {
+            let mut long = displayid.clone();
+            long[130] = length;
+            seal(&mut long[128..]);
+            assert!(!parse(&long).states_luminance());
+        }
+    }
+
+    #[test]
+    fn a_damaged_extension_can_still_raise_a_doubt_about_the_signal() {
+        let mut damaged = FakeEdid::default().hdmi_bytes(HDMI_OUI);
+        damaged[250] ^= 1;
+        assert_eq!(
+            Edid::parse(damaged).unwrap().signal_family(),
+            Some(SignalFamily::Tmds)
+        );
     }
 
     #[test]

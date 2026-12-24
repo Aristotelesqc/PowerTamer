@@ -67,7 +67,8 @@ export function readFacts(value: unknown): MonitorFacts | null {
     connection: typeof connection === 'string' && connections.has(connection) ? connection as Connection : null,
     hdr: hdr(),
     bits_per_color: positive(known('bits_per_color')?.value),
-    peak_nits: positive(record(known('luminance_nits')?.value)?.max),
+    // In whole nits: a peak that rounds to 0 is not one.
+    peak_nits: positive(Math.round(positive(record(known('luminance_nits')?.value)?.max) ?? 0)),
     manufactured: year ? { year, week: positive(date?.week), model_year: date?.model_year === true } : null,
     preferred_mode: listedMode(listed?.preferred),
     listed_modes: Array.isArray(listed?.modes)

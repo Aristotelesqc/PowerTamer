@@ -216,7 +216,7 @@ pub struct MonitorFacts {
     pub luminance: Fact<Luminance>,
     pub color_mode: Fact<ColorMode>,
     pub hdr_supported: Fact<bool>,
-    /// WMI has not answered for this observation, or failed to. Not published.
+    /// WMI has not answered in full for this observation. Not published.
     pub wmi_pending: bool,
 }
 
@@ -932,6 +932,21 @@ mod tests {
         let mut described = edid_facts.clone();
         described.keep_wmi_of(&complete);
         assert_eq!(described.name, edid_facts.name);
+        // One class failed: what the others said is new, and the rest is kept.
+        let mut partial = read();
+        partial.add_wmi(
+            &attribution,
+            &WmiReading {
+                name: Some("Renamed".into()),
+                modes: Vec::new(),
+                size_cm: None,
+                ..wmi()
+            },
+        );
+        partial.keep_wmi_of(&complete);
+        assert_eq!(value(&partial.name).as_deref(), Some("Renamed"));
+        assert_eq!(partial.listed_modes, complete.listed_modes);
+        assert_eq!(partial.physical_size, complete.physical_size);
         // An answer without a fact is final.
         let mut answered = read();
         answered.wmi_pending = false;

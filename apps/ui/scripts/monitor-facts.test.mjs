@@ -26,6 +26,7 @@ test('facts that are not read yet, absent, default or malformed are unknown', ()
   assert.deepEqual(readFacts({}), nothing);
   assert.deepEqual(readFacts({ connection: absent, color_mode: absent, bits_per_color: absent, listed_modes: absent }), nothing);
   assert.deepEqual(readFacts({ bits_per_color: fact(8, 'default'), luminance_nits: fact({ max: 270 }, 'default') }), nothing);
+  assert.deepEqual(readFacts({ luminance_nits: fact({ max: 0.4 }) }), nothing);
   assert.deepEqual(readFacts({
     connection: fact('future_port'), bits_per_color: fact('8'), luminance_nits: fact(null), manufacture_date: fact({ year: 0 }),
     listed_modes: fact({ preferred: { width: 0, height: 1080 }, modes: [null, { width: 1920 }] }), color_mode: fact('future'),

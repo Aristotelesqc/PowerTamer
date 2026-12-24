@@ -82,6 +82,11 @@ export function formatNumber(value: number, unit?: 'second' | 'minute' | 'hour' 
   }).format(value);
 }
 
+/** A size in pixels, a position or a rate: no thousands separator. */
+export function formatPlainNumber(value: number): string {
+  return new Intl.NumberFormat(formattingLocale, { useGrouping: false, maximumSignificantDigits: 21 }).format(value);
+}
+
 export function formatDuration(seconds: number): string {
   if (seconds > 0 && seconds % 3600 === 0) return formatNumber(seconds / 3600, 'hour');
   if (seconds > 0 && seconds % 60 === 0) return formatNumber(seconds / 60, 'minute');

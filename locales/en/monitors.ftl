@@ -33,9 +33,15 @@ monitors-hdr-available = Available, turned off
 monitors-hdr-off = Off
 monitors-hdr-unsupported = Not supported
 monitors-color-depth = Color depth
-monitors-color-depth-value = { $bits } bits per channel
+monitors-color-depth-value = { $count ->
+    [one] { $number } bit per channel
+   *[other] { $number } bits per channel
+}
 monitors-peak-brightness = Peak brightness
-monitors-peak-brightness-value = { $nits } nits
+monitors-peak-brightness-value = { $count ->
+    [one] { $number } nit
+   *[other] { $number } nits
+}
 monitors-connection = Connection
 monitors-connection-vga = VGA
 monitors-connection-dvi = DVI

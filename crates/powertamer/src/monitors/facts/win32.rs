@@ -22,8 +22,9 @@ use windows::Win32::System::Variant::{
     VariantToInt32, VariantToStringAlloc,
 };
 use windows::Win32::System::Wmi::{
-    IWbemClassObject, IWbemLocator, IWbemServices, WBEM_FLAG_CONNECT_USE_MAX_WAIT,
-    WBEM_FLAG_FORWARD_ONLY, WBEM_FLAG_RETURN_IMMEDIATELY, WBEM_S_TIMEDOUT, WbemLocator,
+    IWbemClassObject, IWbemLocator, IWbemServices, WBEM_E_INVALID_CLASS, WBEM_E_NOT_FOUND,
+    WBEM_E_NOT_SUPPORTED, WBEM_FLAG_CONNECT_USE_MAX_WAIT, WBEM_FLAG_FORWARD_ONLY,
+    WBEM_FLAG_RETURN_IMMEDIATELY, WBEM_S_TIMEDOUT, WbemLocator,
 };
 use windows_core::{BSTR, HRESULT, IUnknown, Interface, PCWSTR, Param, w};
 
@@ -71,13 +72,21 @@ fn text(buffer: &[u16]) -> String {
     String::from_utf16_lossy(&buffer[..end])
 }
 
+/// What WMI said about every monitor it lists.
+#[derive(Default)]
+pub struct WmiAnswer {
+    pub readings: Vec<WmiReading>,
+    /// Why a class did not answer. The facts it holds are then unknown, not absent.
+    pub incomplete: Option<HRESULT>,
+}
+
 const WMI_BUDGET: Duration = Duration::from_secs(5);
 const WMI_ROW_TIMEOUT_MS: i32 = 5_000;
 
 /// Reads the monitor classes on their own thread and waits for a bounded time, because a broken
 /// WMI service can block a connection for minutes. It also gives up as soon as `still_wanted`
 /// says so. One read runs at a time: a leftover one is waited for within the same bounds.
-pub fn read_wmi(still_wanted: &dyn Fn() -> bool) -> Result<Vec<WmiReading>, HRESULT> {
+pub fn read_wmi(still_wanted: &dyn Fn() -> bool) -> Result<WmiAnswer, HRESULT> {
     const STEP: Duration = Duration::from_millis(50);
     static RUNNING: AtomicBool = AtomicBool::new(false);
     struct Running;
@@ -88,6 +97,9 @@ pub fn read_wmi(still_wanted: &dyn Fn() -> bool) -> Result<Vec<WmiReading>, HRES
     }
     let deadline = Instant::now() + WMI_BUDGET;
     let give_up = || Instant::now() >= deadline || !still_wanted();
+    if give_up() {
+        return Err(RPC_E_TIMEOUT);
+    }
     while RUNNING.swap(true, Ordering::AcqRel) {
         if give_up() {
             return Err(RPC_E_TIMEOUT);
@@ -152,12 +164,12 @@ fn connect(namespace: &str) -> windows_core::Result<IWbemServices> {
 }
 
 /// Only the code of an error leaves the apartment: the error itself can hold a COM object.
-fn query_wmi() -> Result<Vec<WmiReading>, HRESULT> {
+fn query_wmi() -> Result<WmiAnswer, HRESULT> {
     let _apartment = ComApartment::enter().map_err(|error| error.code())?;
     read_monitor_classes().map_err(|error| error.code())
 }
 
-fn read_monitor_classes() -> windows_core::Result<Vec<WmiReading>> {
+fn read_monitor_classes() -> windows_core::Result<WmiAnswer> {
     let services = connect(r"root\wmi")?;
 
     // The columns are named so that the serial number is never read.
@@ -179,9 +191,9 @@ fn read_monitor_classes() -> windows_core::Result<Vec<WmiReading>> {
         })
     })
     .collect();
+    let mut incomplete = None;
     let mut join = |query: &str, add: fn(&mut WmiReading, &IWbemClassObject)| {
-        // A missing class only leaves its own facts absent.
-        for row in rows(&services, query).unwrap_or_default() {
+        for row in optional_rows(rows(&services, query), &mut incomplete) {
             if let Some(name) = string(&row, w!("InstanceName"))
                 && let Some(reading) = readings
                     .iter_mut()
@@ -220,7 +232,29 @@ fn read_monitor_classes() -> windows_core::Result<Vec<WmiReading>> {
                 .collect();
         },
     );
-    Ok(readings)
+    Ok(WmiAnswer {
+        readings,
+        incomplete,
+    })
+}
+
+/// The rows of a class that can do without: a class this PC does not have holds no row. Any other
+/// failure goes to `incomplete`, because no row then says nothing.
+fn optional_rows<T>(
+    rows: windows_core::Result<Vec<T>>,
+    incomplete: &mut Option<HRESULT>,
+) -> Vec<T> {
+    const MISSING: [i32; 3] = [
+        WBEM_E_INVALID_CLASS.0,
+        WBEM_E_NOT_FOUND.0,
+        WBEM_E_NOT_SUPPORTED.0,
+    ];
+    rows.unwrap_or_else(|error| {
+        if !MISSING.contains(&error.code().0) {
+            incomplete.get_or_insert(error.code());
+        }
+        Vec::new()
+    })
 }
 
 /// WMI answers only a caller it can impersonate. The setting is per interface proxy, so the
@@ -358,7 +392,8 @@ fn objects(row: &IWbemClassObject, name: PCWSTR) -> Vec<Option<IWbemClassObject>
 }
 
 fn listed_mode(mode: &IWbemClassObject) -> Option<ListedMode> {
-    let number = |name| -> Option<u32> { integer(mode, name)?.try_into().ok() };
+    // WMI hands out an unsigned value as a signed one.
+    let number = |name| integer(mode, name).map(i32::cast_unsigned);
     if integer(mode, w!("IsInterlaced")).unwrap_or(0) != 0 {
         return None;
     }
@@ -381,14 +416,12 @@ mod tests {
         for output in read_outputs() {
             assert!(!output.display_name.is_empty());
         }
-        for reading in read_wmi(&|| true).unwrap_or_default() {
+        for reading in read_wmi(&|| true).unwrap_or_default().readings {
             assert!(!reading.instance_name.is_empty());
             assert!(!reading.model_id.is_empty());
         }
-        // An unwanted read does not wait for WMI.
-        let started = Instant::now();
-        let _ = read_wmi(&|| false);
-        assert!(started.elapsed() < WMI_BUDGET / 2);
+        // An unwanted read does not start.
+        assert_eq!(read_wmi(&|| false).err(), Some(RPC_E_TIMEOUT));
     }
 
     /// Classes that every PC has go through the same connection, query and conversions.
@@ -415,7 +448,7 @@ mod tests {
 
         let systems = rows(
             &services,
-            "SELECT Caption, OSType FROM Win32_OperatingSystem",
+            "SELECT Caption, OSType, MaxNumberOfProcesses, Primary FROM Win32_OperatingSystem",
         )
         .unwrap();
         assert_eq!(systems.len(), 1);
@@ -423,10 +456,38 @@ mod tests {
         // 18 is Windows NT and its successors.
         assert_eq!(integer(&systems[0], w!("OSType")), Some(18));
         assert_eq!(integer(&systems[0], w!("NoSuchColumn")), None);
+        // An unsigned value above the signed range, and a boolean.
+        assert_eq!(
+            integer(&systems[0], w!("MaxNumberOfProcesses")).map(i32::cast_unsigned),
+            Some(u32::MAX)
+        );
+        assert!(integer(&systems[0], w!("Primary")).is_some_and(|primary| primary != 0));
 
         let firmware = rows(&services, "SELECT BiosCharacteristics FROM Win32_BIOS").unwrap();
         assert!(!numbers(&firmware[0], w!("BiosCharacteristics")).is_empty());
 
-        assert!(rows(&services, "SELECT Name FROM PowerTamer_NoSuchClass").is_err());
+        let missing = rows(&services, "SELECT Name FROM PowerTamer_NoSuchClass");
+        assert!(missing.is_err());
+        let mut incomplete = None;
+        assert!(optional_rows(missing, &mut incomplete).is_empty());
+        assert_eq!(incomplete, None);
+    }
+
+    #[test]
+    fn only_a_missing_class_counts_as_an_answer() {
+        let mut incomplete = None;
+        let mut read = |rows: windows_core::Result<Vec<u8>>| {
+            let rows = optional_rows(rows, &mut incomplete);
+            (rows, incomplete)
+        };
+        let failure = |code: i32| Err(HRESULT(code).into());
+        assert_eq!(read(Ok(vec![1])), (vec![1], None));
+        assert_eq!(read(failure(WBEM_E_INVALID_CLASS.0)), (vec![], None));
+        assert_eq!(read(failure(WBEM_E_NOT_SUPPORTED.0)), (vec![], None));
+        // The first failure is kept, and a later class still gives its rows.
+        let timeout = Some(RPC_E_TIMEOUT);
+        assert_eq!(read(Err(RPC_E_TIMEOUT.into())), (vec![], timeout));
+        assert_eq!(read(failure(E_FAIL.0)), (vec![], timeout));
+        assert_eq!(read(Ok(vec![2])), (vec![2], timeout));
     }
 }
