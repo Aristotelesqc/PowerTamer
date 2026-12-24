@@ -782,7 +782,7 @@ mod tests {
             thread.join().unwrap();
             assert!(
                 !ACTIVATED.load(Ordering::Relaxed),
-                "closing activated the window (visible: {visible})"
+                "the window was activated before or while it was closed (visible: {visible})"
             );
         }
 
