@@ -252,7 +252,7 @@ through `-GeometryTest`, against the native mock window:
 |---|---|---|
 | `toggle-switch.contract.playwright.js` (#199) | Switch, On/Off label box and switch inset in its card stay put across Off, busy, On and Off on Keep-awake and Status; EN, FR, 960 and 600 px, 100 % and 200 % text | `settings-pages.html?simulated=true` with `{"fixtureHooks":true}` to hold the write and measure the busy state |
 | `select-card.contract.playwright.js` (#200) | Card, heading, control slot and select bounds and the select's inset stay put across every option that keeps the window language (General language, Tiers away); same matrix | `settings-pages.html?simulated=true` (EN) and `?simulated=true&system=fr` with `{"locales":["fr"]}` |
-| `window-language.contract.playwright.js` | The window opens in the language of its Windows tag, an underscore included, and formats numbers with its region | `settings-pages.html?simulated=true&system=fr_CA` |
+| `window-language.contract.playwright.js` | The window opens in the language of its Windows tag, an underscore included, and formats numbers with its region; a pseudo-language of RenderRail does not reach the English texts of a page in French | `settings-pages.html?simulated=true&system=fr_CA` |
 | `radio-expander.contract.playwright.js` | Tiers: selecting any preset leaves the RadioGroup, each option row and each radio input in place; the Custom-limits expander keeps its header and chevron in place across preset changes and across collapse/expand (the header losing one stroke of height when expanded is a declared exception); same matrix | `settings-pages.html?simulated=true` |
 | `number-input.contract.playwright.js` | Tiers custom limits: an invalid draft (out of range, not a number) moves and resizes nothing: not the header, any input or its cell; frames stay at least 32 px tall. The error line, header note and summary reserve their space (DESIGN.md rule 13) | `settings-pages.html?simulated=true` |
 | `dialog-nav.contract.playwright.js` | Navigation drawer (600 px): menu button at least 40 x 40, drawer inside the viewport, items 36 px tall, left-aligned, not overlapping. "Restore defaults" dialog at every width and text scale: inside the viewport, no overflow, buttons at least 32 px tall, not overlapping, same top edge | `settings-pages.html?simulated=true` |
@@ -310,6 +310,10 @@ pseudo-language: text written in code, or glued to a message. In `en-XA` it also
 glued together. Names that come from the system are the host's `data`. The host formats numbers,
 dates and plurals with its source language; a formatted date or unit is `data` too. An access key
 stays a Latin letter in `ja-XC`. No pseudo-language is offered to users.
+
+PowerTamer declares its languages in `harness/languages.ts`: its catalogs, and the pseudo-languages made
+from the English one when a message is displayed. The workbench offers them for each view; `lab.html` and
+`primitives.html` take `?lang=<tag>`, and `settings-pages.html` takes `?system=<tag>`.
 
 ### Reading reports: digest and comparison
 
@@ -446,15 +450,15 @@ the RenderRail workbench (#323): a full-width toolbar of two fixed rows, a navig
 in its own frame, and a tools panel. It adds:
 
 - a component list that jumps to each section of the primitive preview (`harness/primitives.html`, the same preview as `/?preview=primitives`);
-- a lab ("Lab" view): every component in `src/components` (#456). Each lab entry opens on its **state matrix**: its named states side by side, in light and dark, in the toolbar's language and text size; a switch moves to the **interactive** view, where you toggle its properties and use it (a modal dialog has no matrix and opens in the interactive view). The **guide** beside it gives each component's purpose, when to use it, its accessibility, its versions (the shipped one marked) and what it is built from. The catalogue is `harness/component-catalogue.ts` (guide text in `ui-preview.ftl` as `preview-catalogue-<id>-*`), the lab entries and their states are `harness/lab-components.ts`, and `LabItem.svelte` renders them; `component-catalogue.test.mjs` fails when a component has no entry;
+- a lab ("Lab" view): every component in `src/components` (#456). Each lab entry opens on its **state matrix**: its named states side by side, in light and dark, in the preview's language and text size; a switch moves to the **interactive** view, where you toggle its properties and use it (a modal dialog has no matrix and opens in the interactive view). The **guide** beside it gives each component's purpose, when to use it, its accessibility, its versions (the shipped one marked) and what it is built from. The catalogue is `harness/component-catalogue.ts` (guide text in `ui-preview.ftl` as `preview-catalogue-<id>-*`), the lab entries and their states are `harness/lab-components.ts`, and `LabItem.svelte` renders them; `component-catalogue.test.mjs` fails when a component has no entry;
 - an "Application" view: the real settings pages on the simulated core (`scripts/fixtures/settings-pages.html`) in a named scenario you pick from a list. The fixture's address follows the open page (`?page=`), so an inspection records and reproduces that page; exploratory pages stay out of the address because they open only in an admitted session;
-- preview settings: language, preview theme (system, light, dark), viewport width (fill by default, or 320 to 1280 px)
+- preview settings: language (the catalogs, then the pseudo-languages), preview theme (system, light, dark), viewport width (fill by default, or 320 to 1280 px)
   and height (600 to 1000 px, or fill) and text size (100, 150, 200 %), applied to the real components. The
   viewport always has an explicit size: the fill size is computed as if both panels were open, so showing
   or hiding a panel never resizes the render;
 - independent overlay layers: grid, container bounds and measure (hold Alt over the preview to measure an
   element). With every layer off the overlay leaves the inspected document;
-- a tools theme (system, light, dark) for the workbench only: it never changes the preview's theme;
+- a tools language and a tools theme (system, light, dark) for the workbench only: they never change the preview's;
 - an inspector (#324): switch on "Inspect element" and click an element in the preview. The tools panel
   shows where it was captured, its component (the nearest `data-ui-component` anchor, or none), version,
   which instance it is among the rendered components of the same kind with its name, the components

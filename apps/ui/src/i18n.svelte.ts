@@ -12,8 +12,20 @@ const mockFiles = __PT_EXPLORATION__
   ? import.meta.glob<string>('../../../locales/*/ui-mock.ftl', { eager: true, query: '?raw', import: 'default' })
   : {};
 
+interface PseudoLanguage { tag: string; direction: 'ltr' | 'rtl'; transform: (text: string) => string }
+let pseudo: PseudoLanguage | undefined;
+// The pseudo-language on screen: none while a catalog other than English is shown.
+let shown: PseudoLanguage | undefined;
+
+/** Shows the English messages through a pseudo-language: the development pages only (#483). */
+export function setPseudoLanguage(language: PseudoLanguage | undefined): void {
+  pseudo = language;
+}
+
 export function createBundle(locale: string, source: string): FluentBundle {
-  const bundle = new FluentBundle(locale);
+  const bundle = new FluentBundle(locale, {
+    transform: (text) => (locale === 'en' && shown ? shown.transform(text) : text),
+  });
   const errors = bundle.addResource(new FluentResource(source));
   if (errors.length) console.warn('UI_CATALOG_INVALID', locale, errors);
   return bundle;
@@ -39,8 +51,9 @@ let formattingLocale = $state('en');
 export function setLocale(language: string): void {
   formattingLocale = canonicalTag(language) ?? 'en';
   locale = matchLanguage(formattingLocale, catalogLanguages) ?? 'en';
-  document.documentElement.lang = locale;
-  document.documentElement.dir = 'ltr';
+  shown = locale === 'en' ? pseudo : undefined;
+  document.documentElement.lang = shown?.tag ?? locale;
+  document.documentElement.dir = shown?.direction ?? 'ltr';
 }
 
 export function resolve(bundle: FluentBundle, key: string, args?: MessageArgs): string | undefined {

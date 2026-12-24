@@ -6,13 +6,10 @@
   import './tokens.css';
   import './workbench.css';
   import { tick } from 'svelte';
-  import { createBundle, resolve } from '../src/i18n.svelte';
-  import enSource from '../../../locales/en/ui-preview.ftl?raw';
-  import frSource from '../../../locales/fr/ui-preview.ftl?raw';
-  import enExploration from '../../../locales/en/exploration.ftl?raw';
-  import frExploration from '../../../locales/fr/exploration.ftl?raw';
+  import { languageName } from '../src/languages';
   import { LAB_COMPONENTS, labFor, stateValues, type Control } from './lab-components';
   import { CATALOGUE, catalogueFor } from './component-catalogue';
+  import { catalogOf, LANGUAGES, message, type Language } from './languages';
   import { componentManifest } from '../components.manifest.ts';
   import { CONTRACTS } from '../scripts/geometry/contracts.mjs';
   import { browserScenarios, exploratoryScenarios, scenarioCatalogue } from '../src/scenario-catalogue';
@@ -21,13 +18,13 @@
   import { buildInspectionContext, contractsFor, reproduceCommand } from '../scripts/geometry/inspection-context.mjs';
   import { digest, formatDigest, reportsOf } from '../scripts/geometry/report-digest.mjs';
 
-  let { initialLocale }: { initialLocale: 'en' | 'fr' } = $props();
-  const english = createBundle('en', [enSource, enExploration].join('\n'));
-  const french = createBundle('fr', [frSource, frExploration].join('\n'));
-  let locale = $state<'en' | 'fr'>(initialLocale);
-  function text(key: `preview-${string}` | `exploration-scenario-${string}`): string {
-    return (locale === 'fr' ? resolve(french, key) : undefined) ?? resolve(english, key) ?? key;
-  }
+  let { initialLanguage }: { initialLanguage: Language } = $props();
+  const translated = LANGUAGES.filter(({ pseudo }) => !pseudo);
+  const pseudo = LANGUAGES.filter(({ pseudo }) => pseudo);
+  // The language of the preview, and the workbench's own, as each has its theme.
+  let locale = $state(initialLanguage.tag);
+  let toolsLocale = $state(catalogOf(initialLanguage));
+  const text = (key: `preview-${string}` | `exploration-scenario-${string}`): string => message(toolsLocale, key);
 
   // Panel sizes are fixed so the "fill" viewport is computed as if both panels were
   // open: opening or closing a panel then leaves the viewport size unchanged.
@@ -105,7 +102,7 @@
       component: string; view: 'matrix' | 'interactive'; state?: string; scheme?: 'light' | 'dark';
       props: Record<string, string | number | boolean>;
     };
-    locale: 'en' | 'fr'; previewTheme: string; textScale: number; viewport: { width: number; height: number };
+    locale: string; previewTheme: string; textScale: number; viewport: { width: number; height: number };
   }>();
   const inspectedLab = $derived(inspected?.view === 'lab' ? undefined : labFor(inspected?.description.component?.id));
 
@@ -401,7 +398,7 @@
 <div
   class="rr-workbench"
   data-rr-theme={toolsTheme}
-  lang={locale}
+  lang={toolsLocale}
   bind:this={root}
   style:--rr-panel-start={startOpen ? `${PANEL_START}px` : '0px'}
   style:--rr-panel-end={endOpen ? `${PANEL_END}px` : '0px'}
@@ -429,6 +426,11 @@
       </div>
 
       <div class="rr-toolbar-end">
+        <label class="rr-field">{text('preview-harness-tools-language')}
+          <select bind:value={toolsLocale} data-rr-control="tools-language">
+            {#each translated as { tag } (tag)}<option value={tag} lang={tag}>{languageName(tag)}</option>{/each}
+          </select>
+        </label>
         <label class="rr-field">{text('preview-harness-tools-theme')}
           <select bind:value={toolsTheme} data-rr-control="tools-theme">
             {#each themes as option (option)}
@@ -448,8 +450,10 @@
       <div class="rr-group" role="group" aria-label={text('preview-harness-preview-settings')}>
         <label class="rr-field">{text('preview-harness-language')}
           <select bind:value={locale} data-rr-control="language">
-            <option value="en">English</option>
-            <option value="fr">Français</option>
+            {#each translated as { tag } (tag)}<option value={tag} lang={tag}>{languageName(tag)}</option>{/each}
+            <optgroup label={text('preview-harness-pseudo')}>
+              {#each pseudo as { tag } (tag)}<option value={tag}>{text(`preview-harness-pseudo-${tag.toLowerCase()}`)}</option>{/each}
+            </optgroup>
           </select>
         </label>
         <label class="rr-field">{text('preview-harness-theme')}

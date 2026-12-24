@@ -5,7 +5,8 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { FluentBundle, FluentResource } from '@fluent/bundle';
 import { canonicalTag, catalogSources, languageName, matchLanguage, orderLanguages } from '../src/languages.ts';
-import { languages } from './catalogs.mjs';
+import { catalogs, languages } from './catalogs.mjs';
+import { createLanguages } from './geometry/languages.mjs';
 
 const root = fileURLToPath(new URL('../../..', import.meta.url));
 
@@ -43,6 +44,20 @@ test('a plural form that English does not have is chosen from a number, not from
   const { value } = bundle.getMessage('m');
   assert.equal(bundle.formatPattern(value, { n: 3 }), 'few');
   assert.equal(bundle.formatPattern(value, { n: '3' }), 'other');
+});
+
+test('a translated name inside a translated sentence is no defect of the pseudo-languages', () => {
+  const samples = [['tiers', 'tiers-custom-summary', { preset: 'Balanced', duration: '5 min' }],
+    ['ui', 'ui-draft-value', { value: 'On' }]];
+  for (const { tag, transform, untranslated } of createLanguages().PSEUDO_LANGUAGES) {
+    for (const [file, key, values] of samples) {
+      const bundle = new FluentBundle('en', { transform });
+      bundle.addResource(new FluentResource(readFileSync(new URL(`en/${file}.ftl`, catalogs), 'utf8')));
+      const args = Object.fromEntries(Object.entries(values).map(([name, value]) => [name, /\d/.test(value) ? value : transform(value)]));
+      const text = bundle.formatPattern(bundle.getMessage(key).value, args);
+      assert.deepEqual(untranslated(text, ['5 min']), [], `${tag}: ${text}`);
+    }
+  }
 });
 
 test('catalog files are grouped by language', () => {
