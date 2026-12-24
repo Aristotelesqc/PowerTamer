@@ -31,6 +31,11 @@ New-Item -ItemType Directory -Path $work | Out-Null
 
 function Get-Sha256([string]$Path) { (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash }
 
+# Tauri writes the kind of package into the window it bundles, so the installed one differs there.
+function Read-WithoutPackageKind([string]$Path) {
+    [Text.Encoding]::Latin1.GetString([IO.File]::ReadAllBytes($Path)) -creplace '__TAURI_BUNDLE_TYPE_VAR_...', ''
+}
+
 function Start-Program([string]$Path, [string[]]$Arguments) {
     $start = @{ FilePath = $Path; PassThru = $true }
     if ($Arguments) { $start.ArgumentList = $Arguments }
@@ -57,7 +62,8 @@ function Assert-Installed {
     foreach ($name in $programs.Keys) {
         $path = Join-Path $app $name
         if (-not (Test-Path -LiteralPath $path)) { throw "$name is not installed." }
-        if ((Get-Sha256 $path) -cne (Get-Sha256 (Join-Path $Built $programs[$name]))) {
+        $source = Join-Path $Built $programs[$name]
+        if (-not [string]::Equals((Read-WithoutPackageKind $path), (Read-WithoutPackageKind $source))) {
             throw "The installed $name is not the built one."
         }
     }
@@ -74,8 +80,8 @@ function Test-CoreAnswers {
 
 # Stands in for a pwrtmr command that runs for a chosen number of seconds, then ends with code 7.
 $standIn = Join-Path $work 'stand-in.exe'
-$source = 'public static class P { public static int Main(string[] a) { System.Threading.Thread.Sleep(int.Parse(a[0]) * 1000); return 7; } }'
-powershell.exe -NoProfile -Command "Add-Type -OutputType ConsoleApplication -OutputAssembly '$standIn' -TypeDefinition '$source'"
+$code = 'public static class P { public static int Main(string[] a) { System.Threading.Thread.Sleep(int.Parse(a[0]) * 1000); return 7; } }'
+powershell.exe -NoProfile -Command "Add-Type -OutputType ConsoleApplication -OutputAssembly '$standIn' -TypeDefinition '$code'"
 if ($LASTEXITCODE -ne 0) { throw 'Could not build the stand-in for pwrtmr.' }
 
 Write-Host '1. A new install holds the three programs, and pwrtmr finds the core beside its folder.'
