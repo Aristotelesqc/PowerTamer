@@ -35,18 +35,21 @@ export function readRequest(request) {
     const value = String(request[name] ?? '').trim();
     return [name, value === '' ? initial : value];
   }));
-  const name = /^[a-z0-9]+(-[a-z0-9]+)*$/;
   // One word, so that a file name reads back in one way only.
-  const [state] = list('state', asked.state, /^[a-z0-9]+$/);
+  const [state, ...others] = list('state', asked.state, /^[a-z0-9]+$/);
+  if (others.length) throw new Error('state is one word');
+  // Otherwise these captures would take the names, and the place, of the plain ones.
+  if (state === 'default' && (asked.click || asked.profile || asked.scenario || asked.expand === 'false')) {
+    throw new Error('click, expand, profile and scenario change what is shown: name it with state');
+  }
   const pages = list('pages', asked.pages, /^[a-zA-Z]+$/);
   const languages = list('languages', asked.languages, /^[a-zA-Z]{2,3}(-[a-zA-Z0-9]{2,8})*$/);
   const schemes = list('schemes', asked.schemes, /^(light|dark)$/);
   const widths = list('widths', asked.widths, /^\d{3,4}$/).map(Number);
   const texts = list('text', asked.text, /^(100|125|150|175|200|225)$/).map(Number);
   if (widths.some((width) => width < 320 || width > 3840)) throw new Error('widths go from 320 to 3840');
-  for (const field of ['profile', 'scenario']) {
-    if (asked[field]) list(field, asked[field], name);
-  }
+  if (asked.profile && asked.profile !== 'exploratory') throw new Error('The only profile is exploratory');
+  if (asked.scenario && !/^[a-z0-9]+(-[a-z0-9]+)*$/.test(asked.scenario)) throw new Error('scenario is not valid');
   const shots = pages.flatMap((page) => languages.flatMap((language) => schemes.flatMap((scheme) =>
     widths.flatMap((width) => texts.map((text) => ({
       file: `chrome-${state}-${page}-${language}-${scheme}-${width}${text === 100 ? '' : `-text${text}`}.png`,
@@ -66,9 +69,9 @@ async function take(browser, base, request, shot, path) {
   const context = await browser.newContext({
     viewport: { width: 960, height: 850 }, colorScheme: shot.scheme, reducedMotion: 'reduce',
   });
+  const errors = [];
   try {
     const page = await context.newPage();
-    const errors = [];
     page.on('pageerror', (error) => errors.push(error.message));
     const url = new URL('scripts/fixtures/settings-pages.html', base);
     url.search = new URLSearchParams({
@@ -77,6 +80,9 @@ async function take(browser, base, request, shot, path) {
     }).toString();
     await page.goto(url.href);
     await page.locator('html[data-scenario-applied]').waitFor({ state: 'attached' });
+    // The fixture shows English for a language that the branch does not have.
+    const shown = await page.evaluate(() => document.documentElement.lang);
+    if (shown.toLowerCase() !== shot.language.toLowerCase()) throw new Error(`The page shows ${shown}, not ${shot.language}`);
     const main = page.getByRole('main');
     // The navigation is a drawer on a narrow page, so the page is opened first and narrowed next.
     const route = page.getByRole('navigation').first().locator(`[data-route-id="${shot.page}"]`);
@@ -103,7 +109,9 @@ async function take(browser, base, request, shot, path) {
     }, shot.scheme);
     await page.mouse.move(0, 0);
     await page.screenshot({ path, fullPage: true, scale: 'css', animations: 'disabled' });
-    if (errors.length) throw new Error(`The page raised an error: ${errors[0]}`);
+    if (errors.length) throw new Error('An error came up');
+  } catch (error) {
+    throw errors.length ? new Error(`The page raised an error: ${errors[0]}`, { cause: error }) : error;
   } finally {
     await context.close();
   }
@@ -128,8 +136,7 @@ export async function capture({ uiRoot, outDir, request }) {
       process.stdout.write(`${shot.file}\n`);
     }
     writeFileSync(join(outDir, 'captures.json'), `${JSON.stringify({
-      schema: 'ui-captures/1', browser: browser.version(), platform: process.platform,
-      click: request.click, expand: request.expand, profile: request.profile, scenario: request.scenario, shots: request.shots,
+      schema: 'ui-captures/1', browser: browser.version(), shots: request.shots,
     }, null, 2)}\n`);
   } finally {
     await browser?.close();

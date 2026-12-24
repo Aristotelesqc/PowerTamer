@@ -41,8 +41,8 @@ class PublishTest(unittest.TestCase):
         )
         return directory
 
-    def publish(self, directory, url="https://example.test/1"):
-        return m.publish(directory, self.checkout, 500, COMMIT, url)
+    def publish(self, directory, url="https://example.test/1", request={}):
+        return m.publish(directory, self.checkout, 500, COMMIT, url, request)
 
     def test_adds_the_captures_a_manifest_and_one_index_line(self):
         folder = self.publish(self.captures(FIRST))
@@ -50,17 +50,20 @@ class PublishTest(unittest.TestCase):
         self.assertTrue((folder / FIRST).exists())
         text = (folder / "MANIFEST.md").read_text(encoding="utf-8")
         self.assertIn("Chrome, not the real window", text)
-        self.assertIn(f"| [{FIRST}]({FIRST}) | monitors | default | en | light | 960 px | 100 % |", text)
+        self.assertIn(f"| [{FIRST}]({FIRST}) | monitors | default | en | light | 960 px | 100 % |  | [150.0.1]", text)
         readme = (self.checkout / "README.md").read_text(encoding="utf-8")
         self.assertTrue(readme.startswith("# Shots\n\n## Runs\n\n- [pr-500/0123456/chrome]"))
         self.assertTrue(readme.endswith("- older\n"))
 
     def test_a_second_run_keeps_the_first_one(self):
         self.publish(self.captures(FIRST))
-        folder = self.publish(self.captures(SECOND, browser="151.0"), url="https://example.test/2")
+        folder = self.publish(self.captures(SECOND, browser="151.0"), url="https://example.test/2",
+                              request={"click": "Example 27|Details", "profile": "exploratory", "expand": False})
         text = (folder / "MANIFEST.md").read_text(encoding="utf-8")
-        self.assertIn(f"[{FIRST}]({FIRST}) | monitors | default | en | light | 960 px | 100 % | [150.0.1]", text)
-        self.assertIn(f"[{SECOND}]({SECOND}) | monitors | hdr | ar-XB | dark | 480 px | 200 % | [151.0]", text)
+        self.assertIn(f"[{FIRST}]({FIRST}) | monitors | default | en | light | 960 px | 100 % |  | [150.0.1]", text)
+        self.assertIn(
+            f"[{SECOND}]({SECOND}) | monitors | hdr | ar-XB | dark | 480 px | 200 % "
+            "| click Example 27&#124;Details; profile exploratory; expanders as they are | [151.0]", text)
         readme = (self.checkout / "README.md").read_text(encoding="utf-8")
         self.assertEqual(readme.count("MANIFEST.md"), 1)
 
@@ -82,6 +85,16 @@ class PublishTest(unittest.TestCase):
             with self.subTest(name), self.assertRaises(m.Refused):
                 self.publish(directory)
         self.assertFalse((self.checkout / "pr-500").exists())
+
+    def test_refuses_a_symbolic_link(self):
+        directory = self.captures(FIRST)
+        (directory / FIRST).rename(self.root / "elsewhere.png")
+        (directory / FIRST).symlink_to(self.root / "elsewhere.png")
+        with self.assertRaises(m.Refused):
+            self.publish(directory)
+
+    def test_a_request_adds_no_markup_to_the_manifest(self):
+        self.assertEqual(m.view({"click": "[a](b)\n`c` <d>"}), "click  a (b)  c  &lt;d&gt;")
 
     def test_refuses_a_commit_that_is_not_one(self):
         arguments = [str(self.captures(FIRST)), str(self.checkout), "--pull-request", "500", "--run-url", "x"]

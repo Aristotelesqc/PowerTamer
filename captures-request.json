@@ -1,8 +1,7 @@
 {
-  "pull_request": "503",
-  "state": "rtl",
-  "pages": "status,cooling,monitors,general",
-  "profile": "exploratory",
-  "languages": "ar-XB",
-  "schemes": "light"
+  "pull_request": "500",
+  "state": "sdr",
+  "click": "Example 24",
+  "languages": "en,fr",
+  "widths": "520,960"
 }

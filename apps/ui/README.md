@@ -142,9 +142,10 @@ gh workflow run ui-captures.yml -f pull_request=500 -f state=hdr -f 'click=Examp
 | `pages` | `monitors` | Route IDs: `status`, `tiers`, `keepAwake`, `monitors`, `general`... |
 | `languages` | `en,fr` | Any language of the browser fixture, and its pseudo-languages where the branch has them |
 | `schemes`, `widths`, `text` | `light,dark`, `960`, `100` | Every combination gives one image, 40 at most |
-| `state` | `default` | One word for the file names, when `click` changes what is shown |
+| `state` | `default` | One word for the file names. Required with `click`, `profile`, `scenario` or `expand=false` |
 | `click` | none | Texts to click first, in order, separated by <code>&#124;</code>. They are matched as displayed, so ask for one language at a time when they are translated. |
 | `expand` | `true` | Unfolds the expanders |
+| `profile`, `scenario` | none | `exploratory` for the pages of the preview, and a scenario of `src/scenario-catalogue.ts` whose adapter is `browser` |
 
 The images go to `pr-<number>/<commit>/chrome/` on `ui-screenshots`, with a manifest. They show the browser
 fixture with simulated data in Chrome. They help a visual review and do not replace the native captures that
