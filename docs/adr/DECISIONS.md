@@ -19,7 +19,7 @@ across files.
 - "First official release" replaces the older `v0.1.0` point-in-time wording; "v0.1" still names
   a technical baseline ([ADR 0021 §4](0021-dev-before-first-release.md#4-release-anchored-wording-in-earlier-decisions)).
 
-Last aligned with ADR 0044 (accepted 2026-12-24).
+Last aligned with ADR 0044 and ADR 0045 (both accepted 2026-12-24).
 
 ## ADR status and later changes
 
@@ -39,7 +39,7 @@ marks a change that is accepted but not yet in effect.
 | [0008](0008-process-rules.md) Process rules | accepted | Amended by 0014 and 0015 (§6) |
 | [0009](0009-releases-channels-updater.md) Releases and updater | accepted | Partially superseded by 0007 (Context, §3 helper packaging and trust boundary); partially superseded by 0016 (§3 drain and schema ceilings cover every journal); partially superseded by 0019 (§3 hard safety gate 4); partially superseded and extended by 0021 (§2 activation staging and the tied §1 bump rules, until the first official release; extends §1 build identity and §2 promotions); amended by 0025 (§2 `dev-channel` keeps the latest 10 builds; §3 update modes and user-confirmed downgrade); amended by 0027 (§3 channel switching and signed manifest capabilities); narrowly amended by 0029 (§3 explicit `local` -> signed channel transition waives only `non_release_build` / running-version comparison); amended by 0034 (§3 install directory is the installer's recorded folder, swap limited to `files[]`, package stays the ZIP); amended by 0036 (§3 checks while a build is staged, a refused install keeps it staged, strict `capabilities` identifiers, `update_disk_full` and `update_file_error` for local file failures, `SHA256SUMS.txt` not read by the updater); amended by 0035 (§1 `pwrtmr --version`; §3 `pwrtmr` takes no `update.lock`, step 3 runs the shared quit routine in process, `update_stop=quit_anyway` level); amended by 0038 (§3 resident install: drain and quit routine before the exclusive `update.lock`, shared lease taken back within 5 s or `update_lock_lost`, UI and installed mocks hold a shared lease, non-blocking lock-order exception); partially superseded by 0044 (§3, for a source install only: signature, signed manifest, `local` refusal and running-version comparison; some refusals and gates once its clean stop has failed; `non_release_build` for one confirmed revert from a source build) |
 | [0010](0010-message-catalogs.md) Message catalogs | accepted | Partially superseded by 0043 (Decision, Build-time checks: missing keys, for languages other than English and French; Win32 text, for right-to-left languages only); extended by 0043 (Decision, Catalog and formatting locales: script) |
-| [0011](0011-monitor-capabilities.md) Monitor capabilities | accepted; its replacement and the amendments it makes take effect only once that replacement ships | Extended by 0030 (interactive position-only Windows layout writes via `SetDisplayConfig` under strict recovery admission/dispatch priority and coexistence qualification); partially superseded immediately by 0031 (§1 last bullet second paragraph and §2 storage sentence: Windows facts, read-only per-code VCP probes under separate `probe_consent` and §§3, 5 guards, and local storage; §1 capabilities-string ban widened to high-level calls and user requests; `0xD6`/`0x10` writes, §2 learning, §§3–5, and storage/privacy stand); conditionally partially superseded by 0039, in effect when #464 ships (§1 model table as a source; §2 forced-mode vetoes, v1 intent file meaning and failed evidence save for a forced mode; §3 session risk acceptance replaced by a persistent forced mode; §4 forced Hard off and explicitly enabled pre-timeout Off conditions; §5 timing and migration: before the first release, no build migrates) |
+| [0011](0011-monitor-capabilities.md) Monitor capabilities | accepted; its replacement and the amendments it makes take effect only once that replacement ships | Extended by 0030 (interactive position-only Windows layout writes via `SetDisplayConfig` under strict recovery admission/dispatch priority and coexistence qualification); partially superseded immediately by 0031 (§1 last bullet second paragraph and §2 storage sentence: Windows facts, read-only per-code VCP probes under separate `probe_consent` and §§3, 5 guards, and local storage; §1 capabilities-string ban widened to high-level calls and user requests; `0xD6`/`0x10` writes, §2 learning, §§3–5, and storage/privacy stand); conditionally partially superseded by 0039, in effect when #464 ships (§1 model table as a source; §2 forced-mode vetoes, v1 intent file meaning and failed evidence save for a forced mode; §3 session risk acceptance replaced by a persistent forced mode; §4 forced Hard off and explicitly enabled pre-timeout Off conditions; §5 timing and migration: before the first release, no build migrates) and by 0045, in effect when #464 ships (§4 yield to display requests and presentations, for the pre-timeout Off at lock and the Off after Windows' own display-off only) |
 | [0012](0012-connector-scoped-monitor-recovery.md) Connector-scoped recovery | accepted | Amended by 0019 (Consequences and §2, hardware result and exact-identity follow-up timing) |
 | [0013](0013-collection-layer.md) Collection layer | accepted | Amended by 0008, 0014, 0015 (alignment notes in Context); extended by 0037 (§1 CPU frequency, parking, topology, memory and vendor-neutral GPU sources; §2 signal selection, accepted rate, hardware description) |
 | [0014](0014-profiles.md) Profiles | accepted | Extended by 0015 (registers the `fans` profile type under §§1–5) |
@@ -66,12 +66,13 @@ marks a change that is accepted but not yet in effect.
 | [0036](0036-updater-staged-build-and-capability-names.md) Staged builds and capability names | accepted | Amended by 0038 (§1 checks refused while an install drains, swaps or rolls back); amended by 0044 (§§1–2 a source package is never the staged build) |
 | [0037](0037-processor-graphics-observation.md) Processor and Graphics observation | accepted | Partially superseded and extended by 0040 (§3 telemetry without `signals` refused, `not_listed`, accepted interval per delivered signal, per-signal admission, telemetry stale bound); amended by 0041 (§1 GPU temperature of a hybrid laptop's dedicated adapter that drives no display is withheld per adapter) |
 | [0038](0038-resident-update-lock-transition.md) Resident update lock transition | accepted | Amended by 0044 (§3 package checks in place of the signature and a second way into Phase 2, §5 the script's ordered stop, for a source install only) |
-| [0039](0039-per-instance-monitor-management.md) Per-instance monitor management and user override | accepted; takes effect when #464 ships | — |
+| [0039](0039-per-instance-monitor-management.md) Per-instance monitor management and user override | accepted; takes effect when #464 ships | Partially superseded by 0045, in effect when #464 ships (§4 yields to display requests and presentations, pre-timeout Off at lock only); extended by 0045 (§2 one more setting per monitor and §6 the same setting in the interface and `pwrtmr`, with #536; §3 inhibitor rules for the pre-timeout Off at lock and the Off after Windows' own display-off) |
 | [0040](0040-telemetry-subscriptions.md) Telemetry subscriptions next to a connection's other topics | accepted | — |
 | [0041](0041-hybrid-gpu-temperature.md) GPU temperature on hybrid laptops | accepted | — |
 | [0042](0042-pwrtmr-hardware-and-signals.md) `pwrtmr hardware` and signals on `watch` | accepted | — |
 | [0043](0043-any-script-and-lagging-translations.md) Any script and direction, and translations that may lag | accepted | — |
 | [0044](0044-source-install-through-core.md) Source build installed by the running core | accepted | — |
+| [0045](0045-display-requests-at-lock.md) Display requests at lock | accepted; takes effect when #464 ships, its setting with #536 | — |
 
 ## Process and repository
 
@@ -299,15 +300,29 @@ actions, keyboard, dismissal, UI Automation and at-most-once dispatch stay as #1
   off; a failed save of the force blocks forced writes, a failed evidence save does not. It never
   lifts the capabilities-request ban, the written-code limit, restore and recovery, an
   unresolved prior Off, identity and continuity, one Off per lock with 60 seconds between attempts
-  and a new lock after a core restart, the lease, explicit sleep, console and inhibitor yields,
-  the ADR 0005 journal guards, or the ADR 0031 probe exclusion list and guards
+  and a new lock after a core restart, the lease, explicit sleep, console ownership, the inhibitor
+  rules in force for the Off trigger (next bullet), the ADR 0005 journal guards, or the ADR 0031
+  probe exclusion list and guards
   ([§3](0039-per-instance-monitor-management.md#3-a-forced-mode-overrides-what-was-learned-and-persists)).
   The pre-timeout Off at lock is a separate choice that the user can enable before its wake path
-  is verified; the rest of ADR 0011 §4 holds (no deadline when Never, `probable_local` wake, no
-  Off over an unowned DPMS state). No build migrates anything: a clean install leaves every
+  is verified; the rest of ADR 0011 §4 holds, except its yield to display requests and presentations
+  (next bullet): no deadline when Never, `probable_local` wake, no Off over an unowned DPMS state.
+  No build migrates anything: a clean install leaves every
   monitor to Windows; the owner's installation is set up once by hand, keeping the working build
   if identity, persistence or equivalence cannot be shown, with identifiers off Git; the version 1
   file keeps `opted_in` only for a Hard off choice. [ADR 0039 §§1–7](0039-per-instance-monitor-management.md#decision)
+- **Display requests at lock (in effect when #464 ships, its setting with #536):** on a monitor where
+  the user enabled the pre-timeout Off at lock, that Off is sent even when an application asks to
+  keep the displays on or a presentation runs. The Off that follows Windows' own display-off is not
+  checked against either. Every other new Off still yields to both, and every other veto stays,
+  forced mode or not. The core logs whether a request was seen, not seen or unknown, never the
+  application. A setting per monitor, off by default, makes PowerTamer hold back its own pre-timeout
+  Off while a display request is seen or the state is unknown (presentations are not covered),
+  checking again every 60 seconds while the session is locked and the displays are on; Windows can
+  still turn the displays off. It is offered only once a test on Windows passes, with and without
+  keep-awake (#536); if the test fails, it does not ship and the owner decides again. The owner
+  reopens the default if the capture of #109 contradicts it.
+  [ADR 0045 §§1–6](0045-display-requests-at-lock.md#decision)
 - Recovery first targets the exact instance. Only when it is missing, and only in the resident
   core, may a record that authorizes owned restore permit one connector-scoped On write to exactly
   one live same-model candidate on the recorded adapter and target ID. This is conditional on

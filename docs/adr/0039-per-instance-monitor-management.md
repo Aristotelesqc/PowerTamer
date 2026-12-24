@@ -63,6 +63,11 @@ restart or contradiction, which is the trigger of its hot-plug loop.
 
 ### 2. One choice per monitor, with defaults
 
+*Extended on 2026-12-24 by [ADR 0045](0045-display-requests-at-lock.md#2-a-setting-per-monitor-hold-back-the-off-while-an-application-asks)
+§2 (in effect with #536): one more setting per monitor, off by default, holds back the pre-timeout
+Off at lock while an application asks to keep the displays on, or while that state is unknown. It is
+offered only once a test on Windows passes.*
+
 Each monitor instance, bound to its identity and connection (ADR 0011 §1), has one choice:
 **Leave to Windows**, **Standby** (`0xD6 = 4`) or **Hard off** (`0xD6 = 5`).
 
@@ -93,6 +98,12 @@ Each monitor instance, bound to its identity and connection (ADR 0011 §1), has 
   choice until continuity is established; a returning path alone does not establish it.
 
 ### 3. A forced mode overrides what was learned, and persists
+
+*Extended on 2026-12-24 by [ADR 0045](0045-display-requests-at-lock.md#3-order-between-the-triggers)
+§3 (in effect when #464 ships): it gives "the inhibitor rules in force for the Off trigger" below
+for the pre-timeout Off at lock and for the Off sent when Windows reports its displays off. The first
+ignores display requests and presentations by default (note on §4); the second does not check them
+again. A forced mode does not change the setting of ADR 0045 §2.*
 
 The user can force Standby or Hard off on one monitor through a separate action that names the
 mode, explains physical recovery and asks the user to confirm that the monitor's power button, or
@@ -140,6 +151,11 @@ A forced mode cannot lift, and no setting, developer mode or advanced option lif
 
 ### 4. The pre-timeout Off at lock can be enabled without verified wake
 
+*Partially superseded on 2026-12-24 by [ADR 0045](0045-display-requests-at-lock.md#1-default-the-monitor-turns-off-at-lock-despite-a-display-request)
+§§1–2 (in effect when #464 ships, the setting of §2 with #536): "the yields" below no longer include
+display requests and presentations for the pre-timeout Off at lock, except display requests on a
+monitor where the user turned on the setting of ADR 0045 §2. The other yields stay.*
+
 ADR 0011 §4 makes the pre-timeout Off at lock wait for a controlled loop test and a verified
 locked-session wake event. The user can enable it for one monitor before those are available.
 The interface then says which of the two are missing, that wake at the lock screen may not work,
@@ -182,6 +198,9 @@ and no Off over an unowned DPMS state (the DPMS upgrade is retired).
   loop stays stopped and that recovery works during the pre-timeout gap and after a crash.
 
 ### 6. The interface and the command line expose the same choices
+
+*Extended on 2026-12-24 by [ADR 0045](0045-display-requests-at-lock.md#2-a-setting-per-monitor-hold-back-the-off-while-an-application-asks)
+§2: the Monitors page and `pwrtmr` also expose its setting, once its test on Windows passes (#536).*
 
 The Monitors page and `pwrtmr` (ADR 0035) expose the same actions: the mode, forcing and clearing
 it, wake at lock, the pre-timeout Off and its lead time, the guided-test and cooldown preferences,
