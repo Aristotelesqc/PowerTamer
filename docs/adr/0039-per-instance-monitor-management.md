@@ -152,9 +152,9 @@ A forced mode cannot lift, and no setting, developer mode or advanced option lif
 ### 4. The pre-timeout Off at lock can be enabled without verified wake
 
 *Partially superseded on 2026-12-24 by [ADR 0045](0045-display-requests-at-lock.md#1-default-the-monitor-turns-off-at-lock-despite-a-display-request)
-§§1–2 (in effect when #464 ships): "the yields" below no longer include display requests and
-presentations for the pre-timeout Off at lock, except display requests on a monitor where the user
-turned on the setting of ADR 0045 §2. The other yields stay.*
+§§1–2 (in effect when #464 ships, the setting of §2 with #536): "the yields" below no longer include
+display requests and presentations for the pre-timeout Off at lock, except display requests on a
+monitor where the user turned on the setting of ADR 0045 §2. The other yields stay.*
 
 ADR 0011 §4 makes the pre-timeout Off at lock wait for a controlled loop test and a verified
 locked-session wake event. The user can enable it for one monitor before those are available.

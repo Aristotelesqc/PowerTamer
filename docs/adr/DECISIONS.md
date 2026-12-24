@@ -310,16 +310,17 @@ actions, keyboard, dismissal, UI Automation and at-most-once dispatch stay as #1
   monitor to Windows; the owner's installation is set up once by hand, keeping the working build
   if identity, persistence or equivalence cannot be shown, with identifiers off Git; the version 1
   file keeps `opted_in` only for a Hard off choice. [ADR 0039 §§1–7](0039-per-instance-monitor-management.md#decision)
-- **Display requests at lock (in effect when #464 ships, its setting with #536):** on a monitor where the user enabled the
-  pre-timeout Off at lock, that Off is sent even when an application asks to keep the displays on or
-  a presentation runs. The Off that follows Windows' own display-off is not checked against
-  requests. Every other new Off still yields to them, and every other veto stays, forced mode or
-  not. The core logs whether a request was seen, not seen or unknown, never the application. A
-  setting per monitor, off by default, makes PowerTamer hold back its own pre-timeout Off while a
-  display request is seen or the state is unknown (presentations are not covered), checking again
-  every 60 seconds while the session is locked and the displays are on; Windows can still turn the displays off. It is offered only once
-  a test on Windows passes, with and without keep-awake (#536); if the test fails, it does not ship
-  and the owner decides again. The owner reopens the default if the capture of #109 contradicts it.
+- **Display requests at lock (in effect when #464 ships, its setting with #536):** on a monitor where
+  the user enabled the pre-timeout Off at lock, that Off is sent even when an application asks to
+  keep the displays on or a presentation runs. The Off that follows Windows' own display-off is not
+  checked against either. Every other new Off still yields to both, and every other veto stays,
+  forced mode or not. The core logs whether a request was seen, not seen or unknown, never the
+  application. A setting per monitor, off by default, makes PowerTamer hold back its own pre-timeout
+  Off while a display request is seen or the state is unknown (presentations are not covered),
+  checking again every 60 seconds while the session is locked and the displays are on; Windows can
+  still turn the displays off. It is offered only once a test on Windows passes, with and without
+  keep-awake (#536); if the test fails, it does not ship and the owner decides again. The owner
+  reopens the default if the capture of #109 contradicts it.
   [ADR 0045 §§1–6](0045-display-requests-at-lock.md#decision)
 - Recovery first targets the exact instance. Only when it is missing, and only in the resident
   core, may a record that authorizes owned restore permit one connector-scoped On write to exactly
