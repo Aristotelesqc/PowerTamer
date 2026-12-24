@@ -15,7 +15,7 @@
     action: RunAction;
   } = $props();
   const modeSetting = $derived(snapshot.desired_settings.values.update_mode);
-  const status = $derived(updatesStatus(context, typeof modeSetting?.value === 'string' ? modeSetting.value : undefined));
+  const status = $derived(updatesStatus(context));
   // The mode only changes something once the updater can act on this build.
   const showMode = $derived(context.unavailable_reason === null && !!modeSetting);
   function restriction(actionId: string) {
