@@ -5,7 +5,8 @@ async (page, {
   // While the menu is open, the page keeps at least 29 rem, whatever the text size, and nothing
   // overflows. With text at 100 % the menu folds under 760 px of window. When the menu comes back,
   // after a change of the window or of the text size, the open drawer closes and the focus goes to the
-  // page title. A focus that is already in the page stays there. Runs in the browser fixture (settings-pages.html), and once from right to left.
+  // page title. A focus that is already in the page stays there. Runs in the browser fixture
+  // (settings-pages.html), and once from right to left.
   const main = page.getByRole('main');
   const heading = main.getByRole('heading', { level: 1 });
   const locale = page.locator('[data-setting="locale"]').getByRole('combobox');
