@@ -70,7 +70,7 @@ Parent issues and their open sub-issues (one level deep). The counts come from G
   - [#526](https://github.com/Aristotelesqc/PowerTamer/issues/526) Restore and uninstall report "verified" after the monitor journal was unreadable · backlog · no priority
 
 - [#20](https://github.com/Aristotelesqc/PowerTamer/issues/20) CPU drowsy profile · backlog · p1 · 0/2 sub-issues closed
-  - [#21](https://github.com/Aristotelesqc/PowerTamer/issues/21) Drowsy power plan derived from the user's plan · backlog · p1
+  - [#21](https://github.com/Aristotelesqc/PowerTamer/issues/21) PowerTamer power scheme for the Drowsy tier (ADR 0016 §7) · backlog · p1
   - [#22](https://github.com/Aristotelesqc/PowerTamer/issues/22) Process Lasso detection and coexistence · backlog · p1
 
 - [#23](https://github.com/Aristotelesqc/PowerTamer/issues/23) GPU module (optional, admin) · backlog · p2 · 0/3 sub-issues closed
@@ -458,7 +458,7 @@ Label [area:cpu](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissue
 | --- | --- | --- | --- | --- | --- |
 | [#36](https://github.com/Aristotelesqc/PowerTamer/issues/36) System mutation ownership, rollback and crash recovery | in-progress | p0 | [#11](https://github.com/Aristotelesqc/PowerTamer/issues/11) | — | — |
 | [#20](https://github.com/Aristotelesqc/PowerTamer/issues/20) CPU drowsy profile | backlog | p1 | — | — | — |
-| [#21](https://github.com/Aristotelesqc/PowerTamer/issues/21) Drowsy power plan derived from the user's plan | backlog | p1 | [#20](https://github.com/Aristotelesqc/PowerTamer/issues/20) | — | — |
+| [#21](https://github.com/Aristotelesqc/PowerTamer/issues/21) PowerTamer power scheme for the Drowsy tier (ADR 0016 §7) | backlog | p1 | [#20](https://github.com/Aristotelesqc/PowerTamer/issues/20) | — | — |
 | [#22](https://github.com/Aristotelesqc/PowerTamer/issues/22) Process Lasso detection and coexistence | backlog | p1 | [#20](https://github.com/Aristotelesqc/PowerTamer/issues/20) | — | — |
 | [#40](https://github.com/Aristotelesqc/PowerTamer/issues/40) Persistent per-app process rules and optional Process Lasso migration | backlog | p1 | — | — | — |
 | [#53](https://github.com/Aristotelesqc/PowerTamer/issues/53) Pages, wave 3: CPU and Process Lasso | backlog | p1 | [#27](https://github.com/Aristotelesqc/PowerTamer/issues/27) | — | — |
