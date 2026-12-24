@@ -76,6 +76,14 @@ amendments to ADR 0004, ADR 0005 and ADR 0006 take effect with it):*
   rule that learned records start empty; storage, privacy and redaction; and the Rejected
   section.*
 
+*Partially superseded by [ADR 0045](0045-display-requests-at-lock.md#decision) (accepted
+2026-12-24; takes effect when the mode slice #464 ships):*
+- *Replaced: §4, the yield of new Off actions to display-required and presentation inhibitors, for
+  two triggers only: the pre-timeout Off at lock, which ignores them unless the user turned on that
+  monitor's setting for display requests (ADR 0045 §2, #536), and the Off sent when Windows reports
+  its displays off, where they are not checked again.*
+- *Survives: that yield for every other new Off, locked or not, and everything else in §4.*
+
 ## Decision
 
 ### 1. Discover and identify each monitor

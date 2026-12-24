@@ -1,7 +1,8 @@
 # ADR 0045: At lock, the pre-timeout Off ignores display requests by default, with a setting per monitor
 
-- Status: proposed
+- Status: accepted; takes effect when #464 ships, the setting of §2 with #536
 - Date: 2026-12-24
+- Accepted: 2026-12-24
 - Partially supersedes: [ADR 0011](0011-monitor-capabilities.md#4-apply-authorized-modes-and-recover-owned-changes)
   §4 (the yield of new Off actions to display-required and presentation inhibitors), for two
   triggers only: the pre-timeout Off at lock, and the Off sent when Windows reports its displays
@@ -40,7 +41,7 @@ Three points stayed open there: the order between the triggers when a request ap
 a fresh check just before the command (point 3), and reading a monitor before turning it back on
 (point 4). This ADR proposes an answer to point 2 and, for the setting below, to point 3. The test
 before the setting is offered, counting an unknown state as a request, and the check every 60 seconds
-are proposals too. They become decisions only when the owner accepts them.
+were proposals too. The owner accepted them with this ADR on 2026-12-24.
 
 For the monitors that it manages today (opted in and listed in the model table), the code already
 turns them off at lock without looking at requests, and does not record them at that moment. No ADR
