@@ -91,8 +91,9 @@ request or installation is enabled. The isolated mock never contacts a release s
   `non_release_build` for `local` and `pr` builds, which never update themselves, and
   `module_unimplemented` for the isolated mock on release builds. The resident reports
   `update_unconfigured` when no signing key is compiled in. The service adds
-  `not_installed` for a copy that runs outside its installed folder (ADR 0009 §3, ADR 0034). It
-  is `null` once the updater can act.
+  `not_installed` for a copy that runs outside its installed folder (ADR 0009 §3, ADR 0034), and
+  `install_location_unsupported` for an installed folder on another volume than PowerTamer's data,
+  or one that the user cannot write to (ADR 0034 §1). It is `null` once the updater can act.
 - `observed_context.updates.installed` is the running build: `version` (SemVer), `label` and
   `channel`. `previous` has the same shape for the build kept for a revert, and is `null` when
   there is none.
@@ -104,8 +105,8 @@ request or installation is enabled. The isolated mock never contacts a release s
     download in the other modes).
   - `downloading` and `verifying`: the archive is being fetched, then its signature and hashes
     are checked.
-  - `staged`: the build is verified and staged, and waits for the user (Ask me), or for the hard
-    gates in `blocked_by` (Automatic). Installing it restarts the core.
+  - `staged`: the build is verified and staged, and waits for the user in every mode. Automatic
+    does not install by itself yet (#514). Installing it restarts the core.
   - `error`: the last step failed, with the reason in `error_code`.
 
   `target` describes the build being offered or staged (same shape as `installed`), `progress`
@@ -115,8 +116,13 @@ request or installation is enabled. The isolated mock never contacts a release s
   the ADR 0009 §3 hard safety gates that currently hold, in that ADR's order: `lease`, `ddc_job`,
   `passive_yielded`, `journal` and `other_session_active`.
 
-  The names of `target`, `progress` and `blocked_by` and its values are not fixed by an ADR. They
-  are provisional until the service slice of #57 emits them.
+- `refusal_code` says why the last install was refused while its build stays `staged`, with one of
+  the updater codes, such as `update_mock_running` while an installed mock is open (ADR 0036 §2,
+  ADR 0038 §3). It is `null` before an install, once another check or install starts, and when
+  Automatic is refused for a reason other than an open mock.
+
+  The names of `target`, `progress`, `refusal_code` and `blocked_by` and its values are not fixed by
+  an ADR. They are provisional until the service slice of #57 emits them.
 - `can_leave_dev` and `leave_dev_reason` are the ADR 0027 §5 return check and its reason
   (`checking`, `offline`, `no_stable` or `stable_lacks_developer_mode`). They stay `null` until
   the Dev channel and developer mode reach the contract.

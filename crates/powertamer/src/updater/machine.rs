@@ -430,7 +430,8 @@ impl UpdaterState {
     }
 
     /// `observed_context.updates` for this state (`docs/core-pipe-mock.md`). `can_leave_dev` and
-    /// `leave_dev_reason` stay `null` until the ADR 0027 slice.
+    /// `leave_dev_reason` stay `null` until the ADR 0027 slice, and the service sets
+    /// `refusal_code`.
     pub(crate) fn context(
         &self,
         unavailable_reason: Option<&str>,
@@ -449,6 +450,7 @@ impl UpdaterState {
                 "total_bytes": progress.total_bytes,
             })),
             "error_code": self.error.map(UpdateError::code),
+            "refusal_code": null,
             "last_checked_at_utc": self.last_checked_at_utc,
             "blocked_by": blocked_by.iter().map(|gate| gate.as_str()).collect::<Vec<_>>(),
             "can_leave_dev": null,
@@ -836,6 +838,7 @@ mod tests {
                 "target": null,
                 "progress": null,
                 "error_code": null,
+                "refusal_code": null,
                 "last_checked_at_utc": null,
                 "blocked_by": ["lease", "journal"],
                 "can_leave_dev": null,

@@ -23,7 +23,7 @@ use crate::log::{FieldValue, Logger};
 const SHUTDOWN_WAIT: Duration = Duration::from_millis(2500);
 /// A refresh asked less than this after the previous one is skipped.
 const REFRESH_MIN_INTERVAL: Duration = Duration::from_secs(3);
-const STATE_SCHEMA: u32 = 1;
+pub(crate) const STATE_SCHEMA: u32 = 1;
 
 enum Event {
     Display(DisplayState),
