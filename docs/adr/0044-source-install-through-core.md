@@ -166,9 +166,10 @@ otherwise directly to the swap described below.
    is asked is waited for first, 30 s at most.
 2. **Plain quit,** as an installer stop, only when the core has answered that its stop was not
    clean (`restoration_not_clean`: monitors not restored, a monitor command still running, or the
-   window not closed). Any other refusal ends the script, which reports it and forces nothing:
-   another update, a quit in progress, a live stream, an open mock, developer mode off, another
-   session, data that the package cannot read, or a bad package.
+   window not closed), or has refused only because a monitor command was still running after the
+   wait of step 1. Any other refusal ends the script, which reports it and forces nothing: another
+   update, a quit in progress, a live stream, an open mock, developer mode off, another session,
+   data that the package cannot read, or a bad package.
 3. **`WM_CLOSE`,** then 30 s, when the core never answers a connection.
 4. **Termination,** when the core has started to stop (`updating_draining`) and is still there 30 s
    later, or when it outlives step 2 or 3. If the core has ended and a program of the install
@@ -225,8 +226,9 @@ and its `.prev` set is intact, or its signed archive is still retained.
 - **New:** the `non_release_build` refusal of ADR 0009 §3 is also waived for that one confirmed
   target, as ADR 0029 §5 already does for the move to a signed channel. Without this, the button
   that ADR 0025 §3 promises "on any channel" would never work on a source build.
-- **Never waived:** the target's signature, architecture and `files[]`, `stable_base_floor`, the
-  data versions on disk, the hard safety gates, the drain, the locks and `.prev`.
+- **Never waived:** the target's signature, its recorded channel, architecture and `files[]`,
+  `stable_base_floor`, the data versions on disk, the hard safety gates, the drain, the locks and
+  `.prev`.
 
 When the previous build was unsigned, the revert is not offered, because ADR 0025 §3 needs a target
 that verifies against the signing keys. The way back is a source install of an older merged commit
