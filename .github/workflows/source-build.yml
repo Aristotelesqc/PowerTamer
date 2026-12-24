@@ -1,0 +1,54 @@
+name: Source build
+
+# Runs `tools/pt-build` from end to end on Windows: seals the checked-out commit, builds the copy and
+# checks the package (ADR 0029 §2, #297). It takes as long as a full build, so it runs only when the
+# tool or the build identity changes. Nothing is uploaded or published.
+on:
+  workflow_dispatch:
+  push:
+    branches: [dev]
+    paths: &paths
+      - .github/workflows/source-build.yml
+      - tools/pt-build/**
+      - crates/powertamer/build.rs
+      - crates/powertamer/src/build_info/**
+      - crates/powertamer/src/updater/sha256.rs
+      - apps/ui/src-tauri/build.rs
+      - apps/ui/package.json
+      - rust-toolchain.toml
+      - .node-version
+  pull_request:
+    paths: *paths
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions: {}
+
+jobs:
+  end-to-end:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          package_json_file: apps/ui/package.json
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+      - name: Install Rust toolchain
+        run: rustup show
+      - name: Seal, build and package this commit
+        env:
+          PT_BUILD_TEST_CACHE: C:\t\pt-build
+          # Each of these breaks the build if it leaks into it, and leaves this test alone.
+          CARGO_PROFILE_RELEASE_OPT_LEVEL: '9'
+          NODE_OPTIONS: --require C:/pt-build-leak/missing.js
+        run: cargo test --locked -p pt-build compile::tests::end_to_end -- --ignored --exact --nocapture

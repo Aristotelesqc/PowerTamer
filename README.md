@@ -121,7 +121,7 @@ power settings; see [the spec](docs/spec.md).
 | [`docs/research/`](docs/research/) | Research inputs with their prompts; they inform decisions but are not decisions |
 | [`docs/references/winui3/`](docs/references/winui3/README.md) | Read-only copy of Microsoft WinUI 3 and Windows design references |
 | [`scripts/`](scripts/) | Repository checks (ADR digest, release README), the primary checkout sync and the update signing key generator |
-| [`tools/`](tools/) | Development tools: [icon tuner](tools/icon-tuner/README.md), WinUI reference sync |
+| [`tools/`](tools/) | Development tools: [icon tuner](tools/icon-tuner/README.md), [source build](tools/pt-build/README.md), WinUI reference sync |
 | [`prototypes/`](prototypes/) | Exploratory or frozen prototypes, not product code: [PA278QV guard](prototypes/pa278qv-guard/README.md) (the project's origin), [settings mockup](prototypes/settings-mockup/README.md), [UI stack check](prototypes/ui-stack-check/README.md), [tray menu composition](prototypes/tray-composition/README.md) |
 
 ## Origin
