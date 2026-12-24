@@ -292,6 +292,13 @@ async (page, { geometry, revision, command, captures } = {}) => {
   }
   await measureLayout('monitors-layout-fr-dark-480-200');
   await measure('monitors-fr-dark-480-200', 'dark', monitorBlocks);
+  // Large text in a wide window: the navigation stays, so the card is narrow and each value goes under its label.
+  await visit('monitors', 960, 200);
+  const squeezed = await facts.locator('.fact').evaluateAll((rows) => rows.filter((row) => {
+    const [name, value] = [...row.children].map((cell) => cell.getBoundingClientRect());
+    return value.top < name.bottom - 1 || value.width < 200;
+  }).map((row) => row.textContent.trim()));
+  if (squeezed.length) throw new Error(`Values squeezed beside their labels: ${squeezed.join(', ')}`);
 
   return { status: reports.every(({ status }) => status === 'pass') ? 'pass' : 'fail',
     summary: reports.flatMap(({ summary }) => summary), reports, screenshots };

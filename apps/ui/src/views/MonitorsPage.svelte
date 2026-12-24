@@ -225,11 +225,13 @@
     </header>
     <SettingsExpander title={t('monitors-details')} expanded={remembered.detailsOpen}
       onRequestExpanded={(value) => { remembered.detailsOpen = value; }}>
-      <dl class="facts u-tabular">
-        {#each detailsOf(selected) as [name, value], i (i)}
-          <div class="fact"><dt>{name}</dt><dd><bdi>{value}</bdi></dd></div>
-        {/each}
-      </dl>
+      <div class="details">
+        <dl class="facts u-tabular">
+          {#each detailsOf(selected) as [name, value], i (i)}
+            <div class="fact"><dt>{name}</dt><dd><bdi>{value}</bdi></dd></div>
+          {/each}
+        </dl>
+      </div>
     </SettingsExpander>
   {/if}
   {#if isTauri() && !simulated}
@@ -269,7 +271,7 @@
 
   .monitor-header {
     display: grid;
-    margin-block-start: var(--space-4);
+    margin-block: var(--space-4) var(--space-1);
   }
 
   .monitor-title {
@@ -285,10 +287,14 @@
     overflow-wrap: anywhere;
   }
 
-  /* Label and value in two columns; one column when the page is narrow or zoomed. */
+  .details {
+    container: monitor-details / inline-size;
+  }
+
+  /* Label and value in two columns; one column when the card is narrow or its text is large. */
   .facts {
     display: grid;
-    grid-template-columns: max-content minmax(0, 1fr);
+    grid-template-columns: fit-content(50%) minmax(0, 1fr);
     gap: var(--space-2) var(--space-4);
     margin: 0;
   }
@@ -306,7 +312,7 @@
     overflow-wrap: anywhere;
   }
 
-  @media (width <= 30em) {
+  @container monitor-details (inline-size < 26rem) {
     .facts {
       grid-template-columns: minmax(0, 1fr);
       gap: 0;
