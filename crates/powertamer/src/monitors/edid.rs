@@ -140,10 +140,28 @@ impl Edid {
         self.0[BLOCK_SIZE..].as_chunks::<BLOCK_SIZE>().0.iter()
     }
 
-    /// The extension blocks that the base block counts and whose own checksum is right.
+    /// The extension blocks the EDID says it has. An HDMI 2.1 display may leave the count of the
+    /// base block at 1 and give the real one at the start of its first CTA-861 extension.
+    fn extension_count(&self) -> usize {
+        let counted = usize::from(self.0[126]);
+        let overridden = self.extensions().next().filter(|cta| {
+            counted != 0
+                && cta[0] == 0x02
+                && cta[1] >= 3
+                && cta[2] >= 7
+                // Extended tag 0x78, with at least 2 bytes of content.
+                && cta[4] >= 0xe2
+                && cta[5] == 0x78
+                && cta[6] != 0
+                && sums_to_zero(&cta[..])
+        });
+        overridden.map_or(counted, |cta| usize::from(cta[6]))
+    }
+
+    /// The extension blocks that the EDID counts and whose own checksum is right.
     fn valid_extensions(&self) -> impl Iterator<Item = &[u8; BLOCK_SIZE]> {
         self.extensions()
-            .take(usize::from(self.0[126]))
+            .take(self.extension_count())
             .filter(|block| sums_to_zero(&block[..]))
     }
 
@@ -573,6 +591,16 @@ mod tests {
             seal(&mut second);
             assert!(parse(&second).states_luminance());
         }
+
+        // An HDMI 2.1 display counts its extensions in the first one.
+        let mut hdmi = FakeEdid::default().hdmi_bytes([6, 5, 1]);
+        hdmi[130] = 7;
+        hdmi[132..135].copy_from_slice(&[0xe2, 0x78, 2]);
+        seal(&mut hdmi[128..]);
+        hdmi.extend(&displayid[128..]);
+        assert!(parse(&hdmi).states_luminance());
+        hdmi[250] ^= 1;
+        assert!(!parse(&hdmi).states_luminance());
 
         let wrong_section = displayid_bytes(0x20, 0x21, 29, [[0x00, 0x5c]; 2], 1);
         assert!(!parse(&wrong_section).states_luminance());
