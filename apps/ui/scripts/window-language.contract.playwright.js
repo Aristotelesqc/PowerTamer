@@ -17,6 +17,20 @@ async (page) => {
     const shown = await show(tag);
     expect(shown === expected, `${tag} shows ${expected} (${shown})`);
   }
+  // An English text in a French page, where a message is missing, is no text of the pseudo-language.
+  const fallback = await page.evaluate(async () => {
+    const { createBundle, resolve, setLocale, setPseudoLanguage } = await import('/src/i18n.svelte.ts');
+    const english = createBundle('en', 'message = Text');
+    setPseudoLanguage({ tag: 'ar-XB', direction: 'rtl', transform: (text) => `<${text}>` });
+    const shown = ['en', 'fr', 'en'].map((tag) => {
+      setLocale(tag);
+      return `${document.documentElement.lang} ${document.documentElement.dir} ${resolve(english, 'message')}`;
+    });
+    setPseudoLanguage(undefined);
+    return shown.join(', ');
+  });
+  expect(fallback === 'ar-XB rtl <Text>, fr ltr Text, ar-XB rtl <Text>',
+    `a pseudo-language stays out of a page in French (${fallback})`);
   const status = failures.length ? 'fail' : 'pass';
   return {
     status, failures, reports: [],

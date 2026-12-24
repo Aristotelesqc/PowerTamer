@@ -81,7 +81,7 @@
   primary={{ label: t('ui-section-reset-action'), disabled: unavailable }} onRequestClose={close}>
   <p>{t('ui-section-reset-confirm')}</p>
   <ul>
-    {#each confirmed as { item } (item.title)}
+    {#each confirmed as { item } (item.fields.join())}
       <li>{item.title}{#if item.note?.(snapshot)}{' — '}{item.note(snapshot)}{/if}</li>
     {/each}
   </ul>
