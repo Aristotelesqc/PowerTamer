@@ -327,8 +327,8 @@ test('every Lighting reason and load state the core reports has a sentence in ev
   }
 });
 
-// A `%` that ends a message is a unit too ("Démarrage %"); elsewhere it can be the sign itself ("sans % pour").
-const frenchBreak = / [;:!?»]|« |[\d}] (?:%|°C|tr\/min|Gio|min|ms|Hz|W|s|h)(?![\p{L}\d'’])|\p{L} %$/u;
+// A `%` that ends a line or a clause is a unit too ("Démarrage %"); elsewhere it can be the sign itself ("sans % pour").
+const frenchBreak = / [;:!?»]|« |[\d}] (?:%|°C|tr\/min|Gio|min|ms|Hz|W|s|h)(?![\p{L}\d]|['’]\p{L})|[\p{L})] %(?=\s*$|[.,;)])/u;
 
 test('French has no ordinary space before its punctuation and units', () => {
   const folder = new URL('../../../locales/fr/', import.meta.url);
@@ -340,7 +340,7 @@ test('French has no ordinary space before its punctuation and units', () => {
 });
 
 test('the French spacing check knows a unit from a word', () => {
-  for (const line of ['a = 5 %', 'a = { $n } s', 'a = { $n } h.', 'a = Démarrage %', 'a = Attention !']) {
+  for (const line of ['a = 5 %', 'a = { $n } s', 'a = { $n } h.', 'a = Démarrage %', 'a = Arrêt (min) %.', "a = '5 %'", 'a = Attention !']) {
     assert.match(line, frenchBreak);
   }
   for (const line of [
